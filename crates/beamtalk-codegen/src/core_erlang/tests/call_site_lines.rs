@@ -609,3 +609,18 @@ fn a_self_send_annotates_its_dispatch_and_error_calls_bt_4850() {
     );
     assert_every_node_annotated(&code, "apply '$self_send_failed'/2('setup'", 8);
 }
+
+/// BT-7135: a destructuring whose value holds an assignment is lowered ahead of
+/// the statement; its element reads still carry the statement's line, at a
+/// method root and in a kept block.
+#[test]
+fn a_destructuring_with_an_assignment_in_its_value_annotates_its_element_reads() {
+    for body in [
+        "    x := 0\n    #[a, b] := #[1, (x := 2)]\n    #[a, b, x]\n",
+        "    [x := 0.\n      #[a, b] := #[1, (x := 2)]. #[a, b, x]]\n",
+    ] {
+        let src = format!("Object subclass: Runner\n  class go =>\n{body}");
+        let code = codegen_with_lines(&src);
+        assert_every_node_annotated(&code, "call 'beamtalk_message_dispatch':'send'(_Arr", 4);
+    }
+}

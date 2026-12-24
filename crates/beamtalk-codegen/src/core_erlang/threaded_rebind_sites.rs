@@ -12,6 +12,7 @@ use super::threaded_ir::{
 use super::{CodeGenError, CoreErlangGenerator, Result};
 use crate::core_erlang::carrier::CarrierRef;
 use crate::core_erlang::carrier::ThreadedCarrier;
+use crate::core_erlang::control_flow::ThreadingPlan;
 use beamtalk_cerl_doc::Document;
 use beamtalk_cerl_doc::docvec;
 use beamtalk_core::ast::Expression;
@@ -353,6 +354,24 @@ impl CoreErlangGenerator {
             .collect()
     }
 
+    /// BT-7135: [`Self::repl_frame_producer_sites`] for a statement of a kept
+    /// block at the prompt, read off the REPL's producer rule alone and not off
+    /// the registered sites, so a construct that was never registered is
+    /// reported too: read as a value, it drops the writes to the block's locals.
+    pub(super) fn repl_closure_producer_sites(
+        &self,
+        stmt: &Expression,
+    ) -> Vec<(Span, Vec<String>)> {
+        beamtalk_core::semantic_analysis::block_facts::repl_arm_producer_sites(stmt)
+            .into_iter()
+            .filter(|site| self.repl_producer_locals(site).is_some())
+            .filter_map(|site| {
+                let held = self.repl_frame_bindings_written_by(site);
+                (!held.is_empty()).then(|| (site.span(), held))
+            })
+            .collect()
+    }
+
     /// Reports [`threaded_ir::verify_repl_producer_sites_threaded`] over a REPL
     /// frame's lowered statements `stmts` and the `sites` its statements
     /// registered ([`Self::repl_frame_producer_sites`]).
@@ -570,21 +589,25 @@ impl CoreErlangGenerator {
             ));
         };
         let local = id.name.to_string();
-        let construct = self.repl_assigned_construct_site(value);
-        let inner_value = self
-            .with_added_producer_site(construct, |this| this.threaded_expression(value, frame))?;
+        let inner_value = self.lower_assigned_value(value, frame)?;
         let mut prelude = inner_value.prelude;
         let value_doc = self.threaded_value_doc(&inner_value.value);
         // In a REPL input the frame's map is the bindings map: the assigned
         // binding is a member of it (`RebindFrame::with_repl_binding`), so it is
         // `Put` there.
-        let repl_root = self.is_repl_mode() && frame == FrameId::ROOT;
-        let enclosing = if repl_root {
+        // BT-7135: in a kept block it is the block's own variable (semantic
+        // analysis rejects a write to one from outside), so it is a plain `let`,
+        // as the statement `t := V` is there.
+        let closure_local = self.repl_closure_frame == Some(frame);
+        let repl_root = self.is_repl_mode() && frame == FrameId::ROOT && !closure_local;
+        let enclosing = if closure_local {
+            ThreadingPlan::closure_rebind_frame(frame)
+        } else if repl_root {
             RebindFrame::implicit_root()
         } else {
             self.rebind_frame_of(frame)?
         };
-        let enclosing = if self.is_repl_mode() {
+        let enclosing = if self.is_repl_mode() && !closure_local {
             enclosing.with_repl_binding(&local)
         } else {
             enclosing

@@ -22,27 +22,36 @@ TestCase subclass: LoopOperandAssignmentTest
     b := t
     (w := 2) timesRepeat: [t := t + 1]
     c := t
-    #(1, 2) inject: (w := 3) into: [:acc :e |
-      t := t + e
-      acc + e
-    ]
+    #(1, 2)
+      inject: (w := 3)
+      into: [:acc :e |
+        t := t + e
+        acc + e
+      ]
     d := t
     (#(1) ++ (w := #(2))) do: [:e | t := t + e]
     e := t
     (self keep: (w := #(1, 2))) eachWithIndex: [:x :i | t := t + x + i]
     f := t
-    (w := #(1, 2)) detect: [:x |
-      t := t + x
-      false
-    ] ifNone: [0]
+    (w := #(1, 2))
+      detect: [:x |
+        t := t + x
+        false
+      ]
+      ifNone: [0]
     g := t
     (w := #(1, 2)) do: [:x | t := t + x] separatedBy: [t := t + 10]
     #[a, b, c, d, e, f, g, t, w]
 
+  // A destructuring whose value holds an assignment; it did not compile.
+  class destructured =>
+    x := 0
+    {a, b} := {x, (x := 2)}
+    #(c, d) := (x := #(x, 7))
+    #[a, b, c, d, x]
+
   testClassMethod =>
-    self
-      assert: LoopOperandAssignmentTest answers
-      equals: #[3, 9, 11, 14, 17, 23, 26, 39, #(1, 2)]
+    self assert: LoopOperandAssignmentTest answers equals: #[3, 9, 11, 14, 17, 23, 26, 39, #(1, 2)]
 
   testInstanceMethod =>
     t := 0
@@ -58,6 +67,32 @@ TestCase subclass: LoopOperandAssignmentTest
     self assert: t equals: 12
     self assert: w equals: #(2)
 
+  testDestructuring =>
+    self assert: LoopOperandAssignmentTest destructured equals: #[0, 2, 2, 7, #(2, 7)]
+    x := 0
+    {a, b} := {x, (x := 2)}
+    self assert: #[a, b, x] equals: #[0, 2, 2]
+
+  // The write was dropped (`n` answered 0), or the block did not compile.
+  testDestructuringInAKeptBlock =>
+    whole := [
+      n := 0
+      {v, w} := (n := {1, 2})
+      #[n, v, w]
+    ]
+    self assert: whole value equals: #[{1, 2}, 1, 2]
+    part := [:start |
+      n := start
+      {v, w} := {n, (n := 2)}
+      #[n, v, w]
+    ]
+    self assert: (part value: 5) equals: #[2, 5, 2]
+    last := [
+      n := 0
+      {_, _} := {n, (n := 2)}
+    ]
+    self assert: last value equals: {0, 2}
+
   testFieldAndLocalWrittenInTheLoop =>
     t := 0
     w := nil
@@ -67,3 +102,4 @@ TestCase subclass: LoopOperandAssignmentTest
     ]
     self assert: t equals: 2
     self assert: self.total equals: 3
+    self assert: w equals: #(1, 2)

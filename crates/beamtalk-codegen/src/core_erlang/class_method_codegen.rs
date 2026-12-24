@@ -719,6 +719,13 @@ impl CoreErlangGenerator {
         {
             return Ok(None);
         }
+        // BT-7135: `{a, b} := V` with a producer in `V` (`{1, (x := 2)}`): `V`'s
+        // prelude first, then the names are bound from its value.
+        if let Expression::DestructureAssignment { pattern, value, .. } = expr {
+            let (docs, rhs_var) = self.lower_plain_destructure(pattern, value, frame, stmts)?;
+            stmts.push(ThreadedStmt::Statement(Document::Vec(docs), span));
+            return Ok(Some(threaded_ir::ValueRef::Var(rhs_var)));
+        }
         let Some((var_name, value)) = assign else {
             let own_site = self
                 .construct_statement_site(expr)

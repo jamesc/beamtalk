@@ -1,7 +1,8 @@
 // Copyright 2026 James Casey
 // SPDX-License-Identifier: Apache-2.0
 
-//! BT-7135: a loop or fold statement with an assignment in one of its operands.
+//! BT-7135: a loop, fold or destructuring statement with an assignment in one of
+//! its operands.
 //!
 //! `(w := xs) do: [:e | t := t + e]` in a class or value-type method answered
 //! the `t` from before the loop, with no diagnostic. The assignment in the
@@ -56,6 +57,18 @@ const OPERANDS: &[(&str, &str)] = &[
     ("(self keep: (w := #(1, 2)))", "(self keep: (w := 2))"),
 ];
 
+/// Destructurings with an assignment to `n` in the right-hand side: at a method
+/// root they reached the plain expression lowering, which has none for them.
+const DESTRUCTURES: &[&str] = &[
+    "{v, w} := {1, (n := 2)}",
+    "{v, w} := {n, (n := 2)}",
+    "#(v, w) := #(1, (n := 2))",
+    "#[v, w] := #[1, (n := 2)]",
+    "#{#k => v} := #{#k => (n := 2)}",
+    "{v, w} := (n := {1, 2})",
+    "{v, n} := {(n := 4), 5}",
+];
+
 /// Method contexts lowered as a method root: header, and `class ` for a
 /// class-side method.
 const CONTEXTS: &[(&str, &str)] = &[
@@ -108,6 +121,51 @@ fn loops_with_an_assignment_in_an_operand_compile() {
             );
         }
         assert_compiles_through_erlc("test", &codegen(&module(context, &stmts)));
+    }
+}
+
+#[test]
+fn destructurings_with_an_assignment_in_the_value_compile() {
+    let stmts: Vec<String> = DESTRUCTURES
+        .iter()
+        .flat_map(|d| {
+            [
+                (*d).to_string(),
+                format!("true ifTrue: [{d}. n := v]"),
+                format!("#(1, 2) do: [:e | {d}. n := v]"),
+                format!("w := [{d}. n := v] value"),
+            ]
+        })
+        .collect();
+    for &context in CONTEXTS {
+        assert_compiles_through_erlc("test", &codegen(&module(context, &stmts)));
+    }
+}
+
+/// The same destructurings in a block kept as a closure, whose locals are its
+/// own: in the middle of it, last in it, and in a block inside it.
+#[test]
+fn destructurings_with_an_assignment_in_the_value_compile_in_a_kept_block() {
+    let bodies: Vec<String> = DESTRUCTURES
+        .iter()
+        .flat_map(|d| {
+            [
+                format!("b := [n := 0. {d}. n]\n    b value"),
+                format!("b := [n := 0. {d}]\n    b value"),
+                format!("b := [:e | n := e. {d}. n := v. {d}. n]\n    b value: 1"),
+                format!("b := [n := 0. true ifTrue: [{d}. n := v]. n]\n    b value"),
+                format!("b := [c := [n := 0. {d}. n]. c value]\n    b value"),
+            ]
+        })
+        .collect();
+    for &(header, side) in CONTEXTS {
+        let methods: Vec<String> = bodies
+            .iter()
+            .enumerate()
+            .map(|(i, body)| format!("  {side}probe{i} =>\n    {body}\n"))
+            .collect();
+        let src = format!("{header}{}", methods.concat());
+        assert_compiles_through_erlc("test", &codegen(&src));
     }
 }
 

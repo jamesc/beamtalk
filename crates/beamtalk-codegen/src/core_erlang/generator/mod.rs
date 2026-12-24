@@ -167,6 +167,16 @@ pub struct CoreErlangGenerator {
     /// loop or arm the closure is *written* in). [`Self::current_frame`] answers
     /// it first; entering a branch context hides it until that context exits.
     pub(in crate::core_erlang) closure_frame: Option<super::threaded_ir::FrameId>,
+    /// BT-7135: at the prompt, the frame around the plain closure body being
+    /// lowered, which such a body keeps
+    /// ([`Self::with_closure_body_frame`]). An assignment in that frame is to a
+    /// local of the closure.
+    pub(in crate::core_erlang) repl_closure_frame: Option<super::threaded_ir::FrameId>,
+    /// BT-7135: the producer sites of the statement of that body being lowered,
+    /// with the closure's locals each must thread, until the statement's
+    /// prelude is checked against them.
+    pub(in crate::core_erlang) repl_closure_sites:
+        Vec<(beamtalk_core::source_analysis::Span, Vec<String>)>,
     /// The generator's loop-body context — the fields (direct-params
     /// mode flags and side channels) that only have meaning while compiling a loop body,
     /// grouped into one `control_flow`-owned value. See [`LoopMode`].
@@ -704,6 +714,8 @@ impl CoreErlangGenerator {
             branch_frame_counter: 0,
             active_branch_frame: 0,
             closure_frame: None,
+            repl_closure_frame: None,
+            repl_closure_sites: Vec::new(),
             loop_mode: LoopMode::new(),
             context: CodeGenContext::Actor, // Default to Actor for backward compatibility
             block_depth: 0,

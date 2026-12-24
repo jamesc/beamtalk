@@ -659,7 +659,10 @@ impl CoreErlangGenerator {
             return Ok(None);
         }
         self.set_repl_loop_mutated(false);
-        let tv = self.threaded_expression(target, FrameId::ROOT)?;
+        let previous = self.set_repl_unpack_site(Some(Self::repl_unpack_span(target)));
+        let tv = self.threaded_expression(target, FrameId::ROOT);
+        self.set_repl_unpack_site(previous);
+        let tv = tv?;
         let mutated = self.repl_loop_mutated();
         self.set_repl_loop_mutated(false);
         // BT-7135: the assembler takes a `mutated` value for a `{Value,
@@ -671,7 +674,7 @@ impl CoreErlangGenerator {
         };
         if mutated
             && (matches!(tv.value, ValueRef::CarrierValue(_))
-                || self.repl_producer_locals(whole.unwrap_parens()).is_none())
+                || self.repl_producer_locals(whole).is_none())
         {
             self.report_threaded_ir_verify_errors(
                 &[threaded_ir::VerifyError::ConstructCarrierInPlace { at: target.span() }],
@@ -693,12 +696,35 @@ impl CoreErlangGenerator {
     /// construct that writes a binding. It is not one of the
     /// `repl_operand_sites`; its tuple is unpacked before the assignment, so the
     /// binding holds the value and not the tuple.
-    pub(super) fn repl_assigned_construct_site(&self, value: &Expression) -> Option<Span> {
-        if !self.is_repl_mode() || fault!(ReplAssignedConstructNotASite) {
+    fn repl_assigned_construct_site(&self, value: &Expression) -> Option<Span> {
+        if !self.is_repl_mode() {
             return None;
         }
         let inner = value.unwrap_parens();
         self.repl_producer_locals(inner).map(|_| inner.span())
+    }
+
+    /// BT-7135: lowers `value`, the value of a value-position assignment, as a
+    /// producer when it is one at the prompt
+    /// ([`Self::repl_assigned_construct_site`]), and checks that it was: read as
+    /// a plain value ([`Self::repl_value_expression`]) it drops its writes.
+    pub(super) fn lower_assigned_value(
+        &mut self,
+        value: &Expression,
+        frame: FrameId,
+    ) -> Result<ThreadedValue> {
+        let site = self.repl_assigned_construct_site(value);
+        let added = site.filter(|_| !fault!(ReplAssignedConstructNotASite));
+        self.with_added_producer_site(added, |this| {
+            if let Some(at) = site.filter(|at| !this.local_producer_sites.contains(at)) {
+                this.report_threaded_ir_verify_errors(
+                    &[threaded_ir::VerifyError::ConstructCarrierInPlace { at }],
+                    "the value of a REPL assignment writes bindings and is not a producer site",
+                    at,
+                );
+            }
+            this.threaded_expression(value, frame)
+        })
     }
 
     /// Whether any `repl_operand_sites` site of `stmt` is a REPL producer.

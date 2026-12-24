@@ -546,7 +546,7 @@ impl CoreErlangGenerator {
         }
         for id in guard_expression_vars(size) {
             let name = id.name.as_str();
-            if self.lookup_var(name).is_none() {
+            if self.lookup_var(name).is_none() && !self.guard_session_reads.contains_key(name) {
                 return Err(CodeGenError::UnsupportedFeature {
                     feature: format!(
                         "variable '{name}' cannot be used as a binary segment size here: it is not bound to a value. \

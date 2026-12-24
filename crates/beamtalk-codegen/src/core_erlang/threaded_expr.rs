@@ -39,7 +39,7 @@
 //! method. An actor method lowers in cell mode (ADR 0156) and has no boundary here.
 
 use super::control_flow::ThreadingPlan;
-use super::threaded_ir::{FrameId, ThreadedStmt, ThreadedValue};
+use super::threaded_ir::{FrameId, RenderCtx, ThreadedStmt, ThreadedValue, render};
 use super::{CodeGenError, CoreErlangGenerator, Result};
 use beamtalk_cerl_doc::docvec;
 use beamtalk_cerl_doc::{Document, leaf};
@@ -362,14 +362,26 @@ impl CoreErlangGenerator {
     /// written in is not the one its locals are rebound in.
     ///
     /// Outside the REPL only: the REPL root adopts its bindings map whole
-    /// (BT-3876), so a closure there keeps its enclosing arm's frame.
+    /// (BT-3876), so a closure there keeps its enclosing arm's frame, recorded
+    /// as [`Self::repl_closure_frame`]. Its statements are producer sites like
+    /// an arm's ([`Self::with_repl_arm_producer_sites`]): a construct in it
+    /// adopts the map the closure captured, and hands the closure's locals back.
     pub(super) fn with_closure_body_frame<T>(
         &mut self,
         body: &[&Expression],
         f: impl FnOnce(&mut Self) -> Result<T>,
     ) -> Result<T> {
         if self.is_repl_mode() {
-            return f(self);
+            let frame = self.current_frame();
+            let saved = self.repl_closure_frame.replace(frame);
+            let sites = if fault!(ReplClosureSitesNotRegistered) {
+                &[]
+            } else {
+                body
+            };
+            let out = self.with_repl_arm_producer_sites(sites, f);
+            self.repl_closure_frame = saved;
+            return out;
         }
         self.branch_frame_counter += 1;
         let frame = FrameId::new(self.branch_frame_counter);
@@ -408,6 +420,14 @@ impl CoreErlangGenerator {
         prelude: &[ThreadedStmt],
         span: Span,
     ) -> Document<'static> {
+        if self.repl_closure_frame == Some(self.current_frame()) {
+            // BT-7135: the closure's own sequence, so a step of its bindings map
+            // is in scope for the statements after it.
+            let sites = std::mem::take(&mut self.repl_closure_sites);
+            self.check_repl_frame_producer_sites(prelude, &sites, span);
+            let mut ctx = RenderCtx::new(self);
+            return render(prelude, &mut ctx);
+        }
         let Some(frame) = self.closure_frame else {
             return self.threaded_prelude_doc(prelude);
         };

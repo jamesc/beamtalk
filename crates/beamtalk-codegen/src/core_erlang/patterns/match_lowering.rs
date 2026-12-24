@@ -37,6 +37,7 @@ use beamtalk_core::ast::{
     Block, Expression, ExpressionStatement, Literal, MatchArm, MessageSelector, Pattern,
     WellKnownSelector, guard_expression_vars, guard_operator_bif,
 };
+use beamtalk_core::ast_walker::walk_pattern;
 use beamtalk_core::source_analysis::Span;
 use std::collections::{HashMap, HashSet};
 
@@ -331,6 +332,12 @@ impl CoreErlangGenerator {
             inner_doc
         ];
         Ok(if threading.is_some() {
+            // BT-7135: marked like every other construct's `{Value, Bindings}`
+            // tuple, so the REPL's assembler unpacks a `match:` that is the
+            // whole input. Set last: lowering an arm restores its own mark.
+            if self.is_repl_mode() && !fault!(ReplMatchTupleUnmarked) {
+                self.set_repl_loop_mutated(true);
+            }
             ThreadedCarrier::new(doc).into()
         } else {
             doc.into()
@@ -1191,7 +1198,7 @@ impl CoreErlangGenerator {
     }
 
     /// BT-7135: the `let`s that read, ahead of a `match:`'s arms, each session
-    /// variable the arms' guards name, and the Core variable each is held in.
+    /// variable the arms' guards and binary segment sizes name, and the Core variable each is held in.
     ///
     /// At the prompt a session variable has no Core variable: it is read from
     /// the bindings map by a call, which a guard does not allow. The reads are
@@ -1209,12 +1216,18 @@ impl CoreErlangGenerator {
             return Ok((Document::Nil, reads));
         }
         for arm in arms {
-            let Some(guard) = &arm.guard else { continue };
+            let mut read_vars = Vec::new();
+            walk_pattern(&arm.pattern, &mut |size| {
+                read_vars.extend(guard_expression_vars(size).into_iter().cloned());
+            });
+            if let Some(guard) = &arm.guard {
+                read_vars.extend(guard_expression_vars(guard).into_iter().cloned());
+            }
             let mut bound = HashSet::new();
             Self::collect_pattern_variables(&arm.pattern, |name, _| {
                 bound.insert(name.to_string());
             });
-            for id in guard_expression_vars(guard) {
+            for id in read_vars {
                 let name = id.name.as_str();
                 if bound.contains(name)
                     || reads.contains_key(name)
@@ -1223,7 +1236,7 @@ impl CoreErlangGenerator {
                 {
                     continue;
                 }
-                let read = self.generate_identifier(id)?;
+                let read = self.generate_identifier(&id)?;
                 let var = self.fresh_temp_var("GuardRead");
                 lets.push(form::let_prefix(leaf::var(var.clone()), read));
                 reads.insert(name.to_string(), var);
