@@ -58,10 +58,9 @@ main() ->
         {'DOWN', Ref, process, Loop, normal} ->
             halt(0);
         {'DOWN', Ref, process, Loop, Reason} ->
-            io:put_chars(
-                standard_error,
-                io_lib:format("Error: the build worker crashed: ~tp~n", [Reason])
-            ),
+            beamtalk_compile_diagnostics:write_stderr("Error: the build worker crashed: ~tp~n", [
+                Reason
+            ]),
             halt(1)
     end.
 
@@ -121,7 +120,7 @@ handle_request(Line) ->
     end.
 
 invalid_input() ->
-    io:put_chars(standard_error, "Error: Invalid input format\n"),
+    beamtalk_compile_diagnostics:write_stderr("Error: Invalid input format~n", []),
     "beamtalk-compile-result-error\n".
 
 %% Handle {OutDir, CoreFiles}: compile, report one line per module
@@ -166,22 +165,18 @@ handle_read_specs(BeamFiles) ->
                         "\n"
                     ]);
                 ({_BeamFile, {ModName, {error, Reason}}}) ->
-                    io:put_chars(
-                        standard_error,
-                        io_lib:format("Warning: ~ts: ~tp~n", [ModName, Reason])
-                    )
+                    beamtalk_compile_diagnostics:write_stderr("Warning: ~ts: ~tp~n", [
+                        ModName, Reason
+                    ])
             end,
             Results
         ),
         ok
     catch
         Class:Reason:Stack ->
-            io:put_chars(
-                standard_error,
-                io_lib:format(
-                    "Error reading specs: ~tp:~tp~n~tp~n",
-                    [Class, Reason, Stack]
-                )
+            beamtalk_compile_diagnostics:write_stderr(
+                "Error reading specs: ~tp:~tp~n~tp~n",
+                [Class, Reason, Stack]
             ),
             error
     end.
@@ -193,10 +188,9 @@ compile_modules(OutDir, CoreFiles) ->
             ok = producer_loop(CoreFiles, Workers),
             collect_results(length(CoreFiles), {true, []});
         {error, Reason} ->
-            io:put_chars(
-                standard_error,
-                io_lib:format("Error creating output directory: ~p~n", [Reason])
-            ),
+            beamtalk_compile_diagnostics:write_stderr("Error creating output directory: ~p~n", [
+                Reason
+            ]),
             error
     end.
 
@@ -265,32 +259,23 @@ compile_core_file(CoreFile, OutDir) ->
                         ok ->
                             {ok, ModuleName};
                         {error, WriteReason} ->
-                            io:put_chars(
-                                standard_error,
-                                io_lib:format(
-                                    "Error writing ~ts: ~p~n",
-                                    [BeamFile, WriteReason]
-                                )
+                            beamtalk_compile_diagnostics:write_stderr(
+                                "Error writing ~ts: ~p~n",
+                                [BeamFile, WriteReason]
                             ),
                             error
                     end;
                 {error, Reason} ->
-                    io:put_chars(
-                        standard_error,
-                        io_lib:format(
-                            "Error compiling ~ts: ~ts~n",
-                            [CoreFile, describe_compile_error(Reason)]
-                        )
+                    beamtalk_compile_diagnostics:write_stderr(
+                        "Error compiling ~ts: ~ts~n",
+                        [CoreFile, describe_compile_error(Reason)]
                     ),
                     error
             end;
         {error, ReadReason} ->
-            io:put_chars(
-                standard_error,
-                io_lib:format(
-                    "Error reading ~ts: ~p~n",
-                    [CoreFile, ReadReason]
-                )
+            beamtalk_compile_diagnostics:write_stderr(
+                "Error reading ~ts: ~p~n",
+                [CoreFile, ReadReason]
             ),
             error
     end.

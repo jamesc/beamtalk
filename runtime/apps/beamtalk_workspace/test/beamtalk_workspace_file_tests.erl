@@ -144,7 +144,7 @@ junction_cases(Root, Outside) ->
         {win32, _} ->
             [
                 begin
-                    ok = mklink("/J", filename:join(Root, Name), Target),
+                    ok = beamtalk_test_fs:mklink("/J", filename:join(Root, Name), Target),
                     {Name ++ "/a.bt", Expected}
                 end
              || {Name, Target, Expected} <- [
@@ -188,11 +188,118 @@ windows_link_step_test_() ->
             ]
         end}.
 
+%% BT-7024: the names of one file. `same_entry/2` is how Windows tells, which has no
+%% inodes; it works on any platform.
+same_file_test_() ->
+    {setup,
+        fun() ->
+            Dir = beamtalk_test_fs:tmp_dir("bt7024"),
+            [ok = filelib:ensure_path(filename:join(Dir, D)) || D <- ["src", "other"]],
+            [
+                ok = file:write_file(filename:join(Dir, F), <<"same text">>)
+             || F <- ["src/a.bt", "src/b.bt", "other/a.bt"]
+            ],
+            {Dir, file:make_symlink(filename:join(Dir, "src"), filename:join(Dir, "link"))}
+        end,
+        fun({Dir, _}) -> beamtalk_test_fs:rm_rf(Dir) end, fun({Dir, Linked}) ->
+            In = fun(Name) -> filename:join(Dir, Name) end,
+            %% The disk decides whether another case is another name.
+            OtherCase = [
+                {"SRC/A.bt", true}
+             || filelib:is_file(In("SRC/A.bt"))
+            ],
+            [
+                {
+                    lists:flatten(io_lib:format("~p ~ts", [Compare, Name])),
+                    ?_assertEqual(
+                        Expected, beamtalk_workspace_file:Compare(In("src/a.bt"), In(Name))
+                    )
+                }
+             || {Name, Expected} <-
+                    [{"src/a.bt", true}, {"src/b.bt", false}, {"other/a.bt", false}] ++
+                        [{"link/a.bt", true} || Linked =:= ok] ++
+                        [{"link/b.bt", false} || Linked =:= ok] ++
+                        OtherCase,
+                Compare <- [same_file, same_entry]
+            ] ++
+                [
+                    ?_assertEqual(
+                        false, beamtalk_workspace_file:same_file(In("src/a.bt"), In("src/gone.bt"))
+                    ),
+                    %% No marker is left behind.
+                    ?_assertEqual({ok, ["a.bt", "b.bt"]}, sorted_names(In("src"))),
+                    ?_assertEqual(
+                        unknown, beamtalk_workspace_file:same_entry(In("gone/a.bt"), In("src/a.bt"))
+                    )
+                ]
+        end}.
+
+sorted_names(Dir) ->
+    {ok, Names} = file:list_dir(Dir),
+    {ok, lists:sort(Names)}.
+
+%% BT-7025: a name that another spelling of it finds, as the directory lists it.
+listed_name_test_() ->
+    Names = ["greets.bt", "Sub", [$c, $a, $f, 16#e9]],
+    [
+        ?_assertEqual(
+            Listed, beamtalk_workspace_file:listed_name(Name, Names, fun() -> Exists end)
+        )
+     || {Name, Exists, Listed} <- [
+            {"greets.bt", true, "greets.bt"},
+            {"Greets.BT", true, "greets.bt"},
+            {"sub", true, "Sub"},
+            {[$c, $a, $f, $e, 16#301], true, [$c, $a, $f, 16#e9]},
+            %% A disk that tells case apart has no such file, or lists both.
+            {"Greets.bt", false, "Greets.bt"},
+            {"other.bt", true, "other.bt"}
+        ]
+    ].
+
+%% BT-7024: the long name of an 8.3 short name, as `file:altname/1` gives the short ones.
+long_name_test_() ->
+    ShortOf = fun
+        ("runneradmin") -> {ok, "RUNNER~1"};
+        ("runneradmin2") -> {ok, "RUNNER~2"};
+        ("Public") -> {ok, "Public"};
+        (_) -> {error, enoent}
+    end,
+    Names = ["locked", "Public", "runneradmin", "runneradmin2", "Backup~1"],
+    [
+        ?_assertEqual(Long, beamtalk_workspace_file:long_name(Name, Names, ShortOf))
+     || {Name, Long} <- [
+            {"RUNNER~1", "runneradmin"},
+            {"runner~2", "runneradmin2"},
+            {"Backup~1", "Backup~1"},
+            {"NOBODY~1", "NOBODY~1"}
+        ]
+    ].
+
+%% BT-7024: a root written with a short name has the files that a link leads to.
+windows_short_name_test_() ->
+    case os:type() of
+        {win32, _} ->
+            Dir = beamtalk_test_fs:tmp_dir("a_long_directory_name"),
+            {ok, Short} = file:altname(Dir),
+            ShortDir = filename:join(filename:dirname(Dir), Short),
+            ok = file:write_file(filename:join(Dir, "a.bt"), <<>>),
+            Link = Dir ++ "-link",
+            ok = beamtalk_test_fs:mklink("/J", Link, Dir),
+            Answers = [
+                beamtalk_workspace_file:path_inside(Root, filename:join(Of, "a.bt"))
+             || Root <- [Dir, ShortDir, Link], Of <- [Dir, ShortDir, Link]
+            ],
+            beamtalk_test_fs:rm_rf(Link),
+            beamtalk_test_fs:rm_rf(Dir),
+            [?_assertEqual(lists:duplicate(9, true), Answers)];
+        _ ->
+            []
+    end.
+
 %% The project root in the spelling Windows reports for a link to it (BT-5122).
-%% `TMP` on a Windows runner holds an 8.3 short name (`RUNNER~1`) that
-%% `path_inside/2` cannot expand, while `file:read_link_all/1` answers the long
-%% name. Building the root from the link target keeps this test about links,
-%% not 8.3 names. On other systems the target is the root as created.
+%% `TMP` on a Windows runner holds an 8.3 short name (`RUNNER~1`), while
+%% `file:read_link_all/1` answers the long name. Building the root from the link
+%% target keeps this test about links, not 8.3 names. On other systems the target is the root as created.
 long_root(Dir) ->
     {ok, Target} = file:read_link_all(filename:join(Dir, "rootlink")),
     filename:join(filename:dirname(Target), "proj").
@@ -285,19 +392,8 @@ make_link_fixture() ->
 %% directory, which leads out of the fixture; `mklink` does not.
 make_relative_link(Target, Path) ->
     case os:type() of
-        {win32, _} -> mklink("/D", Path, Target);
+        {win32, _} -> beamtalk_test_fs:mklink("/D", Path, Target);
         _ -> file:make_symlink(Target, Path)
-    end.
-
-mklink(Kind, Path, Target) ->
-    Output = os:cmd(
-        lists:flatten([
-            "mklink ", Kind, [[" \"", filename:nativename(P), "\""] || P <- [Path, Target]]
-        ])
-    ),
-    case file:read_link_info(Path) of
-        {ok, _} -> ok;
-        {error, Reason} -> {error, {Reason, Output}}
     end.
 
 relative_parts_test_() ->

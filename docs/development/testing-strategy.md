@@ -678,7 +678,10 @@ config-load time for `beamtalk_runtime`, `beamtalk_workspace` and
 
 Do not pass `--app=...` in a recipe or workflow: EUnit's `{application, App}`
 spec alone never reaches a test-dir module with no `src/` counterpart, which
-is how ~50 suites were silently skipped before BT-3896. Do not wire a suite
+is how ~50 suites were silently skipped before BT-3896. The same holds for
+`beamtalk_stdlib`, which has no place in that list: run its suites with
+`rebar3 eunit --dir=apps/beamtalk_stdlib/test`, the set CI runs. `--app=beamtalk_stdlib`
+leaves out those with no `src/` counterpart (BT-6872). Do not wire a suite
 into another via `{module, ...}` generators either — it runs on its own.
 
 All of these suites share **one VM**, standalone suites after the companions.

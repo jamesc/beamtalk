@@ -1193,13 +1193,15 @@ classes_of(Binary) ->
 
 %% The `.bt` file a class module says it is from. A new one is not loaded yet, so
 %% its attribute is read from the file, against the root the build noted beside it.
+%% The build can write the project's name another way than the workspace, and the protocols
+%% of the file are recorded by the workspace's.
 -spec source_path(#code{}) -> file:filename() | undefined.
 source_path(#code{kind = native}) ->
     undefined;
 source_path(#code{kind = class, module = Module, file = File}) ->
     case beamtalk_reflection:source_file_bytes_from_beam(Module, File) of
         nil -> undefined;
-        Path -> beamtalk_native_text:to_native(Path)
+        Path -> beamtalk_repl_paths:project_file(beamtalk_native_text:to_native(Path))
     end.
 
 %% New dependencies are not on the code path yet.

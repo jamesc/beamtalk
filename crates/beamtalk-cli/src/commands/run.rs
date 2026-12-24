@@ -628,7 +628,7 @@ fn build_script_eval_cmd(
          ClassPid = beamtalk_class_registry:whereis_class('{class_name}'), \
          case ClassPid of \
              undefined -> \
-                 io:format(standard_error, \"Error: class '{class_name}' not found~n\", []), \
+                 beamtalk_script_harness:write_error(\"Error: class '{class_name}' not found~n\", []), \
                  halt(1); \
              _ -> \
                  {dispatch_call} \
