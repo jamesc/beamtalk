@@ -66,6 +66,7 @@ dispatch falls through to 'Class' instance methods via beamtalk_dispatch:lookup/
     instantiation_call_timeout/1,
     local_session_context/0,
     no_class_error/2,
+    raise_undefined_class/1,
     process_bound_selectors/1,
     raise_class_gone/2,
     raise_class_loading/3,
@@ -1101,18 +1102,39 @@ no_class_error(Name, Selector) ->
                 #{renamed_to => NewName}
             );
         _ ->
-            beamtalk_error:with_hint(Error, no_class_hint(Name))
+            beamtalk_error:with_hint(
+                Error,
+                no_class_hint(
+                    Name,
+                    <<"No class has this name: it was removed, or it is not loaded on this node">>
+                )
+            )
     end.
 
--spec no_class_hint(atom()) -> binary().
-no_class_hint(Name) ->
+-doc """
+Raise `class_not_found` for a class name that is written in the source and that no class has: at
+the REPL prompt, or as the filter of an `on:do:`. Compiled code calls this. The hint says how to
+define the class, or, when its module was refused at load, why.
+""".
+-spec raise_undefined_class(atom()) -> no_return().
+raise_undefined_class(Name) ->
+    Define = beamtalk_error:format_text("Define ~ts with: Object subclass: ~ts", [Name, Name]),
+    beamtalk_error:raise(
+        beamtalk_error:with_hint(
+            beamtalk_error:new(class_not_found, Name), no_class_hint(Name, Define)
+        )
+    ).
+
+%% `Otherwise`, unless the module of `Name` was refused at load.
+-spec no_class_hint(atom(), binary()) -> binary().
+no_class_hint(Name, Otherwise) ->
     case beamtalk_class_registry:pending_load_error(Name) of
         {ok, #beamtalk_error{kind = abi_mismatch, message = Message, hint = Hint}} ->
             beamtalk_error:format_text("Its module was refused at load. ~ts. ~ts", [
                 beamtalk_error:render_text(Message), beamtalk_error:render_text(Hint)
             ]);
         _ ->
-            <<"No class has this name: it was removed, or it is not loaded on this node">>
+            Otherwise
     end.
 
 -doc """

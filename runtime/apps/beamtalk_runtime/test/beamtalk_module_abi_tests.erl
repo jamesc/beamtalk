@@ -296,22 +296,36 @@ mixed_mode_test_() ->
         [
             {"a send to a class whose module was refused names the refusal and the remedy", fun() ->
                     Mod = 'bt@bt5950_refused',
-                    Hint = fun() ->
-                        #beamtalk_error{kind = class_not_found, hint = {beamtalk_string, Text}} =
-                            beamtalk_class_dispatch:no_class_error('BT5950Refused', foo),
-                        Text
+                    Send = fun() ->
+                        beamtalk_error:raise(
+                            beamtalk_class_dispatch:no_class_error('BT5950Refused', foo)
+                        )
                     end,
+                    %% The name typed at the prompt, or the filter of an `on:do:`.
+                    Typed = fun() ->
+                        beamtalk_class_dispatch:raise_undefined_class('BT5950Refused')
+                    end,
+                    HintHas = fun(Part, Raise) ->
+                        ?assertBtErrorHintContains(
+                            class_not_found, 'BT5950Refused', _, Part, Raise()
+                        )
+                    end,
+                    Define = <<"Define BT5950Refused with: Object subclass: BT5950Refused">>,
+                    HintHas(<<"it was removed, or it is not loaded">>, Send),
+                    HintHas(Define, Typed),
                     Old = subclass_binary(Mod, 'BT5950Refused', 'Object', ", module_abi => 6"),
                     ?assertMatch({error, on_load_failure}, load(Mod, Old)),
                     [
-                        ?assertNotEqual(nomatch, binary:match(Hint(), Part))
-                     || Part <- [<<"module_abi 6">>, <<"beamtalk clean --all">>]
+                        HintHas(Part, Raise)
+                     || Raise <- [Send, Typed],
+                        Part <- [<<"module_abi 6">>, <<"beamtalk clean --all">>]
                     ],
                     %% A load that is accepted ends it: the class is there, and a removal later is
                     %% not blamed on the refusal.
                     New = subclass_binary(Mod, 'BT5950Refused', 'Object', current_abi_entry()),
                     ?assertMatch({module, Mod}, load(Mod, New)),
-                    ?assertEqual(nomatch, binary:match(Hint(), <<"refused">>))
+                    HintHas(<<"it was removed, or it is not loaded">>, Send),
+                    HintHas(Define, Typed)
                 end},
             {"an old superclass is refused and never joins its new subclass's chain", fun() ->
                 Super = 'bt@bt5950_old_super',
