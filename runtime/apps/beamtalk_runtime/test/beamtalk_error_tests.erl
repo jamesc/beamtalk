@@ -773,10 +773,22 @@ removed_method_hint_test_() ->
 
 removed_class_hint_test() ->
     #{'Future' := Hint} = ?BT_REMOVED_CLASSES,
+    Format = fun() ->
+        beamtalk_error:format(beamtalk_class_dispatch:no_class_error('Future', new))
+    end,
     ?assertEqual(
-        <<"Class 'Future' not found (while resolving 'new')\nHint: ", Hint/binary>>,
-        beamtalk_error:format(beamtalk_error:new(class_not_found, 'Future', new, <<"other">>))
-    ).
+        <<"Class 'Future' not found (while resolving 'new')\nHint: ", Hint/binary>>, Format()
+    ),
+    %% A class of that name of the user's own, whose module was refused at load.
+    Refused = beamtalk_error:new(abi_mismatch, 'Future', undefined, <<"rebuild it">>),
+    beamtalk_class_registry:record_pending_load_error('Future', Refused),
+    try
+        Text = Format(),
+        ?assertNotEqual(nomatch, binary:match(Text, <<"rebuild it">>)),
+        ?assertEqual(nomatch, binary:match(Text, Hint))
+    after
+        beamtalk_class_registry:drain_pending_load_errors_by_names(['Future'])
+    end.
 
 %%% BT-7096: any String method sent to a Binary, not only `++`.
 string_method_on_a_binary_hint_test_() ->

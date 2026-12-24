@@ -1198,8 +1198,8 @@ raise_undefined_class(Name) ->
         )
     ).
 
-%% `Otherwise`, unless the module of `Name` was refused at load.
--spec no_class_hint(atom(), binary()) -> binary().
+%% `Otherwise`, unless the module of `Name` was refused at load, or a release removed the class.
+-spec no_class_hint(atom(), binary()) -> term().
 no_class_hint(Name, Otherwise) ->
     case beamtalk_class_registry:pending_load_error(Name) of
         {ok, #beamtalk_error{kind = abi_mismatch, message = Message, hint = Hint}} ->
@@ -1207,7 +1207,7 @@ no_class_hint(Name, Otherwise) ->
                 beamtalk_error:render_text(Message), beamtalk_error:render_text(Hint)
             ]);
         _ ->
-            Otherwise
+            beamtalk_error:removed_class_hint(Name, Otherwise)
     end.
 
 -doc """

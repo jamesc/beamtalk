@@ -82,7 +82,7 @@ pub fn find_package_root(start: &Utf8Path) -> Option<Utf8PathBuf> {
 ///
 /// A file target must be a `.bt` or `.erl` file. A directory target yields
 /// its `.bt` files (minus each package's type-only `stubs/`, ADR 0075) plus
-/// the package's `native/` `.erl` files.
+/// the `native/` `.erl` files of its package and of each package below it.
 ///
 /// # Errors
 ///
@@ -113,6 +113,15 @@ pub fn collect_lint_files(
                 Err(e) => warn!("failed to scan native directory: {e}"),
             }
         }
+        erl_files.extend(
+            FileWalker::lint_erl_files()
+                .walk(source_path)?
+                .into_iter()
+                .filter(|f| {
+                    nested_package_root(source_path, f)
+                        .is_some_and(|root| f.starts_with(root.join("native")))
+                }),
+        );
         // `stubs/` is excluded (ADR 0075): it's type-only and never
         // compiled, but this walk has no src/-only scoping to exclude it
         // implicitly the way `find_source_files` does, so a `declare
@@ -194,7 +203,8 @@ pub fn split_by_package(
 
 /// The nearest directory with a `beamtalk.toml` that holds `file` and lies
 /// below `source_path`, spelled as `file` is.
-fn nested_package_root<'a>(source_path: &Utf8Path, file: &'a Utf8Path) -> Option<&'a Utf8Path> {
+#[must_use]
+pub fn nested_package_root<'a>(source_path: &Utf8Path, file: &'a Utf8Path) -> Option<&'a Utf8Path> {
     file.ancestors()
         .skip(1)
         .take_while(|dir| *dir != source_path && dir.starts_with(source_path))
@@ -912,7 +922,19 @@ mod tests {
                 std::fs::write(dir.join(sub).join("b.bt"), "Object subclass: B\n").unwrap();
             }
             std::fs::write(dir.join("beamtalk.toml"), "[package]\nname = \"n\"\n").unwrap();
+            for sub in ["native", "native/include", "priv", "_build/deps/d/native"] {
+                std::fs::create_dir_all(dir.join(sub)).unwrap();
+                std::fs::write(dir.join(sub).join("n.erl"), "-module(n).\n").unwrap();
+            }
         }
+        let native = |path: &Utf8Path| collect_lint_files(path, path.as_str()).unwrap().1;
+        let nested_native = [
+            root.join("bench/node/deeper/native/n.erl"),
+            root.join("bench/node/native/n.erl"),
+        ];
+        assert_eq!(native(&root), nested_native);
+        assert_eq!(native(&root.join("bench")), nested_native);
+        assert_eq!(native(&root.join("bench/node")).len(), 2);
         let groups = |path: &Utf8Path| {
             let (files, _) = collect_lint_files(path, path.as_str()).unwrap();
             split_by_package(path, files)

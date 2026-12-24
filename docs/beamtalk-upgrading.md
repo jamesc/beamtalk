@@ -118,7 +118,7 @@ Write `uses: JsonMappable overriding: #(#asJson)`. The JSON stays as it was.
 
 ### "Float does not understand 'isNaN'"
 
-`isNaN`, `isInfinite` and `Float infinity` are removed, because a `Float` has neither value. Delete the call: `isNaN` and `isInfinite` always answered `false`. The build warns where it knows that the receiver is a `Float`; elsewhere the call is an error at run time. Do not use `isNil`, which the hint may suggest.
+`isNaN`, `isInfinite` and `Float infinity` are removed, because a `Float` has neither value. Delete the call: `isNaN` and `isInfinite` always answered `false`. The build warns where it knows that the receiver is a `Float`; elsewhere the call is an error at run time. Both messages say what to do.
 
 ### "`x` is assigned in a block passed to `ifTrue:` …"
 

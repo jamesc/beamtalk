@@ -57,7 +57,7 @@ pub fn run_lint(
     warnings_as_errors: bool,
 ) -> Result<()> {
     let source_path = Utf8PathBuf::from(path);
-    let (source_files, erl_files) = lint_pipeline::collect_lint_files(&source_path, path)?;
+    let (source_files, mut erl_files) = lint_pipeline::collect_lint_files(&source_path, path)?;
     // `all_diags` only contains `.bt` diagnostics, so `files_checked` must
     // count only `.bt` files to keep the ratio consistent.
     let bt_files_checked = source_files.len();
@@ -77,6 +77,7 @@ pub fn run_lint(
     }
 
     // Lint native .erl files.
+    erl_files.retain(|file| !is_lint_exempt(&exempt_dirs, file));
     gate.count_erlang(lint_erl_files(&erl_files, format)?);
 
     // Build and print diagnostic summary.
@@ -356,7 +357,7 @@ pub(crate) fn merge_dependency_infos(
 }
 
 /// [`merge_dependency_infos`] from the dependency checkouts already on disk.
-fn dependency_infos_on_disk(
+pub(crate) fn dependency_infos_on_disk(
     project_root: &Utf8Path,
 ) -> (
     Vec<beamtalk_package::ffi_type_registry::DependencyStubsDir>,
@@ -2151,10 +2152,15 @@ mod tests {
         let manifest = "[package]\nname = \"node\"\nversion = \"0.1.0\"\n";
         std::fs::write(nested.join("beamtalk.toml"), manifest).unwrap();
         assert!(run_lint(env, &path, OutputFormat::Text, true).is_err());
+        std::fs::create_dir(nested.join("native")).unwrap();
+        let erl = nested.join("native").join("n.erl");
+        std::fs::write(&erl, "-module(n).\n").unwrap();
+        run_lint(env, &path, OutputFormat::Text, false).expect_err("no `-moduledoc`");
 
         std::fs::write(Utf8Path::new(&path).join(LINT_EXEMPT_FILE), "bench/\n").unwrap();
         run_lint(env, &path, OutputFormat::Text, true).expect("the nested package is exempt");
         std::fs::remove_file(Utf8Path::new(&path).join(LINT_EXEMPT_FILE)).unwrap();
+        std::fs::remove_file(erl).unwrap();
 
         std::fs::write(
             nested.join("beamtalk.toml"),

@@ -331,7 +331,7 @@ fn read_port_within(child: &mut Child, cookie: &str, limit: Duration) -> Result<
                     info!("BEAM node bound to port {port}");
                     return Ok(port);
                 }
-                said.push(&line);
+                said.push(&line.replace(cookie, HIDDEN_COOKIE));
             }
             Err(RecvTimeoutError::Timeout) => break false,
             Err(RecvTimeoutError::Disconnected) => break true,
@@ -349,7 +349,7 @@ fn read_port_within(child: &mut Child, cookie: &str, limit: Duration) -> Result<
         while let Some(left) = deadline.checked_duration_since(Instant::now())
             && let Ok(line) = lines.recv_timeout(left)
         {
-            stderr_said.push(&line);
+            stderr_said.push(&line.replace(cookie, HIDDEN_COOKIE));
         }
     }
     let what = if ended {
@@ -369,9 +369,12 @@ fn read_port_within(child: &mut Child, cookie: &str, limit: Duration) -> Result<
         format!("was not ready after {} seconds", limit.as_secs())
     };
     let said: Vec<String> = said.0.into_iter().chain(stderr_said.0).collect();
-    let said = said.join("\n").replace(cookie, "<cookie>");
-    Err(miette!("The BEAM node {what}.\n{said}"))
+    Err(miette!("The BEAM node {what}.\n{}", said.join("\n")))
 }
+
+/// Stands for the cookie in an error message. Put in before a line is cut, so that no
+/// part of the cookie is left.
+const HIDDEN_COOKIE: &str = "<cookie>";
 
 /// The end of a program's output, short enough for an error message.
 #[derive(Default)]
@@ -550,6 +553,9 @@ mod tests {
              register/listen error: econnrefused, <cookie>"
         );
         assert!(error_of("kill -TERM $$").contains("signal: 15"));
+        // The cookie lies across the place where a long line is cut.
+        let cut = error_of("printf '%0297dc00kie' 0");
+        assert!(!cut.contains("c00"), "{cut}");
 
         let long = error_of(
             "i=0; while [ $i -lt 99 ]; do echo \"line $i\"; i=$((i+1)); done; printf '%0999d' 0 >&2",

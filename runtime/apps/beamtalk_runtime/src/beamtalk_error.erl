@@ -58,6 +58,7 @@ See docs/internal/design-self-as-object.md Section 3.8 for error taxonomy.
     format_reason/2,
     is_does_not_understand/1,
     removed_method_hint/3,
+    removed_class_hint/2,
     is_unknown_field/1,
     start_reason_hint/1,
     tag_start_failure/1
@@ -294,12 +295,6 @@ Example:
 format(#beamtalk_error{kind = does_not_understand} = Error) ->
     Enriched = maybe_enrich_dnu_hint(Error),
     format_parts(Enriched#beamtalk_error.message, Enriched#beamtalk_error.hint);
-format(#beamtalk_error{kind = class_not_found, class = Class, message = Message}) when
-    is_map_key(Class, ?BT_REMOVED_CLASSES)
-->
-    format_parts(
-        Message, beamtalk_primitive:string_from_binary(maps:get(Class, ?BT_REMOVED_CLASSES))
-    );
 format(#beamtalk_error{message = Message, hint = Hint, details = #{signal_reason := Reason}}) ->
     %% BT-4159: `signal:reason:` — show the reason in uncaught reports.
     <<(format_parts(Message, Hint))/binary, "\nReason: ", (format_reason_term(Reason))/binary>>;
@@ -985,6 +980,18 @@ compiler reads too; `Default` for any other method.
 removed_method_hint(Class, Selector, Default) ->
     case ?BT_REMOVED_METHODS of
         #{{Class, Selector} := Hint} -> beamtalk_primitive:string_from_binary(Hint);
+        #{} -> Default
+    end.
+
+-doc """
+The hint for a class that a release removed; `Default` for any other name. For
+where the generic hint would stand: a class of that name of the user's own that
+was renamed or refused at load has a better one.
+""".
+-spec removed_class_hint(atom(), term()) -> term().
+removed_class_hint(Class, Default) ->
+    case ?BT_REMOVED_CLASSES of
+        #{Class := Hint} -> beamtalk_primitive:string_from_binary(Hint);
         #{} -> Default
     end.
 
