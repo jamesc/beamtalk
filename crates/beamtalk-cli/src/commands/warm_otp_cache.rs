@@ -72,7 +72,8 @@ pub fn run() -> Result<()> {
             registry.module_count(),
             registry.function_count()
         );
-    } else {
+    }
+    if !specs.failures.is_empty() {
         outln!(
             "OTP type-spec cache not warmed: {}",
             specs.failures.join("; ")

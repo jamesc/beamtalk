@@ -1072,6 +1072,10 @@ fn read_specs_protocol(
     stdout: std::process::ChildStdout,
     stderr: std::process::ChildStderr,
 ) -> Result<Vec<(String, String)>> {
+    /// How much of the worker's stderr an error quotes: the cause is at the
+    /// end, after a warning for each module it could not read.
+    const STDERR_TAIL_LINES: usize = 20;
+
     // Read stderr in background to avoid deadlock
     let stderr_thread = thread::spawn(move || {
         let reader = BufReader::new(stderr);
@@ -1112,7 +1116,7 @@ fn read_specs_protocol(
     if !complete {
         return Err(miette::miette!(
             "the Erlang process that reads the types stopped before it was done: {}",
-            messages.join("\n")
+            messages[messages.len().saturating_sub(STDERR_TAIL_LINES)..].join("\n")
         ));
     }
 
@@ -1761,7 +1765,7 @@ pub fn is_own_native_ebin(dir: &Utf8Path) -> bool {
 }
 
 /// The types of the Erlang functions a check can see, and which ones it cannot.
-#[derive(Debug, Default)]
+#[derive(Debug, Clone, Default)]
 pub struct ExtractedTypeSpecs {
     /// `None` when no module was read.
     pub registry: Option<NativeTypeRegistry>,

@@ -534,19 +534,22 @@ impl Backend {
             .extend(pending.iter().cloned());
 
         #[cfg(test)]
-        let outcome_override = *self.type_cache_outcome.lock_recover();
+        let outcome_override = self.type_cache_outcome.lock_recover().clone();
         #[cfg(not(test))]
-        let outcome_override: Option<bool> = None;
+        let outcome_override: Option<beamtalk_core::ffi_type_specs::ExtractedTypeSpecs> = None;
 
         let pending_owned = pending.clone();
         let Ok(RootTypes {
             registry,
+            incomplete,
             known_erlang_modules,
             test_helpers,
             extracted,
             failures,
-        }) = tokio::task::spawn_blocking(move || RootTypes::of(&pending_owned, outcome_override))
-            .await
+        }) = tokio::task::spawn_blocking(move || {
+            RootTypes::of(&pending_owned, outcome_override.as_ref())
+        })
+        .await
         else {
             tracing::warn!(
                 roots = ?pending,
@@ -564,8 +567,12 @@ impl Backend {
         }
         let (registry, known_erlang_modules) = {
             let mut cache = self.type_cache.lock_recover();
+            for root in &extracted {
+                cache.incomplete.remove(root);
+            }
             cache.roots.extend(extracted);
             cache.registry.merge(registry);
+            cache.incomplete.extend(incomplete);
             if known_erlang_modules.check_enabled() && !cache.known_erlang_modules.check_enabled() {
                 // An earlier probe failed (e.g. `erl` was not on PATH yet);
                 // this root's succeeded, so let it re-enable the check.
@@ -575,7 +582,7 @@ impl Backend {
             } else {
                 cache.known_erlang_modules.extend(&known_erlang_modules);
             }
-            (cache.registry.clone(), cache.known_erlang_modules.clone())
+            (cache.all_types(), cache.known_erlang_modules.clone())
         };
 
         if registry.module_count() > 0 {
@@ -1508,7 +1515,13 @@ impl Backend {
 
 /// What a type-cache load reads for the package roots it walks.
 struct RootTypes {
+    /// The types of the `extracted` roots.
     registry: beamtalk_core::semantic_analysis::type_checker::NativeTypeRegistry,
+    /// What could be read of each other root.
+    incomplete: Vec<(
+        PathBuf,
+        beamtalk_core::semantic_analysis::type_checker::NativeTypeRegistry,
+    )>,
     known_erlang_modules: beamtalk_core::ffi_type_specs::KnownErlangModules,
     /// Each root's `native/test/` helper modules.
     test_helpers: Vec<(Utf8PathBuf, HashSet<String>)>,
@@ -1519,10 +1532,14 @@ struct RootTypes {
 }
 
 impl RootTypes {
-    fn of(roots: &[PathBuf], outcome_override: Option<bool>) -> Self {
+    fn of(
+        roots: &[PathBuf],
+        outcome_override: Option<&beamtalk_core::ffi_type_specs::ExtractedTypeSpecs>,
+    ) -> Self {
         use beamtalk_core::semantic_analysis::type_checker::NativeTypeRegistry;
 
         let mut registry = NativeTypeRegistry::new();
+        let mut incomplete = Vec::new();
         let mut known_erlang_modules = beamtalk_core::ffi_type_specs::KnownErlangModules::default();
         // BT-5251: per-root `native/test/` helpers, for test files only
         // (loaded once per session, like the set above: helpers added
@@ -1538,11 +1555,12 @@ impl RootTypes {
                 continue;
             };
             let resolved = root_type_registry(&root, outcome_override);
+            let root_registry = resolved.registry.unwrap_or_default();
             if resolved.failures.is_empty() {
                 extracted.push(root_path.clone());
-            }
-            if let Some(root_registry) = resolved.registry {
                 registry.merge(root_registry);
+            } else {
+                incomplete.push((root_path.clone(), root_registry));
             }
             failures.extend(resolved.failures);
             // BT-4022: project-known Erlang modules for the
@@ -1559,6 +1577,7 @@ impl RootTypes {
         }
         RootTypes {
             registry,
+            incomplete,
             known_erlang_modules,
             test_helpers,
             extracted,
@@ -1575,24 +1594,13 @@ impl RootTypes {
 /// `outcome_override` is the test hook standing in for extraction.
 fn root_type_registry(
     root: &Utf8PathBuf,
-    outcome_override: Option<bool>,
+    outcome_override: Option<&beamtalk_core::ffi_type_specs::ExtractedTypeSpecs>,
 ) -> beamtalk_package::ffi_type_registry::ResolvedTypeRegistry {
-    use beamtalk_core::ffi_type_specs::ExtractedTypeSpecs;
-    use beamtalk_core::semantic_analysis::type_checker::NativeTypeRegistry;
-
-    let extracted = match outcome_override {
-        Some(true) => ExtractedTypeSpecs {
-            registry: Some(NativeTypeRegistry::new()),
-            failures: Vec::new(),
-        },
-        Some(false) => ExtractedTypeSpecs {
-            registry: None,
-            failures: vec!["Erlang/OTP: test".to_string()],
-        },
-        None => beamtalk_package::native_type_specs::extract_project_type_specs(
+    let extracted = outcome_override.cloned().unwrap_or_else(|| {
+        beamtalk_package::native_type_specs::extract_project_type_specs(
             &beamtalk_core::build_layout::BuildLayout::new(root),
-        ),
-    };
+        )
+    });
     let dependency_stubs =
         beamtalk_package::dependency_classes::dependency_layout(root).stub_dirs();
     beamtalk_package::ffi_type_registry::resolve_package_type_registry(

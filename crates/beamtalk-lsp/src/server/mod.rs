@@ -14,7 +14,7 @@
 //! reload listener, flush listener, command, config, hover, and conversion
 //! helpers each have their own submodule.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex, RwLock};
 
@@ -311,12 +311,10 @@ pub struct Backend {
     /// in order, so tests can assert each root is extracted once.
     #[cfg(test)]
     type_cache_extractions: Mutex<Vec<PathBuf>>,
-    /// Test seam (BT-4383): when set, overrides whether `load_type_cache`'s
-    /// per-root `extract_type_specs` call succeeds (`true`: an empty
-    /// registry; `false`: `None`, as with an uncompiled runtime), so tests
-    /// don't depend on the machine's OTP type data.
+    /// Test seam (BT-4383): when set, what `load_type_cache` reads for every
+    /// root, so tests don't depend on the machine's OTP type data.
     #[cfg(test)]
-    type_cache_outcome: Mutex<Option<bool>>,
+    type_cache_outcome: Mutex<Option<beamtalk_core::ffi_type_specs::ExtractedTypeSpecs>>,
     /// Cached OTP lib directory (e.g., `/usr/lib/erlang/lib`); resolved once at startup.
     otp_lib_dir: Mutex<Option<PathBuf>>,
     /// ADR 0082 Phase 3: lazy-attached WebSocket client to the
@@ -361,13 +359,29 @@ pub struct Backend {
 /// alone and merged in — earlier-loaded roots win a module collision.
 #[derive(Default)]
 pub(in crate::server) struct LoadedTypeCache {
-    /// Roots whose type cache has been extracted and merged.
+    /// Roots whose types were all read and merged into `registry`.
     roots: HashSet<PathBuf>,
     registry: beamtalk_core::semantic_analysis::type_checker::NativeTypeRegistry,
+    /// What could be read of each root that is read again on the next load.
+    /// Not in `registry`, whose entries win over later ones: a module of which
+    /// only the project's stubs are known would hide the module read in full.
+    incomplete:
+        BTreeMap<PathBuf, beamtalk_core::semantic_analysis::type_checker::NativeTypeRegistry>,
     known_erlang_modules: beamtalk_core::ffi_type_specs::KnownErlangModules,
     /// What the user was told about missing types, so that a retry that fails
     /// in the same way is silent.
     announced: HashSet<String>,
+}
+
+impl LoadedTypeCache {
+    /// Every type read so far; a root read in full wins over the incomplete ones.
+    fn all_types(&self) -> beamtalk_core::semantic_analysis::type_checker::NativeTypeRegistry {
+        let mut all = self.registry.clone();
+        for incomplete in self.incomplete.values() {
+            all.merge(incomplete.clone());
+        }
+        all
+    }
 }
 
 #[tower_lsp::async_trait]
