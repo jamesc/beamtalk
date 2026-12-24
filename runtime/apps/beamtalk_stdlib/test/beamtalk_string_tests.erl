@@ -1074,3 +1074,109 @@ bpg_rand_byte() ->
         2 -> 128 + rand:uniform(128) - 1;
         _ -> rand:uniform(127) - 1
     end.
+
+%%% ============================================================================
+%%% as_integer/1,2 and as_float/1 (BT-7102)
+%%% ============================================================================
+
+as_float_reads_every_decimal_number_test_() ->
+    [
+        ?_assert(Expected =:= beamtalk_string:as_float(string(Text)))
+     || {Text, Expected} <- [
+            {~"3.14", 3.14},
+            {~"123", 123.0},
+            {~"1e3", 1000.0},
+            {~"-7", -7.0},
+            {~"+7", 7.0},
+            {~"1.5E-1", 0.15},
+            {~"25e+2", 2500.0},
+            {~"007", 7.0},
+            {~"0", +0.0},
+            {~"-0", -0.0},
+            {~"1e-999", +0.0}
+        ]
+    ].
+
+%% `binary_to_float/1` alone reads the last two.
+as_float_rejects_other_text_test_() ->
+    [
+        ?_test(
+            ?assertBtError(parse_error, 'String', asFloat, beamtalk_string:as_float(string(Text)))
+        )
+     || Text <- [
+            ~"",
+            ~" ",
+            ~" 1.0",
+            ~"1.0 ",
+            ~"12a",
+            ~"1.",
+            ~".5",
+            ~"+",
+            ~"--1",
+            ~"1e",
+            ~"1e+",
+            ~"1.0.0",
+            ~"1_000",
+            ~"16rFF",
+            <<"१"/utf8>>,
+            ~"1,5",
+            <<"1.0", 0, "junk">>
+        ]
+    ].
+
+as_float_out_of_range_says_so_test() ->
+    #beamtalk_error{kind = Kind, hint = Hint} =
+        raised(fun() -> beamtalk_string:as_float(string(~"1e999")) end),
+    ?assertEqual(
+        {parse_error, string(~"The number is outside the range of a Float")}, {Kind, Hint}
+    ).
+
+as_integer_test_() ->
+    [
+        ?_assertEqual(42, beamtalk_string:as_integer(string(~"42"))),
+        ?_assertEqual(-42, beamtalk_string:as_integer(string(~"-42"))),
+        ?_assertEqual(255, beamtalk_string:as_integer(string(~"fF"), 16))
+    ] ++
+        [
+            ?_test(
+                ?assertBtError(
+                    parse_error, 'String', asInteger, beamtalk_string:as_integer(string(Text))
+                )
+            )
+         || Text <- [~"", ~" 1", ~"1.0", ~"12a", ~"1e3"]
+        ] ++
+        [
+            ?_test(
+                ?assertBtError(
+                    Kind,
+                    'String',
+                    'asIntegerRadix:',
+                    beamtalk_string:as_integer(string(Text), Base)
+                )
+            )
+         || {Kind, Text, Base} <- [
+                {parse_error, ~"2", 2},
+                {parse_error, ~"", 10},
+                {invalid_argument, ~"1", 1},
+                {invalid_argument, ~"1", 37}
+            ]
+        ].
+
+%% The message names the text, and a long text does not flood it.
+conversion_error_names_a_bounded_text_test() ->
+    #beamtalk_error{message = Short} =
+        raised(fun() -> beamtalk_string:as_integer(string(~"12a")) end),
+    ?assertEqual(string(~"Cannot read \"12a\" as an Integer"), Short),
+    Long = binary:copy(~"x", 100000),
+    #beamtalk_error{message = {beamtalk_string, Cut}} =
+        raised(fun() -> beamtalk_string:as_float(string(Long)) end),
+    ?assert(byte_size(Cut) < 200).
+
+string(Text) -> beamtalk_primitive:string_from_binary(Text).
+
+raised(Fun) ->
+    try Fun() of
+        Value -> error({no_error, Value})
+    catch
+        error:#{error := Error} -> Error
+    end.
