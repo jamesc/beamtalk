@@ -62,6 +62,7 @@ use camino::{Utf8Path, Utf8PathBuf};
 use miette::{Context, IntoDiagnostic, Result};
 use std::collections::BTreeMap;
 use std::fs;
+use std::sync::Arc;
 use tracing::{info, instrument};
 
 // ──────────────────────────────────────────────────────────────────────────
@@ -208,16 +209,17 @@ fn has_bunit_tests(content: &str) -> bool {
 // File discovery
 // ──────────────────────────────────────────────────────────────────────────
 
-/// Find all `.md` files (`.bt` for doc comments) under `path` (file or directory, non-recursive walk).
+/// Find the pages under `path`: `.md` files directly inside a directory, or for
+/// doc comments every `.bt` file below it, as a package's `src` nests them.
 ///
-/// If `path` is a single such file, returns just that file.
-/// If `path` is a directory, returns all such files directly inside it (sorted).
+/// If `path` is a single such file, returns just that file. Sorted.
 fn find_page_files(path: &Utf8Path, source: doc_blocks::Source) -> Result<Vec<Utf8PathBuf>> {
-    let ext = match source {
-        doc_blocks::Source::Markdown => "md",
-        doc_blocks::Source::DocComments => "bt",
-    };
-    util::find_files(path, &[ext])
+    match source {
+        doc_blocks::Source::Markdown => util::find_files(path, &["md"]),
+        doc_blocks::Source::DocComments => beamtalk_core::file_walker::FileWalker::new()
+            .extensions(&["bt"])
+            .walk(path),
+    }
 }
 
 // ──────────────────────────────────────────────────────────────────────────
@@ -238,6 +240,8 @@ struct Page {
     plan: PagePlan,
     /// Absolute `.bt` files to load into the page's session before its units.
     loads: Vec<Utf8PathBuf>,
+    /// Doc comments only: the built package the file belongs to.
+    package: Option<Arc<doc_repl::DocPackage>>,
 }
 
 /// Plan every page: read it, sort its blocks, resolve and stage its fixtures.
@@ -264,6 +268,7 @@ fn plan_pages(
                 md: md_file.clone(),
                 plan,
                 loads: doc_fixtures.to_vec(),
+                package: None,
             });
             continue;
         }
@@ -318,6 +323,7 @@ fn plan_pages(
             md: md_file.clone(),
             plan,
             loads,
+            package: None,
         });
     }
 
@@ -554,10 +560,13 @@ pub fn run_tests(
         .wrap_err("Failed to create staging directory")?;
 
     let (pages, bunit_fixtures) = plan_pages(&md_files, &stage_dir, source, &doc_fixtures)?;
-    let pages: Vec<Page> = pages
+    let mut pages: Vec<Page> = pages
         .into_iter()
         .filter(|p| p.plan.run_blocks + p.plan.not_run.len() + p.plan.unasserted > 0)
         .collect();
+    if source == doc_blocks::Source::DocComments {
+        build_page_packages(env, &mut pages)?;
+    }
 
     let mut problems: Vec<String> = Vec::new();
     let mut failed_units = 0usize;
@@ -641,7 +650,7 @@ enum PageOutcome {
 /// of its own (fresh bindings), with the page's fixtures loaded first.
 fn run_page(env: &Env, page: &Page) -> PageOutcome {
     let attempt = || -> Result<doc_repl::UnitResults> {
-        let node = doc_repl::DocNode::start(env)?;
+        let node = doc_repl::DocNode::start(env, page.package.as_deref())?;
         let mut total = doc_repl::UnitResults::default();
         for group in page.plan.groups.iter().filter(|g| !g.is_empty()) {
             let mut client = node.session()?;
@@ -676,6 +685,42 @@ fn find_doc_fixtures(dir: &Utf8Path) -> Result<Vec<Utf8PathBuf>> {
                 .wrap_err_with(|| format!("Failed to canonicalise fixture '{f}'"))
         })
         .collect()
+}
+
+/// Compile the package (and dependencies) of every page that has an example to
+/// run, as `beamtalk test` does, and give the page its classes. A file under no
+/// `beamtalk.toml` (the standard library's) keeps to the fixtures.
+fn build_page_packages(env: &Env, pages: &mut [Page]) -> Result<()> {
+    let mut built: BTreeMap<Utf8PathBuf, Arc<doc_repl::DocPackage>> = BTreeMap::new();
+    for page in pages {
+        if page.plan.groups.iter().all(Vec::is_empty) {
+            continue;
+        }
+        let Some(root) = super::test::canonical_package_root(&page.md) else {
+            continue;
+        };
+        let package = if let Some(package) = built.get(&root) {
+            Arc::clone(package)
+        } else {
+            let manifest = beamtalk_package::manifest::find_manifest(&root)
+                .map_err(|e| super::deps::toolchain::explain_manifest_error(env, &root, e))?;
+            let Some(manifest) = manifest else { continue };
+            super::build::build_for_tests(
+                env,
+                root.as_str(),
+                &beamtalk_core::CompilerOptions::default(),
+            )
+            .wrap_err_with(|| format!("Failed to build package '{}'", manifest.name))?;
+            let package = Arc::new(doc_repl::DocPackage {
+                name: manifest.name,
+                built: super::test::BuiltPackage::read(&root)?,
+            });
+            built.insert(root, Arc::clone(&package));
+            package
+        };
+        page.package = Some(package);
+    }
+    Ok(())
 }
 
 /// Run `pages` on up to four threads at once, answering outcomes in page order.
@@ -889,6 +934,7 @@ mod tests {
                 ..PagePlan::default()
             },
             loads: Vec::new(),
+            package: None,
         }
     }
 

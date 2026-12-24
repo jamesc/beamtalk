@@ -1554,6 +1554,8 @@ the builtins table) but stay in the source, so editing a marker changes neither 
 
 Run both and commit both files.
 
+`just test-example-docs` runs the `///` examples of every package under `examples/` the same way, with the package built and its classes loaded (BT-7040). It runs nightly only (`nightly.yml`, job `eunit-one-node`), not on pull requests.
+
 ## CI Pipeline
 
 The [CI workflow](../../.github/workflows/ci.yml) runs on every PR:

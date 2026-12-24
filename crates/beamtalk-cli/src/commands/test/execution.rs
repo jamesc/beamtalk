@@ -15,6 +15,7 @@ use super::{TestPipeline, util};
 use beamtalk_cli::env::Env;
 use beamtalk_codegen::core_erlang::escape_atom_chars;
 use beamtalk_process::errln;
+use camino::Utf8Path;
 use miette::{Context, IntoDiagnostic, Result};
 use std::fs;
 use tracing::{debug, info, warn};
@@ -156,6 +157,18 @@ fn build_load_command(pipeline: &TestPipeline) -> Result<String> {
                 .map(|t| t.test_class.module_name.as_str()),
         );
 
+    load_modules_fragment(
+        &pipeline.build_dir.join("bunit_load_modules.terms"),
+        modules,
+    )
+}
+
+/// Write `modules`, in load order, to `list_path` and return the `-eval`
+/// fragment that loads them; empty for no modules.
+pub(crate) fn load_modules_fragment<'a>(
+    list_path: &Utf8Path,
+    modules: impl IntoIterator<Item = &'a str>,
+) -> Result<String> {
     // escape_atom_chars mirrors the Core Erlang codegen path (leaf::atom):
     // module names can contain characters (e.g. `'`, `\`) that would
     // otherwise break the quoted-atom terms below and fail `file:consult/1`.
@@ -170,10 +183,9 @@ fn build_load_command(pipeline: &TestPipeline) -> Result<String> {
         return Ok(String::new());
     }
 
-    let list_path = pipeline.build_dir.join("bunit_load_modules.terms");
-    fs::write(&list_path, contents)
+    fs::write(list_path, contents)
         .into_diagnostic()
-        .wrap_err("Failed to write BUnit module load list")?;
+        .wrap_err("Failed to write the module load list")?;
     let list_path_str = util::to_forward_slash(list_path.as_str());
 
     Ok(format!(

@@ -8,7 +8,7 @@
 /// ```beamtalk
 /// rows := #(#("Alice", "30"), #("Bob", "25")).
 /// HtmlExporter new export: rows
-/// // => "<table>\n<tr><td>Alice</td><td>30</td></tr>\n...\n</table>\n"
+/// // => "<table>\n<tr><td>Alice</td><td>30</td></tr>\n<tr><td>Bob</td><td>25</td></tr>\n</table>\n"
 /// ```
 DataExporter subclass: HtmlExporter
 
