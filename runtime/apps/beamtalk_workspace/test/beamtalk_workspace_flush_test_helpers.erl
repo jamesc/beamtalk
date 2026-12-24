@@ -18,6 +18,7 @@ The fixture and the edits that `beamtalk_workspace_flush_renamed_edits_tests` an
     in_steps/0,
     load/2,
     methods/2,
+    rename_class/2,
     pending_seqs/0,
     revert/3,
     save/4,
@@ -131,18 +132,22 @@ text(Class, Side, Methods) ->
 side_prefix(class) -> "class ";
 side_prefix(instance) -> "".
 
+%% The edits call what `>>`, `removeSelector:` and `renameSelector:to:` run, as compiling and
+%% loading a module for each expression took most of their time. The expressions themselves
+%% are `beamtalk_workspace_flush_edits_tests`' and `tests/repl-protocol`'s.
 step(Class, Side, {save, Selector}, Value) ->
     save(Class, Side, atom_to_list(Selector), integer_to_list(Value));
 step(Class, Side, {remove, Selector}, _Value) ->
-    eval([receiver(Class, Side), " removeSelector: #", atom_to_list(Selector)]);
+    beamtalk_class_refactor:classRemoveSelector(class_object(Class, Side), Selector);
 step(Class, Side, {rename, Old, New}, _Value) ->
-    eval([
-        receiver(Class, Side),
-        [" renameSelector: #", atom_to_list(Old), " to: #", atom_to_list(New)]
-    ]).
+    beamtalk_selector_refactor:classRenameSelector(class_object(Class, Side), Old, New).
 
 save(Class, Side, Selector, Body) ->
-    eval([receiver(Class, Side), " >> ", Selector, " => ", Body]).
+    beamtalk_class_refactor:classCompileSource(
+        class_object(Class, Side),
+        list_to_atom(Selector),
+        list_to_binary([Selector, " => ", Body])
+    ).
 
 undo(Class, Selector, Side) ->
     {ok, _} = revert(Class, Selector, Side).
@@ -152,8 +157,11 @@ revert(Class, Selector, Side) ->
         list_to_binary(Class), atom_to_binary(Selector), atom_to_binary(Side)
     ).
 
-receiver(Class, instance) -> Class;
-receiver(Class, class) -> Class ++ " class".
+rename_class(Class, New) ->
+    beamtalk_class_refactor:classRenameTo(class_object(Class, instance), list_to_atom(New)).
+
+class_object(Class, instance) -> beamtalk_class_object:new(list_to_atom(Class));
+class_object(Class, class) -> beamtalk_class_object:new_meta(list_to_atom(Class)).
 
 eval(Expression) ->
     {ok, Value, _, _, _} = beamtalk_repl_eval:do_eval(
