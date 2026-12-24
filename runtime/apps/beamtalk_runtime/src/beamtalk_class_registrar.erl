@@ -149,8 +149,9 @@ update(ClassName, ClassInfo) ->
     {ok, class_name() | [atom()]} | {error, term()}.
 define(Operation, ClassName, ClassInfo) ->
     %% ADR 0153 Phase 3: a module with a different `module_abi` is refused before
-    %% anything is changed.
-    case beamtalk_module_abi:check_class_info_abi(ClassName, ClassInfo) of
+    %% anything is changed, and so is a stdlib module that replaces a method compiled
+    %% code stands in for (BT-7071).
+    case check_loadable(ClassName, ClassInfo) of
         ok ->
             Module = maps:get(module, ClassInfo, ClassName),
             case beamtalk_code_switch:registering(Module) of
@@ -161,6 +162,13 @@ define(Operation, ClassName, ClassInfo) ->
             end;
         {error, _} = Refused ->
             Refused
+    end.
+
+-spec check_loadable(class_name(), map()) -> ok | {error, #beamtalk_error{}}.
+check_loadable(ClassName, ClassInfo) ->
+    case beamtalk_module_abi:check_class_info_abi(ClassName, ClassInfo) of
+        ok -> beamtalk_inlined_method:check_load(ClassName, ClassInfo);
+        {error, _} = Refused -> Refused
     end.
 
 -spec define_accepted(register | create | update, class_name(), map()) ->

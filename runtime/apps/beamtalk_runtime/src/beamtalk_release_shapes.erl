@@ -251,7 +251,9 @@ write_shapes_json(RuntimeLibDirs, EmitLibDirs, OutPath, ReleaseVsnBin) when
             Doc = #{
                 <<"schema">> => 1,
                 <<"release_version">> => ReleaseVsnBin,
-                <<"shapes">> => Shapes
+                <<"shapes">> => Shapes,
+                %% BT-7071: what an upgrade cannot load into a running node.
+                <<"inlined_methods">> => beamtalk_inlined_method:fingerprints()
             },
             file:write_file(OutPath, json:encode(Doc));
         {error, _} = Err ->
