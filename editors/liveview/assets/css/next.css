@@ -309,7 +309,8 @@ a.slot:hover { background: var(--side); }
 
 /* A finger needs more room than a mouse, also in a wide window */
 @media (max-width: 900px), (pointer: coarse) {
-  .btn, .link, .sel, .item, .slot, .hit, .change .name { min-height: 44px; }
+  .btn, .link, .sel, .item, .slot, .hit, .change .name, .dialog input { min-height: 44px; }
+  .work .icon::after, .round::after { inset: -10px; }
   .field, .proc { min-height: 40px; }
   .tab, .fold, .file, .def summary, .seg button { min-height: 36px; }
   .file input { width: 20px; height: 20px; }
@@ -329,7 +330,6 @@ a.slot:hover { background: var(--side); }
   .work.folded { height: auto; }
   .work.folded .work-bar { flex-direction: row; padding: 0 12px; }
   .work-bar { min-height: 40px; }
-  .work .icon::after, .round::after { inset: -10px; }
   .work.folded .fold { writing-mode: horizontal-tb; }
   .work-bar .last { display: block; }
   .work-form .cm-scroller { max-height: 20dvh; font-size: 16px; }
