@@ -4283,6 +4283,13 @@ The unary `[...] whileTrue` / `[...] whileFalse` is the keyword loop with an emp
 
 A loop condition may also be held in a variable (`more := [queue hasNext]. more whileTrue: [...]`). The receiver of `whileTrue:` / `whileFalse:` is evaluated once and the block it answers runs on every turn; so is an argument that is not a block literal. A stored block keeps the values its locals had when it was created, so it never sees a local that the loop body assigns: in `c := [x < 3]. c whileTrue: [x := x + 1]` the condition is always `true`. The compiler warns about this shape; write such a condition inline, `[x < 3] whileTrue: [x := x + 1]` ([BT-6751](https://linear.app/beamtalk/issue/BT-6751)).
 
+A condition must answer `true` or `false`. A loop, or a method of `List`, `Array`, `String` or `Stream` that tests its block's answer (`select:`, `detect:`, `sort:` and the like), raises a `type_error` that names the message and the value for any other answer ([BT-7072](https://linear.app/beamtalk/issue/BT-7072)). A conditional sends its message to the value instead, so `5 ifTrue: [...]` is a `does_not_understand`, and so is the condition of a collection method written with one, such as `Set select:`. A block that assigns a captured variable runs in a loop at the call site, so there every collection raises the `type_error`.
+
+```beamtalk
+#(1, 2) select: [:x | x + 1]
+// => ERROR: The condition of 'select:' must answer true or false, got 2 (Integer)
+```
+
 A `repeat` sent to a block literal is the loop `[true] whileTrue: [...]` ([BT-4589](https://linear.app/beamtalk/issue/BT-4589)), so its receiver is a loop body: the locals and REPL bindings it writes are carried from one iteration to the next, and are visible after a `^` ends the loop. An error that ends it follows the protected-region rule like any other loop.
 
 The type checker types `repeat`, `[true] whileTrue: [...]` and `[false] whileFalse: [...]` as `Never` ([BT-6660](https://linear.app/beamtalk/issue/BT-6660)): such a loop never answers, and is left only by a `^` or an exception. A method declared `-> Integer` may therefore end in `[... ifTrue: [^n]] repeat`.

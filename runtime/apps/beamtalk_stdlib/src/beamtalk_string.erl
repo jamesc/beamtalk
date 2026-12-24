@@ -468,7 +468,7 @@ collect(Str, _) ->
 -spec select(t(), function()) -> t().
 select({beamtalk_string, _} = Str, Block) when is_function(Block, 1) ->
     Graphemes = as_list(Str),
-    Selected = lists:filter(Block, Graphemes),
+    Selected = beamtalk_condition:filter(Block, Graphemes, 'String', 'select:'),
     beamtalk_primitive:string_from_binary(
         iolist_to_binary([join_element(E, 'select:') || E <- Selected])
     );
@@ -479,7 +479,7 @@ select(Str, _) ->
 -spec reject(t(), function()) -> t().
 reject({beamtalk_string, _} = Str, Block) when is_function(Block, 1) ->
     Graphemes = as_list(Str),
-    Kept = lists:filter(fun(G) -> not Block(G) end, Graphemes),
+    Kept = beamtalk_condition:reject(Block, Graphemes, 'String', 'reject:'),
     beamtalk_primitive:string_from_binary(
         iolist_to_binary([join_element(E, 'reject:') || E <- Kept])
     );

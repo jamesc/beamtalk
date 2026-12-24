@@ -3787,7 +3787,7 @@ method_input(Class, Selector, NewBody, OldBody, File, Start, End) ->
     }.
 
 %% A flushable `'remove-method'` entry (ADR 0112), shaped like
-%% `beamtalk_repl_loader:do_emit_remove_change_entry/5` +
+%% `beamtalk_repl_loader:emit_remove_change_entry/6` +
 %% `resolve_removal_span_entry/6` actually build: `side` explicit, a resolved
 %% `span`/`prev_source` against the on-disk body it would excise (the
 %% loader's job, not flush's), and no `source` (a removal has no new body to splice in).

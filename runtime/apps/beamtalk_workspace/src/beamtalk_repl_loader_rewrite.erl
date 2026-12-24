@@ -247,7 +247,7 @@ to design.
 ## What this function does NOT do
 
 No ChangeLog entry (see `emit_rewrite_change_entry/2`, a separate best-effort
-call mirroring `emit_remove_change_entry/5`'s placement after `remove_method/3`)
+call mirroring `emit_remove_change_entry/6`'s placement after `remove_method/3`)
 and no `beamtalk_class_lifecycle`-style purge of a class's OLD registered
 name — that only applies when a rename changes what name a class is
 registered under, which is `renameTo:`'s own concern (out of scope: this

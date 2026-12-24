@@ -38,7 +38,7 @@ pub(crate) struct DocPackage {
 
 fn scratch_utf8(dir: &tempfile::TempDir) -> Result<&camino::Utf8Path> {
     camino::Utf8Path::from_path(dir.path())
-        .ok_or_else(|| miette::miette!("Non-UTF-8 temp directory path"))
+        .ok_or_else(|| miette::miette!(beamtalk_process::utf8_path::not_utf8(dir.path())))
 }
 
 /// A workspace node started for a docs run; killed on drop, or with this process.

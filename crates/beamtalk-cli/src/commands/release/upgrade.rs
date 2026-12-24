@@ -326,7 +326,7 @@ fn discover_prev_release_lib_dirs(
             continue;
         }
         let path = Utf8PathBuf::from_path_buf(entry.path())
-            .map_err(|p| miette::miette!("non-UTF-8 lib path: {p:?}"))?;
+            .map_err(|p| miette::miette!(beamtalk_process::utf8_path::not_utf8(&p)))?;
         let dir_name = path
             .file_name()
             .ok_or_else(|| miette::miette!("lib entry has no file name: {path}"))?;

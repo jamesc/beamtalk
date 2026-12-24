@@ -114,7 +114,7 @@ pub(in crate::core_erlang) enum FoldAccBody {
         /// arm taken on `true` is the one taken when the block answers `false`.
         negated: bool,
         arms: [Box<BoolArm>; 2],
-        /// The `<V> when 'true' -> error({'case_clause', V})` clause, built
+        /// The `<V> when 'true' -> error(…)` clause for an answer that is no Boolean, built
         /// once by the epilogue (it mints the `_PredBad` temp).
         fallback: Document<'static>,
     },

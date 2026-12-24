@@ -137,6 +137,17 @@ defmodule BtAttachWeb.Live.Next.Objects do
     end
   end
 
+  @doc "`path` from the name of the actor it starts at, when it has one."
+  def by_name(%{names: names, actors: actors}, [root | steps] = path) do
+    with %{pid: pid} <- Enum.find(actors, &(&1.root == root)),
+         %{name: name} <-
+           Enum.find(names, &match?(%{term: {:beamtalk_object, _, _, ^pid}}, &1)) do
+      [name | steps]
+    else
+      _ -> path
+    end
+  end
+
   defp describe(socket, [root | _] = path, term) do
     {parts, note} = parts(socket, term)
     values = parts |> Enum.map(& &1.shown) |> rendered()

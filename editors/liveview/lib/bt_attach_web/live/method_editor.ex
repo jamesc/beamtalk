@@ -138,6 +138,8 @@ defmodule BtAttachWeb.Live.MethodEditor do
     # The historical save_method payload (the BT-2409 e2e) carries no tab id —
     # `params["tab"]` is then nil and the save still works, just without a tab
     # to reconcile.
+    # An earlier save's warnings say nothing about this one, whether it fails or not.
+    socket = assign(socket, :reload_warning, nil)
     {:noreply, save_method(socket, class, selector, source, params["tab"])}
   end
 

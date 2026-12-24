@@ -250,7 +250,7 @@ collect(#{?BT_CLASS_TAG_KEY := 'Array'}, _Block) ->
 -spec select(map(), fun((term()) -> boolean())) -> map().
 select(#{?BT_CLASS_TAG_KEY := 'Array', 'data' := Data}, Block) when is_function(Block, 1) ->
     %% Re-index the kept elements to 0..M-1 so the result is canonical.
-    Kept = [Elem || Elem <- data_to_list(Data), Block(Elem) =:= true],
+    Kept = beamtalk_condition:filter(Block, data_to_list(Data), 'Array', 'select:'),
     new(data_from_list(Kept));
 select(#{?BT_CLASS_TAG_KEY := 'Array'}, _Block) ->
     beamtalk_error:raise_type_error('Array', 'select:', <<"Block must be a unary function">>).

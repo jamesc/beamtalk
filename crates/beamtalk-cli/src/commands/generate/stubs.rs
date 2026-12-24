@@ -105,7 +105,7 @@ pub fn run(env: &Env, modules: &[String], native_dir: Option<&str>, output: &str
     let beam_paths: Vec<Utf8PathBuf> = beam_files.iter().map(|(_, p)| p.clone()).collect();
     let temp_cache = std::env::temp_dir().join("beamtalk_stub_cache");
     let cache_dir = Utf8PathBuf::from_path_buf(temp_cache)
-        .map_err(|p| miette::miette!("Non-UTF8 temp directory: {}", p.display()))?;
+        .map_err(|p| miette::miette!(beamtalk_process::utf8_path::not_utf8(&p)))?;
 
     let registry =
         beamtalk_package::native_type_specs::extract_beam_specs(&beam_paths, &cache_dir)?;

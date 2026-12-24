@@ -36,6 +36,8 @@
 //! - [`proc_stat`]: read a field of a Linux `/proc/<pid>/stat` line.
 //! - [`tether`]: run a build tool that ends with this process, even when this
 //!   process is killed (BT-7026).
+//! - [`utf8_path`]: the refusal of a file name that is not valid UTF-8
+//!   (BT-6867); here because every binary and `beamtalk-workspace` use it.
 //! - `watchdog` (Unix only): the `beamtalk-exec --watchdog` process behind it.
 //! - `winproc` (Windows only): the process table, a process's executable
 //!   path and the TCP ports it listens on.
@@ -57,6 +59,7 @@ pub mod ssh_run;
 pub mod ssh_stdout_guard;
 pub mod std_handles;
 pub mod tether;
+pub mod utf8_path;
 #[cfg(unix)]
 pub mod watchdog;
 #[cfg(windows)]

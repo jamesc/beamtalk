@@ -24,9 +24,12 @@ defmodule BtAttachWeb.Live.PendingFile do
   end
 
   # One path can be relative to the project and the other absolute, so the shorter
-  # one has to be the end of the longer one, by whole segments.
-  defp same?(a, b) when is_binary(a) and is_binary(b),
-    do: a == b or String.ends_with?(a, "/" <> b) or String.ends_with?(b, "/" <> a)
+  # one has to be the end of the longer one, by whole segments. Git writes `/`, but
+  # a path recorded on Windows can have `\`.
+  defp same?(a, b) when is_binary(a) and is_binary(b) do
+    [a, b] = for path <- [a, b], do: String.replace(path, "\\", "/")
+    a == b or String.ends_with?(a, "/" <> b) or String.ends_with?(b, "/" <> a)
+  end
 
   defp same?(_a, _b), do: false
 end

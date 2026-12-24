@@ -235,7 +235,7 @@ pub fn generate_workspace_id(project_path: &Path) -> Result<String> {
     let absolute = project_path.canonicalize().into_diagnostic()?;
     let path_str = absolute
         .to_str()
-        .ok_or_else(|| miette!("Project path contains invalid UTF-8: {:?}", absolute))?;
+        .ok_or_else(|| miette!(beamtalk_process::utf8_path::not_utf8(&absolute)))?;
     Ok(hash_workspace_path_string(path_str))
 }
 
@@ -709,8 +709,8 @@ mod tests {
         assert!(result.is_err(), "Non-UTF-8 path should produce an error");
         let err = result.unwrap_err().to_string();
         assert!(
-            err.contains("invalid UTF-8"),
-            "Error should mention invalid UTF-8, got: {err}"
+            err.contains("is not valid UTF-8"),
+            "Error should say the path is not valid UTF-8, got: {err}"
         );
     }
 

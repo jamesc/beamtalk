@@ -558,6 +558,28 @@ find_names_in_source_invalid_source_test() ->
     ?assert(binary:match(maps:get(message, Diag), <<"source must be a binary">>) =/= nomatch).
 
 %%% ---------------------------------------------------------------
+%%% statement_texts/2 — live port
+%%% ---------------------------------------------------------------
+
+statement_texts_test() ->
+    with_port(fun(Port) ->
+        ?assertEqual(
+            {ok, [<<"a := 1">>, <<"a + 1">>]},
+            beamtalk_compiler_port:statement_texts(Port, <<"a := 1\na + 1">>)
+        ),
+        ?assertEqual(
+            {ok, [<<"a := 1\nb := (">>]},
+            beamtalk_compiler_port:statement_texts(Port, <<"a := 1\nb := (">>)
+        )
+    end).
+
+statement_texts_invalid_source_test() ->
+    ?assertMatch(
+        {error, [#{message := <<"statement_texts: source must be a binary">>}]},
+        beamtalk_compiler_port:statement_texts(fake_port, not_a_binary)
+    ).
+
+%%% ---------------------------------------------------------------
 %%% find_field_readers/writers_in_source/3 — live port
 %%% ---------------------------------------------------------------
 
@@ -1261,6 +1283,14 @@ find_names_in_source_port_garbage_test() ->
         ?assertMatch(
             {error, [#{message := <<"Compiler port response is malformed">>}]},
             beamtalk_compiler_port:find_names_in_source(Port, span_fixture())
+        )
+    end).
+
+statement_texts_port_garbage_test() ->
+    with_garbage_port(fun(Port) ->
+        ?assertMatch(
+            {error, [#{message := <<"Compiler port response is malformed">>}]},
+            beamtalk_compiler_port:statement_texts(Port, <<"1">>)
         )
     end).
 

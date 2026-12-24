@@ -52,7 +52,7 @@ get_actor_count(ModuleName, Loaded) ->
 Resolve source path for a loaded module when workspace_meta has none.
 Reads the beamtalk_source module attribute embedded by the compiler.
 """.
--spec resolve_source_path(atom()) -> string().
+-spec resolve_source_path(atom()) -> file:filename_all().
 resolve_source_path(ModName) ->
     try
         Attrs = erlang:get_module_info(ModName, attributes),
@@ -61,7 +61,7 @@ resolve_source_path(ModName) ->
                 %% The attribute holds UTF-8 bytes, not a native string.
                 case beamtalk_reflection:source_file_bytes_from_module(ModName) of
                     nil -> "unknown";
-                    Resolved -> beamtalk_native_text:to_native(Resolved)
+                    Resolved -> beamtalk_native_text:to_path(Resolved)
                 end;
             _ ->
                 "unknown"

@@ -51,6 +51,7 @@ pub mod method_source_parse;
 pub mod method_source_walker;
 pub mod near_miss_divider;
 pub(crate) mod otp_layout;
+pub mod statement_texts;
 // This module is `pub`, not `pub(crate)`: `absolutize` is the shared leaf
 // both this crate's `ffi_type_specs::find_runtime_dir_with_layout` and
 // `beamtalk-cli`'s `release::assembly::absolutize` build on (BT-3624; see

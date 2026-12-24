@@ -35,6 +35,7 @@ defmodule BtAttachWeb.NextLive do
   alias BtAttachWeb.Live.Next.Paths
   alias BtAttachWeb.Live.Next.SourceLines
   alias BtAttachWeb.Live.Next.Structure
+  alias BtAttachWeb.Live.Next.Workspace, as: Work
   alias BtAttachWeb.Live.RequestContext
   alias BtAttachWeb.Live.SystemBrowser
   alias BtAttachWeb.Live.TestRunner
@@ -77,9 +78,9 @@ defmodule BtAttachWeb.NextLive do
         code_stale: false,
         loading: false,
         synced: false,
-        running: nil,
-        run: nil
+        running: nil
       )
+      |> assign(Work.init_assigns())
       |> assign(Code.init_assigns())
       |> assign(Objects.init_assigns())
       |> assign(Changes.init_assigns())
@@ -118,6 +119,7 @@ defmodule BtAttachWeb.NextLive do
       |> WorkspaceSession.monitor(pid)
       # A run that the lost session started must not report to this one.
       |> TestRunner.stop_for_rebind()
+      |> Work.resume()
       |> Code.load_rows()
       |> Changes.load()
     else
@@ -218,7 +220,7 @@ defmodule BtAttachWeb.NextLive do
     do: socket |> Code.show_uses(selector) |> title(selector)
 
   defp read(socket, :object, %{"path" => [_ | _] = path}),
-    do: socket |> Objects.show(path) |> title(List.last(path))
+    do: read_object(socket, path, Objects.by_name(socket.assigns, path))
 
   defp read(socket, :processes, _params),
     do: socket |> Objects.load_processes() |> title("Processes")
@@ -229,6 +231,13 @@ defmodule BtAttachWeb.NextLive do
     do: socket |> Changes.load() |> Changes.load_git() |> title("Changes")
 
   defp read(socket, _objects, _params), do: title(socket, "Objects")
+
+  # An actor with a name has one page, whichever way it was opened.
+  defp read_object(socket, path, path),
+    do: socket |> Objects.show(path) |> title(List.last(path))
+
+  defp read_object(socket, _path, named),
+    do: push_patch(socket, to: Paths.object(named), replace: true)
 
   defp title(socket, title), do: assign(socket, :page_title, title)
 
@@ -352,8 +361,26 @@ defmodule BtAttachWeb.NextLive do
        |> run(:load, "Workspace sync")
        |> then(&assign(&1, :loading, &1.assigns.running == :load))}
 
-  def handle_event("print", %{"code" => code}, socket) when is_binary(code),
-    do: {:noreply, run(socket, :print, code)}
+  def handle_event("print", %{"code" => code}, %{assigns: %{running: nil}} = socket)
+      when is_binary(code) do
+    case run(socket, :print, code) do
+      %{assigns: %{running: nil}} = socket -> {:noreply, socket}
+      socket -> {:noreply, push_event(socket, "work_set", %{text: ""})}
+    end
+  end
+
+  def handle_event("work_fold", _params, socket),
+    do: {:noreply, update(socket, :work_open, &(not &1))}
+
+  def handle_event("work_clear", _params, socket),
+    do: {:noreply, Work.clear(socket)}
+
+  def handle_event("work_again", %{"id" => id}, socket) do
+    case Enum.find(socket.assigns.entries, &(to_string(&1.id) == id)) do
+      nil -> {:noreply, socket}
+      entry -> {:noreply, push_event(socket, "work_set", %{text: Work.text(entry)})}
+    end
+  end
 
   def handle_event("send", %{"message" => message}, socket) when is_binary(message) do
     case socket.assigns.object do
@@ -369,9 +396,19 @@ defmodule BtAttachWeb.NextLive do
 
   def handle_event("stop", _params, %{assigns: %{running: running, session_pid: pid}} = socket)
       when running != nil and is_pid(pid) do
+    # Also said while the text is split and between two statements, when there is
+    # nothing to interrupt.
+    socket = assign(socket, :work_stopped, true)
+
     case Facade.dispatch(:interrupt, %{session_pid: pid}, RequestContext.build(socket)) do
-      :ok -> {:noreply, socket}
-      other -> {:noreply, assign(socket, :run, %{code: "", error: Code.error_text(other)})}
+      :ok ->
+        {:noreply, socket}
+
+      other ->
+        socket
+        |> Work.add(%{code: "", error: Code.error_text(other)}, [])
+        |> Work.pending(socket.assigns.pending, socket.assigns.pending_rest)
+        |> then(&{:noreply, &1})
     end
   end
 
@@ -430,49 +467,97 @@ defmodule BtAttachWeb.NextLive do
   # ── Running code ────────────────────────────────────────────────────────────
   #
   # One evaluation at a time, off this process, so the page stays usable while it
-  # runs and Stop can reach it.
+  # runs and Stop can reach it. What was typed in the Workspace panel runs one
+  # statement after the other, each with a result of its own, up to the first that
+  # fails.
 
   defp run(%{assigns: %{running: nil, session_pid: pid}} = socket, kind, code) when is_pid(pid) do
     if String.trim(code) == "" do
       socket
     else
       ctx = RequestContext.build(socket)
+      socket = assign(socket, :running, kind)
 
-      socket
-      |> assign(:running, kind)
-      |> start_async(:run, fn ->
-        case Facade.dispatch(:eval, %{session_pid: pid, code: code}, ctx) do
-          # Every file of the project is loaded, which only a sync can say.
-          {:ok, %{errors: [], unchangedCount: _} = term, output, warnings} when kind == :load ->
-            {:synced, {code, {:ok, Workspace.render_term(term)}, output, warnings}}
-
-          {:ok, term, output, warnings} ->
-            {code, {:ok, Workspace.render_term(term)}, output, warnings}
-
-          {:error, _reason, output, warnings} = error ->
-            {code, {:error, FacadeError.render_eval_error(error)}, output, warnings}
-
-          other ->
-            {code, {:error, Code.error_text(other)}, nil, []}
-        end
-      end)
+      if kind == :print,
+        do:
+          socket
+          |> Work.start(code)
+          |> start_async(:run, fn -> {:statements, statements(pid, code, ctx)} end),
+        else: start_async(socket, :run, fn -> evaluate(pid, kind, code, ctx) end)
     end
   end
 
   defp run(socket, _kind, _code), do: socket
 
+  # The next of the statements that were typed together.
+  defp run_next(%{assigns: %{session_pid: pid}} = socket, [code | rest]) do
+    socket = Work.pending(socket, code, rest)
+    ctx = RequestContext.build(socket)
+
+    if Work.taken?(socket),
+      do: not_run(socket, "Did not run: the session went on in another page."),
+      else: start_async(socket, :run, fn -> evaluate(pid, :print, code, ctx) end)
+  end
+
+  # End the row of statements before the pending one.
+  defp not_run(%{assigns: %{pending: code, pending_rest: rest}} = socket, why),
+    do: socket |> Work.add(%{code: code, error: why}, rest) |> ran()
+
+  # A workspace that cannot tell runs the text as one piece.
+  defp statements(pid, code, ctx) do
+    case Facade.dispatch(:statements, %{session_pid: pid, code: code}, ctx) do
+      {:ok, [_ | _] = statements} -> statements
+      _ -> [code]
+    end
+  end
+
+  defp evaluate(pid, kind, code, ctx) do
+    case Facade.dispatch(:eval, %{session_pid: pid, code: code}, ctx) do
+      # Every file of the project is loaded, which only a sync can say.
+      {:ok, %{errors: [], unchangedCount: _} = term, output, warnings} when kind == :load ->
+        {:synced, {code, {:ok, Workspace.render_term(term)}, output, warnings}}
+
+      {:ok, term, output, warnings} ->
+        {{code, Work.object(term)}, {:ok, Workspace.render_term(term)}, output, warnings}
+
+      {:error, _reason, output, warnings} = error ->
+        {code, {:error, FacadeError.render_eval_error(error)}, output, warnings}
+
+      other ->
+        {code, {:error, Code.error_text(other)}, nil, []}
+    end
+  end
+
   @impl true
+  # The session it ran in is gone, and the list says so already.
+  def handle_async(:run, _result, %{assigns: %{running: nil}} = socket), do: {:noreply, socket}
+
+  def handle_async(:run, {:ok, {:statements, [code | rest]}}, socket) do
+    if socket.assigns.work_stopped,
+      do:
+        {:noreply,
+         socket |> Work.add(%{code: code, error: "Stopped before it ran."}, rest) |> ran()},
+      else: {:noreply, run_next(socket, [code | rest])}
+  end
+
   def handle_async(:run, {:ok, {:synced, outcome}}, socket),
     do: handle_async(:run, {:ok, outcome}, assign(socket, :synced, true))
 
-  def handle_async(:run, {:ok, {code, result, output, warnings}}, socket) do
+  def handle_async(:run, {:ok, {ran, result, output, warnings}}, socket) do
+    {code, object} = with code when is_binary(code) <- ran, do: {code, nil}
+
     outcome = %{
       code: code,
+      object: object,
       value: with({:ok, value} <- result, do: value, else: (_ -> nil)),
       error: with({:error, error} <- result, do: error, else: (_ -> nil)),
       output: if(is_binary(output) and output != "", do: output),
       warnings: Warnings.block(warnings)
     }
+
+    # Stop or a mistake ends the row of statements.
+    rest = socket.assigns.pending_rest
+    goes_on? = rest != [] and outcome.error == nil and not socket.assigns.work_stopped
 
     socket =
       case socket.assigns.running do
@@ -481,32 +566,45 @@ defmodule BtAttachWeb.NextLive do
             do: assign(socket, :sent, %{outcome | code: message}),
             else: socket
 
+        # Loading the project is not something the person wrote; what is wrong is shown.
+        :load when outcome.error == nil and outcome.warnings == nil ->
+          socket
+
         _print ->
-          assign(socket, :run, outcome)
+          Work.add(socket, outcome, if(goes_on?, do: [], else: rest))
       end
 
-    socket = assign(socket, :running, nil)
-
-    cond do
-      socket.assigns.loading -> {:noreply, loaded(socket)}
-      socket.assigns.view == :objects -> {:noreply, Objects.refresh(socket)}
-      true -> {:noreply, socket}
-    end
+    if goes_on?, do: {:noreply, run_next(socket, rest)}, else: {:noreply, ran(socket)}
   end
 
   def handle_async(:run, {:exit, reason}, socket) do
     Logger.error("evaluation task crashed: #{inspect(reason)}", domain: [:beamtalk, :liveview])
 
     {:noreply,
-     assign(socket,
-       running: nil,
-       loading: false,
-       run: %{code: "", error: "The evaluation ended unexpectedly."}
+     socket
+     |> assign(running: nil, loading: false)
+     |> Work.add(
+       %{code: socket.assigns.pending || "", error: "The evaluation ended unexpectedly."},
+       socket.assigns.pending_rest
      )}
   end
 
   def handle_async(name, result, socket) when name in [:test_op, :test_discover],
     do: TestRunner.handle_async(name, result, socket)
+
+  defp ran(socket) do
+    socket = assign(socket, :running, nil)
+    if socket.assigns.loading, do: loaded(socket), else: after_run(socket)
+  end
+
+  # What ran may have changed what is on the page. Changed classes and unsaved
+  # changes are announced by the workspace; objects, processes and files are not.
+  defp after_run(%{assigns: %{place: :processes}} = socket),
+    do: socket |> Objects.refresh() |> Objects.load_processes()
+
+  defp after_run(%{assigns: %{view: :objects}} = socket), do: Objects.refresh(socket)
+  defp after_run(%{assigns: %{view: :changes}} = socket), do: Changes.load_git(socket)
+  defp after_run(socket), do: socket
 
   defp loaded(socket),
     do: socket |> assign(:loading, false) |> Code.load_rows() |> read()
@@ -559,13 +657,15 @@ defmodule BtAttachWeb.NextLive do
     if ref == socket.assigns[:session_monitor],
       do:
         {:noreply,
-         assign(socket,
+         socket
+         |> assign(
            attached: false,
            lost: true,
            session_pid: nil,
            running: nil,
            loading: false
-         )},
+         )
+         |> Work.lost()},
       else: {:noreply, socket}
   end
 

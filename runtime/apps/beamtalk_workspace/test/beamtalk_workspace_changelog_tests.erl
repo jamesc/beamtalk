@@ -77,6 +77,7 @@ changelog_test_() ->
         fun new_class_value_has_nil_source_file/1,
         %% ADR 0114: rename-class / rename-method schema
         fun rename_class_json_round_trip/1,
+        fun added_without_a_file_json_round_trip/1,
         fun rename_method_json_round_trip/1,
         fun written_sites_survive_a_restart/1,
         fun rename_method_decode_drops_malformed_candidate_site/1,
@@ -963,6 +964,35 @@ rename_method_json_round_trip(_Ctx) ->
         ?_assertEqual(instance, beamtalk_workspace_changelog:entry_side(Decoded)),
         ?_assertEqual(2, length(beamtalk_workspace_changelog:entry_sites(Decoded))),
         ?_assertEqual(1, length(beamtalk_workspace_changelog:entry_candidate_sites(Decoded)))
+    ].
+
+%% An edit that added a method to a class without a file says so, also in the log on disk,
+%% and one that doesn't know has no such field.
+added_without_a_file_json_round_trip(_Ctx) ->
+    Added = #{
+        class => <<"Typed">>,
+        selector => <<"f">>,
+        kind => instance,
+        source => <<"f => 1">>,
+        prev_absent => true,
+        intent => durable,
+        flushable => false,
+        not_flushable_reason => <<"dynamic">>,
+        author => <<"sess">>,
+        author_kind => human
+    },
+    {ok, _} = beamtalk_workspace_changelog:append(Added),
+    {ok, _} = beamtalk_workspace_changelog:append(maps:remove(prev_absent, Added)),
+    [
+        begin
+            Json = beamtalk_workspace_changelog_codec:entry_to_json(Entry),
+            Decoded = beamtalk_workspace_changelog_codec:entry_from_json(Json),
+            [
+                ?_assertEqual(Expected, maps:get(<<"prev_absent">>, json:decode(Json), none)),
+                ?_assertEqual(Entry, Decoded)
+            ]
+        end
+     || {Entry, Expected} <- lists:zip(beamtalk_workspace_changelog:entries(), [true, none])
     ].
 
 %% BT-6910: a flush wrote one file of the rename and failed on the other. The entry

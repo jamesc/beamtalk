@@ -159,6 +159,26 @@ fn find_names_missing_source_is_error() {
     assert_error(&handle_find_names_in_source(&Map::from([])));
 }
 
+// ─── handle_statement_texts ─────────────────────────────────────────────────
+
+#[test]
+fn statement_texts_gives_each_statement() {
+    let request = Map::from([(atom("source"), binary("a := 1\na + 1 // => 2"))]);
+    let response = handle_statement_texts(&request);
+    let Some(Term::List(statements)) = map_get(assert_ok(&response), "statements") else {
+        panic!("Expected 'statements' list in: {response:?}");
+    };
+    assert_eq!(
+        statements.elements,
+        [binary("a := 1"), binary("a + 1 // => 2")]
+    );
+}
+
+#[test]
+fn statement_texts_missing_source_is_error() {
+    assert_error(&handle_statement_texts(&Map::from([])));
+}
+
 // ─── handle_find_announce_sites_in_source ────────────────────────────────────
 
 #[test]

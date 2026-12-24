@@ -104,6 +104,8 @@ ops() ->
             compiler,
             read
         ),
+        %% What `code` is made of, to `eval` one part after the other. Runs nothing.
+        e(<<"statements">>, beamtalk_repl_ops_dev, [<<"code">>], [], compiler, read),
         e(
             <<"show-codegen">>,
             beamtalk_repl_ops_dev,

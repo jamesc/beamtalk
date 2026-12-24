@@ -438,7 +438,7 @@ The compiler embeds `beamtalk_source = ["path/to/file.bt"]` (package-relative,
 BT-4940) in every user module. Returns it resolved to an absolute path, or
 `undefined` for stdlib modules or older compiled modules.
 """.
--spec extract_source_path(module()) -> string() | undefined.
+-spec extract_source_path(module()) -> file:filename_all() | undefined.
 extract_source_path(ModuleName) ->
     try
         Attrs = erlang:get_module_info(ModuleName, attributes),
@@ -448,7 +448,7 @@ extract_source_path(ModuleName) ->
                 case beamtalk_reflection:source_file_bytes_from_module(ModuleName) of
                     %% BT-4957: unreadable source root, never a relative path.
                     nil -> undefined;
-                    Resolved -> beamtalk_native_text:to_native(Resolved)
+                    Resolved -> beamtalk_native_text:to_path(Resolved)
                 end;
             _ ->
                 undefined

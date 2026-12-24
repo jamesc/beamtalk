@@ -53,6 +53,7 @@ to avoid temp files on disk.
     resolve_completion_type/2,
     find_all_sends_in_source/1,
     find_names_in_source/2,
+    statement_texts/2,
     find_field_readers_in_source/2,
     find_field_writers_in_source/2,
     find_ffi_sites_in_source/4,
@@ -106,6 +107,7 @@ to avoid temp files on disk.
 -define(PORT_FORWARDS, [
     {find_all_sends_in_source, 2},
     {find_names_in_source, 2},
+    {statement_texts, 2},
     {find_field_readers_in_source, 3},
     {find_field_writers_in_source, 3},
     {find_ffi_sites_in_source, 5},
@@ -533,6 +535,14 @@ compile for its links.
     {ok, [map()]} | {error, [map()]}.
 find_names_in_source(Source, TimeoutMs) ->
     safe_call({port_call, find_names_in_source, [Source]}, TimeoutMs, ?DIAG_DOWN, ?DIAG_TIMEOUT).
+
+-doc """
+The statements of a text typed to be run, in order
+(`beamtalk_compiler_port:statement_texts/2`), waiting at most `TimeoutMs`.
+""".
+-spec statement_texts(binary(), pos_integer()) -> {ok, [binary()]} | {error, [map()]}.
+statement_texts(Source, TimeoutMs) ->
+    safe_call({port_call, statement_texts, [Source]}, TimeoutMs, ?DIAG_DOWN, ?DIAG_TIMEOUT).
 
 -doc """
 Find every `announce:' emission in a single method's source.

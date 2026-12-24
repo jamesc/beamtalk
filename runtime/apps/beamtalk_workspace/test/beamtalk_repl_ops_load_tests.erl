@@ -1313,6 +1313,53 @@ sync_project_summary_counts_only_loaded_files_test() ->
         rm_temp_dir(Dir)
     end.
 
+%% BT-6867: Linux only, other file systems refuse such a name.
+sync_project_names_files_it_leaves_out_test_() ->
+    case os:type() of
+        {unix, linux} -> fun sync_project_names_files_it_leaves_out/0;
+        _ -> []
+    end.
+
+sync_project_names_files_it_leaves_out() ->
+    Dir = filename:absname(make_temp_dir()),
+    Root = beamtalk_native_text:from_native(Dir),
+    LeftOut = [
+        <<Root/binary, "/native/n", 16#EF, ".erl">>,
+        <<Root/binary, "/src/caf", 16#E9, "/plain.bt">>,
+        <<Root/binary, "/src/na", 16#EF, "ve.bt">>
+    ],
+    InTest = <<Root/binary, "/test/t", 16#EF, ".bt">>,
+    try
+        write_temp_file(Dir, "beamtalk.toml", <<"[package]\nname = \"fixture_b6867\"\n">>),
+        [
+            begin
+                ok = filelib:ensure_dir(File),
+                ok = file:write_file(File, <<"Object subclass: Bt6867\n">>)
+            end
+         || File <- [InTest, <<Root/binary, "/src/notes", 16#EF, ".txt">> | LeftOut]
+        ],
+        Warnings = fun(Options) ->
+            {ok, #{errors := [], warnings := Texts}} =
+                beamtalk_workspace_project_sync:sync_project(Dir, Options),
+            Texts
+        end,
+        Text = fun(Shown) ->
+            <<"Not loaded: ", Root/binary, Shown/binary,
+                " is not valid UTF-8. File and folder names must be valid UTF-8: rename it.">>
+        end,
+        Expected = [
+            Text(<<"/native/n\\xEF.erl">>),
+            Text(<<"/src/caf\\xE9/plain.bt">>),
+            Text(<<"/src/na\\xEFve.bt">>)
+        ],
+        ?assertEqual(Expected, Warnings(#{})),
+        ?assertEqual(
+            Expected ++ [Text(<<"/test/t\\xEF.bt">>)], Warnings(#{include_tests => true})
+        )
+    after
+        rm_temp_dir(Dir)
+    end.
+
 sync_project_summary_forced_native_recompile_test() ->
     %% BT-6528 review: with include_tests every native file is recompiled, so
     %% failures among unchanged native files must not push "reloaded" below 0

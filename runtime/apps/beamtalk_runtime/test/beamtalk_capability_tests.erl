@@ -54,6 +54,7 @@ compiler_ops() ->
         <<"load-tests">>,
         <<"show-codegen">>,
         <<"diagnostics">>,
+        <<"statements">>,
         <<"save-method">>,
         <<"save-class">>,
         <<"reload-file">>,

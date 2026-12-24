@@ -143,9 +143,7 @@ sealed typed Value subclass: ChangeLog
   ///   - a changed or removed method: its prior body is re-installed, as a
   ///     durable patch with a ChangeEntry of its own
   ///   - an added method: the method is removed and its pending entries are
-  ///     retired, so a later `Workspace flush` does not write it; the class
-  ///     must have a source file, or be a new class that is waiting for its
-  ///     first flush, to tell that the method was added
+  ///     retired, so a later `Workspace flush` does not write it
   ///   - a `#'new-class'` creation: the class is removed (ADR 0113)
   ///   - a `#'remove-class'` removal: the class is re-installed (ADR 0113)
   ///   - a `#'rename-class'` or `#'rename-method'`: every rewritten site is
@@ -160,21 +158,22 @@ sealed typed Value subclass: ChangeLog
   /// waiting for a flush under them, that is what comes back, and it stays
   /// pending. Otherwise the method goes back to what the file has.
   ///
-  /// Undoing any other change goes back to what the file has, not to the previous
-  /// edit: undoing the second of two unflushed `compile:source:` undoes both, and
-  /// undoing a text that replaced a whole class undoes the later ones too.
+  /// Undoing any other change goes back to what the file has, or, for a class without a file, to
+  /// what the class's own text had, and not to the previous edit: undoing the second of two
+  /// unflushed `compile:source:` undoes both, and undoing a text that replaced a whole class undoes
+  /// the later ones too.
   ///
   /// Only re-installing a method's prior body emits a new ChangeEntry. The
   /// original entry stays in `allEntries`, so the audit history is intact.
   ///
-  /// Raises a structured error when the target has no active entry (a flushed
-  /// change is undone with git), when the prior source cannot be recovered or no
-  /// longer compiles, when a removed or renamed class's source has changed since,
-  /// when methods edited after a class was replaced would be lost (it names
-  /// them; undo those first), when a method undone after a class was replaced
-  /// would come back, when a later rename changed the edited method (undo the
-  /// rename first), when the name can mean another class now because the class
-  /// was renamed, removed or loaded from another file, and in a release.
+  /// Raises a structured error when the target has no active entry (a flushed change is undone with
+  /// git), when the prior source cannot be recovered or no longer compiles, when a removed or
+  /// renamed class's source has changed since, when methods edited after a class was replaced would
+  /// be lost (it names them; undo those first), when a method undone after a class was replaced
+  /// would come back, when a later rename changed the edited method (undo the rename first), when
+  /// the edit was made while the class had no file and its file was loaded or another whole text
+  /// replaced it since, when the name can mean another class now because the class was renamed,
+  /// removed or loaded from another file, and in a release.
   ///
   /// Returns the class object, or `nil` when undoing a `#'new-class'` creation.
   ///
@@ -182,7 +181,7 @@ sealed typed Value subclass: ChangeLog
   /// ```beamtalk
   /// Workspace changes do: [:e | e isAgent ifTrue: [Workspace changes revert: e]]
   /// ```
-  revert: anEntry :: ChangeEntry -> Behaviour =>
+  revert: anEntry :: ChangeEntry -> Behaviour | Nil =>
     (Erlang beamtalk_workspace_interface_primitives) changeLogRevert: anEntry
 
   /// Undo all the changes `entries` record in one step, such as every edit an

@@ -55,6 +55,37 @@ pub(crate) fn run_escript(project: &Path, args: &[&str]) -> Output {
         .expect("run the escript")
 }
 
+/// Unpack `project`'s escript and run its main module from the files, as a program does
+/// that starts many nodes at once: each then has nothing to decompress.
+fn run_unpacked_escript(project: &Path, args: &[&str]) -> Output {
+    let away = tempfile::tempdir().expect("tempdir");
+    let unpacked =
+        beamtalk_process::erl::ErlCommand::probe(&beamtalk_cli::env::Env::from_process())
+            .into_command()
+            .args([
+                "-noshell",
+                "-eval",
+                "[Escript, Dir] = init:get_plain_arguments(), \
+                 {ok, Sections} = escript:extract(Escript, []), \
+                 {ok, _} = zip:unzip(proplists:get_value(archive, Sections), [{cwd, Dir}]), \
+                 halt().",
+                "-extra",
+            ])
+            .arg(project.join("out"))
+            .arg(away.path())
+            .status()
+            .expect("unpack the escript");
+    assert!(unpacked.success());
+
+    std::process::Command::new(cli_common::erlang_bin().join("escript"))
+        .arg(away.path().join("out_escript.beam"))
+        .args(args)
+        .current_dir(away.path())
+        .env("ERL_LIBS", away.path())
+        .output()
+        .expect("run the unpacked escript")
+}
+
 pub(crate) fn assert_prints(output: &Output, expected: &str) {
     let stdout = String::from_utf8_lossy(&output.stdout);
     let stderr = String::from_utf8_lossy(&output.stderr);
@@ -149,10 +180,9 @@ fn escript_bundles_path_dependencies_and_native_modules_bt_6911() {
     let app = root.path().join("app");
 
     build_command(&app).assert().success();
-    assert_prints(
-        &run_escript(&app, &["alice"]),
-        "hi from a dependency\n42\n7\nalice\n0.1.0\n",
-    );
+    let printed = "hi from a dependency\n42\n7\nalice\n0.1.0\n";
+    assert_prints(&run_escript(&app, &["alice"]), printed);
+    assert_prints(&run_unpacked_escript(&app, &["alice"]), printed);
 }
 
 /// The Erlang modules that a start uses are loaded together, under the names they have

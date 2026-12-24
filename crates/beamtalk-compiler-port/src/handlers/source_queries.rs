@@ -4,7 +4,8 @@
 //! Single-compiled-method source queries: `find_all_sends_in_source`,
 //! `find_names_in_source`,
 //! `find_announce_sites_in_source`, `find_field_readers_in_source`,
-//! `find_field_writers_in_source`, and `find_ffi_sites_in_source`.
+//! `find_field_writers_in_source`, and `find_ffi_sites_in_source`; and
+//! `statement_texts`, about a text typed to be run.
 
 use beamtalk_core::method_source_walker::NameKind;
 use beamtalk_etf::{
@@ -109,6 +110,30 @@ pub(crate) fn handle_find_names_in_source(request: &Map) -> Term {
     Term::from(Map::from([
         (atom("status"), atom("ok")),
         (atom("names"), Term::from(List::from(names))),
+    ]))
+}
+
+/// Handle a `statement_texts` request.
+///
+/// Backs the LiveView IDE's Workspace panel (BT-7041), which runs what was typed
+/// one statement at a time and shows the result of each.
+///
+/// Request fields:
+/// - `source` (binary): the text to run
+///
+/// Response: `#{status => ok, statements => [<binary>, ...]}`, never empty; see
+/// [`beamtalk_core::statement_texts::statement_texts`].
+pub(crate) fn handle_statement_texts(request: &Map) -> Term {
+    let Some(source) = map_get(request, "source").and_then(term_to_string) else {
+        return error_response(&["Missing or invalid 'source' field".to_string()]);
+    };
+    let statements: Vec<Term> = beamtalk_core::statement_texts::statement_texts(&source)
+        .into_iter()
+        .map(binary)
+        .collect();
+    Term::from(Map::from([
+        (atom("status"), atom("ok")),
+        (atom("statements"), Term::from(List::from(statements))),
     ]))
 }
 

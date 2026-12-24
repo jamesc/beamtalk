@@ -321,6 +321,25 @@ diagnostics_for_success_returns_diagnostics_list_test() ->
     ?assert(is_list(Result)).
 
 %%====================================================================
+%% `statements`: what to evaluate one after the other (BT-7041).
+%%====================================================================
+
+statements_op_test() ->
+    Op = fun() ->
+        beamtalk_repl_ops_dev:handle_term(
+            <<"statements">>,
+            #{<<"code">> => <<"a := 1\na + 1">>},
+            beamtalk_test_repl:make_msg(<<"statements">>, <<"st-1">>, undefined),
+            self()
+        )
+    end,
+    ok = beamtalk_test_boot:compiler(),
+    Split = Op(),
+    _ = application:stop(beamtalk_compiler),
+    ?assertEqual({value, #{<<"statements">> => [<<"a := 1">>, <<"a + 1">>]}}, Split),
+    ?assertEqual({value, #{<<"statements">> => [<<"a := 1\na + 1">>]}}, Op()).
+
+%%====================================================================
 %% BT-4583: the `diagnostics` op's optional `source_path` param checks the
 %% buffer under that file's project scope. A project whose `beamtalk.toml`
 %% sets `[diagnostics] type = "error"` turns a type mismatch the path-less
