@@ -19,7 +19,7 @@ stop/kill. Every stop waits on a monitor `'DOWN'` (5 s budget), never a
 | A process linked to the test process, where `stop/1` would race the link | `shutdown/1` (unlinks, `shutdown`; gives up silently after 5 s) |
 | A singleton registered under a name | `stop_registered/1`, or `restart/1` to get a fresh one |
 | A singleton the test may have started bare (cleanup half of "start it if not running") | `stop_if_bare/1` |
-| A class process (`beamtalk_class_registry`) | `beamtalk_test_class:stop/1` / `stop_graceful/1` |
+| A class (`beamtalk_class_registry`) | `beamtalk_test_class:stop/1` |
 | Wait for an existing monitor, or for a pid to be gone | `await_down/2`, `beamtalk_test_wait:dead/1,2` |
 """.
 

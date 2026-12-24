@@ -1717,7 +1717,7 @@ collect_xref_misses(Class) ->
 %%====================================================================
 
 %% A small synthetic class hierarchy, written directly into
-%% `beamtalk_class_metadata` — pure ETS, no live class gen_server needed,
+%% `beamtalk_class_metadata` — pure ETS, no live class needed,
 %% since `hierarchy_related_classes/1` only ever does ETS reads:
 %%
 %%   Bt3218SuperRoot
@@ -1787,11 +1787,9 @@ hierarchy_related_classes_relatedness_test_() ->
 %% conforming ancestor (does not conform), and a class that only conforms via
 %% an *inherited* method from its superclass (mirrors ADR 0115 Phase 3's own
 %% phased-rollout note: "a class conforming via inheritance from Object's
-%% default methods"). Live class gen_server processes (not full stdlib —
-%% `beamtalk_object_class:start_link/2` directly, mirroring
-%% `beamtalk_class_dispatch_tests.erl`'s `start_test_class/2`), since
-%% instance-side conformance (`classCanUnderstandFromName/2`) walks real
-%% class processes, unlike the class-method/extension path.
+%% default methods"). Registered classes (not the full stdlib), since
+%% instance-side conformance (`classCanUnderstandFromName/2`) walks the class
+%% rows, unlike the class-method/extension path.
 bt3218_protocol_fixture_setup() ->
     ok = beamtalk_protocol_registry:init(),
     RootInfo = #{
@@ -1827,7 +1825,7 @@ bt3218_protocol_fixture_setup() ->
     [RootClass, ConformsClass, NonConformsClass].
 
 bt3218_protocol_fixture_cleanup(Classes) ->
-    lists:foreach(fun beamtalk_test_class:stop_graceful/1, Classes),
+    lists:foreach(fun beamtalk_test_class:stop/1, Classes),
     ok.
 
 %% EUnit: protocol-conformance predicate against a fixture — a conforming

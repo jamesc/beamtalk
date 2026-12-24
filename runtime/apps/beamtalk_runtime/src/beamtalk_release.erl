@@ -103,8 +103,8 @@ shape_manifest() ->
 -doc """
 `ClassName`'s `shape_manifest/0` entry alone, without building the whole
 manifest: the class's `beamtalk_release_shapes:class_shape_entry/1`, or
-`undefined` when it has no live class process or is not a project class
-(the same scope `shape_manifest/0` uses: a live class whose module passes
+`undefined` when it does not exist or is not a project class
+(the same scope `shape_manifest/0` uses: a class whose module passes
 `is_release_class_module/1`). Used by
 `beamtalk_node_monitor`'s reload-time skew check, which needs one class.
 """.

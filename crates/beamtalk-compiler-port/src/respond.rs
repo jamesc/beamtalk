@@ -630,6 +630,18 @@ pub(crate) fn format_codegen_error(
                 "Code generation failed: unsupported feature: {feature} at line {line}, col {col}"
             )
         }
+        CodeGenError::WriteNotThreaded {
+            construct,
+            span: Some(span),
+        } => {
+            let line = span.line_number(source);
+            let col = byte_offset_to_col(source, span.start());
+            let e = CodeGenError::WriteNotThreaded {
+                construct: construct.clone(),
+                span: None,
+            };
+            format!("Code generation failed at line {line}, col {col}: {e}")
+        }
         _ => format!("Code generation failed: {e}"),
     }
 }

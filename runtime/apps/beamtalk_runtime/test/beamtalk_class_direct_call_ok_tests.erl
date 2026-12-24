@@ -59,8 +59,8 @@ direct_call_ok_test_() ->
                     )
                 )
             after
-                beamtalk_test_class:stop_graceful(Stateful),
-                beamtalk_test_class:stop_graceful(Late)
+                beamtalk_test_class:stop(Stateful),
+                beamtalk_test_class:stop(Late)
             end
         end},
         {"an unresolvable superclass chain is no input (BT-5154 window closed)", fun() ->
@@ -94,7 +94,7 @@ direct_call_ok_test_() ->
                 ?assertNot(beamtalk_class_shadow_flags:is_direct_flag_set(tag(Name))),
                 ?assert(ok(Name))
             after
-                beamtalk_test_class:stop_graceful(ClassName)
+                beamtalk_test_class:stop(ClassName)
             end
         end},
         {"trigger: installing a class-side fun erases the derived flag", fun() ->
@@ -108,7 +108,7 @@ direct_call_ok_test_() ->
                 ?assertNot(beamtalk_class_shadow_flags:is_direct_flag_set(tag(Name))),
                 ?assertNot(ok(Name))
             after
-                beamtalk_test_class:stop_graceful(ClassName)
+                beamtalk_test_class:stop(ClassName)
             end
         end},
         {"trigger: class-side removeSelector: erases the derived flag", fun() ->
@@ -129,7 +129,7 @@ direct_call_ok_test_() ->
                 ?assertNot(beamtalk_class_shadow_flags:is_direct_flag_set(tag(Name))),
                 ?assert(ok(Name))
             after
-                beamtalk_test_class:stop_graceful(ClassName)
+                beamtalk_test_class:stop(ClassName)
             end
         end},
         {"ADR 0166: the derived key a compiled self-send reads is derived_key/1", fun() ->
@@ -165,7 +165,7 @@ direct_call_ok_test_() ->
                     persistent_term:get(beamtalk_class_shadow_flags:derived_key(Name), false)
                 )
             after
-                beamtalk_test_class:stop_graceful(ClassName)
+                beamtalk_test_class:stop(ClassName)
             end
         end},
         {"ADR 0166: a derived key of true implies class_self_direct_ok answers true", fun() ->
@@ -208,7 +208,7 @@ direct_call_ok_test_() ->
                 ?assertEqual(false, persistent_term:get(Key, false)),
                 Check()
             after
-                beamtalk_test_class:stop_graceful(ClassName)
+                beamtalk_test_class:stop(ClassName)
             end,
             %% Row removal.
             ?assertEqual(false, persistent_term:get(Key, false))
@@ -217,7 +217,7 @@ direct_call_ok_test_() ->
             Name = 'Bt4299Delete',
             ClassName = beamtalk_test_class:start(Name, class_info(#{})),
             install(Name),
-            beamtalk_test_class:stop_graceful(ClassName),
+            beamtalk_test_class:stop(ClassName),
             ?assertNot(beamtalk_class_shadow_flags:is_direct_flag_set(tag(Name)))
         end}
     ]}.

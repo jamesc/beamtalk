@@ -1000,7 +1000,7 @@ profile supports, all taken:
 Not taken, with the reason:
 
 - *Merging the flag reads into one key.* The `extension` flag is written under a per-tag lock by arbitrary
-  processes and the `runtime_fun` flag by the class process; one combined key needs a common writer lock
+  processes and the `runtime_fun` flag by the single class writer (then the class process); one combined key needs a common writer lock
   (the `beamtalk_class_shadow_flags` moduledoc explains why they are separate). Readiness (BT-3676) is pinned
   by `beamtalk_class_shadow_flags_tests`. Floor with three reads: ~55 ns, about a quarter of what is left.
 - *Skipping the token or the pre-call read for a callee known not to write or read class variables.* In the

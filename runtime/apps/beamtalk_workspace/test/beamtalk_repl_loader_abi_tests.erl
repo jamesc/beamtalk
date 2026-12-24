@@ -37,7 +37,7 @@ setup() ->
 teardown(_) ->
     lists:foreach(
         fun(Name) ->
-            beamtalk_test_class:stop_graceful(Name)
+            beamtalk_test_class:stop(Name)
         end,
         ['BT3773StaleAbi']
     ),

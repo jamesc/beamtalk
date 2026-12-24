@@ -188,6 +188,8 @@ Two cases are not covered by identity, and the second is **wider with a single w
 
 **Note (2026-12-23, BT-6714): a constructor that edits while an edit waits for it.** A constructor can run in its class's constructor owner (ADR 0167 §4), so an edit that calls it waits for another process, and an edit that the constructor makes would queue behind the edit that waits (case 2). This one is known: the owner has the pid of its caller. The executor starts that edit at once, as an install job of its own, with its own journal and recovery, and admits the next edit only when both are over. An interrupt of the outer edit cancels both or neither. Case 2 stays for any other process: the inner edit waits until the outer edit's call times out, or until the job's deadline (`install_job_deadline_ms`, five minutes) ends the outer edit.
 
+**Note (2026-12-24, BT-6714): case 1 is gone.** There is no class process (ADR 0167), so no edit can come from one, and the class-process submitter rule ("Fix for the self-edit hang", below) is deleted with it. What is left of the case is the constructor of the note above.
+
 #### Atomic or recoverable? Recoverable
 
 An in-process install cannot be made atomic: `code:load_binary/3` has no undo (the previous binary becomes "old code" and a following load purges it), and the stores (code server, class gen_server, `beamtalk_workspace_meta`, the ChangeLog, the signature store) are separate processes. So:

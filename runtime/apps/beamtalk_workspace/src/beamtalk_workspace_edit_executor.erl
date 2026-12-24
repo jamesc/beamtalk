@@ -17,8 +17,8 @@ the job outlives both the executor and the submitter. There are no per-class
 locks: the one writer is the exclusion between a read of stored source, the
 compile, the load and the source store (BT-5415, BT-5724, BT-5743), and between
 a `ClassBuilder` registration and a rename or removal (BT-5844, BT-5850,
-BT-5858). `keys` names the classes an edit touches, for the refusal message and
-the own-class rule; it locks nothing.
+BT-5858). `keys` names the classes an edit touches, for the refusal message;
+it locks nothing.
 
 The executor adds the queue:
 
@@ -34,8 +34,7 @@ The executor adds the queue:
 * **A restarted executor does not overlap a surviving install job.** `init/1`
   waits for the install jobs still running under the job supervisor, and for the
   wrappers that recover dead ones, and has what is then left in the journal
-  recovered (ADR 0157, "Recovery rule") before it admits an edit. A class process's
-  edit (below) is not a job and is not waited for; its slot is released when it dies.
+  recovered (ADR 0157, "Recovery rule") before it admits an edit.
 * **A killed wrapper is noticed (BT-6965).** Its job may still run, and can answer
   nobody. The queue waits for the job to end. Then a process that takes the
   wrapper's place completes what the job left in the journal, if it died too, and
@@ -57,23 +56,13 @@ An edit that calls any other process, an actor say, whose method submits an edit
 seen: that edit queues behind the one that waits for it. The outer edit's call ends it
 when it times out; a call without a timeout ends with the job's deadline
 (`install_job_deadline_ms`, five minutes by default). The outer edit then fails, and the
-inner one runs. A class process (a process-bound selector body, BT-5942) cannot
-wait for a job that calls back into it, so it takes the executor's slot for the
-edit and runs the body itself, in its own process; the slot is released when the
-body returns, raises, or the process dies. It waits at most
-`class_process_edit_deadline_ms` (4500 ms) unless it sets `wait`, because the
-running edit may be calling it. An edit of its own class is refused at
-once with a structured `load_error` that raises. With no executor running (a unit
-test, or a node without the workspace supervisor) the edit runs inline in the
-caller.
+inner one runs. With no executor running (a unit test, or a node without the workspace
+supervisor) the edit runs inline in the caller.
 
 **Restart gap.** While the executor is not registered but the job supervisor
 runs (the executor crashed and is being restarted), `run/2` waits up to two
 seconds for it and then refuses with the structured `load_error` ("nothing
-changed, try again"), so no edit runs unqueued. A class process that held the
-slot when the executor died is not waited for by the new one (its edit is not a
-job); the slot dies with the process, and until it finishes a new edit can
-overlap it.
+changed, try again"), so no edit runs unqueued.
 
 **Warnings.** The ChangeLog warnings an edit queues stay on the caller's
 process-dictionary queue, as with `beamtalk_workspace_install_job`. The ADR's
@@ -105,10 +94,7 @@ process-dictionary queue, as with `beamtalk_workspace_install_job`. The ADR's
 }.
 
 -record(entry, {
-    %% `job`: an edit run in an install job. `{slot, From}`: a class process
-    %% waiting to run its edit itself once it holds the slot.
-    kind = job :: job | {slot, gen_server:from()},
-    job :: beamtalk_workspace_install_job:job() | #{ref := reference()},
+    job :: beamtalk_workspace_install_job:job(),
     ctx :: edit_ctx(),
     submitter :: pid(),
     mon :: reference(),
@@ -131,9 +117,9 @@ process-dictionary queue, as with `beamtalk_workspace_install_job`. The ADR's
 -record(state, {
     queue = queue:new() :: queue:queue(#entry{}),
     %% The edit running: its wrapper, the wrapper's monitor, and the entry to answer
-    %% if the wrapper is killed. For a slot: the class process, without an entry.
+    %% if the wrapper is killed.
     %% `#lost{}`: the process that recovers.
-    running = undefined :: undefined | {pid(), reference(), #entry{} | #lost{} | undefined},
+    running = undefined :: undefined | {pid(), reference(), #entry{} | #lost{}},
     %% The wrappers of edits that `running` waits for, with their monitors.
     nested = #{} :: #{pid() => {reference(), #entry{}}},
     %% Monitors of jobs left by a previous executor or a killed wrapper; nothing
@@ -161,14 +147,13 @@ accepting the edit raises the structured `load_error` of a stopped job instead:
 whether the edit started is not known, and a started edit still finishes.
 
 `Edit.keys` names the classes the edit touches (class names as atoms, binaries
-or strings). They are for the queue's refusal message, for logging and for the
-own-class rule above; they lock nothing. An edit that finds its classes only as
+or strings). They are for the queue's refusal message and for logging; they
+lock nothing. An edit that finds its classes only as
 it runs has no keys, and says in `Edit.subject` what a failure message calls it.
 """.
 -spec run(edit(), fun(() -> T)) -> {ok, T} | {error, #beamtalk_error{}}.
 run(Edit, Fun) ->
     Ctx = context(Edit),
-    ok = beamtalk_workspace_install_job:refuse_own_class(maps:get(keys, Ctx)),
     case beamtalk_workspace_install_job:in_edit() of
         true ->
             {ok, Fun()};
@@ -181,10 +166,7 @@ run(Edit, Fun) ->
                 restarting ->
                     {error, stopped_error(Ctx)};
                 Executor ->
-                    case beamtalk_workspace_install_job:is_class_process() of
-                        true -> run_in_slot(Executor, class_process_ctx(Edit, Ctx), Fun);
-                        false -> submit(Executor, Ctx, Fun)
-                    end
+                    submit(Executor, Ctx, Fun)
             end
     end.
 
@@ -286,51 +268,6 @@ executor(Tries) ->
             end
     end.
 
-%% A class process that set no `wait` gets a deadline (ADR 0157, "Re-entrant
-%% edits", case 2): the running edit may be calling this very process (a hot
-%% reload or `register_class/0` asks its class), and a process that waits for the
-%% slot cannot answer. Past the deadline the edit is refused with the structured
-%% busy error instead of both waiting for good. `class_process_edit_deadline_ms`
-%% of `beamtalk_workspace` sets it (4500 ms by default, below the 5 s class-process
-%% calls of the running edit and of the caller of a process-bound selector, so
-%% this process is the side that is refused, before either gives up).
--spec class_process_ctx(edit(), edit_ctx()) -> edit_ctx().
-class_process_ctx(Edit, Ctx) ->
-    case maps:is_key(wait, Edit) of
-        true ->
-            Ctx;
-        false ->
-            Ms = application:get_env(beamtalk_workspace, class_process_edit_deadline_ms, 4500),
-            Ctx#{wait := {deadline, Ms}}
-    end.
-
-%% A class process runs its edit itself, holding the executor's slot (see the
-%% module doc). The body is `Fun` called here; the slot is released after it, and
-%% by the executor if this process dies first.
--spec run_in_slot(pid(), edit_ctx(), fun(() -> T)) ->
-    {ok, T} | {error, #beamtalk_error{}}.
-run_in_slot(Executor, Ctx, Fun) ->
-    Answer =
-        try
-            gen_server:call(Executor, {acquire, Ctx}, infinity)
-        catch
-            exit:_ -> stopped
-        end,
-    case Answer of
-        granted ->
-            ok = beamtalk_workspace_install_job:mark_edit(),
-            try
-                {ok, Fun()}
-            after
-                ok = beamtalk_workspace_install_job:unmark_edit(),
-                gen_server:cast(Executor, {release, self()})
-            end;
-        {refused, Error} ->
-            {error, Error};
-        stopped ->
-            {error, stopped_error(Ctx)}
-    end.
-
 %%% gen_server callbacks
 
 -spec init([]) -> {ok, #state{}}.
@@ -361,32 +298,12 @@ handle_call({submit, Job, #{wait := Wait} = Ctx}, {Submitter, _}, State) ->
                     {reply, ok, start_next(State#state{queue = Queue})}
             end
     end;
-handle_call({acquire, #{wait := Wait} = Ctx}, {Submitter, _} = From, State) ->
-    case Wait =:= no_wait andalso busy(State) of
-        true ->
-            {reply, {refused, busy_error(Ctx)}, State};
-        false ->
-            Job = #{ref => make_ref()},
-            Entry = #entry{
-                kind = {slot, From},
-                job = Job,
-                ctx = Ctx,
-                submitter = Submitter,
-                mon = erlang:monitor(process, Submitter),
-                timer = start_timer(Wait, Job)
-            },
-            Queue = queue:in(Entry, State#state.queue),
-            {noreply, start_next(State#state{queue = Queue})}
-    end;
 handle_call(queued, _From, #state{queue = Queue} = State) ->
     {reply, [S || #entry{submitter = S} <- queue:to_list(Queue)], State};
 handle_call(_Request, _From, State) ->
     {reply, {error, unknown_request}, State}.
 
 -spec handle_cast(term(), #state{}) -> {noreply, #state{}}.
-handle_cast({release, Holder}, #state{running = {Holder, Mon, _}} = State) ->
-    erlang:demonitor(Mon, [flush]),
-    {noreply, start_next(State#state{running = undefined})};
 handle_cast(_Msg, State) ->
     {noreply, State}.
 
@@ -503,7 +420,7 @@ start_next(#state{queue = Queue} = State) ->
     case queue:out(Queue) of
         {empty, _} ->
             State;
-        {{value, #entry{kind = Kind, submitter = Submitter} = Entry}, Rest} ->
+        {{value, #entry{submitter = Submitter} = Entry}, Rest} ->
             cancel_timer(Entry),
             erlang:demonitor(Entry#entry.mon, [flush]),
             case is_process_alive(Submitter) of
@@ -511,18 +428,11 @@ start_next(#state{queue = Queue} = State) ->
                     untrack(Entry),
                     start_next(State#state{queue = Rest});
                 true ->
-                    case Kind of
-                        job ->
-                            case start_wrapper(Entry) of
-                                {ok, {Wrapper, WMon}} ->
-                                    State#state{queue = Rest, running = {Wrapper, WMon, Entry}};
-                                system_limit ->
-                                    start_next(State#state{queue = Rest})
-                            end;
-                        {slot, From} ->
-                            SMon = erlang:monitor(process, Submitter),
-                            gen_server:reply(From, granted),
-                            State#state{queue = Rest, running = {Submitter, SMon, undefined}}
+                    case start_wrapper(Entry) of
+                        {ok, {Wrapper, WMon}} ->
+                            State#state{queue = Rest, running = {Wrapper, WMon, Entry}};
+                        system_limit ->
+                            start_next(State#state{queue = Rest})
                     end
             end
     end.
@@ -555,12 +465,10 @@ recover_lost(#lost{entry = Entry, reason = Reason, turn = Turn} = Lost, State) -
             end
     end.
 
-%% A job's caller has a pending interrupt row until the edit starts; a slot has none.
+%% The submitter has a pending interrupt row until the edit starts.
 -spec untrack(#entry{}) -> ok.
-untrack(#entry{kind = job, submitter = Submitter}) ->
-    beamtalk_workspace_install_job:untrack_caller(Submitter);
-untrack(#entry{kind = {slot, _}}) ->
-    ok.
+untrack(#entry{submitter = Submitter}) ->
+    beamtalk_workspace_install_job:untrack_caller(Submitter).
 
 %% Remove the queued entries `Pred` selects: their submitter died. The pending
 %% interrupt row of a dead submitter would otherwise stay in the table.
@@ -582,12 +490,9 @@ drop_queued(Pred, #state{queue = Queue} = State) ->
 -spec expire(reference(), #state{}) -> #state{}.
 expire(Ref, #state{queue = Queue} = State) ->
     case [E || #entry{job = #{ref := R}} = E <- queue:to_list(Queue), R =:= Ref] of
-        [#entry{submitter = Submitter, ctx = Ctx, mon = Mon, kind = Kind} = Entry] ->
+        [#entry{submitter = Submitter, ctx = Ctx, mon = Mon} = Entry] ->
             erlang:demonitor(Mon, [flush]),
-            case Kind of
-                job -> Submitter ! {Ref, {refused, busy_error(Ctx)}, []};
-                {slot, From} -> gen_server:reply(From, {refused, busy_error(Ctx)})
-            end,
+            Submitter ! {Ref, {refused, busy_error(Ctx)}, []},
             State#state{queue = queue:from_list(queue:to_list(Queue) -- [Entry])};
         [] ->
             State

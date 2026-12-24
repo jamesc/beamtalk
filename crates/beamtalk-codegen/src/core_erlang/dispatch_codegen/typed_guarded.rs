@@ -428,7 +428,7 @@ impl CoreErlangGenerator {
     /// 4. Its ancestry is fully known (`has_cross_file_parent` fails closed —
     ///    a missing link could hide an `Exception` ancestor).
     /// 5. It has a compiled module (`is_module_less` fails closed — a live
-    ///    `ClassBuilder` class dispatches through funs in its class process,
+    ///    `ClassBuilder` class dispatches through funs in the class tables,
     ///    so a direct `Module:dispatch/3` would `undef`).
     /// 6. Its name is declared by only one package in scope (BT-4151). Two
     ///    packages' same-named classes are legal under qualified references
@@ -504,7 +504,7 @@ impl CoreErlangGenerator {
         }
         // BT-4200: one consistent source for the module-less gate. The live
         // class-module index (REPL: `build_class_module_index/0`, read from
-        // the running class processes) is fresher than `info.is_module_less`,
+        // the class table) is fresher than `info.is_module_less`,
         // which comes from compiler-server metadata that a `ClassBuilder`
         // re-registration over an existing compiled class never refreshes
         // (`update_class` finds no `__beamtalk_meta/0` to re-notify with).

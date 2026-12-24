@@ -291,12 +291,12 @@ impl Site<'_> {
         let (why, consequence) = match effect {
             CallerEffect::Resource => (
                 "which creates a resource tied to the calling process",
-                "so the resource is tied to the caller, not the class process",
+                "so the resource is tied to the caller, not to the class",
             ),
             CallerEffect::Identity => (
                 "which reads or changes the calling process itself (its pid, process \
                  dictionary, flags, links or monitors)",
-                "so it acts on the caller, not the class process",
+                "so it acts on the caller, not on the class",
             ),
         };
         Diagnostic::warning(
@@ -527,7 +527,7 @@ mod tests {
 
     #[test]
     fn reflection_selector_methods_run_in_the_caller() {
-        // BT-5155: the class process no longer intercepts `hasField:`/
+        // BT-5155: nothing intercepts `hasField:`/
         // `fieldAt:`/`fieldAt:put:`/`clearField:`, so a class method of that
         // name runs in the caller like any other and is reported.
         for src in [

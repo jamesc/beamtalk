@@ -44,7 +44,7 @@ Run the instance-side `initialize` lifecycle hook on a freshly started
 supervisor (ADR 0135 §1).
 
 Called by `supervise/2` and the spawn family (`spawn_instance/4`,
-`spawn_named_instance/5`) right after the start, in the caller's process — never the class gen_server — so messages
+`spawn_named_instance/5`) right after the start, in the caller's process, so messages
 to the supervisor itself work (it is past `init/1`) and `initialize` may send
 to its own class. `initialize` is sent to the new supervisor by ordinary
 instance dispatch (`beamtalk_message_dispatch:send/3`), so inside it `self`

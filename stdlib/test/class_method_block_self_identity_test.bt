@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 // BT-3047 / ADR 0109 amendment: a self-send or instantiation intrinsic inside
-// a block that executes in a foreign class's process (ADR 0109) must resolve
+// a block that executes in another process (ADR 0109) must resolve
 // against the block's lexical home class — closure-captured via `ClassSelf`
 // — not whichever class's process happens to be running the block.
 //

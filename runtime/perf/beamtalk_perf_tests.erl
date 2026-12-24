@@ -55,11 +55,11 @@ setup() ->
 wait_for_actor_class(0) ->
     error(actor_class_not_registered_after_timeout);
 wait_for_actor_class(N) ->
-    case beamtalk_class_registry:whereis_class('Actor') of
-        undefined ->
+    case beamtalk_class_registry:class_exists('Actor') of
+        false ->
             timer:sleep(50),
             wait_for_actor_class(N - 1);
-        _Pid ->
+        true ->
             ok
     end.
 
@@ -1113,8 +1113,8 @@ bench_class_self_dispatch() ->
     ChildClass = 'Dictionary',
     Selector   = 'withAll:',
     FunName    = beamtalk_class_dispatch:class_method_fun_name(Selector),
-    ?assertNotEqual(undefined, beamtalk_class_registry:whereis_class('Collection')),
-    ?assertNotEqual(undefined, beamtalk_class_registry:whereis_class(ChildClass)),
+    ?assert(beamtalk_class_registry:class_exists('Collection')),
+    ?assert(beamtalk_class_registry:class_exists(ChildClass)),
     %% `ClassSelf` plus the one argument (ADR 0130 §3); load the module
     %% first, as `function_exported/3` only sees loaded code.
     ?assertEqual({module, ParentMod}, code:ensure_loaded(ParentMod)),

@@ -515,12 +515,8 @@ direct_insert_and_query_test_() ->
                 beamtalk_class_metadata:new(),
                 ClassA = 'Bt4947NativeA',
                 ClassB = 'Bt4947NativeB',
-                ClassPidA = idle_process(),
-                ClassPidB = idle_process(),
                 Pid = proc_lib:spawn(?MODULE, init, [x]),
                 ok = beamtalk_test_wait:until(fun() -> proc_lib:initial_call(Pid) =/= false end),
-                register(beamtalk_class_registry:registry_name(ClassA), ClassPidA),
-                register(beamtalk_class_registry:registry_name(ClassB), ClassPidB),
                 ok = beamtalk_test_class_row:put_backing_module(ClassA, ?MODULE),
                 ok = beamtalk_test_class_row:put_backing_module(ClassB, ?MODULE),
                 try
@@ -533,11 +529,8 @@ direct_insert_and_query_test_() ->
                     ],
                     ?assertEqual(1, length(Matches))
                 after
-                    ets:match_delete(beamtalk_backing_module_index, {?MODULE, '_', '_'}),
-                    unregister(beamtalk_class_registry:registry_name(ClassA)),
-                    unregister(beamtalk_class_registry:registry_name(ClassB)),
-                    ClassPidA ! stop,
-                    ClassPidB ! stop,
+                    beamtalk_test_class_row:delete(ClassA),
+                    beamtalk_test_class_row:delete(ClassB),
                     Pid ! stop
                 end
             end)},

@@ -9,7 +9,7 @@
 // with cross-turn variable persistence.
 //
 // Tests defining and calling class methods using the `class` prefix.
-// Class methods run on the class process, not instances.
+// Class methods belong to the class, not to its instances.
 
 // @load tests/repl-protocol/fixtures/class_methods_fixture.bt
 // @load tests/repl-protocol/fixtures/class_methods_delegator_fixture.bt

@@ -972,7 +972,7 @@ export class WorkspaceClient {
       });
     } else if (channel === "classes" && event === "removed" && data) {
       // BT-2531 (server-side): the runtime already announces this whenever a
-      // class's process shuts down (e.g. `removeFromSystem`) — the sidebar
+      // class is removed (e.g. `removeFromSystem`) — the sidebar
       // just never consumed it, so a removed/unloaded class lingered in the
       // tree until a manual "Refresh Workspace".
       this._emitPush({

@@ -12,7 +12,7 @@ depth-guarded ancestor-chain walker.
 Every current caller (`beamtalk_dispatch`, `beamtalk_class_dispatch`,
 `beamtalk_method_resolver`, `beamtalk_behaviour_intrinsics`, `beamtalk_xref`,
 `beamtalk_hierarchy_docs`) only exercises this module indirectly through a
-real class hierarchy backed by live class gen_server processes, so the
+real class hierarchy backed by live classes, so the
 generic walk contract — depth counting, the `none`-terminates-immediately
 short circuit, and the `max_depth_exceeded` cycle guard returning the
 *next* unvisited node rather than the last visited one — has never been

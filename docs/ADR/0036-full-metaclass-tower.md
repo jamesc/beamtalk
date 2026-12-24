@@ -3,6 +3,8 @@
 ## Status
 Implemented (2026-02-24)
 
+> **Amended by [ADR 0167](0167-remove-the-per-class-process.md) (BT-6714, 2026-12-24).** The tower is unchanged, but there is no class gen_server to send messages to: a metaclass object is `{'$beamtalk_metaclass', Name}` and its sends are answered in the caller.
+
 ## Context
 
 ### Current State

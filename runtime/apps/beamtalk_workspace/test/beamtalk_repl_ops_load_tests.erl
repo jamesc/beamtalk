@@ -2306,7 +2306,7 @@ teardown_project_class(Proj) ->
         fun({Name, _Module}) ->
             case atom_to_list(Name) of
                 "BtSection" ++ _ ->
-                    beamtalk_test_class:stop_graceful(Name),
+                    beamtalk_test_class:stop(Name),
                     ok = beamtalk_xref:purge_class(Name);
                 _ ->
                     ok

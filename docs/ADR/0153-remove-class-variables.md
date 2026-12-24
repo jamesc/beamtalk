@@ -3,6 +3,8 @@
 ## Status
 Implemented (2026-11-26) — Epic BT-5144. Accepted 2026-11-24. See [Implementation Tracking](#implementation-tracking).
 
+> **Amended by [ADR 0167](0167-remove-the-per-class-process.md) (BT-6714, 2026-12-24), §5.** The class process that §5 keeps for registration, metadata and the process-bound selectors is deleted. The class table holds the facts, `beamtalk_class_registrar` writes them, and a process-bound selector runs in the caller or in its class's constructor owner.
+
 The owner has decided the following; this ADR records and details it.
 - Mutable class variables are removed, with no deprecation period.
 - **No constant syntax is added.** A literal constant is a class method that answers a literal. An expensive computed constant uses a small stdlib helper over `persistent_term`.

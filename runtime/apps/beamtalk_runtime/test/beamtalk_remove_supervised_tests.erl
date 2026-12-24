@@ -177,7 +177,7 @@ with_fixture(Restart, Shape, Fun) ->
             _:_ -> ok
         end,
         ok = beamtalk_test_wait:dead(Sup),
-        beamtalk_test_class:stop_graceful(Class),
+        beamtalk_test_class:stop(Class),
         beamtalk_test_module:unload(Mod)
     end.
 

@@ -87,7 +87,7 @@ purge_xref_rows(ClassName) ->
 stop_classes(ClassNames) ->
     lists:foreach(
         fun(ClassName) ->
-            beamtalk_test_class:stop_graceful(ClassName),
+            beamtalk_test_class:stop(ClassName),
             %% The fixture's classes were indexed in the xref server; leaving
             %% their rows makes `implementors_of/1` in a later suite list them
             %% (BT-4934).

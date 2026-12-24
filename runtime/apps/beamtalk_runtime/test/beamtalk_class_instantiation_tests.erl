@@ -35,9 +35,9 @@ instantiation_test_() ->
             {"spawn with too many args returns type_error", fun test_spawn_too_many_args/0},
             {"spawn with no args succeeds", fun test_spawn_no_args/0},
             {"spawn with one arg (spawnWith:) succeeds", fun test_spawn_with_arg/0},
-            %% Actor spawned via the class gen_server must not be
+            %% Actor spawned via a class send must not be
             %% linked to it — killing the actor must not kill the class.
-            {"killing an actor spawned via the class gen_server leaves the class alive",
+            {"killing an actor spawned via a class send leaves the class alive",
                 fun test_kill_actor_spawned_via_class_survives_class/0},
             %% handle_new tests
             {"new compiled class delegates to module", fun test_new_compiled/0},
@@ -141,12 +141,12 @@ instantiation_test_() ->
             {"module-less subclass inherits builder superclass field defaults",
                 fun test_generic_new_inherited_defaults/0},
             %% Ancestor exit handling during default collection
-            {"new on a child stays robust when its builder ancestor process is gone",
+            {"new on a child stays robust when its builder ancestor is gone",
                 fun test_generic_new_ancestor_gone/0},
             %% Fun-backed instance dispatch from inside a class method
-            {"self new + instance-method dispatch resolves inside the class process",
+            {"self new + instance-method dispatch resolves inside a class method",
                 fun test_self_new_instance_method_dispatch/0},
-            {"self new + inherited instance-method dispatch resolves inside the class process",
+            {"self new + inherited instance-method dispatch resolves inside a class method",
                 fun test_self_new_inherited_instance_method_dispatch/0},
             %% Edge paths: uncovered branches (coverage improvement)
             {"is_module_loaded_with_new returns false for non-atom arg",
@@ -412,25 +412,21 @@ test_spawn_with_arg() ->
     gen_server:stop(Obj#beamtalk_object.pid).
 
 test_kill_actor_spawned_via_class_survives_class() ->
-    %% A dynamic spawn links the new actor to neither its sender nor the class
-    %% process, so killing the actor stops neither.
+    %% A dynamic spawn does not link the new actor to its sender, so killing the actor
+    %% does not stop it.
     ok = beamtalk_test_class:ensure_counter_loaded(),
-    CounterPid = beamtalk_class_registry:whereis_class('Counter'),
     #beamtalk_object{pid = ActorPid} =
-        Obj = beamtalk_class_dispatch:class_send(CounterPid, spawn, []),
+        Obj = beamtalk_class_dispatch:class_send('Counter', spawn, []),
     ?assertEqual('Counter', Obj#beamtalk_object.class),
     ?assert(is_process_alive(ActorPid)),
-    ?assert(is_process_alive(CounterPid)),
+    {links, Links} = process_info(self(), links),
+    ?assertNot(lists:member(ActorPid, Links)),
 
     MonRef = erlang:monitor(process, ActorPid),
     exit(ActorPid, kill),
     ?awaitMessage({'DOWN', MonRef, process, ActorPid, _Reason}),
 
-    %% The class process must not merely be alive — it must still be a
-    %% functioning gen_server (not a zombie mid-crash), so this call must
-    %% succeed synchronously.
-    ?assert(is_process_alive(CounterPid)),
-    ?assertEqual('Counter', gen_server:call(CounterPid, class_name)).
+    ?assert(beamtalk_class_registry:class_exists('Counter')).
 
 %%====================================================================
 %% handle_new tests (dynamic classes)
@@ -871,26 +867,26 @@ test_class_self_spawn_with_abstract() ->
 %%====================================================================
 
 test_generic_new_defaults() ->
-    Pid = register_builder_class('BT2275GNew', 'Object', #{a => 1}, #{}),
+    Class = register_builder_class('BT2275GNew', 'Object', #{a => 1}, #{}),
     try
-        {ok, Instance} = beamtalk_object_class:new(Pid, []),
+        {ok, Instance} = beamtalk_object_class:new(Class, []),
         ?assert(is_map(Instance)),
         ?assertEqual('BT2275GNew', maps:get('$beamtalk_class', Instance)),
         ?assertEqual(1, maps:get(a, Instance))
     after
-        gen_server:stop(Pid, normal, 5000)
+        beamtalk_test_class:stop(Class)
     end.
 
 test_generic_new_with_map() ->
-    Pid = register_builder_class('BT2275GNewMap', 'Object', #{a => 1, b => 2}, #{}),
+    Class = register_builder_class('BT2275GNewMap', 'Object', #{a => 1, b => 2}, #{}),
     try
-        {ok, Instance} = beamtalk_object_class:new(Pid, [#{a => 9}]),
+        {ok, Instance} = beamtalk_object_class:new(Class, [#{a => 9}]),
         ?assertEqual('BT2275GNewMap', maps:get('$beamtalk_class', Instance)),
         %% Supplied key overrides the default; untouched key keeps its default.
         ?assertEqual(9, maps:get(a, Instance)),
         ?assertEqual(2, maps:get(b, Instance))
     after
-        gen_server:stop(Pid, normal, 5000)
+        beamtalk_test_class:stop(Class)
     end.
 
 test_generic_new_unknown_keys_raise() ->
@@ -898,9 +894,9 @@ test_generic_new_unknown_keys_raise() ->
     %% #unknown_field (matching the compiled new/1), no longer silently
     %% dropped. This is the same test body as the old
     %% `test_generic_new_unknown_keys_ignored`, asserting the new contract.
-    Pid = register_builder_class('BT2275GNewUnknown', 'Object', #{a => 1}, #{}),
+    Class = register_builder_class('BT2275GNewUnknown', 'Object', #{a => 1}, #{}),
     try
-        Result = beamtalk_object_class:new(Pid, [#{a => 5, zzz => 99}]),
+        Result = beamtalk_object_class:new(Class, [#{a => 5, zzz => 99}]),
         ?assertMatch(
             {error, #{
                 '$beamtalk_class' := _,
@@ -914,7 +910,7 @@ test_generic_new_unknown_keys_raise() ->
             Result
         )
     after
-        gen_server:stop(Pid, normal, 5000)
+        beamtalk_test_class:stop(Class)
     end.
 
 %%====================================================================
@@ -1186,12 +1182,12 @@ delete_classes(Names) ->
     lists:foreach(fun beamtalk_test_class_row:delete/1, Names).
 
 test_generic_new_multi_args() ->
-    Pid = register_builder_class('BT2275GNewMulti', 'Object', #{a => 1}, #{}),
+    Class = register_builder_class('BT2275GNewMulti', 'Object', #{a => 1}, #{}),
     try
-        Result = beamtalk_object_class:new(Pid, [arg1, arg2]),
+        Result = beamtalk_object_class:new(Class, [arg1, arg2]),
         ?assertBtErrorTuple(type_error, _, _, Result)
     after
-        gen_server:stop(Pid, normal, 5000)
+        beamtalk_test_class:stop(Class)
     end.
 
 test_generic_instance_method_dispatch() ->
@@ -1201,9 +1197,9 @@ test_generic_instance_method_dispatch() ->
     GetA = fun(Self) -> maps:get(a, Self) end,
     WithA = fun(Self, NewVal) -> Self#{a => NewVal} end,
     Methods = #{'getA' => GetA, 'withA:' => WithA},
-    Pid = register_builder_class('BT2275GDispatch', 'Object', #{a => 1}, Methods),
+    Class = register_builder_class('BT2275GDispatch', 'Object', #{a => 1}, Methods),
     try
-        {ok, Instance} = beamtalk_object_class:new(Pid, []),
+        {ok, Instance} = beamtalk_object_class:new(Class, []),
         ?assertEqual(1, beamtalk_message_dispatch:send(Instance, 'getA', [])),
         Updated = beamtalk_message_dispatch:send(Instance, 'withA:', [7]),
         ?assertEqual(7, maps:get(a, Updated)),
@@ -1212,26 +1208,26 @@ test_generic_instance_method_dispatch() ->
         %% The new instance is itself a usable generic instance.
         ?assertEqual(7, beamtalk_message_dispatch:send(Updated, 'getA', []))
     after
-        gen_server:stop(Pid, normal, 5000)
+        beamtalk_test_class:stop(Class)
     end.
 
 test_generic_new_inherited_defaults() ->
     %% A module-less subclass of a module-less builder class inherits the
     %% parent's field defaults, with its own fields shadowing.
-    ParentPid = register_builder_class('BT2275GParent', 'Object', #{p => 10, shared => 1}, #{}),
-    ChildPid = register_builder_class(
+    Parent = register_builder_class('BT2275GParent', 'Object', #{p => 10, shared => 1}, #{}),
+    Child = register_builder_class(
         'BT2275GChild', 'BT2275GParent', #{c => 20, shared => 2}, #{}
     ),
     try
-        {ok, Instance} = beamtalk_object_class:new(ChildPid, []),
+        {ok, Instance} = beamtalk_object_class:new(Child, []),
         ?assertEqual('BT2275GChild', maps:get('$beamtalk_class', Instance)),
         ?assertEqual(20, maps:get(c, Instance)),
         ?assertEqual(10, maps:get(p, Instance)),
         %% Child's own default shadows the inherited one.
         ?assertEqual(2, maps:get(shared, Instance))
     after
-        gen_server:stop(ChildPid, normal, 5000),
-        gen_server:stop(ParentPid, normal, 5000)
+        beamtalk_test_class:stop(Child),
+        beamtalk_test_class:stop(Parent)
     end.
 
 %%====================================================================
@@ -1239,27 +1235,21 @@ test_generic_new_inherited_defaults() ->
 %%====================================================================
 
 test_generic_new_ancestor_gone() ->
-    %% A module-less child whose builder ancestor process has exited must still
+    %% A module-less child whose builder ancestor is gone must still
     %% instantiate without crashing `new`. BT-5161: the ancestor's defaults
-    %% are read from its metadata row, not by a call into its process, so a
-    %% dead ancestor contributes whatever its row still holds (none once the
-    %% row is removed).
-    ParentPid = register_builder_class('BT2277Parent', 'Object', #{p => 10}, #{}),
-    ChildPid = register_builder_class('BT2277Child', 'BT2277Parent', #{c => 20}, #{}),
+    %% are read from its metadata row, so it contributes none once the row
+    %% is removed.
+    Parent = register_builder_class('BT2277Parent', 'Object', #{p => 10}, #{}),
+    Child = register_builder_class('BT2277Child', 'BT2277Parent', #{c => 20}, #{}),
     try
-        MRef = erlang:monitor(process, ParentPid),
-        exit(ParentPid, kill),
-        ?awaitMessage({'DOWN', MRef, process, ParentPid, _}),
-        {ok, Instance} = beamtalk_object_class:new(ChildPid, []),
+        ok = beamtalk_class_registrar:remove(Parent),
+        {ok, Instance} = beamtalk_object_class:new(Child, []),
         ?assertEqual('BT2277Child', maps:get('$beamtalk_class', Instance)),
         ?assertEqual(20, maps:get(c, Instance)),
         ?assertEqual(maps:get(p, Instance, 10), 10)
     after
-        gen_server:stop(ChildPid, normal, 5000),
-        case is_process_alive(ParentPid) of
-            true -> gen_server:stop(ParentPid, normal, 5000);
-            false -> ok
-        end
+        beamtalk_test_class:stop(Child),
+        beamtalk_test_class:stop('BT2277Parent')
     end.
 
 %%====================================================================
@@ -1278,24 +1268,24 @@ test_self_new_instance_method_dispatch() ->
         Inst = beamtalk_class_instantiation:class_self_new(ClassName, Module, []),
         beamtalk_message_dispatch:send(Inst, 'getA', [])
     end,
-    Pid = register_builder_class_with_class_methods(
+    Class = register_builder_class_with_class_methods(
         'BT2277SelfDispatch', 'Object', #{a => 42}, #{'getA' => GetA}, #{
             'makeAndGetA' => MakeAndGetA
         }
     ),
     try
         ?assertEqual(
-            42, beamtalk_class_dispatch:class_send(Pid, 'makeAndGetA', [])
+            42, beamtalk_class_dispatch:class_send(Class, 'makeAndGetA', [])
         )
     after
-        gen_server:stop(Pid, normal, 5000)
+        beamtalk_test_class:stop(Class)
     end.
 
 test_self_new_inherited_instance_method_dispatch() ->
     %% The self-dispatch path also resolves *inherited* fun-backed instance
     %% methods, by walking to the parent class.
     GetP = fun(Self) -> maps:get(p, Self) end,
-    ParentPid = register_builder_class(
+    Parent = register_builder_class(
         'BT2277SelfParent', 'Object', #{p => 7}, #{'getP' => GetP}
     ),
     MakeAndGetP = fun(ClassSelf) ->
@@ -1304,16 +1294,16 @@ test_self_new_inherited_instance_method_dispatch() ->
         Inst = beamtalk_class_instantiation:class_self_new(ClassName, Module, []),
         beamtalk_message_dispatch:send(Inst, 'getP', [])
     end,
-    ChildPid = register_builder_class_with_class_methods(
+    Child = register_builder_class_with_class_methods(
         'BT2277SelfChild', 'BT2277SelfParent', #{}, #{}, #{'makeAndGetP' => MakeAndGetP}
     ),
     try
         ?assertEqual(
-            7, beamtalk_class_dispatch:class_send(ChildPid, 'makeAndGetP', [])
+            7, beamtalk_class_dispatch:class_send(Child, 'makeAndGetP', [])
         )
     after
-        gen_server:stop(ChildPid, normal, 5000),
-        gen_server:stop(ParentPid, normal, 5000)
+        beamtalk_test_class:stop(Child),
+        beamtalk_test_class:stop(Parent)
     end.
 
 %%====================================================================
@@ -1403,24 +1393,24 @@ test_new_compiled_map_without_new1() ->
 %% Register a module-less (builder-built) class via the ClassBuilder backing.
 %% FieldSpecs carries field => default; MethodSpecs carries selector => fun.
 register_builder_class(ClassName, Superclass, FieldSpecs, MethodSpecs) ->
-    beamtalk_test_class:stop_graceful(ClassName),
+    beamtalk_test_class:stop(ClassName),
     State = #{
         className => ClassName,
         superclassRef => Superclass,
         fieldSpecs => FieldSpecs,
         methodSpecs => MethodSpecs
     },
-    {ok, Pid} = beamtalk_class_builder:register(State),
-    Pid.
+    {ok, ClassName} = beamtalk_class_builder:register(State),
+    ClassName.
 
 %% Like register_builder_class/4 but also installs class-side method funs
 %% (selector => fun(ClassSelf, A1..An)). Used to exercise the
 %% self-dispatch path: a class method that does `self new` then sends
-%% an instance message, all while inside the class gen_server.
+%% an instance message.
 register_builder_class_with_class_methods(
     ClassName, Superclass, FieldSpecs, MethodSpecs, ClassMethodSpecs
 ) ->
-    beamtalk_test_class:stop_graceful(ClassName),
+    beamtalk_test_class:stop(ClassName),
     State = #{
         className => ClassName,
         superclassRef => Superclass,
@@ -1428,8 +1418,8 @@ register_builder_class_with_class_methods(
         methodSpecs => MethodSpecs,
         classMethods => ClassMethodSpecs
     },
-    {ok, Pid} = beamtalk_class_builder:register(State),
-    Pid.
+    {ok, ClassName} = beamtalk_class_builder:register(State),
+    ClassName.
 
 %% Stop process if result is a beamtalk_object with a pid
 cleanup_if_process(#beamtalk_object{pid = Pid}) when is_pid(Pid) ->

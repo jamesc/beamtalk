@@ -186,7 +186,7 @@
       {
         "selector": "spawnMonitored",
         "signature": "spawnMonitored",
-        "doc": "Spawn a new actor process already monitored by the caller (BT-4104).\n\nAnswers `{actor, ref}`: `at: 1` is the actor, `at: 2` the monitor\nreference. The monitor is created together with the process, so the\n`{#DOWN, ref, #process, pid, reason}` message always carries the\nactor's real exit reason — even for an actor that finishes straight\nafter `initialize` (a `continueWith:` step ending in\n`self stopWith: #normal`), where `X spawn` followed by `monitor` reports\n`#noproc`. The actor is not linked. Failures raise\n`instantiation_error`, like `spawn`.\n\n**The monitor belongs to the process that runs the spawn.** A static\n`Worker spawnMonitored` in an actor or Server method monitors from that\nactor, so the `#DOWN` reaches its `handleInfo:`. A dynamic send\n(`cls spawnMonitored`, `perform:`) or one inside a class method runs in\nthe class's process instead: that process owns the monitor and the\nsender never sees the `#DOWN`. Supervisor classes do not support it.\n\n## Examples\n```beamtalk\npair := Worker spawnMonitored\nworker := pair at: 1\nref := pair at: 2\n```",
+        "doc": "Spawn a new actor process already monitored by the caller (BT-4104).\n\nAnswers `{actor, ref}`: `at: 1` is the actor, `at: 2` the monitor\nreference. The monitor is created together with the process, so the\n`{#DOWN, ref, #process, pid, reason}` message always carries the\nactor's real exit reason — even for an actor that finishes straight\nafter `initialize` (a `continueWith:` step ending in\n`self stopWith: #normal`), where `X spawn` followed by `monitor` reports\n`#noproc`. The actor is not linked. Failures raise\n`instantiation_error`, like `spawn`.\n\n**The monitor belongs to the process that runs the spawn.** A static\n`Worker spawnMonitored` in an actor or Server method monitors from that\nactor, so the `#DOWN` reaches its `handleInfo:`. A dynamic send\n(`cls spawnMonitored`, `perform:`) or one inside a class method does the\nsame. Only a constructor that runs in its class's constructor owner\n(`startLink`, ...) leaves the monitor with the owner. Supervisor classes do not support it.\n\n## Examples\n```beamtalk\npair := Worker spawnMonitored\nworker := pair at: 1\nref := pair at: 2\n```",
         "class_side": true
       },
       {
@@ -1120,7 +1120,7 @@
       {
         "selector": "liveName",
         "signature": "liveName",
-        "doc": "Return the registered name of the receiver's class, or `nil` once that\nclass has been removed from the system.\n\nUnlike `name`, this never sends a message to the class process, so it\ncannot exit `noproc` on a removed class. A metaclass answers the name of\nits class (without ` class`). Use it to test whether a class is still live.\n\n## Examples\n```beamtalk\nInteger liveName         // => #Integer\nInteger class liveName   // => #Integer\n```"
+        "doc": "Return the registered name of the receiver's class, or `nil` once that\nclass has been removed from the system.\n\nA metaclass answers the name of its class (without ` class`). Use it to\ntest whether a class is still live.\n\n## Examples\n```beamtalk\nInteger liveName         // => #Integer\nInteger class liveName   // => #Integer\n```"
       },
       {
         "selector": "<",
@@ -1335,7 +1335,7 @@
       {
         "selector": "removeFromSystem",
         "signature": "removeFromSystem",
-        "doc": "Remove this class from the system, cleaning up all associated state.\n\nFollows Smalltalk convention (`Counter removeFromSystem`). Performs full\ncleanup: stops live actors of the class, terminates the class gen_server,\nremoves from class hierarchy ETS table and pg group, and purges the BEAM\nmodule.\n\nSafety checks:\n- Refuses to remove stdlib/sealed classes (Integer, String, Object, etc.)\n- Refuses if class has subclasses (must remove children first)\n- Stops all live actors of this class before removal\n\nA class that is down (its process died and its restart limit is spent) is\nremoved too, not refused with the restart-limit error: removing it clears\nits restart history, so a later define of the name starts with a full\nrestart budget. The restart-limit error stays for operations that need the\nclass running, such as sends.\n\n## Examples\n```beamtalk\nCounter removeFromSystem   // => nil  // Counter class removed\nInteger removeFromSystem   // => ERROR: Cannot remove stdlib class\n```"
+        "doc": "Remove this class from the system, cleaning up all associated state.\n\nFollows Smalltalk convention (`Counter removeFromSystem`). Performs full\ncleanup: stops live actors of the class and what its constructors made,\nremoves the class from the class table, and purges the BEAM module.\n\nSafety checks:\n- Refuses to remove stdlib/sealed classes (Integer, String, Object, etc.)\n- Refuses if class has subclasses (must remove children first)\n- Stops all live actors of this class before removal\n\n## Examples\n```beamtalk\nCounter removeFromSystem   // => nil  // Counter class removed\nInteger removeFromSystem   // => ERROR: Cannot remove stdlib class\n```"
       },
       {
         "selector": "renameTo:",
@@ -2361,7 +2361,7 @@
       {
         "selector": "register",
         "signature": "register",
-        "doc": "Register the class with the runtime and return the new class object.\nStops the builder process after registration — the builder is\nsingle-use and should not be retained.\n\nCalled from compiled module init, wires the BEAM module's pre-compiled\nmethods into the class gen_server. If the class already exists (hot\nreload), updates the existing gen_server state via `update_class/2`\nrather than failing."
+        "doc": "Register the class with the runtime and return the new class object.\nStops the builder process after registration — the builder is\nsingle-use and should not be retained.\n\nCalled from compiled module init, wires the BEAM module's pre-compiled\nmethods into the class. If the class already exists (hot reload), it is\nredefined rather than refused."
       }
     ],
     "is_sealed": false,
@@ -2378,7 +2378,7 @@
   {
     "name": "ClassRemoved",
     "superclass": "Announcement",
-    "doc": "ClassRemoved — system event announced when a class is removed (ADR 0093).\n\nPublished on `SystemAnnouncer current` from `beamtalk_object_class`'s\n`terminate/2` when a class process shuts down (e.g. `removeFromSystem`). The\nevent carries only the class name, so it is independent of the metadata-row\ndeletion order.\n\n## Examples\n```beamtalk\nSystemAnnouncer current when: ClassRemoved do: [:e |\n  Transcript showCr: e className asString\n]\n```",
+    "doc": "ClassRemoved — system event announced when a class is removed (ADR 0093).\n\nPublished on `SystemAnnouncer current` by the class registrar right after the\nclass has left the class table (e.g. `removeFromSystem`). The event carries\nonly the class name.\n\n## Examples\n```beamtalk\nSystemAnnouncer current when: ClassRemoved do: [:e |\n  Transcript showCr: e className asString\n]\n```",
     "methods": [],
     "is_sealed": true,
     "is_abstract": false
@@ -3713,7 +3713,7 @@
       {
         "selector": "private:",
         "signature": "private: tableType",
-        "doc": "Create an unnamed, private ETS table owned by the caller (class method).\n\nOnly the creating process may read or write it; any other process gets\n`access_denied`. There is no node-global name, so every caller (for\nexample each instance of an actor) gets its own table and no atom is\ncreated. The table is deleted when its owner terminates. Use it for an\nactor's internal state, especially secrets such as tokens or nonces.\n\nThe owner is the process that runs this call: create the table in the\nlong-lived actor that will use it (e.g. in `initialize`). Each REPL\ninput runs in a short-lived process, so a table created at the REPL is\ndeleted when that input finishes. A process-bound class method (`new`,\n`startLink`, ...) runs in the class's process, so a table made there\nbelongs to that process and callers get `access_denied`.\n\n## Examples\n```beamtalk\n// Both lines must run in the same process (one REPL input or one method body).\nsecrets := Ets private: #set\nsecrets at: \"nonce\" put: \"abc\"\n```",
+        "doc": "Create an unnamed, private ETS table owned by the caller (class method).\n\nOnly the creating process may read or write it; any other process gets\n`access_denied`. There is no node-global name, so every caller (for\nexample each instance of an actor) gets its own table and no atom is\ncreated. The table is deleted when its owner terminates. Use it for an\nactor's internal state, especially secrets such as tokens or nonces.\n\nThe owner is the process that runs this call: create the table in the\nlong-lived actor that will use it (e.g. in `initialize`). Each REPL\ninput runs in a short-lived process, so a table created at the REPL is\ndeleted when that input finishes. A process-bound class method (`new`,\n`startLink`, ...) can run in the class's constructor owner, so a table made there\nbelongs to that process and callers get `access_denied`.\n\n## Examples\n```beamtalk\n// Both lines must run in the same process (one REPL input or one method body).\nsecrets := Ets private: #set\nsecrets at: \"nonce\" put: \"abc\"\n```",
         "class_side": true
       },
       {
@@ -9019,7 +9019,7 @@
       {
         "selector": "liveClassesIn:inject:into:",
         "signature": "liveClassesIn: aScope inject: initial into: aBlock",
-        "doc": "Fold `aBlock` over the classes of `aScope`, skipping any class that has\nbeen removed from the system.\n\nA class already removed when the walk reaches it is skipped without being\nsent anything. If `aBlock` raises for a class, the class is checked again:\nif it was removed while `aBlock` ran, the error is dropped and the walk\ncontinues with the next class; otherwise the error is re-raised, so\ngenuine failures are not hidden. Extend the accumulator only after your\nsends, so a skipped class leaves nothing partial behind. The removal\ncheck reads the registry's metadata, never the class process.\n\n## Examples\n```beamtalk\nSystemNavigation liveClassesIn: #(Integer) inject: 0 into: [:n :c | n + 1]  // => 1\n```",
+        "doc": "Fold `aBlock` over the classes of `aScope`, skipping any class that has\nbeen removed from the system.\n\nA class already removed when the walk reaches it is skipped without being\nsent anything. If `aBlock` raises for a class, the class is checked again:\nif it was removed while `aBlock` ran, the error is dropped and the walk\ncontinues with the next class; otherwise the error is re-raised, so\ngenuine failures are not hidden. Extend the accumulator only after your\nsends, so a skipped class leaves nothing partial behind.\n\n## Examples\n```beamtalk\nSystemNavigation liveClassesIn: #(Integer) inject: 0 into: [:n :c | n + 1]  // => 1\n```",
         "class_side": true
       },
       {
@@ -9085,7 +9085,7 @@
       {
         "selector": "senderClassFor:classSide:",
         "signature": "senderClassFor: ownerTag classSide: isClassSide",
-        "doc": "Resolve an xref sender row's owning class (a class-name Symbol) and side\nflag to the class object the result record exposes as `#class`.\n\nInstance-side hits report the class object; class-side hits report the\nmetaclass object (`<class> class`), matching the legacy scan's `cls` /\n`cls class` convention (BT-2195).\n\nAnswers `nil` when the owner no longer resolves — a class removed after\nthe xref rows were read. Every caller drops such a row (BT-4111), so a\nquery never reports a raw owner Symbol in place of a class.\n\nBT-6293: the class-side hit is `(Beamtalk classNamed: owner) class` after a\n`nil` check. `class` on a class object is a pure metaclass rewrite that\nsends no message to the class process, so a class removed between the\nlookup and `class` cannot make the mapping raise (BT-4095).",
+        "doc": "Resolve an xref sender row's owning class (a class-name Symbol) and side\nflag to the class object the result record exposes as `#class`.\n\nInstance-side hits report the class object; class-side hits report the\nmetaclass object (`<class> class`), matching the legacy scan's `cls` /\n`cls class` convention (BT-2195).\n\nAnswers `nil` when the owner no longer resolves — a class removed after\nthe xref rows were read. Every caller drops such a row (BT-4111), so a\nquery never reports a raw owner Symbol in place of a class.\n\nBT-6293: the class-side hit is `(Beamtalk classNamed: owner) class` after a\n`nil` check. `class` on a class object is a pure metaclass rewrite that\nsends no message, so a class removed between the\nlookup and `class` cannot make the mapping raise (BT-4095).",
         "class_side": true
       },
       {

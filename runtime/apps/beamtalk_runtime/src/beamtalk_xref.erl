@@ -1037,13 +1037,8 @@ Erlang-FFI sends are excluded: an `Erlang module …` chain carries an Erlang
 function name, not a Beamtalk selector, and counting it would spuriously mark a
 same-named Beamtalk selector as used. Rows whose generation is stale are dropped.
 
-There is no loaded-class filter. Sends from a module-less `ClassBuilder` class
-whose process has died stay counted until that class's teardown
-(`remove_dead_class_registration/2`, run lazily from the registry lookup path)
-removes its rows, so `unusedSelectors` can briefly omit a selector only that
-class sends. This is acceptable: the index is authoritative (ADR 0087), the
-answer is a stale navigation result rather than data loss, and it corrects
-itself at teardown. Changing teardown is out of scope (BT-6298).
+There is no loaded-class filter: the index is authoritative (ADR 0087), and removing a class
+removes its rows.
 """.
 -spec allSentSelectors() -> [selector()].
 allSentSelectors() ->

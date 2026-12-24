@@ -61,7 +61,7 @@ TestCase subclass: ShapeVersionTest
 
   // ADR 0123 §1: `ClassBuilder shapeVersion:` — the programmatic
   // counterpart, no compiled `.bt` source at all. `Behaviour >> shapeVersion`
-  // reads the class gen_server's own seeded field, not `__beamtalk_meta/0`
+  // reads the class's row, not `__beamtalk_meta/0`
   // (which a ClassBuilder-only class never exports), so this exercises a
   // different code path than the compiled-class tests above.
   testClassBuilderShapeVersionKeyword =>

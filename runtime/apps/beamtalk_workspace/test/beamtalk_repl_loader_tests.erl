@@ -762,7 +762,7 @@ stop_classes_loaded_since(Proj) ->
         _ ->
             lists:foreach(
                 fun(Name) ->
-                    beamtalk_test_class:stop_graceful(Name),
+                    beamtalk_test_class:stop(Name),
                     ok = beamtalk_xref:purge_class(Name)
                 end,
                 live_class_names() -- Before

@@ -117,7 +117,7 @@ init(_) ->
 %% Idempotent, so it is safe in both the test body and the `after` cleanup.
 %% White-box: reads the fake processes' dictionaries for `'$initial_call'` to pick out the fake natives to kill; no public reader.
 drop_fake_natives() ->
-    ets:match_delete(beamtalk_backing_module_index, {?MODULE, '_', '_'}),
+    ets:match_delete(beamtalk_backing_module_index, {?MODULE, '_'}),
     Fakes = [
         P
      || P <- erlang:processes(),

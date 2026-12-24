@@ -1,13 +1,12 @@
 # Edit critical section: A2 gate (ADR 0157, BT-5929)
 
 Measures the install critical section of an edit with live actors, against a
-pass target fixed before the first measurement, and probes the re-entrancy case
-the ADR gates on. Production code is not changed.
+pass target fixed before the first measurement. The probe of the re-entrancy case the ADR
+gates on is gone with the class process (ADR 0167). Production code is not changed.
 
 ```bash
 just build && cargo build --release -p beamtalk-compiler-port
 benchmarks/edit-critical-section/run.sh 3          # 3 VM runs per load profile, ~8 min each
-escript benchmarks/edit-critical-section/reentrancy_probe.escript   # needs the same env vars run.sh sets
 ```
 
 Raw reports of the run quoted in the ADR are in `results/`.

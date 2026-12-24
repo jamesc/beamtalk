@@ -8,7 +8,7 @@
 -moduledoc """
 Test helper module for BT-4409: an ancestor class whose compiled module
 defines a user class-side `new:` (`'class_new:'/2`), so a descendant's
-`new:` sent through the class process reaches it.
+`new:` sent through a class send reaches it.
 
 Kept apart from `beamtalk_class_direct_ctor_helper`, whose missing
 `'class_new:'/2` export is what lets its classes build `new:` with the

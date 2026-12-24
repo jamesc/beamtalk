@@ -946,7 +946,7 @@ impl CoreErlangGenerator {
         let body_doc = match receiver_kind {
             ErrorSignalReceiver::Instance => raise_doc,
             // A class-method self-send runs where its method runs (ADR 0142),
-            // never back through the class process.
+            // never through a class send.
             ErrorSignalReceiver::ClassSelf => self.class_side_error_guard(
                 ClassSideErrorSend::ClassSelfSend,
                 &recv_var,
@@ -1401,7 +1401,7 @@ impl CoreErlangGenerator {
         // `does_not_understand` unless the class defines a `fieldAt:`
         // class method; ADR 0153 decision 7).
         // Sending a class object the actor message shape
-        // instead crashed the class gen_server.
+        // instead would fail.
         //
         // The non-object branch is split:
         //   - map receiver → delegate to beamtalk_primitive:send (routes
@@ -1671,7 +1671,7 @@ impl CoreErlangGenerator {
         // carries). A class object is also
         // `#beamtalk_object{}`-shaped, so treating it as an
         // actor instance would send it the wrong message
-        // shape and crash the class gen_server;
+        // shape;
         // `hasField:`/`clearField:` reuse the SAME general
         // dispatcher `perform:` already does (as
         // `fieldAt:`/`fieldAt:put:` do for their

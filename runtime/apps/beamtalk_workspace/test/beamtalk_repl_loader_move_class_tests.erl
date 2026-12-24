@@ -73,7 +73,7 @@ setup() ->
 teardown(_) ->
     lists:foreach(
         fun(ClassName) ->
-            beamtalk_test_class:stop_graceful(ClassName)
+            beamtalk_test_class:stop(ClassName)
         end,
         ['Bt3272Gadget']
     ),
@@ -284,7 +284,7 @@ setup_dynamic() ->
     beamtalk_test_boot:compiler(),
     {ok, _} = beamtalk_test_boot:start_app(beamtalk_runtime),
     %% (Re)load the stdlib classes: a suite earlier in the same EUnit VM may
-    %% have stopped every class process, and the stdlib refusal case needs a
+    %% have stopped every class, and the stdlib refusal case needs a
     %% real, `.beam`-backed stdlib class to classify as `stdlib`.
     ok = beamtalk_test_boot:boot_real_stdlib('Integer'),
     beamtalk_test_proc:stop_registered(beamtalk_workspace_meta),
@@ -308,7 +308,7 @@ setup_dynamic() ->
     #{proj_dir => ProjDir}.
 
 teardown_dynamic(_Fixture) ->
-    beamtalk_test_class:stop_graceful('Bt3272DynGadget'),
+    beamtalk_test_class:stop('Bt3272DynGadget'),
     beamtalk_test_proc:stop_registered(beamtalk_workspace_meta),
     ok.
 

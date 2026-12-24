@@ -282,11 +282,9 @@ fn unknown_in(label: &str, kinds: &BTreeSet<String>) -> Vec<String> {
 fn scanners_find_the_known_anchors() {
     // Guard against a scanner silently matching nothing.
     let emitted = emitted_kinds();
-    // `user_error` and `class_not_found` are emitted after a mid-file
-    // `#[cfg(test)]` item; `empty_collection` goes through `BeamtalkErrorChain` in `primitives/list.rs`.
+    // `user_error` is emitted after a mid-file `#[cfg(test)]` item; `empty_collection` goes through `BeamtalkErrorChain` in `primitives/list.rs`.
     for k in [
         "user_error",
-        "class_not_found",
         "empty_collection",
         "stateful_block_dispatch",
         "pattern_mismatch",

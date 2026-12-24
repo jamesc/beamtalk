@@ -6,7 +6,7 @@
 //! **DDD Context:** Compilation — Code Generation
 //!
 //! Generates the standalone `class_*` functions for class-side methods, the
-//! class-method map entries registered with the class process, and the
+//! class-method map entries registered with the class, and the
 //! class-method body lowering (local-var bindings, destructuring, `^`-returns
 //! and threaded last expressions). Shared by actor and value-type classes, so
 //! it lives outside `gen_server/`.
@@ -127,7 +127,7 @@ impl CoreErlangGenerator {
 
             // BT-4301: every caller passes the real class object as
             // `ClassSelf` (static guarded direct calls, the in-caller dynamic
-            // path, the class process), so the parameter is `ClassSelf` itself
+            // path, the constructor owner), so the parameter is `ClassSelf` itself
             // and nothing resolves a `nil` (the BT-4029 prologue is gone).
             // ADR 0160: the callee prologue of an allowlisted stdlib class,
             // ahead of the method's own body and NLR boundary.
@@ -854,11 +854,9 @@ impl CoreErlangGenerator {
             // were probed), so they are an internal error rather than a copy of the
             // value-type lowering that could silently drift.
             VtBodyExprKind::ConditionalWithLocalThreading
-            | VtBodyExprKind::ExceptionConstructWithThreading => Err(CodeGenError::Internal(
-                "class method statement is a local-threading conditional or \
-                     exception construct that the producer gate did not lower"
-                    .to_string(),
-            )),
+            | VtBodyExprKind::ExceptionConstructWithThreading => {
+                Err(CodeGenError::write_not_threaded(expr))
+            }
             VtBodyExprKind::EarlyReturn
             | VtBodyExprKind::FieldAssignment
             | VtBodyExprKind::ConditionalWithSelfFieldThreading

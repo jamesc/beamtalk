@@ -42,14 +42,13 @@ setup() ->
     {ok, _} = beamtalk_test_boot:start_app(beamtalk_runtime),
     %% BT-4792: renameTo: classifies the class through the workspace callback.
     ok = beamtalk_workspace_callback:register(beamtalk_workspace_callback_impl),
-    {ClassObj, _Pid} = beamtalk_test_dynamic_class:register('Bt3443RenameFreshnessSource'),
-    ClassObj.
+    beamtalk_test_dynamic_class:register('Bt3443RenameFreshnessSource').
 
 teardown(_ClassObj) ->
     ok = beamtalk_workspace_callback:unregister(),
     lists:foreach(
         fun(ClassName) ->
-            beamtalk_test_class:stop_graceful(ClassName)
+            beamtalk_test_class:stop(ClassName)
         end,
         ['Bt3443RenameFreshnessSource', 'Bt3443RenameFreshnessTarget']
     ),
