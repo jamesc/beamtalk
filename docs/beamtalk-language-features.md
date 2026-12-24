@@ -2968,7 +2968,7 @@ typed Actor subclass: BankAccount
 
 A directive that matches nothing is reported as stale. The exception is a file checked without the types of Erlang functions, as `lint`, `check` and `build` check a `.bt` file outside any package: there a `type`, `dnu` or `all` directive (and the other categories that rest on inferred types) is never called stale, because the finding it suppresses may need those types. Likewise a directive that lists several categories is stale only when every one of them was checked: `build` does not judge `@expect dead_assignment, dnu` around a block, since only `lint` looks for that dead assignment.
 
-A directive is not an expression. Write it on a line of its own, before the expression it applies to: `@expect type nil` on one line, or `x := @expect type`, is a compile error.
+A directive is not an expression. Write it on a line of its own, before the expression it applies to: `@expect type nil` on one line, or `x := @expect type`, is a compile error. So is a method whose whole body is a directive, and, at the prompt, a directive with no expression or definition below it (the error: `@expect` needs an expression or a definition below it).
 
 ---
 

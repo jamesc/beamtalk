@@ -137,7 +137,7 @@ pub use type_checker::{
     infer_types_and_returns, is_generic_type_param, type_keyword_class,
 };
 
-pub use validators::check_testcase_assertion_comments;
+pub use validators::{check_testcase_assertion_comments, dangling_expect_error};
 
 /// Warn when a user-defined class name shadows a stdlib built-in.
 ///

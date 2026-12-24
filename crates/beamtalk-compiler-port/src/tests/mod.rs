@@ -202,6 +202,7 @@ mod deep_input_stack_safety;
 mod diagnostic_subject_wire;
 mod diagnostics_class_hierarchy;
 mod dispatch_and_hierarchy_meta;
+mod expect_at_the_prompt;
 mod expression_assignment;
 mod load_project_parity;
 mod module_naming_and_misc;

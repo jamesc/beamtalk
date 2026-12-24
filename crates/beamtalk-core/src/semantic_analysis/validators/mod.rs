@@ -74,7 +74,7 @@ pub(crate) use class_validators::{
 pub use class_validators::{check_stdlib_name_shadowing, check_stdlib_protocol_reservation};
 pub(crate) use handleinfo_catch_all_validators::check_handle_info_catch_all;
 pub(crate) use late_slot_validators::check_late_slot_declarations;
-pub use lint_validators::NarrowingCast;
+pub use lint_validators::{NarrowingCast, dangling_expect_error};
 #[cfg(test)]
 pub(crate) use local_threading::PLAIN_ARM_SELECTORS;
 pub(crate) use local_threading::check_local_threading;

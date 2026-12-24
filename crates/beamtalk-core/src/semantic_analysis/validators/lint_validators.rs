@@ -20,6 +20,7 @@ use crate::ast_walker::{
     later_cascade_sends, walk_expression, walk_module,
 };
 use crate::semantic_analysis::ClassHierarchy;
+use crate::semantic_analysis::block_facts::body_exprs;
 use crate::semantic_analysis::block_facts::{outer_local_writes, while_body_block};
 use crate::semantic_analysis::facts::block_has_nlr;
 use crate::semantic_analysis::number_coercion::{OperatorFamily, may_run_argument_operator};
@@ -320,11 +321,26 @@ fn empty_body_error(selector: &str, span: Span) -> Diagnostic {
         )
 }
 
+/// The error for an `@expect` with nothing below it, where leaving it out
+/// would leave no code at all, or at the prompt (BT-7133).
+#[must_use]
+pub fn dangling_expect_error(span: Span) -> Diagnostic {
+    Diagnostic::error(
+        "`@expect` needs an expression or a definition below it",
+        span,
+    )
+    .with_hint("Write `@expect` on the line above what it applies to, or remove it")
+}
+
+/// A method needs a body that compiles to something: `@expect` directives do
+/// not.
 pub(crate) fn check_empty_method_bodies(module: &Module, diagnostics: &mut Vec<Diagnostic>) {
     for method in module.all_methods() {
-        if method.body.is_empty() {
-            let selector = method.selector.name();
-            diagnostics.push(empty_body_error(&selector, method.span));
+        if body_exprs(&method.body).next().is_none() {
+            diagnostics.push(match method.body.last() {
+                Some(directive) => dangling_expect_error(directive.expression.span()),
+                None => empty_body_error(&method.selector.name(), method.span),
+            });
         }
     }
 }
