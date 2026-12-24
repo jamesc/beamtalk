@@ -14,6 +14,7 @@ to ensure consistent error messages and structure.
 See docs/internal/design-self-as-object.md Section 3.8 for error taxonomy.
 """.
 -include("beamtalk.hrl").
+-include("beamtalk_removed_names.hrl").
 
 -export([
     chars_to_binary/1,
@@ -56,6 +57,7 @@ See docs/internal/design-self-as-object.md Section 3.8 for error taxonomy.
     generate_message/3,
     format_reason/2,
     is_does_not_understand/1,
+    removed_method_hint/3,
     is_unknown_field/1,
     start_reason_hint/1,
     tag_start_failure/1
@@ -292,6 +294,12 @@ Example:
 format(#beamtalk_error{kind = does_not_understand} = Error) ->
     Enriched = maybe_enrich_dnu_hint(Error),
     format_parts(Enriched#beamtalk_error.message, Enriched#beamtalk_error.hint);
+format(#beamtalk_error{kind = class_not_found, class = Class, message = Message}) when
+    is_map_key(Class, ?BT_REMOVED_CLASSES)
+->
+    format_parts(
+        Message, beamtalk_primitive:string_from_binary(maps:get(Class, ?BT_REMOVED_CLASSES))
+    );
 format(#beamtalk_error{message = Message, hint = Hint, details = #{signal_reason := Reason}}) ->
     %% BT-4159: `signal:reason:` — show the reason in uncaught reports.
     <<(format_parts(Message, Hint))/binary, "\nReason: ", (format_reason_term(Reason))/binary>>;
@@ -941,16 +949,22 @@ maybe_enrich_dnu_hint(#beamtalk_error{class = Class, selector = Selector} = Erro
         <<"' (to wait on an FFI future, use (Erlang beamtalk_future) await: f)">>
     ]),
     Error#beamtalk_error{hint = beamtalk_primitive:string_from_binary(Hint)};
-maybe_enrich_dnu_hint(#beamtalk_error{class = 'Binary', selector = '++'} = Error) ->
+maybe_enrich_dnu_hint(#beamtalk_error{class = Class, selector = Selector} = Error) when
+    is_map_key({Class, Selector}, ?BT_REMOVED_METHODS)
+->
+    Error#beamtalk_error{hint = removed_method_hint(Class, Selector, undefined)};
+maybe_enrich_dnu_hint(#beamtalk_error{class = 'Binary', selector = Selector} = Error) when
+    is_atom(Selector), Selector =/= undefined
+->
     %% BT-6919: text read from Erlang is often a raw binary, which is not a String.
-    Error#beamtalk_error{
-        hint = beamtalk_primitive:string_from_binary(
-            <<
-                "a Binary is raw bytes, not a String; convert it first with 'asString' "
-                "(answers a Result) or 'asStringUnchecked'"
-            >>
-        )
-    };
+    case class_understands('String', Selector) of
+        true ->
+            Error#beamtalk_error{
+                hint = beamtalk_primitive:string_from_binary(?BT_BINARY_IS_NOT_A_STRING)
+            };
+        false ->
+            enrich_class_side_hint(Error)
+    end;
 maybe_enrich_dnu_hint(#beamtalk_error{selector = '++'} = Error) ->
     Error#beamtalk_error{
         hint = beamtalk_primitive:string_from_binary(
@@ -963,7 +977,24 @@ maybe_enrich_dnu_hint(#beamtalk_error{selector = '++'} = Error) ->
 maybe_enrich_dnu_hint(#beamtalk_error{class = Class, selector = Selector} = Error) when
     is_atom(Class), is_atom(Selector), Selector =/= undefined
 ->
-    try beamtalk_dispatch:responds_to(Selector, 'Class') of
+    enrich_class_side_hint(Error);
+maybe_enrich_dnu_hint(Error) ->
+    Error.
+
+-doc """
+The hint for a method that a release removed (BT-7096), from the table the
+compiler reads too; `Default` for any other method.
+""".
+-spec removed_method_hint(atom(), atom(), term()) -> term().
+removed_method_hint(Class, Selector, Default) ->
+    case ?BT_REMOVED_METHODS of
+        #{{Class, Selector} := Hint} -> beamtalk_primitive:string_from_binary(Hint);
+        #{} -> Default
+    end.
+
+-spec enrich_class_side_hint(#beamtalk_error{}) -> #beamtalk_error{}.
+enrich_class_side_hint(#beamtalk_error{selector = Selector} = Error) ->
+    case class_understands('Class', Selector) of
         true ->
             SelBin = atom_to_binary(Selector, utf8),
             Hint = iolist_to_binary([
@@ -978,11 +1009,16 @@ maybe_enrich_dnu_hint(#beamtalk_error{class = Class, selector = Selector} = Erro
             };
         false ->
             Error
+    end.
+
+%% False too when the class registry is unavailable.
+-spec class_understands(atom(), atom()) -> boolean().
+class_understands(Class, Selector) ->
+    try
+        beamtalk_dispatch:responds_to(Selector, Class)
     catch
-        _:_ -> Error
-    end;
-maybe_enrich_dnu_hint(Error) ->
-    Error.
+        _:_ -> false
+    end.
 
 -doc """
 Format an exception class + reason as a compact human-readable binary.

@@ -178,6 +178,10 @@ const GENERATED_SENTINEL_TAGS_HRL_PATH: &str =
 const GENERATED_INLINED_METHODS_HRL_PATH: &str =
     "runtime/apps/beamtalk_runtime/include/beamtalk_inlined_methods.hrl";
 
+/// Default path for the generated table of removed names (BT-7096).
+const GENERATED_REMOVED_NAMES_HRL_PATH: &str =
+    "runtime/apps/beamtalk_runtime/include/beamtalk_removed_names.hrl";
+
 /// Write generated `content` to `dest`, but only if it differs from what's
 /// already there — skips touching the file (and downstream recompilation)
 /// when a stdlib build produces byte-identical output.
@@ -410,6 +414,16 @@ pub(super) fn generate_sentinel_tags_hrl() -> Result<()> {
     write_generated_file_if_changed(
         &dest,
         &beamtalk_codegen::core_erlang::sentinel_tags::erlang_header(),
+    )
+}
+
+/// Generate `beamtalk_removed_names.hrl` (BT-7096): what the runtime tells
+/// someone who uses a method or class that a release removed, from the
+/// compiler's table.
+pub(super) fn generate_removed_names_hrl() -> Result<()> {
+    write_generated_file_if_changed(
+        &Utf8PathBuf::from(GENERATED_REMOVED_NAMES_HRL_PATH),
+        &beamtalk_core::semantic_analysis::removed_names::erlang_header(),
     )
 }
 

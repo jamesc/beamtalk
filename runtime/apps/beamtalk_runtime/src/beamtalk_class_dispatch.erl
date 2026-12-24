@@ -1327,7 +1327,9 @@ metaclass_chain_send(ClassName, Selector, Args) ->
                 does_not_understand,
                 ClassName,
                 Selector,
-                <<"Metaclass does not understand this message">>
+                beamtalk_error:removed_method_hint(
+                    'Metaclass', Selector, <<"Metaclass does not understand this message">>
+                )
             ),
             beamtalk_error:raise(Error);
         {error, #beamtalk_error{kind = class_not_found}} ->
