@@ -291,7 +291,7 @@ fn head_normal_unfolds_the_top_and_union_members_only() {
 }
 
 #[test]
-fn a_failed_branch_leaves_no_assumption_and_a_false_lasts_only_its_query() {
+fn a_failed_pair_takes_what_rests_on_it_and_a_query_forgets_its_verdicts() {
     use super::super::type_context::{Assumed, Judgement};
     let reg = registry(&[JSON]);
     let hierarchy = h();
@@ -308,28 +308,42 @@ fn a_failed_branch_leaves_no_assumption_and_a_false_lasts_only_its_query() {
         cx.assume(&r, &int, Judgement::Assignable(Mode::Strict)),
         Assumed::Holds
     );
-    // A nested pair that fails is popped and remembered as false...
+    // A pair judged true is kept while the pairs it was reached under stand...
+    assert_eq!(
+        cx.assume(&string, &r, Judgement::Assignable(Mode::Strict)),
+        Assumed::Pushed
+    );
+    cx.discharge(true);
+    assert_eq!(
+        cx.assume(&string, &r, Judgement::Assignable(Mode::Strict)),
+        Assumed::Holds
+    );
+    // ...and a nested pair that fails is remembered as false, and forgets the
+    // true reached under it, but not the one reached before it.
     assert_eq!(
         cx.assume(&r, &string, Judgement::Assignable(Mode::Strict)),
         Assumed::Pushed
     );
+    assert_eq!(
+        cx.assume(&int, &r, Judgement::Assignable(Mode::Strict)),
+        Assumed::Pushed
+    );
+    cx.discharge(true);
     cx.discharge(false);
     assert_eq!(
         cx.assume(&r, &string, Judgement::Assignable(Mode::Strict)),
         Assumed::Refuted
     );
-    // ...and one that holds is popped and forgotten, never cached as true.
     assert_eq!(
         cx.assume(&string, &r, Judgement::Assignable(Mode::Strict)),
+        Assumed::Holds
+    );
+    assert_eq!(
+        cx.assume(&int, &r, Judgement::Assignable(Mode::Strict)),
         Assumed::Pushed
     );
     cx.discharge(true);
-    assert_eq!(
-        cx.assume(&string, &r, Judgement::Assignable(Mode::Strict)),
-        Assumed::Pushed
-    );
-    cx.discharge(true);
-    // The query ends: its falses go with it.
+    // The query ends: its verdicts go with it.
     cx.discharge(true);
     assert_eq!(
         cx.assume(&r, &string, Judgement::Assignable(Mode::Strict)),

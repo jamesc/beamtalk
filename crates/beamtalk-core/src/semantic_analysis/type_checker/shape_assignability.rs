@@ -243,8 +243,8 @@ fn is_dictionary(name: &str) -> bool {
 
 impl TypeChecker {
     /// The coinductive step of [`Self::shape_assignable`] for a pair with an
-    /// alias reference on either side (ADR 0164 §4): the same assumption
-    /// stack `assignable_in` uses, under its own key.
+    /// alias reference on either side (ADR 0164 §4): the same assumptions
+    /// `assignable_in` uses, under its own key.
     fn shape_alias_arm(
         actual: &InferredType,
         expected: &InferredType,

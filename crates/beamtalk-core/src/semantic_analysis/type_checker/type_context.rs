@@ -52,7 +52,7 @@ use super::{DynamicReason, InferredType};
 use crate::source_analysis::Span;
 
 /// The unfoldings of recursive aliases made during one analysis, keyed by
-/// declaration and arguments (ADR 0164 §4, §7), and the assumption stack of
+/// declaration and arguments (ADR 0164 §4, §7), and the assumptions of
 /// the coinductive `assignable` (§4).
 ///
 /// Interior mutability, so that the judgements, which take the context by
@@ -65,6 +65,10 @@ pub(crate) struct UnfoldMemo {
     /// gradually instead (ADR 0164 §4). That is a checker bug: the
     /// generated-corpus test fails on it.
     exceeded: Cell<bool>,
+    /// Forgets every `true` when its pair is left, so that only the current
+    /// path answers: the plain algorithm, to compare the answers with.
+    #[cfg(test)]
+    path_only: Cell<bool>,
 }
 
 /// One memoised unfolding: `decl(args)` unfolds to `body`.
@@ -89,21 +93,26 @@ pub(crate) enum Judgement {
 /// One pair a judgement meets with an alias reference on either side.
 type Pair = (InferredType, InferredType, Judgement);
 
-/// The state of the coinductive `assignable` (ADR 0164 §4): the pairs
-/// assumed along the current derivation path, and the pairs proven false in
-/// the current query.
+/// The state of the coinductive `assignable` (ADR 0164 §4) in the current
+/// query: the pairs that hold as far as is known, and the pairs proven false.
+/// Both are forgotten when the query ends (no pair is open).
 #[derive(Debug, Default)]
 struct Assumptions {
-    /// Pushed on entering a pair, popped on leaving it, so an assumption made
-    /// inside a branch of a union that fails cannot answer a later branch.
-    stack: Vec<Pair>,
+    /// The pairs being judged, and those judged `true` meanwhile, in the order
+    /// they were entered. A `true` may rest on a pair that was still open, so
+    /// it holds only as long as that pair does: a pair that turns out false
+    /// takes everything entered after it along. What was judged before it was
+    /// entered cannot rest on it, and stays.
+    trail: Vec<Pair>,
+    /// Where in `trail` each pair still being judged stands, the outermost
+    /// first: the current derivation path.
+    open: Vec<usize>,
     /// Proven false: an extra assumption only makes an answer more true, so a
-    /// `false` stays `false` for the rest of the query. Cleared when the
-    /// query ends (the stack empties).
+    /// `false` stays `false` for the rest of the query.
     proven_false: Vec<Pair>,
 }
 
-/// How deep the assumption stack of one query may grow before the query is
+/// How deep the derivation path of one query may grow before the query is
 /// answered gradually (ADR 0164 §4). Each entry is a distinct pair, and by
 /// §3a and §3b there are finitely many, so a well-formed query never gets
 /// near it; reaching it means a checker bug.
@@ -112,8 +121,9 @@ const ASSUMPTION_LIMIT: usize = 4096;
 /// What [`TypeCx::assume`] found for a pair.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Assumed {
-    /// The pair is assumed on the current path, or the query outgrew its
-    /// bound: the answer is `true`.
+    /// The pair is assumed on the current path, was judged `true` under the
+    /// assumptions still made, or the query outgrew its bound: the answer is
+    /// `true`.
     Holds,
     /// The pair was proven false earlier in the query.
     Refuted,
@@ -142,6 +152,12 @@ impl UnfoldMemo {
     /// The number of memoised unfoldings.
     pub(crate) fn len(&self) -> usize {
         self.entries.borrow().len()
+    }
+
+    /// Judges by the plain algorithm of ADR 0164 §4 from now on.
+    #[cfg(test)]
+    pub(crate) fn set_path_only(&self) {
+        self.path_only.set(true);
     }
 
     /// Whether a query of this analysis ran past its computed bound and was
@@ -470,9 +486,10 @@ impl<'a> TypeCx<'a> {
 
     /// Enters the pair `(actual, expected)` of a coinductive judgement
     /// (ADR 0164 §4): [`Assumed::Holds`] when it is assumed on the current
-    /// derivation path, [`Assumed::Refuted`] when it was proven false earlier
-    /// in the query, otherwise it is pushed ([`Assumed::Pushed`]) and the
-    /// caller judges it and calls [`Self::discharge`].
+    /// derivation path or was judged `true` under it, [`Assumed::Refuted`]
+    /// when it was proven false earlier in the query, otherwise it is pushed
+    /// ([`Assumed::Pushed`]) and the caller judges it and calls
+    /// [`Self::discharge`].
     pub(crate) fn assume(
         &self,
         actual: &InferredType,
@@ -481,33 +498,45 @@ impl<'a> TypeCx<'a> {
     ) -> Assumed {
         let mut state = self.unfold.assumptions.borrow_mut();
         let pair = (actual.clone(), expected.clone(), judgement);
-        if state.stack.contains(&pair) {
+        if state.trail.contains(&pair) {
             return Assumed::Holds;
         }
         if state.proven_false.contains(&pair) {
             return Assumed::Refuted;
         }
-        if state.stack.len() >= ASSUMPTION_LIMIT {
+        if state.open.len() >= ASSUMPTION_LIMIT {
             self.unfold.exceeded.set(true);
             return Assumed::Holds;
         }
-        state.stack.push(pair);
+        let place = state.trail.len();
+        state.open.push(place);
+        state.trail.push(pair);
         Assumed::Pushed
     }
 
-    /// Leaves the pair [`Self::assume`] pushed last, with its verdict: a
-    /// `false` is remembered for the rest of the query, which ends (and
-    /// forgets it) when the stack empties. A `true` is not remembered: it may
-    /// rest on an assumption still open.
+    /// Leaves the pair [`Self::assume`] pushed last, with its verdict. A
+    /// `true` stays on the trail; a `false` is remembered as such, and takes
+    /// the pairs entered since off the trail, which may have been judged
+    /// `true` only because this one was assumed. The query ends, and forgets
+    /// both, when no pair is open.
     pub(crate) fn discharge(&self, holds: bool) {
         let mut state = self.unfold.assumptions.borrow_mut();
-        let pair = state.stack.pop();
-        if state.stack.is_empty() {
+        let Some(place) = state.open.pop() else {
+            return;
+        };
+        if state.open.is_empty() {
+            state.trail.clear();
             state.proven_false.clear();
-        } else if let Some(pair) = pair
-            && !holds
-        {
+            return;
+        }
+        if !holds {
+            let pair = state.trail[place].clone();
             state.proven_false.push(pair);
+        }
+        #[cfg(test)]
+        let holds = holds && !self.unfold.path_only.get();
+        if !holds {
+            state.trail.truncate(place);
         }
     }
 

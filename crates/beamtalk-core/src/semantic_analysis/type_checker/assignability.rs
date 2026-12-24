@@ -203,11 +203,11 @@ pub(super) fn assignable_alias_free(
 
 /// The coinductive step of [`assignable_in`] for a pair with an alias
 /// reference on either side (ADR 0164 §4, Amadio–Cardelli): equal references
-/// are assignable; a pair assumed on the current derivation path holds; a
-/// pair proven false earlier in the query fails; otherwise the pair is
-/// assumed while both sides are head-normalised and judged. The assumption is
-/// popped on the way out, so a branch of a union that fails leaves nothing
-/// behind for a later branch, and only a `false` is remembered.
+/// are assignable; a pair assumed on the current derivation path, or judged
+/// `true` under it, holds; a pair proven false earlier in the query fails;
+/// otherwise the pair is assumed while both sides are head-normalised and
+/// judged. A pair that turns out false takes along every `true` reached since
+/// it was assumed, so an assumption that failed answers nothing later.
 fn alias_arm(actual: &InferredType, expected: &InferredType, cx: &TypeCx<'_>, mode: Mode) -> bool {
     if actual == expected {
         return true;

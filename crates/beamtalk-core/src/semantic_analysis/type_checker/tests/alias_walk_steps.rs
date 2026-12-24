@@ -9,6 +9,9 @@
 //! only two aliases per level. The limits count steps, not time
 //! ([`walk_steps::within`]).
 
+use std::fmt::Write as _;
+
+use super::super::assignability::{Mode, assignable_in};
 use super::super::type_resolver::{SubstitutionMap, resolve_declared_type_in_with_alias_deps};
 use super::super::{TypeChecker, TypeCx, TypeStringContext};
 use super::common::*;
@@ -138,4 +141,69 @@ fn head_normal_unfolds_each_reference_once() {
     let normal = within(2 * LEVELS + 1, || cx.head_normal(&top));
     assert_eq!(normal.display_name(), "Integer | List(Top)");
     assert!(!cx.unfold_memo().exceeded());
+}
+
+/// The aliases `P0`, …, each `Integer | List(P0) | … | List(P{n-1})`, for
+/// every prefix `P` of `prefixes`; the last alias of a prefix paired with an
+/// extra class also has that class as a member.
+fn mutually_recursive(n: usize, prefixes: &[(&str, Option<&str>)]) -> AliasRegistry {
+    let mut registry = AliasRegistry::new();
+    for (prefix, extra) in prefixes {
+        for i in 0..n {
+            let mut body = "Integer".to_string();
+            for j in 0..n {
+                let _ = write!(body, " | List({prefix}{j})");
+            }
+            if let Some(extra) = extra.filter(|_| i == n - 1) {
+                let _ = write!(body, " | {extra}");
+            }
+            registry.register_test_alias(
+                AliasRegistry::from_source_text(&format!("type {prefix}{i} = {body}"))
+                    .expect("an alias"),
+            );
+        }
+    }
+    registry
+}
+
+/// Whether the alias `actual` fits the alias `expected`, in at most `limit`
+/// unfoldings.
+fn fits_within(limit: usize, registry: &AliasRegistry, actual: &str, expected: &str) -> bool {
+    let hierarchy = ClassHierarchy::with_builtins();
+    let cx = TypeCx::new(&hierarchy, None).with_aliases(Some(registry));
+    let read = |name: &str| {
+        resolve_declared_type_in_with_alias_deps(
+            &DeclaredType::simple(name),
+            &SubstitutionMap::new(),
+            None,
+            Some(registry),
+            TypeStringContext::Declared,
+            Some(&hierarchy),
+        )
+        .0
+    };
+    let (actual, expected) = (read(actual), read(expected));
+    let fits = within(limit, || {
+        assignable_in(&actual, &expected, &cx, Mode::Strict)
+    });
+    assert!(!cx.unfold_memo().exceeded());
+    fits
+}
+
+#[test]
+fn mutually_recursive_aliases_judge_each_pair_once() {
+    // n * n pairs, two aliases unfolded for each: a number exponential in `n`
+    // while a pair judged true was judged again on every path to it (BT-7109).
+    for n in [4, 8, 12, 20] {
+        let limit = 2 * n * n + 2;
+        let equal = mutually_recursive(n, &[("A", None), ("B", None)]);
+        assert!(fits_within(limit, &equal, "A0", "B0"));
+        assert!(fits_within(limit, &equal, "B0", "A0"));
+        // One alias of the group holds a `String`: true one way only. A pair
+        // that turns out false discards what was judged true under it, so
+        // pairs may be judged again, once per false pair at most.
+        let wider = mutually_recursive(n, &[("A", None), ("B", Some("String"))]);
+        assert!(fits_within(limit * n, &wider, "A0", "B0"));
+        assert!(!fits_within(limit * n, &wider, "B0", "A0"));
+    }
 }
