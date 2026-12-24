@@ -4,13 +4,24 @@
 //! Method definition, selector/parameter and method-body parsing (split from `declarations.rs`).
 
 use crate::ast::{
-    ExpressionStatement, Identifier, KeywordPart, MessageSelector, MethodDefinition,
-    MethodModifiers, ParameterDefinition, StandaloneMethodDefinition, TypeAnnotation,
+    Comment, ExpressionStatement, GapComments, Identifier, KeywordPart, MessageSelector,
+    MethodDefinition, MethodModifiers, ParameterDefinition, StandaloneMethodDefinition,
+    TypeAnnotation,
 };
-use crate::source_analysis::{Span, TokenKind};
+use crate::source_analysis::{Span, TokenKind, Trivia};
 
 use super::declarations::{SelectorContext, is_state_like_declaration_keyword, is_uses_keyword};
-use super::{Diagnostic, DiagnosticCategory, Parser};
+use super::{Diagnostic, DiagnosticCategory, Parser, ParserInput, comment_from_trivia};
+use crate::source_analysis::Token;
+
+/// The length of a piece of trivia in source bytes.
+#[expect(
+    clippy::cast_possible_truncation,
+    reason = "source files over 4GB are not supported (Span uses u32)"
+)]
+fn trivia_len(trivia: &Trivia) -> u32 {
+    trivia.as_str().len() as u32
+}
 
 impl Parser {
     /// Parses a method definition.
@@ -29,11 +40,19 @@ impl Parser {
         // same column a differently-indented header would produce (see
         // `current_method_header_indent`'s doc comment).
         let header_indent = self.current_token().indentation_after_newline();
+        // The indentation of the line the header is on, which it need not
+        // start (`@expect type a => 1`).
+        let line_indent = self.tokens[..=self.current]
+            .iter()
+            .rev()
+            .find_map(Token::indentation_after_newline)
+            .unwrap_or(0);
         let doc_comment = self.collect_doc_comment();
         let mut comments = self.collect_comment_attachment();
         let mut method_is_sealed = false;
         let mut method_is_internal = false;
         let mut method_is_class = false;
+        let header_start = self.current;
 
         // Parse optional modifiers
         while let TokenKind::Identifier(name) = self.current_kind() {
@@ -76,6 +95,8 @@ impl Parser {
             return None;
         }
 
+        let header_comments = self.header_comments(header_start, self.current - 1, &selector);
+
         // A `//` comment on the `=>` line (`foo =>  // why`) rides on the
         // arrow's trailing trivia, which no statement collector reads. Keep it
         // as the method's own trailing comment (BT-6302).
@@ -98,6 +119,7 @@ impl Parser {
         let spelling_mark = self.number_spellings.len();
         let gap_mark = self.gap_comments.len();
         let body = self.parse_method_body();
+        let end_comments = self.take_method_end_comments(line_indent);
         let pipeline_sends = self.pipeline_sends.drain(pipeline_mark..).collect();
         let literal_comments = crate::ast::LiteralComments::from_records(
             self.literal_comments.drain(literal_mark..),
@@ -108,8 +130,11 @@ impl Parser {
         self.current_method_selector = previous_method_selector;
         self.in_method_body = false;
 
-        let end = body.last().map_or(start, |s| s.expression.span());
-        let span = start.merge(end);
+        let end = end_comments
+            .last()
+            .map(|c| c.span)
+            .or_else(|| body.last().map(|s| s.expression.span()));
+        let span = start.merge(end.unwrap_or(start));
 
         let mut method = MethodDefinition::with_options(
             selector,
@@ -125,10 +150,97 @@ impl Parser {
         );
         method.unchecked_params = unchecked_params;
         method.doc_comment = doc_comment;
+        method.header_comments = header_comments;
+        method.end_comments = end_comments;
         method.comments = comments;
         method.pipeline_sends = pipeline_sends;
         method.literal_comments = literal_comments;
         Some(method)
+    }
+
+    /// The comments in the gaps of a method header, whose tokens run from
+    /// `start` to the `=>` at `arrow`, as [`MethodDefinition::header_comments`]
+    /// holds them. Those before the first token are the method's leading
+    /// comments, not the header's.
+    ///
+    /// The tokens are consumed by now, so their kinds are gone: which keyword
+    /// part a gap follows is read from the spans of `selector`'s parts.
+    fn header_comments(
+        &self,
+        start: usize,
+        arrow: usize,
+        selector: &MessageSelector,
+    ) -> Vec<GapComments> {
+        let keywords: &[KeywordPart] = match selector {
+            MessageSelector::Keyword(parts) => parts,
+            _ => &[],
+        };
+        let mut comments = vec![GapComments::default(); keywords.len().max(1)];
+        for idx in start + 1..=arrow {
+            // A gap before a keyword closes the part ahead of it.
+            let at = self.tokens[idx].span().start();
+            let part = keywords
+                .iter()
+                .rposition(|keyword| keyword.span.start() < at)
+                .unwrap_or(0);
+            comments[part].extend(self.gap_before(idx));
+        }
+        if comments.iter().all(GapComments::is_empty) {
+            comments.clear();
+        }
+        comments
+    }
+
+    /// Takes the own-line `//` comments after a method body that belong to the
+    /// method (BT-7059): the run indented deeper than `header_indent`, or all
+    /// of them when the method is the whole input. They are leading trivia of
+    /// the next token and are removed from it, so no later collector gives
+    /// them to the next declaration as well. A `///` line starts what follows.
+    fn take_method_end_comments(&mut self, header_indent: usize) -> Vec<Comment> {
+        // The next token on the same line as the body is not past its end.
+        let token = self.current_token();
+        let all = self.input == ParserInput::Method && self.is_at_end();
+        // A comment no deeper than what follows it belongs to that.
+        let next_indent = token
+            .indentation_after_newline()
+            .filter(|_| !self.is_at_end());
+        let header_indent = header_indent.max(next_indent.unwrap_or(0));
+        let mut column = None;
+        let mut claimed = 0;
+        for (pos, trivia) in token.leading_trivia().iter().enumerate() {
+            match trivia {
+                Trivia::Whitespace(ws) => {
+                    if let Some(newline) = ws.rfind('\n') {
+                        column = Some(ws.len() - newline - 1);
+                    }
+                }
+                Trivia::LineComment(_) if all || column.is_some_and(|c| c > header_indent) => {
+                    claimed = pos + 1;
+                    column = None;
+                }
+                Trivia::LineComment(_) | Trivia::DocComment(_) => break,
+            }
+        }
+        if claimed == 0 {
+            return Vec::new();
+        }
+
+        // Trivia are contiguous up to their token, so offsets count back from it.
+        let mut offset =
+            token.span().start() - token.leading_trivia().iter().map(trivia_len).sum::<u32>();
+        let mut own = Vec::new();
+        let mut blank_line = false;
+        for trivia in self.tokens[self.current].take_leading_trivia(claimed) {
+            let span = Span::new(offset, offset + trivia_len(&trivia));
+            offset = span.end();
+            if let Trivia::Whitespace(ws) = &trivia {
+                blank_line |= ws.chars().filter(|&c| c == '\n').count() > 1;
+            } else if let Some(mut comment) = comment_from_trivia(&trivia, span) {
+                comment.preceding_blank_line = std::mem::take(&mut blank_line);
+                own.push(comment);
+            }
+        }
+        own
     }
 
     /// Parses the optional method-level `@unchecked(param)` markers that sit
@@ -511,6 +623,7 @@ impl Parser {
             if self.match_token(&TokenKind::Period) {
                 // Explicit period — check if next token starts a new method/state/class
                 let period_span = self.tokens[self.current - 1].span();
+                self.take_terminator_comment(body.last_mut());
                 if self.is_at_member_boundary() {
                     // Trailing period at end of method — not needed
                     self.diagnostics.push(

@@ -1658,8 +1658,19 @@ that range. A re-run of an old push run gets a group of its own, so it doesn't r
 In `edge.yml` the publishes of all runs still go one at a time. A publish whose
 commit is older than the one `edge` has now fails (`bt-ci rolling-not-older`, BT-7043), so re-running an old edge
 run can't put its build back; to publish `edge` again, dispatch `edge.yml` on `main`. A re-run uses the workflow
-file of its own commit, so don't re-run an edge run from before this check (2026-12-24). The check reads the tag, which a publish moves
-last: after a publish that failed between the assets and the tag, a build between the two still passes (BT-7065).
+file of its own commit, so don't re-run an edge or nightly run from before these checks (2026-12-24). The check reads the tag, which
+a publish moves last, so the tag names the last build that was published completely. After a publish that failed
+between the assets and the tag, an older build that is newer than the tag may still be published: it replaces a
+half-published release with a complete one.
+
+**Re-running a nightly.** On `main`, `nightly.yml` has one run at a time: a re-run or a dispatch waits for the
+running one and never cancels it (GitHub keeps one waiting run, the newest). As long as `nightly` has no newer
+build, "Re-run failed jobs" works for any job. After a newer build was published, `publish-nightly` refuses the
+older commit, and `liveview-ide` and `notify-uat` refuse when `nightly` has any other commit than theirs
+(`bt-ci rolling-not-older --same`). They refuse too after a newer publish that failed halfway: the tag still names
+the older commit then, but the release is titled `Publishing <sha>` until a publish is complete. So an old run can neither replace the IDE archives nor send uat a mix of two
+builds. To publish `nightly` again, dispatch `nightly.yml` on `main`. `test_merge_queue.py` pins this (BT-7065).
+
 To test one commit of it, dispatch the workflow on a branch or tag at that commit
 (`gh workflow run ci.yml --ref <tag or branch>`; a dispatch does not take a bare SHA): it is keyed on its
 commit, so a push neither replaces it nor waits for it. A release does not need the push run: `window-gate`
@@ -2195,7 +2206,7 @@ nightly runs everything on every platform. A failure makes `ci-ok` fail; a skip 
 
 The same patterns are the list of what it runs (`scripts/ci/os_tests.py`):
 
-* the EUnit modules (`*_tests.erl`) they match, in one `rebar3 eunit` run;
+* the EUnit modules (`*_tests.erl`) they match, in node groups as `just test-runtime` runs them;
 * the `stdlib/test` BUnit files they match, copied to `stdlib/test/os_dependent_run/`
   with only the fixtures they match. A run compiles every fixture it can see, so the
   whole fixture directory would cost minutes where these cost seconds. A test that needs

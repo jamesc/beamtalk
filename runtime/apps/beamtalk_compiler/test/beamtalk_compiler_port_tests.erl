@@ -134,6 +134,16 @@ complete_method_source_missing_header_test() ->
         ?assertNotEqual(nomatch, binary:match(Message, <<"at: arg1 put: arg2 => ...">>))
     end).
 
+%% BT-7059: only the port's missing-header answer is `missing_header'.
+complete_method_source_other_error_test() ->
+    ?assertEqual(
+        {error, port_error, <<"Missing or invalid 'source' field">>},
+        beamtalk_compiler_port:handle_complete_method_response(#{
+            status => error,
+            diagnostics => [#{message => <<"Missing or invalid 'source' field">>}]
+        })
+    ).
+
 complete_method_source_test() ->
     with_port(fun(Port) ->
         ?assertEqual(

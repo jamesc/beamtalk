@@ -113,6 +113,8 @@ Module {
                         blank_line_after_comments: false,
                     },
                     doc_comment: None,
+                    header_comments: [],
+                    end_comments: [],
                     pipeline_sends: {},
                     literal_comments: {},
                     span: Span {
@@ -245,6 +247,8 @@ Module {
                         blank_line_after_comments: false,
                     },
                     doc_comment: None,
+                    header_comments: [],
+                    end_comments: [],
                     pipeline_sends: {},
                     literal_comments: {},
                     span: Span {
@@ -490,6 +494,8 @@ Module {
                         blank_line_after_comments: false,
                     },
                     doc_comment: None,
+                    header_comments: [],
+                    end_comments: [],
                     pipeline_sends: {},
                     literal_comments: {},
                     span: Span {
@@ -589,6 +595,8 @@ Module {
                         blank_line_after_comments: false,
                     },
                     doc_comment: None,
+                    header_comments: [],
+                    end_comments: [],
                     pipeline_sends: {},
                     literal_comments: {},
                     span: Span {
@@ -803,6 +811,8 @@ Module {
                         blank_line_after_comments: false,
                     },
                     doc_comment: None,
+                    header_comments: [],
+                    end_comments: [],
                     pipeline_sends: {},
                     literal_comments: {},
                     span: Span {

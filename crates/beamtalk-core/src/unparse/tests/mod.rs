@@ -21,6 +21,7 @@ mod format_round_trip_guards;
 mod format_source_and_comments;
 mod format_source_fidelity;
 mod keyword_and_protocol_round_trip;
+mod method_save_comments;
 mod next_layout_blocks;
 mod next_layout_collections;
 mod next_layout_comments;
