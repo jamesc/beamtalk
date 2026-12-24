@@ -2,11 +2,11 @@
 %% Copyright 2026 James Casey
 %% SPDX-License-Identifier: Apache-2.0
 
-%% BT-4840: cost of `beamtalk_class_metadata:insert/5` (a class load) under ONE
+%% BT-4840: cost of `beamtalk_class_metadata:publish/3` (a class load) under ONE
 %% hot superclass as that superclass's subclass count N grows, plus the cost of
 %% `match_subclasses/1` (subclass query) at that N (must not regress).
 %%
-%%   insert_us   mean microseconds per `insert/5` of a fresh subclass of Hot
+%%   insert_us   mean microseconds per publish of a fresh subclass of Hot
 %%   query_us    mean microseconds per `match_subclasses(Hot)` (returns N names)
 %% Linear growth of insert_us with N means the subclass index insert scans the
 %% superclass's existing edges.
@@ -23,13 +23,13 @@ main(_) ->
     lists:foldl(fun(N, Have) -> populate(Have, N), report(N), N end, 0, [100, 1000, 5000, 20000]).
 
 populate(From, To) ->
-    [beamtalk_class_metadata:insert(cls(I), mod, [], 'Hot', false) || I <- lists:seq(From + 1, To)],
+    [beamtalk_test_class_row:insert(cls(I), mod, [], 'Hot', false) || I <- lists:seq(From + 1, To)],
     ok.
 
 report(N) ->
     Reps = 200,
     {T, _} = timer:tc(fun() ->
-        [beamtalk_class_metadata:insert(cls(1000000 + I), mod, [], 'Hot', false)
+        [beamtalk_test_class_row:insert(cls(1000000 + I), mod, [], 'Hot', false)
          || I <- lists:seq(1, Reps)]
     end),
     %% Drop the probe classes so the next N is exact.

@@ -49,6 +49,8 @@ through the whole-row writer the old `put_class_method` ended in).
     install_class_fun/4,
     reload_class_fun/3,
     shadow_class_method/3,
+    drop_rows/0,
+    drop_row/1,
     snapshot_tables/0,
     restore_tables/1,
     save_metadata_rows/0,
@@ -211,6 +213,23 @@ delete(Name) ->
     ok.
 
 -doc """
+Drop every class row and nothing that hangs off it, for a test of the tables themselves. The flags
+`beamtalk_class_metadata:is_published/1` reads go with the rows.
+""".
+-spec drop_rows() -> ok.
+%% White-box: a raw wipe, which the metadata API does not offer.
+drop_rows() ->
+    ets:delete_all_objects(beamtalk_class_metadata),
+    beamtalk_class_metadata:sync_exists_flags().
+
+-doc "`drop_rows/0` for the row of `Name` alone: what hangs off it stays.".
+-spec drop_row(atom()) -> ok.
+%% White-box: a raw delete, which the metadata API does not offer.
+drop_row(Name) ->
+    ets:delete(beamtalk_class_metadata, Name),
+    beamtalk_class_metadata:sync_exists_flags().
+
+-doc """
 Save the class-metadata tables (rows, class-method funs, subclass index) so a
 test that rewrites them can put them back with `restore_tables/1`.
 
@@ -236,14 +255,11 @@ restore bypasses (BT-4064).
 %% White-box: restore plumbing: puts back the class tables a test rewrote (allowlisted under BT-6141).
 restore_tables({Meta, Funs, Index}) ->
     beamtalk_class_metadata:new(),
-    ets:delete_all_objects(beamtalk_class_metadata),
     ets:delete_all_objects(?FUN_TABLE),
     ets:delete_all_objects(beamtalk_class_subclass_index),
-    ets:insert(beamtalk_class_metadata, Meta),
     ets:insert(?FUN_TABLE, Funs),
     ets:insert(beamtalk_class_subclass_index, Index),
-    beamtalk_class_derived_cache:invalidate(),
-    ok.
+    restore_metadata_rows({exists, Meta}).
 
 -doc """
 Save the class-metadata rows without creating the table, for a test of
@@ -270,11 +286,12 @@ restore_metadata_rows({missing, _}) ->
         true -> ets:delete(beamtalk_class_metadata);
         false -> ok
     end,
-    ok;
+    beamtalk_class_metadata:sync_exists_flags();
 %% White-box: restore plumbing: puts back the metadata rows a test rewrote (allowlisted under BT-6141).
 restore_metadata_rows({exists, Saved}) ->
     ets:delete_all_objects(beamtalk_class_metadata),
     ets:insert(beamtalk_class_metadata, Saved),
+    beamtalk_class_metadata:sync_exists_flags(),
     beamtalk_class_derived_cache:invalidate(),
     ok.
 
