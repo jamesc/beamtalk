@@ -29,9 +29,18 @@ use beamtalk_core::semantic_analysis::type_checker::{
 /// (BT-4770) also passes the table's extra guard for it
 /// ([`FfiArgKinds::extra_guards`]); a scalar-typed argument is checked exactly
 /// as before.
-fn ffi_arg_runtime_guard(args: &[(String, FfiArgKinds)]) -> Document<'static> {
+fn ffi_arg_runtime_guard(args: &[(String, ArgPass)], stock: bool) -> Document<'static> {
     args.iter()
-        .map(|(name, kinds)| {
+        .map(|(name, pass)| {
+            let kinds = match pass {
+                ArgPass::Proved(kinds) => *kinds,
+                ArgPass::Untyped if stock && spike() == Spike::Proposal => {
+                    let is_tuple =
+                        form::call("erlang", "is_tuple", [leaf::var(name.clone())]);
+                    return form::call("erlang", "not", [is_tuple]);
+                }
+                ArgPass::Untyped => return Document::Str("'true'"),
+            };
             let bifs = FFI_ARG_RUNTIME_GUARDS
                 .iter()
                 .copied()
@@ -69,6 +78,95 @@ fn ffi_result_proof(
     (crate::core_erlang::util::ffi_coercion_mode(module) == "stock"
         && registry.proves_inline_result(module, function, arity))
     .then_some(true)
+}
+
+/// BT-4986 measurement spike, never to be merged: which unproved FFI calls skip
+/// the proxy, from the `BT4986_SPIKE` environment variable of the compiling
+/// process.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum Spike {
+    /// Codegen as on `main`.
+    Off,
+    /// The issue's proposal: the result is proved, the arguments need not be.
+    /// Stock mode keeps the proxy for a tuple (it may be a tagged `String`).
+    Proposal,
+    /// The ceiling: every inline send and delegate is a direct call; arguments
+    /// are unwrapped and the result is checked at the call site.
+    All,
+}
+
+fn spike() -> Spike {
+    match std::env::var("BT4986_SPIKE").as_deref() {
+        Ok("proposal") => Spike::Proposal,
+        Ok("all") => Spike::All,
+        _ => Spike::Off,
+    }
+}
+
+/// What a direct call does with the raw result.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum ResultShape {
+    Raw,
+    Inline,
+    Coerce,
+}
+
+/// How a spike argument is let through: as proved on `main`, or untyped.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum ArgPass {
+    Proved(FfiArgKinds),
+    Untyped,
+}
+
+/// The spike's choice for one call: `None` keeps the proxy. `BT4986_LOG=1`
+/// prints one line per call site with what `main`'s proofs say.
+fn spike_shape(
+    proof: Option<bool>,
+    args: &[Option<InferredType>],
+    what: &str,
+) -> Option<ResultShape> {
+    let args_ok = args
+        .iter()
+        .all(|t| t.as_ref().is_some_and(ffi_arg_passes_unchanged));
+    if std::env::var_os("BT4986_LOG").is_some() {
+        eprintln!("BT4986 {what} result_proved={} args_proved={args_ok}", proof.is_some());
+    }
+    let shape = proof.map(|inline| {
+        if inline {
+            ResultShape::Inline
+        } else {
+            ResultShape::Raw
+        }
+    });
+    match spike() {
+        Spike::Off => shape.filter(|_| args_ok),
+        Spike::Proposal => shape,
+        Spike::All => Some(shape.unwrap_or(ResultShape::Coerce)),
+    }
+}
+
+fn arg_pass(ty: Option<&InferredType>) -> ArgPass {
+    match ty {
+        Some(t) if ffi_arg_passes_unchanged(t) => ArgPass::Proved(ffi_arg_kinds(t)),
+        _ => ArgPass::Untyped,
+    }
+}
+
+/// `case A of <{beamtalk_string, B}> -> B <O> -> O end`
+fn unwrap_string_doc(arg: Document<'static>, b: String, o: String) -> Document<'static> {
+    form::case_of(
+        arg,
+        [
+            form::clause(
+                [docvec!["{", leaf::atom("beamtalk_string"), ", ", leaf::var(b.clone()), "}"]],
+                None,
+                leaf::var(b),
+                Layout::Flat,
+            ),
+            form::clause([leaf::var(o.clone())], None, leaf::var(o), Layout::Flat),
+        ],
+        Layout::Flat,
+    )
 }
 
 impl CoreErlangGenerator {
@@ -321,42 +419,56 @@ impl CoreErlangGenerator {
         function_name: &str,
         arguments: &[Expression],
     ) -> Result<Option<Document<'static>>> {
-        let Some(registry) = self.native_type_registry.as_ref() else {
-            return Ok(None);
-        };
         let Ok(arity) = u8::try_from(arguments.len()) else {
             return Ok(None);
         };
-        let Some(inline_result) = ffi_result_proof(registry, module_name, function_name, arity)
-        else {
+        let proof = self
+            .native_type_registry
+            .as_ref()
+            .and_then(|r| ffi_result_proof(r, module_name, function_name, arity));
+        let arg_types: Vec<Option<InferredType>> = arguments
+            .iter()
+            .map(|arg| self.type_map.get(arg.span()).cloned())
+            .collect();
+        let what = format!("{module_name}:{function_name}/{arity} send");
+        let Some(shape) = spike_shape(proof, &arg_types, &what) else {
             return Ok(None);
         };
-        let args_proved = arguments.iter().all(|arg| {
-            self.type_map
-                .get(arg.span())
-                .is_some_and(ffi_arg_passes_unchanged)
-        });
-        if !args_proved {
-            return Ok(None);
-        }
 
         let mut bindings: Vec<Document<'static>> = Vec::with_capacity(arguments.len());
-        let mut arg_names: Vec<(String, FfiArgKinds)> = Vec::with_capacity(arguments.len());
-        for arg in arguments {
+        let mut arg_names: Vec<(String, ArgPass)> = Vec::with_capacity(arguments.len());
+        let unwrap = spike() == Spike::All
+            && crate::core_erlang::util::ffi_coercion_mode(module_name) == "stock";
+        for (arg, ty) in arguments.iter().zip(&arg_types) {
             let var = self.fresh_temp_var("FfiArg");
+            let pass = arg_pass(ty.as_ref());
+            let value = if let Some(block) = Self::extract_block_literal(arg) {
+                self.generate_erlang_interop_block(block)?
+            } else {
+                self.expression_doc(arg)?
+            };
             bindings.push(docvec![
                 "let ",
                 leaf::var(var.clone()),
                 " = ",
-                self.expression_doc(arg)?,
+                value,
                 " in "
             ]);
-            let kinds = self
-                .type_map
-                .get(arg.span())
-                .map(ffi_arg_kinds)
-                .unwrap_or_default();
-            arg_names.push((var, kinds));
+            if unwrap && pass == ArgPass::Untyped {
+                let bare = self.fresh_temp_var("FfiBare");
+                let b = self.fresh_temp_var("FfiBin");
+                let o = self.fresh_temp_var("FfiOther");
+                bindings.push(docvec![
+                    "let ",
+                    leaf::var(bare.clone()),
+                    " = ",
+                    unwrap_string_doc(leaf::var(var), b, o),
+                    " in "
+                ]);
+                arg_names.push((bare, pass));
+            } else {
+                arg_names.push((var, pass));
+            }
         }
         Ok(Some(docvec![
             Document::Vec(bindings),
@@ -365,7 +477,7 @@ impl CoreErlangGenerator {
                 function_name,
                 &arg_names,
                 None,
-                inline_result
+                shape
             ),
         ]))
     }
@@ -392,23 +504,25 @@ impl CoreErlangGenerator {
         arg_types: &[Option<InferredType>],
     ) -> Option<Document<'static>> {
         debug_assert_eq!(arg_vars.len(), arg_types.len());
-        let registry = self.native_type_registry.as_ref()?;
         let arity = u8::try_from(arg_vars.len()).ok()?;
         let function_name = selector.leading_word();
-        // BT-4770: a spec that states an `{ok, V}` / `ok` / `{error, R}` return
-        // lets a delegate build the `Result` at the call site too.
-        let inline_result = ffi_result_proof(registry, backing_module, function_name, arity)?;
-        let mut args: Vec<(String, FfiArgKinds)> = Vec::with_capacity(arg_vars.len());
-        for (var, ty) in arg_vars.iter().zip(arg_types) {
-            let ty = ty.as_ref().filter(|t| ffi_arg_passes_unchanged(t))?;
-            args.push((var.clone(), ffi_arg_kinds(ty)));
-        }
+        let proof = self
+            .native_type_registry
+            .as_ref()
+            .and_then(|r| ffi_result_proof(r, backing_module, function_name, arity));
+        let what = format!("{backing_module}:{function_name}/{arity} delegate");
+        let shape = spike_shape(proof, arg_types, &what)?;
+        let args: Vec<(String, ArgPass)> = arg_vars
+            .iter()
+            .zip(arg_types)
+            .map(|(var, ty)| (var.clone(), arg_pass(ty.as_ref())))
+            .collect();
         Some(self.guarded_direct_ffi_doc(
             backing_module,
             function_name,
             &args,
             Some((class_name, selector.name().as_ref())),
-            inline_result,
+            shape,
         ))
     }
 
@@ -421,9 +535,9 @@ impl CoreErlangGenerator {
         &mut self,
         module_name: &str,
         function_name: &str,
-        args: &[(String, FfiArgKinds)],
+        args: &[(String, ArgPass)],
         context: Option<(&str, &str)>,
-        inline_result: bool,
+        shape: ResultShape,
     ) -> Document<'static> {
         let arg_vars: Vec<Document<'static>> = args
             .iter()
@@ -451,14 +565,17 @@ impl CoreErlangGenerator {
             &mode_atom,
             &arg_vars,
             context_doc.as_ref(),
-            inline_result,
+            shape,
         );
-        if args.is_empty() {
+        if args.is_empty() || (spike() == Spike::All && args.iter().any(|a| a.1 == ArgPass::Untyped)) {
             return direct;
         }
         // Static types are not enforced at run time: check each argument with
         // the table's runtime guards and keep the proxy for anything else.
-        let guard = ffi_arg_runtime_guard(args);
+        let guard = ffi_arg_runtime_guard(
+            args,
+            crate::core_erlang::util::ffi_coercion_mode(module_name) == "stock",
+        );
         // BT-6410: the proxy fallback carries the send's line as well; a
         // guard that fails at run time must not drop the frame's line.
         let fallback = match &context_doc {
@@ -511,7 +628,7 @@ impl CoreErlangGenerator {
         mode_atom: &Document<'static>,
         arg_vars: &[Document<'static>],
         context: Option<&Document<'static>>,
-        inline_result: bool,
+        shape: ResultShape,
     ) -> Document<'static> {
         let result_var = self.fresh_temp_var("FfiRes");
         let cls_var = self.fresh_temp_var("FfiCls");
@@ -574,7 +691,49 @@ impl CoreErlangGenerator {
         );
         // BT-4762: the `Result` is built inside the `try`, as the proxy's
         // `apply_with_coercion/6` coerces inside its own.
-        let call_expr = if inline_result {
+        let call_expr = if shape == ResultShape::Coerce {
+            let raw = self.fresh_temp_var("FfiRaw");
+            let same = self.fresh_temp_var("FfiSame");
+            let other = self.fresh_temp_var("FfiOther");
+            let is = |bif: &'static str| form::call("erlang", bif, [leaf::var(same.clone())]);
+            let ne = |atom: &'static str| {
+                form::call("erlang", "=/=", [leaf::var(same.clone()), leaf::atom(atom)])
+            };
+            let both = |a, b| form::call("erlang", "and", [a, b]);
+            let guard = ["is_map", "is_binary", "is_integer", "is_reference"]
+                .into_iter()
+                .map(is)
+                .fold(both(is("is_atom"), both(ne("ok"), ne("error"))), |a, b| {
+                    form::call("erlang", "or", [a, b])
+                });
+            form::let_in(
+                leaf::var(raw.clone()),
+                remote_call,
+                form::case_of(
+                    leaf::var(raw),
+                    [
+                        form::clause(
+                            [leaf::var(same.clone())],
+                            Some(guard),
+                            leaf::var(same.clone()),
+                            Layout::Flat,
+                        ),
+                        form::clause(
+                            [leaf::var(other.clone())],
+                            None,
+                            form::call(
+                                "beamtalk_erlang_proxy",
+                                "coerce_ffi_result",
+                                [module_atom.clone(), leaf::var(other), mode_atom.clone()],
+                            ),
+                            Layout::Flat,
+                        ),
+                    ],
+                    Layout::Flat,
+                ),
+                Layout::Flat,
+            )
+        } else if shape == ResultShape::Inline {
             let vars = [
                 self.fresh_temp_var("FfiRaw"),
                 self.fresh_temp_var("FfiPayload"),
