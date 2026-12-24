@@ -1348,7 +1348,7 @@ impl Parser {
         // The line before ended without its last operand (`x foo:`). The next
         // member of the class is not that operand, and stays to be parsed
         // (BT-7098).
-        if self.is_at_next_member_line() {
+        if self.map_key_at != Some(self.current) && self.is_at_next_member_line() {
             let span = self.tokens[self.current.saturating_sub(1)].span();
             let message: EcoString =
                 "Unexpected end of method: expected expression after this".into();

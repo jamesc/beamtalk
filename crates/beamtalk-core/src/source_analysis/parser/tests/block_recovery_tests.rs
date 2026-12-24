@@ -227,6 +227,31 @@ fn the_body_goes_on_after_a_broken_line() {
     assert_eq!(module.classes[0].methods[0].body.len(), 3);
 }
 
+/// `Integer =>` looks like the header of a method, but starts a map's entry
+/// here, however little the line is indented.
+#[test]
+fn a_map_key_at_the_indentation_of_a_member_is_not_the_next_member() {
+    for body in [
+        "#{\n  Integer => 1,\n  String => 2\n}",
+        "#{\nInteger => 1\n}",
+        "#{ #a => 0,\n  Integer => 1 }",
+        "#(\n  #{\n  Integer => 1\n  }, 2)",
+        "[\n  #{\n  Integer => 1\n  }\n] value",
+        "self b: #{\n  Integer => #{\n  String => 2\n  }\n}",
+    ] {
+        let source = format!("U >> a => {body}\n\nU >> b => 3\n");
+        let (module, diagnostics) = parse(lex_with_eof(&source));
+        assert!(diagnostics.is_empty(), "{source}: {diagnostics:?}");
+        assert_eq!(module.method_definitions.len(), 2, "{source}");
+    }
+}
+
+#[test]
+fn a_cast_after_what_is_left_on_a_line_is_not_a_second_error() {
+    let (_, diagnostics) = parse(lex_with_eof("U >> a => 1 2!\n"));
+    assert_eq!(diagnostics.len(), 1, "{diagnostics:?}");
+}
+
 #[test]
 fn a_line_at_column_0_is_not_part_of_a_broken_standalone_method() {
     for broken in ["1 2", ")", "x := [1 ))", "[1] ] foo"] {

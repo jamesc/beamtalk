@@ -724,7 +724,9 @@ impl Parser {
                 // an expression (BT-7098).
                 let reported = self.has_error_since(errors_mark);
                 self.skip_rest_of_statement(reported);
-                self.match_token(&TokenKind::Period);
+                if !self.match_token(&TokenKind::Period) {
+                    self.match_token(&TokenKind::Bang);
+                }
                 if self.is_at_column_0() {
                     break;
                 }
