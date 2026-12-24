@@ -59,6 +59,8 @@ env:
   BEAMTALK_BUILD_CHANNEL: nightly
   # vs-elixir-bench and vs-elixir-confirm (BT-4844, BT-4853): both jobs must use the same rows, rounds, layouts and threshold.
   BENCH_ROWS: 7a,7b,7c,7d,16a,16b,16c,16d
+  # Timed in the same run and shown in the report, never compared or gated: super sends (BT-6850).
+  BENCH_REPORT_ROWS: 5d,5e
   BENCH_ROUNDS: '5'
   # Code layouts each measurement times the build under (BT-6669): a row is over only when
   # its best and its median over them both are (see benchmarks/vs-elixir/README.md).
@@ -461,8 +463,8 @@ jobs:
   eunit-isolation:
     needs: check-activity
     if: needs.check-activity.outputs.has_commits == 'true'
-    # Pinned, not floating: uat tests each target on the image that built it (ADR 0154 § 3).
-    runs-on: ubuntu-24.04
+    # The image that builds the `linux-test` Rust cache (BT-6878, test_rust_cache_rule.py).
+    runs-on: ubuntu-latest
     timeout-minutes: 45
     strategy:
       fail-fast: false
@@ -491,7 +493,8 @@ jobs:
   models-soak-otp:
     needs: check-activity
     if: needs.check-activity.outputs.has_commits == 'true'
-    runs-on: ubuntu-24.04
+    # The image that builds the `linux-test` Rust cache (BT-6878, test_rust_cache_rule.py).
+    runs-on: ubuntu-latest
     timeout-minutes: 15
     outputs:
       otp: ${{ steps.newest.outputs.otp }}
@@ -515,7 +518,8 @@ jobs:
   models-soak:
     needs: [check-activity, models-soak-otp]
     if: needs.check-activity.outputs.has_commits == 'true'
-    runs-on: ubuntu-24.04
+    # The image that builds the `linux-test` Rust cache (BT-6878, test_rust_cache_rule.py).
+    runs-on: ubuntu-latest
     # The soak step has its own, shorter timeout (the action's `soak-timeout-minutes`, via timeout(1));
     # this one also covers the toolchain setup and the build.
     timeout-minutes: 60
@@ -538,7 +542,8 @@ jobs:
   properties-soak:
     needs: [check-activity, models-soak-otp]
     if: needs.check-activity.outputs.has_commits == 'true'
-    runs-on: ubuntu-24.04
+    # The image that builds the `linux-test` Rust cache (BT-6878, test_rust_cache_rule.py).
+    runs-on: ubuntu-latest
     # The soak step has its own, shorter timeout (the action's `soak-timeout-minutes`, via timeout(1));
     # this one also covers the toolchain setup and the build.
     timeout-minutes: 90
@@ -556,7 +561,8 @@ jobs:
   eunit-one-node:
     needs: check-activity
     if: needs.check-activity.outputs.has_commits == 'true'
-    runs-on: ubuntu-24.04
+    # The image that builds the `linux-test` Rust cache (BT-6878, test_rust_cache_rule.py).
+    runs-on: ubuntu-latest
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -626,6 +632,7 @@ jobs:
         uses: ./.github/actions/vs-elixir-bench
         with:
           rows: ${{ env.BENCH_ROWS }}
+          report-rows: ${{ env.BENCH_REPORT_ROWS }}
           rounds: ${{ env.BENCH_ROUNDS }}
           layouts: ${{ env.BENCH_LAYOUTS }}
 
@@ -721,6 +728,7 @@ jobs:
         uses: ./.github/actions/vs-elixir-bench
         with:
           rows: ${{ env.BENCH_ROWS }}
+          report-rows: ${{ env.BENCH_REPORT_ROWS }}
           rounds: ${{ env.BENCH_ROUNDS }}
           layouts: ${{ env.BENCH_LAYOUTS }}
 

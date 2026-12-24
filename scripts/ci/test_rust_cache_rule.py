@@ -10,7 +10,8 @@ These tests read every step that restores a Rust cache and pin that:
   step with that key says `save-if: 'false'`;
 * a step without a `shared-key` (an entry of its own, saved on a push to main)
   is listed in `OWN_ENTRY`, so a new cache is a decision, not a default;
-* nothing saves from a ref other than main.
+* nothing saves from a ref other than main;
+* a Linux job restores only an entry that was built on its own image (BT-6878).
 """
 
 import unittest
@@ -71,6 +72,32 @@ def cache_steps():
                     yield name, job, args.get("shared-key"), args.get("save-if", "true")
 
 
+def linux_images(body):
+    """The `ubuntu-*` labels a job runs on, with a `matrix.<name>` label looked up in its matrix."""
+    label = body.get("runs-on", "")
+    if "${{" in label:
+        name = label.partition("matrix.")[2].split()[0]
+        matrix = body["strategy"]["matrix"]
+        labels = [*matrix.get(name, []), *(row[name] for row in matrix.get("include", []) if name in row)]
+    else:
+        labels = [label]
+    return {text for text in labels if text.startswith("ubuntu-")}
+
+
+def key_images():
+    """Yield (file, job, shared_key, images) for every job that uses a shared entry, itself or through an action."""
+    action_keys = {}
+    for file, job, key, _save_if in cache_steps():
+        if key and file.startswith("actions/"):
+            action_keys.setdefault("./.github/" + file.removesuffix("/action.yml"), set()).add(key)
+    for path in sorted(GITHUB.glob("workflows/*.yml")):
+        for job, body in yaml.safe_load(path.read_text(encoding="utf-8"))["jobs"].items():
+            for step in body.get("steps", []):
+                own = (step.get("with") or {}).get("rust-cache-shared-key") if step.get("uses") == SETUP else None
+                for key in ({own} if own else action_keys.get(step.get("uses"), ())):
+                    yield path.relative_to(GITHUB).as_posix(), job, key, linux_images(body)
+
+
 class RustCacheRule(unittest.TestCase):
     def test_the_default_saves_on_a_push_to_main_only(self):
         action = yaml.safe_load((GITHUB / "actions/setup-beamtalk/action.yml").read_text(encoding="utf-8"))
@@ -88,6 +115,16 @@ class RustCacheRule(unittest.TestCase):
                 self.assertEqual(where, OWNERS.get(key), f"{where} saves `{key}`: it needs save-if 'false'")
             saved.add(key or where)
         self.assertEqual(saved, set(OWNERS) | OWN_ENTRY, "a listed owner no longer saves")
+
+    def test_a_linux_job_restores_an_entry_of_its_own_image(self):
+        images = {}
+        for file, job, key, labels in key_images():
+            for label in labels:
+                images.setdefault(key, {}).setdefault(label, []).append(f"{file} {job}")
+        self.assertIn("ubuntu-latest", images["linux-test"])
+        self.assertIn("ubuntu-24.04", images["dist"])
+        for key, by_label in images.items():
+            self.assertEqual(len(by_label), 1, f"`{key}` is used on more than one Linux image: {by_label}")
 
     def test_nothing_saves_from_another_ref(self):
         for file, job, _key, save_if in cache_steps():

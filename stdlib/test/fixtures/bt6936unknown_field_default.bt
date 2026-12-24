@@ -1,0 +1,9 @@
+// Copyright 2026 James Casey
+// SPDX-License-Identifier: Apache-2.0
+
+// Fixture for spawn_failure_reason_test.bt (BT-6936): a field default that gives an
+// unknown key to another class. It runs before `initialize`, where the keys that the
+// caller gave to `spawnWith:` are checked too.
+
+Actor subclass: Bt6936UnknownFieldDefault
+  state: point = ValuePoint new: (Dictionary new at: #bogus put: 1)

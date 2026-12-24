@@ -300,7 +300,11 @@ impl CoreErlangGenerator {
             docvec![
                 BeamtalkErrorChain::new("instantiation_error", leaf::atom(class.to_string()))
                     .selector(leaf::atom("spawnWith:"))
-                    .hint(leaf::var("Reason"))
+                    .hint(form::call(
+                        "beamtalk_error",
+                        "start_reason_hint",
+                        [leaf::var("Reason")],
+                    ))
                     .details(form::map_literal([(
                         leaf::atom("reason"),
                         leaf::var("Reason"),

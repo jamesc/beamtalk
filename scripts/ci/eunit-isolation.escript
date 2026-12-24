@@ -23,7 +23,7 @@
 %%
 %% `--part runtime|stdlib` (reverse, random, forward, alone) runs one of the two
 %% nodes' suites: `runtime` is the runtime+workspace+compiler+test_support node,
-%% `stdlib` the stdlib one. A pull request runs the part its diff touches (BT-6051).
+%% `stdlib` the stdlib one.
 %% `--shard I/N` (reverse, random, forward; I is 1..N) runs
 %% only the modules `erlang:phash2(Module, N)` puts in shard I, in each node, in that mode's order: N jobs each run a
 %% shard (BT-6158). The shards together run every module once. A module is only

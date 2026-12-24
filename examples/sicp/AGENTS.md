@@ -89,8 +89,7 @@ The pieces can also be used directly, within one process (the environment
 lives in the process dictionary of the process that made it):
 
 ```beamtalk
-env := SchemeEval defaultEnv
-SchemeEval eval: (SchemeReader read: "(* 3 (+ 1 2))") in: env    // => 9
+SchemeEval eval: (SchemeReader read: "(* 3 (+ 1 2))") in: SchemeEval defaultEnv    // => 9
 ```
 
 ### Running Tests

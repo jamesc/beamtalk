@@ -76,13 +76,14 @@ on:
 # what the PR path skips (path-gated jobs; since BT-6082 not the older OTP, which runs
 # nightly and before a release), for a range of commits at a time. A replaced run ends
 # as `cancelled` without starting a job; ci-triage.yml names the range since the last
-# tested commit. To test a replaced commit on its own, dispatch this workflow on a
+# green commit. A re-run of an old push is keyed on its SHA, so it can't replace the
+# newest waiting merge. To test a replaced commit on its own, dispatch this workflow on a
 # branch or tag at that commit: a dispatch is keyed on its SHA, so it neither replaces
 # nor waits for a push. A merge-group run is keyed on its SHA too (BT-5247): each queue
 # entry has its own test commit, so no entry cancels another or a PR run. This workflow
 # never reacts to labels; the opt-in macOS/Windows/desktop run is ci-platforms.yml.
 concurrency:
-  group: ${{ github.workflow }}-${{ (github.event_name == 'pull_request' || github.event_name == 'push') && github.ref || github.sha }}
+  group: ${{ github.workflow }}-${{ (github.event_name == 'pull_request' || (github.event_name == 'push' && github.run_attempt == 1)) && github.ref || github.sha }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 permissions:
@@ -97,6 +98,12 @@ env:
   # GitHub sets CI=true as well; this makes the contract explicit and keeps it
   # if a job ever clears CI.
   BEAMTALK_REQUIRE_ERLANG: "1"
+  # The build scripts watch `.git/index` (for the version's dirty marker) and run `git status`,
+  # which rewrites it when file times changed, as after a checkout. The next cargo command then
+  # recompiled every crate above them (about 30 s in the `build` job). With this `git status`
+  # doesn't write the index. `git diff` still does if a tracked file's time changed, so a
+  # generator must not rewrite a file with the same content (`build_layout::write_if_changed`).
+  GIT_OPTIONAL_LOCKS: "0"
 
 jobs:
   # ─── Path decisions, computed once (BT-4209) ───────────────────────────
@@ -422,9 +429,8 @@ jobs:
   #
   # The checks that need the build's own output run here, because in a job that only downloads
   # they would pass without checking anything: the generated-artifact diff (`just build`
-  # rewrites those files in place; in a download-only job they equal HEAD), the CLI reference,
-  # every package's doctests (nextest and a bare test binary cannot run them) and, on a PR,
-  # the generated -spec check. If one fails the artifacts are not uploaded and the consumers
+  # rewrites those files in place; in a download-only job they equal HEAD), the CLI reference
+  # and every package's doctests (nextest and a bare test binary cannot run them). If one fails the artifacts are not uploaded and the consumers
   # skip: `ci-ok` is red on `build`. Fix that check; do not look for the consumers' result.
   #
   # Kept building for themselves, on purpose: `lint` (clippy is a different cargo invocation),
@@ -472,13 +478,6 @@ jobs:
       # test binaries from the archive, which skips them.
       - name: Doctests
         run: just test-doctests
-
-      # Generated -spec attributes are OTP-independent, but the Dialyzer that judges them is not.
-      # A PR validates them once, here, on the .tool-versions OTP, as the lint job used to (BT-4379);
-      # a push to main / workflow_dispatch validates them in test-dialyzer on its matrix's OTP.
-      - name: Dialyzer spec validation (generated -spec attributes)
-        if: github.event_name == 'pull_request'
-        run: just dialyzer-specs
 
       - name: Pack the build
         run: just pack-build
@@ -997,7 +996,7 @@ jobs:
     # get Dialyzer on every OTP, ADR 0125 §3.3). Both are always true on a
     # push to main (and on a workflow_dispatch). Its `dialyzer-specs` step runs
     # only outside a PR, on the OTP(s) in the matrix; a PR validates the specs
-    # once in the lint job instead (see the comment there, BT-4379).
+    # once in test-integration-b instead (see the comment there, BT-4379).
     if: needs.changes.outputs.runtime == 'true' || needs.changes.outputs.otp_window == 'true'
     strategy:
       fail-fast: false
@@ -1112,6 +1111,14 @@ jobs:
       - name: Test parity (REPL / MCP / CLI / LSP)
         if: ${{ !cancelled() }}
         run: just run-test-parity
+
+      # Generated -spec attributes are OTP-independent, but the Dialyzer that judges them is not.
+      # A PR validates them once, here, on the .tool-versions OTP (BT-4379); a push to main /
+      # workflow_dispatch validates them in test-dialyzer on its matrix's OTP. Not in `build`, which
+      # every test job waits for: this compiles the stdlib itself, with the downloaded `beamtalk`.
+      - name: Dialyzer spec validation (generated -spec attributes)
+        if: ${{ !cancelled() && github.event_name == 'pull_request' }}
+        run: just run-dialyzer-specs
 
       # On any failure, surface epmd state + the most recent workspace startup
       # logs. The recurring "REPL did not report port" flake (BT-1599 and its

@@ -345,6 +345,10 @@ sealed typed Collection subclass: Binary native: beamtalk_binary
   /// ```
   asStringLossy -> String => self delegate
 
+  /// The value itself: `Json generate:` writes a String, or a Binary that is valid UTF-8, as a
+  /// string.
+  asJson -> Object => self
+
   // === Encoding ===
 
   /// Encode as a standard (RFC 4648 §4) base64 string, with `=` padding.

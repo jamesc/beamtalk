@@ -100,7 +100,7 @@ sync_project(Path, Options) ->
     IncludeTests = maps:get(include_tests, Options, false),
     Force = maps:get(force, Options, false),
     SessionPid = maps:get(session_pid, Options, undefined),
-    AbsPath = filename:absname(Path),
+    AbsPath = beamtalk_repl_paths:project_file(Path),
     PackageName = resolve_package_name(AbsPath, maps:get(package_name, Options, undefined)),
     ManifestPath = filename:join(AbsPath, "beamtalk.toml"),
     case filelib:is_file(ManifestPath) of
@@ -565,7 +565,7 @@ resolve_package_name(ProjectRoot, _Requested) ->
                 undefined ->
                     RootName;
                 LauncherRoot ->
-                    case same_dir(LauncherRoot, ProjectRoot) of
+                    case beamtalk_workspace_file:same_dir(LauncherRoot, ProjectRoot) of
                         true -> RootName;
                         false -> undefined
                     end
@@ -586,11 +586,6 @@ launcher_project_path() ->
         {ok, #{project_path := P}} when is_binary(P) -> beamtalk_native_text:to_native(P);
         _ -> undefined
     end.
-
--spec same_dir(string(), string()) -> boolean().
-same_dir(A, B) ->
-    string:trim(filename:absname(A), trailing, "/") =:=
-        string:trim(filename:absname(B), trailing, "/").
 
 -type definition() :: binary() | {protocol, binary()}.
 -type bt_file_info() :: #{path := string(), defined := [definition()], needs := [definition()]}.
@@ -635,7 +630,7 @@ sort_bt_infos(Infos) ->
 -spec tracked_protocols() -> #{string() => [binary()]}.
 tracked_protocols() ->
     maps:groups_from_list(
-        fun(#{path := Path}) -> filename:absname(Path) end,
+        fun(#{path := Path}) -> beamtalk_repl_paths:project_file(Path) end,
         fun(#{name := Name}) -> Name end,
         [P || #{path := _} = P <- beamtalk_workspace_meta:all_protocol_sources()]
     ).
@@ -716,7 +711,7 @@ name_stale_use(#{<<"message">> := Message} = Error, Uses, WayOut) ->
 class_file(Class) ->
     case beamtalk_repl_loader_changelog_entries:class_source_file(atom_to_binary(Class)) of
         nil -> undefined;
-        File -> filename:absname(beamtalk_native_text:to_native(File))
+        File -> beamtalk_repl_paths:project_file(beamtalk_native_text:to_native(File))
     end.
 
 %% The errors, and the uses of the classes that did not compile. This sync does not read
@@ -899,7 +894,7 @@ unsaved_sources([]) ->
     #{};
 unsaved_sources(Paths) ->
     ProtocolsOf = maps:groups_from_list(
-        fun(#{path := Path}) -> filename:absname(Path) end,
+        fun(#{path := Path}) -> beamtalk_repl_paths:project_file(Path) end,
         fun(#{source := Source}) -> Source end,
         [P || #{path := _} = P <- beamtalk_workspace_meta:all_protocol_sources()]
     ),
@@ -919,7 +914,7 @@ tracked_sources(Path, ProtocolsOf) ->
     Tracked =
         case beamtalk_workspace_project_files:extract_bt_class_infos(Path) of
             [] ->
-                maps:get(filename:absname(Path), ProtocolsOf, []);
+                maps:get(beamtalk_repl_paths:project_file(Path), ProtocolsOf, []);
             Classes ->
                 [beamtalk_workspace_meta:get_class_source(C) || {C, _} <- Classes]
         end,

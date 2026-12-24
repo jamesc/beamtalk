@@ -549,7 +549,10 @@ text if it has at most `Max` bytes, else a longer text with the same first `Max`
 bytes, which the caller has to cut. A collection renders no more elements once
 `Max` is spent, so the caller's length cap bounds the work too (BT-6818).
 
-A class's own `printString` runs in full; it does not know the limit.
+A class's own `printString` runs in full; it does not know the limit, except
+`Result`'s and `Bag`'s, which are handed it. The keys of a Dictionary are the
+other exception to the bound: they decide its order, so every key is rendered,
+each up to the whole of `Max`, and keys nested in keys multiply that work.
 """.
 -spec print_string(term(), beamtalk_list_shape:limit()) -> binary().
 print_string(X, _Max) when is_integer(X) -> erlang:integer_to_binary(X);
@@ -651,12 +654,33 @@ print_string_map(X, Max) ->
             case beamtalk_value_print:override(Class) of
                 none ->
                     print_default(X, Class, Max);
+                stdlib when Max =/= infinity ->
+                    print_override(X, Class, Max);
                 _ ->
                     %% An override (e.g. Package>>printString, or an Error
                     %% subclass's, BT-6571) is honoured, bounded, and never
                     %% raises into the text around it (BT-6787).
                     beamtalk_value_print:render(X, Class)
             end
+    end.
+
+%% A stdlib override, with a limit to hand on. `Result` and `Bag` are given it,
+%% so that what they hold is not rendered past it (BT-6832). They are not sent
+%% the message, and not walked for user code first, which takes as long as
+%% printing all they hold: each value in them is judged when its turn comes.
+%% A failure still elides the whole, as `beamtalk_value_print:render/2` does.
+-spec print_override(map(), atom(), non_neg_integer() | neg_integer()) -> binary().
+print_override(X, Class, Max) ->
+    {ok, Owner, _Module} = beamtalk_dispatch:method_owner(Class, 'printString'),
+    case lists:member(Owner, beamtalk_container_print:containers()) of
+        true ->
+            try
+                beamtalk_container_print:text(Owner, X, Max)
+            catch
+                _:_ -> beamtalk_value_print:elided(Class)
+            end;
+        false ->
+            beamtalk_value_print:render(X, Class)
     end.
 
 %% `Value`'s own `printString` is the structural renderer, called here with what
@@ -1255,7 +1279,7 @@ Derived from `binary.bt`'s own instance methods that `string.bt` does *not*
 redefine — per ADR 0086's method override table, these are the byte-level
 primitives String inherits unchanged (`byteAt:`, `part:size:`, `concat:`,
 `toBytes`, `asStringUnchecked`, `asStringLossy`, `asBase64`, `asBase64Url`, `asBase64UrlUnpadded`,
-`asHex`, `bitSize`).
+`asHex`, `asJson`, `bitSize`).
 Every other Binary-defined selector (`size`, `at:`, `do:`,
 `printString`, `asString`) is overridden by `String` with grapheme-aware
 behaviour, and every String-only selector (`uppercase`, `split:`, …) simply
@@ -1295,6 +1319,7 @@ is_string_binary_shared_selector(asBase64) -> true;
 is_string_binary_shared_selector(asBase64Url) -> true;
 is_string_binary_shared_selector(asBase64UrlUnpadded) -> true;
 is_string_binary_shared_selector(asHex) -> true;
+is_string_binary_shared_selector(asJson) -> true;
 is_string_binary_shared_selector(bitSize) -> true;
 is_string_binary_shared_selector(_) -> false.
 

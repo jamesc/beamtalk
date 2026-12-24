@@ -48,6 +48,7 @@ then the bound of each override, not halved or shared.
 -export([
     override/1,
     render/2,
+    send_print_string/1,
     render_display/1,
     elided/1,
     with_scope/1,
@@ -131,6 +132,27 @@ render(Value, ClassName, Selector) ->
     case Result of
         {ok, {ok, Text}} -> Text;
         _ -> elided(ClassName)
+    end.
+
+-doc """
+What `printString` answers for `Value`, sent in a worker if it can run user
+code. For a printer that walks a container itself (`beamtalk_container_print`)
+instead of having `render/2` send the container the message: raises where that
+would have elided the whole.
+""".
+-spec send_print_string(term()) -> binary().
+send_print_string(Value) ->
+    Print = fun() ->
+        beamtalk_actor_print:reply_text(beamtalk_primitive:send(Value, 'printString', []))
+    end,
+    Result =
+        case runs_user_code(Value) of
+            true -> render_in_worker(Value, Print);
+            false -> {ok, Print()}
+        end,
+    case Result of
+        {ok, {ok, Text}} -> Text;
+        _ -> error(print_failed)
     end.
 
 -doc "The text of a value that is not expanded: `ClassName(...)`.".

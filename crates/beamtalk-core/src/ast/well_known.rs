@@ -272,6 +272,25 @@ impl WellKnownSelector {
         )
     }
 
+    /// Whether the compiler answers every send of this selector itself, without
+    /// asking the receiver. See
+    /// [`MessageSelector::is_answered_by_compiler`](super::MessageSelector::is_answered_by_compiler),
+    /// which is the whole list.
+    const fn is_answered_by_compiler(self) -> bool {
+        matches!(
+            self,
+            Self::IsNil
+                | Self::NotNil
+                | Self::IfNil
+                | Self::IfNotNil
+                | Self::IfNilIfNotNil
+                | Self::IfNotNilIfNil
+                | Self::Class
+                | Self::RespondsTo
+                | Self::Hash
+        )
+    }
+
     /// Whether this is one of the four instance-field reflection selectors
     /// (`fieldAt:`, `fieldAt:put:`, `hasField:`, `clearField:`).
     ///
@@ -358,6 +377,26 @@ impl WellKnownSelector {
             Some(known)
         } else {
             None
+        }
+    }
+}
+
+impl MessageSelector {
+    /// Whether the compiler answers every send of this selector itself, without
+    /// asking the receiver, so that a class's own method of that name would
+    /// never be used: `yourself`, `class`, `hash`, `respondsTo:`, the nil tests
+    /// and the four equality operators.
+    ///
+    /// `actor_reference_selectors_drift` compares this with what codegen does,
+    /// and through its fixture with the runtime's lists.
+    #[must_use]
+    pub fn is_answered_by_compiler(&self) -> bool {
+        match self {
+            Self::Binary(op) => crate::source_analysis::is_equality_operator(op),
+            Self::Unary(name) if name == "yourself" => true,
+            _ => self
+                .well_known()
+                .is_some_and(WellKnownSelector::is_answered_by_compiler),
         }
     }
 }

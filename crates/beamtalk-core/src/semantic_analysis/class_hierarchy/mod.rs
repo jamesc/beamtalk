@@ -1133,8 +1133,9 @@ impl ClassHierarchy {
         if !(stdlib_mode && class.is_abstract) {
             for method in &class.methods {
                 let selector = method.selector.name();
-                // `hash` has its own error, `check_hash_methods` (BT-6774).
-                if selector == "hash" {
+                // These have their own error, `check_compiler_answered_methods`
+                // and, for the operators, `check_non_overridable_operator_methods`.
+                if method.selector.is_answered_by_compiler() {
                     continue;
                 }
                 if let Some((owner, _)) =

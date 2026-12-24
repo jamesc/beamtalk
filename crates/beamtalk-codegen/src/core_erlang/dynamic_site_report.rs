@@ -24,6 +24,15 @@
 //! `supervisor`, `abstract`, `root`, `actor`, `exception`, `cascade`, …) for counting
 //! sites by reason.
 //!
+//! A written send whose reason is `untyped` also says how many classes in
+//! scope define its selector themselves (BT-6615, ADR 0166 Decision 4):
+//! `reason: untyped; implementors: 1 — Body`, `implementors: 0` or
+//! `implementors: 3`. A class side is its own implementor (`Body class`);
+//! the methods a `Value` class gets for its fields count; an inherited method
+//! is not a second one, and a protocol is none. Extension methods (`>>`)
+//! are not in the class hierarchy, so they are not counted. The count is data
+//! only: no code is generated from it.
+//!
 //! ## Coverage
 //!
 //! Reported ([`CoreErlangGenerator::report_dynamic_site`]): every written
@@ -226,9 +235,39 @@ impl CoreErlangGenerator {
             // The `typed_guarded` handler would have claimed this send had it
             // reached `HANDLERS`; a dynamic send here came another way.
             (SiteKind::Send, None) => "eligible — a guarded direct call applies, but this send site bypassed the typed_guarded handler".to_string(),
+            (SiteKind::Send, Some(StaysDynamic::Untyped)) => format!(
+                "{}{}",
+                self.describe_gate(&StaysDynamic::Untyped, class_name),
+                self.describe_implementors(&selector.name())
+            ),
             (SiteKind::Send, Some(gate)) => self.describe_gate(&gate, class_name),
         };
         format!("receiver: {}; reason: {reason}", describe_type(ty, kind))
+    }
+
+    /// The `; implementors: N` detail of an `untyped` site (BT-6615): how many
+    /// classes in scope define `selector` themselves, naming the one when there
+    /// is exactly one. Empty without a class hierarchy to count in.
+    fn describe_implementors(&self, selector: &str) -> String {
+        let Some(hierarchy) = self.class_hierarchy.as_ref() else {
+            return String::new();
+        };
+        let mut found = Vec::new();
+        for (name, info) in hierarchy.iter_classes() {
+            if hierarchy.is_protocol_class(name) {
+                continue;
+            }
+            if info.methods.iter().any(|m| m.selector == selector) {
+                found.push(name.to_string());
+            }
+            if info.class_methods.iter().any(|m| m.selector == selector) {
+                found.push(format!("{name} class"));
+            }
+        }
+        match found.as_slice() {
+            [only] => format!("; implementors: 1 — {only}"),
+            _ => format!("; implementors: {}", found.len()),
+        }
     }
 
     fn describe_gate(&self, gate: &StaysDynamic, class_name: Option<&str>) -> String {

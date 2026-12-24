@@ -7,6 +7,7 @@
 //
 // Fixtures: stdlib/test/fixtures/continue_with_server.bt
 //           stdlib/test/fixtures/continue_with_actor.bt
+//           stdlib/test/fixtures/exit_watch.bt
 //           stdlib/test/fixtures/slow_continue_actor.bt (BT-3992)
 //           stdlib/test/fixtures/bt3992parent_caller.bt (BT-3992)
 //           stdlib/test/fixtures/bt3992named_caller_sup.bt (BT-3992)
@@ -64,14 +65,11 @@ TestCase subclass: ActorContinueWithTest
     // Cast semantics (ADR 0134, BT-3958): the continuation runs after spawn
     // has returned, so its error is not a spawn failure — it crashes the
     // running actor, and the step queued behind it never runs.
-    table := Ets new: #continueInitRaising type: #set
     actor := SlowContinueActor spawnWith: #{#failFirst => true, #stepDelay => 300}
     self assert: actor isAlive
-    actor onExit: [:reason | table at: #exitReason put: reason]
-    100 timesRepeat: [(table at: #exitReason) isNil ifTrue: [Timer sleep: 10]]
+    reason := (ExitWatch on: actor) reason
     self deny: actor isAlive
-    self assert: ((table at: #exitReason) at: 1) message equals: "boom in initialize continuation"
-    table delete
+    self assert: (reason at: 1) message equals: "boom in initialize continuation"
 
   testStopInInitializeStillFailsSpawn =>
     // The ack is sent only for a successful initialize step: a stop
@@ -212,20 +210,17 @@ TestCase subclass: ActorContinueWithTest
     // continuation does the same as a raising `!` cast: terminate: and
     // onExit: see the error.
     cast := ContinueWithServer spawn
-    castExit := Ets new: #continueCastExit type: #set
-    cast onExit: [:reason | castExit at: #exitReason put: reason]
+    castWatch := ExitWatch on: cast
     cast explode!
-    50 timesRepeat: [(castExit at: #exitReason) isNil ifTrue: [Timer sleep: 10]]
+    castReason := castWatch reason
     self deny: cast isAlive
-    self assert: ((castExit at: #exitReason) at: 1) message equals: "boom in continuation"
-    castExit delete
+    self assert: (castReason at: 1) message equals: "boom in continuation"
     table := Ets new: #continueRaising type: #set
     server := ContinueWithServer spawnWith: #{#tableName => #continueRaising}
-    server onExit: [:reason | table at: #exitReason put: reason]
+    watch := ExitWatch on: server
     self assert: server failLater equals: #requested
-    50 timesRepeat: [(table at: #exitReason) isNil ifTrue: [Timer sleep: 10]]
+    exitReason := watch reason
     self deny: server isAlive
-    exitReason := table at: #exitReason
     self assert: (exitReason at: 1) message equals: "boom in continuation"
     self assert: (table at: #reason) equals: exitReason
     table delete
@@ -235,8 +230,9 @@ TestCase subclass: ActorContinueWithTest
     // never run.
     table := Ets new: #continueFailQueued type: #set
     server := ContinueWithServer spawnWith: #{#tableName => #continueFailQueued}
+    watch := ExitWatch on: server
     self assert: server failThenMark equals: #requested
-    50 timesRepeat: [server isAlive ifTrue: [Timer sleep: 10]]
+    watch reason
     self deny: server isAlive
     self deny: (table at: #reason) isNil
     self assert: (table at: #xRan) equals: nil
@@ -246,8 +242,9 @@ TestCase subclass: ActorContinueWithTest
   testStopThenContinueStopsWithoutRunningContinuation =>
     table := Ets new: #continueStopFirst type: #set
     server := ContinueWithServer spawnWith: #{#tableName => #continueStopFirst}
+    watch := ExitWatch on: server
     self assert: server stopThenContinue equals: #stillRunning
-    50 timesRepeat: [server isAlive ifTrue: [Timer sleep: 10]]
+    watch reason
     self deny: server isAlive
     self assert: (table at: #reason) equals: #shutdown
     self assert: (table at: #xRan) equals: nil
@@ -256,8 +253,9 @@ TestCase subclass: ActorContinueWithTest
   testContinueThenStopStopsWithoutRunningContinuation =>
     table := Ets new: #continueStopSecond type: #set
     server := ContinueWithServer spawnWith: #{#tableName => #continueStopSecond}
+    watch := ExitWatch on: server
     self assert: server continueThenStop equals: #stillRunning
-    50 timesRepeat: [server isAlive ifTrue: [Timer sleep: 10]]
+    watch reason
     self deny: server isAlive
     self assert: (table at: #reason) equals: #shutdown
     self assert: (table at: #xRan) equals: nil
@@ -266,8 +264,9 @@ TestCase subclass: ActorContinueWithTest
   testContinuationThatStopsDropsTheRestOfTheQueue =>
     table := Ets new: #continueChainStop type: #set
     server := ContinueWithServer spawnWith: #{#tableName => #continueChainStop}
+    watch := ExitWatch on: server
     self assert: server chainStop equals: #requested
-    50 timesRepeat: [server isAlive ifTrue: [Timer sleep: 10]]
+    watch reason
     self deny: server isAlive
     self assert: (table at: #stopNowRan) equals: true
     self assert: (table at: #reason) equals: #shutdown

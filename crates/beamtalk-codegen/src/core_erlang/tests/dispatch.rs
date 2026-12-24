@@ -418,7 +418,7 @@ fn test_generate_spawn_function() {
         "test_generate_spawn_function",
         &code,
         &[
-            "call 'beamtalk_error':'with_hint'(SpawnErr1, Reason)",
+            "call 'beamtalk_error':'with_hint'(SpawnErr1, call 'beamtalk_error':'start_reason_hint'(Reason))",
             "call 'beamtalk_error':'raise'(call 'beamtalk_error':'with_start_cause'(SpawnErr2, Reason))",
         ],
     );
@@ -452,7 +452,7 @@ fn test_generate_spawn_function() {
         "test_generate_spawn_function",
         &code,
         &[
-            "call 'beamtalk_class_instantiation':'check_init_args'",
+            "call 'beamtalk_class_instantiation':'check_spawn_args'",
             "call 'maps':'merge'(DefaultState, CheckedArgs)",
             "call 'beamtalk_actor':'take_init_ack'(FinalState, 'initialized')",
             "{'ok', AckState}",

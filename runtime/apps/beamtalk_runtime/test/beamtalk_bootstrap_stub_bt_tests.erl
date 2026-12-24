@@ -48,11 +48,7 @@ register_class_test_() ->
 setup_bootstrap() ->
     beamtalk_test_class_teardown:stop_class_processes(),
     beamtalk_test_boot:registry(),
-    case beamtalk_bootstrap:start_link() of
-        {ok, _} -> ok;
-        {error, {already_started, _}} -> ok
-    end,
-    ok.
+    ok = beamtalk_test_boot:bootstrap().
 
 teardown_bootstrap(_) ->
     beamtalk_test_class_teardown:stop_class_processes().

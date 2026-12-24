@@ -198,13 +198,15 @@ class NewestMergeOnMain(unittest.TestCase):
         self.assertEqual(started - {"docs.yml", "docs-checks.yml"}, set(self.TESTED))
 
     def test_pushes_share_a_group_that_never_cancels_and_nothing_else_is_in_it(self):
-        def ctx(event, ref, sha):
+        def ctx(event, ref, sha, attempt=1):
             return {"github": {"event_name": event, "ref": ref, "sha": sha, "run_id": sha, "workflow": "W",
+                               "run_attempt": attempt,
                                "event": {"action": "", "label": {"name": ""}}}}
 
         edge = yaml.safe_load((WORKFLOWS / "edge.yml").read_text())["concurrency"]
         self.assertIn("github.ref == 'refs/heads/main' && 'edge'", edge["group"])
         self.assertIs(edge["cancel-in-progress"], False)
+        # Not edge.yml: its publishes stay in one queue, re-runs too (testing-strategy.md, What `main` tests).
         for name in sorted(set(self.TESTED) - {"edge.yml"}):
             conc = yaml.safe_load((WORKFLOWS / name).read_text())["concurrency"]
             first, second = ctx("push", "refs/heads/main", "s1"), ctx("push", "refs/heads/main", "s2")
@@ -214,6 +216,12 @@ class NewestMergeOnMain(unittest.TestCase):
                 self.assertFalse(cancel if isinstance(cancel, bool) else evaluate(str(cancel), **first))
                 pr = ctx("pull_request", "refs/pull/1/merge", "s1")
                 self.assertNotEqual(render(conc["group"], first), render(conc["group"], pr))
+                # A re-run of an old push must not take the place of the newest waiting merge.
+                rerun = ctx("push", "refs/heads/main", "s1", attempt=2)
+                self.assertNotEqual(render(conc["group"], first), render(conc["group"], rerun))
+                # A re-run of a pull request's run still gives way to a new push to it.
+                self.assertEqual(render(conc["group"], pr),
+                                 render(conc["group"], ctx("pull_request", "refs/pull/1/merge", "s2", attempt=2)))
                 if name in ("ci.yml", "corpus.yml", "full-env.yml"):
                     # A dispatch tests a replaced commit: no push may replace it.
                     dispatch = ctx("workflow_dispatch", "refs/heads/main", "s1")
