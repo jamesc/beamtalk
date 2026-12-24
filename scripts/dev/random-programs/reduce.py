@@ -47,12 +47,12 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("seed", type=int); ap.add_argument("--size", type=int, default=3)
     ap.add_argument("--bt", default="beamtalk"); ap.add_argument("--typed", action="store_true")
-    ap.add_argument("--rounds", type=int, default=25); ap.add_argument("--batch", type=int, default=100)
+    ap.add_argument("--kinds", default="VCAF"); ap.add_argument("--rounds", type=int, default=25); ap.add_argument("--batch", type=int, default=100)
     o = ap.parse_args()
-    out = f"/tmp/rp/reduce{o.seed}"
-    prog = Gen(o.seed, o.size).program()
+    out = f"/tmp/rp/reduce{o.seed}{o.kinds}"
+    prog = Gen(o.seed, o.size, o.kinds == "F").program()
     def run(ps, kinds, prompt): return compare(out, o.bt, dict(enumerate(ps)), prompt, o.typed, kinds)[3]
-    first = run([prog], "VCAF", True)
+    first = run([prog], o.kinds, o.kinds != "F")
     if not first: sys.exit("no difference")
     want = signature(first[0]); ks = "".join(sorted({w[0] for w, _, _ in want for w in w.split()}))
     print("reducing", want, file=sys.stderr)
@@ -78,7 +78,7 @@ def main():
         prog = hit
         print(size(prog), ". ".join(render(x) for x in prog), file=sys.stderr)
     print("\n" + ". ".join(render(x) for x in prog))
-    for d in run([prog], "VCAF", True)[:3]: print("  input", d[1], INPUTS[d[1]], "\n  expected", d[2], "\n  got", d[4])
+    for d in run([prog], o.kinds, o.kinds != "F")[:3]: print("  input", d[1], INPUTS[d[1]], "\n  expected", d[2], "\n  got", d[4])
 
 
 if __name__ == "__main__": main()

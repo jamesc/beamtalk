@@ -130,6 +130,15 @@ class Batch:
                 ln = open(s.dir + "/d/" + m[1], "rb").read()[:int(m[3])].count(b"\n") + 1
                 for a, b, key in s.lines.get(os.path.basename(m[1]), ()):
                     if a <= ln <= b: s.live.discard(key); s.rejected[key] = m[2]; bad += 1
+            if not bad and "panicked at" in err:  # a verifier of a debug compiler: it names a place, not the file
+                for f, ms in s.lines.items():
+                    e = s.sh(["build", "--no-warnings", "src/" + f], s.dir + "/d")[2]
+                    m = re.search(r"start: (\d+), end", e)
+                    if "panicked at" not in e or not m: continue
+                    ln = open(s.dir + "/d/src/" + f, "rb").read()[:int(m[1])].count(b"\n") + 1
+                    t = next((l for l in e.split("\n") if "verify found" in l), "panic")
+                    for a, b, key in ms:
+                        if a <= ln <= b: s.live.discard(key); s.rejected[key] = t; bad += 1
             if not bad:
                 open(s.dir + "/build.err", "w").write(out + "\n" + err)
                 print(f"{s.dir}: build fails without a place in a program, see build.err", file=sys.stderr)
@@ -187,7 +196,7 @@ def norm(v):
 
 
 # Documented restrictions of the language: a program that hits one is counted, not reported.
-REJECT = re.compile(r"is assigned in a block|writes outer local|arm writes outer|bound multiple times|when:. guard|returns non-locally|ends the input with its value|"
+REJECT = re.compile(r"is assigned in a block|writes outer local|arm writes outer|bound multiple times|when:. guard|Non-exhaustive|returns non-locally|ends the input with its value|"
                     r"not threaded|cleanup|cannot return the write|is written in the guard")
 
 
@@ -195,7 +204,7 @@ def job(a):
     out, bt, ids, size, prompt, typed, kinds = a
     progs = {}
     for i in ids:
-        p = Gen(i, size).program()
+        p = Gen(i, size, kinds == "F").program()
         try:
             for inp in INPUTS:
                 expected(p, inp); expected(p, inp, LOCALS)
@@ -244,10 +253,10 @@ def main():
     ap.add_argument("--size", type=int, default=3); ap.add_argument("--jobs", type=int, default=3)
     ap.add_argument("--batch", type=int, default=100); ap.add_argument("--bt", default="beamtalk")
     ap.add_argument("--no-prompt", action="store_true"); ap.add_argument("--out", default="/tmp/rp/out")
-    ap.add_argument("--kinds", default="VCAF"); ap.add_argument("--show", type=int, default=15)
+    ap.add_argument("--kinds", default="VCAF", help="F alone: kept blocks may write the fields"); ap.add_argument("--show", type=int, default=15)
     o = ap.parse_args()
     ids = list(range(o.seed, o.seed + o.count))
-    jobs = [(f"{o.out}/{n}", o.bt, ids[n * o.batch:(n + 1) * o.batch], o.size, not o.no_prompt, n % 2 == 1, o.kinds)
+    jobs = [(f"{o.out}/{n}", o.bt, ids[n * o.batch:(n + 1) * o.batch], o.size, not o.no_prompt and o.kinds != "F", n % 2 == 1, o.kinds)
             for n in range((o.count + o.batch - 1) // o.batch)]
     np = nr = nd = 0; rej = collections.Counter(); ex_rej = {}; seen = set()
     with cf.ProcessPoolExecutor(o.jobs) as ex:

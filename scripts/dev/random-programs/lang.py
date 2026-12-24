@@ -78,7 +78,7 @@ def pat(p, F=()):
     if k == "plist": return "#(" + ", ".join(pat(q) for q in p[1]) + (" | " + p[2] if p[2] else "") + ")"
     if k == "pmap": return "#{" + ", ".join(("?" if o else "") + lit(key) + " => " + pat(q) for key, o, q in p[1]) + "}"
     if k == "pres": return "Result " + ("ok: " if p[1] else "error: ") + pat(p[2])
-    if k == "pbin": return "<<" + ", ".join(p[1]) + ">>"
+    if k == "pbin": return f"<<{p[2]}:8, {p[3]}/binary>>"
     raise ValueError(p)
 
 
@@ -311,6 +311,13 @@ class Interp:
                 b.update(c)
             return b
         if k == "pres": return s.pmatch(p[2], v[1]) if type(v) is Res and v[0] == p[1] else None
+        if k == "pbin":  # <<n:8, r/binary>>
+            if type(v) is not str: raise Unknown("pbin")
+            b = v.encode()
+            if not b: return None
+            c = {p[2]: b[0]} if p[2] != "_" else {}
+            if p[3] != "_": c[p[3]] = b[1:]
+            return c
         raise Unknown(k)
 
     def binary(s, op, a, b):
@@ -333,15 +340,15 @@ class Interp:
             if not (isnum(a) and isnum(b) or type(a) is str and type(b) is str):
                 raise Unknown("mixed comparison")
             return {"<": a < b, ">": a > b, "<=": a <= b, ">=": a >= b}[op]
-        if not isnum(a): raise dnu(a, op)
-        if not isnum(b): raise BtError("does_not_understand")
+        if not isnum(a) or op == "%" and not isint(a): raise dnu(a, op)
+        if not isnum(b): raise BtError("does_not_understand" if op != "%" else "type_error")
         try:
             if op == "+": return s.num(a + b)
             if op == "-": return s.num(a - b)
             if op == "*": return s.num(a * b)
             if op == "/": return s.num(float(a) / float(b))
             if op == "%":
-                if not (isint(a) and isint(b)): raise Unknown("%")
+                if not (isint(a) and isint(b)): raise BtError("type_error")
                 return int(math.copysign(1, a)) * (abs(a) % abs(b))
         except (ZeroDivisionError, OverflowError):
             raise BtError("type_error", "bad arithmetic operation")
@@ -357,6 +364,9 @@ class Interp:
             b = s.blk(n[2], env)
             while s.truth(s.call(b)) is (sel == "whileTrue"): pass
             return None
+        if sel == "repeat":
+            b = s.blk(n[2], env)
+            while True: s.call(b)
         if sel == "value":
             b = s.blk(n[2], env)
             return s.call(b)
@@ -387,12 +397,14 @@ class Interp:
             if sel == "ceiling": return math.ceil(r)
             if sel == "asFloat":
                 return s.num(float(r))
-        if type(r) in (str, list, Arr):
+        if type(r) in (str, list, Arr, bytes):
             if sel == "size": return len(r)
             if sel == "isEmpty": return len(r) == 0
             if sel == "reversed": return r[::-1] if type(r) is not Arr else Arr(r[::-1])
             if sel == "first" and len(r): return r[0]
             if sel == "last" and len(r): return r[-1]
+            if sel == "asArray": return Arr(r)
+            if sel == "asList": return list(r)
             if type(r) is str:
                 if sel == "uppercase": return r.upper()
                 if sel == "asInteger": raise Unknown()
@@ -412,6 +424,7 @@ class Interp:
             c = s.blk(recv, env); b = s.blk(args[0], env)
             while s.truth(s.call(c)) is (name == "whileTrue"): s.call(b)
             return None
+        if name == "repeat": raise ValueError(name)
         if name == "on do":
             if recv[0] == "blk" and lits[1]:
                 b = s.blk(recv, env); h = s.blk(args[1], env)
@@ -482,6 +495,8 @@ class Interp:
                 if not isint(a[0]): raise Unknown()
                 for i in range(r, a[0] + 1): s.call(c, i)
                 return None
+            if name == "to" and isint(a[0]): return list(range(r, a[0] + 1))
+            if name == "between and" and isint(a[0]) and isint(a[1]): return a[0] <= r <= a[1]
             if name == "to by do":
                 if not (isint(a[0]) and isint(a[1])) or a[1] == 0: raise Unknown()
                 for i in range(r, a[0] + (1 if a[1] > 0 else -1), a[1]): s.call(c, i)
