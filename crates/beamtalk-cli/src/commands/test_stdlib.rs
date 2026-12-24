@@ -948,9 +948,9 @@ pub(crate) fn run_all_eunit_tests(
     cmd.arg("-eval").arg(&eval_cmd);
     let mut cmd = cmd.into_command();
     beamtalk_process::erl::null_stdin(&mut cmd);
+    cmd.stderr(std::process::Stdio::piped());
 
-    let output = cmd
-        .output()
+    let output = beamtalk_process::tether::node_output(&mut cmd)
         .into_diagnostic()
         .wrap_err("Failed to run EUnit tests")?;
 

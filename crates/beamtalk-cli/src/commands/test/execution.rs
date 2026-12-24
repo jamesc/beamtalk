@@ -476,8 +476,7 @@ fn run_bunit_tests(env: &Env, pipeline: &TestPipeline) -> Result<BunitResult> {
 
     let mut cmd = build_beam_test_command(env, pipeline, &pa_args, &eval_cmd);
 
-    let output = cmd
-        .output()
+    let output = beamtalk_process::tether::node_output(&mut cmd)
         .into_diagnostic()
         .wrap_err("Failed to run BUnit tests")?;
 
@@ -695,8 +694,7 @@ fn run_native_eunit_tests(env: &Env, pipeline: &TestPipeline) -> Result<NativeEu
 
     let mut cmd = build_beam_test_command(env, pipeline, &pa_args, &eval_cmd);
 
-    let output = cmd
-        .output()
+    let output = beamtalk_process::tether::node_output(&mut cmd)
         .into_diagnostic()
         .wrap_err("Failed to run native EUnit tests")?;
 

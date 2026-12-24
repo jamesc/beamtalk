@@ -216,9 +216,7 @@ impl ErlcInvocation {
     /// Returns an error if `erlc` cannot be spawned or exits with a non-zero
     /// status. The `context` string is included in the error message.
     pub fn run(&self, context: &str) -> Result<()> {
-        let output = self
-            .build()
-            .output()
+        let output = beamtalk_process::tether::output(&mut self.build())
             .map_err(|e| spawn_error(context, &e))?;
 
         if !output.status.success() {
@@ -243,9 +241,7 @@ impl ErlcInvocation {
     /// Returns an error if `erlc` cannot be spawned or exits with a non-zero
     /// status. The `context` string is included in the error message.
     pub fn run_status(&self, context: &str) -> Result<()> {
-        let status = self
-            .build()
-            .status()
+        let status = beamtalk_process::tether::status(&mut self.build())
             .map_err(|e| spawn_error(context, &e))?;
 
         if !status.success() {

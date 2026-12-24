@@ -1247,3 +1247,33 @@ fn an_alias_named_like_a_class_is_reported_once_in_the_declaring_file() {
     assert_eq!(clashes(&alias_file), 1, "one error on the alias, not two");
     assert_eq!(clashes(&class_file), 0, "none on the class's file");
 }
+
+#[test]
+fn findings_in_a_provided_method_name_the_protocol_file() {
+    let mut service = SimpleLanguageService::new();
+    let user = Utf8PathBuf::from("alpha.bt");
+    service.update_file(
+        Utf8PathBuf::from("probing.bt"),
+        "Protocol define: Probing\n  probe -> Integer => 3 bogus\n  shout => nowhere\n".to_string(),
+    );
+    let source = "Object subclass: Alpha\n  uses: Probing\n";
+    service.update_file(user.clone(), source.to_string());
+
+    let diagnostics = service.diagnostics(&user);
+    for (finding, position) in [("bogus", "probing.bt:2:23"), ("nowhere", "probing.bt:3:12")] {
+        let found = diagnostics
+            .iter()
+            .find(|d| d.message.contains(finding))
+            .unwrap_or_else(|| panic!("no `{finding}` in {diagnostics:?}"));
+        assert!(
+            found
+                .message
+                .contains(&format!("(in protocol Probing, {position})")),
+            "{}",
+            found.message
+        );
+        // On the `uses:` clause, not at the protocol file's offsets.
+        let span = found.span.start() as usize..found.span.end() as usize;
+        assert_eq!(&source[span], "Probing");
+    }
+}

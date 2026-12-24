@@ -147,14 +147,17 @@ pub fn build_eval_cmd_loading(
     let otp_app_start = otp_app_start_fragment(otp_app_name);
     let root_package_start = root_package_fragment(root_package);
     format!(
-        "{root_package_start}\
+        "try \
+         {root_package_start}\
          {}, \
          {hex_deps_start}\
          {otp_app_start}\
          {load_fragment}\
          {{ok, ActualPort}} = beamtalk_repl_server:get_port(), \
          io:format(\"BEAMTALK_PORT:~B~n\", [ActualPort]), \
-         receive stop -> ok end.",
+         receive stop -> ok end \
+         catch C___:R___:S___ -> beamtalk_boot_report:failed(C___, R___, S___) \
+         end.",
         startup_prelude(port, bind_addr, log_level),
     )
 }

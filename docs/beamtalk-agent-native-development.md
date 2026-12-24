@@ -580,7 +580,7 @@ The difference is significant — potentially **an order of magnitude** for lang
 | Feature | Agent benefit | Reference |
 |---------|--------------|-----------|
 | **Provenance annotations** | Code knows *why* it exists (issues, ADRs, authorship) | This document §5 |
-| **Workspace-level undo** | Agent checkpoints before risky changes, rolls back on failure | Future (method-level `revert-method` exists) |
+| **Workspace-level undo** | Agent checkpoints before risky changes, rolls back on failure | Partly implemented (`Workspace changes revertAll:` undoes a set of unsaved edits in one step; checkpoints are future) |
 | **Workspace task context** | `Workspace currentIssue` returns the Linear issue being worked on | Future |
 | **Cross-workspace distribution** | Agent spawns workers across BEAM cluster nodes | Partly implemented (`Actor spawnOn:`, MCP `nodes`) |
 

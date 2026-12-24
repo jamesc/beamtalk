@@ -402,6 +402,7 @@ The compiler server is also notified of the change so its class cache stays curr
 The Beamtalk compiler (`beamtalk-core`, written in Rust) runs as an OTP Port managed by `beamtalk_compiler_server` — a supervised gen_server inside the BEAM node ([ADR 0022](ADR/0022-embedded-compiler-via-otp-port.md)). This replaces the older separate-daemon architecture and provides:
 
 - **Supervised lifecycle** — The compiler port is restarted automatically on crash. No orphaned socket files or manual recovery.
+- **A workspace needs its compiler to start** — If the compiler can't be started, `beamtalk repl`, `beamtalk run .` and the MCP server end with the reason and the path of the program. A running workspace is never stopped for it. A program (`beamtalk run Class selector`, a release) runs without a compiler and logs why.
 - **Cross-platform** — OTP Ports work on all platforms (Linux, macOS, Windows). No Unix-specific IPC.
 - **Stateless port** — The Rust compiler binary is a pure function: source code + metadata in, Core Erlang out. All session state (class cache, known variables) lives in the Erlang gen_server and is injected per request via ETF (Erlang Term Format) over length-prefixed frames.
 
@@ -627,7 +628,7 @@ Actor(Counter, 0.497.0)
 
 `Workspace load:` takes a single file; passing a directory raises `Failed to read file: eisdir`. To load several files, use `:sync` (the whole project) or one `Workspace load:` per file. Loading a directory is deliberately not provided (BT-5113): `:sync` is the multi-file path and understands `beamtalk.toml`, source roots and incremental reuse, which a bare directory walk would not.
 
-**`:sync`** loads (or reloads) the entire project defined by `beamtalk.toml` in the current directory. It is incremental — unchanged files are skipped:
+**`:sync`** loads (or reloads) the entire project defined by `beamtalk.toml` in the current directory. It is incremental: unchanged files are skipped, except that a class is compiled again when a protocol it `uses:` changed:
 
 <!-- btskip: REPL transcript: lines begin with `> `, so it is not evaluable source -->
 ```beamtalk
@@ -861,8 +862,10 @@ Flushed 1 change(s) across 1 file(s)
 #{}
 ```
 
-If `flush` detects an external edit on a target file the offending entries stay
-pending and surface under the result's `#conflicts` field. Recover with
+If `flush` detects an external edit on a target file, nothing is written; the
+entries stay pending and the result's `conflicts` name the file. When a target
+file is gone, its entries stay pending too, but as a rule the other files are
+written, and `:flush` begins with "Partial flush". Recover with
 `Workspace changes revert: anEntry` (undo one change, e.g. by re-installing a
 method's prior body), `Workspace changes revertAll: entries` (undo several in one
 step; it leaves alone what someone else edited since), `Workspace changes clear` (drop the pending ChangeLog
@@ -1369,7 +1372,7 @@ Path arguments of `lint`, `diagnostic_summary`, `load_file`, `load_project`, `te
 | `list_actors` | List live actors (PID and class) |
 | `supervision_tree` | Snapshot the live supervision tree (`scope`: `default` or `system`) |
 | `nodes` | List connected BEAM nodes with their shape-skew counts |
-| `save_method` | Durable live patch (ADR 0082): wraps `aClass compile: #sel source: body`; logs a durable ChangeEntry. Optional `side` (`instance`, the default, or `class`) installs a class-side method (BT-5165) |
+| `save_method` | Durable live patch (ADR 0082): wraps `aClass compile: #sel source: body`; logs a durable ChangeEntry. Optional `side` (`instance`, the default, or `class`) installs a class-side method (BT-5165). For a keyword or binary selector the body must be the whole method, header included, because only the header names the parameters (BT-6902) |
 | `try_method` | Ephemeral spike (ADR 0082): wraps `aClass tryCompile: #sel source: body` (`aClass class tryCompile: ...` with `side` `class`, BT-5165); logs an ephemeral ChangeEntry (not flushable — pruned on workspace restart or via `Workspace changes clear`) |
 | `save_class` | Create a new class file (ADR 0082): sends the `save-class` op (`Workspace newClass: source at: path` semantics); logs a `kind: #'new-class'` ChangeEntry (flush writes the file to disk) |
 | `remove_method` | Remove a method from a class (ADR 0112): wraps `Behaviour>>removeSelector:` with optional `if_absent` fallback |

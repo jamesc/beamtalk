@@ -20,6 +20,7 @@ use std::collections::HashMap;
 
 use ecow::EcoString;
 
+use crate::ast::Module;
 use crate::semantic_analysis::stdlib_protocols;
 use crate::semantic_analysis::trait_expansion::qualified_protocol_key;
 use crate::source_analysis::Diagnostic;
@@ -124,6 +125,117 @@ pub fn provision_report_target<'a>(
         ),
         None => (format!("<protocol {}>", origin.protocol), ""),
     })
+}
+
+/// A finding that a run reports in the file it is analysing.
+#[derive(Debug, Clone)]
+pub struct ReportedFinding {
+    path: std::path::PathBuf,
+    span: crate::source_analysis::Span,
+    message: EcoString,
+}
+
+impl ReportedFinding {
+    /// The findings of `diagnostics` that lie in the file at `path` itself.
+    pub fn of_file<'a>(
+        path: &'a str,
+        diagnostics: &'a [Diagnostic],
+    ) -> impl Iterator<Item = Self> + 'a {
+        let own = diagnostics.iter().filter(|d| d.provision.is_none());
+        own.map(move |d| Self {
+            path: comparable_path(path),
+            span: d.span,
+            message: d.message.clone(),
+        })
+    }
+}
+
+fn comparable_path(path: &str) -> std::path::PathBuf {
+    crate::paths::canonicalize(path).unwrap_or_else(|_| path.into())
+}
+
+/// Takes out of `provisions` what `reported` already has: the file that declares
+/// a protocol is checked too, and a finding in its method is reported once (ADR
+/// 0127 §3). Returns what it took out, for a caller that counts findings.
+#[must_use]
+pub fn take_reported_provisions(
+    provisions: &mut Vec<Diagnostic>,
+    reported: &[ReportedFinding],
+    protocol_sources: &ProtocolSourceMap,
+) -> Vec<Diagnostic> {
+    let (taken, kept) = std::mem::take(provisions).into_iter().partition(|d| {
+        provision_report_target(d, protocol_sources).is_some_and(|(path, _)| {
+            let path = comparable_path(&path);
+            reported
+                .iter()
+                .any(|r| r.span == d.span && r.message == d.message && r.path == path)
+        })
+    });
+    *provisions = kept;
+    taken
+}
+
+/// For a surface that can only place a finding in `module`'s own text (an
+/// editor buffer: the LSP and the `diagnostics` request): a finding in a
+/// provision whose protocol `module` does not declare is moved to the `uses:`
+/// clause that brought it in, and its message names the protocol and the
+/// position in the protocol's file.
+pub fn anchor_provision_diagnostics(
+    diagnostics: &mut Vec<Diagnostic>,
+    module: &Module,
+    protocol_sources: &ProtocolSourceMap,
+) {
+    *diagnostics = dedupe_provision_diagnostics(std::mem::take(diagnostics));
+    for diagnostic in diagnostics {
+        let Some(origin) = diagnostic.provision.as_ref() else {
+            continue;
+        };
+        // A protocol of the package being compiled carries no package stamp.
+        if origin.package.is_none()
+            && module
+                .protocols
+                .iter()
+                .any(|p| p.name.name == origin.protocol)
+        {
+            continue;
+        }
+        let Some(anchor) = module
+            .classes
+            .iter()
+            .filter(|class| origin.users.contains(&class.name.name))
+            .find_map(|class| {
+                class
+                    .uses
+                    .iter()
+                    .find(|used| used.protocol.name == origin.protocol)
+                    .map(|used| used.protocol.span)
+            })
+        else {
+            continue;
+        };
+        let Some((path, text)) = provision_report_target(diagnostic, protocol_sources) else {
+            continue;
+        };
+        let position = text
+            .get(..diagnostic.span.start() as usize)
+            .filter(|_| !text.is_empty())
+            .map(|before| {
+                let line = before.matches('\n').count() + 1;
+                let column = before.chars().rev().take_while(|&c| c != '\n').count() + 1;
+                format!(":{line}:{column}")
+            })
+            .unwrap_or_default();
+        diagnostic.message = format!(
+            "{} (in protocol {}, {path}{position})",
+            diagnostic.message, origin.protocol
+        )
+        .into();
+        diagnostic.span = anchor;
+        // Their spans are offsets into the protocol's file too.
+        for note in &mut diagnostic.notes {
+            note.span = None;
+        }
+    }
 }
 
 #[cfg(test)]
