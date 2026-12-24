@@ -380,7 +380,8 @@ fn drop_cascaded_errors(diagnostics: Vec<Diagnostic>) -> Vec<Diagnostic> {
 /// - The last token is a keyword (`at:`), binary operator (`+`), assignment
 ///   (`:=`), cascade (`;`), return (`^`), or pipeline (`|>`) — all of which
 ///   expect a following expression
-/// - There is only a `///` comment, which belongs to the definition after it
+/// - There is only a `///` comment or an `@expect`, which belong to the
+///   definition after them
 ///
 /// Extra closing delimiters (e.g., `]` alone) are treated as complete so
 /// the evaluator can report the syntax error rather than waiting forever.
@@ -416,7 +417,7 @@ enum InputScan {
 
 /// The number of tokens of the `@expect` that `tokens` start with, when it is whole and has
 /// its line to itself. `None` for anything else on the line, as in `@expect type. self foo`.
-fn expect_line_length(tokens: &[Token]) -> Option<usize> {
+pub(crate) fn expect_line_length(tokens: &[Token]) -> Option<usize> {
     let (first, rest) = tokens.split_first()?;
     if *first.kind() != TokenKind::AtExpect {
         return None;

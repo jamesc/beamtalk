@@ -4,7 +4,7 @@
 //! BT-7059: saving one method keeps the comments of its header and those after
 //! its last statement.
 
-use super::super::{format_source, unparse_method, unparse_module};
+use super::super::{format_source, unparse_method, unparse_module, unwritten_comments};
 use crate::source_analysis::{lex_with_eof, parse, parse_method};
 
 /// Saving `source` unchanged writes it back.
@@ -90,6 +90,25 @@ fn comments_around_an_expect_are_kept() {
         );
         let formatted = format_source(&source).unwrap_or_else(|error| panic!("{source}{error}"));
         assert!(formatted.contains("  // b\n"), "{formatted}");
+    }
+}
+
+/// A `///` behind code stays a `///`, also where it is printed on a line of its own.
+#[test]
+fn a_doc_comment_behind_other_code_is_formatted_as_it_is() {
+    for source in [
+        "x := 1 /// note\n",
+        "x := #(1, 2) |> /// note\n  size\n",
+        "m := #{#a => /// note\n  1}\n",
+        "m := #{#a /// note\n  => 1}\n",
+        "x := #(1 | /// note\n  y)\n",
+        "x := [:a | /// note\n  a]\n",
+        "@expect type\nx := 1 /// note\n",
+        "@expect type. x := 1 /// note\n",
+    ] {
+        let formatted = format_source(source).unwrap_or_else(|error| panic!("{source}{error}"));
+        assert!(formatted.contains("/// note"), "{formatted}");
+        assert_eq!(unwritten_comments(source, &formatted), []);
     }
 }
 
