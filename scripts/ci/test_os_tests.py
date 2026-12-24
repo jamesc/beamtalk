@@ -7,7 +7,6 @@ runs. These tests read every EUnit and BUnit test file for the operating-system 
 below: one that uses them is in the list, or is in `NOT_RUN` with the reason.
 """
 
-import contextlib
 import fnmatch
 import io
 import os
@@ -170,19 +169,9 @@ class Main(unittest.TestCase):
         with mock.patch.object(sys, "stdout", console), mock.patch.dict(os.environ), \
                 mock.patch.object(os_tests, "build", lambda: 0), \
                 mock.patch.object(os_tests, "eunit", lambda _: 0), \
-                mock.patch.object(os_tests, "rust_tests_compiling", contextlib.nullcontext), \
                 mock.patch.object(os_tests, "bunit", lambda *_: 0), \
                 mock.patch.object(j, "run", lambda *_, **__: 0):
             self.assertEqual(os_tests.main(["--epmd-port=1"]), 0)
-
-
-class Eunit(unittest.TestCase):
-    @unittest.skipIf(j.IS_WINDOWS, "one node there, and nothing compiles beside it")
-    def test_does_not_wait_for_cargo(self):
-        with mock.patch.object(j, "eunit_node_groups", return_value=0) as groups:
-            self.assertEqual(os_tests.eunit(["a_tests", "b_tests"]), 0)
-        env, *args = groups.call_args.args
-        self.assertEqual((env["BEAMTALK_RUN_ONLY"], args), ("1", ["--only", "a_tests,b_tests"]))
 
 
 class Bunit(unittest.TestCase):

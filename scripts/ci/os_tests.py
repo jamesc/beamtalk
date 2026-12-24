@@ -14,12 +14,8 @@ to this file starts the job.
 """
 
 import argparse
-import contextlib
-import itertools
 import os
-import shlex
 import shutil
-import subprocess
 import sys
 import time
 from pathlib import Path
@@ -83,41 +79,14 @@ def debug_dir():
     return Path(os.environ.get("CARGO_TARGET_DIR") or j.ROOT / "target").resolve() / "debug"
 
 
-@contextlib.contextmanager
-def rust_tests_compiling():
-    """Compile the Rust tests while the block runs, at the lowest priority.
-
-    EUnit leaves cores idle (its build is mostly serial, and one module runs much longer than the
-    others), while the CLI's tests take two minutes to compile and seconds to run. The stages
-    after it still call cargo themselves, so an error here is reported there.
-
-    Not a crate with a `--test` target: for that, cargo builds the crate's own binary again, with
-    the dev-dependencies' features, over the one the Erlang tests are running.
-    """
-    if j.IS_WINDOWS:  # no `nice`
-        yield
-        return
-    script = " && ".join(shlex.join(["cargo", "test", "--quiet", "--no-run", *itertools.takewhile("--".__ne__, args)])
-                         for _, args in RUST_TESTS if "--test" not in args)
-    compiling = subprocess.Popen(["nice", "-n", "19", "sh", "-c", script], cwd=j.ROOT,
-                                 stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-    try:
-        yield
-    finally:
-        compiling.wait()  # cargo holds a lock on target/, so a later stage would wait anyway
-
-
 def eunit(modules):
     """Fresh nodes at once, one per core, as `just test-runtime` runs the whole suite (BT-6084)."""
     names = ",".join(modules)
     if j.IS_WINDOWS:  # the escript does not run there
         return j.run(["rebar3", "eunit", "--cover=false", "--module=" + names], cwd=j.RUNTIME)
     os.chdir(j.RUNTIME)
-    # `build` has made the binary. Without this the pre-hook runs `cargo build`, which waits
-    # for the lock that `rust_tests_compiling` holds until all of it is compiled.
-    env = {**os.environ, "BEAMTALK_RUN_ONLY": "1"}
     try:
-        return j.eunit_node_groups(env, "--only", names)
+        return j.eunit_node_groups(dict(os.environ), "--only", names)
     finally:
         os.chdir(j.ROOT)
 
@@ -164,8 +133,7 @@ def main(argv=None):
 
     stage("build", build)
     if not failed:
-        with rust_tests_compiling():
-            stage(f"EUnit ({len(modules)} modules)", lambda: eunit(modules))
+        stage(f"EUnit ({len(modules)} modules)", lambda: eunit(modules))
         stage(f"BUnit ({len(tests)} files)", lambda: bunit(tests, fixtures))
         for crate, args in RUST_TESTS:
             stage(f"cargo test of {crate}", lambda args=args: j.run(
