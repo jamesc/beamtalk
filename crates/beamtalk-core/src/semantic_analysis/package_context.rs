@@ -67,6 +67,7 @@ pub struct PackageContext {
     /// file's analysis repeats them. Off by default: a caller that has not
     /// opted in (the REPL, a one-off analysis) still sees them per file.
     alias_collisions_reported_by_caller: bool,
+    alias_problems_left_to_the_build: bool,
     /// Names of aliases whose collision the caller reports from a wider view
     /// than this context (the language service's per-file context leaves out
     /// the file's own aliases), so [`Self::alias_collisions`] cannot see them.
@@ -271,6 +272,19 @@ impl PackageContext {
     pub fn with_alias_collisions_reported_by_caller(mut self) -> Self {
         self.alias_collisions_reported_by_caller = true;
         self
+    }
+
+    /// Analysis against this context reports nothing that is wrong with the
+    /// pre-loaded aliases themselves: the text being analysed belongs to no
+    /// file (the prompt), and the build of their files reports it.
+    #[must_use]
+    pub fn with_alias_problems_left_to_the_build(mut self) -> Self {
+        self.alias_problems_left_to_the_build = true;
+        self
+    }
+
+    pub(crate) fn alias_problems_left_to_the_build(&self) -> bool {
+        self.alias_problems_left_to_the_build
     }
 
     /// Also names the aliases the caller reports a collision for from a wider

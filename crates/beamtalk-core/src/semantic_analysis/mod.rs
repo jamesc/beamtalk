@@ -1355,12 +1355,13 @@ fn seed_package_aliases(
     (diagnostics, scanned)
 }
 
-/// Whether `diagnostic` is a pre-loaded alias collision the caller reports
-/// itself ([`PackageContext::alias_collisions`]), so a file's analysis leaves it
+/// Whether `diagnostic`, from seeding pre-loaded aliases, is one the caller
+/// leaves to the build, or a collision it reports ([`PackageContext::alias_collisions`]), so a file's analysis leaves it
 /// out: it is a fact about the package, not about the file being analysed.
 fn skips_alias_collision(package: &PackageContext, diagnostic: &Diagnostic) -> bool {
-    package.alias_collisions_reported_by_caller()
-        && diagnostic.subject == Some(DiagnosticSubject::PreLoadedAliasCollision)
+    package.alias_problems_left_to_the_build()
+        || (package.alias_collisions_reported_by_caller()
+            && diagnostic.subject == Some(DiagnosticSubject::PreLoadedAliasCollision))
 }
 
 /// `diagnostics` (from registering `module`'s own aliases) without the

@@ -425,3 +425,60 @@ fn an_expression_at_the_prompt_has_the_project_aliases() {
     // The prompt can still declare the name anew.
     prompt_warnings(root, "type Num = Integer");
 }
+
+/// The run box checks its buffer with `diagnostics`, naming no file, and gets
+/// the names that evaluating it would have. A problem in the project's aliases,
+/// which the build reports, fails neither.
+#[test]
+fn text_with_no_file_is_checked_as_at_the_prompt() {
+    let dir = tempfile::tempdir().expect("temp dir");
+    let root = dir.path().join("app");
+    let dep = dir.path().join("dep");
+    let package = |root: &std::path::Path, name: &str, extra: &str, types: &str| {
+        std::fs::create_dir_all(root.join("src")).unwrap();
+        std::fs::write(
+            root.join("beamtalk.toml"),
+            format!("[package]\nname = \"{name}\"\nversion = \"0.1.0\"\n{extra}"),
+        )
+        .unwrap();
+        std::fs::write(root.join("src/types.bt"), types).unwrap();
+    };
+    package(&dep, "dep", "", "internal type Num = Boolean\n");
+    package(
+        &root,
+        "app",
+        "[dependencies]\ndep = { path = \"../dep\" }\n",
+        "type Num = Number | String\ntype Loop = Loop\n",
+    );
+    let sends = "Object subclass: Sink\n  \
+         class many: xs :: List(Num) -> Integer => 1\n  \
+         class run -> Integer => Sink many: #(3)\n";
+
+    let warnings = prompt_warnings(&root, sends);
+    assert!(
+        !warnings.iter().any(|w| w.contains("many:")),
+        "{warnings:?}"
+    );
+
+    let request = Map::from([
+        (atom("command"), atom("diagnostics")),
+        (atom("source"), binary(sends)),
+        (atom("project_root"), binary(&root.to_string_lossy())),
+    ]);
+    let response = handle_diagnostics(&request);
+    let messages: Vec<String> = response_diagnostics(&response)
+        .expect("a diagnostics list")
+        .elements
+        .iter()
+        .filter_map(|diagnostic| match diagnostic {
+            Term::Map(m) => map_get(m, "message").and_then(term_to_string),
+            _ => None,
+        })
+        .collect();
+    assert!(
+        !messages
+            .iter()
+            .any(|m| m.contains("many:") || m.contains("Loop") || m.contains("collides")),
+        "{messages:?}"
+    );
+}
