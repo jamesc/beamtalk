@@ -7560,7 +7560,7 @@
       {
         "selector": "method",
         "signature": "method",
-        "doc": "Return the function/method name as a symbol.\n\n## Examples\n```beamtalk\nframe method   // => #dispatch\n```"
+        "doc": "Return the function/method name as a symbol: the selector, in a frame of\nan instance method (`rawMfa` has the name of the compiled function).\n\n## Examples\n```beamtalk\nframe method   // => #increment\n```"
       },
       {
         "selector": "receiverClass",

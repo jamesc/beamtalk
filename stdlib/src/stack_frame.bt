@@ -22,12 +22,13 @@
 /// ```
 typed Value subclass: StackFrame
 
-  /// Return the function/method name as a symbol.
+  /// Return the function/method name as a symbol: the selector, in a frame of
+  /// an instance method (`rawMfa` has the name of the compiled function).
   ///
   /// ## Examples
   /// <!-- btskip: illustrative: `frame` is a placeholder receiver, not bound in the example -->
   /// ```beamtalk
-  /// frame method   // => #dispatch
+  /// frame method   // => #increment
   /// ```
   method -> Symbol => @primitive
 

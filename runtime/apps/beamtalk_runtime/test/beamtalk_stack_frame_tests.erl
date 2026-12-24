@@ -107,6 +107,17 @@ dispatch_class_test_() ->
 dispatch_method_test() ->
     ?assertEqual('+', beamtalk_stack_frame:dispatch('method', [], make_test_frame())).
 
+%% BT-7056: an actor's method answers its selector, not the function's name.
+dispatch_method_of_an_actor_test() ->
+    Method = fun(ClassName, Function) ->
+        Frame = (make_test_frame())#{class_name => ClassName, function => Function},
+        beamtalk_stack_frame:dispatch('method', [], Frame)
+    end,
+    ?assertEqual('at:put:', Method('Counter', '__method_at:put:')),
+    ?assertEqual(increment, Method('Counter', '__sealed_increment')),
+    ?assertEqual(dispatch, Method('Counter', dispatch)),
+    ?assertEqual('__method_x', Method(nil, '__method_x')).
+
 dispatch_receiver_class_test() ->
     ?assertEqual('Integer', beamtalk_stack_frame:dispatch('receiverClass', [], make_test_frame())).
 

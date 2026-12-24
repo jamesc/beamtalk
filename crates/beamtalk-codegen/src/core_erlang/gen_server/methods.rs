@@ -202,9 +202,8 @@ impl CoreErlangGenerator {
     /// (ADR 0111 Addendum 4 task 2): lowering-only counterpart of the
     /// old `generate_method_definition_body_with_reply` (deleted once
     /// its last caller migrated off it), returning the raw `Vec<ThreadedStmt>`
-    /// instead of rendering it. Used by [`Self::generate_method_dispatch_in`]
-    /// and the other Actor-boundary NLR call sites (sealed
-    /// methods), all of which need the IR itself so
+    /// instead of rendering it. Used by [`Self::generate_actor_method`]
+    /// and the other Actor-boundary NLR call sites, all of which need the IR itself so
     /// they can prepend a real `NlrCatch` stmt (token already minted, in
     /// production's real mint position) before the single `verify()` +
     /// `render()` pass — rather than rendering the body first and wrapping
@@ -429,7 +428,7 @@ impl CoreErlangGenerator {
     /// caller migrated off it), returning the raw `Vec<ThreadedStmt>` instead
     /// of rendering it — the Block-based sibling of
     /// [`Self::lower_method_definition_body_with_reply`]. Used by
-    /// `generate_legacy_method_clause` (top-level `name := [block]`
+    /// `generate_block_method` (top-level `name := [block]`
     /// workspace bindings), which needs the IR itself so it can prepend a
     /// real `NlrCatch` stmt before the single verify+render pass.
     pub(in crate::core_erlang) fn lower_method_body_with_reply(

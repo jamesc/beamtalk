@@ -585,6 +585,11 @@ module_to_class(_) ->
 dispatch('class', [], _Frame) ->
     %% BT-6638: the class object, not the bare atom.
     beamtalk_primitive:class_of_object_by_name('StackFrame');
+dispatch('method', [], #{class_name := ClassName, function := Function}) when
+    ClassName =/= nil, is_atom(Function)
+->
+    %% The selector of an actor's method; `rawMfa` has the function's own name.
+    binary_to_atom(strip_actor_method(atom_to_binary(Function)));
 dispatch('method', [], #{function := Function}) ->
     Function;
 dispatch('receiverClass', [], #{class_name := ClassName}) ->
