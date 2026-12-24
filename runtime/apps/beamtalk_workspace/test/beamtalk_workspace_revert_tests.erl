@@ -285,14 +285,21 @@ case_setup() ->
         tmp => Tmp,
         unique => Unique,
         old_home => OldHome,
-        classes => []
+        classes => beamtalk_test_class:live_names()
     }.
 
-case_teardown(#{clog_pid := ClogPid, meta_pid := MetaPid, tmp := Tmp, old_home := OldHome}) ->
-    beamtalk_test_proc:shutdown(MetaPid),
-    beamtalk_test_proc:shutdown(ClogPid),
-    beamtalk_test_fs:restore_home(OldHome),
-    _ = file:del_dir_r(Tmp),
+%% Every class left behind makes each later load in this node slower (BT-7091).
+case_teardown(#{
+    clog_pid := ClogPid, meta_pid := MetaPid, tmp := Tmp, old_home := OldHome, classes := Classes
+}) ->
+    try
+        ok = beamtalk_test_class:remove_since(Classes)
+    after
+        beamtalk_test_proc:shutdown(MetaPid),
+        beamtalk_test_proc:shutdown(ClogPid),
+        beamtalk_test_fs:restore_home(OldHome),
+        _ = file:del_dir_r(Tmp)
+    end,
     ok.
 
 %%====================================================================
@@ -2450,6 +2457,8 @@ remove_method_allow_stdlib_removes_from_a_stdlib_class(#{tmp := Tmp, unique := U
     AfterAdd = beamtalk_runtime_api:local_class_methods(Class),
     Result = beamtalk_repl_eval:remove_method(ClassName, <<"probe">>, class, allow_stdlib),
     AfterRemove = beamtalk_runtime_api:local_class_methods(Class),
+    %% `case_teardown/1` cannot: a stdlib class refuses `removeFromSystem`.
+    ok = beamtalk_test_class:stop(Class),
     [
         ?_assert(lists:member(probe, AfterAdd)),
         ?_assertMatch({ok, _}, Result),
@@ -2574,6 +2583,8 @@ remove_selector_allow_stdlib_removes_from_a_stdlib_class(#{tmp := Tmp, unique :=
     BeforeRemove = beamtalk_runtime_api:local_class_methods(Class),
     Result = beamtalk_class_refactor:classRemoveSelector(Self, probe),
     AfterRemove = beamtalk_runtime_api:local_class_methods(Class),
+    %% `case_teardown/1` cannot: a stdlib class refuses `removeFromSystem`.
+    ok = beamtalk_test_class:stop(Class),
     [
         ?_assert(lists:member(probe, BeforeRemove)),
         ?_assertEqual(Self, Result),
