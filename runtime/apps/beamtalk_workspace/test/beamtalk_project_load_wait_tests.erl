@@ -75,6 +75,18 @@ waits_once_and_names_everyone(Project) ->
         ]
     ).
 
+%% A native module writes no class row, so the load itself moves the code mark
+%% (`Beamtalk codeMark`, BT-6758).
+native_module_load_moves_the_code_mark_test() ->
+    {Mod, Binary} = native_module(bt6758_native, 1),
+    Mark = beamtalk_class_derived_cache:generation(),
+    try
+        {module, Mod} = beamtalk_repl_loader_support:load_module_binary(Mod, "", Binary),
+        ?assertNotEqual(Mark, beamtalk_class_derived_cache:generation())
+    after
+        beamtalk_test_module:unload(Mod)
+    end.
+
 %% A module loaded twice by one project load: the processes in the code its first
 %% load replaced get their time from that load on, even when the shared wait is over.
 module_loaded_again_gets_a_wait_of_its_own_test() ->

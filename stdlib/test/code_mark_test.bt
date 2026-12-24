@@ -1,0 +1,29 @@
+// Copyright 2026 James Casey
+// SPDX-License-Identifier: Apache-2.0
+
+// BT-6758: `Beamtalk codeMark`, `Beamtalk codeChangedSince:` and
+// `Behaviour beamModuleName`.
+
+TestCase subclass: CodeMarkTest
+
+  // Another test loading a class would move the mark between two reads.
+  class serial -> Boolean => true
+
+  testMarkStaysWhileNothingIsLoaded =>
+    mark := Beamtalk codeMark
+    self deny: (Beamtalk codeChangedSince: mark)
+
+  testClassLoadAndRemovalMoveTheMark =>
+    before := Beamtalk codeMark
+    Object classBuilder name: #BT6758Loaded; superclass: Object; register
+    self assert: (Beamtalk codeChangedSince: before)
+    loaded := Beamtalk codeMark
+    (Beamtalk classNamed: #BT6758Loaded) removeFromSystem
+    self assert: (Beamtalk codeChangedSince: loaded)
+
+  testMarkTakenDuringALoadSaysChanged =>
+    self assert: (Beamtalk codeChangedSince: #undefined)
+
+  testBeamModuleName =>
+    self assert: Integer beamModuleName class equals: Symbol
+    self assert: Integer class beamModuleName equals: Integer beamModuleName
