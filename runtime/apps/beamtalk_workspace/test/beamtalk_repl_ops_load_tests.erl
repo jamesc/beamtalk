@@ -2064,6 +2064,33 @@ save_native_source_refused_by_the_load_test() ->
         teardown_project_native(Dir, Mod)
     end.
 
+%% A file in Latin-1 is read as UTF-8 text, and saving it keeps its encoding.
+save_native_source_keeps_latin1_test() ->
+    Mod = bt_native_save_latin1_mod,
+    Head = <<"%% coding: latin-1\n-module(bt_native_save_latin1_mod).\n-export([go/0]).\n">>,
+    {Dir, ErlPath, _} = setup_project_native(Mod, <<Head/binary, "go() -> \"caf", 16#E9, "\".\n">>),
+    try
+        {value, #{<<"content">> := Content}} = beamtalk_repl_ops_browse:handle_term(
+            <<"browse-native-source">>, #{<<"module">> => atom_to_binary(Mod)}, undefined, self()
+        ),
+        ?assertEqual(<<Head/binary, "go() -> \"café\".\n"/utf8>>, Content),
+
+        {value, Saved} = save_native(Mod, <<Head/binary, "go() -> \"thé\".\n"/utf8>>),
+        ?assertMatch(#{<<"ok">> := true}, Saved),
+        Written = <<Head/binary, "go() -> \"th", 16#E9, "\".\n">>,
+        ?assertEqual({ok, Written}, file:read_file(ErlPath)),
+        ?assertEqual([$t, $h, 16#E9], bt_native_save_latin1_mod:go()),
+
+        {value, #{<<"errors">> := [Error]}} =
+            save_native(Mod, <<Head/binary, "go() -> \"∞\".\n"/utf8>>),
+        ?assertMatch(
+            #{<<"message">> := <<"The file says that it is in Latin-1", _/binary>>}, Error
+        ),
+        ?assertEqual({ok, Written}, file:read_file(ErlPath))
+    after
+        teardown_project_native(Dir, Mod)
+    end.
+
 save_native(Mod, Source) ->
     beamtalk_repl_ops_load:handle_term(
         <<"save-native-source">>,

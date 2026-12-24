@@ -84,7 +84,7 @@ defmodule BtAttachWeb.Live.Next.Native do
   defp source(params, ctx) do
     case Facade.dispatch(:browse_native_source, params, ctx) do
       {:value, %{"backing_module" => module} = reply} when is_binary(module) ->
-        text = if is_binary(reply["content"]), do: utf8(reply["content"])
+        text = if is_binary(reply["content"]), do: reply["content"]
 
         {:ok,
          %{
@@ -100,12 +100,6 @@ defmodule BtAttachWeb.Live.Next.Native do
       _ ->
         {:error, "The workspace did not answer."}
     end
-  end
-
-  # The bytes of the file as they are on disk. Erlang source is UTF-8 or, when its
-  # first lines say so, Latin-1.
-  defp utf8(bytes) do
-    if String.valid?(bytes), do: bytes, else: :unicode.characters_to_binary(bytes, :latin1)
   end
 
   defp function(%{"name" => name, "arity" => arity, "line" => from, "end_line" => to}),

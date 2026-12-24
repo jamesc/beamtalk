@@ -11,6 +11,7 @@ use beamtalk_cli::env::{BeamtalkPaths, Env};
 use beamtalk_process::{errln, outln};
 use clap::Subcommand;
 use miette::Result;
+use std::io::IsTerminal as _;
 
 use super::{
     create_workspace, get_or_start_workspace, list_workspaces, stop_workspace, workspace_status,
@@ -231,9 +232,12 @@ pub fn run(paths: &BeamtalkPaths, env: &Env, command: WorkspaceCommand) -> Resul
             nested,
         ),
         WorkspaceCommand::Stop { name, force } => {
-            // Nobody is there to answer without a terminal, and `--force` is an answer.
-            let ask = !force && std::io::IsTerminal::is_terminal(&std::io::stdin());
-            let confirm = ask.then_some(super::super::repl::confirm as fn(&str) -> bool);
+            let confirm = may_ask_before_stop(
+                force,
+                std::io::stdin().is_terminal(),
+                std::io::stdout().is_terminal(),
+            )
+            .then_some(super::super::repl::confirm as fn(&str) -> bool);
             stop_workspace(env, paths, name.as_deref(), force, confirm)
         }
         WorkspaceCommand::Prune {
@@ -305,6 +309,13 @@ pub fn run(paths: &BeamtalkPaths, env: &Env, command: WorkspaceCommand) -> Resul
             }
         }
     }
+}
+
+/// Whether `workspace stop` asks about unsaved edits. Only someone who sees the
+/// question (it goes to stdout) can answer it; otherwise the edits are listed on
+/// stderr. `--force` is an answer already.
+fn may_ask_before_stop(force: bool, stdin_is_terminal: bool, stdout_is_terminal: bool) -> bool {
+    !force && stdin_is_terminal && stdout_is_terminal
 }
 
 /// `beamtalk workspace start`: start or reuse the current project's workspace
@@ -1013,6 +1024,15 @@ fn run_create_background(
 mod tests {
     use super::super::lifecycle::WorkspaceStatus as ListStatus;
     use super::*;
+
+    #[test]
+    fn stop_asks_only_someone_who_sees_the_question() {
+        assert!(may_ask_before_stop(false, true, true));
+        // `workspace stop > log`
+        assert!(!may_ask_before_stop(false, true, false));
+        assert!(!may_ask_before_stop(false, false, true));
+        assert!(!may_ask_before_stop(true, true, true));
+    }
 
     fn session(id: &str, connections: Option<u64>) -> beamtalk_repl_protocol::SessionInfo {
         beamtalk_repl_protocol::SessionInfo {

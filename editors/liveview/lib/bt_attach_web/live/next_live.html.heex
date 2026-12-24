@@ -19,6 +19,7 @@
     </button>
     <span :if={@role != :owner} class="mute small">Look only</span>
     <a class="link old" href={~p"/"}>Old screen</a>
+    <.logout current_user={assigns[:current_user]} class="link" />
     <button
       type="button"
       class="btn find"

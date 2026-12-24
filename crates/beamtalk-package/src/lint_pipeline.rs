@@ -13,7 +13,9 @@
 //! collisions. Since MCP `lint` gained the `warnings_as_errors` gate
 //! (BT-4336), those gaps could flip its verdict. Now there is one pipeline:
 //!
-//! 1. [`collect_lint_files`] picks the `.bt` and `.erl` targets for a path.
+//! 1. [`collect_lint_files`] picks the `.bt` and `.erl` targets for a path, and
+//!    [`split_by_package`] the package each `.bt` file belongs to; the next two
+//!    steps run once for each package.
 //! 2. [`parse_package_sources`] (Pass 1) parses every file in the package —
 //!    not only the targets — and extracts the cross-file context: classes,
 //!    protocols, carried protocol ASTs, type aliases and trait users.
@@ -79,8 +81,8 @@ pub fn find_package_root(start: &Utf8Path) -> Option<Utf8PathBuf> {
 /// Collect the `.bt` and `.erl` files `beamtalk lint <path>` checks.
 ///
 /// A file target must be a `.bt` or `.erl` file. A directory target yields
-/// its `.bt` files (minus the package's type-only `stubs/`, ADR 0075) plus
-/// the package's `native/` `.erl` files.
+/// its `.bt` files (minus each package's type-only `stubs/`, ADR 0075) plus
+/// the `native/` `.erl` files of its package and of each package below it.
 ///
 /// # Errors
 ///
@@ -104,12 +106,9 @@ pub fn collect_lint_files(
     } else if source_path.is_dir() {
         let project_root =
             find_package_root(source_path).unwrap_or_else(|| source_path.to_path_buf());
-        let native_dir = project_root.join("native");
-        if native_dir.is_dir() {
-            match FileWalker::native_erl_files().walk(&native_dir) {
-                Ok(files) => erl_files = files,
-                Err(e) => warn!("failed to scan native directory: {e}"),
-            }
+        match collect_native_erl_files(source_path, &project_root) {
+            Ok(files) => erl_files = files,
+            Err(e) => warn!("failed to scan native directory: {e}"),
         }
         // `stubs/` is excluded (ADR 0075): it's type-only and never
         // compiled, but this walk has no src/-only scoping to exclude it
@@ -121,7 +120,10 @@ pub fn collect_lint_files(
         FileWalker::lint_files()
             .walk(source_path)?
             .into_iter()
-            .filter(|f| !package::is_under_stubs_dir(project_root.as_std_path(), f.as_std_path()))
+            .filter(|f| {
+                let root = nested_package_root(source_path, f).unwrap_or(&project_root);
+                !package::is_under_stubs_dir(root.as_std_path(), f.as_std_path())
+            })
             .collect()
     } else {
         miette::bail!("Path '{}' does not exist", path);
@@ -132,6 +134,97 @@ pub fn collect_lint_files(
     }
 
     Ok((source_files, erl_files))
+}
+
+/// The `native/` `.erl` files of the package at `package_root`, which holds the
+/// directory `source_path`, and of each package below `source_path`. What
+/// `beamtalk lint` checks and `beamtalk fmt` formats.
+///
+/// # Errors
+///
+/// When a directory cannot be read.
+pub fn collect_native_erl_files(
+    source_path: &Utf8Path,
+    package_root: &Utf8Path,
+) -> miette::Result<Vec<Utf8PathBuf>> {
+    let native_dir = package_root.join("native");
+    let mut files = if native_dir.is_dir() {
+        FileWalker::native_erl_files().walk(&native_dir)?
+    } else {
+        Vec::new()
+    };
+    files.extend(
+        FileWalker::lint_erl_files()
+            .walk(source_path)?
+            .into_iter()
+            .filter(|f| {
+                nested_package_root(source_path, f)
+                    .is_some_and(|root| f.starts_with(root.join("native")))
+            }),
+    );
+    Ok(files)
+}
+
+/// The `.bt` targets that belong to one package.
+#[derive(Debug, PartialEq, Eq)]
+pub struct PackageTargets {
+    /// The path [`parse_package_sources`] finds the package from.
+    pub lint_path: Utf8PathBuf,
+    /// The package's targets.
+    pub source_files: Vec<Utf8PathBuf>,
+    /// Whether the package lies below the linted directory. Its dependencies
+    /// are read from the checkouts on disk, never fetched: nobody asked to
+    /// build it.
+    pub nested: bool,
+}
+
+/// Group `source_files`, collected for `source_path`, by package (BT-7096).
+///
+/// A directory below `source_path` with its own `beamtalk.toml` is a package of
+/// its own: its files are checked against its dependencies and settings, not
+/// those of the package around it. The linted path's own files come first; that
+/// group is left out only if it has no file and another group does.
+#[must_use]
+pub fn split_by_package(
+    source_path: &Utf8Path,
+    source_files: Vec<Utf8PathBuf>,
+) -> Vec<PackageTargets> {
+    let mut own = Vec::new();
+    let mut nested: std::collections::BTreeMap<Utf8PathBuf, Vec<Utf8PathBuf>> =
+        std::collections::BTreeMap::new();
+    for file in source_files {
+        match nested_package_root(source_path, &file) {
+            Some(root) => nested.entry(root.to_path_buf()).or_default().push(file),
+            None => own.push(file),
+        }
+    }
+    let mut packages = Vec::new();
+    if !own.is_empty() || nested.is_empty() {
+        packages.push(PackageTargets {
+            lint_path: source_path.to_path_buf(),
+            source_files: own,
+            nested: false,
+        });
+    }
+    packages.extend(
+        nested
+            .into_iter()
+            .map(|(lint_path, source_files)| PackageTargets {
+                lint_path,
+                source_files,
+                nested: true,
+            }),
+    );
+    packages
+}
+
+/// The nearest directory with a `beamtalk.toml` that holds `file` and lies
+/// below `source_path`, spelled as `file` is.
+fn nested_package_root<'a>(source_path: &Utf8Path, file: &'a Utf8Path) -> Option<&'a Utf8Path> {
+    file.ancestors()
+        .skip(1)
+        .take_while(|dir| *dir != source_path && dir.starts_with(source_path))
+        .find(|dir| dir.join("beamtalk.toml").is_file())
 }
 
 /// Read and lint one native `.erl` file.
@@ -831,6 +924,56 @@ mod tests {
             std::fs::write(root.join("src").join(name), text).unwrap();
         }
         (temp, root)
+    }
+
+    /// BT-7096: each nested package's files, without its `stubs/`, are a group
+    /// of their own; a package in a nested one too.
+    #[test]
+    fn split_by_package_groups_files_by_their_nearest_manifest() {
+        let (_temp, root) = package_with(&[("a.bt", "Object subclass: A\n")]);
+        for dir in ["bench/node", "bench/node/deeper"] {
+            let dir = root.join(dir);
+            for sub in ["src", "stubs"] {
+                std::fs::create_dir_all(dir.join(sub)).unwrap();
+                std::fs::write(dir.join(sub).join("b.bt"), "Object subclass: B\n").unwrap();
+            }
+            std::fs::write(dir.join("beamtalk.toml"), "[package]\nname = \"n\"\n").unwrap();
+            for sub in ["native", "native/include", "priv", "_build/deps/d/native"] {
+                std::fs::create_dir_all(dir.join(sub)).unwrap();
+                std::fs::write(dir.join(sub).join("n.erl"), "-module(n).\n").unwrap();
+            }
+        }
+        let native = |path: &Utf8Path| collect_lint_files(path, path.as_str()).unwrap().1;
+        let nested_native = [
+            root.join("bench/node/deeper/native/n.erl"),
+            root.join("bench/node/native/n.erl"),
+        ];
+        assert_eq!(native(&root), nested_native);
+        assert_eq!(native(&root.join("bench")), nested_native);
+        assert_eq!(native(&root.join("bench/node")).len(), 2);
+        let groups = |path: &Utf8Path| {
+            let (files, _) = collect_lint_files(path, path.as_str()).unwrap();
+            split_by_package(path, files)
+        };
+        let group = |dir: &str, file: &str, nested| PackageTargets {
+            lint_path: root.join(dir),
+            source_files: vec![root.join(dir).join("src").join(file)],
+            nested,
+        };
+        let below = [
+            group("bench/node", "b.bt", true),
+            group("bench/node/deeper", "b.bt", true),
+        ];
+        let [own, rest @ ..] = &groups(&root)[..] else {
+            panic!("no group")
+        };
+        assert_eq!(own.source_files, [root.join("src/a.bt")]);
+        assert_eq!((own.lint_path.as_path(), own.nested), (&*root, false));
+        assert_eq!(rest, below);
+        // No file of the linted directory's own.
+        assert_eq!(groups(&root.join("bench")), below);
+        // The linted package is not nested in itself.
+        assert!(!groups(&root.join("bench/node"))[0].nested);
     }
 
     /// `stubs/` stays excluded when the package is reached through a
