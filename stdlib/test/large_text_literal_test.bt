@@ -1,0 +1,68 @@
+// Copyright 2026 James Casey
+// SPDX-License-Identifier: Apache-2.0
+
+// BT-6895: a string literal of 256 bytes or more in a binary segment or in a
+// `when:` guard is compiled another way than a short one. It answers the same. (The literals here
+// are large in bytes, not in characters: a line has to fit.)
+
+TestCase subclass: LargeTextLiteralTest
+
+  large -> String => "0é" ++ ("🙂" repeat: 64) ++ "é"
+
+  largeBytes -> List(Integer) =>
+    text := self large
+    <<text/binary>> toBytes
+
+  testInASegment =>
+    self
+      assert: <<
+        "0é🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂é"
+      >> toBytes
+      equals: self largeBytes
+
+  testBetweenSegments =>
+    self
+      assert: <<
+        1:8,
+        "0é🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂é",
+        2:8
+      >> toBytes
+      equals: #(1) ++ self largeBytes ++ #(2)
+
+  testUtf8Segment =>
+    self
+      assert: <<
+        "0é🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂é"/utf8
+      >> toBytes
+      equals: self largeBytes
+
+  testUtf16Segments =>
+    bytes := <<
+      "0é🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂é"/utf16
+    >> toBytes
+    self assert: (bytes take: 2) equals: #(0, 48)
+    self assert: (bytes drop: bytes size - 2) equals: #(0, 233)
+    self assert: bytes size equals: 6 + (64 * 4)
+    little := <<
+      "0é🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂é"/utf16-little
+    >> toBytes
+    self assert: (little drop: little size - 2) equals: #(233, 0)
+
+  testUtf32Segment =>
+    bytes := <<
+      "0é🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂é"/utf32
+    >> toBytes
+    self assert: (bytes drop: bytes size - 4) equals: #(0, 0, 0, 233)
+    self assert: bytes size equals: self large size * 4
+
+  matches: s :: String -> Integer =>
+    s match: [
+      x when: [x =:= "0é🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂é"] -> 1;
+      x when: [x > "0é🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂é"] -> 2;
+      _ -> 3
+    ]
+
+  testInAGuard =>
+    self assert: (self matches: self large) equals: 1
+    self assert: (self matches: self large ++ "x") equals: 2
+    self assert: (self matches: "") equals: 3

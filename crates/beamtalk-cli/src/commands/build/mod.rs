@@ -89,6 +89,7 @@ pub(crate) use sources::{
 };
 pub(crate) use stubs::{
     dependency_stub_dirs, extract_type_specs, render_stub_reports, resolve_package_type_registry,
+    warn_missing_types,
 };
 
 // Re-exported only for `build::tests` (which relies on `super::*` to see

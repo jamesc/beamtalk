@@ -11,13 +11,18 @@ modules and compiled call sites, is `beamtalk_interval_do_hot_load_tests`.
 
 -include_lib("eunit/include/eunit.hrl").
 
--define(FLAGS, [beamtalk_inlined_method:flag_key(F) || F <- [interval_do, interval_walk]]).
+-define(FLAGS, [
+    beamtalk_inlined_method:flag_key(F)
+ || F <- [interval_do, interval_walk, set_walk, bag_walk]
+]).
 -define(BASELINE(Class), {beamtalk_inlined_method, baseline, Class}).
 
 %% The test starts from a node that has published none of the watched classes,
 %% and leaves the node's own baselines and flag as they were.
 setup() ->
-    Keys = ?FLAGS ++ [?BASELINE(C) || C <- ['Integer', 'Number', 'Interval']],
+    Keys =
+        ?FLAGS ++
+            [?BASELINE(C) || C <- ['Integer', 'Number', 'Interval', 'Set', 'Bag', 'Dictionary']],
     Saved = [{K, persistent_term:get(K)} || K <- Keys, persistent_term:get(K, absent) =/= absent],
     lists:foreach(fun persistent_term:erase/1, Keys),
     {Keys, Saved}.
@@ -63,6 +68,28 @@ note_publish_test_() ->
             ?assertNot(beamtalk_inlined_method:is_replaced(interval_walk)),
             publish('Interval', #{'do:' => <<"other">>}, #{}),
             ?assert(beamtalk_inlined_method:is_replaced(interval_walk))
+        end},
+        {"a changed Set>>do: ends the walk of a Set only", fun() ->
+            publish('Set', #{'do:' => <<"do">>}, #{}),
+            ?assertNot(beamtalk_inlined_method:is_replaced(set_walk)),
+            publish('Set', #{'do:' => <<"other">>}, #{}),
+            ?assert(beamtalk_inlined_method:is_replaced(set_walk)),
+            ?assertNot(beamtalk_inlined_method:is_replaced(bag_walk)),
+            ?assertNot(replaced())
+        end},
+        {"each method that iterates a Bag ends its walk", fun() ->
+            lists:foreach(
+                fun({Class, Selector}) ->
+                    persistent_term:erase(beamtalk_inlined_method:flag_key(bag_walk)),
+                    publish(Class, #{Selector => <<"a">>}, #{}),
+                    ?assertNot(beamtalk_inlined_method:is_replaced(bag_walk)),
+                    publish(Class, #{Selector => <<"b">>}, #{}),
+                    ?assertEqual(
+                        {Class, true}, {Class, beamtalk_inlined_method:is_replaced(bag_walk)}
+                    )
+                end,
+                [{'Bag', 'do:'}, {'Dictionary', 'doWithKey:'}, {'Integer', 'timesRepeat:'}]
+            )
         end},
         {"a removed method", fun() ->
             publish_all(),

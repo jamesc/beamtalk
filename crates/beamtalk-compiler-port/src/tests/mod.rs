@@ -175,6 +175,11 @@ pub(crate) fn response_warnings(term: &Term) -> Vec<crate::diagnostics::Warning>
                     .and_then(term_to_string)
                     .unwrap_or_else(|| panic!("warning without message: {w:?}")),
                 hint: map_get(wm, "hint").and_then(term_to_string),
+                line: match map_get(wm, "line") {
+                    Some(Term::FixInteger(n)) => Some(u32::try_from(n.value).expect("a line")),
+                    _ => None,
+                },
+                file: map_get(wm, "file").and_then(term_to_string),
             }
         })
         .collect()

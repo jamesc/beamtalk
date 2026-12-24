@@ -601,6 +601,9 @@ must be restored. Returns:
     recorded body itself is unreadable, e.g. pruned by ChangeLog rotation).
     Revert recompiles and reinstalls the whole class from `PrevBody`, not a
     single-method patch.
+  - `{revert_trials, Trials}` when the most recent active entries, newest first, are
+    trial edits (`tryCompile:source:`) over a saved change that is still pending
+    (BT-6979): only the trials are to be undone.
   - `{revert_rename, Entry}` when the most recent active entry is a
     `'rename-class'`/`'rename-method'` (ADR 0114): a multi-site
     target, not a single prior body — the caller (`beamtalk_repl_loader:
@@ -640,6 +643,7 @@ whichever has the higher `seq` — would be selected.
     | {remove, entry()}
     | {reinstall_class, binary(), entry()}
     | {redefine_class, binary(), entry()}
+    | {revert_trials, [entry(), ...]}
     | {revert_rename, entry()}
     | restore_class
     | {error, no_entry | no_prev_source}.
@@ -660,6 +664,7 @@ side-agnostic behavior (used by callers, such as `revert_method/2`'s
     | {remove, entry()}
     | {reinstall_class, binary(), entry()}
     | {redefine_class, binary(), entry()}
+    | {revert_trials, [entry(), ...]}
     | {revert_rename, entry()}
     | restore_class
     | {error, no_entry | no_prev_source}.
@@ -716,14 +721,52 @@ find_revert_target(Class, Selector, Side) when is_binary(Class) ->
         [#entry{kind = 'class-def'} | _] ->
             %% A whole new text replaced the class.
             restore_class;
-        [Entry | _] ->
-            method_before(Entry)
+        [Entry | _] = Newest ->
+            Target = shadow_key(Entry),
+            Same = [E || E <- Newest, shadow_key(E) =:= Target],
+            case lists:splitwith(fun(E) -> E#entry.intent =:= ephemeral end, Same) of
+                {[_ | _] = Trials, [_Saved | _]} -> {revert_trials, Trials};
+                {Trials, _} -> before_trials(Trials, method_before(Entry))
+            end
     end.
+
+%% No edit of the method is saved under the trials. A trial over a rename goes back to
+%% the text that the rename left, which its entry has. The entry has none when the class
+%% was replaced as a whole: then that text says what the method was.
+before_trials([_ | _] = Trials, {error, no_prev_source}) -> {revert_trials, Trials};
+before_trials(_Trials, Before) -> Before.
 
 %% The state of a method before the edit `Entry` records.
 -spec method_before(entry()) ->
     {ok, binary(), entry()} | {remove, entry()} | {error, no_prev_source}.
-method_before(#entry{prev_source_ref = undefined} = Entry) ->
+method_before(#entry{intent = ephemeral, selector = <<_/binary>>} = Trial) ->
+    %% What a trial recorded is the file's text when it was made. A flush leaves the
+    %% trial and writes what was saved under it, so the file says what is saved now.
+    case pending_rename_before(Trial) =:= undefined andalso method_in_file(Trial) of
+        {ok, Body} -> {ok, Body, Trial};
+        absent -> {remove, Trial};
+        _ -> recorded_before(Trial)
+    end;
+method_before(Entry) ->
+    recorded_before(Entry).
+
+%% The method of `Entry` in the file that its class has now.
+-spec method_in_file(entry()) -> {ok, binary()} | absent | unknown.
+method_in_file(#entry{class = Class, selector = Selector} = Entry) ->
+    maybe
+        File = <<_/binary>> ?= beamtalk_repl_loader_changelog_entries:class_source_file(Class),
+        {ok, Source} ?= current_source(File),
+        {ok, _Span, Body} ?=
+            beamtalk_compiler:resolve_method_span(Source, Class, Selector, entry_side(Entry)),
+        {ok, Body}
+    else
+        {error, selector_not_found, _} -> absent;
+        _ -> unknown
+    end.
+
+-spec recorded_before(entry()) ->
+    {ok, binary(), entry()} | {remove, entry()} | {error, no_prev_source}.
+recorded_before(#entry{prev_source_ref = undefined} = Entry) ->
     %% No recorded prior body. Either the method existed on disk before
     %% the patch (a modify, whose unflushed disk body IS its pre-patch
     %% body — resilience for entries predating source attribution), or it
@@ -731,7 +774,7 @@ method_before(#entry{prev_source_ref = undefined} = Entry) ->
     %% → revert = removal). recover_prev_from_disk/1 tells them
     %% apart.
     recover_prev_from_disk(Entry);
-method_before(Entry) ->
+recorded_before(Entry) ->
     case read_prev_source_body(Entry) of
         {ok, Body} -> {ok, Body, Entry};
         {error, _} -> recover_prev_from_disk(Entry)

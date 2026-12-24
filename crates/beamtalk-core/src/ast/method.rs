@@ -512,6 +512,19 @@ mod tests {
             .literal_constant_body()
     }
 
+    /// BT-6786: a string up to the size the metadata holds, none from there on.
+    #[test]
+    fn a_large_string_is_no_literal_constant_body() {
+        let limit = beamtalk_cerl_doc::leaf::LARGE_TEXT_BYTES;
+        let constant = |bytes: usize| {
+            let text = "x".repeat(bytes);
+            let src = format!("Object subclass: Errs\n  class str => \"{text}\"\n");
+            class_method_constant(&src, "str").is_some()
+        };
+        assert!(constant(limit - 1));
+        assert!(!constant(limit));
+    }
+
     #[test]
     fn literal_constant_body_is_only_a_lone_scalar_literal() {
         let src = "Object subclass: Errs\n  \

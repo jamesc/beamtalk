@@ -63,6 +63,21 @@ fn file_compile_warning_without_hint_has_no_hint_key() {
     assert_eq!(w.hint, None);
 }
 
+/// BT-6983: a caller that compiles many files names the place of each warning.
+#[test]
+fn file_compile_warning_carries_its_line() {
+    let source = "Object subclass: Bt6983A\n\n  run => \"abc\" zzqxwv\n";
+    let w = warning_containing(&handle_compile(&compile_request(source)), "'zzqxwv'");
+    assert_eq!((w.line, w.file), (Some(3), None));
+}
+
+#[test]
+fn expression_warning_has_no_line() {
+    let response = handle_compile_expression(&compile_expression_request(HINTED_EXPR));
+    let w = warning_containing(&response, "'sizee'");
+    assert_eq!((w.line, w.file), (None, None));
+}
+
 #[test]
 fn warning_term_omits_hint_key_when_absent() {
     let terms = crate::respond::build_warning_terms(&[
@@ -70,6 +85,7 @@ fn warning_term_omits_hint_key_when_absent() {
         crate::diagnostics::Warning {
             message: "hinted".to_string(),
             hint: Some("try this".to_string()),
+            ..Default::default()
         },
     ]);
     let Term::Map(plain) = &terms[0] else {

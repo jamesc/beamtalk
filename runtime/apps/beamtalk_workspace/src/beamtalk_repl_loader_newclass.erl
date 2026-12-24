@@ -172,8 +172,13 @@ new_class_compile(Source, TargetPath, AbsPath, Mode) ->
     Compiled =
         case beamtalk_repl_loader_reload:compute_package_module_name(AbsPath) of
             {ok, ModuleNameOverride} ->
+                Indexes = beamtalk_repl_compiler:build_class_indexes(),
                 beamtalk_repl_compiler:compile_file(
-                    Source, AbsPath, StdlibMode, ModuleNameOverride
+                    Source,
+                    AbsPath,
+                    StdlibMode,
+                    ModuleNameOverride,
+                    Indexes#{report_warnings => Mode =/= no_log}
                 );
             {error, _} = NameError ->
                 NameError

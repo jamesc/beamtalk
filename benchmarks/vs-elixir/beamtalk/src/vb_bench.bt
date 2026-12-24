@@ -46,6 +46,12 @@ sealed Object subclass: VbBench
 
   class list100 -> List(Integer) => (1 to: 100) asList
 
+  class set100 -> Set(Integer) => Set withAll: (1 to: 100) asList
+
+  // 50 distinct elements, each twice.
+  class bag100 -> Bag(Integer) =>
+    Bag withAll: ((1 to: 50) asList ++ (1 to: 50) asList)
+
   class dict -> Dictionary(Symbol, Integer) => #{#a => 1, #b => 2, #k => 3}
 
   class dict100 -> Dictionary(Integer, Integer) =>
@@ -279,6 +285,27 @@ sealed Object subclass: VbBench
     ]
     last
 
+  // Rows 6i-6j (BT-6656): the same summing `do:` over a Set and a Bag.
+  class setSum: n :: Integer set: set :: Set(Integer) -> Integer =>
+    last := 0
+    n
+      timesRepeat: [
+        sum := 0
+        set do: [:e | sum := sum + e]
+        last := sum
+      ]
+    last
+
+  class bagSum: n :: Integer bag: bag :: Bag(Integer) -> Integer =>
+    last := 0
+    n
+      timesRepeat: [
+        sum := 0
+        bag do: [:e | sum := sum + e]
+        last := sum
+      ]
+    last
+
   class inject: n :: Integer list: list :: List(Integer) -> Integer =>
     last := 0
     n timesRepeat: [last := list inject: 0 into: [:a :e | a + e]]
@@ -476,6 +503,12 @@ sealed Object subclass: VbBench
       (1 to: 100) do: [:i | sum := sum + i]
       last := sum
     ]
+    last
+
+  // BT-6656: `(1 to: 100) do:` with a block that writes nothing.
+  class intervalDoNoAssign: n :: Integer -> Object =>
+    last := 0
+    n timesRepeat: [last := (1 to: 100) do: [:i | i]]
     last
 
   // BT-6595: the same sum as a `whileTrue:` loop, the yardstick for 11q.

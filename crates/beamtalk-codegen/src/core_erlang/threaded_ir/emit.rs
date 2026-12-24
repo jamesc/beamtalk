@@ -251,11 +251,11 @@ pub(in crate::core_erlang) fn render(
             } => docs.push(docvec![
                 form::let_prefix(
                     leaf::var(value_var.clone()),
-                    form::element(1, leaf::var(pair.clone())),
+                    form::slot(1, leaf::var(pair.clone())),
                 ),
                 form::let_prefix(
                     leaf::var("StateAcc"),
-                    form::element(2, leaf::var(pair.clone())),
+                    form::slot(2, leaf::var(pair.clone())),
                 ),
             ]),
             ThreadedStmt::OnDoCatch {
@@ -385,14 +385,14 @@ fn render_carrier_read(
     state_first: Option<&VersionedVar>,
     ctx: &RenderCtx,
 ) -> Document<'static> {
-    let element = |k: usize| form::element(k, leaf::var(carrier.to_string()));
+    let element = |k: usize| form::slot(k, leaf::var(carrier.to_string()));
     match slot {
         CarrierSlot::Key(key) => {
             let map = match state_first {
                 Some(state) => leaf::var(ctx.resolve_prefix(state)),
                 None => element(2),
             };
-            form::call("maps", "get", [leaf::atom(key.clone()), map])
+            leaf::compiler_generated(form::call("maps", "get", [leaf::atom(key.clone()), map]))
         }
         CarrierSlot::Pos(k) => element(*k),
         CarrierSlot::Whole => leaf::var(carrier.to_string()),
@@ -1340,7 +1340,7 @@ fn render_tuple_acc_unpack(
         let idx = gate_slots + 1 + i;
         docs.push(form::let_prefix(
             leaf::var(target.render_name()),
-            form::element(idx, leaf::var(param.0.clone())),
+            form::slot(idx, leaf::var(param.0.clone())),
         ));
     }
     Document::Vec(docs)

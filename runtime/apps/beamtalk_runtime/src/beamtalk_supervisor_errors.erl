@@ -49,31 +49,48 @@ Either way `Exception>>reason` answers the original error.
 """.
 -spec start_failed_error(atom(), atom(), atom(), term()) -> #beamtalk_error{}.
 start_failed_error(Kind, ClassName, Selector, #beamtalk_error{} = Cause) ->
-    Error0 = beamtalk_error:new(Kind, ClassName, Selector, cause_hint(Cause)),
-    beamtalk_error:with_start_cause(
-        beamtalk_error:with_details(Error0, #{cause => Cause}), Cause
-    );
+    caused_error(Kind, ClassName, Selector, Cause, Cause);
 start_failed_error(Kind, ClassName, Selector, {initialize_failed, #beamtalk_error{} = Cause}) ->
     %% BT-4033: an actor child whose `initialize` failed (start_actor_child/3).
-    start_failed_error(Kind, ClassName, Selector, Cause);
+    caused_error(Kind, ClassName, Selector, Cause, Cause);
+start_failed_error(
+    Kind,
+    ClassName,
+    Selector,
+    {initialize_failed, #{error := #beamtalk_error{} = Cause} = Exception}
+) ->
+    %% BT-7058: the same, with the frames of the raise.
+    caused_error(Kind, ClassName, Selector, Cause, Exception);
 start_failed_error(
     Kind, ClassName, Selector, {shutdown, {failed_to_start_child, _Id, _Inner}} = Reason
 ) ->
     case nested_start_cause(Reason) of
-        {ok, Cause} -> start_failed_error(Kind, ClassName, Selector, Cause);
+        {ok, Inner} -> start_failed_error(Kind, ClassName, Selector, Inner);
         none -> format_start_failed_error(Kind, ClassName, Selector, Reason)
     end;
 start_failed_error(Kind, ClassName, Selector, Reason) ->
     format_start_failed_error(Kind, ClassName, Selector, Reason).
 
-%% The `#beamtalk_error{}` at the bottom of any depth of nested
-%% `failed_to_start_child` wrappers (Root -> MidSup -> Pool), if there is one.
--spec nested_start_cause(term()) -> {ok, #beamtalk_error{}} | none.
+%% The error of a start whose cause is `Cause`; `StartReason` is that error, or the
+%% exception object that holds it with its frames, for `Exception>>reason`.
+-spec caused_error(atom(), atom(), atom(), #beamtalk_error{}, #beamtalk_error{} | map()) ->
+    #beamtalk_error{}.
+caused_error(Kind, ClassName, Selector, Cause, StartReason) ->
+    Error = beamtalk_error:new(Kind, ClassName, Selector, cause_hint(Cause)),
+    beamtalk_error:with_start_cause(
+        beamtalk_error:with_details(Error, #{cause => Cause}), StartReason
+    ).
+
+%% The reason at the bottom of any depth of nested `failed_to_start_child`
+%% wrappers (Root -> MidSup -> Pool), if it holds a `#beamtalk_error{}`.
+-spec nested_start_cause(term()) ->
+    {ok, #beamtalk_error{} | {initialize_failed, #beamtalk_error{} | map()}} | none.
 
 nested_start_cause(Reason) ->
     case innermost_reason(Reason) of
         #beamtalk_error{} = Cause -> {ok, Cause};
-        {initialize_failed, #beamtalk_error{} = Cause} -> {ok, Cause};
+        {initialize_failed, #beamtalk_error{}} = Failed -> {ok, Failed};
+        {initialize_failed, #{error := #beamtalk_error{}}} = Failed -> {ok, Failed};
         _ -> none
     end.
 

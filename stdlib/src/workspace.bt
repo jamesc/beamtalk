@@ -120,6 +120,9 @@ sealed typed Object subclass: Workspace native: beamtalk_workspace_facade
   ///   - `#deletedCount` — number of deleted files
   ///   - `#dependencies` — List of the names of the reloaded dependencies
   ///
+  /// The warnings and hints of the files it compiles are shown beside the answer,
+  /// with file and line, as `beamtalk build` shows them.
+  ///
   /// ## Examples
   /// <!-- btskip: needs a project on disk -->
   /// ```beamtalk
