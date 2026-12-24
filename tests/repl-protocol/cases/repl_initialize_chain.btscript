@@ -1,0 +1,208 @@
+// Copyright 2026 James Casey
+// SPDX-License-Identifier: Apache-2.0
+
+// Every class's current `initialize` runs once, from the top down, whatever happened to the
+// classes above since the actor's class was compiled (BT-7119). `IcLow` is compiled once and
+// stays as it is while the classes above it change.
+
+Workspace changes clear
+// => _
+
+Actor subclass: IcTop  state: log = #(). log => self.log. add: x => self.log := self.log add: x. initialize => self add: #top
+// => _
+
+IcTop subclass: IcMid  initialize => self add: #mid
+// => _
+
+IcMid subclass: IcLow  initialize => self add: #low
+// => _
+
+IcLow spawn log
+// => ["#top","#mid","#low"]
+
+// === The class in the middle: loses it, gains it, changes it ===
+
+IcTop subclass: IcMid  other => 1
+// => _
+
+IcLow spawn log
+// => ["#top","#low"]
+
+IcMid spawn log
+// => ["#top"]
+
+IcTop subclass: IcMid  initialize => self add: #mid2
+// => _
+
+IcLow spawn log
+// => ["#top","#mid2","#low"]
+
+IcMid >> initialize => self add: #mid3
+// => _
+
+IcLow spawn log
+// => ["#top","#mid3","#low"]
+
+(IcLow spawnWith: #{#log => #(#given)}) log
+// => ["#given","#top","#mid3","#low"]
+
+IcMid removeSelector: #initialize
+// => _
+
+IcLow spawn log
+// => ["#top","#low"]
+
+IcMid >> initialize => self add: #mid4
+// => _
+
+IcLow spawn log
+// => ["#top","#mid4","#low"]
+
+// === The class at the top, and two at once ===
+
+IcTop removeSelector: #initialize
+// => _
+
+IcLow spawn log
+// => ["#mid4","#low"]
+
+IcMid removeSelector: #initialize
+// => _
+
+IcLow spawn log
+// => ["#low"]
+
+IcTop >> initialize => self add: #top2
+// => _
+
+IcMid >> initialize => self add: #mid5
+// => _
+
+IcLow spawn log
+// => ["#top2","#mid5","#low"]
+
+// === No class had one when the subclass was compiled ===
+
+Actor subclass: IcBase  state: log = #(). log => self.log. add: x => self.log := self.log add: x
+// => _
+
+IcBase subclass: IcBetween  other => 1
+// => _
+
+IcBetween subclass: IcLeaf  state: x = 1
+// => _
+
+IcLeaf spawn log
+// => []
+
+IcBetween >> initialize => self add: #between
+// => _
+
+IcLeaf spawn log
+// => ["#between"]
+
+IcBase >> initialize => self add: #base
+// => _
+
+IcLeaf spawn log
+// => ["#base","#between"]
+
+IcLeaf >> initialize => self add: #leaf
+// => _
+
+IcLeaf spawn log
+// => ["#base","#between","#leaf"]
+
+// === A failing one names itself, and no later one runs ===
+
+IcBetween >> initialize => self error: "no luck"
+// => _
+
+IcLeaf spawn
+// => ERROR: no luck
+
+// === The class in the middle gets another superclass ===
+
+Actor subclass: IcOther  state: log = #(). log => self.log. add: x => self.log := self.log add: x. initialize => self add: #other
+// => _
+
+IcOther subclass: IcMid  initialize => self add: #moved
+// => _
+
+IcLow spawn log
+// => ["#other","#moved","#low"]
+
+// === ClassBuilder: without an `initialize`, and with one ===
+
+Object classBuilder name: #IcMid; superclass: IcTop; methods: #{#built => [:_s | #built]}; register
+// => IcMid
+
+IcLow spawn log
+// => ["#top2","#low"]
+
+IcLow spawn built
+// => #built
+
+Object classBuilder name: #IcMid; superclass: IcTop; methods: #{#initialize => [:me | me add: #built]}; register
+// => IcMid
+
+IcLow spawn log
+// => ["#top2","#built","#low"]
+
+Object classBuilder name: #IcMid; superclass: IcOther; methods: #{#initialize => [:me | me add: #built2]}; register
+// => IcMid
+
+IcLow spawn log
+// => ["#other","#built2","#low"]
+
+IcTop subclass: IcMid  initialize => self add: #source
+// => _
+
+IcLow spawn log
+// => ["#top2","#source","#low"]
+
+// === A Server ===
+
+Server subclass: IcServer  state: log = #(). log => self.log. add: x => self.log := self.log add: x
+// => _
+
+IcServer subclass: IcLowServer  initialize => self add: #low
+// => _
+
+IcServer >> initialize => self add: #server
+// => _
+
+IcLowServer spawn log
+// => ["#server","#low"]
+
+// === A supervisor: its `initialize` is an ordinary message, so the nearest one runs ===
+
+Actor subclass: IcNotes  state: log = #(). log => self.log. add: x => self.log := self.log add: x
+// => _
+
+_notes := IcNotes spawnAs: #icNotes
+// => _
+
+Supervisor subclass: IcSup  childSpecs => #(). initialize => (Actor named: #icNotes) unwrap add: #sup
+// => _
+
+IcSup subclass: IcLowSup  other => 1
+// => _
+
+IcLowSup spawn stop
+// => _
+
+IcSup >> initialize => (Actor named: #icNotes) unwrap add: #sup2
+// => _
+
+IcLowSup spawn stop
+// => _
+
+_notes unwrap log
+// => ["#sup","#sup2"]
+
+_notes unwrap stop
+// => _
+
+Workspace changes clear
+// => _
