@@ -480,6 +480,45 @@ impl Parser {
             || self.is_at_late_modifier()
     }
 
+    /// Whether the current token starts a line that is the next member of the
+    /// class (or the next definition of the file) while a method body is parsed.
+    /// No expression goes on there, so a block or `match:` that is still open
+    /// has lost its `]` (BT-7098). The guards are those of
+    /// [`Self::parse_method_body`]: a line indented deeper than the method's
+    /// own header is part of the body.
+    pub(super) fn is_at_next_member_line(&self) -> bool {
+        self.in_method_body
+            && self
+                .current_token()
+                .indentation_after_newline()
+                .is_some_and(|col| col <= self.current_method_header_indent.unwrap_or(2))
+            && self.is_at_member_boundary()
+    }
+
+    /// Skips what is left on the line after a statement of a method body that
+    /// nothing can follow, with the groups it opens (BT-7098). Reports its first
+    /// token, unless the statement was `reported`. A line of the body after it
+    /// is parsed as usual.
+    fn skip_rest_of_statement(&mut self, reported: bool) {
+        if !reported {
+            if matches!(self.current_kind(), TokenKind::Error(_)) {
+                let token = self.advance();
+                self.report_unexpected_token(token, "end of statement");
+            } else {
+                self.error_at_token(format!(
+                    "Unexpected token: expected end of statement, found {}",
+                    self.current_kind()
+                ));
+            }
+        }
+        while !self.is_at_end()
+            && !self.current_token().has_leading_newline()
+            && !matches!(self.current_kind(), TokenKind::Period | TokenKind::Bang)
+        {
+            self.skip_bracketed_group();
+        }
+    }
+
     /// `is_at_type_alias_definition()`, gated by the same indentation guard
     /// `is_at_method_definition()` uses in `parse_method_body`.
     ///
@@ -583,6 +622,7 @@ impl Parser {
                     .is_some_and(|col| col <= self.current_method_header_indent.unwrap_or(2)))
         {
             let pos_before = self.current;
+            let errors_mark = self.diagnostics.len();
             // Detect blank lines (2+ newlines) before this statement
             let has_blank_line =
                 !body.is_empty() && self.current_token().has_blank_line_before_first_comment();
@@ -614,6 +654,11 @@ impl Parser {
                 // If synchronize stopped at a method/class/state boundary, break
                 if self.is_at_member_boundary() {
                     break;
+                }
+                // A closer or a `;` it stopped at belongs to the broken
+                // statement; the rest of the line goes with it.
+                if self.current_kind().is_closing_bracket() || self.check(&TokenKind::Semicolon) {
+                    self.skip_rest_of_statement(true);
                 }
                 // Otherwise, synchronize stopped at a newline or period, so continue parsing
                 continue;
@@ -660,9 +705,17 @@ impl Parser {
                 }
                 // Newline acts as implicit statement separator
                 // Continue parsing — the while-loop guard handles method/class boundaries
-            } else {
-                // No period and no newline — end of body
+            } else if self.is_at_member_boundary() {
+                // The next member on the same line
                 break;
+            } else {
+                // Something is left on the line that no statement ends with.
+                // The body goes on after it: were it to end here, the class
+                // would end with it, and every member after it would be read as
+                // an expression (BT-7098).
+                let reported = self.has_error_since(errors_mark);
+                self.skip_rest_of_statement(reported);
+                self.match_token(&TokenKind::Period);
             }
         }
 

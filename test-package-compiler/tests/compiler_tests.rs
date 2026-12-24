@@ -131,7 +131,10 @@ const PARSER_DUMP_CASES: &[&str] = &[
 /// top-level block lowers in cell mode, so codegen now generates Core for them
 /// and `erlc` compiles it; their `_semantic` snapshots still pin the analysis
 /// rejection.)
-const CODEGEN_REJECTED_CASES: &[&str] = &["class_side_self_field_removed"];
+const CODEGEN_REJECTED_CASES: &[&str] = &[
+    "class_side_self_field_removed",
+    "error_recovery_broken_block",
+];
 
 /// Parser check for a given test case.
 ///

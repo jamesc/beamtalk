@@ -513,8 +513,83 @@ impl Parser {
         end
     }
 
+    /// Parses the type of a block parameter (`:x :: Integer`), one single
+    /// type: a `|` after it is the block's separator, so a union, difference or
+    /// intersection goes in parentheses. One written without them is reported
+    /// at the type and parsed as it was meant (BT-7098).
+    pub(super) fn parse_block_parameter_type(&mut self, parameter: &str) -> TypeAnnotation {
+        let Some(length) = self.ungrouped_block_parameter_type() else {
+            return self.parse_single_type_annotation();
+        };
+        let end = self.current + length;
+        let ty = self.bounded_type_level(|p| p.parse_union_type_until(end));
+        let kind = match &ty {
+            TypeAnnotation::Union { .. } => "union",
+            TypeAnnotation::Difference { .. } => "difference",
+            TypeAnnotation::Intersection { .. } => "intersection",
+            // Too long or too deep, which is reported already.
+            _ => return ty,
+        };
+        self.diagnostics.push(
+            Diagnostic::error(
+                format!("The {kind} type of a block parameter must be in parentheses"),
+                ty.span(),
+            )
+            .with_hint(format!(
+                "Write `:{parameter} :: ({})`: without parentheses the first `|` ends the \
+                 block's parameters",
+                ty.type_name()
+            )),
+        );
+        ty
+    }
+
+    /// The number of tokens of a block parameter's type that starts at the
+    /// current token and needs parentheses but has none (`Integer | String` in
+    /// `[:c :: Integer | String | …]`), or `None` when it is a single type.
+    ///
+    /// The type goes on over an operator when the header goes on after it, with
+    /// another `|` or the next parameter: `|` is no operator of an expression,
+    /// so no valid block body has one there. The body of `[:c :: Integer | c]`
+    /// or `[:c :: Integer | A & b]` is not taken for a type.
+    fn ungrouped_block_parameter_type(&self) -> Option<usize> {
+        let mut end = self.skip_type_operand(0)?;
+        let mut type_end = None;
+        let mut operators = 0usize;
+        while self.is_type_chain_operator(end) {
+            if operators > 0 && matches!(self.peek_at(end), Some(TokenKind::Pipe)) {
+                type_end = Some(end);
+            }
+            // The name of a type starts with a capital, a variable does not:
+            // the last `|` before one is the separator.
+            if matches!(self.peek_at(end + 1), Some(TokenKind::Identifier(name))
+                if name.starts_with(char::is_lowercase))
+            {
+                return type_end;
+            }
+            let Some(next) = self.skip_type_operand(end + 1) else {
+                return type_end;
+            };
+            operators += 1;
+            end = next;
+        }
+        let at_next_parameter = matches!(self.peek_at(end), Some(TokenKind::Colon))
+            && matches!(self.peek_at(end + 1), Some(TokenKind::Identifier(_)));
+        if operators > 0 && at_next_parameter {
+            Some(end)
+        } else {
+            type_end
+        }
+    }
+
     /// [`Self::parse_type_annotation`] without the nesting guard.
     fn parse_type_annotation_unguarded(&mut self) -> TypeAnnotation {
+        self.parse_union_type_until(usize::MAX)
+    }
+
+    /// Parses a union type, `Type | Type | …`, or its only member. A `|` at or
+    /// after the token index `end` is not part of it.
+    fn parse_union_type_until(&mut self, end: usize) -> TypeAnnotation {
         // Unions are n-ary and associative, so a grouped union member —
         // `(A | B) | C`, only reachable via grouping parens — is
         // spliced into the enclosing union rather than nested. This keeps
@@ -531,7 +606,8 @@ impl Parser {
         let first = self.parse_difference_type();
 
         // Check for union type: `Type | Type | ...`
-        if !matches!(self.current_kind(), TokenKind::Pipe) {
+        let at_member = |p: &Self| p.current < end && p.check(&TokenKind::Pipe);
+        if !at_member(self) {
             return first;
         }
 
@@ -539,7 +615,7 @@ impl Parser {
         let mut types = Vec::new();
         push_union_member(&mut types, first);
 
-        while matches!(self.current_kind(), TokenKind::Pipe) {
+        while at_member(self) {
             self.advance(); // consume `|`
             push_union_member(&mut types, self.parse_difference_type());
         }
