@@ -17,7 +17,7 @@ ROOT = Path(__file__).resolve().parents[2]
 LIST = "scripts/ci/release-binaries.txt"
 # Files that used to carry their own copy; none may name a helper binary again.
 NO_COPY = ["scripts/ci/package-release.sh", "Justfile", "scripts/ci/core-diff.just", ".github/workflows/release.yml",
-           ".github/workflows/nightly.yml", ".github/workflows/windows-bundle-ctrl-c.yml"]
+           ".github/workflows/nightly.yml"]
 
 
 def listed(root):

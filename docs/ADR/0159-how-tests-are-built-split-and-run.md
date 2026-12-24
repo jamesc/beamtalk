@@ -366,8 +366,8 @@ lint              -             1        clippy fmt-check lint-repo ...
 rust              build         3        run-test-rust
 eunit             build         1        run-test-runtime          (node groups inside)
 beam              build         1        run-test-stdlib run-test-bunit run-test-examples ...
-integration-a     build         1        run-test-repl-protocol run-test-learn
-integration-b     build         1        run-test-mcp run-test-integration run-test-parity
+integration-a     build         1        run-test-repl-protocol
+integration-b     build         1        run-test-mcp run-test-integration run-test-parity run-test-learn run-test-stdlib-docs
 corpus            build         2        run-test-corpus           (path-gated)
 ```
 
@@ -790,6 +790,14 @@ with this change, and `ci-ok` and the review stay the only required checks.
   of `build`, the VS Code tests and the Windows cross-check of `beamtalk-exec` are steps of `lint`, and the four core-diff jobs are one.
 - The desktop, macOS and core-diff jobs are in `ci-by-path.yml`, which `ci.yml` calls only when one of their gates is
   true. All checks a label starts are called by one workflow, `label-checks.yml`.
+
+**2026-12-24, owner decision: what a pull request no longer runs.** Found after the merge from now on, because in three
+days of runs (`check-release-build`: two weeks) none of these was the only red check of a pull request:
+- `check-release-build` runs on a push to `main`.
+- The LiveView e2e lane runs on a pull request that changes `editors/liveview/`; a change to `beamtalk_workspace` starts it on `main`.
+- `ci:uat` no longer starts `test-install` and `test-cluster`; they run on a push to `main` and nightly.
+- Ctrl-C and `Subprocess open:` on the Windows release bundle, which ran only on a pull request with `ci:all-platforms`, are a step
+  of the nightly's `windows` job, so a nightly with a broken bundle isn't published.
 
 ## References
 
