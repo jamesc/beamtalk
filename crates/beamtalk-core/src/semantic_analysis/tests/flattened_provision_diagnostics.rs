@@ -491,3 +491,77 @@ fn unknown_qualifier_in_a_provision_is_reported_in_the_protocols_own_file() {
     let errors = unknown_package_errors(&diagnostics);
     assert_eq!(errors.len(), 1, "{errors:?}");
 }
+
+#[test]
+fn an_undefined_name_in_a_provision_is_tagged_and_reported_once() {
+    let defs = protocol_defs("Protocol define: Broken\n  shout => nowhere\n");
+    let mut all = Vec::new();
+    for user in ["Alpha", "Beta"] {
+        all.extend(analyse_user(
+            &format!("Object subclass: {user}\n  uses: Broken\n"),
+            &defs,
+        ));
+    }
+    let merged = merge_provision_diagnostics(all);
+    let found: Vec<_> = merged
+        .iter()
+        .filter(|d| d.message.contains("nowhere"))
+        .collect();
+    assert_eq!(found.len(), 1, "{merged:?}");
+    let origin = found[0].provision.as_ref().expect("tagged");
+    assert_eq!(origin.protocol.as_str(), "Broken");
+    assert_eq!(origin.users.len(), 2);
+}
+
+/// Validators know nothing about provisions; their findings are attributed all
+/// the same, and the class's own are not.
+#[test]
+fn a_validator_finding_in_a_provision_is_tagged() {
+    let defs =
+        protocol_defs("Protocol define: Broken\n  shout =>\n    x := 1\n    x := x\n    x\n");
+    let diagnostics = analyse_user(
+        "Object subclass: Alpha\n  uses: Broken\n  own =>\n    y := 1\n    y := y\n    y\n",
+        &defs,
+    );
+    let tags: Vec<_> = diagnostics
+        .iter()
+        .filter(|d| d.message.contains("Redundant assignment"))
+        .map(|d| d.provision.as_ref().map(|origin| origin.protocol.as_str()))
+        .collect();
+    assert_eq!(tags.len(), 2, "{diagnostics:?}");
+    assert!(tags.contains(&Some("Broken")), "{diagnostics:?}");
+    assert!(tags.contains(&None), "{diagnostics:?}");
+}
+
+/// The passes outside the validators attribute what they find too: the sealed
+/// override check, the annotation lints and block analysis.
+#[test]
+fn findings_of_other_passes_in_a_provision_are_tagged() {
+    for (provision, needle) in [
+        ("greet => 2", "sealed"),
+        ("shout =>\n    x :: Integer := 3\n    x", "annotation"),
+        (
+            "shout =>\n    n := 0\n    #(1) do: [:e | n := n + e]\n    b := [n := 1]\n    b",
+            "is assigned in a block",
+        ),
+    ] {
+        let defs = protocol_defs(&format!("Protocol define: Broken\n  {provision}\n"));
+        let user = if needle == "sealed" {
+            "Object subclass: Base\n  sealed greet => 1\n\nBase subclass: Alpha\n  \
+             uses: Broken overriding: #(#greet)\n"
+        } else {
+            "Object subclass: Alpha\n  uses: Broken\n"
+        };
+        let diagnostics = analyse_user(user, &defs);
+        let found = diagnostics
+            .iter()
+            .find(|d| d.message.contains(needle))
+            .unwrap_or_else(|| panic!("no `{needle}` in {diagnostics:?}"));
+        let origin = found.provision.as_ref();
+        assert_eq!(
+            origin.map(|origin| origin.protocol.as_str()),
+            Some("Broken"),
+            "{found:?}"
+        );
+    }
+}

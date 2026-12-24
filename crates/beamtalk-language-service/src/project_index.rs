@@ -756,6 +756,20 @@ impl ProjectIndex {
         }
     }
 
+    /// The file declaring the provision-bearing protocol `name` of `package`
+    /// (`None` for the project's own), the first by path.
+    #[must_use]
+    pub fn protocol_file(&self, name: &str, package: Option<&str>) -> Option<&Utf8PathBuf> {
+        self.file_protocol_defs
+            .iter()
+            .filter(|(_, defs)| {
+                defs.iter()
+                    .any(|def| def.name.name == name && def.package.as_deref() == package)
+            })
+            .map(|(file, _)| file)
+            .min()
+    }
+
     /// Records which bare protocol names `module`'s classes `uses:` (BT-3591)
     /// — the input side of the protocol → users edge — and rebuilds the
     /// reverse [`Self::protocol_users`] index. Call whenever `file` is

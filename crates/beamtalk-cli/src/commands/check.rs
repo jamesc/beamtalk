@@ -193,10 +193,12 @@ pub fn run_check(env: &Env, path: &str, options: &beamtalk_core::CompilerOptions
         ..
     } = sink;
 
-    check_ctx
+    let repeated = check_ctx
         .provision_sink
         .flush(check_ctx.hierarchy.package.protocol_sources(), options);
 
+    let mut all_check_diags = all_check_diags;
+    crate::diagnostic::remove_repeated_provisions(&mut all_check_diags, &repeated);
     let all_check_diags = crate::diagnostic::dedupe_provision_diagnostics(all_check_diags);
     let diagnostic_summary = beamtalk_core::source_analysis::DiagnosticSummary::from_diagnostics(
         &all_check_diags,
