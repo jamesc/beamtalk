@@ -211,6 +211,7 @@ fn unused_destructured_names_raise_no_erlc_warning() {
         "#[_a, _b] := #[1, 2]",
         "#(_a, ..._rest) := #(1, 2)",
         "#{#a => _a} := self dict",
+        "#{\"a\" => _a} := self dict",
     ];
     for (i, statement) in statements.iter().enumerate() {
         for (kind, parent) in ["Actor", "Object"].iter().enumerate() {
