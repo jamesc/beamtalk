@@ -35,12 +35,35 @@ a_child_that_reads_gets_all_of_it_test() ->
     end).
 
 %% The node's own halt would wait for that output for ever.
+%% The first child must not read before `pending/0` has seen its output: with nothing
+%% pending, `drained` is the right answer. So it waits on a FIFO until the new output,
+%% to a second child that never reads, is queued.
 a_child_with_new_output_after_the_wait_is_stuck_test() ->
-    with_child("head -c 1000001 >/dev/null; exec sleep 60", fun(Port) ->
-        Pending = beamtalk_node_halt:pending(),
-        true = port_command(Port, ?OUTPUT),
-        ?assertEqual(stuck, beamtalk_node_halt:await_children(Pending, 4000))
-    end).
+    case os:type() of
+        {win32, _} -> ok;
+        _ -> new_output_after_the_wait()
+    end.
+
+new_output_after_the_wait() ->
+    Dir = beamtalk_test_fs:tmp_dir("node_halt"),
+    Gate = filename:join(Dir, "read"),
+    Gated = "read line <'" ++ Gate ++ "'; head -c 1000001 >/dev/null; exec sleep 60",
+    try
+        "" = os:cmd("mkfifo '" ++ Gate ++ "'"),
+        with_child(Gated, fun(Port) ->
+            Pending = beamtalk_node_halt:pending(),
+            ?assert(maps:is_key(Port, Pending)),
+            with_child("read line; exec sleep 60", fun(_) ->
+                %% Blocks until the first child has the FIFO open.
+                "" = os:cmd("echo go >'" ++ Gate ++ "'"),
+                ?assertEqual(stuck, beamtalk_node_halt:await_children(Pending, 4000)),
+                %% `stuck` for the new output, not because the first never drained.
+                ?assertEqual({queue_size, 0}, erlang:port_info(Port, queue_size))
+            end)
+        end)
+    after
+        beamtalk_test_fs:rm_rf(Dir)
+    end.
 
 %% Whichever port comes first, a child that reads gets all of it.
 a_slow_child_beside_a_stuck_one_gets_all_of_it_test_() ->
