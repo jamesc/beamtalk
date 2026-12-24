@@ -8049,8 +8049,8 @@ one: load a file that defines `Counter` after `Counter renameTo: #Accumulator`, 
 two classes, each with its own methods, actors and unsaved edits. This is so in either order,
 after a flush and after a restart. Two things made before the rename still go by the old name:
 
-- a value (an instance of a `Value` class) holds the name of its class, so it does not
-  understand the renamed class's messages, and once there is a new `Counter` it is one;
+- a value (an instance of a `Value` class) holds the name of its class: what it answers is not
+  defined until there is a new `Counter`, and then it is one;
 - an actor goes on running, belongs to the renamed class and is removed and updated with it,
   but a reference to it from before the rename answers the old name to `class`.
 

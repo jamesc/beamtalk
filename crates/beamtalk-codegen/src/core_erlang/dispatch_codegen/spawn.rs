@@ -366,8 +366,8 @@ impl CoreErlangGenerator {
     ///
     /// The spawn itself stays in the caller (a dynamic `class_send` would
     /// start it inside the class `gen_server`, and has no monitored-spawn
-    /// clause). A package-qualified reference (`json@Counter spawn`) names
-    /// its module explicitly and keeps it.
+    /// clause). A package-qualified reference (`json@Counter spawn`) to a
+    /// shadowed name says which of the classes it means, and keeps the module.
     ///
     /// BT-4443: an unqualified reference to a class the compiler knows is
     /// not spawnable ([`Self::is_known_non_spawnable_class`]) resolves at
@@ -380,12 +380,17 @@ impl CoreErlangGenerator {
     /// actor.
     ///
     /// BT-6614: so does a class whose module is not certain
-    /// ([`Self::is_class_module_uncertain`]).
+    /// ([`Self::is_class_module_uncertain`]), and a package-qualified one
+    /// ([`Self::is_qualified_class_module_uncertain`]).
     fn spawn_module_resolved_at_runtime(&self, class_name: &str, package: Option<&str>) -> bool {
-        package.is_none()
-            && (self.is_shadowed_class(class_name)
-                || self.is_known_non_spawnable_class(class_name)
-                || self.is_class_module_uncertain(class_name))
+        match package {
+            Some(package) => self.is_qualified_class_module_uncertain(package, class_name),
+            None => {
+                self.is_shadowed_class(class_name)
+                    || self.is_known_non_spawnable_class(class_name)
+                    || self.is_class_module_uncertain(class_name)
+            }
+        }
     }
 
     /// Whether the module of `class_name` can be another one when the send
@@ -412,6 +417,41 @@ impl CoreErlangGenerator {
         registry
             .module_for_class(&self.own_package_id(), class_name)
             .is_none_or(|module| !is_usual_module(module.as_str(), class_name))
+    }
+
+    /// [`Self::is_class_module_uncertain`] for `package@class_name`.
+    ///
+    /// An expression at the prompt is in no package, and its index has every
+    /// loaded class under that unit's own key. A miss is a guess there, and in
+    /// a unit of the package itself. In any other unit it is a class of a
+    /// dependency that the index does not cover, whose derived name is right.
+    fn is_qualified_class_module_uncertain(&self, package: &str, class_name: &str) -> bool {
+        let registry = self.class_module_registry();
+        if registry.is_empty()
+            || self.is_shadowed_class(class_name)
+            || self.own_class_module(class_name).is_some()
+            || Self::is_known_stdlib_type(class_name)
+        {
+            return false;
+        }
+        let target = beamtalk_core::semantic_analysis::PackageId::Package(package.to_string());
+        let at_prompt = !self.module_name.starts_with("bt@");
+        let module = registry.module_for_class(&target, class_name).or_else(|| {
+            at_prompt
+                .then(|| registry.module_for_class(&self.own_package_id(), class_name))
+                .flatten()
+        });
+        match module {
+            Some(module) => {
+                let in_package = module
+                    .as_str()
+                    .strip_prefix("bt@")
+                    .and_then(|rest| rest.split_once('@'))
+                    .is_some_and(|(of, _)| of == package);
+                in_package && !is_usual_module(module.as_str(), class_name)
+            }
+            None => at_prompt || self.own_package_id() == target,
+        }
     }
 
     /// See [`Self::spawn_module_resolved_at_runtime`] for when the module is
