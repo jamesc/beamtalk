@@ -11,7 +11,7 @@ Helpers shared by the `Subprocess` and `ReactiveSubprocess` EUnit suites:
 """.
 
 -export([start_writers/3, await_write_reply/0, closed_stdin_cmd/0]).
--export([script/1, with_exec_binary/2, gated_helper/1]).
+-export([script/1, with_exec_binary/2, gated_helper/1, await_deaf/1]).
 -export([program_recording_pids/1, recorded_pids/1, os_alive/1]).
 
 -doc """
@@ -43,6 +43,23 @@ stays up until killed (Unix only).
 -spec closed_stdin_cmd() -> {binary(), [binary()]}.
 closed_stdin_cmd() ->
     {<<"/bin/sh">>, [<<"-c">>, <<"exec 0<&-; echo closed; exec sleep 60">>]}.
+
+-doc """
+Wait until a program that closes its stdin and then creates the file `Flag` has
+done so, and nobody else holds the read end of that pipe: from then on a write to
+its port fails with `epipe`.
+
+`Flag` alone is not enough. OTP's `erl_child_setup` lets the program run before it
+closes its own copy of the pipe, and a write in between is lost without an error.
+It starts one program at a time, so once a later one has run, the copy is closed.
+""".
+-spec await_deaf(file:filename()) -> ok.
+await_deaf(Flag) ->
+    beamtalk_test_wait:until(fun() -> filelib:is_regular(Flag) end),
+    Later = open_port({spawn_executable, "/bin/sh"}, [{args, ["-c", ":"]}, exit_status]),
+    receive
+        {Later, {exit_status, 0}} -> ok
+    end.
 
 -doc "Write an executable shell script with `Body` to a new temporary directory.".
 -spec script(iodata()) -> file:filename().
