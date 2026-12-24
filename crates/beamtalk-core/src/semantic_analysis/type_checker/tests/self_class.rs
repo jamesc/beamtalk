@@ -4,7 +4,7 @@
 //! Metaclass-aware type inference — Slice 1 (ADR 0083).
 //!
 //! Covers `InferredType::Meta` representation, `Self class` / `X class`
-//! resolution, type-driven class-side routing, `new`/`basicNew` on a metatype,
+//! resolution, type-driven class-side routing, `new` on a metatype,
 //! and the safety/negative cases that the precision increase must NOT regress
 //! (abstract-class guard, genuinely-unknown reflection class objects, tower
 //! subtyping, and no false-positive diagnostics on class values flowing through
@@ -146,21 +146,20 @@ fn instance_class_new_infers_the_instance_class() {
     );
 }
 
+/// `basicNew` names an intrinsic that `Value`'s constructor is made of. No class
+/// answers it, so a send of it is a mistake (BT-7046).
 #[test]
-fn metatype_basic_new_infers_the_instance_class() {
-    // `basicNew` on a concrete-class metatype also yields an instance.
-    let hierarchy = ClassHierarchy::with_builtins();
-    let send = msg_send(
-        var("self"),
-        MessageSelector::Unary("basicNew".into()),
-        vec![],
-    );
-    let ty = infer_with_self_meta(&send, "Integer", &hierarchy);
-    assert_eq!(
-        ty.as_known().map(EcoString::as_str),
-        Some("Integer"),
-        "`self basicNew` on Meta{{Integer}} should infer Integer; got {ty:?}"
-    );
+fn basic_new_is_not_understood() {
+    for receiver in ["Object", "Value"] {
+        let messages = dnu_diags(&format!(
+            "typed {receiver} subclass: Tag\n  class make -> Tag => self basicNew\n"
+        ));
+        assert_eq!(
+            messages,
+            ["Tag class does not understand 'basicNew'"],
+            "{receiver}"
+        );
+    }
 }
 
 // ---------------------------------------------------------------------------

@@ -1,0 +1,15 @@
+// Copyright 2026 James Casey
+// SPDX-License-Identifier: Apache-2.0
+
+/// Instance methods with the selectors of the constructors (BT-7046). An actor's
+/// methods are no functions of its module, so a unary `new` is one too.
+Actor subclass: Bt7046Actor
+  state: x :: Integer = 0
+
+  new -> Integer => self.x
+
+  new: n :: Integer -> Integer => self.x + n
+
+  spawn -> Integer => self.x
+
+  spawnWith: n :: Integer -> Integer => self.x * n

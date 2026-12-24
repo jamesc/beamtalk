@@ -23,7 +23,7 @@ use beamtalk_cerl_doc::leaf::{atom, fname};
 use beamtalk_cerl_doc::{Document, leaf};
 // The predefined function's name. Semantic analysis rejects a Beamtalk
 // selector that would compile to a second `module_info/1`
-// (`check_reserved_module_info`), so the name is shared from there.
+// (`check_reserved_module_functions`), so the name is shared from there.
 use beamtalk_core::semantic_analysis::validators::MODULE_INFO_FUNCTION as MODULE_INFO;
 
 /// Builds a complete Core Erlang module:

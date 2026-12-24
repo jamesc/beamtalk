@@ -1,0 +1,29 @@
+// Copyright 2026 James Casey
+// SPDX-License-Identifier: Apache-2.0
+
+/// BT-7046: an instance method with the selector of a constructor leaves the
+/// constructor of its class alone. (A unary `new` of a value class is refused:
+/// `reserved_name_validators.rs`.)
+TestCase subclass: ConstructorNamedInstanceMethodTest
+
+  testAValueClassKeepsItsConstructors =>
+    self assert: Bt7046Point new x equals: 0
+    self assert: (Bt7046Point new: #{#x => 5}) x equals: 5
+    self assert: (Bt7046Point x: 6) x equals: 6
+
+  testAValueAnswersItsOwnMethods =>
+    point := Bt7046Point new: #{#x => 5}
+    self assert: (point new: 2) equals: 7
+    self assert: point spawn equals: 5
+    self assert: (point spawnWith: 2) equals: 10
+
+  testAClassSideNewWithIsNotReplaced =>
+    self assert: (Bt7046Reversing new: #(1, 2)) equals: #(2, 1)
+
+  testAnActorAnswersItsOwnMethods =>
+    actor := Bt7046Actor spawnWith: #{#x => 5}
+    self assert: actor new equals: 5
+    self assert: (actor new: 2) equals: 7
+    self assert: actor spawn equals: 5
+    self assert: (actor spawnWith: 2) equals: 10
+    actor stop

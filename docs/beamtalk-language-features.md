@@ -2814,7 +2814,7 @@ klass instanceCount         // resolves class-side method
 
 // Metatype subtyping: `C class <: Class <: Behaviour <: Object`, so a class
 // value satisfies `:: Class` / `:: Behaviour` parameters and `List(Behaviour)`
-// FFI returns. `new` / `basicNew` on a *concrete* class metatype infers an
+// FFI returns. `new` on a *concrete* class metatype infers an
 // instance of that class; on an *abstract* class (e.g. `Collection`,
 // `Behaviour`) it stays Dynamic — instantiating an abstract class is an error.
 
@@ -2824,7 +2824,7 @@ klass instanceCount         // resolves class-side method
 // open-world rules included). Sends resolve against `P`'s `class`
 // requirements (typed from their declared signatures), then the class-object
 // protocol every class answers (`name`, `printString`, `respondsTo:`, …).
-// `new` / `basicNew` infer `P` unless `P` declares `class new`. A value that
+// `new` infers `P` unless `P` declares `class new`. A value that
 // *is* a protocol object is typed `:: Protocol`. See Class Method Requirements.
 field: transport :: Transport class = TCPTransport
 // `self.transport send: s data: d` is checked against `Transport`'s
