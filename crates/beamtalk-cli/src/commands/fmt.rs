@@ -34,6 +34,7 @@ use beamtalk_core::compilation::format_settings::read_line_length_for_root;
 use beamtalk_core::source_analysis::{Severity, lex_with_eof, parse};
 use beamtalk_core::unparse::{FormatError, LineLength, format_source, with_line_length};
 use beamtalk_package::lint_pipeline::{collect_native_erl_files, find_package_root};
+use beamtalk_project::package::try_canonicalize;
 use camino::Utf8PathBuf;
 use miette::{IntoDiagnostic, Result};
 use similar::TextDiff;
@@ -49,6 +50,8 @@ struct CollectedFiles {
 fn collect_fmt_files(paths: &[String]) -> Result<CollectedFiles> {
     let mut seen = HashSet::new();
     let mut bt_files = Vec::new();
+    // By canonical path: a package's own native files are spelled that way, those
+    // of the packages below a directory as the argument is.
     let mut erl_seen = HashSet::new();
     let mut erl_files = Vec::new();
     let mut project_root = None;
@@ -64,7 +67,7 @@ fn collect_fmt_files(paths: &[String]) -> Result<CollectedFiles> {
                     }
                 }
                 Some("erl") => {
-                    if erl_seen.insert(source_path.clone()) {
+                    if erl_seen.insert(try_canonicalize(source_path.as_std_path())) {
                         erl_files.push(source_path);
                     }
                 }
@@ -86,7 +89,7 @@ fn collect_fmt_files(paths: &[String]) -> Result<CollectedFiles> {
             match collect_native_erl_files(&source_path, &root) {
                 Ok(files) => {
                     for file in files {
-                        if erl_seen.insert(file.clone()) {
+                        if erl_seen.insert(try_canonicalize(file.as_std_path())) {
                             erl_files.push(file);
                         }
                     }
@@ -521,6 +524,10 @@ mod tests {
         let collected = collect_fmt_files(&[root.to_string()]).unwrap();
         assert_eq!(collected.erl_files, std::slice::from_ref(&erl));
         assert_eq!(collected.project_root, None);
+
+        // Reached as a nested package and by itself, the file counts once.
+        let twice = [root.join("bench/../bench").to_string(), node.to_string()];
+        assert_eq!(collect_fmt_files(&twice).unwrap().erl_files.len(), 1);
 
         std::fs::write(root.join("beamtalk.toml"), "[package]\nname = \"outer\"\n").unwrap();
         let collected = collect_fmt_files(&[root.to_string()]).unwrap();
