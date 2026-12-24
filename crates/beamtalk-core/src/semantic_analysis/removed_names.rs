@@ -10,7 +10,7 @@
 //! with a removed name is never reported. The runtime shows the same text in its
 //! `does_not_understand` and `class_not_found` errors: `beamtalk build-stdlib`
 //! generates `beamtalk_removed_names.hrl` from this module
-//! ([`erlang_header`]), and `just check-generated-builtins` fails when that file
+//! ([`erlang_header`]), and `just verify-generated-builtins` fails when that file
 //! is stale.
 //!
 //! An entry can go a few releases after its `version`.
