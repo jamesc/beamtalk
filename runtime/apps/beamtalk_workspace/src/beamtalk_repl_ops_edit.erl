@@ -70,7 +70,9 @@ Term-returning handler for the editing ops.
   `save-method` answered for the source the edit started from, `"none"` for a
   method that is new. When the running method has another version, nothing is
   installed and the error is `stale_edit` (ADR 0169). Without it the save
-  replaces whatever runs.
+  replaces whatever runs. A `source` with a `base_version` is the whole method: a `///`
+  comment or an `@expect` that it leaves out is deleted. Without a `base_version` it
+  is kept (BT-7103).
 * `save-class` (`source`, `path`; optional `author`, `author_kind` as for
   `save-method`) → `{value, #{<<"path">> => _}}`, plus `<<"warnings">>` when the
   compiler has warnings, or the ChangeLog entry could not be recorded.
@@ -577,10 +579,16 @@ save_method(Class, Selector, Source, Side, Params) ->
             %% as a warning (BT-5084), not raised: collect it and return it, as
             %% `save-class` does, so the caller learns `flush` will not write it. The
             %% compiler's warnings of the method come the same way.
+            Text =
+                case BaseVersion of
+                    any -> Source;
+                    %% Edited from the whole text of the method.
+                    _ -> {whole, Source}
+                end,
             {Result, Warnings} = beamtalk_refactor_support:collect_changelog_warnings(fun() ->
                 save_from_version(BaseVersion, Class, Selector, Side, fun() ->
                     beamtalk_repl_eval:compile_method(
-                        Class, Selector, Source, durable, Author, AuthorKind, Side
+                        Class, Selector, Text, durable, Author, AuthorKind, Side
                     )
                 end)
             end),

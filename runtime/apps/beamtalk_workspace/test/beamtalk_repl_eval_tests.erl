@@ -2281,11 +2281,11 @@ compile_method_protocol_bare_body() ->
     %% `complete_method_source'), and a full definition must pass through.
     ?assertEqual(
         {ok, <<"provide => 1">>},
-        beamtalk_compiler:complete_method_source(<<"1">>, <<"provide">>)
+        beamtalk_compiler:complete_method_source(<<"1">>, <<"provide">>, undefined)
     ),
     ?assertEqual(
         {ok, <<"provide => 1">>},
-        beamtalk_compiler:complete_method_source(<<"provide => 1">>, <<"provide">>)
+        beamtalk_compiler:complete_method_source(<<"provide => 1">>, <<"provide">>, undefined)
     ).
 
 compile_method_invalid_body() ->

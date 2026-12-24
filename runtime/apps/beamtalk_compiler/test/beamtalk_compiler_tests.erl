@@ -583,7 +583,8 @@ assert_command_recognized(<<"reindent_method_source">>) ->
     ?assertMatch({ok, _}, beamtalk_compiler:reindent_method_source(<<"greet => 42">>, <<"  ">>));
 assert_command_recognized(<<"complete_method_source">>) ->
     ?assertEqual(
-        {ok, <<"greet => 42">>}, beamtalk_compiler:complete_method_source(<<"42">>, <<"greet">>)
+        {ok, <<"greet => 42">>},
+        beamtalk_compiler:complete_method_source(<<"42">>, <<"greet">>, undefined)
     );
 assert_command_recognized(<<"resolve_class_span">>) ->
     ?assertMatch(

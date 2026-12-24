@@ -371,6 +371,7 @@ fn drop_cascaded_errors(diagnostics: Vec<Diagnostic>) -> Vec<Diagnostic> {
 /// - The last token is a keyword (`at:`), binary operator (`+`), assignment
 ///   (`:=`), cascade (`;`), return (`^`), or pipeline (`|>`) — all of which
 ///   expect a following expression
+/// - There is only a `///` comment, which belongs to the definition after it
 ///
 /// Extra closing delimiters (e.g., `]` alone) are treated as complete so
 /// the evaluator can report the syntax error rather than waiting forever.
@@ -399,8 +400,8 @@ enum InputScan {
     /// mid-expression: only more input can finish it.
     Incomplete,
     /// Balanced and not mid-expression, but kept incomplete only by a class
-    /// definition without methods or a protocol definition: a blank line
-    /// submits it.
+    /// definition without methods, a protocol definition or a `///` comment with
+    /// nothing after it: a blank line submits it.
     IncompleteUntilBlankLine,
 }
 
@@ -410,6 +411,16 @@ fn scan_input(source: &str) -> InputScan {
     }
 
     let tokens = lex_with_eof(source);
+
+    // Only a `///` comment so far: it belongs to the definition that follows (BT-7103).
+    if let [only] = tokens.as_slice()
+        && only
+            .leading_trivia()
+            .iter()
+            .any(super::Trivia::is_doc_comment)
+    {
+        return InputScan::IncompleteUntilBlankLine;
+    }
 
     let mut bracket_depth: i32 = 0; // [ ]
     let mut paren_depth: i32 = 0; // ( )

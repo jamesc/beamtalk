@@ -70,7 +70,7 @@ to avoid temp files on disk.
     reindent_method_source/2,
     reindent_method_source/3,
     reshape_method_source/3,
-    complete_method_source/2,
+    complete_method_source/3,
     find_selector_send_spans/3,
     find_class_reference_spans/2,
     find_declaration_uses/4,
@@ -306,8 +306,10 @@ method body (comments and all — no `Class >>` prefix). The method is parsed
 standalone and merged into the class, so the stored source round-trips exactly.
 
 Options: `#{is_class_method => boolean(), stdlib_mode => boolean(),
-module_name => binary(), source_path => binary(),
-class_superclass_index => map(), class_module_index => map()}`.
+module_name => binary(), source_path => binary(), whole_method => boolean(),
+class_superclass_index => map(), class_module_index => map()}`. Without
+`whole_method`, a `///` comment or `@expect` that `MethodSource` does not have is kept
+from the method it replaces (BT-7103).
 
 Returns `{ok, #{core_erlang, module_name, classes, selector, is_class_method,
 method_source, merged_class_source, warnings}}' or `{error, Diagnostics}'.
@@ -1006,14 +1008,14 @@ parse_errors(Source) ->
 
 -doc """
 The complete method definition for `Source' patching `Selector' (BT-4911) —
-see `beamtalk_compiler_port:complete_method_source/3'. Returns `{ok, Source}'
+see `beamtalk_compiler_port:complete_method_source/4'. Returns `{ok, Source}'
 or `{error, Reason, Message}' on transport failure or a missing method header.
 """.
--spec complete_method_source(binary(), binary()) ->
+-spec complete_method_source(binary(), binary(), {binary(), boolean()} | undefined) ->
     {ok, binary()} | {error, atom(), binary()}.
-complete_method_source(Source, Selector) ->
+complete_method_source(Source, Selector, Standing) ->
     safe_call(
-        {port_call, complete_method_source, [Source, Selector]},
+        {port_call, complete_method_source, [Source, Selector, Standing]},
         ?CALL_TIMEOUT_MS,
         ?SPAN_DOWN,
         ?SPAN_TIMEOUT
@@ -1707,7 +1709,9 @@ do_compile_method(Port, ClassSource, MethodSource, Options) ->
         stdlib_mode => maps:get(stdlib_mode, Options, false)
     },
     RequestFinal = beamtalk_compiler_port:add_compile_options(
-        put_defined_opts(Request0, Options, [class_name, module_name, source_path, selector]),
+        put_defined_opts(Request0, Options, [
+            class_name, module_name, source_path, selector, whole_method
+        ]),
         Options
     ),
     beamtalk_compiler_port:port_roundtrip(

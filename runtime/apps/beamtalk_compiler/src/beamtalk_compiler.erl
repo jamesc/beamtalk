@@ -55,7 +55,7 @@ All functions delegate to `beamtalk_compiler_server' (port backend).
     reindent_method_source/2,
     reindent_method_source/3,
     reshape_method_source/3,
-    complete_method_source/2,
+    complete_method_source/3,
     find_selector_send_spans/3,
     find_class_reference_spans/2,
     find_declaration_uses/4,
@@ -795,9 +795,10 @@ The complete method definition for `Source' patching `Selector' (BT-4911).
 
 A full definition comes back unchanged; a bare method body gets the
 `Selector => ' header synthesised in front of it (after any leading comments).
+See `beamtalk_compiler_port:complete_method_source/4' for `Standing'.
 Returns `{ok, Source}' or `{error, Reason, Message}'.
 """.
--spec complete_method_source(binary(), binary()) ->
+-spec complete_method_source(binary(), binary(), {binary(), boolean()} | undefined) ->
     {ok, binary()} | {error, atom(), binary()}.
-complete_method_source(Source, Selector) ->
-    beamtalk_compiler_server:complete_method_source(Source, Selector).
+complete_method_source(Source, Selector, Standing) ->
+    beamtalk_compiler_server:complete_method_source(Source, Selector, Standing).
