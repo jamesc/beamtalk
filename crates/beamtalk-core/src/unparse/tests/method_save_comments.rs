@@ -88,6 +88,29 @@ fn comments_around_an_expect_are_kept() {
             unparse_module(&module).trim_end().replace("C\n\n", "C\n"),
             format!("Actor subclass: C\n  // a\n  // b\n  // c\n  @expect type\n  {declaration}"),
         );
+        let formatted = format_source(&source).unwrap_or_else(|error| panic!("{source}{error}"));
+        assert!(formatted.contains("  // b\n"), "{formatted}");
+    }
+}
+
+/// `format_source` checks that what it prints is the same program, so an `@expect` that
+/// ends a body stays in that body when it is printed behind the header.
+#[test]
+fn an_expect_that_ends_a_body_is_formatted_as_part_of_it() {
+    for source in [
+        "C >> one =>\n  @expect type\n\nC >> two => 2\n",
+        "C >> one => @expect type.\nC >> two => 2\n",
+        "Object subclass: C\n\n  one =>\n    self two\n    @expect type\n\nC >> two => 2\n",
+        "@expect type /// why\nC >> two => 2\n",
+    ] {
+        let formatted = format_source(source).unwrap_or_else(|error| panic!("{source}{error}"));
+        let (module, _) = parse(lex_with_eof(&formatted));
+        let two = module.method_definitions.last().unwrap();
+        assert_eq!(
+            two.method.expect.is_some(),
+            source.starts_with('@'),
+            "{formatted}"
+        );
     }
 }
 

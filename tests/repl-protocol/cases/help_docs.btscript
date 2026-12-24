@@ -127,3 +127,12 @@ HelpTestWidget class compile: #create: source: "/// Another text.\ncreate: aName
 
 :help HelpTestWidget class create:
 // => "== HelpTestWidget >> create: ==_  create: aName :: String -> HelpTestWidget__Another text."
+
+// An `@expect` between the comment and the method, each typed on a line of its own.
+/// A third text.
+@expect unused
+HelpTestWidget class >> create: aName :: String -> HelpTestWidget => self error: aName
+// => _
+
+:help HelpTestWidget class create:
+// => "== HelpTestWidget >> create: ==_  create: aName :: String -> HelpTestWidget__A third text."

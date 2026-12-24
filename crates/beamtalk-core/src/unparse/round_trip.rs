@@ -22,7 +22,7 @@
 use std::fmt::Write as _;
 
 use crate::ast::Module;
-use crate::source_analysis::{Severity, TokenKind, Trivia, lex_with_eof, parse};
+use crate::source_analysis::{Severity, Token, TokenKind, Trivia, lex_with_eof, parse};
 
 /// Why [`super::format_source`] refused to produce output.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -251,10 +251,8 @@ fn first_difference(before: &str, after: &str) -> String {
 pub(crate) fn comment_multiset(source: &str) -> Vec<String> {
     let mut out: Vec<String> = Vec::new();
     for token in lex_with_eof(source) {
-        for trivia in token.leading_trivia().iter().chain(token.trailing_trivia()) {
-            if let Some((marker, text)) = comment_trivia(trivia) {
-                out.push(normalise_comment(marker, text));
-            }
+        for (marker, text) in token_comments(&token) {
+            out.push(normalise_comment(marker, text));
         }
     }
     out.sort();
@@ -268,10 +266,7 @@ pub(crate) fn comment_multiset(source: &str) -> Vec<String> {
 pub(crate) fn comment_multiset_by_word(source: &str) -> Vec<String> {
     let mut out: Vec<String> = Vec::new();
     for token in lex_with_eof(source) {
-        for trivia in token.leading_trivia().iter().chain(token.trailing_trivia()) {
-            let Some((marker, text)) = comment_trivia(trivia) else {
-                continue;
-            };
+        for (marker, text) in token_comments(&token) {
             let body = text.strip_prefix("///").unwrap_or(text);
             if marker == "///" && !body.trim().is_empty() {
                 out.extend(body.split_whitespace().map(|word| format!("///{word}")));
@@ -293,29 +288,43 @@ pub(crate) fn comment_multiset_by_word(source: &str) -> Vec<String> {
 pub(crate) fn doc_word_blocks(source: &str) -> Vec<Vec<String>> {
     let mut blocks: Vec<Vec<String>> = Vec::new();
     for token in lex_with_eof(source) {
-        for trivia_list in [token.leading_trivia(), token.trailing_trivia()] {
-            let mut block: Vec<String> = Vec::new();
-            for trivia in trivia_list {
-                match comment_trivia(trivia) {
-                    Some(("///", text)) => {
-                        let body = text.strip_prefix("///").unwrap_or(text);
-                        if body.trim().is_empty() {
-                            block.push("///".to_string());
-                        } else {
-                            block.extend(body.split_whitespace().map(|w| format!("///{w}")));
-                        }
-                    }
-                    Some(_) if !block.is_empty() => blocks.push(std::mem::take(&mut block)),
-                    Some(_) | None => {}
+        let mut block: Vec<String> = Vec::new();
+        for (marker, text) in token_comments(&token) {
+            if marker == "///" {
+                let body = text.strip_prefix("///").unwrap_or(text);
+                if body.trim().is_empty() {
+                    block.push("///".to_string());
+                } else {
+                    block.extend(body.split_whitespace().map(|w| format!("///{w}")));
                 }
+            } else if !block.is_empty() {
+                blocks.push(std::mem::take(&mut block));
             }
-            if !block.is_empty() {
-                blocks.push(block);
-            }
+        }
+        if !block.is_empty() {
+            blocks.push(block);
         }
     }
     blocks.sort();
     blocks
+}
+
+/// The comments around `token`, leading ones first, as [`comment_trivia`] and
+/// [`trailing_comment_trivia`] give them.
+fn token_comments(token: &Token) -> impl Iterator<Item = (&'static str, &str)> {
+    let leading = token.leading_trivia().iter().filter_map(comment_trivia);
+    let trailing = token.trailing_trivia().iter();
+    leading.chain(trailing.filter_map(trailing_comment_trivia))
+}
+
+/// [`comment_trivia`] for a comment that follows code on its line. A `///` there
+/// documents nothing, so it counts as the `//` that the parser makes of it at the end
+/// of an `@expect` line.
+fn trailing_comment_trivia(trivia: &Trivia) -> Option<(&'static str, &str)> {
+    comment_trivia(trivia).map(|(marker, text)| match marker {
+        "///" => ("//", &text[1..]),
+        _ => (marker, text),
+    })
 }
 
 /// A comment trivia's marker and raw text; `None` for whitespace.
@@ -345,8 +354,8 @@ fn located_comments(source: &str) -> Vec<(usize, String)> {
     // whole file is scanned for newlines once.
     let mut counted_to = 0usize;
     let mut line = 1usize;
-    let mut locate = |cursor: &mut usize, limit: usize, trivia: &Trivia| {
-        let Some((marker, text)) = comment_trivia(trivia) else {
+    let mut locate = |cursor: &mut usize, limit: usize, comment: Option<(&str, &str)>| {
+        let Some((marker, text)) = comment else {
             return;
         };
         let limit = limit.max(*cursor).min(source.len());
@@ -366,14 +375,14 @@ fn located_comments(source: &str) -> Vec<(usize, String)> {
     for (i, token) in tokens.iter().enumerate() {
         let span = token.span();
         for trivia in token.leading_trivia() {
-            locate(&mut cursor, span.start() as usize, trivia);
+            locate(&mut cursor, span.start() as usize, comment_trivia(trivia));
         }
         cursor = cursor.max(span.end() as usize);
         let next_start = tokens
             .get(i + 1)
             .map_or(source.len(), |next| next.span().start() as usize);
         for trivia in token.trailing_trivia() {
-            locate(&mut cursor, next_start, trivia);
+            locate(&mut cursor, next_start, trailing_comment_trivia(trivia));
         }
     }
     out
