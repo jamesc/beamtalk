@@ -1447,8 +1447,8 @@ doc-comment rendering regresses, check those three suites in that order.
 `just test-learn` runs every ` ```beamtalk ` block of the learning guide
 (`docs/learning/`) and of the published reference pages: `docs/beamtalk-language-features.md`,
 `beamtalk-tooling.md`, `beamtalk-agent-native-development.md`, `beamtalk-native-erlang.md`,
-`beamtalk-syntax-rationale.md`, `known-limitations.md`, `beamtalk-packages.md` and the
-repository `README.md` (BT-6175). It is `beamtalk test-docs` over those pages, and CI's
+`beamtalk-syntax-rationale.md`, `known-limitations.md`, `beamtalk-packages.md`, `beamtalk-upgrading.md`
+and the repository `README.md` (BT-6175). It is `beamtalk test-docs` over those pages, and CI's
 `test-integration-b` runs it as `just run-test-learn` when the `learn` path gate matches: a change
 to one of those pages, `docs/learning/`, the compiler crates, the runtime or `stdlib/`.
 

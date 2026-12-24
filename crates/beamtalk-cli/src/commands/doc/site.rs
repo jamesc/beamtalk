@@ -1154,6 +1154,10 @@ fn landing_card_meta(output_file: &str) -> (&'static str, &'static str) {
             "",
             "Install the Beamtalk toolchain on Linux, macOS, or Windows and set up the VS Code extension.",
         ),
+        "upgrading.html" => (
+            "⬆️",
+            "Move a project from the previous release to this one: the steps, and what to change.",
+        ),
         "language-features.html" => (
             "🔤",
             "Syntax, semantics, and worked examples for the message-based programming model.",
