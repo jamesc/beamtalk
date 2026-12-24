@@ -291,7 +291,6 @@ const HAND_WRITTEN: &[&str] = &[
 /// identifier) and must not contain [`TEMP_MARKER`].
 const HAND_WRITTEN_CAPITALIZED: &[&str] = &[
     "AccList",
-    "AckState",
     "Answer",
     "ArErr",
     "Args",
@@ -370,6 +369,7 @@ const HAND_WRITTEN_CAPITALIZED: &[&str] = &[
     "InitArgs",
     "InitCleanState",
     "InitNewState",
+    "InitStop",
     "IsSlotSelector",
     "IvaErr",
     "IvaName",
@@ -403,7 +403,6 @@ const HAND_WRITTEN_CAPITALIZED: &[&str] = &[
     "PerfResult",
     "PerfSel",
     "Pid",
-    "Policy",
     "PropCtx",
     "PsClass",
     "PsStr",
@@ -432,7 +431,6 @@ const HAND_WRITTEN_CAPITALIZED: &[&str] = &[
     "SlotArg",
     "SlotValue",
     "SpawnErr",
-    "Spec",
     "Stacktrace",
     "State",
     "StateAcc",

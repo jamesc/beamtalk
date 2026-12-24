@@ -233,8 +233,7 @@ run_one(Owner, Module, Self, State) ->
             throw:Nlr when ?IS_NLR(Nlr) ->
                 {error, Nlr, State};
             Type:Reason:Stack ->
-                {error, {Type, Reason, beamtalk_exception_handler:capture_stacktrace(Stack)},
-                    State}
+                {error, {Type, Reason, beamtalk_exception_handler:capture_stacktrace(Stack)}, State}
         end,
     ok = beamtalk_actor_state:uninstall(Old),
     _ = erase(?BT_CALL_STACK_KEY),
@@ -251,8 +250,6 @@ send_initialize(Owner, undefined, Self, State) ->
             %% A runtime fun gets no state: what it changed through sends to `self` is
             %% in the installed state.
             {reply, Result, beamtalk_actor_state:take()};
-        {error, _, _} = Error ->
-            Error;
         {error, Error} ->
             {error, Error, State}
     end;

@@ -1608,6 +1608,7 @@ meta_fast_path_reflection_test_() ->
             %% and is registered nowhere (ADR 0150: stop_class_actors scans).
             Parent = self(),
             ActorPid = spawn(fun() ->
+                %% White-box: fakes the `'$beamtalk_actor'` process-dictionary marker of an actor.
                 erlang:put('$beamtalk_actor', ClassName),
                 Parent ! {ready, self()},
                 %% sleep: bounds the fake actor's life if the test dies before sending stop
