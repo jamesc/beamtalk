@@ -754,7 +754,8 @@ main(_) ->
 %% The archive paths of the modules that a start of the runtime loads and that the
 %% bootstrap calls. Erlang names those it cannot load together: the classes, which
 %% have an `on_load`. A module that two applications have is left out as well, so that
-%% Erlang picks one of them as it always does.
+%% Erlang picks one of them as it always does, and so is one that Erlang/OTP has loaded
+%% from its own directories, which it never replaces.
 start_modules(BootBeam, Entries) ->
     ok = code:add_pathsa(lists:usort([filename:dirname(Source) || {_, Source} <- Entries])),
     {module, Boot} = code:load_abs(filename:rootname(BootBeam)),
@@ -769,7 +770,8 @@ start_modules(BootBeam, Entries) ->
                code:is_loaded(Module) =/= false],
     Names = [Module || {Module, _, _} <- Used],
     Twice = Names -- lists:usort(Names),
-    Once = [Entry || {Module, _, _} = Entry <- Used, not lists:member(Module, Twice)],
+    Once = [Entry || {Module, _, _} = Entry <- Used,
+                     not lists:member(Module, Twice), not code:is_sticky(Module)],
     Alone = case code:prepare_loading(Once) of
         {ok, _} -> [];
         {error, Errors} -> [Module || {Module, on_load_not_allowed} <- Errors]

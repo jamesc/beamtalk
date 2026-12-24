@@ -233,6 +233,11 @@ fn escript_bundles_registry_git_and_native_dependencies_bt_6911() {
                 "bar/src/bar.erl",
                 "-module(bar).\n-export([text/0]).\ntext() -> <<\"included\">>.\n",
             ),
+            // Erlang keeps its own `erl_signal_handler`, also when a dependency brings one.
+            (
+                "bar/src/erl_signal_handler.erl",
+                "-module(erl_signal_handler).\n-export([text/0]).\ntext() -> unused.\n",
+            ),
         ],
     );
     let bar = git_repo(&dir("bar"));
