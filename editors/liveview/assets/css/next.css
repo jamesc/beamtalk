@@ -249,7 +249,7 @@ a.slot:hover { background: var(--side); }
 .log { margin-top: 14px; padding: 12px 0; border-top: 1px solid var(--line); white-space: pre-wrap; overflow-wrap: anywhere; }
 .outcome { display: flex; flex-wrap: wrap; gap: 0 16px; padding: 8px 0; max-height: 30vh; overflow-y: auto; }
 .outcome > * { white-space: pre-wrap; overflow-wrap: anywhere; min-width: 0; }
-.outcome .out { flex-basis: 100%; }
+.outcome .out, .outcome .amber { flex-basis: 100%; }
 
 /* Changes */
 .change { border-top: 1px solid var(--line); padding: 4px 0 10px; }
