@@ -751,7 +751,7 @@ handle_cast(
     %% {eval_result, …} handling (including the connected `Program exit:` /
     %% {script_exit, …} branch) applies unchanged. BT-5418: not under the
     %% evaluation limits. A connected `run` is a program, not an evaluation: its
-    %% entry runs in its class process and may write output for as long as it runs.
+    %% entry may write output for as long as it runs.
     start_eval(fun erlang:spawn_monitor/1, MsgId, SessionId, State, {async, Subscriber}, fun() ->
         beamtalk_repl_eval:do_dispatch(ClassNameBin, SelectorBin, Argv, Subscriber, State)
     end);

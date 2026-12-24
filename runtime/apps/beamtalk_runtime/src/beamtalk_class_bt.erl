@@ -126,7 +126,7 @@ Called during bootstrap (beamtalk_bootstrap) to ensure 'Class' is
 available before stdlib modules load. The 'Class' class:
   - superclass: 'Object' (inherits standard object protocol)
   - module: beamtalk_class_bt (this module)
-  - No instance variables (Class state is managed by the class process)
+  - No instance variables (a class's facts are in its row)
 
 ADR 0032 Phase 0: Wire check registration.
 """.

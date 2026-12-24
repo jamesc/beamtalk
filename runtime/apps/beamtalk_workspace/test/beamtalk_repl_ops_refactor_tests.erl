@@ -80,10 +80,7 @@ setup() ->
 teardown(#{proj_dir := ProjDir, changelog_ws := ChangelogWs}) ->
     lists:foreach(
         fun(ClassName) ->
-            case beamtalk_class_registry:whereis_class(ClassName) of
-                undefined -> ok;
-                Pid -> beamtalk_test_proc:stop(Pid)
-            end
+            beamtalk_test_class:stop(ClassName)
         end,
         fixture_classes()
     ),
@@ -138,7 +135,7 @@ request(Op, Params) ->
     beamtalk_repl_ops:request(Op, Params, self()).
 
 class_object(Name) ->
-    beamtalk_class_registry:class_object_from_pid(beamtalk_class_registry:whereis_class(Name)).
+    beamtalk_class_object:new(Name).
 
 includes(Name, Selector) ->
     beamtalk_behaviour_intrinsics:classIncludesSelector(class_object(Name), Selector).
@@ -277,7 +274,7 @@ selector_is_never_source() ->
             <<"selector">> => <<"greet. Bt5728Gizmo removeFromSystem">>
         })
     ),
-    ?assertNotEqual(undefined, beamtalk_class_registry:whereis_class('Bt5728Gizmo')),
+    ?assert(beamtalk_class_registry:class_exists('Bt5728Gizmo')),
     ?assert(includes('Bt5728Gadget', greet)).
 
 unknown_class() ->
@@ -342,7 +339,7 @@ rename_class_refuses_bad_name() ->
         )
      || Bad <- [<<"Bt5728 Bad">>, <<"Bt5728Bad. Object">>, <<"bt5728lower">>]
     ],
-    ?assertNotEqual(undefined, beamtalk_class_registry:whereis_class('Bt5728Gadget')),
+    ?assert(beamtalk_class_registry:class_exists('Bt5728Gadget')),
     ?assertEqual(Before, beamtalk_workspace_meta:get_class_source(<<"Bt5728Gadget">>)).
 
 %% BT-5728: a new name is checked by its rule before it becomes an
@@ -381,7 +378,7 @@ refused_new_name_creates_no_atom() ->
 %% is refused only by its check: `invalid_argument`, before anything changes,
 %% from the op and from the primitive the op calls.
 sourceless_class_refuses_bad_names() ->
-    {ok, Pid} = beamtalk_class_builder:register(#{
+    {ok, _} = beamtalk_class_builder:register(#{
         className => 'Bt5803Dyn',
         superclassRef => 'Object',
         fieldSpecs => #{},
@@ -407,7 +404,7 @@ sourceless_class_refuses_bad_names() ->
         )
      || Bad <- [<<"bump bar">>, <<"a:b">>]
     ],
-    ?assertEqual(Pid, beamtalk_class_registry:whereis_class('Bt5803Dyn')),
+    ?assert(beamtalk_class_registry:class_exists('Bt5803Dyn')),
     ?assert(includes('Bt5803Dyn', bump)).
 
 rename_method_renames() ->
@@ -445,8 +442,8 @@ rename_class_renames() ->
             <<"class">> => <<"Bt5728Doodad">>, <<"new_name">> => <<"Bt5728Thing">>
         })
     ),
-    ?assertEqual(undefined, beamtalk_class_registry:whereis_class('Bt5728Doodad')),
-    ?assertNotEqual(undefined, beamtalk_class_registry:whereis_class('Bt5728Thing')),
+    ?assertNot(beamtalk_class_registry:class_exists('Bt5728Doodad')),
+    ?assert(beamtalk_class_registry:class_exists('Bt5728Thing')),
     ?assertMatch([_ | _], entries_of_kind('rename-class')).
 
 rename_class_collision() ->
@@ -456,14 +453,14 @@ rename_class_collision() ->
             <<"class">> => <<"Bt5728Gadget">>, <<"new_name">> => <<"Bt5728Gizmo">>
         })
     ),
-    ?assertNotEqual(undefined, beamtalk_class_registry:whereis_class('Bt5728Gadget')).
+    ?assert(beamtalk_class_registry:class_exists('Bt5728Gadget')).
 
 remove_class_removes() ->
     ?assertEqual(
         {value, #{<<"class">> => <<"Bt5728Gizmo">>, <<"flushable">> => true}},
         request(<<"remove-class">>, #{<<"class">> => <<"Bt5728Gizmo">>})
     ),
-    ?assertEqual(undefined, beamtalk_class_registry:whereis_class('Bt5728Gizmo')).
+    ?assertNot(beamtalk_class_registry:class_exists('Bt5728Gizmo')).
 
 missing_params() ->
     %% BT-6243: an absent param is `dispatch/4`'s `missing_parameter`, naming the

@@ -300,7 +300,7 @@ pub struct AutoConstructors {
 
 /// Constructor direct-call eligibility: which value-construction
 /// sends for a class build in the caller instead of routing through the
-/// class process's `gen_server`.
+/// class's constructor owner.
 ///
 /// Computed once per class by
 /// [`ClassHierarchy::direct_constructors`](super::ClassHierarchy::direct_constructors):
@@ -392,7 +392,7 @@ pub struct ClassInfo {
     /// snapshot in `generated_builtins.rs`) and chain-independent: the chain
     /// half is re-evaluated by [`ClassHierarchy::runs_class_method_in_caller`]
     /// against the hierarchy at hand. Own-class only: a subclass inheriting
-    /// such a constructor keeps the class process, so this is never inherited.
+    /// such a constructor goes to its constructor owner, so this is never inherited.
     #[cfg_attr(feature = "serde", serde(default))]
     pub in_caller_constructors: Vec<EcoString>,
     /// Whether this class has no compiled BEAM module (BT-4069).

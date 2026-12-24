@@ -45,9 +45,8 @@ abstract Object subclass: Behaviour
   /// Return the registered name of the receiver's class, or `nil` once that
   /// class has been removed from the system.
   ///
-  /// Unlike `name`, this never sends a message to the class process, so it
-  /// cannot exit `noproc` on a removed class. A metaclass answers the name of
-  /// its class (without ` class`). Use it to test whether a class is still live.
+  /// A metaclass answers the name of its class (without ` class`). Use it to
+  /// test whether a class is still live.
   ///
   /// ## Examples
   /// ```beamtalk
@@ -666,9 +665,8 @@ abstract Object subclass: Behaviour
   /// Remove this class from the system, cleaning up all associated state.
   ///
   /// Follows Smalltalk convention (`Counter removeFromSystem`). Performs full
-  /// cleanup: stops live actors of the class, terminates the class gen_server,
-  /// removes from class hierarchy ETS table and pg group, and purges the BEAM
-  /// module.
+  /// cleanup: stops live actors of the class and what its constructors made,
+  /// removes the class from the class table, and purges the BEAM module.
   ///
   /// Safety checks:
   /// - Refuses to remove stdlib/sealed classes (Integer, String, Object, etc.)
@@ -678,12 +676,6 @@ abstract Object subclass: Behaviour
   /// A protocol goes from the running system only. For now, protocols are edited in
   /// their source file: a warning names it, no flush changes it, and a sync loads the
   /// protocol again for as long as the file declares it.
-  ///
-  /// A class that is down (its process died and its restart limit is spent) is
-  /// removed too, not refused with the restart-limit error: removing it clears
-  /// its restart history, so a later define of the name starts with a full
-  /// restart budget. The restart-limit error stays for operations that need the
-  /// class running, such as sends.
   ///
   /// ## Examples
   /// ```beamtalk

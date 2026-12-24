@@ -99,9 +99,7 @@ fn test_static_supervisor_init_delegates_to_static_init() {
     let module = make_static_supervisor_module();
     let code =
         generate_module(&module, CodegenOptions::new("bt@webapp")).expect("codegen should succeed");
-    // init/1 must delegate to beamtalk_supervisor:static_init/3 to avoid a gen_server
-    // deadlock: the class gen_server is blocked waiting for supervisor:start_link to return,
-    // so calling class_send from init/1 would deadlock. ADR 0135: the start args are
+    // init/1 must delegate to beamtalk_supervisor:static_init/3 and not send to the class. ADR 0135: the start args are
     // forwarded so the configuration methods can read `self args`.
     // Match the exact call shape to verify argument order (module, class, args).
     assert_has(

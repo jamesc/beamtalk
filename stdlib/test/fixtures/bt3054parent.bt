@@ -4,7 +4,7 @@
 // BT-3054: exercises `self superclass` (backed by
 // beamtalk_behaviour_intrinsics:classSuperclass/1, which calls
 // beamtalk_object_class:module_name_safe/1) inside a block that executes in
-// a foreign class's process (ADR 0109) — same shape as bt3052parent.bt's
+// another process (ADR 0109) — same shape as bt3052parent.bt's
 // `self new class`, but for the classSuperclass/1 call site migrated to
 // module_name_safe/1 in this PR rather than class_of_object_by_name/1
 // (BT-3052's own fix). `self` here is the class object itself

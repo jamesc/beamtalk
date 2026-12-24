@@ -1,8 +1,8 @@
 // Copyright 2026 James Casey
 // SPDX-License-Identifier: Apache-2.0
 
-// BT-6291: `Behaviour liveName` answers the registered name without ever
-// sending to the class process, and `nil` once the class is removed (where
+// BT-6291: `Behaviour liveName` answers the registered name without a
+// class send, and `nil` once the class is removed (where
 // `Behaviour name` would exit `noproc`).
 
 TestCase subclass: BehaviourLiveNameTest

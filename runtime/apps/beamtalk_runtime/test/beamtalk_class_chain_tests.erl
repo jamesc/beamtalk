@@ -83,12 +83,11 @@ class_chain_test_() ->
 %% Object>>yourself handles it.
 test_dispatch_fallthrough() ->
     ok = beamtalk_test_class:ensure_counter_loaded(),
-    CounterPid = beamtalk_class_registry:whereis_class('Counter'),
-    ?assertNotEqual(undefined, CounterPid),
+    ?assert(beamtalk_class_registry:class_exists('Counter')),
 
     %% class_send delegates to user-defined class methods first (not found),
     %% then falls through to Class chain (Object>>yourself).
-    Result = beamtalk_object_class:class_send(CounterPid, yourself, []),
+    Result = beamtalk_object_class:class_send('Counter', yourself, []),
 
     %% Result is Self, the class object
     ?assertMatch({?BT_CLASS_OBJECT_TAG, 'Counter'}, Result).
@@ -100,9 +99,8 @@ test_dispatch_fallthrough() ->
 %% This confirms that class objects retain their identity through dispatch.
 test_metaclass_tag_preserved() ->
     ok = beamtalk_test_class:ensure_counter_loaded(),
-    CounterPid = beamtalk_class_registry:whereis_class('Counter'),
 
-    Self = beamtalk_object_class:class_send(CounterPid, yourself, []),
+    Self = beamtalk_object_class:class_send('Counter', yourself, []),
 
     %% Self must be the class object naming 'Counter'
     ?assertEqual('Counter', beamtalk_class_object:name(Self)),
@@ -115,12 +113,11 @@ test_metaclass_tag_preserved() ->
 %% it must still raise does_not_understand with correct class name.
 test_unknown_message_dnu() ->
     ok = beamtalk_test_class:ensure_counter_loaded(),
-    CounterPid = beamtalk_class_registry:whereis_class('Counter'),
 
     ?assertBtError(
         does_not_understand,
         'Counter',
-        beamtalk_object_class:class_send(CounterPid, totallyUnknownMessage, [])
+        beamtalk_object_class:class_send('Counter', totallyUnknownMessage, [])
     ).
 
 %% Test 4: Graceful fallback when Class is not registered.
@@ -129,32 +126,27 @@ test_unknown_message_dnu() ->
 %% and class_send raises does_not_understand (no crash).
 test_fallthrough_absent_class() ->
     ok = beamtalk_test_class:ensure_counter_loaded(),
-    CounterPid = beamtalk_class_registry:whereis_class('Counter'),
 
     %% `subclasses` is a Behaviour method, answered only through the Class chain
     %% (unlike `yourself`, which the class-object protocol also answers itself).
-    ClassPid = beamtalk_class_registry:whereis_class('Class'),
-    ?assert(is_pid(ClassPid)),
-    ClassModule = beamtalk_object_class:module_name(ClassPid),
-    %% A normal stop takes 'Class' out of the class table; the `after` block registers it again.
+    ClassModule = beamtalk_object_class:module_name('Class'),
     try
-        ok = beamtalk_class_monitor:unwatch('Class'),
-        ok = gen_server:stop(ClassPid),
+        ok = beamtalk_test_class:stop('Class'),
         ?assertNot(beamtalk_class_registry:class_exists('Class')),
 
         %% Should raise does_not_understand, not crash
         ?assertBtError(
             does_not_understand,
             'Counter',
-            beamtalk_object_class:class_send(CounterPid, subclasses, [])
+            beamtalk_object_class:class_send('Counter', subclasses, [])
         )
     after
         %% Re-register the real 'Class' (same module it had) so later tests
         %% and modules in the same VM are not affected. Skip the re-register
-        %% if the kill never took effect and 'Class' is still live.
-        case beamtalk_class_registry:whereis_class('Class') of
-            undefined -> ok = ClassModule:register_class();
-            _ -> ok
+        %% if 'Class' is still there.
+        case beamtalk_class_registry:class_exists('Class') of
+            false -> ok = ClassModule:register_class();
+            true -> ok
         end
     end.
 

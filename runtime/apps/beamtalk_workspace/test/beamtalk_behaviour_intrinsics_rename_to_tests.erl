@@ -136,16 +136,7 @@ setup() ->
 teardown(_) ->
     lists:foreach(
         fun(ClassName) ->
-            case beamtalk_class_registry:whereis_class(ClassName) of
-                undefined ->
-                    ok;
-                Pid when is_pid(Pid) ->
-                    try
-                        gen_server:stop(Pid, normal, 5000)
-                    catch
-                        _:_ -> ok
-                    end
-            end
+            beamtalk_test_class:stop(ClassName)
         end,
         ['Bt3278Widget', 'Bt3278WidgetRenamed', 'Bt3278WidgetSub', 'Bt3278WidgetUser']
     ),
@@ -155,9 +146,7 @@ teardown(_) ->
     ok.
 
 widget_class_object() ->
-    beamtalk_class_registry:class_object_from_pid(
-        beamtalk_class_registry:whereis_class('Bt3278Widget')
-    ).
+    beamtalk_class_object:new('Bt3278Widget').
 
 %%====================================================================
 %% Full success path: rename + re-registration + reference-site rewrite
@@ -166,42 +155,16 @@ widget_class_object() ->
 rename_to_success_test_() ->
     {setup, fun setup/0, fun teardown/1, fun rename_to_success/1}.
 
-%% BT-6714: a class whose process is down still has its row, so a rename takes that row away.
-rename_of_a_class_whose_process_is_down_test_() ->
-    {setup, fun setup/0, fun teardown/1, fun(#{widget_path := Path}) ->
-        Class = widget_class_object(),
-        ok = beamtalk_test_class:take_down(
-            'Bt3278Widget', beamtalk_class_registry:whereis_class('Bt3278Widget')
-        ),
-        Result = beamtalk_class_refactor:classRenameTo(Class, 'Bt3278WidgetRenamed'),
-        [
-            ?_assertMatch({?BT_CLASS_OBJECT_TAG, 'Bt3278WidgetRenamed'}, Result),
-            ?_assert(beamtalk_class_registry:class_exists('Bt3278WidgetRenamed')),
-            ?_assertNot(beamtalk_class_registry:class_exists('Bt3278Widget')),
-            ?_assertEqual(
-                list_to_binary(Path),
-                beamtalk_repl_loader_changelog_entries:class_source_file(<<"Bt3278WidgetRenamed">>)
-            )
-        ]
-    end}.
-
 rename_to_success(_Fixture) ->
-    OldPid = beamtalk_class_registry:whereis_class('Bt3278Widget'),
     Result = beamtalk_class_refactor:classRenameTo(
         widget_class_object(), 'Bt3278WidgetRenamed'
     ),
 
-    NewPid = beamtalk_class_registry:whereis_class('Bt3278WidgetRenamed'),
-
     [
         %% Re-registered under the new name; old name is gone.
         ?_assertMatch({?BT_CLASS_OBJECT_TAG, 'Bt3278WidgetRenamed'}, Result),
-        ?_assertEqual(undefined, beamtalk_class_registry:whereis_class('Bt3278Widget')),
-        ?_assertMatch(P when is_pid(P), NewPid),
-        %% Ordinary (project) class rename installs a FRESH class-object
-        %% process via the normal compile/activate pipeline — not the same
-        %% pid the old registration used (see install_class_rename/3's doc).
-        ?_assert(OldPid =/= NewPid),
+        ?_assertNot(beamtalk_class_registry:class_exists('Bt3278Widget')),
+        ?_assert(beamtalk_class_registry:class_exists('Bt3278WidgetRenamed')),
         %% The definition site was rewritten: the class's own tracked source
         %% now declares the new name.
         ?_assertEqual(
@@ -221,7 +184,7 @@ rename_to_success(_Fixture) ->
         ?_assertEqual(
             'Bt3278WidgetRenamed',
             beamtalk_object_class_read:superclass_safe(
-                beamtalk_class_registry:whereis_class('Bt3278WidgetSub')
+                'Bt3278WidgetSub'
             )
         ),
         %% The reference site (both same-line occurrences) was rewritten —
@@ -298,8 +261,8 @@ rename_to_revert(_Fixture) ->
     [
         ?_assertMatch({ok, _}, RevertResult),
         %% The old name is live again; the new name is gone.
-        ?_assertMatch(P when is_pid(P), beamtalk_class_registry:whereis_class('Bt3278Widget')),
-        ?_assertEqual(undefined, beamtalk_class_registry:whereis_class('Bt3278WidgetRenamed')),
+        ?_assert(beamtalk_class_registry:class_exists('Bt3278Widget')),
+        ?_assertNot(beamtalk_class_registry:class_exists('Bt3278WidgetRenamed')),
         %% Every site restored to its exact pre-rename text.
         ?_assertEqual(
             widget_source(),
@@ -322,7 +285,7 @@ rename_to_revert(_Fixture) ->
         ?_assertEqual(
             'Bt3278Widget',
             beamtalk_object_class_read:superclass_safe(
-                beamtalk_class_registry:whereis_class('Bt3278WidgetSub')
+                'Bt3278WidgetSub'
             )
         ),
         %% No active entry remains — revert retired the original one, mirroring
@@ -426,7 +389,7 @@ setup_dynamic_with_reference() ->
         mode => run
     }),
     beamtalk_compiler_server:clear_classes(),
-    {ClassObj, _Pid} = register_dynamic_class('Bt3278DynSource'),
+    ClassObj = register_dynamic_class('Bt3278DynSource'),
     State0 = beamtalk_repl_state:new(),
     {ok, _UserClasses, _State1} = beamtalk_repl_loader:handle_load(
         UserPath, State0, beamtalk_repl_compiler:build_class_indexes()
@@ -436,16 +399,7 @@ setup_dynamic_with_reference() ->
 teardown_dynamic_with_reference(_Fixture) ->
     lists:foreach(
         fun(ClassName) ->
-            case beamtalk_class_registry:whereis_class(ClassName) of
-                undefined ->
-                    ok;
-                Pid when is_pid(Pid) ->
-                    try
-                        gen_server:stop(Pid, normal, 5000)
-                    catch
-                        _:_ -> ok
-                    end
-            end
+            beamtalk_test_class:stop(ClassName)
         end,
         ['Bt3278DynSource', 'Bt3278DynRenamed', 'Bt3278DynUser']
     ),
@@ -572,7 +526,7 @@ dynamic_class_rename_revert_inner_busy_is_partial(#{class_obj := ClassObj}) ->
             ?assertNotEqual(nomatch, string:find(Message, <<"partial state">>))
         end),
         %% The identity did move back before the splice failed.
-        ?_assertNotEqual(undefined, beamtalk_class_registry:whereis_class('Bt3278DynSource'))
+        ?_assert(beamtalk_class_registry:class_exists('Bt3278DynSource'))
     ].
 
 %%====================================================================
@@ -672,8 +626,8 @@ dynamic_class_rename_revert_checks_sites_under_lock(#{class_obj := ClassObj}) ->
             }},
             Outcome
         ),
-        ?_assertNotEqual(undefined, beamtalk_class_registry:whereis_class('Bt3278DynRenamed')),
-        ?_assertEqual(undefined, beamtalk_class_registry:whereis_class('Bt3278DynSource')),
+        ?_assert(beamtalk_class_registry:class_exists('Bt3278DynRenamed')),
+        ?_assertNot(beamtalk_class_registry:class_exists('Bt3278DynSource')),
         ?_assertEqual(
             Edited,
             unicode:characters_to_binary(
@@ -734,8 +688,8 @@ ordinary_class_rename_revert_checks_sites_under_lock(_Fixture) ->
             }},
             Outcome
         ),
-        ?_assertNotEqual(undefined, beamtalk_class_registry:whereis_class('Bt3278WidgetRenamed')),
-        ?_assertEqual(undefined, beamtalk_class_registry:whereis_class('Bt3278Widget')),
+        ?_assert(beamtalk_class_registry:class_exists('Bt3278WidgetRenamed')),
+        ?_assertNot(beamtalk_class_registry:class_exists('Bt3278Widget')),
         ?_assertEqual(
             Edited,
             unicode:characters_to_binary(
@@ -878,11 +832,9 @@ rename_refuses_a_class_loaded_under_the_new_name_meanwhile(#{proj_dir := ProjDir
         ),
         %% Nothing moved: the class keeps its name and the loaded class keeps
         %% its own method.
-        ?_assertNotEqual(undefined, beamtalk_class_registry:whereis_class('Bt3278Widget')),
+        ?_assert(beamtalk_class_registry:class_exists('Bt3278Widget')),
         ?_assert(
-            beamtalk_class_registry:class_object_from_pid(
-                beamtalk_class_registry:whereis_class('Bt5829WidgetZed')
-            ) =/= undefined
+            beamtalk_class_object:new('Bt5829WidgetZed') =/= undefined
         ),
         ?_assertMatch(
             {ok, 1, _, _, _},
@@ -904,7 +856,8 @@ rename_revert_refuses_a_class_loaded_under_the_old_name(_Fixture) ->
     _ = beamtalk_class_refactor:classRenameTo(widget_class_object(), 'Bt3278WidgetRenamed'),
     %% A class with no source file, so the revert's sites still resolve and
     %% only the collision check can refuse it.
-    {_, TakenPid} = register_dynamic_class('Bt3278Widget'),
+    _ = register_dynamic_class('Bt3278Widget'),
+    Taken = beamtalk_class_registry:backing_module('Bt3278Widget'),
     Outcome = beamtalk_workspace_interface_primitives:revert_method(
         <<"Bt3278WidgetRenamed">>, <<"rename-class">>
     ),
@@ -916,8 +869,8 @@ rename_revert_refuses_a_class_loaded_under_the_old_name(_Fixture) ->
                 iolist_to_binary(io_lib:format("~p", [Outcome])), <<"class_already_exists">>
             )
         ),
-        ?_assertNotEqual(undefined, beamtalk_class_registry:whereis_class('Bt3278WidgetRenamed')),
-        ?_assertEqual(TakenPid, beamtalk_class_registry:whereis_class('Bt3278Widget')),
+        ?_assert(beamtalk_class_registry:class_exists('Bt3278WidgetRenamed')),
+        ?_assertEqual(Taken, beamtalk_class_registry:backing_module('Bt3278Widget')),
         ?_assertEqual(1, length(beamtalk_workspace_changelog:active_entries()))
     ].
 
@@ -1107,10 +1060,7 @@ receive_tagged(Tag) ->
     end.
 
 stop_class(ClassName) ->
-    case beamtalk_class_registry:whereis_class(ClassName) of
-        undefined -> ok;
-        Pid -> beamtalk_test_proc:stop(Pid)
-    end.
+    beamtalk_test_class:stop(ClassName).
 
 %%====================================================================
 %% ADR 0114 Phase 4: `revert_rename_sites/2`
@@ -1184,8 +1134,8 @@ dynamic_class_rename_revert_orders_identity_move_before_reference_rewrite(#{clas
     [
         ?_assertMatch({ok, _}, Result),
         %% The old name is live again; the new name is gone.
-        ?_assertMatch(P when is_pid(P), beamtalk_class_registry:whereis_class('Bt3278DynSource')),
-        ?_assertEqual(undefined, beamtalk_class_registry:whereis_class('Bt3278DynRenamed')),
+        ?_assert(beamtalk_class_registry:class_exists('Bt3278DynSource')),
+        ?_assertNot(beamtalk_class_registry:class_exists('Bt3278DynRenamed')),
         %% The reference site was reverted too, and is genuinely live.
         ?_assertEqual(
             dyn_user_source(),
@@ -1311,9 +1261,7 @@ teardown_bt6544(Fixture) ->
 
 bt6544_ordinary_rename_carries_subclasses_and_uses_test_() ->
     {setup, fun setup_bt6544_ordinary/0, fun teardown_bt6544/1, fun(_) ->
-        Base = beamtalk_class_registry:class_object_from_pid(
-            beamtalk_class_registry:whereis_class('Bt6544Base')
-        ),
+        Base = beamtalk_class_object:new('Bt6544Base'),
         Renamed = beamtalk_class_refactor:classRenameTo(Base, 'Bt6544Renamed'),
         bt6544_follows('Bt6544Base', 'Bt6544Renamed', Renamed, 'Bt6544Mid', 'Bt6544Leaf')
     end}.
@@ -1328,7 +1276,6 @@ bt6544_dynamic_rename_carries_subclasses_and_uses_test_() ->
 
 bt6544_follows(Old, New, Renamed, Mid, Leaf) ->
     Names = fun(Objs) -> lists:sort([beamtalk_class_object:name(O) || O <- Objs]) end,
-    MidPid = beamtalk_class_registry:whereis_class(Mid),
     [
         ?_assertMatch({?BT_CLASS_OBJECT_TAG, New}, Renamed),
         ?_assertEqual([Mid], Names(beamtalk_behaviour_intrinsics:classSubclasses(Renamed))),
@@ -1337,6 +1284,6 @@ bt6544_follows(Old, New, Renamed, Mid, Leaf) ->
         ),
         ?_assertEqual(['Comparable'], beamtalk_behaviour_intrinsics:classUsedProtocols(Renamed)),
         ?_assertEqual([], beamtalk_protocol_registry:used_protocols(Old)),
-        ?_assertEqual(New, beamtalk_object_class_read:superclass_safe(MidPid)),
+        ?_assertEqual(New, beamtalk_object_class_read:superclass_safe(Mid)),
         ?_assert(beamtalk_class_registry:inherits_from(Leaf, New))
     ].

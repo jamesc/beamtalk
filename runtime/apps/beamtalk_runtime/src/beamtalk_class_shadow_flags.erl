@@ -23,11 +23,9 @@ class variables.)
 The flags are conservative: a stale `true` only costs the slow path (the
 hierarchy walk is always correct); `runtime_fun` writers set the flag *before* making the
 shadow visible and clear it only *after* the gate is closed.
-BT-4808: the `runtime_fun` flag holds the class process's pid (`set/3`)
-rather than `true`, so the removal of a dead class erases them only while they
-still name it (`clear_if_owner/3`).
+
 Concurrency: the `runtime_fun` flag is unlocked and relies on a single writer.
-All its writers (`publish`, `publish_update`, `delete_if_owner` in `beamtalk_class_metadata`) run inside
+All its writers (`publish`, `publish_update`, `delete` in `beamtalk_class_metadata`) run inside
 `beamtalk_class_registrar`, so they never interleave. A
 future writer outside the registrar would need a lock: e.g. a `set` racing
 a `reset` could have the reset close the gate and then clear the flag just after
@@ -63,7 +61,7 @@ reader's view.
   BT-4299): under the lock, erase the derived key. Called on reload
   (`beamtalk_class_registrar`), a class-side `removeSelector:`,
   and row removal
-  (`beamtalk_class_metadata:delete_if_owner/2`). This does **not** hold the fast path off until the write
+  (`beamtalk_class_metadata:delete/1`). This does **not** hold the fast path off until the write
   is visible: a concurrent `direct_call_ok/2` or `shadow_free/2` miss
   re-derives from the raw flags at once, and answers what they say. The derived
   key is a pure function of the raw flags, so erasing it changes no answer; it
@@ -157,17 +155,13 @@ the class's tag lock, records the tag in the per-tag index
 (`beamtalk_class_registry:record_static_call_tag/1`, read only by
 `erase_all_static_call_keys/0`) and then puts the class's map with the target
 added (a target already present is never rewritten). Every erase of the
-class's derived key (`erase_direct_flag/1`: `set/2`, `clear_if_owner/3`,
+class's derived key (`erase_direct_flag/1`: `set/2`,
 `invalidate/1`, and through `invalidate/1` an ancestor's write) also erases
 the class's per-class static call key unconditionally (it may outlive a
 derived key another path erased), so every target is gone wherever the
 dynamic answer could change. Targets are never erased one at a time: any
 write that could change one class's answer erases the whole map, and the next
-send of each call site re-installs its own target. The class monitor's `'DOWN'` handler calls
-`invalidate/1` too, so a dead class is not served once the monitor has seen the
-death. Between the death and that `'DOWN'`, a direct call may still run: the
-same window as a `whereis` that answers just before the process dies, and
-harmless to a method that by construction needs no class process.
+send of each call site re-installs its own target.
 
 Reload has no `undef` window. A compiled module's `-on_load` hook registers
 the class synchronously (`register_class/0` ->
@@ -214,9 +208,7 @@ actual transitions write (set when unset, erase when set); both are rare
 
 -export([
     set/2,
-    set/3,
     clear/2,
-    clear_if_owner/3,
     is_set/2,
     is_shadowed/1,
     direct_call_ok/2,
@@ -282,27 +274,14 @@ must never be called from inside `with_tag_lock/2`.
 """.
 -spec set(kind(), atom()) -> ok.
 set(Kind, Name) ->
-    set(Kind, Name, true).
-
--doc """
-`set/2` for a flag whose writer is a class process (BT-4808): the raw flag
-holds the writer's pid instead of `true`, so a dead class's removal can erase
-the flag only while it still names that dead owner (`clear_if_owner/3`) and
-never a rebuilt class's. Every reader tests "set" as "not `false`", so the
-read side costs the same one `persistent_term` read. No-op when the flag
-already holds `Value`; a different value (a rebuilt class over a dead owner's)
-is replaced under the same per-tag lock.
-""".
--spec set(kind(), atom(), true | pid()) -> ok.
-set(Kind, Name, Value) ->
     Key = key(Kind, Name),
     case persistent_term:get(Key, false) of
-        Value ->
+        true ->
             ok;
-        _ ->
+        false ->
             Tag = class_tag(Kind, Name),
             with_tag_lock(Tag, fun() ->
-                persistent_term:put(Key, Value),
+                persistent_term:put(Key, true),
                 erase_direct_flag(Tag)
             end)
     end.
@@ -390,11 +369,10 @@ invalidate(ClassName) ->
 
 -doc """
 Erase every class's derived key and static call keys, each under its tag lock
-(BT-4316). Called by a (re)starting `beamtalk_class_monitor`: a class killed
-while the monitor was down sends it no `'DOWN'`, so the per-class
-`invalidate/1` that would erase its static call keys never runs, and those
-keys would keep answering for a class that is gone. A fresh monitor is rare, so erasing all keys is cheap; the
-next send of each call site re-installs from the live class. Must never be
+(BT-4316). Called by a (re)starting `beamtalk_class_registrar`: one that was killed
+between a write of a class's row and the `invalidate/1` that follows it left static call
+keys that answer for the class as it was. A restart is rare, so erasing all keys is cheap; the
+next send of each call site re-installs from the class. Must never be
 called from inside `with_tag_lock/2`.
 """.
 -spec erase_all_static_call_keys() -> ok.
@@ -414,8 +392,7 @@ erase_class_flag(ClassName) ->
 %% BT-4301 / BT-4270: a descendant's static call keys can name an inherited
 %% owner (this class's method), so they are erased with this class's, each
 %% under its own tag lock. Runs only on
-%% metadata writes (never on the send path); the walk is ETS-only, so it is
-%% safe from inside a class process.
+%% metadata writes (never on the send path); the walk is ETS-only.
 -spec erase_descendant_flags(atom()) -> ok.
 erase_descendant_flags(ClassName) ->
     lists:foreach(fun erase_class_flag/1, beamtalk_class_registry:all_subclasses(ClassName)).
@@ -471,36 +448,6 @@ clear(Kind, Name) ->
             ok;
         _ ->
             _ = persistent_term:erase(Key),
-            ok
-    end.
-
--doc """
-BT-4808: clear the `Kind` flag for `Name` only while it still names `Owner`,
-the class process that raised it (dead, or `self()` for a live class tearing
-itself down: its only writer), and erase the class's derived
-direct-call flag with it. A flag a rebuilt class raised under the same name
-holds that class's pid and is left alone. The compare and the erase run under
-the per-tag lock every `set/3` takes, so a rebuild's raise is either ordered
-before the compare (and kept) or after the erase (and unaffected). No lock is
-taken when the flag does not name `Owner`: only `Owner` raises a flag
-carrying its pid, so it cannot appear later.
-""".
--spec clear_if_owner(kind(), atom(), pid()) -> ok.
-clear_if_owner(Kind, Name, Owner) when is_pid(Owner) ->
-    Key = key(Kind, Name),
-    case persistent_term:get(Key, false) of
-        Owner ->
-            Tag = class_tag(Kind, Name),
-            with_tag_lock(Tag, fun() ->
-                case persistent_term:get(Key, false) of
-                    Owner ->
-                        _ = persistent_term:erase(Key),
-                        erase_direct_flag(Tag);
-                    _ ->
-                        ok
-                end
-            end);
-        _ ->
             ok
     end.
 

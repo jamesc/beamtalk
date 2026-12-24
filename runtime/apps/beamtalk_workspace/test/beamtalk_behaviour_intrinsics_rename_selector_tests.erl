@@ -87,16 +87,7 @@ purge_xref_rows(ClassName) ->
 stop_classes(ClassNames) ->
     lists:foreach(
         fun(ClassName) ->
-            case beamtalk_class_registry:whereis_class(ClassName) of
-                undefined ->
-                    ok;
-                Pid when is_pid(Pid) ->
-                    try
-                        gen_server:stop(Pid, normal, 5000)
-                    catch
-                        _:_ -> ok
-                    end
-            end,
+            beamtalk_test_class:stop(ClassName),
             %% The fixture's classes were indexed in the xref server; leaving
             %% their rows makes `implementors_of/1` in a later suite list them
             %% (BT-4934).
@@ -111,9 +102,7 @@ stop_meta() ->
     beamtalk_test_proc:stop_registered(beamtalk_workspace_meta).
 
 class_object(ClassName) ->
-    beamtalk_class_registry:class_object_from_pid(
-        beamtalk_class_registry:whereis_class(ClassName)
-    ).
+    beamtalk_class_object:new(ClassName).
 
 tracked_source(ClassNameBin) ->
     unicode:characters_to_binary(beamtalk_workspace_meta:get_class_source(ClassNameBin)).

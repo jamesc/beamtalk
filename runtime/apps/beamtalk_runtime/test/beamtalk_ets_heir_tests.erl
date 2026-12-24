@@ -310,7 +310,7 @@ boot_tables_name_heir() ->
     {ok, _} = beamtalk_test_boot:start_app(beamtalk_runtime),
     HeirPid = whereis(beamtalk_ets_heir),
     %% beamtalk_class_warnings is created by beamtalk_runtime_app:start/2
-    %% (owned by the application master), not by the first class gen_server,
+    %% (owned by the application master), not by the first class,
     %% and adopt_owned_tables/0 made the heir its heir. (Other boot tables
     %% are recreated by many test fixtures, so they are not asserted here.)
     Owner = ets:info(beamtalk_class_warnings, owner),

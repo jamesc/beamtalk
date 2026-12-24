@@ -156,7 +156,7 @@ package_value_send_makes_no_code_server_call() ->
         ?assertEqual([?MOD, 7, 7, true, false], Results),
         ?assertEqual([], Calls)
     after
-        beamtalk_test_class:stop_graceful(Class)
+        beamtalk_test_class:stop(Class)
     end.
 
 resolution_follows_class_redefinition() ->
@@ -172,7 +172,7 @@ resolution_follows_class_redefinition() ->
         ?assertEqual(?MOD2, beamtalk_primitive:class_name_to_module(?CLASS)),
         ?assertEqual(2, beamtalk_primitive:send(Self, getX, []))
     after
-        beamtalk_test_class:stop_graceful(Class)
+        beamtalk_test_class:stop(Class)
     end,
     ?assertEqual(not_found, beamtalk_class_metadata:lookup_module(?CLASS)),
     ?assertEqual(
@@ -183,7 +183,7 @@ resolution_follows_class_redefinition() ->
 
 module_less_class_makes_no_code_server_call() ->
     %% A builder-built class registers its own name as its "module"
-    %% (beamtalk_object_class:init/1's default). That is never a loadable
+    %% (`beamtalk_object_class`'s default). That is never a loadable
     %% module, so it must not be probed on each send either.
     Class = beamtalk_test_class:start(?MODULE_LESS, class_info(undefined)),
     try
@@ -193,16 +193,16 @@ module_less_class_makes_no_code_server_call() ->
         ?assertEqual(?MODULE_LESS, Module),
         ?assertEqual([], Calls)
     after
-        beamtalk_test_class:stop_graceful(Class)
+        beamtalk_test_class:stop(Class)
     end.
 
 module_less_class_paths_make_no_code_server_call() ->
     %% BT-4056: module-less ancestors and the class itself must not be probed
-    %% by `new`, dispatch lookup or has_method_local/2. Trace the class processes too.
+    %% by `new`, dispatch lookup or has_method_local/2.
     Base = beamtalk_test_class:start('ZzMlBase', class_info(undefined, 'Object', [foo])),
     Sub = beamtalk_test_class:start('ZzMlSub', class_info(undefined, 'ZzMlBase')),
     try
-        {Result, Calls} = calls_during([{code_server, call, 1}], class_pids([Base, Sub]), fun() ->
+        {Result, Calls} = calls_during([{code_server, call, 1}], fun() ->
             _ = beamtalk_class_dispatch:class_send(Sub, new, []),
             _ = beamtalk_class_dispatch:class_send(Base, new, []),
             %% `foo` is defined on Base, so the walk reaches
@@ -216,8 +216,8 @@ module_less_class_paths_make_no_code_server_call() ->
         ?assertEqual(ok, Result),
         ?assertEqual([], [R || {code_server, call, [R]} <- Calls])
     after
-        beamtalk_test_class:stop_graceful(Sub),
-        beamtalk_test_class:stop_graceful(Base)
+        beamtalk_test_class:stop(Sub),
+        beamtalk_test_class:stop(Base)
     end.
 
 warm_value_send_does_no_string_work() ->
@@ -250,7 +250,7 @@ warm_value_send_does_no_string_work() ->
         ?assertEqual([7, true, 5, true], Results),
         ?assertEqual([], Calls)
     after
-        beamtalk_test_class:stop_graceful(Class)
+        beamtalk_test_class:stop(Class)
     end.
 
 warm_class_of_object_builds_no_atoms() ->
@@ -280,7 +280,7 @@ warm_class_of_object_builds_no_atoms() ->
         ?assertEqual([Cold || _ <- lists:seq(1, 10)], Warm),
         ?assertEqual([], WarmCalls)
     after
-        beamtalk_test_class:stop_graceful(Class)
+        beamtalk_test_class:stop(Class)
     end.
 
 exception_bit_follows_superclass_change() ->
@@ -300,7 +300,7 @@ exception_bit_follows_superclass_change() ->
         ?assertNot(beamtalk_class_derived_cache:inherits_from(?CLASS, 'Exception')),
         ?assert(beamtalk_primitive:responds_to(Self, getX))
     after
-        beamtalk_test_class:stop_graceful(Class)
+        beamtalk_test_class:stop(Class)
     end.
 
 purged_module_is_rederived() ->
@@ -324,7 +324,7 @@ purged_module_is_rederived() ->
         ?assertEqual([7, 7], Results),
         ?assertEqual([], Calls)
     after
-        beamtalk_test_class:stop_graceful(Class),
+        beamtalk_test_class:stop(Class),
         _ = load_accessor_module(?MOD, x)
     end.
 
@@ -354,7 +354,7 @@ inherited_object_send_makes_no_xref_call() ->
         ?assertEqual([true, false, true], Results),
         ?assertEqual([], Calls)
     after
-        beamtalk_test_class:stop_graceful(Class)
+        beamtalk_test_class:stop(Class)
     end.
 
 runtime_method_changes_are_seen_by_next_send() ->
@@ -371,7 +371,7 @@ runtime_method_changes_are_seen_by_next_send() ->
         ok = beamtalk_test_class_row:install_instance_fun(Class, answer, fun(_Self) -> 43 end),
         ?assertEqual(43, beamtalk_primitive:send(Self, answer, []))
     after
-        beamtalk_test_class:stop_graceful(Class)
+        beamtalk_test_class:stop(Class)
     end,
     %% Re-parenting (merge_identity/5, the hot-reload write) is seen too.
     Class2 = beamtalk_test_class:start(?MODULE_LESS, class_info(undefined, none)),
@@ -390,7 +390,7 @@ runtime_method_changes_are_seen_by_next_send() ->
             not_found, beamtalk_method_resolver:instance_method_info(?MODULE_LESS, 'hasField:')
         )
     after
-        beamtalk_test_class:stop_graceful(Class2)
+        beamtalk_test_class:stop(Class2)
     end,
     %% Removing the class drops its cached resolution too.
     ?assertEqual(
@@ -436,8 +436,8 @@ perform_finds_runtime_fun_methods() ->
             <<"foo">>, beamtalk_primitive:send(Self, 'perform:', ['printString'])
         )
     after
-        beamtalk_test_class:stop_graceful(Child),
-        beamtalk_test_class:stop_graceful(Parent)
+        beamtalk_test_class:stop(Child),
+        beamtalk_test_class:stop(Parent)
     end.
 
 perform_relays_nlr_and_script_exit_from_runtime_fun() ->
@@ -461,7 +461,7 @@ perform_relays_nlr_and_script_exit_from_runtime_fun() ->
             Exit, beamtalk_primitive:send(Self, 'perform:withArguments:', ['do:', [ExitBlk]])
         )
     after
-        beamtalk_test_class:stop_graceful(Class)
+        beamtalk_test_class:stop(Class)
     end.
 
 method_origin_copies_no_generation_table() ->
@@ -503,7 +503,7 @@ memo_hit_reads_no_ets() ->
             {beamtalk_class_derived_cache:generation(), {value, ?MOD}}, memo(?CLASS)
         )
     after
-        beamtalk_test_class:stop_graceful(Class)
+        beamtalk_test_class:stop(Class)
     end.
 
 memo_follows_reregistration() ->
@@ -518,7 +518,7 @@ memo_follows_reregistration() ->
         ?assertEqual({value, ?CLASS, ?MOD2}, beamtalk_primitive:tagged_map_dispatch(Self)),
         ?assertMatch({_, {value, ?MOD2}}, memo(?CLASS))
     after
-        beamtalk_test_class:stop_graceful(Class)
+        beamtalk_test_class:stop(Class)
     end.
 
 memo_follows_ancestor_reparent() ->
@@ -540,8 +540,8 @@ memo_follows_ancestor_reparent() ->
         ),
         ?assertEqual(undefined, memo(?CLASS))
     after
-        beamtalk_test_class:stop_graceful(Child),
-        beamtalk_test_class:stop_graceful(Parent)
+        beamtalk_test_class:stop(Child),
+        beamtalk_test_class:stop(Parent)
     end.
 
 memo_of_purged_module_is_rederived() ->
@@ -560,7 +560,7 @@ memo_of_purged_module_is_rederived() ->
         ok = load_accessor_module(?MOD, x),
         ?assertEqual(7, beamtalk_primitive:send(Self, getX, []))
     after
-        beamtalk_test_class:stop_graceful(Class),
+        beamtalk_test_class:stop(Class),
         _ = load_accessor_module(?MOD, x)
     end.
 
@@ -600,7 +600,7 @@ no_generation_memoises_nothing() ->
         %% one no memo has ever been tagged with.
         persistent_term:put(MemoGenKey, MemoGen),
         beamtalk_class_derived_cache:invalidate(),
-        beamtalk_test_class:stop_graceful(Class)
+        beamtalk_test_class:stop(Class)
     end.
 
 %%% ============================================================================
@@ -639,7 +639,7 @@ fast_reload_is_seen_by_next_send() ->
         ?assertEqual({v4, x}, fast_send(Self, x)),
         ?assertEqual({v4, y}, fast_send(Self, y))
     after
-        beamtalk_test_class:stop_graceful(Class)
+        beamtalk_test_class:stop(Class)
     end.
 
 fast_exception_class_dispatches_through_own_module() ->
@@ -657,7 +657,7 @@ fast_exception_class_dispatches_through_own_module() ->
         %% A selector it does not define reaches Object through the chain.
         ?assertEqual(false, fast_send(Self, isNil))
     after
-        beamtalk_test_class:stop_graceful(Class)
+        beamtalk_test_class:stop(Class)
     end.
 
 fast_reregistration_is_seen_by_next_send() ->
@@ -674,7 +674,7 @@ fast_reregistration_is_seen_by_next_send() ->
         ok = beamtalk_test_class_row:merge_identity(?FCLASS, ?FMOD, [], none, false),
         ?assertEqual({v1, x}, fast_send(Self, x))
     after
-        beamtalk_test_class:stop_graceful(Class)
+        beamtalk_test_class:stop(Class)
     end.
 
 fast_inherited_follows_superclass_reload() ->
@@ -703,8 +703,8 @@ fast_inherited_follows_superclass_reload() ->
         ?assertEqual({module, ?FMOD}, beamtalk_primitive:tagged_map_dispatch(Self)),
         ?assertMatch({_, {exception, ?FMOD}}, memo(?FCLASS))
     after
-        beamtalk_test_class:stop_graceful(ChildClass),
-        beamtalk_test_class:stop_graceful(ParentClass)
+        beamtalk_test_class:stop(ChildClass),
+        beamtalk_test_class:stop(ParentClass)
     end.
 
 fast_other_receivers_dispatch_as_before() ->
@@ -732,7 +732,7 @@ fast_other_receivers_dispatch_as_before() ->
         Actor = #beamtalk_object{class = 'ZzFastNoSuchActor', class_mod = 'zz_no_mod', pid = Dead},
         ?assertMatch({bt_error, _, _, x, _}, fast_outcome(Actor, x))
     after
-        beamtalk_test_class:stop_graceful(Class)
+        beamtalk_test_class:stop(Class)
     end.
 
 fast_errors_are_same_cold_and_warm() ->
@@ -767,7 +767,7 @@ fast_errors_are_same_cold_and_warm() ->
         ),
         ?assertEqual(NoDispatch, fast_outcome(Self, nope))
     after
-        beamtalk_test_class:stop_graceful(Class)
+        beamtalk_test_class:stop(Class)
     end.
 
 fast_warm_send_call_count() ->
@@ -804,7 +804,7 @@ fast_warm_send_call_count() ->
         Warm = lists:last(split_at_each_send(Calls)),
         ?assert(length(Warm) =< 9, {warm_send_calls, Warm})
     after
-        beamtalk_test_class:stop_graceful(Class)
+        beamtalk_test_class:stop(Class)
     end.
 
 fast_warm_send_makes_no_function_exported_probe() ->
@@ -828,7 +828,7 @@ fast_warm_send_makes_no_function_exported_probe() ->
         ?assertEqual(lists:duplicate(5, {v2, x}), Result2),
         ?assertEqual(2, length(Calls2), {probes, Calls2})
     after
-        beamtalk_test_class:stop_graceful(Class)
+        beamtalk_test_class:stop(Class)
     end.
 
 fast_unload_then_invalidate_is_seen_by_next_send() ->
@@ -851,7 +851,7 @@ fast_unload_then_invalidate_is_seen_by_next_send() ->
         ok = fast_load(?FMOD, ?FCLASS, v1, [x], none),
         ?assertEqual({v1, x}, fast_send(Self, x))
     after
-        beamtalk_test_class:stop_graceful(Class)
+        beamtalk_test_class:stop(Class)
     end.
 
 fast_warm_send_reads_generation_once() ->
@@ -881,7 +881,7 @@ fast_warm_send_reads_generation_once() ->
             Warm
         )
     after
-        beamtalk_test_class:stop_graceful(Class)
+        beamtalk_test_class:stop(Class)
     end.
 
 fast_warm_sender_sees_other_process_reregistration() ->
@@ -913,7 +913,7 @@ fast_warm_sender_sees_other_process_reregistration() ->
     after
         unlink(Sender),
         exit(Sender, kill),
-        beamtalk_test_class:stop_graceful(Class)
+        beamtalk_test_class:stop(Class)
     end.
 
 sender_loop(Parent, Self) ->
@@ -1041,9 +1041,6 @@ load_accessor_module(Module, Field) ->
     ok = beamtalk_test_module:load(Module, Forms),
     ok.
 
-class_pids(Names) ->
-    [beamtalk_class_registry:whereis_class(Name) || Name <- Names].
-
 -doc """
 Run `Fun` in a fresh process and return `{Result, CodeServerRequests}`, where
 `CodeServerRequests` lists every `code_server:call/1` request that process
@@ -1060,13 +1057,6 @@ every `{M, F, Args}` call that process made to a function matching one of
 `Patterns` (`{M, F, Arity}`, `'_'` wildcards allowed, traced as local calls).
 """.
 calls_during(Patterns, Fun) ->
-    calls_during(Patterns, [], Fun).
-
--doc """
-As `calls_during/2`, additionally tracing `ExtraPids` (e.g. class gen_servers
-that run part of `Fun`'s work); their calls are included in `Calls`.
-""".
-calls_during(Patterns, ExtraPids, Fun) ->
     Parent = self(),
     Worker = spawn(fun() ->
         receive
@@ -1093,7 +1083,7 @@ calls_during(Patterns, ExtraPids, Fun) ->
     %% success path it has already exited, so the kill is a no-op.
     Result =
         try
-            lists:foreach(fun(P) -> 1 = erlang:trace(P, true, [call]) end, [Worker | ExtraPids]),
+            1 = erlang:trace(Worker, true, [call]),
             Worker ! go,
             ?awaitMessage({result, Worker, R}),
             R
@@ -1102,22 +1092,12 @@ calls_during(Patterns, ExtraPids, Fun) ->
             exit(Worker, kill)
         end,
     %% Make sure every trace message the worker generated has arrived.
-    Pids = [Worker | ExtraPids],
-    lists:foreach(
-        fun(P) ->
-            Ref = erlang:trace_delivered(P),
-            ?awaitMessage({trace_delivered, P, Ref})
-        end,
-        Pids
-    ),
-    {Result, drain_calls(Pids, [])}.
+    Ref = erlang:trace_delivered(Worker),
+    ?awaitMessage({trace_delivered, Worker, Ref}),
+    {Result, drain_calls(Worker, [])}.
 
-drain_calls(Pids, Acc) ->
+drain_calls(Worker, Acc) ->
     receive
-        {trace, P, call, MFA} when is_pid(P) ->
-            case lists:member(P, Pids) of
-                true -> drain_calls(Pids, [MFA | Acc]);
-                false -> drain_calls(Pids, Acc)
-            end
+        {trace, Worker, call, MFA} -> drain_calls(Worker, [MFA | Acc])
     after 0 -> lists:reverse(Acc)
     end.

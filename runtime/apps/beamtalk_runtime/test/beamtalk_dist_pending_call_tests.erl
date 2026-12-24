@@ -148,5 +148,5 @@ unreachable() ->
         error_of(ask({registered, some_name, node(Pid)}, getValue, []))
     ).
 
-%% Loading a compiled class starts class processes that must not outlive this suite.
+%% Loading a compiled class defines classes that must not outlive this suite.
 eunit_wrapper_(Tests) -> beamtalk_test_class_teardown:leak_free(Tests).

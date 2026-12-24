@@ -7,7 +7,7 @@
 -moduledoc """
 Minimal actor fixture wired the way generated `spawn/0` class
 methods are (`beamtalk_actor:safe_spawn/2`), for tests that need to spawn a
-real actor *through* a class gen_server's `{spawn, _}` handler
+real actor through a class send
 (`beamtalk_class_instantiation:handle_spawn/4` does
 `erlang:apply(Module, spawn, Args)` — this module is that `Module`).
 

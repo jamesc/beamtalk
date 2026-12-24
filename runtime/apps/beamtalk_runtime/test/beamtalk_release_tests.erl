@@ -144,7 +144,7 @@ shape_manifest_excludes_stdlib_classes_test() ->
     Manifest = beamtalk_release:shape_manifest(),
     StdlibClassNames = [
         Name
-     || {Name, ModuleName, _Pid} <- beamtalk_class_registry:live_class_entries(),
+     || {Name, ModuleName} <- beamtalk_class_registry:live_class_entries(),
         not beamtalk_module_activation:is_release_class_module(ModuleName)
     ],
     ?assert(StdlibClassNames =/= []),
@@ -163,7 +163,7 @@ shapeManifest_is_an_alias_for_shape_manifest_test() ->
 %% connect-time manifest can never disagree about a class's scope.
 project_class_shape_entry_agrees_with_shape_manifest_test() ->
     _ = register_fixture_classes(),
-    Live = [Name || {Name, _Module, _Pid} <- beamtalk_class_registry:live_class_entries()],
+    Live = [Name || {Name, _Module} <- beamtalk_class_registry:live_class_entries()],
     Manifest = beamtalk_release:shape_manifest(),
     ?assert(maps:is_key('ReleaseShapesRoot', Manifest)),
     ?assertEqual(

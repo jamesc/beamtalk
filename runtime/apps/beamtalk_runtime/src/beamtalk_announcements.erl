@@ -158,7 +158,7 @@ See also: docs/ADR/0093-announcements-event-substrate.md §1
 
 %% System emit points (ADR 0093 §2 — runtime publishes well-known system events
 %% on the singleton SystemAnnouncer). Called from runtime modules (e.g.
-%% beamtalk_object_class, beamtalk_actor, beamtalk_supervisor) at the triggering
+%% beamtalk_class_registrar, beamtalk_actor, beamtalk_supervisor) at the triggering
 %% action, after the action's metadata writes commit.
 -export([
     system_announce/2,

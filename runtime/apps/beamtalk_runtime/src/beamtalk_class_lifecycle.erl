@@ -9,9 +9,8 @@
 Single teardown path for class removal.
 
 `beamtalk_behaviour_intrinsics:classRemoveFromSystemByName/1` stops live
-actors, stops the class gen_server (whose `terminate/2` removes the
-`beamtalk_class_metadata` row, the ETS hierarchy entry, and the pg group),
-and purges the BEAM module — but that leaves four *derived* registries
+actors, has `beamtalk_class_registrar` drop the class's `beamtalk_class_metadata`
+row and purges the BEAM module — but that leaves four *derived* registries
 holding stale rows for the removed class:
 
 - `beamtalk_xref` — per-method cross-reference rows (only `update_class` →
@@ -26,7 +25,7 @@ holding stale rows for the removed class:
   into the persisted `metadata.json`.
 
 `class_removed/2` is the single call site `classRemoveFromSystemByName/1`
-invokes once its safety checks pass and the class process has been stopped;
+invokes once its safety checks pass and the class's row is gone;
 each purge below targets a disjoint table/process, so there is no ordering
 requirement between them.
 
@@ -70,7 +69,7 @@ Purge every derived registry entry for a class removed via
 `classRemoveFromSystemByName/1`.
 
 `ClassName` is the removed class's name atom; `Module` is the BEAM module
-that defined it. Called after the class gen_server has been stopped and the
+that defined it. Called after the class's row has been dropped and the
 BEAM module purged, before `nil` is returned to the caller. Always returns
 `ok` — every individual purge already degrades silently when its target
 registry/process is absent (early bootstrap, a minimal embedded runtime, a

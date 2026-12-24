@@ -29,11 +29,8 @@ See `docs/development/erlang-guidelines.md` § Approved Cross-Context API.
 %%% Class Registry
 %%% ===================================================================
 -export([
-    all_classes/0,
     all_class_names/0,
     class_exists/1,
-    whereis_class/1,
-    ensure_class/1,
     user_classes/0,
     inherits_from/2,
     class_object_tag/1,
@@ -48,7 +45,6 @@ See `docs/development/erlang-guidelines.md` § Approved Cross-Context API.
 %%% Class Objects
 %%% ===================================================================
 -export([
-    class_name/1,
     module_name/1,
     class_methods/1,
     local_class_methods/1,
@@ -169,27 +165,13 @@ See `docs/development/erlang-guidelines.md` § Approved Cross-Context API.
 %%% Class Registry Delegators
 %%% ====================================================================
 
--spec all_classes() -> [pid()].
-all_classes() ->
-    beamtalk_class_registry:all_classes().
-
 -spec all_class_names() -> [atom()].
 all_class_names() ->
     beamtalk_class_registry:all_class_names().
 
--doc "Whether a class with this name exists.".
 -spec class_exists(atom()) -> boolean().
 class_exists(ClassName) ->
     beamtalk_class_registry:class_exists(ClassName).
-
--spec whereis_class(atom()) -> pid() | undefined.
-whereis_class(ClassName) ->
-    beamtalk_class_registry:whereis_class(ClassName).
-
-%% The recovering lookup (BT-6250): restarts a crashed class whose row survives.
--spec ensure_class(atom()) -> pid() | undefined.
-ensure_class(ClassName) ->
-    beamtalk_class_registry:ensure_class(ClassName).
 
 -spec user_classes() -> [beamtalk_class_registry:user_class_entry()].
 user_classes() ->
@@ -265,39 +247,32 @@ remove_class(ClassName, Remove) ->
 %%% Class Object Delegators
 %%% ====================================================================
 
-%% These take a class name, or (until BT-6714 removes the class process) its pid. A name with
-%% no class raises `class_not_found`.
--type class_ref() :: beamtalk_object_class_read:class_ref().
-
--spec class_name(class_ref()) -> atom().
-class_name(Class) ->
-    beamtalk_object_class_read:class_name_safe(Class).
-
+%% These take a class name. A name with no class raises `class_not_found`.
 -doc "The BEAM module of a class (`beamtalk_object_class:module_name_safe/1`).".
--spec module_name(class_ref()) -> module().
+-spec module_name(atom()) -> module().
 module_name(Class) ->
     beamtalk_object_class:module_name_safe(Class).
 
--spec class_methods(class_ref()) -> [atom()].
+-spec class_methods(atom()) -> [atom()].
 class_methods(Class) ->
     beamtalk_object_class_read:instance_methods_safe(Class).
 
--spec local_class_methods(class_ref()) -> [atom()].
+-spec local_class_methods(atom()) -> [atom()].
 local_class_methods(Class) ->
     beamtalk_object_class_read:local_class_method_selectors_safe(Class).
 
--spec local_instance_methods(class_ref()) -> [atom()].
+-spec local_instance_methods(atom()) -> [atom()].
 local_instance_methods(Class) ->
     beamtalk_object_class_read:instance_methods_safe(Class).
 
--spec instance_variables(class_ref()) -> [atom()].
+-spec instance_variables(atom()) -> [atom()].
 instance_variables(Class) ->
     beamtalk_object_class_read:instance_variables_safe(Class).
 
 -ifdef(TEST).
 -doc """
 Return all field names for a class, including inherited ones, by class
-name — no live instance or class pid required. Delegates to
+name — no live instance required. Delegates to
 `beamtalk_behaviour_intrinsics:classAllFieldNamesByName/1`.
 
 Test-only (BT-4903): no production caller. (BT-3531 added it as a reconcile
@@ -308,7 +283,7 @@ all_field_names(ClassName) ->
     beamtalk_behaviour_intrinsics:classAllFieldNamesByName(ClassName).
 -endif.
 
--spec superclass(class_ref()) -> atom() | none.
+-spec superclass(atom()) -> atom() | none.
 superclass(Class) ->
     beamtalk_object_class_read:superclass_safe(Class).
 
@@ -316,33 +291,32 @@ superclass(Class) ->
 %%% Class Introspection Delegators
 %%% ====================================================================
 
--spec is_sealed(class_ref()) -> boolean().
+-spec is_sealed(atom()) -> boolean().
 is_sealed(Class) ->
     beamtalk_object_class:is_sealed(Class).
 
--spec is_typed(class_ref()) -> boolean().
+-spec is_typed(atom()) -> boolean().
 is_typed(Class) ->
     beamtalk_object_class:is_typed(Class).
 
--spec is_abstract(class_ref()) -> boolean().
+-spec is_abstract(atom()) -> boolean().
 is_abstract(Class) ->
     beamtalk_object_class:is_abstract(Class).
 
 -doc "ADR 0071 Phase 5: Check if a class has internal visibility.".
--spec is_internal(class_ref()) -> boolean().
+-spec is_internal(atom()) -> boolean().
 is_internal(Class) ->
     beamtalk_object_class:is_internal(Class).
 
 -doc """
-The class's doc, read from its published class row (ADR 0158): never waits on
-the class process. `none`/`nil` when unset.
+The class's doc, read from its published class row (ADR 0158). `none`/`nil` when unset.
 """.
--spec class_doc(class_ref()) -> term().
+-spec class_doc(atom()) -> term().
 class_doc(Class) ->
     beamtalk_object_class_read:class_doc_safe(Class).
 
 -doc "The class's own field defaults (`field => default expression`), read from its published row.".
--spec field_defaults(class_ref()) -> map().
+-spec field_defaults(atom()) -> map().
 field_defaults(Class) ->
     beamtalk_object_class_read:field_defaults_safe(Class).
 
@@ -351,7 +325,7 @@ The `CompiledMethod` map for `Selector` on the instance side (`instance`) or the
 class side with its superclass walk (`class`), read from the published per-method
 records; `nil` when there is none.
 """.
--spec compiled_method(class_ref(), instance | class, atom()) -> map() | 'nil'.
+-spec compiled_method(atom(), instance | class, atom()) -> map() | 'nil'.
 compiled_method(Class, Side, Selector) ->
     beamtalk_object_class_read:compiled_method_safe(Class, Side, Selector).
 

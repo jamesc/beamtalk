@@ -83,7 +83,7 @@ file_loaded_by_another_name(#{project := Project, class := Class, path := Path})
                 ?assertEqual(1, answer(Class)),
                 ok = file:delete(Path),
                 sync(Project),
-                ?assertEqual(undefined, beamtalk_class_registry:whereis_class(list_to_atom(Class)))
+                ?assertNot(beamtalk_class_registry:class_exists(list_to_atom(Class)))
             after
                 ok = file:set_cwd(Cwd),
                 beamtalk_test_fs:rm_rf(Link)
@@ -114,7 +114,7 @@ deleted_file_is_not_recorded(#{project := Project, class := Class, path := Path}
     {"deleted file", fun() ->
         ok = file:delete(Path),
         sync(Project),
-        ?assertEqual(undefined, beamtalk_class_registry:whereis_class(list_to_atom(Class))),
+        ?assertNot(beamtalk_class_registry:class_exists(list_to_atom(Class))),
         ?assertEqual([], beamtalk_workspace_changelog:entries()),
         ok = file:write_file(Path, text(Class, "1")),
         sync(Project),

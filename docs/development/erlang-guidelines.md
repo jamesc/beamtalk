@@ -801,9 +801,8 @@ The following functions are exposed by `beamtalk_runtime_api`:
 
 | Facade Function | Delegates To |
 |---|---|
-| `all_classes/0` | `beamtalk_class_registry:all_classes/0` |
-| `whereis_class/1` | `beamtalk_class_registry:whereis_class/1` |
-| `ensure_class/1` | `beamtalk_class_registry:ensure_class/1` |
+| `all_class_names/0` | `beamtalk_class_registry:all_class_names/0` |
+| `class_exists/1` | `beamtalk_class_registry:class_exists/1` |
 | `user_classes/0` | `beamtalk_class_registry:user_classes/0` |
 | `inherits_from/2` | `beamtalk_class_registry:inherits_from/2` |
 | `class_object_tag/1` | `beamtalk_class_registry:class_object_tag/1` |
@@ -814,8 +813,7 @@ The following functions are exposed by `beamtalk_runtime_api`:
 | `get_class_method_return_type/2` | `beamtalk_class_registry:get_class_method_return_type/2` |
 | `remove_class_from_system/1` | `beamtalk_behaviour_intrinsics:classRemoveFromSystemByName/1` (resolving the module first) |
 | `remove_class_unrecorded/1` | `beamtalk_behaviour_intrinsics:remove_class_unrecorded/1` |
-| `class_name/1` | `beamtalk_object_class_read:class_name_safe/1` |
-| `module_name/1` | `beamtalk_object_class:module_name_safe/1` (preferred — resolves via ETS, no `gen_server:call`; avoids deadlocks in foreign-process blocks) |
+| `module_name/1` | `beamtalk_object_class:module_name_safe/1` |
 | `class_methods/1` | `beamtalk_object_class_read:instance_methods_safe/1` |
 | `local_class_methods/1` | `beamtalk_object_class_read:local_class_method_selectors_safe/1` |
 | `local_instance_methods/1` | `beamtalk_object_class_read:instance_methods_safe/1` |

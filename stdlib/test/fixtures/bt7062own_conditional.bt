@@ -1,0 +1,9 @@
+// Copyright 2026 James Casey
+// SPDX-License-Identifier: Apache-2.0
+
+// BT-7062: test fixture, a class that is no Boolean and has a conditional of its
+// own, which must be sent the block value itself.
+
+Value subclass: Bt7062OwnConditional
+
+  ifTrue: _trueBlock ifFalse: falseBlock => #(#own, falseBlock value)

@@ -57,22 +57,18 @@ below remain for the changes that touch one fact (a hot-patched method, a doc).
 
 `match_subclasses/1` is answered from a second table,
 `beamtalk_class_subclass_index` — an `ordered_set` of
-`{{Superclass, ClassName}, Owner}` edges (`Owner`: the class process that wrote
-it, BT-4808), keyed on `{Superclass, ClassName}` — instead of an `ets:match/2`
+`{{Superclass, ClassName}}` edges, keyed on `{Superclass, ClassName}` — instead of an `ets:match/2`
 scan of every row in `?TABLE`. Keying on the pair (BT-4840) makes an edge
 insert/delete O(log N) however many subclasses a hot superclass such as
 `Object` has (a `bag` insert compares against every object under the key), and
-a subclass query a bound-prefix range read of one superclass's edges. One row
-per `{Superclass, ClassName}` means a rebuilt class restamps the edge's owner
-in place; the previous owner's owner-scoped removal then no longer matches it.
+a subclass query a bound-prefix range read of one superclass's edges.
 It cannot share `?TABLE`'s `set` semantics, so
 this is a genuine second table rather than a field on the existing row; the
 "second table" it replaces is only the mental model of a "seventh,
 independently-lifecycled table" that the original consolidation weighed
 against — this one has no owner module, public API, or lifecycle of its own.
 It is created and destroyed by this module's own `new/0`, and every write that
-can change a row's `superclass` (`publish/3` via `claim_subclass_edge/3` (create) or
-`sync_subclass_index/3` (reload), `delete_if_owner/2`) maintains it as an internal side effect, keyed off the
+can change a row's `superclass` (`publish/3` via `sync_subclass_index/3`, `reparent/3`, `delete/1`) maintains it as an internal side effect, keyed off the
 row's *previous* superclass value (read via `field/2` before the write lands) so a
 re-register that changes superclass removes the stale edge from the old
 parent rather than leaving it to accumulate. Storing the edge independently of
@@ -98,21 +94,17 @@ a table deleted between an existence check and the op (teardown/shutdown).
 
 -export([
     new/0,
-    flush_derived/0,
     publish/3,
     %% BT-6544: a rename of the superclass re-points its subclasses' rows.
     reparent/3,
-    delete_if_owner/2,
-    lookup_owner/1,
+    delete/1,
+    unfinished/0,
     is_published/1,
     classes_backing_module/1,
-    crashed/0,
-    owners/0,
     lookup_module/1,
     lookup_methods/1,
     lookup_superclass/1,
-    %% BT-3826: reflection facts a class process would otherwise have to be
-    %% asked for with `gen_server:call` (see `publish_update/2`).
+    %% BT-3826: a class's reflection facts (see `publish_update/2`).
     publish_update/2,
     snapshot/1,
     %% BT-6346: the xref inputs `beamtalk_xref` rebuilds from.
@@ -173,30 +165,29 @@ a table deleted between an existence check and the op (teardown/shutdown).
 
 -define(TABLE, beamtalk_class_metadata).
 %% ADR 0084: sibling table holding runtime-installed class-method funs,
-%% `{{DefiningClass, Selector}, Info, Owner}` (BT-4808: `Owner` is the class
-%% process that installed it, so a dead class's removal deletes only its own).
+%% `{{DefiningClass, Selector}, Info}`.
 %% The metadata row's `has_runtime_class_methods` flag gates reads on this
 %% table so compile-time-only classes pay nothing on the dispatch hot path.
 -define(FUN_TABLE, beamtalk_class_method_funs).
 %% Reverse-edge index for match_subclasses/1 — an `ordered_set` of
-%% `{{Superclass, ClassName}, Owner}` rows, keyed on the `{Superclass,
-%% ClassName}` pair (BT-4840; BT-4808: `Owner` is the class process that wrote
-%% the edge). See moduledoc "Reverse subclass index".
+%% `{{Superclass, ClassName}}` rows, keyed on the `{Superclass,
+%% ClassName}` pair (BT-4840). See moduledoc "Reverse subclass index".
 -define(SUBCLASS_INDEX, beamtalk_class_subclass_index).
 %% Backing-module reverse index (ADR 0056): a `bag` of `{BackingModule,
-%% ClassName, Owner}` rows, one per native-backed class, written only by
+%% ClassName}` rows, one per native-backed class, written only by
 %% `publish/3` (from the class's `__beamtalk_meta/0` `backing_module`) and dropped
-%% with the class's other dependents (`drop_dependents/2`). `Owner` is the class
-%% process that wrote it, as for the funs and method records. See
+%% with the class's other dependents (`drop_dependents/1`). See
 %% `classes_backing_module/1`.
 -define(BACKING_INDEX, beamtalk_backing_module_index).
 %% BT-3832: per-method records (info / source / signature / doc) behind
 %% `CompiledMethod` lookups, an `ordered_set` keyed `{ClassName, Side,
-%% Selector}` (value `{Key, Record, Owner}`, BT-4808) so one method is a
+%% Selector}` (value `{Key, Record}`) so one method is a
 %% single-key read (never a copy of the whole class's method map) and one
 %% class's rows are a bound-prefix range.
 -define(METHOD_RECORDS, beamtalk_class_method_records).
-%% BT-6346: `{Class, MethodXref, StateVarXref, Owner}`, what `beamtalk_xref` rebuilds from.
+%% BT-6346: `{Class, MethodXref, StateVarXref}`, what `beamtalk_xref` rebuilds from.
+%% Every class has one. It is written first and dropped last, so what a killed registrar left
+%% half done shows as a row here without one in `?TABLE` (`unfinished/0`).
 %% A side table, not row fields: every whole-row read (`row/1`, the folds) would copy
 %% these lists, which are the largest thing a class publishes.
 -define(XREF_INPUTS, beamtalk_class_xref_inputs).
@@ -239,8 +230,7 @@ a table deleted between an existence check and the op (teardown/shutdown).
     %% table is never read for this class.
     has_runtime_class_methods = false :: boolean(),
     %% ADR 0109 amendment: whether the class is abstract, read by the
-    %% instantiation intrinsics (`self spawn`/`self spawnWith:`/etc.) by class name,
-    %% which stays right inside a block executing in a foreign class's process. `undefined` (the "field never written" sentinel,
+    %% instantiation intrinsics (`self spawn`/`self spawnWith:`/etc.) by class name. `undefined` (the "field never written" sentinel,
     %% not a boolean default — see `lookup_is_abstract/1`) rather than `false`,
     %% because a class-existence guard must not silently default toward
     %% *permitting* instantiation on a lookup miss.
@@ -260,8 +250,8 @@ a table deleted between an existence check and the op (teardown/shutdown).
     shape_version :: pos_integer() | undefined,
     %% `direct_constructors` from the compiled module's
     %% `__beamtalk_meta/0` — the `[new]` / `[new, 'new:']` subset
-    %% `direct_constructors` (Rust) deemed buildable in the caller without
-    %% the class gen_server. A plain list (at most two elements); `[]` for
+    %% `direct_constructors` (Rust) deemed buildable in the caller.
+    %% A plain list (at most two elements); `[]` for
     %% dynamic classes, stateful classes, and modules compiled before the
     %% key existed.
     direct_constructors = [] :: [selector()],
@@ -312,12 +302,6 @@ a table deleted between an existence check and the op (teardown/shutdown).
     %% BT-4262: the class doc (ADR 0033), like the reflection facts above. Written only by
     %% `publish/3` and `publish_update/2`.
     doc :: term(),
-    %% BT-4794: the class process the row belongs to (the `owner` fact of
-    %% `publish/3`). A removal of a class whose process is already
-    %% dead (`delete_if_owner/2`) deletes the row only while it still names that
-    %% dead pid, so a class rebuilt under the same name in the meantime (its
-    %% `publish/3` in `create` mode replaces the row, owner included) is never deleted.
-    owner :: pid() | undefined,
     %% BT-5161: a module-less (`ClassBuilder`) class's own field defaults
     %% (`field_defaults` from its `ClassInfo`), kept here
     %% so a `self new` in one of its class methods, which runs in the caller
@@ -361,8 +345,6 @@ a table deleted between an existence check and the op (teardown/shutdown).
     field_defaults := map(),
     %% The explicit `ClassBuilder isConstructible:` value, `undefined` when none.
     is_constructible := boolean() | undefined,
-    %% The class process a `create` publishes the row for; absent means the caller.
-    owner => pid(),
     %% The native backing module (ADR 0056), or `none`.
     backing_module := atom(),
     method_records := #{side() => #{selector() => method_record()}},
@@ -417,7 +399,7 @@ new() ->
         {read_concurrency, true}
     ]),
     %% The funs table is an ordered_set (default keypos 1) of
-    %% {{DefiningClass, Selector}, #{block, arity}, Owner} (BT-4808). Ordered
+    %% {{DefiningClass, Selector}, #{block, arity}}. Ordered
     %% (BT-4831) so a `{Class, '_'}` key pattern walks only that class's key
     %% range instead of the whole table: class load and teardown cost is
     %% proportional to the class, not to every loaded class. Dispatch still
@@ -428,37 +410,31 @@ new() ->
         named_table,
         {read_concurrency, true}
     ]),
-    %% Reverse-edge index, {{Superclass, ClassName}, Owner} rows (BT-4840).
+    %% Reverse-edge index, {{Superclass, ClassName}} rows (BT-4840).
     %% `ordered_set` keyed on the pair: insert/delete are O(log N) regardless of
     %% a superclass's subclass count, and a Superclass-prefix select reads just
     %% that superclass's edges.
     %%
-    %% BT-4846: upgrades are restart-only (ADR 0125 §2.1). Before BT-4840 this
-    %% table was a `bag` of `{Superclass, ClassName, Owner}`, and `ensure_table`
-    %% keeps an existing table, so hot-loading this module onto a node that
-    %% still holds the old bag would write the new row shape into it. There is
-    %% deliberately no in-place rebuild: `new/0` is called concurrently by class
-    %% gen_servers and the table is public, so a delete-and-recreate cannot be
-    %% made atomic and would lose or crash on concurrent edge writes. Restart
-    %% the node to pick up the new table shape.
+    %% Upgrades are restart-only (ADR 0125 §2.1): `ensure_table` keeps an existing table, so
+    %% there is no rebuild here when a row shape changes.
     ensure_table(?SUBCLASS_INDEX, [
         ordered_set,
         public,
         named_table,
         {read_concurrency, true}
     ]),
-    %% Backing-module reverse index, {BackingModule, ClassName, Owner} (ADR 0056).
+    %% Backing-module reverse index, {BackingModule, ClassName} (ADR 0056).
     ensure_table(?BACKING_INDEX, [
         bag, public, named_table, {read_concurrency, true}, {write_concurrency, true}
     ]),
-    %% BT-3832: per-method records, {{Class, Side, Selector}, Record, Owner}.
+    %% BT-3832: per-method records, {{Class, Side, Selector}, Record}.
     ensure_table(?METHOD_RECORDS, [
         ordered_set,
         public,
         named_table,
         {read_concurrency, true}
     ]),
-    %% BT-6346: the xref inputs, one `{Class, MethodXref, StateVarXref, Owner}` row.
+    %% BT-6346: the xref inputs, one `{Class, MethodXref, StateVarXref}` row.
     ensure_table(?XREF_INPUTS, [
         set,
         public,
@@ -486,11 +462,9 @@ and never a row whose reflection fields are still `undefined`.
 
 `Mode`:
 
-* `create` — a start or a rename. A full fresh row of the class process the `owner` fact names
-  (the caller, when there is none).
-* `reload` — a redefinition. Starts from the class's existing row, so the
-  owner survives; every published field is replaced from `Facts`. A missing row
-  is created.
+* `create` — a definition or a rename. A full fresh row.
+* `reload` — a redefinition. Starts from the class's existing row; every published field
+  is replaced from `Facts`. A missing row is created.
 
 The per-method records (`method_records`) and the runtime class-method funs
 (`runtime_funs`) live in their own ETS tables, one row per selector, so they
@@ -507,29 +481,18 @@ publish(Name, Mode, Facts) ->
     %% BT-6346: the xref inputs go first, like the method records: nothing reads
     %% them until `beamtalk_xref` starts, and a rebuild that finds the class's row
     %% finds them.
-    Base = #class_metadata{owner = Owner} = base_row(Name, Mode, Facts),
+    Base = base_row(Name, Mode),
     ets:insert(?XREF_INPUTS, {
-        Name, maps:get(method_xref, Facts, []), maps:get(state_var_xref, Facts, []), Owner
+        Name, maps:get(method_xref, Facts, []), maps:get(state_var_xref, Facts, [])
     }),
     OldSuperclass = field(Name, #class_metadata.superclass),
     publish_with(
         Name,
-        Owner,
-        Mode,
         Facts,
         fun(HasFuns) -> publish_row(Base, Facts, HasFuns) end,
         fun(Row) ->
-            sync_backing_module(Name, Owner, maps:get(backing_module, Facts)),
-            Superclass = Row#class_metadata.superclass,
-            case Mode of
-                create ->
-                    claim_subclass_edge(Name, Owner, OldSuperclass, Superclass),
-                    %% BT-4808: entries stamped by an earlier (dead) owner are not this
-                    %% class's; the new class's own were written above.
-                    drop_entries_not_owned_by(Name, Owner);
-                reload ->
-                    sync_subclass_index(Name, OldSuperclass, Superclass)
-            end
+            sync_backing_module(Name, maps:get(backing_module, Facts)),
+            sync_subclass_index(Name, OldSuperclass, Row#class_metadata.superclass)
         end
     ).
 
@@ -544,22 +507,17 @@ publish(Name, Mode, Facts) ->
 %%  3. the row lands whole in one `ets:insert/2`, then `AfterInsert(Row)` runs the
 %%     mode's own index work (subclass edge, backing module);
 %%  4. the flag is cleared only after the gate is closed (a stale true is safe);
-%%  5. what the new row no longer lists is dropped (records, and funs unless the
-%%     row is a fresh `create`, which has none of its own to drop);
+%%  5. what the new row no longer lists is dropped (records and funs);
 %%  6. the derived-fact cache is flushed before the static call keys are erased (a
 %%     key install re-reads the memoised verdicts), both after the row landed.
 -spec publish_with(
     class_name(),
-    pid(),
-    create | reload | update,
     #{method_records := map(), runtime_funs := map(), atom() => term()},
     fun((boolean()) -> #class_metadata{}),
     fun((#class_metadata{}) -> term())
 ) -> ok.
 publish_with(
     Name,
-    Owner,
-    Mode,
     #{method_records := Records, runtime_funs := Funs},
     BuildRow,
     AfterInsert
@@ -570,14 +528,14 @@ publish_with(
     beamtalk_default_method:note_overrides(Name, InstanceRecords),
     %% BT-6689: likewise a method that compiled code stands in for.
     beamtalk_inlined_method:note_publish(Name, Records),
-    ok = write_method_records(Name, Owner, instance, InstanceRecords),
-    ok = write_method_records(Name, Owner, class, ClassRecords),
-    maps:foreach(fun(Sel, Info) -> put_class_method_fun(Name, Owner, Sel, Info) end, Funs),
+    ok = write_method_records(Name, instance, InstanceRecords),
+    ok = write_method_records(Name, class, ClassRecords),
+    maps:foreach(fun(Sel, Info) -> put_class_method_fun(Name, Sel, Info) end, Funs),
     HasFuns = map_size(Funs) > 0,
     Row = BuildRow(HasFuns),
     %% BT-3669: raise the compiled-fast-path shadow flag before the gate opens.
     case HasFuns of
-        true -> beamtalk_class_shadow_flags:set(runtime_fun, Name, Owner);
+        true -> beamtalk_class_shadow_flags:set(runtime_fun, Name);
         false -> ok
     end,
     insert_row(Row),
@@ -588,10 +546,7 @@ publish_with(
     end,
     drop_stale_method_records(Name, instance, InstanceRecords),
     drop_stale_method_records(Name, class, ClassRecords),
-    case Mode of
-        create -> ok;
-        _ -> drop_class_method_funs_except(Name, maps:keys(Funs))
-    end,
+    drop_class_method_funs_except(Name, maps:keys(Funs)),
     invalidate_derived({class, Name}).
 
 -doc """
@@ -603,7 +558,7 @@ This is the writer for every change after registration that is not a reload:
 `set_method_doc`. It reads the row, replaces the selectors, instance-method
 list, declared fields, return-type maps, flags, doc and runtime-fun gate from
 `Facts`, and inserts the result whole, so a concurrent reader sees the
-previous row or this one, never a mix (the same guarantee `publish/3` gives). Identity (module, superclass, `is_abstract`, owner) and
+previous row or this one, never a mix (the same guarantee `publish/3` gives). Identity (module, superclass, `is_abstract`) and
 the constructor, constant and process-bound facts are carried over from the
 existing row untouched.
 
@@ -618,13 +573,11 @@ publish_update(Name, Facts) ->
     case row(Name) of
         not_found ->
             ok;
-        {ok, #class_metadata{owner = Owner} = Existing} ->
+        {ok, Existing} ->
             %% The registrar is the row's only writer, so `Existing` is
             %% still current; building on it keeps the missing-row no-op above.
             publish_with(
                 Name,
-                Owner,
-                update,
                 Facts,
                 fun(HasFuns) -> put_reflection_facts(Existing, Facts, HasFuns) end,
                 fun(_Row) -> ok end
@@ -638,7 +591,7 @@ The xref inputs `Name` published (BT-6346): `{ok, MethodXref, StateVarXref}`, or
 -spec lookup_xref_inputs(class_name()) -> {ok, [map()], [map()]} | not_found.
 lookup_xref_inputs(Name) ->
     try ets:lookup(?XREF_INPUTS, Name) of
-        [{Name, Methods, StateVars, _Owner}] -> {ok, Methods, StateVars};
+        [{Name, Methods, StateVars}] -> {ok, Methods, StateVars};
         [] -> not_found
     catch
         error:badarg -> not_found
@@ -653,7 +606,7 @@ with no entry, is a no-op.
 -spec drop_xref_method(class_name(), boolean(), selector()) -> ok.
 drop_xref_method(Name, ClassSide, Selector) ->
     try ets:lookup(?XREF_INPUTS, Name) of
-        [{Name, Entries, StateVars, Owner}] ->
+        [{Name, Entries, StateVars}] ->
             Kept = [
                 E
              || E <- Entries,
@@ -664,7 +617,7 @@ drop_xref_method(Name, ClassSide, Selector) ->
                 Entries ->
                     ok;
                 _ ->
-                    true = ets:insert(?XREF_INPUTS, {Name, Kept, StateVars, Owner}),
+                    true = ets:insert(?XREF_INPUTS, {Name, Kept, StateVars}),
                     ok
             end;
         [] ->
@@ -673,11 +626,10 @@ drop_xref_method(Name, ClassSide, Selector) ->
         error:badarg -> ok
     end.
 
--spec drop_xref_inputs(class_name(), pid()) -> ok.
-drop_xref_inputs(Name, Owner) ->
-    try
-        ets:match_delete(?XREF_INPUTS, {Name, '_', '_', Owner}),
-        ok
+-spec drop_xref_inputs(class_name()) -> ok.
+drop_xref_inputs(Name) ->
+    try ets:delete(?XREF_INPUTS, Name) of
+        true -> ok
     catch
         error:badarg -> ok
     end.
@@ -699,34 +651,25 @@ snapshot(Name) ->
             not_found
     end.
 
-%% Make `Name`'s backing-module index rows exactly `{BackingModule, Name, Owner}`
+%% Make `Name`'s backing-module index rows exactly `{BackingModule, Name}`
 %% (none for `none`), after the row has landed. A fresh row is written first,
 %% then stale ones removed, so a concurrent `classes_backing_module/1` never sees
 %% `Name` without a row; at worst it briefly sees it under both its old and new
-%% backing module, which the read side tolerates. A reload that changes or drops
-%% the backing module leaves no stale row behind, and rows an earlier (dead)
-%% owner stamped are replaced by this owner's.
--spec sync_backing_module(class_name(), pid(), atom() | none) -> ok.
-sync_backing_module(Name, _Owner, none) ->
-    _ = ets:match_delete(?BACKING_INDEX, {'_', Name, '_'}),
-    ok;
-sync_backing_module(Name, Owner, BackingModule) ->
-    ets:insert(?BACKING_INDEX, {BackingModule, Name, Owner}),
+%% backing module, which the read side tolerates.
+-spec sync_backing_module(class_name(), atom() | none) -> ok.
+sync_backing_module(Name, none) ->
+    drop_backing_module_entries(Name);
+sync_backing_module(Name, BackingModule) ->
+    ets:insert(?BACKING_INDEX, {BackingModule, Name}),
     _ = ets:select_delete(?BACKING_INDEX, [
-        {
-            {'$1', Name, '$2'},
-            [{'orelse', {'=/=', '$1', BackingModule}, {'=/=', '$2', Owner}}],
-            [true]
-        }
+        {{'$1', Name}, [{'=/=', '$1', BackingModule}], [true]}
     ]),
     ok.
 
-%% Drop the backing-module rows `Owner` wrote for `Name` (a removal; a rebuilt
-%% class's rows carry its own pid and are never matched).
--spec drop_backing_module_entries(class_name(), pid()) -> ok.
-drop_backing_module_entries(Name, Owner) ->
+-spec drop_backing_module_entries(class_name()) -> ok.
+drop_backing_module_entries(Name) ->
     try
-        ets:match_delete(?BACKING_INDEX, {'_', Name, Owner}),
+        ets:match_delete(?BACKING_INDEX, {'_', Name}),
         ok
     catch
         error:badarg -> ok
@@ -740,26 +683,23 @@ reverse index instead of scanning every loaded class. It exists so
 LiveView "Callers" op on a native module) and `beamtalk_actor_registry` resolve
 the delegating classes in O(1).
 
-Returns `[]` (not an error) if the index table does not exist yet. A row left by
-a class that crashed (its owner is dead) can linger until the class re-registers
-or its removal runs; the callers re-verify each class name through a live
-process lookup before use.
+Returns `[]` (not an error) if the index table does not exist yet. A class can be
+removed between this read and the caller's use of its name.
 """.
 -spec classes_backing_module(atom()) -> [class_name()].
 classes_backing_module(BackingModule) when is_atom(BackingModule) ->
     try
-        lists:usort([Name || {_, Name, _} <- ets:lookup(?BACKING_INDEX, BackingModule)])
+        lists:usort([Name || {_, Name} <- ets:lookup(?BACKING_INDEX, BackingModule)])
     catch
         error:badarg -> []
     end.
 
-%% A `create` starts from a blank row for the class process that is given; a `reload` keeps
-%% the row, its owner included.
--spec base_row(class_name(), create | reload, publish_facts()) -> #class_metadata{}.
-base_row(Name, Mode, Facts) ->
+%% A `create` starts from a blank row; a `reload` keeps the one that is there.
+-spec base_row(class_name(), create | reload) -> #class_metadata{}.
+base_row(Name, Mode) ->
     case Mode =:= reload andalso row(Name) of
-        {ok, #class_metadata{owner = Owner} = Existing} when is_pid(Owner) -> Existing;
-        _ -> #class_metadata{name = Name, owner = maps:get(owner, Facts, self())}
+        {ok, Existing} -> Existing;
+        _ -> #class_metadata{name = Name}
     end.
 
 -spec publish_row(#class_metadata{}, publish_facts(), boolean()) -> #class_metadata{}.
@@ -814,9 +754,7 @@ insert_row(Row) ->
     end.
 
 -doc """
-Whether the class `Name` exists for a reader: it has a row. A class process holds its
-registered name a moment before `beamtalk_class_registrar` publishes the row; until then
-there is no class of that name.
+Whether the class `Name` exists for a reader: it has a row.
 """.
 -spec is_published(class_name()) -> boolean().
 is_published(Name) ->
@@ -827,126 +765,57 @@ is_published(Name) ->
     end.
 
 -doc """
-The class process of `Name`'s metadata row (`publish/3`), or `not_found`.
+Remove `Name`'s metadata row and what hangs off it: class-method funs, method records, the
+backing-module entries, the subclass edge, the `runtime_fun` flag and the xref inputs. Answers
+whether there was a row.
+
+Each step deletes only what is there, so a removal that was cut short is finished by making it
+again (`unfinished/0`).
 """.
--spec lookup_owner(class_name()) -> {ok, pid()} | not_found.
-lookup_owner(Name) ->
-    case field(Name, #class_metadata.owner) of
-        Owner when is_pid(Owner) -> {ok, Owner};
-        _ -> not_found
-    end.
+-spec delete(class_name()) -> boolean().
+delete(Name) ->
+    OldSuperclass = field(Name, #class_metadata.superclass),
+    Existed =
+        try
+            ets:take(?TABLE, Name) =/= []
+        catch
+            error:badarg -> false
+        end,
+    ok = drop_dependents(Name),
+    ok = finish_removal(Name, OldSuperclass),
+    ok = drop_xref_inputs(Name),
+    Existed.
 
 -doc """
-Every class this node runs, as `{Name, Pid}`: the rows whose owner (the class
-process that published it) is alive. This is the one answer to "which classes
-are loaded and who runs them": `beamtalk_class_registry:all_classes/0` and
-`loaded_class_entries/0` read it, so there is no separate membership list to
-keep in step with the row. A row whose owner crashed (its row is kept for
-recovery) is skipped by liveness, a cheap local `is_process_alive/1`, never a
-message.
+The names that have xref inputs and no row: a definition or a removal of each was cut short,
+because its writer was killed. `delete/1` finishes either.
 """.
--spec owners() -> [{class_name(), pid()}].
-owners() ->
-    [Row || {_Name, Pid} = Row <- local_owners(), is_process_alive(Pid)].
-
--doc """
-Every class whose process has crashed and that was not restarted, as `{Name, DeadPid}`.
-""".
--spec crashed() -> [{class_name(), pid()}].
-crashed() ->
-    [Row || {_Name, Pid} = Row <- local_owners(), not is_process_alive(Pid)].
-
--spec local_owners() -> [{class_name(), pid()}].
-local_owners() ->
-    Head = erlang:make_tuple(record_info(size, class_metadata), '_', [
-        {1, class_metadata},
-        {#class_metadata.name, '$1'},
-        {#class_metadata.owner, '$2'}
-    ]),
-    try ets:select(?TABLE, [{Head, [{is_pid, '$2'}], [{{'$1', '$2'}}]}]) of
-        Rows -> [Row || {_Name, Pid} = Row <- Rows, node(Pid) =:= node()]
+-spec unfinished() -> [class_name()].
+unfinished() ->
+    try
+        [
+            Name
+         || Name <- ets:select(?XREF_INPUTS, [{{'$1', '_', '_'}, [], ['$1']}]),
+            not ets:member(?TABLE, Name)
+        ]
     catch
         error:badarg -> []
     end.
 
--doc """
-BT-4794 / BT-4808: remove `Name`'s metadata row and its dependents only while
-they still belong to `Owner`, the (dead) class process seen by the caller's
-re-check.
+-spec drop_dependents(class_name()) -> ok.
+drop_dependents(Name) ->
+    ok = beamtalk_class_shadow_flags:clear(runtime_fun, Name),
+    ok = drop_class_method_funs(Name),
+    ok = drop_method_records(Name),
+    drop_backing_module_entries(Name).
 
-The row claim is one atomic `ets:select_delete/2` on the row's owner. Every
-dependent carries its writer's pid and is deleted by an atomic delete that
-matches it (`drop_dependents/2`, `finish_removal/3`): class-method funs,
-method records and the subclass edge by ETS match, the `runtime_fun` flag by
-`beamtalk_class_shadow_flags:clear_if_owner/3`. A class
-rebuilt under the same name at any point of the teardown replaces the row and
-stamps its own funs, records, flags and edge with its own pid, so none of its
-entries can be matched, and no re-check between steps (or lock on
-registration) is needed. Returns `true` when the claim was won (the dependents
-Owner wrote are gone) and `false` otherwise. When the row names another owner
-nothing is touched; when the row is already gone, the dependents `Owner` wrote
-are still dropped (they carry its pid, so no other class's can match).
-""".
--spec delete_if_owner(class_name(), pid()) -> boolean().
-delete_if_owner(Name, Owner) when is_pid(Owner) ->
-    OldSuperclass = field(Name, #class_metadata.superclass),
-    %% A match head with every other field a wildcard (built as a tuple: a
-    %% record with `'_'` fields violates the record's declared field types).
-    Head = erlang:make_tuple(record_info(size, class_metadata), '_', [
-        {1, class_metadata},
-        {#class_metadata.name, Name},
-        {#class_metadata.owner, Owner}
-    ]),
-    Claimed =
-        try
-            ets:select_delete(?TABLE, [{Head, [], [true]}]) > 0
-        catch
-            error:badarg -> false
-        end,
-    case Claimed of
-        true ->
-            %% The claim removed the row; drop what Owner hung off it (the
-            %% same steps as a removal that finds the row, then its tail).
-            drop_dependents(Name, Owner),
-            finish_removal(Name, OldSuperclass, Owner),
-            true;
-        false ->
-            %% Row gone (e.g. its table was recreated): what `Owner` stamped
-            %% still hangs around, and only `Owner`'s is matched. A row naming
-            %% another owner is a rebuilt class's: leave everything.
-            case lookup_owner(Name) of
-                not_found ->
-                    drop_dependents(Name, Owner),
-                    %% Deliberately unkeyed (a scan of the whole index): the row
-                    %% is gone, so the old superclass is unknown. Rare path.
-                    delete_subclass_edge('_', Name, Owner),
-                    invalidate_derived({class, Name});
-                {ok, _} ->
-                    ok
-            end,
-            false
-    end.
-
-%% Whose entries a teardown drops: those a given class process wrote (BT-4808),
-%% or, for a subclass edge whose old superclass is unknown, any owner's (`'_'`).
-%% A rename and a removal use `delete_if_owner/2`.
--type owner_scope() :: '_' | pid().
-
--spec drop_dependents(class_name(), pid()) -> ok.
-drop_dependents(Name, Owner) ->
-    beamtalk_class_shadow_flags:clear_if_owner(runtime_fun, Name, Owner),
-    drop_class_method_funs(Name, Owner),
-    drop_method_records(Name, Owner),
-    drop_xref_inputs(Name, Owner),
-    drop_backing_module_entries(Name, Owner).
-
-%% The row of `Name` is gone: drop its subclass edge (the one `Owner` wrote, or
-%% any), then its derived flags.
--spec finish_removal(class_name(), superclass() | undefined, pid()) -> ok.
-finish_removal(Name, OldSuperclass, Owner) ->
+%% The row of `Name` is gone: drop its subclass edge, then its derived flags. Without a row
+%% the old superclass is unknown, so the whole index is searched (rare: the class was gone).
+-spec finish_removal(class_name(), superclass() | undefined) -> ok.
+finish_removal(Name, OldSuperclass) ->
     case OldSuperclass of
-        undefined -> ok;
-        _ -> delete_subclass_edge(OldSuperclass, Name, Owner)
+        undefined -> delete_subclass_edge('_', Name);
+        _ -> delete_subclass_edge(OldSuperclass, Name)
     end,
     %% BT-4299 / BT-4301: erase the class's derived flag and its descendants'
     %% only now that the row is gone, after first flushing the derived-fact cache
@@ -961,18 +830,6 @@ finish_removal(Name, OldSuperclass, Owner) ->
     %% derived values, which re-derive.)
     invalidate_derived({class, Name}).
 
--doc """
-Flush the derived-fact cache only, erasing no static call keys (BT-6284).
-
-Use it when a fact the cache memoised changed without a metadata row write,
-e.g. the class registry dropped a class pid (pid-dependent facts such as the
-defining-method owner read `whereis_class`). A row write goes through
-`invalidate_derived/1` instead, which also erases the class's static call keys.
-""".
--spec flush_derived() -> ok.
-flush_derived() ->
-    ok = beamtalk_class_derived_cache:invalidate().
-
 %% The one place this module drops facts derived from the rows (BT-4064, BT-4299,
 %% BT-4316): every writer calls it after its write has landed, none flushes by
 %% hand. `table` is the metadata table itself being (re)created, which has no
@@ -984,7 +841,7 @@ flush_derived() ->
 %% later flush would re-derive from the old memo and survive.
 -spec invalidate_derived({class, class_name()} | table) -> ok.
 invalidate_derived(Scope) ->
-    ok = flush_derived(),
+    ok = beamtalk_class_derived_cache:invalidate(),
     case Scope of
         table -> ok;
         {class, Name} -> beamtalk_class_shadow_flags:invalidate(Name)
@@ -1049,9 +906,9 @@ lookup_flag(Name, Flag) ->
         Value -> {ok, Value}
     end.
 
--spec write_method_records(class_name(), pid(), side(), #{selector() => method_record()}) -> ok.
-write_method_records(Name, Owner, Side, Records) ->
-    Rows = [{{Name, Side, Sel}, Rec, Owner} || Sel := Rec <- Records],
+-spec write_method_records(class_name(), side(), #{selector() => method_record()}) -> ok.
+write_method_records(Name, Side, Records) ->
+    Rows = [{{Name, Side, Sel}, Rec} || Sel := Rec <- Records],
     try
         ets:insert(?METHOD_RECORDS, Rows),
         ok
@@ -1073,7 +930,7 @@ drop_stale_method_records(Name, Side, Records) ->
     try
         Stale = [
             Sel
-         || [Sel] <- ets:match(?METHOD_RECORDS, {{Name, Side, '$1'}, '_', '_'}),
+         || [Sel] <- ets:match(?METHOD_RECORDS, {{Name, Side, '$1'}, '_'}),
             not is_map_key(Sel, Records)
         ],
         lists:foreach(fun(Sel) -> ets:delete(?METHOD_RECORDS, {Name, Side, Sel}) end, Stale),
@@ -1086,7 +943,7 @@ drop_stale_method_records(Name, Side, Records) ->
 -spec lookup_method_record(class_name(), side(), selector()) -> {ok, method_record()} | not_found.
 lookup_method_record(Name, Side, Selector) ->
     try ets:lookup(?METHOD_RECORDS, {Name, Side, Selector}) of
-        [{_, Record, _Owner}] -> {ok, Record};
+        [{_, Record}] -> {ok, Record};
         [] -> not_found
     catch
         error:badarg -> not_found
@@ -1098,16 +955,16 @@ lookup_method_records(Name, Side) ->
     try
         maps:from_list([
             {Sel, Rec}
-         || [Sel, Rec] <- ets:match(?METHOD_RECORDS, {{Name, Side, '$1'}, '$2', '_'})
+         || [Sel, Rec] <- ets:match(?METHOD_RECORDS, {{Name, Side, '$1'}, '$2'})
         ])
     catch
         error:badarg -> #{}
     end.
 
--spec drop_method_records(class_name(), pid()) -> ok.
-drop_method_records(Name, Owner) ->
+-spec drop_method_records(class_name()) -> ok.
+drop_method_records(Name) ->
     try
-        ets:match_delete(?METHOD_RECORDS, {{Name, '_', '_'}, '_', Owner}),
+        ets:match_delete(?METHOD_RECORDS, {{Name, '_', '_'}, '_'}),
         ok
     catch
         error:badarg -> ok
@@ -1363,7 +1220,7 @@ lookup_is_abstract(Name) ->
 -doc """
 Re-point `Name`'s row from the superclass `OldSuper` to `NewSuper`, the one field a
 rename of the superclass changes in its subclasses' rows (BT-6544). Answers
-`{ok, Owner}`, the row's owner, when the row named `OldSuper`, and `unchanged` when
+`ok` when the row named `OldSuper`, and `unchanged` when
 there is no row or it names another superclass.
 
 The field is replaced in one conditional `ets:select_replace/2`, so a row whose class
@@ -1373,9 +1230,8 @@ subclass of the class it moves.
 The subclass index gains the new edge before the row changes and loses the old one
 after, so a reader of either superclass's subclasses sees no gap.
 """.
--spec reparent(class_name(), superclass(), superclass()) -> {ok, pid() | undefined} | unchanged.
+-spec reparent(class_name(), superclass(), superclass()) -> ok | unchanged.
 reparent(Name, OldSuper, NewSuper) ->
-    Owner = field(Name, #class_metadata.owner),
     %% The key and the old superclass are bound in the head, so this is a one-key match.
     Positions = lists:seq(2, record_info(size, class_metadata)),
     Element = fun
@@ -1386,7 +1242,7 @@ reparent(Name, OldSuper, NewSuper) ->
     end,
     Head = list_to_tuple([class_metadata | [Element(Pos, true) || Pos <- Positions]]),
     Body = list_to_tuple([class_metadata | [Element(Pos, false) || Pos <- Positions]]),
-    ok = insert_subclass_edge(NewSuper, Name, Owner),
+    ok = insert_subclass_edge(NewSuper, Name),
     Replaced =
         try
             ets:select_replace(?TABLE, [{Head, [], [{Body}]}])
@@ -1395,14 +1251,13 @@ reparent(Name, OldSuper, NewSuper) ->
         end,
     case Replaced of
         1 ->
-            ok = delete_subclass_edge(OldSuper, Name, '_'),
-            invalidate_derived({class, Name}),
-            {ok, Owner};
+            ok = delete_subclass_edge(OldSuper, Name),
+            invalidate_derived({class, Name});
         0 ->
             %% Not re-pointed: drop the new edge again unless the row names `NewSuper`.
             case field(Name, #class_metadata.superclass) of
                 NewSuper -> ok;
-                _ -> ok = delete_subclass_edge(NewSuper, Name, Owner)
+                _ -> ok = delete_subclass_edge(NewSuper, Name)
             end,
             unchanged
     end.
@@ -1423,10 +1278,8 @@ match_subclasses(Name) ->
             [];
         _ ->
             try
-                %% One edge per {Superclass, ClassName}: a class rebuilt over a
-                %% dead owner's not-yet-removed edge restamps it, so the result
-                %% is duplicate-free by construction.
-                ets:select(?SUBCLASS_INDEX, [{{{Name, '$1'}, '_'}, [], ['$1']}])
+                %% One edge per {Superclass, ClassName}, so the result is duplicate-free.
+                ets:select(?SUBCLASS_INDEX, [{{{Name, '$1'}}, [], ['$1']}])
             catch
                 error:badarg -> []
             end
@@ -1462,9 +1315,7 @@ foldl(Fun, Acc0) ->
 -doc """
 Fold over `{ClassName, Module}` pairs for every row with a known module.
 
-Gives `beamtalk_class_registry:module_to_class_map/0` an ETS-only
-(no gen_server calls) way to build the module→class map, instead of scanning
-every live class process via `live_class_entries/0`. Rows whose module field
+`beamtalk_class_registry:module_to_class_map/0` builds its map with it. Rows whose module field
 is unset (`undefined`) are skipped. Returns `Acc0` if the table does not exist.
 """.
 -spec foldl_modules(fun(({class_name(), module()}, Acc) -> Acc), Acc) -> Acc.
@@ -1521,13 +1372,8 @@ gate without the fun present.
 """.
 -spec put_class_method_fun(class_name(), selector(), class_method_fun_info()) -> ok.
 put_class_method_fun(Name, Selector, Info) ->
-    put_class_method_fun(Name, self(), Selector, Info).
-
--spec put_class_method_fun(class_name(), pid(), selector(), class_method_fun_info()) -> ok.
-put_class_method_fun(Name, Owner, Selector, Info) ->
     new(),
-    %% BT-4808: stamped with the class process, like the row.
-    Entry = {{Name, Selector}, Info, Owner},
+    Entry = {{Name, Selector}, Info},
     try
         ets:insert(?FUN_TABLE, Entry),
         ok
@@ -1762,7 +1608,7 @@ lookup_direct_constructors(Name) ->
 
 -doc """
 Resolve a constructor to a direct-callable module for a class,
-or `error` when the send must go through the class gen_server.
+or `error` when the send must take the ordinary class-side path.
 
 The row must name a module, the class must have no runtime-installed
 class-method funs (ADR 0084), and the baked verdict must list the selector.
@@ -1800,7 +1646,7 @@ lookup_class_method_fun(Name, Selector) ->
             error;
         true ->
             try ets:lookup(?FUN_TABLE, {Name, Selector}) of
-                [{_, Info, _Owner}] -> {ok, Info};
+                [{_, Info}] -> {ok, Info};
                 [] -> error
             catch
                 error:badarg -> error
@@ -1817,20 +1663,20 @@ drop_class_method_funs_except(Name, Keep) ->
                     false -> ets:delete(?FUN_TABLE, {Name, Selector})
                 end
             end,
-            ets:match(?FUN_TABLE, {{Name, '$1'}, '_', '_'})
+            ets:match(?FUN_TABLE, {{Name, '$1'}, '_'})
         )
     catch
         error:badarg -> ok
     end.
 
--spec drop_class_method_funs(class_name(), pid()) -> ok.
-drop_class_method_funs(Name, Owner) ->
+-spec drop_class_method_funs(class_name()) -> ok.
+drop_class_method_funs(Name) ->
     case ets:info(?FUN_TABLE) of
         undefined ->
             ok;
         _ ->
             try
-                ets:match_delete(?FUN_TABLE, {{Name, '_'}, '_', Owner}),
+                ets:match_delete(?FUN_TABLE, {{Name, '_'}, '_'}),
                 ok
             catch
                 error:badarg -> ok
@@ -1854,98 +1700,39 @@ has_runtime_class_methods(Name) ->
 %% Internal
 %%====================================================================
 
-%% Reconcile the {Superclass, ClassName, Owner} reverse-edge index with a
-%% row write that set Name's superclass to NewSuperclass, given the value it
-%% held immediately before (OldSuperclass, `undefined` if there was no prior
-%% row or the field was never written). A no-op when the value didn't change
-%% (covers the common re-register-with-same-superclass case, and repeated
-%% `undefined` writes). `undefined` never has a corresponding index row —
-%% only actually-written superclass values (including the literal atom
-%% `none` for a root class) do — so it is never inserted or deleted as an
-%% edge target. Best-effort: a table-absent race (e.g. mid-teardown, or
-%% `delete_if_owner/2`'s call site, which does not call `new/0` first) degrades to
-%% leaving the index momentarily stale rather than crashing the write it is
-%% attached to.
+%% Reconcile the reverse-edge index with a row write that set Name's superclass to
+%% NewSuperclass, given the value it held immediately before (OldSuperclass, `undefined` if
+%% there was no prior row or the field was never written). The new edge is written also when
+%% the superclass is the same: a writer killed right after the row landed has not written it,
+%% and defining the class again must. It goes before the old one is dropped, so a reader never
+%% sees a gap. `undefined` never has an edge; the literal atom `none` of a root class does.
+%% Best-effort: without the table (mid-teardown) the write it is attached to must not crash.
 -spec sync_subclass_index(class_name(), superclass() | undefined, superclass() | undefined) -> ok.
-sync_subclass_index(_Name, Same, Same) ->
-    ok;
 sync_subclass_index(Name, OldSuperclass, NewSuperclass) ->
-    %% The edge keeps the row's owner (this runs on an existing row, from the
-    %% class process that wrote it).
-    Owner = field(Name, #class_metadata.owner),
     case NewSuperclass of
         undefined -> ok;
-        _ -> insert_subclass_edge(NewSuperclass, Name, Owner)
+        _ -> insert_subclass_edge(NewSuperclass, Name)
     end,
     case OldSuperclass of
         undefined -> ok;
-        _ -> delete_subclass_edge(OldSuperclass, Name, '_')
-    end,
-    ok.
+        NewSuperclass -> ok;
+        _ -> delete_subclass_edge(OldSuperclass, Name)
+    end.
 
-%% `publish/3` (create) replaced (or created) the row: the caller owns the edge, whatever
-%% the previous row's superclass was. A same-superclass rebuild over a not-yet-
-%% removed dead owner's row restamps the edge instead of leaving it to the
-%% removal that will no longer claim the row. The new edge is written before
-%% the old one is dropped, so a reader never sees a gap.
--spec claim_subclass_edge(
-    class_name(), pid(), superclass() | undefined, superclass() | undefined
-) -> ok.
-claim_subclass_edge(Name, Owner, OldSuperclass, NewSuperclass) ->
-    case NewSuperclass of
-        undefined -> ok;
-        _ -> insert_subclass_edge(NewSuperclass, Name, Owner)
-    end,
-    case OldSuperclass of
-        undefined ->
-            ok;
-        NewSuperclass ->
-            delete_subclass_edges_not_owned_by(OldSuperclass, Name, Owner);
-        _ ->
-            delete_subclass_edge(OldSuperclass, Name, '_')
-    end,
-    ok.
-
--spec drop_entries_not_owned_by(class_name(), pid()) -> ok.
-drop_entries_not_owned_by(Name, Owner) ->
-    Guard = [{'=/=', '$1', {const, Owner}}],
+-spec insert_subclass_edge(superclass(), class_name()) -> ok.
+insert_subclass_edge(Superclass, Name) ->
     try
-        ets:select_delete(?FUN_TABLE, [{{{Name, '_'}, '_', '$1'}, Guard, [true]}]),
-        ets:select_delete(?METHOD_RECORDS, [{{{Name, '_', '_'}, '_', '$1'}, Guard, [true]}]),
-        ets:select_delete(?XREF_INPUTS, [{{Name, '_', '_', '$1'}, Guard, [true]}]),
+        ets:insert(?SUBCLASS_INDEX, {{Superclass, Name}}),
         ok
     catch
         error:badarg -> ok
     end.
 
--spec insert_subclass_edge(superclass(), class_name(), pid() | undefined) -> ok.
-insert_subclass_edge(Superclass, Name, Owner) ->
+%% `'_'` for a superclass that is not known.
+-spec delete_subclass_edge(superclass() | '_', class_name()) -> ok.
+delete_subclass_edge(Superclass, Name) ->
     try
-        ets:insert(?SUBCLASS_INDEX, {{Superclass, Name}, Owner}),
-        ok
-    catch
-        error:badarg -> ok
-    end.
-
--spec delete_subclass_edge(superclass(), class_name(), owner_scope()) -> ok.
-delete_subclass_edge(Superclass, Name, Owner) ->
-    try
-        case {Superclass, Owner} of
-            %% Fully-bound key, any owner: a direct key delete.
-            {Super, '_'} when Super =/= '_' -> ets:delete(?SUBCLASS_INDEX, {Super, Name});
-            _ -> ets:match_delete(?SUBCLASS_INDEX, {{Superclass, Name}, Owner})
-        end,
-        ok
-    catch
-        error:badarg -> ok
-    end.
-
--spec delete_subclass_edges_not_owned_by(superclass(), class_name(), pid()) -> ok.
-delete_subclass_edges_not_owned_by(Superclass, Name, Owner) ->
-    try
-        ets:select_delete(?SUBCLASS_INDEX, [
-            {{{Superclass, Name}, '$1'}, [{'=/=', '$1', {const, Owner}}], [true]}
-        ]),
+        ets:match_delete(?SUBCLASS_INDEX, {{Superclass, Name}}),
         ok
     catch
         error:badarg -> ok

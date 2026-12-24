@@ -1037,13 +1037,8 @@ Erlang-FFI sends are excluded: an `Erlang module …` chain carries an Erlang
 function name, not a Beamtalk selector, and counting it would spuriously mark a
 same-named Beamtalk selector as used. Rows whose generation is stale are dropped.
 
-There is no loaded-class filter. Sends from a module-less `ClassBuilder` class
-whose process has died stay counted until that class's teardown
-(`remove_dead_class_registration/2`, run lazily from the registry lookup path)
-removes its rows, so `unusedSelectors` can briefly omit a selector only that
-class sends. This is acceptable: the index is authoritative (ADR 0087), the
-answer is a stale navigation result rather than data loss, and it corrects
-itself at teardown. Changing teardown is out of scope (BT-6298).
+There is no loaded-class filter: the index is authoritative (ADR 0087), and removing a class
+removes its rows.
 """.
 -spec allSentSelectors() -> [selector()].
 allSentSelectors() ->
@@ -1313,14 +1308,14 @@ example a pre-ADR-0087 beam, which also logs a load-time warning).
 """.
 -spec loaded_unindexed_classes() -> [class_name()].
 loaded_unindexed_classes() ->
-    unindexed_method_bearing(beamtalk_class_registry:loaded_class_entries(), indexed_class_set()).
+    unindexed_method_bearing(beamtalk_class_registry:all_class_names(), indexed_class_set()).
 
--spec unindexed_method_bearing([{class_name(), pid()}], sets:set(class_name())) ->
+-spec unindexed_method_bearing([class_name()], sets:set(class_name())) ->
     [class_name()].
-unindexed_method_bearing(Entries, Indexed) ->
+unindexed_method_bearing(Names, Indexed) ->
     [
         Name
-     || {Name, _Pid} <- Entries,
+     || Name <- Names,
         not sets:is_element(Name, Indexed),
         class_defines_methods(Name)
     ].
@@ -1712,15 +1707,13 @@ are exactly what `beamtalk_class_publish` handed to `register_class/2` and
 `register_state_vars/2` at publish, so replaying them reproduces the index: the
 same lines, class references, synthetic accessors and provenance. A class with no
 method rows is not indexed (as at publish, where `register_xref/2` is a no-op for
-`[]`). The classes are the loaded ones (`loaded_class_entries/0`), so a class whose
-process is dead and waits for its auto-restart is not replayed; its rows come back
-when it restarts and publishes. Missing tables read as an empty node.
+`[]`). Missing tables read as an empty node.
 """.
 -spec rebuild_inputs() -> [{class_name(), [method_xref_entry()], [map()]}].
 rebuild_inputs() ->
     [
         {Class, MethodXref, StateVarXref}
-     || {Class, _Pid} <- beamtalk_class_registry:loaded_class_entries(),
+     || Class <- beamtalk_class_registry:all_class_names(),
         {ok, MethodXref, StateVarXref} <- [beamtalk_class_metadata:lookup_xref_inputs(Class)]
     ].
 

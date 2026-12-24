@@ -99,7 +99,7 @@ Block new
 
 // new: on non-instantiable primitives still raises instantiation_error
 // because the class can't be constructed at all (BT-473: checked first)
-// BT-422: gen_server crash fix ensures class process survives the error
+// BT-422: the error leaves the class usable
 
 Integer new: 42
 // => ERROR: instantiation_error

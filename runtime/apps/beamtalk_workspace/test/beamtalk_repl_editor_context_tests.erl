@@ -357,7 +357,7 @@ walk_chain_empty_selectors_string_test() ->
     ?assertEqual({ok, 'String', instance}, beamtalk_repl_editor_context:walk_chain('String', [])).
 
 walk_chain_single_hop_found_test() ->
-    Pid = beamtalk_test_mock_class:spawn_with_return_types(
+    _ = beamtalk_test_mock_class:define_with_return_types(
         'WalkChainTestA', #{size => 'Integer'}, #{}
     ),
     try
@@ -366,25 +366,25 @@ walk_chain_single_hop_found_test() ->
             beamtalk_repl_editor_context:walk_chain('WalkChainTestA', [size])
         )
     after
-        beamtalk_test_mock_class:cleanup('WalkChainTestA', Pid)
+        beamtalk_test_mock_class:cleanup('WalkChainTestA')
     end.
 
 walk_chain_broken_chain_test() ->
     %% Selector not in return types → mock returns {error, not_found} → undefined.
     %% Uses 'size' (a known atom) so tokenise_send_chain can convert it; the mock
     %% has no return type for it, so the registry returns {error, not_found}.
-    Pid = beamtalk_test_mock_class:spawn_with_return_types('WalkChainTestB', #{}, #{}),
+    _ = beamtalk_test_mock_class:define_with_return_types('WalkChainTestB', #{}, #{}),
     try
         ?assertEqual(
             undefined,
             beamtalk_repl_editor_context:walk_chain('WalkChainTestB', [size])
         )
     after
-        beamtalk_test_mock_class:cleanup('WalkChainTestB', Pid)
+        beamtalk_test_mock_class:cleanup('WalkChainTestB')
     end.
 
 walk_chain_class_single_hop_found_test() ->
-    Pid = beamtalk_test_mock_class:spawn_with_return_types(
+    _ = beamtalk_test_mock_class:define_with_return_types(
         'WalkChainClassTestA', #{}, #{new => 'WalkChainClassTestA'}
     ),
     try
@@ -393,7 +393,7 @@ walk_chain_class_single_hop_found_test() ->
             beamtalk_repl_editor_context:walk_chain_class('WalkChainClassTestA', [new])
         )
     after
-        beamtalk_test_mock_class:cleanup('WalkChainClassTestA', Pid)
+        beamtalk_test_mock_class:cleanup('WalkChainClassTestA')
     end.
 
 %% `ClassName class` chain — `class` is an instance method on ProtoObject
@@ -406,7 +406,7 @@ walk_chain_class_class_selector_stays_on_class_side_test() ->
     ).
 
 walk_chain_class_class_then_method_test() ->
-    Pid = beamtalk_test_mock_class:spawn_with_return_types(
+    _ = beamtalk_test_mock_class:define_with_return_types(
         'WalkChainClassB', #{}, #{new => 'WalkChainClassB'}
     ),
     try
@@ -416,15 +416,15 @@ walk_chain_class_class_then_method_test() ->
             beamtalk_repl_editor_context:walk_chain_class('WalkChainClassB', [class, new])
         )
     after
-        beamtalk_test_mock_class:cleanup('WalkChainClassB', Pid)
+        beamtalk_test_mock_class:cleanup('WalkChainClassB')
     end.
 
 walk_chain_multi_hop_test() ->
     %% Two-hop chain: WalkChainMultiA →size→ WalkChainMultiB →reversed→ String
-    PidA = beamtalk_test_mock_class:spawn_with_return_types(
+    _ = beamtalk_test_mock_class:define_with_return_types(
         'WalkChainMultiA', #{size => 'WalkChainMultiB'}, #{}
     ),
-    PidB = beamtalk_test_mock_class:spawn_with_return_types(
+    _ = beamtalk_test_mock_class:define_with_return_types(
         'WalkChainMultiB', #{reversed => 'String'}, #{}
     ),
     try
@@ -433,8 +433,8 @@ walk_chain_multi_hop_test() ->
             beamtalk_repl_editor_context:walk_chain('WalkChainMultiA', [size, reversed])
         )
     after
-        beamtalk_test_mock_class:cleanup('WalkChainMultiA', PidA),
-        beamtalk_test_mock_class:cleanup('WalkChainMultiB', PidB)
+        beamtalk_test_mock_class:cleanup('WalkChainMultiA'),
+        beamtalk_test_mock_class:cleanup('WalkChainMultiB')
     end.
 
 walk_chain_superclass_inheritance_test() ->
@@ -447,8 +447,8 @@ walk_chain_superclass_inheritance_test() ->
     beamtalk_test_class_row:insert(
         'WalkChainSub', undefined, undefined, 'WalkChainSuper', undefined
     ),
-    PidSub = beamtalk_test_mock_class:spawn_with_return_types('WalkChainSub', #{}, #{}),
-    PidSuper = beamtalk_test_mock_class:spawn_with_return_types(
+    _ = beamtalk_test_mock_class:define_with_return_types('WalkChainSub', #{}, #{}),
+    _ = beamtalk_test_mock_class:define_with_return_types(
         'WalkChainSuper', #{size => 'Integer'}, #{}
     ),
     try
@@ -457,8 +457,8 @@ walk_chain_superclass_inheritance_test() ->
             beamtalk_repl_editor_context:walk_chain('WalkChainSub', [size])
         )
     after
-        beamtalk_test_mock_class:cleanup('WalkChainSub', PidSub),
-        beamtalk_test_mock_class:cleanup('WalkChainSuper', PidSuper),
+        beamtalk_test_mock_class:cleanup('WalkChainSub'),
+        beamtalk_test_mock_class:cleanup('WalkChainSuper'),
         beamtalk_test_class_row:restore_tables(Saved)
     end.
 

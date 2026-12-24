@@ -640,7 +640,7 @@ eunit_result(#{name := Name, class := ClassName, status := Status} = Test) ->
 -doc """
 Run all tests in a named class.
 
-Discovers test methods via the class gen_server (not module_info,
+Discovers test methods from the class's row (not module_info,
 which is unavailable on Core Erlang compiled modules from .bt files).
 Public so op handlers can call it directly by class name atom.
 """.
@@ -739,9 +739,9 @@ Returns `beamtalk_test_case:class_test_plan/1`'s
 - TestMethods is the sorted list of test* selectors, inherited ones included
   (see `beamtalk_test_case:test_class_selectors/1`)
 - FlatMethods is a map of all methods (for setUp/tearDown detection)
-- Module is the authoritative BEAM module atom from the class gen_server
+- Module is the authoritative BEAM module atom from the class's row
 
-Using Module from gen_server state (rather than resolve_module/1) ensures
+Using Module from the row (rather than resolve_module/1) ensures
 we use the exact module atom the class was compiled with, avoiding the
 "setUp failed: error:undef" misdiagnosis when module naming differs.
 Raises a structured error if the class is not registered.

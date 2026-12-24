@@ -317,55 +317,47 @@ structural_from_state_nested_test() ->
 %%% structural_from_state/1 — declared-`late`, unassigned slot (ADR 0124 §9/B8)
 %%% ============================================================================
 
-%% These need real `__beamtalk_meta/0` field-kind metadata behind a
-%% *registered* class process — `classAllFieldKindsByName/1` (B5b) is a
-%% hierarchy walk keyed on live class pids, not on the field list handed to
-%% `structural/2` directly, so a bare `#{'$beamtalk_class' => ...}` map (as
-%% every other test above uses) always degrades to "no late fields" and
-%% never exercises `unassigned_late_fields/2`. So a real meta-carrying module
-%% is built via `beamtalk_test_module` and registered as a live class with
-%% `beamtalk_object_class:start_link/1`.
+%% These need real `__beamtalk_meta/0` field-kind metadata behind a defined class:
+%% `classAllFieldKindsByName/1` (B5b) is a hierarchy walk over the classes, not over the
+%% field list handed to `structural/2` directly, so a bare `#{'$beamtalk_class' => ...}` map
+%% (as every other test above uses) always degrades to "no late fields" and never exercises
+%% `unassigned_late_fields/2`.
 
 setup() ->
     beamtalk_test_boot:registry(),
-    %% The class processes alive now (real stdlib classes an earlier module left):
+    %% The classes there now (real stdlib classes an earlier module left):
     %% teardown stops only what these tests registered after this point. Stopping
-    %% every pg member took the stdlib down for the next module (BT-4962).
+    %% every class took the stdlib down for the next module (BT-4962).
     class_members().
 
 teardown(Before) ->
     lists:foreach(
-        fun(Pid) ->
-            try
-                gen_server:stop(Pid, normal, 1000)
-            catch
-                _:_ -> ok
-            end
-        end,
+        fun beamtalk_test_class:stop/1,
         class_members() -- Before
     ).
 
 class_members() ->
     try
-        beamtalk_class_registry:all_classes()
+        beamtalk_class_registry:all_class_names()
     catch
         _:_ -> []
     end.
 
-%% Registers `ClassName` as a live class whose `__beamtalk_meta/0` declares
+%% Registers `ClassName` as a class whose `__beamtalk_meta/0` declares
 %% `field_kinds => FieldKinds` — the B5b metadata `unassigned_late_fields/2`
 %% reads. `ModAtom` must be unique per test (a live, loaded Erlang module).
 register_class_with_field_kinds(ClassName, ModAtom, FieldKinds) ->
-    Mod = beamtalk_test_module:meta_module(ModAtom, #{field_kinds => FieldKinds}),
+    Mod = beamtalk_test_module:meta_module(ModAtom, #{
+        module_abi => beamtalk_module_abi:abi(), field_kinds => FieldKinds
+    }),
     ClassInfo = #{
-        name => ClassName,
         module => Mod,
         %% A superclass that is not registered would hide every field (BT-6812).
         superclass => none,
         instance_methods => #{},
         class_methods => #{}
     },
-    {ok, _Pid} = beamtalk_object_class:start_link(ClassInfo),
+    {ok, ClassName} = beamtalk_object_class:start(ClassName, ClassInfo),
     Mod.
 
 declared_late_unassigned_renders_placeholder_test_() ->

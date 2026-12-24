@@ -172,17 +172,17 @@ load(Path, Source) ->
 %% The class's own methods on `Side` with their answers. `sum` has no answer while
 %% the method it calls is removed.
 methods(Class, Side) ->
-    ClassObject = beamtalk_class_registry:resolve_class_object(list_to_atom(Class)),
-    Pid = beamtalk_runtime_api:whereis_class(list_to_atom(Class)),
+    ClassName = list_to_atom(Class),
+    ClassObject = beamtalk_class_registry:resolve_class_object(ClassName),
     {Receiver, Selectors} =
         case Side of
             instance ->
                 {
                     beamtalk_message_dispatch:send(ClassObject, new, []),
-                    beamtalk_runtime_api:local_instance_methods(Pid)
+                    beamtalk_runtime_api:local_instance_methods(ClassName)
                 };
             class ->
-                {ClassObject, beamtalk_runtime_api:local_class_methods(Pid)}
+                {ClassObject, beamtalk_runtime_api:local_class_methods(ClassName)}
         end,
     lists:sort([{Selector, answer(Receiver, Selector)} || Selector <- Selectors]).
 

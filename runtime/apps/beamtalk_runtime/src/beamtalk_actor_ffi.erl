@@ -61,7 +61,7 @@ node), so `beamtalk_actor` keeps a delegate for it; see
 -doc """
 FFI shim for `class sealed spawn -> Self`.
 
-`Self` is the class object `{beamtalk_object, 'ClassName class', Module, ClassPid}`.
+`Self` is the class object.
 Reuses `beamtalk_class_instantiation:class_self_spawn/4` — the same helper
 the compiler's `self spawn` intrinsic (`try_instantiation_intrinsic` /
 ADR 0109 amendment) calls — so behaviour (safe_spawn's trap_exit +
@@ -120,10 +120,7 @@ ok-wrapped, so it reaches Beamtalk as a `Tuple` (ADR 0076 converts only
 the helper the compiler's `self spawnMonitored` intrinsic calls, which calls
 the compiled `Module:spawn_monitored/0`.
 
-The monitor is owned by the process running this shim. A dynamic send of
-`spawnMonitored` runs it in the receiver class's process, so that process
-owns the monitor and its `'DOWN'` is never seen by the sender — a static
-`Counter spawnMonitored` from an actor method monitors from the sender.
+The monitor is owned by the process running this shim: the sender.
 """.
 -spec doSpawnMonitored(#beamtalk_object{}) -> {#beamtalk_object{}, reference()}.
 doSpawnMonitored(Self) ->
@@ -167,7 +164,7 @@ doSpawnMonitoredAsyncWith(Self, InitArgs) ->
 -doc """
 FFI shim for `class spawnAs: name :: Symbol -> Result(Self, Error)`.
 
-`Self` is the class object `{beamtalk_object, 'ClassName class', Module, ClassPid}`.
+`Self` is the class object.
 Delegates to `'spawnAs'/3` with an empty args map, then wraps the returned pid
 into a `#beamtalk_object{}` carrying the receiver class.
 """.

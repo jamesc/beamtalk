@@ -437,7 +437,7 @@ side_receiver(ClassObject, class) -> beamtalk_behaviour_intrinsics:classClass(Cl
 
 %% The name of a class `refactor/4` has already resolved, for the errors
 %% the new-name check raises. Its atom exists (`class_object/1` found the
-%% class by it), and asking the binary rather than the class process means a
+%% class by it), and asking the binary rather than the class means a
 %% class removed meanwhile still gets the primitive's structured refusal.
 -spec class_atom(binary()) -> atom().
 class_atom(Class) ->
