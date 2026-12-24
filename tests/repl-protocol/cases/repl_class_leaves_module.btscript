@@ -1,0 +1,214 @@
+// Copyright 2026 James Casey
+// SPDX-License-Identifier: Apache-2.0
+
+// Compiled code follows a class that left the module it was compiled against
+// (BT-7099): one that ClassBuilder made or redefined has no module, and the old
+// module would answer with the old code. The compiled code is a subclass, a send
+// to a parameter of a declared class, and a spawn. And ClassBuilder can give a
+// class another superclass (BT-7100).
+
+Workspace changes clear
+// => _
+
+// === A value class: from source, with ClassBuilder, and from source again ===
+
+Value subclass: MvBase  field: b = 1  class make => self new  i => #one  p => self q  q => #q1
+// => _
+
+MvBase subclass: MvSub  field: s = 2  i => super i  sum => self.b + self.s  q => #sub
+// => _
+
+Object subclass: MvAsk  class ask: x :: MvBase => x i  class base => self ask: MvBase new  class sub => self ask: MvSub new
+// => _
+
+MvSub new i
+// => #one
+
+MvSub new p
+// => #sub
+
+MvAsk base
+// => #one
+
+Object classBuilder name: #MvBase; superclass: Value; fields: #{#b => 10, #c => 5}; methods: #{#i => [:_s | #two], #extra => [:_s | #extra]}; register
+// => MvBase
+
+MvSub new i
+// => #two
+
+MvSub new sum
+// => 12
+
+(MvSub s: 7) sum
+// => 17
+
+(MvSub new: #{#c => 6}) c
+// => ERROR: does not understand
+
+MvSub new extra
+// => #extra
+
+MvSub new p
+// => ERROR: MvSub does not understand 'p'
+
+MvSub new respondsTo: #extra
+// => true
+
+MvSub new respondsTo: #p
+// => false
+
+MvAsk base
+// => #two
+
+MvAsk sub
+// => #two
+
+Value subclass: MvBase  field: b = 3  i => #three
+// => _
+
+MvSub new i
+// => #three
+
+MvSub new sum
+// => 5
+
+MvAsk base
+// => #three
+
+MvSub new extra
+// => ERROR: MvSub does not understand 'extra'
+
+// === A class compiled below two ClassBuilder classes ===
+
+Object classBuilder name: #MvTop; superclass: Value; fields: #{#t => 1}; methods: #{#i => [:_s | #top], #far => [:_s | #far]}; classMethods: #{#k => [:_s | #k]}; register
+// => MvTop
+
+Object classBuilder name: #MvMid; superclass: MvTop; fields: #{#m => 2}; methods: #{#i => [:_s | #mid]}; register
+// => MvMid
+
+MvMid subclass: MvLow  field: l = 3  i => super i  all => #(self.t, self.m, self.l)
+// => _
+
+MvLow new all
+// => [1,2,3]
+
+MvLow new i
+// => #mid
+
+MvLow new far
+// => #far
+
+MvLow k
+// => #k
+
+MvLow new nothing
+// => ERROR: MvLow does not understand 'nothing'
+
+// === Actors: the state and `initialize` come through a ClassBuilder class ===
+
+Actor subclass: MvAct  state: a = 1  state: log = #()  initialize => self.log := self.log add: #base  log => self.log  who => #source
+// => _
+
+Object classBuilder name: #MvActMid; superclass: MvAct; fields: #{#m => 2}; methods: #{#mid => [:_s | #mid]}; register
+// => MvActMid
+
+MvActMid subclass: MvActLow  state: l = 4  initialize => self.log := self.log add: #low  sum => self.a + self.m + self.l
+// => _
+
+_low := MvActLow spawn
+// => _
+
+_low log
+// => [#base, #low]
+
+_low sum
+// => 7
+
+_low mid
+// => #mid
+
+(MvActLow spawnWith: #{#m => 20}) sum
+// => 25
+
+Object subclass: MvSpawner  class mk => MvAct spawn
+// => _
+
+MvSpawner mk who
+// => #source
+
+// A class made with ClassBuilder has no code to run a process. The compiled spawn
+// does not start the old code instead.
+Object classBuilder name: #MvAct; superclass: Actor; fields: #{#a => 100, #log => #()}; methods: #{#who => [:_s | #built]}; register
+// => MvAct
+
+MvAct spawn
+// => ERROR: MvAct can't be started
+
+MvSpawner mk
+// => ERROR: MvAct can't be started
+
+(MvActLow spawnWith: #{#log => #()}) sum
+// => 106
+
+// === Another superclass (BT-7100) ===
+
+Value subclass: MvA  i => #a  onlyA => #onlyA  class k => #a
+// => _
+
+Value subclass: MvB  i => #b  onlyB => #onlyB  class k => #b
+// => _
+
+MvA subclass: MvC  mine => self i
+// => _
+
+MvC subclass: MvD  leaf => self i  class kk => super k
+// => _
+
+MvD new leaf
+// => #a
+
+Object classBuilder name: #MvC; superclass: MvB; methods: #{#mine => [:_s | #built]}; register
+// => MvC
+
+MvC superclass
+// => MvB
+
+MvA subclasses
+// => []
+
+MvD new leaf
+// => #b
+
+MvD kk
+// => #b
+
+MvD new onlyB
+// => #onlyB
+
+MvD new onlyA
+// => ERROR: MvD does not understand 'onlyA'
+
+MvD new isKindOf: MvA
+// => false
+
+MvD new isKindOf: MvB
+// => true
+
+// Refused, and nothing changes: below itself, below a missing class.
+Object classBuilder name: #MvB; superclass: MvD; register
+// => ERROR: can't be the superclass of
+
+Object classBuilder name: #MvB; superclass: #MvNotThere; register
+// => ERROR: MvNotThere
+
+MvB superclass
+// => Value
+
+MvD new leaf
+// => #b
+
+#(MvAsk, MvSub, MvBase, MvLow, MvMid, MvTop, MvSpawner, MvActLow, MvActMid, MvAct, MvD, MvC, MvA, MvB) do: [:c | c removeFromSystem]
+// => _
+
+Workspace changes clear
+// => _

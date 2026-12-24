@@ -43,6 +43,7 @@ Called by `beamtalk_object_class` gen_server handle_call clauses.
     handle_spawn/4,
     parent_new/1,
     parent_init/2,
+    nearest_compiled_superclass/1,
     handle_named_spawn/4,
     named_spawn_result/3,
     declared_fields/2,
@@ -661,6 +662,29 @@ parent_init(ClassName, InitArgs) ->
                         {ok, maps:merge(State, ancestor_builder_defaults(Super))}
                     end
             end
+    end.
+
+-doc """
+The module of the nearest class above `ClassName` that has one, loaded, and the classes made with
+`ClassBuilder` below it. `none` when a class on the way is gone or its module can't be loaded.
+""".
+-spec nearest_compiled_superclass(class_name()) -> {ok, module(), [class_name()]} | none.
+nearest_compiled_superclass(ClassName) ->
+    nearest_compiled_superclass(ClassName, []).
+
+-spec nearest_compiled_superclass(class_name(), [class_name()]) ->
+    {ok, module(), [class_name()]} | none.
+nearest_compiled_superclass(ClassName, ModuleLess) ->
+    maybe
+        {ok, Super} ?= beamtalk_class_metadata:lookup_superclass(ClassName),
+        {ok, Module} ?= beamtalk_class_metadata:lookup_module(Super),
+        case beamtalk_primitive:ensure_class_module_loaded(Super, Module) of
+            true -> {ok, Module, ModuleLess};
+            false when Module =:= Super -> nearest_compiled_superclass(Super, [Super | ModuleLess]);
+            false -> none
+        end
+    else
+        _ -> none
     end.
 
 -spec superclass_with_module(class_name()) -> {class_name() | none, module()}.

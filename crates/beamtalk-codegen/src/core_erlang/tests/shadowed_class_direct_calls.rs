@@ -12,6 +12,7 @@
 //! negative has an unshadowed positive control so it cannot pass vacuously.
 
 use super::super::{CodegenOptions, CoreErlangGenerator, DirectCallClassInfo, generate_module};
+use super::guarded_module;
 use beamtalk_core::ast::{Expression, Identifier, KeywordPart, Literal, MessageSelector};
 use beamtalk_core::semantic_analysis::class_hierarchy::{ClassInfo, MethodInfo};
 use beamtalk_core::source_analysis::Span;
@@ -318,11 +319,11 @@ fn spawn_family_on_shadowed_class_resolves_module_at_runtime() {
     ] {
         let control = send_spawn(selector, false, None, false);
         assert!(
-            control.contains(&format!("call 'bt@test@counter':{function}(")),
+            control.contains(&guarded_module("Counter", "bt@test@counter"))
+                && control.contains(&format!(":{function}(")),
             "control: unshadowed `Counter {selector}` should call the compile-time module. \
              Got:\n{control}"
         );
-        assert!(!control.contains(RUNTIME_MODULE_LOOKUP), "Got:\n{control}");
 
         let output = send_spawn(selector, true, None, false);
         assert!(
@@ -347,7 +348,7 @@ fn qualified_spawn_on_shadowed_class_keeps_its_named_module() {
     // `json@Counter spawn` names its package's module explicitly.
     let output = send_spawn("spawn", true, Some("json"), false);
     assert!(
-        output.contains("call 'bt@json@counter':'spawn'(")
+        output.contains(&guarded_module("Counter", "bt@json@counter"))
             && !output.contains(RUNTIME_MODULE_LOOKUP),
         "a package-qualified spawn keeps its named module. Got:\n{output}"
     );
@@ -357,9 +358,10 @@ fn qualified_spawn_on_shadowed_class_keeps_its_named_module() {
 fn supervisor_start_on_shadowed_class_resolves_module_at_runtime() {
     let control = send_spawn("spawn", false, None, true);
     assert!(
-        control.contains(
-            "call 'beamtalk_supervisor':'class_start'('Counter', 'bt@test@counter', 'spawn', [])"
-        ),
+        control.contains(&format!(
+            "call 'beamtalk_supervisor':'class_start'('Counter', {}",
+            guarded_module("Counter", "bt@test@counter")
+        )),
         "control: unshadowed supervisor start passes the compile-time module. Got:\n{control}"
     );
     let output = send_spawn("spawnWith:", true, None, true);
@@ -492,9 +494,9 @@ fn spawn_family_on_actor_or_unprovable_class_keeps_the_pinned_module() {
     for superclass in ["Actor", "NotInScopeBase"] {
         let code = spawn_sends_to(target_class(superclass, false), "");
         assert!(
-            code.contains("call 'bt@target':'spawn'(")
-                && code.contains("call 'bt@target':'spawn_monitored'(")
-                && !code.contains(RUNTIME_MODULE_LOOKUP),
+            code.matches(&guarded_module("Target", "bt@target")).count() == SPAWN_SELECTORS.len()
+                && code.contains(":'spawn'(")
+                && code.contains(":'spawn_monitored'("),
             "`Target` under {superclass} must keep its pinned spawn call. Got:\n{code}"
         );
     }
@@ -506,7 +508,8 @@ fn qualified_spawn_on_known_non_spawnable_class_keeps_its_named_module() {
     // class a package-qualified reference names.
     let code = spawn_sends_to(target_class("Value", true), "json@");
     assert!(
-        code.contains("call 'bt@json@target':'spawn'(") && !code.contains(RUNTIME_MODULE_LOOKUP),
+        code.contains(&guarded_module("Target", "bt@json@target"))
+            && !code.contains(RUNTIME_MODULE_LOOKUP),
         "a package-qualified spawn keeps its named module. Got:\n{code}"
     );
 }
@@ -638,7 +641,10 @@ fn rn_x_spawn_in(module: &str, package: Option<&str>, entries: &[(&str, &str)]) 
 #[test]
 fn spawn_pins_only_the_usual_module_of_a_known_class() {
     let usual = rn_x_spawn(&[("RnX", "bt@rn_x")]);
-    assert!(usual.contains("call 'bt@rn_x':'spawn'("), "Got:\n{usual}");
+    assert!(
+        usual.contains(&guarded_module("RnX", "bt@rn_x")),
+        "Got:\n{usual}"
+    );
 
     // `bt@rn_x` may be the module of another class, a renamed one.
     for entries in [
@@ -648,7 +654,8 @@ fn spawn_pins_only_the_usual_module_of_a_known_class() {
     ] {
         let looked_up = rn_x_spawn(entries);
         assert!(
-            looked_up.contains(&format!("{RUNTIME_MODULE_LOOKUP}'RnX', 'spawn', 'actor')")),
+            looked_up.contains(&format!("{RUNTIME_MODULE_LOOKUP}'RnX', 'spawn', 'actor')"))
+                && !looked_up.contains("persistent_term"),
             "{entries:?} must look the module up. Got:\n{looked_up}"
         );
     }
@@ -665,7 +672,7 @@ fn qualified_spawn_pins_only_the_usual_module_of_a_known_class() {
     for unit in [PROMPT, "bt@pkg@main"] {
         let usual = rn_x_spawn_in(unit, Some("pkg"), &[("RnX", "bt@pkg@rn_x")]);
         assert!(
-            usual.contains("call 'bt@pkg@rn_x':'spawn'("),
+            usual.contains(&guarded_module("RnX", "bt@pkg@rn_x")),
             "Got:\n{usual}"
         );
         for entries in [
@@ -674,7 +681,7 @@ fn qualified_spawn_pins_only_the_usual_module_of_a_known_class() {
         ] {
             let looked_up = rn_x_spawn_in(unit, Some("pkg"), entries);
             assert!(
-                looked_up.contains(&lookup),
+                looked_up.contains(&lookup) && !looked_up.contains("persistent_term"),
                 "{unit}, {entries:?} must look the module up. Got:\n{looked_up}"
             );
         }
@@ -690,13 +697,13 @@ fn qualified_spawn_pins_only_the_usual_module_of_a_known_class() {
     // A class in a subdirectory of a dependency is in the module that the index has.
     let nested = rn_x_spawn_in("bt@other@main", Some("pkg"), &[("RnX", "bt@pkg@sub@rn_x")]);
     assert!(
-        nested.contains("call 'bt@pkg@sub@rn_x':'spawn'("),
+        nested.contains(&guarded_module("RnX", "bt@pkg@sub@rn_x")),
         "Got:\n{nested}"
     );
     // A class of a dependency that the index of a build does not cover.
     let pinned = rn_x_spawn_in("bt@other@main", Some("pkg"), &[("RnY", "bt@other@rn_y")]);
     assert!(
-        pinned.contains("call 'bt@pkg@rn_x':'spawn'("),
+        pinned.contains(&guarded_module("RnX", "bt@pkg@rn_x")),
         "Got:\n{pinned}"
     );
 }

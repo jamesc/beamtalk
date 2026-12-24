@@ -129,6 +129,7 @@ dictionary, which the report lists, holds the child class (BT-6798).
 -include("beamtalk.hrl").
 -include("beamtalk_supervisor_internal.hrl").
 
+-export([inherited_secrets/1]).
 -export([format_status/2, merge_secrets/3, redact_actor_state/1, redacted/0, secret_slots/1]).
 -export([
     declares_secrets/1, redact_process_state/2, redact_start_failure/2, redact_supervisor_state/1
@@ -236,6 +237,44 @@ selectors to its superclass's `{Slots, Selectors}`.
 -spec merge_secrets(secrets(), [atom()], [atom()]) -> secrets().
 merge_secrets({ParentSlots, ParentSelectors}, OwnSlots, OwnSelectors) ->
     {ParentSlots ++ OwnSlots, ParentSelectors ++ OwnSelectors}.
+
+-doc """
+What `'__beamtalk_secrets'/0` of `ClassName` starts from when its superclass is not in the module it
+was compiled against (`beamtalk_superclass_module`, BT-7099): the secrets of the nearest superclass
+that has a module.
+
+Raises, so that the caller redacts everything, when a list can't be known: the superclass is gone, or
+a class made with `ClassBuilder` in between has a `secretState` or `secretSelectors` of its own, which
+the compiler never read.
+""".
+-spec inherited_secrets(atom()) -> secrets().
+inherited_secrets(ClassName) ->
+    case beamtalk_class_instantiation:nearest_compiled_superclass(ClassName) of
+        {ok, Module, ModuleLess} ->
+            case lists:any(fun has_unread_secrets/1, ModuleLess) of
+                true -> erlang:error({secret_metadata_unavailable, ClassName, ModuleLess});
+                false -> module_secrets(Module)
+            end;
+        none ->
+            erlang:error({secret_metadata_unavailable, ClassName, no_superclass})
+    end.
+
+-spec has_unread_secrets(atom()) -> boolean().
+has_unread_secrets(ClassName) ->
+    lists:any(
+        fun(Selector) ->
+            beamtalk_class_metadata:lookup_class_method_fun(ClassName, Selector) =/= error
+        end,
+        [secretState, secretSelectors]
+    ).
+
+%% `Actor` itself has no such function.
+-spec module_secrets(module()) -> secrets().
+module_secrets(Module) ->
+    case erlang:function_exported(Module, '__beamtalk_secrets', 0) of
+        true -> Module:'__beamtalk_secrets'();
+        false -> {[], []}
+    end.
 
 -doc """
 The body of every compiled actor's `format_status/1`. Reads `Module`'s

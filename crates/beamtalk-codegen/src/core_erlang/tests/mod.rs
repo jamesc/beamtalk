@@ -452,6 +452,16 @@ pub(crate) fn assert_parses(src: &str) {
     );
 }
 
+/// The module of `class` as compiled code reads it for a spawn: `module` while the class is in it
+/// (BT-7099).
+pub(crate) fn guarded_module(class: &str, module: &str) -> String {
+    format!(
+        "case call 'persistent_term':'get'('$bt_superclass_module:{class}', '{module}') of \
+         <'{module}'> when 'true' -> '{module}' <_> when 'true' -> \
+         call 'beamtalk_class_instantiation':"
+    )
+}
+
 /// BT-4679: asserts every needle occurs in `code`. A failure names the table row
 /// (`label`) and prints the full generated code after "Got:".
 pub(crate) fn assert_has(label: &str, code: &str, needles: &[&str]) {

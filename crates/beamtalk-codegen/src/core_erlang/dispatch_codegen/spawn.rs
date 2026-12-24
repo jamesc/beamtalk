@@ -10,7 +10,7 @@
 //! **DDD Context:** Compilation — Code Generation
 
 use crate::core_erlang::gen_server::SpawnVariant;
-use crate::core_erlang::superclass_module::{is_fixed_module, unless_class_moved};
+use crate::core_erlang::superclass_module::unless_class_moved;
 use crate::core_erlang::{CoreErlangGenerator, Result};
 
 use super::ClassSendArgs;
@@ -498,6 +498,9 @@ impl CoreErlangGenerator {
         }
         // BT-7099: the class may be in another module, or in none, by the time the send runs.
         let module = self.compiled_module_name_qualified(class_name, package);
+        if !self.is_guarded_class_module(class_name, &module) {
+            return leaf::atom(module);
+        }
         unless_class_moved(class_name, &module, leaf::atom(module.clone()), lookup)
     }
 
@@ -597,7 +600,10 @@ impl CoreErlangGenerator {
         // temporary.
         let (module_binding, module_doc): (Option<(String, Document<'static>)>, Document<'static>) =
             if self.spawn_module_resolved_at_runtime(class_name, package)
-                || !is_fixed_module(&self.compiled_module_name_qualified(class_name, package))
+                || self.is_guarded_class_module(
+                    class_name,
+                    &self.compiled_module_name_qualified(class_name, package),
+                )
             {
                 let var = self.fresh_temp_var("SpawnMod");
                 (Some((var.clone(), module_expr)), leaf::var(var))

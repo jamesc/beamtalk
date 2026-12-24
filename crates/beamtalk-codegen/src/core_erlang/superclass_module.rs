@@ -25,7 +25,7 @@ use beamtalk_cerl_doc::{Document, form, leaf};
 const MAX_ATOM_CHARS: usize = 255;
 
 /// Whether the class in `module` stays in it: a class of the standard library can't be redefined.
-pub(in crate::core_erlang) fn is_fixed_module(module: &str) -> bool {
+fn is_fixed_module(module: &str) -> bool {
     module.starts_with("bt@stdlib@")
 }
 
@@ -117,6 +117,34 @@ impl SuperclassModule {
         )
     }
 
+    /// The secret slots and selectors that the superclass and the classes above it declare.
+    pub(in crate::core_erlang) fn secrets_call(&self) -> Document<'static> {
+        self.unless_moved(
+            form::call(self.module.clone(), "__beamtalk_secrets", []),
+            form::call(
+                "beamtalk_actor_redaction",
+                "inherited_secrets",
+                [leaf::atom(self.class_name.clone())],
+            ),
+        )
+    }
+
+    /// The idle time after which the superclass's actors hibernate.
+    pub(in crate::core_erlang) fn hibernate_after_call(&self) -> Document<'static> {
+        self.unless_moved(
+            form::call(
+                "beamtalk_actor",
+                "hibernate_after",
+                [leaf::atom(self.module.clone())],
+            ),
+            form::call(
+                "beamtalk_actor",
+                "inherited_hibernate_after",
+                [leaf::atom(self.class_name.clone())],
+            ),
+        )
+    }
+
     /// Whether the superclass or a class above it has the method `Selector`.
     pub(in crate::core_erlang) fn has_method_call(&self) -> Document<'static> {
         self.unless_moved(
@@ -152,6 +180,17 @@ impl SuperclassModule {
 }
 
 impl CoreErlangGenerator {
+    /// Whether a call from this unit to `class` in `module` needs the guard: not for a class that
+    /// can't be redefined, and not for the unit's own class, whose code runs while the class is
+    /// in it.
+    pub(in crate::core_erlang) fn is_guarded_class_module(
+        &self,
+        class: &str,
+        module: &str,
+    ) -> bool {
+        !is_fixed_module(module) && self.own_class_module(class).is_none()
+    }
+
     /// The superclass of `class`; `None` for `ProtoObject`, which has none.
     pub(in crate::core_erlang) fn superclass_module(
         &self,

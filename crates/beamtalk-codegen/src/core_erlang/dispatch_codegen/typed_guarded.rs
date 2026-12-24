@@ -1051,7 +1051,7 @@ impl CoreErlangGenerator {
                     args_list_doc,
                     receiver_var,
                 );
-                if self.own_class_module(&tagged.class_name).is_some() {
+                if !self.is_guarded_class_module(&tagged.class_name, &tagged.module_name) {
                     return direct;
                 }
                 unless_class_moved(
