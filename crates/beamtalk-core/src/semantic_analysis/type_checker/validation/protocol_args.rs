@@ -359,7 +359,7 @@ impl TypeChecker {
             // intersection) — skip conservatively rather than guess which
             // member to check; the flagship "parameter declared `P1 & P2`"
             // case is handled by splitting `expected_protocol` in
-            // `check_protocol_conformance_in_expr`, not here.
+            // `check_protocol_conformance_for_send`, not here.
             //
             // A `P class` argument (ADR 0144) is the class object of *some*
             // conformer of `P`; which class it is — and so whether its class

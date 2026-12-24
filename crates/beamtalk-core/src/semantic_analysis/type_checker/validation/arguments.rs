@@ -1355,7 +1355,7 @@ impl TypeChecker {
     /// concrete element type, the literal's elements and that element type.
     /// The argument is then judged element by element
     /// ([`Self::check_list_literal_elements`]), and the whole-argument
-    /// variance check (`check_variance_in_expr`) leaves it alone, so one
+    /// variance check (`check_variance_for_send`) leaves it alone, so one
     /// mistake gets one warning.
     ///
     /// The declared type may be `List(E)`, an alias of it, or a union with

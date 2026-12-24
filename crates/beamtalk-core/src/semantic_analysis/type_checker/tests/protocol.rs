@@ -413,7 +413,7 @@ fn make_json_generate_module(arg_name: &str, arg_type: &str, receiver_span: Span
 /// Printable should NOT produce a conformance diagnostic, because Dictionary
 /// conforms to the Printable protocol.
 ///
-/// `check_protocol_conformance_in_expr` handles Meta-typed receivers, so a
+/// `check_protocol_conformance_for_send` handles Meta-typed receivers, so a
 /// `JsonEncoder` class-reference receiver must infer as `InferredType::Meta`
 /// and go through the conformance walk rather than being silently skipped.
 /// This test *asserts* that the checker resolved the receiver as
@@ -798,7 +798,7 @@ fn setup_intersection_param_fixture_with(
                 // now, not this opaque `Simple`. Kept as a `Simple` here
                 // deliberately: this test exercises the protocol checker's
                 // *string-level* intersection-splitting path
-                // (`check_protocol_conformance_in_expr` renders the declared
+                // (`check_protocol_conformance_for_send` renders the declared
                 // type via `Display` — byte-identical either way, see
                 // `DeclaredType`'s doc — before splitting on `&`), which
                 // behaves identically for a `Simple` whose text happens to
@@ -870,7 +870,7 @@ fn test_intersection_param_missing_one_protocol_warns() {
 
     // Distinct-span regression note: every synthetic node built by the `common`
     // helpers (`var`, `msg_send`, …) shares the single fixed `span()`
-    // (`Span::new(0, 1)`), and `check_protocol_conformance_in_expr` looks up
+    // (`Span::new(0, 1)`), and `check_protocol_conformance_for_send` looks up
     // the receiver/argument types by span in the checker's `TypeMap`. With a
     // shared span, the receiver's and argument's type_map entries collide and
     // clobber each other — so this test gives the receiver and argument
@@ -934,7 +934,7 @@ fn test_rendered_generic_intersection_param_checks_both_protocols() {
 
     // Distinct-span regression note: every synthetic node built by the `common`
     // helpers (`var`, `msg_send`, …) shares the single fixed `span()`
-    // (`Span::new(0, 1)`), and `check_protocol_conformance_in_expr` looks up
+    // (`Span::new(0, 1)`), and `check_protocol_conformance_for_send` looks up
     // the receiver/argument types by span in the checker's `TypeMap`. With a
     // shared span, the receiver's and argument's type_map entries collide and
     // clobber each other — so this test gives the receiver and argument

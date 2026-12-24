@@ -7,6 +7,7 @@
 //! side), a method's return value and a `P | Nil` parameter (judged without
 //! the protocol registry, so `P` was an unknown class that anything fits).
 
+use super::super::native_types::load_native_declarations;
 use super::common::*;
 use crate::semantic_analysis::class_hierarchy::ClassInfo;
 use crate::semantic_analysis::protocol_registry::ProtocolRegistry;
@@ -36,6 +37,16 @@ const ENGINE_USER: &str = fixture!("engine_user.bt");
 /// `protocol_entries`, each protocol also as a class entry, as the language
 /// server hands them in.
 fn diags_beside(others: &[&str], source: &str, protocol_entries: bool) -> Vec<Diagnostic> {
+    diags_with_natives(others, NativeTypeRegistry::new(), source, protocol_entries)
+}
+
+/// [`diags_beside`], with the types of Erlang functions in view.
+fn diags_with_natives(
+    others: &[&str],
+    natives: NativeTypeRegistry,
+    source: &str,
+    protocol_entries: bool,
+) -> Vec<Diagnostic> {
     let mut classes: Vec<ClassInfo> = Vec::new();
     let mut protocols = Vec::new();
     for other in others {
@@ -58,7 +69,9 @@ fn diags_beside(others: &[&str], source: &str, protocol_entries: bool) -> Vec<Di
         .with_protocols(protocols);
     analyse_full(
         &parse_ok(source),
-        AnalysisContext::default().with_package(&package),
+        AnalysisContext::default()
+            .with_package(&package)
+            .with_native_type_registry(Some(std::sync::Arc::new(natives))),
     )
     .result
     .diagnostics
@@ -205,6 +218,39 @@ fn a_spawn_with_value_for_a_protocol_typed_slot_is_judged_by_conformance() {
     for protocol_entries in [false, true] {
         let diags = diags_beside(&[ENGINE, BAD, good, car], source, protocol_entries);
         assert_marked_lines_reported(source, &diags);
+    }
+}
+
+/// A stub (`declare native:`) can name a protocol, so an argument of a typed
+/// Erlang call is judged by conformance too.
+#[test]
+fn an_argument_of_a_typed_erlang_call_is_judged_by_conformance() {
+    let good = "Value subclass: Good\n  start: n :: Integer -> Integer => n\n";
+    let stub = parse_ok("declare native: my_native\n  drive: e :: Engine -> Integer\n");
+    let source = "Value subclass: User\n  \
+                    ok => Erlang my_native drive: Good new\n  \
+                    okEngine: e :: Engine => Erlang my_native drive: e\n  \
+                    no => Erlang my_native drive: Bad new // reported\n  \
+                    noUnion: b :: Good | Bad => Erlang my_native drive: b // reported\n";
+    for protocol_entries in [false, true] {
+        let mut natives = NativeTypeRegistry::new();
+        assert!(load_native_declarations(&stub.native_declarations, &mut natives).is_empty());
+        let diags = diags_with_natives(&[ENGINE, BAD, good], natives, source, protocol_entries);
+        assert_marked_lines_reported(source, &diags);
+    }
+}
+
+/// A symbol can be the value of a protocol it conforms to, so comparing the two
+/// is not reported as always false.
+#[test]
+fn a_symbol_may_equal_a_value_of_a_protocol_symbols_conform_to() {
+    let sized = "Protocol define: Sized\n  size -> Integer\n";
+    let source = "Value subclass: User\n  \
+                    ok: p :: Sized | Nil => p =:= #foo\n  \
+                    no: p :: Integer | Nil => p =:= #foo\n";
+    for protocol_entries in [false, true] {
+        let diags = diags_beside(&[sized], source, protocol_entries);
+        assert_eq!(lines_of(source, &diags), vec![3], "got: {diags:#?}");
     }
 }
 

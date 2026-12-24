@@ -307,7 +307,7 @@ impl TypeChecker {
     ///
     /// This is deliberately scoped to argument-checking substitution only
     /// (called from [`Self::check_argument_types`] and
-    /// `check_variance_in_expr`, not from inside
+    /// `check_variance_for_send`, not from inside
     /// `build_substitution_map`/`build_inherited_substitution_map`
     /// themselves), since those are also used for *return*-type inference
     /// (e.g. `class_method_substitution`), which wants the precise
