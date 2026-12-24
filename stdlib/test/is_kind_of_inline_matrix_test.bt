@@ -21,7 +21,8 @@
 // `residual_dynamic_sends::is_kind_of_inline_classes_are_covered_by_the_runtime_matrix`
 // (beamtalk-codegen) derives that set from the routing fixture and fails on a
 // missing class. No class can override `isKindOf:`: `Object` seals it
-// (`tests/repl-protocol/cases/sealed_across_files.btscript`).
+// (`tests/repl-protocol/cases/is_kind_of_sealed.btscript`, which also covers a class that is
+// loaded again without `sealed`, and one that is removed).
 //
 // Fixtures: stdlib/test/fixtures/type_pattern_actor_fixture.bt,
 //           stdlib/test/fixtures/value_point.bt
