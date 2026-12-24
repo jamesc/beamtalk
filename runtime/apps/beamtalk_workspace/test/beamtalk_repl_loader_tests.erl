@@ -2211,6 +2211,9 @@ loader_integration_test_() ->
             {"reload_method_definition success", fun() ->
                 t_reload_method_definition_success(Proj)
             end},
+            {"Class >> sel names only a header comment not in the file (BT-7059)", fun() ->
+                t_standalone_header_comments(Proj)
+            end},
             {"reload_method_definition no source", fun() ->
                 t_reload_method_definition_no_source()
             end},
@@ -2476,6 +2479,20 @@ t_reload_method_definition_success(Proj) ->
     {ok, Display, EmptyBin, _Warnings, _NewState} = Result,
     ?assertEqual(<<"LoaderMethod>>doubled">>, Display),
     ?assertEqual(<<>>, EmptyBin).
+
+t_standalone_header_comments(Proj) ->
+    Path = write_bt(
+        Proj, "LoaderHeader.bt", <<"Object subclass: LoaderHeader\n  // why\n  v => 1\n">>
+    ),
+    {ok, _, State0} = beamtalk_repl_loader:handle_load(
+        Path, beamtalk_repl_state:new(), beamtalk_repl_compiler:build_class_indexes()
+    ),
+    Unsaved = fun(Input) ->
+        {ok, _, _, Warnings, _} = beamtalk_repl_eval:do_eval(Input, State0),
+        [M || #{message := M} <- Warnings, binary:match(M, <<"is not saved">>) =/= nomatch]
+    end,
+    ?assertEqual([], Unsaved("// why\nLoaderHeader >> v => 2")),
+    ?assertMatch([_], Unsaved("// other\nLoaderHeader >> v => 3")).
 
 %% BT-5923 (found for BT-5917, ADR 0157): a REPL `Class >> sel => ...` runs in
 %% the eval worker (`beamtalk_repl_shell:spawn_eval_worker/1`), and `interrupt`

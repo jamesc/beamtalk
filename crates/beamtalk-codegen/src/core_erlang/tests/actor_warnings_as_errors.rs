@@ -199,3 +199,36 @@ fn a_discarded_construct_value_is_dropped() {
         "nothing reads the fold's own accumulator:\n{code}"
     );
 }
+
+/// BT-7064: a name a destructuring pattern binds and nobody reads leaves no
+/// "the result of calling element/2 is ignored".
+#[test]
+fn unused_destructured_names_raise_no_erlc_warning() {
+    let statements = [
+        "{_a, _b} := self pair",
+        "{a, b} := self pair",
+        "{a, 2} := self pair",
+        "#[_a, _b] := #[1, 2]",
+        "#(_a, ..._rest) := #(1, 2)",
+        "#{#a => _a} := self dict",
+        "#{\"a\" => _a} := self dict",
+        "#{?#a => _a = 2, ?#b => _b} := self dict",
+        "#{?#a => _a = \"two\", ?\"c\" => _c = -1.5} := self dict",
+        "#{?#a => _a = 2} := #{#a => 1}",
+        "self dict match: [#{?#a => _a = 2} -> self pair]",
+        "self dict match: [#{?#a => _a = \"two\" :: String, ?#b => _b} -> self pair]",
+    ];
+    for (i, statement) in statements.iter().enumerate() {
+        for (kind, parent) in ["Actor", "Object"].iter().enumerate() {
+            let src = format!(
+                "{parent} subclass: Looper\n  pair => Erlang erlang list_to_tuple: #(1, 2)\n  dict => Erlang maps from_list: #()\n  run =>\n    {statement}\n    1\n"
+            );
+            if let Some(w) = warnings_of(&src, &format!("bt7064_looper{kind}_{i}")) {
+                assert!(
+                    w.trim().is_empty(),
+                    "erlc warned on `{statement}` in an {parent}:\n{w}"
+                );
+            }
+        }
+    }
+}
