@@ -478,6 +478,10 @@ pub struct CoreErlangGenerator {
     /// [`Self::pattern_class_hierarchy`].
     pub(in crate::core_erlang) repl_pattern_hierarchy:
         Option<beamtalk_core::semantic_analysis::class_hierarchy::ClassHierarchy>,
+    /// BT-7097: the `match:` scrutinees whose class is decided once for all their
+    /// class arms, by the variable that holds the scrutinee.
+    pub(in crate::core_erlang) known_classes:
+        std::collections::HashMap<String, super::patterns::known_class::KnownClass>,
     /// BT-4486: the protocols in scope. Filled only on the pre-analysed path;
     /// `None` otherwise, so protocol-typed sends stay dynamic. Conformers are
     /// derived per protocol on demand ([`Self::protocol_conformers_of`]).
@@ -751,6 +755,7 @@ impl CoreErlangGenerator {
             value_type_context: Some(ValueTypeContext::new()),
             class_hierarchy: None,
             repl_pattern_hierarchy: None,
+            known_classes: std::collections::HashMap::new(),
             protocol_registry: None,
             protocol_conformers_memo: std::cell::RefCell::default(),
             beamtalk_version: None,

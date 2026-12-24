@@ -1,0 +1,5 @@
+// Copyright 2026 James Casey
+// SPDX-License-Identifier: Apache-2.0
+
+// BT-7097: sealed, below an open class.
+sealed Bt7097Cool subclass: Bt7097Blue

@@ -25,6 +25,7 @@
 mod array_patterns;
 pub(in crate::core_erlang) mod binary_patterns;
 mod destructure;
+pub(in crate::core_erlang) mod known_class;
 pub(in crate::core_erlang) mod match_lowering;
 mod old_values;
 mod optional_map_keys;

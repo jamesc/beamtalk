@@ -72,7 +72,11 @@ rows() ->
         {"r2", nlr, "`^` in a do: block, taken", 50000, 'retInDo:l:', [list10]},
         {"r3", nlr, "`^` in an inlined to:do:, taken", 100000, 'retInToDo:', []},
         {"r4", nlr, "`^` in a do: block, never taken", 50000, 'noRetInDo:l:', [list10]},
-        {"r5", nlr, "`^` in both branches of a tail ifTrue:ifFalse:, untyped receiver", 100000, 'retBothBranches:', []}
+        {"r5", nlr, "`^` in both branches of a tail ifTrue:ifFalse:, untyped receiver", 100000, 'retBothBranches:', []},
+        {"m1", match, "match: with five class arms, the first", 100000, 'matchClass:c:', [red]},
+        {"m2", match, "match: with five class arms, the second", 100000, 'matchClass:c:', [green]},
+        {"m3", match, "match: with five class arms, the fifth", 100000, 'matchClass:c:', [gray]},
+        {"m4", match, "match: with five class arms, a class that no arm names", 100000, 'matchClass:c:', [teal]}
     ].
 
 fixture(point) -> ?BT:class_point(vd());
@@ -83,6 +87,10 @@ fixture(fresh_counter) -> ?BT:class_counter(vd());
 fixture(tuple) -> ?BT:class_tuple(vd());
 fixture(dict) -> ?BT:class_dict(vd());
 fixture(list10) -> ?BT:class_list10(vd());
+fixture(red) -> ?BT:class_red(vd());
+fixture(green) -> ?BT:class_green(vd());
+fixture(gray) -> ?BT:class_gray(vd());
+fixture(teal) -> ?BT:class_teal(vd());
 fixture(open_math) -> ?BT:class_openMath(vd());
 fixture(str) -> ?BT:class_str(vd());
 fixture(bin) -> ?BT:class_bin(vd());
