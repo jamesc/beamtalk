@@ -21,6 +21,10 @@ Bt7127Kid subclass: Bt7127Grandkid
   b => 2
 // => WARNING: Superclass `Bt7127Top` is not loaded, so `Bt7127Grandkid` is compiled as an actor HINT: Load `Bt7127Top`, then load `Bt7127Kid`, then `Bt7127Grandkid` again.
 
+// A method save compiles the class again and says it too.
+Bt7127Kid >> b => 2
+// => WARNING: Superclass `Bt7127Top` is not loaded, so `Bt7127Kid` is compiled as an actor
+
 Value subclass: Bt7127Top
   t => #t
 // => NO-WARNING: is not loaded
