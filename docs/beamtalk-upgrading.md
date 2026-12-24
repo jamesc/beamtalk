@@ -240,7 +240,7 @@ An `on:do:` handler for the old class or kind no longer catches these:
 
 ### Class names and `renameTo:`
 
-Where no class `Foo` exists, `x class == Foo` answers `false`, with no error. Messages to `Foo` still raise `class_not_found`. Look for the warning ``Unresolved class `Foo` ``. After `Foo renameTo: #Bar`, a variable that holds the class as `Foo` raises `class_not_found` too; `Foo liveName` answers `nil`.
+In a source file, `x class == Foo` answers `false` where no class `Foo` exists, with no error. (The prompt still raises one.) Messages to `Foo` still raise `class_not_found`. Look for the warning ``Unresolved class `Foo` ``. After `Foo renameTo: #Bar`, a variable that holds the class as `Foo` raises `class_not_found` too; `Foo liveName` answers `nil`.
 
 ### Output and text
 
