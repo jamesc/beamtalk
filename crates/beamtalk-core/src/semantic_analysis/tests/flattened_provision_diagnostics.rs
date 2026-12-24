@@ -565,3 +565,36 @@ fn findings_of_other_passes_in_a_provision_are_tagged() {
         );
     }
 }
+
+/// Two users in one buffer (the editor shows this, though one class per file is
+/// the rule) are both named, for a sealed override and for a validator's
+/// finding alike.
+#[test]
+fn two_users_of_a_provision_in_one_file_are_both_named() {
+    for (body, needle) in [("greet => 2", "sealed"), ("probe => nope", "nope")] {
+        let defs = protocol_defs(&format!(
+            "Protocol define: Greets\n  name -> String\n\n  {body}\n"
+        ));
+        let diagnostics = analyse_user(
+            "Object subclass: Base\n  sealed greet => 1\n\n\
+             Base subclass: Alpha\n  uses: Greets\n  name -> String => \"a\"\n\n\
+             Base subclass: Beta\n  uses: Greets\n  name -> String => \"b\"\n",
+            &defs,
+        );
+        let found: Vec<_> = diagnostics
+            .into_iter()
+            .filter(|d| d.message.contains(needle))
+            .collect();
+        assert!(
+            found.iter().all(|d| d.provision.is_some()),
+            "{body}: {found:?}"
+        );
+        let mut users: Vec<_> = found
+            .iter()
+            .flat_map(|d| d.provision.iter().flat_map(|p| p.users.clone()))
+            .collect();
+        users.sort();
+        users.dedup();
+        assert_eq!(users.len(), 2, "{body}: {found:?}");
+    }
+}

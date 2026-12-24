@@ -769,6 +769,15 @@ impl<'a> Pass2Files<'a, '_> {
                 );
             }
         }
+        // A replayed provision diagnostic joins the other users' so it is
+        // still reported once, against the protocol's file; before the verdict
+        // below, so that a failing build shows it.
+        self.compile_ctx.provision_sink.report(
+            file.as_str(),
+            cached_diags,
+            self.compile_ctx.hierarchy.package.protocol_sources(),
+            self.options,
+        );
         // The cache holds the diagnostics a build produced, not that
         // build's verdict, so judge them against *this* run's options:
         // `--warnings-as-errors` must fail on a replayed warning exactly
@@ -780,14 +789,6 @@ impl<'a> Pass2Files<'a, '_> {
         ) {
             miette::bail!("Failed to compile '{file}'");
         }
-        // A replayed provision diagnostic joins the other users' so it is
-        // still reported once, against the protocol's file.
-        self.compile_ctx.provision_sink.report(
-            file.as_str(),
-            cached_diags,
-            self.compile_ctx.hierarchy.package.protocol_sources(),
-            self.options,
-        );
         Ok(())
     }
 }
@@ -813,7 +814,11 @@ impl<'a> UnitSink<'a> for BuildSink<'_, 'a, '_> {
 
         if let Some(cached_diags) = self.files.previous_diagnostics.get(file.as_str()) {
             debug!(file = %file, "Skipping unchanged file (diagnostics replayed from cache)");
-            self.files.replay_cached_diagnostics(file, cached_diags)?;
+            flush_provision_on_error(
+                self.files.replay_cached_diagnostics(file, cached_diags),
+                self.files.compile_ctx,
+                self.files.options,
+            )?;
             self.out.files_with_known_diagnostics += 1;
             self.out
                 .all_build_diags

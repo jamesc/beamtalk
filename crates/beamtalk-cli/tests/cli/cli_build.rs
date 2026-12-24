@@ -1494,3 +1494,31 @@ fn a_native_dependency_named_after_the_project_directory_builds() {
     assert!(ebin.join("bt6828_dep.beam").is_file());
     build().stderr(contains("native Erlang file").not());
 }
+
+/// A replayed warning from a protocol's method is shown when it fails the
+/// build (ADR 0127 §3).
+#[test]
+fn build_shows_the_replayed_provision_warning_that_fails_it() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    crate::cli_common::write_files(
+        dir.path(),
+        &[
+            ("beamtalk.toml", &crate::cli_common::manifest("pr", "")),
+            (
+                "src/greets.bt",
+                "Protocol define: Greets\n  greet -> Integer => \"hello\"\n",
+            ),
+            ("src/alpha.bt", "Object subclass: Alpha\n  uses: Greets\n"),
+        ],
+    );
+    let build = |args: &[&str]| {
+        crate::cli_common::beamtalk()
+            .current_dir(dir.path())
+            .args(args)
+            .assert()
+    };
+    build(&["build"]).success();
+    build(&["build", "--warnings-as-errors"])
+        .failure()
+        .stderr(predicates::str::contains("declares return type Integer"));
+}

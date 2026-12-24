@@ -72,8 +72,16 @@ fn attribute_hierarchy_findings(
             let Some(protocol) = hierarchy.provision_of(name, &method.selector.name()) else {
                 continue;
             };
-            for diagnostic in diagnostics.iter_mut().filter(|d| d.span == method.span) {
-                diagnostic.set_provision_origin(protocol.clone(), name.clone());
+            // Another class in the module may flatten the same provision, at the
+            // same span: each takes one finding of each kind.
+            let mut taken = std::collections::HashSet::new();
+            for diagnostic in diagnostics
+                .iter_mut()
+                .filter(|d| d.span == method.span && d.provision.is_none())
+            {
+                if taken.insert(diagnostic.message.clone()) {
+                    diagnostic.set_provision_origin(protocol.clone(), name.clone());
+                }
             }
         }
     }

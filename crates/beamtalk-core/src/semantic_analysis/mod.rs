@@ -1756,20 +1756,28 @@ fn attribute_pass_findings(
         }
         validate(&without, result);
         let mut remaining = std::mem::take(&mut result.diagnostics);
-        for diagnostic in &mut found {
-            if let Some(index) = remaining
-                .iter()
-                .position(|d| d.span == diagnostic.span && d.message == diagnostic.message)
+        // Findings already attributed take their copies first, so that of two
+        // alike findings the other one is left for this provision.
+        for attributed in [true, false] {
+            for diagnostic in found
+                .iter_mut()
+                .filter(|d| d.provision.is_some() == attributed)
             {
-                remaining.swap_remove(index);
-            } else if diagnostic.provision.is_none()
-                // A finding about a class is at its name, in the module's file.
-                && !module.classes.iter().any(|c| c.name.span == diagnostic.span)
-                && methods.iter().any(|(_, span)| {
-                    span.start() <= diagnostic.span.start() && diagnostic.span.end() <= span.end()
-                })
-            {
-                diagnostic.set_provision_origin(protocol.clone(), user.clone());
+                if let Some(index) = remaining
+                    .iter()
+                    .position(|d| d.span == diagnostic.span && d.message == diagnostic.message)
+                {
+                    remaining.swap_remove(index);
+                } else if !attributed
+                    // A finding about a class is at its name, in the module's file.
+                    && !module.classes.iter().any(|c| c.name.span == diagnostic.span)
+                    && methods.iter().any(|(_, span)| {
+                        span.start() <= diagnostic.span.start()
+                            && diagnostic.span.end() <= span.end()
+                    })
+                {
+                    diagnostic.set_provision_origin(protocol.clone(), user.clone());
+                }
             }
         }
     }
