@@ -1,0 +1,7 @@
+// Copyright 2026 James Casey
+// SPDX-License-Identifier: Apache-2.0
+
+/// Answers every message, so it is never reported.
+typed Value subclass: Proxy
+
+  doesNotUnderstand: _selector :: Symbol args: _arguments :: List -> Object => 1

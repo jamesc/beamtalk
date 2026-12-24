@@ -1336,7 +1336,8 @@ impl AliasRegistry {
     /// consults the alias table). `on_expand` sees each alias expanded. Any
     /// other node (`\`, `&`, a shape) is left as written. A union keeps a
     /// repeated member once, and an alias reached along many paths is expanded
-    /// once per depth, so the work does not double with every alias of a chain. A reference to a
+    /// once per depth, so the work does not double with every alias of a
+    /// chain. A reference to a
     /// recursive alias (ADR 0164 §4) is not expanded: it stays as written, and
     /// the resolver reads it as the alias's lazy reference. The depth bound is
     /// a backstop only.

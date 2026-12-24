@@ -288,7 +288,7 @@ impl TypeChecker {
                 // sides carry them, the type arguments (`Result(Array(Integer),
                 // Error)` against `Result(Array(String), Error)`, a positional
                 // tuple of another arity).
-                if !assignable_in(body_type, &expected, &self.cx(hierarchy), Mode::Lenient) {
+                if !assignable_in(body_type, &expected, &self.cx_with_protocols(hierarchy, self.protocol_registry.as_deref()), Mode::Lenient) {
                     let expected_display = expected.display_for_diagnostic().unwrap_or_else(|| {
                         expected_nominal.map_or_else(
                             || EcoString::from("Dynamic"),
@@ -299,14 +299,15 @@ impl TypeChecker {
                         InferredType::class_name_for_diagnostic(actual_ty.as_str())
                     });
                     let selector = method.selector.name();
-                    self.diagnostics.push(
-                        Diagnostic::warning(
-                            site.message(&selector, class_name, &expected_display, &actual_display),
-                            site.span(method),
-                        )
-                        .with_category(DiagnosticCategory::Type)
-                        .with_hint(site.hint(&expected_display, &actual_display)),
-                    );
+                    let diag = Diagnostic::warning(
+                        site.message(&selector, class_name, &expected_display, &actual_display),
+                        site.span(method),
+                    )
+                    .with_category(DiagnosticCategory::Type)
+                    .with_hint(site.hint(&expected_display, &actual_display));
+                    self.diagnostics.push(self.with_missing_protocol_methods(
+                        diag, body_type, &expected, hierarchy,
+                    ));
                 }
             }
             InferredType::Union { members, .. } => {
@@ -318,7 +319,7 @@ impl TypeChecker {
                 // `Result` base class matches.
                 let compatible = members
                     .iter()
-                    .any(|member| Self::body_fits_union_member(body_type, member, &self.cx(hierarchy)));
+                    .any(|member| Self::body_fits_union_member(body_type, member, &self.cx_with_protocols(hierarchy, self.protocol_registry.as_deref())));
                 if !compatible {
                     let selector = method.selector.name();
                     let union_display = expected
@@ -330,14 +331,15 @@ impl TypeChecker {
                     let actual_display = body_type.display_for_diagnostic().unwrap_or_else(|| {
                         InferredType::class_name_for_diagnostic(actual_ty.as_str())
                     });
-                    self.diagnostics.push(
-                        Diagnostic::warning(
-                            site.message(&selector, class_name, &union_display, &actual_display),
-                            site.span(method),
-                        )
-                        .with_category(DiagnosticCategory::Type)
-                        .with_hint(site.hint(&union_display, &actual_display)),
-                    );
+                    let diag = Diagnostic::warning(
+                        site.message(&selector, class_name, &union_display, &actual_display),
+                        site.span(method),
+                    )
+                    .with_category(DiagnosticCategory::Type)
+                    .with_hint(site.hint(&union_display, &actual_display));
+                    self.diagnostics.push(self.with_missing_protocol_methods(
+                        diag, body_type, &expected, hierarchy,
+                    ));
                 }
             }
             InferredType::Never => {
@@ -661,9 +663,13 @@ impl TypeChecker {
         }) {
             return;
         }
-        let all_compatible = members
-            .iter()
-            .all(|member| Self::body_fits_expected(member, expected, &self.cx(hierarchy)));
+        let all_compatible = members.iter().all(|member| {
+            Self::body_fits_expected(
+                member,
+                expected,
+                &self.cx_with_protocols(hierarchy, self.protocol_registry.as_deref()),
+            )
+        });
         if all_compatible {
             return;
         }
@@ -675,13 +681,13 @@ impl TypeChecker {
         let actual_display = body_type
             .display_for_diagnostic()
             .unwrap_or_else(|| EcoString::from("Dynamic"));
-        self.diagnostics.push(
-            Diagnostic::warning(
-                site.message(&selector, class_name, &expected_display, &actual_display),
-                site.span(method),
-            )
-            .with_category(DiagnosticCategory::Type),
-        );
+        let diag = Diagnostic::warning(
+            site.message(&selector, class_name, &expected_display, &actual_display),
+            site.span(method),
+        )
+        .with_category(DiagnosticCategory::Type);
+        self.diagnostics
+            .push(self.with_missing_protocol_methods(diag, body_type, expected, hierarchy));
     }
 
     /// Part B: hint when a `Dynamic` body swallows type information

@@ -131,17 +131,21 @@ impl TypeChecker {
                     } else {
                         format!("Expected {declared_display} but assigning {value_display}")
                     };
-                    self.diagnostics.push(
-                        Diagnostic::warning(
-                            format!(
-                                "Type mismatch: field `{}` declared as {declared_display}, got {value_display}",
-                                field.name
-                            ),
-                            span,
-                        )
-                        .with_category(DiagnosticCategory::Type)
-                        .with_hint(hint),
-                    );
+                    let diag = Diagnostic::warning(
+                        format!(
+                            "Type mismatch: field `{}` declared as {declared_display}, got {value_display}",
+                            field.name
+                        ),
+                        span,
+                    )
+                    .with_category(DiagnosticCategory::Type)
+                    .with_hint(hint);
+                    self.diagnostics.push(self.with_missing_protocol_methods(
+                        diag,
+                        value_ty,
+                        &declared_resolved,
+                        hierarchy,
+                    ));
                 }
             }
             InferredType::Union { members, .. } => {
@@ -209,6 +213,12 @@ impl TypeChecker {
                     )
                     .with_hint(format!("Some members of the union are not compatible with {declared_display}: {list}"))
                 };
+                let diag = self.with_missing_protocol_methods(
+                    diag,
+                    value_ty,
+                    &declared_resolved,
+                    hierarchy,
+                );
                 self.diagnostics
                     .push(diag.with_category(DiagnosticCategory::Type));
             }
@@ -980,19 +990,23 @@ impl TypeChecker {
                     // Render `UndefinedObject` as `Nil` in user-facing messages.
                     let value_display =
                         InferredType::class_name_for_diagnostic(value_type.as_str());
-                    self.diagnostics.push(
-                        Diagnostic::warning(
-                            format!(
-                                "Type mismatch: state `{}` declared as {declared_display}, default is {value_display}",
-                                decl.name.name
-                            ),
-                            decl.span,
-                        )
-                        .with_category(DiagnosticCategory::Type)
-                        .with_hint(format!(
-                            "Default value type {value_display} is not compatible with {declared_display}"
-                        )),
-                    );
+                    let diag = Diagnostic::warning(
+                        format!(
+                            "Type mismatch: state `{}` declared as {declared_display}, default is {value_display}",
+                            decl.name.name
+                        ),
+                        decl.span,
+                    )
+                    .with_category(DiagnosticCategory::Type)
+                    .with_hint(format!(
+                        "Default value type {value_display} is not compatible with {declared_display}"
+                    ));
+                    self.diagnostics.push(self.with_missing_protocol_methods(
+                        diag,
+                        &inferred,
+                        &resolved_declared,
+                        hierarchy,
+                    ));
                 }
                 InferredType::Union { members, .. } => {
                     // BT-4454: class-object members are judged by the slot
@@ -1072,6 +1086,12 @@ impl TypeChecker {
                             "Some members of the union are not compatible with {declared_display}: {list}"
                         ))
                     };
+                    let diag = self.with_missing_protocol_methods(
+                        diag,
+                        &inferred,
+                        &resolved_declared,
+                        hierarchy,
+                    );
                     self.diagnostics
                         .push(diag.with_category(DiagnosticCategory::Type));
                 }

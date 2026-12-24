@@ -1072,10 +1072,10 @@ impl TypeChecker {
         } else {
             arg_ty.clone()
         };
-        // A protocol in a type argument is judged structurally, with the registry.
-        // A bare argument against a protocol parameter is judged by
-        // `check_protocol_argument_conformance`, so the registry only joins in
-        // when the argument carries type arguments.
+        // A protocol in a type argument or in a union parameter (`P | Nil`) is
+        // judged structurally, with the registry. A bare argument against a
+        // protocol parameter is judged by `check_protocol_argument_conformance`,
+        // so the registry only joins in for the other two.
         let has_type_args = matches!(
             arg_ty,
             InferredType::Known { type_args, .. } if !type_args.is_empty()
@@ -1083,7 +1083,9 @@ impl TypeChecker {
         let parts = self.cx_parts();
         let judge = parts.cx(
             hierarchy,
-            self.protocol_registry.as_deref().filter(|_| has_type_args),
+            self.protocol_registry
+                .as_deref()
+                .filter(|_| has_type_args || matches!(expected, InferredType::Union { .. })),
         );
         // D13: a `Symbol` type argument fits a symbol-literal one at a call.
         let expected_args_widened = widen_symbol_literal_slots(expected, &[arg_ty]);
@@ -1147,6 +1149,7 @@ impl TypeChecker {
             ));
             // Attach origin note if available
             diag = Self::with_arg_origin_note(diag, site);
+            diag = self.with_missing_protocol_methods(diag, arg_ty, expected, hierarchy);
             self.diagnostics
                 .push(diag.with_category(DiagnosticCategory::Type));
         }
@@ -1269,11 +1272,17 @@ impl TypeChecker {
         // Check every other union member against the
         // expected type via the shared classification.
         let instance_members = Self::non_class_object_members(members);
+        // A union parameter's protocols are judged here, as in
+        // `check_known_arg`; a bare protocol by the conformance pass.
+        let registry = self
+            .protocol_registry
+            .as_deref()
+            .filter(|_| matches!(expected, InferredType::Union { .. }));
         // D13 applies to a union argument's members too, one member at a time.
         let (compat, incompatible) = match classify_union_arg_assignable_each(
             &instance_members,
             |member| widen_symbol_literal_slots(expected, &[member]),
-            &self.cx(hierarchy),
+            &self.cx_with_protocols(hierarchy, registry),
         ) {
             UnionArgCompat::AllCompatible | UnionArgCompat::Unclassifiable => return,
             UnionArgCompat::SomeIncompatible {
@@ -1323,6 +1332,7 @@ impl TypeChecker {
             ))
         };
         diag = Self::with_arg_origin_note(diag, site);
+        diag = self.with_missing_protocol_methods(diag, arg_ty, expected, hierarchy);
         self.diagnostics
             .push(diag.with_category(DiagnosticCategory::Type));
     }

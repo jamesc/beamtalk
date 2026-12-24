@@ -8,7 +8,7 @@
 use crate::semantic_analysis::class_hierarchy::ClassHierarchy;
 use crate::semantic_analysis::protocol_registry::{ProtocolRegistry, ReturnTypeMismatch};
 use crate::source_analysis::{Diagnostic, DiagnosticCategory, Span};
-use ecow::EcoString;
+use ecow::{EcoString, eco_format};
 
 use super::super::assignability::Mode;
 use super::super::diagnostic_facts::ClassObjectType;
@@ -169,10 +169,11 @@ impl TypeChecker {
     ) -> String {
         let mut all_missing: Vec<EcoString> = Vec::new();
         for member in members {
-            if let Some(name) = member.source_name()
-                && let Err(missing) =
-                    protocol_registry.check_conformance(&name, protocol, hierarchy)
-            {
+            if let Err(missing) = protocol_registry.check_conformance(
+                Self::conformance_class(member),
+                protocol,
+                hierarchy,
+            ) {
                 for m in &missing {
                     if !all_missing.iter().any(|existing| existing == m) {
                         all_missing.push(m.clone());
@@ -181,6 +182,47 @@ impl TypeChecker {
             }
         }
         Self::format_selector_list(&all_missing)
+    }
+
+    /// `diag` with the methods `value` lacks added to its hint, when `expected`
+    /// is a protocol or a union with one: a mismatch that names only the two
+    /// types leaves the reader to compare them by hand.
+    pub(in super::super) fn with_missing_protocol_methods(
+        &self,
+        mut diag: Diagnostic,
+        value: &InferredType,
+        expected: &InferredType,
+        hierarchy: &ClassHierarchy,
+    ) -> Diagnostic {
+        fn members(ty: &InferredType) -> &[InferredType] {
+            match ty {
+                InferredType::Union { members, .. } => members,
+                other => std::slice::from_ref(other),
+            }
+        }
+        let Some(registry) = self.protocol_registry.as_deref() else {
+            return diag;
+        };
+        // A class object is judged by its class side, never by these methods.
+        let instances = Self::non_class_object_members(members(value));
+        for protocol in members(expected) {
+            let InferredType::Known { class_name, .. } = protocol else {
+                continue;
+            };
+            if !Self::is_protocol_type(class_name, hierarchy, registry) {
+                continue;
+            }
+            let missing =
+                Self::collect_missing_protocol_methods(&instances, class_name, hierarchy, registry);
+            if !missing.is_empty() {
+                let addition = format!("Missing required method(s) of {class_name}: {missing}");
+                diag.hint = Some(match diag.hint.take() {
+                    Some(hint) => eco_format!("{hint}. {addition}"),
+                    None => addition.into(),
+                });
+            }
+        }
+        diag
     }
 
     /// Check protocol conformance for a call-site argument.
