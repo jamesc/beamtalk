@@ -1219,7 +1219,39 @@ revert_rename_sites(Entry, undefined, [_ | _] = ReferenceSites) ->
         'rename-method' -> revert_rename_sites_splice_first(Entry, undefined, ReferenceSites)
     end;
 revert_rename_sites(Entry, DefinitionSite, ReferenceSites) ->
-    revert_rename_sites_splice_first(Entry, DefinitionSite, ReferenceSites).
+    maybe
+        ok ?= still_compiled(Entry, DefinitionSite),
+        revert_rename_sites_splice_first(Entry, DefinitionSite, ReferenceSites)
+    end.
+
+%% A rename that compiled the class again is undone the same way. When the class has been
+%% redefined with ClassBuilder since, that would bring back the code from before the
+%% redefinition, so it is refused (BT-7105).
+-spec still_compiled(beamtalk_workspace_changelog:entry(), rewrite_site() | undefined) ->
+    ok | {error, #beamtalk_error{}}.
+still_compiled(_Entry, undefined) ->
+    ok;
+still_compiled(Entry, #{class := ClassBin}) ->
+    Class = binary_to_existing_atom(ClassBin, utf8),
+    case
+        restored_class_name(Entry) =/= [] andalso beamtalk_class_metadata:is_module_less(Class)
+    of
+        false ->
+            ok;
+        true ->
+            {error,
+                beamtalk_error:with_hint(
+                    beamtalk_error:with_message(
+                        beamtalk_error:new(runtime_error, Class, 'revert:'),
+                        iolist_to_binary([
+                            <<"Cannot undo the rename of ">>,
+                            ClassBin,
+                            <<": the class was redefined with ClassBuilder since. Nothing was changed">>
+                        ])
+                    ),
+                    <<"Rename it back with renameTo:">>
+                )}
+    end.
 
 -spec revert_dynamic_class_rename_sites(beamtalk_workspace_changelog:entry(), [rewrite_site()]) ->
     {ok, binary()} | {error, term()}.
@@ -1326,12 +1358,15 @@ finish_rename_class_revert(Entry) ->
                 }
             of
                 {{ok, CurrentName}, {ok, OldName}} ->
-                    Classification = beamtalk_repl_loader_changelog_entries:capture_class_removal_snapshot(
-                        CurrentNameBin
-                    ),
+                    %% With no declaration site, the rename moved the class's row alone.
+                    How =
+                        case beamtalk_workspace_changelog:entry_sites(Entry) of
+                            [Definition | _] when Definition =/= undefined -> recompiled;
+                            _ -> row
+                        end,
                     try
                         _ = beamtalk_class_refactor:install_class_rename(
-                            CurrentName, OldName, Classification
+                            CurrentName, OldName, How
                         ),
                         {ok, OldNameBin}
                     catch
@@ -1356,7 +1391,7 @@ finish_rename_class_revert(Entry) ->
 -spec build_revert_sites(beamtalk_workspace_changelog:entry()) ->
     {ok, {rewrite_site() | undefined, [rewrite_site()]}} | {error, term()}.
 build_revert_sites(Entry) ->
-    Sites = beamtalk_workspace_changelog:entry_sites(Entry),
+    Sites = sites_under_current_name(Entry),
     ClassMap = class_names_by_source_file(),
     case resolve_revert_sites(Sites, ClassMap) of
         {ok, Resolved} ->
@@ -1366,6 +1401,27 @@ build_revert_sites(Entry) ->
             end;
         {error, _} = Err ->
             Err
+    end.
+
+%% The entry's sites. Those in the renamed class itself name it as it was called before; when
+%% it has no file (it was typed at the prompt), `site_owner/2` finds it by that name, so they
+%% get the name it has now (BT-7105).
+-spec sites_under_current_name(beamtalk_workspace_changelog:entry()) ->
+    [beamtalk_workspace_changelog:site() | undefined] | undefined.
+sites_under_current_name(Entry) ->
+    Sites = beamtalk_workspace_changelog:entry_sites(Entry),
+    case restored_class_name(Entry) of
+        [Old] ->
+            Current = beamtalk_workspace_changelog:entry_class(Entry),
+            [
+                case Site of
+                    #{source_file := undefined, class := Old} -> Site#{class := Current};
+                    _ -> Site
+                end
+             || Site <- sites_or_undefined(Sites)
+            ];
+        [] ->
+            Sites
     end.
 
 %% A `SourceFile -> ClassNameBin` reverse map built from every currently live

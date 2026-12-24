@@ -581,11 +581,11 @@ rename_and_rewrite(
     NewName,
     DefinitionSite,
     ReferenceSites,
-    #{not_flushable_reason := <<"dynamic">>} = Classification
-) ->
+    Classification
+) when DefinitionSite =:= undefined ->
     case validate_class_sites(OldName, DefinitionSite, ReferenceSites, Classification) of
         ok ->
-            ok = install_class_rename(OldName, NewName, Classification),
+            ok = install_class_rename(OldName, NewName, row),
             case
                 rewrite_after_identity_move(
                     OldName, DefinitionSite, ReferenceSites, Classification
@@ -602,7 +602,7 @@ rename_and_rewrite(
 rename_and_rewrite(OldName, NewName, DefinitionSite, ReferenceSites, Classification) ->
     case rewrite_class_sites(OldName, DefinitionSite, ReferenceSites, Classification) of
         {ok, RewriteResult} ->
-            ok = install_class_rename(OldName, NewName, Classification),
+            ok = install_class_rename(OldName, NewName, recompiled),
             RewriteResult;
         {error, Reason} ->
             beamtalk_error:raise(rename_rewrite_failed_error(OldName, Reason))
@@ -790,6 +790,7 @@ reason_text(Reason) ->
     {map() | undefined, [map()]}.
 discover_rename_sites(OldName, OldNameBin, NewNameBin, Classification) ->
     DefinitionSite = definition_rewrite_site(OldNameBin, NewNameBin, Classification),
+    ok = refuse_compiled_without_definition(OldName, DefinitionSite),
     ReferenceSites =
         reference_rewrite_sites('renameTo:', OldName, NewNameBin) ++
             declaration_rewrite_sites('renameTo:', OldNameBin, NewNameBin),
@@ -797,30 +798,55 @@ discover_rename_sites(OldName, OldNameBin, NewNameBin, Classification) ->
     ok = refuse_uses_outside_classes('renameTo:', OldNameBin),
     {DefinitionSite, ReferenceSites}.
 
+%% The class's own header, in its tracked source. `undefined` when there is none: for a class
+%% made with ClassBuilder, and for a compiled class whose source is not known, which
+%% `refuse_compiled_without_definition/2` refuses. The source decides, not the file: a class
+%% typed at the prompt, or loaded and then redefined and patched, has a source and no file
+%% (BT-7105).
 -spec definition_rewrite_site(binary(), binary(), map()) ->
     map() | undefined.
-definition_rewrite_site(OldNameBin, NewNameBin, #{source_file := SourceFile}) ->
-    case current_class_source(OldNameBin) of
-        undefined ->
-            undefined;
-        Source ->
-            Pattern = <<"subclass:\\s*(", OldNameBin/binary, ")\\b">>,
-            case header_token_span(Source, OldNameBin, Pattern) of
-                {ok, Start, Span} ->
-                    #{
-                        class => OldNameBin,
-                        source_file => SourceFile,
-                        span => Span,
-                        new_text => NewNameBin,
-                        method => header_site(OldNameBin, Start)
-                    };
-                not_found ->
-                    undefined
-            end
+definition_rewrite_site(OldNameBin, NewNameBin, Classification) ->
+    maybe
+        false ?= beamtalk_class_metadata:is_module_less(binary_to_existing_atom(OldNameBin, utf8)),
+        Source = <<_/binary>> ?= current_class_source(OldNameBin),
+        Pattern = <<"subclass:\\s*(", OldNameBin/binary, ")\\b">>,
+        {ok, Start, Span} ?= header_token_span(Source, OldNameBin, Pattern),
+        #{
+            class => OldNameBin,
+            source_file => maps:get(source_file, Classification, undefined),
+            span => Span,
+            new_text => NewNameBin,
+            method => header_site(OldNameBin, Start)
+        }
+    else
+        _ -> undefined
+    end.
+
+%% A compiled class takes a new name by being compiled again: its code has the name in it.
+%% Without its source only the row could move, and its instances would keep the old name
+%% (BT-7105).
+-spec refuse_compiled_without_definition(atom(), map() | undefined) -> ok.
+refuse_compiled_without_definition(OldName, undefined) ->
+    case beamtalk_class_metadata:is_module_less(OldName) of
+        true -> ok;
+        false -> beamtalk_error:raise(rename_without_source_error(OldName))
     end;
-definition_rewrite_site(_OldNameBin, _NewNameBin, _Classification) ->
-    %% Dynamic class: no backing source (ChangeLog schema's sites[0] = null).
-    undefined.
+refuse_compiled_without_definition(_OldName, _DefinitionSite) ->
+    ok.
+
+-spec rename_without_source_error(atom()) -> #beamtalk_error{}.
+rename_without_source_error(ClassName) ->
+    beamtalk_error:with_hint(
+        beamtalk_error:with_message(
+            beamtalk_error:new(runtime_error, ClassName, 'renameTo:'),
+            iolist_to_binary([
+                <<"Cannot rename '">>,
+                atom_to_binary(ClassName, utf8),
+                <<"': it has to be compiled again under the new name, and its source is not available. Nothing was changed">>
+            ])
+        ),
+        <<"Load or define the class from its source, then rename it">>
+    ).
 
 -doc """
 Each use of the class `ClassNameBin` in the loaded classes that a rename of it would
@@ -1350,8 +1376,11 @@ Dynamic (`ClassBuilder`) class: nothing above ever ran (no source, no
 `rewrite_sites/2` recompile) — `beamtalk_object_class:rename/2` moves the
 class itself to the new name.
 """.
--spec install_class_rename(atom(), atom(), map()) -> ok.
-install_class_rename(OldName, NewName, #{not_flushable_reason := <<"dynamic">>}) ->
+-spec install_class_rename(atom(), atom(), row | recompiled) -> ok.
+install_class_rename(OldName, NewName, row) ->
+    %% A class made with ClassBuilder can have been loaded from source since the rename that
+    %% is now undone.
+    ok = refuse_compiled_without_definition(OldName, undefined),
     case beamtalk_object_class:rename(OldName, NewName) of
         {ok, NewName} ->
             ok;
@@ -1365,7 +1394,7 @@ install_class_rename(OldName, NewName, #{not_flushable_reason := <<"dynamic">>})
             ),
             beamtalk_error:raise(beamtalk_error:with_message(Error0, Msg))
     end;
-install_class_rename(OldName, NewName, _Classification) ->
+install_class_rename(OldName, NewName, recompiled) ->
     %% Defensive backstop (review feedback on PR #3523): a successful
     %% `rewrite_sites/2` call for an ordinary class is expected to have
     %% already installed `NewName` via the normal compile/activate pipeline
