@@ -438,6 +438,43 @@ pub(super) fn type_dnu_diags(source: &str) -> Vec<Diagnostic> {
         .collect()
 }
 
+/// Messages of the `Type` diagnostics for `source`, asserting it parses cleanly.
+pub(super) fn type_messages(source: &str) -> Vec<String> {
+    assert_parses_cleanly(source);
+    type_diags(source)
+        .iter()
+        .map(|d| d.message.to_string())
+        .collect()
+}
+
+/// Messages of the `Type` and `Dnu` diagnostics for `source`, asserting it
+/// parses cleanly.
+pub(super) fn type_dnu_messages(source: &str) -> Vec<String> {
+    assert_parses_cleanly(source);
+    type_dnu_diags(source)
+        .iter()
+        .map(|d| d.message.to_string())
+        .collect()
+}
+
+fn assert_parses_cleanly(source: &str) {
+    let (_, parse_diags) =
+        crate::source_analysis::parse(crate::source_analysis::lex_with_eof(source));
+    assert!(
+        parse_diags.is_empty(),
+        "fixture must parse: {parse_diags:?}"
+    );
+}
+
+/// Messages of the `Type` diagnostics from the whole [`analyse_diags`] pass.
+pub(super) fn analyse_type_messages(source: &str) -> Vec<String> {
+    analyse_diags(source)
+        .into_iter()
+        .filter(|d| d.category == Some(DiagnosticCategory::Type))
+        .map(|d| d.message.to_string())
+        .collect()
+}
+
 /// Source to the diagnostics of the whole semantic `analyse` pass. The source
 /// must parse without any diagnostic (BT-4678).
 pub(super) fn analyse_diags(source: &str) -> Vec<Diagnostic> {
