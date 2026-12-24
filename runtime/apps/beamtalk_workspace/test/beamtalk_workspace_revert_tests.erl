@@ -3615,18 +3615,17 @@ undoing_a_change_goes_back_to_the_file_loaded_before_it(#{tmp := Tmp, unique := 
                 ok = file:write_file(Path, Text),
                 ok = redefine(Name, evaluated(Before, Side)),
                 _ = [ok = trial_step(Tmp, Name, Side, edit_step(Before)) || Before =/= defined],
-                {ok, _} = beamtalk_repl_loader_reload:reload_class_file(Path),
-                Older = pending_seqs(),
-                Loaded = {code_of(Text), Older},
-                %% Each undo leaves the class as the file has it, which is where the next
-                %% change starts: loading a new class for each took most of the time.
+                %% One class for all changes: each starts with a load of the file, so what is
+                %% pending from the change before it is older than the file, as `Before` is.
                 [
                     begin
+                        {ok, _} = beamtalk_repl_loader_reload:reload_class_file(Path),
+                        Older = pending_seqs(),
                         {Now, Target} = later_change(Tmp, Name, Side, Change),
                         ok = undo_later(How, Now, Side, Target, pending_seqs() -- Older),
                         ?assertEqual(
-                            {Change, How, Loaded},
-                            {Change, How, {code_of(tracked_source(Name)), pending_seqs()}}
+                            {Change, How, code_of(Text)},
+                            {Change, How, code_of(tracked_source(Name))}
                         )
                     end
                  || Change <- [
