@@ -46,6 +46,31 @@ defmodule VeBench.Sub do
   def via_self(s), do: base(s)
 end
 
+# Rows 5d and 5e: `super` in Elixir reaches the definition that `use` injected
+# into the same module, so it compiles to a local call.
+defmodule VeBench.Overridable do
+  defmacro __using__(_) do
+    quote do
+      def base(s), do: s.v
+      def double(x), do: x * 2
+      defoverridable base: 1, double: 1
+    end
+  end
+end
+
+defmodule VeBench.SuperSub do
+  defstruct v: 1
+  use VeBench.Overridable
+
+  def base(s), do: super(s)
+end
+
+defmodule VeBench.SuperMath do
+  use VeBench.Overridable
+
+  def double(x), do: super(x)
+end
+
 defmodule VeBench.Math do
   def double(x), do: x * 2
 

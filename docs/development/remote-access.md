@@ -90,7 +90,7 @@ MCP speaks over ssh's stdout. Anything the remote login writes there (`echo` in 
 
 - **Output with no trailing newline and no message after it** for 10 seconds gets the same error, instead of a hang. A remote that has printed nothing is never failed: a slow `--start` just waits.
 
-The error goes to stderr (Claude Code and other MCP hosts show a failed server's stderr). Fix the remote login script as above; `ssh host true` printing anything shows the problem.
+The error goes to stderr (Claude Code and other MCP hosts show a failed server's stderr), and a client that has sent `initialize` also gets it as the JSON-RPC error reply to that request, for hosts that hide stderr. Fix the remote login script as above; `ssh host true` printing anything shows the problem.
 
 ### Exit statuses
 

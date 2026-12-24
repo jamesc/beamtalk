@@ -113,10 +113,14 @@ native_refused() ->
                     class = 'HibernatingNativeRefused',
                     selector = hibernateAfter
                 }}},
-            {Path, Start()}
+            {Path, child_error(Path, Start())}
         )
      || {Path, Start} <- shared_paths(?NATIVE_REFUSED)
     ].
+
+%% A supervisor gets the refusal as its child's failed start.
+child_error(supervisor_child, {error, {initialize_failed, Error}}) -> {error, Error};
+child_error(Path, Result) when Path =/= supervisor_child -> Result.
 
 %% `spawn` raises the error itself. A class may not know that it inherits the
 %% option, so the hint says where it comes from, and both ways out.
@@ -150,12 +154,12 @@ reload_adds_it_to_a_native_child() ->
         ?assert(is_process_alive(Child)),
         Reason = restart_failure(Sup, Child),
         ?assertMatch(
-            #beamtalk_error{
+            {initialize_failed, #beamtalk_error{
                 kind = unsupported_operation,
                 class = 'HibernatingNativeHeir',
                 selector = hibernateAfter,
                 details = #{declared_by := 'HibernatingActor'}
-            },
+            }},
             Reason
         )
     after

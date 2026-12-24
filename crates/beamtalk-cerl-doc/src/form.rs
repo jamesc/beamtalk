@@ -80,7 +80,7 @@ pub fn tuple<'a>(items: impl IntoIterator<Item = Document<'a>>) -> Document<'a> 
 /// `~{K => V, …}~`: a new map built in one expression. It means what
 /// `maps:put(K, V, …)` chained over `maps:new()` means, but compiles to a
 /// single map instruction whatever optimisation passes run, where each
-/// `maps:put` is a remote call when `erlc` skips the SSA optimiser (BT-6581).
+/// `maps:put` is a remote call unless `erlc` folds it (BT-6581).
 ///
 /// There is deliberately no `~{… | Base}~` update form here: `erlc` accepts
 /// one only where `Base` is known to be a map (the Erlang front end inserts

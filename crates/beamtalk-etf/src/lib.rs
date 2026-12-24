@@ -227,6 +227,36 @@ pub fn term_to_string_map_checked(
     Ok(result)
 }
 
+/// Decode an environment map: each value is a string, or the atom `nil` for a
+/// variable to remove.
+///
+/// # Errors
+///
+/// Returns a message naming `field_name`, and the key but never the value, when
+/// the term is not such a map.
+pub fn term_to_env_map_checked(
+    term: &Term,
+    field_name: &str,
+) -> Result<HashMap<String, Option<String>>, String> {
+    let Term::Map(m) = term else {
+        return Err(format!("{field_name} must be a map of string->string"));
+    };
+    let mut result = HashMap::new();
+    for (k, v) in &m.map {
+        let key = term_to_string(k).ok_or_else(|| format!("{field_name} key is not a string"))?;
+        let val = match v {
+            Term::Atom(a) if a.name == "nil" => None,
+            // Never the value: an environment variable may be a secret.
+            _ => Some(
+                term_to_string(v)
+                    .ok_or_else(|| format!("{field_name} value for '{key}' is not a string"))?,
+            ),
+        };
+        result.insert(key, val);
+    }
+    Ok(result)
+}
+
 /// Look up a key (atom name) in an ETF `Map`.
 #[must_use]
 pub fn map_get<'a>(map: &'a Map, key: &str) -> Option<&'a Term> {
@@ -518,6 +548,20 @@ mod tests {
             term_to_string_list_checked(&list, "args"),
             Ok(vec!["a".to_string(), "b".to_string()])
         );
+    }
+
+    #[test]
+    fn env_map_reads_nil_as_a_variable_to_remove() {
+        let env = Term::from(Map::from([
+            (binary(b"K"), binary(b"v")),
+            (binary(b"GONE"), atom("nil")),
+        ]));
+        let decoded = term_to_env_map_checked(&env, "env").unwrap();
+        assert_eq!(decoded.get("K"), Some(&Some("v".to_string())));
+        assert_eq!(decoded.get("GONE"), Some(&None));
+        let other_atom = Term::from(Map::from([(binary(b"K"), atom("v"))]));
+        let err = term_to_env_map_checked(&other_atom, "env").unwrap_err();
+        assert!(err.contains("env value for 'K'"), "{err}");
     }
 
     #[test]

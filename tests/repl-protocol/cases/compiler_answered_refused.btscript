@@ -1,0 +1,32 @@
+// Copyright 2026 James Casey
+// SPDX-License-Identifier: Apache-2.0
+
+// BT-6845: a class cannot define `isNil`, `class` or another selector that the
+// compiler answers itself, however the method gets into it.
+
+:load tests/repl-protocol/fixtures/bt6774_plain.bt
+// => Loaded: Bt6774Plain
+
+Object subclass: Bt6845Typed isNil => true
+// => ERROR: `isNil` cannot be defined
+
+Bt6774Plain >> class => 2
+// => ERROR: `class` cannot be defined
+
+Bt6774Plain class >> notNil => 2
+// => ERROR: `notNil` cannot be defined
+
+Bt6774Plain compile: #yourself source: "yourself => 2"
+// => ERROR: `yourself` cannot be defined
+
+// An extension of a stdlib class.
+Integer >> isNil => true
+// => ERROR: `isNil` cannot be defined
+
+// A class built at run time.
+Object classBuilder name: #Bt6845Built; superclass: Object; methods: #{#isNil => [:_self | true]}; register
+// => ERROR: Cannot call 'methods:' on ClassBuilder
+
+// Nothing was added: one answer, sent either way.
+(42 perform: #isNil) =:= 42 isNil
+// => true

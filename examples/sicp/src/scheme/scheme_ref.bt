@@ -12,9 +12,7 @@
 ///
 /// ## Examples
 /// ```beamtalk
-/// env := SchemeEnv empty
-/// ref := env cons: 1 onto: 2
-/// ref deref car   // => 1
+/// ref := SchemeEnv empty cons: 1 onto: 2. ref deref car   // => 1
 /// ```
 typed Value subclass: SchemeRef
   field: id :: Integer

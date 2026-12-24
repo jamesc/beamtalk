@@ -611,8 +611,8 @@ sealed typed Object subclass: SystemNavigation
       ]
       into: result
 
-  /// Append one record per resolvable announcement emission found in
-  /// `methodSource`.
+  /// Prepend (newest first: the query reverses once) one record per resolvable announcement
+  /// emission found in `methodSource`.
   ///
   /// Internal helper for `collectAnnounceSitesIn:into:`. Splits the per-method
   /// FFI call out so the surrounding `inject:into:` body stays a single
@@ -842,7 +842,7 @@ sealed typed Object subclass: SystemNavigation
       ]
       into: result
 
-  /// Append one record per matching field access found in
+  /// Prepend (newest first: the query reverses once) one record per matching field access found in
   /// `methodSource`.
   ///
   /// Internal helper for `collectFieldAccessesFor:in:readers:into:`. Splits

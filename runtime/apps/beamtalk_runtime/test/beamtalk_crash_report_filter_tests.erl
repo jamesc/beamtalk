@@ -73,7 +73,9 @@ cleanup(Installed) ->
         end,
     _ = logger:remove_handler(?HANDLER),
     beamtalk_test_class:stop_graceful('Bt4820Crasher'),
-    beamtalk_test_module:unload(?MOD).
+    beamtalk_test_module:unload(?MOD),
+    %% Later suites run in this process too.
+    process_flag(trap_exit, false).
 
 %% Own handler kept (not beamtalk_test_log): it is installed alongside a primary
 %% filter under test, and events are routed by registered name across processes.

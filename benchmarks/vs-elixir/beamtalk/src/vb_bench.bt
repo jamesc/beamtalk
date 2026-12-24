@@ -30,6 +30,8 @@ sealed Object subclass: VbBench
 
   class sub -> VbSub => VbSub new
 
+  class superSub -> VbSuperSub => VbSuperSub new
+
   class square -> VbSquare => VbSquare new
 
   class counter -> VbCounter => VbCounter spawn
@@ -194,6 +196,17 @@ sealed Object subclass: VbBench
   class inheritedViaSelf: n :: Integer s: s :: VbSub -> Integer =>
     last := 0
     n timesRepeat: [last := s viaSelf]
+    last
+
+  // 5d, 5e (BT-6850): a send whose method does one `super` send.
+  class superInstance: n :: Integer s: s :: VbSuperSub -> Integer =>
+    last := 0
+    n timesRepeat: [last := s base]
+    last
+
+  class superClassSide: n :: Integer -> Integer =>
+    last := 0
+    n timesRepeat: [last := VbSuperMath double: 21]
     last
 
   // Not defined by the class module: resolved by the runtime method walk.

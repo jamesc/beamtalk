@@ -12,9 +12,9 @@ changes nothing in the compiler or the runtime.
 
 ## Running it
 
-Benchmarks need the **optimised BEAM profile** (BT-6099). The default dev build passes
-`no_ssa_opt` (BT-5993), which made row 11f 3x slower (191 ns against 60 ns) and cannot be compared
-with `results/`. `run.sh` and `benchee.sh` build with `--optimize` and print
+Benchmarks measure the code a release ships, so they need `--optimize` (BT-6099): a default build
+adds development checks. Before BT-7052 it also skipped the SSA optimiser, which made row 11f 3x
+slower (191 ns against 60 ns). `run.sh` and `benchee.sh` build with `--optimize` and print
 `# beamtalk BEAM profile: optimized` in the run header; they need a compiler that has the flag.
 
 ```bash
@@ -78,6 +78,7 @@ with the previous night. Nothing else in this directory changes.
 | | |
 |---|---|
 | Rows | 7a-7d (actor sync read, state update, cast, `self hasField:`) and 16a-16d (actor start-up: async start + `continueWith:` + stop, with args, plain `Actor` spawn + stop, 100 in flight) |
+| Report-only rows | 5d, 5e (`BENCH_REPORT_ROWS` in the workflow): a `super` send on the instance side (`s base`, whose override is `super base`) and on the class side (a class method that is `super double: x`), each against an Elixir `defoverridable` override that calls `super`, which compiles to a local call. Each row is the outer send plus the `super` send. They are timed with the other rows and are in the `vs-elixir-nightly-report` artifact; they are not in `results.json`, so they are not compared with an earlier night and have no threshold. They add about 15 s to a measurement on a 4-vCPU container (BT-6850) |
 | Rounds | 5 (`BENCH_ROUNDS` in the workflow); row 0 always runs |
 | Layouts | 5 (`BENCH_LAYOUTS` in the workflow), each with its own 5 rounds (see [Code layouts](#code-layouts-bt-6669)) |
 | Recorded | Beamtalk ns/op, reductions/op and words/op, net of the loop baseline, plus Elixir ns/op measured in the same node as a control. ns/op is from the untraced timed pass (see Method); it was taken under the GC trace until `results/bench-untraced-time.md`, so the first night after that change compares untraced figures with a traced baseline (rows 16a-16d drop sharply and pass; 7a-7d move less). The control is each row's Elixir equivalent; for 16a, 16b and 16d it was the bare `spawn_monitor` floor until `results/bench-equivalents.md`, so the first night after that change compares a lower BT/EX ratio with a baseline taken against the floor (it passes, and becomes the new baseline) |

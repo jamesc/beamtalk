@@ -26,7 +26,11 @@ use std::fs;
 use std::time::Instant;
 use tracing::{debug, info, instrument, warn};
 
-use super::build::{MergedPackageInputs, NativeScope, PackageCompileInputs, PackageSurface};
+use super::build::compile_loop::SourceUnit;
+use super::build::{
+    CachedAst, MergedPackageInputs, NativeScope, PackageCompileInputs, PackageSurface,
+    SurfaceInputs,
+};
 #[cfg(test)]
 use super::fixture::test_compile_scope;
 use super::fixture::{FixtureCompiler, FixtureScope, fixture_module_name};
@@ -38,9 +42,11 @@ use beamtalk_package::manifest;
 
 mod base_classes;
 mod execution;
+mod fixture_cache;
 mod junit;
 mod property;
 use execution::{TestResults, execute_tests};
+use fixture_cache::{FixtureSources, spelled_from_cwd};
 pub use property::{PropertyFlags, PropertyRun};
 
 /// Per-package class module indexes: package root → (`class_module_index`, `class_superclass_index`).
@@ -279,9 +285,16 @@ fn test_class_in_module(
 /// on the BEAM code path during test execution, making fixture classes
 /// available without explicit `// @load` directives — similar to how all
 /// classes exist in a Smalltalk image.
+///
+/// `cache_root` is the project whose `_build/` keeps the compiled fixtures for
+/// the next run; `None` compiles all of them ([`fixture_cache`]).
 fn compile_fixtures_directory(
+    env: &Env,
     fixtures_dir: &Utf8Path,
+    cache_root: Option<&Utf8Path>,
     fixtures: &FixtureCompiler<'_>,
+    surface: &SurfaceInputs<'_>,
+    sources: &mut FixtureSources,
 ) -> Result<Vec<String>> {
     if !fixtures_dir.is_dir() {
         return Ok(Vec::new());
@@ -298,8 +311,7 @@ fn compile_fixtures_directory(
         fixtures_dir
     );
 
-    let mut module_names = Vec::new();
-    let mut core_files = Vec::new();
+    let mut units: Vec<SourceUnit> = Vec::new();
     let mut fixtures_by_module: HashMap<String, Utf8PathBuf> = HashMap::new();
     for fixture_path in &fixture_files {
         let module_name = fixture_module_name(fixture_path)?;
@@ -313,25 +325,24 @@ fn compile_fixtures_directory(
             );
         }
         fixtures_by_module.insert(module_name.clone(), fixture_path.clone());
-
-        let core_file = fixtures
-            .generate_core_file(fixture_path, &module_name)
-            .wrap_err_with(|| format!("Failed to compile fixture '{fixture_path}'"))?;
-        core_files.push(core_file);
-        module_names.push(module_name);
+        let core_file = fixtures.output_dir.join(format!("{module_name}.core"));
+        units.push((fixture_path.clone(), module_name, core_file));
     }
 
-    // Batch compile all fixture cores in a single BEAM process startup.
-    // Skipped in snapshot-only mode (BT-3887): the `.beam` only ever
-    // serves the code path at test execution, which never happens there.
-    if !core_files.is_empty() && !fixtures.snapshot_only {
-        let compiler = BeamCompiler::new(fixtures.output_dir.to_owned());
-        compiler
-            .compile_batch(&core_files)
-            .wrap_err("Failed to compile fixture BEAM files")?;
+    if fixtures.snapshot_only {
+        // The `.beam` only ever serves the code path at test execution, which
+        // never happens in snapshot-only mode (BT-3887).
+        for (fixture_path, module_name, _) in &units {
+            fixtures
+                .generate_core_file(fixture_path, module_name)
+                .wrap_err_with(|| format!("Failed to compile fixture '{fixture_path}'"))?;
+        }
+    } else {
+        fixture_cache::provide_fixtures(env, cache_root, fixtures, &units, surface, sources)
+            .wrap_err_with(|| format!("Failed to compile the fixtures in '{fixtures_dir}'"))?;
     }
 
-    Ok(module_names)
+    Ok(units.into_iter().map(|(_, module, _)| module).collect())
 }
 
 /// Build class → module name and class → superclass indexes from fixture files.
@@ -361,6 +372,9 @@ fn compile_fixtures_directory(
 ///    file) flattens a trait declared in another fixture file, exactly as
 ///    `beamtalk build`'s Pass 1 carries `pre_loaded_protocol_defs`.
 ///
+/// 7. The parsed files themselves, so that compiling one uses the very text
+///    these indexes were built from.
+///
 /// All outputs are merged into the pipeline before fixture compilation so
 /// that cross-file references and class hierarchy resolution work correctly —
 /// in particular, Value sub-subclasses are recognized as value types rather
@@ -375,6 +389,7 @@ fn build_fixture_class_indexes(
     Vec<beamtalk_core::semantic_analysis::protocol_registry::ProtocolInfo>,
     Vec<beamtalk_core::semantic_analysis::alias_registry::AliasInfo>,
     FixtureProtocolDefs,
+    FixtureSources,
 )> {
     let mut module_index = HashMap::new();
     let mut superclass_index = HashMap::new();
@@ -382,7 +397,7 @@ fn build_fixture_class_indexes(
     let mut protocol_infos = Vec::new();
     let mut alias_infos = Vec::new();
     let mut protocol_defs = FixtureProtocolDefs::default();
-    let mut parsed_modules = Vec::new();
+    let mut parsed_files = Vec::new();
 
     for file in fixture_files {
         let module_name = fixture_module_name(file)?;
@@ -390,10 +405,15 @@ fn build_fixture_class_indexes(
             continue;
         };
         let tokens = beamtalk_core::source_analysis::lex_with_eof(&source);
-        let (mut module, _) = beamtalk_core::source_analysis::parse(tokens);
+        let (mut module, mut diagnostics) = beamtalk_core::source_analysis::parse(tokens);
         // One compilation unit per class (BT-4721): the fixture's own
         // extensions are part of its class.
-        let _ = beamtalk_core::compilation::fold_same_file_extensions(&mut module);
+        diagnostics.extend(beamtalk_core::compilation::fold_same_file_extensions(
+            &mut module,
+        ));
+        diagnostics.extend(beamtalk_core::compilation::reject_cross_file_extensions(
+            &module,
+        ));
 
         // Extract ProtocolInfo so fixture-defined protocol names are
         // recognised by the unresolved-class validator when compiling test files.
@@ -432,7 +452,12 @@ fn build_fixture_class_indexes(
                 superclass_index.insert(class_name, superclass_name.to_string());
             }
         }
-        parsed_modules.push(module);
+        let ast = CachedAst {
+            source,
+            module,
+            diagnostics,
+        };
+        parsed_files.push((file, ast));
     }
 
     // Extract full ClassInfo for validator/type checker resolution. Done
@@ -444,15 +469,17 @@ fn build_fixture_class_indexes(
         beamtalk_core::semantic_analysis::trait_expansion::first_wins_protocol_map(
             protocol_defs.defs.iter().cloned(),
         );
-    for module in &parsed_modules {
+    let mut sources = FixtureSources::default();
+    for (file, ast) in parsed_files {
         class_infos.extend(
             beamtalk_core::semantic_analysis::trait_expansion::extract_flattened_class_infos(
-                module,
+                &ast.module,
                 &external_protocols,
                 // Fixtures and test files have no package identity.
                 None,
             ),
         );
+        sources.add(file, ast);
     }
 
     Ok((
@@ -462,6 +489,7 @@ fn build_fixture_class_indexes(
         protocol_infos,
         alias_infos,
         protocol_defs,
+        sources,
     ))
 }
 
@@ -622,13 +650,14 @@ fn discover_and_compile_doc_tests(
         // Batch compile Core Erlang files to BEAM — not in snapshot-only
         // mode (BT-3887), which stops at the `.core` files written above.
         if !core_files.is_empty() && !snapshot_only {
-            let compiler = BeamCompiler::new(build_dir.to_owned());
-            compiler.compile_batch(&core_files).wrap_err_with(|| {
-                format!(
-                    "Failed to compile doc test BEAM for '{}' class '{}'",
-                    source_path, class_doc.class_name
-                )
-            })?;
+            BeamCompiler::new(build_dir.to_owned())
+                .compile_batch(&core_files)
+                .wrap_err_with(|| {
+                    format!(
+                        "Failed to compile doc test BEAM for '{}' class '{}'",
+                        source_path, class_doc.class_name
+                    )
+                })?;
         }
 
         // Generate EUnit wrapper
@@ -708,13 +737,16 @@ struct TestPipeline {
     test_files: Vec<Utf8PathBuf>,
     /// Temporary build directory for compiled artifacts.
     build_dir: Utf8PathBuf,
+    /// `BEAMTALK_CORE_SNAPSHOT_DIR` is set: `build_dir` outlives the run and
+    /// must hold the `.core` of every fixture, so none comes from the cache.
+    keeps_cores: bool,
     /// BT-3887: stop once every `.core` is written, before any batch
     /// `.beam` compile or test execution (`BEAMTALK_CORE_SNAPSHOT_ONLY=1`;
     /// see `util::CoreOutputDir::snapshot_only`).
     snapshot_only: bool,
     /// Whether to treat warnings as errors.
     warnings_as_errors: bool,
-    /// Whether `--optimize` asked for full BEAM optimisation of package builds.
+    /// Whether `--optimize` asked for code without development checks.
     optimize_beam: bool,
     /// Whether to suppress warning diagnostics (`--no-warnings`).
     suppress_warnings: bool,
@@ -929,7 +961,7 @@ pub fn run_tests(
         test_path,
         test_files,
         build_dir,
-        core_output_dir_guard.snapshot_only(),
+        &core_output_dir_guard,
         &package_build_options(warnings, optimize),
         jobs,
     )?;
@@ -953,10 +985,13 @@ pub fn run_tests(
     // Cheap pre-scan: skip the build entirely when there is nothing to test.
     if !pipeline.snapshot_only && (!pipeline.test_files.is_empty() || has_native_test_dir) {
         build_packages(env, &mut pipeline)?;
-        refresh_native_analysis_inputs(&mut pipeline);
+        // Without a package nothing was built, so nothing moved.
+        if !pipeline.discovered_packages.is_empty() {
+            refresh_native_analysis_inputs(&mut pipeline);
+        }
     }
 
-    compile_fixtures(&mut pipeline)?;
+    compile_fixtures(env, &mut pipeline)?;
     discover_and_compile_tests(&mut pipeline)?;
 
     // BT-3887: every `.core` (fixtures, test classes, doc tests) is on disk
@@ -1100,7 +1135,7 @@ fn initialize_pipeline(
     test_path: Utf8PathBuf,
     test_files: Vec<Utf8PathBuf>,
     build_dir: Utf8PathBuf,
-    snapshot_only: bool,
+    core_output: &util::CoreOutputDir,
     build_options: &beamtalk_core::CompilerOptions,
     jobs: usize,
 ) -> Result<TestPipeline> {
@@ -1160,7 +1195,8 @@ fn initialize_pipeline(
         test_path,
         test_files,
         build_dir,
-        snapshot_only,
+        keeps_cores: matches!(core_output, util::CoreOutputDir::Persistent { .. }),
+        snapshot_only: core_output.snapshot_only(),
         native_type_registry,
         known_erlang_modules,
         warnings_as_errors: build_options.warnings_as_errors,
@@ -1233,8 +1269,15 @@ fn resolve_fixtures_dir(test_path: &Utf8Path) -> Utf8PathBuf {
 ///
 /// Makes all fixture classes available during test execution -- like
 /// a Smalltalk image where all classes exist in the running environment.
-fn compile_fixtures(pipeline: &mut TestPipeline) -> Result<()> {
-    let fixtures_dir = resolve_fixtures_dir(&pipeline.test_path);
+///
+/// The compiled fixtures are kept in the `_build/` of the package, or, outside
+/// one (`stdlib/test`), of the directory that holds `fixtures/` (BT-6869).
+fn compile_fixtures(env: &Env, pipeline: &mut TestPipeline) -> Result<()> {
+    let fixtures_dir = canonical_path(&resolve_fixtures_dir(&pipeline.test_path));
+    let cache_root = canonical_package_root(&fixtures_dir)
+        .or_else(|| fixtures_dir.parent().map(Utf8Path::to_path_buf))
+        .unwrap_or_default();
+    let (fixtures_dir, cache_root) = spelled_from_cwd(&fixtures_dir, &cache_root);
     let fixture_files = if fixtures_dir.is_dir() {
         find_test_files(&fixtures_dir)?
     } else {
@@ -1277,6 +1320,7 @@ fn compile_fixtures(pipeline: &mut TestPipeline) -> Result<()> {
         fixture_protocol_infos,
         fixture_alias_infos,
         fixture_protocol_defs,
+        mut fixture_sources,
     ) = indexes;
     pipeline.fixture_protocol_defs = fixture_protocol_defs;
     pipeline
@@ -1316,8 +1360,18 @@ fn compile_fixtures(pipeline: &mut TestPipeline) -> Result<()> {
     };
     let fixtures_package = pipeline.current_package_for(&fixtures_dir);
     let precompiled = compile_fixtures_directory(
+        env,
         &fixtures_dir,
+        (!pipeline.keeps_cores).then_some(cache_root.as_path()),
         &pipeline.fixture_compiler(&fixture_hierarchy, fixtures_package.as_deref()),
+        &SurfaceInputs {
+            class_infos: &pipeline.all_class_infos,
+            protocol_infos: &pipeline.protocol_infos,
+            alias_infos: &pipeline.all_alias_infos,
+            class_superclass_index: &pipeline.class_superclass_index,
+            class_module_index: &pipeline.class_module_index,
+        },
+        &mut fixture_sources,
     )?;
     for module_name in &precompiled {
         pipeline.precompiled_modules.insert(module_name.clone());
@@ -1366,8 +1420,7 @@ fn discover_and_compile_tests(pipeline: &mut TestPipeline) -> Result<()> {
     // Skipped in snapshot-only mode (BT-3887): no `.beam` is ever read from
     // it, and `run_tests` returns right after this function anyway.
     if !pending_test_cores.is_empty() && !pipeline.snapshot_only {
-        let compiler = BeamCompiler::new(pipeline.build_dir.clone());
-        compiler
+        BeamCompiler::new(pipeline.build_dir.clone())
             .compile_batch(&pending_test_cores)
             .wrap_err("Failed to compile test file BEAM files")?;
     }
@@ -2438,7 +2491,7 @@ mod tests {
         .unwrap();
 
         let files = vec![dir.join("counter.bt")];
-        let (module_index, superclass_index, _class_infos, protocol_infos, _alias_infos, _defs) =
+        let (module_index, superclass_index, _class_infos, protocol_infos, _alias_infos, ..) =
             build_fixture_class_indexes(&files).unwrap();
         assert_eq!(
             module_index.get("Counter").map(String::as_str),
@@ -2468,7 +2521,7 @@ mod tests {
 
         // fixture_module_name uses the file stem only, so scheme_env.bt → bt@scheme_env
         let files = vec![subdir.join("scheme_env.bt")];
-        let (module_index, superclass_index, _class_infos, protocol_infos, _alias_infos, _defs) =
+        let (module_index, superclass_index, _class_infos, protocol_infos, _alias_infos, ..) =
             build_fixture_class_indexes(&files).unwrap();
         assert_eq!(
             module_index.get("SchemeEnv").map(String::as_str),

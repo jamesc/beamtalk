@@ -1,0 +1,25 @@
+// Copyright 2026 James Casey
+// SPDX-License-Identifier: Apache-2.0
+
+/// Test fixture (BT-6936): starts an actor with a monitor and answers why it died.
+///
+/// ```text
+/// DownWatch spawn reasonOf: [Worker spawnMonitoredAsync]
+/// ```
+///
+/// The block runs in this Server, which so owns the monitor. `reasonOf:` answers when
+/// the `#DOWN` arrives, with no polling; the send raises `timeout` if none does.
+Server subclass: DownWatch
+  state: waiting = nil
+
+  reasonOf: spawn =>
+    self.waiting := self deferReply
+    spawn value
+    nil
+
+  handleInfo: msg =>
+    msg match: [
+      {#DOWN, _, #process, _, reason} -> self.waiting reply: reason;
+      _ -> nil
+    ]
+    self stop

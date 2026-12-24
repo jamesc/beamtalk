@@ -63,12 +63,11 @@ load_ancestor_module(Module) ->
     beamtalk_test_module:load(lists:flatten(Source)).
 
 start_class(ClassName, Superclass, Module, ClassMethods) ->
-    {ok, Pid} = beamtalk_object_class:start_link(ClassName, #{
+    beamtalk_test_class:start(ClassName, #{
         superclass => Superclass,
         module => Module,
         class_methods => maps:from_keys(ClassMethods, <<>>)
-    }),
-    Pid.
+    }).
 
 class_self(ClassName) ->
     ClassSelf = beamtalk_class_registry:resolve_class_object(ClassName),
@@ -123,8 +122,8 @@ stale_registry_does_not_loop() ->
     ClassName = beamtalk_test_unique:atom("BT6612Stale"),
     Module = beamtalk_test_unique:atom("bt6612_stale"),
     load_class_module(Module, ClassName),
-    Pid = start_class(ClassName, none, Module, [foo, bar]),
-    beamtalk_test_class:with_class(Pid, fun() ->
+    Class = start_class(ClassName, none, Module, [foo, bar]),
+    beamtalk_test_class:with_class(Class, fun() ->
         ClassSelf = class_self(ClassName),
         ?assertBtError(does_not_understand, ClassName, foo, Module:class_foo(ClassSelf)),
         %% An export the module still has is called directly, no handler.
@@ -138,9 +137,9 @@ removed_override_reaches_ancestor() ->
     ChildModule = beamtalk_test_unique:atom("bt6612_child"),
     load_ancestor_module(BaseModule),
     load_class_module(ChildModule, ChildName),
-    BasePid = start_class(BaseName, none, BaseModule, [foo]),
-    ChildPid = start_class(ChildName, BaseName, ChildModule, [bar]),
-    beamtalk_test_class:with_class([ChildPid, BasePid], fun() ->
+    Base = start_class(BaseName, none, BaseModule, [foo]),
+    Child = start_class(ChildName, BaseName, ChildModule, [bar]),
+    beamtalk_test_class:with_class([Child, Base], fun() ->
         ChildSelf = class_self(ChildName),
         %% The inherited method runs with the receiver's own class object.
         ?assertEqual({ancestor_foo, ChildName}, ChildModule:class_foo(ChildSelf))
@@ -162,9 +161,9 @@ early_registry_reaches_does_not_understand_override() ->
     ),
     beamtalk_test_module:load(lists:flatten(Source)),
     load_class_module(ChildModule, ChildName),
-    BasePid = start_class(BaseName, none, BaseModule, ['doesNotUnderstand:args:']),
-    ChildPid = start_class(ChildName, BaseName, ChildModule, [foo, bar]),
-    beamtalk_test_class:with_class([ChildPid, BasePid], fun() ->
+    Base = start_class(BaseName, none, BaseModule, ['doesNotUnderstand:args:']),
+    Child = start_class(ChildName, BaseName, ChildModule, [foo, bar]),
+    beamtalk_test_class:with_class([Child, Base], fun() ->
         ?assertEqual({dnu, foo, []}, ChildModule:class_foo(class_self(ChildName)))
     end).
 
@@ -183,9 +182,9 @@ undef_in_inherited_body_surfaces() ->
     ),
     beamtalk_test_module:load(lists:flatten(Source)),
     load_class_module(ChildModule, ChildName),
-    BasePid = start_class(BaseName, none, BaseModule, [foo]),
-    ChildPid = start_class(ChildName, BaseName, ChildModule, [foo, bar]),
-    beamtalk_test_class:with_class([ChildPid, BasePid], fun() ->
+    Base = start_class(BaseName, none, BaseModule, [foo]),
+    Child = start_class(ChildName, BaseName, ChildModule, [foo, bar]),
+    beamtalk_test_class:with_class([Child, Base], fun() ->
         ?assertError(undef, ChildModule:class_foo(class_self(ChildName)))
     end).
 
@@ -193,8 +192,8 @@ removed_selector_is_not_understood() ->
     ClassName = beamtalk_test_unique:atom("BT6612Removed"),
     Module = beamtalk_test_unique:atom("bt6612_removed"),
     load_class_module(Module, ClassName),
-    Pid = start_class(ClassName, none, Module, [bar]),
-    beamtalk_test_class:with_class(Pid, fun() ->
+    Class = start_class(ClassName, none, Module, [bar]),
+    beamtalk_test_class:with_class(Class, fun() ->
         ClassSelf = class_self(ClassName),
         ?assertBtError(does_not_understand, ClassName, foo, Module:class_foo(ClassSelf))
     end).
@@ -217,11 +216,11 @@ walk_starts_at_module_class() ->
     load_class_module(BaseModule, BaseName),
     load_class_module_with_foo(ChildModule, ChildName),
     load_class_module(LoneModule, LoneName),
-    GrandPid = start_class(GrandName, none, GrandModule, [foo]),
-    BasePid = start_class(BaseName, GrandName, BaseModule, [bar]),
-    ChildPid = start_class(ChildName, BaseName, ChildModule, [foo]),
-    LonePid = start_class(LoneName, none, LoneModule, [bar]),
-    beamtalk_test_class:with_class([ChildPid, BasePid, GrandPid, LonePid], fun() ->
+    Grand = start_class(GrandName, none, GrandModule, [foo]),
+    Base = start_class(BaseName, GrandName, BaseModule, [bar]),
+    Child = start_class(ChildName, BaseName, ChildModule, [foo]),
+    Lone = start_class(LoneName, none, LoneModule, [bar]),
+    beamtalk_test_class:with_class([Child, Base, Grand, Lone], fun() ->
         ChildSelf = class_self(ChildName),
         ?assertEqual({ancestor_foo, ChildName}, BaseModule:class_foo(ChildSelf)),
         ?assertBtError(does_not_understand, LoneName, foo, LoneModule:class_foo(ChildSelf))
@@ -250,9 +249,9 @@ super_into_stale_base_runs_override_once() ->
         [ChildModule, ChildModule, ChildName, BaseModule]
     ),
     beamtalk_test_module:load(lists:flatten(Source)),
-    BasePid = start_class(BaseName, none, BaseModule, [foo, bar]),
-    ChildPid = start_class(ChildName, BaseName, ChildModule, [foo]),
-    beamtalk_test_class:with_class([ChildPid, BasePid], fun() ->
+    Base = start_class(BaseName, none, BaseModule, [foo, bar]),
+    Child = start_class(ChildName, BaseName, ChildModule, [foo]),
+    beamtalk_test_class:with_class([Child, Base], fun() ->
         ?assertBtError(
             does_not_understand, BaseName, foo, ChildModule:class_foo(class_self(ChildName))
         ),
@@ -269,8 +268,8 @@ non_class_function_undef() ->
     ClassName = beamtalk_test_unique:atom("BT6612Other"),
     Module = beamtalk_test_unique:atom("bt6612_other"),
     load_class_module(Module, ClassName),
-    Pid = start_class(ClassName, none, Module, [bar]),
-    beamtalk_test_class:with_class(Pid, fun() ->
+    Class = start_class(ClassName, none, Module, [bar]),
+    beamtalk_test_class:with_class(Class, fun() ->
         ClassSelf = class_self(ClassName),
         assert_plain_undef(Module, dispatch_missing, [ClassSelf]),
         assert_plain_undef(Module, class_, [ClassSelf])
@@ -280,8 +279,8 @@ hashed_name_undef() ->
     ClassName = beamtalk_test_unique:atom("BT6612Hashed"),
     Module = beamtalk_test_unique:atom("bt6612_hashed"),
     load_class_module(Module, ClassName),
-    Pid = start_class(ClassName, none, Module, [bar]),
-    beamtalk_test_class:with_class(Pid, fun() ->
+    Class = start_class(ClassName, none, Module, [bar]),
+    beamtalk_test_class:with_class(Class, fun() ->
         ClassSelf = class_self(ClassName),
         LongSelector = list_to_atom(lists:duplicate(250, $a) ++ ":"),
         HashedName = beamtalk_class_dispatch:class_method_fun_name(LongSelector),
@@ -300,8 +299,8 @@ wrong_arity_undef() ->
     ClassName = beamtalk_test_unique:atom("BT6612Arity"),
     Module = beamtalk_test_unique:atom("bt6612_arity"),
     load_class_module(Module, ClassName),
-    Pid = start_class(ClassName, none, Module, [bar]),
-    beamtalk_test_class:with_class(Pid, fun() ->
+    Class = start_class(ClassName, none, Module, [bar]),
+    beamtalk_test_class:with_class(Class, fun() ->
         ClassSelf = class_self(ClassName),
         %% `foo` is unary: an extra argument is not a call its method made.
         assert_plain_undef(Module, class_foo, [ClassSelf, extra])
@@ -318,15 +317,15 @@ runtime_apply_of_missing_export_is_quiet() ->
     ChildModule = beamtalk_test_unique:atom("bt6632_child"),
     load_class_module(BaseModule, BaseName),
     load_class_module(ChildModule, ChildName),
-    BasePid = start_class(BaseName, none, BaseModule, [foo]),
-    ChildPid = start_class(ChildName, BaseName, ChildModule, [bar]),
-    beamtalk_test_class:with_class([ChildPid, BasePid], fun() ->
+    Base = start_class(BaseName, none, BaseModule, [foo]),
+    Child = start_class(ChildName, BaseName, ChildModule, [bar]),
+    beamtalk_test_class:with_class([Child, Base], fun() ->
         beamtalk_test_log:with_capture(fun() ->
             ?assertBtError(
                 does_not_understand,
                 ChildName,
                 foo,
-                beamtalk_class_dispatch:class_send(ChildPid, foo, [])
+                beamtalk_class_dispatch:class_send(Child, foo, [])
             ),
             ?assertEqual([], error_events(beamtalk_test_log:drain()))
         end)
@@ -346,14 +345,14 @@ removed_send_inside_method_is_logged() ->
         [Module, Module, ClassName, Module]
     ),
     beamtalk_test_module:load(lists:flatten(Source)),
-    Pid = start_class(ClassName, none, Module, [bar]),
-    beamtalk_test_class:with_class(Pid, fun() ->
+    Class = start_class(ClassName, none, Module, [bar]),
+    beamtalk_test_class:with_class(Class, fun() ->
         beamtalk_test_log:with_capture(fun() ->
             ?assertBtError(
                 does_not_understand,
                 ClassName,
                 foo,
-                beamtalk_class_dispatch:class_send(Pid, bar, [])
+                beamtalk_class_dispatch:class_send(Class, bar, [])
             ),
             ?assertMatch([_ | _], error_events(beamtalk_test_log:drain()))
         end)
