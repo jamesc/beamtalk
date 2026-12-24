@@ -344,28 +344,34 @@ fn compile_expression_request(
         // `methodSource`, from codegen, keeps them too).
         let method_source = beamtalk_core::unparse::unparse_method(&method_def.method);
         let (return_type, param_types) = method_signature_terms(&method_def.method);
-        // `method_source` leaves out what stands above the header; the install
-        // that follows never sees it, so say so here (BT-7059). The class's
-        // source is not at hand, so this also names a comment that already
-        // stands above the method in the file.
+        // `method_source` leaves out what stands above the header. The install
+        // that follows has the class's source, so it is given those comments
+        // and names the ones that do not stand in the file (BT-7059). A
+        // protocol's install does not judge them: `header_warnings` is for it.
+        let commented_source =
+            beamtalk_core::unparse::unparse_method_with_leading_comments(&method_def.method);
         let mut warnings = warnings.clone();
-        // The install that follows reports the dividers of `method_source`.
-        let installed = near_miss_divider_warnings(&method_source);
+        // The install that follows reports the dividers of what it is given.
+        let installed = near_miss_divider_warnings(&commented_source);
         warnings.retain(|w| !installed.contains(w));
         warnings.extend(unsaved_comment_warnings(
             &selector,
             &source,
-            &method_source,
+            &commented_source,
             &[],
         ));
+        let header_warnings =
+            unsaved_comment_warnings(&selector, &commented_source, &method_source, &[]);
         return method_definition_ok_response(
             &class_name,
             &selector,
             method_def.is_class_method,
             &method_source,
+            &commented_source,
             &return_type,
             &param_types,
             &warnings,
+            &header_warnings,
         );
     }
 

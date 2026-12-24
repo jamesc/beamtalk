@@ -394,16 +394,16 @@ pub fn unwritten_comments(source: &str, written: &str) -> Vec<(usize, String)> {
     located_comments(source)
         .into_iter()
         .filter(|(_, text)| {
-            let mut missing = false;
-            for part in comment_parts(text) {
-                match held.iter().position(|h| *h == part) {
-                    Some(at) => {
-                        held.swap_remove(at);
-                    }
-                    None => missing = true,
-                }
+            // A line that is not wholly held takes nothing from later ones.
+            let mut rest = held.clone();
+            let all_held = comment_parts(text).iter().all(|part| {
+                let at = rest.iter().position(|h| h == part);
+                at.map(|at| rest.swap_remove(at)).is_some()
+            });
+            if all_held {
+                held = rest;
             }
-            missing
+            !all_held
         })
         .collect()
 }

@@ -283,9 +283,11 @@ pub(crate) fn method_definition_ok_response(
     selector: &str,
     is_class_method: bool,
     method_source: &str,
+    commented_method_source: &str,
     return_type: &str,
     param_types: &[String],
     warnings: &[Warning],
+    header_warnings: &[Warning],
 ) -> Term {
     Term::from(Map::from([
         (atom("status"), atom("ok")),
@@ -301,6 +303,14 @@ pub(crate) fn method_definition_ok_response(
             },
         ),
         (atom("method_source"), binary(method_source)),
+        (
+            atom("commented_method_source"),
+            binary(commented_method_source),
+        ),
+        (
+            atom("header_warnings"),
+            Term::from(List::from(build_warning_terms(header_warnings))),
+        ),
         // ADR 0105 Phase 1: the compiled method's declared signature,
         // carried so the workspace can capture it into the signature-generation
         // store before the patch installs (the pre-patch signature is otherwise

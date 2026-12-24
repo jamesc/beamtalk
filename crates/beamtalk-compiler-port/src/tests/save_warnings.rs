@@ -96,11 +96,31 @@ fn a_comment_after_a_period_is_saved() {
     }
 }
 
+/// `C >> run => ...` hands the install the comments above the header; the
+/// install has the class source, so it names only a comment not in the file.
 #[test]
-fn a_standalone_definition_names_the_comment_too() {
+fn a_standalone_definition_leaves_the_header_comments_to_the_install() {
     let response = handle_compile_expression(&compile_expression_request("// why\nC >> run => 1"));
-    let warnings = messages(&response);
-    assert!(warnings.iter().any(|w| w.contains(UNSAVED)), "{warnings:?}");
+    assert!(messages(&response).iter().all(|w| !w.contains(UNSAVED)));
+    let commented = response_field_str(&response, "commented_method_source").unwrap();
+    let new = save("Object subclass: C\n", &commented);
+    assert!(new.iter().any(|w| w.contains(UNSAVED)), "{new:?}");
+    let standing = save("Object subclass: C\n  // why\n  run => 0\n", &commented);
+    assert!(
+        standing.iter().all(|w| !w.contains(UNSAVED)),
+        "{standing:?}"
+    );
+}
+
+/// A line that is not written takes no words from a later one that is.
+#[test]
+fn an_unsaved_doc_line_does_not_implicate_a_saved_one() {
+    let warnings = save(
+        "Object subclass: C\n",
+        "/// The old text of the run.\n\n/// The run.\nrun => 1",
+    );
+    assert_eq!(warnings.len(), 1, "{warnings:?}");
+    assert!(warnings[0].contains("on line 1"), "{warnings:?}");
 }
 
 #[test]
