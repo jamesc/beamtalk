@@ -2406,7 +2406,7 @@ do_dispatch_runtime_exception() ->
 
 do_dispatch_class_not_loaded() ->
     %% `ok` already exists as an atom (it is used everywhere in this test
-    %% suite) but names no loaded class — resolve_entry/3's whereis_class
+    %% suite) but names no loaded class — resolve_entry/3's class_exists
     %% `undefined` branch, distinct from an atom that does not exist at all.
     Result = beamtalk_repl_eval:do_dispatch(<<"ok">>, <<"run">>, [], undefined, state0()),
     ?assertMatch({error, #beamtalk_error{kind = class_not_found}, <<>>, [], _}, Result).
@@ -2738,14 +2738,14 @@ do_dispatch_class_not_found_test() ->
     ?assert(binary:match(element(2, Msg), <<"NoSuchClassBT2691">>) =/= nomatch).
 
 %% resolve_entry/3 against the live image: a loaded class + an existing selector
-%% yields `{ok, {class, ClassPid}, SelectorAtom}` (the inputs `class_send/3`
+%% yields `{ok, {class, ClassName}, SelectorAtom}` (the inputs `class_send/3`
 %% consumes).
 resolve_entry_loaded_class() ->
-    ?assert(beamtalk_runtime_api:whereis_class('ErlangModule') =/= undefined),
+    ?assert(beamtalk_runtime_api:class_exists('ErlangModule')),
     Result = beamtalk_repl_eval:resolve_entry(
         <<"ErlangModule">>, <<"doesNotUnderstand:args:">>, connect
     ),
-    ?assertMatch({ok, {class, Pid}, 'doesNotUnderstand:args:'} when is_pid(Pid), Result),
+    ?assertEqual({ok, {class, 'ErlangModule'}, 'doesNotUnderstand:args:'}, Result),
     %% An unknown class is still a structured class_not_found error here.
     ?assertMatch(
         {error, #beamtalk_error{kind = class_not_found}},
@@ -2782,7 +2782,7 @@ compile_method_stdlib_refused() ->
     %% ErlangModule is a sealed stdlib class loaded from a `bt@stdlib@' module and
     %% its DNU body is `@intrinsic erlangApply'. The gate rejects the patch up
     %% front rather than crashing on the project-mode recompile.
-    ?assert(beamtalk_runtime_api:whereis_class('ErlangModule') =/= undefined),
+    ?assert(beamtalk_runtime_api:class_exists('ErlangModule')),
     Result = beamtalk_repl_eval:compile_method(
         <<"ErlangModule">>, <<"doesNotUnderstand:args:">>, <<"@intrinsic erlangApply">>, ephemeral
     ),
