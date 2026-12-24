@@ -12,13 +12,13 @@ Workspace changes clear
 
 // === A value class: from source, with ClassBuilder, and from source again ===
 
-Value subclass: MvBase  field: b = 1  class make => self new  i => #one  p => self q  q => #q1
+Value subclass: MvBase  field: b = 1. class make => self new. i => #one. p => self q. q => #q1
 // => _
 
-MvBase subclass: MvSub  field: s = 2  i => super i  sum => self.b + self.s  q => #sub
+MvBase subclass: MvSub  field: s = 2. i => super i. sum => self.b + self.s. q => #sub
 // => _
 
-Object subclass: MvAsk  class ask: x :: MvBase => x i  class base => self ask: MvBase new  class sub => self ask: MvSub new
+Object subclass: MvAsk  class ask: x :: MvBase => x i. class base => self ask: MvBase new. class sub => self ask: MvSub new
 // => _
 
 MvSub new i
@@ -63,7 +63,7 @@ MvAsk base
 MvAsk sub
 // => #two
 
-Value subclass: MvBase  field: b = 3  i => #three
+Value subclass: MvBase  field: b = 3. i => #three
 // => _
 
 MvSub new i
@@ -86,11 +86,11 @@ Object classBuilder name: #MvTop; superclass: Value; fields: #{#t => 1}; methods
 Object classBuilder name: #MvMid; superclass: MvTop; fields: #{#m => 2}; methods: #{#i => [:_s | #mid]}; register
 // => MvMid
 
-MvMid subclass: MvLow  field: l = 3  i => super i  all => #(self.t, self.m, self.l)
+MvMid subclass: MvLow  field: l = 3. i => super i. all => #(self.t, self.m, self.l)
 // => _
 
 MvLow new all
-// => [1,2,3]
+// => #(1, 2, 3)
 
 MvLow new i
 // => #mid
@@ -106,20 +106,20 @@ MvLow new nothing
 
 // === Actors: the state and `initialize` come through a ClassBuilder class ===
 
-Actor subclass: MvAct  state: a = 1  state: log = #()  initialize => self.log := self.log add: #base  log => self.log  who => #source
+Actor subclass: MvAct  state: a = 1. state: log = #(). initialize => self.log := self.log add: #base. log => self.log. who => #source
 // => _
 
 Object classBuilder name: #MvActMid; superclass: MvAct; fields: #{#m => 2}; methods: #{#mid => [:_s | #mid]}; register
 // => MvActMid
 
-MvActMid subclass: MvActLow  state: l = 4  initialize => self.log := self.log add: #low  sum => self.a + self.m + self.l
+MvActMid subclass: MvActLow  state: l = 4. initialize => self.log := self.log add: #low. sum => self.a + self.m + self.l
 // => _
 
 _low := MvActLow spawn
 // => _
 
 _low log
-// => [#base, #low]
+// => #(#base, #low)
 
 _low sum
 // => 7
@@ -150,18 +150,57 @@ MvSpawner mk
 (MvActLow spawnWith: #{#log => #()}) sum
 // => 106
 
-// === Another superclass (BT-7100) ===
+// === Secret fields and the hibernation time come from the class as it is now ===
 
-Value subclass: MvA  i => #a  onlyA => #onlyA  class k => #a
+Actor subclass: MvTopVault  state: top = 1. class secretState -> List(Symbol) => #(#top). class hibernateAfter => 7000
 // => _
 
-Value subclass: MvB  i => #b  onlyB => #onlyB  class k => #b
+Actor subclass: MvVault  state: pw = 1. class secretState -> List(Symbol) => #(#pw). class hibernateAfter => 1000
+// => _
+
+MvVault subclass: MvSafe  state: pin = 3. class secretState -> List(Symbol) => #(#pin)
+// => _
+
+_safe := (Erlang beamtalk_class_metadata) lookup_module: #MvSafe
+// => _
+
+(Erlang beamtalk_actor_redaction) secret_slots: _safe unwrap
+// => #(#pw, #pin)
+
+(Erlang beamtalk_actor) hibernate_after: _safe unwrap
+// => 1000
+
+Object classBuilder name: #MvVault; superclass: MvTopVault; fields: #{#pw => 1}; register
+// => MvVault
+
+(Erlang beamtalk_actor_redaction) secret_slots: _safe unwrap
+// => #(#top, #pin)
+
+(Erlang beamtalk_actor) hibernate_after: _safe unwrap
+// => 7000
+
+// The compiler never read this list, so it can't be known what to hide: hide everything.
+Object classBuilder name: #MvVault; superclass: MvTopVault; fields: #{#pw => 1}; classMethods: #{#secretState => [:_s | #(#pw)]}; register
+// => MvVault
+
+(Erlang beamtalk_actor_redaction) secret_slots: _safe unwrap
+// => ERROR: secret_metadata_unavailable
+
+(Erlang beamtalk_actor_redaction) declares_secrets: _safe unwrap
+// => true
+
+// === Another superclass (BT-7100) ===
+
+Value subclass: MvA  i => #a. onlyA => #onlyA. class k => #a
+// => _
+
+Value subclass: MvB  i => #b. onlyB => #onlyB. class k => #b
 // => _
 
 MvA subclass: MvC  mine => self i
 // => _
 
-MvC subclass: MvD  leaf => self i  class kk => super k
+MvC subclass: MvD  leaf => self i. class kk => super k
 // => _
 
 MvD new leaf
@@ -174,7 +213,7 @@ MvC superclass
 // => MvB
 
 MvA subclasses
-// => []
+// => #()
 
 MvD new leaf
 // => #b
@@ -207,7 +246,7 @@ MvB superclass
 MvD new leaf
 // => #b
 
-#(MvAsk, MvSub, MvBase, MvLow, MvMid, MvTop, MvSpawner, MvActLow, MvActMid, MvAct, MvD, MvC, MvA, MvB) do: [:c | c removeFromSystem]
+#(MvSafe, MvVault, MvTopVault, MvAsk, MvSub, MvBase, MvLow, MvMid, MvTop, MvSpawner, MvActLow, MvActMid, MvAct, MvD, MvC, MvA, MvB) do: [:c | c removeFromSystem]
 // => _
 
 Workspace changes clear
