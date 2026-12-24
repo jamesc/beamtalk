@@ -123,6 +123,7 @@ defmodule BtAttachWeb.Live.Next.Workspace do
   attr :open, :boolean, required: true
   attr :running, :any, required: true
   attr :pending, :string, required: true
+  attr :owner, :string, required: true, doc: "whose the text kept in the browser tab is"
 
   def panel(assigns) do
     ~H"""
@@ -208,7 +209,7 @@ defmodule BtAttachWeb.Live.Next.Workspace do
             <p class="note now mute" aria-hidden="true">Running…</p>
           </div>
         </div>
-        <form id="print-form" class="work-form" phx-submit="print">
+        <form id="print-form" class="work-form run-box" phx-submit="print">
           <div
             id="work-cm"
             class="cm-wrap"
@@ -216,8 +217,9 @@ defmodule BtAttachWeb.Live.Next.Workspace do
             data-autocomplete="true"
             data-wrap="true"
             data-run="true"
+            data-owner={@owner}
             data-placeholder="Write Beamtalk here"
-            data-label="Code to run. On a keyboard, Enter runs it and Shift-Enter makes a new line. To leave with the Tab key, press Escape first."
+            data-label="Code to run. Enter runs it and Shift-Enter makes a new line; on a touch device Enter makes a new line and Control-Enter runs. To leave with the Tab key, press Escape first."
           >
             <textarea id="work-src" name="code" class="cm-field" phx-update="ignore"></textarea>
             <div id="work-host" class="cm-host" phx-update="ignore"></div>

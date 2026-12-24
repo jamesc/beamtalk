@@ -275,6 +275,17 @@ coll match: [
 > member, so a `matchExhaustive:` over it still needs a wildcard. `when:`
 > guards were not widened (see Rejected B). The text below is the original
 > Phase B deferral rationale.
+>
+> **Several class arms (BT-7097, 2026-12-24).** That lookup cost 80 to 100 ns for
+> every arm that did not match. A `match:` with two or more class arms now reads the
+> value's class once. If the runtime still has the superclasses for it that the
+> compiler saw (`beamtalk_superclass_chain`), every arm's answer is known and the
+> value goes to the first arm that takes its class. In any other case (a class
+> loaded again under another superclass, a class or superclass that is gone, an
+> instance of a class that no arm names) the arms test the value one by one as
+> described above. `sealed` plays no part, because a class can be loaded again
+> without it. A class pattern nested in a tuple, list or map pattern still tests
+> on its own.
 
 `binding :: Shape` where `Shape` has subclasses `Circle`/`Square` needs
 either compile-time subclass enumeration (using the class-hierarchy data

@@ -4706,25 +4706,6 @@ assignment, as an argument, via `yourself`, or out of a collection. It is an
 ordinary send, not a statically resolved self-send, so it pays the dispatch
 cost; prefer `self` directly where that matters.
 
-### How long an async send's future can stay pending (FFI-only)
-
-Beamtalk code never holds a future: `.` sends are synchronous, and no message
-send, compiler intrinsic or dispatcher produces or understands one (BT-5909).
-A bare pid does not answer `await`, `await:`, `awaitForever`, `whenResolved:`
-or `whenRejected:`, and `x await` is an ordinary send that raises
-`does_not_understand`. `beamtalk_future` and `beamtalk_actor:async_send/4`
-remain an FFI-only library for Erlang code, and for Beamtalk code that reaches
-them with `(Erlang beamtalk_future) …`. The rule below applies to futures made
-that way.
-
-A future whose actor dies is rejected at once with `#future_expired` (BT-5020).
-While the actor stays alive the future has no deadline of its own, with one
-exception: an unsettled async-send future is rejected with `#future_expired`
-after **one hour** (BT-5084). This bound stops a future from being held open
-forever by an actor that never replies; an async send that takes longer than
-an hour is rejected even though its actor is still running. Raise it with the
-`future_watcher_cap_ms` application environment variable of `beamtalk_runtime`.
-
 ### Deadlock Prevention
 
 Because `.` sends block the caller (gen_server:call), two actors calling each other would deadlock. A cycle of synchronous calls (A calls B, B calls A) is detected immediately through the call stack and raises `#deadlock_detected`. A call that is simply not answered raises `#timeout` after the default **5000ms**:
@@ -4898,7 +4879,7 @@ The `new`/`new:` direct-construction verdicts of `Value` classes are still baked
 
 **Class-module ABI.** Every compiled class module records the runtime ABI it was built for as `module_abi` (currently `7`) in `__beamtalk_meta/0`. The loader (class registration, hot reload, and the release upgrade preflight) refuses a module whose `module_abi` is missing or differs from the running runtime's, with a structured `abi_mismatch` error that names the module and says to recompile. Every module compiled before ADR 0153 declares no `module_abi` (it declared `class_var_abi` instead) and is refused this way, not with an `undef` from a deleted runtime module. This gate is the backstop behind the build stamp: a normal build is invalidated when `BEAMTALK_VERSION` changes, so a stale BEAM rarely reaches it. Hot upgrades across a release that changed the ABI are not supported: recompile every package (`beamtalk clean --all`, then `beamtalk build`) and restart the node. A refused load leaves the class's current code and its actors as they are, and a send to a class that never loaded names the refusal. The loader checks a module when it is loaded, not the ones that already run.
 
-**Stdlib methods that need a restart.** A running node loads a new version of any class of yours, and of the stdlib with one exception. The compiler runs some stdlib methods in place, without a send: the loops of `Integer`, `List` and `Dictionary`, folds whose block assigns a captured variable (`count:`, `inject:into:` and the like, on any collection), arithmetic, comparisons, `++`, conditionals such as `ifTrue:` and `ifNil:`, and the messages of a `Block`. A new `List>>do:` would answer some call sites and not others, so a stdlib module that changes the source of such a method is refused with a structured `restart_required` error that names the method. The running version stays in place. To use the new one, restart the node or the workspace from the new build. A changed comment, or a change to any other method, loads. The list is derived from the compiler and is in `runtime/apps/beamtalk_runtime/include/beamtalk_inlined_methods.hrl` ([BT-7071](https://linear.app/beamtalk/issue/BT-7071)).
+**Stdlib methods that need a restart.** A running node loads a new version of any class of yours, and of the stdlib with one exception. The compiler runs some stdlib methods in place, without a send: the loops of `Integer`, `List` and `Dictionary`, folds whose block assigns a captured variable (`count:`, `inject:into:` and the like, on any collection), arithmetic, comparisons, `++`, conditionals such as `ifTrue:` and `ifNil:`, and the messages of a `Block`. A new `List>>do:` would answer some call sites and not others, so a stdlib module that changes the source of such a method is refused with a structured `restart_required` error that names the method. The running version stays in place. To use the new one, restart the node or the workspace from the new build. A change to comment lines only, or to any other method, loads. The list is derived from the compiler and is in `runtime/apps/beamtalk_runtime/include/beamtalk_inlined_methods.hrl` ([BT-7071](https://linear.app/beamtalk/issue/BT-7071)).
 
 ### Actor-to-Actor Coordination
 
@@ -5118,7 +5099,7 @@ Both methods are defined on `Actor` and answer `#ok`.
 - **Errors:** if a sync method that requested continuations fails with an error, the caller gets the error and the continuations it requested are dropped. An error inside a continuation is handled exactly like an error in a `!` cast or `handleInfo:` (ADR 0134): it crashes the actor, so no later step runs; `terminate:` and `onExit:` see the error.
 - **`initialize`:** a continuation requested in `initialize` runs after `spawn` returns, before any later message (OTP `{continue, _}` after `init/1`). Startup ends when `initialize` returns: `spawn`, `spawnWith:` and supervisor child starts do not wait for the continuation chain, and only `initialize` itself counts against the 5-second initialization timeout. An error in such a continuation is not a spawn failure — `spawn` has already returned — but it crashes the running actor like any other continuation error. This is where slow setup, or a supervised child's first call to its parent, belongs.
 - **Starvation:** the continue chain runs before every other message, including system messages such as supervisor shutdown. A continuation that re-requests itself forever starves the mailbox, as in OTP.
-- **Only on `self`:** `actor continueWith: #x` sent from another process (sync, async or `!`) raises `invalid_continuation` in the caller.
+- **Only on `self`:** `actor continueWith: #x` sent from another process (by a send or `!`) raises `invalid_continuation` in the caller.
 
 ### Deferred Replies (`deferReply`)
 
@@ -5143,7 +5124,7 @@ Server subclass: Connection
 - **Silent no-ops:** replying to a caller that already timed out or died does nothing. So does a second reply to the same caller (the first wins): it is never sent, so nothing reaches the caller's mailbox or `handleInfo:`, and it answers `#ok` like the first. This is counted on the actor's own node only: a `reply:` made on another node, with a handle passed to it, is always sent, and does not count against a later one.
 - **Stopping:** if the actor stops (`stopWith:`, `kill`, a crash) with callers parked, they raise `actor_dead`. `terminate:` may still `reply:` to rescue them.
 - **`continueWith:`:** composes; defer in the method and reply from the step.
-- **Only on `self`, in a call:** `actor deferReply` from another process (sync, async, `!` or `perform:`) raises `invalid_defer`, as does `self deferReply` from a cast, `handleInfo:`, a continuation, or any code with no sync call in flight. A helper that a sync method calls may defer the outer caller.
+- **Only on `self`, in a call:** `actor deferReply` from another process (a send, `!` or `perform:`) raises `invalid_defer`, as does `self deferReply` from a cast, `handleInfo:`, a continuation, or any code with no sync call in flight. A helper that a sync method calls may defer the outer caller.
 - **Cost:** one process-dictionary put/erase per sync call; nothing otherwise.
 
 ### Pending Calls (`PendingCall`)
@@ -6185,7 +6166,7 @@ ex match: [
 ]
 ```
 
-Two things to know. A class with no visible subclass tests its exact class first and, only for an instance of a different user class, falls back to the same runtime lookup — so a subclass declared in another package or loaded later by hot reload still matches, without changing the arm. And `when:` guards stay comparison/arithmetic-only (they compile to BEAM guards): a guard may hold only literals, variables, parentheses and the operators `>`, `<`, `>=`, `<=`, `=:=`, `/=`, `=/=`, `+`, `-`, `*`, `/`. A guard that sends any other message, such as `_ when: [e isKindOf: HTTPError] -> …` or `m when: [m type =:= "broadcast"] -> …`, is a compile error that points at the send; use the type pattern, test inside the arm body, or bind the value before `match:`. A `{beamtalk_future, _}` handle from FFI never matches a user-class arm (it is not awaited). An `abstract` class with no subclass visible to the compiling package is still rejected ("is abstract; type patterns require a concrete subclass"), even if its concrete subclasses live in a downstream package.
+Two things to know. A class with no visible subclass tests its exact class first and, only for an instance of a different user class, falls back to the same runtime lookup — so a subclass declared in another package or loaded later by hot reload still matches, without changing the arm. And `when:` guards stay comparison/arithmetic-only (they compile to BEAM guards): a guard may hold only literals, variables, parentheses and the operators `>`, `<`, `>=`, `<=`, `=:=`, `/=`, `=/=`, `+`, `-`, `*`, `/`. A guard that sends any other message, such as `_ when: [e isKindOf: HTTPError] -> …` or `m when: [m type =:= "broadcast"] -> …`, is a compile error that points at the send; use the type pattern, test inside the arm body, or bind the value before `match:`. An `abstract` class with no subclass visible to the compiling package is still rejected ("is abstract; type patterns require a concrete subclass"), even if its concrete subclasses live in a downstream package.
 
 **`Binary` was the first subclass-aware pattern (BT-4228).** `Binary` is `sealed` and `String` is its only subclass, so `b :: Binary` is accepted and compiles to a closed, constant-time *subclass-aware* test: it matches a bare binary (valid UTF-8 or not) **or** a `String`, agreeing with `isKindOf: Binary`. To tell bytes from text, put the `String` arm first:
 
@@ -6223,7 +6204,7 @@ Four runtime-representation nuances (see ADR 0107 Implementation for the full co
 | Literal character | `$a` | Exact character match |
 | Negative number | `-1` | Negative integer/float match |
 | Variable | `x` | Binds matched value to name |
-| Tuple | `{a, b}` | Destructure tuple in assignment and match arms (`{a, b}` is also a tuple literal expression — see Tuple Literals). A whole-arm or destructure tuple pattern does not match an actor reference, `String`, future or supervisor handle of its size, like `x :: Tuple` |
+| Tuple | `{a, b}` | Destructure tuple in assignment and match arms (`{a, b}` is also a tuple literal expression — see Tuple Literals). A whole-arm or destructure tuple pattern does not match an actor reference, `String` or supervisor handle of its size, like `x :: Tuple` |
 | Array | `#[a, b]` | Match and destructure an Array by exact size (in `:=`, a List of that size too, BT-5831); nested arrays supported; in a `match:` arm an element is a variable, `_`, a literal or `nil`, a type pattern (`x :: T`; `_ :: True` for a boolean) or an array pattern, and a tuple, list, map, binary or constructor pattern there is a compile error (bind the element and match it in the arm's body); element names must be distinct in destructuring (BT-5052) |
 | List | `#()`, `#(a, b)`, `#(h \| t)`, `#(a, b \| rest)` | Match a List: without `\|`, exactly that many elements; with it, at least that many, the tail binding the rest. Elements and tail are full patterns, so lists nest (`#(a \| #(b \| t))`). See [List Patterns](#list-patterns-bt-5301) (BT-5301) |
 | Array rest | `#[a, ...rest]`, `#(a, ..._)` | Destructure at least the first elements, bind remaining to a sub-sequence of the source's kind: an Array source gives an Array, a List source a List (destructuring assignment only); the rest name must not repeat an element name (BT-5050) |
@@ -6705,8 +6686,7 @@ ordinary dynamic send. A built-in receiver with its own representation
 dynamic send routes on (`is_integer`, `is_list`, a map with no class tag, …).
 `String` and `Pid` receivers do the same for every selector except the few the
 dynamic send answers outside their module, which stay dynamic: the byte-level
-selectors `String` shares with `Binary` (`byteAt:`, `asHex`, …); `Pid` has none
-since BT-5909, which removed its future protocol. The exact list is the
+selectors `String` shares with `Binary` (`byteAt:`, `asHex`, …). The exact list is the
 `special_selectors` of the `String` row in the routing fixture
 (`tagged_map_routing_conformance.json`), which the runtime conformance tests
 check against `beamtalk_primitive`. A method added to
@@ -8044,6 +8024,21 @@ another session loads under that name while the rename waits is refused
 rather than overwritten (BT-5829). Reverting a `rename-class` entry likewise
 refuses when a class already has the name it would restore.
 
+**The old name is free after a rename.** A new class under it shares no code with the renamed
+one: load a file that defines `Counter` after `Counter renameTo: #Accumulator`, and there are
+two classes, each with its own methods, actors and unsaved edits. This is so in either order,
+after a flush and after a restart. Two things made before the rename still go by the old name:
+
+- a value (an instance of a `Value` class) holds the name of its class: what it answers is not
+  defined until there is a new `Counter`, and then it is one;
+- an actor goes on running, belongs to the renamed class and is removed and updated with it,
+  but a reference to it from before the rename answers the old name to `class`.
+
+**A class that its file no longer defines stays.** When you change `Counter` to `Tally` in
+`counter.bt` and load the file, `Tally` is new and `Counter` is still there, unchanged. The load
+warns: `Counter is no longer defined in src/counter.bt; it stays in this workspace until you
+remove it (Counter removeFromSystem)`. To keep the actors, use `renameTo:` instead.
+
 `renameSelector:to:` renames the definition and every `self`/`super` send it
 can prove reaches it, or nothing. When one of those sends cannot be rewritten
 the rename is refused before anything changes, rather than leaving that send
@@ -9054,10 +9049,7 @@ Announcements (typed domain events you subscribe to in app logic):
 
 Beamtalk actors are **location-transparent**: the same `.` (sync) and `!`
 (cast) sends that work between local actors work identically against an actor
-running on another BEAM node in the cluster. (Async sends through the
-FFI-only `beamtalk_actor:async_send/4` and `beamtalk_future` library
-do **not** cross nodes: they raise `unsupported_operation` at once, ADR 0126
-amendment BT-4989.) There is no special "remote actor" type — an `Actor`
+running on another BEAM node in the cluster. There is no special "remote actor" type — an `Actor`
 reference is an `Actor` reference, whether the process behind it lives here or
 across the network.
 
@@ -9282,8 +9274,8 @@ raises `node_down` when the kill signal is
 lost; `stop` raises `node_down` instead of `actor_dead`. Across a partition
 the actor may well still be running.
 
-The class depends only on what happened, never on the selector, on whether
-the send is sync or async, or on whether tracing is on (BT-5729): a node
+The class depends only on what happened, never on the selector or on whether
+tracing is on (BT-5729): a node
 whose connection is gone is `node_down`, a node that does not answer in time
 (a partition the net tick has not noticed yet, or an overloaded node) is
 `timeout`, and a name not registered on a live node is `no_such_process`.
@@ -9291,14 +9283,7 @@ A node at its process limit has no room for the process that answers a query
 (`isAlive` of a pid, looking up a name, the queries on `Node`): that is a
 `resource_error`, whose `details` name the `node`, and it can pass.
 That holds for a remote pid and for an actor found with `named:on:`, whose
-name is looked up on its node first. Sent through the FFI-only async entry point to an actor on another
-node, `isAlive`, `kill`, `stop`, `stopWith:` and `stopWith:timeout:` wait
-on that node from a separate process, so the send hands back its future at
-once. A remote pid's kill signal still leaves before the send returns, so
-the sender's next message arrives after it. A stop, and a kill through an
-actor found with `named:on:` (whose name is looked up first), are made from
-that separate process, so a later message from the same process may be
-handled before them; wait on the future to order them.
+name is looked up on its node first.
 
 ### Cluster events
 
@@ -9493,8 +9478,7 @@ Beamtalk's standard library classes (e.g., `Integer`, `String`, `Array`, `Actor`
 `Object`, `Boolean`) are **protected** against redefinition in user code. There
 are two layers of protection:
 
-**Compile-time warning** — fires for all stdlib class names (both `stdlib/src/*.bt`
-classes and runtime-only built-ins like `Future`):
+**Compile-time warning** — fires for all stdlib class names (`stdlib/src/*.bt`):
 
 <!-- btskip: re-declares a stdlib class for illustration -->
 ```beamtalk

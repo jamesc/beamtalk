@@ -345,7 +345,7 @@ ci-changed:
     if matches_any cluster; then
       just test-cluster
     else
-      echo "⏭️  cluster/runtime paths untouched — skipping test-cluster (CI's full-env.yml runs it on main, nightly and ci:uat)"
+      echo "⏭️  cluster/runtime paths untouched — skipping test-cluster (CI's full-env.yml runs it on main and nightly)"
     fi
 
     if matches_any erlang; then
@@ -364,13 +364,13 @@ ci-changed:
       just core-diff-modes
       just core-diff-relocation
     else
-      echo "⏭️  Rust/Cargo/recipe paths untouched — skipping test-cli-slow/test-hermetic-home/check-release-build/core-diff-* (CI runs them on the same gate; test-cli-slow on main, nightly and ci:uat)"
+      echo "⏭️  Rust/Cargo/recipe paths untouched — skipping test-cli-slow/test-hermetic-home/check-release-build/core-diff-* (CI runs check-release-build on main, test-cli-slow on main, nightly and ci:uat, and the rest on their gates)"
     fi
 
     if matches_any install; then
       just test-install
     else
-      echo "⏭️  install/launcher paths untouched — skipping test-install (CI's full-env.yml runs it on main, nightly and ci:uat)"
+      echo "⏭️  install/launcher paths untouched — skipping test-install (CI's full-env.yml runs it on main and nightly)"
     fi
 
     just test-grammar
@@ -1406,7 +1406,10 @@ lint-beamtalk: fmt-check-beamtalk
 # stdlib/test is read as example Beamtalk code. Its deliberately non-idiomatic
 # codegen inputs are exempted by stdlib/test/.beamtalk-lint-exempt; anything else
 # gets a commented per-site `@expect lint "reason"`.
+# The lint reads the types of the runtime's Erlang functions from its `.beam` files. CI's lint job
+# has them from a cache that a change to runtime/rebar.config* or rebar.lock misses (BT-7091).
 lint-beamtalk-stdlib:
+    @{{ if path_exists("runtime/_build/default/lib/beamtalk_compiler/ebin/beamtalk_build_worker.beam") == "true" { "echo '♻️  The Erlang runtime is built'" } else { "just build-erlang" } }}
     @echo "📋 Linting stdlib/src and stdlib/test..."
     @cargo run --bin beamtalk --quiet -- lint stdlib/src
     @cargo run --bin beamtalk --quiet -- lint stdlib/test

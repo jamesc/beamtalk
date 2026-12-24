@@ -446,8 +446,6 @@ test failure reads the same as `e messageText` inside `on:do:`. Only the shapes
 term, which print as themselves.
 """.
 -spec decode_beam_error(term()) -> binary().
-decode_beam_error({future_rejected, Inner}) ->
-    iolist_to_binary([<<"future rejected: ">>, decode_beam_error(Inner)]);
 decode_beam_error({error, Map}) when is_map(Map) ->
     % elp:fixme W0032 maps:find with complex branch logic
     case maps:find(error, Map) of
@@ -949,13 +947,10 @@ test_failure_untraced(MethodName, FailMsg, Module, Stacktrace) ->
 -doc """
 Kind of an exception after the `on:do:` normalisation (ADR 0015).
 
-Futures rejected by actor errors and actor gen_server exits are unwrapped first
-(`ensure_wrapped/3` only unwraps these for `throw`), then the term is wrapped by
+Actor gen_server exits are unwrapped first, then the term is wrapped by
 `beamtalk_exception_handler:ensure_wrapped/3`, the canonical classifier.
 """.
 -spec wrapped_error_kind(atom(), term(), list()) -> atom().
-wrapped_error_kind(Class, {future_rejected, Reason}, Stack) ->
-    wrapped_error_kind(Class, Reason, Stack);
 wrapped_error_kind(Class, {error, Wrapped}, Stack) when is_map(Wrapped) ->
     wrapped_error_kind(Class, Wrapped, Stack);
 wrapped_error_kind(Class, Exception, Stack) ->
@@ -971,11 +966,6 @@ Handles #beamtalk_error{} records, wrapped Exception objects (ADR 0015),
 and raw Erlang atom errors (e.g., badarith, badarg).
 """.
 -spec extract_error_kind(term()) -> atom().
-extract_error_kind({future_rejected, Reason}) ->
-    %% Futures rejected by actor errors wrap the error.
-    %% Recursively extract so both #beamtalk_error{} and {error, Map} wrappers
-    %% are handled consistently.
-    extract_error_kind(Reason);
 extract_error_kind({error, Wrapped}) when is_map(Wrapped) ->
     %% Actor gen_server exits wrap errors as {error, #{error => ...}}.
     extract_error_kind(Wrapped);
@@ -1024,6 +1014,13 @@ for the `ClassName ⇄ bt@[pkg@]snake_case` convention (ADR 0016).
 """.
 -spec resolve_module(atom()) -> atom().
 resolve_module(ClassName) ->
+    case beamtalk_class_metadata:lookup_module(ClassName) of
+        %% The module its name gives may be another class's (a renamed one).
+        {ok, Module} when Module =/= ClassName -> Module;
+        _ -> resolve_module_by_name(ClassName)
+    end.
+
+resolve_module_by_name(ClassName) ->
     SnakeName = beamtalk_module_name:camel_to_snake(atom_to_list(ClassName)),
     % elp:fixme W0023 intentional atom creation
     UserModule = list_to_atom("bt@" ++ SnakeName),

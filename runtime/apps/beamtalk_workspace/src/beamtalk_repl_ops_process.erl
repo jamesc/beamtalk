@@ -27,7 +27,7 @@ Both take a pid as the node-local text (`<0.123.0>`) or, from a client
 attached over Erlang distribution, as the live pid, so the client never has to
 format a remote pid. Neither needs the pid to be an actor: the first lists a
 supervisor's children, the second reads the same few facts for any local
-process (a future, a bare pid).
+process (a bare pid).
 
 ## `children`
 

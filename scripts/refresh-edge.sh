@@ -249,7 +249,7 @@ fi
 if [ -n "${LOCAL_SUM}" ]; then WAS="${LOCAL_SUM:0:12}"; else WAS="no marker"; fi
 if ! timeout -k "${INSTALL_KILL_GRACE}" "${INSTALL_TIMEOUT}" sh "${INSTALLER}" --edge --prefix "${PREFIX}" >"${WORK}/install.log" 2>&1; then
   warn "reinstall failed; keeping the installed build. Last installer output:"
-  tail -n 5 "${WORK}/install.log" >&2
+  tail -n 15 "${WORK}/install.log" >&2
   exit 0
 fi
 

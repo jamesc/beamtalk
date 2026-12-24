@@ -65,7 +65,6 @@ module loading to beamtalk_repl_loader.
     apply_output_limit/3,
     with_changelog_warnings/1,
     announce_binding_changed/2,
-    maybe_await_future/1,
     rebuild_bindings_from_steps/3,
     cleanup_module/1,
     strip_internal_bindings/1,
@@ -627,13 +626,8 @@ dispatch_sync(ClassNameBin, SelectorBin, Argv, Context) ->
                     false -> []
                 end,
             try send_entry(Receiver, Selector, beamtalk_script_harness:entry_args(DispatchArgs)) of
-                RawResult ->
-                    case maybe_await_future(RawResult) of
-                        {future_rejected, FutureReason} ->
-                            {error, beamtalk_exception_handler:ensure_wrapped(FutureReason)};
-                        Value ->
-                            {ok, Value}
-                    end
+                Value ->
+                    {ok, Value}
             catch
                 throw:{beamtalk_script_exit, Code} ->
                     {script_exit, Code};
@@ -907,21 +901,11 @@ run_self_eval_module(ModuleName, Binary, Bindings) ->
             try
                 %% A `^` (`$bt_nlr`) unwinding out of a block run here is
                 %% re-raised below to its home frame (BT-3735).
-                {RawResult, _UpdatedBindings} = apply(ModuleName, eval, [Bindings]),
-                case maybe_await_future(RawResult) of
-                    {future_rejected, FutureReason} ->
-                        %% An awaited future that rejected/timed out is an error,
-                        %% not a success — honour the structured-error contract
-                        %% rather than leaking the internal `{future_rejected, _}`
-                        %% tuple through `{ok, _}` (mirrors process_eval_result/5).
-                        FutExObj = beamtalk_exception_handler:ensure_wrapped(FutureReason),
-                        {error, beamtalk_repl_errors:ensure_structured_error(FutExObj)};
-                    Value ->
-                        %% BT-5019: a block in the result is a value the caller
-                        %% may call later, so its module must stay loaded.
-                        ok = retain_eval_module_if_referenced(ModuleName, Value),
-                        {ok, Value}
-                end
+                {Value, _UpdatedBindings} = apply(ModuleName, eval, [Bindings]),
+                %% BT-5019: a block in the result is a value the caller
+                %% may call later, so its module must stay loaded.
+                ok = retain_eval_module_if_referenced(ModuleName, Value),
+                {ok, Value}
             catch
                 %% BT-3735: a `^` out of a captured block is control flow aimed at
                 %% a catch frame further up the caller's stack, not a failure.
@@ -1510,11 +1494,10 @@ eval_loaded_module(
     apply_output_limit(inject_output(EvalResult, Output, Warnings), Bindings, State).
 
 -doc """
-Execute module and process the result (assignment/future handling).
+Execute module and process the result (assignments).
 
 A plain module answers one value; a trace module answers one
-`{SourceBin, Value}` step per statement. Either way each value is awaited, a
-rejected future fails the eval, every variable a statement assigned is
+`{SourceBin, Value}` step per statement. Either way every variable a statement assigned is
 announced (`announce_assignments/2`), and each answered value is
 Character-tagged by its statement's static class (`maybe_tag_character/2`).
 """.
@@ -1523,10 +1506,9 @@ Character-tagged by its statement's static class (`maybe_tag_character/2`).
 execute_and_process(
     ModuleName, {result, AssignedVar, StepAssignments, StepClasses}, Bindings, State
 ) ->
-    {RawResult, UpdatedBindings} = apply(ModuleName, eval, [Bindings]),
+    {Result, UpdatedBindings} = apply(ModuleName, eval, [Bindings]),
     {Ran, ReturnedBindings} = take_return_taken(UpdatedBindings),
     CleanBindings = strip_internal_bindings(ReturnedBindings),
-    Result = maybe_await_future(RawResult),
     process_eval_result(
         Result,
         AssignedVar,
@@ -1536,46 +1518,27 @@ execute_and_process(
         State
     );
 execute_and_process(ModuleName, {steps, StepAssignments, StepClasses}, Bindings, State) ->
-    {RawSteps, UpdatedBindings} = apply(ModuleName, eval, [Bindings]),
+    {Steps, UpdatedBindings} = apply(ModuleName, eval, [Bindings]),
     {Ran, ReturnedBindings} = take_return_taken(UpdatedBindings),
     CleanBindings = strip_internal_bindings(ReturnedBindings),
-    AwaitedSteps = [{Src, maybe_await_future(Val)} || {Src, Val} <- RawSteps],
-    case [Rejected || {_Src, {future_rejected, _} = Rejected} <- AwaitedSteps] of
-        [FirstRejected | _] ->
-            reject_future(FirstRejected, CleanBindings, State);
-        [] ->
-            case step_bindings(AwaitedSteps, StepAssignments, Ran, CleanBindings) of
-                {ok, FinalBindings} ->
-                    announce_assignments(ran_assignments(StepAssignments, Ran), FinalBindings),
-                    Tagged = [
-                        {Src, maybe_tag_character(Val, Class)}
-                     || {{Src, Val}, Class} <- lists:zip(
-                            AwaitedSteps, pad_classes(StepClasses, length(AwaitedSteps))
-                        )
-                    ],
-                    {ok, Tagged, beamtalk_repl_state:set_bindings(FinalBindings, State)};
-                {future_rejected, _} = Rejected ->
-                    reject_future(Rejected, CleanBindings, State)
-            end
-    end.
+    FinalBindings = step_bindings(Steps, StepAssignments, CleanBindings),
+    announce_assignments(ran_assignments(StepAssignments, Ran), FinalBindings),
+    Tagged = [
+        {Src, maybe_tag_character(Val, Class)}
+     || {{Src, Val}, Class} <- lists:zip(Steps, pad_classes(StepClasses, length(Steps)))
+    ],
+    {ok, Tagged, beamtalk_repl_state:set_bindings(FinalBindings, State)}.
 
-%% A traced eval's bindings. One step per statement: rebuilt from the awaited
-%% step values, so an assignment whose RHS was a future holds the resolved
-%% value rather than the raw future handle. A `^` that ended the eval answers
-%% one step for the whole source instead (BT-5851): the bindings are those the
-%% `^` left, with any future-valued assignment awaited, as for a plain eval.
--spec step_bindings(
-    [{binary(), term()}], [assignment()], non_neg_integer() | none, map()
-) ->
-    {ok, map()} | {future_rejected, term()}.
-step_bindings(Steps, StepAssignments, _Ran, Bindings) when
+%% A traced eval's bindings: one step per statement, whose value is that of the
+%% variable it assigns. A `^` that ended the eval answers one step for the whole
+%% source instead (BT-5851): the bindings are those the `^` left.
+-spec step_bindings([{binary(), term()}], [assignment()], map()) -> map().
+step_bindings(Steps, StepAssignments, Bindings) when
     length(Steps) =:= length(StepAssignments)
 ->
-    {ok, rebuild_bindings_from_steps(Steps, StepAssignments, Bindings)};
-step_bindings(_Steps, StepAssignments, Ran, Bindings) ->
-    %% Only the assignments that ran: a skipped statement's variable keeps
-    %% what it held, as in plain eval (BT-5852).
-    await_assigned(ran_assignments(StepAssignments, Ran), Bindings).
+    rebuild_bindings_from_steps(Steps, StepAssignments, Bindings);
+step_bindings(_Steps, _StepAssignments, Bindings) ->
+    Bindings.
 
 -doc """
 Split the statement index a taken `^` recorded (`?BT_REPL_RETURN_TAKEN_KEY`,
@@ -1601,7 +1564,7 @@ ran_assignments(StepAssignments, none) ->
 ran_assignments(StepAssignments, Index) ->
     lists:sublist(StepAssignments, Index).
 
--doc "Process evaluation result: handle rejected futures and assignments.".
+-doc "Process evaluation result: bindings, announcements and the display value.".
 -spec process_eval_result(
     term(),
     assignment(),
@@ -1610,30 +1573,8 @@ ran_assignments(StepAssignments, Index) ->
     map(),
     beamtalk_repl_state:state()
 ) ->
-    {ok, term(), beamtalk_repl_state:state()} | {error, term(), beamtalk_repl_state:state()}.
-process_eval_result(
-    {future_rejected, _} = Rejected,
-    _AssignedVar,
-    _StepAssignments,
-    _StepClasses,
-    CleanBindings,
-    State
-) ->
-    reject_future(Rejected, CleanBindings, State);
+    {ok, term(), beamtalk_repl_state:state()}.
 process_eval_result(Result, AssignedVar, StepAssignments, StepClasses, CleanBindings, State) ->
-    %% A statement before the last may have bound a future: await it, as a
-    %% traced eval awaits each step, so the binding and its announcement hold
-    %% the resolved value; a rejected one fails the eval (BT-5833).
-    case await_assigned(StepAssignments, CleanBindings) of
-        {ok, AwaitedBindings} ->
-            settle_result(
-                Result, AssignedVar, StepAssignments, StepClasses, AwaitedBindings, State
-            );
-        {future_rejected, _} = Rejected ->
-            reject_future(Rejected, CleanBindings, State)
-    end.
-
-settle_result(Result, AssignedVar, StepAssignments, StepClasses, CleanBindings, State) ->
     %% `AssignedVar' comes from the compiler (the source is one `name := ...'
     %% statement) — the workspace does not re-parse the source to find it.
     %% Bindings keep the RAW value (Character-ness is display-only;
@@ -1653,39 +1594,10 @@ settle_result(Result, AssignedVar, StepAssignments, StepClasses, CleanBindings, 
     {ok, maybe_tag_character(Result, ResultClass),
         beamtalk_repl_state:set_bindings(NewBindings, State)}.
 
-%% Await every assigned variable whose binding is a future; the first
-%% rejection is returned instead.
--spec await_assigned([assignment()], map()) -> {ok, map()} | {future_rejected, term()}.
-await_assigned(StepAssignments, Bindings) ->
-    lists:foldl(
-        fun
-            (_VarName, {future_rejected, _} = Rejected) ->
-                Rejected;
-            (VarName, {ok, Acc}) ->
-                case Acc of
-                    #{VarName := {beamtalk_future, _} = Future} ->
-                        case maybe_await_future(Future) of
-                            {future_rejected, _} = Rejected -> Rejected;
-                            Value -> {ok, Acc#{VarName => Value}}
-                        end;
-                    #{} ->
-                        {ok, Acc}
-                end
-        end,
-        {ok, Bindings},
-        assigned_names(StepAssignments)
-    ).
-
 %% The variables the statements assign, each once, in the order first assigned.
 -spec assigned_names([assignment()]) -> [atom()].
 assigned_names(StepAssignments) ->
     lists:uniq([Name || {var, Name} <- StepAssignments]).
-
-%% A rejected future fails the eval: the error is stored in `_error'.
-reject_future({future_rejected, ErrorReason}, CleanBindings, State) ->
-    FutExObj = beamtalk_exception_handler:ensure_wrapped(ErrorReason),
-    FutBindings = CleanBindings#{'_error' => FutExObj},
-    {error, FutExObj, beamtalk_repl_state:set_bindings(FutBindings, State)}.
 
 -doc """
 Announce `BindingChanged` once for each variable the eval's statements
@@ -1814,42 +1726,24 @@ cleanup_module(ModuleName) ->
     end.
 
 -doc """
-Rebuild bindings from awaited trace steps.
+Rebuild bindings from trace steps.
 
 `StepAssignments` is the compiler's per-step answer (one entry per step, in
 order, BT-4911): `{var, Name}` for the variable a step assigns, or `none`. Each assigning step's
-binding is updated with the awaited (resolved) value from the step. This ensures
-that if the RHS was a future the session binding holds the final value, not the
-raw `{beamtalk_future, Pid}` handle stored by the evaluator before awaiting.
+binding is set to the value of the step.
 """.
 -spec rebuild_bindings_from_steps([{binary(), term()}], [assignment()], map()) -> map().
 rebuild_bindings_from_steps(Steps, StepAssignments, Bindings) ->
     lists:foldl(
         fun
-            ({{_Src, AwaitedVal}, {var, VarName}}, Acc) ->
-                Acc#{VarName => AwaitedVal};
+            ({{_Src, Value}, {var, VarName}}, Acc) ->
+                Acc#{VarName => Value};
             ({_Step, none}, Acc) ->
                 Acc
         end,
         Bindings,
         lists:zip(Steps, StepAssignments)
     ).
-
--doc "Auto-await a Future if the result is a tagged future tuple.".
--spec maybe_await_future(term()) -> term().
-maybe_await_future({beamtalk_future, _} = Future) ->
-    try beamtalk_runtime_api:future_await(Future, 30000) of
-        AwaitedValue -> AwaitedValue
-    catch
-        throw:#beamtalk_error{kind = timeout} = TimeoutError ->
-            {future_rejected, TimeoutError};
-        throw:{future_rejected, #beamtalk_error{} = Reason} ->
-            {future_rejected, Reason};
-        throw:{future_rejected, Reason} ->
-            {future_rejected, Reason}
-    end;
-maybe_await_future(Value) ->
-    Value.
 
 -doc "Strip internal plumbing keys from bindings map.".
 -spec strip_internal_bindings(map()) -> map().

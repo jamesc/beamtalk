@@ -140,7 +140,7 @@ pub fn format_value_typed(
                 Some("string" | "symbol" | "character" | "error") => Some(GREEN),
                 Some("integer" | "float") => Some(YELLOW),
                 Some("boolean" | "nil") => Some(BOLD_BLUE),
-                Some("block" | "actor" | "future" | "class" | "object") => Some(CYAN),
+                Some("block" | "actor" | "class" | "object") => Some(CYAN),
                 _ => None,
             };
             match color {

@@ -202,3 +202,50 @@ TestCase subclass: TypePatternNonLeafTest
       ]
       )
       equals: 0
+
+  // BT-7097: with several class arms the class is decided once. The first arm
+  // that fits still wins, whether it names the class or one above it.
+  baseFirst: x =>
+    x match: [
+      _ :: Bt4319Dog -> #dog;
+      _ :: Bt4319Shape -> #shape;
+      _ :: Bt4319Circle -> #circle;
+      _ -> #no
+    ]
+
+  leafFirst: x =>
+    x match: [
+      _ :: Bt4319Dog -> #dog;
+      _ :: Bt4319Circle -> #circle;
+      _ :: Bt4319Shape -> #shape;
+      _ -> #no
+    ]
+
+  // The arms keep their guards and the arms of other kinds between them.
+  guarded: x limit: n =>
+    x match: [
+      s :: Bt4319Circle when: [n > 2] -> #bigCircle;
+      _ :: Integer -> #integer;
+      _ :: Bt4319Shape when: [n > 1] -> #shape;
+      nil -> #nil;
+      _ :: Bt4319Circle -> #circle;
+      _ -> #no
+    ]
+
+  testFirstClassArmThatFitsWins =>
+    values := #(Bt4319Circle new, Bt4319Shape new, 42, nil, #{#a => 1})
+    self
+      assert: (values collect: [:v | self baseFirst: v])
+      equals: #(#shape, #shape, #no, #no, #no)
+    self
+      assert: (values collect: [:v | self leafFirst: v])
+      equals: #(#circle, #shape, #no, #no, #no)
+
+  testGuardedClassArmSendsItsClassOn =>
+    circle := Bt4319Circle new
+    self
+      assert: (#(3, 2, 1) collect: [:n | self guarded: circle limit: n])
+      equals: #(#bigCircle, #shape, #circle)
+    self
+      assert: (#(Bt4319Shape new, 42, nil) collect: [:v | self guarded: v limit: 1])
+      equals: #(#no, #integer, #nil)

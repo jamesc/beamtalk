@@ -21,6 +21,10 @@ An entry is `{Pid, Class, StartedAt}`; `StartedAt` is microseconds since the
 epoch, or `undefined` when the process never wrote it (a `native:` actor, or an
 actor whose `init/1` has not reached the write).
 
+An actor that a renamed class started carries the old name in its marker. Its entry
+has the class whose module it runs, so it is listed, migrated and stopped with the
+renamed class, and never with a new class under the old name.
+
 ## Native actors
 
 A `native:` backing gen_server (ADR 0056) plants no marker. The scan matches
@@ -175,8 +179,8 @@ entries(Pid) ->
 -spec entries(pid(), any | marked) -> [entry()].
 entries(Pid, Mode) ->
     case erlang:process_info(Pid, ?INFO_ITEMS) of
-        [{_, Class}, {_, StartedAt}, _] when is_atom(Class), Class =/= undefined ->
-            [{Pid, Class, started_at(StartedAt)}];
+        [{_, Class}, {_, StartedAt}, {_, InitialCall}] when is_atom(Class), Class =/= undefined ->
+            [{Pid, current_class(Class, InitialCall), started_at(StartedAt)}];
         [_, {_, StartedAt}, {_, InitialCall}] when Mode =:= any ->
             [
                 {Pid, Class, started_at(StartedAt)}
@@ -185,6 +189,27 @@ entries(Pid, Mode) ->
         _ ->
             []
     end.
+
+%% The class of an actor that was started as a `Class`. A rename leaves the class in its
+%% module, and the actor runs that module, so the module says which class it is now: after
+%% `Foo renameTo: #Bar` the old name is free, or a new class that has another module.
+-spec current_class(atom(), term()) -> atom().
+current_class(Class, {Module, init, 1}) ->
+    case beamtalk_class_metadata:lookup_module(Class) of
+        {ok, Module} ->
+            Class;
+        Row ->
+            Moved =
+                beamtalk_module_name:is_class_module(Module) andalso
+                    (Row =:= not_found orelse
+                        beamtalk_module_name:is_class_module(element(2, Row))),
+            case Moved andalso beamtalk_class_registry:class_name_for_module(Module) of
+                {ok, Current} -> Current;
+                _ -> Class
+            end
+    end;
+current_class(Class, _InitialCall) ->
+    Class.
 
 started_at(T) when is_integer(T) -> T;
 started_at(_) -> undefined.

@@ -153,14 +153,15 @@ kbd { font: inherit; font-size: 12px; opacity: .8; }
 
 /* The box code is written in, with its one button on the last line. */
 .work-form { flex: none; padding: 0 10px 10px; }
-.work-form .cm-wrap { display: flex; align-items: end; border: 1px solid var(--edge); border-radius: 10px; }
-.work-form .cm-wrap:has(.cm-focused) { border-color: var(--amberink); }
-.work-form .cm-host { flex: 1; min-width: 0; }
-.work .work-form .cm-content { min-height: 0; padding: 6px 0; }
-.work .work-form .cm-line { --pad: 8px; }
-.work .work-form .cm-activeLine { background: none; }
-.work .cm-placeholder { text-indent: 0; }
-.work-form .cm-scroller { max-height: 45vh; overflow-y: auto; }
+.run-box .cm-wrap { display: flex; align-items: end; border: 1px solid var(--edge); border-radius: 10px; }
+.run-box .cm-wrap:has(.cm-focused) { border-color: var(--amberink); }
+.run-box .cm-host { flex: 1; min-width: 0; }
+.run-box .cm-wrap .cm-content { min-height: 0; padding: 6px 0; }
+.run-box .cm-wrap .cm-line { --pad: 8px; }
+.run-box .cm-wrap .cm-activeLine { background: none; }
+.run-box .cm-placeholder { text-indent: 0; }
+.line .cm-wrap { flex: 1; min-width: 160px; }
+.run-box .cm-scroller { max-height: 45vh; overflow-y: auto; }
 .work-do { flex: none; padding: 4px; }
 .round {
   width: 25px; height: 25px; border-radius: 50%; display: inline-flex; align-items: center; justify-content: center;
@@ -332,7 +333,7 @@ a.slot:hover { background: var(--side); }
   .work-bar { min-height: 40px; }
   .work.folded .fold { writing-mode: horizontal-tb; }
   .work-bar .last { display: block; }
-  .work-form .cm-scroller { max-height: 20dvh; font-size: 16px; }
+  .run-box .cm-scroller { max-height: 20dvh; font-size: 16px; }
   .list { display: none; border-right: 0; }
   .list-open .list { display: block; }
   .list-open .page { display: none; }

@@ -197,7 +197,13 @@ reload_compile_and_load_locked(Source, Path, ModuleNameOverride, ExpectedClassNa
             %% later method save merges into always agree.
             beamtalk_repl_loader_support:run_edit(
                 beamtalk_repl_loader_support:class_keys(ClassNames),
-                fun() -> install_reload_result({with_source, Source, CompiledResult}, Path) end,
+                fun() ->
+                    beamtalk_repl_module_owner:loading_file(
+                        Path, beamtalk_repl_loader_support:class_keys(ClassNames), fun() ->
+                            install_reload_result({with_source, Source, CompiledResult}, Path)
+                        end
+                    )
+                end,
                 fun(Refusal) -> {error, Refusal} end
             );
         {error, _} = Err ->
@@ -311,21 +317,29 @@ tracked as its protocol source). The load, activation and that record are one
 journaled install (ADR 0157 A1b, `beamtalk_workspace_install_journal`), so a job
 that dies after the load still ends with the stored source agreeing with the
 live class. A bare `Compiled` stores nothing (the caller does not own the
-source).
+source). The fourth element names the class a rename replaces
+(`beamtalk_repl_module_owner`).
 """.
 -spec install_reload_result(
-    compiled_reload() | {with_source, string(), compiled_reload()}, string()
+    compiled_reload()
+    | {with_source, string(), compiled_reload()}
+    | {with_source, string(), compiled_reload(), #{replaces => [binary()]}},
+    string()
 ) ->
     {ok, [map()]} | {error, term()}.
 install_reload_result({with_source, Source, Compiled}, Path) ->
     install_compiled(Compiled, Path, #{source => Source});
+install_reload_result({with_source, Source, Compiled, Opts}, Path) ->
+    install_compiled(Compiled, Path, Opts#{source => Source});
 install_reload_result(Compiled, Path) ->
     install_compiled(Compiled, Path, #{}).
 
--spec install_compiled(compiled_reload(), string(), #{source => string()}) ->
+-spec install_compiled(compiled_reload(), string(), #{
+    source => string(), replaces => [binary()]
+}) ->
     {ok, [map()]} | {error, term()}.
 install_compiled({ok, protocol_definition, ProtocolInfo}, Path, Opts) ->
-    beamtalk_repl_loader_support:install_protocol(ProtocolInfo, Path, Opts);
+    beamtalk_repl_loader_support:install_protocol(ProtocolInfo, Path, maps:with([source], Opts));
 install_compiled({ok, compiled, Binary, ClassNames, ModuleName}, Path, Opts) ->
     %% ADR 0105 Phase 2: see load_class_module/3's identical
     %% comment. Covers every caller of this helper: reload_class_file_impl/2
@@ -347,7 +361,7 @@ install_compiled({ok, compiled, Binary, ClassNames, ModuleName}, Path, Opts) ->
             {ok, Source} <- [maps:find(source, Opts)]
         ]
     },
-    case beamtalk_repl_loader_support:install_step(Step, #{}) of
+    case beamtalk_repl_loader_support:install_step(Step, maps:with([replaces], Opts)) of
         {ok, _Warnings} ->
             ok =
                 case Opts of

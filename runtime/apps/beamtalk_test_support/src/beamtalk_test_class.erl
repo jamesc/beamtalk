@@ -118,13 +118,18 @@ loaded and `ClassName` is registered: loads it (from the code path, or from a
 `.beam` path when `Module` is a string), calls its `register_class/0` when the
 class is not yet registered, then waits for the registration. Idempotent;
 crashes the test (never skips) if the class does not register.
+
+Starts the runtime first: without it the class table belongs to the process that made it. A test's
+table is gone with the test, while the flag that `class_exists/1` reads stays (BT-7091).
 """.
 -spec ensure_fixture_loaded(atom(), atom() | file:filename()) -> ok.
 ensure_fixture_loaded(ClassName, Module) when is_atom(Module) ->
+    {ok, _} = beamtalk_test_boot:start_app(beamtalk_runtime),
     {module, Module} = code:ensure_loaded(Module),
     ok = beamtalk_test_wait:caching(),
     register_if_needed(ClassName, Module);
 ensure_fixture_loaded(ClassName, BeamPath) ->
+    {ok, _} = beamtalk_test_boot:start_app(beamtalk_runtime),
     {module, Module} = code:load_abs(BeamPath),
     ok = beamtalk_test_wait:caching(),
     register_if_needed(ClassName, Module).

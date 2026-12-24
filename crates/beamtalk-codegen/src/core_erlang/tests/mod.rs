@@ -5,7 +5,7 @@
 //!
 //! Tests are organized into domain-focused sub-modules:
 //! - [`expressions`] — literals, binary ops, maps, string interpolation
-//! - [`dispatch`] — message sends, futures, spawn, erlang interop, cascades
+//! - [`dispatch`] — message sends, spawn, erlang interop, cascades
 //! - [`control_flow`] — loops, stored closures, if-true/false conditionals
 //! - [`gen_server`] — module/class codegen, REPL modules, value subclasses
 //! - [`primitives`] — primitive selector and intrinsic codegen

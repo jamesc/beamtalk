@@ -55,7 +55,7 @@ origin_of(SourceFile) when is_binary(SourceFile) -> <<"both">>.
 %% carried in a separate `package` row field, never packed into this value.
 -spec source_origin_of(atom(), binary() | null) -> binary().
 source_origin_of(ModName, SourceFile) when is_atom(ModName) ->
-    %% Stdlib always wins first, `Future` and the like included.
+    %% Stdlib always wins first.
     case beamtalk_class_registry:is_builtin_module(ModName) of
         true ->
             <<"stdlib">>;

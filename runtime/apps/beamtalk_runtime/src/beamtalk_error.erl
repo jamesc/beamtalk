@@ -375,7 +375,7 @@ extract_from_tuple(T, I, Size, Depth) ->
     end.
 
 %% BT-4159 / BT-4230: render a `signal:reason:` term Beamtalk-style.
-%% A small walker that never awaits a future or messages an actor directly:
+%% A small walker that never messages an actor directly:
 %% strings print quoted, symbols with `#`, lists as `#(..)`, wrapped Exceptions
 %% via `format/1`. A value object whose class overrides `printString` (it may
 %% hide a field) prints through the override, bounded and never raising
@@ -844,10 +844,6 @@ generate_message(node_down, Class, Selector) ->
     chars_to_binary(
         io_lib:format("Cannot send '~ts' to ~ts (node is unreachable)", [Selector, Class])
     );
-generate_message(future_not_awaited, _Class, undefined) ->
-    chars_to_binary(io_lib:format("Sent message to a Future", []));
-generate_message(future_not_awaited, _Class, Selector) ->
-    chars_to_binary(io_lib:format("Sent '~ts' to a Future", [Selector]));
 generate_message(instantiation_error, Class, undefined) ->
     chars_to_binary(io_lib:format("Cannot instantiate ~ts", [Class]));
 generate_message(instantiation_error, Class, Selector) ->
@@ -938,7 +934,7 @@ maybe_enrich_dnu_hint(#beamtalk_error{class = Class, selector = Selector} = Erro
         atom_to_binary(Class, utf8),
         <<". Actor sends are synchronous and return the value directly, so drop the '">>,
         SelBin,
-        <<"' (to wait on an FFI future, use (Erlang beamtalk_future) await: f)">>
+        <<"'. To run work side by side and wait for all of it, use Parallel">>
     ]),
     Error#beamtalk_error{hint = beamtalk_primitive:string_from_binary(Hint)};
 maybe_enrich_dnu_hint(#beamtalk_error{class = 'Binary', selector = '++'} = Error) ->

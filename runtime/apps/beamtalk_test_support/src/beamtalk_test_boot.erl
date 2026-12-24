@@ -40,6 +40,8 @@ can run again, and `beamtalk_stdlib:init/0` is itself idempotent (a normal stdli
     lock_table/0,
     start_app/1,
     compiler/0,
+    without_optimiser/0,
+    stop_compiler/1,
     app_owned_table/1,
     drop_init_gate_rows/1,
     no_compiler/0,
@@ -384,6 +386,32 @@ sequence repeated across the integration suites.
 compiler() ->
     {ok, _} = application:ensure_all_started(compiler),
     {ok, _} = start_app(beamtalk_compiler),
+    ok.
+
+-doc """
+For a suite that compiles and loads many small classes, about what the workspace does with
+them and not about the code they compile to: the Erlang compiler leaves out its SSA
+optimiser, which takes more than half of such a compile (BT-7091). The module does the same,
+slower. An `ERL_COMPILER_OPTIONS` from outside stays as it is.
+
+Make it the last step of the suite's `setup`: EUnit runs no cleanup after a `setup` that
+fails, and the option would stay. Hand the result to `stop_compiler/1`.
+""".
+-spec without_optimiser() -> set | kept.
+without_optimiser() ->
+    case os:getenv("ERL_COMPILER_OPTIONS") of
+        false ->
+            true = os:putenv("ERL_COMPILER_OPTIONS", "[no_ssa_opt]"),
+            set;
+        _ ->
+            kept
+    end.
+
+-doc "Undo `without_optimiser/0`, and stop the compiler application that `compiler/0` started.".
+-spec stop_compiler(set | kept) -> ok.
+stop_compiler(Options) ->
+    Options =:= kept orelse os:unsetenv("ERL_COMPILER_OPTIONS"),
+    _ = application:stop(beamtalk_compiler),
     ok.
 
 -doc """

@@ -53,7 +53,7 @@ When generating Core Erlang or Erlang source:
 | Context | Used for |
 |---|---|
 | `Actor System Context` | Actor lifecycle, supervision, message delivery between processes |
-| `Concurrency Context` | Futures, promises, async synchronization primitives |
+| `Concurrency Context` | Fan-out and join, synchronization primitives |
 | `Object System Context` | Classes, methods, dispatch, metaclasses, instances, standard library ops |
 | `Hot Reload Context` | Hot code reload, state migration |
 | `Workspace Context` | Workspace state, session management, configuration |
@@ -199,8 +199,6 @@ call 'erlang':'error'(Error1)
 | `type_error` | Wrong argument type | Any class |
 | `arity_mismatch` | Wrong argument count | Any class |
 | `instantiation_error` | Wrong instantiation method | `'Actor'` |
-| `future_not_awaited` | Message sent to Future | `'Future'` |
-| `future_expired` | Future process exited or orphaned | `'Future'` |
 | `timeout` | Operation timeout | Any class |
 
 ### Helper for Binary Strings in Core Erlang
@@ -431,19 +429,15 @@ logger:unset_module_level(beamtalk_repl_server).
 
 Actor sends are synchronous by default (ADR 0043): a compiled `.` send is a
 `gen_server:call` through `beamtalk_actor:sync_send/3,4`. A `!` send is a
-fire-and-forget cast (`beamtalk_actor:cast_send/3`). The future-returning
-async form is FFI-only: generated code never emits it and
-`beamtalk_actor:async_send/4` has no in-tree caller (BT-5909). See the
+fire-and-forget cast (`beamtalk_actor:cast_send/3`). See the
 `Message Protocol` section of `beamtalk_actor.erl`'s module doc.
 
 ```erlang
 %% Sync message (blocks; the default for a compiled send)
 gen_server:call(ActorPid, {Selector, Args})
 
-%% Async message (returns a future; FFI-only)
-FuturePid = beamtalk_future:new(),
-gen_server:cast(ActorPid, {Selector, Args, FuturePid}),
-FuturePid
+%% Cast (`!`: no reply)
+gen_server:cast(ActorPid, {cast, Selector, Args})
 ```
 
 **Best practices:**
@@ -847,7 +841,6 @@ The following functions are exposed by `beamtalk_runtime_api`:
 | `failures_still_busy/1` | `beamtalk_hot_reload:failures_still_busy/1` |
 | `failures_not_upgraded/1` | `beamtalk_hot_reload:failures_not_upgraded/1` |
 | `migration_failure_text/1` | `beamtalk_migration_status:failure_text/1` |
-| `future_await/2` | `beamtalk_future:await/2` |
 | `hierarchy_foldl/2` | `beamtalk_class_metadata:foldl/2` |
 | `is_keyword_selector/1` | `beamtalk_class_builder:is_keyword_selector/1` |
 | `is_binary_selector_char/1` | `beamtalk_class_builder:is_binary_selector_char/1` |

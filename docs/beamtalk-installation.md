@@ -97,6 +97,51 @@ The installer verifies the archive's SHA-256 against the `.sha256` file publishe
 curl -fsSL https://beamtalk.dev/install.sh | sh -s -- --uninstall
 ```
 
+## Upgrading
+
+Run the installer again. It replaces the previous install, and your projects and
+workspaces stay as they are.
+
+Save and stop your running workspaces first. A running workspace loads parts of
+Beamtalk only when it first needs them, so replacing the install under it breaks
+it, and then it can no longer save its edits. In each project folder:
+
+1. Save the edits you made in the REPL or an IDE: start `beamtalk repl` and run
+   `Workspace flush`, or `Workspace flushIncludingDestructive` if you renamed or
+   removed a class or method. `Workspace changes` then lists what is left, if
+   anything.
+2. Run `beamtalk workspace stop`.
+
+The installer checks this. If workspaces are running from the install that it
+would replace or remove, whoever started them, it lists them, changes nothing and
+exits with an error. `--ignore-running` (or `BEAMTALK_IGNORE_RUNNING=1`) goes on
+regardless. If you unpack a release archive yourself instead, as on Windows,
+nothing checks it for you: `beamtalk workspace list` shows what is running.
+
+### Getting back edits that were not saved
+
+A workspace of another version refuses to connect ("Version mismatch"). That
+message and `beamtalk workspace stop` both list the edits that are in no file yet,
+and say where their text is. In a terminal, `beamtalk workspace stop` asks before
+it goes on.
+
+Stopping the workspace takes the edits out of `Workspace changes`, but their text
+stays on disk, in `~/.beamtalk/workspaces/<id>/changes/sources/`
+(`beamtalk workspace list` shows the id):
+
+- `000012-source.bt` is the text of edit 12, and `000012-prev.bt` the text it
+  replaced.
+- `~/.beamtalk/workspaces/<id>/changes/changes.jsonl` has a line for each edit
+  that names its `class`, its `selector` and the file with its text
+  (`source_ref`). `"flushed":false` marks an edit that was not saved.
+- After more than 1000 edits, older ones move to `changes/archive/`: the lines to
+  `changes-*.jsonl.gz`, the texts to `sources-*.tar.gz`.
+
+A rename or a removal has no text to copy; make it again.
+
+Copy the texts you want to keep into your source files. `beamtalk workspace prune`
+keeps a workspace with such edits; `--discard-edits` deletes it and the texts.
+
 ## Manual install from release archive
 
 Download the latest release for your platform from the
@@ -148,6 +193,11 @@ beamtalk doctor
 
 The `doctor` command checks all prerequisites (Erlang/OTP version, `erlc`,
 runtime, stdlib) and prints actionable fix instructions for any problems.
+
+### Upgrading
+
+To move from 0.9, flush the edits in your workspaces and stop them **before**
+you install. [Upgrading](beamtalk-upgrading.md) has all the steps.
 
 ## VS Code extension
 

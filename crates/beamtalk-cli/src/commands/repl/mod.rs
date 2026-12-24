@@ -80,6 +80,7 @@ pub(crate) mod color;
 pub(crate) mod commands;
 pub(crate) mod display;
 mod handlers;
+pub(crate) use handlers::confirm;
 use handlers::{CommandResult, handle_repl_command};
 pub(crate) mod helper;
 mod input;
@@ -576,7 +577,7 @@ pub fn run(
     if should_stop_workspace(ephemeral, beam_guard_opt.is_some(), is_new_workspace)
         && let Some(workspace_id) = workspace_id_opt
         && let Err(e) =
-            crate::commands::workspace::stop_workspace(env, paths, Some(&workspace_id), false)
+            crate::commands::workspace::stop_workspace(env, paths, Some(&workspace_id), false, None)
     {
         errln!("Warning: failed to stop workspace {workspace_id}: {e}");
     }

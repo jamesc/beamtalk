@@ -1,0 +1,9 @@
+[
+  {"class": "Red", "superclasses": ["Value", "Object", "ProtoObject"], "key": ["beamtalk_superclass_chain", "Red"], "chain": "Value<Object<ProtoObject"},
+  {"class": "Object", "superclasses": ["ProtoObject"], "key": ["beamtalk_superclass_chain", "Object"], "chain": "ProtoObject"},
+  {"class": "ProtoObject", "superclasses": [], "key": ["beamtalk_superclass_chain", "ProtoObject"], "chain": ""},
+  {"class": "Forme", "superclasses": ["Géométrie", "Value"], "key": ["beamtalk_superclass_chain", "Forme"], "chain": "Géométrie<Value"},
+  {"class": "Odd", "superclasses": ["A<B", "Value"], "key": ["beamtalk_superclass_chain", "Odd"], "chain": null},
+  {"class": "AtTheLimit", "superclasses": ["Éaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "Zbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"], "key": ["beamtalk_superclass_chain", "AtTheLimit"], "chain": "Éaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa<Zbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"},
+  {"class": "OverTheLimit", "superclasses": ["Éaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "Zbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"], "key": ["beamtalk_superclass_chain", "OverTheLimit"], "chain": null}
+]

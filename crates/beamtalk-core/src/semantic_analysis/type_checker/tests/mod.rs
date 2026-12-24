@@ -20,6 +20,7 @@ mod adr0164_recursive_consumers;
 mod adr0164_stdlib_json_value;
 mod adr0166_bare_generic_provenance;
 mod adr_0104_integration;
+mod alias_walk_steps;
 mod arg_return_checking;
 mod argument_check_matrix;
 mod asserted_match_exhaustiveness;

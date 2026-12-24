@@ -152,7 +152,7 @@ group = "integration-a"
 needs = ["changes", "build"]
 gates = ["code"]
 shards = 1
-recipes = ["run-test-learn", "run-test-stdlib-docs", "run-test-repl-protocol", "unpack-build"]
+recipes = ["run-test-repl-protocol", "unpack-build"]
 
 [job.test-integration-b]
 group = "integration-b"
@@ -160,7 +160,15 @@ needs = ["changes", "build"]
 gates = ["code"]
 shards = 1
 # `run-dialyzer-specs` on a pull request only; on main it is test-beam's.
-recipes = ["run-dialyzer-specs", "run-test-integration", "run-test-mcp", "run-test-parity", "unpack-build"]
+recipes = [
+  "run-dialyzer-specs",
+  "run-test-integration",
+  "run-test-learn",
+  "run-test-mcp",
+  "run-test-parity",
+  "run-test-stdlib-docs",
+  "unpack-build",
+]
 
 # BT-6871, BT-6879: the tests that depend on the operating system, on macOS
 # (a pull request that changes a path of `[gate.os_dependent]`). It builds for itself:
@@ -225,6 +233,7 @@ patterns = [
   "docs/beamtalk-syntax-rationale.md",
   "docs/known-limitations.md",
   "docs/beamtalk-packages.md",
+  "docs/beamtalk-upgrading.md",
   "README.md",
   "scripts/ci/doc-skip-budget.txt",
   "scripts/ci/stdlib-doc-skip-budget.txt",

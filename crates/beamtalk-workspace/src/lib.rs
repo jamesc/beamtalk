@@ -40,6 +40,10 @@ pub mod test_cwd;
 #[doc(hidden)]
 pub mod test_argv;
 
+/// The edits of a running workspace that are in no file yet, read from its
+/// change log on disk.
+pub mod unsaved_edits;
+
 /// Returns the Cargo workspace root for the calling crate: two levels up from
 /// [`CARGO_MANIFEST_DIR`](std::env::var), which cargo sets to the manifest
 /// directory of the crate being compiled or tested.
@@ -475,6 +479,20 @@ pub fn workspaces_with_cookie_in(workspaces_root: &Path, cookie: &str) -> Vec<St
         .collect();
     ids.sort();
     ids
+}
+
+/// The id of the workspace under `workspaces_root` that owns `cookie`; `None`
+/// when no local one does.
+///
+/// More than one owns it only for a copied workspace directory: then the one
+/// whose port file names `port`, else the first by id.
+#[must_use]
+pub fn workspace_with_cookie_in(workspaces_root: &Path, cookie: &str, port: u16) -> Option<String> {
+    let mut owners = workspaces_with_cookie_in(workspaces_root, cookie);
+    let on_port = owners.iter().position(
+        |id| matches!(read_port_file_under(workspaces_root, id), Ok(Some((p, _))) if p == port),
+    );
+    (!owners.is_empty()).then(|| owners.swap_remove(on_port.unwrap_or(0)))
 }
 
 /// What `beamtalk workspace start --format json` reports: where the started
