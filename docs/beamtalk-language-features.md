@@ -2957,6 +2957,8 @@ typed Actor subclass: BankAccount
 
 `@expect type` suppresses all type-related warnings on the next expression, including type mismatches, does-not-understand hints, and Dynamic inference warnings. `@expect all` also works as a broader suppression.
 
+A directive that matches nothing is reported as stale. The exception is a file checked without the types of Erlang functions, as `lint`, `check` and `build` check a `.bt` file outside any package: there a `type`, `dnu` or `all` directive (and the other categories that rest on inferred types) is never called stale, because the finding it suppresses may need those types. Likewise a directive that lists several categories is stale only when every one of them was checked: `build` does not judge `@expect dead_assignment, dnu` around a block, since only `lint` looks for that dead assignment.
+
 A directive is not an expression. Write it on a line of its own, before the expression it applies to: `@expect type nil` on one line, or `x := @expect type`, is a compile error.
 
 ---
@@ -10558,7 +10560,7 @@ anything                    // any diagnostic suppressed (discouraged — use a 
 (Erlang some_module) someCall   // suppresses both categories on this one expression
 ```
 
-**Combined form (BT-3387):** A single `@expect` can list more than one category, separated by commas, to suppress every listed category on the same following expression or declaration — useful when one expression genuinely triggers two independent diagnostics at once (e.g. an FFI call to an unknown module — outside the known-OTP list, the `beamtalk_*` modules, and the package's own dependency/native modules — whose return type is also inferred as `Dynamic`). The directive is only reported stale if *none* of its listed categories match a real diagnostic; if at least one does, the directive is satisfied even though another listed category turned out unnecessary.
+**Combined form (BT-3387):** A single `@expect` can list more than one category, separated by commas, to suppress every listed category on the same following expression or declaration — useful when one expression genuinely triggers two independent diagnostics at once (e.g. an FFI call to an unknown module — outside the known-OTP list, the `beamtalk_*` modules, and the package's own dependency/native modules — whose return type is also inferred as `Dynamic`). The directive is only reported stale if *none* of its listed categories match a real diagnostic and the run checked every one of them; if at least one does, the directive is satisfied even though another listed category turned out unnecessary.
 
 **Suppression categories:**
 

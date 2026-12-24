@@ -127,6 +127,7 @@ pub fn finalize_with_context(
             overrides: &ctx.diagnostics_overrides,
             validate_lint_pass_expects,
             unresolved_ffi_checked: analysis.unresolved_ffi_checked,
+            native_types_read: ctx.native_type_registry.is_some(),
             source: Some(source),
             pre_checks: PreChecks {
                 file_stem: ctx.source_file_stem.as_deref(),
