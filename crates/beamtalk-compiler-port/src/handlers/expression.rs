@@ -256,8 +256,11 @@ fn compile_expression_request(
     // the prompt — belongs to no file's project, so it always analyses under
     // the legacy scope, even if the request names a `source_path` (BT-4322,
     // BT-4325). Only file-backed requests (`compile`, `compile_method`,
-    // `diagnostics` with a path) take a project scope.
-    let scope = RequestScope::for_source(None, None).in_workspace(request);
+    // `diagnostics` with a path) take a project scope. The workspace project's
+    // `type` aliases and Erlang modules are known to it (BT-7053).
+    let scope = RequestScope::for_source(None, None)
+        .in_workspace(request)
+        .of_typed_text();
     let package = match request_package(request, &scope, SourceExtent::Part) {
         Ok(package) => package,
         Err(resp) => return resp,

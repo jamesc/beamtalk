@@ -39,6 +39,7 @@ defmodule BtAttachWeb.NextLive do
   alias BtAttachWeb.Live.RequestContext
   alias BtAttachWeb.Live.SystemBrowser
   alias BtAttachWeb.Live.TestRunner
+  alias BtAttachWeb.Live.Warnings
   alias BtAttachWeb.Live.WorkspaceSession
 
   # How long a burst of class loads is collected before the page is read again.
@@ -494,7 +495,7 @@ defmodule BtAttachWeb.NextLive do
       value: with({:ok, value} <- result, do: value, else: (_ -> nil)),
       error: with({:error, error} <- result, do: error, else: (_ -> nil)),
       output: if(is_binary(output) and output != "", do: output),
-      warnings: Enum.filter(List.wrap(warnings), &is_binary/1)
+      warnings: Warnings.block(warnings)
     }
 
     socket =
@@ -880,7 +881,7 @@ defmodule BtAttachWeb.NextLive do
       <span :if={@outcome[:output]} class="out">{@outcome.output}</span>
       <span :if={@outcome[:value]} class="value">{@outcome.value}</span>
       <span :if={@outcome[:error]} class="bad">{@outcome.error}</span>
-      <span :for={warning <- @outcome[:warnings] || []} class="amber">{warning}</span>
+      <span :if={@outcome[:warnings]} class="amber">{@outcome.warnings}</span>
     </div>
     """
   end

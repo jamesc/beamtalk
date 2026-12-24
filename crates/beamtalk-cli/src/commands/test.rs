@@ -45,6 +45,7 @@ mod execution;
 mod fixture_cache;
 mod junit;
 mod property;
+pub(crate) use execution::load_modules_fragment;
 use execution::{TestResults, execute_tests};
 use fixture_cache::{FixtureSources, spelled_from_cwd};
 pub use property::{PropertyFlags, PropertyRun};
@@ -566,7 +567,7 @@ fn canonical_path(p: &Utf8Path) -> Utf8PathBuf {
 /// All map keys in `pkg_class_indexes` and `pkg_root_to_name` are canonicalized at
 /// build time, so every lookup into those maps must go through this function to
 /// guarantee path-shape consistency (relative vs absolute, symlinked paths).
-fn canonical_package_root(path: &Utf8Path) -> Option<Utf8PathBuf> {
+pub(crate) fn canonical_package_root(path: &Utf8Path) -> Option<Utf8PathBuf> {
     find_package_root(path).map(|r| canonical_path(&r))
 }
 
@@ -1793,7 +1794,6 @@ fn build_packages(env: &Env, pipeline: &mut TestPipeline) -> Result<()> {
         .zip(&mut pipeline.package_inputs)
     {
         let pkg_layout = BuildLayout::new(pkg_root);
-        let ebin_dir = pkg_layout.ebin_dir();
         super::human_line(
             pipeline.format,
             &format!("Building package '{}'...", pkg.name),
@@ -1828,26 +1828,10 @@ fn build_packages(env: &Env, pipeline: &mut TestPipeline) -> Result<()> {
                 pkg.name
             )
         })?;
-        let modules = collect_beam_module_names(&ebin_dir)?;
-        debug!(count = modules.len(), "Discovered package modules");
-        pipeline.package_modules.extend(modules);
-
-        // Use BeamEnvironment for unified code path and OTP app collection.
-        // The environment includes package ebin, dep ebins, native ebin, rebar3 ebins.
-        let beam_env =
-            super::beam_environment::BeamEnvironment::from_layout(&pkg_layout, pkg_root)?;
-
-        // ADR 0070: Discover dep modules for on_load class registration.
-        // Only BT dependency ebins need explicit module loading — native and
-        // rebar3 ebins contain plain Erlang modules that load on demand.
-        for dep_ebin in super::deps::collect_dep_ebin_paths(&pkg_layout) {
-            if let Ok(dep_modules) = collect_beam_module_names(&dep_ebin) {
-                pipeline.package_modules.extend(dep_modules);
-            }
-        }
-
-        pipeline.package_ebin_dirs.extend(beam_env.code_paths);
-        for name in beam_env.otp_apps {
+        let built = BuiltPackage::read(pkg_root)?;
+        pipeline.package_modules.extend(built.modules);
+        pipeline.package_ebin_dirs.extend(built.code_paths);
+        for name in built.otp_apps {
             if !pipeline.hex_dep_names.contains(&name) {
                 pipeline.hex_dep_names.push(name);
             }
@@ -1907,6 +1891,45 @@ fn build_packages(env: &Env, pipeline: &mut TestPipeline) -> Result<()> {
     }
 
     Ok(())
+}
+
+/// What a node needs to run code of a package that has been built.
+pub(crate) struct BuiltPackage {
+    /// The modules of the package, then of its Beamtalk dependencies, to load
+    /// so that their classes register.
+    pub(crate) modules: Vec<String>,
+    /// Every ebin directory of the build.
+    pub(crate) code_paths: Vec<Utf8PathBuf>,
+    /// OTP applications of the hex dependencies, to start.
+    pub(crate) otp_apps: Vec<String>,
+}
+
+impl BuiltPackage {
+    pub(crate) fn read(pkg_root: &Utf8Path) -> Result<Self> {
+        let pkg_layout = BuildLayout::new(pkg_root);
+        let mut modules = collect_beam_module_names(&pkg_layout.ebin_dir())?;
+        debug!(count = modules.len(), "Discovered package modules");
+
+        // Use BeamEnvironment for unified code path and OTP app collection.
+        // The environment includes package ebin, dep ebins, native ebin, rebar3 ebins.
+        let beam_env =
+            super::beam_environment::BeamEnvironment::from_layout(&pkg_layout, pkg_root)?;
+
+        // ADR 0070: Discover dep modules for on_load class registration.
+        // Only BT dependency ebins need explicit module loading — native and
+        // rebar3 ebins contain plain Erlang modules that load on demand.
+        for dep_ebin in super::deps::collect_dep_ebin_paths(&pkg_layout) {
+            if let Ok(dep_modules) = collect_beam_module_names(&dep_ebin) {
+                modules.extend(dep_modules);
+            }
+        }
+
+        Ok(Self {
+            modules,
+            code_paths: beam_env.code_paths,
+            otp_apps: beam_env.otp_apps,
+        })
+    }
 }
 
 /// Compile native Erlang test helpers from `native/test/` via erlc.

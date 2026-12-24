@@ -27,6 +27,7 @@ beamtalk deps outdated      # List registry dependencies with a newer release (-
 # Development
 beamtalk repl               # Interactive REPL (connects to workspace)
 beamtalk test               # Run test suite
+beamtalk test-docs --doc-comments src  # Run the /// examples
 
 # Type coverage (ADR 0077)
 beamtalk type-coverage              # Per-class coverage report
@@ -160,6 +161,10 @@ Beamtalk uses content-hash-based change detection to avoid redundant work (BT-31
 - **Orphan detection** — `.beam` files with no corresponding `.bt` source are reported as warnings (the source may have been deleted or renamed).
 - **`--warnings-as-errors` with cached diagnostics** — `build --warnings-as-errors` judges replayed cached diagnostics against the current run's options (BT-5045). A second `build --warnings-as-errors` after a plain `build` of the same sources fails on warnings, even though the files were not recompiled.
 - **Test fixtures (BT-6869)** — `beamtalk test` keeps the compiled `test/fixtures/*.bt` in `_build/dev/test_fixtures/ebin/` and decides with the same hashes, consulted signatures and provenance stamp which of them to compile again. Every run still loads all fixtures, so a test can find one by its name at run time. Outside a package (as in the repository's `stdlib/test`), the `_build/` is made next to the `fixtures/` directory. A run copies the compiled fixtures before it starts, so two runs in one checkout don't affect each other. With `BEAMTALK_NO_BUILD_LOCK=1` no fixture is kept, and every run compiles all of them.
+
+### Running `///` Examples
+
+`beamtalk test-docs --doc-comments src` runs the ` ```beamtalk ` blocks of the `///` comments in every `.bt` file below `src`. A block with a `// =>` line is an example: it runs in a session of its own and each `// =>` is compared with what the REPL prints (`_` matches anything, and a second `//` adds a note). In a package (a `beamtalk.toml` above the file) the package and its dependencies are built first, as for `beamtalk test`, so examples use their classes without loading anything. To leave a block out, put `/// <!-- btskip: reason -->` on the line before its fence.
 
 ### Diagnostic Summary (BT-2014)
 

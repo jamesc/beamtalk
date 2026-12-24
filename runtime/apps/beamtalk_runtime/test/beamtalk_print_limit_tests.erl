@@ -78,6 +78,12 @@ print_limit_test_() ->
                 {"a cut text agrees with the whole one, at every length", fun() ->
                     [assert_cuts(Term) || Term <- terms()]
                 end},
+                {"a Result with no room left answers its label alone", fun() ->
+                    ?assertEqual(
+                        <<"Result ok: ">>,
+                        beamtalk_primitive:print_string(result(true, holder(1)), 3)
+                    )
+                end},
                 {"the cap cuts a value nested in a collection where it did", fun() ->
                     %% The first item fits, the second is cut by the holder's cap.
                     Item = holder([string(lists:duplicate(100, $x)) || _ <- lists:seq(1, 60)]),

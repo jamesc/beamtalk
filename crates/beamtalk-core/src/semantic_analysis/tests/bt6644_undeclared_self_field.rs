@@ -113,6 +113,19 @@ fn field_added_by_field_at_put_is_not_reported() {
     assert!(hits.is_empty(), "{hits:?}");
 }
 
+/// BT-6731: a field that only code outside the class adds, with
+/// `obj fieldAt: #extra put: 1`, is still reported (a documented limit): the
+/// class does not say that it has one.
+#[test]
+fn field_added_only_from_outside_the_class_is_still_reported() {
+    let hits = unknown_fields(
+        "Object subclass: Client\n  fill: obj :: Dyn => obj fieldAt: #extra put: 1\n\n\
+         Actor subclass: Dyn\n  state: n :: Integer = 0\n  extra => self.extra",
+    );
+    assert_eq!(hits.len(), 1, "{hits:?}");
+    assert_eq!(hits[0].0, "unknown field `extra` on `Dyn`");
+}
+
 #[test]
 fn self_rebinding_block_in_value_method_keeps_the_slot_error() {
     // `[:self | …]` rebinds `self`, so the undeclared-field check skips it and
