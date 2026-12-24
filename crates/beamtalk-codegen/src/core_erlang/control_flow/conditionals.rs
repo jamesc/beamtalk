@@ -43,7 +43,7 @@
 //! [`SoloBoolean`] (BT-4189).
 //!
 //! (BT-5590: when the condition is provably Boolean — see
-//! `CoreErlangGenerator::condition_is_provably_boolean` — the `case` has no
+//! `CoreErlangGenerator::case_condition_is_boolean` — the `case` has no
 //! `_CondNoMatch` clause: the second clause is the catch-all `<_>`.)
 //!
 //! The trailing wildcard clause is unreachable at runtime — `flag`
