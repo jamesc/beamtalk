@@ -42,10 +42,11 @@ pub fn next_msg_id() -> String {
 /// the connection dropped and must be sent at most once. Pinned to the `access`
 /// column of the shared op-table fixture by
 /// `read_only_ops_match_the_op_table_access_class`.
-pub const READ_ONLY_OPS: [&str; 41] = [
+pub const READ_ONLY_OPS: [&str; 42] = [
     "complete",
     "hover",
     "diagnostics",
+    "statements",
     "show-codegen",
     "erlang-help",
     "erlang-complete",

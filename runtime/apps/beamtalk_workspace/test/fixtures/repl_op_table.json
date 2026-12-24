@@ -6,6 +6,7 @@
   {"access":"read","capability":"always","handler":"beamtalk_repl_ops_dev","op":"complete","optional":["cursor"],"params":["code"]},
   {"access":"read","capability":"always","handler":"beamtalk_repl_ops_dev","op":"hover","optional":["before","suffix","class","side"],"params":["code"]},
   {"access":"read","capability":"compiler","handler":"beamtalk_repl_ops_dev","op":"diagnostics","optional":["mode","source_path"],"params":["code"]},
+  {"access":"read","capability":"compiler","handler":"beamtalk_repl_ops_dev","op":"statements","optional":[],"params":["code"]},
   {"access":"read","capability":"compiler","handler":"beamtalk_repl_ops_dev","op":"show-codegen","optional":["code","class","selector"],"params":[]},
   {"access":"read","capability":"always","handler":"beamtalk_repl_ops_dev","op":"erlang-help","optional":["function"],"params":["module"]},
   {"access":"read","capability":"always","handler":"beamtalk_repl_ops_dev","op":"erlang-complete","optional":["prefix","module"],"params":[]},

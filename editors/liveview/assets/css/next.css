@@ -116,7 +116,61 @@ kbd { font: inherit; font-size: 12px; opacity: .8; }
 .list { overflow-y: auto; padding: 16px 10px; background: var(--side); border-right: 1px solid var(--line); }
 .page { overflow-y: auto; padding: 24px 30px 48px; }
 .in { max-width: 880px; margin: 0 auto; }
-.run { grid-column: 1 / -1; padding: 8px 20px; border-top: 1px solid var(--line); background: var(--lift); }
+
+/* The Workspace panel: at the right of every view, or below it in a narrow window */
+.body { grid-template: minmax(0, 1fr) / 260px minmax(0, 1fr) var(--work, 420px); }
+.body.changes { grid-template-columns: minmax(0, 1fr) var(--work, 420px); }
+.body.work-folded { --work: 44px; }
+.work { grid-column: -2 / -1; min-width: 0; min-height: 0; display: flex; flex-direction: column; background: var(--side); border-left: 1px solid var(--line); }
+.work-bar { flex: none; display: flex; align-items: center; gap: 4px 12px; min-height: 32px; padding: 0 10px 0 12px; }
+.work-bar .last { flex: 1; min-width: 0; color: var(--mute); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; display: none; }
+.work.folded .work-bar { flex: 1; flex-direction: column; justify-content: flex-start; padding: 10px 0; }
+.work.folded .fold { writing-mode: vertical-rl; }
+.work-in { flex: 1; min-height: 0; display: flex; flex-direction: column; }
+.work-in[hidden] { display: none; }
+.work-log { flex: 1; min-height: 0; overflow-y: auto; padding: 0 10px 8px; display: flex; flex-direction: column; gap: 6px; }
+.work-log > :first-child { margin-top: auto; }
+.work-log .bt-code, .work-log .given { line-height: 20px; }
+.work-log .ln { min-height: 20px; }
+.entry-code { display: flex; gap: 4px; align-items: start; padding: 1px 2px 1px 8px; border-radius: 6px; background: var(--pick); }
+.ran { flex: 1; min-width: 0; }
+.icon { flex: none; width: 24px; height: 24px; border-radius: 6px; display: inline-flex; align-items: center; justify-content: center; color: var(--mute); }
+.icon:hover { color: var(--ink); background: var(--pick); }
+.entry-code .again { height: 20px; }
+/* A finger needs more room than these show. */
+.work .icon, .round { position: relative; }
+.work .icon::after, .round::after { content: ""; position: absolute; inset: -5px; }
+.entry-code .again:hover { background: var(--side); }
+@media (hover: hover) {
+  .entry-code .again { opacity: 0; }
+  .entry:hover .again, .again:focus-visible { opacity: 1; }
+}
+.entry .given, .entry .note { margin: 0; padding: 0 8px; }
+.entry .ran .note { padding: 0; }
+.given { white-space: pre-wrap; overflow-wrap: anywhere; max-height: 320px; overflow-y: auto; }
+.entry .link { display: inline; min-height: 0; }
+/* Most runs are over before this would show. */
+.entry .now { animation: later .4s step-end; }
+@keyframes later { from { visibility: hidden; } }
+
+/* The box code is written in, with its one button on the last line. */
+.work-form { flex: none; padding: 0 10px 10px; }
+.work-form .cm-wrap { display: flex; align-items: end; border: 1px solid var(--edge); border-radius: 10px; }
+.work-form .cm-wrap:has(.cm-focused) { border-color: var(--amberink); }
+.work-form .cm-host { flex: 1; min-width: 0; }
+.work .work-form .cm-content { min-height: 0; padding: 5px 0; }
+.work .work-form .cm-line { --pad: 8px; }
+.work .work-form .cm-activeLine { background: none; }
+.work .cm-placeholder { text-indent: 0; }
+.work-form .cm-scroller { max-height: 45vh; overflow-y: auto; }
+.work-do { flex: none; padding: 4px; }
+.round {
+  width: 25px; height: 25px; border-radius: 50%; display: inline-flex; align-items: center; justify-content: center;
+  background: var(--amber); color: var(--onamber);
+}
+.round:hover { filter: brightness(.95); }
+.round.stop { background: var(--ink); color: var(--bg); }
+.work-form .cm-wrap:has(.cm-placeholder) .round:not(.stop) { background: var(--pick); color: var(--mute); }
 
 /* The list on the left */
 .list .group { padding-top: 14px; }
@@ -206,7 +260,7 @@ kbd { font: inherit; font-size: 12px; opacity: .8; }
 .cm-wrap .cm-editor.cm-focused { outline: none; }
 .cm-wrap .cm-scroller { font-family: var(--mono); font-size: 12.5px; line-height: 23px; font-variant-ligatures: none; }
 .cm-wrap .cm-content { padding: 10px 0; caret-color: var(--ink); min-height: 92px; }
-.cm-wrap .cm-line { padding: 0 12px 0 calc(12px + (var(--i, 0) + 4) * 1ch); text-indent: calc((var(--i, 0) + 4) * -1ch); }
+.cm-wrap .cm-line { padding: 0 var(--pad, 12px) 0 calc(var(--pad, 12px) + (var(--i, 0) + 4) * 1ch); text-indent: calc((var(--i, 0) + 4) * -1ch); }
 .cm-wrap .cm-cursor { border-left-color: var(--ink); }
 .cm-wrap .cm-activeLine { background: color-mix(in srgb, var(--ink) 4%, transparent); }
 .cm-editor .cm-goto-link { text-decoration: underline; cursor: pointer; }
@@ -227,7 +281,7 @@ a.slot:hover { background: var(--side); }
 .log { margin-top: 14px; padding: 12px 0; border-top: 1px solid var(--line); white-space: pre-wrap; overflow-wrap: anywhere; }
 .outcome { display: flex; flex-wrap: wrap; gap: 0 16px; padding: 8px 0; max-height: 30vh; overflow-y: auto; }
 .outcome > * { white-space: pre-wrap; overflow-wrap: anywhere; min-width: 0; }
-.outcome .out { flex-basis: 100%; }
+.outcome .out, .outcome .amber { flex-basis: 100%; }
 
 /* Changes */
 .change { border-top: 1px solid var(--line); padding: 4px 0 10px; }
@@ -262,7 +316,15 @@ a.slot:hover { background: var(--side); }
   .phone { display: inline-flex; order: 2; }
   .find kbd { display: none; }
   .bar .old { margin-left: 0; }
-  .body { grid-template-columns: minmax(0, 1fr); }
+  .body, .body.changes { grid-template: minmax(0, 1fr) auto / minmax(0, 1fr); }
+  .work { grid-column: 1 / -1; height: 45dvh; border-left: 0; border-top: 1px solid var(--edge); }
+  .work.folded { height: auto; }
+  .work.folded .work-bar { flex-direction: row; padding: 0 12px; }
+  .work-bar { min-height: 40px; }
+  .work .icon::after, .round::after { inset: -10px; }
+  .work.folded .fold { writing-mode: horizontal-tb; }
+  .work-bar .last { display: block; }
+  .work-form .cm-scroller { max-height: 20dvh; font-size: 16px; }
   .list { display: none; border-right: 0; }
   .list-open .list { display: block; }
   .list-open .page { display: none; }

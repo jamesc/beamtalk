@@ -1018,6 +1018,7 @@ server_api_test_() ->
         {"find_all_sends_in_source/1", fun api_find_all_sends/0},
         {"find_names_in_source/2", fun api_find_names/0},
         {"find_names_in_source/2 gives up after its timeout", fun api_find_names_timeout/0},
+        {"statement_texts/2", fun api_statement_texts/0},
         {"find_field_readers_in_source/2", fun api_find_field_readers/0},
         {"find_field_writers_in_source/2", fun api_find_field_writers/0},
         {"find_ffi_sites_in_source/4", fun api_find_ffi_sites/0},
@@ -1178,6 +1179,12 @@ api_find_names_timeout() ->
     after
         ok = sys:resume(beamtalk_compiler_server)
     end.
+
+api_statement_texts() ->
+    ?assertEqual(
+        {ok, [<<"a := 1">>, <<"a + 1">>]},
+        beamtalk_compiler_server:statement_texts(<<"a := 1\na + 1">>, 5000)
+    ).
 
 api_find_field_readers() ->
     {ok, Lines} =

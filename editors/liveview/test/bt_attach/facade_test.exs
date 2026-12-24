@@ -125,6 +125,8 @@ defmodule BtAttach.FacadeTest do
     def hover(pid, code, context),
       do: record({:hover, pid, code, context}) && {:ok, "== Integer < Number =="}
 
+    def statements(pid, code), do: record({:statements, pid, code}) && {:ok, [code]}
+
     # BT-2556: parse-only diagnostics for the CodeMirror editors. BT-2569: `mode`
     # selects the parse grammar ("expression" | "method").
     def diagnostics(pid, code, mode),
@@ -748,6 +750,13 @@ defmodule BtAttach.FacadeTest do
       assert Facade.dispatch(:hover, %{session_pid: self(), code: "Integer"}, observer) ==
                {:ok, "== Integer < Number =="}
     end
+  end
+
+  test "statements routes to the client, for the Observer too (BT-7041)" do
+    assert Facade.capability(:statements) == :read
+    assert Facade.dispatch(:statements, %{session_pid: self(), code: "1"}) == {:ok, ["1"]}
+    assert {:statements, self(), "1"} in RecordingClient.calls()
+    assert Facade.dispatch(:statements, %{session_pid: self()}) == {:error, :invalid_params}
   end
 
   describe "parse-only diagnostics (BT-2556)" do

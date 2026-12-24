@@ -1494,6 +1494,27 @@ defmodule BtAttach.WorkspaceRpcTest do
       assert Workspace.change_history() == {:error, {:unexpected_reply, :odd}}
     end
 
+    test "statements/2 gives the parts of a text, or says why not" do
+      mock_rpc(
+        decode_asserting(
+          fn request -> assert request == %{"op" => "statements", "code" => "a\nb"} end,
+          {:value, %{"statements" => ["a", "b"]}}
+        )
+      )
+
+      assert Workspace.statements(self(), "a\nb") == {:ok, ["a", "b"]}
+
+      for {reply, answer} <- [
+            {{:error, :unknown_op}, {:error, :unknown_op}},
+            {{:badrpc, :nodedown}, {:error, {:unreachable, :nodedown}}},
+            {{:value, %{"statements" => []}},
+             {:error, {:unexpected_reply, {:value, %{"statements" => []}}}}}
+          ] do
+        mock_rpc(decode_ok({:beamtalk_repl_ops, :request}, reply))
+        assert Workspace.statements(self(), "a") == answer
+      end
+    end
+
     test "reload_findings/0 dispatches `reload-findings` and normalizes each finding + its sites" do
       finding = %{
         "owner" => "Greeter",

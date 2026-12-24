@@ -55,6 +55,21 @@ import { backendLint, lintQuery, refreshLint } from "./cm_lint"
 import { gotoDefinition, gotoQuery } from "./cm_goto"
 import { wrapUnderIndent } from "./cm_wrap"
 
+// A browser can refuse storage, or have no room: the text is then only on the page.
+function readUnsent(key) {
+  try {
+    return window.sessionStorage.getItem(key)
+  } catch {
+    return null
+  }
+}
+
+function writeUnsent(key, text) {
+  try {
+    window.sessionStorage.setItem(key, text)
+  } catch {}
+}
+
 export const CmEditor = {
   mounted() {
     this.field = this.el.querySelector("textarea")
@@ -117,7 +132,26 @@ export const CmEditor = {
     if (!readOnly) extensions.push(highlightActiveLine())
     if (this.el.dataset.wrap === "true") extensions.push(wrapUnderIndent())
     if (placeholderText) extensions.push(placeholderExt(placeholderText))
+    if (this.el.dataset.label) {
+      extensions.push(EditorView.contentAttributes.of({ "aria-label": this.el.dataset.label }))
+    }
     if (this.inlineResults) extensions.push(inlineResultsField)
+    // The Workspace panel of /next (BT-7041): ⌘/Ctrl-Enter runs. Bound here and
+    // ahead of the default keymap, which would put a blank line in instead.
+    if (this.el.dataset.run === "true") {
+      const run = () => (this.el.closest("form").requestSubmit(), true)
+      extensions.unshift(keymap.of([{ key: "Mod-Enter", run }]))
+      // What is not run yet is still there after the page is loaded again.
+      this.unsent = `unsent:${this.el.id}`
+      this.field.value = readUnsent(this.unsent) || this.field.value
+      this.handleEvent("work_set", ({ text }) => {
+        this.view.dispatch({
+          changes: { from: 0, to: this.view.state.doc.length, insert: text },
+          selection: { anchor: text.length },
+        })
+        this.view.focus()
+      })
+    }
     // Backend-driven autocomplete (BT-2544): candidates come from the live image
     // via the `complete` LiveView event. Read-only editors never complete.
     if (autocomplete && !readOnly) {
@@ -196,6 +230,7 @@ export const CmEditor = {
   // change tracking (phx-change / phx-debounce) and form submit see it.
   syncField(update) {
     this.field.value = update.state.doc.toString()
+    if (this.unsent) writeUnsent(this.unsent, this.field.value)
     this.field.dispatchEvent(new Event("input", { bubbles: true }))
   },
 

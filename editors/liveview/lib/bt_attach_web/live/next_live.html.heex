@@ -42,7 +42,7 @@
     </button>
   </div>
 
-  <div class={["body", @view, @list_open && "list-open"]}>
+  <div class={["body", @view, @list_open && "list-open", !@work_open && "work-folded"]}>
     <nav :if={@view == :code} class="list" aria-label="Classes">
       <.filter
         id="class-filter"
@@ -407,7 +407,7 @@
           <p :if={@names == [] and @actors == [] and @objects_error == nil} class="mute">
             Nothing of yours is running.
             <span :if={@role == :owner}>
-              Make something in the line below, for example <code>c := Set new</code>. A name keeps it here.
+              Make something in the workspace, for example <code>c := Set new</code>. A name keeps it here.
             </span>
           </p>
           <p :if={@names != [] or @actors != []} class="mute">
@@ -788,23 +788,14 @@
       </div>
     </main>
 
-    <footer :if={@view != :changes and @attached and @role == :owner} class="run">
-      <.outcome :if={@run} outcome={@run} />
-      <form phx-submit="print" class="line" id="print-form">
-        <label class="sr" for="print-in">Beamtalk to run</label>
-        <input
-          id="print-in"
-          name="code"
-          class="field mono"
-          autocomplete="off"
-          autocapitalize="off"
-          spellcheck="false"
-          placeholder="3 + 4"
-        />
-        <button :if={@running == nil} type="submit" class="btn">Print it</button>
-        <button :if={@running != nil} type="button" class="btn" phx-click="stop">Stop</button>
-      </form>
-    </footer>
+    <Work.panel
+      :if={@attached and @role == :owner}
+      entries={@entries}
+      dropped={@entries_dropped}
+      open={@work_open}
+      running={@running}
+      pending={@pending}
+    />
   </div>
 
   <div :if={@finding} class="over" phx-window-keydown="find_close" phx-key="escape">

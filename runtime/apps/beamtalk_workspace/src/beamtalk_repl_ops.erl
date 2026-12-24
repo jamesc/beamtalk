@@ -62,7 +62,7 @@ leak compiler/runtime internals.
 | children | `{children, #{<<"children">> => [Row], <<"truncated">> => boolean()}}` | `children` |
 | inspect | `{inspect, map() \| binary()}` | `inspect` |
 | status | `{status, ok}` | `kill`, `interrupt`, `close`, `shutdown` |
-| value | `{value, JsonValue}` | `nav-query`, `nav-symbols`, `export-traces`, `list-tests`, `reload-findings` |
+| value | `{value, JsonValue}` | `nav-query`, `nav-symbols`, `export-traces`, `list-tests`, `reload-findings`, `statements` |
 | loaded | `{loaded, [LoadedClass], Warnings}` | `load-source` |
 | load_project | `{load_project, Classes, Errors, Summary, Warnings}` | `load-project` |
 | sessions | `{sessions, [SessionMeta]}` (`SessionMeta` = `#{id, connections}`) | `sessions` |
