@@ -46,7 +46,12 @@ This is the counterpart of `beamtalk_default_method`, which watches for a class
     %% (`beamtalk_collection:to_list/1`): only what iterates it.
     {interval_walk, 'Integer', instance, 'runToBy:step:do:'},
     {interval_walk, 'Number', instance, 'runToBy:step:do:'},
-    {interval_walk, 'Interval', instance, 'do:'}
+    {interval_walk, 'Interval', instance, 'do:'},
+    %% The same for a Set and a Bag (BT-6656).
+    {set_walk, 'Set', instance, 'do:'},
+    {bag_walk, 'Bag', instance, 'do:'},
+    {bag_walk, 'Dictionary', instance, 'doWithKey:'},
+    {bag_walk, 'Integer', instance, 'timesRepeat:'}
 ]).
 
 -doc "Whether a method the lowering `Family` stands in for has been replaced on this node.".

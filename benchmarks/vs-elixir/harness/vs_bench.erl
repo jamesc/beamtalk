@@ -146,6 +146,10 @@ rows() ->
             'selectWriting:list:', list100, [{enum_filter_counting, list100}]},
         {"6h", alloc, "Dictionary collect: writing an outer local, 100 entries / Enum.reduce", 5000,
             'dictCollectWriting:d:', dict100, [{map_collect_counting, dict100}]},
+        {"6i", alloc, "do: summing a Set of 100 / Enum.reduce over a MapSet", 5000, 'setSum:set:', set100,
+            [{enum_reduce_sum, set100}]},
+        {"6j", alloc, "do: summing a Bag of 100 (50 distinct) / Enum.reduce over the counts", 5000,
+            'bagSum:bag:', bag100, [{counts_reduce_sum, bag100}]},
         {"7a", machinery, "actor sync read: c count / GenServer.call", 20000, 'actorCall:c:',
             bt_counter, [{gen_call, ex_counter}]},
         {"7b", machinery, "actor state update: c increment / GenServer.call", 20000,
@@ -189,6 +193,9 @@ rows() ->
         ]},
         {"11r", alloc, "[i <= 100] whileTrue: summing / recursive sum", 5000, 'sumWhile:', none, [
             {sum_recursive, none}, {sum_reduce_range, none}
+        ]},
+        {"11s", alloc, "(1 to: 100) do:, no assignment / Enum.each", 5000, 'intervalDoNoAssign:', none, [
+            {each_range, none}
         ]},
         {"11b", dispatch, "a + 1, a :: Integer / a + 1", 200000, 'add:a:', int, [{add, int}]},
         {"11c", dispatch, "a + 1, a untyped / a + 1", 200000, 'addUntyped:a:', int, [{add, int}]},
@@ -296,6 +303,8 @@ fixtures() ->
         super_sub => {Bt(superSub), ?EX:super_sub()},
         adder => {Bt(adder), ?EX:adder()},
         list100 => {Bt(list100), ?EX:list100()},
+        set100 => {Bt(set100), ?EX:set100()},
+        bag100 => {Bt(bag100), ?EX:bag100()},
         dict => {Bt(dict), ?EX:dict()},
         dict100 => {Bt(dict100), ?EX:dict100()},
         string => {Bt(string), ?EX:string()},
@@ -683,6 +692,8 @@ compiles_to("6e") -> "is_list guard, lists:foldl(fun); + with coercion try";
 compiles_to("6f") -> "is_list guard, lists:foldl(fun) carrying {AccList, Count}; the fold result is reversed";
 compiles_to("6g") -> "as 6f, the item or nothing added per call";
 compiles_to("6h") -> "is_list guard, keyed_foldl/5: maps:to_list pairs, the same fold fun, one {K, Item} recorded per call; maps:from_list";
+compiles_to("6i") -> "lists:foldl as 6b over beamtalk_collection:to_list/1, the stored elements as they are (BT-6656; until then posted one by one through the mailbox by `Set>>do:`)";
+compiles_to("6j") -> "as 6i, the list built from the counts";
 compiles_to("7a") -> "send(C, count, []) -> beamtalk_actor:sync_send, gen_server:call + telemetry/trace/ctx hooks both sides";
 compiles_to("7b") -> "as 7a";
 compiles_to("7c") -> "beamtalk_message_dispatch:cast -> gen_server:cast + the same hooks";
@@ -702,6 +713,7 @@ compiles_to("10e") -> "is_list guard, iolist_to_binary([binary_to_list(S), binar
 compiles_to("11a") -> "letrec loop; + with is_number guard and coercion try";
 compiles_to("11q") -> "as 11a, no Interval: letrec loop over the integer bounds behind one persistent_term read (Interval>>do: / Integer>>to: not replaced); a refused bound or a replaced method runs a second loop over the list of the Interval sent for (BT-6689; until then Interval, to_list, foldl closure)";
 compiles_to("11r") -> "letrec loop, sum and i threaded as loop arguments";
+compiles_to("11s") -> "`Interval>>do:` -> Number>>runToBy:step:do:, a letrec loop with guarded BIFs and an is_function-guarded apply per element (BT-6656; until then a dispatched recursion per element)";
 compiles_to("11b") -> "erlang:'+'(A, 1)";
 compiles_to("11c") -> "is_number guard, erlang:'+'";
 compiles_to("11d") -> "send(Bool, 'ifTrue:ifFalse:', [fun, fun]) -> True:dispatch/3";
