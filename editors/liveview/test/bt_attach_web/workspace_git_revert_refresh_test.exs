@@ -359,28 +359,31 @@ defmodule BtAttachWeb.WorkspaceGitRevertRefreshTest do
       {:ok, view, _html} = live(owner_conn(conn), "/")
       open_increment_tab(view)
 
-      # The workspace answers `answered` for the method when the push is read.
-      save_and_push = fn answered ->
-        StubWorkspaceClient.put_save_warnings(["Unused variable `n`"])
+      StubWorkspaceClient.put_save_warnings(["Unused variable `n`"])
+      # No period at the end of a statement, and two spaces instead of four.
+      StubWorkspaceClient.put_saved_source("increment =>\n  n := 1\n  self.value")
 
+      save = fn ->
         render_hook(view, "save_method", %{
           "tab" => "method:Counter:instance:increment",
           "class" => "Counter",
           "selector" => "increment",
-          "source" => "increment =>\n    n := 1\n    self.value"
+          "source" => "increment =>\n    n := 1.\n    self.value"
         })
-
-        StubWorkspaceClient.update_compiled_source("Counter", "increment", answered)
-        send(view.pid, :do_source_refresh)
-        render(view)
       end
 
-      html = save_and_push.("increment =>\n  n := 1\n  self.value")
+      save.()
+      send(view.pid, :do_source_refresh)
+      html = render(view)
       assert html =~ "Saved increment on Counter"
       assert html =~ "Warning: Unused variable `n`"
 
-      # Someone else's change came in with it.
-      html = save_and_push.("increment =>\n  n := 2\n  self.value")
+      # Someone else's change came in with it, here one that only adds a space.
+      save.()
+      other = "increment =>\n  n :=  1\n  self.value"
+      StubWorkspaceClient.update_compiled_source("Counter", "increment", other)
+      send(view.pid, :do_source_refresh)
+      html = render(view)
       refute html =~ "Saved increment on Counter"
       refute html =~ "Unused variable"
     end

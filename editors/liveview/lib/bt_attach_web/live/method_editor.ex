@@ -382,12 +382,12 @@ defmodule BtAttachWeb.Live.MethodEditor do
                RequestContext.build(socket)
              ) do
           {:ok, saved_class} ->
-            method_saved(socket, tab_id, source, selector, saved_class, nil)
+            method_saved(socket, tab_id, source, {saved_class, side, selector}, nil)
 
           # The method is live, but the compiler warns, or its ChangeLog entry was not
           # recorded, so `flush` will not write it (BT-5206).
           {:ok, saved_class, warnings} ->
-            method_saved(socket, tab_id, source, selector, saved_class, warnings)
+            method_saved(socket, tab_id, source, {saved_class, side, selector}, warnings)
 
           {:error, reason} ->
             # `reason` may be a facade RBAC denial (`:unauthorized`) for a
@@ -401,9 +401,17 @@ defmodule BtAttachWeb.Live.MethodEditor do
   # The patch is live + logged; refresh the change-history pane so the new entry is
   # visible (ChangeLog coherence). A successful compile also clears the active
   # tab's dirty dot and re-bases it on the compiled source.
-  defp method_saved(socket, tab_id, source, selector, saved_class, warnings) do
+  defp method_saved(socket, tab_id, source, {saved_class, side, selector}, warnings) do
+    # The refresh that follows is known by this text (`Refresh`'s `resync_active_tab/2`).
+    saved_source =
+      case method_source_info(socket, saved_class, side, selector) do
+        %{source: ""} -> source
+        %{source: answered} -> answered
+      end
+
     socket
     |> assign(
+      saved_source: saved_source,
       save_result: "Saved #{selector} on #{saved_class}",
       save_error: nil,
       flush_result: nil,

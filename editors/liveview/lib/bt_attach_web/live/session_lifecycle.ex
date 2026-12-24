@@ -208,6 +208,8 @@ defmodule BtAttachWeb.Live.SessionLifecycle do
       # BT-2588: one-shot flag `compile_clean/3` arms on a successful save and
       # `resync_active_tab/2` consumes — see that function's docs.
       |> assign(:save_echo_pending, false)
+      # The last saved method as the workspace answered it (`method_saved/5`).
+      |> assign(:saved_source, nil)
       # System Browser (BT-2491, epic BT-2482 Phase 2): the left-column
       # class → protocol → method navigator, driven by the BT-2488 browse ops
       # (ADR 0096) through the read-only facade. `browser_view` toggles the class

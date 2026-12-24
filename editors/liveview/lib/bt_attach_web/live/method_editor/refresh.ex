@@ -176,8 +176,9 @@ defmodule BtAttachWeb.Live.MethodEditor.Refresh do
   #     genuinely external change into the SAME debounced push as our own
   #     save's echo (two `ClassLoaded` events landing within the same
   #     ~60ms window collapse to one `:do_source_refresh`) — the body
-  #     comparison catches that case. It leaves out whitespace, because the
-  #     workspace answers a saved method formatted. Skipped for `:def`:
+  #     comparison catches that case. It is made with `:saved_source`, what the
+  #     workspace answered right after the save, and not with what was typed:
+  #     the workspace formats a method. Skipped for `:def`:
   #     `refresh_source_tab/2` never re-reads a `:def` tab's editable
   #     definition body (only its doc/modifiers), so the comparison would
   #     be vacuously "unchanged" on every push and could never legitimately
@@ -212,7 +213,7 @@ defmodule BtAttachWeb.Live.MethodEditor.Refresh do
 
         keep_banner? =
           save_echo? and
-            (active.kind != :method or same_code?(active.source, socket.assigns[:edit_source]))
+            (active.kind != :method or active.source == socket.assigns[:saved_source])
 
         if keep_banner? do
           MethodEditor.sync_active_fields(socket, active)
@@ -224,11 +225,6 @@ defmodule BtAttachWeb.Live.MethodEditor.Refresh do
         socket
     end
   end
-
-  defp same_code?(a, b) when is_binary(a) and is_binary(b),
-    do: String.replace(a, ~r/\s+/, "") == String.replace(b, ~r/\s+/, "")
-
-  defp same_code?(a, b), do: a == b
 
   defp maybe_bump_editor_rev(socket, new_source) do
     if new_source == socket.assigns[:edit_source] do
