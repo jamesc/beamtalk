@@ -23,6 +23,7 @@ use std::fmt::Write as FmtWrite;
 
 use super::module_shell::core_module;
 use super::spec_codegen;
+use super::superclass_module::SuperclassModule;
 use super::threaded_ir::{ThreadedStmt, ValueRef, VersionPrefix};
 use super::util::ClassIdentity;
 use super::value_accessors::{
@@ -602,12 +603,12 @@ impl CoreErlangGenerator {
     /// The module of the parent whose `new/0` supplies `class`'s inherited
     /// fields: `Some` for a Value class whose superclass is not `Value` itself.
     /// Object subclasses don't chain.
-    fn value_parent_module(&self, class: &ClassDefinition) -> Option<String> {
+    fn value_parent_module(&self, class: &ClassDefinition) -> Option<SuperclassModule> {
         let superclass = class.superclass_name();
         if class.class_kind != ClassKind::Value || superclass == "Value" {
             return None;
         }
-        self.superclass_module_name(superclass)
+        self.superclass_module(class)
     }
 
     /// Every field of `class_name`, inherited ones included, as far as this
@@ -667,7 +668,7 @@ impl CoreErlangGenerator {
             ];
             return Ok(docvec![
                 "'new'/0 = fun () ->\n    ",
-                form::let_header(leaf::var("ParentState"), form::call(super_mod, "new", [])),
+                form::let_header(leaf::var("ParentState"), super_mod.new_call()),
                 "\n    ",
                 self.checked_value_new_body(class, body),
                 "\n\n",

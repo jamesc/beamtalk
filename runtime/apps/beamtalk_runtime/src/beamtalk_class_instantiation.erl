@@ -41,6 +41,8 @@ Called by `beamtalk_object_class` gen_server handle_call clauses.
 
 -export([
     handle_spawn/4,
+    parent_new/1,
+    parent_init/2,
     handle_named_spawn/4,
     named_spawn_result/3,
     declared_fields/2,
@@ -592,6 +594,61 @@ generic_field_defaults(ClassName) ->
     Own = beamtalk_class_metadata:lookup_field_defaults(ClassName),
     Inherited = inherited_field_defaults(ClassName),
     maps:merge(Inherited, Own).
+
+-doc """
+What the compiled `new/0` of `ClassName` starts from when its superclass is not in the module it
+was compiled against (`beamtalk_superclass_module`, BT-7099): the inherited fields with their
+defaults. A superclass that has a module is asked for its `new/0`, as the compiled code does.
+""".
+-spec parent_new(class_name()) -> map().
+parent_new(ClassName) ->
+    {Super, Module} = superclass_with_module(ClassName),
+    case is_module_loaded_with_new(Super, Module) of
+        true ->
+            Module:new();
+        false ->
+            %% The caller matches a tagged map, and puts its own tag.
+            (inherited_field_defaults(ClassName))#{?BT_CLASS_TAG_KEY => Super}
+    end.
+
+-doc """
+What the compiled `init/1` of the actor class `ClassName` starts from, under the same condition:
+the state of the nearest superclass that has an `init/1`, with the fields of the `ClassBuilder`
+classes below that one. `InitArgs` holds `?BT_SKIP_INITIALIZE_KEY`, so no `initialize` runs.
+""".
+-spec parent_init(class_name(), map()) -> {ok, map()} | {error, term()}.
+parent_init(ClassName, InitArgs) ->
+    case superclass_with_module(ClassName) of
+        {none, _} ->
+            {ok, #{}};
+        {'Actor', _} ->
+            {ok, #{}};
+        {Super, Module} ->
+            HasInit =
+                beamtalk_primitive:ensure_class_module_loaded(Super, Module) andalso
+                    erlang:function_exported(Module, init, 1),
+            case HasInit of
+                true ->
+                    Module:init(InitArgs);
+                false ->
+                    maybe
+                        {ok, State} ?= parent_init(Super, InitArgs),
+                        {ok, maps:merge(State, ancestor_builder_defaults(Super))}
+                    end
+            end
+    end.
+
+-spec superclass_with_module(class_name()) -> {class_name() | none, module()}.
+superclass_with_module(ClassName) ->
+    Super =
+        case beamtalk_class_metadata:lookup_superclass(ClassName) of
+            {ok, S} -> S;
+            not_found -> none
+        end,
+    case beamtalk_class_metadata:lookup_module(Super) of
+        {ok, Module} -> {Super, Module};
+        not_found -> {Super, Super}
+    end.
 
 -doc "Gather inherited field defaults by walking the superclass chain.".
 -spec inherited_field_defaults(class_name()) -> map().
