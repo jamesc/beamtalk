@@ -4,13 +4,37 @@
 // BT-6959: what the body of a method throws is reported as that, also when it is
 // the atom `not_found`. It was taken for "no such method" on the class side.
 //
-// Fixtures: stdlib/test/fixtures/Bt6959Thrower.bt, Bt6959ThrowerProxy.bt
+// Fixtures: stdlib/test/fixtures/Bt6959Thrower.bt, Bt6959ThrowerProxy.bt,
+// Bt6959NewThrows.bt, Bt6959NewExits.bt
 
 TestCase subclass: ClassBodyThrowTest
 
   testClassMethod => self assertThrown: [:cls | cls perform: #lookUp]
 
   testConstructor => self assertThrown: [:cls | cls perform: #startLink]
+
+  // The class's own `new`, sent by name, to a class in a variable and to the metaclass.
+  testOwnNewThrows =>
+    self
+      assert: ([Bt6959NewThrows new] on: ThrowError do: [:e | e reason])
+      equals: #not_found
+    self
+      assert: ([Bt6959NewThrows perform: #new] on: ThrowError do: [:e | e reason])
+      equals: #not_found
+    self
+      assert: ([Bt6959NewThrows class perform: #new] on: ThrowError do: [:e | e reason])
+      equals: #not_found
+
+  testOwnNewExits =>
+    self
+      assert: ([Bt6959NewExits new] on: ExitError do: [:e | e reason])
+      equals: #timeout
+    self
+      assert: ([Bt6959NewExits perform: #new] on: ExitError do: [:e | e reason])
+      equals: #timeout
+    self
+      assert: ([Bt6959NewExits class perform: #new] on: ExitError do: [:e | e reason])
+      equals: #timeout
 
   testMetaclassSend =>
     self assertThrown: [:cls | cls class perform: #lookUp]

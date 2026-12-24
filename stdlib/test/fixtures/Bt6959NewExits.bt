@@ -1,0 +1,7 @@
+// Copyright 2026 James Casey
+// SPDX-License-Identifier: Apache-2.0
+
+// BT-6959: as `Bt6959NewThrows`, with a reason the runtime also has for itself.
+Object subclass: Bt6959NewExits
+
+  class new => (Erlang erlang) exit: #timeout

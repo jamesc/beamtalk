@@ -72,6 +72,7 @@ dispatch falls through to 'Class' instance methods via beamtalk_dispatch:lookup/
     raise_class_gone/2,
     raise_class_loading/3,
     raise_class_unavailable/3,
+    raised_reply/3,
     run_class_method/3
 ]).
 
@@ -1461,15 +1462,24 @@ outcome_reply({error, #beamtalk_error{}} = Reply) ->
     Reply;
 outcome_reply({error, undef_in_body}) ->
     {error, undef};
-%% The script exit stays raw: the caller throws it again (`class_reply/1`).
-outcome_reply({error, {raised, throw, {beamtalk_script_exit, _} = ScriptExit, _ST}}) ->
-    {error, ScriptExit};
-%% Any other raise is wrapped here, where its class is known, as it is on the instance
-%% side: a raw `timeout` or `noproc` that a body threw or exited with would read as the
-%% runtime's own reason (BT-6959). The wrapped exception also carries the stacktrace of
-%% the process that ran the method (`raw_stacktrace`), so the caller's trace shows where
-%% it happened (BT-4829); an exception that already has one keeps it.
 outcome_reply({error, {raised, Class, Error, ST}}) ->
+    raised_reply(Class, Error, ST).
+
+-doc """
+The reply that a raise in a class method or constructor becomes: `{error, Exception}`, wrapped
+here, where its class is known, as it is on the instance side. A raw `timeout` or `noproc` that
+a body threw or exited with would read as the runtime's own reason (BT-6959). The exception
+carries the stacktrace of the process that ran the body (`raw_stacktrace`), so the caller's trace
+shows where it happened (BT-4829); one that already has a stacktrace keeps it.
+
+A `^` and a script exit are control flow and stay raw: `class_reply/1` throws them again.
+""".
+-spec raised_reply(atom(), term(), list()) -> {error, term()}.
+raised_reply(throw, {beamtalk_script_exit, _} = ScriptExit, _ST) ->
+    {error, ScriptExit};
+raised_reply(throw, Nlr, _ST) when ?IS_NLR(Nlr) ->
+    {error, Nlr};
+raised_reply(Class, Error, ST) ->
     {error, beamtalk_exception_handler:ensure_wrapped(Class, Error, ST)}.
 
 %% ADR 0110: `{nlr_relay, Nlr, ST}` is a foreign `^` (non-local

@@ -147,13 +147,14 @@ has_class_side('new:', ClassName, Module) ->
     is_shadowed(ClassName, 'new:') orelse has_class_new_in_chain(ClassName, Module).
 
 %% The `new/0` or `new/1` the compiler generated, or the generic instance of a class with no
-%% module. `handle_new/3` answers an `error`; the rest is caught here.
+%% module. The class's own compiled `class new` runs in here too. `handle_new/3` answers an
+%% `error`; an exit or a throw is caught here and answered as any other class method's is.
 -spec generated(list(), class_name(), module() | undefined) -> {ok, term()} | {error, term()}.
 generated(Args, ClassName, Module) ->
     try
         beamtalk_class_instantiation:handle_new(Args, ClassName, Module)
     catch
-        _Class:Reason -> {error, Reason}
+        Class:Reason:ST -> beamtalk_class_dispatch:raised_reply(Class, Reason, ST)
     end.
 
 -doc """
