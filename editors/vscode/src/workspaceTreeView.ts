@@ -1438,7 +1438,7 @@ export class WorkspaceTreeDataProvider
           // Transient failure: next class-loaded event will retry.
         });
     } else if (event.channel === "classes" && event.event === "removed") {
-      // BT-2531 (server-side) fires this when a class's process shuts down
+      // BT-2531 (server-side) fires this when a class is removed
       // (e.g. `removeFromSystem`/unload) — remove it immediately rather than
       // waiting for a "loaded" event that will never come for this class.
       // Unlike "loaded", no re-fetch is needed: the removed class is simply

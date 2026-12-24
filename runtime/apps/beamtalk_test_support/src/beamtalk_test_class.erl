@@ -22,72 +22,43 @@ its name, never by a process (ADR 0167). Replaces the per-file `start_class/N`, 
     with_known/3,
     ensure_fixture_loaded/2,
     ensure_counter_loaded/0,
-    stop_graceful/1,
-    take_down/2,
     snapshot_instances/1,
     stop_instances_since/1,
     live_names/0,
     remove_since/1
 ]).
 
--doc """
-Take the class `Name` down: spend its restart limit and kill its process `Pid`, so that nothing
-starts it again. Its row stays (BT-6480).
-""".
--spec take_down(atom(), pid()) -> ok.
-take_down(Name, Pid) ->
-    {Max, _Window} = beamtalk_class_restart_limit:limit(),
-    lists:foreach(fun(_) -> ok = beamtalk_class_restart_limit:record(Name) end, lists:seq(1, Max)),
-    ok = beamtalk_test_proc:kill_and_wait(Pid),
-    {error, {restart_limit, _, _, _}} = beamtalk_class_restart_limit:check(Name),
-    ok.
-
 -doc "`start/3` with the default `ClassInfo` overrides (none).".
 -spec start(atom(), map()) -> atom().
 start(Name, ClassInfo) -> start(Name, ClassInfo, #{}).
 
--doc """
-Start class `Name` with `ClassInfo` merged over `Overrides` (overrides win),
-unlink it from the caller so a crash in the test body does not take the class
-down mid-teardown, and return its name.
-""".
+-doc "Define class `Name` with `ClassInfo` merged over `Overrides` (overrides win); answers its name.".
 -spec start(atom(), map(), map()) -> atom().
 start(Name, ClassInfo, Overrides) ->
-    {ok, Pid} = beamtalk_object_class:start_link(Name, maps:merge(ClassInfo, Overrides)),
-    unlink(Pid),
+    {ok, Name} = beamtalk_object_class:start(Name, maps:merge(ClassInfo, Overrides)),
     Name.
 
--doc """
-Like `start/2`, but tolerates a class already registered under `Name` (returns
-its name instead of crashing). Started with `beamtalk_object_class:start/2`,
-so it is not linked to the caller.
-""".
+-doc "Like `start/2`, but tolerates a class that exists already under `Name`, and keeps that one.".
 -spec start_or_get(atom(), map()) -> atom().
 start_or_get(Name, ClassInfo) ->
     case beamtalk_object_class:start(Name, ClassInfo) of
-        {ok, _Pid} -> Name;
-        {error, {already_started, _Pid}} -> Name
+        {ok, Name} -> Name;
+        {error, {already_started, Name}} -> Name
+    end.
+
+-doc "Remove the class `Name`: its row and what hangs off it. Nothing when there is none.".
+-spec stop(atom()) -> ok.
+stop(Name) ->
+    case beamtalk_class_registrar:remove(Name) of
+        ok -> ok;
+        gone -> ok
     end.
 
 -doc """
-Stop a class started by `start/2,3`: unwatch from the class monitor, kill and
-wait on the `'DOWN'` (see `beamtalk_test_class_teardown`). Accepts a pid or
-class name; dead/unknown values are ignored.
-""".
--spec stop(pid() | atom()) -> ok.
-stop(Name) when is_atom(Name) ->
-    case beamtalk_class_registry:whereis_class(Name) of
-        undefined -> ok;
-        Pid -> stop(Pid)
-    end;
-stop(Pid) ->
-    beamtalk_test_class_teardown:stop_class_process(Pid).
-
--doc """
-Run `Fun()` and always stop the class or classes afterwards (`stop_graceful/1`,
+Run `Fun()` and always stop the class or classes afterwards (`stop/1`,
 which tolerates a class that is gone). `Names` is one name or a list, stopped in
 list order (children before parents). Returns `Fun()`'s value; an exception from `Fun` propagates after the
-stops. Replaces the hand-written `try Body after stop(Pid) end` wrapper.
+stops.
 """.
 -spec with_class(atom() | [atom()], fun(() -> Result)) -> Result.
 with_class(Name, Fun) when is_atom(Name) ->
@@ -96,7 +67,7 @@ with_class(Names, Fun) when is_list(Names) ->
     try
         Fun()
     after
-        lists:foreach(fun stop_graceful/1, Names)
+        lists:foreach(fun stop/1, Names)
     end.
 
 -doc """
@@ -124,19 +95,12 @@ start_known(Names, Module) ->
     ].
 
 -doc """
-Stop the classes of `start_known/2` and drop their rows from the class table, so
+Remove the classes of `start_known/2`, so
 that a later test does not find an everyday name like `Point` there.
 """.
 -spec stop_known([atom()]) -> ok.
 stop_known(Names) ->
-    lists:foreach(
-        fun(Name) ->
-            Pid = beamtalk_class_registry:whereis_class(Name),
-            ok = stop(Pid),
-            _ = beamtalk_class_metadata:delete_if_owner(Name, Pid)
-        end,
-        Names
-    ).
+    lists:foreach(fun stop/1, Names).
 
 -doc "Run `Fun` with `start_known/2` classes, and stop them after it.".
 -spec with_known([atom()], module(), fun(() -> Result)) -> Result.
@@ -166,23 +130,20 @@ ensure_fixture_loaded(ClassName, BeamPath) ->
     register_if_needed(ClassName, Module).
 
 register_if_needed(ClassName, Module) ->
-    case beamtalk_class_registry:whereis_class(ClassName) of
-        undefined ->
+    case beamtalk_class_registry:class_exists(ClassName) of
+        false ->
             register_fixture(ClassName, Module);
-        Pid ->
+        true ->
             %% A class of this name is registered. It is only the fixture if the
             %% fixture module backs it; an earlier test may have left a
             %% different definition under the same name (BT-4934), which would
             %% make this a silent no-op and the caller's asserts fail on the
             %% wrong class. Replace such a stray with the fixture.
-            case beamtalk_object_class:module_name_safe(Pid) of
+            case beamtalk_object_class:module_name_safe(ClassName) of
                 Module ->
                     ok;
                 _Other ->
-                    ok = stop_graceful(ClassName),
-                    ok = beamtalk_test_wait:until(fun() ->
-                        beamtalk_class_registry:whereis_class(ClassName) =:= undefined
-                    end),
+                    ok = stop(ClassName),
                     register_fixture(ClassName, Module)
             end
     end.
@@ -201,22 +162,6 @@ register_fixture(ClassName, Module) ->
 -spec ensure_counter_loaded() -> ok.
 ensure_counter_loaded() ->
     ensure_fixture_loaded('Counter', 'bt@counter').
-
--doc """
-Deliberately stop the class registered as `Name` (a normal `gen_server:stop`),
-if any. Unlike `stop/1` this runs the class's `terminate` path, which removes
-its registration and metadata rows (BT-4622) instead of leaving them for crash
-recovery.
-""".
--spec stop_graceful(atom()) -> ok.
-stop_graceful(Name) ->
-    case beamtalk_class_registry:whereis_class(Name) of
-        Pid when is_pid(Pid) ->
-            unlink(Pid),
-            beamtalk_test_proc:stop(Pid);
-        _ ->
-            ok
-    end.
 
 -doc """
 Remember which actor instances are alive now, under `Key`. Pair with
@@ -251,14 +196,11 @@ live_names() ->
 
 -doc """
 Remove every class that is live now and is not in `Before` (`live_names/0`), subclasses
-first. The removal is the one of `removeFromSystem`, so the class process, the module, the
+first. The removal is the one of `removeFromSystem`, so the class's row, the module, the
 stored source and the compiler server's copy all go; no ChangeLog entry is written. Pair
 the two in the setup and teardown of a suite that loads a class per test: each class left
 behind is part of every later compile request, in that suite and in all after it
 (BT-6158).
-
-Both see live classes only. A suite that kills a class process, and does not wait for the
-class to come back, has to remove that class itself.
 """.
 -spec remove_since([atom()]) -> ok.
 remove_since(Before) ->
@@ -268,11 +210,11 @@ remove_with_subclasses(Name) ->
     lists:foreach(
         fun remove_with_subclasses/1, beamtalk_class_registry:direct_subclasses(Name)
     ),
-    %% `undefined`: removed already, as a subclass of one before it, or down.
-    case beamtalk_class_registry:whereis_class(Name) of
-        undefined ->
+    %% It may be removed already, as a subclass of one before it.
+    case beamtalk_class_registry:class_exists(Name) of
+        false ->
             ok;
-        _Pid ->
+        true ->
             nil = beamtalk_behaviour_intrinsics:remove_class_unrecorded(Name),
             ok
     end.

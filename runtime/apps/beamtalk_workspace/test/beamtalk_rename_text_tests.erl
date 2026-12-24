@@ -72,7 +72,7 @@ teardown(_) ->
     ok.
 
 stop_class(ClassName) ->
-    beamtalk_test_class:stop_graceful(ClassName).
+    beamtalk_test_class:stop(ClassName).
 
 class_rename_leaves_strings_comments_and_symbols_test_() ->
     {setup, fun setup/0, fun teardown/1, fun class_rename_leaves_text_alone/1}.

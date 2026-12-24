@@ -38,7 +38,7 @@ teardown(_) ->
     meck:unload(beamtalk_class_metadata),
     %% Stop only this module's classes: other suites rely on the bootstrap
     %% classes (e.g. `Actor`) staying registered.
-    lists:foreach(fun beamtalk_test_class:stop_graceful/1, ['PinPoint', 'PinCounter', 'PinFactory']),
+    lists:foreach(fun beamtalk_test_class:stop/1, ['PinPoint', 'PinCounter', 'PinFactory']),
     ok.
 
 %% Calls made for `Name` since the last reset, as `{Fun, Args}` in call order.

@@ -46,7 +46,7 @@ teardown(Executor) ->
     beamtalk_workspace_callback:uninstall(),
     lists:foreach(
         fun(Name) ->
-            beamtalk_test_class:stop_graceful(Name)
+            beamtalk_test_class:stop(Name)
         end,
         ['BT5858Super', 'BT5858ChildA', 'BT5858ChildB']
     ),
@@ -92,7 +92,7 @@ concurrent_siblings_all_register_test_() ->
             ],
             ?assertEqual([], [R || R <- Results, not (is_tuple(R) andalso element(1, R) =:= ok)]),
             lists:foreach(
-                fun beamtalk_test_class:stop_graceful/1,
+                fun beamtalk_test_class:stop/1,
                 Names
             )
         end

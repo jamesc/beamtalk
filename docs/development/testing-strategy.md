@@ -689,7 +689,7 @@ A fixture must start (and load) what it needs itself — the runtime app, the
 stdlib classes (`beamtalk_stdlib:init/0`), the `telemetry` module, a
 workspace capability (`beamtalk_capability:set/1`) — rather than rely on an
 earlier suite having done so, and must not assume a registry it shares with
-other suites (live actors, class processes) is empty.
+other suites (live actors, classes) is empty.
 
 The only way to leave a suite out of the default run is the `EunitExcluded`
 list in `runtime/rebar.config.script`, one `{Module, "reason"}` entry each.
@@ -807,8 +807,8 @@ shared helpers:
   without the bootstrap `Object` class. Never ignore the result of
   `application:ensure_all_started` in a test.
 - `beamtalk_test_boot:boot_real_stdlib/1`: the stdlib classes a test uses. It
-  heals the state where stdlib modules are loaded but their class processes are
-  gone (`beamtalk_stdlib:init/0` skips loaded modules).
+  heals the state where stdlib modules are loaded but their classes are gone
+  (`beamtalk_stdlib:init/0` skips loaded modules).
 - `beamtalk_test_boot:no_compiler/0` for tests of the no-compiler error paths;
   `beamtalk_test_boot:compiler/0` for tests that need it.
 - `beamtalk_test_boot:ensure_server/1,2,3` starts a named server (`Name:start_link`) when
@@ -977,40 +977,36 @@ atomically at one moment between its call and its return, so that the results ma
 sequential order. An answer that no order produces is a runtime bug. A choice between orders that
 are each valid is a contract decision, not a bug: label it `needs-spec` and ask.
 
-**Class registry contract.** On one node, every single-class operation (define, redefine, remove, lookup, and each reflection read) is linearizable: it appears to take effect at one instant between its call and its return, and an answer no sequential order of the concurrent operations could produce is a bug. The object is the class *name*, with its process, row and indexes together; a class object denotes whichever class holds that name now. A crash of a class process is itself an operation: a restart resets the class to its module's compiled state, and a class without a module is removed. An operation interrupted by a crash takes effect entirely or not at all, and an operation that answers an error has had no effect. Compound operations retry at most once and then answer a typed error. Reads that span several classes (superclass walks) are linearizable per step and are not a snapshot of the hierarchy. Nothing is promised across nodes: each node's registry is its own, and a class reference from another node resolves by name locally.
+**Class registry contract.** On one node, every single-class operation (define, redefine, remove, lookup, and each reflection read) is linearizable: it appears to take effect at one instant between its call and its return, and an answer no sequential order of the concurrent operations could produce is a bug. The object is the class *name*, with its row and indexes together; a class object denotes whichever class holds that name now. An operation interrupted by a crash of the registrar takes effect entirely or not at all, and an operation that answers an error has had no effect. Compound operations retry at most once and then answer a typed error. Reads that span several classes (superclass walks) are linearizable per step and are not a snapshot of the hierarchy. Nothing is promised across nodes: each node's registry is its own, and a class reference from another node resolves by name locally.
 
-A class exists exactly when it has a row (`beamtalk_class_registry:class_exists/1`, BT-6714). A
-read or send looks at the row only, so a kill of the class's process changes no answer, and a send
+A class exists exactly when it has a row (`beamtalk_class_registry:class_exists/1`, BT-6714); it
+has no process. A read or send looks at the row only, and a send
 to the old name of a class that is being renamed answers as before the rename or `class_not_found`.
 
 **The registrar and the constructor owners.** Every write of a class (define, redefine, rename,
 document, remove) is one request to `beamtalk_class_registrar`, and a row is one insert, so no reader
 sees a row that mixes two writes. A write that is in flight when the registrar dies answers `registrar_down`,
-and the caller makes it again; the next registrar finishes a rename that was cut off and has every
-live class watched. What a constructor made in the class's constructor owner survives a crash of the owner,
-follows a rename and goes with the class. The registry model kills both processes and checks all of
-this (`beamtalk_class_registry_model_tests`, BT-6711). Its `BT-6711` notes list the
-windows that need a kill at an exact moment and are not fixed.
+and the caller makes it again; the next registrar finishes a rename that was cut off. What a constructor made in the class's constructor owner survives a crash of the owner,
+follows a rename and goes with the class. The registry model
+(`beamtalk_class_registry_model_tests`) checks the operations against each other;
+`beamtalk_class_registrar_tests` and `beamtalk_constructor_owner_tests` kill the two processes at
+the exact moments that matter.
 
 **The serialization points.** The runtime is atomic in three places only: the class registrar's
-mailbox, a class process's mailbox (a `gen_server` handles one call at a time) and atomic name
+mailbox (a `gen_server` handles one call at a time), one `ets:insert/2` of a row and atomic name
 registration (two processes cannot both register one name). Everything else is a sequence of steps that another process can
-interleave with. A race comes from an operation that **spans two** serialization points: start,
-then update (the class died between them); resolve the name to a pid, then call the pid (the
-class was restarted between them). Each point alone is linearizable; the pair is not.
+interleave with. A race comes from an operation that **spans two** serialization points: read the
+row, then ask the registrar for a change (the class was removed between them). Each point alone is linearizable; the pair is not.
 
 The house fixes, one per shape:
 
 - **Retry once.** When the second step finds the first step's result gone, run the whole
   operation again a single time, then answer a typed error, never a raw exit. For example
-  `update_class/2` on a class that crashes (BT-6419), `beamtalk_class_builder`'s start or update
-  (BT-6430), and a class killed while `start/2` runs its `init/1` (BT-6433). A wrapper in a test
+  `beamtalk_class_registrar:remove/1` when the registrar dies under the removal. A wrapper in a test
   may retry only where the contract says the caller is expected to, and cites it.
 - **Resolve by name at the point of use.** Do not hold a pid across a step. Take the name, and
   resolve it where the call is made. For example `canUnderstand:` from a name (BT-6431), and a read through a class
-  object after the class was defined again (BT-6432). The model treats a kill and its
-  restart as one step only for a caller that does this; a caller that holds a pid is two commands,
-  resolve and then use, with a kill allowed between.
+  object after the class was defined again (BT-6432).
 
 **What the tests check, and what they do not.** PropEr's parallel check
 (`run_parallel_commands/2`) passes when *some* interleaving that keeps each branch's own order

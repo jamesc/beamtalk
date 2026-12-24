@@ -10,14 +10,14 @@ branches that need a live compiler + a registered class to exercise — the
 
   - `load/1` / `handle_load/1`: the SUCCESS path (a real `.bt` file compiled
     and registered, its source recorded via `workspace_meta:set_class_source/2`,
-    `loaded_class_objects/1` resolving the live class pid), the semantic
+    `loaded_class_objects/1` resolving the class), the semantic
     compile-error path (`ensure_structured_error/1`), and the native `.erl`
     compilation-failure path (`maybe_recompile_native_deps/2` finding a
     referenced-but-broken native module before the `.bt` file is even
     compiled). Only the type-error and file-not-found arms had EUnit coverage
     before this module — see `beamtalk_workspace_interface_primitives_tests.erl`.
   - `moveClass/2`: the success path (dispatch routing, source-path update,
-    same class pid/name preserved) — previously untested at any layer
+    same class name preserved) — previously untested at any layer
     (`dispatch('moveClass:to:', ...)`, line 148, had zero EUnit coverage).
   - `newClass/2`: the success path (a brand-new class installed and returned)
     complementing the existing arg-type-error coverage.

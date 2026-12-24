@@ -11,10 +11,7 @@ Generic depth-guarded ancestor-chain walker.
 Before this module existed, `beamtalk_dispatch`, `beamtalk_method_resolver`,
 and `beamtalk_class_dispatch` each hand-rolled their own "walk up the
 superclass chain, bail out past `?MAX_HIERARCHY_DEPTH`" recursion — identical
-in shape, differing only in what they probed at each level (a `has_method/2`
-+ `superclass/1` gen_server round-trip, a `{method, Selector}` gen_server
-call, or an ETS metadata read) and in the node type they walked over (a class
-name atom or a class process pid).
+in shape, differing only in what they probed at each level.
 
 `walk_ancestors/3` factors out the shared shape: start at a node, ask a
 caller-supplied `StepFun` what to do at that node, and either stop (found /

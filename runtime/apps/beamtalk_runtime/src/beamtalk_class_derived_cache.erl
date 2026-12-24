@@ -37,10 +37,9 @@ Keys are caller-chosen terms; namespace them with a leading tag
 `{defining_method, Class, Selector}`, `{signal_match, ErrorClass, Filter}`
 (whether a signalled `ErrorClass` is caught by `on: Filter do:`,
 `beamtalk_exception_handler:matches_class/2`, BT-6688), `{is_kind_of, Class, Behaviour}`,
-`{ClassPid, Selector}` (the in-caller class-method owner memo: the one key
-whose first element is a pid rather than a tag, so it collides with no tagged
-key; every class send held in a variable builds and copies it, and a tag
-would cost two heap words per send, BT-5267),
+`[ClassName | Selector]` (the class-method owner memo: a cons cell, so it
+collides with no tagged key; every class send held in a variable builds and
+copies it, and a tagged tuple would cost two heap words more per send, BT-5267),
 `{inherited_target, Class, Selector}`, `{super_owner, Class, Selector}`, `{declared_fields, Class}`, `{declared_fast, Class, Keys}` (BT-6058),
 `{chain_has_user_new1, Class}`, `{chain_has_user_new0, Class}`,
 `module_to_class_map` (a bare atom: the whole module -> class-name map),
@@ -51,7 +50,7 @@ names: foreign modules (`lists`, `gen_server`, supervisor callbacks) are the
 common miss, and a miss that bypassed the cache would copy the whole map. The
 rows are bounded by the distinct module atoms asked about and flushed by the
 next class write),
-`{direct_constructor, ClassPid, Selector}`,
+`{direct_constructor, ClassName, Selector}`,
 `{json_mapping, Class}` (a `JsonMappable` class's validated `JsonMapping`,
 `beamtalk_json_mapping:cached/2`, BT-5191)).
 `chain_has_user_new1` is whether an ancestor of `Class` defines a user
@@ -68,11 +67,10 @@ is cached, never its `BaseState`-derived `not_found` fallback.
 the dispatch-time method lookup behind
 `beamtalk_primitive:runtime_instance_method/2`; `class_object` is the
 first-class class object `beamtalk_primitive:class_of_object_by_name/1`
-answers, whose cached pid is re-validated on every hit; `defining_method`
+answers; `defining_method`
 is the send-path hierarchy resolution behind `beamtalk_dispatch:lookup/5`;
 `is_kind_of` is `Object>>isKindOf:`'s decided answer for an instance of
-`Class` (`beamtalk_behaviour_intrinsics:objectIsKindOf/2`, BT-4221), whose
-cached pids are re-validated on every hit; the `{ClassPid, Selector}` owner
+`Class` (`beamtalk_behaviour_intrinsics:objectIsKindOf/2`, BT-4221); the `[ClassName | Selector]` owner
 memo is the class-side twin of `defining_method`, the defining class and
 module a dynamic class-side send runs in the caller
 (`beamtalk_class_dispatch:class_send/3`, ADR 0142 §2), or its `decline`
@@ -140,7 +138,7 @@ method records — `beamtalk_class_metadata:publish/3` (registration, hot
 reload, redefinition, rename), `publish_update/2` (instance-side method
 records, every `beamtalk_class_publish:publish_reflection/1`: `remove_class_method`;
 instance variables, which the `declared_fields` memo reads) and
-`delete_if_owner/2` (removal, `terminate/2`), plus the
+`delete/1` (removal), plus the
 (re)creation of the metadata table itself — calls `invalidate/0` *after* the
 write has landed. So do the class-side writes the `class_method_owner` memo
 reads: `publish/3` and `publish_update/2` (an ADR 0084 fun's selector, the
@@ -400,11 +398,9 @@ fetch(Key, Compute) ->
 is never promoted into `persistent_term`.
 
 For a caller that pins its per-call read budget. The in-caller class-send
-owner memo (`{ClassPid, Selector}`, BT-5267) reads exactly the generation and
+owner memo (`[ClassName | Selector]`, BT-5267) reads exactly the generation and
 the defining class's derived flag from `persistent_term`
-(`beamtalk_class_in_caller_tests`), and its key space is one row per class
-process and selector, which would also churn the warm tier whenever a class
-process restarts.
+(`beamtalk_class_in_caller_tests`).
 """.
 -spec fetch_cold(term(), fun(() -> {cache | nocache, Value})) -> Value.
 fetch_cold(Key, Compute) ->

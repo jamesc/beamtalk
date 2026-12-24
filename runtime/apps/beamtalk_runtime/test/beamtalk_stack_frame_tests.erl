@@ -282,7 +282,7 @@ module_to_class_resolves_acronym_class_via_registry_test_() ->
         end,
         fun(Class) ->
             (try
-                beamtalk_test_class:stop_graceful(Class)
+                beamtalk_test_class:stop(Class)
             catch
                 _:_ -> ok
             end)
@@ -339,7 +339,7 @@ frame_table_test_() ->
         fun({Mods, Pids}) ->
             _ = Pids,
             [
-                beamtalk_test_class:stop_graceful(N)
+                beamtalk_test_class:stop(N)
              || N <- ['Bt4815Solo', 'Bt4815Dupe', 'Bt4815Nest']
             ],
             [unload_module(M) || M <- Mods]
@@ -454,7 +454,7 @@ frame_table_test_() ->
                         code:delete(?OLD_B),
                         ?assertEqual(<<"Bt4815Old>>go">>, render({?OLD_A, go, 1, []}))
                     after
-                        beamtalk_test_class:stop_graceful('Bt4815Old'),
+                        beamtalk_test_class:stop('Bt4815Old'),
                         unload_module(?OLD_A),
                         unload_module(?OLD_B)
                     end
@@ -478,7 +478,7 @@ frame_table_test_() ->
                             load_empty_module(?LATE_B),
                             ?assertEqual(<<"bt5989a@Bt5989Late>>go">>, render(Frame))
                         after
-                            beamtalk_test_class:stop_graceful('Bt5989Late'),
+                            beamtalk_test_class:stop('Bt5989Late'),
                             unload_module(?LATE_A),
                             unload_module(?LATE_B)
                         end
@@ -499,7 +499,7 @@ frame_table_test_() ->
                         load_empty_module(?LATE_B),
                         ?assertEqual(<<"bt5989a@Bt5989Late>>go">>, render(Frame))
                     after
-                        beamtalk_test_class:stop_graceful('Bt5989Late'),
+                        beamtalk_test_class:stop('Bt5989Late'),
                         unload_module(?LATE_A),
                         unload_module(?LATE_B)
                     end
@@ -940,8 +940,8 @@ actor_selector_test_() ->
             register_class('Legacy4817', ?NO_TABLE_MOD)
         end,
         fun(_) ->
-            beamtalk_test_class:stop_graceful('Ticker4817'),
-            beamtalk_test_class:stop_graceful('Legacy4817'),
+            beamtalk_test_class:stop('Ticker4817'),
+            beamtalk_test_class:stop('Legacy4817'),
             unload_module(?ACTOR_MOD),
             unload_module(?NO_TABLE_MOD)
         end,

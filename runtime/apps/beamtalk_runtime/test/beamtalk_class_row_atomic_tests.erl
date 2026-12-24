@@ -37,7 +37,7 @@ setup() ->
 
 teardown(_) ->
     meck:unload(beamtalk_compiler_server),
-    lists:foreach(fun beamtalk_test_class:stop_graceful/1, [N || N <- all_names()]),
+    lists:foreach(fun beamtalk_test_class:stop/1, [N || N <- all_names()]),
     ok.
 
 info(Name) ->
@@ -129,7 +129,7 @@ install_fun_has_its_record() ->
         )
     end),
     ?assertEqual([], Bad),
-    ok = beamtalk_test_class:stop_graceful(Name),
+    ok = beamtalk_test_class:stop(Name),
     _ = Class,
     ok.
 
@@ -155,7 +155,7 @@ class_method_gate_matches_selectors() ->
         )
     end),
     ?assertEqual([], Bad),
-    ok = beamtalk_test_class:stop_graceful(Name),
+    ok = beamtalk_test_class:stop(Name),
     _ = Class,
     ok.
 
@@ -189,13 +189,13 @@ docs_keep_the_rest_of_the_row() ->
         {ok, <<"doc ", (integer_to_binary(?CYCLES))/binary>>},
         beamtalk_class_metadata:lookup_class_doc(Name)
     ),
-    ok = beamtalk_test_class:stop_graceful(Name),
+    ok = beamtalk_test_class:stop(Name),
     _ = Class,
     ok.
 
 rename_publishes_a_whole_row() ->
     Old = 'RowAtomicRn',
-    {ok, Pid} = beamtalk_object_class:start_link(Old, info(Old)),
+    {ok, Old} = beamtalk_object_class:start(Old, info(Old)),
     Names = [list_to_atom("RowAtomicR" ++ integer_to_list(I)) || I <- lists:seq(1, 40)],
     Check = fun() ->
         Torn = [
@@ -232,7 +232,7 @@ rename_publishes_a_whole_row() ->
     Bad = with_readers(Check, fun() ->
         lists:foldl(
             fun(New, Prev) ->
-                {ok, Pid} = beamtalk_object_class:rename(Prev, New),
+                {ok, New} = beamtalk_object_class:rename(Prev, New),
                 New
             end,
             Old,
@@ -240,8 +240,7 @@ rename_publishes_a_whole_row() ->
         )
     end),
     ?assertEqual([], Bad),
-    ok = beamtalk_test_class:stop_graceful(lists:last(Names)),
-    _ = Pid,
+    ok = beamtalk_test_class:stop(lists:last(Names)),
     ok.
 
 all_names() ->

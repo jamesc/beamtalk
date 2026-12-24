@@ -68,9 +68,7 @@ plain map of the class fields they read, which `beamtalk_class_facts` builds.
     method_docs := #{selector() => binary()},
     class_method_source := #{selector() => binary()},
     class_method_signatures := #{selector() => binary()},
-    class_method_docs := #{selector() => binary()},
-    %% The class process, for a class that is published for the first time or renamed.
-    owner => pid()
+    class_method_docs := #{selector() => binary()}
 }.
 -type xref_inputs() :: {MethodXref :: [map()], StateVarXref :: [map()]}.
 -export_type([reflection_view/0, xref_inputs/0]).
@@ -107,7 +105,7 @@ Forward a class's per-method xref rows to `beamtalk_xref` (ADR 0087 Phase 2).
 
 A no-op when `MethodXref` is empty (hand-coded stub classes, or classes
 compiled before the codegen baked the field). The call is synchronous so the
-index is populated before the class process finishes starting. `beamtalk_xref`
+index is populated before the definition answers. `beamtalk_xref`
 may legitimately be absent (e.g. minimal embedded runtimes, or during its own
 supervisor restart), in which case we log at debug level and continue. The
 class's xref inputs are already stored (`publish_class/5`), and `beamtalk_xref:init/1`
@@ -245,7 +243,7 @@ running. `beamtalk_compiler` is not started at all in release/escript mode
 (ADR 0099 §4 / ADR 0125 §1.5's default), and the hot-reload path is hit by
 ordinary stdlib bootstrap too (the metaclass-tower stubs are registered,
 then `update_class`'d when their compiled `.bt` modules load) — not just
-live hot-reload — so an `undef` here must never crash the class process.
+live hot-reload — so an `undef` here must never fail the definition.
 """.
 -spec notify_compiler_server_register(class_name(), map()) -> ok.
 notify_compiler_server_register(ClassName, Meta) ->
@@ -280,8 +278,7 @@ caller-safe primitives, process-bound selectors, the native backing module and i
 reverse index, ADR 0056), field defaults, reflection,
 flags, doc, plus the per-method records and runtime class-method funs that sit
 in their own tables (`beamtalk_class_metadata:publish/3` orders those around the
-row). `Mode` is `create` for a start or a rename and `reload` for a redefinition.
-The row belongs to the class process `owner` names; a `reload` keeps the owner it has.
+row). `Mode` is `create` for a definition or a rename and `reload` for a redefinition.
 
 `ExplicitConstructible` is the `ClassBuilder isConstructible:` value, `undefined`
 when none was set; it rides in the same insert, so a reader never sees the new
@@ -307,7 +304,7 @@ publish_class(
         fields := Fields
     } = View,
     {DefinesNew1, DefinesNew0} = defines_user_class_new_facts(Meta),
-    beamtalk_class_metadata:publish(ClassName, Mode, (maps:with([owner], View))#{
+    beamtalk_class_metadata:publish(ClassName, Mode, #{
         module => Module,
         selectors => maps:keys(ClassMethods),
         superclass => Superclass,

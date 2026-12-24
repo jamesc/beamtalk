@@ -1191,7 +1191,7 @@ failed_override_shows_no_field_test_() ->
                 ]
             ]
         end,
-        fun(Pids) -> [beamtalk_test_class:stop(Pid) || Pid <- Pids] end,
+        fun(Classes) -> [beamtalk_test_class:stop(Class) || Class <- Classes] end,
         [
             {atom_to_list(Class), fun() ->
                 Value = #{'$beamtalk_class' => Class, secret => {beamtalk_string, <<"s3cret">>}},

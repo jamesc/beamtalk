@@ -526,9 +526,7 @@ linked_load(Dirs, Link, U) ->
                     {ok, _} = beamtalk_repl_loader_reload:reload_class_file(
                         filename:join([Dir || Dir =/= ""] ++ [File])
                     ),
-                    beamtalk_object_class:module_name_safe(
-                        beamtalk_class_registry:whereis_class(list_to_existing_atom(Class))
-                    )
+                    beamtalk_object_class:module_name_safe(list_to_existing_atom(Class))
                 end
              || Dir <- Dirs
             ]

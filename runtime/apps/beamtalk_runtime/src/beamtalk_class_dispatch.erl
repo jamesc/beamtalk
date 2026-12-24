@@ -139,7 +139,7 @@ not proven to need no process of its own runs in the class's constructor owner
 A class whose code is loading is waited for, and a name that no class has raises
 `class_not_found`. Nothing of the send has run before that, so it is never made twice.
 """.
--spec class_send(pid() | atom(), atom(), list()) -> term().
+-spec class_send(class_name(), atom(), list()) -> term().
 class_send(Class, Selector, Args) ->
     class_send(Class, Selector, Args, default).
 
@@ -156,24 +156,12 @@ default of the send's route. `Timeout` bounds:
 Any other class method runs in the caller and has no bound of its own. Supervisor starts
 (`supervise`, ...) keep their own route.
 """.
--spec class_send(pid() | atom(), atom(), list(), call_timeout()) -> term().
+-spec class_send(class_name(), atom(), list(), call_timeout()) -> term().
 class_send(undefined, Selector, _Args, _Timeout) ->
     Error = beamtalk_error:new(class_not_found, unknown, Selector),
     beamtalk_error:raise(Error);
-%% A send to a class literal: compiled code passes the name, which is all the class object holds.
-class_send(ClassName, Selector, Args, Timeout) when is_atom(ClassName) ->
-    class_object_send(ClassName, Selector, Args, Timeout);
-%% BT-6291: `Behaviour liveName` answers `nil` for a class that is gone.
-class_send(ClassPid, 'liveName', [], _Timeout) when is_pid(ClassPid) ->
-    beamtalk_object_class_read:live_name(ClassPid);
-%% BT-5274 (ADR 0126 §5.1/§5.5): a bare foreign pid has no name to resolve here.
-class_send(ClassPid, Selector, _Args, _Timeout) when node(ClassPid) =/= node() ->
-    beamtalk_error:raise(foreign_class_pid_error(ClassPid, Selector));
-class_send(ClassPid, Selector, Args, Timeout) when is_pid(ClassPid) ->
-    case beamtalk_class_registry:class_name_for_pid(ClassPid) of
-        {ok, ClassName} -> class_object_send(ClassName, Selector, Args, Timeout);
-        not_found -> beamtalk_error:raise(beamtalk_error:new(class_not_found, unknown, Selector))
-    end.
+class_send(ClassName, Selector, Args, Timeout) ->
+    class_object_send(ClassName, Selector, Args, Timeout).
 
 -doc """
 Send `Selector` to the class object that holds `HeldName` (ADR 0167 §2).
@@ -207,23 +195,6 @@ class_object_send(ClassName, Selector, Args, Timeout) when
     end;
 class_object_send(ClassName, Selector, Args, Timeout) ->
     class_send_plain(ClassName, Selector, Args, Timeout).
-
-%% `class_not_found` for a class send aimed at a class process on another node
-%% (BT-5274). The pid alone names no class, so nothing can be resolved here.
--spec foreign_class_pid_error(pid(), selector()) -> #beamtalk_error{}.
-foreign_class_pid_error(ClassPid, Selector) ->
-    beamtalk_error:with_details(
-        beamtalk_error:with_hint(
-            beamtalk_error:new(class_not_found, unknown, Selector),
-            beamtalk_error:format_text(
-                "the class process ~p is on node ~p, not this one; a class reference "
-                "from another node resolves by name on this node (send to the class "
-                "object, not its pid)",
-                [ClassPid, node(ClassPid)]
-            )
-        ),
-        #{node => node(ClassPid)}
-    ).
 
 %% `{ok, Module}` when `ClassName` is a Supervisor or
 %% DynamicSupervisor class (ETS reads only), else `error`.

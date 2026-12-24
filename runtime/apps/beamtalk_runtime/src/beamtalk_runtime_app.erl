@@ -41,12 +41,11 @@ start(_StartType, _StartArgs) ->
 
     %% Create the unified class metadata ETS table (hierarchy, module and
     %% method-selector columns share one row) at app startup so it's owned
-    %% by the application master (survives individual class process crashes).
+    %% by the application master.
     beamtalk_class_metadata:new(),
 
-    %% Create pid reverse index ETS table at app startup so it's owned
-    %% by the application master (survives individual class process crashes).
-    beamtalk_class_registry:ensure_pid_table(),
+    %% The records of renames, owned by the application master.
+    beamtalk_class_registry:ensure_rename_tables(),
 
     %% Create collision warnings ETS table at app startup.
     beamtalk_class_registry:ensure_class_warnings_table(),
@@ -64,8 +63,6 @@ start(_StartType, _StartArgs) ->
     beamtalk_fifo_lock:ensure_table(),
     %% BT-6427: removal generations, owned here so they outlive the remover.
     beamtalk_class_removal:ensure_table(),
-    %% BT-6516: restart history, owned here for the same reason.
-    ok = beamtalk_class_restart_limit:ensure_table(),
 
     %% ADR 0068 Phase 2c: Initialize protocol registry ETS table.
     beamtalk_protocol_registry:init(),

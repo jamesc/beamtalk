@@ -51,7 +51,7 @@ load_window_start_test_() ->
 
 load_window_test_() ->
     {foreach, fun setup/0, fun teardown/1, [
-        {"a send in a first start, after the row and the pid are published, gets the method",
+        {"a send in a first start, after the row is published, gets the method",
             fun send_during_first_start/0},
         {"a send in a first start, before the row is published, finds no class",
             fun send_before_row/0},
@@ -62,7 +62,7 @@ load_window_test_() ->
             fun loads_send_to_each_other/0},
         {"an owner lookup under the class's tag lock does not wait for a start that needs it",
             fun no_wait_under_tag_lock/0},
-        {"spawn during a reload does not wait for the class process", fun spawn_during_reload/0},
+        {"spawn during a reload does not wait for the registrar", fun spawn_during_reload/0},
         {"spawn of a class whose module does not load raises, and does not wait",
             fun spawn_module_never_loads/0},
         {"new during a reload does not stall the load", fun new_during_reload/0},
@@ -81,13 +81,11 @@ send_during_first_start() ->
     hold_at(register_xref, 2, Name),
     Definer = define(Name, info(none, #{foo => fun(_Self) -> foo end})),
     Registrar = held(),
-    Class = class_pid(Name),
     ?assert(beamtalk_class_metadata:is_published(Name)),
-    ?assertEqual({ok, Name}, beamtalk_class_registry:class_name_for_pid(Class)),
     %% The class is there, so the send does not wait for the rest of the definition.
     ?assertEqual({value, foo}, answer(send(Name, foo))),
     Registrar ! release,
-    ?assertEqual({ok, Class}, answer(Definer)),
+    ?assertEqual({ok, Name}, answer(Definer)),
     ?assertEqual({value, foo}, answer(send(Name, foo))),
     beamtalk_test_class:stop(Name).
 
@@ -108,14 +106,13 @@ unknown_selector() ->
     hold_at(register_xref, 2, Name),
     Definer = define(Name, info(none, #{})),
     Registrar = held(),
-    Class = class_pid(Name),
     Sender = run(fun() ->
         ?assertBtError(does_not_understand, class_send(Name, 'bt6781Unknown')),
         not_understood
     end),
     settled(Sender),
     Registrar ! release,
-    ?assertEqual({ok, Class}, answer(Definer)),
+    ?assertEqual({ok, Name}, answer(Definer)),
     ?assertEqual({value, not_understood}, answer(Sender)),
     beamtalk_test_class:stop(Name).
 
@@ -128,11 +125,10 @@ inherited() ->
     hold_at(register_xref, 2, Name),
     Definer = define(Name, info(Base, #{})),
     Registrar = held(),
-    Class = class_pid(Name),
     Sender = send(Name, foo),
     settled(Sender),
     Registrar ! release,
-    ?assertEqual({ok, Class}, answer(Definer)),
+    ?assertEqual({ok, Name}, answer(Definer)),
     ?assertEqual({value, base_foo}, answer(Sender)),
     beamtalk_test_class:stop(Name),
     beamtalk_test_class:stop(Base).
@@ -155,7 +151,7 @@ send_during_on_load() ->
     beamtalk_test_module:unload(Module).
 
 %% Each loader registers its own class and then sends to the other's, as an `-on_load` that
-%% uses another class does. Class starts run one at a time under `beamtalk_class_sup`, so
+%% uses another class does. The registrar defines one class at a time, so
 %% `B` starts once `A` has; `A`'s loader sends to `B` while `B` is held in its first start,
 %% and `B`'s loader then sends to `A`.
 loads_send_to_each_other() ->
@@ -194,7 +190,6 @@ no_wait_under_tag_lock() ->
     hold_at(publish_class, 5, Name),
     Definer = define(Name, info(none, #{foo => fun(_Self) -> foo end})),
     Registrar = held(),
-    Class = class_pid(Name),
     Lookup = run(fun() ->
         beamtalk_class_shadow_flags:with_tag_lock(Tag, fun() ->
             Registrar ! release,
@@ -203,7 +198,7 @@ no_wait_under_tag_lock() ->
         end)
     end),
     ?assertEqual({value, decline}, answer(Lookup)),
-    ?assertEqual({ok, Class}, answer(Definer)),
+    ?assertEqual({ok, Name}, answer(Definer)),
     ?assertEqual({value, foo}, answer(send(Name, foo))),
     beamtalk_test_class:stop(Name).
 
@@ -436,9 +431,6 @@ published_list(_) -> #{process_bound_class_selectors => [new, 'new:', spawn, 'sp
 unload(Name, Module) ->
     beamtalk_test_class:stop(Name),
     beamtalk_test_module:unload(Module).
-
-class_pid(Name) ->
-    erlang:whereis(beamtalk_class_registry:registry_name(Name)).
 
 %% Stop each `-on_load` that defines `Name` after the start or update has returned.
 hold_after_start(Name) ->

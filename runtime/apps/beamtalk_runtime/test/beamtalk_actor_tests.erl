@@ -1339,7 +1339,7 @@ safe_spawn_named_still_links_caller_test() ->
     %% the real OTP supervisor child MFA for named children
     %% (beamtalk_supervisor:spec_to_otp/1, ADR 0079), where the
     %% link is the restart mechanism. Its own self-spawnAs: risk (a class
-    %% method linking the actor to the class gen_server it runs in) is
+    %% method linking the actor to the process it runs in) is
     %% fixed by unlinking at that call site instead — see
     %% beamtalk_class_instantiation_tests:test_class_self_spawn_as_success/0.
     Name = bt_3243_named_actor_test,
@@ -1477,8 +1477,7 @@ safe_spawn_named_does_not_wait_for_initialize_continuation_test_() ->
 spawn_named_for_caller_unlinks_before_continuations_can_kill_caller_test_() ->
     %% A continuation requested by `initialize` runs concurrently with the
     %% caller once the spawn returned. One that stops the actor abnormally
-    %% right away must not kill a non-trapping caller (the class process for
-    %% `self spawnAs:`): the link is gone before trap_exit is restored.
+    %% right away must not kill a non-trapping caller (a class method's `self spawnAs:`): the link is gone before trap_exit is restored.
     {timeout, 30, fun() ->
         beamtalk_test_log:quietly(fun() ->
             Parent = self(),
@@ -2102,7 +2101,7 @@ with_session_author_test() ->
 
 %% ADR 0169: code evaluated on an MCP connection edits as an agent, any other
 %% session as a person. The same in a forked block, in an actor the session
-%% messages and in a class method that runs in its class process.
+%% messages and in a class method that runs in its constructor owner.
 %% White-box: plants the `beamtalk_session_meta` process-dictionary entry `current_author_context/0` reads.
 mcp_session_edits_as_an_agent_test_() ->
     [
@@ -2805,43 +2804,24 @@ actor_carries_process_dict_marker_test() ->
 %%% compiled Beamtalk.
 %%% ============================================================================
 
-ffi_do_spawn_with_selector_does_not_link_class_process_test() ->
-    %% Review follow-up on BT-3596 (jamesc/beamtalk#4017): `doSpawnAs/2`/
-    %% `doSpawnWith/3` (the FFI shims behind an EXTERNAL `ClassName spawnAs:`/
-    %% `spawnWith:as:` send, reached via `class_send`'s `gen_server:call` into
-    %% the receiver class's own singleton gen_server) must unlink the newly
-    %% spawned actor from the calling process, exactly like
-    %% `safe_spawn_does_not_link_caller_test/0` does for plain `spawn` and
-    %% `beamtalk_class_instantiation_tests:test_class_self_spawn_as_success/0`
-    %% does for the deadlock-avoiding `self spawnAs:` shortcut. Unlike
-    %% `safe_spawn_named_still_links_caller_test/0` above — which calls
-    %% `'spawnAs'/3` directly and correctly asserts it STAYS linked, since
-    %% that raw function also serves as the real supervisor-child restart
-    %% MFA — this test goes through the actual `doSpawnAs/2`/`doSpawnWith/3`
-    %% call site, which must sever that link itself (mirroring the
-    %% self-send shortcut) so a `terminate:`-overriding actor spawned this
-    %% way isn't silently torn down by an unrelated exit of its own class's
-    %% gen_server process (only newly observable since BT-3596 made a
-    %% trapping actor's parent-link EXIT handling reason-agnostic).
-    case erlang:whereis(beamtalk_class_Counter) of
-        undefined ->
-            ?assertEqual(undefined, erlang:whereis(beamtalk_class_Counter));
-        ClassPid when is_pid(ClassPid) ->
-            Self = {?BT_CLASS_OBJECT_TAG, 'Counter'},
-            Name = bt_4017_do_spawn_as_test,
-            cleanup_name(Name),
-            {ok, #beamtalk_object{pid = Pid}} = beamtalk_actor_ffi:doSpawnAs(Self, Name),
-            try
-                {links, CallerLinks} = process_info(self(), links),
-                {links, ClassLinks} = process_info(ClassPid, links),
-                ?assertNot(lists:member(Pid, CallerLinks)),
-                ?assertNot(lists:member(Pid, ClassLinks)),
-                {links, ActorLinks} = process_info(Pid, links),
-                ?assertNot(lists:member(self(), ActorLinks)),
-                ?assertNot(lists:member(ClassPid, ActorLinks))
-            after
-                gen_server:stop(Pid)
-            end
+ffi_do_spawn_with_selector_does_not_link_caller_test() ->
+    %% BT-3596: `doSpawnAs/2` and `doSpawnWith/3` (the FFI shims behind a `ClassName spawnAs:` /
+    %% `spawnWith:as:` send) unlink the new actor from the calling process, as plain `spawn`
+    %% does (`safe_spawn_does_not_link_caller_test/0`). `'spawnAs'/3` itself keeps the link
+    %% (`safe_spawn_named_still_links_caller_test/0`): it is also the start function of a
+    %% supervisor's child.
+    ok = beamtalk_test_class:ensure_counter_loaded(),
+    Self = {?BT_CLASS_OBJECT_TAG, 'Counter'},
+    Name = bt_4017_do_spawn_as_test,
+    cleanup_name(Name),
+    {ok, #beamtalk_object{pid = Pid}} = beamtalk_actor_ffi:doSpawnAs(Self, Name),
+    try
+        {links, CallerLinks} = process_info(self(), links),
+        ?assertNot(lists:member(Pid, CallerLinks)),
+        {links, ActorLinks} = process_info(Pid, links),
+        ?assertNot(lists:member(self(), ActorLinks))
+    after
+        gen_server:stop(Pid)
     end.
 
 %% White-box: plants the `'$bt_supervisor_spawn_context'` process-dictionary flag a supervisor sets around a child spawn; that flag is what the test varies.
@@ -2852,23 +2832,19 @@ ffi_do_spawn_with_selector_stays_linked_in_supervisor_context_test() ->
     %% call site — the guard exists for consistency even though this
     %% particular call site can never actually observe the key set in
     %% practice (see the doc comment on `do_spawn_with_selector/4`).
-    case erlang:whereis(beamtalk_class_Counter) of
-        undefined ->
-            ?assertEqual(undefined, erlang:whereis(beamtalk_class_Counter));
-        ClassPid when is_pid(ClassPid) ->
-            Self = {?BT_CLASS_OBJECT_TAG, 'Counter'},
-            Name = bt_4017_do_spawn_as_supervisor_ctx_test,
-            cleanup_name(Name),
-            put(?BT_SUPERVISOR_SPAWN_CONTEXT_KEY, true),
-            try
-                {ok, #beamtalk_object{pid = Pid}} = beamtalk_actor_ffi:doSpawnAs(Self, Name),
-                {links, CallerLinks} = process_info(self(), links),
-                ?assert(lists:member(Pid, CallerLinks)),
-                unlink(Pid),
-                gen_server:stop(Pid)
-            after
-                erase(?BT_SUPERVISOR_SPAWN_CONTEXT_KEY)
-            end
+    ok = beamtalk_test_class:ensure_counter_loaded(),
+    Self = {?BT_CLASS_OBJECT_TAG, 'Counter'},
+    Name = bt_4017_do_spawn_as_supervisor_ctx_test,
+    cleanup_name(Name),
+    put(?BT_SUPERVISOR_SPAWN_CONTEXT_KEY, true),
+    try
+        {ok, #beamtalk_object{pid = Pid}} = beamtalk_actor_ffi:doSpawnAs(Self, Name),
+        {links, CallerLinks} = process_info(self(), links),
+        ?assert(lists:member(Pid, CallerLinks)),
+        unlink(Pid),
+        gen_server:stop(Pid)
+    after
+        erase(?BT_SUPERVISOR_SPAWN_CONTEXT_KEY)
     end.
 
 ffi_register_as_non_object_returns_type_error_test() ->
@@ -2948,22 +2924,12 @@ ffi_named_bad_self_returns_type_error_test() ->
     ?assertMatch({error, #beamtalk_error{kind = type_error}}, Result).
 
 ffi_named_not_registered_on_valid_class_test() ->
-    %% Uses a live class gen_server (via test_counter's Counter class-object).
-    %% Relies on the compiled stdlib Counter class being loaded in the test
-    %% environment; skip with an explicit assertion otherwise.
-    case erlang:whereis(beamtalk_class_Counter) of
-        undefined ->
-            %% No Counter class loaded — assert the precondition explicitly so
-            %% the test makes its skip-behaviour visible rather than silently
-            %% passing.
-            ?assertEqual(undefined, erlang:whereis(beamtalk_class_Counter));
-        ClassPid when is_pid(ClassPid) ->
-            Self = {?BT_CLASS_OBJECT_TAG, 'Counter'},
-            Result = beamtalk_actor_ffi:named(Self, 'bt1988_ffi_not_registered'),
-            ?assertMatch(
-                {error, #beamtalk_error{kind = name_not_registered}}, Result
-            )
-    end.
+    ok = beamtalk_test_class:ensure_counter_loaded(),
+    Self = {?BT_CLASS_OBJECT_TAG, 'Counter'},
+    Result = beamtalk_actor_ffi:named(Self, 'bt1988_ffi_not_registered'),
+    ?assertMatch(
+        {error, #beamtalk_error{kind = name_not_registered}}, Result
+    ).
 
 ffi_all_registered_filters_non_beamtalk_processes_test() ->
     %% The receiver is accepted but unused — allRegistered is driven by the
@@ -2993,7 +2959,7 @@ ffi_all_registered_filters_non_beamtalk_processes_test() ->
 
 %% Helper: build a dummy class-object tuple for tests that only need a
 %% non-nil receiver. Callers that depend on real class lookup (e.g.,
-%% successful `named/2` resolution) must instead use a real class pid.
+%% successful `named/2` resolution) must instead use a real class.
 dummy_class_self() ->
     {?BT_CLASS_OBJECT_TAG, 'DummyClass'}.
 
@@ -3011,7 +2977,7 @@ dummy_class_self() ->
 %%% ============================================================================
 
 ffi_do_spawn_success_test() ->
-    _ = ensure_counter_class_pid(),
+    ok = beamtalk_test_class:ensure_counter_loaded(),
     Self = {?BT_CLASS_OBJECT_TAG, 'Counter'},
     Obj = beamtalk_actor_ffi:doSpawn(Self),
     ?assertMatch(#beamtalk_object{class = 'Counter'}, Obj),
@@ -3020,7 +2986,7 @@ ffi_do_spawn_success_test() ->
     gen_server:stop(Obj#beamtalk_object.pid).
 
 ffi_do_spawn_with_applies_init_args_test() ->
-    _ = ensure_counter_class_pid(),
+    ok = beamtalk_test_class:ensure_counter_loaded(),
     Self = {?BT_CLASS_OBJECT_TAG, 'Counter'},
     Obj = beamtalk_actor_ffi:doSpawnWith(Self, #{value => 9}),
     ?assertMatch(#beamtalk_object{class = 'Counter'}, Obj),
@@ -3036,15 +3002,6 @@ ffi_do_spawn_non_object_receiver_raises_test() ->
 
 ffi_do_spawn_with_non_object_receiver_raises_test() ->
     ?assertBtError(type_error, beamtalk_actor_ffi:doSpawnWith(not_an_actor, #{})).
-
-%% Ensure the Counter class is loaded and registered, returning its live
-%% class-object pid.
-ensure_counter_class_pid() ->
-    ok = beamtalk_test_class:ensure_counter_loaded(),
-    case erlang:whereis(beamtalk_class_Counter) of
-        undefined -> error(counter_registration_failed);
-        Pid -> Pid
-    end.
 
 %%% ============================================================================
 %%% Additional actor system coverage
@@ -3617,57 +3574,49 @@ bt1990_named_returns_registered_proxy_not_pid_test() ->
     %% reference stale across restarts.
     Name = bt1990_named_proxy,
     cleanup_name(Name),
-    case erlang:whereis(beamtalk_class_Counter) of
-        undefined ->
-            ?assertEqual(undefined, erlang:whereis(beamtalk_class_Counter));
-        ClassPid when is_pid(ClassPid) ->
-            {ok, Pid} = beamtalk_actor_registry:'spawnAs'(Name, test_counter, 0),
-            try
-                Self = {?BT_CLASS_OBJECT_TAG, 'Counter'},
-                {ok, Proxy} = beamtalk_actor_ffi:named(Self, Name),
-                ?assertMatch(
-                    #beamtalk_object{pid = {registered, Name}}, Proxy
-                ),
-                %% Concrete sanity: a method send through the proxy works.
-                ?assertEqual(0, beamtalk_message_dispatch:send(Proxy, getValue, []))
-            after
-                gen_server:stop(Pid),
-                cleanup_name(Name)
-            end
+    ok = beamtalk_test_class:ensure_counter_loaded(),
+    {ok, Pid} = beamtalk_actor_registry:'spawnAs'(Name, test_counter, 0),
+    try
+        Self = {?BT_CLASS_OBJECT_TAG, 'Counter'},
+        {ok, Proxy} = beamtalk_actor_ffi:named(Self, Name),
+        ?assertMatch(
+            #beamtalk_object{pid = {registered, Name}}, Proxy
+        ),
+        %% Concrete sanity: a method send through the proxy works.
+        ?assertEqual(0, beamtalk_message_dispatch:send(Proxy, getValue, []))
+    after
+        gen_server:stop(Pid),
+        cleanup_name(Name)
     end.
 
 bt1990_named_lookup_wrong_class_returns_error_test() ->
     %% A `Counter named: #foo` lookup against a non-Counter registered
     %% actor must fail with the structured `wrong_class` error per ADR
     %% 0079's lookup table — distinct from `name_not_registered`.
-    case erlang:whereis(beamtalk_class_Counter) of
-        undefined ->
-            ?assertEqual(undefined, erlang:whereis(beamtalk_class_Counter));
-        ClassPid when is_pid(ClassPid) ->
-            Name = bt1990_named_wrong_class,
-            cleanup_name(Name),
-            %% Register a Beamtalk actor of a *different* class to the same
-            %% name so the marker check fires — we use the test_counter
-            %% module but rebrand its $beamtalk_actor marker via a separate
-            %% process.
-            Foreign = spawn(fun() ->
-                %% White-box: fakes the `'$beamtalk_actor'` process-dictionary marker of an actor of another class.
-                erlang:put('$beamtalk_actor', 'NotACounter'),
-                receive
-                    stop -> ok
-                end
-            end),
-            true = erlang:register(Name, Foreign),
-            try
-                Self = {?BT_CLASS_OBJECT_TAG, 'Counter'},
-                Result = beamtalk_actor_ffi:named(Self, Name),
-                ?assertMatch(
-                    {error, #beamtalk_error{kind = wrong_class}}, Result
-                )
-            after
-                erlang:unregister(Name),
-                Foreign ! stop
-            end
+    ok = beamtalk_test_class:ensure_counter_loaded(),
+    Name = bt1990_named_wrong_class,
+    cleanup_name(Name),
+    %% Register a Beamtalk actor of a *different* class to the same
+    %% name so the marker check fires — we use the test_counter
+    %% module but rebrand its $beamtalk_actor marker via a separate
+    %% process.
+    Foreign = spawn(fun() ->
+        %% White-box: fakes the `'$beamtalk_actor'` process-dictionary marker of an actor of another class.
+        erlang:put('$beamtalk_actor', 'NotACounter'),
+        receive
+            stop -> ok
+        end
+    end),
+    true = erlang:register(Name, Foreign),
+    try
+        Self = {?BT_CLASS_OBJECT_TAG, 'Counter'},
+        Result = beamtalk_actor_ffi:named(Self, Name),
+        ?assertMatch(
+            {error, #beamtalk_error{kind = wrong_class}}, Result
+        )
+    after
+        erlang:unregister(Name),
+        Foreign ! stop
     end.
 
 bt1990_proxy_unregister_releases_name_test() ->
@@ -3846,16 +3795,9 @@ pid_class_name_native_backing_module_test() ->
     %% proc_lib sets '$initial_call' inside the new process; wait for it.
     ok = wait_for_initial_call(Pid),
     ok = wait_for_initial_call(Helper),
-    LivePid = spawn(fun bt4657_wait/0),
-    OtherPid = spawn(fun bt4657_wait/0),
-    register(beamtalk_class_registry_name(Live), LivePid),
-    register(beamtalk_class_registry_name(Other), OtherPid),
-    %% BT-4664: a fake class is a root class in the hierarchy walk: its row says
-    %% so, and its pid is recorded, the only stores readers consult (BT-6240).
+    %% BT-4664: a fake class is a root class in the hierarchy walk: its row says so.
     ok = beamtalk_test_class_row:insert(Live, undefined, [], none, false),
     ok = beamtalk_test_class_row:insert(Other, undefined, [], none, false),
-    beamtalk_class_registry:record_class_pid(LivePid, Live),
-    beamtalk_class_registry:record_class_pid(OtherPid, Other),
     try
         ok = beamtalk_test_class_row:put_backing_module(Live, Backing),
         ?assertEqual(Live, beamtalk_actor_registry:pid_class_name(Pid)),
@@ -3888,15 +3830,10 @@ pid_class_name_native_backing_module_test() ->
             unregister(Name)
         end
     after
-        ets:match_delete(beamtalk_backing_module_index, {Backing, '_', '_'}),
-        unregister(beamtalk_class_registry_name(Live)),
-        unregister(beamtalk_class_registry_name(Other)),
-        beamtalk_class_registry:forget_class_pids(LivePid, Live),
-        beamtalk_class_registry:forget_class_pids(OtherPid, Other),
+        beamtalk_test_class_row:delete(Live),
+        beamtalk_test_class_row:delete(Other),
         Pid ! stop,
-        Helper ! stop,
-        LivePid ! stop,
-        OtherPid ! stop
+        Helper ! stop
     end.
 
 bt4664_hint(#beamtalk_error{hint = {beamtalk_string, Bin}}) -> Bin;
@@ -3904,9 +3841,6 @@ bt4664_hint(#beamtalk_error{hint = Bin}) when is_binary(Bin) -> Bin.
 
 wait_for_initial_call(Pid) ->
     beamtalk_test_wait:until(fun() -> proc_lib:initial_call(Pid) =/= false end).
-
-beamtalk_class_registry_name(ClassName) ->
-    beamtalk_class_registry:registry_name(ClassName).
 
 registered_name_for_pid_returns_nil_when_unregistered_test() ->
     Pid = spawn(fun() ->

@@ -104,8 +104,6 @@ native_loop() ->
 native_actor_found_test() ->
     beamtalk_class_metadata:new(),
     Class = 'Bt4944NativeClass',
-    ClassPid = spawn(fun native_loop/0),
-    register(beamtalk_class_registry:registry_name(Class), ClassPid),
     Backing = ?MODULE,
     Pid = proc_lib:spawn(?MODULE, init, [x]),
     Helper = proc_lib:spawn(fun native_loop/0),
@@ -123,9 +121,7 @@ native_actor_found_test() ->
         ?assertEqual([], beamtalk_actor_scan:info(Helper)),
         ?assertNot(lists:member(Helper, pids(All)))
     after
-        ets:match_delete(beamtalk_backing_module_index, {Backing, '_', '_'}),
-        unregister(beamtalk_class_registry:registry_name(Class)),
-        ClassPid ! stop,
+        beamtalk_test_class_row:delete(Class),
         Pid ! stop,
         Helper ! stop
     end.

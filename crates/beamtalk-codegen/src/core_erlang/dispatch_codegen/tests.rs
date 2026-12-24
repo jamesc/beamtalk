@@ -152,7 +152,7 @@ fn block_scoped_file_open_is_lowered_only_for_unqualified_file() {
         );
         assert!(
             !unqualified.contains("class_send"),
-            "the block must not reach the class gen_server. Got: {unqualified}"
+            "the block must not reach a class send. Got: {unqualified}"
         );
 
         // A package-qualified receiver keeps the ordinary class-send path:

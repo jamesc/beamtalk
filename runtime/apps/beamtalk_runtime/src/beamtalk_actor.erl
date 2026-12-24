@@ -128,14 +128,13 @@ an unlinked anonymous start, `safe_spawn/2` (BT-6753). There is no Beamtalk
 `initialize` to await.
 
 unnamed `Module:spawn/0,1` (via `beamtalk_actor:safe_spawn/2`)
-spawns unlinked in the common case — the caller (which can be a class
-gen_server for dynamic dispatch, or a class method body for `self spawn`)
+spawns unlinked in the common case — the caller
 is never linked to the actor it creates, so killing the actor cannot take
 the caller down with it. `safe_spawn_named/5` (`spawnAs:`/`spawnWith:as:`)
 stays linked, because it doubles as the real OTP supervisor child MFA for
 `SupervisionSpec withName:` children (ADR 0079) — that link is the
 restart mechanism, not a bug. Its own `self`-send risk (a class method's
-`self spawnAs:` running inside the class gen_server) is fixed by unlinking
+`self spawnAs:` runs in the method's caller) is fixed by unlinking
 right after the spawn succeeds — see
 `beamtalk_class_instantiation:do_class_self_named_spawn/6`. A plain
 (non-`withClassMethod:`) unnamed `Supervisor child` — real OTP supervision
@@ -521,13 +520,11 @@ Deliberately uses `gen_server:start/3` (unlinked), not
 `gen_server:start_link/3`, in the common case. `spawn`/`spawnWith:` can run
 from any sender, however short-lived (dynamic dispatch,
 `beamtalk_class_instantiation:handle_spawn/4`), or from a class method body
-executing in the class's own process (`self spawn` /
-`class_self_spawn/3,4`) — either way, this function's caller is whatever
+(`self spawn` / `class_self_spawn/3,4`) — either way, this function's caller is whatever
 process is evaluating the spawn expression, which linking would tie the
 new actor's lifetime to. A link there meant `exit(ActorPid, kill)` — used
 by REPL actor cleanup and `classRemoveFromSystemByName`'s actor teardown —
-took the caller down with it (e.g. the class gen_server, silently losing
-hot-patched methods). Lifecycle tracking that needs to know
+took the caller down with it. Lifecycle tracking that needs to know
 when an actor dies (the REPL actor registry, `onExit:`, etc.) already uses
 `erlang:monitor/2`, never the link, so dropping the link changes nothing
 for those consumers.

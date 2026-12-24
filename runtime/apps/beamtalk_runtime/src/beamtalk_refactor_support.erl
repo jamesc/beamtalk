@@ -158,29 +158,23 @@ current_class(Self) ->
         false -> raise_class_not_found(ClassName)
     end.
 
-%% BT-4290: `removeFromSystem` and `renameTo:` end in `gen_server:stop/1`,
-%% whose timeout is `infinity`. When the class process is itself blocked
-%% waiting on the caller
-%% (a block from one of its class methods, run by another class or actor
-%% while the class waits on it, sends to it), the stop never returns. A
-%% process blocked in `gen_server:call/3` sits in `gen:do_call/4` and
-%% monitors the process it waits on, so follow that wait chain from the
-%% class, through other classes and actors (bounded). If it reaches the
-%% caller, ask the class to answer, bounded, before any side effect, and
+%% BT-4290: `removeFromSystem` stops the class's constructor owner
+%% (`beamtalk_constructor_owner`). When the owner is itself blocked waiting on
+%% the caller (a block passed to a constructor, run by an actor while the
+%% constructor waits on it, removes the class), that stop would wait for a
+%% constructor that cannot return. A process blocked in `gen_server:call/3`
+%% sits in `gen:do_call/4` and monitors the process it waits on, so follow that
+%% wait chain from the owner, through other processes (bounded). If it reaches
+%% the caller, ask the owner to answer, bounded, before any side effect, and
 %% raise a structured `timeout` if it does not (the probe guards against a
-%% monitor held for another reason). A class that is merely busy is not
-%% waiting on the caller, so removal waits for it as before.
+%% monitor held for another reason). An owner that is merely busy is not
+%% waiting on the caller, so removal waits for it.
 %%
-%% Limits, each failing before any side effect or no worse than before:
-%% the walk follows every monitor of a waiting process, so a busy class
+%% Limits: the walk follows every monitor of a waiting process, so a busy owner
 %% whose wait chain passes a process that monitors the caller for another
 %% reason is probed and times out if it stays busy past the probe; and the
-%% check is one-shot, so a class that starts waiting on the caller after it
-%% can still hold `gen_server:stop/1` until that wait ends.
-%%
-%% `doc:` and the other primitives that message the class use a bounded
-%% `gen_server:call/2` before any side effect, so they already fail rather
-%% than hang.
+%% check is one-shot, so an owner that starts waiting on the caller after it
+%% can still hold the stop until that wait ends.
 -define(CLASS_RESPONSIVE_TIMEOUT, 5000).
 
 %% The probe's timeout (ms): 5000 unless the `beamtalk_runtime` application
@@ -192,10 +186,10 @@ class_responsive_timeout() ->
 -define(WAIT_CHAIN_MAX_PROCESSES, 64).
 
 -spec require_class_responsive(pid(), atom(), atom()) -> ok.
-require_class_responsive(ClassPid, ClassName, Selector) ->
-    case waits_on([ClassPid], self(), #{ClassPid => true}, ?WAIT_CHAIN_MAX_PROCESSES) of
+require_class_responsive(OwnerPid, ClassName, Selector) ->
+    case waits_on([OwnerPid], self(), #{OwnerPid => true}, ?WAIT_CHAIN_MAX_PROCESSES) of
         false -> ok;
-        true -> probe_class(ClassPid, ClassName, Selector)
+        true -> probe_class(OwnerPid, ClassName, Selector)
     end.
 
 %% Whether the processes in `Queue` are blocked in a `gen_server:call/3`
@@ -229,8 +223,8 @@ callees(_Pid) ->
     [].
 
 -spec probe_class(pid(), atom(), atom()) -> ok.
-probe_class(ClassPid, ClassName, Selector) ->
-    try gen_server:call(ClassPid, class_name, class_responsive_timeout()) of
+probe_class(OwnerPid, ClassName, Selector) ->
+    try gen_server:call(OwnerPid, class_name, class_responsive_timeout()) of
         _ -> ok
     catch
         exit:{timeout, _} ->
@@ -258,9 +252,8 @@ probe_class(ClassPid, ClassName, Selector) ->
                 )
             );
         exit:_ ->
-            %% The class exited before or during the probe: nothing is
-            %% waiting on the caller any more, so carry on and let the
-            %% removal or rename report the missing class as before.
+            %% The owner exited before or during the probe: nothing is
+            %% waiting on the caller any more.
             ok
     end.
 
@@ -519,7 +512,7 @@ take_changelog_warnings() ->
 %% BT-5805: between the two, the `author' the evaluating session was started
 %% with (a LiveView session carries its signed-in user), read from the session
 %% metadata the eval worker is seeded with and a process-bound class method
-%% carries into its class process (`beamtalk_class_session').
+%% carries into the constructor owner (`beamtalk_class_session').
 %%
 %% BT-5842: an actor message sent on behalf of that session carries the author
 %% too (`beamtalk_actor_send:get_propagated_ctx/0`), and so does a block the

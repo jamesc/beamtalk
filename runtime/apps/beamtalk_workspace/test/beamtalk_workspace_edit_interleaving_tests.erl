@@ -122,7 +122,7 @@ live_class_names() ->
     [Name || {Name, _Module} <- beamtalk_class_registry:live_class_entries()].
 
 stop_class(Name) ->
-    beamtalk_test_class:stop_graceful(Name).
+    beamtalk_test_class:stop(Name).
 
 %%% One scenario
 

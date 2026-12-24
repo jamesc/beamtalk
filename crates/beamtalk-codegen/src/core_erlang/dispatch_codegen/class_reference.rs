@@ -61,17 +61,9 @@ impl CoreErlangGenerator {
     /// ADR 0109: lower `File open:do:` / `File open:mode:do:` to a
     /// direct call rather than a class send, so the block runs in the caller.
     ///
-    /// A class send is a `gen_server:call` into the singleton class process, so
-    /// the method body — *including the user's block* — executes there. For a
-    /// block-scoped resource method that is three separate problems: the block
-    /// cannot message `File` again (deadlock), it holds the class process for
-    /// its whole duration (every `File` call in the node queues behind it), and
-    /// it must finish inside the 60-second class-call timeout.
-    ///
-    /// Emitting the same `native_call` the class-method body would have emitted
-    /// — just here, in the caller — removes all three. The Erlang side is
-    /// unchanged: `beamtalk_file:open/2,3` still performs the open, the
-    /// `try`/`after` and the close, so the intercepted path and the
+    /// This is the same `native_call` the class-method body would have emitted, without the
+    /// class send around it. The Erlang side is unchanged: `beamtalk_file:open/2,3` still
+    /// performs the open, the `try`/`after` and the close, so the intercepted path and the
     /// `perform:`-style dynamic path stay semantically identical.
     ///
     /// Deliberately a hard-coded selector list, per ADR 0109's "Not in scope":
@@ -147,10 +139,9 @@ impl CoreErlangGenerator {
     ) -> Result<Option<Document<'static>>> {
         if let Expression::ClassReference { name, package, .. } = receiver {
             let pkg = package.as_ref().map(|p| p.name.as_str());
-            // ADR 0109: block-scoped `File open:…do:` must not reach
-            // the File class gen_server, or the user's block runs there. Checked
-            // ahead of every class-send path below, because the deadlock, the
-            // serialization and the 60s class-call ceiling apply to all of them.
+            // ADR 0109: block-scoped `File open:…do:` must not become
+            // a class send. Checked
+            // ahead of every class-send path below.
             if let Some(doc) =
                 self.try_generate_block_scoped_open(&name.name, pkg, selector, arguments)?
             {
@@ -158,8 +149,7 @@ impl CoreErlangGenerator {
             }
             // BT-4317: inside a class method, an explicit send to the class
             // being compiled (`Base foo`) denotes `Base` whatever the receiver:
-            // the own-class direct path (which avoids a `gen_server:call` back
-            // into the running class process) when the receiver is `Base`, an
+            // the own-class direct path when the receiver is `Base`, an
             // ordinary literal class send otherwise.
             if crate::core_erlang::expr_shape::is_own_class_reference(&self.shape_ctx(), receiver) {
                 // ADR 0118 phase 5b: reached through ordinary
@@ -595,7 +585,7 @@ impl CoreErlangGenerator {
 
     /// ADR 0109 amendment: the class-name expression derived from
     /// `ClassSelf` (closure-captured, so correct even inside a block executing in
-    /// a foreign class's process), for inlining at instantiation-intrinsic call
+    /// another process), for inlining at instantiation-intrinsic call
     /// sites. Deliberately inlined rather than let-bound: `close_prelude`
     /// treats *any* non-empty prelude as needing a closing `let` the caller
     /// must produce, which only the argument-hoisting prelude from

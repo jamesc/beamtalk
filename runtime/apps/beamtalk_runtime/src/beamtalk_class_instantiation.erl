@@ -250,9 +250,8 @@ is_module_loaded_with_new(_, _) ->
 Look up a class's `is_abstract` flag by name for the generic `new` path.
 
 Unlike `resolve_is_abstract_or_raise/2`, this does not raise on a metadata
-miss: `handle_new_generic/2` is reached from the external `X new` gen_server
-handler too (via `handle_new/4`), which must keep returning `{error, ...}` /
-`{ok, ...}` tuples rather than crashing the class's gen_server. A miss is
+miss: `handle_new_generic/2` is reached from a dynamic `X new` too (via
+`handle_new/4`), which answers `{error, ...}` / `{ok, ...}` tuples. A miss is
 reported as `not_found` so the caller can fail toward *rejecting*
 instantiation (via `class_metadata_missing_error/2`), not toward silently
 permitting it — the same "never guess `false` on a miss" rule
@@ -864,7 +863,7 @@ is seen at once.
 
 Every input is a `beamtalk_class_metadata` write that already invalidates the
 derived cache (module, superclass and the user-`new` facts by `publish/3`, removal by
-`delete_if_owner/2`; a runtime fun by `publish_update/2`), so a hot reload,
+`delete/1`; a runtime fun by `publish_update/2`), so a hot reload,
 redefinition, removal or newly installed constructor flips the verdict on the
 next call. Facts the generation does not track (whether `Module` is loaded and
 exports `new/0,1`) are re-checked by `plain_new/2` on every call.
@@ -987,8 +986,7 @@ method, and the `Actor>>spawnMonitored`/`spawnMonitoredWith:` FFI shims.
 
 Calls the compiled `Module:spawn_monitored/0,1` and answers its
 `{Actor, MonitorRef}` pair; raises `instantiation_error` on failure, like
-`class_self_spawn/4`. The monitor belongs to the process running this —
-for a class method, the class process.
+`class_self_spawn/4`. The monitor belongs to the process running this.
 """.
 -spec class_self_spawn_monitored(class_name(), atom(), boolean() | term(), list()) ->
     {#beamtalk_object{}, reference()}.
@@ -1118,15 +1116,14 @@ start_named(ClassName, Module, IsAbstract, InitArgs, Name, Selector) ->
             %% named children (ADR 0079), where that link is the
             %% restart mechanism. For *this* call site, the caller is
             %% normally a class method body executing `self spawnAs:`/
-            %% `self spawnWith:as:` inside the class's own gen_server
-            %% process (per AGENTS.md's "Blocks into class methods" rule) —
-            %% not a supervisor, so the link must not survive: a later kill
-            %% of the actor must not take the class process down with it.
+            %% `self spawnWith:as:` in its caller — not a supervisor, so the
+            %% link must not survive: a later kill of the actor must not take
+            %% the caller down with it.
             %% BT-3992: the link is severed inside the start, before this
             %% process stops trapping exits — `spawnAs` returns once
             %% `initialize` has returned, so continuations it requested run
             %% concurrently with us, and one that stops the actor right after
-            %% the start must not take the class process down.
+            %% the start must not take this process down.
             %%
             %% The exception is a
             %% `SupervisionSpec withClassMethod:` child whose
@@ -1229,9 +1226,9 @@ Resolve a class's own compiled module for a class-method self-send
 (ADR 0109 amendment).
 
 Codegen calls this from the instantiation intrinsics with a `ClassName` derived
-from `ClassSelf` (closure-captured, correct even inside a block executing in a
-foreign class's process). Deliberately does **not** read `ClassSelf.class_mod`
-(a class object carries none since ADR 0158 D2; `element(3)` is its pid) — that field is not reliably "the calling class's own
+from `ClassSelf` (closure-captured, correct in whatever process a block runs).
+Deliberately does **not** read `ClassSelf.class_mod`
+(a class object carries none since ADR 0158 D2) — that field is not reliably "the calling class's own
 module": at the inherited-class-method dispatch site
 (`beamtalk_class_dispatch:apply_class_method_in_context/6`), `ClassSelf` is
 constructed with `class_mod = DefiningModule` (the ancestor whose code is
@@ -1378,7 +1375,7 @@ Resolve a class's `is_abstract` flag for a class-method self-send
 
 Codegen calls this from `self spawn`/`self spawnWith:`/`self spawnAs:`/
 `self spawnWith:as:` with a `ClassName` derived from `ClassSelf` (closure-
-captured, correct even inside a block executing in a foreign class's process)
+captured, correct in whatever process a block runs)
 rather than the identity of the executing process.
 
 Raises a structured `internal_error` (`class_metadata_missing_error/2`) — not

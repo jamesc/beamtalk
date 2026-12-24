@@ -302,13 +302,7 @@ once_source(OnLoad) ->
     ].
 
 cleanup_once(Mod, TmpDir) ->
-    case beamtalk_class_metadata:lookup_owner('BtOnceActivated') of
-        {ok, Owner} ->
-            ok = beamtalk_test_class:stop('BtOnceActivated'),
-            _ = beamtalk_class_metadata:delete_if_owner('BtOnceActivated', Owner);
-        not_found ->
-            ok
-    end,
+    ok = beamtalk_test_class:stop('BtOnceActivated'),
     purge_mod(Mod),
     _ = code:del_path(TmpDir),
     ok = application:unset_env(beamtalk_runtime, bt_once_counter),
