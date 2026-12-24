@@ -2,8 +2,8 @@
 # SPDX-License-Identifier: Apache-2.0
 """`bt-ci rolling-not-older`: refuse to replace a rolling release with an older build (BT-7043).
 
-A re-run of an old edge.yml run builds that run's commit again. Publishing it would put an older build
-back as `edge`, which the packages' CI and beamtalk-uat install. So the commit must not be an ancestor of
+A re-run of an old edge.yml or nightly.yml run publishes that run's commit. That would put an older build
+back as `edge` or `nightly`, which the packages' CI and beamtalk-uat install. So the commit must not be an ancestor of
 the one the tag points to. The same commit may be published again, and so may one that is no ancestor
 (newer, or on another line of history). No tag yet passes; a failing `gh api` call does not.
 

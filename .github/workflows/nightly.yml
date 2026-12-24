@@ -845,6 +845,8 @@ jobs:
           NIGHTLY_DATE: ${{ needs.check-activity.outputs.nightly_date }}
           NIGHTLY_SHA: ${{ needs.check-activity.outputs.nightly_sha }}
         run: |
+          # A re-run of an old run must not put its older build back (BT-7043).
+          python3 scripts/ci/bt-ci rolling-not-older --repo "${GITHUB_REPOSITORY}" --tag nightly --sha "${GITHUB_SHA}"
           # Update in place; the previous release is only replaced once the new
           # assets are uploaded (scripts/ci/publish-rolling-release.sh, BT-5094).
           cat > nightly-notes.md <<NOTES

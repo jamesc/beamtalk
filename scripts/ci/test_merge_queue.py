@@ -224,6 +224,15 @@ class NewestMergeOnMain(unittest.TestCase):
                     self.assertNotEqual(render(conc["group"], first), render(conc["group"], dispatch))
 
 
+    def test_a_rolling_publish_first_checks_that_it_is_not_older(self):
+        for name, tag in (("edge.yml", "edge"), ("nightly.yml", "nightly")):
+            with self.subTest(name):
+                text = (WORKFLOWS / name).read_text()
+                check = f'rolling-not-older --repo "${{GITHUB_REPOSITORY}}" --tag {tag} --sha "${{GITHUB_SHA}}"'
+                publish = f'publish-rolling-release.sh {tag} "${{GITHUB_SHA}}"'
+                self.assertEqual((text.count(check), text.count(publish)), (1, 1))
+                self.assertLess(text.index(check), text.index(publish))
+
     def test_edge_publishes_one_at_a_time_and_nothing_older(self):
         job = yaml.safe_load((WORKFLOWS / "edge.yml").read_text())["jobs"]["edge"]
         conc = job["concurrency"]
@@ -232,8 +241,6 @@ class NewestMergeOnMain(unittest.TestCase):
         self.assertEqual(*(render(conc["group"], run) for run in runs))
         branch = {"github": {"ref": "refs/heads/b", "sha": "s1", "run_attempt": 1}}
         self.assertNotEqual(render(conc["group"], runs[0]), render(conc["group"], branch))
-        script = next(s["run"] for s in job["steps"] if s.get("name") == "Publish rolling edge release")
-        self.assertLess(script.index("rolling-not-older"), script.index("publish-rolling-release.sh edge"))
         # What reads the release runs in the queue too: the dispatch only sends what this job built.
         self.assertIn("uat-dispatch-payload.sh", job["steps"][-1]["run"])
         text = (WORKFLOWS / "edge.yml").read_text()
