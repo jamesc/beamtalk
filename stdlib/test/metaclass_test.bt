@@ -133,3 +133,9 @@ TestCase subclass: MetaclassTest
       on: RuntimeError
       do: [:e | e printString]
     self assert: (error includesSubstring: "Use 'includesSelector:' instead")
+
+  // BT-7096: the class `Binary` is not one of its instances, raw bytes to convert.
+  testStringMethodSentToTheClassBinaryNamesNoConversion =>
+    help := [:receiver | [receiver perform: #uppercase] on: RuntimeError do: [:e | e printString]]
+    self assert: ((help value: (Binary fromIolist: #("a"))) includesSubstring: "asString")
+    self deny: ((help value: Binary) includesSubstring: "asString")

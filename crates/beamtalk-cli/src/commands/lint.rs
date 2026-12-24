@@ -185,9 +185,14 @@ fn lint_package(
     super::build::render_stub_reports(&resolved_registry.reports, Some(format));
     // Without some types, `lint` reports calls that are fine and misses ones
     // that are not, so there is no verdict to give.
-    resolved_registry
-        .require_complete()
-        .map_err(|message| miette::miette!("{message}\nNothing was checked."))?;
+    resolved_registry.require_complete().map_err(|message| {
+        let place = if package.nested {
+            format!(" in '{}'", package.lint_path)
+        } else {
+            String::new()
+        };
+        miette::miette!("{message}\nNothing was checked{place}.")
+    })?;
     let native_type_registry = resolved_registry.registry.map(std::sync::Arc::new);
 
     // Pass 2: analyse each file with cross-file class context.

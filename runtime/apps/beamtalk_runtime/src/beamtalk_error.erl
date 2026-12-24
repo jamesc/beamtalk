@@ -944,8 +944,10 @@ maybe_enrich_dnu_hint(#beamtalk_error{class = Class, selector = Selector} = Erro
     is_map_key({Class, Selector}, ?BT_REMOVED_METHODS)
 ->
     Error#beamtalk_error{hint = removed_method_hint(Class, Selector, undefined)};
-maybe_enrich_dnu_hint(#beamtalk_error{class = 'Binary', selector = Selector} = Error) when
-    is_atom(Selector), Selector =/= undefined
+maybe_enrich_dnu_hint(
+    #beamtalk_error{class = 'Binary', selector = Selector, details = Details} = Error
+) when
+    is_atom(Selector), Selector =/= undefined, not is_map_key(side, Details)
 ->
     %% BT-6919: text read from Erlang is often a raw binary, which is not a String.
     case understands_as_string(Selector) of

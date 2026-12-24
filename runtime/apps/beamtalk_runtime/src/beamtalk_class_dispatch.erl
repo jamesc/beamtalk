@@ -68,6 +68,7 @@ dispatch falls through to 'Class' instance methods via beamtalk_dispatch:lookup/
     local_session_context/0,
     no_class_error/2,
     raise_undefined_class/1,
+    no_class_hint/2,
     process_bound_selectors/1,
     raise_class_gone/2,
     raise_class_loading/3,
@@ -1075,7 +1076,10 @@ class_chain_send(ClassName, Selector, Args) ->
                         Selector,
                         <<"Class does not understand this message">>
                     ),
-                    beamtalk_error:raise(Error)
+                    %% `class` alone reads like an instance of it was the receiver.
+                    beamtalk_error:raise(
+                        beamtalk_error:with_details(Error, #{side => class})
+                    )
             end
     end.
 
@@ -1198,7 +1202,10 @@ raise_undefined_class(Name) ->
         )
     ).
 
-%% `Otherwise`, unless the module of `Name` was refused at load, or a release removed the class.
+-doc """
+The hint for a class name that no class has: `Otherwise`, unless its module was refused at load
+or a release removed the class.
+""".
 -spec no_class_hint(atom(), binary()) -> term().
 no_class_hint(Name, Otherwise) ->
     case beamtalk_class_registry:pending_load_error(Name) of

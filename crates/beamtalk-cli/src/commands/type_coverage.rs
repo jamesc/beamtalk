@@ -333,7 +333,7 @@ fn collect_coverage_files(source_path: &Utf8Path, path: &str) -> Result<Vec<Utf8
     // Exclude common non-project directories. `stubs/` (ADR 0075)
     // is type-only and never compiled — a `declare native:` block there
     // would otherwise be swept in and rejected as a hard error.
-    // In `source_path` and in the file's own package, which can lie below it.
+    // In `source_path` and in every package between it and the file.
     let excluded_dirs = [
         "deps",
         "test",
@@ -346,9 +346,10 @@ fn collect_coverage_files(source_path: &Utf8Path, path: &str) -> Result<Vec<Utf8
     let files: Vec<Utf8PathBuf> = all_files
         .into_iter()
         .filter(|f| {
-            let nested = lint_pipeline::nested_package_root(source_path, f);
-            !std::iter::once(source_path)
-                .chain(nested)
+            !f.ancestors()
+                .skip(1)
+                .take_while(|dir| dir.starts_with(source_path))
+                .filter(|dir| *dir == source_path || dir.join("beamtalk.toml").is_file())
                 .any(|root| excluded_dirs.iter().any(|d| f.starts_with(root.join(d))))
         })
         .collect();
@@ -943,11 +944,12 @@ mod tests {
             fs::write(nested.join(sub).join("a.bt"), "// a").unwrap();
         }
         fs::write(nested.join("beamtalk.toml"), "[package]\nname = \"node\"\n").unwrap();
-        // A whole package in a directory that is left out.
-        let dep = root.join("deps").join("dep");
-        fs::create_dir_all(dep.join("src")).unwrap();
-        fs::write(dep.join("src").join("a.bt"), "// a").unwrap();
-        fs::write(dep.join("beamtalk.toml"), "[package]\nname = \"dep\"\n").unwrap();
+        // A whole package in a directory that is left out, of either package.
+        for dep in [root.join("deps/dep"), nested.join("test/fixtures/dep")] {
+            fs::create_dir_all(dep.join("src")).unwrap();
+            fs::write(dep.join("src").join("a.bt"), "// a").unwrap();
+            fs::write(dep.join("beamtalk.toml"), "[package]\nname = \"dep\"\n").unwrap();
+        }
         let files = collect_coverage_files(&root, root.as_str()).unwrap();
         assert_eq!(files, [nested.join("src").join("a.bt")]);
     }

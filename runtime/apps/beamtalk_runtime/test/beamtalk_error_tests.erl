@@ -784,8 +784,14 @@ removed_class_hint_test() ->
     beamtalk_class_registry:record_pending_load_error('Future', Refused),
     try
         Text = Format(),
-        ?assertNotEqual(nomatch, binary:match(Text, <<"rebuild it">>)),
-        ?assertEqual(nomatch, binary:match(Text, Hint))
+        {error, Named} = beamtalk_native_api:class_named('Future'),
+        [
+            begin
+                ?assertNotEqual(nomatch, binary:match(T, <<"rebuild it">>)),
+                ?assertEqual(nomatch, binary:match(T, Hint))
+            end
+         || T <- [Text, beamtalk_error:format(Named)]
+        ]
     after
         beamtalk_class_registry:drain_pending_load_errors_by_names(['Future'])
     end.

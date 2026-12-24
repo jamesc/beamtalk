@@ -220,8 +220,7 @@ pub fn split_by_package(
 
 /// The nearest directory with a `beamtalk.toml` that holds `file` and lies
 /// below `source_path`, spelled as `file` is.
-#[must_use]
-pub fn nested_package_root<'a>(source_path: &Utf8Path, file: &'a Utf8Path) -> Option<&'a Utf8Path> {
+fn nested_package_root<'a>(source_path: &Utf8Path, file: &'a Utf8Path) -> Option<&'a Utf8Path> {
     file.ancestors()
         .skip(1)
         .take_while(|dir| *dir != source_path && dir.starts_with(source_path))
