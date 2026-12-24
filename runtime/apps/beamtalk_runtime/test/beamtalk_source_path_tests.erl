@@ -392,7 +392,8 @@ latin1_frame_source_path() ->
 
 non_utf8_root_keeps_the_source_path_for_opening_test_() ->
     case os:type() of
-        {win32, _} -> [];
+        {win32, _} ->
+            [];
         _ ->
             [
                 {timeout, 60,

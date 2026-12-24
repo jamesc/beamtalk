@@ -162,6 +162,16 @@ pub(crate) fn build_for_tests(
     )
 }
 
+/// Refuse to build in a folder whose name, or that of a folder above it, is not
+/// valid UTF-8 (BT-6867): the build records absolute paths as JSON. A path that
+/// can't be resolved is reported where it is read.
+fn refuse_folder_not_utf8(path: &str) -> Result<()> {
+    match beamtalk_core::paths::canonicalize_utf8(path) {
+        Err(e) if e.kind() == std::io::ErrorKind::InvalidData => Err(miette::miette!("{e}")),
+        _ => Ok(()),
+    }
+}
+
 fn build_in(
     env: &Env,
     path: &str,
@@ -171,6 +181,7 @@ fn build_in(
 ) -> Result<()> {
     info!("Starting build");
 
+    refuse_folder_not_utf8(path)?;
     crate::commands::build_stamp::require_supported_otp()?;
     warn_if_otp_out_of_window();
 
@@ -1153,5 +1164,31 @@ mod otp_window_tests {
         let window = beamtalk_cli::otp_support::window();
         let msg = otp_out_of_window_warning(Some(window.max_major + 1)).expect("should warn");
         assert!(msg.contains("outside the supported window"), "{msg}");
+    }
+}
+
+/// Linux only: other file systems refuse such a name.
+#[cfg(all(test, target_os = "linux"))]
+mod not_utf8_tests {
+    use super::refuse_folder_not_utf8;
+    use std::ffi::OsStr;
+    use std::os::unix::ffi::OsStrExt;
+
+    #[test]
+    fn refuses_a_folder_and_names_it() {
+        let temp = tempfile::tempdir().unwrap();
+        let folder = temp.path().join(OsStr::from_bytes(b"caf\xE9"));
+        std::fs::create_dir(&folder).unwrap();
+        // `build .` in the folder; a link gives it a name to pass here.
+        let link = temp.path().join("link");
+        std::os::unix::fs::symlink(&folder, &link).unwrap();
+
+        let err = refuse_folder_not_utf8(link.to_str().unwrap()).unwrap_err();
+        assert!(
+            err.to_string().contains(r#"caf\xE9" is not valid UTF-8"#),
+            "{err}"
+        );
+        assert!(refuse_folder_not_utf8(temp.path().to_str().unwrap()).is_ok());
+        assert!(refuse_folder_not_utf8("no/such/folder").is_ok());
     }
 }

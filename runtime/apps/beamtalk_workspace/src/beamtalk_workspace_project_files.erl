@@ -44,25 +44,47 @@ find_bt_files(Dir) ->
         false ->
             [];
         true ->
-            filelib:fold_files(Dir, ".*\\.bt$", true, fun(F, Acc) -> [F | Acc] end, [])
+            files_named(Dir, ".*\\.bt$")
     end.
 
 -doc """
 The `.bt` and `.erl` files below `Dirs` whose names, or whose folders' names, are not
-valid UTF-8. `find_bt_files/1` and `find_erl_files/2` don't find those: `file:list_dir/1`
-leaves such names out (BT-6867). In a VM with Latin-1 file names it answers them, so they
-are looked for by their bytes in both.
+valid UTF-8. `find_bt_files/1` and `find_erl_files/2` don't answer those (BT-6867).
 """.
 -spec left_out([file:filename_all()]) -> [binary()].
 left_out(Dirs) ->
-    lists:sort(lists:append([left_out(beamtalk_native_text:from_native(D), true) || D <- Dirs])).
+    lists:sort(
+        lists:append([
+            left_out(Dir, beamtalk_primitive:is_utf8(Dir))
+         || Dir <- lists:map(fun beamtalk_native_text:from_native/1, Dirs)
+        ])
+    ).
+
+%% `file:list_dir/1` leaves a name that is not UTF-8 out by itself, except in a VM with
+%% Latin-1 file names.
+-spec files_named(string(), string()) -> [string()].
+files_named(Dir, RegExp) ->
+    filelib:fold_files(
+        Dir,
+        RegExp,
+        true,
+        fun(File, Acc) ->
+            case beamtalk_primitive:is_utf8(beamtalk_native_text:from_native(File)) of
+                true -> [File | Acc];
+                false -> Acc
+            end
+        end,
+        []
+    ).
 
 -spec left_out(binary(), boolean()) -> [binary()].
 left_out(Dir, Utf8) ->
     case file:list_dir_all(Dir) of
         {ok, Names} ->
             lists:append([
-                left_out(filename:join(Dir, Name), Name, Utf8 andalso beamtalk_primitive:is_utf8(Name))
+                left_out(
+                    filename:join(Dir, Name), Name, Utf8 andalso beamtalk_primitive:is_utf8(Name)
+                )
              || Raw <- Names, Name <- [beamtalk_native_text:from_native(Raw)]
             ]);
         {error, _} ->
@@ -96,7 +118,7 @@ find_erl_files(Dir, IncludeTests) ->
         false ->
             [];
         true ->
-            AllErl0 = filelib:fold_files(Dir, ".*\\.erl$", true, fun(F, Acc) -> [F | Acc] end, []),
+            AllErl0 = files_named(Dir, ".*\\.erl$"),
             %% BT-5017: `save-native-source` stages its compile in a
             %% `.bt-staging.*` directory under native/; a crash can leave one
             %% behind and it is never a project module.

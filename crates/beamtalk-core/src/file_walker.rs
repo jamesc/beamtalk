@@ -690,6 +690,22 @@ impl IgnoreStack {
 mod tests {
     use super::*;
 
+    /// Linux only: other file systems refuse such a name.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn names_a_file_that_is_not_utf8() {
+        use std::os::unix::ffi::OsStrExt;
+        let temp = tempfile::tempdir().unwrap();
+        let name = std::ffi::OsStr::from_bytes(b"na\xEFve.bt");
+        std::fs::write(temp.path().join(name), "").unwrap();
+
+        let err = FileWalker::source_files()
+            .walk_pathbuf(temp.path())
+            .unwrap_err()
+            .to_string();
+        assert!(err.contains(r#"na\xEFve.bt" is not valid UTF-8"#), "{err}");
+    }
+
     #[test]
     fn test_source_files_preset() {
         let walker = FileWalker::source_files();

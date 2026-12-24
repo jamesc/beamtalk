@@ -795,7 +795,8 @@ frame_parts(#{module := Module, function := Function} = Frame, Cwd) ->
         end,
     File =
         case frame_file(Module, maps:get(file, Frame, nil)) of
-            nil -> nil;
+            nil ->
+                nil;
             Bytes ->
                 Shown = beamtalk_native_text:to_native(beamtalk_native_text:shown_path(Bytes)),
                 beamtalk_native_text:from_native(format_file_path(Module, Shown, Cwd))
