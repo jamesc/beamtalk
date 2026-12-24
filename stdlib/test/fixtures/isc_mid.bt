@@ -1,0 +1,7 @@
+// Copyright 2026 James Casey
+// SPDX-License-Identifier: Apache-2.0
+
+// BT-6690: the class between the definer and the receiver. See
+// inherited_static_call_test.bt.
+
+IscRoot subclass: IscMid

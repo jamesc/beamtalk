@@ -96,6 +96,9 @@ defmodule BtAttach.Facade do
     # eval, no ChangeLog) — pure analysis, no user code — so it is `:read` and the
     # Observer role may see diagnostics.
     diagnostics: :read,
+    # BT-7041: what a text is made of, to evaluate it statement by statement. Only
+    # parses it.
+    statements: :read,
     changes: :read,
     # ADR 0096 (BT-2488): the System Browser browse facade — four read-only
     # ops backing the four-pane navigator. They trigger no user code (pure
@@ -283,6 +286,7 @@ defmodule BtAttach.Facade do
     complete: ["complete"],
     hover: ["hover"],
     diagnostics: ["diagnostics"],
+    statements: ["statements"],
     changes: ["changes"],
     browse_classes: ["browse-classes"],
     browse_protocols: ["browse-protocols"],
@@ -654,6 +658,12 @@ defmodule BtAttach.Facade do
       {:error, :invalid_params}
     end
   end
+
+  defp invoke(:statements, %{session_pid: pid, code: code}, _ctx)
+       when is_pid(pid) and is_binary(code),
+       do: client().statements(pid, code)
+
+  defp invoke(:statements, _params, _ctx), do: {:error, :invalid_params}
 
   # BT-2557: the cockpit test-runner pane. `list_tests` discovers test classes
   # (no args, pure reflection). `run_tests` runs all tests (`class` is nil) or a

@@ -4,8 +4,8 @@
 defmodule BtAttachWeb.NextBrowserTest do
   @moduledoc """
   What only a browser can show about `/next` (ADR 0169): colour painted over the
-  code, the text a copy gives, the way back, and the keyboard in "Go to
-  anything". It reads classes of the standard library, which every workspace has.
+  code, the text a copy gives, the way back, the box of the Workspace panel, and the
+  keyboard in "Go to anything". It reads classes of the standard library, which every workspace has.
   Setup and gates are those of `BtAttachWeb.WorkspaceBrowserTest`.
   """
   use PhoenixTest.Playwright.Case, async: false
@@ -71,13 +71,45 @@ defmodule BtAttachWeb.NextBrowserTest do
     |> type("#open-method .cm-content", "// typed ")
     |> assert_has("#open-method .cm-content", text: "// typed")
     |> type("#method-filter input", "zzz")
-    |> refute_has(".cm-content")
+    |> refute_has("#open-method .cm-content")
     |> evaluate("""
     const filter = document.querySelector("#method-filter input")
     filter.value = ""
     filter.dispatchEvent(new Event("input", { bubbles: true }))
     """)
     |> assert_has("#open-method .cm-content", text: "// typed")
+  end
+
+  test "what is written in the Workspace runs, and unsent text outlives a reload", %{conn: conn} do
+    conn
+    |> visit("/next")
+    |> assert_has(".phx-connected #work-cm .cm-content")
+    |> type("#work-cm .cm-content", "a := 20")
+    |> press("#work-cm .cm-content", "Shift+Enter")
+    |> type("#work-cm .cm-content", "a + 1")
+    |> press("#work-cm .cm-content", "Enter")
+    |> assert_has(".entry:nth-child(1) .value", text: "20")
+    |> assert_has(".entry:nth-child(2) .value", text: "21")
+    |> refute_has("#work-cm .cm-content", text: "a + 1")
+    |> type("#work-cm .cm-content", "a + 2")
+    |> visit("/next")
+    |> assert_has(".phx-connected .entry:nth-child(2) .value", text: "21")
+    |> assert_has("#work-cm .cm-content", text: "a + 2")
+  end
+
+  test "Enter takes the chosen completion, and runs once the name is complete", %{conn: conn} do
+    conn
+    |> visit("/next")
+    |> assert_has(".phx-connected #work-cm .cm-content")
+    |> type("#work-cm .cm-content", "Collectio")
+    |> assert_has(".cm-tooltip-autocomplete [aria-selected]", text: "Collection")
+    # The list ignores keys in its first 75 ms, as nobody has seen it yet.
+    |> evaluate("new Promise((done) => setTimeout(done, 150))")
+    |> press("#work-cm .cm-content", "Enter")
+    |> assert_has("#work-cm .cm-content", text: "Collection")
+    |> refute_has(".entry")
+    |> press("#work-cm .cm-content", "Enter")
+    |> assert_has(".entry .value", text: "Collection")
   end
 
   test "the arrow keys walk the results of Go to anything", %{conn: conn} do

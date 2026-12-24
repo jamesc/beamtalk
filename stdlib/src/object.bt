@@ -487,6 +487,9 @@ ProtoObject subclass: Object
   /// `Class → Behaviour → Object → ProtoObject` chain. As a result,
   /// `Integer isKindOf: Object` and `Integer isKindOf: Class` both return `true`.
   ///
+  /// The answer states where a class sits in the hierarchy, so no class can override
+  /// it. For "behaves like a Foo", ask `respondsTo:` or use a protocol.
+  ///
   /// ## Examples
   /// ```beamtalk
   /// 42 isKindOf: Integer        // => true
@@ -501,7 +504,7 @@ ProtoObject subclass: Object
   /// unchecked(aClass): `Behaviour` has no generated guard (a class object is a tagged tuple, ADR
   /// 0160 decision 3), and a value that is not a class is not an ancestor, so it answers `false`
   /// (decision 9).
-  isKindOf: aClass :: Behaviour -> Boolean @unchecked(aClass) =>
+  sealed isKindOf: aClass :: Behaviour -> Boolean @unchecked(aClass) =>
     // `self class includesBehaviour: aClass`, answered from the class table
     // in the caller (BT-4065).
     // Lowered to a direct `beamtalk_behaviour_intrinsics:objectIsKindOf/2`

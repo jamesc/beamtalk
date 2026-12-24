@@ -99,6 +99,9 @@
     %% the deleted text, so there is no new body to store).
     source_ref :: binary() | undefined,
     prev_source_ref :: binary() | undefined,
+    %% `true` when the edit added the method to a class without a file. Without this
+    %% and without a `prev_source_ref` nobody knows what the method was before.
+    prev_absent :: true | undefined,
     %% `'class-def'`-only — the class's whole live source before it was
     %% redefined, which `revert:` goes back to. `prev_source_ref` cannot say it:
     %% it holds the part of the file that a flush replaces.

@@ -1,0 +1,6 @@
+// Copyright 2026 James Casey
+// SPDX-License-Identifier: Apache-2.0
+
+// A subclass of a user Value: its generated constructor calls the parent's.
+CbPoint subclass: CbPoint3
+  field: z :: Integer = 0

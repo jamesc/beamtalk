@@ -3,6 +3,8 @@
 ## Status
 Accepted (2026-12-21)
 
+> **To be amended by [ADR 0170](0170-constructors-by-ordinary-look-up.md) (Accepted 2026-12-24, not built yet), §4.** The special case for `new` / `new:` (the `instantiate` kind) goes: they will need the owner by the same rule as `startLink`, when the constructor found is not proven safe. The owner, the proof and stage 3 are unchanged.
+
 Reopens [ADR 0158](0158-class-row-as-single-store-for-class-facts.md) D3, D4 and D5, which deferred removing the per-class process, a pid-free class identity and moving `new` / `new:` out of the class process. The owner reopened them on 2026-12-21: removing the process helps a lot of performance work, and we lose almost nothing. This ADR supersedes those three decisions; D1 (atomic row writes) and D2 (tagged class tuples) stand.
 
 ## Context
@@ -140,6 +142,7 @@ Row 3e does not get its 25 reductions back here, as this ADR first expected: the
   *Note (BT-6713, 2026-12-23):* the runtime accepts only `{Tag, Name}`. The old tuple with a pid is rewritten in one place, where the result of a raw FFI or `rpc`/`erpc` call enters (`beamtalk_erlang_proxy:coerce_ffi_result/3`, and `beamtalk_result:from_tagged_tuple/1` for a result inside `{ok, _}`). That rewrite goes in the first release that no longer supports a 0.9.0 peer.
   *Note (BT-6714, 2026-12-24):* a class passed to an Erlang function is the class object, `{'$beamtalk_class', Name}`, always. Before, a call that failed with `badarg` was tried again with the pid of the class process in its place, so a link or a process flag on a class worked; now such a call raises its `badarg`. `monitor`, `gen_server` and `sys` calls read the pair as a process name and a node, and report `noconnection` or `nodedown`. With no class of that name it raises `class_not_found`. Erlang code sends to a class through `beamtalk_native_api`; to hear of a reload or a removal, Beamtalk code subscribes to `ClassLoaded` and `ClassRemoved` on `SystemAnnouncer current` (ADR 0093).
   *Note (BT-6714, 2026-12-23):* a class exists exactly when it has a row (`beamtalk_class_registry:class_exists/1`). A read or a send asks the row and never a process, so it does not wait for a rename or a restart in flight: a send that overlaps a rename answers as before it or raises `class_not_found` for the old name. It still waits for a module that is loading, and a `spawn` or a constructor for a removal in flight. An edit that a constructor makes while another edit waits for that constructor does not queue behind it (ADR 0157, "Re-entrant edits").
+  *Note (BT-7069, 2026-12-24):* `class_exists/1` reads a `persistent_term` flag per class first, and the row only when the flag is not set. The registrar sets the flag after it wrote the row and clears it before it drops the row, so a set flag implies a row and the row stays the only truth.
 
 ### 3. `spawn`, `spawnWith:` and the `TestCase` run selectors run in the caller
 

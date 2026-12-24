@@ -63,7 +63,7 @@ pub fn run() -> Result<()> {
         .into_diagnostic()
         .wrap_err("Failed to create scratch local-tier cache directory")?;
     let local_cache_dir = Utf8PathBuf::from_path_buf(local_cache_tempdir.path().to_path_buf())
-        .map_err(|path| miette::miette!("Non-UTF-8 temp directory path: {}", path.display()))?;
+        .map_err(|path| miette::miette!(beamtalk_process::utf8_path::not_utf8(&path)))?;
 
     let specs = extract_type_specs(&local_cache_dir, &[]);
     if let Some(registry) = specs.registry {

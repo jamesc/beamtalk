@@ -18,6 +18,7 @@ dispatch falls through to 'Class' instance methods via beamtalk_dispatch:lookup/
 """.
 
 -include("beamtalk.hrl").
+-include("beamtalk_class_derived_cache.hrl").
 -include_lib("kernel/include/logger.hrl").
 
 %% BT-5021: slack added to `?BT_INITIALIZE_TIMEOUT` so the structured
@@ -71,6 +72,7 @@ dispatch falls through to 'Class' instance methods via beamtalk_dispatch:lookup/
     raise_class_gone/2,
     raise_class_loading/3,
     raise_class_unavailable/3,
+    raised_reply/3,
     run_class_method/3
 ]).
 
@@ -97,6 +99,12 @@ dispatch falls through to 'Class' instance methods via beamtalk_dispatch:lookup/
 ).
 %% The owner memo's key is the improper list `[ClassName | Selector]` (`class_method_owner/2`).
 -dialyzer({no_improper_lists, class_method_owner/2}).
+%% The selectors a supervisor class answers by starting a tree, never by its method body
+%% (`class_object_send/4`, `in_caller_owner/2`).
+-define(IS_SUPERVISOR_START(Selector),
+    (Selector =:= supervise orelse Selector =:= spawn orelse Selector =:= 'spawnWith:' orelse
+        Selector =:= 'spawnAs:' orelse Selector =:= 'spawnWith:as:')
+).
 %% ADR 0142 §2 (BT-4300): a class method the caller may run itself: the
 %% receiving class, its metaclass tag and module, the defining class and
 %% module, and the compiled function name (`class_method_owner/2`).
@@ -124,6 +132,9 @@ dispatch falls through to 'Class' instance methods via beamtalk_dispatch:lookup/
     | {class_chain, class_name()}
     | decline.
 -export_type([owner/0]).
+%% What the memo of a class-side `super` send records (`class_super_method/2`): the defining
+%% class and module, the compiled function name and the key of the class's derived flag.
+-type super_owner() :: {super_owner, class_name(), module(), atom(), atom()}.
 %% What the class-side chain walk (`find_class_side_method/3`) finds first: a
 %% class method in a class's table (compiled or ADR 0084 runtime fun).
 -type class_side_found() :: {method, class_name(), module()} | not_found.
@@ -181,13 +192,7 @@ class_object_send(HeldName, 'liveName', [], _Timeout) ->
 %% ADR 0135 §1: `supervise` and the spawn family on a Supervisor or
 %% DynamicSupervisor class start the tree in the caller, through
 %% `beamtalk_supervisor:class_start/4`.
-class_object_send(ClassName, Selector, Args, Timeout) when
-    Selector =:= supervise;
-    Selector =:= spawn;
-    Selector =:= 'spawnWith:';
-    Selector =:= 'spawnAs:';
-    Selector =:= 'spawnWith:as:'
-->
+class_object_send(ClassName, Selector, Args, Timeout) when ?IS_SUPERVISOR_START(Selector) ->
     case supervisor_start_target(ClassName) of
         {ok, Module} ->
             beamtalk_supervisor:class_start(ClassName, Module, Selector, Args);
@@ -360,7 +365,8 @@ DefiningModule, FunName}` when all of these hold, else `decline` (take
 - `class_method_owner/2` (memoised) resolves the defining class: the
   selector is not process-bound (the generated list, ADR 0153 §5) and a class
   method answers it;
-- the runtime is ready (`beamtalk_class_shadow_flags:is_ready/0`).
+- the runtime is ready (`beamtalk_class_shadow_flags:is_ready/0`);
+- it is not the start of a supervisor, which `class_object_send/4` answers.
 
 An ADR 0084 runtime fun does not decline (ADR 0153 §5, BT-5161):
 `in_caller_or/6` applies it from the fun store, for the receiving class's
@@ -380,7 +386,17 @@ which installs a static call key only while this answer names the call
 site's own class, module and function and nothing shadows that function.
 """.
 -spec in_caller_owner(class_name(), selector()) -> owner() | decline.
+in_caller_owner(ClassName, Selector) when ?IS_SUPERVISOR_START(Selector) ->
+    %% The dynamic send starts a supervisor before it asks the memo (BT-6690).
+    case supervisor_start_target(ClassName) of
+        {ok, _Module} -> decline;
+        error -> in_caller_memo_owner(ClassName, Selector)
+    end;
 in_caller_owner(ClassName, Selector) ->
+    in_caller_memo_owner(ClassName, Selector).
+
+-spec in_caller_memo_owner(class_name(), selector()) -> owner() | decline.
+in_caller_memo_owner(ClassName, Selector) ->
     %% Readiness only, never the derived flag (BT-5267): this runs under a tag
     %% lock in `static_call_ref/4`, and must take no lock itself.
     case class_method_owner(ClassName, Selector) of
@@ -669,8 +685,65 @@ class_super_dispatch(ClassName, Selector, Args, ClassSelf) when
     ?IS_CLASS_OBJECT(ClassSelf),
     is_list(Args)
 ->
-    class_side_dispatch_found(
-        ClassName, Selector, Args, find_class_super_method(Selector, ClassName), ClassSelf, false
+    case class_super_method(ClassName, Selector) of
+        {super_owner, DefiningClass, DefiningModule, FunName, DefiningTag} ->
+            Body =
+                case beamtalk_class_shadow_flags:body_route(DefiningTag, DefiningClass) of
+                    compiled -> compiled;
+                    _ -> class_method_body(DefiningClass, Selector)
+                end,
+            beamtalk_class_dispatch_self:unwrap_self_dispatch_outcome(
+                ClassName,
+                Selector,
+                apply_class_method_body(
+                    Body,
+                    ClassSelf,
+                    Args,
+                    ClassName,
+                    DefiningClass,
+                    DefiningModule,
+                    Selector,
+                    FunName
+                )
+            );
+        Found ->
+            class_side_dispatch_found(ClassName, Selector, Args, Found, ClassSelf, false)
+    end.
+
+%% The method a class-side `super Selector` in `ClassName` reaches, remembered under
+%% `{class_super, ClassName, Selector}` in `beamtalk_class_derived_cache` (BT-7055), like the
+%% owner of an instance-side `super` (`beamtalk_dispatch:super_target/2`). The walk reads rows
+%% only, and every row write flushes the cache, so a method that is added, removed or redefined
+%% anywhere in the chain is seen by the next send. Which body runs is asked per send
+%% (`body_route/2` and the call into the module), so new code of a module needs no flush.
+%% The warm read is inline: a hit makes no call and builds no fun.
+-spec class_super_method(class_name(), selector()) -> super_owner() | class_side_found().
+class_super_method(ClassName, Selector) ->
+    ?DERIVED_CACHE_WARM(
+        {class_super, ClassName, Selector}, Found, Found, fetch_class_super(ClassName, Selector)
+    ).
+
+-spec fetch_class_super(class_name(), selector()) -> super_owner() | class_side_found().
+fetch_class_super(ClassName, Selector) ->
+    beamtalk_class_derived_cache:fetch(
+        {class_super, ClassName, Selector},
+        fun() ->
+            case find_class_super_method(Selector, ClassName) of
+                {method, DefiningClass, DefiningModule} = Found ->
+                    {cache,
+                        case is_test_run(DefiningClass, Selector) of
+                            true ->
+                                Found;
+                            false ->
+                                {super_owner, DefiningClass, DefiningModule,
+                                    class_method_fun_name(Selector), receiver_tag(DefiningClass)}
+                        end};
+                %% Hits only, as for `super_owner`: a miss goes on to the `Class` protocol,
+                %% which costs far more than the walk.
+                not_found ->
+                    {nocache, not_found}
+            end
+        end
     ).
 
 -doc """
@@ -1163,16 +1236,19 @@ class_method_call_timeout(Selector) ->
     end.
 
 -doc """
-Interpret a class method's reply (`{ok, Result}`, `{error, _}`) as the send's result.
+Interpret a class method's reply as the send's result: `{ok, Result}`, `{error, _}` for what
+the method raised, or `no_method` when the class side has none, so the `Class` chain answers.
 """.
--spec class_method_result(class_name(), selector(), list(), term()) -> term().
-class_method_result(ClassName, Selector, Args, {error, not_found}) ->
+-spec class_method_result(
+    class_name(), selector(), list(), {ok, term()} | {error, term()} | no_method
+) -> term().
+class_method_result(ClassName, Selector, Args, no_method) ->
     class_chain_send(ClassName, Selector, Args);
 class_method_result(_ClassName, _Selector, _Args, Reply) ->
     class_reply(Reply).
 
 -doc """
-Interpret a class method's reply other than `{error, not_found}` (which each
+Interpret a class method's reply other than `no_method` (which each
 send answers its own way: the `Class` chain for a class send, the `Metaclass`
 chain for a metaclass send).
 """.
@@ -1229,7 +1305,7 @@ metaclass_object_send(ClassName, Selector, Args) ->
                     ClassName, class_method, Selector, Args, default
                 )
             of
-                {error, not_found} -> metaclass_chain_send(ClassName, Selector, Args);
+                no_method -> metaclass_chain_send(ClassName, Selector, Args);
                 Reply -> class_reply(Reply)
             end;
         false ->
@@ -1397,14 +1473,25 @@ outcome_reply({error, #beamtalk_error{}} = Reply) ->
     Reply;
 outcome_reply({error, undef_in_body}) ->
     {error, undef};
-%% An `error` carries the stacktrace of the process that ran the method inside
-%% the wrapped exception (`raw_stacktrace`), so the caller's trace shows where
-%% it happened (BT-4829); an exception that already has one keeps it. `exit` and
-%% `throw` keep their raw reason, which the caller wraps as before.
-outcome_reply({error, {raised, error, Error, ST}}) ->
-    {error, beamtalk_exception_handler:ensure_wrapped(error, Error, ST)};
-outcome_reply({error, {raised, _ErrClass, Error, _ST}}) ->
-    {error, Error}.
+outcome_reply({error, {raised, Class, Error, ST}}) ->
+    raised_reply(Class, Error, ST).
+
+-doc """
+The reply that a raise in a class method or constructor becomes: `{error, Exception}`, wrapped
+here, where its class is known, as it is on the instance side. A raw `timeout` or `noproc` that
+a body threw or exited with would read as the runtime's own reason (BT-6959). The exception
+carries the stacktrace of the process that ran the body (`raw_stacktrace`), so the caller's trace
+shows where it happened (BT-4829); one that already has a stacktrace keeps it.
+
+A `^` and a script exit are control flow and stay raw: `class_reply/1` throws them again.
+""".
+-spec raised_reply(atom(), term(), list()) -> {error, term()}.
+raised_reply(throw, {beamtalk_script_exit, _} = ScriptExit, _ST) ->
+    {error, ScriptExit};
+raised_reply(throw, Nlr, _ST) when ?IS_NLR(Nlr) ->
+    {error, Nlr};
+raised_reply(Class, Error, ST) ->
+    {error, beamtalk_exception_handler:ensure_wrapped(Class, Error, ST)}.
 
 %% ADR 0110: `{nlr_relay, Nlr, ST}` is a foreign `^` (non-local
 %% return) relaying out of the class method — the relayed NLR tuple plus its
@@ -1439,7 +1526,7 @@ apply_class_method_in_context(
     %% For test execution (runAll, run:) inherited from TestCase,
     %% answer `test_spawn`, which the self-dispatch caller translates to a
     %% structured error.
-    case is_test_execution_selector(Selector) andalso DefiningClass =:= 'TestCase' of
+    case is_test_run(DefiningClass, Selector) of
         true ->
             test_spawn;
         false ->
@@ -1453,6 +1540,11 @@ apply_class_method_in_context(
                 class_method_fun_name(Selector)
             )
     end.
+
+%% Whether `Selector` as `DefiningClass` defines it runs tests, which no class method can do.
+-spec is_test_run(class_name(), selector()) -> boolean().
+is_test_run(DefiningClass, Selector) ->
+    DefiningClass =:= 'TestCase' andalso is_test_execution_selector(Selector).
 
 -doc """
 Apply the method `DefiningClass` defines for `Selector` to `ClassSelf`: its

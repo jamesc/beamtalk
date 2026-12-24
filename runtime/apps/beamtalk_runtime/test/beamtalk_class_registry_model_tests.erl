@@ -63,11 +63,34 @@ outside an owner. `read_made/1` must find the table with its key for as long as 
 by exists, under whatever name, **also after `kill_owner/1`**: the owner has given it the ETS heir.
 Once the class is removed the table is gone.
 
+A removal refuses new constructors from its first step (`beamtalk_class_removal:mark/1`), and the
+class's row goes some steps later. So a constructor that overlaps it finds no class while the readers
+still answer for the class. `construct/1` and `construct_held/1` answer `being_removed` then, which
+only the parallel property accepts (`constructor_during_a_removal_finds_no_class_test_/0`).
+
 ## What is not checked
 
 A registrar killed after the row of a define or a removal leaves the compiler server,
 the xref index and the `ClassAdded` / `ClassRemoved` announcement untold until the write is made
 again (the module doc of `beamtalk_class_registrar`).
+
+No point kills the registrar between the row and the last step of the same publish
+(`beamtalk_class_metadata:publish/3`): a redefinition cut short there leaves the records of methods
+the class no longer has, and `method_at/2` finds one (BT-7070, lock `whole_publish`).
+
+A kill at the writes of the flag that says a class exists (BT-7069) is in
+`beamtalk_class_registrar_tests`. A mock of `beamtalk_class_exists_flag` here slows each write of the
+registrar, and with it the moment a rename holds a class under both names, until the parallel
+property sees it in most runs.
+
+## A class is there under both names while it is renamed (BT-7073)
+
+A rename writes the row of the new name before it drops the old one, so a reader that overlaps it
+may find the class under both names, and never under neither. The parallel property places a
+rename at two instants (`midway/3`, `finish/3`), with both names there in between, and nothing that
+writes a class through the registrar may come in between. Once the rename has answered, an
+interrupted one too, only the new name is there: a reader called after that must not find the old
+one.
 
 ## A held class object is sent to (ADR 0167 §2, BT-6712)
 
@@ -158,6 +181,8 @@ contract change: it must fail `held_object_follows_name_test_/0` and the postcon
     reset/0,
     around_case/1,
     real_time_order/0,
+    midway/3,
+    finish/3,
     pull_request_enabled/0,
     setup/0,
     teardown/1
@@ -1377,6 +1402,135 @@ rename_with_a_killed_registrar_is_whole_or_nothing_test_() ->
         ]
     ].
 
+%% While a class is renamed a reader finds it under both names; when the rename has answered, only
+%% under the new one.
+renamed_class_has_both_names_until_the_rename_answers_test_() ->
+    a_case([beamtalk_class_registry], fun() ->
+        ok = define('BT0162RegE', [alpha]),
+        ?assertEqual([true, true], during_rename(fun() -> [lookup(N) || N <- ?FREE] end)),
+        ?assertEqual([true, false], [lookup(N) || N <- ['BT0162RegD', 'BT0162RegE']])
+    end).
+
+%% Shrunk from the parallel soak, seed `77,88,99`, case 7635 (BT-7073): the registrar is killed
+%% between the two rows, and the reader finds both names until the next registrar has finished.
+reader_of_both_names_during_an_interrupted_rename_test_() ->
+    Prefix = [
+        {define, ['BT0162RegC', [alpha, beta, gamma]]},
+        {define, ['BT0162RegD', [alpha]]},
+        {rename, ['BT0162RegD', 'BT0162RegE']},
+        {resolve, ['BT0162RegC']}
+    ],
+    Reader = [
+        {construct_held, [{var, 4}]}, {resolve, ['BT0162RegD']}, {resolve, ['BT0162RegE']}
+    ],
+    Renamer = [{rename_interrupted, ['BT0162RegE', 'BT0162RegD', after_row]}],
+    judged_ok({commands(1, Prefix), [commands(5, Reader), commands(8, Renamer)]}).
+
+commands(First, Calls) ->
+    [
+        {set, {var, N}, {call, ?MODULE, F, A}}
+     || {N, {F, A}} <- lists:enumerate(First, Calls)
+    ].
+
+%% Shrunk from the parallel soak, seed `77,88,99`, case 12418 (BT-7070): the registrar was killed
+%% right after a reader had seen the row of a redefinition, before its publish had ended.
+redefinition_seen_before_a_kill_took_effect_test_() ->
+    Prefix = [{define, ['BT0162RegE', [beta, gamma]]}],
+    Kills = [
+        {rename, ['BT0162RegE', 'BT0162RegD']},
+        {row, ['BT0162RegD']},
+        {kill_registrar, []},
+        {rename, ['BT0162RegD', 'BT0162RegE']}
+    ],
+    Writer = [{redefine, ['BT0162RegD', [beta]]}],
+    judged_ok({commands(1, Prefix), [commands(2, Kills), commands(6, Writer)]}).
+
+judged_ok(Case) ->
+    {setup, fun setup/0, fun teardown/1, fun() ->
+        {Result, _} = ?M:run_parallel(?MODULE, Case),
+        ?assertEqual(ok, Result)
+    end}.
+
+%% What the parallel property says of a reader beside a rename of `D` to `E`, which runs from 10
+%% to 20: `{Command, Answer, Called, Returned}` in turn.
+judged_readers_of_a_rename_test_() ->
+    [
+        {Title, fun() -> ?assertEqual(Expected, judge_beside_rename(Rename, Reads)) end}
+     || {_, _} = Rename <- [
+            {{rename, ['BT0162RegD', 'BT0162RegE']}, ok},
+            {{rename_interrupted, ['BT0162RegD', 'BT0162RegE', after_row]}, registrar_down}
+        ],
+        {Title, Expected, Reads} <- [
+            {"both names during the rename", ok, [found(e, 11, 12), found(d, 13, 14)]},
+            {"the old name, then the new one", ok, [found(d, 11, 12), found(e, 13, 14)]},
+            {"only the new name after it", ok, [missing(d, 21, 22), found(e, 23, 24)]},
+            {"both names after it", no_possible_interleaving, [
+                missing(d, 21, 22), found(d, 23, 24)
+            ]},
+            {"the old name after it", no_real_time_order, [found(d, 21, 22)]},
+            {"the old name stays", no_real_time_order, [found(e, 11, 12), found(d, 21, 22)]},
+            {"neither name, new one first", no_possible_interleaving, [
+                found(e, 11, 12), missing(e, 13, 14)
+            ]},
+            {"neither name, old one first", no_possible_interleaving, [
+                missing(d, 11, 12), missing(e, 13, 14)
+            ]},
+            {"both names before it", no_real_time_order, [found(e, 1, 2), found(d, 3, 4)]},
+            {"a write between the two names", no_possible_interleaving, [
+                found(e, 11, 12),
+                {{redefine, ['BT0162RegD', [beta]]}, ok, 13, 14},
+                found(d, 15, 16)
+            ]},
+            {"a patch, which its caller writes, between the two names", ok, [
+                found(e, 11, 12),
+                {{patch, ['BT0162RegA', alpha]}, ok, 13, 14},
+                found(d, 15, 16)
+            ]}
+        ]
+    ].
+
+%% Without a rename beside it a reader finds one name.
+judged_reader_without_a_rename_finds_one_name_test() ->
+    ?assertEqual(
+        no_possible_interleaving, judge_beside([], [found(d, 11, 12), found(e, 13, 14)])
+    ).
+
+found(Name, Called, Returned) -> {{lookup, [free(Name)]}, true, Called, Returned}.
+missing(Name, Called, Returned) -> {{lookup, [free(Name)]}, false, Called, Returned}.
+
+free(d) -> 'BT0162RegD';
+free(e) -> 'BT0162RegE'.
+
+judge_beside_rename({Rename, Answer}, Reads) ->
+    judge_beside([{Rename, Answer, 10, 20}], Reads).
+
+judge_beside(Writes, Reads) ->
+    Defined = lists:foldl(
+        fun(Name, S) -> next_state(S, ok, {call, ?MODULE, define, [Name, [alpha]]}) end,
+        initial_state(),
+        ['BT0162RegA', 'BT0162RegD']
+    ),
+    Run = fun(First, Ops) ->
+        [
+            {{set, {var, N}, {call, ?MODULE, F, A}}, R, Called, Returned, Called, Returned}
+         || {N, {{F, A}, R, Called, Returned}} <- lists:enumerate(First, Ops)
+        ]
+    end,
+    {Result, _} = ?M:judge(?MODULE, Defined, [], [Run(1, Writes), Run(100, Reads)]),
+    Result.
+
+%% A removal refuses constructors before it drops the row. Shrunk from the parallel soak, seed
+%% `11,22,33`, case 2142.
+constructor_during_a_removal_finds_no_class_test_() ->
+    a_case(fun() ->
+        ok = define('BT0162RegA', [gamma]),
+        ok = beamtalk_class_removal:mark('BT0162RegA'),
+        ?assertEqual(being_removed, construct('BT0162RegA')),
+        ?assert(lookup('BT0162RegA')),
+        ok = beamtalk_class_removal:unmark('BT0162RegA'),
+        ?assert(is_made(construct('BT0162RegA')))
+    end).
+
 %% A define ends the rename away from its name for good, also when the new class is removed at
 %% once: a class object held under the name does not go back to the renamed class.
 held_object_does_not_follow_a_rename_past_a_define_test_() ->
@@ -1463,13 +1617,17 @@ setup() ->
         ok = take_park(publish_class, maps:get(name, View)),
         Write = write_of(View),
         ok = take_registrar_kill(Write, before_row),
-        ok = meck:passthrough([Mode, View, Meta, C, X]),
-        ok = note_effect(Write),
+        ok = whole_publish(fun() ->
+            ok = meck:passthrough([Mode, View, Meta, C, X]),
+            note_effect(Write)
+        end),
         take_registrar_kill(Write, after_row)
     end),
     ok = meck:expect(beamtalk_class_publish, publish_reflection, fun(View) ->
-        ok = meck:passthrough([View]),
-        note_effect({doc, maps:get(doc, View)})
+        whole_publish(fun() ->
+            ok = meck:passthrough([View]),
+            note_effect({doc, maps:get(doc, View)})
+        end)
     end),
     %% A static send installs a call target only once the runtime is ready (BT-3676); a node
     %% that has not started the runtime is not, so the fixture marks it and puts it back.
@@ -1588,10 +1746,11 @@ nothing_left() ->
             owners => [N || N <- ?NAMES, beamtalk_constructor_owner:owners(N) =/= []],
             tables => [T || T <- ets:all(), ets:info(T, name) =:= ?MADE],
             renames => beamtalk_class_registry:unfinished_renames(),
-            classes => [N || N <- ?NAMES, beamtalk_class_registry:class_exists(N)]
+            classes => [N || N <- ?NAMES, beamtalk_class_registry:class_exists(N)],
+            flags => [N || N <- ?NAMES, beamtalk_class_exists_flag:is_set(N)]
         }
     end,
-    None = #{owners => [], tables => [], renames => [], classes => []},
+    None = #{owners => [], tables => [], renames => [], classes => [], flags => []},
     try
         %% A removal tells an owner that a constructor started meanwhile to stop, and does not
         %% wait for it.
@@ -1664,7 +1823,8 @@ initial_state() ->
         renames => #{},
         patched => #{},
         docs => #{},
-        made => []
+        made => [],
+        renaming => none
     }.
 
 command(S = #{handles := Handles, made := Made}) ->
@@ -1752,6 +1912,38 @@ precondition(_, _) ->
 next_state(S, R, Call) ->
     Step = effect_of(S, Call),
     note_history(S, note_made(S, Step, note_docs(S, Step, next_state_up(S, R, Step)))).
+
+%% The first instant of a rename, for the parallel property: the class has both names
+%% (`beamtalk_class_registrar:move_class/2` drops the old row last).
+midway(S = #{classes := C, docs := Docs}, _R, Call) ->
+    case renames(S, Call) of
+        {O, N} ->
+            Both = S#{
+                classes := C#{N => maps:get(O, C)},
+                docs := Docs#{N => maps:get(O, Docs)},
+                renaming := {O, N}
+            },
+            {midway, note_history(S, Both)};
+        none ->
+            at_once
+    end.
+
+%% The second instant of a rename: the old name goes.
+finish(S = #{classes := C, docs := Docs, renaming := {_O, N}}, R, Call) ->
+    Before = S#{classes := maps:remove(N, C), docs := maps:remove(N, Docs), renaming := none},
+    next_state(Before, R, Call).
+
+%% The names of the rename that `Call` makes, if it makes one.
+renames(S, Call) ->
+    case effect_of(S, Call) of
+        {call, _, rename, [O, N]} ->
+            case moves(S, O, N) of
+                true -> {O, N};
+                false -> none
+            end;
+        _ ->
+            none
+    end.
 
 %% What an interrupted write does. The row is one insert, so a definition whose registrar is
 %% killed before it has done nothing, and one whose registrar is killed after it is a
@@ -1906,6 +2098,16 @@ next_state_up(S, R, {call, M, construct_held, [H]}) ->
 next_state_up(S, _R, _Call) ->
     S.
 
+%% Between the two instants of a rename: the registrar makes one write at a time, so nothing
+%% that writes a class through it comes in between. `patch` writes from its caller (BT-6441), so
+%% it may.
+postcondition(S = #{renaming := {_, _}}, {call, _, patch, _} = Call, R) ->
+    postcondition(S#{renaming := none}, Call, R);
+postcondition(S = #{renaming := {_, _}}, Call, R) ->
+    Both = S#{renaming := none},
+    Written = fun(State) -> maps:with([classes, docs, patched, renames], State) end,
+    postcondition(Both, Call, R) andalso
+        Written(next_state(Both, R, Call)) =:= Written(Both);
 postcondition(_S, {call, _, define, _}, R) ->
     R =:= ok;
 postcondition(#{classes := C}, {call, _, redefine, [N, _]}, R) ->
@@ -1943,8 +2145,11 @@ postcondition(_S, {call, _, F, _}, moved_on) when
     ?M:concurrent();
 postcondition(#{classes := C}, {call, _, construct, [N]}, R) ->
     case C of
-        #{N := _} -> is_made(R) orelse (R =:= owner_killed andalso ?M:concurrent());
-        _ -> R =:= class_not_found
+        #{N := _} ->
+            is_made(R) orelse
+                ((R =:= owner_killed orelse R =:= being_removed) andalso ?M:concurrent());
+        _ ->
+            R =:= class_not_found orelse (R =:= being_removed andalso ?M:concurrent())
     end;
 %% A `resolve` that raced a removal in a parallel run holds no class object.
 postcondition(_S, {call, _, F, [H | _]}, unresolved) when F =:= send_held; F =:= construct_held ->
@@ -2277,6 +2482,15 @@ class_fun(Name, Sels) ->
 %% apart from those three; it still overlaps every reader.
 %% Lock `patch_write`: `patch`, `define`, `redefine` and `remove`.
 
+%% BT-7070: a registrar killed between the row and the last step of the same publish leaves the
+%% class half published, and the fixture has not noted that the write took effect. So
+%% `kill_registrar` waits for a publish that is running (found by the parallel soak, seed
+%% `77,88,99`, case 12418). It still kills the registrar at every other moment.
+%% Lock `whole_publish`: `kill_registrar`, and each publish in the registrar.
+whole_publish(Fun) ->
+    {ok, Answer} = beamtalk_fifo_lock:with_lock({?MODULE, whole_publish}, infinity, Fun),
+    Answer.
+
 %% BT-6508: the harness's own lock wakes a waiter when it is released. `global:trans/3`
 %% retried a held lock after a random sleep that doubles up to 8 s, so a command that met a
 %% held lock could sleep for seconds after the release. A waiter on `beamtalk_fifo_lock` queues
@@ -2411,8 +2625,10 @@ registrar_supervisor() -> persistent_term:get({?MODULE, registrar_supervisor}).
 
 kill_registrar() ->
     case whereis(beamtalk_class_registrar) of
-        Pid when is_pid(Pid) -> ok = beamtalk_test_proc:kill_and_wait(Pid);
-        undefined -> ok
+        Pid when is_pid(Pid) ->
+            ok = whole_publish(fun() -> beamtalk_test_proc:kill_and_wait(Pid) end);
+        undefined ->
+            ok
     end,
     await_registrar().
 
@@ -2426,10 +2642,17 @@ define_interrupted(Name, Sels, Point) ->
     end).
 
 %% The registrar can be killed by another command first, so the write is made until it has been
-%% killed at `Point`.
+%% killed at `Point`. One interrupted write of its kind at a time: two that arm the same kill share
+%% it, and the second is not interrupted (found by the parallel soak, seed `11,22,33`, case 9670).
 interrupted(Write, Point, Make) ->
-    ok = arm_registrar_kill(Write, Point),
-    interrupted(Write, Point, Make, 100).
+    Lock = {interrupting, Write},
+    beamtalk_test_wait:until(fun() -> ets:insert_new(?EFFECTS, {Lock, self()}) end),
+    try
+        ok = arm_registrar_kill(Write, Point),
+        interrupted(Write, Point, Make, 100)
+    after
+        true = ets:delete(?EFFECTS, Lock)
+    end.
 
 interrupted(Write, Point, Make, Left) when Left > 0 ->
     Answer = Make(),
@@ -2736,7 +2959,7 @@ send_held(Obj, Sel) ->
 construct_held(undefined) ->
     unresolved;
 construct_held(Obj) ->
-    to_held(Obj, fun() -> send_constructor(Obj) end).
+    constructed(Obj).
 
 to_held(Obj, Send) ->
     answered(beamtalk_class_object:name(Obj), Send).
@@ -2841,7 +3064,21 @@ set_doc_of(Name) ->
 %% A constructor sent to the class by the normal dispatch path. It runs in the class's
 %% constructor owner and makes a table there: `{made, Table, Key}`.
 construct(Name) ->
-    answered(Name, fun() -> send_constructor(beamtalk_class_object:new(Name)) end).
+    constructed(beamtalk_class_object:new(Name)).
+
+%% `being_removed` is a `class_not_found` that a removal running meanwhile explains.
+constructed(Obj) ->
+    Name = beamtalk_class_object:name(Obj),
+    Generation = beamtalk_class_removal:generation(Name),
+    case answered(Name, fun() -> send_constructor(Obj) end) of
+        class_not_found ->
+            case beamtalk_class_removal:changed_since(Name, Generation) of
+                true -> being_removed;
+                false -> class_not_found
+            end;
+        Answer ->
+            Answer
+    end.
 
 send_constructor(Obj) ->
     try

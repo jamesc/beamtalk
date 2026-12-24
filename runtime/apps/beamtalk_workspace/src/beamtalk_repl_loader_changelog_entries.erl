@@ -34,7 +34,10 @@ fails. Each entry kind passes its own span resolver as a fun.
     emit_new_class_entry/3,
     emit_new_class_entry/4,
     emit_change_entry/1,
-    emit_remove_change_entry/5,
+    emit_remove_change_entry/6,
+    method_text_before/3,
+    has_project_file/1,
+    method_text_before/4,
     capture_class_removal_snapshot/1,
     emit_remove_class_change_entry/4,
     %% Flushability classification, reused by the loader's own write paths
@@ -66,9 +69,11 @@ fails. Each entry kind passes its own span resolver as a fun.
 %% Outcome of recording one ChangeLog entry: `ok`, or a user-visible warning
 %% when the live change was not recorded.
 -type emit_result() :: ok | {warning, binary()}.
+%% `method_text_before/3`.
+-type before() :: #{prev_source => binary(), prev_absent => true}.
 %% The source, file and module of a class before an install replaced it.
 -type prev_class() :: {string(), binary() | nil, binary() | undefined}.
--export_type([emit_result/0, prev_class/0]).
+-export_type([emit_result/0, prev_class/0, before/0]).
 
 %% An entry kind's span resolver for `resolve_flushability/4`: given the entry so
 %% far, the in-project `SourceFile` and the text the edit applies to, return the
@@ -327,7 +332,66 @@ change_entry(MethodInfo) ->
         author => Author,
         author_kind => AuthorKind
     },
-    add_flushability(Base, ClassNameBin, SelectorBin, Side).
+    add_flushability(
+        maps:merge(Base, maps:get(before, MethodInfo, #{})), ClassNameBin, SelectorBin, Side
+    ).
+
+-doc """
+What a method edit's entry has to say about the method before the edit, for an undo:
+`prev_source`, or `prev_absent` when there was no such method. Empty when a file of the
+project says it, or when it isn't known. To be asked before the edit is made.
+
+An undo goes back to what the file has, not to the edit before. A class without a file
+(typed at a prompt, or replaced by an evaluated text) has instead what its own text had,
+so an edit takes this over from the unsaved one before it (BT-6989).
+""".
+-spec method_text_before(binary(), atom() | binary(), instance | class) -> before().
+method_text_before(ClassNameBin, Selector, Side) ->
+    case current_class_source(ClassNameBin) of
+        undefined -> #{};
+        Source -> method_text_before(ClassNameBin, Selector, Side, Source)
+    end.
+
+-doc "`method_text_before/3` for a caller that has the class's current source.".
+-spec method_text_before(binary(), atom() | binary(), instance | class, binary()) -> before().
+method_text_before(ClassNameBin, Selector, Side, ClassSource) ->
+    SelectorBin = method_selector_binary(Selector),
+    beamtalk_workspace_best_effort:run(
+        fun() ->
+            case has_project_file(ClassNameBin) of
+                true -> #{};
+                false -> unsaved_text_before(ClassNameBin, SelectorBin, Side, ClassSource)
+            end
+        end,
+        #{},
+        "Could not read the text of a method before its edit (the edit goes on)",
+        #{class => ClassNameBin, selector => SelectorBin}
+    ).
+
+-doc "Whether a project file, which a flush can write, holds the class now.".
+-spec has_project_file(binary()) -> boolean().
+has_project_file(ClassNameBin) ->
+    case class_source_file(ClassNameBin) of
+        nil -> false;
+        File -> element(1, classify_source_file(File)) =:= flushable
+    end.
+
+-spec unsaved_text_before(binary(), binary(), instance | class, binary()) -> before().
+unsaved_text_before(ClassNameBin, SelectorBin, Side, ClassSource) ->
+    case beamtalk_workspace_changelog:recorded_text_before(ClassNameBin, SelectorBin, Side) of
+        {ok, Body} ->
+            #{prev_source => Body};
+        absent ->
+            #{prev_absent => true};
+        unknown ->
+            case
+                beamtalk_compiler:resolve_method_span(ClassSource, ClassNameBin, SelectorBin, Side)
+            of
+                {ok, _Span, Body} -> #{prev_source => Body};
+                {error, selector_not_found, _} -> #{prev_absent => true};
+                {error, _, _} -> #{}
+            end
+    end.
 
 -doc """
 Append a `'class-def'` entry built by `class_def_entry/4`. Best effort: a ChangeLog
@@ -528,7 +592,7 @@ class_def_warnings(#{class := ClassNameBin, not_flushable_reason := Reason}) ->
 
 -doc """
 Emit a `'rename-class'`/`'rename-method'` ChangeLog entry for a just-completed
-`rewrite_sites/2` call (ADR 0114) — mirrors `emit_remove_change_entry/5`'s
+`rewrite_sites/2` call (ADR 0114) — mirrors `emit_remove_change_entry/6`'s
 placement (called by the caller AFTER the rewrite is already live; a
 ChangeLog write failure never undoes an installed rewrite) and its best-
 effort/self-swallowing failure handling.
@@ -951,10 +1015,10 @@ the append input map below simply carries no `source` key, which
 `beamtalk_workspace_changelog:do_append/2` treats as "no source_ref".
 """.
 -spec emit_remove_change_entry(
-    binary(), atom() | binary(), instance | class, binary(), human | agent
+    binary(), atom() | binary(), instance | class, before(), binary(), human | agent
 ) ->
     emit_result().
-emit_remove_change_entry(ClassNameBin, Selector, Side, Author, AuthorKind) ->
+emit_remove_change_entry(ClassNameBin, Selector, Side, Before, Author, AuthorKind) ->
     append_entry(
         "Failed to emit ChangeLog entry for method removal (removal still installed)",
         #{class => ClassNameBin, selector => Selector},
@@ -969,7 +1033,19 @@ emit_remove_change_entry(ClassNameBin, Selector, Side, Author, AuthorKind) ->
                 author => Author,
                 author_kind => AuthorKind
             },
-            add_removal_flushability(Base, ClassNameBin, SelectorBin, Side)
+            case Before of
+                #{prev_absent := true} ->
+                    %% Only an unsaved edit of a class without a file had added it.
+                    Base#{
+                        flushable => false,
+                        not_flushable_reason => <<"not_on_disk">>,
+                        prev_absent => true
+                    };
+                _ ->
+                    add_removal_flushability(
+                        maps:merge(Base, Before), ClassNameBin, SelectorBin, Side
+                    )
+            end
         end
     ).
 
@@ -1091,7 +1167,7 @@ Emit a `"remove-class"` ChangeLog entry for a just-completed
 Called by `beamtalk_behaviour_intrinsics:classRemoveFromSystemByName/1` at
 its existing success point — immediately after `publish_class_removed/2` —
 with `Snapshot` already captured by `capture_class_removal_snapshot/1` before
-teardown began. Mirrors `emit_remove_change_entry/5`'s placement (ADR 0082's
+teardown began. Mirrors `emit_remove_change_entry/6`'s placement (ADR 0082's
 "install is authoritative, log is best-effort" ordering) and its
 best-effort/self-swallowing failure handling: a ChangeLog write failure never
 undoes the removal, which is already irreversible in memory by this point.

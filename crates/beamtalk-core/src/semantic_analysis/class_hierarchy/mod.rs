@@ -69,6 +69,16 @@ thread_local! {
     pub static BUILTIN_CLONE_COUNT: std::cell::Cell<usize> =
         const { std::cell::Cell::new(0) };
 }
+/// The classes some of whose class methods the runtime answers itself when a
+/// subclass is sent them, without running the body: an actor's or a
+/// supervisor's start, and a test run (`beamtalk_class_dispatch`'s
+/// `class_object_send/4` and the `test_run` and `named_spawn` verdicts of its
+/// owner memo). A class method inherited from one of them keeps the dynamic
+/// send ([`ClassHierarchy::inherited_direct_call_definer`]): the run-time guard
+/// declines a direct call of such a selector on every send
+/// (`beamtalk_class_dispatch:in_caller_owner/2`), so it would only cost time.
+const RUNTIME_ANSWERED_CLASSES: &[&str] = &["Actor", "Supervisor", "DynamicSupervisor", "TestCase"];
+
 /// Static class hierarchy built during semantic analysis.
 ///
 /// Provides compile-time knowledge of the full class hierarchy,
@@ -501,8 +511,9 @@ impl ClassHierarchy {
     /// (`actor-state-abroad`, `class-method-process-resource`) and the
     /// local-threading escape analysis read this (for a class *reference*
     /// receiver, through [`Self::class_reference_send_runs_in_caller`], which
-    /// adds shadowing); codegen reads [`Self::is_direct_call_eligible`], which
-    /// adds only the own-method condition. Like every compile-time verdict it
+    /// adds shadowing); codegen reads [`Self::is_direct_call_eligible`] and
+    /// [`Self::inherited_direct_call_definer`], which add who defines the
+    /// method. Like every compile-time verdict it
     /// describes the classes as compiled: an ADR 0084 runtime fun installed
     /// later replaces the compiled method at run time, which the guard of
     /// every static direct call re-checks (it turns the static call off). The
@@ -545,9 +556,8 @@ impl ClassHierarchy {
     /// Whether a static send of the class-side `selector` to the literal class
     /// `class_name` compiles to the guarded direct call (ADR 0142 §2): the
     /// method runs in the caller ([`Self::runs_class_method_in_caller`]) and
-    /// `class_name` itself defines it. An inherited method is not in the
-    /// class's own table: a literal send of it takes the dynamic path, which
-    /// runs it in the caller too, so no call site names a superclass module.
+    /// `class_name` itself defines it. For a method it inherits, see
+    /// [`Self::inherited_direct_call_definer`].
     /// Module codegen's direct-call table (`compute_direct_call_eligible`) and
     /// REPL codegen (which reuses it) read this.
     ///
@@ -559,6 +569,32 @@ impl ClassHierarchy {
         self.get_class(class_name)
             .is_some_and(|class| class.class_methods.iter().any(|m| m.selector == selector))
             && self.runs_class_method_in_caller(class_name, selector)
+    }
+
+    /// The ancestor whose class method a static send of `selector` to the
+    /// literal class `class_name` may call directly (BT-6690): the nearest one
+    /// that defines it, when `class_name` does not and the method runs in the
+    /// caller for both.
+    ///
+    /// `None` when the chain reaches an unknown superclass first (it could
+    /// define the selector), and for a method of
+    /// [`RUNTIME_ANSWERED_CLASSES`].
+    ///
+    /// As for [`Self::is_direct_call_eligible`], a compile-time verdict that the
+    /// run-time guard re-checks: a class between the two that gains the
+    /// selector later is asked for it.
+    #[must_use]
+    pub fn inherited_direct_call_definer(&self, class_name: &str, selector: &str) -> Option<&str> {
+        let definer = self
+            .ancestors(class_name)
+            .find(|class| class.class_methods.iter().any(|m| m.selector == selector))?
+            .name
+            .as_str();
+        (definer != class_name
+            && !RUNTIME_ANSWERED_CLASSES.contains(&definer)
+            && self.runs_class_method_in_caller(class_name, selector)
+            && self.is_direct_call_eligible(definer, selector))
+        .then_some(definer)
     }
 
     /// The protocol that `class`'s instance method `selector` was flattened in

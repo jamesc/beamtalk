@@ -263,8 +263,8 @@ fn discover_all_dep_roots(
             path: &std::path::Path,
         ) -> std::result::Result<(), Self::Error> {
             Err(miette::miette!(
-                "Dependency '{name}' has a non-UTF-8 path: {}",
-                path.display()
+                "Dependency '{name}': {}",
+                beamtalk_process::utf8_path::not_utf8(path)
             ))
         }
 

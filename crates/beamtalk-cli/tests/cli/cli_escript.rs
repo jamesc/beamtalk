@@ -55,6 +55,37 @@ pub(crate) fn run_escript(project: &Path, args: &[&str]) -> Output {
         .expect("run the escript")
 }
 
+/// Unpack `project`'s escript and run its main module from the files, as a program does
+/// that starts many nodes at once: each then has nothing to decompress.
+fn run_unpacked_escript(project: &Path, args: &[&str]) -> Output {
+    let away = tempfile::tempdir().expect("tempdir");
+    let unpacked =
+        beamtalk_process::erl::ErlCommand::probe(&beamtalk_cli::env::Env::from_process())
+            .into_command()
+            .args([
+                "-noshell",
+                "-eval",
+                "[Escript, Dir] = init:get_plain_arguments(), \
+                 {ok, Sections} = escript:extract(Escript, []), \
+                 {ok, _} = zip:unzip(proplists:get_value(archive, Sections), [{cwd, Dir}]), \
+                 halt().",
+                "-extra",
+            ])
+            .arg(project.join("out"))
+            .arg(away.path())
+            .status()
+            .expect("unpack the escript");
+    assert!(unpacked.success());
+
+    std::process::Command::new(cli_common::erlang_bin().join("escript"))
+        .arg(away.path().join("out_escript.beam"))
+        .args(args)
+        .current_dir(away.path())
+        .env("ERL_LIBS", away.path())
+        .output()
+        .expect("run the unpacked escript")
+}
+
 pub(crate) fn assert_prints(output: &Output, expected: &str) {
     let stdout = String::from_utf8_lossy(&output.stdout);
     let stderr = String::from_utf8_lossy(&output.stderr);
@@ -149,10 +180,66 @@ fn escript_bundles_path_dependencies_and_native_modules_bt_6911() {
     let app = root.path().join("app");
 
     build_command(&app).assert().success();
-    assert_prints(
-        &run_escript(&app, &["alice"]),
-        "hi from a dependency\n42\n7\nalice\n0.1.0\n",
+    let printed = "hi from a dependency\n42\n7\nalice\n0.1.0\n";
+    assert_prints(&run_escript(&app, &["alice"]), printed);
+    assert_prints(&run_unpacked_escript(&app, &["alice"]), printed);
+}
+
+/// The Erlang modules that a start uses are loaded together, under the names they have
+/// when Erlang finds them itself: loading one of them again works, and Erlang sees none
+/// of them as changed. An error still tells the line it happened on. A module that the
+/// project has too (`telemetry_app`) is left to Erlang.
+#[test]
+fn escript_loads_the_modules_of_its_start_together_bt_7054() {
+    let project = tempfile::tempdir().expect("tempdir");
+    write_files(
+        project.path(),
+        &[
+            ("beamtalk.toml", &manifest("batch", "")),
+            (
+                "src/Cli.bt",
+                "Object subclass: Cli\n\n  class main: _args :: List(String) -> Nil =>\n    \
+                 Console printLine: (Erlang start_modules) check printString\n    \
+                 Console printLine: (Erlang start_modules) line printString\n",
+            ),
+            (
+                "native/telemetry_app.erl",
+                "-module(telemetry_app).\n-behaviour(application).\n-export([start/2, stop/1]).\n\
+                 start(_, _) -> telemetry_sup:start_link().\nstop(_) -> ok.\n",
+            ),
+            (
+                "native/start_modules.erl",
+                r#"-module(start_modules).
+-export([check/0, line/0]).
+check() ->
+    Escript = filename:absname(escript:script_name()),
+    {ok, Sections} = escript:extract(Escript, []),
+    {archive, Archive} = lists:keyfind(archive, 1, Sections),
+    {ok, [{_, List}]} = zip:extract(Archive, [memory, {file_list, ["start.modules"]}]),
+    Modules = [{list_to_atom(filename:basename(P, ".beam")), filename:join(Escript, P)}
+               || P <- binary_to_term(List)],
+    true = length(Modules) > 50,
+    {_, _} = lists:keyfind(beamtalk_class_registry, 1, Modules),
+    false = lists:keyfind(telemetry_app, 1, Modules),
+    {file, _} = code:is_loaded(telemetry_app),
+    [] = [M || {M, File} <- Modules, code:is_loaded(M) =/= {file, File}],
+    [] = [M || M <- code:modified_modules(), lists:keymember(M, 1, Modules)],
+    {module, _} = code:load_file(beamtalk_class_registry),
+    loaded.
+line() ->
+    try
+        error(here)
+    catch
+        error:here:Stack ->
+            {_, _, _, Where} = hd(Stack),
+            proplists:get_value(line, Where)
+    end.
+"#,
+            ),
+        ],
     );
+    build_command(project.path()).assert().success();
+    assert_prints(&run_escript(project.path(), &[]), "#loaded\n20\n");
 }
 
 /// A registry package that depends on a git package, which brings a native
@@ -175,6 +262,11 @@ fn escript_bundles_registry_git_and_native_dependencies_bt_6911() {
             (
                 "bar/src/bar.erl",
                 "-module(bar).\n-export([text/0]).\ntext() -> <<\"included\">>.\n",
+            ),
+            // Erlang keeps its own `erl_signal_handler`, also when a dependency brings one.
+            (
+                "bar/src/erl_signal_handler.erl",
+                "-module(erl_signal_handler).\n-export([text/0]).\ntext() -> unused.\n",
             ),
         ],
     );

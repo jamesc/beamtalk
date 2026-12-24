@@ -333,6 +333,18 @@ fn threading_gates_agree_on_fixture_set() {
             snippet: "(self bumpCount) or: [false]",
             expect_needs_threading: true,
         },
+        // BT-7068: a block that takes a parameter it isn't given must not run,
+        // so nothing makes the send inline.
+        Case {
+            name: "and_block_of_another_arity_mutates_field",
+            snippet: "true and: [:p | self.count := self.count + 1. true]",
+            expect_needs_threading: false,
+        },
+        Case {
+            name: "or_block_of_another_arity_mutates_field",
+            snippet: "false or: [:p | self.count := self.count + 1. true]",
+            expect_needs_threading: false,
+        },
     ];
 
     for case in cases {
@@ -379,7 +391,11 @@ fn threading_gates_agree_on_fixture_set() {
             case.name
         );
 
-        let collapsed = generator.conditional_needs_mutation_threading(receiver, &[block]);
+        let collapsed = generator.conditional_needs_mutation_threading(
+            beamtalk_core::construct_descriptors::Construct::IfTrue,
+            receiver,
+            &[block],
+        );
         assert_eq!(
             collapsed, case.expect_needs_threading,
             "case {:?}: conditional_needs_mutation_threading disagreed",
@@ -436,7 +452,11 @@ fn threading_gates_agree_on_fixture_set() {
     };
     let generator = CoreErlangGenerator::new("bt3414_gate_agreement_if_true_if_false");
     assert!(
-        generator.conditional_needs_mutation_threading(receiver, &[true_block, false_block]),
+        generator.conditional_needs_mutation_threading(
+            beamtalk_core::construct_descriptors::Construct::IfTrueIfFalse,
+            receiver,
+            &[true_block, false_block]
+        ),
         "ifTrue:ifFalse: with a mutating true-branch must need threading"
     );
     assert!(

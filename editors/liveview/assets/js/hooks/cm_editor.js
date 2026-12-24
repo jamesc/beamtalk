@@ -37,7 +37,8 @@
 // the surrounding <form>'s KeyboardShortcuts hook and a keydown inside the editor
 // bubbles up to it, so the same chords work whether or not focus is in the editor.
 
-import { EditorState } from "@codemirror/state"
+import { closeCompletion } from "@codemirror/autocomplete"
+import { EditorState, Prec } from "@codemirror/state"
 import {
   EditorView,
   keymap,
@@ -49,11 +50,26 @@ import { defaultKeymap, history, historyKeymap, indentWithTab } from "@codemirro
 import { indentUnit } from "@codemirror/language"
 import { beamtalkHighlighting } from "./bt_highlight"
 import { inlineResultsField, addInlineResult } from "./inline_results"
-import { backendCompletion, completionQuery } from "./cm_autocomplete"
+import { backendCompletion, completionQuery, takeCompletion } from "./cm_autocomplete"
 import { backendHover, hoverQuery } from "./cm_hover"
 import { backendLint, lintQuery, refreshLint } from "./cm_lint"
 import { gotoDefinition, gotoQuery } from "./cm_goto"
 import { wrapUnderIndent } from "./cm_wrap"
+
+// A browser can refuse storage, or have no room: the text is then only on the page.
+function readUnsent(key) {
+  try {
+    return window.sessionStorage.getItem(key)
+  } catch {
+    return null
+  }
+}
+
+function writeUnsent(key, text) {
+  try {
+    window.sessionStorage.setItem(key, text)
+  } catch {}
+}
 
 export const CmEditor = {
   mounted() {
@@ -117,7 +133,45 @@ export const CmEditor = {
     if (!readOnly) extensions.push(highlightActiveLine())
     if (this.el.dataset.wrap === "true") extensions.push(wrapUnderIndent())
     if (placeholderText) extensions.push(placeholderExt(placeholderText))
+    if (this.el.dataset.label) {
+      extensions.push(EditorView.contentAttributes.of({ "aria-label": this.el.dataset.label }))
+    }
     if (this.inlineResults) extensions.push(inlineResultsField)
+    // The Workspace panel of /next: Enter and ⌘/Ctrl-Enter run, and the default
+    // keymap makes a new line on Shift-Enter. Ahead of the completion list's own
+    // Enter, which `takeCompletion` stands in for.
+    if (this.el.dataset.run === "true") {
+      const run = (view) => {
+        const form = this.el.closest("form")
+        // A key held down would run the text again before the server has cleared it.
+        if (!form.classList.contains("phx-submit-loading")) form.requestSubmit()
+        closeCompletion(view)
+        return true
+      }
+      const enter = (view) => {
+        // A touch keyboard has no Shift-Enter: there Enter is the new line.
+        if (window.matchMedia("(pointer: coarse)").matches) return false
+        return takeCompletion(view) || run(view)
+      }
+      extensions.push(
+        Prec.highest(
+          keymap.of([
+            { key: "Enter", run: enter },
+            { key: "Mod-Enter", run },
+          ]),
+        ),
+      )
+      // What is not run yet is still there after the page is loaded again.
+      this.unsent = `unsent:${this.el.id}`
+      this.field.value = readUnsent(this.unsent) || this.field.value
+      this.handleEvent("work_set", ({ text }) => {
+        this.view.dispatch({
+          changes: { from: 0, to: this.view.state.doc.length, insert: text },
+          selection: { anchor: text.length },
+        })
+        this.view.focus()
+      })
+    }
     // Backend-driven autocomplete (BT-2544): candidates come from the live image
     // via the `complete` LiveView event. Read-only editors never complete.
     if (autocomplete && !readOnly) {
@@ -196,6 +250,7 @@ export const CmEditor = {
   // change tracking (phx-change / phx-debounce) and form submit see it.
   syncField(update) {
     this.field.value = update.state.doc.toString()
+    if (this.unsent) writeUnsent(this.unsent, this.field.value)
     this.field.dispatchEvent(new Event("input", { bubbles: true }))
   },
 

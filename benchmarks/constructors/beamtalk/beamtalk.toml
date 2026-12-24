@@ -1,0 +1,9 @@
+# Copyright 2026 James Casey
+# SPDX-License-Identifier: Apache-2.0
+
+[package]
+name = "constructors"
+version = "0.1.0"
+description = "Constructor and spawn micro-benchmark (BT-7018, benchmarks/constructors)"
+
+[dependencies]

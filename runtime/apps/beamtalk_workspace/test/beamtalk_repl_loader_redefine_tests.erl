@@ -60,6 +60,10 @@ redefine_test_() ->
             with_case("a set with a class comment", fun set_with_comment/1),
             with_case("a set that added the class comment", fun set_adds_a_comment/1),
             with_case("a set undoes a definition and a replacement", fun set_with_replacement/1),
+            with_case(
+                "a set forgets a header from before the load",
+                fun set_with_header_from_before_the_load/1
+            ),
             with_case("no difference shown for a doc comment", fun changes_view/1),
             with_case("trace mode answers one step", fun trace_mode/1),
             with_case("expressions after a definition", fun then_expressions/1),
@@ -584,6 +588,19 @@ set_with_replacement(#{name := N} = Ctx) ->
         list_to_binary(Path), beamtalk_repl_loader_changelog_entries:class_source_file(N)
     ),
     ?assertEqual([], pending(N)).
+
+%% The header changed, a whole new text evaluated, the file loaded, the header changed
+%% again: undoing that goes back to the file's header.
+set_with_header_from_before_the_load(#{name := N} = Ctx) ->
+    Text = ["Value subclass: ", N, "\n  field: x = 21\n" ?METHODS],
+    Path = load(Ctx, Text),
+    {_, []} = eval(["Value subclass: ", N, "\n  field: x = 1"]),
+    {_, _} = eval(["Value subclass: ", N, "\n  only => 7"]),
+    {ok, _} = beamtalk_repl_loader_reload:reload_class_file(Path),
+    Older = seqs(N),
+    {_, []} = eval(["Value subclass: ", N, "\n  field: x = 5"]),
+    ?assertEqual({ok, #{reverted => 1, left => []}}, revert_set(seqs(N) -- Older)),
+    ?assertMatch({42, _}, eval([N, " new double"])).
 
 revert_set(Seqs) -> beamtalk_workspace_revert_set:revert_entries(Seqs).
 

@@ -6,6 +6,7 @@
 // a hot reload of the superclass, a live `Foo >> sel` on it, removal of its
 // method, and redefinition of the sending class under another superclass.
 // Each step sends twice first, so the memo is warm before the change.
+// BT-7055: the same for a class-side `super` send, in the same steps.
 
 :load tests/repl-protocol/fixtures/bt6570_live_base_v1.bt
 // => Loaded: Bt6570LiveBase
@@ -19,6 +20,12 @@ Bt6570LiveSub new greet
 Bt6570LiveSub new greet
 // => #baseV1
 
+Bt6570LiveSub greet
+// => #classV1
+
+Bt6570LiveSub greet
+// => #classV1
+
 // Hot reload of the superclass (the superclass itself redefined).
 :load tests/repl-protocol/fixtures/bt6570_live_base_v2.bt
 // => Loaded: Bt6570LiveBase
@@ -29,6 +36,12 @@ Bt6570LiveSub new greet
 Bt6570LiveSub new greet
 // => #baseV2
 
+Bt6570LiveSub greet
+// => #classV2
+
+Bt6570LiveSub greet
+// => #classV2
+
 // A live definition on the superclass.
 Bt6570LiveBase >> greet => #livePatched
 // => "Bt6570LiveBase>>greet"
@@ -36,12 +49,37 @@ Bt6570LiveBase >> greet => #livePatched
 Bt6570LiveSub new greet
 // => #livePatched
 
+Bt6570LiveBase class >> greet => #classPatched
+// => "Bt6570LiveBase>>greet"
+
+Bt6570LiveSub greet
+// => #classPatched
+
+Bt6570LiveSub greet
+// => #classPatched
+
 // The superclass's method removed: the super send no longer finds it.
 Bt6570LiveBase removeSelector: #greet
 // => Bt6570LiveBase
 
 ([Bt6570LiveSub new greet] on: Error do: [:e | e kind]) == #does_not_understand
 // => true
+
+Bt6570LiveBase class removeSelector: #greet
+// => _
+
+([Bt6570LiveSub greet] on: Error do: [:e | e kind]) == #does_not_understand
+// => true
+
+// Added again, live.
+Bt6570LiveBase class >> greet => #classAdded
+// => "Bt6570LiveBase>>greet"
+
+Bt6570LiveSub greet
+// => #classAdded
+
+Bt6570LiveSub greet
+// => #classAdded
 
 // Back by hot reload.
 :load tests/repl-protocol/fixtures/bt6570_live_base_v1.bt
@@ -52,6 +90,12 @@ Bt6570LiveSub new greet
 
 Bt6570LiveSub new greet
 // => #baseV1
+
+Bt6570LiveSub greet
+// => #classV1
+
+Bt6570LiveSub greet
+// => #classV1
 
 // The sending class redefined under another superclass.
 :load tests/repl-protocol/fixtures/bt6570_live_other.bt
@@ -65,6 +109,12 @@ Bt6570LiveSub new greet
 
 Bt6570LiveSub new greet
 // => #other
+
+Bt6570LiveSub greet
+// => #classOther
+
+Bt6570LiveSub greet
+// => #classOther
 
 // Actor classes: the same, through the actor `super` path.
 :load tests/repl-protocol/fixtures/bt6570_live_actor_base_v1.bt

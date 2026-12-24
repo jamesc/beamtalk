@@ -360,7 +360,7 @@ fn assemble_release(
         .into_diagnostic()
         .wrap_err("Failed to create a scratch directory for the release tarball")?;
     let tar_scratch_dir = Utf8PathBuf::from_path_buf(tar_scratch.path().to_path_buf())
-        .map_err(|p| miette::miette!("Scratch directory '{}' is not valid UTF-8", p.display()))?;
+        .map_err(|p| miette::miette!(beamtalk_process::utf8_path::not_utf8(&p)))?;
     let (scratch_tar, _) = assembly::make_tarball(
         env,
         &release_dir,

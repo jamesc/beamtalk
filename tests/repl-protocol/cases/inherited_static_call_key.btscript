@@ -1,0 +1,147 @@
+// Copyright 2026 James Casey
+// SPDX-License-Identifier: Apache-2.0
+
+// BT-6690: a send of an inherited class method to a class literal calls the
+// defining class's compiled method directly, behind the receiving class's
+// static call key. A class that comes to define the selector later, the
+// receiver or one between it and the definer, must be asked instead, and the
+// inherited method again once it stops. Each step runs a call site compiled
+// before the change (`IskCaller run`) and compares it with a dynamic send (the
+// class held in a variable). The runtime-fun halves are in
+// stdlib/test/inherited_static_call_test.bt.
+
+Object subclass: IskRoot
+  class answer => #root
+// => "IskRoot"
+
+IskRoot subclass: IskMid
+// => "IskMid"
+
+IskMid subclass: IskLeaf
+// => "IskLeaf"
+
+Object subclass: IskCaller
+  class run => IskLeaf answer
+// => "IskCaller"
+
+leaf := IskLeaf
+// => IskLeaf
+
+IskCaller run
+// => #root
+
+// ===========================================================================
+// A CLASS BETWEEN THE TWO GAINS, CHANGES AND LOSES THE SELECTOR
+// ===========================================================================
+
+IskRoot subclass: IskMid
+  class answer => #mid
+// => "IskMid"
+
+IskCaller run
+// => #mid
+
+leaf answer
+// => #mid
+
+IskRoot subclass: IskMid
+  class answer => #mid2
+// => "IskMid"
+
+IskCaller run
+// => #mid2
+
+IskMid class removeSelector: #answer
+// => IskMid class
+
+IskCaller run
+// => #root
+
+leaf answer
+// => #root
+
+// ===========================================================================
+// THE RECEIVING CLASS GAINS IT, AND A RELOAD WITHOUT IT GIVES IT BACK
+// ===========================================================================
+
+IskMid subclass: IskLeaf
+  class answer => #leaf
+// => "IskLeaf"
+
+IskCaller run
+// => #leaf
+
+leaf answer
+// => #leaf
+
+IskMid subclass: IskLeaf
+// => "IskLeaf"
+
+IskCaller run
+// => #root
+
+leaf answer
+// => #root
+
+// ===========================================================================
+// AN EXTENSION OF A CLASS BETWEEN THE TWO
+// ===========================================================================
+
+IskMid class >> answer => #extended
+// => _
+
+IskCaller run
+// => #extended
+
+leaf answer
+// => #extended
+
+IskMid class removeSelector: #answer
+// => IskMid class
+
+IskCaller run
+// => #root
+
+// ===========================================================================
+// THE RECEIVER MOVES UNDER ANOTHER SUPERCLASS, AND BACK
+// ===========================================================================
+
+Object subclass: IskOther
+  class answer => #other
+// => "IskOther"
+
+IskOther subclass: IskLeaf
+// => "IskLeaf"
+
+IskCaller run
+// => #other
+
+leaf answer
+// => #other
+
+IskMid subclass: IskLeaf
+// => "IskLeaf"
+
+IskCaller run
+// => #root
+
+// ===========================================================================
+// THE DEFINER CHANGES THE METHOD, THEN DROPS IT: does_not_understand, NOT undef
+// ===========================================================================
+
+Object subclass: IskRoot
+  class answer => #root2
+// => "IskRoot"
+
+IskCaller run
+// => #root2
+
+Object subclass: IskRoot
+  class other => #other
+// => "IskRoot"
+
+[IskCaller run] on: Error do: [:e | e kind]
+// => #does_not_understand
+
+[leaf answer] on: Error do: [:e | e kind]
+// => #does_not_understand

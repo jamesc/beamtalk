@@ -899,9 +899,8 @@ fn discover_chapters(learning_source: &Utf8Path) -> Result<Vec<ChapterInfo>> {
         .wrap_err_with(|| format!("Failed to read learning directory '{learning_source}'"))?
     {
         let entry = entry.into_diagnostic()?;
-        let path = Utf8PathBuf::from_path_buf(entry.path()).map_err(|p| {
-            miette::miette!("Non-UTF-8 path in learning directory: {}", p.display())
-        })?;
+        let path = Utf8PathBuf::from_path_buf(entry.path())
+            .map_err(|p| miette::miette!(beamtalk_process::utf8_path::not_utf8(&p)))?;
         if path.extension() != Some("md") {
             continue;
         }

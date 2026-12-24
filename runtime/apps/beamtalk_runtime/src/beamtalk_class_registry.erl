@@ -99,10 +99,13 @@ Extracted from `beamtalk_object_class` for single-responsibility.
 -doc """
 Whether a class has the name `ClassName`: its row is there (`beamtalk_class_metadata`).
 
-One ETS read, and no message, so it is safe anywhere. A class that is being defined exists once
+One `persistent_term` read when it has (`beamtalk_class_metadata:is_published/1`), and no message,
+so it is safe anywhere. A class that is being defined exists once
 its row is written, one that is being removed until its row is dropped, and one that is being
-renamed under both names until the old row goes. It does not follow a finished rename:
-`current_name/1` does.
+renamed under both names until the old row goes. So while a rename is in progress a reader may find
+the class under both names, and never under neither. When the rename has answered, or the next
+registrar has finished one that was cut off, only the new name is there (BT-7073).
+It does not follow a finished rename: `current_name/1` does.
 """.
 -spec class_exists(class_name()) -> boolean().
 class_exists(ClassName) ->
@@ -384,7 +387,7 @@ error detail, never half-applied state).
 Paths that trigger the same `-on_load` gate but never drain
 (`beamtalk_module_activation`, code-server autoload) otherwise leave an entry
 behind that a later, unrelated failure of the same class would be blamed on.
-Covers every parked kind (`abi_mismatch`, `stdlib_shadowing`).
+Covers every parked kind (`abi_mismatch`, `restart_required`, `stdlib_shadowing`).
 """.
 -spec clear_pending_load_errors_by_names([atom()]) -> ok.
 clear_pending_load_errors_by_names(ClassNames) ->

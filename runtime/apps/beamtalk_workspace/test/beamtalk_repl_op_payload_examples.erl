@@ -127,6 +127,8 @@ examples() ->
                     'end' => 9
                 }
             ]}},
+        {<<"statements">>, <<"statements">>,
+            {value, #{<<"statements">> => [<<"a := 1">>, <<"a + 1">>]}}},
         {<<"show-codegen">>, <<"show-codegen">>,
             {codegen, <<"module 'bt@counter' []">>, [<<"a warning">>]}},
         {<<"erlang-help">>, <<"erlang-help">>, {docs, <<"lists:map/2\n\nApply a function.">>}},

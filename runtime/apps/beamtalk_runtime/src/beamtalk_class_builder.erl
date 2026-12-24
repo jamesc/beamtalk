@@ -346,6 +346,9 @@ do_register(ClassName, ClassInfo) ->
             %% already structured (it names the module and says to recompile);
             %% do not bury it in an internal_error.
             {error, Refused};
+        {error, #beamtalk_error{kind = restart_required} = Refused} ->
+            %% A stdlib method that compiled code stands in for (BT-7071): names it.
+            {error, Refused};
         {error, #beamtalk_error{kind = resource_error} = Refused} ->
             %% The node has no room for a process the load needs (BT-6956): says so itself.
             {error, Refused};
@@ -401,7 +404,7 @@ validate(_ClassName, SuperclassName, _) when
         beamtalk_error:with_hint(
             Error1,
             beamtalk_error:format_text(
-                "superclassRef must be an atom, pid, or class object, got: ~tp",
+                "superclassRef must be an atom or class object, got: ~tp",
                 [SuperclassName]
             )
         )};
@@ -711,9 +714,9 @@ validate_class_method_arities(_ClassName, _Other) ->
 ADR 0166 decision 12: the `{Selector, Module}` pairs of `classMethods:` funs installed
 under a selector that the class's current compiled module already exports.
 
-Dynamic sends (`Class sel`, `perform:`) then run the fun, while the class's own
-compiled self-sends keep running the compiled method until the next reload. The fun
-is still installed (no restriction). One `erlang:function_exported/3` per fun, at
+Every later send runs the fun, compiled self-sends included (their guard reads the
+class's flag, decision 5's R1), until a reload of the class brings the compiled method
+back. The fun is still installed (no restriction). One `erlang:function_exported/3` per fun, at
 install time only, never per send. A class with no registered module, or whose
 module is not loaded, has none. Read before the registration: afterwards the class's
 module is the new row's (`warn_shadowed_compiled_class_methods/2` logs them).
@@ -747,7 +750,7 @@ warn_shadowed_compiled_class_methods(ClassName, Shadowed) ->
         fun({Selector, Module}) ->
             ?LOG_WARNING(
                 "Runtime class method replaces a compiled selector; "
-                "compiled self-sends keep running the compiled method until the next reload",
+                "every send runs it until the class is next reloaded",
                 #{
                     class => ClassName,
                     selector => Selector,

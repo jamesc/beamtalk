@@ -992,6 +992,8 @@
       "shapeManifest",
       "allClasses",
       "classNamed:",
+      "codeMark",
+      "codeChangedSince:",
       "help:",
       "help:selector:",
       "erlangHelp:",
@@ -1021,6 +1023,18 @@
         "selector": "classNamed:",
         "signature": "classNamed: className",
         "doc": "Look up a class by name (Symbol or String).\n\n## Examples\n```beamtalk\nBeamtalk classNamed: #Integer   // => Integer\nBeamtalk classNamed: \"Integer\"  // => Integer\n```",
+        "class_side": true
+      },
+      {
+        "selector": "codeMark",
+        "signature": "codeMark",
+        "doc": "A mark of the code that is loaded now, to ask later with\n`codeChangedSince:` whether more was loaded. Reading it is cheap. Take it\nno later than you start a process or obtain a block, and keep it as long\nas you hold that: one taken anew at each step can miss a reload.\n\nThe mark moves, before the load's own call returns, when a class is loaded\nor removed (also by `code:load_file` or a release upgrade), and when\n`Workspace` loads or removes a native Erlang module. A native module loaded\nby other means does not move it. Reloading a protocol moves it only through\nthe classes that use it. It means nothing on another node or after a restart.\n\n## Examples\n```beamtalk\nmark := Beamtalk codeMark\nBeamtalk codeChangedSince: mark   // => false\n```",
+        "class_side": true
+      },
+      {
+        "selector": "codeChangedSince:",
+        "signature": "codeChangedSince: mark",
+        "doc": "Whether code was loaded since `codeMark` answered `mark`. It may answer\n`true` although nothing you use changed: any class counts. It is also\n`true` for a mark taken in the middle of a load.\n\nA process that runs a class's code is ended, and a block of it raises\n`badfun`, once that code has been replaced twice. So if such a loss comes\nafter the mark moved, a reload can be the cause.\n\n## Examples\n```beamtalk\nmark := Beamtalk codeMark\nObject subclass: MarkProbe\nBeamtalk codeChangedSince: mark   // => true\n```",
         "class_side": true
       },
       {
@@ -1097,6 +1111,7 @@
       "usedProtocols",
       "allUsedProtocols",
       "usesProtocol:",
+      "beamModuleName",
       "sourceFile",
       "reload",
       "shapeVersion",
@@ -1286,6 +1301,11 @@
         "selector": "usesProtocol:",
         "signature": "usesProtocol: aProtocolName",
         "doc": "Test whether this class or an ancestor composes `aProtocolName` via\n`uses:` (ADR 0127 §12).\n\nPure Beamtalk — delegates to `allUsedProtocols`. Distinct from\n`conformsTo:`, which is a structural check independent of `uses:`.\n\n## Examples\n```beamtalk\nDateTime usesProtocol: #Comparable   // => true\nDateTime usesProtocol: #Printable    // => false\n```"
+      },
+      {
+        "selector": "beamModuleName",
+        "signature": "beamModuleName",
+        "doc": "The name of the BEAM module that holds this class's compiled code, or nil.\n\nFor tools that work with the Erlang code loaded in the node. The name is\nchosen by the compiler; do not build one by hand. It may be nil, and\nclasses made with `ClassBuilder` can share a module.\n\n## Examples\n```beamtalk\nInteger beamModuleName class   // => Symbol\n```"
       },
       {
         "selector": "sourceFile",
@@ -2092,7 +2112,7 @@
       {
         "selector": "revert:",
         "signature": "revert: anEntry",
-        "doc": "Undo the change `anEntry` records, in the running system (ADR 0082).\n\n`anEntry` is a ChangeEntry obtained from `do:` / `select:`. It names the\ntarget; what is undone is the most recent active change to that target:\n  - a changed or removed method: its prior body is re-installed, as a\n    durable patch with a ChangeEntry of its own\n  - an added method: the method is removed and its pending entries are\n    retired, so a later `Workspace flush` does not write it; the class\n    must have a source file, or be a new class that is waiting for its\n    first flush, to tell that the method was added\n  - a `#'new-class'` creation: the class is removed (ADR 0113)\n  - a `#'remove-class'` removal: the class is re-installed (ADR 0113)\n  - a `#'rename-class'` or `#'rename-method'`: every rewritten site is\n    restored (ADR 0114)\n  - a `#'class-def'` change of the header and fields of a class that has a\n    file: the old ones are put back, and the methods stay\n  - a `#'class-def'` text that replaced a whole class: the class gets back\n    the source and the file it had before, with its methods\n\nUndoing a `tryCompile:source:` throws away the trial, and any trials of the\nmethod just before it. When a `compile:source:` or another kept change is\nwaiting for a flush under them, that is what comes back, and it stays\npending. Otherwise the method goes back to what the file has.\n\nUndoing any other change goes back to what the file has, not to the previous\nedit: undoing the second of two unflushed `compile:source:` undoes both, and\nundoing a text that replaced a whole class undoes the later ones too.\n\nOnly re-installing a method's prior body emits a new ChangeEntry. The\noriginal entry stays in `allEntries`, so the audit history is intact.\n\nRaises a structured error when the target has no active entry (a flushed\nchange is undone with git), when the prior source cannot be recovered or no\nlonger compiles, when a removed or renamed class's source has changed since,\nwhen methods edited after a class was replaced would be lost (it names\nthem; undo those first), when a method undone after a class was replaced\nwould come back, when a later rename changed the edited method (undo the\nrename first), when the name can mean another class now because the class\nwas renamed, removed or loaded from another file, and in a release.\n\nReturns the class object, or `nil` when undoing a `#'new-class'` creation.\n\n## Examples\n```beamtalk\nWorkspace changes do: [:e | e isAgent ifTrue: [Workspace changes revert: e]]\n```"
+        "doc": "Undo the change `anEntry` records, in the running system (ADR 0082).\n\n`anEntry` is a ChangeEntry obtained from `do:` / `select:`. It names the\ntarget; what is undone is the most recent active change to that target:\n  - a changed or removed method: its prior body is re-installed, as a\n    durable patch with a ChangeEntry of its own\n  - an added method: the method is removed and its pending entries are\n    retired, so a later `Workspace flush` does not write it\n  - a `#'new-class'` creation: the class is removed (ADR 0113)\n  - a `#'remove-class'` removal: the class is re-installed (ADR 0113)\n  - a `#'rename-class'` or `#'rename-method'`: every rewritten site is\n    restored (ADR 0114)\n  - a `#'class-def'` change of the header and fields of a class that has a\n    file: the old ones are put back, and the methods stay\n  - a `#'class-def'` text that replaced a whole class: the class gets back\n    the source and the file it had before, with its methods\n\nUndoing a `tryCompile:source:` throws away the trial, and any trials of the\nmethod just before it. When a `compile:source:` or another kept change is\nwaiting for a flush under them, that is what comes back, and it stays\npending. Otherwise the method goes back to what the file has.\n\nUndoing any other change goes back to what the file has, or, for a class without a file, to\nwhat the class's own text had, and not to the previous edit: undoing the second of two\nunflushed `compile:source:` undoes both, and undoing a text that replaced a whole class undoes\nthe later ones too.\n\nOnly re-installing a method's prior body emits a new ChangeEntry. The\noriginal entry stays in `allEntries`, so the audit history is intact.\n\nRaises a structured error when the target has no active entry (a flushed change is undone with\ngit), when the prior source cannot be recovered or no longer compiles, when a removed or\nrenamed class's source has changed since, when methods edited after a class was replaced would\nbe lost (it names them; undo those first), when a method undone after a class was replaced\nwould come back, when a later rename changed the edited method (undo the rename first), when\nanother whole text replaced the class since the edit (undo that first), when the edit was made\nwhile the class had no file and its file was loaded since, when the name can mean another\nclass now because the class was renamed, removed or loaded from another file, and in a\nrelease.\n\nReturns the class object, or `nil` when undoing a `#'new-class'` creation.\n\n## Examples\n```beamtalk\nWorkspace changes do: [:e | e isAgent ifTrue: [Workspace changes revert: e]]\n```"
       },
       {
         "selector": "revertAll:",
@@ -2316,7 +2336,7 @@
       {
         "selector": "isConstructible:",
         "signature": "isConstructible: aBoolean",
-        "doc": "Set whether instances of the class can be created via `new` / `new:`\n(ADR 0084, BT-2268).\n\nFile-defined classes infer this from the `new => self error:` pattern;\nthe builder path sets it explicitly. Leaving it unset (`nil`) lets the\nruntime compute constructibility lazily, as it does for primitive classes.\n\n## Examples\n```beamtalk\nbuilder isConstructible: false\n```"
+        "doc": "Set whether instances of the class can be created via `new` / `new:`\n(ADR 0084, BT-2268).\n\nThe compiler sets it to `false` for an abstract class and for an actor in\na source file; the builder path sets it explicitly. Leaving it unset (`nil`) lets the\nruntime compute constructibility lazily, as it does for primitive classes.\n\n## Examples\n```beamtalk\nbuilder isConstructible: false\n```"
       },
       {
         "selector": "addField:default:",
@@ -6265,7 +6285,7 @@
       {
         "selector": "isKindOf:",
         "signature": "isKindOf: aClass",
-        "doc": "Test if the receiver is an instance of aClass or any of its subclasses.\n\nFor class-object receivers, follows Smalltalk semantics: `self class`\nis the metaclass, so the check walks the *parallel metaclass hierarchy*.\nThe parallel chain is grounded at `ProtoObject class superclass == Class`\n(ADR 0036), so the metaclass tower merges into the instance-side\n`Class → Behaviour → Object → ProtoObject` chain. As a result,\n`Integer isKindOf: Object` and `Integer isKindOf: Class` both return `true`.\n\n## Examples\n```beamtalk\n42 isKindOf: Integer        // => true\n42 isKindOf: Object         // => true\n#foo isKindOf: Symbol       // => true\n#foo isKindOf: String       // => false\nInteger isKindOf: Number    // => false  // metaclass chain, not instance chain\nInteger isKindOf: Number class  // => true  // Number class is in the parallel chain\nInteger isKindOf: Object    // => true  // grounded: Object is reachable via the metaclass tower\nInteger isKindOf: Class     // => true  // Integer class inherits from Class\n```\nunchecked(aClass): `Behaviour` has no generated guard (a class object is a tagged tuple, ADR\n0160 decision 3), and a value that is not a class is not an ancestor, so it answers `false`\n(decision 9)."
+        "doc": "Test if the receiver is an instance of aClass or any of its subclasses.\n\nFor class-object receivers, follows Smalltalk semantics: `self class`\nis the metaclass, so the check walks the *parallel metaclass hierarchy*.\nThe parallel chain is grounded at `ProtoObject class superclass == Class`\n(ADR 0036), so the metaclass tower merges into the instance-side\n`Class → Behaviour → Object → ProtoObject` chain. As a result,\n`Integer isKindOf: Object` and `Integer isKindOf: Class` both return `true`.\n\nThe answer states where a class sits in the hierarchy, so no class can override\nit. For \"behaves like a Foo\", ask `respondsTo:` or use a protocol.\n\n## Examples\n```beamtalk\n42 isKindOf: Integer        // => true\n42 isKindOf: Object         // => true\n#foo isKindOf: Symbol       // => true\n#foo isKindOf: String       // => false\nInteger isKindOf: Number    // => false  // metaclass chain, not instance chain\nInteger isKindOf: Number class  // => true  // Number class is in the parallel chain\nInteger isKindOf: Object    // => true  // grounded: Object is reachable via the metaclass tower\nInteger isKindOf: Class     // => true  // Integer class inherits from Class\n```\nunchecked(aClass): `Behaviour` has no generated guard (a class object is a tagged tuple, ADR\n0160 decision 3), and a value that is not a class is not an ancestor, so it answers `false`\n(decision 9)."
       },
       {
         "selector": "error:",
@@ -6542,7 +6562,7 @@
       {
         "selector": "monitor",
         "signature": "monitor",
-        "doc": "Monitor this process (`erlang:monitor(process, Pid)`).\n\nAnswers a `Reference`; when the process exits, the monitoring process\nreceives `{#DOWN, ref, #process, pid, reason}`, which a Server handles\nin `handleInfo:`. This is the same underlying call as\n`Actor>>monitor`, so the `DOWN` shape is uniform and one `handleInfo:`\nclause covers both. Monitoring a dead pid still delivers `DOWN`\n(reason `#noproc`). Cancel with `Reference>>demonitor`.\n\n## Examples\n```beamtalk\nref := workerPid monitor\nref class              // => Reference\nref demonitor          // cancel the monitor\n```"
+        "doc": "Monitor this process (`erlang:monitor(process, Pid)`).\n\nAnswers a `Reference`; when the process exits, the monitoring process\nreceives `{#DOWN, ref, #process, pid, reason}`, which a Server handles\nin `handleInfo:`. This is the same underlying call as\n`Actor>>monitor`, so the `DOWN` shape is uniform and one `handleInfo:`\nclause covers both. Monitoring a dead pid still delivers `DOWN`\n(reason `#noproc`). Cancel with `Reference>>demonitor`. For a process\non this node the monitor is in place when this returns.\n\n## Examples\n```beamtalk\nref := workerPid monitor\nref class              // => Reference\nref demonitor          // cancel the monitor\n```"
       },
       {
         "selector": "isAlive",
@@ -6993,7 +7013,7 @@
   {
     "name": "ReactiveSubprocess",
     "superclass": "Actor",
-    "doc": "ReactiveSubprocess — Actor for push-mode subprocess delivery.\n\nUnlike `Subprocess` (pull model), ReactiveSubprocess delivers each stdout and\nstderr line to a registered `notify` actor via async cast as data arrives.\nThe orchestrating actor stays fully responsive during subprocess execution —\nit never blocks waiting on `readLine`.\n\nThe `notify` actor must implement the SubprocessDelegate protocol:\n\n```beamtalk\nsubprocessLine: line :: String from: proc :: ReactiveSubprocess -> Nil\nsubprocessStderrLine: line :: String from: proc :: ReactiveSubprocess -> Nil\nsubprocessExit: code :: Integer | Nil from: proc :: ReactiveSubprocess -> Nil\n```\n\n## Basic usage\n\n```beamtalk\nActor subclass: MyDelegate\n  subprocessLine: line from: proc =>\n    Transcript show: line\n  subprocessStderrLine: line from: proc =>\n    Transcript show: \"[err] \" ++ line\n  subprocessExit: code from: proc =>\n    Transcript show: \"done: \" ++ code printString\n\ndelegate := MyDelegate spawn\nproc := (ReactiveSubprocess open: \"echo\" args: #(\"hello\") notify: delegate) unwrap\n```\n\n## With environment and working directory\n\n```beamtalk\nproc := ReactiveSubprocess\n  open: \"make\"\n  args: #(\"test\")\n  env: #{#\"CI\" => #\"true\"}\n  dir: \"/path/to/project\"\n  notify: delegate\n```\n\n## Options of `spawnWith:`\n\n`spawnWith:` takes a Dictionary with the Symbol keys `executable` and\n`notify` (both required), `args`, `env` or `cleanEnv`, and `dir`. Any other\nkey is an `argument_error`.\n\nA program that cannot be started is an error `Result` naming it and the\nreason, as for `Subprocess`, which also says how the program is looked up.\n\nIf the process calling `open…` dies before `open…` has answered it, the\nprogram is ended, as by `close`: nothing else holds the subprocess.\n\n@see Subprocess (for pull-mode synchronous I/O)",
+    "doc": "ReactiveSubprocess — Actor for push-mode subprocess delivery.\n\nUnlike `Subprocess` (pull model), ReactiveSubprocess delivers each stdout and\nstderr line to a registered `notify` actor via async cast as data arrives.\nThe orchestrating actor stays fully responsive during subprocess execution —\nit never blocks waiting on `readLine`.\n\nThe `notify` actor must implement the SubprocessDelegate protocol:\n\n```beamtalk\nsubprocessLine: line :: String from: proc :: ReactiveSubprocess -> Nil\nsubprocessStderrLine: line :: String from: proc :: ReactiveSubprocess -> Nil\nsubprocessExit: code :: Integer | Nil from: proc :: ReactiveSubprocess -> Nil\n```\n\n## Basic usage\n\n```beamtalk\nActor subclass: MyDelegate\n  subprocessLine: line from: proc =>\n    Transcript show: line\n  subprocessStderrLine: line from: proc =>\n    Transcript show: \"[err] \" ++ line\n  subprocessExit: code from: proc =>\n    Transcript show: \"done: \" ++ code printString\n\ndelegate := MyDelegate spawn\nproc := (ReactiveSubprocess open: \"echo\" args: #(\"hello\") notify: delegate) unwrap\n```\n\n## With environment and working directory\n\n```beamtalk\nproc := ReactiveSubprocess\n  open: \"make\"\n  args: #(\"test\")\n  env: #{#\"CI\" => #\"true\"}\n  dir: \"/path/to/project\"\n  notify: delegate\n```\n\n## Options of `spawnWith:`\n\n`spawnWith:` takes a Dictionary with the Symbol keys `executable` and\n`notify` (both required), `args`, `env` or `cleanEnv`, and `dir`. Any other\nkey is an `argument_error`.\n\nThe program keeps running when the process that sent `spawnWith:` or\n`open…` dies later: send the actor `close` to end it.\n\nA program that cannot be started is an error `Result` naming it and the\nreason, as for `Subprocess`, which also says how the program is looked up.\n\nIf the process calling `open…` dies before `open…` has answered it, the\nprogram is ended, as by `close`: nothing else holds the subprocess.\n\n@see Subprocess (for pull-mode synchronous I/O)",
     "methods": [
       "writeLine:",
       "exitCode",

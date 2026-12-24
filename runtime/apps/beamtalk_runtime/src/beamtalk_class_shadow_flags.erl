@@ -99,9 +99,9 @@ the reference another class installed. While a target is in its class's map:
 - `beamtalk_class_dispatch:in_caller_owner/2`, the dynamic path's answer,
   names this class as the receiver, `Module` as the defining module and
   `FunName` as the function, so a dynamic send would run exactly this
-  compiled function in the caller. The definer is this class (a method the
-  class defines) or, for BT-4270's caller-safe signal sends (`Error signal:
-  m` running `Exception`'s compiled `class signal:`), an ancestor with no
+  compiled function in the caller. The definer is this class or, for a method
+  the class inherits (BT-6690) and BT-4270's caller-safe signal sends (`Error
+  signal: m` running `Exception`'s compiled `class signal:`), an ancestor with no
   ADR 0084 runtime fun for the selector, whose writes erase this class's keys
   through `invalidate/1`'s descendant erase;
 - `erlang:function_exported(Module, FunName, Arity)` holds;

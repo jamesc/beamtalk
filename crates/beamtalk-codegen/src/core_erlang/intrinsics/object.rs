@@ -249,14 +249,12 @@ impl CoreErlangGenerator {
     /// values passing its routing-fixture type test — the test a
     /// `binding :: C` match arm uses ([`routing::type_test`], rendered by the
     /// same [`Self::render_type_test`], so the two cannot disagree). The test
-    /// is applied to `x` inline behind the node-wide override check; see
+    /// is applied to `x` inline once the class is known to exist; see
     /// [`Self::emit_builtin_kind_of`] for the emitted shape and why each exit
     /// is sound. Anything the test cannot answer for a plain value takes
     /// `beamtalk_behaviour_intrinsics:isKindOfBuiltin/3` or the ordinary send.
     ///
-    /// Sound because a plain value's class is a stdlib built-in, and no
-    /// built-in below `Object` defines `isKindOf:` — checked here against the
-    /// class hierarchy, so a stdlib override would turn this lowering off.
+    /// Sound because `Object` seals `isKindOf:` (BT-6998): no class overrides it.
     ///
     /// `self`/`super` and class-literal receivers keep their own lowering
     /// (the same exclusion as [`Self::try_generate_pure_boolean_conditional`]):
@@ -285,8 +283,8 @@ impl CoreErlangGenerator {
         let Some(test) = self.builtin_kind_test(class_arg) else {
             // BT-4757: a user class literal takes the name-only lowering. The
             // built-in lowering above stays first (BT-4764 compiles a built-in
-            // class literal to the inline type test) and both carry the same
-            // override guard in the runtime.
+            // class literal to the inline type test) and both ask first whether
+            // the class exists.
             //
             // Not in the REPL: a capitalised name there resolves through the
             // session map (`Workspace bind:as:`, ADR 0129 §7) before the class
@@ -310,22 +308,19 @@ impl CoreErlangGenerator {
     ///
     /// ```erlang
     /// let R = <x> in
-    /// case class_exists('C') and not overridden_anywhere('isKindOf:') of
+    /// case class_exists('C') of
     ///   'true'  -> case <C's test on R> of
     ///                'true'  -> 'true'  % or isKindOfBuiltin(R, K, 'true'), see below
     ///                'false' -> 'false' % for a non-tuple, non-map R, else the call below
     ///              end
-    ///   'false' -> let K = <C> in send(R, 'isKindOf:', [K])  % override, or no such class
+    ///   _       -> let K = <C> in send(R, 'isKindOf:', [K])  % no such class
     /// end
     /// ```
     ///
     /// The fast path builds no class reference, sends nothing and makes no
-    /// runtime call besides the one `persistent_term` read and `class_exists/1`:
-    /// a class that is gone takes the send, which raises `class_not_found`
+    /// runtime call besides `class_exists/1`: a class that is gone takes the send,
+    /// which raises `class_not_found`
     /// (`beamtalk_behaviour_intrinsics:notInherited/1`).
-    /// The node-wide
-    /// override flag is read on every execution (never cached: a later
-    /// override must take effect, ADR 0142 §2).
     ///
     /// Everything the runtime's `plain_value/1` screens out is a tuple or a
     /// map, so:
@@ -400,8 +395,7 @@ impl CoreErlangGenerator {
             " end"
         ];
 
-        // The plain send: used when an override exists, and when the class is
-        // gone, where the send raises `class_not_found`.
+        // The plain send, when the class is gone: it raises `class_not_found`.
         let send = self.kind_of_plain_send_doc(&recv_var, class_doc);
         let call_doc = docvec![
             "let ",
@@ -409,11 +403,11 @@ impl CoreErlangGenerator {
             " = ",
             recv_doc,
             " in case ",
-            Self::kind_of_fast_guard_doc(class_name),
+            Self::class_exists_doc(class_name),
             " of ",
             "<'true'> when 'true' -> ",
             fast,
-            " <'false'> when 'true' -> ",
+            " <_> when 'true' -> ",
             send,
             " end"
         ];
@@ -450,7 +444,7 @@ impl CoreErlangGenerator {
 
     /// The plain `isKindOf:` send to the class literal
     /// (`let K = <class> in send(R, 'isKindOf:', [K])`), shared by both
-    /// fast-path lowerings for their missing-class / override exit.
+    /// fast-path lowerings for their missing-class exit.
     fn kind_of_plain_send_doc(
         &mut self,
         recv_var: &str,
@@ -474,39 +468,40 @@ impl CoreErlangGenerator {
         ]
     }
 
-    /// The guard of both fast paths: the literal's class exists
-    /// ([`Self::class_exists_doc`]) and nothing but `Object` has defined
-    /// `isKindOf:` ([`Self::override_flag_read_doc`], read on every execution).
-    /// A class that is gone takes the plain send, which raises `class_not_found`.
-    fn kind_of_fast_guard_doc(class_name: &str) -> Document<'static> {
-        docvec![
-            "call 'erlang':'and'(",
-            Self::class_exists_doc(class_name),
-            ", call 'erlang':'not'(",
-            Self::override_flag_read_doc("isKindOf:"),
-            "))"
-        ]
-    }
-
     /// BT-4757 / BT-4768 / BT-4769: the name-only lowering of
     /// `x isKindOf: UserClass`:
     ///
     /// ```erlang
     /// let R = <x> in
-    /// let A = case <guard> of
-    ///           'true'  -> isKindOfNamed(R, 'C')   % true | false | undecided
-    ///           'false' -> 'undecided'
+    /// let A = case class_exists('C') of
+    ///           'true' -> case R of
+    ///                       #{'$beamtalk_class' := 'C'} ->
+    ///                         case beamtalk_class_outside_object:is_set('C') of
+    ///                           'true' -> 'undecided'
+    ///                           _ -> 'true'
+    ///                         end
+    ///                       _ -> isKindOfNamed(R, 'C')   % true | false | undecided
+    ///                     end
+    ///           _ -> 'undecided'
     ///         end in
     /// case A of
     ///   'true' -> 'true'
     ///   'false' -> 'false'
-    ///   _ -> let K = <C> in send(R, 'isKindOf:', [K])  % override, no such class, anything else
+    ///   _ -> let K = <C> in send(R, 'isKindOf:', [K])  % no such class, anything else
     /// end
     /// ```
     ///
-    /// The fast path sends nothing and makes the one runtime call. The guard is
-    /// the one the built-in lowering uses, so a class that is gone takes the
-    /// send, which raises `class_not_found`.
+    /// The fast path sends nothing, and calls the runtime only for a receiver that
+    /// is not a Value of exactly `C` (BT-6998). That clause is there only when `C`
+    /// is known to inherit `Object`: an instance of another class (a `ProtoObject`
+    /// proxy) does not run `Object>>isKindOf:`. `C` can be loaded again outside
+    /// `Object` after this was compiled: the runtime then sets the flag that the clause
+    /// asks for, and the call site sends. A class that is gone takes the send, which
+    /// raises `class_not_found`.
+    ///
+    /// A miss is always the runtime's to answer, also for a `sealed` `C`: a class can
+    /// be loaded again without `sealed` and get subclasses, and nothing would tell the
+    /// call sites that were compiled before.
     fn emit_named_kind_of(
         &mut self,
         receiver: &Expression,
@@ -518,6 +513,32 @@ impl CoreErlangGenerator {
         let class_doc = seq.next();
         let recv_var = self.fresh_temp_var("KindOfRecv");
         let answer_var = self.fresh_temp_var("KindOfAnswer");
+        let named_call = form::call(
+            "beamtalk_behaviour_intrinsics",
+            KindOfFn::Named.name(),
+            [
+                leaf::var(recv_var.clone()),
+                leaf::atom(class_name.to_string()),
+            ],
+        );
+        let inherits_object = self
+            .class_hierarchy
+            .as_ref()
+            .is_some_and(|h| h.is_subclass_of(class_name, "Object"));
+        let answer_doc = if inherits_object {
+            let hit = docvec![
+                "case ",
+                form::call(
+                    "beamtalk_class_outside_object",
+                    "is_set",
+                    [leaf::atom(class_name.to_string())],
+                ),
+                " of <'true'> when 'true' -> 'undecided' <_> when 'true' -> 'true' end"
+            ];
+            Self::class_tag_guarded_doc(&recv_var, class_name, hit, named_call)
+        } else {
+            named_call
+        };
         let send = self.kind_of_plain_send_doc(&recv_var, class_doc);
         let call_doc = docvec![
             "let ",
@@ -527,14 +548,10 @@ impl CoreErlangGenerator {
             " in let ",
             leaf::var(answer_var.clone()),
             " = case ",
-            Self::kind_of_fast_guard_doc(class_name),
-            " of <'true'> when 'true' -> call 'beamtalk_behaviour_intrinsics':",
-            leaf::atom(KindOfFn::Named.name().to_string()),
-            "(",
-            leaf::var(recv_var),
-            ", ",
-            leaf::atom(class_name.to_string()),
-            ") <'false'> when 'true' -> 'undecided' end in case ",
+            Self::class_exists_doc(class_name),
+            " of <'true'> when 'true' -> ",
+            answer_doc,
+            " <_> when 'true' -> 'undecided' end in case ",
             leaf::var(answer_var),
             " of <'true'> when 'true' -> 'true' <'false'> when 'true' -> 'false' ",
             "<_> when 'true' -> ",
@@ -560,9 +577,7 @@ impl CoreErlangGenerator {
     }
 
     /// BT-4473: the routing-fixture type test of `class_arg` when it is an
-    /// unqualified class literal naming a sealed built-in that has one, and
-    /// no built-in class other than `Object` defines `isKindOf:` — the
-    /// conditions [`Self::try_generate_builtin_is_kind_of`] relies on.
+    /// unqualified class literal naming a sealed built-in that has one.
     fn builtin_kind_test(&self, class_arg: &Expression) -> Option<super::super::routing::Guard> {
         let Expression::ClassReference {
             name,
@@ -578,10 +593,6 @@ impl CoreErlangGenerator {
         }
         let hierarchy = self.class_hierarchy.as_ref()?;
         if !hierarchy.get_class(class_name)?.is_sealed {
-            return None;
-        }
-        let overridden = hierarchy.builtin_other_than_object_defines("isKindOf:");
-        if overridden {
             return None;
         }
         super::super::routing::type_test(class_name)
@@ -765,10 +776,10 @@ impl CoreErlangGenerator {
     /// block and a self-send or field mutation inside one (or the receiver)
     /// needs the state threaded, lowers the whole send inline instead of
     /// through closures, which would lose the mutation. `nil_idx` /
-    /// `not_nil_idx` say which argument is the `ifNil:` / `ifNotNil:` block;
-    /// the `ifNotNil:` block's arity is validated first so a block with more
-    /// than one parameter still raises `BlockArityMismatch` rather than
-    /// producing invalid Core Erlang.
+    /// `not_nil_idx` say which argument is the `ifNil:` / `ifNotNil:` block. A
+    /// block of another arity is never inlined; the caller's closure form
+    /// reports an `ifNotNil:` block with more than one parameter
+    /// (`validate_if_not_nil_block`).
     fn try_inline_nil_conditional(
         &mut self,
         receiver: &Expression,
@@ -787,11 +798,12 @@ impl CoreErlangGenerator {
             };
             blocks.push(block);
         }
-        if !self.conditional_needs_mutation_threading(receiver, &blocks) {
+        if !beamtalk_core::construct_descriptors::Construct::from_selector(selector_name)
+            .is_some_and(|construct| {
+                self.conditional_needs_mutation_threading(construct, receiver, &blocks)
+            })
+        {
             return Ok(None);
-        }
-        if let Some(idx) = not_nil_idx {
-            validate_if_not_nil_block(&arguments[idx], selector_name)?;
         }
         let doc = self.generate_nil_conditional_with_mutations_tuple(
             receiver,

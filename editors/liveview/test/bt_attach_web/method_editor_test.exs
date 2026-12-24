@@ -429,6 +429,12 @@ defmodule BtAttachWeb.Live.MethodEditorTest do
       assert socket.assigns.reload_warning ==
                "Warning: The change is live, but ChangeLog append failed: disk full"
 
+      # A save that fails afterwards does not leave them beside its error.
+      failing = %{"class" => "", "selector" => "foo", "source" => "foo => 42"}
+      {:noreply, failed} = MethodEditor.handle_event("save_method", failing, socket)
+      assert failed.assigns.save_error =~ "Enter a class name"
+      assert failed.assigns.reload_warning == nil
+
       # The method itself is live: the tab is clean.
       assert [%{dirty: false}] = socket.assigns.tabs
     end

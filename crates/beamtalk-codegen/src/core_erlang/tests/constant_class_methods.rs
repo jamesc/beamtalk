@@ -176,12 +176,14 @@ fn non_literal_bodies_keep_the_guarded_direct_call() {
 #[test]
 fn inherited_constants_are_not_folded() {
     let out = codegen(SRC);
-    // An inherited class method takes the dynamic path (ADR 0142 §2): no
-    // call site names a superclass module.
+    // The runtime certifies a constant from the receiving class's own row, so
+    // an inherited one is called in its definer (BT-6690).
     let inherited = function_body(&out, "inherited");
     assert!(
-        !inherited.contains("'constant_value'") && !inherited.contains("persistent_term"),
-        "an inherited constant takes the dynamic send. Got:\n{inherited}"
+        !inherited.contains("'constant_value'")
+            && inherited.contains("{'bt@errs', 'class_protocolError', 'SubErrs class'}")
+            && hit_arm(inherited).contains("call 'bt@errs':'class_protocolError'("),
+        "an inherited constant takes the guarded direct call. Got:\n{inherited}"
     );
 }
 

@@ -67,6 +67,12 @@ registrar_test_() ->
             fun interrupted_removal/0},
         {"a removal whose registrar is killed right after the row leaves nothing behind",
             fun interrupted_removal_at_the_row/0},
+        {"a class whose registrar is killed between its row and its flag exists",
+            fun killed_before_the_flag/0},
+        {"a class whose registrar is killed before its flag is cleared exists until it is removed",
+            fun() -> killed_in_a_removal(before) end},
+        {"a class whose registrar is killed before its row is dropped exists until it is removed",
+            fun() -> killed_in_a_removal('after') end},
         {"a class defined right after its predecessor was removed gets none of its owners",
             fun removal_takes_constructed/0},
         {"an index that dies during a definition does not undo it", fun index_dies/0},
@@ -426,6 +432,51 @@ interrupted_removal_at_the_row() ->
     stop([Name]),
     beamtalk_test_module:unload(Module),
     ok = beamtalk_test_boot:stop_server(Next).
+
+%% BT-7069: a set flag implies a row, and the row alone says that the class exists. The next
+%% registrar sets the flag that is missing.
+killed_before_the_flag() ->
+    Name = beamtalk_test_unique:atom("BT7069Defined"),
+    ok = kill_at_flag(set, before, Name),
+    ?assertEqual({error, {registrar_down, killed}}, answer(define(Name, info()))),
+    ok = meck:unload(beamtalk_class_exists_flag),
+    ?assertNot(beamtalk_class_exists_flag:is_set(Name)),
+    ?assert(beamtalk_class_registry:class_exists(Name)),
+    Next = next_registrar(),
+    ?assert(beamtalk_class_exists_flag:is_set(Name)),
+    stop([Name]),
+    ?assertNot(beamtalk_class_registry:class_exists(Name)),
+    beamtalk_test_boot:stop_server(Next).
+
+killed_in_a_removal(Point) ->
+    Name = beamtalk_test_unique:atom("BT7069Removed"),
+    {ok, Name} = beamtalk_class_registrar:register(Name, info()),
+    ok = kill_at_flag(clear, Point, Name),
+    Remove = spawn_monitor(fun() -> exit({answer, beamtalk_class_registrar:remove(Name)}) end),
+    ?assertMatch({error, {registrar_down, _}}, answer(Remove)),
+    ok = meck:unload(beamtalk_class_exists_flag),
+    ?assertEqual(Point =:= before, beamtalk_class_exists_flag:is_set(Name)),
+    ?assert(beamtalk_class_registry:class_exists(Name)),
+    Next = next_registrar(),
+    ?assert(beamtalk_class_exists_flag:is_set(Name)),
+    ?assertEqual(ok, beamtalk_class_registrar:remove(Name)),
+    ?assertNot(beamtalk_class_exists_flag:is_set(Name)),
+    ?assertNot(beamtalk_class_registry:class_exists(Name)),
+    beamtalk_test_boot:stop_server(Next).
+
+%% Kills the registrar when it is about to write the flag of `Name`, or has just written it.
+kill_at_flag(Write, Point, Name) ->
+    Registrar = whereis(beamtalk_class_registrar),
+    Kill = fun(At, N) ->
+        At =:= Point andalso N =:= Name andalso self() =:= Registrar andalso exit(self(), kill)
+    end,
+    ok = meck:new(beamtalk_class_exists_flag, [passthrough]),
+    meck:expect(beamtalk_class_exists_flag, Write, fun(N) ->
+        Kill(before, N),
+        ok = meck:passthrough([N]),
+        Kill('after', N),
+        ok
+    end).
 
 %% The registrar takes them within the removal, so a define that follows it at once is late.
 removal_takes_constructed() ->

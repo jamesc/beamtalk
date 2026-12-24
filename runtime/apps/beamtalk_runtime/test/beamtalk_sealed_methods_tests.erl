@@ -32,6 +32,7 @@ sealed_methods_test_() ->
         {"builder: instance method", fun builder_refuses_an_instance_override/0},
         {"builder: class method", fun builder_refuses_a_class_side_override/0},
         {"builder: Value new", fun builder_refuses_new_on_a_value/0},
+        {"builder: isKindOf:", fun builder_refuses_is_kind_of/0},
         {"builder: hash", fun builder_refuses_hash/0},
         {"builder: what the compiler answers", fun builder_refuses_what_the_compiler_answers/0},
         {"builder: allowed definitions", fun builder_accepts_what_is_not_sealed/0},
@@ -95,6 +96,14 @@ builder_refuses_an_instance_override() ->
     with_chain(fun() ->
         assert_refused(foo, ?BASE, builder(?BASE, #{foo => fun(_Self) -> 2 end}, #{})),
         assert_refused(foo, ?BASE, builder(?MID, #{foo => fun(_Self) -> 2 end}, #{}))
+    end).
+
+%% BT-6998: `Object` seals `isKindOf:`.
+builder_refuses_is_kind_of() ->
+    Override = #{'isKindOf:' => fun(_Self, _Class) -> true end},
+    assert_refused('isKindOf:', 'Object', builder('Object', Override, #{})),
+    with_chain(fun() ->
+        assert_refused('isKindOf:', 'Object', builder(?MID, Override, #{}))
     end).
 
 builder_refuses_a_class_side_override() ->

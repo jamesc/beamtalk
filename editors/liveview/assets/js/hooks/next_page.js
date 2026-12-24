@@ -26,7 +26,12 @@ export const NextPage = {
     // Not `updated()`: that runs for this element only, and most patches change
     // something inside it. Editors repaint themselves, so typing is left out.
     this.observer = new MutationObserver((changes) => {
-      if (changes.some(({ target }) => !(target.parentElement ?? target).closest(".cm-host"))) {
+      // Text that is gone again by now has no parent, and nothing to paint.
+      const outside = ({ target }) => {
+        const element = target.nodeType === Node.TEXT_NODE ? target.parentElement : target
+        return element != null && !element.closest(".cm-host")
+      }
+      if (changes.some(outside)) {
         repaint()
       }
     })

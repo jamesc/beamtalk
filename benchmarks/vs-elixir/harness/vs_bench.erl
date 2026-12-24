@@ -670,7 +670,7 @@ compiles_to("3c") -> "guarded direct call, as 3a: open class (ADR 0142, BT-4301)
 compiles_to("3d") ->
     "send(C, 'double:', [21]) -> class_send: runs in the caller (ADR 0142, BT-4300)";
 compiles_to("3e") ->
-    "class_send of the class name: inherited method resolved by the owner memo, runs in the caller (BT-4300)";
+    "guarded direct call, as 3a: the defining class's function under the receiving class's static call key (BT-6690)";
 compiles_to("3k") ->
     "folded constant: one persistent_term:get of the class's static call key, its {constant_value, 1, Mod, Fun, Tag} key matched in the map, then the literal 1 in place (BT-4363)";
 compiles_to("3l") ->
@@ -683,7 +683,7 @@ compiles_to("5a") -> "send(S, base, []): VbSub:dispatch/3 misses, extensions loo
 compiles_to("5b") -> "send(S, viaSelf, []), then `self base` is a second full send";
 compiles_to("5c") -> "send(S, 'hasField:', [v]) -> beamtalk_reflection:has_field/2";
 compiles_to("5d") -> "guarded direct call, then `super base` is beamtalk_dispatch:super_value/4 (hierarchy walk, owner memoised)";
-compiles_to("5e") -> "guarded direct call, then `super double:` is beamtalk_class_dispatch:class_super_dispatch/4 (walks the metaclass chain at run time)";
+compiles_to("5e") -> "guarded direct call, then `super double:` is beamtalk_class_dispatch:class_super_dispatch/4 (metaclass chain walk, owner memoised)";
 compiles_to("6a") -> "is_function(Blk, 1) guard, then apply Blk(41)";
 compiles_to("6b") -> "lists:foldl over a fun whose accumulator is the bare `sum` (BT-4116); + with coercion try";
 compiles_to("6c") -> "is_list guard, lists:foreach(fun)";

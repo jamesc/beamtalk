@@ -26,6 +26,7 @@ verification that BEAM can invoke the Rust compiler via a port.
     resolve_completion_type/3,
     find_all_sends_in_source/2,
     find_names_in_source/2,
+    statement_texts/2,
     find_field_readers_in_source/3,
     find_field_writers_in_source/3,
     find_ffi_sites_in_source/5,
@@ -519,6 +520,26 @@ find_names_in_source(_Port, _Source) ->
                 <<"find_names_in_source: source must be a binary">>
         }
     ]}.
+
+-doc """
+The statements of a text typed to be run, in order: evaluating them one after the
+other in one session does what evaluating the text does.
+
+A text that does not parse is one part, and so is a class definition. Returns
+`{ok, [Text]}', never empty, or `{error, [Diagnostic]}'.
+""".
+-spec statement_texts(port(), binary()) -> {ok, [binary()]} | {error, [map()]}.
+statement_texts(Port, Source) when is_binary(Source) ->
+    port_roundtrip(
+        Port,
+        #{command => statement_texts, source => Source},
+        statement_texts,
+        ?PORT_TIMEOUT_MS,
+        fun handle_statements_response/1,
+        diag
+    );
+statement_texts(_Port, _Source) ->
+    {error, [#{message => <<"statement_texts: source must be a binary">>}]}.
 
 -doc """
 Find every `announce:' emission within a single method's source.
@@ -1789,6 +1810,7 @@ reply_atoms() ->
         start,
         state_below_a_method,
         state_key,
+        statements,
         status,
         step_assignments,
         step_classes,
@@ -2153,6 +2175,15 @@ handle_names_response(#{status := error, diagnostics := Diagnostics}) ->
     {error, normalize_diagnostics(Diagnostics)};
 handle_names_response(Other) ->
     unexpected_diag_response("Unexpected names response", Other).
+
+-doc "Handle ETF response from a statement_texts request.".
+-spec handle_statements_response(map()) -> {ok, [binary()]} | {error, [map()]}.
+handle_statements_response(#{status := ok, statements := [_ | _] = Statements}) ->
+    {ok, Statements};
+handle_statements_response(#{status := error, diagnostics := Diagnostics}) ->
+    {error, normalize_diagnostics(Diagnostics)};
+handle_statements_response(Other) ->
+    unexpected_diag_response("Unexpected statements response", Other).
 
 -doc """
 Handle ETF response from a find_announce_sites_in_source request.

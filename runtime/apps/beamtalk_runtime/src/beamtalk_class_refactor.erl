@@ -34,7 +34,7 @@ introspection; the code moved verbatim.
   `beamtalk_workspace` or `beamtalk_compiler` at compile time (they sit
   above it). Calls into the registered workspace callback module `beamtalk_workspace_callback_impl` (`rewrite_sites/2`,
   `validate_sites/2`, `emit_rewrite_change_entry/2`, `remove_method/4`,
-  `emit_remove_change_entry/5`,
+  `emit_remove_change_entry/6`,
   `compile_method/7`, `precheck_method/4`) go through
   `beamtalk_workspace_callback`, which xref sees and which answers
   `{error, no_workspace}` when no workspace is running. The remaining
@@ -367,15 +367,17 @@ removal_target(Self) ->
 %% Raises `no_workspace` when no workspace is running on this node, and a
 %% structured `runtime_error` if the removal itself fails (recompile error). Best-effort logs a
 %% `"remove-method"` ChangeLog entry after a successful removal (ADR 0112
-%% Phase 3) — see log_local_removal/3.
+%% Phase 3) — see log_local_removal/5.
 -spec remove_local_method(atom(), atom(), instance | class, beamtalk_refactor_support:author()) ->
     ok.
 remove_local_method(ClassName, Selector, Side, Author) ->
     ok = beamtalk_capability:require_workspace('removeSelector:', ClassName),
     ClassNameBin = atom_to_binary(ClassName, utf8),
+    %% The removal takes the text away that an undo needs.
+    Before = beamtalk_workspace_callback:method_text_before(ClassNameBin, Selector, Side),
     case beamtalk_workspace_callback:remove_method(ClassNameBin, Selector, Side, allow_stdlib) of
         {ok, _} ->
-            log_local_removal(ClassNameBin, Selector, Side, Author),
+            log_local_removal(ClassNameBin, Selector, Side, Before, Author),
             ok;
         {error, no_workspace} ->
             %% The workspace stopped after the require_workspace guard above.
@@ -394,19 +396,28 @@ remove_local_method(ClassName, Selector, Side, Author) ->
 
 %% Best-effort ChangeLog append after a successful local-method removal (ADR
 %% 0112 Phase 3) — the install already succeeded above, so a logging
-%% failure must never raise to the caller. `emit_remove_change_entry/5`
+%% failure must never raise to the caller. `emit_remove_change_entry/6`
 %% never raises; it answers `{warning, Text}` for a failed append, which becomes
 %% an eval warning (`beamtalk_refactor_support:note_changelog_result/1`). A
 %% `{error, no_workspace}` answer (the workspace stopped right after the removal
 %% above) is ignored.
--spec log_local_removal(binary(), atom(), instance | class, beamtalk_refactor_support:author()) ->
-    ok.
-log_local_removal(ClassNameBin, Selector, Side, {Author, AuthorKind}) ->
+-spec log_local_removal(
+    binary(),
+    atom(),
+    instance | class,
+    map() | {error, no_workspace},
+    beamtalk_refactor_support:author()
+) -> ok.
+log_local_removal(ClassNameBin, Selector, Side, Before, {Author, AuthorKind}) when
+    is_map(Before)
+->
     beamtalk_refactor_support:note_changelog_result(
         beamtalk_workspace_callback:emit_remove_change_entry(
-            ClassNameBin, Selector, Side, Author, AuthorKind
+            ClassNameBin, Selector, Side, Before, Author, AuthorKind
         )
-    ).
+    );
+log_local_removal(ClassNameBin, Selector, Side, {error, no_workspace}, Author) ->
+    log_local_removal(ClassNameBin, Selector, Side, #{}, Author).
 
 -doc """
 Rename the receiver class to `NewName`, rewriting every in-project reference
@@ -770,7 +781,7 @@ reason_text(Reason) ->
 
 %% Full site list: the class's own declaration header as the definition site, the
 %% methods that `referencesTo:` names, and the uses in class declarations
-%% (`declaration_rewrite_sites/2`). `referencesTo:` only says WHICH method mentions
+%% (`declaration_rewrite_sites/3`). `referencesTo:` only says WHICH method mentions
 %% `OldName` (owner, side, selector), without a byte span, so each hit is resolved to
 %% an exact span via `beamtalk_compiler:resolve_method_span/4` (ADR 0082). A dynamic
 %% class (no `source_file` in `Classification`) has no declaration to rewrite, matching

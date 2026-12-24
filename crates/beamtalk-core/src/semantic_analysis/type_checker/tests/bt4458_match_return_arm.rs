@@ -7,20 +7,6 @@
 
 use super::common::*;
 
-/// Messages of the `Type` diagnostics for `source`, asserting it parses cleanly.
-fn type_messages(source: &str) -> Vec<String> {
-    let (_, parse_diags) =
-        crate::source_analysis::parse(crate::source_analysis::lex_with_eof(source));
-    assert!(
-        parse_diags.is_empty(),
-        "fixture must parse: {parse_diags:?}"
-    );
-    type_diags(source)
-        .iter()
-        .map(|d| d.message.to_string())
-        .collect()
-}
-
 #[test]
 fn match_return_arm_does_not_pollute_result_type() {
     let diags = type_messages(

@@ -1,0 +1,7 @@
+// Copyright 2026 James Casey
+// SPDX-License-Identifier: Apache-2.0
+
+// BT-6690: the class the call sites name; it inherits every class method. See
+// inherited_static_call_test.bt.
+
+IscMid subclass: IscLeaf

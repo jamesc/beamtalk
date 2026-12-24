@@ -148,6 +148,7 @@ mod field_types;
 mod gen_server;
 pub(in crate::core_erlang) mod generator;
 mod guard_returns;
+pub mod inlined_methods;
 mod intrinsics;
 mod late_assigned;
 mod method_frame;
@@ -159,6 +160,7 @@ mod options;
 mod patterns;
 pub mod primitive_bindings;
 mod primitives;
+mod protocol_codegen;
 mod reach;
 pub mod repl_nlr;
 mod routing;
@@ -615,27 +617,6 @@ impl CoreErlangGenerator {
             "class_exists",
             [leaf::atom(class_name.to_string())],
         )
-    }
-
-    /// BT-4769: `call 'persistent_term':'get'({'beamtalk_default_method',
-    /// 'overridden', '<Selector>'}, 'false')`: the node-wide override flag of a
-    /// watched selector (`beamtalk_default_method:overridden_anywhere/1`) read
-    /// in line, so a call site pays one `persistent_term` read and no
-    /// `lists:member/2` scan. The selector is a compile-time constant at the
-    /// call site, the flag is read on every execution (never cached: a later
-    /// override must take effect, ADR 0142 §2). The key shape is pinned to
-    /// `beamtalk_default_method:override_flag_key/1` by the shared fixture
-    /// `override_flag_key_conformance.json`.
-    pub(in crate::core_erlang) fn override_flag_read_doc(selector: &str) -> Document<'static> {
-        docvec![
-            "call 'persistent_term':'get'({",
-            leaf::atom("beamtalk_default_method".to_string()),
-            ", ",
-            leaf::atom("overridden".to_string()),
-            ", ",
-            leaf::atom(selector.to_string()),
-            "}, 'false')",
-        ]
     }
 
     /// BT-6689: `call 'persistent_term':'get'({'beamtalk_inlined_method',

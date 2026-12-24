@@ -1783,7 +1783,7 @@ eval_success_test_() ->
         {"revert_remove_class/2 delegates to the loader", fun revert_remove_class_delegates/0},
         {"rewrite_sites/2 delegates to the loader", fun rewrite_sites_delegates/0},
         {"validate_sites/2 delegates to the loader", fun validate_sites_delegates/0},
-        {"emit_remove_change_entry/5 delegates to the loader",
+        {"emit_remove_change_entry/6 delegates to the loader",
             fun emit_remove_change_entry_delegates/0},
         %% reload_file/1 (disk-revert reload).
         {"reload_file/1 reloads a class and repopulates its source cache",
@@ -2612,7 +2612,7 @@ emit_remove_change_entry_delegates() ->
     %% BT-5084: no ChangeLog server runs here, so the append fails; the emitter
     %% reports that as a warning instead of the old silent `ok`.
     Result = beamtalk_repl_loader_changelog_entries:emit_remove_change_entry(
-        <<"__bt3337_never_a_class__">>, foo, instance, <<"repl">>, human
+        <<"__bt3337_never_a_class__">>, foo, instance, #{}, <<"repl">>, human
     ),
     ?assertMatch({warning, <<"The change is live", _/binary>>}, Result).
 

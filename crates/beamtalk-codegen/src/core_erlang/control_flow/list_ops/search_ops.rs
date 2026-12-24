@@ -6,6 +6,7 @@
 use super::super::super::intrinsics::validate_block_arity_exact;
 use super::super::super::{CoreErlangGenerator, Result};
 use super::fold_driver::FoldOp;
+use super::list_condition_call;
 use crate::core_erlang::carrier::{Lowered, ThreadedCarrier};
 use beamtalk_cerl_doc::Document;
 use beamtalk_cerl_doc::docvec;
@@ -33,7 +34,7 @@ impl CoreErlangGenerator {
                 .generate_list_bool_predicate_with_mutations(receiver, body_block, false)
                 .map(Lowered::Carrier);
         }
-        // No mutations: fall through to simple BIF call (lists:any/2)
+        // No mutations: run `beamtalk_condition:any/4`
         let list_var = self.fresh_temp_var("temp");
         let recv_code = self.expression_doc(receiver)?;
         let body_var = self.fresh_temp_var("temp");
@@ -56,13 +57,12 @@ impl CoreErlangGenerator {
                 Construct::AnySatisfy.selector(),
                 &body_var,
                 checked,
-                docvec![
-                    "call 'lists':'any'(",
-                    leaf::var(body_var.clone()),
-                    ", ",
-                    leaf::var(list_var.clone()),
-                    ")"
-                ]
+                list_condition_call(
+                    "any",
+                    Construct::AnySatisfy.selector(),
+                    &body_var,
+                    &list_var
+                )
             ),
             " <'false'> when 'true' -> ",
             // BT-4366: the fallback send is nested in the list-type `case`, so the
@@ -95,7 +95,7 @@ impl CoreErlangGenerator {
                 .generate_list_bool_predicate_with_mutations(receiver, body_block, true)
                 .map(Lowered::Carrier);
         }
-        // No mutations: fall through to simple BIF call (lists:all/2)
+        // No mutations: run `beamtalk_condition:all/4`
         let list_var = self.fresh_temp_var("temp");
         let recv_code = self.expression_doc(receiver)?;
         let body_var = self.fresh_temp_var("temp");
@@ -118,13 +118,12 @@ impl CoreErlangGenerator {
                 Construct::AllSatisfy.selector(),
                 &body_var,
                 checked,
-                docvec![
-                    "call 'lists':'all'(",
-                    leaf::var(body_var.clone()),
-                    ", ",
-                    leaf::var(list_var.clone()),
-                    ")"
-                ]
+                list_condition_call(
+                    "all",
+                    Construct::AllSatisfy.selector(),
+                    &body_var,
+                    &list_var
+                )
             ),
             " <'false'> when 'true' -> ",
             // BT-4366: the fallback send is nested in the list-type `case`, so the

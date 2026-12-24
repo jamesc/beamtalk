@@ -263,20 +263,9 @@ real_walk([Seg | Rest], Acc, Hops) ->
 -spec workspace_root() -> file:filename_all() | undefined.
 workspace_root() ->
     case application:get_env(beamtalk_runtime, workspace_project_root) of
-        {ok, Root} when is_binary(Root) -> native_root(Root);
+        {ok, Root} when is_binary(Root) -> beamtalk_native_text:to_path(Root);
         {ok, Root} when is_list(Root) -> Root;
         _ -> undefined
-    end.
-
-%% A binary root is the directory's bytes. It is answered as a native string,
-%% unless that string names another directory: on a UTF-8 node the characters
-%% of a root that is not UTF-8 are encoded again, so it stays a raw name (BT-6796).
--spec native_root(binary()) -> file:filename_all().
-native_root(Root) ->
-    Native = beamtalk_native_text:to_native(Root),
-    case beamtalk_native_text:from_native(Native) of
-        Root -> Native;
-        _ -> Root
     end.
 
 -spec cwd_root() -> file:filename_all() | undefined.

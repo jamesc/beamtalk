@@ -659,33 +659,27 @@ missing_params() ->
     ?assertNotEqual(nomatch, binary:match(element(2, Err#beamtalk_error.message), <<"path">>)).
 
 revert_undoes_save() ->
-    %% The op reaches the revert chokepoint for the entry `save-method` just
-    %% logged. A class defined from a string has no recoverable prior body in
-    %% this harness, so the chokepoint answers `revert_not_possible`; the op must
-    %% hand back that same structured error, side included. A successful revert
-    %% needs a flushed project file and is covered by the repl-protocol e2e
-    %% (`Workspace changes revert:`), which shares this chokepoint.
-    define_class(<<"EditOpsRevert">>),
+    Name = <<"EditOpsRevert">>,
+    define_class(Name),
+    Revert = #{<<"class">> => Name, <<"selector">> => <<"v">>, <<"side">> => <<"instance">>},
+    Before = version(Name, <<"instance">>, <<"v">>),
     {value, _} = request(<<"save-method">>, #{
-        <<"class">> => <<"EditOpsRevert">>,
+        <<"class">> => Name,
         <<"selector">> => <<"v">>,
         <<"source">> => <<"9">>
     }),
-    Direct = beamtalk_workspace_interface_primitives:revert_method(
-        <<"EditOpsRevert">>, <<"v">>, <<"instance">>
-    ),
-    ?assertMatch({error, #beamtalk_error{kind = revert_not_possible}}, Direct),
-    %% The op reply also carries the formatted text (BT-5801).
-    {error, #beamtalk_error{details = Details} = DirectErr} = Direct,
+    ?assertNotEqual(Before, version(Name, <<"instance">>, <<"v">>)),
+    ?assertMatch({value, _}, request(<<"revert-method">>, Revert)),
+    ?assertEqual(Before, version(Name, <<"instance">>, <<"v">>)),
+    %% A refusal is the revert chokepoint's own error, with the formatted text (BT-5801).
+    Nothing = Revert#{<<"side">> := <<"class">>},
+    {error, #beamtalk_error{details = Details} = DirectErr} =
+        beamtalk_workspace_interface_primitives:revert_method(Name, <<"v">>, <<"class">>),
     ?assertEqual(
         {error, DirectErr#beamtalk_error{
             details = Details#{formatted => beamtalk_error:format(DirectErr)}
         }},
-        request(<<"revert-method">>, #{
-            <<"class">> => <<"EditOpsRevert">>,
-            <<"selector">> => <<"v">>,
-            <<"side">> => <<"instance">>
-        })
+        request(<<"revert-method">>, Nothing)
     ).
 
 revert_entries_op() ->
@@ -700,8 +694,7 @@ revert_entries_op() ->
             <<"author_kind">> => Kind
         })
     end,
-    %% `v` goes back to an unsaved edit: what a class defined from a string had
-    %% before its first one is not recorded.
+    %% `v` goes back to an unsaved edit.
     Save(<<"v">>, <<"5">>, <<"human">>),
     Before = version(Name, <<"instance">>, <<"v">>),
     Save(<<"v">>, <<"6">>, <<"agent">>),

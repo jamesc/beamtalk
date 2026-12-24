@@ -161,8 +161,8 @@ fn test_generate_primitive_block_value_structural_fallback() {
         "expected a Tier 2 stateful_block_dispatch error branch, got: {rendered}"
     );
     assert!(
-        rendered.ends_with("call 'bt@stdlib@block':'dispatch'('blockValue', [], Self) end end"),
-        "expected the original placeholder as the defensive non-function fallback, got: {rendered}"
+        rendered.ends_with("call 'erlang':'apply'(Self, []) end end"),
+        "expected a block of another arity to be applied, for the arity error, got: {rendered}"
     );
 }
 
@@ -196,9 +196,8 @@ fn test_generate_primitive_while_true_structural_fallback() {
         "expected a stateful_block_dispatch branch for both BodyBlock and Self, got: {rendered}"
     );
     assert!(
-        rendered
-            .ends_with("call 'bt@stdlib@block':'dispatch'('whileTrue', [BodyBlock], Self) end end"),
-        "expected the original placeholder as the defensive non-function fallback, got: {rendered}"
+        rendered.ends_with("call 'erlang':'apply'(Self, []) end end"),
+        "expected a block of another arity to be applied, for the arity error, got: {rendered}"
     );
 }
 
@@ -251,8 +250,8 @@ fn test_generate_primitive_repeat_structural_fallback() {
         "expected a Tier 2 stateful_block_dispatch error branch, got: {rendered}"
     );
     assert!(
-        rendered.ends_with("call 'bt@stdlib@block':'dispatch'('repeat', [], Self) end end"),
-        "expected the original placeholder as the defensive non-function fallback, got: {rendered}"
+        rendered.ends_with("call 'erlang':'apply'(Self, []) end end"),
+        "expected a block of another arity to be applied, for the arity error, got: {rendered}"
     );
 }
 
@@ -291,9 +290,8 @@ fn test_generate_primitive_ensure_structural_fallback() {
         "expected a stateful_block_dispatch branch for both CleanupBlock and Self, got: {rendered}"
     );
     assert!(
-        rendered
-            .ends_with("call 'bt@stdlib@block':'dispatch'('ensure', [CleanupBlock], Self) end end"),
-        "expected the original placeholder as the defensive non-function fallback, got: {rendered}"
+        rendered.ends_with("call 'erlang':'apply'(Self, []) end end"),
+        "expected a block of another arity to be applied, for the arity error, got: {rendered}"
     );
 }
 
@@ -343,10 +341,8 @@ fn test_generate_primitive_on_do_structural_fallback() {
         "expected a stateful_block_dispatch branch for both Handler and Self, got: {rendered}"
     );
     assert!(
-        rendered.ends_with(
-            "call 'bt@stdlib@block':'dispatch'('onDo', [ExClass, Handler], Self) end end"
-        ),
-        "expected the original placeholder as the defensive non-function fallback, got: {rendered}"
+        rendered.ends_with("call 'erlang':'apply'(Self, []) end end"),
+        "expected a block of another arity to be applied, for the arity error, got: {rendered}"
     );
 }
 

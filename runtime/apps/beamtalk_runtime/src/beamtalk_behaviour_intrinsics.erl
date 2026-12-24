@@ -96,7 +96,6 @@ that the Behaviour/Class libraries can rely on.
     %% BT-4065: `Object>>isKindOf:` in the caller, no class-process sends
     objectIsKindOf/2,
     notInherited/1,
-    primitiveIsKindOf/2,
     isKindOfBuiltin/3,
     isKindOfNamed/2,
     %% BT-4319: `binding :: Class` match arm on a class with subclasses
@@ -123,6 +122,7 @@ that the Behaviour/Class libraries can rely on.
     remove_class_unrecorded/1,
     %% ADR 0040 Phase 2 — class-based reload
     classSourceFile/1,
+    classBeamModuleName/1,
     classReload/1,
     %% ADR 0068 Phase 2c: Runtime protocol queries
     classConformsTo/2,
@@ -142,7 +142,7 @@ that the Behaviour/Class libraries can rely on.
 ]).
 
 -ifdef(TEST).
--export([plain_value/1, kind_of_builtin/4, kind_of_named/4]).
+-export([plain_value/1]).
 -endif.
 
 %%% ============================================================================
@@ -916,42 +916,6 @@ notInherited(_Other) ->
     false.
 
 -doc """
-An `isKindOf:` *send* to a primitive receiver (BT-4473).
-
-`beamtalk_message_dispatch:send/3` routes `Receiver isKindOf: Arg` here when
-`Receiver` is a raw-term primitive or a `String`. The full dynamic send walks
-the receiver's dispatch chain — its class's `dispatch/3`, an
-`inherited_target` lookup, then `Object`'s `dispatch/3` — to arrive at
-`Object>>isKindOf:`, i.e. `objectIsKindOf/2`, whose answer is one more
-derived-cache lookup.
-
-Here one lookup answers both questions: under `{primitive_is_kind_of, C,
-Behaviour}` the derived cache keeps the decided `objectIsKindOf/2` answer for
-an instance of `C`, recorded only when nothing on `C`'s chain overrides
-`isKindOf:` (no compiled method below `Object`,
-`beamtalk_default_method:owner/2`), and validated on every hit by the same
-class-pid liveness check the `is_kind_of` entry uses. Every class write flushes it. Anything else — an override, an
-unpublished chain, an argument that is not a canonical class or metaclass
-object — takes the ordinary primitive send.
-""".
--spec primitiveIsKindOf(term(), term()) -> term().
-primitiveIsKindOf(Receiver, Behaviour) when
-    ?IS_CLASS_OBJECT(Behaviour); ?IS_METACLASS_OBJECT(Behaviour)
-->
-    C = beamtalk_primitive:class_of(Receiver),
-    case
-        beamtalk_class_derived_cache:fetch(
-            {primitive_is_kind_of, C, Behaviour},
-            fun() -> decide_primitive_is_kind_of(C, Behaviour) end
-        )
-    of
-        {kind_of, Answer} -> Answer;
-        _SendIt -> beamtalk_primitive:send(Receiver, 'isKindOf:', [Behaviour])
-    end;
-primitiveIsKindOf(Receiver, Behaviour) ->
-    beamtalk_primitive:send(Receiver, 'isKindOf:', [Behaviour]).
-
--doc """
 Runtime test behind a `binding :: Class` match arm where `Class` has subclasses
 (BT-4319, ADR 0107 Phase B): is `Value`'s class `Class` or a (transitive)
 subclass of it?
@@ -982,11 +946,8 @@ a `binding :: Class` match arm uses, from the shared routing fixture.
 For a plain value — anything but an actor, class object or supervisor handle,
 a future (any tuple headed by one of those reserved tags), or a map the
 runtime treats as tagged (`beamtalk_tagged_map:is_tagged/1`) — the class is one
-of the stdlib's built-ins. So while no class other than `Object` has ever
-defined `isKindOf:`
-(`beamtalk_default_method:overridden_anywhere/1`, which also covers code
-compiled against an older stdlib), the send would run `Object>>isKindOf:`, and
-its answer is `TestAnswer`: a value passes the test exactly when its class is
+of the stdlib's built-ins. The send would run `Object>>isKindOf:`, which is
+sealed (BT-6998), and its answer is `TestAnswer`: a value passes the test exactly when its class is
 `Behaviour` or one of its (stdlib, sealed) subclasses. Everything else takes
 the ordinary send, unchanged.
 
@@ -999,22 +960,19 @@ It does not look at `Behaviour` on its plain-value branch.
 """.
 -spec isKindOfBuiltin(term(), term(), boolean()) -> term().
 isKindOfBuiltin(Receiver, Behaviour, TestAnswer) ->
-    kind_of_builtin(
-        Receiver,
-        Behaviour,
-        TestAnswer,
-        beamtalk_default_method:overridden_anywhere('isKindOf:')
-    ).
+    case plain_value(Receiver) of
+        true -> TestAnswer;
+        false -> beamtalk_message_dispatch:send(Receiver, 'isKindOf:', [Behaviour])
+    end.
 
 -doc """
 `Receiver isKindOf: <user class literal named Name>` (BT-4757, BT-4769): the
 answer when it can be given by name, else `undecided`.
 
-The compiled caller has already checked that no class other than `Object` has
-defined `isKindOf:` (the override flag, read on every execution, ADR 0142 §2)
-and that the class `Name` exists (BT-4768); on `undecided` it builds
-the class reference and takes the ordinary send, so this function never needs
-the reference. While nothing overrides `isKindOf:` the send would run
+The compiled caller has already checked that the class `Name` exists (BT-4768),
+and answered itself for a Value of exactly that class (BT-6998); on `undecided` it
+builds the class reference and takes the ordinary send, so this function never needs
+the reference. `Object` seals `isKindOf:`, so the send would run
 `objectIsKindOf/2`; for an ordinary instance that is `inherits_from(Class,
 Name)` on the class table, answered here directly by name: no class-object
 cache key. A class-object or metaclass receiver, a future, a class that is not
@@ -1068,28 +1026,6 @@ decide_kind_of_named(C, Name) ->
             end
     end.
 
--ifdef(TEST).
-%% `isKindOfNamed/2` plus the send it falls back to, with the node-wide
-%% override flag passed in, for tests.
--spec kind_of_named(term(), term(), atom(), boolean()) -> term().
-kind_of_named(Receiver, Behaviour, Name, false) ->
-    case isKindOfNamed(Receiver, Name) of
-        undecided -> beamtalk_message_dispatch:send(Receiver, 'isKindOf:', [Behaviour]);
-        Answer -> Answer
-    end;
-kind_of_named(Receiver, Behaviour, _Name, true) ->
-    beamtalk_message_dispatch:send(Receiver, 'isKindOf:', [Behaviour]).
--endif.
-
-%% `isKindOfBuiltin/3` with the node-wide override flag passed in, so tests
-%% can check both branches whatever the flag holds in their node.
--spec kind_of_builtin(term(), term(), boolean(), boolean()) -> term().
-kind_of_builtin(Receiver, Behaviour, TestAnswer, Overridden) ->
-    case not Overridden andalso plain_value(Receiver) of
-        true -> TestAnswer;
-        false -> beamtalk_message_dispatch:send(Receiver, 'isKindOf:', [Behaviour])
-    end.
-
 %% A value whose class is a stdlib built-in reached without dispatch to user
 %% code: not a tuple headed by one of the routing fixture's reserved tags other
 %% than `String`'s (an actor or class object, a supervisor handle, a future,
@@ -1110,17 +1046,6 @@ plain_value(Map) when is_map(Map) ->
     not beamtalk_tagged_map:is_tagged(Map);
 plain_value(_) ->
     true.
-
-%% `objectIsKindOf/2`'s decided answer for an instance of `C`, when `C` runs
-%% `Object>>isKindOf:`; `overridden` (cached: the next class write flushes it) when something on the chain overrides it.
--spec decide_primitive_is_kind_of(atom(), beamtalk_class_object:t()) ->
-    {cache, {kind_of, boolean()} | overridden} | {nocache, undecided}.
-decide_primitive_is_kind_of(C, Behaviour) ->
-    case beamtalk_default_method:owner(C, 'isKindOf:') of
-        'Object' -> decide_instance_is_kind_of(C, Behaviour);
-        unpublished -> {nocache, undecided};
-        _Override -> {cache, overridden}
-    end.
 
 %% The memoised decision for an instance of class `C` (see the doc above):
 %% the `class C` rows of the table.
@@ -1444,7 +1369,12 @@ remove_class(ClassName, RunsIn, Author) ->
     try
         stop_class_actors(ActorPids),
         %% Before the code is unloaded: what a constructor linked may run it.
-        ok = beamtalk_constructor_owner:stop_all(ClassName),
+        case beamtalk_constructor_owner:stop_all(ClassName) of
+            ok ->
+                ok;
+            {error, timeout} ->
+                beamtalk_refactor_support:raise_constructor_running(ClassName, removeFromSystem)
+        end,
         case beamtalk_class_registrar:remove(ClassName) of
             {error, Reason} ->
                 %% Nothing is unloaded, and the user can remove the class again.
@@ -1554,6 +1484,20 @@ classSourceFile(Self) ->
     case beamtalk_reflection:source_file_from_module(ModuleName) of
         nil -> nil;
         Path -> beamtalk_primitive:string_from_binary(Path)
+    end.
+
+-doc "The BEAM module of the class (`Behaviour beamModuleName`, BT-6758), or nil.".
+-spec classBeamModuleName(beamtalk_class_object:t()) -> module() | 'nil'.
+classBeamModuleName(Self) ->
+    %% A protocol's class row holds the shared `beamtalk_protocol_object`.
+    ByName = fun(ClassName) ->
+        beamtalk_protocol_registry:defining_module(
+            ClassName, beamtalk_class_registry:backing_module(ClassName)
+        )
+    end,
+    case held_by_name(Self, ByName) of
+        undefined -> nil;
+        Module -> Module
     end.
 
 -doc """

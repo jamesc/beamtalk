@@ -38,6 +38,7 @@ All functions delegate to `beamtalk_compiler_server' (port backend).
     resolve_completion_type/1,
     find_all_sends_in_source/1,
     find_names_in_source/2,
+    statement_texts/2,
     find_field_readers_in_source/2,
     find_field_writers_in_source/2,
     find_ffi_sites_in_source/4,
@@ -323,6 +324,15 @@ the links in the LiveView IDE's code view (ADR 0169 Decision 7).
     {ok, [map()]} | {error, [map()]}.
 find_names_in_source(Source, TimeoutMs) ->
     beamtalk_compiler_server:find_names_in_source(Source, TimeoutMs).
+
+-doc """
+The statements of a text typed to be run, in order, waiting at most `TimeoutMs`
+for the compiler: evaluating them one after the other in one session does what
+evaluating the text does. Backs the `statements` op (BT-7041).
+""".
+-spec statement_texts(binary(), pos_integer()) -> {ok, [binary()]} | {error, [map()]}.
+statement_texts(Source, TimeoutMs) ->
+    beamtalk_compiler_server:statement_texts(Source, TimeoutMs).
 
 -doc """
 Find every `announce:' emission in a single method's source.

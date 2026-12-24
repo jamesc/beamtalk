@@ -609,27 +609,6 @@ impl ClassHierarchy {
         })
     }
 
-    /// Whether a built-in class other than `Object` defines `selector` itself.
-    ///
-    /// Codegen asks this before inlining a built-in's `isKindOf:` (the
-    /// inline test is only right while nothing but `Object` overrides it).
-    /// Only entries under a built-in's name are read, so it records exactly
-    /// those names rather than a scan of the whole hierarchy: a project class
-    /// that shadows a built-in name replaces the entry and changes the answer,
-    /// which the by-name record keeps visible to the incremental build (BT-4690).
-    #[must_use]
-    pub fn builtin_other_than_object_defines(&self, selector: &str) -> bool {
-        self.classes
-            .iter_unrecorded()
-            .filter(|(owner, _)| owner.as_str() != "Object" && Self::is_builtin_class(owner))
-            .any(|(owner, info)| {
-                crate::semantic_analysis::consulted::record_name(owner);
-                info.methods
-                    .iter()
-                    .any(|m| m.defined_in == *owner && m.selector == selector)
-            })
-    }
-
     /// Check if the superclass chain includes Value.
     pub(super) fn ancestors_include_value(&self, superclass: Option<&EcoString>) -> bool {
         superclass_chain_includes_value(superclass.map(EcoString::as_str), |name| {
@@ -696,11 +675,9 @@ impl ClassHierarchy {
             return result;
         }
         let has_own = |selector: &str| {
-            info.methods.iter().any(|m| m.selector.as_str() == selector)
-                || info
-                    .class_methods
-                    .iter()
-                    .any(|m| m.selector.as_str() == selector)
+            info.class_methods
+                .iter()
+                .any(|m| m.selector.as_str() == selector)
         };
         if !has_own("new") && !self.chain_has_user_new0(class_name) {
             result.new0 = true;
@@ -716,8 +693,7 @@ impl ClassHierarchy {
     /// `new0` verdict of [`Self::direct_constructors`]: the `new` case of
     /// [`Self::explicit_class_constructor_builds_in_caller`].
     ///
-    /// A class that defines `class new => <body>` (and no instance-side
-    /// `new`) compiles a `new/0` that delegates to the body
+    /// A class that defines `class new => <body>` compiles a `new/0` that delegates to the body
     /// (`generate_delegating_new` in codegen: `class_new(ClassSelf)`), and
     /// a constructor sent as `new` only ever calls that `new/0`.
     /// Codegen bakes the verdict into `direct_constructors` and every direct
@@ -883,9 +859,6 @@ impl ClassHierarchy {
             return false;
         }
         if class.is_abstract || class.supervisor_kind.is_some() {
-            return false;
-        }
-        if primary(&class.methods, selector).is_some() {
             return false;
         }
         let Some(method) = primary(&class.class_methods, selector) else {

@@ -1,0 +1,9 @@
+// Copyright 2026 James Casey
+// SPDX-License-Identifier: Apache-2.0
+
+/// `new:` on both sides, the one of the class run in the caller (BT-7046).
+Object subclass: Bt7046Reversing
+
+  class new: xs => (Erlang lists) reverse: xs
+
+  new: n :: Integer -> Integer => n + 1

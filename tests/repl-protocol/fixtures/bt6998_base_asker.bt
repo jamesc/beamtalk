@@ -1,0 +1,9 @@
+// Copyright 2026 James Casey
+// SPDX-License-Identifier: Apache-2.0
+
+// BT-6998: compiled while both classes inherited `Object`, and never again.
+Value subclass: Bt6998BaseAsker
+
+  isBase: value :: Object -> Boolean => value isKindOf: Bt6998Base
+
+  isLeaf: value :: Object -> Boolean => value isKindOf: Bt6998Leaf

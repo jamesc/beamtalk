@@ -203,13 +203,17 @@ Iterate over bytes in binary, calling Fun with each byte (Integer 0-255).
 BT-4173: byte-level — a `String` self (e.g. via `super do:` from
 `String`, which overrides `do:` with grapheme iteration) iterates its
 bytes, the Binary semantics the super-send asked for.
+
+A block of another arity raises the ordinary `arity_mismatch` when it is
+called, as for the other collections (BT-7068). The compiler doesn't check it
+here: `Binary>>do:` declares a plain `Block`.
 """.
 -spec do(binary() | beamtalk_string:t(), fun((non_neg_integer()) -> any())) -> nil.
 do(Arg, Fun) ->
     Bin = receiver_bytes(Arg, 'do:'),
-    is_function(Fun, 1) orelse
+    is_function(Fun) orelse
         beamtalk_error:raise_type_error('Binary', 'do:', <<"Argument must be a 1-argument block">>),
-    do_loop(Bin, 0, erlang:byte_size(Bin), Fun).
+    do_loop(Bin, 0, erlang:byte_size(Bin), beamtalk_collection:block_of_arity(Fun, 1)).
 
 do_loop(_Bin, Pos, Size, _Fun) when Pos >= Size -> nil;
 do_loop(Bin, Pos, Size, Fun) ->

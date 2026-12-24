@@ -12,12 +12,13 @@
 //!
 //! Every condition-dispatch `case` this file generates (`generate_while_simple`,
 //! `generate_while_loop_with_mutations`, `generate_while_loop_direct`) matches `<'true'>`/`<'false'>` and ends with
-//! [`super::super::CoreErlangGenerator::case_clause_fallback`] (BT-4202).
+//! [`super::super::CoreErlangGenerator::non_boolean_condition_clause`]
+//! (BT-4202, BT-7072).
 //! The scrutinee can be an inlined pure conditional with a branch that is
 //! provably neither boolean, so a boolean-only `case` without a catch-all is
 //! non-total, which is invalid Core Erlang (erlang/otp#9030; the back end
 //! fails with `undefined_label`). See `case_clause_fallback`'s docs. The
-//! clause is behavior-preserving: a non-boolean condition already raised `case_clause`.
+//! clause raises the `type_error` for a condition that answers no Boolean.
 //! Pinned by `boolean_only_case_with_failing_branch_needs_catch_all`.
 //!
 //! This is a different reason from the `ambiguous_catch_try_state` edge case
@@ -25,7 +26,9 @@
 //! `case` is the tail of a `letrec`-bound `fun` entered via `apply`, a separate
 //! BEAM function from any enclosing `try`.
 
-use super::super::intrinsics::{STATEFUL_BLOCK_DISPATCH_HINT, validate_block_arity_exact};
+use super::super::intrinsics::{
+    STATEFUL_BLOCK_DISPATCH_HINT, other_arity_apply_doc, validate_block_arity_exact,
+};
 use super::super::threaded_ir::{
     self, BindOp, FrameId, RenderCtx, StateAccFallbackReason, ThreadedStmt, ThreadingMode,
     ValueRef, VersionPrefix, VersionedVar,
@@ -38,6 +41,7 @@ use crate::core_erlang::carrier::{CarrierRef, Lowered, ThreadedCarrier};
 use beamtalk_cerl_doc::docvec;
 use beamtalk_cerl_doc::form;
 use beamtalk_cerl_doc::{Document, join, leaf};
+use beamtalk_core::ast::normalize::written_unary_loop;
 use beamtalk_core::ast::{Block, Expression, MessageSelector};
 use beamtalk_core::construct_descriptors::Construct;
 use beamtalk_core::semantic_analysis::extract_pattern_bindings;
@@ -100,6 +104,10 @@ impl CoreErlangGenerator {
         negate: bool,
     ) -> Result<Lowered> {
         validate_while_block_arities(condition, body, &selector.name())?;
+        // The loop as written (`whileTrue`), for the error of a condition that
+        // answers no Boolean (BT-7072); the condition of a `repeat` can't.
+        let written = written_unary_loop(selector, std::slice::from_ref(body))
+            .map_or_else(|| selector.name(), Into::into);
 
         // BT-4002: a condition field write the loop cannot carry is rejected
         // as the same write in the body is.
@@ -121,16 +129,16 @@ impl CoreErlangGenerator {
             // tests, `tests/gen_server.rs`).
             if self.while_loop_threads(condition, body_block) {
                 return self
-                    .generate_while_threaded(condition, selector, body_block, negate)
+                    .generate_while_threaded(condition, selector, body_block, negate, &written)
                     .map(Lowered::Carrier);
             }
         }
 
         // Simple case: no mutations
         if selector.needs_block_guard() {
-            self.generate_while_guarded(condition, selector, body, negate)
+            self.generate_while_guarded(condition, selector, body, negate, &written)
         } else {
-            self.generate_while_simple(condition, body, negate)
+            self.generate_while_simple(condition, body, negate, &written)
         }
         .map(Lowered::Value)
     }
@@ -149,9 +157,10 @@ impl CoreErlangGenerator {
         selector: &MessageSelector,
         body: &Block,
         negate: bool,
+        written: &str,
     ) -> Result<ThreadedCarrier> {
         if matches!(condition, Expression::Block(_)) {
-            return self.generate_while_loop_with_mutations(condition, None, body, negate);
+            return self.generate_while_loop_with_mutations(condition, None, body, negate, written);
         }
         let block_var = self.fresh_temp_var("CondBlock");
         let block_code = self.expression_doc(condition)?;
@@ -168,8 +177,13 @@ impl CoreErlangGenerator {
         } else {
             Document::Nil
         };
-        let carrier =
-            self.generate_while_loop_with_mutations(condition, Some(&block_var), body, negate)?;
+        let carrier = self.generate_while_loop_with_mutations(
+            condition,
+            Some(&block_var),
+            body,
+            negate,
+            written,
+        )?;
         Ok(ThreadedCarrier::new(docvec![
             form::let_prefix(leaf::var(block_var), block_code),
             guard,
@@ -197,6 +211,7 @@ impl CoreErlangGenerator {
         selector: &MessageSelector,
         body: &Expression,
         negate: bool,
+        written: &str,
     ) -> Result<Document<'static>> {
         let loop_fn = self.fresh_temp_var(threaded_ir::LOOP_FN_STEM);
         let cond_var = self.fresh_temp_var("CondFun");
@@ -208,8 +223,14 @@ impl CoreErlangGenerator {
         };
         let body_step = docvec![" let _ = ", apply(self, &body_var), " in"];
         let scrutinee = apply(self, &cond_var);
-        let loop_doc =
-            self.plain_while_letrec_doc(loop_fn, Document::Nil, scrutinee, body_step, negate);
+        let loop_doc = self.plain_while_letrec_doc(
+            loop_fn,
+            Document::Nil,
+            scrutinee,
+            body_step,
+            negate,
+            written,
+        );
         // ADR 0160 §2a: a body that is not a literal block is checked at loop
         // entry, as the callee would check it.
         let loop_doc = if Self::extract_block_literal(body).is_none() {
@@ -247,6 +268,7 @@ impl CoreErlangGenerator {
         cond_scrutinee: Document<'static>,
         body_step: Document<'static>,
         negate: bool,
+        written: &str,
     ) -> Document<'static> {
         let (continue_atom, exit_atom) = if negate {
             ("'false'", "'true'")
@@ -269,7 +291,8 @@ impl CoreErlangGenerator {
             " () <",
             exit_atom,
             "> when 'true' -> 'nil'",
-            self.case_clause_fallback("_CondBad"),
+            " ",
+            self.non_boolean_condition_clause("_CondBad", leaf::atom("Block"), written),
             " end in ",
             // The loop's entry call is the frame the method making the send
             // reports (the body runs in the `letrec` fun).
@@ -303,6 +326,7 @@ impl CoreErlangGenerator {
         condition: &Expression,
         body: &Expression,
         negate: bool,
+        written: &str,
     ) -> Result<Document<'static>> {
         // BT-4602: this lowering runs the condition as a plain closure, so an
         // outer local it writes dies with the closure (the loop re-reads the
@@ -387,8 +411,14 @@ impl CoreErlangGenerator {
                 step
             }
         };
-        let doc =
-            self.plain_while_letrec_doc(loop_fn, cond_bind, cond_scrutinee, body_step, negate);
+        let doc = self.plain_while_letrec_doc(
+            loop_fn,
+            cond_bind,
+            cond_scrutinee,
+            body_step,
+            negate,
+            written,
+        );
 
         // ADR 0160 §2a: a body that is not a literal block is checked once at
         // loop entry, as the callee would, so a loop that runs zero times
@@ -427,13 +457,21 @@ impl CoreErlangGenerator {
         condition_block: Option<&str>,
         body: &Block,
         negate: bool,
+        written: &str,
     ) -> Result<ThreadedCarrier> {
         let plan = ThreadingPlan::new_for_letrec(self, body, Some(condition));
         self.emit_loop_convention_diagnostic(&plan, body.span);
 
         if plan.use_direct_params {
             return self
-                .generate_while_loop_direct(condition, condition_block, body, &plan, negate)
+                .generate_while_loop_direct(
+                    condition,
+                    condition_block,
+                    body,
+                    &plan,
+                    negate,
+                    written,
+                )
                 .map(ThreadedCarrier::new);
         }
 
@@ -696,7 +734,8 @@ impl CoreErlangGenerator {
         let exit_arm = docvec![
             exit_arm_atom,
             exit_arm_tuple,
-            self.case_clause_fallback("_CondBad"),
+            " ",
+            self.non_boolean_condition_clause("_CondBad", leaf::atom("Block"), written),
             " end "
         ];
 
@@ -877,7 +916,7 @@ impl CoreErlangGenerator {
                 }
             }
             // BT-4202: the tail may pure-inline like any other conditional;
-            // the loop's `case _CondBool` carries `case_clause_fallback`, so
+            // the loop's `case _CondBool` carries a fallback clause, so
             // a provably-failing tail branch no longer crashes `beam_clean`.
             this.lower_stateful_while_condition_tail(tail, frame, carry_self, &mut stmts)?;
             Ok::<_, CodeGenError>(stmts)
@@ -1169,6 +1208,7 @@ impl CoreErlangGenerator {
         body: &Block,
         plan: &ThreadingPlan,
         negate: bool,
+        written: &str,
     ) -> Result<Document<'static>> {
         let param_names: Vec<String> = plan
             .threaded_locals
@@ -1257,7 +1297,8 @@ impl CoreErlangGenerator {
                 docvec![
                     exit_atom,
                     exit_stateacc,
-                    this.case_clause_fallback("_CondBad"),
+                    " ",
+                    this.non_boolean_condition_clause("_CondBad", leaf::atom("Block"), written),
                     " end "
                 ]
             },
@@ -1324,7 +1365,6 @@ impl CoreErlangGenerator {
     /// `generate_block_value_structural_fallback`'s single-receiver case.
     pub(in crate::core_erlang) fn generate_while_structural_fallback(
         &mut self,
-        intrinsic_name: &str,
         negate: bool,
         real_selector: &str,
         body: bool,
@@ -1344,25 +1384,8 @@ impl CoreErlangGenerator {
                 .unwrap_or_else(|| "BodyBlock".to_string())
         });
 
-        let runtime_module =
-            super::super::primitive_bindings::PrimitiveBindingTable::runtime_module_for_class(
-                class_name,
-            );
-        let placeholder_args = match &body_param {
-            Some(param) => leaf::var(param.clone()),
-            None => Document::Str(""),
-        };
-        let placeholder_branch = docvec![
-            "call ",
-            leaf::atom(runtime_module),
-            ":'dispatch'(",
-            leaf::atom(intrinsic_name),
-            ", [",
-            placeholder_args,
-            "], ",
-            Document::Str(self_var),
-            ")",
-        ];
+        // What is neither tier is a block of another arity.
+        let other_arity = other_arity_apply_doc(Document::Str(self_var), Document::Nil);
 
         let (continue_atom, exit_atom) = if negate {
             ("'false'", "'true'")
@@ -1391,7 +1414,9 @@ impl CoreErlangGenerator {
             leaf::fname(loop_fn.clone(), 0),
             " () <",
             exit_atom,
-            "> when 'true' -> 'nil' end in ",
+            "> when 'true' -> 'nil' ",
+            self.non_boolean_condition_clause("_CondBad", leaf::atom("Block"), real_selector),
+            " end in ",
             // BT-4392: the loop's entry call carries the send's line, as in
             // `generate_while_simple`.
             self.annotate_current_send_call(docvec!["apply ", leaf::fname(loop_fn, 0), " ()"]),
@@ -1402,7 +1427,6 @@ impl CoreErlangGenerator {
             Some(body_param) => self.while_fallback_body_tier_check(
                 &body_param,
                 tier1_loop,
-                placeholder_branch.clone(),
                 real_selector,
                 class_name,
             ),
@@ -1423,20 +1447,19 @@ impl CoreErlangGenerator {
             ", 1) of <'true'> when 'true' -> ",
             self_stateful_error,
             " <'false'> when 'true' -> ",
-            placeholder_branch,
+            other_arity,
             " end end",
         ]
     }
 
     /// The body half of [`Self::generate_while_structural_fallback`]'s tier
     /// check: `tier1_loop` when the body block `body_param` is Tier 1, the
-    /// `stateful_block_dispatch` error when it is Tier 2, `placeholder_branch`
-    /// for a non-block body.
+    /// `stateful_block_dispatch` error when it is Tier 2, the ordinary arity
+    /// error for a block of another arity.
     fn while_fallback_body_tier_check(
         &mut self,
         body_param: &str,
         tier1_loop: Document<'static>,
-        placeholder_branch: Document<'static>,
         real_selector: &str,
         class_name: &str,
     ) -> Document<'static> {
@@ -1445,6 +1468,7 @@ impl CoreErlangGenerator {
             class_name,
             STATEFUL_BLOCK_DISPATCH_HINT,
         );
+        let other_arity = other_arity_apply_doc(leaf::var(body_param.to_string()), Document::Nil);
         docvec![
             "case call 'erlang':'is_function'(",
             leaf::var(body_param.to_string()),
@@ -1455,7 +1479,7 @@ impl CoreErlangGenerator {
             ", 1) of <'true'> when 'true' -> ",
             body_stateful_error,
             " <'false'> when 'true' -> ",
-            placeholder_branch,
+            other_arity,
             " end end",
         ]
     }
@@ -1474,17 +1498,7 @@ impl CoreErlangGenerator {
             "Self"
         };
 
-        let runtime_module =
-            super::super::primitive_bindings::PrimitiveBindingTable::runtime_module_for_class(
-                class_name,
-            );
-        let placeholder_branch = docvec![
-            "call ",
-            leaf::atom(runtime_module),
-            ":'dispatch'('repeat', [], ",
-            Document::Str(self_var),
-            ")",
-        ];
+        let other_arity = other_arity_apply_doc(Document::Str(self_var), Document::Nil);
 
         let tier1_loop = self.repeat_loop_doc(self_var);
 
@@ -1503,7 +1517,7 @@ impl CoreErlangGenerator {
             ", 1) of <'true'> when 'true' -> ",
             stateful_error,
             " <'false'> when 'true' -> ",
-            placeholder_branch,
+            other_arity,
             " end end",
         ]
     }

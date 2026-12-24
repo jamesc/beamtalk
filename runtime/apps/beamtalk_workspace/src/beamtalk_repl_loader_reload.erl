@@ -126,7 +126,7 @@ reload_source(Source, Path, ExpectedClassName, BatchOpts) ->
 %% `Counter reload` / `:reload Counter` (an explicit reload FROM the on-disk
 %% file after an external edit) and `remove_method/3`'s "reload the class
 %% WITHOUT the removed method" (which recompiles a spliced *in-memory* source
-%% but is followed by its own `emit_remove_change_entry/5` call at the
+%% but is followed by its own `emit_remove_change_entry/6` call at the
 %% `removeSelector:` call site, ADR 0112 Phase 3 — already logged via
 %% a different, more specific kind). Neither case has a class-definition edit
 %% pending relative to disk that a `'class-def'` entry would newly capture.

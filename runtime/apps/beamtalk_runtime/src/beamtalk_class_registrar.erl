@@ -53,7 +53,8 @@ It keeps no state, so nothing is lost but that request, whose caller gets
 
 - a definition, a redefinition or an edit was made or not made: the row is one insert. What
   follows the row (the index, the `uses:` list, the compiler's copy, the announcement) may be
-  missing, and making the request again completes it;
+  missing, and making the request again completes it. A redefinition can also leave the records
+  of methods the class no longer has, so `Foo >> #sel` answers one, until then (BT-7070);
 - a rename took effect as a whole or not at all: the new registrar finishes the one it finds
   begun (`finish_rename/1`). Made again after it took effect, it answers `class_not_found`,
   because the old name has no class any more;
@@ -148,8 +149,9 @@ update(ClassName, ClassInfo) ->
     {ok, class_name() | [atom()]} | {error, term()}.
 define(Operation, ClassName, ClassInfo) ->
     %% ADR 0153 Phase 3: a module with a different `module_abi` is refused before
-    %% anything is changed.
-    case beamtalk_module_abi:check_class_info_abi(ClassName, ClassInfo) of
+    %% anything is changed, and so is a stdlib module that replaces a method compiled
+    %% code stands in for (BT-7071).
+    case check_loadable(ClassName, ClassInfo) of
         ok ->
             Module = maps:get(module, ClassInfo, ClassName),
             case beamtalk_code_switch:registering(Module) of
@@ -160,6 +162,13 @@ define(Operation, ClassName, ClassInfo) ->
             end;
         {error, _} = Refused ->
             Refused
+    end.
+
+-spec check_loadable(class_name(), map()) -> ok | {error, #beamtalk_error{}}.
+check_loadable(ClassName, ClassInfo) ->
+    case beamtalk_module_abi:check_class_info_abi(ClassName, ClassInfo) of
+        ok -> beamtalk_inlined_method:check_load(ClassName, ClassInfo);
+        {error, _} = Refused -> Refused
     end.
 
 -spec define_accepted(register | create | update, class_name(), map()) ->
@@ -288,6 +297,7 @@ init([]) ->
 -spec ensure_tables() -> ok.
 ensure_tables() ->
     ok = beamtalk_class_metadata:new(),
+    ok = beamtalk_class_metadata:sync_exists_flags(),
     ok = beamtalk_class_registry:ensure_rename_tables(),
     beamtalk_class_registry:ensure_static_call_keys_table().
 

@@ -982,6 +982,9 @@ are each valid is a contract decision, not a bug: label it `needs-spec` and ask.
 A class exists exactly when it has a row (`beamtalk_class_registry:class_exists/1`, BT-6714); it
 has no process. A read or send looks at the row only, and a send
 to the old name of a class that is being renamed answers as before the rename or `class_not_found`.
+While a rename is in progress a reader may find the class under both names, never under neither.
+When the rename has answered, or the next registrar has finished one that was cut off, only the new
+name is there.
 
 **The registrar and the constructor owners.** Every write of a class (define, redefine, rename,
 document, remove) is one request to `beamtalk_class_registrar`, and a row is one insert, so no reader

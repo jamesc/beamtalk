@@ -15,7 +15,12 @@
 // the server's order via a descending `boost` so CodeMirror does not re-sort
 // alphabetically and lose the ranking.
 
-import { autocompletion, completionKeymap } from "@codemirror/autocomplete"
+import {
+  acceptCompletion,
+  autocompletion,
+  completionKeymap,
+  selectedCompletion,
+} from "@codemirror/autocomplete"
 import { keymap } from "@codemirror/view"
 import { Prec } from "@codemirror/state"
 
@@ -80,6 +85,17 @@ export function backendCompletion(requestCompletions) {
   })
 
   return [config, Prec.high(keymap.of(completionKeymap))]
+}
+
+// For an editor where Enter runs the text: take the chosen candidate, and answer
+// whether there was one to take. One that is already typed in full would change
+// nothing, so it is not taken and the same Enter runs.
+export function takeCompletion(view) {
+  const { state } = view
+  const label = selectedCompletion(state)?.label
+  const head = state.selection.main.head
+  if (label && state.sliceDoc(Math.max(0, head - label.length), head) === label) return false
+  return acceptCompletion(view)
 }
 
 // Wrap a hook's `pushEvent` into the `(linePrefix, context) => Promise<string[]>`

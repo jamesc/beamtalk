@@ -324,15 +324,14 @@ impl CoreErlangGenerator {
         // comparisons/arithmetic on object-typed fields route through the guard.
         self.set_class_field_types(class);
 
-        // Check if the class explicitly defines new/new: methods
-        // (e.g., object.bt defines `new => @primitive basicNew`)
-        // If so, skip auto-generating constructors to avoid duplicate definitions
-        // Only check Primary methods — check both instance and class methods
+        // A class-side `new` is what `new/0` calls, and a class-side `new:`
+        // replaces `new/1`. An instance method never takes the place of a
+        // constructor (BT-7046): `new: x` compiles to `'new:'/2`, and a unary
+        // `new`, which would compile to a second `'new'/1`, is refused
+        // (`check_reserved_module_functions`).
         let cf = self.semantic_facts.class_facts(&class.name.name);
-        let has_explicit_new = cf.and_then(|cf| cf.instance_method_index("new")).is_some();
         let has_explicit_class_new = cf.and_then(|cf| cf.class_method_index("new")).is_some();
-        let has_explicit_new_with = cf.and_then(|cf| cf.instance_method_index("new:")).is_some()
-            || cf.and_then(|cf| cf.class_method_index("new:")).is_some();
+        let has_explicit_class_new_with = cf.and_then(|cf| cf.class_method_index("new:")).is_some();
 
         // Compute auto-generated slot methods for `Value subclass:` classes.
         // This is `None` for `ClassKind::Object` and `ClassKind::Actor`.
@@ -344,29 +343,23 @@ impl CoreErlangGenerator {
             module,
             class,
             auto_methods.as_ref(),
-            has_explicit_new,
-            has_explicit_new_with,
+            has_explicit_class_new_with,
         );
         let attributes = self.build_value_type_module_attributes(module, class)?;
         let mut docs: Vec<Document<'static>> = vec![Document::Str("\n")];
 
         // Generate new/0 - creates instance with default field values
-        if !has_explicit_new {
-            if has_explicit_class_new {
-                // Class defines `class sealed new => @primitive "..."`, so new/0
-                // delegates to the class method's primitive via class_new/2.
-                docs.push(self.generate_delegating_new(class)?);
-            } else {
-                docs.push(self.generate_value_type_new(class)?);
-            }
-            docs.push(Document::Str("\n"));
+        if has_explicit_class_new {
+            // Class defines `class sealed new => @primitive "..."`, so new/0
+            // delegates to the class method's primitive via class_new/2.
+            docs.push(self.generate_delegating_new(class)?);
+        } else {
+            docs.push(self.generate_value_type_new(class)?);
         }
+        docs.push(Document::Str("\n"));
 
         // Generate new/1 - creates instance with initialization arguments.
-        // Suppressed when a unary `new` instance method exists (has_explicit_new),
-        // because that method compiles to 'new'/1 (Self parameter), which would clash
-        // with the auto-generated 'new'/1 (InitArgs parameter).
-        if !has_explicit_new_with && !has_explicit_new {
+        if !has_explicit_class_new_with {
             docs.push(self.generate_value_type_new_with_args(class));
             docs.push(Document::Str("\n"));
         }
@@ -462,19 +455,14 @@ impl CoreErlangGenerator {
         module: &Module,
         class: &ClassDefinition,
         auto_methods: Option<&AutoSlotMethods>,
-        has_explicit_new: bool,
-        has_explicit_new_with: bool,
+        has_explicit_class_new_with: bool,
     ) -> Document<'static> {
         let mut parts: Vec<Document<'static>> = Vec::new();
         // new/0 is always needed: either the default constructor or a delegating one
-        if !has_explicit_new {
-            parts.push(Document::Str("'new'/0"));
-        }
+        parts.push(Document::Str("'new'/0"));
         // new/1 (the auto-generated initializer) is suppressed if the class
-        // explicitly defines new: on either side (the class-side method
-        // compiles to 'class_new'/2 instead) OR unary instance-side new
-        // (which emits 'new'/1 itself via its Self parameter).
-        if !has_explicit_new_with && !has_explicit_new {
+        // defines a class-side new:, which compiles to 'class_new:'/2.
+        if !has_explicit_class_new_with {
             parts.push(Document::Str("'new'/1"));
             // BT-6058: the unvalidated twin, emitted with the validating one.
             if Self::new_with_args_shape(class) == NewWithArgsShape::Checked {

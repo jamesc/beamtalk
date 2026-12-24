@@ -109,7 +109,7 @@ impl CoreErlangGenerator {
         let Expression::MessageSend {
             receiver,
             arguments,
-            selector: beamtalk_core::ast::MessageSelector::Keyword(parts),
+            selector: selector @ beamtalk_core::ast::MessageSelector::Keyword(parts),
             span,
             ..
         } = expr
@@ -194,6 +194,11 @@ impl CoreErlangGenerator {
         // For Boolean conditionals, any block argument may contain mutations.
         // IfNotNil: also needs per-block mutation detection.
         if beamtalk_core::state_threading_selectors::is_conditional_selector(sel_str.as_str()) {
+            // BT-7068: with a block of another arity nothing is inlined, as in
+            // `conditional_needs_mutation_threading`: the send is a plain one.
+            if beamtalk_core::ast::normalize::has_literal_of_another_arity(selector, arguments) {
+                return false;
+            }
             // The conditional's own RECEIVER may be an actor
             // self-send (`(self recordOnce: x) ifTrue:ifFalse:`) whose own
             // state mutation must be threaded, even when neither block

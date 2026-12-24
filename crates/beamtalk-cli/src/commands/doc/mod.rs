@@ -272,7 +272,7 @@ fn copy_images(docs_source: &Utf8Path, site_root: &Utf8Path) -> Result<()> {
     for entry in fs::read_dir(&src).into_diagnostic()? {
         let entry = entry.into_diagnostic()?;
         let path = Utf8PathBuf::from_path_buf(entry.path())
-            .map_err(|p| miette::miette!("Non-UTF-8 image path: {}", p.display()))?;
+            .map_err(|p| miette::miette!(beamtalk_process::utf8_path::not_utf8(&p)))?;
         if path.is_file() {
             let filename = path
                 .file_name()

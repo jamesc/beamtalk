@@ -454,10 +454,8 @@ code_lines(Text) ->
 %% at the removal without the edits that were not saved by then.
 -spec saved_source(binary(), entry()) -> binary().
 saved_source(ClassNameBin, Removal) ->
-    Unsaved = by_seq([
-        E
-     || E <- pending(ClassNameBin), ?LOG:entry_seq(E) < ?LOG:entry_seq(Removal)
-    ]),
+    Pending = pending_before(ClassNameBin, ?LOG:entry_seq(Removal)),
+    Unsaved = by_seq(?LOG:since_loaded(Pending, ?LOG:had_file(Removal))),
     {Edits, Later} = lists:splitwith(fun is_part_edit/1, Unsaved),
     Source =
         case [?LOG:entry_kind(E) || E <- Later] of
@@ -556,10 +554,8 @@ undo_definition(ClassNameBin, [First | _], Source) ->
 %% text out of date, and then what is answered has no definition to read.
 -spec earlier_definitions(binary(), entry()) -> [entry()].
 earlier_definitions(ClassNameBin, First) ->
-    Ahead = by_seq([
-        E
-     || E <- pending(ClassNameBin), ?LOG:entry_seq(E) < ?LOG:entry_seq(First)
-    ]),
+    Pending = pending_before(ClassNameBin, ?LOG:entry_seq(First)),
+    Ahead = by_seq(?LOG:since_loaded(Pending, ?LOG:had_file(First))),
     case ?LOG:entry_flushable(First) of
         true -> lists:dropwhile(fun(E) -> not is_definition_edit(E) end, not_methods(Ahead));
         false -> []
@@ -587,7 +583,7 @@ definitions_of(Entries) ->
 -spec before(binary(), entry()) -> {ok, binary()} | absent | unknown.
 before(ClassNameBin, First) ->
     Method = {ClassNameBin, ?LOG:entry_selector(First), ?LOG:entry_side(First)},
-    method_at(Method, ?LOG:entry_seq(First), fun() ->
+    method_at(Method, ?LOG:entry_seq(First), ?LOG:had_file(First), fun() ->
         case ?LOG:method_before(First) of
             {ok, Body, _} -> {ok, Body};
             {remove, _} -> absent;
@@ -597,16 +593,19 @@ before(ClassNameBin, First) ->
 
 %% A method as it was ahead of entry `Seq`: as the last unsaved edit before that
 %% left it, or else as it was saved, which `Saved` answers.
+%% `HadFile' is whether the class had a file then: what was done to it before its file was
+%% loaded is no part of it (BT-7075).
 %% Without the `Thing >>' that a method written outside its class body starts with
 %% (BT-6940), because it goes into the class body.
 -spec method_at(
     {binary(), binary(), instance | class},
     non_neg_integer(),
+    boolean() | unknown,
     fun(() -> {ok, binary()} | absent | unknown)
 ) -> {ok, binary()} | absent | unknown.
-method_at(Method, Seq, Saved) ->
+method_at(Method, Seq, HadFile, Saved) ->
     maybe
-        {ok, Text} ?= recorded_method_at(Method, Seq, Saved),
+        {ok, Text} ?= recorded_method_at(Method, Seq, HadFile, Saved),
         {ok, Bare} ?= beamtalk_compiler:reshape_method_source(Text, <<>>, undefined),
         {ok, Bare}
     else
@@ -617,16 +616,15 @@ method_at(Method, Seq, Saved) ->
 -spec recorded_method_at(
     {binary(), binary(), instance | class},
     non_neg_integer(),
+    boolean() | unknown,
     fun(() -> {ok, binary()} | absent | unknown)
 ) -> {ok, binary()} | absent | unknown.
-recorded_method_at({ClassNameBin, Selector, Side}, Seq, Saved) ->
-    Earlier = [
-        E
-     || E <- pending(ClassNameBin),
-        ?LOG:entry_seq(E) < Seq,
-        not is_part_edit(E) orelse is_edit_of(E, Selector, Side)
-    ],
-    case lists:reverse(by_seq(Earlier)) of
+recorded_method_at({ClassNameBin, Selector, Side}, Seq, HadFile, Saved) ->
+    {Others, Earlier} = lists:splitwith(
+        fun(E) -> is_part_edit(E) andalso not is_edit_of(E, Selector, Side) end,
+        ?LOG:since_loaded(pending_before(ClassNameBin, Seq), HadFile)
+    ),
+    case Earlier of
         [] ->
             Saved();
         [Last | _] ->
@@ -634,7 +632,13 @@ recorded_method_at({ClassNameBin, Selector, Side}, Seq, Saved) ->
                 {'remove-method', _} ->
                     absent;
                 {Rename, _} when Rename =:= 'rename-class'; Rename =:= 'rename-method' ->
-                    method_at_rename({ClassNameBin, Selector, Side}, Last, Saved);
+                    Known = [
+                        Had
+                     || E <- lists:reverse(Others), Had <- [?LOG:had_file(E)], Had =/= unknown
+                    ],
+                    method_at_rename(
+                        {ClassNameBin, Selector, Side}, Last, hd(Known ++ [HadFile]), Saved
+                    );
                 {Kind, {ok, Body}} when Kind =:= instance; Kind =:= class ->
                     {ok, Body};
                 {Kind, {ok, Source}} when Kind =:= 'class-def'; Kind =:= 'new-class' ->
@@ -649,14 +653,15 @@ recorded_method_at({ClassNameBin, Selector, Side}, Seq, Saved) ->
 -spec method_at_rename(
     {binary(), binary(), instance | class},
     entry(),
+    boolean() | unknown,
     fun(() -> {ok, binary()} | absent | unknown)
 ) -> {ok, binary()} | absent | unknown.
-method_at_rename({_Class, Selector, _Side} = Method, Rename, Saved) ->
+method_at_rename({_Class, Selector, _Side} = Method, Rename, HadFile, Saved) ->
     maybe
         %% The renamed method had another selector, so it is not `absent'.
         true ?= ?LOG:entry_selector(Rename) =/= Selector,
         {ok, Old, MethodThen, SavedThen} ?= ahead_of_rename(Method, Rename, Saved),
-        {ok, Body} ?= method_at(MethodThen, ?LOG:entry_seq(Rename), SavedThen),
+        {ok, Body} ?= method_at(MethodThen, ?LOG:entry_seq(Rename), HadFile, SavedThen),
         false ?= mentions(Body, Old),
         {ok, Body}
     else
@@ -733,6 +738,11 @@ later_than(Entry, ClassNameBin, Except) ->
 pending(ClassNameBin) ->
     [E || E <- edits_of(ClassNameBin), not ?LOG:entry_flushed(E)].
 
+%% The pending entries of a class from before entry `Seq`, newest first.
+-spec pending_before(binary(), non_neg_integer()) -> [entry()].
+pending_before(ClassNameBin, Seq) ->
+    lists:reverse(by_seq([E || E <- pending(ClassNameBin), ?LOG:entry_seq(E) < Seq])).
+
 -spec edits_of(binary()) -> [entry()].
 edits_of(ClassNameBin) ->
     Files =
@@ -744,7 +754,7 @@ edits_of(ClassNameBin) ->
         E
      || E <- ?LOG:entries(),
         not ?LOG:entry_is_prior_epoch(E),
-        ?LOG:entry_class(E) =:= ClassNameBin orelse ?REVERT:rewrote(E, ClassNameBin, Files)
+        ?LOG:entry_class(E) =:= ClassNameBin orelse ?LOG:rewrote(E, ClassNameBin, Files)
     ].
 
 -spec retire(binary(), [entry()]) -> ok.

@@ -22,7 +22,7 @@
 //! for dynamic dispatch.
 
 use crate::ast::{Expression, Literal, MessageSelector};
-use crate::construct_descriptors::{CONSTRUCTS, Construct, ConstructKind};
+use crate::construct_descriptors::{CONSTRUCTS, Construct};
 use crate::semantic_analysis::type_checker::InferredType;
 use crate::source_analysis::{Diagnostic, DiagnosticCategory, Severity, Span};
 use std::collections::HashMap;
@@ -90,16 +90,20 @@ impl MethodValidatorRegistry {
         // Block arity validators: the construct table says how many parameters
         // each construct's primary block takes (`block_arity`), and
         // `block_arity_matches_the_stdlib_signature` pins that to the stdlib
-        // `.bt` signatures. A loop's condition (receiver) block is evaluated
-        // with no arguments, like its body (BT-4617).
+        // `.bt` signatures. A receiver block (a loop's condition, BT-4617, or
+        // the protected block of `ensure:` and `on:do:`, BT-7068) is evaluated
+        // with no arguments.
         for row in CONSTRUCTS {
-            let (Some(arity), Some(&arg_index)) = (row.block_arity, row.block_args.first()) else {
+            let argument = row.block_arity.zip(row.block_args.first().copied());
+            let receiver_arity = row.receiver_is_block.then_some(0);
+            if argument.is_none() && receiver_arity.is_none() {
                 continue;
-            };
-            let mut validator = BlockArityValidator::new(arity, arg_index);
-            if row.kind == ConstructKind::WhileLoop {
-                validator = validator.with_receiver_arity(0);
             }
+            let validator = BlockArityValidator {
+                expectation: argument
+                    .map(|(arity, arg_index)| BlockArityExpectation { arity, arg_index }),
+                receiver_arity,
+            };
             self.validators.insert(row.selector, Box::new(validator));
         }
         // `sortWith:` is not a control construct: it is a plain two-parameter sort.
@@ -307,6 +311,7 @@ pub(crate) fn validate_immutable_mutation(
 // ── Block arity validator ───────────────────────────────────────────────
 
 /// Expected block arity for a method, with the argument position (0-based).
+#[derive(Clone, Copy)]
 struct BlockArityExpectation {
     arity: usize,
     arg_index: usize,
@@ -317,23 +322,20 @@ struct BlockArityExpectation {
 /// Only fires when the argument is a literal `Block` expression.
 /// Variables and other expressions are skipped (runtime handles those).
 struct BlockArityValidator {
-    expectation: BlockArityExpectation,
+    /// The argument block, for selectors whose argument is checked.
+    expectation: Option<BlockArityExpectation>,
     /// Expected arity of a literal block receiver, for selectors whose
-    /// receiver block is evaluated too (`whileTrue:`'s condition).
+    /// receiver block is evaluated too (`whileTrue:`'s condition, the
+    /// protected block of `ensure:`).
     receiver_arity: Option<usize>,
 }
 
 impl BlockArityValidator {
     const fn new(arity: usize, arg_index: usize) -> Self {
         Self {
-            expectation: BlockArityExpectation { arity, arg_index },
+            expectation: Some(BlockArityExpectation { arity, arg_index }),
             receiver_arity: None,
         }
-    }
-
-    const fn with_receiver_arity(mut self, arity: usize) -> Self {
-        self.receiver_arity = Some(arity);
-        self
     }
 }
 
@@ -374,10 +376,15 @@ impl MethodValidator for BlockArityValidator {
         _receiver_type: Option<&InferredType>,
         _span: Span,
     ) -> Vec<Diagnostic> {
-        let idx = self.expectation.arg_index;
-        let expected = self.expectation.arity;
+        let Some(BlockArityExpectation {
+            arity: expected,
+            arg_index,
+        }) = self.expectation
+        else {
+            return vec![];
+        };
 
-        let Some(arg) = arguments.get(idx) else {
+        let Some(arg) = arguments.get(arg_index) else {
             return vec![];
         };
 
@@ -410,7 +417,7 @@ impl MethodValidator for BlockArityValidator {
             block,
             expected,
             &format!("{selector_name} expects its receiver to be"),
-            format!("Use a {expected}-parameter condition block: [...] {selector_name} [...]"),
+            format!("Use a {expected}-parameter block: [...] {selector_name} [...]"),
             Severity::Error,
         )
         .into_iter()
@@ -1065,10 +1072,11 @@ mod tests {
     }
 
     #[test]
-    fn test_while_condition_block_arity_wrong() {
-        // BT-4617: the loop evaluates its condition with no arguments.
+    fn test_receiver_block_arity_wrong() {
+        // The loop evaluates its condition with no arguments (BT-4617), and
+        // `ensure:`/`on:do:` their protected block (BT-7068).
         let registry = MethodValidatorRegistry::new();
-        for selector in ["whileTrue:", "whileFalse:"] {
+        for selector in ["whileTrue:", "whileFalse:", "ensure:", "on:do:"] {
             let validator = registry.get(selector).unwrap();
             let diags = validator.validate_receiver(&keyword_selector(selector), &make_block(1));
             assert_eq!(diags.len(), 1, "{selector}");
@@ -1098,7 +1106,7 @@ mod tests {
 
     #[test]
     fn test_receiver_arity_unchecked_by_default() {
-        // `timesRepeat:`'s receiver is an Integer; only the loops check it.
+        // `timesRepeat:`'s receiver is an Integer.
         let registry = MethodValidatorRegistry::new();
         let validator = registry.get("timesRepeat:").unwrap();
         let diags = validator.validate_receiver(&keyword_selector("timesRepeat:"), &make_block(1));
