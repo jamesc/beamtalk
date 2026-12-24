@@ -45,6 +45,8 @@ flush_edits_test_() ->
             fun undone_extension_patch/1,
             fun removed_before_it_was_flushed/1,
             fun removed_from_the_file/1,
+            fun methods_on_one_line/1,
+            fun class_typed_on_one_line/1,
             fun edits_of_an_unsaved_class_are_saved_with_it/1,
             fun unsaved_class_with_a_relative_path/1,
             fun unsaved_class_in_a_linked_project/1,
@@ -334,6 +336,72 @@ an_undo_brings_back_the_doc_comment(#{project := Project, unique := U}) ->
             {"Replaced", "  /// Old.\n", "/// New.\nmake => 3"},
             {"Added", "", "/// New.\nmake => 3"}
         ]
+    ].
+
+%%====================================================================
+%% Several methods on one line (BT-7129)
+%%====================================================================
+
+%% A removal leaves the rest of the line. A changed method gets lines of its own, so that a
+%% comment in it can't take in the next method.
+methods_on_one_line(#{project := Project, unique := U}) ->
+    Line = " one => 1. class two => 2. three => 3\n",
+    Below = " one => 1. class two => 2 // Two.\n  three => 3\n",
+    [
+        begin
+            Class = lists:concat(["FlushLine", N, "x", U]),
+            Path = filename:join(Project, Class ++ ".bt"),
+            Text = fun(Rest) -> iolist_to_binary(["Value subclass: ", Class, Rest]) end,
+            load(Path, Text(Members)),
+            lists:foreach(fun(Edit) -> edit(Class, Edit) end, Edits),
+            check(lists:flatten(io_lib:format("~0p", [Edits])), Class, Path, Text(Expected))
+        end
+     || {N, {Members, Edits, Expected}} <- lists:enumerate([
+            {Line, [{remove, instance, "one"}], " class two => 2. three => 3\n"},
+            {Line, [{remove, class, "two"}], " one => 1. three => 3\n"},
+            {Line, [{remove, instance, "three"}], " one => 1. class two => 2.\n"},
+            {Line, [{remove, instance, "one"}, {remove, instance, "three"}], " class two => 2.\n"},
+            {Below, [{remove, class, "two"}], " one => 1.\n  three => 3\n"},
+            {
+                Line,
+                [{source, instance, "one", "one => 5 // Five."}],
+                "\n  one => 5  // Five.\n class two => 2. three => 3\n"
+            },
+            {
+                Line,
+                [{source, class, "two", "/// Two.\ntwo => 5"}],
+                " one => 1.\n  /// Two.\n  class two => 5\n three => 3\n"
+            },
+            {
+                Line,
+                [{source, instance, "three", "three => 5"}],
+                " one => 1. class two => 2.\n  three => 5\n"
+            },
+            {
+                Line,
+                [{source, instance, "three", "three => 5"}, {remove, class, "two"}],
+                " one => 1.\n  three => 5\n"
+            }
+        ])
+    ].
+
+class_typed_on_one_line(#{unique := U}) ->
+    [
+        begin
+            Class = lists:concat(["FlushTyped", N, "x", U]),
+            _ = eval("Value subclass: " ++ Class ++ " one => 1. class two => 2. three => 3"),
+            edit(Class, Edit),
+            {
+                lists:flatten(io_lib:format("~0p", [Edit])),
+                ?_assertEqual(#{instance => Instance, class => ClassSide}, methods(Class))
+            }
+        end
+     || {N, {Edit, Instance, ClassSide}} <- lists:enumerate([
+            {{remove, instance, "one"}, [{three, 3}], [{two, 2}]},
+            {{remove, class, "two"}, [{one, 1}, {three, 3}], []},
+            {{remove, instance, "three"}, [{one, 1}], [{two, 2}]},
+            {{source, instance, "one", "one => 5 // Five."}, [{one, 5}, {three, 3}], [{two, 2}]}
+        ])
     ].
 
 %%====================================================================

@@ -41,6 +41,11 @@
 //!   newline"). If the body's last line is the final line of the file with no
 //!   trailing newline, the end is clamped to the file length.
 //!
+//! Definitions can share a line, with a `.` between them: `Object subclass: P x => 1. y => 2`.
+//! Then the span is only the method's own part of the line (BT-7129): it starts behind what
+//! comes before it, and ends behind the method and its `.`, or before the line's newline
+//! when nothing follows.
+//!
 //! Splicing `source[span]` back into `source` at `span` is therefore an exact
 //! no-op: `source[..start] ++ source[span] ++ source[end..] == source`.
 
@@ -354,16 +359,44 @@ pub(crate) fn span_from_expect<A, B>(expect: Option<&(A, B, Span)>, span: Span) 
 ///
 /// The start backs up to the beginning of the method's own line (including its
 /// indentation) and then across any contiguous preceding `///` doc-comment lines
-/// (the method's doc block), so the span includes the doc comment and indentation
+/// (the method's doc block), so the span includes the doc comment and indentation.
 /// The doc comment lives in `MethodDefinition::doc_comment` without a
 /// span, so it is located here from the source text rather than the AST. The end
 /// extends past the trailing newline of the last body line (ADR 0082). The result
-/// is a verbatim, full-line slice: splicing it back is an exact no-op.
+/// is a verbatim slice: splicing it back is an exact no-op. Of a line that it shares,
+/// only the method's own part is in it (see the module docs).
 pub(crate) fn definition_span(source: &str, method_span: Span) -> Span {
     let method_line_start = line_start(source, method_span.start());
-    let start = doc_block_start(source, method_line_start);
-    let end = extend_to_line_end(source, method_span.end());
+    let before = source[method_line_start as usize..method_span.start() as usize].trim_end();
+    let start = if before.is_empty() {
+        doc_block_start(source, method_line_start)
+    } else {
+        method_line_start + byte_len(before)
+    };
+
+    let line_end = extend_to_line_end(source, method_span.end());
+    let rest = &source[method_span.end() as usize..line_end as usize];
+    let after = rest.trim_start();
+    let after = after.strip_prefix('.').map_or(after, str::trim_start);
+    let end = if !after.is_empty() && !after.starts_with("//") {
+        // Another definition follows. The space in front of it is its own.
+        let own = rest[..rest.len() - after.len()].trim_end();
+        method_span.end() + byte_len(own)
+    } else if before.is_empty() {
+        line_end
+    } else {
+        // The newline ends the line that is left.
+        method_span.end() + byte_len(rest.trim_end_matches(['\n', '\r']))
+    };
     Span::new(start, end)
+}
+
+#[expect(
+    clippy::cast_possible_truncation,
+    reason = "source files over 4GB are not supported (Span uses u32)"
+)]
+fn byte_len(text: &str) -> u32 {
+    text.len() as u32
 }
 
 /// Returns the byte offset of the start of the line containing `offset` — the
@@ -514,6 +547,76 @@ Protocol define: Greetable
             resolve(src, "Greetable", "greetingPlusOne", MethodSide::Class),
             Err(SpanResolveError::SelectorNotFound { .. })
         ));
+    }
+
+    /// BT-7129: what is left of a source without the method.
+    #[test]
+    fn a_method_on_a_shared_line_is_only_its_own_part() {
+        use MethodSide::{Class, Instance};
+        let line = "Object subclass: P x => 1. class y => (2). z: a => a foo: 3";
+        let cases = [
+            (
+                line,
+                "x",
+                Instance,
+                "Object subclass: P class y => (2). z: a => a foo: 3",
+            ),
+            (
+                line,
+                "y",
+                Class,
+                "Object subclass: P x => 1. z: a => a foo: 3",
+            ),
+            (
+                line,
+                "z:",
+                Instance,
+                "Object subclass: P x => 1. class y => (2).",
+            ),
+            (
+                "Object subclass: P x => 1",
+                "x",
+                Instance,
+                "Object subclass: P",
+            ),
+            // The rest of the file keeps its lines, also with Windows line ends.
+            (
+                "Object subclass: P x => 1. y => 2 // Two.\r\n  z => 3\r\n",
+                "y",
+                Instance,
+                "Object subclass: P x => 1.\r\n  z => 3\r\n",
+            ),
+            (
+                "Object subclass: P\n\n  /// One.\n  x => 1. y => 2.\n  z => 3\n",
+                "x",
+                Instance,
+                "Object subclass: P\n\n y => 2.\n  z => 3\n",
+            ),
+            (
+                "Object subclass: P\n  x => 1. y =>\n    2\n  z => 3\n",
+                "y",
+                Instance,
+                "Object subclass: P\n  x => 1.\n  z => 3\n",
+            ),
+            // On a line of its own it takes the whole line, with its `.` and comment.
+            (
+                "Object subclass: P\n  x => 1. // One.\n  y => 2\n",
+                "x",
+                Instance,
+                "Object subclass: P\n  y => 2\n",
+            ),
+        ];
+        for (source, selector, side, left) in cases {
+            let span = resolve_method_span(source, "P", selector, side)
+                .0
+                .unwrap_or_else(|e| panic!("{selector} of {source:?}: {e}"));
+            assert_eq!(splice(source, span, ""), left, "{selector} of {source:?}");
+            let methods = |text: &str| {
+                let (module, _) = parse(lex_with_eof(text));
+                module.classes[0].methods.len() + module.classes[0].class_methods.len()
+            };
+            assert_eq!(methods(left), methods(source) - 1, "{left:?}");
+        }
     }
 
     #[test]

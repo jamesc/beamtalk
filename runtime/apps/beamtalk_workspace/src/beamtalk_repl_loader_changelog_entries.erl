@@ -51,7 +51,7 @@ fails. Each entry kind passes its own span resolver as a fun.
     method_selector_binary/1,
     method_source_binary/1,
     patch_side/1,
-    match_trailing_newline/2,
+    drop_in/5,
     sibling_method_indent/1,
     sibling_method_indent/2
 ]).
@@ -801,7 +801,7 @@ class_module(ClassNameBin) ->
 resolve_span_entry(Base, ClassNameBin, SelectorBin, Side, SourceFile, DiskSource) ->
     case beamtalk_compiler:resolve_method_span(DiskSource, ClassNameBin, SelectorBin, Side) of
         {ok, Span, PrevSource} ->
-            store_disk_shaped_entry(Base, SourceFile, Span, PrevSource);
+            store_disk_shaped_entry(Base, SourceFile, DiskSource, Span, PrevSource);
         {error, selector_not_found, _Message} ->
             %% Selector absent on disk (a brand-new method added live) is normal:
             %% record a flushable entry with no prev span — a later flush inserts
@@ -913,22 +913,18 @@ strip_leading_ws(Bin) ->
 %% downgrade to memory-only rather than store a column-0 body that flush would
 %% splice into an indented region and corrupt the file.
 -spec store_disk_shaped_entry(
-    map(), binary(), #{start := non_neg_integer(), 'end' := non_neg_integer()}, binary()
+    map(), binary(), binary(), #{start := non_neg_integer(), 'end' := non_neg_integer()}, binary()
 ) -> map().
-store_disk_shaped_entry(#{source := Canonical} = Base, SourceFile, Span, PrevSource) ->
+store_disk_shaped_entry(
+    #{source := Canonical} = Base, SourceFile, DiskSource, Span, PrevSource
+) ->
     %% Reshape via the compiler port (re-layout in the shape of the replaced text),
     %% so `source_ref == disk[span]' even for width-sensitive methods a pure shift
     %% would reformat. The port is already up (the patch was just compiled through
     %% it); a transient failure downgrades to memory-only rather than store a
     %% column-0 body flush would splice into an indented region and corrupt it.
-    case beamtalk_compiler:reshape_method_source(Canonical, PrevSource, SourceFile) of
-        {ok, Reindented} ->
-            %% The disk byte-span ends in a trailing newline unless the method is
-            %% the last line of the file with no terminator (ADR 0082). Match that
-            %% trailing-newline state on the reshaped body — regardless of whether
-            %% the canonical body carries its own — so the splice is a true drop-in
-            %% and never glues the next line or leaves a stray blank one.
-            DiskShaped = match_trailing_newline(Reindented, PrevSource),
+    case drop_in(Canonical, DiskSource, Span, PrevSource, SourceFile) of
+        {ok, DiskShaped} ->
             Base#{
                 source => DiskShaped,
                 flushable => true,
@@ -952,16 +948,47 @@ store_disk_shaped_entry(#{source := Canonical} = Base, SourceFile, Span, PrevSou
             Base#{flushable => false, not_flushable_reason => <<"reindent_failed">>}
     end.
 
-%% Make `Source''s trailing-newline state match `Reference''s: append a single
-%% `\n' when the reference ends in one and the source does not; strip trailing
-%% `\n's when the reference has none (the clamped-at-EOF last-method case). Keeps
-%% the reshaped body a true drop-in for the disk slice it replaces.
--spec match_trailing_newline(binary(), binary()) -> binary().
-match_trailing_newline(Source, Reference) ->
-    case ends_with_newline(Reference) of
-        true -> beamtalk_workspace_reshape:ensure_trailing_newline(Source);
-        false -> beamtalk_workspace_reshape:strip_trailing_newlines(Source)
+-doc """
+The method in `MethodSource`, laid out to take the place of `Replaced`, the text of the
+definition at `Span` of `Text`: with its indentation, its `Thing >>` header if it has one,
+and its trailing newline, which only the last line of a file can lack (ADR 0082).
+
+A definition that shares its line with others gets lines of its own (BT-7129). A comment in
+the new text would otherwise take in what follows, or not belong to the method.
+""".
+-spec drop_in(
+    binary(),
+    binary(),
+    #{start := non_neg_integer(), 'end' := non_neg_integer()},
+    binary(),
+    binary() | undefined
+) -> {ok, binary()} | {error, atom(), binary()}.
+drop_in(MethodSource, Text, #{start := Start, 'end' := End}, Replaced, SourceFile) ->
+    <<Before:Start/binary, _:(End - Start)/binary, After/binary>> = Text,
+    {Gap, Shape} =
+        case Before =:= <<>> orelse ends_with_newline(Before) of
+            true ->
+                {<<>>, Replaced};
+            false ->
+                {<<"\n">>, <<
+                    (default_method_indent())/binary, (strip_leading_ws(Replaced))/binary
+                >>}
+        end,
+    maybe
+        {ok, Shaped} ?= beamtalk_compiler:reshape_method_source(MethodSource, Shape, SourceFile),
+        Own =
+            case ends_with_newline(Replaced) orelse not at_line_end(After) of
+                true -> beamtalk_workspace_reshape:ensure_trailing_newline(Shaped);
+                false -> beamtalk_workspace_reshape:strip_trailing_newlines(Shaped)
+            end,
+        {ok, <<Gap/binary, Own/binary>>}
     end.
+
+-spec at_line_end(binary()) -> boolean().
+at_line_end(<<>>) -> true;
+at_line_end(<<"\n", _/binary>>) -> true;
+at_line_end(<<"\r\n", _/binary>>) -> true;
+at_line_end(_) -> false.
 
 -spec ends_with_newline(binary()) -> boolean().
 ends_with_newline(<<>>) -> false;
