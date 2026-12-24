@@ -12,6 +12,11 @@
 // on stdlib/test reads the runtime's own specs, not OTP's.
 
 TestCase subclass: FfiDirectCallTest
+  field: table = nil
+
+  setUp => self.table := Ets private: #set
+
+  tearDown => self.table delete
 
   proxy: fn args: args =>
     (Erlang beamtalk_erlang_proxy) direct_call: #beamtalk_character fn: fn args: args
@@ -100,3 +105,29 @@ TestCase subclass: FfiDirectCallTest
     self assert: cascaded equals: 66
     result := [Erlang beamtalk_character value: 67] ensure: [nil]
     self assert: result equals: 67
+
+  // BT-7108: `beamtalk_ets` returns raw results, so a call to it is direct
+  // unless an argument turns out to be a block.
+  lookup: divisor with: thunk =>
+    share := 6 / divisor
+    found := Erlang beamtalk_ets lookupIfAbsent: self.table key: share block: thunk
+    {found}
+
+  // The callee runs the block, and the block calls the calling method again. An
+  // error raised in there is the block's, not the FFI call's: only the proxy's
+  // stack frame tells the two apart, so a block argument keeps the proxy.
+  testErrorInAReentrantBlockKeepsItsKind =>
+    nested := self kindAndMessage: [self lookup: 2 with: [self lookup: 0 with: nil]]
+    self assert: nested equals: (self kindAndMessage: [self lookup: 0 with: nil])
+
+  // The value comes back as stored: no `Result`, no `String`.
+  testRawResultsComeBackAsStored =>
+    #(#ok, #error, #(1, 2, 3), {#ok, 1}, {#error, #why}, {1, 2, 3}, nil, Integer, "text")
+      do: [:value |
+        self.table at: #key put: value
+        self assert: (Erlang beamtalk_ets at: self.table key: #key) equals: value
+        self assert: (self.table at: #key) equals: value
+        ProcessDictionary at: #ffiDirectRaw put: value
+        self assert: (ProcessDictionary at: #ffiDirectRaw) equals: value
+      ]
+    ProcessDictionary erase: #ffiDirectRaw
