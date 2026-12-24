@@ -14,6 +14,10 @@ use std::path::Path;
 /// The error text for `path`, with the bytes that are not UTF-8 escaped
 /// (`caf\xE9`), so that the name can be read and found.
 #[must_use]
+#[expect(
+    clippy::unnecessary_debug_formatting,
+    reason = "Display replaces the bytes that are not UTF-8; Debug escapes them"
+)]
 pub fn not_utf8(path: &Path) -> String {
     format!(
         "The path {path:?} is not valid UTF-8. File and folder names must be valid UTF-8: \
