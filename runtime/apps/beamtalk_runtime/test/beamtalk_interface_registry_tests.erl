@@ -30,7 +30,7 @@ Tests the direct-export interface for Beamtalk primitives:
 
 setup() ->
     %% The real stdlib supplies Object, Integer, Actor, ...; only `Counter` is this
-    %% suite's own fixture. Faking those classes and stopping every class process
+    %% suite's own fixture. Faking those classes and stopping every class
     %% afterwards (the old teardown) left the next module without a stdlib or with
     %% half-published class facts (BT-4962).
     ok = beamtalk_test_boot:boot_real_stdlib('Integer'),
@@ -40,7 +40,7 @@ teardown(_) ->
     OldTrap = process_flag(trap_exit, true),
     %% A graceful stop runs the class's terminate path, which drops its metadata
     %% rows; the class monitor does not revive a deliberately stopped class.
-    beamtalk_test_class:stop_graceful('Counter'),
+    beamtalk_test_class:stop('Counter'),
     process_flag(trap_exit, OldTrap),
     ok.
 
@@ -61,20 +61,11 @@ register_test_classes() ->
     ok.
 
 restart_class(ClassName, ClassInfo) ->
-    case beamtalk_class_registry:whereis_class(ClassName) of
-        undefined ->
-            ok;
-        Pid ->
-            try
-                gen_server:stop(Pid, normal, 5000)
-            catch
-                _:_ -> ok
-            end
-    end,
+    beamtalk_test_class:stop(ClassName),
     ensure_class_started(ClassName, ClassInfo).
 
 ensure_class_started(ClassName, ClassInfo) ->
-    case beamtalk_object_class:start_link(ClassName, ClassInfo) of
+    case beamtalk_object_class:start(ClassName, ClassInfo) of
         {ok, _Pid} -> ok;
         {error, {already_started, _Pid}} -> ok
     end.
@@ -117,7 +108,7 @@ class_named_test_() ->
             {"atom name returns beamtalk_object for known class", fun() ->
                 Result = beamtalk_interface:classNamed('Counter'),
                 ?assertMatch({?BT_CLASS_OBJECT_TAG, 'Counter'}, Result),
-                ?assert(is_pid(beamtalk_class_registry:whereis_class('Counter')))
+                ?assert(beamtalk_class_registry:class_exists('Counter'))
             end},
             {"binary name returns beamtalk_object for known class", fun() ->
                 Result = beamtalk_interface:classNamed(<<"Counter">>),

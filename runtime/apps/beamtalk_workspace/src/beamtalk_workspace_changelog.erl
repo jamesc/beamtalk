@@ -463,7 +463,11 @@ retire_entries([]) ->
     ok;
 retire_entries(Seqs) when is_list(Seqs) ->
     %% BT-5110: the same bound as `append/1`; the server can be busy rotating.
-    gen_server:call(?MODULE, {retire_entries, Seqs}, call_timeout()).
+    try
+        gen_server:call(?MODULE, {retire_entries, Seqs}, call_timeout())
+    catch
+        exit:Reason -> {error, {changelog_unreachable, Reason}}
+    end.
 
 -doc """
 Record the removal of the class `ClassNameBin` in one server call (BT-5190):

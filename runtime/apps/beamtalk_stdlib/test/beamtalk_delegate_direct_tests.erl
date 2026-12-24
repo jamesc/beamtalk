@@ -263,5 +263,5 @@ calls_ffi_call_raised_9(_) ->
     false.
 
 %%% Module-level fixture (BT-4962): loading a compiled `bt@stdlib@*` module starts
-%%% class processes; with no runtime app to own them they would outlive this suite.
+%%% classes; with no runtime app to own them they would outlive this suite.
 eunit_wrapper_(Tests) -> beamtalk_test_class_teardown:leak_free(Tests).

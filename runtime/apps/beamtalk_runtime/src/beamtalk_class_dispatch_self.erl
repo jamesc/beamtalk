@@ -99,20 +99,11 @@ warns unless the class defines a class method of that name (BT-5241). Its list
 
 The receiver is the calling method's own `ClassSelf`, so a subclass receiver
 answers for itself: `super name` from a `Base` class method inherited by `C`
-answers `#C`. Its pid is the receiving class's registered pid, never
-`self()`-derived, so the same `ClassSelf` results whether the class method
-runs in the class's own process or in the caller (ADR 0142). The
-`Behaviour` primitives reach class state through the message-free
-`beamtalk_object_class:*_safe/1` readers, so running in the class's own
-process does not self-call its gen_server. `doc` reads the class doc's
-published copy, and a Beamtalk-bodied protocol method that sends to its
-receiver (`printString`) re-enters here (BT-4262). A protocol method that still
-messages the receiving class (the `doc:` and `setDocForMethod:to:` setters)
-cannot answer from inside that process: it raises a structured
-`dispatch_error`, naming the outermost protocol
-send, which may not be the call that actually messaged the class (a
-Beamtalk-bodied protocol method can reach it through an Erlang call of its
-own). Raises the structured
+answers `#C`. The `Behaviour` primitives read the published class row and call no
+process. `doc` reads the class doc's published copy, the setters (`doc:`,
+`setDocForMethod:to:`) are requests to `beamtalk_class_registrar`, and a Beamtalk-bodied
+protocol method that sends to its receiver (`printString`) re-enters here (BT-4262).
+Raises the structured
 `does_not_understand` when `Class` does not understand `Selector` either.
 """.
 -spec class_self_protocol_fallthrough(
@@ -288,7 +279,7 @@ is_missing_export({method, Owner, Module}, Module, Selector, FunName, Arity) ->
 is_missing_export(_Found, _Module, _Selector, _FunName, _Arity) ->
     false.
 
--doc "The compiled module backing `ClassName`, for a `ClassSelf` built outside the gen_server state.".
+-doc "The compiled module backing `ClassName`.".
 -spec self_dispatch_module(beamtalk_class_dispatch:class_name()) -> atom().
 self_dispatch_module(ClassName) ->
     case beamtalk_class_metadata:lookup_module(ClassName) of

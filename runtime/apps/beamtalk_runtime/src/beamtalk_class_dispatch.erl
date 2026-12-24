@@ -66,6 +66,7 @@ dispatch falls through to 'Class' instance methods via beamtalk_dispatch:lookup/
     instantiation_call_timeout/1,
     local_session_context/0,
     no_class_error/2,
+    raise_undefined_class/1,
     process_bound_selectors/1,
     raise_class_gone/2,
     raise_class_loading/3,
@@ -139,7 +140,7 @@ not proven to need no process of its own runs in the class's constructor owner
 A class whose code is loading is waited for, and a name that no class has raises
 `class_not_found`. Nothing of the send has run before that, so it is never made twice.
 """.
--spec class_send(pid() | atom(), atom(), list()) -> term().
+-spec class_send(class_name(), atom(), list()) -> term().
 class_send(Class, Selector, Args) ->
     class_send(Class, Selector, Args, default).
 
@@ -156,24 +157,12 @@ default of the send's route. `Timeout` bounds:
 Any other class method runs in the caller and has no bound of its own. Supervisor starts
 (`supervise`, ...) keep their own route.
 """.
--spec class_send(pid() | atom(), atom(), list(), call_timeout()) -> term().
+-spec class_send(class_name(), atom(), list(), call_timeout()) -> term().
 class_send(undefined, Selector, _Args, _Timeout) ->
     Error = beamtalk_error:new(class_not_found, unknown, Selector),
     beamtalk_error:raise(Error);
-%% A send to a class literal: compiled code passes the name, which is all the class object holds.
-class_send(ClassName, Selector, Args, Timeout) when is_atom(ClassName) ->
-    class_object_send(ClassName, Selector, Args, Timeout);
-%% BT-6291: `Behaviour liveName` answers `nil` for a class that is gone.
-class_send(ClassPid, 'liveName', [], _Timeout) when is_pid(ClassPid) ->
-    beamtalk_object_class_read:live_name(ClassPid);
-%% BT-5274 (ADR 0126 §5.1/§5.5): a bare foreign pid has no name to resolve here.
-class_send(ClassPid, Selector, _Args, _Timeout) when node(ClassPid) =/= node() ->
-    beamtalk_error:raise(foreign_class_pid_error(ClassPid, Selector));
-class_send(ClassPid, Selector, Args, Timeout) when is_pid(ClassPid) ->
-    case beamtalk_class_registry:class_name_for_pid(ClassPid) of
-        {ok, ClassName} -> class_object_send(ClassName, Selector, Args, Timeout);
-        not_found -> beamtalk_error:raise(beamtalk_error:new(class_not_found, unknown, Selector))
-    end.
+class_send(ClassName, Selector, Args, Timeout) ->
+    class_object_send(ClassName, Selector, Args, Timeout).
 
 -doc """
 Send `Selector` to the class object that holds `HeldName` (ADR 0167 §2).
@@ -207,23 +196,6 @@ class_object_send(ClassName, Selector, Args, Timeout) when
     end;
 class_object_send(ClassName, Selector, Args, Timeout) ->
     class_send_plain(ClassName, Selector, Args, Timeout).
-
-%% `class_not_found` for a class send aimed at a class process on another node
-%% (BT-5274). The pid alone names no class, so nothing can be resolved here.
--spec foreign_class_pid_error(pid(), selector()) -> #beamtalk_error{}.
-foreign_class_pid_error(ClassPid, Selector) ->
-    beamtalk_error:with_details(
-        beamtalk_error:with_hint(
-            beamtalk_error:new(class_not_found, unknown, Selector),
-            beamtalk_error:format_text(
-                "the class process ~p is on node ~p, not this one; a class reference "
-                "from another node resolves by name on this node (send to the class "
-                "object, not its pid)",
-                [ClassPid, node(ClassPid)]
-            )
-        ),
-        #{node => node(ClassPid)}
-    ).
 
 %% `{ok, Module}` when `ClassName` is a Supervisor or
 %% DynamicSupervisor class (ETS reads only), else `error`.
@@ -1115,7 +1087,8 @@ raise_class_gone(ClassName, Selector) ->
 -doc """
 The `class_not_found` of a send to `Name`, or of a message that takes the class `Name` as an
 argument (`Selector` is then `undefined`), when no class has the name. When the class was
-renamed, the hint and the details (`renamed_to`) give its name now.
+renamed, the hint and the details (`renamed_to`) give its name now. When its module was refused
+at load, the hint says why.
 """.
 -spec no_class_error(atom(), selector() | undefined) -> #beamtalk_error{}.
 no_class_error(Name, Selector) ->
@@ -1131,8 +1104,37 @@ no_class_error(Name, Selector) ->
         _ ->
             beamtalk_error:with_hint(
                 Error,
-                <<"No class has this name: it was removed, or it is not loaded on this node">>
+                no_class_hint(
+                    Name,
+                    <<"No class has this name: it was removed, or it is not loaded on this node">>
+                )
             )
+    end.
+
+-doc """
+Raise `class_not_found` for a class name that is written in the source and that no class has: at
+the REPL prompt, or as the filter of an `on:do:`. Compiled code calls this. The hint says how to
+define the class, or, when its module was refused at load, why.
+""".
+-spec raise_undefined_class(atom()) -> no_return().
+raise_undefined_class(Name) ->
+    Define = beamtalk_error:format_text("Define ~ts with: Object subclass: ~ts", [Name, Name]),
+    beamtalk_error:raise(
+        beamtalk_error:with_hint(
+            beamtalk_error:new(class_not_found, Name), no_class_hint(Name, Define)
+        )
+    ).
+
+%% `Otherwise`, unless the module of `Name` was refused at load.
+-spec no_class_hint(atom(), binary()) -> binary().
+no_class_hint(Name, Otherwise) ->
+    case beamtalk_class_registry:pending_load_error(Name) of
+        {ok, #beamtalk_error{kind = abi_mismatch, message = Message, hint = Hint}} ->
+            beamtalk_error:format_text("Its module was refused at load. ~ts. ~ts", [
+                beamtalk_error:render_text(Message), beamtalk_error:render_text(Hint)
+            ]);
+        _ ->
+            Otherwise
     end.
 
 -doc """

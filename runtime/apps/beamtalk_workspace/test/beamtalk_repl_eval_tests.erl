@@ -2430,7 +2430,7 @@ do_dispatch_runtime_exception() ->
 do_dispatch_class_not_loaded() ->
     %% `ok` already exists as an atom (it is used everywhere in this test
     %% suite) but names no loaded class — resolve_entry/3's class_exists
-    %% `undefined` branch, distinct from an atom that does not exist at all.
+    %% `false` branch, distinct from an atom that does not exist at all.
     Result = beamtalk_repl_eval:do_dispatch(<<"ok">>, <<"run">>, [], undefined, state0()),
     ?assertMatch({error, #beamtalk_error{kind = class_not_found}, <<>>, [], _}, Result).
 

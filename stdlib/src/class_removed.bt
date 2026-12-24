@@ -3,10 +3,9 @@
 
 /// ClassRemoved — system event announced when a class is removed (ADR 0093).
 ///
-/// Published on `SystemAnnouncer current` from `beamtalk_object_class`'s
-/// `terminate/2` when a class process shuts down (e.g. `removeFromSystem`). The
-/// event carries only the class name, so it is independent of the metadata-row
-/// deletion order.
+/// Published on `SystemAnnouncer current` by the class registrar right after the
+/// class has left the class table (e.g. `removeFromSystem`). The event carries
+/// only the class name.
 ///
 /// ## Examples
 /// ```beamtalk

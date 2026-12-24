@@ -31,6 +31,17 @@ impl TypeChecker {
         env: &mut TypeEnv,
         in_abstract_method: bool,
     ) -> InferredType {
+        // BT-7062: a send whose operands normalisation put in hidden
+        // temporaries is judged as written.
+        let written = crate::ast::normalize::written_block_pair_send(receiver, arguments);
+        let (receiver, selector, arguments) = match &written {
+            Some(written) => (
+                written.receiver.as_ref().unwrap_or(receiver),
+                &written.selector,
+                written.arguments.as_slice(),
+            ),
+            None => (receiver, selector, arguments),
+        };
         Self::forget_error_variants_written_by_send_blocks(
             Some(receiver),
             selector,

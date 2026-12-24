@@ -42,7 +42,7 @@ setup() ->
     {ok, _} = beamtalk_test_boot:start_app(beamtalk_runtime),
 
     %% Ensure stdlib classes are registered (may have been killed by
-    %% earlier test teardowns since class processes are unlinked)
+    %% earlier test teardowns since nothing removes them)
     beamtalk_test_boot:boot_real_stdlib('Integer'),
 
     ok.
@@ -109,7 +109,7 @@ dispatch_test_() ->
             {"lookup returns class_not_found when parent class is gone",
                 fun test_stale_parent_class/0},
             {"continue_to_superclass at root returns DNU", fun test_continue_to_superclass_root/0},
-            {"lookup returns error for dead class process", fun test_dead_class_process/0},
+            {"lookup returns error for a removed class", fun test_dead_class_process/0},
             {"super at Object for unknown method", fun test_super_object_unknown/0},
             {"lookup with class_not_found in superclass chain",
                 fun test_lookup_missing_superclass_in_chain/0},
@@ -360,7 +360,7 @@ test_dynamic_method_responds_to() ->
         %% Method is immediately discoverable — chain walk reads current instance_methods
         ?assert(beamtalk_dispatch:responds_to(testNewDynMethod, 'BT283Dyn'))
     after
-        beamtalk_test_class:stop_graceful('BT283Dyn')
+        beamtalk_test_class:stop('BT283Dyn')
     end.
 
 %% Test that a method added to a parent class is immediately visible in subclass responds_to.
@@ -382,8 +382,8 @@ test_inherited_responds_to_dynamic_method() ->
         %% Chain walk finds it immediately in the parent — no async rebuild required
         ?assert(beamtalk_dispatch:responds_to(inheritedDynTestMethod, 'BT283Child'))
     after
-        beamtalk_test_class:stop_graceful('BT283Child'),
-        beamtalk_test_class:stop_graceful('BT283Parent')
+        beamtalk_test_class:stop('BT283Child'),
+        beamtalk_test_class:stop('BT283Parent')
     end.
 
 %% Test that registering a parent class AFTER a child class works correctly.
@@ -415,8 +415,8 @@ test_out_of_order_registration() ->
     ?assert(beamtalk_dispatch:responds_to(parentMethod, 'TestChild')),
 
     %% Clean up
-    beamtalk_test_class:stop_graceful(ChildClass),
-    beamtalk_test_class:stop_graceful(ParentClass).
+    beamtalk_test_class:stop(ChildClass),
+    beamtalk_test_class:stop(ParentClass).
 
 %%% ============================================================================
 %%% Additional Coverage Tests
@@ -445,7 +445,7 @@ test_super_reply_reraises() ->
         class_not_found, beamtalk_dispatch:super_reply(anyMethod, [], Self, State, 'NoSuchClass')
     ).
 
-%% Test that when the parent class process is killed, lookup returns class_not_found.
+%% Test that when the parent class is removed, lookup returns class_not_found.
 %% Chain walk tries to reach the parent via registry; when it's gone, class_not_found.
 test_stale_parent_class() ->
     ParentMethod = fun(_Self, [], State) -> {reply, parent_ok, State} end,
@@ -465,8 +465,8 @@ test_stale_parent_class() ->
     %% Verify parent method is reachable before killing parent
     ?assert(beamtalk_dispatch:responds_to(staleMethod, 'StaleTestChild')),
 
-    %% Kill the parent class process (simulates hot reload edge case)
-    beamtalk_test_class:stop_graceful(ParentClass),
+    %% Remove the parent class (simulates hot reload edge case)
+    beamtalk_test_class:stop(ParentClass),
 
     %% Chain walk tries to reach StaleTestParent, gets class_not_found
     State = #{'$beamtalk_class' => 'StaleTestChild'},
@@ -474,7 +474,7 @@ test_stale_parent_class() ->
     Result = beamtalk_dispatch:lookup(staleMethod, [], Self, State, 'StaleTestChild'),
     ?assertMatch({error, #beamtalk_error{kind = class_not_found}}, Result),
 
-    beamtalk_test_class:stop_graceful(ChildClass).
+    beamtalk_test_class:stop(ChildClass).
 
 %% Test continue_to_superclass when class has no module and no superclass (root)
 test_continue_to_superclass_root() ->
@@ -490,9 +490,9 @@ test_continue_to_superclass_root() ->
     Result = beamtalk_dispatch:lookup(anyMethod, [], Self, State, 'RootOnlyClass'),
     ?assertMatch({error, #beamtalk_error{kind = does_not_understand}}, Result),
 
-    beamtalk_test_class:stop_graceful(RootClass).
+    beamtalk_test_class:stop(RootClass).
 
-%% Test that lookup on a dead class process returns class_not_found (not a crash).
+%% Test that lookup on a removed class returns class_not_found (not a crash).
 test_dead_class_process() ->
     ok = beamtalk_test_class:ensure_counter_loaded(),
 
@@ -503,7 +503,7 @@ test_dead_class_process() ->
         instance_methods => #{tmpMethod => #{block => TmpMethod, arity => 0}},
         instance_variables => []
     }),
-    beamtalk_test_class:stop_graceful(TmpClass),
+    beamtalk_test_class:stop(TmpClass),
 
     %% Lookup on dead class should not crash — returns class_not_found error
     State = #{'$beamtalk_class' => 'TmpDeadClass'},
@@ -536,7 +536,7 @@ test_lookup_missing_superclass_in_chain() ->
     Result = beamtalk_dispatch:lookup(nonExistentMethod, [], Self, State, 'OrphanChild'),
     ?assertMatch({error, #beamtalk_error{}}, Result),
 
-    beamtalk_test_class:stop_graceful(ChildClass).
+    beamtalk_test_class:stop(ChildClass).
 
 %%% ============================================================================
 %%% Uncovered path tests
@@ -629,7 +629,7 @@ test_depth_limit_exceeded() ->
         %% Depth exceeded → does_not_understand (depth guard fires before "not found at root")
         ?assertMatch({error, #beamtalk_error{kind = does_not_understand}}, Result)
     after
-        lists:foreach(fun beamtalk_test_class:stop_graceful/1, Classes)
+        lists:foreach(fun beamtalk_test_class:stop/1, Classes)
     end.
 
 %% Test that when a class's module exists but does not export dispatch/4,
@@ -662,7 +662,7 @@ test_module_without_dispatch() ->
         Result = beamtalk_dispatch:lookup(stubMethod, [], Self, State, 'NoDispatchStubClass'),
         ?assertMatch({error, #beamtalk_error{kind = does_not_understand}}, Result)
     after
-        beamtalk_test_class:stop_graceful(Class),
+        beamtalk_test_class:stop(Class),
         beamtalk_test_module:unload(bt_test_no_dispatch_stub)
     end.
 
@@ -702,7 +702,7 @@ test_dispatch_throws_wrapped() ->
         Result = beamtalk_dispatch:lookup(throwMethod, [], Self, State, 'ThrowingDispatchClass'),
         ?assertBtErrorTuple(_, _, _, Result)
     after
-        beamtalk_test_class:stop_graceful(Class),
+        beamtalk_test_class:stop(Class),
         beamtalk_test_module:unload(bt_test_dispatch_throws_stub)
     end.
 
@@ -758,7 +758,7 @@ test_actor_instance_bypass_throwing_module() ->
         ),
         ?assertBtErrorTuple(_, _, _, Result)
     after
-        beamtalk_test_class:stop_graceful(Class),
+        beamtalk_test_class:stop(Class),
         beamtalk_test_module:unload(bt_test_actor_dispatch_throws_stub)
     end.
 
@@ -822,13 +822,12 @@ test_responds_to_deep_chain() ->
     %% A method that doesn't exist anywhere
     ?assertNot(beamtalk_dispatch:responds_to(totallyFakeDeepMethod, 'Counter')).
 
-%% continue_to_superclass path when the superclass is registered
-%% in metadata but its class process is not in the registry. The walk
+%% continue_to_superclass path when no class has the superclass's name. The walk
 %% should surface class_not_found rather than crash.
 test_continue_to_superclass_missing_registry() ->
     %% Leaf class has a module without dispatch/4, superclass points to a
     %% name that is NOT registered. invoke_method → continue_to_superclass
-    %% → whereis_class/1 returns undefined → class_not_found error.
+    %% → there is no row → class_not_found error.
     Forms = [
         {attribute, 1, module, bt_test_nodisp_leaf},
         {attribute, 2, export, [{hello, 0}]},
@@ -850,7 +849,7 @@ test_continue_to_superclass_missing_registry() ->
         Result = beamtalk_dispatch:lookup(stubMethod, [], Self, State, 'NoDispLeafClass'),
         ?assertMatch({error, #beamtalk_error{kind = class_not_found}}, Result)
     after
-        beamtalk_test_class:stop_graceful(Class),
+        beamtalk_test_class:stop(Class),
         beamtalk_test_module:unload(bt_test_nodisp_leaf)
     end.
 
@@ -907,12 +906,12 @@ test_invoke_method_module_undefined_continues() ->
         ?assertMatch({reply, parent_result, _}, Result)
     after
         (try
-            beamtalk_test_class:stop_graceful(ChildClass)
+            beamtalk_test_class:stop(ChildClass)
         catch
             _:_ -> ok
         end),
         (try
-            beamtalk_test_class:stop_graceful(ParentClass)
+            beamtalk_test_class:stop(ParentClass)
         catch
             _:_ -> ok
         end),
@@ -1014,7 +1013,7 @@ test_compiled_dispatch_returns_error_tuple() ->
         ?assertBtErrorTuple(does_not_understand, _, _, Result),
         ?assertEqual(2, tuple_size(Result))
     after
-        beamtalk_test_class:stop_graceful(Class),
+        beamtalk_test_class:stop(Class),
         beamtalk_test_module:unload(bt_test_dispatch_err_stub)
     end.
 
@@ -1035,7 +1034,7 @@ test_super_no_superclass() ->
         Result = beamtalk_dispatch:super(localOnly, [], Self, State, 'RootTestClass'),
         ?assertMatch({error, #beamtalk_error{kind = does_not_understand}}, Result)
     after
-        beamtalk_test_class:stop_graceful(Class)
+        beamtalk_test_class:stop(Class)
     end.
 
 %%% ============================================================================
@@ -1232,18 +1231,7 @@ bt3482_default_dispatch_clause(ClassName) ->
 
 bt3482_teardown_chain(#{names := Names, mods := Mods}) ->
     lists:foreach(
-        fun(ClassName) ->
-            case beamtalk_class_registry:whereis_class(ClassName) of
-                undefined ->
-                    ok;
-                Pid ->
-                    (try
-                        gen_server:stop(Pid)
-                    catch
-                        _:_ -> ok
-                    end)
-            end
-        end,
+        fun beamtalk_test_class:stop/1,
         Names
     ),
     lists:foreach(
@@ -1363,10 +1351,9 @@ test_hot_patch_invalidates_cached_owner() ->
             beamtalk_dispatch:lookup(bt3482DeepMethod, [], Self, State, Leaf)
         ),
         [{_, _, {owner, Base, _}}] = derived_row({defining_method, Leaf, bt3482DeepMethod}),
-        MidPid = beamtalk_class_registry:whereis_class(Mid),
-        ?assertNotEqual(undefined, MidPid),
+        ?assert(beamtalk_class_registry:class_exists(Mid)),
         ok = beamtalk_test_class_row:install_instance_fun(
-            MidPid, bt3482DeepMethod, fun(_S, [], St) -> {reply, patched, St} end
+            Mid, bt3482DeepMethod, fun(_S, [], St) -> {reply, patched, St} end
         ),
         ?assertEqual(
             [],
@@ -1452,8 +1439,8 @@ test_cached_and_walked_agree_through_skips() ->
             Cold, beamtalk_dispatch:lookup(bt3482DeepMethod, [], Self, State, 'DifSkipLeaf')
         )
     after
-        defmethod_stop_quietly('DifSkipLeaf'),
-        defmethod_stop_quietly('DifSkipMid'),
+        beamtalk_test_class:stop('DifSkipLeaf'),
+        beamtalk_test_class:stop('DifSkipMid'),
         bt3482_teardown_chain(BaseChain)
     end.
 
@@ -1521,20 +1508,8 @@ test_reparent_invalidates_cached_owner() ->
             beamtalk_dispatch:lookup(bt3482DeepMethod, [], Self, State, Leaf)
         )
     after
-        defmethod_stop_quietly('DifOrphanParent'),
+        beamtalk_test_class:stop('DifOrphanParent'),
         bt3482_teardown_chain(Chain)
-    end.
-
-defmethod_stop_quietly(ClassName) ->
-    case beamtalk_class_registry:whereis_class(ClassName) of
-        undefined ->
-            ok;
-        Pid ->
-            (try
-                gen_server:stop(Pid)
-            catch
-                _:_ -> ok
-            end)
     end.
 
 %% A `super` send warms the entry keyed by the class the walk starts at —

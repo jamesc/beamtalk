@@ -115,7 +115,7 @@ Called via FFI from `ReactiveSubprocess open:args:notify:` (the `native:` facade
 has no class-side `self delegate`). Validates arguments and spawns the child
 under `beamtalk_reactive_subprocess_sup` (supervisor-isolated), so a bad
 argument raises a structured `type_error` and a spawn failure surfaces as
-`Result error:` — neither crashes the calling class process. Returns
+`Result error:` — neither crashes the caller. Returns
 `Result ok: proc` on success.
 """.
 -spec open(term(), term(), term()) -> beamtalk_result:t().

@@ -1372,7 +1372,7 @@ build_revert_sites(Entry) ->
 -spec class_names_by_source_file() -> #{binary() => binary()}.
 class_names_by_source_file() ->
     lists:foldl(
-        fun({Name, ModuleName, _Pid}, Acc) ->
+        fun({Name, ModuleName}, Acc) ->
             case beamtalk_reflection:source_file_from_module(ModuleName) of
                 nil ->
                     Acc;

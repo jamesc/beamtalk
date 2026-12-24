@@ -47,7 +47,7 @@
 //! (removed with class variables, ADR 0153): there is no stored/returned rule
 //! (ADR 0137: the lint sees only blocks passed directly to `Timer`, another
 //! actor or a class method); a send to the actor's *own* class's class-side
-//! method that runs in the class process is abroad (the class process is not
+//! method that runs in the class's constructor owner is abroad (that is not
 //! the actor process), like any other; and there is no transitive write
 //! analysis (a `self` send from an away block messages home, where its writes
 //! are kept — only direct field writes raise). Field reads, writes and
@@ -334,7 +334,7 @@ enum AbroadShape {
     /// A send to statically another actor: runs the block in that actor's
     /// process.
     Actor { selector: String },
-    /// A class-side send that runs in the target class's process.
+    /// A class-side send that runs in the target class's constructor owner.
     ClassMethod { target: String, selector: String },
 }
 
@@ -537,10 +537,10 @@ impl ClassCtx<'_> {
         }
     }
 
-    /// Shape C: a class-side send that runs in the target class's process.
+    /// Shape C: a class-side send that runs in the target class's constructor owner.
     /// The target is any user-defined class whose method does not run in the
     /// caller — the actor's own class included: such a method runs in the
-    /// class process, away from an instance method's actor process — reached
+    /// constructor owner, away from an instance method's actor process — reached
     /// as a class reference or through `self class` / `super class`. A
     /// stdlib class is stateless and its blocks run at home (`Result tryDo:`,
     /// `Array`, ...; `Timer` and `Parallel` are Shape A, not this shape).
@@ -1687,8 +1687,8 @@ Actor subclass: Counter
 
     // ---- Shape C: a class method that runs in the caller -------------------
     //
-    // ADR 0153: classes declare no class variables, so no class method runs in
-    // a class process of its own for this lint to flag; a block passed to one
+    // ADR 0153: classes declare no class variables, so no class method but a
+    // constructor leaves the caller for this lint to flag; a block passed to one
     // stays in the caller.
 
     /// `body` appended to `Counter`, linted against this module's hierarchy

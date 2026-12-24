@@ -81,7 +81,7 @@ grow_world(From, To) ->
     [define_value("BenchV" ++ integer_to_list(I)) || I <- lists:seq(From + 1, To)],
     ok.
 
-loaded_classes() -> length(beamtalk_runtime_api:all_classes()).
+loaded_classes() -> length(beamtalk_runtime_api:all_class_names()).
 
 spawn_actors(Class, N) ->
     [eval(Class ++ " spawn") || _ <- lists:seq(1, N)].

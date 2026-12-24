@@ -50,11 +50,11 @@ plain_constructor_test_() ->
 %%====================================================================
 
 runtime_fun_flips_verdict() ->
-    with_class(fun(Pid) ->
+    with_class(fun() ->
         ?assertEqual({plain, ?CLASS}, beamtalk_class_instantiation:plain_constructor(?CLASS)),
         ?assertEqual(1, new_calls(fun() -> self_new([]) end)),
         ?assertEqual(1, new_calls(fun() -> self_new([]) end)),
-        ok = beamtalk_test_class_row:install_class_fun(Pid, new, fun(_Self) -> installed end),
+        ok = beamtalk_test_class_row:install_class_fun(?CLASS, new, fun(_Self) -> installed end),
         ?assertEqual(slow, beamtalk_class_instantiation:plain_constructor(?CLASS)),
         %% Same object, slow path: still one `new/0` call, no throwaway instance.
         ?assertEqual(1, new_calls(fun() -> self_new([]) end)),
@@ -65,7 +65,7 @@ runtime_fun_flips_verdict() ->
     end).
 
 hot_reload_is_seen() ->
-    with_class(fun(_Pid) ->
+    with_class(fun() ->
         ?assertMatch(#{a := 1}, self_new([])),
         ?assertMatch(#{a := 1}, self_new([])),
         %% Reload with a different default.
@@ -82,11 +82,11 @@ hot_reload_is_seen() ->
     end).
 
 removal_raises() ->
-    Pid = register_class(?CLASS, 'Object'),
+    ok = register_class(?CLASS, 'Object'),
     load_fixture(#{a => 1}, true),
     ?assertMatch(#{a := 1}, self_new([])),
     ?assertMatch(#{a := 1}, self_new([])),
-    gen_server:stop(Pid, normal, 5000),
+    beamtalk_test_class:stop(?CLASS),
     ?assertEqual(slow, beamtalk_class_instantiation:plain_constructor(?CLASS)),
     ?assertError(
         #{error := #beamtalk_error{kind = internal_error}},
@@ -96,9 +96,9 @@ removal_raises() ->
 
 ancestor_user_new_flips_verdict() ->
     Parent = 'PlainCtorFxParent',
-    ParentPid = register_class(Parent, 'Object'),
+    ok = register_class(Parent, 'Object'),
     try
-        with_class(Parent, fun(_Pid) ->
+        with_class(Parent, fun() ->
             ?assertEqual({plain, ?CLASS}, beamtalk_class_instantiation:plain_constructor(?CLASS)),
             ok = beamtalk_test_class_row:put_facts(Parent, #{defines_user_class_new0 => true}),
             ?assertEqual(slow, beamtalk_class_instantiation:plain_constructor(?CLASS)),
@@ -106,11 +106,11 @@ ancestor_user_new_flips_verdict() ->
             ?assertEqual({plain, ?CLASS}, beamtalk_class_instantiation:plain_constructor(?CLASS))
         end)
     after
-        gen_server:stop(ParentPid, normal, 5000)
+        beamtalk_test_class:stop(Parent)
     end.
 
 init_arg_errors_unchanged() ->
-    with_class(fun(Pid) ->
+    with_class(fun() ->
         Bad = #{nope => 1},
         Check = fun() ->
             ?assertError(
@@ -131,14 +131,14 @@ init_arg_errors_unchanged() ->
         ?assertEqual({plain, ?CLASS}, beamtalk_class_instantiation:plain_constructor(?CLASS)),
         Check(),
         %% The same errors once the class is on the slow path.
-        ok = beamtalk_test_class_row:install_class_fun(Pid, new, fun(_Self) -> installed end),
+        ok = beamtalk_test_class_row:install_class_fun(?CLASS, new, fun(_Self) -> installed end),
         ?assertEqual(slow, beamtalk_class_instantiation:plain_constructor(?CLASS)),
         Check()
     end).
 
 abstract_unchanged() ->
     Name = 'PlainCtorFxAbstract',
-    {ok, Pid} = beamtalk_class_builder:register(#{
+    {ok, Name} = beamtalk_class_builder:register(#{
         className => Name,
         superclassRef => 'Object',
         fieldSpecs => #{},
@@ -155,17 +155,17 @@ abstract_unchanged() ->
         Check(),
         Check()
     after
-        gen_server:stop(Pid, normal, 5000)
+        beamtalk_test_class:stop(Name)
     end.
 
 unregistered_not_cached() ->
     Name = 'PlainCtorFxLater',
     ?assertEqual(slow, beamtalk_class_instantiation:plain_constructor(Name)),
-    Pid = register_class(Name, 'Object'),
+    ok = register_class(Name, 'Object'),
     try
         ?assertEqual({plain, Name}, beamtalk_class_instantiation:plain_constructor(Name))
     after
-        gen_server:stop(Pid, normal, 5000)
+        beamtalk_test_class:stop(Name)
     end.
 
 %%====================================================================
@@ -173,33 +173,30 @@ unregistered_not_cached() ->
 %%====================================================================
 
 with_class(Fun) ->
-    with_class(?CLASS, fun(Pid) -> Fun(Pid) end, 'Object').
+    with_class(?CLASS, Fun, 'Object').
 
 with_class(Parent, Fun) ->
     with_class(?CLASS, Fun, Parent).
 
 with_class(Class, Fun, Parent) ->
-    Pid = register_class(Class, Parent),
+    ok = register_class(Class, Parent),
     load_fixture(#{a => 1}, true),
     try
-        Fun(Pid)
+        Fun()
     after
-        gen_server:stop(Pid, normal, 5000),
+        beamtalk_test_class:stop(Class),
         purge_fixture()
     end.
 
 register_class(Class, Parent) ->
-    case beamtalk_class_registry:whereis_class(Class) of
-        undefined -> ok;
-        Existing -> gen_server:stop(Existing, normal, 5000)
-    end,
-    {ok, Pid} = beamtalk_class_builder:register(#{
+    beamtalk_test_class:stop(Class),
+    {ok, Class} = beamtalk_class_builder:register(#{
         className => Class,
         superclassRef => Parent,
         fieldSpecs => #{a => 1},
         methodSpecs => #{}
     }),
-    Pid.
+    ok.
 
 self_new(Args) ->
     Module = beamtalk_class_instantiation:resolve_module_or_raise(?CLASS, new),

@@ -416,8 +416,7 @@ edit, where nothing else can change them, and the edit runs as `Fun(Payload)`.
 Every class and selector rename, and the revert of each, finds its rewrite
 sites so (BT-5798, BT-5824): a class that gains a reference while a rename
 waits in the queue is rewritten too, and an edit that lands while a revert
-waits is seen by its drift check. An edit of the caller's own class process is
-refused before `Fun` runs.
+waits is seen by its drift check.
 """.
 -spec edit_discovered_module_classes(
     fun(() -> {[binary() | atom()], P}), fun((P) -> T), fun((#beamtalk_error{}) -> T)
@@ -426,10 +425,7 @@ edit_discovered_module_classes(Discover, Fun, OnBusy) ->
     run_edit(
         [],
         fun() ->
-            {ClassNames, Payload} = Discover(),
-            ok = beamtalk_workspace_install_job:refuse_own_class(
-                lists:usort(lists:flatmap(fun module_class_keys/1, ClassNames))
-            ),
+            {_ClassNames, Payload} = Discover(),
             Fun(Payload)
         end,
         OnBusy
@@ -1114,9 +1110,9 @@ protocol_sources_of(#{protocols := Names, module_name := Module}, Source, Path) 
     [File#{name => Name, source => Source} || Name <- Names].
 
 -doc """
-The protocols and type aliases of the project, each as what it is and its text. An alias
-is in no loaded module, so the compiler reads those from the project's files. For
-`renameTo:`, which cannot change them (BT-6990).
+The protocols and type aliases of the workspace, each as what it is and its text. An alias
+is in no loaded module: the compiler reads those of the project from its files, and keeps
+those typed at a prompt. For `renameTo:`, which cannot change them (BT-6990), and its undo.
 """.
 -spec project_declarations() -> {ok, [{binary(), binary()}]} | {error, atom(), binary()}.
 project_declarations() ->
@@ -1125,6 +1121,11 @@ project_declarations() ->
      || #{name := Name, package := undefined, source := Source} <-
             beamtalk_workspace_meta:all_protocol_sources()
     ],
+    Typed = [
+        {<<"a type typed at the prompt">>, Line}
+     || Line <- lists:sort(beamtalk_compiler_server:get_aliases())
+    ],
+    InMemory = Protocols ++ Typed,
     maybe
         {ok, Root} ?= beamtalk_repl_paths:project_root(),
         {ok, Rows} ?= beamtalk_compiler:project_alias_declarations(Root),
@@ -1132,9 +1133,9 @@ project_declarations() ->
             {<<"type ", Name/binary>>, beamtalk_repl_state:alias_declaration(Name, Row)}
          || #{name := Name, expansion := _} = Row <- Rows
         ],
-        {ok, Protocols ++ Aliases}
+        {ok, InMemory ++ Aliases}
     else
-        {error, _NoProject} -> {ok, Protocols};
+        {error, _NoProject} -> {ok, InMemory};
         {error, _, _} = Error -> Error
     end.
 

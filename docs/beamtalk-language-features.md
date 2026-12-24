@@ -2173,7 +2173,7 @@ A raised FFI `error:` is catchable as `Error`: `TypeError` for `badarg`, `Runtim
 
 **Re-raising unchanged: `pass` vs `signal` (BT-4057).** `e signal` on a caught exception raises a fresh `error` with a new stacktrace, so a caught `ExitError` or `ThrowError` comes back out as an error. `e pass` re-raises with the original Erlang class (`error`, `exit` or `throw`), reason and call sites, so an outer handler (or the process) sees the original failure: `exit: #normal` still ends the process normally. It re-raises the stacktrace captured when the exception was caught, with each frame's argument values reduced to its arity, as `e stackTrace` shows them. On an exception that was never caught (`Exception new pass`), `pass` behaves like `signal`.
 
-**Where a class-side signal raises (BT-4115, BT-4270).** `Error signal: m`, `MyError signal`, `Error signal: m reason: r` and `Exception signalKind:class:selector:hint:` sent to a class *literal* raise in the calling process: when the compiler sees that the class method resolves to one of `Exception`'s class-side signal primitives, which need nothing from the class but its name, the call site raises through the primitive directly instead of going through the class's process. The exception is the same as a dynamic send (`cls signal: m`) raises. The shortcut is checked at run time, with the same static call key as other static class sends ([ADR 0142](ADR/0142-class-process-owns-only-class-state.md) §2, BT-4316): it is taken only while the send still resolves to `Exception`'s compiled primitive. A `class signal:` override (in a subclass, or added later by hot reload) or a runtime class-method fun that replaces it takes the ordinary class send instead, so the override runs, also from call sites compiled before it. An override on an *ancestor* of the receiving class counts as that ancestor's method, so it takes the ordinary class send too, and runs with the receiving class as `self` (BT-4307). `e stackTrace` builds its `StackFrame` objects each time it is read, not when the exception is caught, so class names are resolved at read time.
+**Where a class-side signal raises (BT-4115, BT-4270).** `Error signal: m`, `MyError signal`, `Error signal: m reason: r` and `Exception signalKind:class:selector:hint:` sent to a class *literal* raise in the calling process: when the compiler sees that the class method resolves to one of `Exception`'s class-side signal primitives, which need nothing from the class but its name, the call site raises through the primitive directly, without a class send. The exception is the same as a dynamic send (`cls signal: m`) raises. The shortcut is checked at run time, with the same static call key as other static class sends ([ADR 0142](ADR/0142-class-process-owns-only-class-state.md) §2, BT-4316): it is taken only while the send still resolves to `Exception`'s compiled primitive. A `class signal:` override (in a subclass, or added later by hot reload) or a runtime class-method fun that replaces it takes the ordinary class send instead, so the override runs, also from call sites compiled before it. An override on an *ancestor* of the receiving class counts as that ancestor's method, so it takes the ordinary class send too, and runs with the receiving class as `self` (BT-4307). `e stackTrace` builds its `StackFrame` objects each time it is read, not when the exception is caught, so class names are resolved at read time.
 
 <!-- btskip: does not run as written: shutdown -->
 ```beamtalk
@@ -2956,6 +2956,8 @@ typed Actor subclass: BankAccount
 ```
 
 `@expect type` suppresses all type-related warnings on the next expression, including type mismatches, does-not-understand hints, and Dynamic inference warnings. `@expect all` also works as a broader suppression.
+
+A directive that matches nothing is reported as stale. The exception is a file checked without the types of Erlang functions, as `lint`, `check` and `build` check a `.bt` file outside any package: there a `type`, `dnu` or `all` directive (and the other categories that rest on inferred types) is never called stale, because the finding it suppresses may need those types. Likewise a directive that lists several categories is stale only when every one of them was checked: `build` does not judge `@expect dead_assignment, dnu` around a block, since only `lint` looks for that dead assignment.
 
 A directive is not an expression. Write it on a line of its own, before the expression it applies to: `@expect type nil` on one line, or `x := @expect type`, is a compile error.
 
@@ -4409,6 +4411,8 @@ items sort: [:a :b | a < b]
 | `xs collect: [:x \| [t := t + x]]` | `` `t` is assigned in a block answered by the block of a collection operation `` |
 | `b ensure: [t := 9]` (`b` a block value) | `` `t` is assigned in a block of an `ensure:` whose blocks are not all written in place, which the compiler runs as a closure and does not thread it through `` |
 
+A message with two blocks (`ifTrue:ifFalse:`, `ifFalse:ifTrue:`, `ifNil:ifNotNil:`, `ifNotNil:ifNil:`, `do:separatedBy:`) needs only the block that assigns the local written in place. The other one may be any expression that answers a block: `c ifTrue: [t := 1] ifFalse: b` and `c ifTrue: [t := 1] ifFalse: (self handlerFor: x)` keep the write. The expression is evaluated once, after the receiver and before a block runs, as in any other send, and what is not a block, or takes another number of arguments, raises the usual error (BT-7062). A literal block that assigns a local and takes the wrong number of arguments (`c ifTrue: [:p | t := 1] ifFalse: b`) is a compile error.
+
 An `on:do:` or `ensure:` threads a write only when its protected block and its handler or cleanup are both block literals: with a block value in either position (`b ensure: [t := 9]`, `[t := 9] ensure: c`) the compiler runs the literal block as a closure, so the write is the same error (BT-4430). Wrap the block value in a literal (`[b value] ensure: [t := 9]`); a `^` in such a block still returns from the method. This is the language rule, not a gap ([ADR 0133](ADR/0133-scope-of-captured-variable-mutation-in-blocks.md), amendment BT-4430): `on:do:` and `ensure:` are in place only when both operands are block literals. An actor field write in such a block is fine (`b ensure: [self.n := 9]`): it writes the actor's live state. A stored block is an error however it is used later, a `value` send included; so is a self-send to a `sealed` method of an actor's own class, which ADR 0131 §6 (BT-3755) exempted and ADR 0133 retires, and so is a collection message (`do:`, `inject:into:`, ...) an actor sends to `self` or `super` inside its own method, which is a message to its own method rather than the inlined collection loop (BT-3918). A class method is said to run in another process when its selector is process-bound; a block passed to one that runs in the caller is reported like a block passed to any other method ([ADR 0142](ADR/0142-class-process-owns-only-class-state.md)). A block literal that assigns a captured local and is passed as an Erlang FFI argument (`Erlang lists foreach: [:e \| t := t + e] with: xs`) is the same compile error (BT-3917): Erlang calls it as a plain fun and the write would be dropped. Return the value from the block and use the call's result instead (ADR 0041 §Erlang Interop Boundary); a block that only reads captured variables is fine. The same holds for value-type object state: a block that assigns `self.field` in a value-type method and escapes is the same compile error, reported at the assignment as `self.field` (BT-3922; a `Value` subclass reports `Cannot assign to slot` instead, since value types are immutable). An actor field write in an escaping block is legal: the block writes the live state at home (ADR 0137). Reading captured variables and `^` inside an escaping block are unaffected, and so are writes to the block's own parameters and locals.
 
 **An actor block that reads a field may escape** (ADR 0137; this retires the BT-3952 restriction of ADR 0133's amendment). In an actor instance method a block reads the actor's fields as they are when it runs, not when it was made; see [Actor Blocks See Live State](#actor-blocks-see-live-state). The local-threading rows listed in `validators/local_threading/` remain until BT-3913 lowers them.
@@ -4874,7 +4878,7 @@ Non-local return (`^`) *does* cross the boundary: the signal is relayed back and
 
 For state shared between callers, use an Actor, `AtomicCounter`, `Ets` or `PersistentTerm`; see [A class has no state](#a-class-has-no-state-adr-0153).
 
-**Hot-patching and direct calls.** A literal send of a class method the class itself defines compiles to a *guarded* direct call: it reads one `persistent_term` key for that call target, holding the class reference the method receives, which the runtime installs only while the class's direct-call flag holds (`beamtalk_class_shadow_flags:direct_call_ok/2`, which a runtime class-method fun on the class turns off: the fun, not the compiled method, answers), a dynamic send would run that same compiled method in the caller, the method is still exported and the class process is alive; otherwise it falls back to the ordinary class send, which answers what a dynamic send answers. An inherited method sent to a literal receiver takes the dynamic path, which also runs in the caller, so no call site names a superclass module. Reloading a class, re-parenting it, `removeSelector:`, a runtime class-method fun or the class process going down all erase the flag and those keys, so code compiled earlier follows the change without being recompiled. A reload erases them while the old code is still current, so a static send of a method the reload dropped answers what a dynamic send answers, never `undef`. The key also names the class, so after `renameTo:` (or when a removed class's module name is reused) a call site that still names the old class does not reach the new one. A descendant's flag is erased just after an ancestor's change is written, so for a moment a descendant's static send can still run in the caller: the same window a reload has for its own new code.
+**Hot-patching and direct calls.** A literal send of a class method the class itself defines compiles to a *guarded* direct call: it reads one `persistent_term` key for that call target, holding the class reference the method receives, which the runtime installs only while the class's direct-call flag holds (`beamtalk_class_shadow_flags:direct_call_ok/2`, which a runtime class-method fun on the class turns off: the fun, not the compiled method, answers), a dynamic send would run that same compiled method in the caller and the method is still exported; otherwise it falls back to the ordinary class send, which answers what a dynamic send answers. An inherited method sent to a literal receiver takes the dynamic path, which also runs in the caller, so no call site names a superclass module. Reloading a class, re-parenting it, `removeSelector:`, a runtime class-method fun or the removal of the class all erase the flag and those keys, so code compiled earlier follows the change without being recompiled. A reload erases them while the old code is still current, so a static send of a method the reload dropped answers what a dynamic send answers, never `undef`. The key also names the class, so after `renameTo:` (or when a removed class's module name is reused) a call site that still names the old class does not reach the new one. A descendant's flag is erased just after an ancestor's change is written, so for a moment a descendant's static send can still run in the caller: the same window a reload has for its own new code.
 
 The `new`/`new:` direct-construction verdicts of `Value` classes are still baked into each compiled module. If a class gains a class-side `new:`, the runtime logs a warning naming every subclass that still builds `new:` directly and so bypasses the new override (BT-4126). Recompile the code the warning names. A release upgrade recompiles everything, so this only affects targeted hot-patches.
 
@@ -4884,7 +4888,7 @@ The `new`/`new:` direct-construction verdicts of `Value` classes are still baked
 |---|---|
 | `abi_mismatch` | The loader refuses a compiled class module built for a different runtime ABI (every module compiled before ADR 0153 included): recompile. See below. |
 
-**Class-module ABI.** Every compiled class module records the runtime ABI it was built for as `module_abi` (currently `6`) in `__beamtalk_meta/0`. The loader (class registration, hot reload, and the release upgrade preflight) refuses a module whose `module_abi` is missing or differs from the running runtime's, with a structured `abi_mismatch` error that names the module and says to recompile. Every module compiled before ADR 0153 declares no `module_abi` (it declared `class_var_abi` instead) and is refused this way, not with an `undef` from a deleted runtime module. This gate is the backstop behind the build stamp: a normal build is invalidated when `BEAMTALK_VERSION` changes, so a stale BEAM rarely reaches it. Hot upgrades across a release that changed the ABI are not supported: recompile every package and restart the node. The loader checks a module when it is loaded, not the ones that already run.
+**Class-module ABI.** Every compiled class module records the runtime ABI it was built for as `module_abi` (currently `7`) in `__beamtalk_meta/0`. The loader (class registration, hot reload, and the release upgrade preflight) refuses a module whose `module_abi` is missing or differs from the running runtime's, with a structured `abi_mismatch` error that names the module and says to recompile. Every module compiled before ADR 0153 declares no `module_abi` (it declared `class_var_abi` instead) and is refused this way, not with an `undef` from a deleted runtime module. This gate is the backstop behind the build stamp: a normal build is invalidated when `BEAMTALK_VERSION` changes, so a stale BEAM rarely reaches it. Hot upgrades across a release that changed the ABI are not supported: recompile every package (`beamtalk clean --all`, then `beamtalk build`) and restart the node. A refused load leaves the class's current code and its actors as they are, and a send to a class that never loaded names the refusal. The loader checks a module when it is loaded, not the ones that already run.
 
 ### Actor-to-Actor Coordination
 
@@ -5387,7 +5391,7 @@ http := (ServerSupervisor spawnWith: cfg as: #http_server) unwrap
 
 Names are atoms: take them from a bounded, statically known set ([ADR 0079](ADR/0079-named-actor-registration.md)), never from runtime data.
 
-- **Starts run in the caller and are unlinked.** All of these start the tree in the calling process — never in the class's process — and then unlink it, like `Actor spawn`: a supervisor that exhausts its restart intensity dies alone, without taking its caller or its class down. Configuration may therefore send to its own class while the tree starts, also when one of that class's own class methods makes the start (`class make => self spawnWith: …`). The exception is a start inside a class-side `startLink` or `startLink:`, which runs in the class's constructor owner: configuration must not send `new`, `new:`, `startLink` or `startLink:` to the class then, because the owner is busy with the start. To tie a supervisor's lifetime to something, nest it (below) or `stop` it.
+- **Starts run in the caller and are unlinked.** All of these start the tree in the calling process and then unlink it, like `Actor spawn`: a supervisor that exhausts its restart intensity dies alone, without taking its caller down. Configuration may therefore send to its own class while the tree starts, also when one of that class's own class methods makes the start (`class make => self spawnWith: …`). The exception is a start inside a class-side `startLink` or `startLink:`, which runs in the class's constructor owner: configuration must not send `new`, `new:`, `startLink` or `startLink:` to the class then, because the owner is busy with the start. To tie a supervisor's lifetime to something, nest it (below) or `stop` it.
 - **`initialize` runs once per top-level start** (each `supervise` that started the instance, each spawn), in the caller; never for a nested instance or an OTP restart.
 - **Discoverable.** `Node current supervisors` and `Node current processes` list an anonymous top-level instance while it runs and drop it after `stop`.
 
@@ -6791,9 +6795,7 @@ for an edit of a new class that a filter picked without the class itself.
 A flush and an edit never run at the same time. An edit sent while a flush is running
 waits, and the next flush writes it; a flush waits for the edits sent before it. That is
 short: 200 changed methods in 50 files take about 60 ms, and each renamed class adds
-about 57 ms or more, because it is compiled under its new path. An edit or a flush sent by
-a class process waits for at most 4.5 seconds and then raises an error that the workspace
-is busy, with nothing changed or written; send it again.
+about 57 ms or more, because it is compiled under its new path.
 
 Edits made to a class from `newClass:at:` before its first flush are written with
 it: the file gets the class as you last left it.
@@ -6817,8 +6819,8 @@ Workspace changes flushKinds: #(#agent, #'new-class')  // both filters AND toget
 => "Counter>>increment"
 // ... another editor (or `git pull`) modifies examples/getting-started/src/counter.bt on disk ...
 > Workspace flush
-=> _   // FlushResult with #conflicts: [#{#file => "examples/getting-started/src/counter.bt",
-       //                                  #reason => "external_edit", ...}]
+=> _   // FlushResult with conflicts: #(#{#file => "examples/getting-started/src/counter.bt",
+       //                                  #reason => "external_edit", ...})
        // The patch stays pending; memory is still ahead of disk.
 ```
 
@@ -7008,12 +7010,8 @@ returned instead of the receiver.
 
 > **Process semantics note.** Like every `Behaviour` tower primitive,
 > `removeSelector:ifAbsent:` runs in the *caller's* process (the Class →
-> Behaviour chain-walk fallthrough), not the receiver class's gen_server. The
-> `absentBlock` messaging the receiver class back is an ordinary cross-process
-> send — no `dispatch_error` restriction applies here (unlike a block argument
-> received by a locally-defined class method of a class that keeps its class
-> process; see
-> [Passing Blocks Through Class Methods](#passing-blocks-through-class-methods)).
+> Behaviour chain-walk fallthrough), and so does the `absentBlock`; see
+> [Passing Blocks Through Class Methods](#passing-blocks-through-class-methods).
 
 **`removeSelector:` needs the class's recorded source.** On a stdlib class (or
 any class with no recorded source) it raises `runtime_error` ("Class source not
@@ -7884,8 +7882,8 @@ continue their current message; the next dispatch uses the new code.
 
 #### `removeFromSystem` — removing a whole class (BT-785, ADR 0113)
 
-`removeFromSystem` tears a class down entirely: stops its live actors, stops
-the class gen_server, purges the BEAM module, and purges every derived
+`removeFromSystem` tears a class down entirely: stops its live actors and
+what its constructors made, purges the BEAM module, and purges every derived
 registry (xref, protocol conformance, compiler cache, workspace
 source). It is a hard, unconditional refusal for stdlib classes and
 classes with subclasses — there is no in-memory-but-non-flushable
@@ -7906,7 +7904,13 @@ Counter removeFromSystem   // => nil  // Counter class removed; refuses if Count
 Integer removeFromSystem   // => Error: cannot remove stdlib class
 ```
 
-A successful removal also logs a durable `kind: #'remove-class'` ChangeEntry
+A protocol is different: it is edited in its source file for now. `removeFromSystem`
+takes a protocol of your own out of the running system, and says which file still declares
+it. Nothing is recorded, so a flush doesn't touch the file, and edits of the protocol that
+weren't saved are dropped. `Workspace sync` loads the protocol again, and says so, for as
+long as the file declares it.
+
+A successful removal of a class also logs a durable `kind: #'remove-class'` ChangeEntry
 (ADR 0113 Phase 1) — the same audit-trail-is-unconditional rule every other
 in-memory mutation follows. Flushing that entry deletes the class's `.bt`
 file, which is why it needs its own confirmation gesture — see
@@ -7967,8 +7971,15 @@ Counter class renameSelector: #ofSize: to: #withCapacity:
 ```
 
 Classes and protocols of the standard library can't be removed, renamed or moved.
-`renameTo:` and `moveClass:to:` take only a class: for a protocol of your own, change its
-source file and load it again.
+`renameTo:` and `moveClass:to:` take only a class. Protocols and `type` aliases of your own
+are renamed and moved in their source file for now: change it and load it again.
+
+A live rename changes classes only. When a protocol or a `type` alias uses the class,
+`renameTo:` is refused, and so is undoing a rename when one uses the new name; the error
+names them. That includes an alias typed at the prompt: type it again without the class first.
+Undoing a rename changes only what the rename changed. When other code has begun to use the
+new name since, the undo is refused and names that code: rename the class back instead,
+which changes it too, or take the class out of it first.
 
 A collision with an existing name is refused, loudly, the same way
 `removeFromSystem` refuses a name it can't act on:
@@ -8014,8 +8025,7 @@ concretely named.
 
 A protocol or a `type` alias that uses the class refuses the rename, and the error names
 it: a live rename changes classes only. Rename the class in the files then, for example
-with the editor's Rename Symbol, and run `Workspace sync`. An alias typed at the prompt
-is not checked.
+with the editor's Rename Symbol, and run `Workspace sync`.
 
 The reference positions come from the compiler's syntax tree, not from a text
 match, so the class's name inside a string literal, a `//` or `///` comment, or
@@ -10558,7 +10568,7 @@ anything                    // any diagnostic suppressed (discouraged — use a 
 (Erlang some_module) someCall   // suppresses both categories on this one expression
 ```
 
-**Combined form (BT-3387):** A single `@expect` can list more than one category, separated by commas, to suppress every listed category on the same following expression or declaration — useful when one expression genuinely triggers two independent diagnostics at once (e.g. an FFI call to an unknown module — outside the known-OTP list, the `beamtalk_*` modules, and the package's own dependency/native modules — whose return type is also inferred as `Dynamic`). The directive is only reported stale if *none* of its listed categories match a real diagnostic; if at least one does, the directive is satisfied even though another listed category turned out unnecessary.
+**Combined form (BT-3387):** A single `@expect` can list more than one category, separated by commas, to suppress every listed category on the same following expression or declaration — useful when one expression genuinely triggers two independent diagnostics at once (e.g. an FFI call to an unknown module — outside the known-OTP list, the `beamtalk_*` modules, and the package's own dependency/native modules — whose return type is also inferred as `Dynamic`). The directive is only reported stale if *none* of its listed categories match a real diagnostic and the run checked every one of them; if at least one does, the directive is satisfied even though another listed category turned out unnecessary.
 
 **Suppression categories:**
 

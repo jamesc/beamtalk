@@ -1670,8 +1670,7 @@ parity_assert(Proj) ->
         Path, State0, beamtalk_repl_compiler:build_class_indexes()
     ),
     %% The atom the live registry records for the loaded class.
-    RegistryPid = beamtalk_class_registry:whereis_class('HttpResponse'),
-    LiveModule = beamtalk_object_class:module_name(RegistryPid),
+    LiveModule = beamtalk_object_class:module_name('HttpResponse'),
     %% The atom the source-AST index derives — built the same way the CLI does
     %% (build.rs compute_relative_module → to_module_name), so this binary is
     %% byte-identical to the CLI-generated `.beam' module name.
@@ -2304,10 +2303,10 @@ teardown_project_class(Proj) ->
     %% The loaded `BtSection*Class` classes (and their xref rows) would otherwise
     %% outlive the test and show up as implementors in later modules (BT-4962).
     lists:foreach(
-        fun({Name, _Module, _Pid}) ->
+        fun({Name, _Module}) ->
             case atom_to_list(Name) of
                 "BtSection" ++ _ ->
-                    beamtalk_test_class:stop_graceful(Name),
+                    beamtalk_test_class:stop(Name),
                     ok = beamtalk_xref:purge_class(Name);
                 _ ->
                     ok
@@ -3008,12 +3007,12 @@ handle_term_unload_success_test() ->
         ),
         {ok, _} = beamtalk_repl_loader_reload:reload_class_file(Path),
         ClassAtom = binary_to_atom(ClassName, utf8),
-        ?assert(is_pid(beamtalk_runtime_api:whereis_class(ClassAtom))),
+        ?assert(beamtalk_runtime_api:class_exists(ClassAtom)),
         Result = beamtalk_repl_ops_load:handle_term(
             <<"unload">>, #{<<"module">> => ClassName}, undefined, SessionPid
         ),
         ?assertMatch({ok, _Message, <<>>, []}, Result),
-        ?assertEqual(undefined, beamtalk_runtime_api:whereis_class(ClassAtom))
+        ?assertNot(beamtalk_runtime_api:class_exists(ClassAtom))
     after
         gen_server:stop(SessionPid),
         rm_temp_dir(Dir)

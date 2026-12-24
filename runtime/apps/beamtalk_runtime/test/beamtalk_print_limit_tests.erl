@@ -66,9 +66,9 @@ print_limit_test_() ->
                 start_class('BtPlLeaf', #{'printString' => #{block => Print, arity => 0}})
             ]
         end,
-        fun(Pids) ->
+        fun(Classes) ->
             _ = persistent_term:erase(?MODULE),
-            [beamtalk_test_class:stop(Pid) || Pid <- Pids]
+            [beamtalk_test_class:stop(Class) || Class <- Classes]
         end,
         [
             {atom_to_list(Name), fun() -> assert_bounded(Wrap) end}
