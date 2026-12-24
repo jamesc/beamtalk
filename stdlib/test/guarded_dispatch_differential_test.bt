@@ -102,12 +102,6 @@ DispatchDifferentialCase subclass: GuardedDispatchDifferentialTest
       args: #(Erlang erlang binary_to_atom: path, #(#imports))
     (reply value at: 2) first at: 2
 
-  // A pid that has exited.
-  deadPid =>
-    pid := [nil] fork
-    50 timesRepeat: [pid isAlive ifTrue: [Timer sleep: 10]]
-    pid
-
   // === Typed sends that DNU, in methods so `@expect` can mark them ===
   typedUnknown: r :: GuardedDiffPoint =>
     @expect dnu
@@ -122,14 +116,9 @@ DispatchDifferentialCase subclass: GuardedDispatchDifferentialTest
     @expect dnu
     r noSuch: 1 selector: 2
 
-  // Selectors `Pid` does not understand, so the checker would flag the send.
-  typedPidWhenResolved: r :: Pid =>
+  typedPidUnknown: r :: Pid =>
     @expect dnu
-    r whenResolved: [:v | v]
-
-  typedPidWhenRejected: r :: Pid =>
-    @expect dnu
-    r whenRejected: [:e | e]
+    r noSuch: 1 selector: 2
 
   // === Open Value class: plain and keyword sends, inheritance, errors ===
   testOpenValueSends =>
@@ -471,15 +460,10 @@ DispatchDifferentialCase subclass: GuardedDispatchDifferentialTest
       dynamic: [:r | r printString]
       on: Pid current
     self
-      send: #pidSpecialSelector
-      typed: [:r | self typedPidWhenResolved: r]
-      dynamic: [:r | r whenResolved: [:v | v]]
-      on: self deadPid
-    self
-      send: #pidSpecialRejected
-      typed: [:r | self typedPidWhenRejected: r]
-      dynamic: [:r | r whenRejected: [:e | e]]
-      on: self deadPid
+      send: #pidUnknown
+      typed: [:r | self typedPidUnknown: r]
+      dynamic: [:r | r noSuch: 1 selector: 2]
+      on: Pid current
     self
       send: #reference
       typed: [:r :: Reference | r printString]

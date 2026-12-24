@@ -507,7 +507,7 @@ raise_unreachable(#beamtalk_object{class = Class}, Name, Mode) ->
     Hint = beamtalk_error:chars_to_binary(
         io_lib:format(
             "A block that accesses ~ts's state ran outside ~ts's own process (it was sent "
-            "to another actor, or a Timer, or run after the method returned). "
+            "to another actor or a Timer, or run after the method returned). "
             "A block can read ~ts's fields anywhere, as the values they had when the block "
             "was made, but can only write them inside ~ts's own methods: send ~ts a message "
             "instead.",
