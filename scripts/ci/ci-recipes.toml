@@ -17,6 +17,9 @@
 
 # Recipes ci.yml calls that `just ci` does not reach, each with the reason.
 [ci_only]
+build-plain = "`just build` without the Rust test targets, for CI's `build` job, beside `build-rust-tests` (BT-6158); `just ci` runs the whole `build`"
+pack-plain = "the `bins` and `beam` half of `pack-build`, for CI's `build` job (BT-6158); `just ci` runs `pack-build`, which calls the same function"
+pack-rust-tests = "the nextest half of `pack-build`, for CI's `build-rust-tests` job (BT-6158); `just ci` runs `pack-build`, which calls the same function"
 run-test-rust-shard = "one `slice:i/N` shard of the fast tier, for CI's `test-rust` matrix (ADR 0159 decision 5); `just ci` runs the whole tier, `run-test-rust`, from the same archive (BT-6089)"
 unpack-build = "puts the `build` job's downloaded artifacts into a CI job's checkout; `just ci` builds and packs in one tree, so there is nothing to unpack (BT-6090)"
 run-dialyzer-specs = "the generated -spec check on a CI leg's own OTP over the downloaded build (BT-6090); `just ci` runs `dialyzer-specs` in the tree it built"
@@ -79,6 +82,7 @@ reason = "Platform-independent repo checks, lints and tooling tests (they read s
 recipes = [
   "check-ci-recipes",
   "check-cli-reference",
+  "run-check-cli-reference",
   "check-codegen-boundary",
   "check-dependabot",
   "check-lint-parity",
