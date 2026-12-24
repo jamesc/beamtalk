@@ -171,9 +171,10 @@ sealed typed Value subclass: ChangeLog
   /// renamed class's source has changed since, when methods edited after a class was replaced would
   /// be lost (it names them; undo those first), when a method undone after a class was replaced
   /// would come back, when a later rename changed the edited method (undo the rename first), when
-  /// the edit was made while the class had no file and its file was loaded or another whole text
-  /// replaced it since, when the name can mean another class now because the class was renamed,
-  /// removed or loaded from another file, and in a release.
+  /// another whole text replaced the class since the edit (undo that first), when the edit was made
+  /// while the class had no file and its file was loaded since, when the name can mean another
+  /// class now because the class was renamed, removed or loaded from another file, and in a
+  /// release.
   ///
   /// Returns the class object, or `nil` when undoing a `#'new-class'` creation.
   ///
