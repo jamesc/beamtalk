@@ -33,6 +33,7 @@ immediate `halt_node/1`.
     halt_node/1,
     halt_unless_stopping/1,
     flush_loggers/0,
+    write_error/2,
     stop_requested/0,
     mark_stop_requested/1
 ]).
@@ -118,27 +119,19 @@ dispatch(ClassPid, Selector, Args, Opts) ->
             %% `#beamtalk_error{}` buried in the stacktrace — so no special-casing
             %% here.
             %%
-            %% The write itself is guarded: if `standard_error`'s io server has
-            %% exited (a detached node), `io:put_chars` raises an exit-class
-            %% exception; swallow it with `catch` so the contract's `halt(1)`
-            %% always runs rather than letting the node crash out of dispatch/3.
+            %% A closed `standard_error` drops the text, so the contract's
+            %% `halt(1)` always runs.
             %%
             %% If a graceful stop is already requested (an actor's `Program exit:`),
             %% this failure is the shutdown taking the entry's call down, not a
             %% crash: do not report it.
             case stop_requested() of
                 none ->
-                    try
-                        io:put_chars(
-                            standard_error, [beamtalk_error:format_safe(Reason, Stacktrace), $\n]
-                        )
-                    catch
-                        _:_ -> ok
-                    end,
+                    write_error("~ts~n", [beamtalk_error:format_safe(Reason, Stacktrace)]),
                     %% The raw listing is extra output: written on its own, so
                     %% a failure rendering it can never suppress the error.
                     try
-                        io:put_chars(standard_error, raw_trace(Opts, Reason, Stacktrace))
+                        write_error("~ts", [raw_trace(Opts, Reason, Stacktrace)])
                     catch
                         _:_ -> ok
                     end;
@@ -268,6 +261,17 @@ flushed first (ADR 0129 §5), and `beamtalk_node_halt` waits for queued output.
 halt_node(Code) ->
     flush_loggers(),
     beamtalk_node_halt:halt(Code).
+
+-doc """
+Writes formatted text to `standard_error`, for what runs around an entry. A
+closed one (its reader has gone) drops the text, so the exit status that
+follows is always the caller's (BT-6971).
+""".
+-spec write_error(io:format(), [term()]) -> ok.
+write_error(Format, Args) ->
+    %% `io:format/3` is this request, but raises when it fails.
+    _ = io:request(standard_error, {put_chars, unicode, io_lib:format(Format, Args)}),
+    ok.
 
 -doc """
 Best-effort synchronous flush of every Logger handler that can flush: one whose

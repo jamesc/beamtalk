@@ -21,10 +21,8 @@ precedent, see its `moduledoc` for the "why a standalone app" rationale) once
 into a peer/dependent app's `test/` tree from another app's suite would
 recreate the duplication `beamtalk_test_support` exists to avoid.
 
-Guarded so it is safe to call from more than one test module in the same
-EUnit VM: `beamtalk_bootstrap:start_link/0` is only invoked when no bootstrap
-process is already registered, and `beamtalk_stdlib:init/0` is itself
-idempotent (a normal stdlib load skips a module whose on_load already ran).
+Safe to call from more than one test module in the same EUnit VM: `bootstrap/0`
+can run again, and `beamtalk_stdlib:init/0` is itself idempotent (a normal stdlib load skips a module whose on_load already ran).
 """.
 
 -export_type([server/0]).
@@ -33,6 +31,7 @@ idempotent (a normal stdlib load skips a module whose on_load already ran).
 
 -export([
     boot_real_stdlib/1,
+    bootstrap/0,
     boot_transcript_stream/0,
     reload_stdlib_modules/0,
     wait_for_class/2,
@@ -78,7 +77,7 @@ canary), without re-booting.
 -spec boot_real_stdlib(atom()) -> ok.
 boot_real_stdlib(CanaryClass) ->
     {ok, _} = start_app(beamtalk_runtime),
-    _ = ensure_server(beamtalk_bootstrap),
+    ok = bootstrap(),
     beamtalk_stdlib:init(),
     ok = repair_class_pid_index(),
     case class_registered_within(CanaryClass, 500) of
@@ -472,6 +471,18 @@ telemetry() ->
     {ok, _} = application:ensure_all_started(telemetry),
     {ok, _} = application:ensure_all_started(telemetry_poller),
     ok.
+
+-doc """
+Registers the classes the runtime itself brings (`Class`, `Metaclass`, ...), as
+the start of the application does. `beamtalk_bootstrap` does all of it before
+`start_link/0` returns and is idle from then on, under no name, so its process
+is ended here: left alone, each call would leave one linked to the test process
+(BT-6976).
+""".
+-spec bootstrap() -> ok.
+bootstrap() ->
+    {ok, Pid} = beamtalk_bootstrap:start_link(),
+    beamtalk_test_proc:kill_and_wait(Pid).
 
 -doc """
 Make sure the server registered as `Name` is running: when nothing is registered

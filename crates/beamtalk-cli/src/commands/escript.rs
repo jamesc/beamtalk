@@ -592,14 +592,14 @@ fn generate_boot_module(
          \x20   case ActivationErrors of\n\
          \x20       [] -> ok;\n\
          \x20       _ ->\n\
-         \x20           io:format(standard_error,\n\
+         \x20           beamtalk_script_harness:write_error(\n\
          \x20               \"warning: ~b class(es) failed to activate: ~tp~n\",\n\
          \x20               [length(ActivationErrors), ActivationErrors])\n\
          \x20   end,\n\
          {arg_binding}\
          \x20   case beamtalk_class_registry:whereis_class('{class_name}') of\n\
          \x20       undefined ->\n\
-         \x20           io:format(standard_error, \"Error: class '{class_name}' not found~n\", []),\n\
+         \x20           beamtalk_script_harness:write_error(\"Error: class '{class_name}' not found~n\", []),\n\
          \x20           halt(1);\n\
          \x20       ClassPid ->\n\
          \x20           beamtalk_script_harness:dispatch(ClassPid, '{selector}', {dispatch_args})\n\

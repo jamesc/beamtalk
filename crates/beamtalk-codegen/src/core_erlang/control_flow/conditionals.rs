@@ -560,8 +560,7 @@ impl CoreErlangGenerator {
             // BT-6581: a fresh seed is one map expression, not a `maps:put`
             // chain over `maps:new()`: a conditional that threads locals in a
             // loop body seeds on every iteration, and each `maps:put` is a
-            // remote call when `erlc` skips the SSA optimiser (the default
-            // package build, BT-5993).
+            // remote call unless `erlc`'s SSA optimiser folds it.
             None => form::map_literal(entries),
         };
         let seed_doc = docvec![

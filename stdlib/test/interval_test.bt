@@ -236,3 +236,9 @@ TestCase subclass: IntervalTest
   testAsListWrongDirectionNeg =>
     // step < 0 but from < to — empty list (beamtalk_interval:from/3 line 31)
     self assert: (1 to: 5 by: -1) asList equals: #()
+
+  // BT-7042: the getters and copiers that every value class has.
+  testFieldGetters =>
+    i := 1 to: 9 by: 2
+    self assert: #(i from, i to, i step) equals: #(1, 9, 2)
+    self assert: (i withTo: 5) asList equals: #(1, 3, 5)
