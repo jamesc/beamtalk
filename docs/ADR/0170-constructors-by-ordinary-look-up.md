@@ -201,7 +201,7 @@ What the ordinary route costs **without** the direct paths of §2, on main:
 | `Counter spawn stop`, literal class | Reductions |
 |---|--:|
 | main | 118 |
-| thin `spawn/0` (proposed) | 119 |
+| thin `spawn/0` (chosen) | 119 |
 | call site calls the runtime function with class and module | 118 |
 | call site passes only the class; module and abstract flag are looked up | 129 |
 
@@ -238,7 +238,7 @@ Core Erlang to BEAM on one core took 7.0 s, with and without thin functions. Par
 
 What each does to the bugs. "Fixed" means a rule was added for that route; "cannot happen" means there is no second meaning to confuse.
 
-| Bug | A: ordinary look-up (proposed) | B: today, bugs fixed | C: A, with a separately named allocator |
+| Bug | A: ordinary look-up (chosen) | B: today, bugs fixed | C: A, with a separately named allocator |
 |---|---|---|---|
 | BT-4029 | cannot happen: a user's method always gets its class | fixed | as A |
 | BT-4479 | cannot happen: one look-up | fixed by a fact and a chain walk | as A |
@@ -356,9 +356,23 @@ For part (b):
 - a class reloaded as abstract is not started by a call site compiled before;
 - `spawn` with a literal class costs at most one reduction more.
 
+## Implementation Tracking
+
+**Epic:** BT-7079
+**Status:** Planned (2026-12-24), after 0.10.0
+
+| Issue | Part | What | Step above | Blocked by |
+|---|---|---|---|---|
+| BT-7080 | (a) | Tests that pin constructor behaviour before anything changes | conditions | - |
+| BT-7081 | (a) | One look-up in the runtime decides `new` and `new:` | 1 | BT-7080 |
+| BT-7082 | (a) | Direct path for a literal `new:` | 2 | BT-7081 |
+| BT-7083 | (a) | The error for an override compiled before the seal | 3 | BT-7081 |
+| BT-7084 | (a) | Delete the rules that nothing reads any more | 4 | BT-7081, BT-7082, BT-7083 |
+| BT-7085 | (b) | `spawn_instance/4` and thin spawn functions | 5 | the next change that raises `module_abi` |
+
 ## Migration Path
 
-No source has to change, and every send answers what it does today. One exception: an override of `Value new` or `new:` that was compiled before the seal raises an error when the class itself has the override and calls `super`, where it could loop for ever or lose its argument.
+No source has to change, and every send answers what it does today. One exception: an override of `Value new` or `new:` that was compiled before the seal and calls `super` raises an error, where it could loop for ever or lose its argument. A subclass that only inherits such an override of `new` raises it too. One that only inherits an override of `new:` still gets its instance.
 
 Erlang code can stay as it is; `beamtalk_native_api:send/3` is still the better call, because it sees inherited constructors.
 
