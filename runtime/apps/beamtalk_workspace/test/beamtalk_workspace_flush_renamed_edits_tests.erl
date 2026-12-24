@@ -44,50 +44,6 @@ file and flushed, and must keep these rules:
 %%====================================================================
 
 renamed_edits_test_() ->
-%% Every sequence
-%%====================================================================
-
-%% `same_text_both_ways/1` has the shorter ones. All at once, which goes on in steps where
-%% the conflicts say so. Without a rename they are `beamtalk_workspace_flush_edits_tests`'.
-three_steps(Ctx) ->
-    [
-        {sequence_name([Sequence]), fun() ->
-            written(Ctx, instance, Sequence, fun at_once/0)
-        end}
-     || [_, _, _] = Sequence <- sequences(3), lists:any(fun is_rename/1, Sequence)
-    ].
-
-is_rename({rename, _Old, _New}) -> true;
-is_rename(rename_class) -> true;
-is_rename({_Edit, _Selector}) -> false.
-
-%% Both ways of flushing leave the same text, down to the order of the methods.
-same_text_both_ways(Ctx) ->
-    [
-        {sequence_name([Side, Sequence]), fun() ->
-            ?assertEqual(
-                written(Ctx, Side, Sequence, fun in_steps/0),
-                written(Ctx, Side, Sequence, fun at_once/0)
-            )
-        end}
-     || Side <- [instance, class], Sequence <- sequences(2)
-    ].
-
-sequence_name(Parts) ->
-    lists:flatten(lists:join(" ", [io_lib:format("~0p", [P]) || P <- Parts])).
-
-%% Every sequence of one to `Length` steps that a class starting with only the
-%% method `aa` allows.
-sequences(Length) ->
-    sequences(Length, {[aa], [rename_class]}).
-
-sequences(0, _State) ->
-    [];
-sequences(Length, State) ->
-    lists:append([
-        [[Step] | [[Step | Rest] || Rest <- sequences(Length - 1, After)]]
-     || {Step, After} <- steps(State)
-=======
     fixture([
         fun patch_waits_for_the_rename/1,
         fun new_method_under_the_old_name/1,
