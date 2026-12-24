@@ -1,0 +1,269 @@
+#!/usr/bin/env python3
+# Copyright 2026 James Casey
+# SPDX-License-Identifier: Apache-2.0
+"""Random programs must give the same result however they are run (BT-7135).
+
+    run.py [--count N] [--seed S] [--size K] [--jobs J] [--bt PATH] [--no-prompt] [--out DIR]
+
+Each program runs with three sets of inputs as a method of a Value, the class side of an Object and
+an actor, and as an actor method whose locals are fields; each in a default and an `--optimize`
+build; and at the prompt. All results are compared with the reference interpreter in lang.py.
+Programs that the compiler rejects are counted by message; a rejection with an internal text is
+reported too.
+"""
+import argparse, collections, concurrent.futures as cf, copy, json, os, re, shutil, subprocess, sys
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from gen import Gen, INPUTS, LOCALS, PARAMS, TYPES
+from lang import BtError, Interp, TooBig, Unknown, lit, render, show
+
+HEAD = "// Copyright 2026 James Casey\n// SPDX-License-Identifier: Apache-2.0\n\n"
+KINDS = {"V": "Value", "C": "Object", "A": "Actor", "F": "Actor"}
+HELP = """  {c}inc: v => v + 1
+
+  {c}ap: blk :: Block => blk value
+
+  {c}ap: blk :: Block with: v => blk value: v
+
+  {c}twice: blk :: Block =>
+    blk value
+    blk value
+"""
+GROUP = 20
+
+
+def uses_self(n): return n == ("self",) or isinstance(n, (tuple, list)) and any(uses_self(x) for x in n)
+def has_ret(n): return isinstance(n, (tuple, list)) and (len(n) == 2 and n[0] == "ret" or any(has_ret(x) for x in n))
+
+
+def floats(t):
+    t = re.sub(r"-?\d+\.\d+(?:e[+-]?\d+)?", lambda m: repr(float(m[0])), t)
+    return t.replace("-0.0", "0.0")
+
+
+def expected(prog, inp, fields=()):
+    """(result text or None if not modelled, error kind or None)"""
+    try: return floats(show(Interp(fields).run(prog, copy.deepcopy(inp))))
+    except BtError as e: return "! " + e.kind
+    except Unknown: return None
+
+
+def method(i, prog, kind, typed):
+    c = "class " if kind == "C" else ""
+    F = tuple(LOCALS) if kind == "F" else ()
+    ps = " ".join(f"{'p%d' % i if j == 0 else k}: {k}" + (f" :: {TYPES[k]}" if typed else "") for j, k in enumerate(PARAMS))
+    return f"  {c}{ps} =>\n" + "".join("    " + render(s, F) + "\n" for s in prog)
+
+
+SEL = lambda i: "#'p%d:%s'" % (i, "".join(k + ":" for k in list(PARAMS)[1:]))
+
+
+class Batch:
+    def __init__(s, out, bt, progs, typed, kinds="VCAF"):
+        s.dir, s.bt, s.progs, s.typed = out, bt, progs, typed
+        s.live = {(k, i) for k in kinds for i in progs}
+        s.rejected = {}
+
+    def sh(s, args, cwd, inp=None, timeout=600):
+        env = {**os.environ, "NO_COLOR": "1"}
+        err = subprocess.STDOUT if inp else subprocess.PIPE  # the prompt writes its errors to stderr
+        try: p = subprocess.run([s.bt, *args], cwd=cwd, input=inp, stdout=subprocess.PIPE, stderr=err, text=True, timeout=timeout, env=env)
+        except subprocess.TimeoutExpired as e:
+            return -9, (e.stdout or b"").decode(errors="replace"), "TIMEOUT"
+        return p.returncode, p.stdout, p.stderr or ""
+
+    def write(s):
+        src = s.dir + "/d/src"; os.makedirs(src, exist_ok=True)
+        open(s.dir + "/d/beamtalk.toml", "w").write('[package]\nname = "rp"\nversion = "0.1.0"\n')
+        ids = sorted(s.progs); s.lines = {}
+        for k in KINDS:
+            for g in range(0, len(ids), GROUP):
+                name = f"R{k}{g // GROUP}"
+                t = HEAD + f"{KINDS[k]} subclass: {name}\n"
+                if k == "F": t += "".join(f"  state: {n} = nil\n" for n in LOCALS)
+                t += HELP.format(c="class " if k == "C" else "")
+                m = []
+                for i in ids[g:g + GROUP]:
+                    if (k, i) in s.live:
+                        t += "\n"; a = t.count("\n") + 1
+                        t += method(i, s.progs[i], k, s.typed)
+                        m.append((a, t.count("\n"), (k, i)))
+                f = f"{src}/{name.lower()}.bt"
+                if not os.path.exists(f) or open(f).read() != t: open(f, "w").write(t)
+                s.lines[os.path.basename(f)] = m
+        t = HEAD + """Object subclass: Main
+  class try: n with: blk =>
+    r := [blk value printString] on: Exception do: [:e | "! " ++ e kind printString ++ " " ++ e message printString]
+    Console printLine: "@@ " ++ n ++ " " ++ r
+
+"""
+        for j, inp in enumerate(INPUTS):
+            t += f"  class in{j} => #(" + ", ".join(lit(v) if not str(lit(v)).startswith("-") else lit(v) for v in inp.values()) + ")\n\n"
+        t += "  class one: n sel: sel to: mk =>\n"
+        for j in range(len(INPUTS)):
+            t += f'    self try: n ++ " {j}" with: [mk value perform: sel withArguments: self in{j}]\n'
+        t += "\n"
+        parts = collections.defaultdict(list)
+        for k, i in sorted(s.live):
+            c = f"R{k}{ids.index(i) // GROUP}"
+            parts[c].append(f'    self one: "{k} {i}" sel: {SEL(i)} to: [{c + {"V": " new", "C": "", "A": " spawn", "F": " spawn"}[k]}]\n')
+        for c, ls in parts.items(): t += f"  class go{c} =>\n" + "".join(ls) + "    nil\n\n"
+        t += "  class run =>\n" + "".join(f"    self go{c}\n" for c in parts) + "    nil\n"
+        open(src + "/main.bt", "w").write(t)
+
+    def build(s):
+        for round in range(60):
+            s.write()
+            rc, out, err = s.sh(["build", "--no-warnings", "--format", "json"], s.dir + "/d")
+            if rc == 0: return True
+            bad = 0
+            try: diags = json.loads(out)["diagnostics"]
+            except Exception: diags = []
+            for d in diags:
+                if d.get("severity") != "error": continue
+                f = os.path.basename(d.get("file") or d.get("path") or "")
+                ln = d.get("line") or 0
+                for a, b, key in s.lines.get(f, ()):
+                    if a <= ln <= b and key in s.live:
+                        s.live.discard(key); s.rejected[key] = d["message"]; bad += 1
+            m = re.search(r"'([^']*\.bt)'(?s:.*?)─▶ ([^\n]*) at offset (\d+)", err)
+            if m:  # codegen stops at its first error and gives a byte offset
+                ln = open(s.dir + "/d/" + m[1], "rb").read()[:int(m[3])].count(b"\n") + 1
+                for a, b, key in s.lines.get(os.path.basename(m[1]), ()):
+                    if a <= ln <= b: s.live.discard(key); s.rejected[key] = m[2]; bad += 1
+            if not bad:
+                open(s.dir + "/build.err", "w").write(out + "\n" + err)
+                print(f"{s.dir}: build fails without a place in a program, see build.err", file=sys.stderr)
+                return False
+        return False
+
+    def run_built(s, opt):
+        d = s.dir + ("/o" if opt else "/d")
+        if opt: shutil.copytree(s.dir + "/d", d, dirs_exist_ok=True)
+        rc, out, err = s.sh(["run", "Main", "run"] + (["--optimize"] if opt else []), d, timeout=300)
+        open(d + ".out", "w").write(out + "\n--- stderr\n" + err)
+        r = {}
+        for l in out.split("\n"):
+            m = re.match(r"@@ (\w) (\d+) (\d) (.*)$", l)
+            if m: r[m[1] + ("o" if opt else "d"), int(m[2]), int(m[3])] = floats(m[4])
+        want = len(s.live) * len(INPUTS)
+        if len(r) != want: print(f"{d}: {len(r)} of {want} results", file=sys.stderr)
+        return r
+
+    def run_prompt(s):
+        """One input per program (P), and one input per statement if it has no `^` (S)."""
+        lines, tags = [], []
+        for i, prog in sorted(s.progs.items()):
+            if uses_self(prog): continue
+            for j, inp in enumerate(INPUTS):
+                pre = [f"{k} := {lit(v)}" for k, v in inp.items()]
+                body = [render(x) for x in prog]
+                lines.append(". ".join(pre + body)); tags.append(("P", i, j))
+                if not has_ret(prog):
+                    ls = [". ".join(pre)] + body
+                    lines += ls; tags += [None] * (len(ls) - 1) + [("S", i, j)]
+        os.makedirs(s.dir + "/p", exist_ok=True)
+        rc, out, err = s.sh(["repl", "--ephemeral", "--no-color"], s.dir + "/p", "\n".join(lines) + "\n")
+        open(s.dir + "/p.out", "w").write(out + "\n--- stderr\n" + err)
+        chunks = re.split(r"(?m)^> ?$\n?", out)[1:]
+        if len(chunks) < len(lines): print(f"{s.dir}/p: {len(chunks)} answers for {len(lines)} inputs", file=sys.stderr)
+        r, bad = {}, False
+        for t, ch in zip(tags, chunks):
+            ls = [l for l in ch.split("\n") if l]
+            e = [l for l in ls if l.startswith("Error: ")]
+            if t is None:
+                if e: bad = bad or e[0]
+                continue
+            v = "? " + e[0][7:] if e else floats(ls[-1]) if ls else ""
+            if t[0] == "S" and bad: v = "? " + bad[7:]
+            bad = False
+            r[t] = v
+        return r
+
+
+def norm(v):
+    """Errors: (kind, message)."""
+    m = re.match(r'! #(\w+) "(.*)"$', v)
+    return ("!", m[1], m[2].replace('""', '"')) if m else ("?", None, v[2:]) if v.startswith("? ") else v
+
+
+# Documented restrictions of the language: a program that hits one is counted, not reported.
+REJECT = re.compile(r"is assigned in a block|writes outer local|arm writes outer|bound multiple times|when:. guard|returns non-locally|ends the input with its value|"
+                    r"not threaded|cleanup|cannot return the write|is written in the guard")
+
+
+def job(a):
+    out, bt, ids, size, prompt, typed, kinds = a
+    progs = {}
+    for i in ids:
+        p = Gen(i, size).program()
+        try:
+            for inp in INPUTS:
+                expected(p, inp); expected(p, inp, LOCALS)
+        except TooBig: continue
+        progs[i] = p
+    return compare(out, bt, progs, prompt, typed, kinds)
+
+
+def compare(out, bt, progs, prompt, typed, kinds):
+    shutil.rmtree(out, ignore_errors=True); os.makedirs(out)
+    b = Batch(out, bt, progs, typed, kinds)
+    with cf.ThreadPoolExecutor(2) as ex:
+        pf = ex.submit(b.run_prompt) if prompt else None
+        res = {}
+        if b.build():
+            res.update(b.run_built(False)); res.update(b.run_built(True))
+        if pf: res.update(pf.result())
+    diffs = []
+    for i, p in progs.items():
+        for j, inp in enumerate(INPUTS):
+            got = {k[0]: norm(v) for k, v in res.items() if k[1] == i and k[2] == j}
+            ex = {False: expected(p, inp), True: expected(p, inp, LOCALS)}
+            wrong = {}
+            groups = collections.defaultdict(list)
+            for w, v in got.items():
+                e = ex[w[0] == "F"]
+                if type(v) is tuple and v[0] == "?":
+                    msgs = {x[2] for x in got.values() if type(x) is tuple and x[0] == "!"}
+                    if v[2] in msgs: continue
+                    if w in "PS" and not (e and not e.startswith("!")) and not msgs: b.rejected.setdefault((w, i), v[2]); continue
+                    if REJECT.search(v[2]): b.rejected[(w, i)] = v[2]; continue
+                if e is None: groups[v].append(w)
+                elif e.startswith("! "):
+                    if not (type(v) is tuple and (v[0] == "?" or v[1] == e[2:])): wrong[w] = v
+                elif v != e: wrong[w] = v
+            if len(groups) > 1: wrong = {" ".join(w): v for v, w in groups.items()}
+            if wrong: diffs.append((i, j, ex[False], ex[True], wrong))
+    for (k, i), m in b.rejected.items():
+        if not REJECT.search(m): diffs.append((i, 0, "", "", {k: ("rejected", None, m[:150])}))
+    return progs, res, b.rejected, diffs
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--count", type=int, default=400); ap.add_argument("--seed", type=int, default=0)
+    ap.add_argument("--size", type=int, default=3); ap.add_argument("--jobs", type=int, default=3)
+    ap.add_argument("--batch", type=int, default=100); ap.add_argument("--bt", default="beamtalk")
+    ap.add_argument("--no-prompt", action="store_true"); ap.add_argument("--out", default="/tmp/rp/out")
+    ap.add_argument("--kinds", default="VCAF"); ap.add_argument("--show", type=int, default=15)
+    o = ap.parse_args()
+    ids = list(range(o.seed, o.seed + o.count))
+    jobs = [(f"{o.out}/{n}", o.bt, ids[n * o.batch:(n + 1) * o.batch], o.size, not o.no_prompt, n % 2 == 1, o.kinds)
+            for n in range((o.count + o.batch - 1) // o.batch)]
+    np = nr = nd = 0; rej = collections.Counter(); ex_rej = {}; seen = set()
+    with cf.ProcessPoolExecutor(o.jobs) as ex:
+        for progs, res, rejected, diffs in ex.map(job, jobs):
+            np += len(progs); nr += len(res)
+            for (k, i), m in rejected.items():
+                t = re.sub(r"`[^`]*`|'[^']*'|\d+", "_", m)[:110]
+                rej[k, t] += 1; ex_rej.setdefault((k, t), i)
+            for i, j, e, f, wrong in diffs:
+                if i in seen: continue
+                seen.add(i); nd += 1
+                if nd <= o.show:
+                    print(f"\nDIFF program {i} input {j}\n  {'. '.join(render(x) for x in progs[i])}\n  expected {e}" + (f" (fields: {f})" if f != e else ""))
+                    for w, v in wrong.items(): print(f"  {w}: {v}")
+    print(f"\n{np} programs, {nr} results, {nd} programs differ")
+    for (k, t), c in rej.most_common(40): print(f"  rejected {c:4} {k} e.g. {ex_rej[k, t]}: {t}")
+
+
+if __name__ == "__main__": main()
