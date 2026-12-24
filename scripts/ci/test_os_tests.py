@@ -160,6 +160,7 @@ class Main(unittest.TestCase):
         console = io.TextIOWrapper(io.BytesIO(), encoding="cp1252")
         with mock.patch.object(sys, "stdout", console), mock.patch.dict(os.environ), \
                 mock.patch.object(os_tests, "build", lambda: 0), \
+                mock.patch.object(os_tests, "eunit", lambda _: 0), \
                 mock.patch.object(os_tests, "bunit", lambda *_: 0), \
                 mock.patch.object(j, "run", lambda *_, **__: 0):
             self.assertEqual(os_tests.main(["--epmd-port=1"]), 0)
