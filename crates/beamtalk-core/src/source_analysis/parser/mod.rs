@@ -1902,10 +1902,10 @@ impl Parser {
         self.diagnostics.push(Diagnostic::error(message, span));
     }
 
-    /// Gives `last`, the statement a just-consumed `!` ended, the end-of-line
-    /// comment written after the `!` (`w bar!  // c`). The statement's own
+    /// Gives `last`, the statement a just-consumed `.` or `!` ended, the
+    /// end-of-line comment written after the terminator (`w bar!  // c`). The statement's own
     /// trailing comment was read before the terminator, from the token before
-    /// it, so it holds no comment the `!` token carries (BT-6302).
+    /// it, so it holds no comment the terminator carries (BT-6302, BT-7059).
     pub(super) fn take_terminator_comment(&self, last: Option<&mut ExpressionStatement>) {
         if let Some(stmt) = last
             && stmt.comments.trailing.is_none()
@@ -2507,7 +2507,7 @@ impl Parser {
                 } else {
                     // Optional statement terminator: `.` or `!` (cast)
                     if self.match_token(&TokenKind::Period) {
-                        // period consumed — nothing else to do
+                        self.take_terminator_comment(expressions.last_mut());
                     } else if self.match_token(&TokenKind::Bang) {
                         // Cast terminator — annotate the last expression as a cast
                         self.apply_cast_terminator(

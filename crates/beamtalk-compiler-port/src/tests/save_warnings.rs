@@ -28,7 +28,7 @@ fn save(class_source: &str, method: &str) -> Vec<String> {
     ]))))
 }
 
-const UNSAVED: &str = "above the header of `run`";
+const UNSAVED: &str = "of `run` is not part of the method, so it is not saved";
 
 #[test]
 fn a_comment_above_a_saved_header_is_named() {
@@ -61,7 +61,38 @@ fn a_doc_comment_after_the_body_is_named() {
     assert_eq!(warnings.len(), 2, "{warnings:?}");
     for (warning, comment) in warnings.iter().zip(["`/// later`", "`// and more`"]) {
         assert!(warning.contains(comment), "{warnings:?}");
-        assert!(warning.contains("after the body of `run`"), "{warnings:?}");
+        assert!(warning.contains(UNSAVED), "{warnings:?}");
+    }
+}
+
+/// A comment the parser attaches to nothing is named whatever position it is in.
+#[test]
+fn a_comment_the_rewrite_cannot_place_is_named() {
+    let warnings = save("Object subclass: C\n", "run =>\n  \"a{1 // why\n}b\"");
+    assert_eq!(warnings.len(), 1, "{warnings:?}");
+    assert!(warnings[0].contains("`// why` on line 2"), "{warnings:?}");
+
+    let response =
+        handle_compile_expression(&compile_expression_request("C >>  // where\n  run => 1"));
+    let warnings = messages(&response);
+    assert!(
+        warnings.iter().any(|w| w.contains("`// where`")),
+        "{warnings:?}"
+    );
+}
+
+/// A comment after a statement's `.` belongs to the statement.
+#[test]
+fn a_comment_after_a_period_is_saved() {
+    for method in [
+        "run =>\n  self a.  // one\n  self b.  // two",
+        "run =>\n  [\n    self a.  // one\n  ] value",
+    ] {
+        let warnings = save("Object subclass: C\n", method);
+        assert!(
+            !warnings.iter().any(|w| w.contains("is not saved")),
+            "{method:?}: {warnings:?}"
+        );
     }
 }
 
@@ -132,6 +163,8 @@ fn a_comment_opening_a_bare_body_is_saved_in_it() {
             "run =>\n  // why\n\n  // how\n  1",
         ),
         ("/// Runs.\n// why\n1", "/// Runs.\nrun =>\n  // why\n  1"),
+        // `////` is a line comment, not a doc comment.
+        ("// why\n//// ----\n1", "run =>\n  // why\n  //// ----\n  1"),
     ] {
         let response = handle_request(&Term::from(Map::from([
             (atom("command"), atom("compile_method")),

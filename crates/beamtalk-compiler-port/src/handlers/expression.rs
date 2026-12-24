@@ -349,7 +349,12 @@ fn compile_expression_request(
         // The install that follows reports the dividers of `method_source`.
         let installed = near_miss_divider_warnings(&method_source);
         warnings.retain(|w| !installed.contains(w));
-        warnings.extend(unsaved_comment_warnings(&method_def.method, &source, &[]));
+        warnings.extend(unsaved_comment_warnings(
+            &selector,
+            &source,
+            &method_source,
+            &[],
+        ));
         return method_definition_ok_response(
             &class_name,
             &selector,

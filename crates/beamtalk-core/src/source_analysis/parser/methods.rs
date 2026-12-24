@@ -610,6 +610,7 @@ impl Parser {
             if self.match_token(&TokenKind::Period) {
                 // Explicit period — check if next token starts a new method/state/class
                 let period_span = self.tokens[self.current - 1].span();
+                self.take_terminator_comment(body.last_mut());
                 if self.is_at_member_boundary() {
                     // Trailing period at end of method — not needed
                     self.diagnostics.push(

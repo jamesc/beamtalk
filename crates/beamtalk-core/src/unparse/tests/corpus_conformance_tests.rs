@@ -14,6 +14,7 @@
 //! stayed in `source_analysis`, via the shared
 //! [`crate::source_analysis::corpus_test_support`] leaf module.
 
+use crate::unparse::unwritten_comments;
 use std::collections::BTreeSet;
 
 use super::super::{reindent_method_source, unparse_method};
@@ -416,6 +417,15 @@ fn corpus_receiver_span_walk_matches_syntactic_send_walk() {
     );
 }
 
+/// Where [`corpus_saves_keep_a_comment_added_on_any_line`] writes its comment.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Added {
+    OwnLine,
+    LineEnd,
+    /// At a line's end, after a `.` terminating its statement.
+    AfterPeriod,
+}
+
 /// Saving a method keeps every comment written in it, and what is written back
 /// is the method's span again (BT-7059).
 ///
@@ -449,14 +459,18 @@ fn corpus_saves_keep_a_comment_added_on_any_line() {
                 .iter()
                 .position(|l| !l.trim_start().starts_with("///"))
                 .unwrap_or(0);
-            for (after, own_line) in (header..lines.len()).flat_map(|i| [(i, true), (i, false)]) {
+            let places = [Added::OwnLine, Added::LineEnd, Added::AfterPeriod];
+            for (after, added) in (header..lines.len()).flat_map(|i| places.map(|a| (i, a))) {
                 let mut edited: Vec<String> = lines.iter().map(|&l| l.to_string()).collect();
-                if own_line {
+                if added == Added::OwnLine {
                     // Indented as the next line, and deeper than the header.
                     let next = lines.get(after + 1).copied().unwrap_or(lines[after]);
                     let indent = base_indent(next).len().max(base.len() + 2);
                     edited.insert(after + 1, format!("{}// added here", " ".repeat(indent)));
                 } else {
+                    if added == Added::AfterPeriod {
+                        edited[after].push('.');
+                    }
                     edited[after].push_str("  // added here");
                 }
                 let edited = edited.join("\n");
@@ -479,7 +493,8 @@ fn corpus_saves_keep_a_comment_added_on_any_line() {
                 let mut file = source.clone();
                 file.replace_range(span.as_range(), &saved);
                 let (reparsed, _) = parse(lex_with_eof(&file));
-                let problem = if !saved.contains("// added here") {
+                let unwritten = unwritten_comments(&edited, &saved);
+                let problem = if !saved.contains("// added here") || !unwritten.is_empty() {
                     "lost"
                 } else if resolve(&reparsed, &file).map(|s| &file[s.as_range()]) != Ok(&saved) {
                     "outside the method's span afterwards"
@@ -487,7 +502,7 @@ fn corpus_saves_keep_a_comment_added_on_any_line() {
                     continue;
                 };
                 failures.push(format!(
-                    "{}: {}.{} line {after}, own line {own_line}, ({problem}):\n{edited}\n--- saved ---\n{saved}",
+                    "{}: {}.{} line {after}, {added:?}, ({problem}):\n{edited}\n--- saved ---\n{saved}",
                     path.display(),
                     target.class,
                     target.selector,

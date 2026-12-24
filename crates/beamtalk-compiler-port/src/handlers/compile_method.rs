@@ -24,9 +24,8 @@ use crate::respond::{
 
 use beamtalk_core::ast::{Comment, CommentAttachment, CommentKind, MethodDefinition};
 use beamtalk_core::semantic_analysis::ProtocolSourceMap;
-use beamtalk_core::source_analysis::{
-    Diagnostic, Span, Token, TokenKind, Trivia, is_binary_selector, lex_with_eof,
-};
+use beamtalk_core::source_analysis::{Diagnostic, Span, Token, TokenKind, is_binary_selector};
+use beamtalk_core::unparse::unwritten_comments;
 
 use super::inline_definitions::derive_class_module_name;
 
@@ -49,7 +48,8 @@ struct ResolvedMethodSource {
 /// source is tried as given first, so a full definition — comment-led,
 /// class-side, byte-for-byte — never goes through synthesis. Only when it does
 /// not parse AND a `selector` is supplied is the header inserted, after any
-/// leading whitespace/comments (so they round-trip), and the result re-parsed.
+/// leading whitespace and `///` block, and the result re-parsed. The opening
+/// `//` comments go after the `=>`, where they are saved.
 ///
 /// Only a unary header can be synthesised: the header of a keyword or binary
 /// method names its parameters, which the selector alone does not. A source
@@ -144,74 +144,42 @@ fn save_warnings(warnings: &[DiagInfo], class_name: &str, saved: Option<Span>) -
         .collect()
 }
 
-/// A warning for each comment of `source`, the text of a saved `method`, that
-/// the save does not write. A method's span, the text a flush replaces, runs
-/// from its `///` block or header (ADR 0082) to the last line it keeps, so
-/// without the warning a comment outside it is lost silently (BT-7059).
-///
-/// Above the header, only what already stands there in the file (`standing`)
-/// stays. After the body, everything from a `///` line on is dropped.
+/// A warning for each comment of `source`, the text of a saved method, that
+/// `written`, what the save writes, does not hold: without it the comment is
+/// lost silently (BT-7059). A comment above the header is the usual one, as a
+/// method's text starts at its `///` block or header (ADR 0082); what already
+/// stands there in the file (`standing`) stays, so it is not named.
 pub(super) fn unsaved_comment_warnings(
-    method: &MethodDefinition,
+    selector: &str,
     source: &str,
+    written: &str,
     standing: &[Comment],
 ) -> Vec<Warning> {
-    let selector = method.selector.name();
-    let above = method
-        .comments
-        .leading
+    let kept = standing
         .iter()
-        .filter(|c| !standing.iter().any(|s| s.content == c.content))
-        .map(|comment| {
+        .fold(written.to_string(), |mut kept, comment| {
             let marker = match comment.kind {
                 CommentKind::Doc => "///",
-                _ if comment.glued => "//",
+                CommentKind::Line if comment.glued => "//",
                 CommentKind::Line => "// ",
             };
-            unsaved_comment_warning(
-                &format!("{marker}{}", comment.content),
-                &format!("above the header of `{selector}`"),
-            )
+            kept.extend(["\n", marker, &comment.content]);
+            kept
         });
-    // A comment on the last line of the method is part of it.
-    let after = source
-        .get(method.span.end() as usize..)
-        .and_then(|rest| rest.split_once('\n'))
-        .map_or("", |(_, lines)| lines);
-    // Comments ahead of more code belong to that code.
-    let below = lex_with_eof(after)
-        .first()
-        .filter(|token| token.kind().is_eof())
-        .map(|token| {
-            token
-                .leading_trivia()
-                .iter()
-                .filter_map(|trivia| match trivia {
-                    Trivia::LineComment(text) | Trivia::DocComment(text) => {
-                        Some(unsaved_comment_warning(
-                            text.trim_end(),
-                            &format!("after the body of `{selector}`"),
-                        ))
-                    }
-                    Trivia::Whitespace(_) => None,
-                })
-                .collect::<Vec<_>>()
+    unwritten_comments(source, &kept)
+        .into_iter()
+        .map(|(line, comment)| Warning {
+            message: format!(
+                "The comment `{comment}` on line {line} of `{selector}` is not part of the \
+                 method, so it is not saved"
+            ),
+            hint: Some(
+                "Move it into the method body or its `///` doc comment, or add it to the file \
+                 by editing the file"
+                    .to_string(),
+            ),
         })
-        .unwrap_or_default();
-    above.chain(below).collect()
-}
-
-fn unsaved_comment_warning(comment: &str, place: &str) -> Warning {
-    Warning {
-        message: format!(
-            "The comment `{comment}` {place} is not part of the method, so it is not saved"
-        ),
-        hint: Some(
-            "Move it into the method body or its `///` doc comment, or add it to the file \
-             by editing the file"
-                .to_string(),
-        ),
-    }
+        .collect()
 }
 
 /// The error for a keyword or binary method sent without its header.
@@ -296,7 +264,7 @@ fn opening_comments_start(prefix: &str) -> usize {
     let mut offset = 0;
     for line in prefix.split_inclusive('\n') {
         let text = line.trim_start();
-        if text.starts_with("///") {
+        if text.starts_with("///") && !text.starts_with("////") {
             start = prefix.len();
         } else if text.starts_with("//") {
             start = start.min(offset);
@@ -470,7 +438,12 @@ pub(crate) fn handle_compile_method(request: &Map) -> Term {
             .find(|m| m.selector.name() == selector)
             .map(|m| m.comments.clone())
             .unwrap_or_default();
-        unsaved_comments = unsaved_comment_warnings(&method, &parsed_source, &standing.leading);
+        unsaved_comments = unsaved_comment_warnings(
+            &selector,
+            &parsed_source,
+            &recorded_method_source,
+            &standing.leading,
+        );
         method.comments = CommentAttachment {
             trailing: method.comments.trailing.take(),
             ..standing

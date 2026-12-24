@@ -379,6 +379,27 @@ fn located_comments(source: &str) -> Vec<(usize, String)> {
     out
 }
 
+/// The comments of `source` that `written`, a rewrite of it, does not hold, as
+/// the 1-based line of `source` each starts on and its text, in source order.
+/// Of equal comments, the later ones are the missing ones (BT-7059).
+#[must_use]
+pub fn unwritten_comments(source: &str, written: &str) -> Vec<(usize, String)> {
+    let mut held: Vec<String> = located_comments(written)
+        .into_iter()
+        .map(|(_, text)| text)
+        .collect();
+    located_comments(source)
+        .into_iter()
+        .filter(|(_, text)| match held.iter().position(|h| h == text) {
+            Some(at) => {
+                held.swap_remove(at);
+                false
+            }
+            None => true,
+        })
+        .collect()
+}
+
 /// `missing` (comment texts lost from the output) ordered by the first input
 /// line holding each, and every input line holding the first of them.
 fn locate_missing(source: &str, mut missing: Vec<String>) -> (Vec<String>, Vec<usize>) {
@@ -467,6 +488,8 @@ fn multiset_difference(a: &[String], b: &[String]) -> Vec<String> {
 /// next statement's leading one).
 const COMMENT_FIELDS: &[&str] = &[
     "comments:",
+    "header_comments:",
+    "end_comments:",
     "doc_comment:",
     "file_leading_comments:",
     "file_trailing_comments:",
