@@ -683,7 +683,7 @@ compiles_to("5a") -> "send(S, base, []): VbSub:dispatch/3 misses, extensions loo
 compiles_to("5b") -> "send(S, viaSelf, []), then `self base` is a second full send";
 compiles_to("5c") -> "send(S, 'hasField:', [v]) -> beamtalk_reflection:has_field/2";
 compiles_to("5d") -> "guarded direct call, then `super base` is beamtalk_dispatch:super_value/4 (hierarchy walk, owner memoised)";
-compiles_to("5e") -> "guarded direct call, then `super double:` is beamtalk_class_dispatch:class_super_dispatch/4 (walks the metaclass chain at run time)";
+compiles_to("5e") -> "guarded direct call, then `super double:` is beamtalk_class_dispatch:class_super_dispatch/4 (metaclass chain walk, owner memoised)";
 compiles_to("6a") -> "is_function(Blk, 1) guard, then apply Blk(41)";
 compiles_to("6b") -> "lists:foldl over a fun whose accumulator is the bare `sum` (BT-4116); + with coercion try";
 compiles_to("6c") -> "is_list guard, lists:foreach(fun)";

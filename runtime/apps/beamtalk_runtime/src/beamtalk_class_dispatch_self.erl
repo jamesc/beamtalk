@@ -22,7 +22,8 @@ class-self send makes the same number of calls as before the split.
     class_self_dispatch_chain/6,
     class_self_dispatch_local/4,
     class_self_protocol_fallthrough/4,
-    undefined_class_function/4
+    undefined_class_function/4,
+    unwrap_self_dispatch_outcome/3
 ]).
 
 -doc """

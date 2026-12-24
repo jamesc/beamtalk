@@ -18,6 +18,7 @@ dispatch falls through to 'Class' instance methods via beamtalk_dispatch:lookup/
 """.
 
 -include("beamtalk.hrl").
+-include("beamtalk_class_derived_cache.hrl").
 -include_lib("kernel/include/logger.hrl").
 
 %% BT-5021: slack added to `?BT_INITIALIZE_TIMEOUT` so the structured
@@ -124,6 +125,9 @@ dispatch falls through to 'Class' instance methods via beamtalk_dispatch:lookup/
     | {class_chain, class_name()}
     | decline.
 -export_type([owner/0]).
+%% What the memo of a class-side `super` send records (`class_super_method/2`): the defining
+%% class and module, the compiled function name and the key of the class's derived flag.
+-type super_owner() :: {super_owner, class_name(), module(), atom(), atom()}.
 %% What the class-side chain walk (`find_class_side_method/3`) finds first: a
 %% class method in a class's table (compiled or ADR 0084 runtime fun).
 -type class_side_found() :: {method, class_name(), module()} | not_found.
@@ -669,8 +673,65 @@ class_super_dispatch(ClassName, Selector, Args, ClassSelf) when
     ?IS_CLASS_OBJECT(ClassSelf),
     is_list(Args)
 ->
-    class_side_dispatch_found(
-        ClassName, Selector, Args, find_class_super_method(Selector, ClassName), ClassSelf, false
+    case class_super_method(ClassName, Selector) of
+        {super_owner, DefiningClass, DefiningModule, FunName, DefiningTag} ->
+            Body =
+                case beamtalk_class_shadow_flags:body_route(DefiningTag, DefiningClass) of
+                    compiled -> compiled;
+                    _ -> class_method_body(DefiningClass, Selector)
+                end,
+            beamtalk_class_dispatch_self:unwrap_self_dispatch_outcome(
+                ClassName,
+                Selector,
+                apply_class_method_body(
+                    Body,
+                    ClassSelf,
+                    Args,
+                    ClassName,
+                    DefiningClass,
+                    DefiningModule,
+                    Selector,
+                    FunName
+                )
+            );
+        Found ->
+            class_side_dispatch_found(ClassName, Selector, Args, Found, ClassSelf, false)
+    end.
+
+%% The method a class-side `super Selector` in `ClassName` reaches, remembered under
+%% `{class_super, ClassName, Selector}` in `beamtalk_class_derived_cache` (BT-7055), like the
+%% owner of an instance-side `super` (`beamtalk_dispatch:super_target/2`). The walk reads rows
+%% only, and every row write flushes the cache, so a method that is added, removed or redefined
+%% anywhere in the chain is seen by the next send. Which body runs is asked per send
+%% (`body_route/2` and the call into the module), so new code of a module needs no flush.
+%% The warm read is inline: a hit makes no call and builds no fun.
+-spec class_super_method(class_name(), selector()) -> super_owner() | class_side_found().
+class_super_method(ClassName, Selector) ->
+    ?DERIVED_CACHE_WARM(
+        {class_super, ClassName, Selector}, Found, Found, fetch_class_super(ClassName, Selector)
+    ).
+
+-spec fetch_class_super(class_name(), selector()) -> super_owner() | class_side_found().
+fetch_class_super(ClassName, Selector) ->
+    beamtalk_class_derived_cache:fetch(
+        {class_super, ClassName, Selector},
+        fun() ->
+            case find_class_super_method(Selector, ClassName) of
+                {method, DefiningClass, DefiningModule} = Found ->
+                    {cache,
+                        case is_test_run(DefiningClass, Selector) of
+                            true ->
+                                Found;
+                            false ->
+                                {super_owner, DefiningClass, DefiningModule,
+                                    class_method_fun_name(Selector), receiver_tag(DefiningClass)}
+                        end};
+                %% Hits only, as for `super_owner`: a miss goes on to the `Class` protocol,
+                %% which costs far more than the walk.
+                not_found ->
+                    {nocache, not_found}
+            end
+        end
     ).
 
 -doc """
@@ -1447,7 +1508,7 @@ apply_class_method_in_context(
     %% For test execution (runAll, run:) inherited from TestCase,
     %% answer `test_spawn`, which the self-dispatch caller translates to a
     %% structured error.
-    case is_test_execution_selector(Selector) andalso DefiningClass =:= 'TestCase' of
+    case is_test_run(DefiningClass, Selector) of
         true ->
             test_spawn;
         false ->
@@ -1461,6 +1522,11 @@ apply_class_method_in_context(
                 class_method_fun_name(Selector)
             )
     end.
+
+%% Whether `Selector` as `DefiningClass` defines it runs tests, which no class method can do.
+-spec is_test_run(class_name(), selector()) -> boolean().
+is_test_run(DefiningClass, Selector) ->
+    DefiningClass =:= 'TestCase' andalso is_test_execution_selector(Selector).
 
 -doc """
 Apply the method `DefiningClass` defines for `Selector` to `ClassSelf`: its
