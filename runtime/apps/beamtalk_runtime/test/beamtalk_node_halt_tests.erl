@@ -56,7 +56,9 @@ new_output_after_the_wait() ->
             with_child("read line; exec sleep 60", fun(_) ->
                 %% Blocks until the first child has the FIFO open.
                 "" = os:cmd("echo go >'" ++ Gate ++ "'"),
-                ?assertEqual(stuck, beamtalk_node_halt:await_children(Pending, 4000))
+                ?assertEqual(stuck, beamtalk_node_halt:await_children(Pending, 4000)),
+                %% `stuck` for the new output, not because the first never drained.
+                ?assertEqual({queue_size, 0}, erlang:port_info(Port, queue_size))
             end)
         end)
     after
