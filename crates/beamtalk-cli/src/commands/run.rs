@@ -256,7 +256,7 @@ pub(crate) fn validate_class_and_selector(class_name: &str, selector: &str) -> R
 /// Builds the project, discovers the runtime layout, constructs the BEAM
 /// code-path arguments and the `-eval` command string for the run-mode
 /// workspace startup.
-#[allow(clippy::too_many_arguments)] // the script's entry point plus env and the BEAM profile
+#[allow(clippy::too_many_arguments)] // the script's entry point plus env and `--optimize`
 fn prepare_eval_environment(
     env: &Env,
     project_root: &Utf8PathBuf,
@@ -268,7 +268,7 @@ fn prepare_eval_environment(
     optimize: super::OptimizeFlag,
 ) -> Result<Vec<OsString>> {
     errln!("Building...");
-    // Script/eval mode stays on the fast dev profile unless `--optimize` (BT-6099).
+    // Script/eval mode is a development build unless `--optimize` (BT-6099).
     super::build::build(
         env,
         project_root.as_str(),
@@ -697,8 +697,8 @@ fn run_package_as_otp_application(
         return Ok(());
     }
 
-    // Service mode builds with the same profile as `beamtalk build` (dev unless
-    // `--optimize`). The profile is part of the build provenance stamp, so a
+    // Service mode builds as `beamtalk build` does (a development build unless
+    // `--optimize`). `--optimize` is part of the build provenance stamp, so a
     // different default here made every `build` after a `run .` (and the
     // reverse) recompile the whole package and every dependency (BT-6201).
     errln!("Building...");
