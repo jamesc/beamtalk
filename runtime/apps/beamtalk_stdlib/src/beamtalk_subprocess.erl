@@ -89,7 +89,7 @@ this module only exports `start_link/1` and gen_server callbacks.
 -type config() :: #{
     executable := binary(),
     args => [binary()],
-    env => #{binary() => binary()},
+    env => #{binary() => binary() | nil},
     cleanEnv => #{binary() => binary()},
     dir => binary()
 }.
@@ -103,8 +103,8 @@ Start a linked subprocess gen_server.
 
 Config must contain `executable` (binary path or name on PATH).
 Optional keys: `args` (Beamtalk Array or Erlang list of binaries),
-`env` (#{binary() => binary()}, added to the inherited environment) or
-`cleanEnv` (the same shape, the whole environment), `dir` (binary()).
+`env` (#{binary() => binary() | nil}, added to the inherited environment, `nil`
+removing a variable) or `cleanEnv` (no `nil`, the whole environment), `dir` (binary()).
 
 Called by the native facade's `spawn/1` via `spawnWith:`.
 """.

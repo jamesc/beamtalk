@@ -66,6 +66,8 @@ NOT_RUN = {
         "edit ordering; a rename only swaps the file in",
     "runtime/apps/beamtalk_workspace/test/beamtalk_workspace_dependency_sync_tests.erl":
         "which code a sync loads; a file is only renamed to supply a module",
+    "runtime/apps/beamtalk_workspace/test/beamtalk_workspace_sync_removal_tests.erl":
+        "one link to a project; beamtalk_workspace_file_tests covers names on each platform",
 }
 
 

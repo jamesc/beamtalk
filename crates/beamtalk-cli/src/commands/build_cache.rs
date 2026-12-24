@@ -868,7 +868,7 @@ pub(crate) fn save_diagnostics_cache(
 /// freshly-parsed AST (ADR 0127 §10a; BT-3591). Used for every file Pass 1
 /// scans — a fresh (cache-hit) file's uses instead come straight from its
 /// persisted `CacheEntry.protocol_uses`, never re-derived.
-fn protocol_uses_of(module: &beamtalk_core::ast::Module) -> Vec<EcoString> {
+pub(crate) fn protocol_uses_of(module: &beamtalk_core::ast::Module) -> Vec<EcoString> {
     module
         .classes
         .iter()

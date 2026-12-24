@@ -55,6 +55,7 @@ mod cli_repl_project_dir;
 mod cli_run;
 mod cli_ssh;
 mod cli_test;
+mod cli_test_fixture_cache;
 mod cli_test_metamorphic;
 mod cli_transcript;
 mod cli_utf8_locale;

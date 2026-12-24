@@ -32,11 +32,14 @@ type SchemeValue = SchemeExpr | Number | List(SchemeValue) | SchemeRef | SchemeP
 ///
 /// ## Examples
 /// ```beamtalk
-/// env := SchemeEval defaultEnv
+/// // A session keeps its definitions from one input to the next.
+/// scheme := Main start
+/// scheme eval: "(* 6 7)"          // => "42"
+/// scheme eval: "(define x 10)"    // => "()"
+/// scheme eval: "x"                // => "10"
 ///
-/// SchemeEval eval: (SchemeReader read: "(* 6 7)") in: env        // => 42
-/// SchemeEval eval: (SchemeReader read: "(define x 10)") in: env  // => nil
-/// SchemeEval eval: (SchemeReader read: "x") in: env              // => 10
+/// // The evaluator itself, on an environment made in the same input.
+/// SchemeEval eval: (SchemeReader read: "(* 6 7)") in: SchemeEval defaultEnv   // => 42
 /// ```
 typed Object subclass: SchemeEval
 
@@ -45,8 +48,7 @@ typed Object subclass: SchemeEval
   ///
   /// ## Examples
   /// ```beamtalk
-  /// env := SchemeEval defaultEnv
-  /// (env lookup: "+")   // => a Block
+  /// SchemeEval defaultEnv lookup: "+"   // => a Block
   /// ```
   class defaultEnv -> SchemeEnv =>
     env := SchemeEnv empty
@@ -88,9 +90,8 @@ typed Object subclass: SchemeEval
   ///
   /// ## Examples
   /// ```beamtalk
-  /// env := SchemeEval defaultEnv
-  /// SchemeEval eval: 42 in: env                              // => 42
-  /// SchemeEval eval: (SchemeSymbol withName: "+") in: env    // => a Block
+  /// SchemeEval eval: 42 in: SchemeEval defaultEnv                             // => 42
+  /// SchemeEval eval: (SchemeSymbol withName: "+") in: SchemeEval defaultEnv   // => a Block
   /// ```
   class eval: expr :: SchemeExpr in: env :: SchemeScope -> SchemeValue =>
     expr match: [

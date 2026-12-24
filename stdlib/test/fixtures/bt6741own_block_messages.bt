@@ -1,0 +1,55 @@
+// Copyright 2026 James Casey
+// SPDX-License-Identifier: Apache-2.0
+
+// Fixture for untyped_receiver_writing_block_test.bt (BT-6741): a user class with its
+// own method for every message whose block the compiler runs in place.
+
+Value subclass: Bt6741OwnBlockMessages
+
+  collect: _block => #own
+
+  select: _block => #own
+
+  reject: _block => #own
+
+  detect: _block => #own
+
+  detect: _block ifNone: _default => #own
+
+  inject: _initial into: _block => #own
+
+  count: _block => #own
+
+  anySatisfy: _block => #own
+
+  allSatisfy: _block => #own
+
+  flatMap: _block => #own
+
+  takeWhile: _block => #own
+
+  dropWhile: _block => #own
+
+  groupBy: _block => #own
+
+  partition: _block => #own
+
+  eachWithIndex: _block => #own
+
+  do: _block separatedBy: _separator => #own
+
+  doWithKey: _block => #own
+
+  keysAndValuesDo: _block => #own
+
+  at: _key ifAbsent: _block => #own
+
+  at: _key ifPresent: _block => #own
+
+  at: _key ifPresent: _present ifAbsent: _absent => #own
+
+  timesRepeat: _block => #own
+
+  to: _limit do: _block => #own
+
+  to: _limit by: _step do: _block => #own

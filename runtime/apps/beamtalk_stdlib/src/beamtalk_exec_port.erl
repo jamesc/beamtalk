@@ -40,7 +40,7 @@ Commands (BEAM → binary) — ETF maps:
 #{command => spawn_clean, ...}              %% as spawn, but env is the whole
                                             %% environment (nothing inherited)
 #{command => start,       child_id => N, executable => Bin, args => [Bin],
-                          env => #{Bin => Bin}, clean_env => boolean(), dir => Bin}
+                          env => #{Bin => Bin | nil}, clean_env => boolean(), dir => Bin}
 #{command => kill,        child_id => N}
 #{command => write_stdin, child_id => N, data => Bin}
 #{command => close_stdin, child_id => N}   %% accepted by the binary; no Erlang caller

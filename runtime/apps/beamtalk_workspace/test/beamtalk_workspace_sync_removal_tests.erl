@@ -17,6 +17,7 @@ sync_removal_test_() ->
     {setup, fun suite_setup/0, fun suite_teardown/1,
         {foreach, fun case_setup/0, fun case_teardown/1, [
             fun deleted_file_is_not_recorded/1,
+            fun file_loaded_by_another_name/1,
             fun pending_edit_outlives_its_file/1,
             fun missing_file_holds_up_no_other/1,
             fun missing_file_of_a_rename_stops_it/1,
@@ -61,6 +62,47 @@ case_teardown(#{handle := Handle, project := Project}) ->
     ok = beamtalk_test_proc:stop_registered(beamtalk_workspace_meta),
     ok = beamtalk_test_fs:stop_changelog_workspace(Handle),
     beamtalk_test_fs:rm_rf(Project).
+
+%% The file was loaded by another name than the sync's since: a relative one, one through a
+%% link, or one in another case (BT-7025).
+file_loaded_by_another_name(#{project := Project, class := Class, path := Path}) ->
+    [
+        {"loaded by a name that is " ++ Label, fun() ->
+            Link = Project ++ "-link",
+            Linked = file:make_symlink(Project, Link) =:= ok,
+            {ok, Cwd} = file:get_cwd(),
+            ok = file:set_cwd(Project),
+            try
+                ok = file:write_file(Path, text(Class, "1")),
+                sync(Project),
+                {ok, _} = beamtalk_repl_loader_reload:reload_class_file(Name(Link, Linked)),
+                ?assertEqual(1, answer(Class)),
+                ok = file:delete(Path),
+                sync(Project),
+                ?assertEqual(undefined, beamtalk_class_registry:whereis_class(list_to_atom(Class)))
+            after
+                ok = file:set_cwd(Cwd),
+                beamtalk_test_fs:rm_rf(Link)
+            end
+        end}
+     || File <- [filename:join("src", Class ++ ".bt")],
+        {Label, Name} <- [
+            {"relative", fun(_, _) -> File end},
+            {"through a link", fun
+                (Link, true) -> filename:join(Link, File);
+                %% Windows without the privilege to make links.
+                (_, false) -> Path
+            end},
+            {"in another case", fun(_, _) ->
+                Upper = filename:join([Project, "SRC", string:uppercase(Class) ++ ".bt"]),
+                case filelib:is_regular(Upper) of
+                    true -> Upper;
+                    %% A disk that tells case apart.
+                    false -> Path
+                end
+            end}
+        ]
+    ].
 
 %% The file comes back (`git checkout`) and is synced: an entry of the removal would have
 %% the next flush delete it.

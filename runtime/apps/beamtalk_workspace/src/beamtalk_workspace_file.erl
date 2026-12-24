@@ -45,6 +45,9 @@ Windows.
 -export([
     path_inside/2,
     path_from/2,
+    listed_path/2,
+    same_file/2,
+    same_dir/2,
     relative_parts/2,
     temp_path/1,
     write_temp/2, write_temp/3,
@@ -67,7 +70,10 @@ Windows.
     root_folds/2,
     windows_move_args/2,
     is_otp_swap_name/1,
-    link_step/3
+    link_step/3,
+    long_name/3,
+    listed_name/3,
+    same_entry/2
 ]).
 -endif.
 
@@ -119,9 +125,9 @@ directory is probed: an ancestor of the root that is itself case-sensitive
 is not seen, so a case-swapped spelling of it still counts as the same
 directory.
 
-8.3 short names (`RUNNER~1`) are not expanded, so a root written with one
-does not contain a path reached through a link, which Windows reports with
-the long name.
+A Windows 8.3 short name (`RUNNER~1`, as in the temporary directory of many
+accounts) counts as the long name it stands for (BT-7024): Windows reports the
+target of a link with long names.
 """.
 -spec path_inside(file:filename_all(), file:filename_all()) -> boolean().
 path_inside(Root, Path) ->
@@ -150,6 +156,54 @@ path_from(Root, Path) ->
                 end,
             {ok, filename:join([Root | Parts])}
     end.
+
+-doc """
+`Path`, which is below `Root`, with each component below `Root` as its directory lists it.
+A disk that ignores case has one file for `a.bt` and `A.bt`, and Windows one for a long
+name and its short one (BT-7025). A component that isn't there stays as written, so ask
+while the file exists.
+""".
+-spec listed_path(file:filename(), file:filename()) -> file:filename().
+listed_path(Root, Path) ->
+    case relative_parts(Root, Path) of
+        {ok, Parts} ->
+            lists:foldl(
+                fun(Name, Dir) ->
+                    Given = filename:join(Dir, Name),
+                    case file:list_dir(Dir) of
+                        {ok, Names} ->
+                            Exists = fun() -> element(1, file:read_link_info(Given)) =:= ok end,
+                            Listed = filename:join(Dir, listed_name(Name, Names, Exists)),
+                            expand_short_name(os:type(), Dir, filename:basename(Listed), Listed);
+                        {error, _} ->
+                            Given
+                    end
+                end,
+                Root,
+                Parts
+            );
+        false ->
+            Path
+    end.
+
+%% The one of `Names`, what a directory lists, that `Name` stands for. A name that isn't
+%% listed but `Exists` is another spelling of one that is.
+-spec listed_name(string(), [string()], fun(() -> boolean())) -> string().
+listed_name(Name, Names, Exists) ->
+    maybe
+        false ?= lists:member(Name, Names),
+        true ?= Exists(),
+        {value, Listed} ?= lists:search(fun(N) -> same_spelling(N, Name) end, Names),
+        Listed
+    else
+        _ -> Name
+    end.
+
+%% Whether a disk can take these for one name: macOS also ignores how an accented letter
+%% is composed.
+-spec same_spelling(string(), string()) -> boolean().
+same_spelling(A, B) ->
+    string:equal(A, B, true, nfc).
 
 %% The components of `Path` below `Root` with every link followed, or `false` when it is
 %% not inside.
@@ -180,6 +234,84 @@ real_parts_inside(Root, Path) ->
             %% Not valid unicode: cannot be judged, so not inside.
             false
     end.
+
+-doc """
+Whether `A` and `B` are names of one existing file, or `unknown` when that cannot be
+told: a caller that would delete one of them must not then.
+
+The inode and device decide. Windows answers no inode, and one file has many names there
+(a link, a junction, another case, an 8.3 short name, a mapped drive). So a marker file
+is put beside `A`: if it isn't seen beside `B`, these are two directories and two files.
+In one directory, its listing says whether the two names are two entries.
+""".
+-spec same_file(file:filename_all(), file:filename_all()) -> boolean() | unknown.
+same_file(A, B) ->
+    case {to_list(A), to_list(B)} of
+        {{ok, PathA}, {ok, PathB}} ->
+            case {file:read_file_info(PathA), file:read_file_info(PathB)} of
+                {{ok, #file_info{inode = 0}}, {ok, _}} -> same_entry(PathA, PathB);
+                {{ok, _}, {ok, #file_info{inode = 0}}} -> same_entry(PathA, PathB);
+                {{ok, InfoA}, {ok, InfoB}} -> same_inode(InfoA, InfoB);
+                {{error, enoent}, _} -> false;
+                {_, {error, enoent}} -> false;
+                _ -> unknown
+            end;
+        _ ->
+            unknown
+    end.
+
+-spec same_inode(file:file_info(), file:file_info()) -> boolean().
+same_inode(A, B) ->
+    A#file_info.inode =:= B#file_info.inode andalso
+        A#file_info.major_device =:= B#file_info.major_device.
+
+%% `same_file/2` of two existing files without inodes.
+-spec same_entry(file:filename(), file:filename()) -> boolean() | unknown.
+same_entry(A, B) ->
+    Marker = temp_path(A),
+    case file:write_file(Marker, <<>>, [exclusive]) of
+        ok ->
+            Seen = file:read_file_info(
+                filename:join(filename:dirname(B), filename:basename(Marker))
+            ),
+            _ = file:delete(Marker),
+            case Seen of
+                {ok, _} ->
+                    same_listed_name(filename:dirname(A), long_basename(A), long_basename(B));
+                {error, enoent} ->
+                    false;
+                {error, _} ->
+                    unknown
+            end;
+        {error, _} ->
+            unknown
+    end.
+
+-spec long_basename(file:filename()) -> string().
+long_basename(Path) ->
+    filename:basename(
+        expand_short_name(os:type(), filename:dirname(Path), filename:basename(Path), Path)
+    ).
+
+%% Two names of existing files in `Dir`: two files when the directory lists both.
+-spec same_listed_name(file:filename(), string(), string()) -> boolean() | unknown.
+same_listed_name(_Dir, Name, Name) ->
+    true;
+same_listed_name(Dir, A, B) ->
+    case file:list_dir(Dir) of
+        {ok, Names} ->
+            case lists:member(A, Names) andalso lists:member(B, Names) of
+                true -> false;
+                false -> same_spelling(A, B) orelse unknown
+            end;
+        {error, _} ->
+            unknown
+    end.
+
+-doc "Whether `A` and `B` are names of one directory, by the rule of `path_inside/2`.".
+-spec same_dir(file:filename_all(), file:filename_all()) -> boolean().
+same_dir(A, B) ->
+    path_inside(A, B) andalso path_inside(B, A).
 
 -doc """
 `Path`'s components below `Root` (`[]` when `Path` is `Root` itself), or
@@ -246,9 +378,50 @@ real_path([C | Rest], Acc, Hops) ->
             Abs = filename:absname(Target, filename:dirname(Cur)),
             real_path(filename:split(Abs) ++ Rest, "", Hops + 1);
         not_a_link ->
-            real_path(Rest, Cur, Hops);
+            real_path(Rest, expand_short_name(os:type(), Acc, C, Cur), Hops);
         unreadable ->
             error
+    end.
+
+%% `Cur`, which is `Name` in `Dir`, with an 8.3 short name replaced by the long one
+%% (BT-7024). `file:altname/1` answers the short name of a file, so the file it belongs
+%% to is looked for in the directory.
+-spec expand_short_name({atom(), atom()}, string(), file:filename(), file:filename()) ->
+    file:filename().
+expand_short_name({win32, _}, Dir, Name, Cur) when Dir =/= "" ->
+    case lists:member($~, Name) andalso file:list_dir(Dir) of
+        {ok, Names} ->
+            ShortOf = fun(Entry) -> file:altname(filename:join(Dir, Entry)) end,
+            filename:join(Dir, long_name(Name, Names, ShortOf));
+        _ ->
+            Cur
+    end;
+expand_short_name(_OsType, _Dir, _Name, Cur) ->
+    Cur.
+
+%% The one of `Names` that `Name` stands for: itself, or the one with that short name.
+-spec long_name(string(), [string()], fun((string()) -> {ok, file:filename_all()} | {error, term()})) ->
+    string().
+long_name(Name, Names, ShortOf) ->
+    Fold = fun string:casefold/1,
+    Wanted = Fold(Name),
+    case lists:any(fun(Entry) -> Fold(Entry) =:= Wanted end, Names) of
+        true ->
+            Name;
+        false ->
+            Long = lists:search(
+                fun(Entry) ->
+                    case ShortOf(Entry) of
+                        {ok, Short} -> Fold(Short) =:= Wanted;
+                        _ -> false
+                    end
+                end,
+                Names
+            ),
+            case Long of
+                {value, Entry} -> Entry;
+                false -> Name
+            end
     end.
 
 %% What `Path` is, from the answer of `file:read_link_all/1` for it. On Windows
@@ -361,10 +534,7 @@ probe_case(Dir) ->
                 {{ok, #file_info{inode = 0}}, {ok, #file_info{inode = 0}}} ->
                     listed_case(Parent, Base, Swapped);
                 {{ok, A}, {ok, B}} ->
-                    case
-                        A#file_info.inode =:= B#file_info.inode andalso
-                            A#file_info.major_device =:= B#file_info.major_device
-                    of
+                    case same_inode(A, B) of
                         true -> insensitive;
                         false -> sensitive
                     end;

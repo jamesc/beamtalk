@@ -96,7 +96,7 @@ The `notify` actor must implement:
 -type config() :: #{
     executable := binary(),
     args => [binary()],
-    env => #{binary() => binary()},
+    env => #{binary() => binary() | nil},
     cleanEnv => #{binary() => binary()},
     dir => binary(),
     notify := #beamtalk_object{},

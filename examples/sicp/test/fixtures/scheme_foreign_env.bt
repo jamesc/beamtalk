@@ -1,0 +1,8 @@
+// Copyright 2026 James Casey
+// SPDX-License-Identifier: Apache-2.0
+
+// An environment made in a process other than the test's.
+
+Actor subclass: SchemeForeignEnv
+
+  make => SchemeEval defaultEnv

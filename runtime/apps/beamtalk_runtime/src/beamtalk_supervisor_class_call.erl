@@ -104,8 +104,11 @@ call_inherited_class_method_direct(ClassName, FunName, ClassSelf, ExtraArgs, Dep
 %% BT-4033: the reason a supervised actor child's start failed.
 %%
 %% A top-level `#beamtalk_error{}` is the start's own error (`spawnAs/3`'s
-%% `#name_registered`, `#reserved_name`, `#type_error`) and is kept as it is.
-%% A failed `initialize` becomes `{initialize_failed, Error}`, with the
+%% `#name_registered`, `#reserved_name`, `#type_error`) and is kept as it is,
+%% unless the actor made it: its refusal of the arguments
+%% (`beamtalk_error:as_config_rejection/1`), or the error it stopped with, which
+%% a named start answers as `{start_failed, Error}` (BT-6936).
+%% These and a failed `initialize` become `{initialize_failed, Error}`, with the
 %% `#beamtalk_error{}` lifted out of its stop reason, so the parent's
 %% `#supervisor_start_failed` / `#child_start_failed` hint carries the
 %% child's own error (`start_failed_error/4` unwraps it) and the error's kind
@@ -114,8 +117,13 @@ call_inherited_class_method_direct(ClassName, FunName, ClassSelf, ExtraArgs, Dep
 %% reason with no structured error (a hand-written gen_server's own) is kept.
 -spec actor_child_start_error(module(), term()) -> term().
 
+actor_child_start_error(_ChildModule, {start_failed, #beamtalk_error{} = Error}) ->
+    {initialize_failed, Error};
 actor_child_start_error(_ChildModule, #beamtalk_error{} = Error) ->
-    Error;
+    case beamtalk_error:is_config_rejection(Error) of
+        true -> {initialize_failed, Error};
+        false -> Error
+    end;
 actor_child_start_error(ChildModule, timeout) ->
     {initialize_failed,
         beamtalk_error:new_fmt(
