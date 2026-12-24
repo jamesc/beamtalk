@@ -109,7 +109,7 @@ the shared `beamtalk_collection:raiseDetectNotFound/1` rather than inline here.
 """.
 -spec detect(list(), function()) -> term().
 detect(List, Block) when is_list(List), is_function(Block, 1) ->
-    case detect_helper(Block, List) of
+    case beamtalk_condition:detect(Block, List, 'List', 'detect:') of
         {ok, Found} ->
             Found;
         not_found ->
@@ -127,7 +127,7 @@ detect(List, Block) when is_list(List) ->
 -doc "Find first element matching block, return default if not found.".
 -spec detect_if_none(list(), function(), term()) -> term().
 detect_if_none(List, Block, Default) when is_list(List), is_function(Block, 1) ->
-    case detect_helper(Block, List) of
+    case beamtalk_condition:detect(Block, List, 'List', 'detect:ifNone:') of
         {ok, Found} -> Found;
         not_found when is_function(Default, 0) -> Default();
         not_found -> Default
@@ -152,7 +152,7 @@ do(List, Block) when is_list(List) ->
 -doc "Filter out elements matching block.".
 -spec reject(list(), function()) -> list().
 reject(List, Block) when is_list(List), is_function(Block, 1) ->
-    lists:filter(fun(Item) -> not Block(Item) end, List);
+    beamtalk_condition:reject(Block, List, 'List', 'reject:');
 reject(List, Block) when is_list(List) ->
     Hint = beamtalk_error:chars_to_binary(
         io_lib:format("Block must be a unary function (arity 1), got ~ts", [describe_value(Block)])
@@ -201,8 +201,8 @@ sort_with(List, Block) ->
 
 -doc "Sort with comparator block, naming `Class` in the error (see `take/3`).".
 -spec sort_with(atom(), list(), term()) -> list().
-sort_with(_Class, List, Block) when is_list(List), is_function(Block, 2) ->
-    lists:sort(Block, List);
+sort_with(Class, List, Block) when is_list(List), is_function(Block, 2) ->
+    beamtalk_condition:sort(Block, List, Class, 'sort:');
 sort_with(Class, _List, Block) ->
     Hint = beamtalk_error:chars_to_binary(
         io_lib:format("sort: expects a 2-argument block, got ~ts", [describe_value(Block)])
@@ -236,7 +236,7 @@ group_by(_List, Block) ->
 -doc "Partition list into matching and non-matching.".
 -spec partition(list(), function()) -> map().
 partition(List, Block) when is_list(List), is_function(Block, 1) ->
-    {Matching, NonMatching} = lists:partition(Block, List),
+    {Matching, NonMatching} = beamtalk_condition:partition(Block, List, 'List', 'partition:'),
     partition_result(Matching, NonMatching);
 partition(_List, Block) ->
     Hint = beamtalk_error:chars_to_binary(
@@ -293,14 +293,6 @@ from_to(List, Start, _End) when is_list(List), is_integer(Start), Start < 1 ->
     beamtalk_error:raise(beamtalk_error:new(index_out_of_bounds, 'List', 'from:to:', Hint)).
 
 %% Internal helpers
-
-detect_helper(_Block, []) ->
-    not_found;
-detect_helper(Block, [H | T]) ->
-    case Block(H) of
-        true -> {ok, H};
-        _ -> detect_helper(Block, T)
-    end.
 
 safe_nthtail(0, List) -> List;
 safe_nthtail(_, []) -> [];

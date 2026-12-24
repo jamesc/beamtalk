@@ -122,6 +122,22 @@ fn generate_list_access_bif(selector: &str, params: &[String]) -> Option<Documen
     }
 }
 
+/// The body of a `List` method that tests the answer of its block: the loop
+/// `function` of `beamtalk_condition`, which refuses an answer that is no
+/// Boolean with an error naming `selector` (BT-7072).
+fn condition_call(function: &str, selector: &str, block: &str) -> Document<'static> {
+    form::call(
+        "beamtalk_condition",
+        function,
+        [
+            leaf::var(block.to_string()),
+            leaf::var("Self"),
+            leaf::atom("List"),
+            leaf::atom(selector.to_string()),
+        ],
+    )
+}
+
 fn generate_list_iteration_bif(selector: &str, params: &[String]) -> Option<Document<'static>> {
     let p0 = param(params, 0, "_Block");
     match selector {
@@ -138,7 +154,7 @@ fn generate_list_iteration_bif(selector: &str, params: &[String]) -> Option<Docu
         }
         "do:" => Some(call_self_p0("beamtalk_list", "do", p0)),
         "collect:" => Some(call_p0_self("lists", "map", p0)),
-        "select:" => Some(call_p0_self("lists", "filter", p0)),
+        "select:" => Some(condition_call("filter", selector, p0)),
         "reject:" => Some(call_self_p0("beamtalk_list", "reject", p0)),
         "inject:into:" => {
             let p1 = param(params, 1, "_Block");
@@ -154,13 +170,9 @@ fn generate_list_iteration_bif(selector: &str, params: &[String]) -> Option<Docu
         "drop:" => Some(call_self_p0("beamtalk_list", "drop", p0)),
         "flatten" => Some(Document::Str("call 'lists':'flatten'(Self)")),
         "flatMap:" => Some(call_p0_self("lists", "flatmap", p0)),
-        "count:" => Some(docvec![
-            "call 'erlang':'length'(call 'lists':'filter'(",
-            leaf::var(p0.to_string()),
-            ", Self))",
-        ]),
-        "anySatisfy:" => Some(call_p0_self("lists", "any", p0)),
-        "allSatisfy:" => Some(call_p0_self("lists", "all", p0)),
+        "count:" => Some(condition_call("count", selector, p0)),
+        "anySatisfy:" => Some(condition_call("any", selector, p0)),
+        "allSatisfy:" => Some(condition_call("all", selector, p0)),
         _ => None,
     }
 }
@@ -182,14 +194,14 @@ fn generate_list_misc_bif(selector: &str, params: &[String]) -> Option<Document<
             "partition",
             param(params, 0, "_Block"),
         )),
-        "takeWhile:" => Some(call_p0_self(
-            "lists",
+        "takeWhile:" => Some(condition_call(
             "takewhile",
+            selector,
             param(params, 0, "_Block"),
         )),
-        "dropWhile:" => Some(call_p0_self(
-            "lists",
+        "dropWhile:" => Some(condition_call(
             "dropwhile",
+            selector,
             param(params, 0, "_Block"),
         )),
         "intersperse:" => Some(call_self_p0(
@@ -376,7 +388,7 @@ mod tests {
                     "test_select",
                     "select:",
                     &["Block"],
-                    "call 'lists':'filter'(Block, Self)",
+                    "call 'beamtalk_condition':'filter'(Block, Self, 'List', 'select:')",
                 ),
                 (
                     "test_reject",
@@ -418,19 +430,19 @@ mod tests {
                     "test_count",
                     "count:",
                     &["Block"],
-                    "call 'erlang':'length'(call 'lists':'filter'(Block, Self))",
+                    "call 'beamtalk_condition':'count'(Block, Self, 'List', 'count:')",
                 ),
                 (
                     "test_any_satisfy",
                     "anySatisfy:",
                     &["Block"],
-                    "call 'lists':'any'(Block, Self)",
+                    "call 'beamtalk_condition':'any'(Block, Self, 'List', 'anySatisfy:')",
                 ),
                 (
                     "test_all_satisfy",
                     "allSatisfy:",
                     &["Block"],
-                    "call 'lists':'all'(Block, Self)",
+                    "call 'beamtalk_condition':'all'(Block, Self, 'List', 'allSatisfy:')",
                 ),
                 // Misc ops
                 (
@@ -455,13 +467,13 @@ mod tests {
                     "test_take_while",
                     "takeWhile:",
                     &["Block"],
-                    "call 'lists':'takewhile'(Block, Self)",
+                    "call 'beamtalk_condition':'takewhile'(Block, Self, 'List', 'takeWhile:')",
                 ),
                 (
                     "test_drop_while",
                     "dropWhile:",
                     &["Block"],
-                    "call 'lists':'dropwhile'(Block, Self)",
+                    "call 'beamtalk_condition':'dropwhile'(Block, Self, 'List', 'dropWhile:')",
                 ),
                 (
                     "test_intersperse",

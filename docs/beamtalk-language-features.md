@@ -4283,6 +4283,13 @@ The unary `[...] whileTrue` / `[...] whileFalse` is the keyword loop with an emp
 
 A loop condition may also be held in a variable (`more := [queue hasNext]. more whileTrue: [...]`). The receiver of `whileTrue:` / `whileFalse:` is evaluated once and the block it answers runs on every turn; so is an argument that is not a block literal. A stored block keeps the values its locals had when it was created, so it never sees a local that the loop body assigns: in `c := [x < 3]. c whileTrue: [x := x + 1]` the condition is always `true`. The compiler warns about this shape; write such a condition inline, `[x < 3] whileTrue: [x := x + 1]` ([BT-6751](https://linear.app/beamtalk/issue/BT-6751)).
 
+A condition must answer `true` or `false`. A loop, or a method of `List`, `Array`, `String` or `Stream` that tests its block's answer (`select:`, `detect:`, `sort:` and the like), and `Arbitrary filter:`, raises a `type_error` that names the message and the value for any other answer ([BT-7072](https://linear.app/beamtalk/issue/BT-7072)). A conditional sends its message to the value instead, so `5 ifTrue: [...]` is a `does_not_understand`, and so is the condition of a collection method written with one, such as `Set select:`. A block that assigns a captured variable runs in a loop at the call site, so there every collection raises the `type_error`.
+
+```beamtalk
+#(1, 2) select: [:x | x + 1]
+// => ERROR: The condition of 'select:' must answer true or false, got 2 (Integer)
+```
+
 A `repeat` sent to a block literal is the loop `[true] whileTrue: [...]` ([BT-4589](https://linear.app/beamtalk/issue/BT-4589)), so its receiver is a loop body: the locals and REPL bindings it writes are carried from one iteration to the next, and are visible after a `^` ends the loop. An error that ends it follows the protected-region rule like any other loop.
 
 The type checker types `repeat`, `[true] whileTrue: [...]` and `[false] whileFalse: [...]` as `Never` ([BT-6660](https://linear.app/beamtalk/issue/BT-6660)): such a loop never answers, and is left only by a `^` or an exception. A method declared `-> Integer` may therefore end in `[... ifTrue: [^n]] repeat`.
@@ -4887,8 +4894,11 @@ The `new`/`new:` direct-construction verdicts of `Value` classes are still baked
 | Error kind | Raised when |
 |---|---|
 | `abi_mismatch` | The loader refuses a compiled class module built for a different runtime ABI (every module compiled before ADR 0153 included): recompile. See below. |
+| `restart_required` | The loader refuses a new version of a stdlib class that changes a method which compiled code runs in place of a send. See below. |
 
 **Class-module ABI.** Every compiled class module records the runtime ABI it was built for as `module_abi` (currently `7`) in `__beamtalk_meta/0`. The loader (class registration, hot reload, and the release upgrade preflight) refuses a module whose `module_abi` is missing or differs from the running runtime's, with a structured `abi_mismatch` error that names the module and says to recompile. Every module compiled before ADR 0153 declares no `module_abi` (it declared `class_var_abi` instead) and is refused this way, not with an `undef` from a deleted runtime module. This gate is the backstop behind the build stamp: a normal build is invalidated when `BEAMTALK_VERSION` changes, so a stale BEAM rarely reaches it. Hot upgrades across a release that changed the ABI are not supported: recompile every package (`beamtalk clean --all`, then `beamtalk build`) and restart the node. A refused load leaves the class's current code and its actors as they are, and a send to a class that never loaded names the refusal. The loader checks a module when it is loaded, not the ones that already run.
+
+**Stdlib methods that need a restart.** A running node loads a new version of any class of yours, and of the stdlib with one exception. The compiler runs some stdlib methods in place, without a send: the loops of `Integer`, `List` and `Dictionary`, folds whose block assigns a captured variable (`count:`, `inject:into:` and the like, on any collection), arithmetic, comparisons, `++`, conditionals such as `ifTrue:` and `ifNil:`, and the messages of a `Block`. A new `List>>do:` would answer some call sites and not others, so a stdlib module that changes the source of such a method is refused with a structured `restart_required` error that names the method. The running version stays in place. To use the new one, restart the node or the workspace from the new build. A changed comment, or a change to any other method, loads. The list is derived from the compiler and is in `runtime/apps/beamtalk_runtime/include/beamtalk_inlined_methods.hrl` ([BT-7071](https://linear.app/beamtalk/issue/BT-7071)).
 
 ### Actor-to-Actor Coordination
 

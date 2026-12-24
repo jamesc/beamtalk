@@ -23,11 +23,24 @@ with a method it did not have raises the flag. Loading identical source again
 does not. The flag is raised before the new method can be seen and is never
 lowered, so `false` proves that no watched method has changed.
 
+## Methods that need a restart
+
+Most lowerings watch no flag: a check in every loop and every `+` would cost too
+much (BT-7071). `?BEAMTALK_INLINED_METHODS`, which the build derives from the
+compiler's own tables, lists the stdlib instance methods they stand in for.
+`check_load/2` refuses a stdlib module in which the source of one of them
+differs from the version that is running: it would answer some call sites and not
+others. Everything else of the stdlib, and all user code, loads as ever.
+
 This is the counterpart of `beamtalk_default_method`, which watches for a class
 *below* `Object` that defines its own version of an `Object` method.
 """.
 
--export([is_replaced/1, flag_key/1, note_publish/2]).
+-include_lib("kernel/include/logger.hrl").
+-include("beamtalk.hrl").
+-include("beamtalk_inlined_methods.hrl").
+
+-export([is_replaced/1, flag_key/1, note_publish/2, check_load/2, fingerprints/0]).
 
 -type side() :: instance | class.
 -type family() :: atom().
@@ -120,3 +133,118 @@ raise(Family) ->
         true -> ok;
         false -> persistent_term:put(flag_key(Family), true)
     end.
+
+-doc """
+Refuse a stdlib module that would replace a method compiled code stands in for:
+`{error, #beamtalk_error{kind = restart_required}}` naming the methods. Called
+before anything of the load is installed, with the `ClassInfo` the registration
+carries; the first load of a class, and a module of any other package, is `ok`.
+
+The error is also parked for the loaders, as that of `beamtalk_module_abi` is:
+inside `-on_load` the code server reports only that the hook failed.
+""".
+-spec check_load(atom(), map()) -> ok | {error, #beamtalk_error{}}.
+check_load(Class, ClassInfo) ->
+    case changed_methods(Class, ClassInfo) of
+        [] ->
+            ok;
+        Changed ->
+            Error = restart_required_error(Class, Changed),
+            ?LOG_ERROR(
+                "Refused ~p: ~ts. ~ts",
+                [
+                    maps:get(module, ClassInfo, undefined),
+                    beamtalk_error:render_text(Error#beamtalk_error.message),
+                    beamtalk_error:render_text(Error#beamtalk_error.hint)
+                ],
+                #{class => Class, domain => [beamtalk, runtime]}
+            ),
+            beamtalk_class_registry:record_pending_load_error(Class, Error),
+            {error, Error}
+    end.
+
+%% The listed methods of `Class` whose code in `ClassInfo` is not the running one.
+-spec changed_methods(atom(), map()) -> [atom()].
+changed_methods(Class, ClassInfo) ->
+    maybe
+        #{Class := Selectors} ?= ?BEAMTALK_INLINED_METHODS,
+        true ?= beamtalk_module_name:is_stdlib_module(maps:get(module, ClassInfo, undefined)),
+        %% A bootstrap stub, which the first load replaces, is no stdlib module.
+        {ok, Running} ?= beamtalk_class_metadata:lookup_module(Class),
+        true ?= beamtalk_module_name:is_stdlib_module(Running),
+        %% A row without a source (a stand-in that a test inserts) says nothing
+        %% about what runs; every compiled stdlib class records its sources.
+        Old = running_sources(Class),
+        true ?= map_size(Old) > 0,
+        New = maps:get(method_source, ClassInfo, #{}),
+        [
+            Sel
+         || Sel <- Selectors,
+            code(maps:get(Sel, Old, none)) =/= code(maps:get(Sel, New, none))
+        ]
+    else
+        _ -> []
+    end.
+
+%% The source of each instance method the running class defines itself.
+-spec running_sources(atom()) -> #{atom() => binary()}.
+running_sources(Class) ->
+    #{
+        Sel => Source
+     || Sel := #{source := Source} <- beamtalk_class_metadata:lookup_method_records(
+            Class, instance
+        ),
+        Source =/= <<>>
+    }.
+
+%% The source without its comment lines: a changed comment changes no code.
+-spec code(binary() | none) -> binary() | none.
+code(Source) when is_binary(Source), Source =/= <<>> ->
+    Lines = binary:split(Source, <<"\n">>, [global]),
+    iolist_to_binary(lists:join($\n, [L || L <- Lines, not is_comment(string:trim(L, leading))]));
+code(_) ->
+    none.
+
+-spec is_comment(unicode:chardata()) -> boolean().
+is_comment(<<"//", _/binary>>) -> true;
+is_comment(_) -> false.
+
+-spec restart_required_error(atom(), [atom()]) -> #beamtalk_error{}.
+restart_required_error(Class, Selectors) ->
+    Error = beamtalk_error:with_message(
+        beamtalk_error:new(restart_required, Class),
+        beamtalk_error:format_text(
+            "This version of ~ts changes ~ts, which compiled code runs in place of a send, "
+            "so it cannot be loaded into a running node",
+            [Class, lists:join(", ", [method_name(Class, Sel) || Sel <- Selectors])]
+        )
+    ),
+    beamtalk_error:with_hint(
+        beamtalk_error:with_details(Error, #{class => Class, selectors => Selectors}),
+        <<
+            "The upgrade needs a restart: start the node, or the workspace, from the new build. "
+            "Nothing was changed: the running version stays in place."
+        >>
+    ).
+
+-spec method_name(atom(), atom()) -> binary().
+method_name(Class, Selector) ->
+    <<(atom_to_binary(Class))/binary, ">>", (atom_to_binary(Selector))/binary>>.
+
+-doc """
+`<<"List>>do:">> => Hash` for every listed method of this node, `null` where the
+class inherits it. A release records them (`shapes.json`), so that the check of
+an upgrade can name the ones that changed before anything is deployed.
+""".
+-spec fingerprints() -> #{binary() => binary() | null}.
+fingerprints() ->
+    #{
+        method_name(Class, Sel) => fingerprint(code(maps:get(Sel, Sources, none)))
+     || Class := Selectors <- ?BEAMTALK_INLINED_METHODS,
+        Sources <- [running_sources(Class)],
+        Sel <- Selectors
+    }.
+
+-spec fingerprint(binary() | none) -> binary() | null.
+fingerprint(none) -> null;
+fingerprint(Code) -> binary:encode_hex(erlang:md5(Code), lowercase).

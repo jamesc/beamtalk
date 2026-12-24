@@ -346,6 +346,9 @@ do_register(ClassName, ClassInfo) ->
             %% already structured (it names the module and says to recompile);
             %% do not bury it in an internal_error.
             {error, Refused};
+        {error, #beamtalk_error{kind = restart_required} = Refused} ->
+            %% A stdlib method that compiled code stands in for (BT-7071): names it.
+            {error, Refused};
         {error, #beamtalk_error{kind = resource_error} = Refused} ->
             %% The node has no room for a process the load needs (BT-6956): says so itself.
             {error, Refused};

@@ -620,10 +620,16 @@ fn generate_boot_module(
          \x20         node_owning => true}}).\n\
          \n\
          %% Under the file names that loading them one by one would give them.\n\
+         %% Only saves time: unpacked, without its archive, the program loads them one by one.\n\
          load_start_modules() ->\n\
          \x20   Escript = filename:absname(escript:script_name()),\n\
          \x20   {{ok, Sections}} = escript:extract(Escript, []),\n\
-         \x20   {{archive, Archive}} = lists:keyfind(archive, 1, Sections),\n\
+         \x20   case lists:keyfind(archive, 1, Sections) of\n\
+         \x20       {{archive, Archive}} -> load_start_modules(Escript, Archive);\n\
+         \x20       false -> ok\n\
+         \x20   end.\n\
+         \n\
+         load_start_modules(Escript, Archive) ->\n\
          \x20   Read = fun(Paths) ->\n\
          \x20       {{ok, Files}} = zip:extract(Archive, [memory, {{file_list, Paths}}]),\n\
          \x20       Files\n\

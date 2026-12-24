@@ -7,6 +7,7 @@
 use super::super::super::intrinsics::validate_block_arity_exact;
 use super::super::super::{CodeGenError, CoreErlangGenerator, Result};
 use super::fold_driver::FoldOp;
+use super::list_condition_call;
 use crate::core_erlang::carrier::{Lowered, ThreadedCarrier};
 use beamtalk_cerl_doc::docvec;
 use beamtalk_cerl_doc::form::{self, Layout};
@@ -58,7 +59,7 @@ impl CoreErlangGenerator {
 
     /// Generates code for `list count:` with mutation analysis.
     ///
-    /// Without mutations: falls through to `lists:filter` + `erlang:length`.
+    /// Without mutations: falls through to `beamtalk_condition:count/4`.
     /// With mutations: uses `lists:foldl` with a count accumulator, processing
     /// all elements for state threading.
     pub(in crate::core_erlang) fn generate_list_count(
@@ -79,24 +80,14 @@ impl CoreErlangGenerator {
                 .generate_list_count_with_mutations(receiver, body_block)
                 .map(Lowered::Carrier);
         }
-        // No mutations: use lists:filter + erlang:length
+        // No mutations: use beamtalk_condition:count
         let list_var = self.fresh_temp_var("temp");
         let recv_code = self.expression_doc(receiver)?;
         let body_var = self.fresh_temp_var("temp");
         let body_code = self.list_op_callable_doc(body, Construct::Count.selector(), 1)?;
-        let filtered_var = self.fresh_temp_var("temp");
 
-        let list_branch = docvec![
-            form::let_prefix(
-                leaf::var(filtered_var.clone()),
-                form::call(
-                    "lists",
-                    "filter",
-                    [leaf::var(body_var.clone()), leaf::var(list_var.clone())],
-                ),
-            ),
-            form::call("erlang", "length", [leaf::var(filtered_var)]),
-        ];
+        let list_branch =
+            list_condition_call("count", Construct::Count.selector(), &body_var, &list_var);
         Ok(Lowered::Value(self.list_selector_case_doc(
             list_var,
             recv_code,
@@ -360,7 +351,7 @@ impl CoreErlangGenerator {
 
     /// Generates code for `list takeWhile:` with mutation analysis.
     ///
-    /// Without mutations: falls through to `lists:takewhile/2`.
+    /// Without mutations: falls through to `beamtalk_condition:takewhile/4`.
     /// With mutations: uses `lists:foldl`, tracking a `StillTaking` flag that
     /// flips to false on first predicate failure. In a cell frame the lambda
     /// skips the block once the flag is false (BT-5997); elsewhere it still
@@ -384,16 +375,17 @@ impl CoreErlangGenerator {
                 .map(Lowered::Carrier);
         }
 
-        // No mutations: use lists:takewhile
+        // No mutations: use beamtalk_condition:takewhile
         let list_var = self.fresh_temp_var("temp");
         let recv_code = self.expression_doc(receiver)?;
         let body_var = self.fresh_temp_var("temp");
         let body_code = self.list_op_callable_doc(body, Construct::TakeWhile.selector(), 1)?;
 
-        let list_branch = form::call(
-            "lists",
+        let list_branch = list_condition_call(
             "takewhile",
-            [leaf::var(body_var.clone()), leaf::var(list_var.clone())],
+            Construct::TakeWhile.selector(),
+            &body_var,
+            &list_var,
         );
         Ok(Lowered::Value(self.list_selector_case_doc(
             list_var,
@@ -421,7 +413,7 @@ impl CoreErlangGenerator {
 
     /// Generates code for `list dropWhile:` with mutation analysis.
     ///
-    /// Without mutations: falls through to `lists:dropwhile/2`.
+    /// Without mutations: falls through to `beamtalk_condition:dropwhile/4`.
     /// With mutations: uses `lists:foldl`, tracking a `StillDropping` flag that
     /// flips to false on first predicate failure; from then on the block is
     /// skipped and each item is kept (BT-5997, BT-6008).
@@ -444,16 +436,17 @@ impl CoreErlangGenerator {
                 .map(Lowered::Carrier);
         }
 
-        // No mutations: use lists:dropwhile
+        // No mutations: use beamtalk_condition:dropwhile
         let list_var = self.fresh_temp_var("temp");
         let recv_code = self.expression_doc(receiver)?;
         let body_var = self.fresh_temp_var("temp");
         let body_code = self.list_op_callable_doc(body, Construct::DropWhile.selector(), 1)?;
 
-        let list_branch = form::call(
-            "lists",
+        let list_branch = list_condition_call(
             "dropwhile",
-            [leaf::var(body_var.clone()), leaf::var(list_var.clone())],
+            Construct::DropWhile.selector(),
+            &body_var,
+            &list_var,
         );
         Ok(Lowered::Value(self.list_selector_case_doc(
             list_var,

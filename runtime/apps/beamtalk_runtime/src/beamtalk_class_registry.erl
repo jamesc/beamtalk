@@ -387,7 +387,7 @@ error detail, never half-applied state).
 Paths that trigger the same `-on_load` gate but never drain
 (`beamtalk_module_activation`, code-server autoload) otherwise leave an entry
 behind that a later, unrelated failure of the same class would be blamed on.
-Covers every parked kind (`abi_mismatch`, `stdlib_shadowing`).
+Covers every parked kind (`abi_mismatch`, `restart_required`, `stdlib_shadowing`).
 """.
 -spec clear_pending_load_errors_by_names([atom()]) -> ok.
 clear_pending_load_errors_by_names(ClassNames) ->

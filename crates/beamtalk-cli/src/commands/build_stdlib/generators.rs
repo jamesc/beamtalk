@@ -14,6 +14,7 @@ use super::orchestrate::{STDLIB_APP_FILE, STDLIB_SOURCE_DIR, module_name_from_pa
 use crate::beam_compiler::escape_erlang_string;
 use crate::commands::app_file;
 use crate::commands::util::format_sorted_atom_list;
+use beamtalk_codegen::core_erlang::inlined_methods::{self, StdlibClass};
 use beamtalk_core::semantic_analysis::class_hierarchy::DeclaredType;
 use camino::{Utf8Path, Utf8PathBuf};
 use miette::{Context, IntoDiagnostic, Result};
@@ -172,6 +173,10 @@ pub(super) const GENERATED_BUILTINS_HRL_PATH: &str =
 /// Default path for the generated runtime sentinel-atom header (BT-4901).
 const GENERATED_SENTINEL_TAGS_HRL_PATH: &str =
     "runtime/apps/beamtalk_runtime/include/beamtalk_sentinel_tags.hrl";
+
+/// Default path for the generated list of inlined stdlib methods (BT-7071).
+const GENERATED_INLINED_METHODS_HRL_PATH: &str =
+    "runtime/apps/beamtalk_runtime/include/beamtalk_inlined_methods.hrl";
 
 /// Write generated `content` to `dest`, but only if it differs from what's
 /// already there — skips touching the file (and downstream recompilation)
@@ -405,6 +410,28 @@ pub(super) fn generate_sentinel_tags_hrl() -> Result<()> {
     write_generated_file_if_changed(
         &dest,
         &beamtalk_codegen::core_erlang::sentinel_tags::erlang_header(),
+    )
+}
+
+/// Generate `beamtalk_inlined_methods.hrl` (BT-7071): the stdlib methods that
+/// compiled code runs in place of a send, derived from codegen's own tables
+/// and the stdlib's classes.
+pub(super) fn generate_inlined_methods_hrl(class_metadata: &[ClassMeta]) -> Result<()> {
+    let classes = class_metadata
+        .iter()
+        .map(|meta| {
+            let superclass = Some(meta.superclass_name.as_str()).filter(|name| *name != "none");
+            let selectors = meta.methods.iter().map(|m| m.selector.as_str()).collect();
+            let class = StdlibClass {
+                superclass,
+                selectors,
+            };
+            (meta.class_name.as_str(), class)
+        })
+        .collect();
+    write_generated_file_if_changed(
+        &Utf8PathBuf::from(GENERATED_INLINED_METHODS_HRL_PATH),
+        &inlined_methods::erlang_header(&inlined_methods::inlined_methods(&classes)),
     )
 }
 

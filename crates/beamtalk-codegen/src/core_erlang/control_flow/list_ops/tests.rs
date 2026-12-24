@@ -305,13 +305,13 @@ fn test_search_op_nested_in_direct_params_loop_table() {
             "anySatisfy:",
             "items anySatisfy: [:item | seen := seen + 1. item > 0]",
             &[],
-            &["'lists':'any'"],
+            &["'beamtalk_condition':'any'"],
         ),
         (
             "allSatisfy:",
             "items allSatisfy: [:item | seen := seen + 1. item > 0]",
             &[],
-            &["'lists':'all'"],
+            &["'beamtalk_condition':'all'"],
         ),
         (
             "detect:",
@@ -373,13 +373,13 @@ fn test_transform_op_pure_generates_direct_call_table() {
         (
             "takeWhile:",
             "items takeWhile: [:x | x < 10]",
-            &["'lists':'takewhile'"],
+            &["'beamtalk_condition':'takewhile'"],
             &[],
         ),
         (
             "dropWhile:",
             "items dropWhile: [:x | x < 10]",
-            &["'lists':'dropwhile'"],
+            &["'beamtalk_condition':'dropwhile'"],
             &[],
         ),
         (
@@ -389,7 +389,7 @@ fn test_transform_op_pure_generates_direct_call_table() {
             "anySatisfy:",
             "items anySatisfy: [:item | item > 0]",
             &[
-                "'lists':'any'",
+                "'beamtalk_condition':'any'",
                 "'erlang':'is_list'(",
                 "'beamtalk_message_dispatch':'send'(",
             ],
@@ -398,7 +398,7 @@ fn test_transform_op_pure_generates_direct_call_table() {
         (
             "allSatisfy:",
             "items allSatisfy: [:item | item > 0]",
-            &["'lists':'all'"],
+            &["'beamtalk_condition':'all'"],
             &["'lists':'foldl'"],
         ),
         (
@@ -408,10 +408,9 @@ fn test_transform_op_pure_generates_direct_call_table() {
             &["'lists':'foldl'"],
         ),
         (
-            // lists:filter + erlang:length on the filtered result.
             "count:",
             "items count: [:item | item > 0]",
-            &["'lists':'filter'", "'erlang':'length'"],
+            &["'beamtalk_condition':'count'"],
             &["'lists':'foldl'"],
         ),
         (
@@ -437,15 +436,14 @@ fn test_transform_op_pure_generates_direct_call_table() {
             // operation by generate_simple_list_op).
             "select:",
             "items select: [:item | item > 0]",
-            &["'lists':'filter'", "'select:'"],
+            &["'beamtalk_condition':'filter'", "'select:'"],
             &["'lists':'foldl'"],
         ),
         (
-            // The predicate is wrapped in `erlang:not` and the runtime fallback selector
-            // is `reject:` (not `select:` or `filter`).
+            // The runtime fallback selector is `reject:` (not `select:` or `filter`).
             "reject:",
             "items reject: [:item | item > 0]",
-            &["'lists':'filter'", "call 'erlang':'not'", "'reject:'"],
+            &["'beamtalk_condition':'reject'", "'reject:'"],
             &["'lists':'foldl'"],
         ),
         (
@@ -586,13 +584,13 @@ fn test_actor_non_literal_callable_uses_the_plain_list_op() {
     for (body, plain) in [
         ("items do: block", "'lists':'foreach'"),
         ("items collect: block", "'lists':'map'"),
-        ("items select: block", "'lists':'filter'"),
+        ("items select: block", "'beamtalk_condition':'filter'"),
         ("items inject: 0 into: block", "fun (_FoldArg"),
         ("items detect: block", "'beamtalk_list':'detect'"),
         ("items detect: block ifNone: [0]", "'detect:ifNone:'"),
-        ("items count: block", "'erlang':'length'"),
-        ("items anySatisfy: block", "'lists':'any'"),
-        ("items allSatisfy: block", "'lists':'all'"),
+        ("items count: block", "'beamtalk_condition':'count'"),
+        ("items anySatisfy: block", "'beamtalk_condition':'any'"),
+        ("items allSatisfy: block", "'beamtalk_condition':'all'"),
     ] {
         for class in ["Actor", "Value"] {
             let code = codegen(&format!(
@@ -817,7 +815,7 @@ fn test_value_type_select_non_literal_callable_generates_filter_wrapper() {
     assert_has(
         "ValueType select: with non-literal callable should use lists:filter",
         &code,
-        &["'lists':'filter'"],
+        &["'beamtalk_condition':'filter'"],
     );
     assert_lacks(
         "ValueType select: with non-literal callable must NOT use lists:foldl",
@@ -1296,7 +1294,7 @@ fn test_select_nested_in_direct_params_loop() {
     assert_lacks(
         "Mutation-threaded select: must NOT use lists:filter",
         &code,
-        &["'lists':'filter'"],
+        &["'beamtalk_condition':'filter'"],
     );
     // Direct-params outer loop rebuilds `StateAcc` exactly once at exit.
     assert_has(
@@ -1329,11 +1327,14 @@ fn test_reject_nested_in_direct_params_loop() {
         &code,
         &["'lists':'foldl'"],
     );
-    // negate=true: the fold body wraps the predicate with erlang:not.
+    // negate=true: the fold body swaps the predicate's two answers.
     assert_has(
-        "reject: (negate=true) in direct-params loop must emit erlang:not",
+        "reject: (negate=true) in direct-params loop must negate the predicate",
         &code,
-        &["call 'erlang':'not'"],
+        &[
+            "<'true'> when 'true' -> 'false' <'false'> when 'true' -> 'true'",
+            "'not_boolean'(call 'beamtalk_primitive':'class_of'(",
+        ],
     );
     // Direct-params outer loop rebuilds `StateAcc` exactly once at exit.
     assert_has(
@@ -1498,9 +1499,9 @@ fn test_count_nested_in_direct_params_loop() {
         &["'lists':'foldl'"],
     );
     assert_lacks(
-        "Mutation-threaded count: must NOT use lists:filter",
+        "Mutation-threaded count: must NOT pass its block as a closure",
         &code,
-        &["'lists':'filter'"],
+        &["'beamtalk_condition':'count'"],
     );
     assert_has(
         "Direct-params outer loop should rebuild StateAcc at exit",
@@ -1610,7 +1611,7 @@ fn test_take_while_nested_in_direct_params_loop() {
     assert_lacks(
         "Mutation-threaded takeWhile: must NOT use lists:takewhile",
         &code,
-        &["'lists':'takewhile'"],
+        &["'beamtalk_condition':'takewhile'"],
     );
     assert_has(
         "takeWhile: in direct-params loop should reverse the accumulated result",
@@ -1650,7 +1651,7 @@ fn test_drop_while_nested_in_direct_params_loop() {
     assert_lacks(
         "Mutation-threaded dropWhile: must NOT use lists:dropwhile",
         &code,
-        &["'lists':'dropwhile'"],
+        &["'beamtalk_condition':'dropwhile'"],
     );
     assert_has(
         "dropWhile: in direct-params loop should reverse the accumulated result",

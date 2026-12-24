@@ -231,7 +231,10 @@ revert_e2e_test_() ->
             fun undoing_an_edit_leaves_one_from_before_the_replacement/1,
             fun taking_back_an_edit_after_the_file_was_loaded_again/1,
             fun undoing_an_edit_from_before_the_file_was_loaded_is_refused/1,
-            fun undoing_an_edit_from_before_a_new_definition_is_refused/1
+            fun undoing_an_edit_from_before_a_new_definition_is_refused/1,
+            fun undoing_a_change_goes_back_to_the_file_loaded_before_it/1,
+            fun a_rename_of_another_class_is_no_load/1,
+            fun undoing_a_set_after_the_file_was_loaded_between_two_definitions/1
         ]}}.
 
 %% Start the heavy, node-global apps once for the whole suite (the compiler port
@@ -1609,7 +1612,7 @@ undo_method_then_redefinition(#{tmp := Tmp, unique := U}, Tag, Body) ->
     {Name, _Path, _Source} = saved_class(Tmp, "RedefUndone" ++ Tag ++ U),
     ok = edit(Name, <<"g">>, <<"g => 2">>),
     ok = redefine(Name, Body),
-    {ok, _} = beamtalk_workspace_interface_primitives:revert_method(Name, <<"g">>),
+    ok = undone_since(Name, g),
     Refused = beamtalk_workspace_interface_primitives:revert_method(Name, <<"class-def">>),
     {error, #beamtalk_error{message = {beamtalk_string, Message}}} = Refused,
     [
@@ -1623,6 +1626,17 @@ undo_method_then_redefinition(#{tmp := Tmp, unique := U}, Tag, Body) ->
             ]
         )
     ].
+
+%% Undoing an edit from before a definition is refused, so its entry is retired here.
+undone_since(Name, Selector) ->
+    _ =
+        lists:member(Selector, live_methods(Name)) andalso
+            ({ok, _} = beamtalk_repl_eval:remove_method(Name, Selector, instance)),
+    beamtalk_workspace_changelog:retire_entries([
+        beamtalk_workspace_changelog:entry_seq(E)
+     || E <- active_entries_for(Name),
+        beamtalk_workspace_changelog:entry_selector(E) =:= atom_to_binary(Selector)
+    ]).
 
 undoing_a_redefinition_after_a_method_was_undone_before_it(#{tmp := Tmp, unique := U}) ->
     {Name, _Path, _Source} = saved_class(Tmp, "RedefUndoneBefore" ++ U),
@@ -2250,7 +2264,7 @@ undoing_a_set_does_not_bring_back_what_was_undone_since(#{tmp := Tmp, unique := 
     {Name, _Path, _Source} = saved_class(Tmp, "SetUndone" ++ U),
     ok = edit(Name, <<"g">>, <<"g => 2">>),
     ok = as_agent(fun() -> redefine(Name, <<"  state: a = 1\n  g => 2\n">>) end),
-    {ok, _} = beamtalk_workspace_interface_primitives:revert_method(Name, <<"g">>),
+    ok = undone_since(Name, g),
     Result = revert_agent_edits(),
     [
         ?_assertMatch({ok, #{reverted := 0, left := [_]}}, Result),
@@ -3234,11 +3248,14 @@ undoing_an_edit_from_before_the_file_was_loaded_is_refused(#{tmp := Tmp, unique 
 undoing_an_edit_from_before_a_new_definition_is_refused(#{tmp := Tmp, unique := U}) ->
     [
         {
-            lists:flatten(io_lib:format("~p ~p", [Side, Case])),
+            lists:flatten(io_lib:format("~p ~p ~p", [Kind, Side, Case])),
             fun() ->
                 beamtalk_workspace_changelog:clear(),
-                Name = typed_class(
-                    lists:concat(["twice", U, Side, Case]), evaluated(Case, Side)
+                Name = class_of_kind(
+                    Kind,
+                    Tmp,
+                    lists:concat(["twice", U, Side, Case]),
+                    evaluated(Case, Side)
                 ),
                 First = tracked_source(Name),
                 ok = trial_step(Tmp, Name, Side, edit_step(Case)),
@@ -3256,7 +3273,137 @@ undoing_an_edit_from_before_a_new_definition_is_refused(#{tmp := Tmp, unique := 
                 ?assertEqual(code_of(First), code_of(tracked_source(Name)))
             end
         }
-     || Side <- [instance, class], Case <- [changed, added, removed]
+     || Kind <- [typed, saved], Side <- [instance, class], Case <- [changed, added, removed]
+    ].
+
+class_of_kind(typed, _Tmp, Tag, Body) ->
+    typed_class(Tag, Body);
+class_of_kind(saved, Tmp, Tag, Body) ->
+    Name = list_to_binary("Saved" ++ string:titlecase(Tag)),
+    {ok, _} = define_project_class(Tmp, Name, Body),
+    Name.
+
+%% What was done while the class had no file is still pending when its file is loaded, but
+%% it is no part of the class any more: undoing a later change, on its own or as a set,
+%% goes back to what the file has.
+undoing_a_change_goes_back_to_the_file_loaded_before_it(#{tmp := Tmp, unique := U}) ->
+    [
+        {
+            lists:flatten(io_lib:format("~p ~p ~p ~p", [Side, Before, Change, How])),
+            fun() ->
+                beamtalk_workspace_changelog:clear(),
+                Tag = lists:concat(["Older", U, Side, Before, Change, How]),
+                {Name, Path, _} = saved_class(Tmp, Tag),
+                Text = iolist_to_binary([
+                    <<"Actor subclass: ">>, Name, <<"\n">>, on_side(Side), <<"f => 1\n">>
+                ]),
+                ok = file:write_file(Path, Text),
+                ok = redefine(Name, evaluated(Before, Side)),
+                _ = [ok = trial_step(Tmp, Name, Side, edit_step(Before)) || Before =/= defined],
+                {ok, _} = beamtalk_repl_loader_reload:reload_class_file(Path),
+                Older = pending_seqs(),
+                {Now, Target} = later_change(Tmp, Name, Side, Change),
+                ok = undo_later(How, Now, Side, Target, pending_seqs() -- Older),
+                ?assertEqual(code_of(Text), code_of(tracked_source(Name))),
+                {ok, _} = beamtalk_workspace_flush:flush_including_destructive(),
+                {ok, Written} = file:read_file(Path),
+                ?assertEqual(code_of(Text), code_of(Written))
+            end
+        }
+     || Side <- [instance, class],
+        Before <- [defined, changed, added, removed],
+        Change <- [tried, saved, removed, removed_class, defined, renamed, renamed_class],
+        How <- [alone, as_set]
+    ].
+
+%% Replaced, loaded from its changed file, replaced again. No entry was made with the
+%% file there, but the second definition says that it took one away.
+undoing_a_set_after_the_file_was_loaded_between_two_definitions(Ctx) ->
+    #{tmp := Tmp, unique := U} = Ctx,
+    [
+        {
+            lists:flatten(io_lib:format("~p ~p", [Side, Change])),
+            fun() ->
+                beamtalk_workspace_changelog:clear(),
+                {Name, Path, _} = saved_class(Tmp, lists:concat(["Between", U, Side, Change])),
+                ok = redefine(Name, evaluated(changed, Side)),
+                Text = iolist_to_binary([
+                    <<"Actor subclass: ">>, Name, <<"\n">>, on_side(Side), <<"f => 5\n">>
+                ]),
+                ok = file:write_file(Path, Text),
+                {ok, _} = beamtalk_repl_loader_reload:reload_class_file(Path),
+                Older = pending_seqs(),
+                ok = redefine(Name, iolist_to_binary([on_side(Side), <<"f => 8\n">>])),
+                _ = Change =:= none orelse later_change(Tmp, Name, Side, Change),
+                {ok, #{left := []}} =
+                    beamtalk_workspace_revert_set:revert_entries(pending_seqs() -- Older),
+                ?assertEqual(code_of(Text), code_of(tracked_source(Name))),
+                {ok, _} = beamtalk_workspace_flush:flush_including_destructive(),
+                {ok, Written} = file:read_file(Path),
+                ?assertEqual(code_of(Text), code_of(Written))
+            end
+        }
+     || Side <- [instance, class],
+        Change <- [none, tried, saved, removed, removed_class, defined]
+    ].
+
+%% The rename is of a class with a file, and is an entry of the class without one as well.
+a_rename_of_another_class_is_no_load(#{tmp := Tmp, unique := U}) ->
+    with_edit_servers(fun() ->
+        {Used, _Path, _Source} = saved_class(Tmp, "UsedByTyped" ++ U),
+        Name = typed_class("user" ++ U, <<"  go => ", Used/binary, " spawn\n  f => 1\n">>),
+        ok = trial_step(Tmp, Name, instance, {save, f, 2}),
+        _ = beamtalk_class_refactor:classRenameTo(
+            instance_self(Used), binary_to_atom(<<Used/binary, "New">>)
+        ),
+        Renamed = tracked_source(Name),
+        Older = pending_seqs(),
+        ok = trial_step(Tmp, Name, instance, {save, f, 3}),
+        Result = beamtalk_workspace_revert_set:revert_entries(pending_seqs() -- Older),
+        [
+            ?_assertNotEqual(nomatch, binary:match(Renamed, <<Used/binary, "New">>)),
+            ?_assertMatch({ok, #{left := []}}, Result),
+            ?_assertEqual(code_of(Renamed), code_of(tracked_source(Name)))
+        ]
+    end).
+
+%% Change the class, and answer its name now and what an undo names.
+later_change(Tmp, Name, Side, tried) ->
+    {trial_step(Tmp, Name, Side, {try_it, f, 3}) =:= ok andalso Name, f};
+later_change(Tmp, Name, Side, saved) ->
+    {trial_step(Tmp, Name, Side, {save, f, 3}) =:= ok andalso Name, f};
+later_change(Tmp, Name, Side, removed) ->
+    {trial_step(Tmp, Name, Side, {remove, f}) =:= ok andalso Name, f};
+later_change(_Tmp, Name, _Side, removed_class) ->
+    {remove_class(Name) =:= ok andalso Name, 'remove-class'};
+later_change(_Tmp, Name, Side, defined) ->
+    {
+        redefine(Name, iolist_to_binary([on_side(Side), <<"f => 5\n">>])) =:= ok andalso Name,
+        'class-def'
+    };
+later_change(Tmp, Name, Side, renamed) ->
+    {trial_step(Tmp, Name, Side, {rename, f, k}) =:= ok andalso Name, k};
+later_change(_Tmp, Name, _Side, renamed_class) ->
+    New = <<Name/binary, "New">>,
+    _ = beamtalk_class_refactor:classRenameTo(instance_self(Name), binary_to_atom(New)),
+    {New, 'rename-class'}.
+
+undo_later(as_set, _Name, _Side, _Target, Seqs) ->
+    {ok, #{left := []}} = beamtalk_workspace_revert_set:revert_entries(Seqs),
+    ok;
+undo_later(alone, Name, Side, Selector, _Seqs) when Selector =:= f; Selector =:= k ->
+    {ok, _} = beamtalk_workspace_interface_primitives:revert_method(
+        Name, atom_to_binary(Selector), Side
+    ),
+    ok;
+undo_later(alone, Name, _Side, Kind, _Seqs) ->
+    _ = revert_row(Name, Kind),
+    ok.
+
+pending_seqs() ->
+    [
+        beamtalk_workspace_changelog:entry_seq(E)
+     || E <- beamtalk_workspace_changelog:active_entries()
     ].
 
 evaluated(added, _Side) -> <<"  state: a = 1\n">>;
