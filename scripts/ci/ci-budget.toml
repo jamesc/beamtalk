@@ -26,7 +26,7 @@ interim_ends = "the `build` follow-up (BT-6158) lowers it to 14 and removes it"
 # The check fails (exit 1) when either median is more than this far over target.
 tolerance_pct = 10
 
-# One entry per ci.yml job id (a matrix's legs share it: `test-rust (3)` is `test-rust`).
+# One entry per job id of ci.yml and of ci-by-path.yml, which it calls (a matrix's legs share it: `test-rust (3)` is `test-rust`).
 # budget  = minutes the job should take, one leg of it, on a loaded runner.
 # reason   = required on a generous test job: why its timeout is not 2x the budget.
 # timeout = "2x":      ci.yml's `timeout-minutes` is exactly twice the budget (a hang fails by name);
@@ -40,9 +40,9 @@ tolerance_pct = 10
 # from the pull request).
 #
 # BT-6158: the budgets BT-6090 (step B, the consumers of `build`) and BT-6272 (core-diff) marked
-# PROVISIONAL are re-derived with that formula from the last 20 successful first-attempt PR runs
+# PROVISIONAL were re-derived with that formula from the last 20 successful first-attempt PR runs
 # that touched code on 2026-12-15 (`just ci-budget`; a matrix job's legs are pooled, so
-# `test-rust` is 80 legs). `core-diff-*` have 5 runs (path-gated).
+# `test-rust` is 80 legs).
 # The 1.25 keeps the budget above the busiest day seen, not above the median.
 [jobs.test-rust]          # p90 5.5 over 80 legs, max 7.2
 budget = 7
@@ -54,14 +54,12 @@ timeout = "2x"
 budget = 10
 timeout = "2x"
 
-[jobs.test-beam]          # p90 4.5, max 4.9
-budget = 6
-timeout = "2x"
-
-[jobs.test-dialyzer] # p90 6.5, max 6.5 (5 runs: path-gated)
-budget = 9
-timeout = "generous"  # kept at 20
-reason = "no cold-cache run in the sample: a cold PLT (an OTP bump) can take far longer than these warm runs"
+# With Dialyzer, a job of its own until 2026-12-24. The suites took p90 3.5 and Dialyzer 2.6 over the last 25
+# runs of 2026-12-24. PROVISIONAL until ten runs of the combined job.
+[jobs.test-beam]
+budget = 8
+timeout = "generous"  # 35
+reason = "its two steps keep the limits they had as jobs, 12 minutes for the suites and 20 for Dialyzer (a cold PLT after an OTP bump)"
 
 [jobs.test-integration-a]  # p90 7.6, max 8.1: the old 8 was under its own p90
 budget = 10
@@ -81,11 +79,6 @@ budget = 5
 timeout = "generous"  # kept at 30
 reason = "no cold-cache run in the sample: a dependency change misses the cache and builds Tauri cold"
 
-[jobs.test-vscode] # p90 0.4, max 0.4 (9 runs: path-gated)
-budget = 5
-timeout = "generous"  # kept at 15
-reason = "no cold-cache run in the sample: npm install on a cache miss"
-
 [jobs.test-corpus]        # no measurement: it runs on a PR only with the `ci:corpus` label.
 budget = 15               # Half its current timeout, so the timeout does not move until it is measured.
 timeout = "2x"
@@ -96,29 +89,12 @@ budget = 12
 timeout = "generous"
 reason = "builds cold on a Cargo.toml change (a Rust cache miss); every test job waits for it"
 
-# BT-6272: core-diff-modes was one job, 16.6 min median (p90 19.9, max 20.2): a cold workspace build,
-# then both modes, then a relocated worktree built cold, one after the other. The three snapshots are
-# parallel jobs and `core-diff-modes` compares them. Re-derived by BT-6158 from 5 runs (see the top of this
-# file); re-measure with `just ci-budget` once a 20-run sample of the path-gated layout exists.
-[jobs.core-diff-snapshot-only]  # p90 3.7 (5 runs)
-budget = 5
+# One job again (it was three snapshot jobs and a comparison, BT-6272): p90 3.7, 6.9 and 4.1 minutes, each
+# with its own set-up and build. PROVISIONAL (an estimate): re-measure it with `just ci-budget`.
+[jobs.core-diff-modes]
+budget = 13
 timeout = "generous"  # kept at 30
 reason = "builds the workspace cold on a Cargo.toml change (a Rust cache miss)"
-
-[jobs.core-diff-full]           # p90 6.9 (5 runs)
-budget = 9
-timeout = "generous"  # kept at 30
-reason = "builds the workspace cold on a Cargo.toml change (a Rust cache miss)"
-
-[jobs.core-diff-relocated]      # p90 4.1 (5 runs)
-budget = 6
-timeout = "generous"  # kept at 30
-reason = "builds the workspace cold on a Cargo.toml change (a Rust cache miss)"
-
-[jobs.core-diff-modes]          # p90 0.3 (5 runs): the floor of 5
-budget = 5
-timeout = "generous"  # kept at 30
-reason = "not a test job: it downloads artifacts and diffs them"
 
 [jobs.check-release-build] # p90 3.5, max 3.6: a release build
 budget = 5
@@ -126,14 +102,6 @@ timeout = "generous"
 
 [jobs.lint]               # p90 8.3, max 8.4
 budget = 11
-timeout = "generous"
-
-[jobs.otp-matrix]         # p90 1.7
-budget = 3
-timeout = "generous"
-
-[jobs.check-exec-windows] # p90 0.5
-budget = 2
 timeout = "generous"
 
 [jobs.docs-checks]        # p90 0.2

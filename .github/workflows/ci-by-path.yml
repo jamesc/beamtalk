@@ -1,0 +1,144 @@
+# Copyright 2026 James Casey
+# SPDX-License-Identifier: Apache-2.0
+
+# The checks of a pull request that only few paths need. ci.yml's `by-path` job calls this, so that
+# a pull request that needs none of them lists one skipped entry instead of one per job. They
+# are required: `ci-ok` needs `by-path`, whose result is the worst of the jobs here.
+#
+# Each job runs on the input of its name, a `changes` output of ci.yml (the path gates are
+# scripts/ci/ci-table.toml's `[gate.*]`). To add a job, give it an input, pass the input in ci.yml and
+# name the gate in `by-path`'s `if:`; `just test-ci-ok` fails when one of them is missing.
+
+name: CI (by path)
+
+on:
+  workflow_call:
+    inputs:
+      desktop:
+        description: The desktop app's own paths changed
+        required: true
+        type: boolean
+      os_dependent:
+        description: Code whose behaviour depends on the operating system changed
+        required: true
+        type: boolean
+      core_diff_modes:
+        description: The commands or recipes behind the `.core` snapshots changed
+        required: true
+        type: boolean
+
+permissions:
+  contents: read
+
+# A called workflow doesn't get its caller's `env`; ci.yml says why each is set.
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: "0"
+  BEAMTALK_REQUIRE_ERLANG: "1"
+  GIT_OPTIONAL_LOCKS: "0"
+
+jobs:
+  # ─── Desktop app (Tauri) crate tests (BT-3061) ─────────────────────────
+  # desktop/src-tauri is excluded from the root Cargo workspace (root
+  # Cargo.toml's `exclude`, see desktop/README.md) because it needs the
+  # Tauri toolchain — webkit2gtk-4.1/glib/gtk3 dev packages on Linux;
+  # WebView2 (preinstalled) on Windows and WKWebView (part of the OS) on
+  # macOS need no extra packages — that the rest of the workspace doesn't
+  # require, so `just build`/`just test`'s `cargo build --workspace` never
+  # touches it. That left this crate's `#[cfg(test)]` unit tests (e.g.
+  # `commands::tests::locked_recovers_from_a_poisoned_mutex`) running only
+  # via a manual local `cargo test -p beamtalk-desktop` (easy to forget) or
+  # indirectly via desktop/e2e/'s whole-stack Playwright scripts — this job
+  # closes that gap on every platform desktop-release.yml ships for
+  # (BT-3061). Runs `just test-desktop`, which mirrors this same
+  # webkit2gtk-4.1 install list from desktop-release.yml's build job (minus
+  # `patchelf`, needed only for that lane's AppImage bundling, not for
+  # compiling/testing this crate).
+  #
+  # Owned here only for the narrow case: ubuntu, on a PR (unlabelled) that
+  # touches the desktop app's own paths, so a desktop change gets at least one
+  # check. All three OSes (opt-in label, schedule, workflow_dispatch) are the
+  # `platform-desktop` job in platform-checks.yml. Both use the one composite
+  # action, .github/actions/test-desktop.
+  test-desktop:
+    if: inputs.desktop
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: ./.github/actions/test-desktop
+
+  # ─── The OS-dependent tests on macOS (BT-6871, BT-6879) ────────────────
+  # Everything else on a pull request runs on Linux only, so a macOS-only failure in file,
+  # subprocess, console or path behaviour first showed in the nightly
+  # (BT-6852). This runs the tests `[gate.os_dependent]` of scripts/ci/ci-table.toml
+  # names, and only for a pull request that changes a path it matches. It is a job
+  # here, not a call of platform-checks.yml, because that file's checks are opt-in
+  # and `ci-ok` waits for this one. It builds for itself
+  # (the `build` job's artifacts are Linux ones) on the image nightly.yml's `macos`
+  # job uses, and restores platform-check's Rust cache without saving one. If the
+  # wait for a macOS runner gets much worse, take it out of `ci-ok` (informational).
+  # No Windows leg: it took 10m18s warm, over the 10 minute limit (BT-6879).
+  test-macos-os:
+    if: inputs.os_dependent
+    runs-on: macos-15
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Setup Beamtalk toolchain
+        uses: ./.github/actions/setup-beamtalk
+        with:
+          # The same debug profile as platform-check, which saves the entry.
+          rust-cache-shared-key: platform-check
+          rust-cache-save-if: 'false'
+          erlang-cache: 'true'
+
+      - name: OS-dependent tests (EUnit, BUnit, Rust)
+        run: just test-os-dependent
+
+  # ─── core-diff snapshot-only vs full equivalence (BT-3934) ────────────
+  # `core-diff`'s snapshot-only mode (BT-3887) is only sound if it leaves
+  # exactly the same `.core` files as a full run. This snapshots the PR head in
+  # both modes and fails on any difference; a third snapshot, of a worktree at
+  # another path, checks the snapshots do not depend on the checkout directory
+  # (BT-4939: `core-diff:enforce` compares a head and a base built in different
+  # directories). Runs only when the command pipelines or the core-diff recipes
+  # change. The relocated snapshot goes last: it overwrites the binaries in target/.
+  #
+  # One job: the three snapshots take 2.7, 4.3 and 3.3 minutes as jobs of their own
+  # (BT-6272), a good part of it the same set-up and build. It keeps its own build (the
+  # snapshot recipes `cargo run` the dev-profile binary; ci.yml's `build` job's
+  # plain binary is another artifact).
+  core-diff-modes:
+    if: inputs.core_diff_modes
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Setup Beamtalk toolchain
+        uses: ./.github/actions/setup-beamtalk
+        with:
+          rust-cache-shared-key: linux-test
+          rust-cache-save-if: 'false'
+          erlang-cache: 'true'
+
+      - name: Snapshot the .core output (snapshot-only)
+        run: just core-diff-snapshot target/core-diff-snapshots/core-diff-snapshot-only snapshot-only
+
+      - name: Snapshot the .core output (full)
+        run: just core-diff-snapshot target/core-diff-snapshots/core-diff-full full
+
+      - name: Snapshot the .core output of a relocated worktree (snapshot-only)
+        run: just core-diff-relocated target/core-diff-snapshots/core-diff-relocated
+
+      - name: Compare snapshot-only with full, and with the relocated worktree
+        run: just core-diff-compare-ci

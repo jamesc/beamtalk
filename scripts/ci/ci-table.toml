@@ -21,7 +21,8 @@
 # the check names whatever else has to follow.
 #
 # Job rows. One per job id of ci.yml (`changes` and `ci-ok` are the plumbing and have
-# none).
+# none). The jobs of ci-by-path.yml, which ci.yml's `by-path` job calls, have rows as if they
+# stood in ci.yml (`core.load_ci_jobs`); `by-path` itself has none.
 #   group   the ADR 0159 decision 8 row the job belongs to
 #   needs   the job's `needs:` in ci.yml, in order
 #   gates   the `changes` outputs the job's `if:` reads (none: it runs whenever `changes`
@@ -59,6 +60,7 @@ recipes = [
   "lint-repo",
   "test-github-extension",
   "test-grammar",
+  "test-vscode",
 ]
 
 # The one build (BT-6090): builds, runs the checks that need the build's own output, packs and
@@ -72,6 +74,7 @@ recipes = [
   "build",
   "check-cli-reference",
   "pack-build",
+  "run-otp-matrix",
   "test-doctests",
   "verify-generated-builtins",
 ]
@@ -90,13 +93,6 @@ recipes = [
   "unpack-build",
 ]
 
-[job.test-vscode]
-group = "static"
-needs = ["changes"]
-gates = ["vscode"]
-shards = 1
-recipes = ["test-vscode"]
-
 [job.test-desktop]
 group = "static"
 needs = ["changes"]
@@ -111,42 +107,12 @@ gates = ["rust"]
 shards = 1
 recipes = ["check-release-build"]
 
-[job.check-exec-windows]
-group = "release"
-needs = ["changes"]
-gates = ["exec"]
-shards = 1
-recipes = []
-
-# BT-6272: the snapshots `just core-diff-modes` and `just core-diff-relocation` take one
-# after the other run as three parallel jobs, and `core-diff-modes` compares them.
-[job.core-diff-snapshot-only]
-group = "release"
-needs = ["changes"]
-gates = ["core_diff_modes"]
-shards = 1
-recipes = ["core-diff-snapshot"]
-
-[job.core-diff-full]
-group = "release"
-needs = ["changes"]
-gates = ["core_diff_modes"]
-shards = 1
-recipes = ["core-diff-snapshot"]
-
-[job.core-diff-relocated]
-group = "release"
-needs = ["changes"]
-gates = ["core_diff_modes"]
-shards = 1
-recipes = ["core-diff-relocated"]
-
 [job.core-diff-modes]
 group = "release"
-needs = ["changes", "core-diff-snapshot-only", "core-diff-full", "core-diff-relocated"]
+needs = ["changes"]
 gates = ["core_diff_modes"]
 shards = 1
-recipes = ["core-diff-compare-ci"]
+recipes = ["core-diff-compare-ci", "core-diff-relocated", "core-diff-snapshot"]
 
 # Runs in the merge queue only (dormant until BT-6069); corpus.yml runs the same two
 # shards on a push to main and on a PR with `ci:corpus`.
@@ -157,20 +123,16 @@ gates = ["corpus"]
 shards = 2
 recipes = ["build-stdlib", "test-corpus"]
 
-[job.otp-matrix]
-group = "build"
-needs = ["changes"]
-gates = ["code"]
-shards = 1
-recipes = ["otp-matrix"]
-
 [job.test-beam]
 group = "beam"
-needs = ["otp-matrix", "build"]
+needs = ["changes", "build"]
 gates = []
 shards = 1
+# `dialyzer` and `run-dialyzer-specs` in a step gated on `runtime` or `otp_window`.
 recipes = [
+  "dialyzer",
   "run-build-examples",
+  "run-dialyzer-specs",
   "run-test-bunit",
   "run-test-examples",
   "run-test-metamorphic",
@@ -180,17 +142,10 @@ recipes = [
 
 [job.test-runtime]
 group = "eunit"
-needs = ["otp-matrix", "build"]
+needs = ["changes", "build"]
 gates = []
 shards = 1
 recipes = ["run-test-runtime", "unpack-build"]
-
-[job.test-dialyzer]
-group = "beam"
-needs = ["changes", "otp-matrix", "build"]
-gates = ["runtime", "otp_window"]
-shards = 1
-recipes = ["dialyzer", "run-dialyzer-specs", "unpack-build"]
 
 [job.test-integration-a]
 group = "integration-a"
@@ -204,7 +159,7 @@ group = "integration-b"
 needs = ["changes", "build"]
 gates = ["code"]
 shards = 1
-# `run-dialyzer-specs` on a pull request only; on main it is test-dialyzer's.
+# `run-dialyzer-specs` on a pull request only; on main it is test-beam's.
 recipes = ["run-dialyzer-specs", "run-test-integration", "run-test-mcp", "run-test-parity", "unpack-build"]
 
 # BT-6871, BT-6879: the tests that depend on the operating system, on macOS
@@ -250,7 +205,8 @@ patterns = [
   "crates/beamtalk-cli/src/commands/test_stdlib.rs",
   "crates/beamtalk-cli/src/commands/util.rs",
   "scripts/ci/core_diff_normalise.py",
-  "Justfile",
+  "scripts/ci/core-diff.just",
+  ".github/workflows/ci-by-path.yml",
 ]
 
 # The chapters' doctests run against the compiler, the runtime and the stdlib (BT-4931),
@@ -393,6 +349,7 @@ patterns = [
   "stdlib/test/fixtures/stub_delegate.bt",
   "scripts/ci/os_tests.py",
   "scripts/ci/eunit-isolation.escript",
+  ".github/workflows/ci-by-path.yml",
   ".tool-versions",
 ]
 
@@ -425,7 +382,7 @@ patterns = [
 ]
 
 # The desktop app's own paths (the crate, the workspace crates it links, the root manifest
-# and lockfile those crates take their `.workspace = true` deps from, the recipe and ci.yml).
+# and lockfile those crates take their `.workspace = true` deps from, the recipe and the job's workflow).
 [gate.desktop]
 scope = "ci"
 patterns = [
@@ -441,7 +398,7 @@ patterns = [
   "Cargo.toml",
   "Cargo.lock",
   "Justfile",
-  ".github/workflows/ci.yml",
+  ".github/workflows/ci-by-path.yml",
   ".github/actions/*",
 ]
 

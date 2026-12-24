@@ -784,6 +784,13 @@ Nothing changes for users of the language. For contributors:
   runs). An order dependency is
   now found the next night, not before the merge.
 
+**2026-12-24, owner decision: fewer entries in a pull request's list of checks.** Nothing left the pull request
+with this change, and `ci-ok` and the review stay the only required checks.
+- `ci.yml` has fewer jobs than decision 8's table: `test-dialyzer` is a step of `test-beam`, `otp-matrix` a step
+  of `build`, the VS Code tests and the Windows cross-check of `beamtalk-exec` are steps of `lint`, and the four core-diff jobs are one.
+- The desktop, macOS and core-diff jobs are in `ci-by-path.yml`, which `ci.yml` calls only when one of their gates is
+  true. All checks a label starts are called by one workflow, `label-checks.yml`.
+
 ## References
 
 - Related issues: BT-6067 (this ADR), BT-6069 (the organization move; turning on the merge queue depends on it), BT-6046 (epic), BT-6047, BT-6048, BT-6049, BT-6051, BT-6052, BT-6054, BT-6066, BT-6068

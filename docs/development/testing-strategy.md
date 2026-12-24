@@ -1124,8 +1124,8 @@ graph; this catches a *well-formed* graph that renders to different text,
 which is the failure mode ADR 0122's migration series (BT-3508) exists to
 guard against.
 
-**Location:** `Justfile` (`core-diff-snapshot`, `core-diff-base-snapshot`,
-`core-diff`, `core-diff-relocation` recipes), `scripts/ci/core_diff_normalise.py`, `crates/beamtalk-cli/src/commands/util.rs`
+**Location:** `scripts/ci/core-diff.just`, which the Justfile imports (`core-diff-snapshot`,
+`core-diff-base-snapshot`, `core-diff`, `core-diff-relocation` recipes), `scripts/ci/core_diff_normalise.py`, `crates/beamtalk-cli/src/commands/util.rs`
 (`core_output_dir`, `CoreOutputDir::snapshot_only`).
 
 **Corpus:** `stdlib/src/*.bt` (via `build-stdlib`), `stdlib/test/*.bt` +
@@ -1171,8 +1171,8 @@ python3 scripts/ci/core_diff_normalise.py target/core-diff/head
 diff -ru target/core-diff/base target/core-diff/head
 ```
 
-**CI trigger (BT-4959):** `.github/workflows/core-diff.yml` has no `paths:`
-filter. A PR carrying `ci:core-diff` or `core-diff:enforce` always gets a run,
+**CI trigger (BT-4959):** `.github/workflows/label-checks.yml` calls `core-diff.yml` and has no
+`paths:` filter. A PR carrying `ci:core-diff` or `core-diff:enforce` always gets a run,
 whatever files it changes; without either label the job is skipped.
 
 **Snapshot-only mode (BT-3887):** the harness only ever reads `.core`, so
@@ -1189,12 +1189,12 @@ mode depends on — a snapshot-only run must leave the *same* set of `.core`
 files a full run does. `MODE=full` runs the three commands to completion as
 before, and `just core-diff-modes` (BT-3934) snapshots the checkout once in
 each mode and fails if `diff -r` of the two output directories is non-empty.
-CI runs it (BT-6272) as three parallel jobs, `core-diff-snapshot-only`, `core-diff-full` and
-`core-diff-relocated` (the snapshots), and `core-diff-modes` (the comparison, `just core-diff-compare-ci`),
-whenever the `core_diff_modes` path gate in `scripts/ci/ci-table.toml` matches: `build_stdlib/`,
-`test.rs`, `test_stdlib.rs`, `util.rs` (under `crates/beamtalk-cli/src/commands/`),
-`scripts/ci/core_diff_normalise.py` or the `Justfile` (any change to it, not only the `core-diff*`
-recipes):
+CI makes the same comparison in one job, `core-diff-modes` (in `ci-by-path.yml`): it takes the
+snapshot-only, the full and the relocated snapshot one after the other and compares them (`just
+core-diff-compare-ci`). It runs on a pull request when the `core_diff_modes` path gate in
+`scripts/ci/ci-table.toml` matches: `build_stdlib/`, `test.rs`, `test_stdlib.rs`, `util.rs` (under
+`crates/beamtalk-cli/src/commands/`), `scripts/ci/core_diff_normalise.py`, `scripts/ci/core-diff.just`
+or the workflow itself. Other changes to the Justfile don't start it:
 
 ```bash
 just core-diff-modes   # Linux only; prints a success line when identical
@@ -1229,7 +1229,7 @@ snapshot's own copy (it changes no codegen):
   or cached before this fix still compares equal.
   `just core-diff-relocation` is the end-to-end self-check: it snapshots the
   commit here and from a worktree at a different path and fails on any
-  difference (CI: the `core-diff-relocated` job snapshots the worktree, `core-diff-modes` compares).
+  difference (CI: part of the `core-diff-modes` job).
 - Every class's `__beamtalk_meta` bakes in a `beamtalk_version` build
   provenance binary (ADR 0098 Phase 3, derived from `git describe`) and an
   `otp_release`. Real and desirable in a shipped `.beam`, but exactly the
@@ -1258,8 +1258,8 @@ from a PR branch are visible only to that branch (and the job only runs on
 pull requests), so in practice the base is built once per PR per base SHA:
 every later push to the same PR reuses it, while a second PR on the same
 base builds its own. The `actions/cache` key is
-`core-diff-base-<os>-<base sha>-<hash of Justfile + .tool-versions>` — the
-Justfile hash covers the `core-diff*` recipes that drive and normalise the
+`core-diff-base-<os>-<base sha>-<hash of Justfile + core-diff.just + .tool-versions>` — the
+first two cover the `core-diff*` recipes that drive and normalise the
 snapshot, `.tool-versions` the OTP that compiles it — and there are no
 `restore-keys`, since a near-miss is the wrong base, not a usable one. On a
 hit, `target/core-diff/base` is restored and handed to `just core-diff
@@ -1562,11 +1562,27 @@ The [CI workflow](../../.github/workflows/ci.yml) runs on every PR:
 - **The corpus tier does not need `build`.** Decision 8 lists `corpus  build  2`; `corpus.yml` and the
   queue-only `test-corpus` job build for themselves (`.github/actions/corpus-tier`), two shards. Decision 10's
   move to four shards waits for the merge queue, which is not on.
-- **More jobs than the table's rows.** `docs-checks`, `otp-matrix`, the desktop,
-  VS Code and release checks and the four core-diff jobs have rows in `ci-table.toml` too.
-- **One budget is still provisional.** BT-6158 re-derived the per-job budgets that build-once left provisional
-  from 20 runs; `test-runtime`, in node groups since BT-6084, is an estimate until it has a sample (see
+- **More jobs than the table's rows.** `docs-checks`, the desktop, macOS and release checks and
+  `core-diff-modes` have rows in `ci-table.toml` too.
+- **Three budgets are still provisional.** BT-6158 re-derived the per-job budgets that build-once left provisional
+  from 20 runs; `test-runtime`, in node groups since BT-6084, and `test-beam` and `core-diff-modes`, which took in other
+  jobs on 2026-12-24, are estimates until they have a sample (see
   Pull-request time below).
+
+### Few entries in the list of checks
+
+GitHub lists every job of every workflow a pull request starts, the skipped ones too. So a check that
+few pull requests need does not get a job of its own in `ci.yml` (2026-12-24, `just test-ci-ok` checks both):
+
+- **Checks some paths need:** `ci.yml`'s `by-path` job calls `ci-by-path.yml` with `test-desktop`,
+  `test-macos-os` and `core-diff-modes`. When none is needed, that is one skipped entry. They are required
+  as before: `ci-ok` needs `by-path`, whose result is the worst of the jobs inside. A job inside may be
+  skipped only by an input that is a path gate, and `by-path` must run whenever one of those is true.
+- **Checks a label asks for:** `label-checks.yml` calls `by-label.yml`, which calls the workflow of each label.
+  One skipped entry without a label. See Opt-in CI checks.
+- **Short checks** are steps of a job with the same set-up: `lint` cross-checks `beamtalk-exec` for Windows
+  (the `exec` gate) and tests the VS Code extension (`vscode`), `test-beam` runs Dialyzer (`runtime` or `otp_window`),
+  and `build` prints the OTP matrix. They run even when a step before them failed, and keep their own time limits.
 
 ### The CI table (BT-6086, ADR 0159 decision 8)
 
@@ -1583,7 +1599,7 @@ count and its `just` recipes; and, as `[gate.*]`, every path gate. Its readers:
   `workspace`, `parity`, `cluster`, `erlang` and `install` are `scope = "local"`).
 - `bt-ci ci-table check` (part of `just test-ci-ok`): each row agrees with `ci.yml` (the job
   exists, its `needs` and the `changes` outputs its `if:` reads), every `ci.yml` job has a
-  row, a sharded job's matrix is the table expression and not a literal, the Justfile and the
+  row (the jobs of `ci-by-path.yml` too, as if they stood in `ci.yml`), a sharded job's matrix is the table expression and not a literal, the Justfile and the
   corpus-tier action read the count from the table, and `corpus.yml` and `platform-checks.yml`
   (no `changes` job there, so a literal list) match the table's numbers.
 - `just check-ci-recipes` (part of `lint`): see below.
@@ -1596,7 +1612,7 @@ check keeps them equal to the table's `recipes`.
 `just ci` runs what `ci.yml` runs (BT-6047). `scripts/ci/ci-recipes.toml` keeps the rest
 of that mapping: it lists
 the recipes `just ci` does not run (`[ci_only]`, each with a reason: for example
-`test-desktop` needs the Tauri system packages, `otp-matrix` only prints a matrix,
+`test-desktop` needs the Tauri system packages, `run-otp-matrix` only prints a matrix,
 `run-test-fixture-readers` is a subset of `test-corpus`, and `run-test-rust-shard`,
 `unpack-build`, `run-dialyzer-specs`, `run-check-rust-linux-partition`,
 and `core-diff-compare-ci` only make sense as CI's split of work `just ci`
@@ -1631,10 +1647,10 @@ pooled workspace once.
 
 ### The OTP window: one version on `main`, all of it nightly (BT-6082, ADR 0159 decision 2)
 
-The BEAM suites are `test-beam`, `test-runtime` and `test-dialyzer`. They are the
+The BEAM suites are `test-beam`, whose last step is Dialyzer, and `test-runtime`. They are the
 jobs whose result depends on the OTP version; every other suite runs on the OTP in
 `.tool-versions`. `otp-support.toml` declares the window (ADR 0125 §3.1), and the
-`otp-matrix` job turns it into the matrix, with `just otp-matrix` as the one reader.
+`build` job turns it into the matrix, with `beamtalk otp-matrix` as the one reader.
 
 | Run | OTP versions the BEAM suites run on |
 |-----|-------------------------------------|
@@ -1839,22 +1855,22 @@ runs `cargo build` or `just build`.
 | `build-bins` (`bins.tar`) | every consumer |
 | `build-beam` (`beam.tar`) | every consumer |
 
-- **Consumers:** `test-rust`, `test-beam`, `test-runtime`, `test-dialyzer`, `test-integration-a`,
+- **Consumers:** `test-rust`, `test-beam`, `test-runtime`, `test-integration-a`,
   `test-integration-b`. The composite action `setup-beamtalk` takes `from-build: 'true'` (and
   `build-rust-tests: 'true'` where the archive is needed) and does the download and unpack; the `beam-suite-*`
   actions take `from-build` too. `nightly.yml` and `otp-window.yml` call those actions without it and build
   as before, so a nightly leg still compiles the runtime with its own OTP.
 - **One `beam`, on the oldest OTP.** The `build` job uses `.tool-versions`'s OTP, the bottom of the window
   (ADR 0125 section 3.1). A leg on a newer OTP (`otp_window`) runs those `.beam` files and compiles only its
-  own EUnit test profile (`rebar3 as test compile`, about 30 s) or Dialyzer PLT. `test-dialyzer` runs
-  `rebar3 dialyzer`, which recompiles the Erlang default profile on its OTP over the unpacked `_build`
+  own EUnit test profile (`rebar3 as test compile`, about 30 s) or Dialyzer PLT. `test-beam`'s
+  Dialyzer step runs `rebar3 dialyzer`, which recompiles the Erlang default profile on its OTP over the unpacked `_build`
   (an Erlang compile; no cargo).
 - **Checks that moved into `build`**, because in a job that only downloads they would pass without
   checking anything: `verify-generated-builtins` (`just build` rewrites those files in place; downloaded, they
   equal `HEAD`), `check-cli-reference`, `test-doctests` (every package; nextest and a bare test binary cannot
   run them). The generated -spec check compiles the stdlib itself, so it runs over the download as `just
   run-dialyzer-specs` (the `beamtalk` from `bins`): in `test-integration-b` on a pull request, in
-  `test-dialyzer`, on that leg's OTP, on a push to `main`.
+  `test-beam`, on that leg's OTP, on a push to `main`.
 - **`GIT_OPTIONAL_LOCKS=0` for the whole of `ci.yml`.** The build scripts watch `.git/index`, which `git
   status` rewrites after a checkout; the next cargo command then recompiles the CLI and everything above it
   (about 30 s). `git diff` rewrites the index even with this setting if a tracked file's time changed, so a
@@ -2000,11 +2016,10 @@ and built for itself (it left the pull request on 2026-12-23).
 - **The timeouts.** A job marked `timeout = "2x"` in the file has `timeout-minutes` equal to twice its
   budget in `ci.yml`; `ci_tool/tests/test_ci_budget.py` fails when they differ, when a `test-*` job is not
   `2x`, or when a job has no budget. A `generous` job keeps a limit that is not derived from its budget:
-  the ones that build cold (`check-release-build` and the three core-diff snapshot jobs,
-  `core-diff-snapshot-only`, `core-diff-full` and `core-diff-relocated`; a `Cargo.toml` change misses the Rust
-  cache), the test jobs whose sample holds no cold-cache run (`test-desktop`, `test-dialyzer`, `test-vscode`;
-  each says why in a `reason` line, and the test requires one) and the jobs that are not tests (among them
-  `core-diff-modes`, which since BT-6272 only downloads the three snapshots and diffs them). The `build` job
+  the ones that build cold (`check-release-build` and `core-diff-modes`; a `Cargo.toml` change misses the Rust
+  cache), the test jobs whose sample holds no cold-cache run (`test-desktop`), `test-beam`, whose two steps have
+  limits of their own (12 minutes for the suites, 20 for Dialyzer; each says why in a `reason` line, and the
+  test requires one), and the jobs that are not tests. The `build` job
   (BT-6090) is `generous`: a `Cargo.toml` change misses the Rust cache and it builds cold.
 - **How a budget was chosen.** `max(ceil(1.25 x p90), 5)` minutes, from the job's durations over 28
   successful first-attempt runs that touched code (2026-12-13, the job layout of that day). A budget sits
@@ -2022,12 +2037,11 @@ is the source of truth.
 |---|---|---|---|
 | `test-rust` (per shard) | 7 | 14 | p90 5.5, 80 legs; was 10 / 20 (BT-6090, provisional) and 16 / 32 with a build per shard (p90 12.8) |
 | `test-runtime` | 10 | 20 | provisional (BT-6084: EUnit in node groups, an estimate); was 15 / 30 in one node |
-| `test-beam` | 6 | 12 | p90 4.5; was 7 / 14 (BT-6090, provisional) and 14 / 28 (p90 10.9) |
-| `test-dialyzer` | 9 | 20, kept (`generous`: a cold PLT) | p90 6.5 (path-gated, 5 runs) |
+| `test-beam` | 8 | 35 (`generous`: steps of 12 and, for a cold PLT, 20) | provisional: p90 3.5 for the suites and 2.6 for Dialyzer, two jobs until 2026-12-24 |
 | `test-integration-a` | 10 | 20 | p90 7.6; was 8 / 16 (BT-6090, provisional: under its own p90) and 15 / 30 (p90 11.4) |
 | `test-integration-b` | 5 | 10 | p90 2.8, the floor of 5; was 16 / 32 (p90 12.6) before BT-6090 |
 | `test-desktop` | 5 | 30, kept (`generous`: a cold Tauri build) | p90 4.3 |
-| `test-vscode` | 5 | 15, kept (`generous`: `npm install` on a cache miss) | p90 0.4 |
+| `core-diff-modes` | 13 | 30, kept (`generous`: a cold build) | provisional: an estimate, four jobs until 2026-12-24 |
 | `test-corpus` | 15 | 30 | not measured (a PR runs it only with `ci:corpus`): half the timeout |
 | `build` | 12 | 40 (`generous`) | ADR estimate 7 to 10 min warm |
 
@@ -2096,7 +2110,7 @@ list cannot go stale. Counts of tracked top-level entries: 99 before BT-6054, 80
 | `package_deps_bump.py`, `test_package_deps_bump.py` | the script behind the reusable `package-deps-bump.yml` workflow (BT-6217): it runs in a package repo's job, not in this repo's CI, and is tested against a fixture project with a fake runner |
 | `claude_review_ranges.py`, `test_claude_review_ranges.py` | the diffs `claude-review.yml` gives the reviewer (BT-6861); one file with no imports from `ci_tool`, because the package repositories carry copies of that workflow; `just test-ci-ok` runs the tests |
 | `dump_if_hung.py`, `test_dump_if_hung.py` | runs a command and, if it is still running after a limit, prints what its processes wait for and fails; `check-rust-partition.sh` lists a nextest archive with it |
-| `core_diff_normalise.py`, `test_core_diff_normalise.py` | a data normaliser for the corpus `.core` diff |
+| `core-diff.just`, `core_diff_normalise.py`, `test_core_diff_normalise.py` | the recipes of the corpus `.core` diff, imported by the Justfile, and its data normaliser |
 | `check-lint-parity.py`, `check-pins.py`, `check_docs_refs.py`, `check_env_docs.py`, `lint-unchecked-params.py`, `unchecked-reason-spellings.txt`, `check_long_lines.py`, `check_adr_status.py`, `test_check_adr_status.py`, `lint_retired_syntax.py`, `test_lint_retired_syntax.py`, `lint_duplicate_tests.py`, `test_lint_duplicate_tests.py`, `check_generated.py`, `test_check_generated.py`, `check_release_binaries.py`, `test_check_release_binaries.py` | lints of repository content (lint levels, tool pins, `long-line` findings in the stdlib and examples, doc references, environment variables, ADR status against the ADR index, retired Beamtalk syntax in docs, tests with identical bodies, files with a `GENERATED` header against their generator, the installer's binary list against `release-binaries.txt`; `unchecked-reason-spellings.txt` is the fixture the unchecked lint and the formatter's doc reflow both read). They read no workflow and decide no job or release, so they are outside the gating group; a candidate for a later port |
 | `corpus-gate.sh`, `publish-guard.sh`, `publish-mode.sh`, `determine-version.sh`, `test-publish-guard.sh`, `test-determine-version.sh` | gating logic in bash, each with a bash test or a `test_merge_queue.py` pin. Not ported: a rewrite of the release path from bash to Python is a separate decision, so these are the open follow-ups of BT-6054 |
 | `advisory-scan.sh`, `check-archive-share.sh`, `check-rust-partition.sh`, `check-stdlib-class-beams.sh`, `coverage-check-threshold.sh`, `coverage-leg-timing.sh`, `dialyzer-specs.sh`, `dump-workspace-logs.sh`, `eunit-failure-summary.sh`, `liveview-server-smoke.sh`, `liveview-workspace-test-files.sh`, `stage-installer.sh`, `test-perf-smoke.sh`, `test-wire-payloads.sh` | thin wrappers: each drives external tools (`cargo`, `rebar3`, `npm`, `mix`, `find`, `escript`, `sha256sum`) in a fixed order and holds no rule of its own; `check-rust-partition.sh` calls `bt-ci nextest-partition` |
@@ -2122,8 +2136,9 @@ the same primitive covered by an EUnit test and a BUnit test is a separate matte
 
 PR wall-clock is dominated by waiting for a free runner, not by job length, so
 the most expensive informational or specialised checks run on a PR only when
-it carries their label (BT-4609). Adding the label starts a run, and later
-pushes to a labelled PR re-run it. The exception is `ci:corpus`, which is an
+it carries their label (BT-4609). `label-checks.yml` starts them all, and `by-label.yml` says which
+label starts which workflow. Adding a label starts that label's checks, and later
+pushes to a labelled PR re-run those of all its labels. The exception is `ci:corpus`, which is an
 the only way to see the corpus tier before a merge. There is no merge queue yet
 (§ Merge queue), so the tier runs on a push to `main` and on a PR with this label,
 and nowhere else.
@@ -2135,9 +2150,9 @@ AGENTS.md (Opt-in CI labels) says when to add each label.
 | `ci:core-diff` | `core-diff.yml` (corpus `.core` diff vs the PR base) | Never | A codegen refactor should leave generated Core Erlang unchanged |
 | `core-diff:enforce` | `core-diff.yml`, failing on any diff | Never | As above, and any difference must fail the PR |
 | `ci:uat` | `uat-pr.yml` (builds the linux-x86_64 bundle with `scripts/ci/package-release.sh`, uploads it, then calls beamtalk-uat's reusable `pr-gate.yml`: contracts, J2, J4 and @fast adversarial tests; J1 and J8 need a published release and do not run). Informational, never a required check (BT-5327). Also `full-env.yml`, the in-repo full-environment tier (BT-6049): `test-install`, `test-cluster` and `test-cli-slow` (the slow `beamtalk-cli` end-to-end tests), none of them a required check | `full-env.yml`: every merge, and nightly (without `test-install`, which the nightly's per-platform legs run) | The PR changes release machinery or the launcher (packaging, installers, bundle layout, `otp-support.toml`, `uat-pr.yml` itself), the cluster or distribution code, the install layout, or `cli_release.rs` |
-| `ci:all-platforms` | `ci-platforms.yml`, which calls `platform-checks.yml` (macOS, Windows, desktop; `platform-check` runs `test-rust-platform` on each OS in two nextest shards, `just test-rust-platform-shard count:i/2`, and shard 1 of each proves with `just check-rust-platform-partition 2` that they run every test once, BT-5771, BT-6846) | Nightly (`nightly.yml` calls the same `platform-checks.yml`; `ci-platforms.yml` has no schedule of its own since BT-6051), and a push to `main` that changes `Cargo.toml`, `Cargo.lock`, `rust-toolchain.toml` or `ci-platforms.yml` (runs `platform-check` only, to warm the Rust cache, BT-5273) | The PR is platform-sensitive (paths, processes, file system) |
+| `ci:all-platforms` | `windows-bundle-ctrl-c.yml` (Ctrl-C on the Windows release bundle) and `platform-checks.yml` (macOS, Windows, desktop; `platform-check` runs `test-rust-platform` on each OS in two nextest shards, `just test-rust-platform-shard count:i/2`, and shard 1 of each proves with `just check-rust-platform-partition 2` that they run every test once, BT-5771, BT-6846) | Nightly (`nightly.yml` calls the same `platform-checks.yml`; `ci-platforms.yml` has no schedule of its own since BT-6051), and a push to `main` that changes `Cargo.toml`, `Cargo.lock`, `rust-toolchain.toml` or `ci-platforms.yml` (runs `platform-check` only, to warm the Rust cache, BT-5273) | The PR is platform-sensitive (paths, processes, file system) |
 
-`uat-pr.yml` triggers on `pull_request`, never `pull_request_target`: it runs the
+`label-checks.yml`, which starts `uat-pr.yml`, triggers on `pull_request`, never `pull_request_target`: it runs the
 PR's own code, so it gets a read-only token and no secrets, and the uat gate is
 pinned by full SHA (the same SHA in `uses:` and `uat_ref`).
 
@@ -2161,7 +2176,7 @@ whenever the gate matches.
 Why the label is not added automatically: a PR that matches the gate is about
 70% of PRs, so auto-labelling would put ~33 runner-min on every one of them, the
 cost BT-4609 removed. A label added with `GITHUB_TOKEN` also does not trigger
-`corpus.yml`'s `labeled` event. The queue covers safety, so the label stays a
+`label-checks.yml`'s `labeled` event. The queue covers safety, so the label stays a
 manual early-run option.
 
 Cost: the queue now waits on the two corpus shards (each under its 30 minute
@@ -2184,18 +2199,18 @@ runtime's exports, and the MCP, CLI and LSP expression templates against the
 selectors declared in `stdlib/src`. Their LiveView half is why
 `liveview-e2e.yml` need not trigger on every runtime path.
 
-The VS Code extension has its own path-gated job, `test-vscode` (`tsc`, Biome
+The VS Code extension has its own path-gated step in `lint`, `just test-vscode` (`tsc`, Biome
 lint and the whole vitest suite), triggered by `editors/vscode/**`, `beamtalk.hrl`
 and the shared fixtures its tests read. A change to
 `repl_op_payloads.json` therefore reaches all three readers: Rust and Erlang run
-in `test-rust` and `test-runtime` on every PR, TypeScript in `test-vscode`.
+in `test-rust` and `test-runtime` on every PR, TypeScript in `lint`.
 
 Coverage is not on the PR path at all: see § Code Coverage (`coverage.yml`,
 nightly).
 
 ### The OS-dependent tests on macOS (BT-6871, BT-6879)
 
-`ci.yml`'s `test-macos-os` job runs `just test-os-dependent` on `macos-15`. It runs on a pull request that changes a path of `[gate.os_dependent]`
+The `test-macos-os` job (`ci-by-path.yml`) runs `just test-os-dependent` on `macos-15`. It runs on a pull request that changes a path of `[gate.os_dependent]`
 in `scripts/ci/ci-table.toml` (files, subprocesses, console, paths, the exec helper, ending a workspace node, and
 their tests), and never on a push to `main`: the pull request has run it, and the
 nightly runs everything on every platform. A failure makes `ci-ok` fail; a skip does not.
@@ -2214,7 +2229,7 @@ It does not run on Windows: there the same recipe took 10m18s with warm caches, 
 the 10 minute limit for this job (BUnit 106 s against 9 s on macOS). Windows runs
 everything nightly, and a PR with `ci:all-platforms` runs the Rust tests and the
 path-sensitive EUnit modules there. A PR with `cfg(windows)` or `cfg(unix)` code needs that label: apart from
-`check-exec-windows` (two crates), no PR job compiles for Windows, so a break shows in the nightly.
+`lint`'s cross-check of `beamtalk-exec` and `beamtalk-process`, no PR job compiles for Windows, so a break shows in the nightly.
 
 Every other test runs on Linux on every pull request (`test-beam`, `test-runtime`) and
 on macOS and Windows in the nightly. `test_os_tests.py` (in `just test-ci-ok`) fails when
@@ -2230,7 +2245,7 @@ lint, `test-rust-platform`, surface-drift check, the path-confinement EUnit subs
 the desktop crate tests. Each OS is two jobs, because one job did not fit the
 45-minute step limit (macOS BT-5771, Windows BT-6846): each builds and runs half the
 tests, shard 2 also lints, and shard 1 runs the doctests, the EUnit and drift steps and
-the partition proof. `ci-platforms.yml` calls it for a PR with `ci:all-platforms`,
+the partition proof. `by-label.yml` calls it for a PR with `ci:all-platforms`, `ci-platforms.yml` for
 a dispatch and a cache-warming push to `main`; `nightly.yml` calls it every night.
 `ci-platforms.yml` no longer has its own schedule, which ran the same job a second
 time. In the nightly call `runtime-paths` is off: the nightly `macos (erlang)` and
@@ -2282,7 +2297,7 @@ it re-queues while auto-merge is still on.
 | `Claude BeamTalk Review` | `claude-review.yml` on the PR; `claude-review-queue.yml` on `merge_group` | Reports a pass without reviewing: the review already ran on the PR |
 
 No other check may be required. The other workflows a PR starts
-(`ci-platforms.yml`, `core-diff.yml`, `corpus.yml` and the LiveView ones) are
+(`label-checks.yml` and the LiveView ones) are
 label-gated or path-filtered, so they don't run on every PR. A required check
 that never starts stays pending, and the queue stalls.
 `scripts/ci/test_merge_queue.py` (run by `just test-ci-ok`) lists them with the

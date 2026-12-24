@@ -198,11 +198,11 @@ only writes the picker's source.
 ### Unit test CI coverage (BT-3061)
 
 Being excluded from the root workspace does NOT mean this crate's own
-`#[cfg(test)]` unit tests go untested in CI — `.github/workflows/ci.yml`'s
+`#[cfg(test)]` unit tests go untested in CI — `.github/workflows/ci-by-path.yml`'s
 `test-desktop` job installs the same Linux Tauri toolchain (Linux only;
 Windows/macOS runners already ship what's needed) and runs `just
-test-desktop` on every push/PR, across Linux, macOS, and Windows, same as
-every other test job in that workflow. That's a separate concern from the
+test-desktop` on a PR that touches the desktop app's paths, on Linux. `platform-checks.yml` runs it on
+Linux, macOS and Windows nightly and on a PR with `ci:all-platforms`. That's a separate concern from the
 packaging lane above: `test-desktop` only compiles and runs this crate's own
 unit tests (fast, no `dist-liveview` release build required — an empty
 placeholder directory satisfies `tauri.conf.json`'s `bundle.resources`

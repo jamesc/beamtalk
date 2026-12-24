@@ -30,7 +30,6 @@ DEFAULT_SAVE_IF = "${{ github.event_name == 'push' && github.ref == 'refs/heads/
 OWNERS = {
     "linux-test": ("workflows/ci.yml", "build"),
     "linux-release-check": ("workflows/ci.yml", "check-release-build"),
-    "linux-exec-windows-check": ("workflows/ci.yml", "check-exec-windows"),
     "dist": ("workflows/edge.yml", "build"),
     "platform-check": ("workflows/platform-checks.yml", "platform-check"),
     "desktop-tauri": ("actions/test-desktop/action.yml", ""),

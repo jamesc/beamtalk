@@ -14,7 +14,7 @@
 # these up.
 #
 # Linux gets the rest of its coverage on every PR via ci.yml, which runs the BEAM
-# suites (test-beam, test-runtime, test-dialyzer) on the newest OTP only. The
+# suites (test-beam with Dialyzer, test-runtime) on the newest OTP only. The
 # `otp-window-*` jobs below run those same suites on EVERY OTP in the support
 # window, so the older OTP is tested once a night (BT-6082, ADR 0159 decision 2).
 # A nightly build has passed the full window; publish-nightly waits on it.

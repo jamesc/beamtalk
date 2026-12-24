@@ -6,8 +6,8 @@ name: Corpus Tier
 # The Rust corpus tier (ADR 0111/0131 state-threading agreement and corpus
 # proofs): always on a push to main, opt-in on a PR.
 #
-# On a PR it is an opt-in early run: it starts when the PR carries the
-# `ci:corpus` label (BT-4609) and re-runs on later pushes. The label is not
+# On a PR it is an opt-in early run: by-label.yml calls it when the PR carries the
+# `ci:corpus` label (BT-4609) and again on later pushes. The label is not
 # needed for safety. The merge queue runs the same tier from ci.yml's
 # `test-corpus` job whenever scripts/ci/corpus-gate.sh matches the queue
 # entry's combined change, and that job feeds the required `ci-ok` check
@@ -20,17 +20,14 @@ on:
   # enough not to be worth a second copy of ci.yml's path list.
   push:
     branches: [main]
-  pull_request:
-    branches: [main]
-    types: [opened, synchronize, reopened, labeled]
+  workflow_call: # by-label.yml, for a pull request that carries the label
   workflow_dispatch:
 
 # Same keying as ci.yml: a PR run cancels its superseded run; pushes to main share
-# one group, where a running run finishes and only the newest waiting one is kept. A label event for any other label
-# gets its own group (and the job's `if:` skips it), so it can't cancel a
-# real run.
+# one group, where a running run finishes and only the newest waiting one is kept. `github.workflow` is the
+# caller's name in a called workflow, hence the literal in front: two callees of one run must not share a group.
 concurrency:
-  group: ${{ github.workflow }}-${{ (github.event_name == 'pull_request' || (github.event_name == 'push' && github.run_attempt == 1)) && github.ref || github.sha }}${{ github.event.action == 'labeled' && github.event.label.name != 'ci:corpus' && '-label-noop' || '' }}
+  group: corpus-${{ github.workflow }}-${{ (github.event_name == 'pull_request' || (github.event_name == 'push' && github.run_attempt == 1)) && github.ref || github.sha }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 permissions:
@@ -46,10 +43,6 @@ jobs:
   # Sharded in two with nextest --partition so the tier fits the PR time
   # budget; the tests are OS-independent, so Linux only.
   test-corpus:
-    if: >-
-      github.event_name != 'pull_request' ||
-      (contains(github.event.pull_request.labels.*.name, 'ci:corpus') &&
-       (github.event.action != 'labeled' || github.event.label.name == 'ci:corpus'))
     runs-on: ubuntu-latest
     timeout-minutes: 30
     strategy:
