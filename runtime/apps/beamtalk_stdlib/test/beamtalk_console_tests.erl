@@ -65,7 +65,6 @@ mock_gl_loop(Response) ->
 with_mock_gl(Response, Fun) ->
     OldGL = group_leader(),
     ok = beamtalk_test_boot:lock_table(),
-    _ = drain_mock_requests(),
     persistent_term:put({?MODULE, owner}, self()),
     MockGL = mock_gl(Response),
     group_leader(MockGL, self()),
@@ -74,7 +73,9 @@ with_mock_gl(Response, Fun) ->
     after
         group_leader(OldGL, self()),
         persistent_term:erase({?MODULE, owner}),
-        exit(MockGL, kill)
+        exit(MockGL, kill),
+        %% It reports before it replies, so nothing can arrive after this.
+        drain_mock_requests()
     end.
 
 %% Run Fun with a group_leader that exits without replying to any io request.
@@ -215,9 +216,6 @@ with_mock_gl_seq(Replies, Fun) ->
 with_mock_gl_seq(Opts, Replies, Fun) ->
     OldGL = group_leader(),
     Self = self(),
-    %% Requests reported by an earlier test in this process are not this test's.
-    _ = drain_reads(),
-    _ = drain_setopts(),
     MockGL = spawn(fun() -> mock_gl_seq(Self, Opts, Replies) end),
     group_leader(MockGL, self()),
     try
@@ -226,7 +224,11 @@ with_mock_gl_seq(Opts, Replies, Fun) ->
         group_leader(OldGL, self()),
         %% White-box: EUnit may run the next test in this process, on another device.
         erase('$beamtalk_console_unread'),
-        exit(MockGL, kill)
+        exit(MockGL, kill),
+        %% What the test did not look at must not reach the next one, which may
+        %% be another module's in the same process.
+        drain_reads(),
+        drain_setopts()
     end.
 
 drain_reads() ->

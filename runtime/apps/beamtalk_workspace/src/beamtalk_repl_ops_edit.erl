@@ -58,9 +58,9 @@ Term-returning handler for the editing ops.
 * `save-method` (`class`, `selector`, `source`; optional `side` =
   `instance` (the default) | `class`, `author`, `author_kind` = `human` |
   `agent`, `base_version`) → `{value, #{<<"class">> => _,
-  <<"selector">> => _, <<"version">> => _}}`, plus `<<"warnings">>` (a list of Strings) when the
-  compiler has warnings for the class with the method in it, or the ChangeLog entry
-  could not be recorded, so `flush` will not write it. The
+  <<"selector">> => _, <<"version">> => _}}`, plus `<<"warnings">>` (a list of Strings) for the
+  compiler's warnings (BT-6757) and when the ChangeLog entry could not be
+  recorded, so `flush` will not write it. The
   patch is durable: installed in memory and logged
   as a keepable ChangeLog entry. Without `author` the author is the one the
   calling process is stamped with (`repl` / `human` when nothing stamps it).

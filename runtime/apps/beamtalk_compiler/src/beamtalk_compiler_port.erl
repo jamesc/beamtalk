@@ -1816,10 +1816,12 @@ The complete method definition for `Source' patching `Selector' (BT-4911).
 which case the compiler synthesises the `Selector => ' header in front of it
 (after any leading comments). The same rule `compile_method' applies, exposed
 for callers that splice the definition into a file themselves rather than
-compiling it. Pure text transform: parse problems are not reported here.
+compiling it. Pure text transform: parse problems are not reported here, except
+that a keyword or binary method without its header has no complete definition
+and is `{error, missing_header, Message}` (BT-6902).
 """.
 -spec complete_method_source(port(), binary(), binary()) ->
-    {ok, binary()} | {error, port_error | bad_argument, binary()}.
+    {ok, binary()} | {error, missing_header | port_error | bad_argument, binary()}.
 complete_method_source(Port, Source, Selector) when is_binary(Source), is_binary(Selector) ->
     Request = #{command => complete_method_source, source => Source, selector => Selector},
     port_roundtrip(
@@ -1827,7 +1829,7 @@ complete_method_source(Port, Source, Selector) when is_binary(Source), is_binary
         Request,
         complete_method_source,
         ?REINDENT_TIMEOUT_MS,
-        fun handle_reindent_response/1,
+        fun handle_complete_method_response/1,
         port
     );
 complete_method_source(_Port, _Source, _Selector) ->
@@ -1838,6 +1840,13 @@ handle_reindent_response(#{status := ok, source := Source}) when is_binary(Sourc
     {ok, Source};
 handle_reindent_response(Other) ->
     unexpected_port_response("Unexpected reindent response", Other).
+
+-spec handle_complete_method_response(map()) ->
+    {ok, binary()} | {error, missing_header | port_error, binary()}.
+handle_complete_method_response(#{status := error, diagnostics := [#{message := Message} | _]}) ->
+    {error, missing_header, Message};
+handle_complete_method_response(Other) ->
+    handle_reindent_response(Other).
 
 %% Normalise an atom-or-binary identifier to a binary.
 %%
