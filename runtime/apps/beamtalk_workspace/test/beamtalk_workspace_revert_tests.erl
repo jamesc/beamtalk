@@ -205,6 +205,7 @@ revert_e2e_test_() ->
             %% resolution required fix.
             fun remove_selector_instance_side_logs_remove_method_changelog_entry/1,
             fun remove_selector_class_side_logs_remove_method_changelog_entry/1,
+            fun an_edit_of_a_class_whose_process_is_down_keeps_its_file/1,
             %% ADR 0113 Phase 1: "remove-class" ChangeLog entries
             %% for `removeFromSystem`.
             fun remove_from_system_logs_remove_class_changelog_entry/1,
@@ -2600,6 +2601,24 @@ remove_selector_instance_side_logs_remove_method_changelog_entry(#{tmp := Tmp, u
     [
         ?_assertEqual('remove-method', beamtalk_workspace_changelog:entry_kind(Entry)),
         ?_assertEqual(instance, beamtalk_workspace_changelog:entry_side(Entry)),
+        ?_assert(beamtalk_workspace_changelog:entry_flushable(Entry)),
+        ?_assertEqual(
+            project_class_path(Tmp, ClassName),
+            beamtalk_workspace_changelog:entry_source_file(Entry)
+        )
+    ].
+
+%% BT-6714: a class whose process is dead, and that its restart limit keeps dead, is edited like
+%% any other: its file is known from its row, so the edit is flushed there.
+an_edit_of_a_class_whose_process_is_down_keeps_its_file(#{tmp := Tmp, unique := U}) ->
+    ClassName = list_to_binary("Bt6714Down" ++ U),
+    {ok, Pid} = define_project_class(Tmp, ClassName, ["  base => 1\n", "  greet => 2\n"]),
+    ok = beamtalk_test_class:take_down(binary_to_atom(ClassName), Pid),
+    File = beamtalk_repl_loader_changelog_entries:class_source_file(ClassName),
+    _ = beamtalk_class_refactor:classRemoveSelector(instance_self(ClassName), greet),
+    Entry = only_remove_method_entry(ClassName, <<"greet">>),
+    [
+        ?_assertEqual(project_class_path(Tmp, ClassName), File),
         ?_assert(beamtalk_workspace_changelog:entry_flushable(Entry)),
         ?_assertEqual(
             project_class_path(Tmp, ClassName),

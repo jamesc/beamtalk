@@ -490,28 +490,17 @@ lines_stream_yields_correct_sequence_test() ->
 %% only to stderr must not lose data. Without this guard the reaper can send
 %% the exit event before the reader thread has finished flushing stderr data.
 fast_exit_stderr_data_not_lost_test_() ->
-    {ShExe, ShArgs} = shell_cmd(stderr_echo_script()),
-    %% Guard against missing beamtalk-exec binary (not yet built in some envs).
-    case beamtalk_subprocess:start(#{executable => ShExe, args => ShArgs}) of
-        {error, {{exec_not_found, _}, _}} ->
-            [];
-        {ok, CheckPid} ->
-            gen_server:stop(CheckPid),
-            %% Run 50 times: pre-fix failure rate was ~20%, giving (0.8)^50 < 0.001% false-pass chance.
-            [
-                begin
-                    {ShExe2, ShArgs2} = shell_cmd(stderr_echo_script()),
-                    {ok, Pid} = beamtalk_subprocess:start(#{
-                        executable => ShExe2,
-                        args => ShArgs2
-                    }),
-                    Line = gen_server:call(Pid, {readStderrLine, []}, 5000),
-                    gen_server:stop(Pid),
-                    ?_assertEqual({beamtalk_string, <<"err">>}, Line)
-                end
-             || _ <- lists:seq(1, 50)
-            ]
-    end.
+    %% Run 50 times: pre-fix failure rate was ~20%, giving (0.8)^50 < 0.001% false-pass chance.
+    [
+        begin
+            {ShExe, ShArgs} = shell_cmd(stderr_echo_script()),
+            {ok, Pid} = beamtalk_subprocess:start(#{executable => ShExe, args => ShArgs}),
+            Line = gen_server:call(Pid, {readStderrLine, []}, 5000),
+            gen_server:stop(Pid),
+            ?_assertEqual({beamtalk_string, <<"err">>}, Line)
+        end
+     || _ <- lists:seq(1, 50)
+    ].
 
 %%% ============================================================================
 %%% stderrLines — Stream yields correct sequence

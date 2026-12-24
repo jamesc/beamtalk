@@ -83,6 +83,32 @@ fn stat_is_dead(stat: &str) -> bool {
     matches!(field(stat, 3), Some("Z" | "X")) || field(stat, 23) == Some("0")
 }
 
+/// Whether the process has ended with all its threads, so that its ports and
+/// files are free. That can be a moment after [`is_process_alive`] is false:
+/// Linux shows `Z` once the first thread has ended, and the others may still
+/// be ending. The other systems have no such moment.
+#[must_use]
+pub fn has_ended(pid: u32) -> bool {
+    #[cfg(target_os = "linux")]
+    if let Ok(stat) = std::fs::read_to_string(format!("/proc/{pid}/stat")) {
+        return stat_has_ended(&stat);
+    }
+    !is_process_alive(pid)
+}
+
+/// The rule of [`has_ended`] for a `/proc/<pid>/stat` line, pinned with the one
+/// of a release's `stop` (`beamtalk_os_process`) by
+/// `tests/conformance/proc_stat_conformance.json`.
+#[cfg(any(target_os = "linux", all(unix, test)))]
+fn stat_has_ended(stat: &str) -> bool {
+    use beamtalk_process::proc_stat::field;
+    match field(stat, 3) {
+        Some("X") => true,
+        Some("Z") => field(stat, 20).is_some_and(|threads| matches!(threads, "0" | "1")),
+        _ => false,
+    }
+}
+
 /// Whether `pid`, which `kill(pid, 0)` found, is a zombie, dead or exiting
 /// task. `false` when the state cannot be read, and always on Unixes other
 /// than Linux and macOS.
@@ -411,6 +437,25 @@ pub fn kill_process(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(unix)]
+    #[test]
+    fn a_process_has_ended_as_the_shared_conformance_fixture_says() {
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../tests/conformance/proc_stat_conformance.json");
+        let fixture: serde_json::Value =
+            serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap();
+        let cases = fixture["cases"].as_array().unwrap();
+        assert!(!cases.is_empty());
+        for case in cases {
+            let line = case["line"].as_str().unwrap();
+            assert_eq!(
+                Some(stat_has_ended(line)),
+                case["ended"].as_bool(),
+                "{line}"
+            );
+        }
+    }
 
     #[test]
     fn current_process_is_alive() {

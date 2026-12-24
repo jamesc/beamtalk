@@ -788,7 +788,7 @@ Object superclassChain         // => #(Object)
 Counter class superclassChain  // => #(Counter class, Actor class, Object class)
 ```
 
-`liveName` answers a class's registered name, or `nil` once the class has been removed or renamed (BT-6291). Unlike `name`, it never sends a message to the class process, so it cannot exit `noproc` on a removed class. A metaclass answers its class's name, without ` class`.
+`liveName` answers a class's registered name, or `nil` once the class has been removed or renamed (BT-6291). Unlike `name`, it does not raise `class_not_found` for such a class. A metaclass answers its class's name, without ` class`.
 
 ```beamtalk
 Integer liveName        // => #Integer
@@ -1232,7 +1232,7 @@ Binary operators follow standard math precedence (highest to lowest):
 #### Multiplicative
 - `*` - Multiplication: `3 * 4` → `12`
 - `/` - Division: `10 / 2` → `5.0` (`/` always answers a Float)
-- `%` - Modulo/Remainder: `17 % 5` → `2`
+- `%` - Modulo/Remainder of two Integers: `17 % 5` → `2`
 
 #### Additive
 - `+` - Addition: `3 + 4` → `7`
@@ -3280,7 +3280,7 @@ Actor subclass: Logger(T)
     Transcript show: item asString
 ```
 
-Giving type arguments to a class or protocol that has no type parameters (`Integer(String)`) still warns.
+Giving type arguments to a class or protocol that has no type parameters (`Integer(String)`) still warns, and so does giving a generic one the wrong number: `Result(Integer)` warns ``` `Result` takes 2 type arguments but was given 1 ```. The bare name (`Result`) does not warn; `Tuple` and `Block` take any number. Annotations, superclass arguments and `uses:` are all checked.
 
 ### Runtime Protocol Queries
 
@@ -3938,6 +3938,7 @@ type Pub = Priv | String
 
 - Single-letter names are rejected at parse time — reserved for [ADR 0068's implicit method-local type parameters](#parametric-types--generics-adr-0068): `type T = Integer | Nil` is a declaration error.
 - Alias names share the class/protocol namespace: declaring an alias with the same name as an existing class or protocol (or vice versa) is a compile error.
+- Two aliases whose names differ only in capitals and underscores (`MyType` and `My_type`) cannot be used in one class, also when they come from different files: both would become the Erlang type `my_type()`. This is a compile error; rename one of them. At the REPL, declaring one while the other is loaded is an error too.
 - The RHS accepts any type annotation: unions (`|`), singletons (`#foo`), generics (`List(Integer)`), difference (`\`), intersection (`&`), and combinations of these.
 - Aliases may reference other aliases. An alias whose references lead back to itself, directly or through other aliases (in other files too), is *recursive*, and is checked at declaration time (ADR 0164 §3): every cycle must pass through a type constructor such as `List(…)`, `Block(…)` or a map-shape field (`type Loop = Loop | Integer` → ``type alias cycle: `Loop` → `Loop` is not guarded by a type constructor``; `|`, `&`, `\` and other aliases do not guard); a recursive reference passes the referring alias's own parameters, written bare (`Tree(T)`, not `Tree(List(T))` or a bare `Tree`); nothing recursive may appear on the right of `\` or as a direct operand of `&` or `\`; and a recursive body cannot use `Self`.
 - A parametric alias declares its parameters like a class does: `type Option(T) = T | Nil`, `type Table(V) = Dictionary(String, V)` (ADR 0164). A parameter starts with an uppercase letter (`type Box(t) = …` is an error: ``type parameter `t` of `Box` must start with an uppercase letter``), and a list must name at least one (`type Foo() = …` is an error; write `type Foo = …`). The declaration is checked: a duplicate parameter, a parameter with the name of a class, protocol or alias, and a parameter given type arguments (`type Apply(F, T) = F(T)`) are errors, and a parameter the right-hand side never uses is a warning. A reference substitutes its arguments into the body: `Option(Integer)` means `Integer | Nil`. A bare `Option`, or a missing argument, makes the parameter `Dynamic`, so a bare `Option` means `Dynamic | Nil`; an extra argument is ignored. A missing or an extra argument is a warning (``type alias `Option` takes 1 type argument but was given 2``); a bare `Option` is not.
@@ -6782,7 +6783,8 @@ removes a class or renames something in that file. A non-empty `skipped` list na
 in memory, each entry with its `#reason`: `"destructive"` for a pending
 destructive (Tier 2) entry — see
 [Destructive flush](#destructive-flush--flushincludingdestructive-and-confirmdestructive-adr-0113)
-below — `"not flushable (…)"` for an edit that has no file to go to (see
+below — `"made after the rename of …"` for an edit that waits for a pending rename,
+`"not flushable (…)"` for an edit that has no file to go to (see
 [Flushability](#flushability--what-flush-writes)), or `"new class not flushed"`
 for an edit of a new class that a filter picked without the class itself.
 
@@ -8086,7 +8088,7 @@ apply and (for `rename-method`) the `candidate_sites` review list above. Both
 kinds join `removeFromSystem` in Tier 2 (below): flushing rewrites every
 confirmed site across however many files it spans (a class rename also moves
 the `.bt` file itself), which is why it needs its own confirmation gesture.
-Unlike `removeFromSystem`, a pending rename entry is revertable —
+Like a pending class removal, a pending rename entry is revertable —
 `Workspace changes revert: anEntry` splices every one of the entry's own
 recorded `sites` back to its own prior body, at its own recorded location,
 rather than re-running `renameTo:`/`renameSelector:to:` (which would
@@ -8113,6 +8115,14 @@ Workspace flush
 => _   // FlushResult with skipped: #(#{#reason => "destructive", ...})
        // Counter.bt is untouched; the removal stays pending.
 ```
+
+An edit made after a pending rename waits for it. After
+`Counter renameSelector: #a to: #b`, or `renameTo:` and `moveClass:to:`, a
+plain `Workspace flush` lists a later edit that builds on the rename under
+`skipped`, with the reason `made after the rename of …`.
+`Workspace flushIncludingDestructive` writes the rename and the edit, in the
+order they were made. `revert:` goes back the same way: undo the edit first,
+then the rename.
 
 Reaching Tier 2 always requires an explicit gesture — never a workspace
 setting or environment variable:
@@ -9718,7 +9728,7 @@ See [ADR 0071](ADR/0071-class-visibility-internal-modifier.md) for the full desi
 | **Regex** | Regular expression matching |
 | **DateTime**, **Time**, **Duration** | Date/time operations (`DateTime>>weekday` → ISO Monday=1..Sunday=7) |
 | **Random** | Random number generation |
-| **Digest** | Cryptographic hash functions and HMAC |
+| **Digest** | Cryptographic hash functions, HMAC and constant-time comparison (`constantTimeEqual:to:`) |
 
 **Networking** (in [`beamtalk-http`](https://github.com/jamesc/beamtalk-http)):
 
@@ -10173,7 +10183,7 @@ b4 occurrencesOf: 1                    // => 2
 (Bag withAll: #(1, 1, 2)) inject: 0 into: [:sum :x | sum + x]  // => 4
 
 // Bag is unordered, so it has no first/last — use anyOne for a single
-// element (no ordering guarantee) or asList first/last for a fixed order:
+// element (no ordering guarantee), or sort first for a fixed one (aBag asList sort first):
 (Bag withAll: #(1, 1, 2)) anyOne        // => 1  // or 2, no ordering guarantee
 Bag new anyOne  // => ERROR: empty_collection
 ```
@@ -10312,6 +10322,8 @@ File open: "data.csv" do: [:handle |
 // handle closed automatically when block exits
 ```
 
+On Linux, `File lines:` and `File open:do:` on a named pipe or a terminal (`/dev/stdin`) answer each line as soon as it arrives. On macOS and Windows the lines come in chunks, once the writer has filled a read buffer or closed the pipe. For a program's own stdin, prefer `Console linesDo:`.
+
 **Cross-process constraint:** File-backed Streams must be consumed by the same process that created them (BEAM file handles are process-local). To pass file data to an actor, materialize first: `(File lines: "data.csv") unwrap take: 100` returns a List that can be sent safely. Collection-backed Streams have no such restriction.
 
 #### File I/O and Directory Operations
@@ -10378,7 +10390,8 @@ On Linux and macOS, `writeNew:contents:mode:` needs a file system with permissio
 `File open:mode:` and `File open:mode:do:` give you a `FileHandle` for reading
 and writing against the file's *current position*, instead of whole-file
 class methods. This is what an append-only log wants: one open handle, an
-explicit `sync` per record.
+explicit `sync` per record. The path must be a regular file (or a link to one): a
+directory, a named pipe or a device is an `io_error`.
 
 | Mode | Behaviour |
 |------|-----------|
@@ -10498,7 +10511,7 @@ Json generate: (Stream from: 1)                // => ERROR: type_error
 
 `JsonMapping` describes which fields of an object go on the wire, under which key, and through which optional converter block. `encode:` applies the mapping and answers a Dictionary. Unmapped fields are omitted.
 
-`JsonMappable` is a protocol: implement class-side `jsonMapping -> JsonMapping` and `asJson` is provided. `Json generate:` finds it through the ordinary `asJson` hook, so nested mapped objects convert recursively. A hand-written `asJson` in the class body wins (ADR 0127 §3a).
+`JsonMappable` is a protocol: implement class-side `jsonMapping -> JsonMapping` and `asJson` is provided. `Json generate:` finds it through the ordinary `asJson` hook, so nested mapped objects convert recursively. A hand-written `asJson` in the class body wins (ADR 0127 §3a). A `Collection` subclass already inherits an `asJson`, so there it needs `uses: JsonMappable overriding: #(#asJson)`.
 
 ```beamtalk
 Value subclass: Issue

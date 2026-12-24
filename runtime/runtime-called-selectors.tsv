@@ -4,7 +4,7 @@
 # selector<TAB>file with the call site<TAB>text that must appear in that file
 initialize	runtime/apps/beamtalk_runtime/src/beamtalk_supervisor_init_gate.erl	send(SupTuple, initialize, [])
 terminate:	runtime/apps/beamtalk_runtime/src/beamtalk_supervisor.erl	SupClass, 'terminate:', Matches
-doesNotUnderstand:args:	runtime/apps/beamtalk_runtime/src/beamtalk_class_dispatch.erl	ClassPid, ClassName, 'doesNotUnderstand:args:', [Selector, Args]
+doesNotUnderstand:args:	runtime/apps/beamtalk_runtime/src/beamtalk_class_dispatch.erl	ClassName, 'doesNotUnderstand:args:', [Selector, Args], default
 printString	runtime/apps/beamtalk_runtime/src/beamtalk_dispatch.erl	invoke_resolved(PrintOwner, PrintModule, 'printString', []
 displayString	runtime/apps/beamtalk_runtime/src/beamtalk_tagged_map.erl	beamtalk_primitive:send(Map, 'displayString', [])
 handleInfo:	crates/beamtalk-codegen/src/core_erlang/gen_server/callbacks/messages.rs	self.info_dispatch_doc("handleInfo:", "[Msg]", state_keys)

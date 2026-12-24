@@ -77,23 +77,12 @@ async fn load_type_cache_collects_project_known_erlang_modules() {
 /// registry — the auto-extracting walk alone never read stub tiers.
 #[tokio::test]
 async fn load_type_cache_applies_project_stubs() {
-    let temp = tempfile::TempDir::new().unwrap();
+    let temp =
+        package_with_stub("declare native: my_ffi_module\n\n  frob: x :: Integer -> Integer\n");
     let root = temp.path().to_path_buf();
-    std::fs::write(
-        root.join("beamtalk.toml"),
-        "[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
-    )
-    .unwrap();
-    std::fs::create_dir_all(root.join("stubs")).unwrap();
-    std::fs::write(
-        root.join("stubs/my_ffi.bt"),
-        "declare native: my_ffi_module\n\n  frob: x :: Integer -> Integer\n",
-    )
-    .unwrap();
-
     let (service, _socket) = tower_lsp::LspService::new(Backend::new);
     let backend: &Backend = service.inner();
-    *backend.type_cache_outcome.lock().unwrap() = Some(true);
+    *backend.type_cache_outcome.lock().unwrap() = Some(extracted_type_specs(true));
     backend.load_type_cache(std::slice::from_ref(&root)).await;
 
     let svc = backend.service.read_recover();
@@ -104,6 +93,87 @@ async fn load_type_cache_applies_project_stubs() {
         registry.lookup("my_ffi_module", "frob", 1).is_some(),
         "the project stub tier must be applied"
     );
+}
+
+/// A package whose `stubs/` holds the one file `stub`.
+fn package_with_stub(stub: &str) -> tempfile::TempDir {
+    let temp = tempfile::TempDir::new().unwrap();
+    let root = temp.path();
+    std::fs::write(
+        root.join("beamtalk.toml"),
+        "[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    )
+    .unwrap();
+    std::fs::create_dir_all(root.join("stubs")).unwrap();
+    std::fs::write(root.join("stubs/my_ffi.bt"), stub).unwrap();
+    temp
+}
+
+/// A stub of one function in a module whose types could not be read is used
+/// until they can, and does not hide the rest of the module after that.
+#[tokio::test]
+async fn load_type_cache_completes_a_stubbed_module_on_the_retry() {
+    use beamtalk_core::semantic_analysis::InferredType;
+    use beamtalk_core::semantic_analysis::type_checker::{FunctionSignature, TypeProvenance};
+
+    let temp = package_with_stub("declare native: my_ffi\n\n  frob: x :: Integer -> Integer\n");
+    let root = temp.path().to_path_buf();
+    let (service, _socket) = tower_lsp::LspService::new(Backend::new);
+    let backend: &Backend = service.inner();
+    let known = |function: &str| {
+        let svc = backend.service.read_recover();
+        svc.native_types()
+            .is_some_and(|types| types.lookup("my_ffi", function, 1).is_some())
+    };
+
+    *backend.type_cache_outcome.lock().unwrap() = Some(extracted_type_specs(false));
+    backend.load_type_cache(std::slice::from_ref(&root)).await;
+    assert!(known("frob"), "the stub is used meanwhile");
+    assert!(!known("other"));
+
+    let mut read = extracted_type_specs(true);
+    let signature = |name: &str| FunctionSignature {
+        name: name.to_string(),
+        arity: 1,
+        params: vec![],
+        return_type: InferredType::known("Integer"),
+        provenance: TypeProvenance::Extracted,
+        line: None,
+    };
+    read.registry
+        .as_mut()
+        .unwrap()
+        .register_module("my_ffi", vec![signature("frob"), signature("other")]);
+    *backend.type_cache_outcome.lock().unwrap() = Some(read);
+    backend.load_type_cache(std::slice::from_ref(&root)).await;
+    assert!(known("frob"));
+    assert!(
+        known("other"),
+        "the stub alone must not win over the module read in full"
+    );
+}
+
+/// Diagnostics without some types can be wrong, so the user is told, once, and
+/// the root is read again on the next load.
+#[tokio::test]
+async fn load_type_cache_tells_of_missing_types_once() {
+    use futures_util::{FutureExt as _, StreamExt as _};
+
+    let temp = tempfile::TempDir::new().unwrap();
+    let root = temp.path().to_path_buf();
+    let (service, mut socket) = tower_lsp::LspService::new(Backend::new);
+    let backend: &Backend = service.inner();
+    *backend.type_cache_outcome.lock().unwrap() = Some(extracted_type_specs(false));
+
+    backend.load_type_cache(std::slice::from_ref(&root)).await;
+    let message = socket.next().await.expect("a message");
+    assert_eq!(message.method(), "window/showMessage");
+    let text = message.params().expect("params")["message"].to_string();
+    assert!(text.contains("types of some Erlang functions"), "{text}");
+
+    backend.load_type_cache(std::slice::from_ref(&root)).await;
+    assert!(socket.next().now_or_never().is_none(), "told twice");
+    assert_eq!(backend.type_cache_extractions.lock().unwrap().len(), 2);
 }
 
 #[tokio::test]

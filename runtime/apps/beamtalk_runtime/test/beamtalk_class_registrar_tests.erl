@@ -12,6 +12,8 @@ A test that needs a request to be running holds the registrar inside one of the
 """.
 
 -include_lib("eunit/include/eunit.hrl").
+-include_lib("beamtalk_runtime/include/beamtalk.hrl").
+-include_lib("beamtalk_test_support/include/beamtalk_test_assert.hrl").
 
 -define(XREF, register_xref).
 
@@ -88,19 +90,14 @@ registrar_test_() ->
             fun crash_takes_constructed/0},
         {"an index that dies during a definition does not undo it", fun index_dies/0},
         {"a class method is found while its class is renamed", fun send_during_rename/0},
-        {"a class method is found when the rename ends during its lookup",
-            fun send_across_rename/0},
-        {"startLink: sent while the class is renamed runs, once the old row is gone", fun() ->
-            construct_across_rename('startLink:', [arg], dropped)
+        {"a send whose class is renamed during its lookup finds no class", fun() ->
+            send_across_rename(make, [])
         end},
-        {"new sent while the class is renamed runs, once the old row is gone", fun() ->
-            construct_across_rename(new, [], dropped)
+        {"startLink: whose class is renamed during its lookup finds no class", fun() ->
+            send_across_rename('startLink:', [arg])
         end},
-        {"startLink: runs when the rename ends after its lookup", fun() ->
-            construct_across_rename('startLink:', [arg], found)
-        end},
-        {"new runs when the rename ends after its lookup", fun() ->
-            construct_across_rename(new, [], found)
+        {"new whose class is renamed during its lookup finds no class", fun() ->
+            send_across_rename(new, [])
         end}
     ]}.
 
@@ -693,64 +690,31 @@ send_during_rename() ->
     ?assertEqual(made, call_method(Class)),
     stop([New]).
 
-%% The class is renamed after the send has read its name, and before it looks the method up.
-send_across_rename() ->
-    Old = beamtalk_test_unique:atom("BT5940Crossing"),
-    New = beamtalk_test_unique:atom("BT5940Crossed"),
-    {ok, Class} = beamtalk_class_registrar:register(Old, making()),
+%% The class is renamed after the send has read its name, and before it looks the method up. The
+%% old name has no class then, so the send raises `class_not_found` (BT-6714). It never answers
+%% `does_not_understand`, or an instance that the class's own `new` did not make (BT-6711).
+send_across_rename(Selector, Args) ->
+    Old = beamtalk_test_unique:atom("BT6711Crossing"),
+    New = beamtalk_test_unique:atom("BT6711Crossed"),
+    {ok, Class} = beamtalk_class_registrar:register(Old, constructing()),
+    {ok, _Owner} = beamtalk_constructor_owner:ensure(Old),
     ok = meck:new(beamtalk_class_dispatch, [passthrough]),
     ok = meck:expect(beamtalk_class_dispatch, run_class_method, fun(S, A, Name) ->
         Name =:= Old andalso ({ok, Class} = beamtalk_class_registrar:rename(Old, New)),
         meck:passthrough([S, A, Name])
     end),
-    ?assertEqual(made, call_method(Class)),
-    ?assertEqual(New, beamtalk_object_class:class_name(Class)),
-    stop([New]).
-
-%% BT-6711, found by the model test: `rename(D, E)` beside a constructor of the class answered
-%% `does_not_understand` or `class_not_found`, and `new` an instance that the class's own `new`
-%% had not made. The class exists all the time.
-%%
-%% The class has an owner, which takes its class's name before the rename and looks the
-%% constructor up after it (`dropped`), or finds the constructor before it, and reads its
-%% body after it (`found`).
-construct_across_rename(Selector, Args, At) ->
-    Old = beamtalk_test_unique:atom("BT6711Building"),
-    New = beamtalk_test_unique:atom("BT6711Built"),
-    {ok, Class} = beamtalk_class_registrar:register(Old, constructing()),
-    {ok, Owner} = beamtalk_constructor_owner:ensure(Old),
-    Rename = fun(Name) ->
-        self() =:= Owner andalso Name =:= Old andalso
-            ({ok, Class} = beamtalk_class_registrar:rename(Old, New))
+    Send = fun(Name) ->
+        beamtalk_message_dispatch:send(beamtalk_class_object:new(Name), Selector, Args)
     end,
-    case At of
-        dropped ->
-            ok = meck:new(beamtalk_class_dispatch, [passthrough]),
-            ok = meck:expect(beamtalk_class_dispatch, run_class_method, fun(
-                S, A, Name
-            ) ->
-                Rename(Name),
-                meck:passthrough([S, A, Name])
-            end);
-        found ->
-            %% Asked when the lookup has found the constructor in the row.
-            ok = meck:new(beamtalk_class_registry, [passthrough]),
-            ok = meck:expect(beamtalk_class_registry, raise_if_down, fun(Name) ->
-                Rename(Name),
-                meck:passthrough([Name])
-            end)
-    end,
-    ?assertEqual(
-        {made, Args},
-        beamtalk_message_dispatch:send(beamtalk_class_object:new(Old), Selector, Args)
-    ),
-    ?assertEqual({ok, New}, beamtalk_class_registry:class_name_for_pid(Class)),
+    ?assertBtError(class_not_found, Old, Selector, Send(Old)),
+    ?assertEqual({made, Args}, Send(New)),
     stop([New]),
     ok = beamtalk_constructor_owner:stop_all(New).
 
 constructing() ->
     (info())#{
         class_methods => #{
+            make => #{block => fun(_Self) -> {made, []} end, arity => 1},
             new => #{block => fun(_Self) -> {made, []} end, arity => 1},
             'startLink:' => #{block => fun(_Self, Arg) -> {made, [Arg]} end, arity => 2}
         }

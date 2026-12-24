@@ -748,8 +748,8 @@ Raises a structured error if the class is not registered.
 """.
 -spec discover_methods_via_registry(atom()) -> {[atom()], map(), atom()}.
 discover_methods_via_registry(ClassName) ->
-    case beamtalk_class_registry:ensure_class(ClassName) of
-        undefined ->
+    case beamtalk_class_registry:class_exists(ClassName) of
+        false ->
             Msg = beamtalk_error:chars_to_binary(
                 io_lib:format("Class '~ts' not found in class registry", [ClassName])
             ),
@@ -757,7 +757,7 @@ discover_methods_via_registry(ClassName) ->
             Error1 = beamtalk_error:with_selector(Error0, 'run:'),
             Error2 = beamtalk_error:with_message(Error1, Msg),
             beamtalk_error:raise(Error2);
-        _ClassPid ->
+        true ->
             %% Own and inherited (below TestCase) selectors: BT-3768.
             beamtalk_test_case:class_test_plan(ClassName)
     end.
@@ -942,10 +942,10 @@ Returns `false` if the class is not registered or doesn't respond.
 """.
 -spec is_serial(atom()) -> boolean().
 is_serial(ClassName) ->
-    case beamtalk_class_registry:whereis_class(ClassName) of
-        undefined ->
+    case beamtalk_class_registry:class_exists(ClassName) of
+        false ->
             false;
-        _Registered ->
+        true ->
             try
                 beamtalk_object_class:class_send(ClassName, serial, []) =:= true
             catch

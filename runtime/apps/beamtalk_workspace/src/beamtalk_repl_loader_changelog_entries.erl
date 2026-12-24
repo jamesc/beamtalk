@@ -723,10 +723,10 @@ reason_of_path(_) -> <<"dynamic">>.
 class_module(ClassNameBin) ->
     case beamtalk_repl_errors:safe_to_existing_atom(ClassNameBin) of
         {ok, ClassName} ->
-            case beamtalk_class_registry:whereis_class(ClassName) of
-                Pid when is_pid(Pid) ->
-                    {ok, beamtalk_object_class:module_name_safe(Pid)};
-                _ ->
+            case beamtalk_class_registry:class_exists(ClassName) of
+                true ->
+                    {ok, beamtalk_object_class:module_name_safe(ClassName)};
+                false ->
                     protocol_module(ClassName)
             end;
         {error, _} ->
@@ -1028,8 +1028,7 @@ classification, for a `"remove-class"` ChangeLog entry that will be appended
 later — after `classRemoveFromSystemByName/1`'s teardown has already run.
 
 Must be called BEFORE that teardown starts: `class_source_file/1` needs the
-class's still-live registry pid to resolve its module (teardown stops the
-class gen_server), and `beamtalk_workspace_meta:get_class_source/1` needs the
+class's row to resolve its module (teardown drops it), and `beamtalk_workspace_meta:get_class_source/1` needs the
 `class_sources` entry that `beamtalk_class_lifecycle:class_removed/2` purges
 as part of the same teardown. Capturing here — mirrors the
 "read+parse before mutate" ordering `compile:source:`'s patch hook already
@@ -1157,11 +1156,11 @@ remove_class_input(ClassNameBin, Snapshot, Author, AuthorKind) ->
 class_source_file(ClassNameBin) ->
     case beamtalk_repl_errors:safe_to_existing_atom(ClassNameBin) of
         {ok, ClassName} ->
-            case beamtalk_class_registry:whereis_class(ClassName) of
-                Pid when is_pid(Pid) ->
-                    ModuleName = beamtalk_object_class:module_name_safe(Pid),
+            case beamtalk_class_registry:class_exists(ClassName) of
+                true ->
+                    ModuleName = beamtalk_object_class:module_name_safe(ClassName),
                     source_file_of(ClassNameBin, ModuleName);
-                _ ->
+                false ->
                     %% ADR 0127: a protocol's provision patch/removal is
                     %% recorded (and flushed) against the PROTOCOL's own file.
                     case protocol_module(ClassName) of

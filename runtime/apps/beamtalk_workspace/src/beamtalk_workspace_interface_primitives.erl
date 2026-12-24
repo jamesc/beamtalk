@@ -991,28 +991,11 @@ lookup_user_binding(Name) ->
 
 %% Tier 3: class registry → a class object tuple, mirroring REPL codegen for a
 %% capitalised name (`{'$beamtalk_class', Name}`).
-%%
-%% Caveat: reachable from inside an ADR 0109 foreign-process block (directly,
-%% or via the unrestricted `Erlang <module>` FFI gateway), so the module is
-%% resolved via `beamtalk_runtime_api:module_name/1`, which delegates to
-%% `beamtalk_object_class:module_name_safe/1` rather than an unsafe
-%% `gen_server:call`-based precheck. That means the catch-all below cannot
-%% detect a class process killed via an untrappable `kill` signal before
-%% `terminate/2` ran — see `module_name_safe/1`'s doc for the full
-%% explanation.
 -spec lookup_class_object(atom()) -> {ok, tuple()} | error.
 lookup_class_object(Name) ->
-    case beamtalk_runtime_api:ensure_class(Name) of
-        undefined ->
-            error;
-        ClassPid ->
-            try beamtalk_runtime_api:module_name(ClassPid) of
-                _Module ->
-                    {ok, beamtalk_class_object:new(Name)}
-            catch
-                %% Class died between whereis and module_name — treat as unknown.
-                _:_ -> error
-            end
+    case beamtalk_runtime_api:class_exists(Name) of
+        false -> error;
+        true -> {ok, beamtalk_class_object:new(Name)}
     end.
 
 %% Tier 4: genuinely unknown name — raise undefined_variable (same error the
@@ -1290,19 +1273,7 @@ over the class at name resolution and would hide it (BT-6185).
 """.
 -spec is_registered_class_name(atom()) -> boolean().
 is_registered_class_name(Name) ->
-    case beamtalk_class_registry:whereis_class(Name) of
-        Pid when is_pid(Pid) ->
-            %% The class may die between `whereis_class/1` and the call (hot
-            %% reload, `removeFromSystem`): treat that as "no longer a class".
-            try
-                _ = beamtalk_object_class:module_name_safe(Pid),
-                true
-            catch
-                exit:_ -> false
-            end;
-        undefined ->
-            false
-    end.
+    beamtalk_class_registry:class_exists(Name).
 
 -doc """
 Resolve loaded ClassNames maps to a Beamtalk List of class objects.
@@ -1315,15 +1286,15 @@ loaded_class_objects(ClassNames) ->
             (#{name := Name}) when is_list(Name) ->
                 try list_to_existing_atom(Name) of
                     Atom ->
-                        case beamtalk_runtime_api:whereis_class(Atom) of
-                            undefined ->
+                        case beamtalk_runtime_api:class_exists(Atom) of
+                            false ->
                                 ?LOG_WARNING(
                                     "loaded_class_objects: class ~p not found in registry after load",
                                     [Name],
                                     #{domain => [beamtalk, runtime]}
                                 ),
                                 false;
-                            _ClassPid ->
+                            true ->
                                 {true, beamtalk_class_object:new(Atom)}
                         end
                 catch

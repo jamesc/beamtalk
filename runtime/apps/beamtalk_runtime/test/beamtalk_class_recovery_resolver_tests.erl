@@ -77,7 +77,10 @@ class_info() ->
 %% Start `Name`, take it off the monitor and kill it: the class is down, its
 %% metadata row survives, and nobody will restart it but the code under test.
 crashed_class(Name) ->
-    {ok, Pid} = beamtalk_object_class:start(Name, class_info()),
+    crashed_class(Name, 'Object').
+
+crashed_class(Name, Superclass) ->
+    {ok, Pid} = beamtalk_object_class:start(Name, (class_info())#{superclass := Superclass}),
     ok = beamtalk_class_monitor:unwatch(Name),
     beamtalk_test_proc:kill_and_wait(Pid),
     ?assertEqual(undefined, beamtalk_class_registry:whereis_class(Name)),
@@ -105,40 +108,22 @@ recovery_test_() ->
             ?assertNotEqual(Old, Pid),
             ?assertEqual(Pid, beamtalk_class_registry:whereis_class(Name))
         end},
-        {"BT-6713: a crashed superclass given as a class object is recovered", fun() ->
-            Super = ?NAME('Super'),
-            _ = crashed_class(Super),
-            ?assertMatch({ok, _}, register_below(Super, ?NAME('Sub'))),
-            ?assert(is_pid(beamtalk_class_registry:whereis_class(Super)))
-        end},
-        {"BT-6713: a superclass past its restart limit is refused for that reason", fun() ->
-            Super = spent_limit_class('SpentSuper'),
-            Result = register_below(Super, ?NAME('SpentSub')),
-            ?assertMatch({error, #beamtalk_error{details = #{restart_limit := true}}}, Result)
-        end},
-        {"(a) Beamtalk classNamed: answers the class, not nil", fun() ->
-            Name = ?NAME('ClassNamed'),
-            _ = crashed_class(Name),
+        {"a class whose process cannot be restarted is still resolved by name", fun() ->
+            Parent = ?NAME('Parent'),
+            {ok, _} = beamtalk_class_builder:register(#{
+                className => Parent,
+                superclassRef => 'Object',
+                classMethods => #{new => fun(ClassSelf) -> {made_by_parent, ClassSelf} end}
+            }),
+            Name = spent_limit_class('Resolve', Parent),
+            Object = beamtalk_class_object:new(Name),
+            ?assertEqual(Object, beamtalk_class_registry:resolve_class_object(Name)),
+            ?assertEqual(?MOD, beamtalk_class_registry:backing_module(Name)),
+            %% `self new` in a class method runs the inherited constructor, not the built-in one.
             ?assertEqual(
-                beamtalk_class_object:new(Name),
-                beamtalk_stdlib:dispatch('classNamed:', [Name], undefined)
+                {ok, {made_by_parent, Object}}, beamtalk_class_dispatch:inherited_class_new(Name)
             ),
-            ?assert(is_pid(beamtalk_class_registry:whereis_class(Name)))
-        end},
-        {"(a) resolve_class_object answers a live class object", fun() ->
-            Name = ?NAME('Resolve'),
-            _ = crashed_class(Name),
-            ?assertEqual(
-                beamtalk_class_object:new(Name),
-                beamtalk_class_registry:resolve_class_object(Name)
-            ),
-            ?assert(is_process_alive(beamtalk_class_registry:whereis_class(Name)))
-        end},
-        {"(b) a send through a held pid recovers and succeeds", fun() ->
-            Name = ?NAME('Held'),
-            Old = crashed_class(Name),
-            ?assertEqual(recovered, beamtalk_class_dispatch:class_send(Old, testSuccess, [])),
-            ?assert(is_pid(beamtalk_class_registry:whereis_class(Name)))
+            ?assertEqual(undefined, beamtalk_class_registry:whereis_class(Name))
         end},
         {"(c) reflection reaches the class and answers its facts", fun() ->
             Name = ?NAME('Reflect'),
@@ -234,69 +219,6 @@ recovery_test_() ->
             end,
             ok = beamtalk_class_registry:forget_class_pids(Inside, Name),
             ?assertEqual(undefined, beamtalk_class_registry:whereis_class(Name))
-        end},
-        {"inside a class process a down class raises the restart-limit error (BT-6495)", fun() ->
-            Name = spent_limit_class('InsideDown'),
-            Parent = self(),
-            Inside = spawn_link(fun() ->
-                beamtalk_test_class_row:as_class_process(Name),
-                Parent !
-                    {inside,
-                        beamtalk_class_restart_limit:catch_down(fun() ->
-                            beamtalk_class_registry:ensure_available(Name)
-                        end)}
-            end),
-            receive
-                {inside, Result} -> ?assertMatch({down, #beamtalk_error{}}, Result)
-            after 5000 -> error({timeout, Inside})
-            end,
-            ok = beamtalk_class_registry:forget_class_pids(Inside, Name)
-        end},
-        {"inside a class process a class with restarts left reads as undefined (BT-6495)", fun() ->
-            Name = ?NAME('InsideUp'),
-            _ = crashed_class(Name),
-            Parent = self(),
-            Inside = spawn_link(fun() ->
-                beamtalk_test_class_row:as_class_process(Name),
-                Parent ! {inside, beamtalk_class_registry:ensure_available(Name)}
-            end),
-            receive
-                {inside, Result} -> ?assertEqual(undefined, Result)
-            after 5000 -> error({timeout, Inside})
-            end,
-            ok = beamtalk_class_registry:forget_class_pids(Inside, Name)
-        end},
-        {"a send from inside a class process to a down class raises the limit (BT-6495)", fun() ->
-            ok = application:set_env(
-                beamtalk_runtime, class_restart_limit, #{max => 1, window_ms => 600000}
-            ),
-            Name = ?NAME('SendInsideDown'),
-            {ok, Pid} = beamtalk_object_class:start(Name, class_info()),
-            ok = beamtalk_class_monitor:unwatch(Name),
-            ok = beamtalk_class_restart_limit:record(Name),
-            beamtalk_test_proc:kill_and_wait(Pid),
-            Parent = self(),
-            Caller = spawn_link(fun() ->
-                beamtalk_test_class_row:as_class_process(?NAME('SendInsideCaller')),
-                Parent !
-                    {sent,
-                        beamtalk_class_restart_limit:catch_down(fun() ->
-                            beamtalk_class_dispatch:class_send(Pid, noSuchSel, [], 5000)
-                        end)}
-            end),
-            receive
-                {sent, Result} -> ?assertMatch({down, #beamtalk_error{}}, Result)
-            after 5000 -> error(timeout)
-            end,
-            ok = beamtalk_class_registry:forget_class_pids(Caller, ?NAME('SendInsideCaller'))
-        end},
-        {"the restart-limit tag keeps the details the error carries (BT-6495)", fun() ->
-            Limit = {restart_limit, 'Any', 1, 1000},
-            E = beamtalk_class_restart_limit:limit_error(Limit),
-            ?assertEqual(#{restart_limit => true}, E#beamtalk_error.details),
-            Kept = beamtalk_error:with_details(E, #{other => 1}),
-            Merged = beamtalk_class_restart_limit:tag(Kept),
-            ?assertEqual(#{other => 1, restart_limit => true}, Merged#beamtalk_error.details)
         end}
     ]}.
 
@@ -313,11 +235,14 @@ mock_init_always_crashes() ->
 
 %% A crashed class whose restart limit (1 per 10 min) is spent by one failed restart.
 spent_limit_class(Suffix) ->
+    spent_limit_class(Suffix, 'Object').
+
+spent_limit_class(Suffix, Superclass) ->
     ok = application:set_env(
         beamtalk_runtime, class_restart_limit, #{max => 1, window_ms => 600000}
     ),
     Name = ?NAME(Suffix),
-    _ = crashed_class(Name),
+    _ = crashed_class(Name, Superclass),
     mock_init_always_crashes(),
     ?assertMatch({error, {init_crashed, _}}, beamtalk_class_registry:restart_class(Name)),
     ?assertMatch({error, {restart_limit, _, _, _}}, beamtalk_class_registry:recover_class(Name)),
@@ -700,25 +625,6 @@ await_held(Tag) ->
 
 restart_limit_test_() ->
     {foreach, fun setup/0, fun teardown/1, [
-        {"lazy path: a class whose init always crashes stops at the limit with a clear error",
-            fun() ->
-                ok = application:set_env(
-                    beamtalk_runtime, class_restart_limit, #{max => 2, window_ms => 600000}
-                ),
-                Name = ?NAME('LazyLoop'),
-                Old = crashed_class(Name),
-                mock_init_always_crashes(),
-                Send = fun() -> beamtalk_class_dispatch:class_send(Old, testSuccess, []) end,
-                ?assertBtError(class_not_found, Send()),
-                ?assertBtError(class_not_found, Send()),
-                ?assertEqual(2, start_calls()),
-                %% Past the limit: no start is attempted and the error names the limit.
-                ?assertBtErrorMessageContains(
-                    class_not_found, Name, testSuccess, <<"restart limit">>, Send()
-                ),
-                ?assertBtError(class_not_found, Send()),
-                ?assertEqual(2, start_calls())
-            end},
         {"restart_class/1 answers restart_limit once the limit is spent", fun() ->
             ok = application:set_env(
                 beamtalk_runtime, class_restart_limit, #{max => 2, window_ms => 600000}
@@ -736,35 +642,6 @@ restart_limit_test_() ->
                 undefined, beamtalk_class_registry:ensure_class(Name)
             ),
             ?assertEqual(2, start_calls())
-        end},
-        {"BT-6254: ClassBuilder's sealed-superclass check reports the restart limit", fun() ->
-            Name = spent_limit_class('SealedSuper'),
-            Sub = ?NAME('SealedSub'),
-            {error, #beamtalk_error{kind = Kind, class = Class, message = Message}} =
-                beamtalk_class_builder:register(#{
-                    className => Sub,
-                    superclassRef => Name,
-                    fieldSpecs => #{},
-                    methodSpecs => #{}
-                }),
-            ?assertEqual({class_not_found, Name}, {Kind, Class}),
-            ?assert(beamtalk_test_assert:contains(Message, <<"restart limit">>)),
-            ?assertEqual(undefined, beamtalk_class_registry:whereis_class(Sub))
-        end},
-        {"BT-6254: the rename collision check reports the restart limit", fun() ->
-            Old = ?NAME('RenameOld'),
-            {ok, OldPid} = beamtalk_object_class:start(Old, class_info()),
-            New = spent_limit_class('RenameNew'),
-            ?assertBtErrorMessageContains(
-                class_not_found,
-                New,
-                undefined,
-                <<"restart limit">>,
-                beamtalk_class_refactor:classRenameTo(
-                    {?BT_CLASS_OBJECT_TAG, Old}, New, {<<"test">>, human}
-                )
-            ),
-            ?assert(is_process_alive(OldPid))
         end},
         {"BT-6480: removeFromSystem of a down class removes it and clears its history", fun() ->
             Name = spent_limit_class('Remove'),
@@ -810,15 +687,7 @@ restart_limit_test_() ->
                         false
                 end,
                 ?assertMatch({ok, _}, beamtalk_test_log:await(Refused, 3000)),
-                ?assertEqual(undefined, beamtalk_class_registry:whereis_class(Name)),
-                %% The lazy path shares the limit: it refuses too, with a clear error.
-                ?assertBtErrorMessageContains(
-                    class_not_found,
-                    Name,
-                    testSuccess,
-                    <<"restart limit">>,
-                    beamtalk_class_dispatch:class_send(P2, testSuccess, [])
-                )
+                ?assertEqual(undefined, beamtalk_class_registry:whereis_class(Name))
             after
                 beamtalk_test_log:stop_capture(Capture)
             end

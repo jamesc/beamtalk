@@ -860,30 +860,72 @@ fn lint_knows_every_installed_otp_module() {
         .stderr(contains("Unknown Erlang module `pg`").not());
 }
 
-/// BT-4724: with `erl` unavailable, OTP discovery is unavailable and the
-/// unresolved-module check is skipped rather than warning on every module.
-#[test]
-fn lint_skips_unresolved_ffi_check_without_erl() {
+/// A project whose one call needs the types of an Erlang module: the call is
+/// fine with them, and "inferred as Dynamic" without.
+#[cfg(unix)]
+fn project_with_a_typed_erlang_call() -> tempfile::TempDir {
     let project = cli_common::fixture_project();
     std::fs::write(
         project.path().join("src/FfiUser.bt"),
         "// Copyright 2026 James Casey\n\
          // SPDX-License-Identifier: Apache-2.0\n\
          \n\
-         a := Erlang lists reverse: #(1, 2).\n\
-         b := Erlang definitely_unknown_xyz ping.\n",
+         /// Reverses.\n\
+         typed Object subclass: FfiUser\n\
+         \n\
+         \x20\x20/// The reversed list.\n\
+         \x20\x20class turn: xs :: List -> List => Erlang lists reverse: xs\n",
     )
     .expect("write src/FfiUser.bt");
+    project
+}
 
-    // An empty directory as PATH: `erl` cannot be started.
-    let empty = tempfile::TempDir::new().expect("tempdir");
-    cli_common::beamtalk()
-        .current_dir(project.path())
-        .env("PATH", empty.path())
-        .arg("lint")
-        .assert()
-        .success()
-        .stderr(contains("Unknown Erlang module").not());
+/// `erl` that does not run (here as a version manager refuses to)
+/// leaves lint without the types of Erlang/OTP. It says so, with the reason,
+/// and gives no verdict; it used to report correct calls as untyped and a
+/// needed `@expect type` as stale. No Erlang module is called unknown
+/// (BT-4724).
+#[cfg(unix)]
+#[test]
+fn lint_without_the_types_of_otp_is_an_error() {
+    use std::os::unix::fs::PermissionsExt as _;
+
+    let project = project_with_a_typed_erlang_call();
+    let lint = |path: Option<&std::path::Path>| {
+        let mut command = cli_common::beamtalk();
+        command.current_dir(project.path()).arg("lint");
+        if let Some(path) = path {
+            command.env("PATH", path);
+        }
+        command.assert()
+    };
+    let bin = tempfile::TempDir::new().expect("tempdir");
+    let refused = || {
+        lint(Some(bin.path()))
+            .failure()
+            .stderr(contains("types of some Erlang functions could not be read"))
+            .stderr(contains("Nothing was checked"))
+            .stderr(contains("inferred as Dynamic").not())
+            .stderr(contains("Unknown Erlang module").not())
+    };
+
+    // No `erl` at all.
+    refused().stderr(contains("`erl` was not found on PATH"));
+
+    let erl = bin.path().join("erl");
+    std::fs::write(
+        &erl,
+        "#!/bin/sh\necho 'config is not trusted' >&2\nexit 1\n",
+    )
+    .expect("erl");
+    std::fs::set_permissions(&erl, std::fs::Permissions::from_mode(0o755)).expect("chmod");
+    refused()
+        .stderr(contains(format!("`{}` failed", erl.display())))
+        .stderr(contains("config is not trusted"))
+        .stderr(contains("`mise trust`"));
+
+    // The failed runs left nothing behind that a good one would use.
+    lint(None).success();
 }
 
 /// BT-4183: the lint passes run against `analyse_full`'s cross-file

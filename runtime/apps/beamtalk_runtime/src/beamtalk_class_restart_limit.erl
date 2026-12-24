@@ -11,13 +11,11 @@
 The one restart limit for a crashed class process (BT-6250).
 
 `beamtalk_class_registry:restart_class/1` is the single restart path: the
-eager `beamtalk_class_monitor`, the lazy send recovery
-(`beamtalk_class_dispatch_recovery`), `Beamtalk classNamed:` and the recovering
-resolver (`beamtalk_class_registry:ensure_class/1`) all go through it. It asks
+eager `beamtalk_class_monitor` and the recovering
+resolver (`beamtalk_class_registry:ensure_class/1`) both go through it. It asks
 this module before every real restart attempt, so a class that always
 crashes costs `max` attempts per `window_ms` and then answers
-`{error, {restart_limit, Name, Max, WindowMs}}` instead of retrying on every
-send.
+`{error, {restart_limit, Name, Max, WindowMs}}` instead of retrying each time.
 
 An attempt is recorded after its start ran, whether or not it succeeded; a
 caller that lost the race to a concurrent restart records nothing. The history
@@ -42,12 +40,7 @@ window_ms => Ms}`) overrides it; tests shrink the window with it.
     record/1,
     forget/1,
     limit/0,
-    describe/1,
-    limit_error/1,
-    limit_error/2,
-    is_limit_error/1,
-    catch_down/1,
-    tag/1
+    describe/1
 ]).
 
 -define(TABLE, beamtalk_class_restart_history).
@@ -115,61 +108,6 @@ describe({restart_limit, ClassName, Max, WindowMs}) ->
             [ClassName, Max, WindowMs]
         )
     ).
-
--doc """
-The `class_not_found` error every caller raises or returns for a `{restart_limit, ...}`
-reason, with `describe/1` as its message. The one place that fixes the kind and message.
-""".
--spec limit_error({restart_limit, atom(), pos_integer(), pos_integer()}) -> #beamtalk_error{}.
-limit_error(Limit) ->
-    limit_error(Limit, undefined).
-
--doc "`limit_error/1` for a send of `Selector` (`undefined`: no send).".
--spec limit_error({restart_limit, atom(), pos_integer(), pos_integer()}, atom() | undefined) ->
-    #beamtalk_error{}.
-limit_error({restart_limit, ClassName, _, _} = Limit, Selector) ->
-    tag(
-        beamtalk_error:with_message(
-            beamtalk_error:new(class_not_found, ClassName, Selector), describe(Limit)
-        )
-    ).
-
-%% The detail that tells this error from a class that is not there (BT-6490): both are
-%% `class_not_found`, so a caller that must tell them apart reads it with `is_limit_error/1`.
--spec tag(#beamtalk_error{}) -> #beamtalk_error{}.
-tag(#beamtalk_error{details = Details} = Error) ->
-    %% Merge, so the details the error already carries are kept (BT-6495).
-    beamtalk_error:with_details(Error, maps:merge(Details, #{restart_limit => true})).
-
--doc """
-Run `Fun`; `{down, Error}` when it raises the restart-limit error of a class that is down
-(BT-6490), else `{ok, Value}`. Any other raise passes through with its stacktrace. The one
-classifier for a caller that must answer for a down class itself (a reply in a class process,
-a candidate that cannot match).
-""".
--spec catch_down(fun(() -> Value)) -> {ok, Value} | {down, #beamtalk_error{}}.
-catch_down(Fun) ->
-    try
-        {ok, Fun()}
-    catch
-        error:Raised:Stack ->
-            case beamtalk_error:extract_beamtalk_error(Raised, 3) of
-                #beamtalk_error{} = E ->
-                    case is_limit_error(E) of
-                        true -> {down, E};
-                        false -> erlang:raise(error, Raised, Stack)
-                    end;
-                _ ->
-                    erlang:raise(error, Raised, Stack)
-            end
-    end.
-
--doc "Whether `Error` is a `limit_error/1,2`: the class exists but its restart limit is spent.".
--spec is_limit_error(term()) -> boolean().
-is_limit_error(#beamtalk_error{kind = class_not_found, details = #{restart_limit := true}}) ->
-    true;
-is_limit_error(_) ->
-    false.
 
 %% The attempts of `ClassName` inside the window. Older rows are dropped here, so
 %% a crash-looping class's rows stay bounded by the limit and the window.

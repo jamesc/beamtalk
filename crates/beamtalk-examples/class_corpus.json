@@ -6782,7 +6782,7 @@
       {
         "selector": "perform:withArguments:timeout:",
         "signature": "perform: selector withArguments: args timeout: timeoutMs",
-        "doc": "Send a message dynamically with an arguments list and explicit timeout.\n\nThe timeout (in milliseconds or `#infinity`) limits the wait for an actor's\nanswer. A method of a value or of a class runs in the sender and is never\ncut off, so the timeout does not limit it. The exceptions are a class's\nconstructors (`new`, `new:`, `startLink`, `startLink:`): when one runs in\nthe class's constructor owner, the timeout limits the wait for it.\n\n## Examples\n```beamtalk\nactor perform: #query withArguments: #(sql) timeout: 30000\n```"
+        "doc": "Send a message dynamically with an arguments list and explicit timeout.\n\nThe timeout (in milliseconds or `#infinity`) limits the wait for an actor's\nanswer. A method of a value or of a class runs in the sender and is never\ncut off, so the timeout does not limit it. Three kinds of class send are the\nexceptions, and raise `timeout`:\n\n- a constructor (`new`, `new:`, `startLink`, `startLink:`) that runs in the\n  class's constructor owner;\n- a start of an actor (`spawn`, `spawnWith:`, `spawnAs:`, `spawnWith:as:`).\n  The actor may go on starting;\n- a test run of a `TestCase` class (`runAll`, `run:`). The tests go on.\n\n## Examples\n```beamtalk\nactor perform: #query withArguments: #(sql) timeout: 30000\n```"
       }
     ],
     "is_sealed": false,

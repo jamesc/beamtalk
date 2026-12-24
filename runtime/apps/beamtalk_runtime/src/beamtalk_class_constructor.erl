@@ -17,7 +17,7 @@ runs no unproven user code. The caller side of the send is
 
 -include("beamtalk.hrl").
 
--export([is_constructor/1, needs_owner/3, run/5]).
+-export([is_constructor/1, needs_owner/3, run/4]).
 
 -type class_name() :: atom().
 %% `instantiate`: `new` and `new:` sent to the class, which fall back to the constructor
@@ -79,43 +79,34 @@ and a script exit are answered as errors, which the caller throws again
 the class does not have. The class is read from its row now, so a constructor that waited for
 a reload runs the new code.
 
-`moved`: nothing ran, because the class at `ClassPid` has been renamed or removed since its
-name `ClassName` was resolved. The facts read under that name are then no answer about the class,
-and the send resolves it again.
+`gone`: nothing ran, because no class has the name `ClassName` any more: it was removed or
+renamed since the send found it.
 """.
--spec run(kind(), atom(), list(), class_name(), pid()) ->
-    {ok, term()} | {error, term()} | moved.
-run(class_method, Selector, Args, ClassName, ClassPid) ->
+-spec run(kind(), atom(), list(), class_name()) -> {ok, term()} | {error, term()} | gone.
+run(class_method, Selector, Args, ClassName) ->
     case beamtalk_class_dispatch:run_class_method(Selector, Args, ClassName) of
-        no_method -> unless_moved(ClassName, ClassPid, fun() -> {error, not_found} end);
+        no_method -> unless_gone(ClassName, fun() -> {error, not_found} end);
         Reply -> Reply
     end;
-run(instantiate, Selector, Args, ClassName, ClassPid) ->
+run(instantiate, Selector, Args, ClassName) ->
     case beamtalk_class_metadata:lookup_is_abstract(ClassName) of
         {ok, true} ->
             {error, beamtalk_class_instantiation:abstract_class_error(ClassName, Selector)};
         _ ->
-            instantiate(Selector, Args, ClassName, ClassPid)
+            instantiate(Selector, Args, ClassName)
     end.
 
-%% `Answer()`, for an answer that follows from facts the class does not have, unless they may
-%% be missing because the class has another name now
-%% (`beamtalk_class_registry:renamed_from/2`) or no row at all.
--spec unless_moved(class_name(), pid(), fun(() -> T)) -> T | moved.
-unless_moved(ClassName, ClassPid, Answer) ->
-    case beamtalk_class_registry:renamed_from(ClassName, ClassPid) of
-        {ok, _NewName} ->
-            moved;
-        no ->
-            case beamtalk_class_metadata:is_published(ClassName) of
-                true -> Answer();
-                false -> moved
-            end
+%% `Answer()`, for an answer that follows from facts the class does not have, unless they are
+%% missing because no class has the name.
+-spec unless_gone(class_name(), fun(() -> T)) -> T | gone.
+unless_gone(ClassName, Answer) ->
+    case beamtalk_class_registry:class_exists(ClassName) of
+        true -> Answer();
+        false -> gone
     end.
 
--spec instantiate(atom(), list(), class_name(), pid()) ->
-    {ok, term()} | {error, term()} | moved.
-instantiate(Selector, Args, ClassName, ClassPid) ->
+-spec instantiate(atom(), list(), class_name()) -> {ok, term()} | {error, term()} | gone.
+instantiate(Selector, Args, ClassName) ->
     Module =
         case beamtalk_class_metadata:lookup_module(ClassName) of
             {ok, Published} -> Published;
@@ -128,7 +119,7 @@ instantiate(Selector, Args, ClassName, ClassPid) ->
         true ->
             case beamtalk_class_dispatch:run_class_method(Selector, Args, ClassName) of
                 no_method ->
-                    unless_moved(ClassName, ClassPid, fun() ->
+                    unless_gone(ClassName, fun() ->
                         case Selector of
                             %% The fact was stale: the generated constructor.
                             new ->
@@ -141,7 +132,7 @@ instantiate(Selector, Args, ClassName, ClassPid) ->
                     Reply
             end;
         false ->
-            unless_moved(ClassName, ClassPid, fun() -> generated(Args, ClassName, Module) end)
+            unless_gone(ClassName, fun() -> generated(Args, ClassName, Module) end)
     end.
 
 %% Whether a class method answers the send, and not the generated constructor: an ADR 0084

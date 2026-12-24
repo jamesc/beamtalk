@@ -31,6 +31,7 @@ only be called from the process that runs the method.
     with_caller/3,
     caller_context/0,
     dispatch_caller_pid/0,
+    dispatch_caller_pid/1,
     seed_session_context_from/1
 ]).
 
@@ -70,6 +71,14 @@ writer and reader is visible to xref.
 dispatch_caller_pid() ->
     case get(beamtalk_dispatch_caller_pid) of
         Pid when is_pid(Pid) -> Pid;
+        _ -> undefined
+    end.
+
+-doc "`dispatch_caller_pid/0` as the local process `Pid` would answer it.".
+-spec dispatch_caller_pid(pid()) -> pid() | undefined.
+dispatch_caller_pid(Pid) ->
+    case erlang:process_info(Pid, {dictionary, beamtalk_dispatch_caller_pid}) of
+        {_, Caller} when is_pid(Caller) -> Caller;
         _ -> undefined
     end.
 

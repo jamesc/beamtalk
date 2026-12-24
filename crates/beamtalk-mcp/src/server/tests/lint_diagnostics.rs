@@ -997,7 +997,10 @@ fn run_lint_structured_reports_dependency_stub_argument_mismatch() {
 /// twin is `lint_types_ffi_calls_into_stdlibs_own_backing_modules_bt_3597`.
 #[test]
 fn run_lint_structured_types_stdlib_ffi_with_runtime_specs() {
-    if beamtalk_package::native_type_specs::extract_stdlib_type_specs().is_none() {
+    if beamtalk_package::native_type_specs::extract_stdlib_type_specs()
+        .registry
+        .is_none()
+    {
         eprintln!(
             "skipping run_lint_structured_types_stdlib_ffi_with_runtime_specs: \
              runtime .beam files not built in this environment"

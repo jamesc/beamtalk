@@ -34,6 +34,9 @@
 //!   the 127/255 hint and return its status; shared by `beamtalk` and
 //!   `beamtalk-mcp` (ADR 0165).
 //! - [`proc_stat`]: read a field of a Linux `/proc/<pid>/stat` line.
+//! - [`tether`]: run a build tool that ends with this process, even when this
+//!   process is killed (BT-7026).
+//! - `watchdog` (Unix only): the `beamtalk-exec --watchdog` process behind it.
 //! - `winproc` (Windows only): the process table, a process's executable
 //!   path and the TCP ports it listens on.
 
@@ -53,6 +56,9 @@ pub mod ssh;
 pub mod ssh_run;
 pub mod ssh_stdout_guard;
 pub mod std_handles;
+pub mod tether;
+#[cfg(unix)]
+pub mod watchdog;
 #[cfg(windows)]
 pub mod winjob;
 #[cfg(windows)]

@@ -977,14 +977,11 @@ atomically at one moment between its call and its return, so that the results ma
 sequential order. An answer that no order produces is a runtime bug. A choice between orders that
 are each valid is a contract decision, not a bug: label it `needs-spec` and ask.
 
-**Class registry contract.** On one node, every single-class operation (define, redefine, remove, lookup, and each reflection read) is linearizable: it appears to take effect at one instant between its call and its return, and an answer no sequential order of the concurrent operations could produce is a bug. The object is the class *name*, with its process, row and indexes together; a class object denotes whichever class holds that name now. A crash of a class process is itself an operation: it resets the class to its module's compiled state, or removes it once the restart limit is spent. An operation interrupted by a crash takes effect entirely or not at all, and an operation that answers an error has had no effect. Compound operations retry at most once and then answer a typed error. Reads that span several classes (superclass walks) are linearizable per step and are not a snapshot of the hierarchy. Nothing is promised across nodes: each node's registry is its own, and a class reference from another node resolves by name locally.
+**Class registry contract.** On one node, every single-class operation (define, redefine, remove, lookup, and each reflection read) is linearizable: it appears to take effect at one instant between its call and its return, and an answer no sequential order of the concurrent operations could produce is a bug. The object is the class *name*, with its process, row and indexes together; a class object denotes whichever class holds that name now. A crash of a class process is itself an operation: a restart resets the class to its module's compiled state, and a class without a module is removed. An operation interrupted by a crash takes effect entirely or not at all, and an operation that answers an error has had no effect. Compound operations retry at most once and then answer a typed error. Reads that span several classes (superclass walks) are linearizable per step and are not a snapshot of the hierarchy. Nothing is promised across nodes: each node's registry is its own, and a class reference from another node resolves by name locally.
 
-A class whose restart limit is spent is **down**: it has a row and no process. The name resolvers
-(`lookup`, `resolve`) answer `undefined`, as `ensure_class/1` documents. A read or send that
-reaches it, also up a superclass chain, answers the restart-limit error; `recover_class/1` answers
-that error (not `not_registered`) and `update_class/2` answers `class_unavailable` with the
-restart-limit reason. What `define` of a down class answers is undecided (BT-6471) and `remove` of
-one leaves its restart history behind (BT-6470, a bug), so the model generates neither.
+A class exists exactly when it has a row (`beamtalk_class_registry:class_exists/1`, BT-6714). A
+read or send looks at the row only, so a kill of the class's process changes no answer, and a send
+to the old name of a class that is being renamed answers as before the rename or `class_not_found`.
 
 **The registrar and the constructor owners.** Every write of a class (define, redefine, rename,
 document, remove) is one request to `beamtalk_class_registrar`, and a row is one insert, so no reader
@@ -1010,9 +1007,8 @@ The house fixes, one per shape:
   (BT-6430), and a class killed while `start/2` runs its `init/1` (BT-6433). A wrapper in a test
   may retry only where the contract says the caller is expected to, and cites it.
 - **Resolve by name at the point of use.** Do not hold a pid across a step. Take the name, and
-  resolve it where the call is made, through the recovering resolver. For example a send by name
-  to a crashed class (BT-6250), `canUnderstand:` from a name (BT-6431), and a read through a class
-  object after the class crashed and was restarted (BT-6432). The model treats a kill and its
+  resolve it where the call is made. For example `canUnderstand:` from a name (BT-6431), and a read through a class
+  object after the class was defined again (BT-6432). The model treats a kill and its
   restart as one step only for a caller that does this; a caller that holds a pid is two commands,
   resolve and then use, with a kill allowed between.
 

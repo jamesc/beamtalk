@@ -161,16 +161,24 @@ fn flush_provision_on_error_flushes_on_failure_only() {
     let options = default_options();
 
     // Success passes through and leaves the sink for the end-of-build flush.
-    ctx.provision_sink
-        .report(&all, ctx.hierarchy.package.protocol_sources(), &options);
+    ctx.provision_sink.report(
+        "src/alpha.bt",
+        &all,
+        ctx.hierarchy.package.protocol_sources(),
+        &options,
+    );
     let ok: Result<u32> = flush_provision_on_error(Ok(7), &ctx, &options);
     assert_eq!(ok.unwrap(), 7);
     let held = ctx.provision_sink.drain();
     assert!(!held.is_empty(), "success must not flush the sink");
 
     // Failure flushes (drains) the sink and still propagates the error.
-    ctx.provision_sink
-        .report(&all, ctx.hierarchy.package.protocol_sources(), &options);
+    ctx.provision_sink.report(
+        "src/alpha.bt",
+        &all,
+        ctx.hierarchy.package.protocol_sources(),
+        &options,
+    );
     let err: Result<u32> = flush_provision_on_error(
         Err(miette::miette!("unrelated compile error")),
         &ctx,
@@ -181,4 +189,32 @@ fn flush_provision_on_error_flushes_on_failure_only() {
         ctx.provision_sink.drain().is_empty(),
         "failure must flush collected provision diagnostics"
     );
+}
+
+/// BT-6950: what the protocol's own file reports is not printed again for the
+/// users, and the caller is told so it can leave it out of its count.
+#[test]
+fn flush_leaves_out_what_the_protocol_file_reported() {
+    let temp = TempDir::new().unwrap();
+    let (ctx, all) = compile_two_users(&temp);
+    let options = default_options();
+    let sources = ctx.hierarchy.package.protocol_sources();
+    let protocol_path = sources
+        .get("Broken")
+        .and_then(|source| source.path.clone())
+        .unwrap();
+    let mut in_protocol_file = all.iter().find(|d| d.provision.is_some()).unwrap().clone();
+    in_protocol_file.provision = None;
+    let _ = ctx.provision_sink.drain();
+
+    ctx.provision_sink
+        .report(&protocol_path, &[in_protocol_file], sources, &options);
+    ctx.provision_sink
+        .report("src/alpha.bt", &all, sources, &options);
+    let repeated = ctx.provision_sink.flush(sources, &options);
+
+    assert_eq!(repeated.len(), 2, "one for each user: {repeated:?}");
+    let mut counted = all;
+    crate::diagnostic::remove_repeated_provisions(&mut counted, &repeated);
+    assert!(counted.iter().all(|d| d.provision.is_none()), "{counted:?}");
 }

@@ -623,7 +623,12 @@ impl OtpTypeSpecs {
     ) -> Option<&beamtalk_core::semantic_analysis::type_checker::NativeTypeRegistry> {
         self.0
             .get_or_init(|| {
-                beamtalk_core::ffi_type_specs::extract_type_specs(&layout.type_cache_dir(), &[])
+                let specs = beamtalk_core::ffi_type_specs::extract_type_specs(
+                    &layout.type_cache_dir(),
+                    &[],
+                );
+                crate::commands::build::warn_missing_types(&specs.failures);
+                specs.registry
             })
             .as_ref()
     }
@@ -711,12 +716,13 @@ fn dependency_type_registry(
 ) -> Option<std::sync::Arc<beamtalk_core::semantic_analysis::type_checker::NativeTypeRegistry>> {
     let layout = BuildLayout::new(project_root);
     let prior_ebins: Vec<Utf8PathBuf> = prior_deps.iter().map(|d| d.ebin_path.clone()).collect();
-    let auto_extract = beamtalk_core::ffi_type_specs::extend_with_ebin_type_specs(
+    let extracted = beamtalk_core::ffi_type_specs::extend_with_ebin_type_specs(
         otp_specs.get(&layout),
         &prior_ebins,
         &layout.type_cache_dir(),
     );
-    crate::commands::build::resolve_package_type_registry(dep_root, auto_extract, prior_deps, None)
+    crate::commands::build::warn_missing_types(&extracted.failures);
+    crate::commands::build::resolve_package_type_registry(dep_root, extracted, prior_deps, None)
         .registry
         .map(std::sync::Arc::new)
 }

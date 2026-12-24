@@ -9,6 +9,7 @@ Unit tests for beamtalk_workspace_sup module
 Tests workspace supervisor behavior, child specifications, and startup.
 """.
 -include_lib("eunit/include/eunit.hrl").
+-include_lib("beamtalk_runtime/include/beamtalk.hrl").
 
 %%====================================================================
 %% Tests
@@ -996,3 +997,42 @@ sync_file_logger_writes_buffered_lines() ->
 
 only_bt5507(#{meta := #{bt5507 := true}} = Event, _) -> Event;
 only_bt5507(_, _) -> stop.
+
+%%% BT-6928: a compiler that can't start
+
+a_workspace_without_its_compiler_does_not_start_test_() ->
+    on_unix(fun() ->
+        beamtalk_test_boot:with_compiler_script("exit 3", fun(Path) ->
+            Result = beamtalk_test_proc:in_fresh_process(fun() ->
+                process_flag(trap_exit, true),
+                beamtalk_workspace_sup:start_link(test_config())
+            end),
+            {error, {#beamtalk_error{kind = compiler_unavailable} = Error, _}} = Result,
+            Text = beamtalk_error:format_safe(Error),
+            ?assertNotEqual(nomatch, string:find(Text, Path)),
+            ?assertNotEqual(nomatch, string:find(Text, "ended at once")),
+            ?assertNotEqual(nomatch, string:find(Text, "BEAMTALK_COMPILER_PORT_BIN"))
+        end)
+    end).
+
+%% A program may never compile anything.
+a_program_runs_without_its_compiler_test_() ->
+    on_unix(fun() ->
+        beamtalk_test_boot:with_compiler_script("exit 3", fun(_) ->
+            ?assertEqual(base_child_ids(), child_ids(run_mode_config())),
+            Release = release_mode_config(),
+            ?assertEqual(child_ids(Release), child_ids(Release#{include_compiler => true}))
+        end)
+    end).
+
+a_release_without_a_compiler_does_not_look_for_one_test_() ->
+    on_unix(fun() ->
+        Marker = "\"$0.ran\"",
+        beamtalk_test_boot:with_compiler_script(": > " ++ Marker, fun(Path) ->
+            _ = child_ids(release_mode_config()),
+            ?assertNot(filelib:is_file(Path ++ ".ran"))
+        end)
+    end).
+
+on_unix(Test) ->
+    [fun() -> with_capabilities_restored(Test) end || {unix, _} <- [os:type()]].

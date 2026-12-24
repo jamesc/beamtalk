@@ -93,8 +93,13 @@ def key_images():
     for path in sorted(GITHUB.glob("workflows/*.yml")):
         for job, body in yaml.safe_load(path.read_text(encoding="utf-8"))["jobs"].items():
             for step in body.get("steps", []):
-                own = (step.get("with") or {}).get("rust-cache-shared-key") if step.get("uses") == SETUP else None
-                for key in ({own} if own else action_keys.get(step.get("uses"), ())):
+                uses, args = step.get("uses", ""), step.get("with") or {}
+                own = None
+                if uses == SETUP:
+                    own = args.get("rust-cache-shared-key")
+                elif uses.startswith(RUST_CACHE):
+                    own = args.get("shared-key")
+                for key in ({own} if own else action_keys.get(uses, ())):
                     yield path.relative_to(GITHUB).as_posix(), job, key, linux_images(body)
 
 

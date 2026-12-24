@@ -388,13 +388,13 @@ fn run_script(
         cmd.env(name, binary);
     }
 
-    let mut child = cmd
-        .spawn()
+    let (mut child, tether) = beamtalk_process::tether::spawn_node(&mut cmd)
         .map_err(|e| miette!("{}", beamtalk_process::erl::spawn_failure(env, "erl", &e)))?;
 
     let status = child
         .wait()
         .map_err(|e| miette!("Failed to wait for BEAM node: {e}"))?;
+    drop(tether);
 
     if let Some(code) = forwarded_exit_code(status) {
         // ADR 0099 §3: the program owns its exit status. `Program exit: N`,
