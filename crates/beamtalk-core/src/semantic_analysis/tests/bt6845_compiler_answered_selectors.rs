@@ -68,8 +68,10 @@ fn every_way_of_defining_one_is_refused_once() {
 #[test]
 fn a_field_that_would_define_one_is_refused() {
     let value = |fields: &[&str]| {
-        let fields: String = fields.iter().map(|f| format!("  field: {f} = 1\n")).collect();
-        format!("Value subclass: Tag\n{fields}")
+        format!(
+            "Value subclass: Tag\n  field: {} = 1\n",
+            fields.join(" = 1\n  field: ")
+        )
     };
     for (selector, fields) in [
         ("isNil", vec!["isNil"]),
@@ -91,6 +93,17 @@ fn a_field_that_would_define_one_is_refused() {
         );
     }
 
+    // A value class by way of another one has getters too.
+    let indirect =
+        "Value subclass: Base\n  field: a = 1\n\nBase subclass: Tag\n  field: class = 1\n";
+    let found = errors(indirect, false);
+    assert!(
+        found
+            .iter()
+            .any(|e| e.starts_with("`class` cannot be defined by a field")),
+        "{indirect}: {found:#?}"
+    );
+
     // A method of that name is written, so the field defines none.
     let written = format!("{}  isNil => true\n", value(&["isNil"]));
     assert_eq!(errors(&written, false).len(), 1, "{written}");
@@ -102,7 +115,10 @@ fn a_field_that_would_define_one_is_refused() {
         let keyword = if kind == "Actor" { "state" } else { "field" };
         let src = format!("{kind} subclass: Tag\n  {keyword}: isNil = 1\n");
         let found = errors(&src, false);
-        assert!(!found.iter().any(|e| e.contains("cannot be defined")), "{src}: {found:#?}");
+        assert!(
+            !found.iter().any(|e| e.contains("cannot be defined")),
+            "{src}: {found:#?}"
+        );
     }
 }
 

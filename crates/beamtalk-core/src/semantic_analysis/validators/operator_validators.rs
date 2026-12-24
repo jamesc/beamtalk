@@ -50,7 +50,8 @@
 //! source file is compiled (`ClassBuilder`).
 
 use crate::ast::{
-    ClassDefinition, Expression, KeywordPart, MessageSelector, MethodDefinition, Module, WellKnownSelector,
+    ClassDefinition, Expression, KeywordPart, MessageSelector, MethodDefinition, Module,
+    WellKnownSelector,
 };
 use crate::semantic_analysis::class_hierarchy::ClassHierarchy;
 use crate::source_analysis::{Diagnostic, Span, is_equality_operator};
@@ -104,7 +105,11 @@ pub(crate) fn check_compiler_answered_methods(
     for class in &module.classes {
         for method in class.methods.iter().filter(refused) {
             let Some(origin) = trait_origin(class, method, hierarchy) else {
-                diagnostics.push(answered_error(&method.selector, method.head_span(), DefinedBy::Method));
+                diagnostics.push(answered_error(
+                    &method.selector,
+                    method.head_span(),
+                    DefinedBy::Method,
+                ));
                 continue;
             };
             if module.protocols.iter().any(|p| p.name.name == origin) {
@@ -115,10 +120,18 @@ pub(crate) fn check_compiler_answered_methods(
                 .iter()
                 .find(|u| u.protocol.name == origin)
                 .map_or(class.name.span, |u| u.span);
-            diagnostics.push(answered_error(&method.selector, span, DefinedBy::Protocol(origin)));
+            diagnostics.push(answered_error(
+                &method.selector,
+                span,
+                DefinedBy::Protocol(origin),
+            ));
         }
         for method in class.class_methods.iter().filter(refused) {
-            diagnostics.push(answered_error(&method.selector, method.head_span(), DefinedBy::Method));
+            diagnostics.push(answered_error(
+                &method.selector,
+                method.head_span(),
+                DefinedBy::Method,
+            ));
         }
         if hierarchy.is_value_subclass(&class.name.name) {
             for (selector, span, by) in methods_of_fields(class) {
@@ -130,7 +143,11 @@ pub(crate) fn check_compiler_answered_methods(
     }
     for method in module.method_definitions.iter().map(|m| &m.method) {
         if refused(&method) {
-            diagnostics.push(answered_error(&method.selector, method.head_span(), DefinedBy::Method));
+            diagnostics.push(answered_error(
+                &method.selector,
+                method.head_span(),
+                DefinedBy::Method,
+            ));
         }
     }
 }
@@ -205,7 +222,9 @@ fn answered_error(selector: &MessageSelector, span: Span, by: DefinedBy) -> Diag
     let name = selector.name();
     let (source, rename) = match by {
         DefinedBy::Method => (String::new(), "method"),
-        DefinedBy::Protocol(protocol) => (format!(" (provided by `{protocol} >> {name}`)"), "method"),
+        DefinedBy::Protocol(protocol) => {
+            (format!(" (provided by `{protocol} >> {name}`)"), "method")
+        }
         DefinedBy::Getter => (" by a field, whose getter it is".to_string(), "field"),
         DefinedBy::Constructor => (
             " by the fields, whose constructor it is".to_string(),
@@ -229,7 +248,9 @@ fn answered_error(selector: &MessageSelector, span: Span, by: DefinedBy) -> Diag
         )
     };
     Diagnostic::error(
-        format!("`{name}` cannot be defined{source} — {reason}, so this method would never be used"),
+        format!(
+            "`{name}` cannot be defined{source} — {reason}, so this method would never be used"
+        ),
         span,
     )
     .with_hint(hint)
