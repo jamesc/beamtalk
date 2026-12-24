@@ -390,6 +390,7 @@ patterns = [
   "stdlib/test/fixtures/stream_*",
   "stdlib/test/fixtures/stub_delegate.bt",
   "scripts/ci/os_tests.py",
+  "scripts/ci/eunit-isolation.escript",
   ".tool-versions",
 ]
 

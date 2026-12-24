@@ -7,6 +7,7 @@ runs. These tests read every EUnit and BUnit test file for the operating-system 
 below: one that uses them is in the list, or is in `NOT_RUN` with the reason.
 """
 
+import contextlib
 import fnmatch
 import io
 import os
@@ -139,6 +140,10 @@ class Selection(unittest.TestCase):
         args = dict(os_tests.RUST_TESTS)["beamtalk-exec"]
         named = {name for flag, name in zip(args, args[1:]) if flag == "--test"}
         self.assertEqual(named, {p.stem for p in (ROOT / "crates/beamtalk-exec/tests").glob("*.rs")})
+        # Nor a library or a second binary, whose unit tests `-p` would run.
+        source = ROOT / "crates/beamtalk-exec"
+        self.assertFalse((source / "src/lib.rs").exists() or (source / "src/bin").exists())
+        self.assertEqual((source / "Cargo.toml").read_text(encoding="utf-8").count("[[bin]]"), 1)
 
     def test_copies_left_by_a_killed_run_are_not_selected(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -161,6 +166,7 @@ class Main(unittest.TestCase):
         with mock.patch.object(sys, "stdout", console), mock.patch.dict(os.environ), \
                 mock.patch.object(os_tests, "build", lambda: 0), \
                 mock.patch.object(os_tests, "eunit", lambda _: 0), \
+                mock.patch.object(os_tests, "rust_tests_compiling", contextlib.nullcontext), \
                 mock.patch.object(os_tests, "bunit", lambda *_: 0), \
                 mock.patch.object(j, "run", lambda *_, **__: 0):
             self.assertEqual(os_tests.main(["--epmd-port=1"]), 0)
