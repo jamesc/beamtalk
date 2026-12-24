@@ -186,6 +186,46 @@ fn a_union_argument_for_a_nilable_protocol_parameter_is_checked() {
     assert_marked_lines_reported(source, &diags);
 }
 
+/// An actor's `spawnWith:` value is judged by conformance, as an assignment to
+/// the slot is: a conforming value is accepted.
+#[test]
+fn a_spawn_with_value_for_a_protocol_typed_slot_is_judged_by_conformance() {
+    let good = "Value subclass: Good\n  start: n :: Integer -> Integer => n\n";
+    let car = "Actor subclass: Car\n  \
+                 state: engine :: Engine\n  \
+                 state: spare :: Engine | Nil = nil\n";
+    let source = "Value subclass: User\n  \
+                    ok => Car spawnWith: #{#engine => Good new, #spare => Good new}\n  \
+                    okNil: g :: Good | Nil =>\n    \
+                      Car spawnWith: #{#engine => Good new, #spare => g}\n  \
+                    no =>\n    \
+                      Car spawnWith: #{#engine => Bad new} // reported\n  \
+                    noSpare: b :: Bad | Nil =>\n    \
+                      Car spawnWith: #{#engine => Good new, #spare => b} // reported\n";
+    for protocol_entries in [false, true] {
+        let diags = diags_beside(&[ENGINE, BAD, good, car], source, protocol_entries);
+        assert_marked_lines_reported(source, &diags);
+    }
+}
+
+/// The hint lists what the offending member lacks, not what a member that fits
+/// another way (`Nil`) lacks.
+#[test]
+fn the_hint_names_only_methods_the_offending_class_lacks() {
+    let engine = "Protocol define: Engine\n  start -> Integer\n  stop -> Integer\n";
+    let half = "Value subclass: Half\n  start -> Integer => 1\n";
+    let source = "Value subclass: User\n  \
+                    take: e :: Engine | Nil => e\n  \
+                    go: h :: Half | Nil => self take: h\n";
+    let diags = diags_beside(&[engine, half], source, false);
+    assert_eq!(diags.len(), 1, "got: {diags:#?}");
+    let hint = diags[0].hint.as_deref().unwrap_or_default();
+    assert!(
+        hint.ends_with("Missing required method(s) of Engine: 'stop'"),
+        "got: {hint}"
+    );
+}
+
 /// A class whose parent is not in view may inherit the method.
 #[test]
 fn a_class_with_an_unknown_parent_is_not_reported() {

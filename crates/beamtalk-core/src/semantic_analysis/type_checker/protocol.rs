@@ -63,7 +63,9 @@ impl TypeChecker {
     /// - `self` or `super` in a class method (`in_class_method`) is recorded
     ///   as the *instance* type (`infer_send_receiver`), but the send goes to
     ///   the class side;
-    /// - `Known{P}` for a protocol `P` → `P`'s entry for the selector.
+    /// - `Known{P}` for a protocol `P` → `P`'s entry for the selector. A
+    ///   selector only `Object` answers needs no check: none of its methods takes
+    ///   a protocol, and only its own file can add one (ADR 0152).
     ///
     /// Other receiver types (`Dynamic`, `Union`, …) are skipped conservatively
     /// per the checker's open-world gating conventions.

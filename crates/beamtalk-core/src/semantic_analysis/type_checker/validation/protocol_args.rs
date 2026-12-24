@@ -10,7 +10,7 @@ use crate::semantic_analysis::protocol_registry::{ProtocolRegistry, ReturnTypeMi
 use crate::source_analysis::{Diagnostic, DiagnosticCategory, Span};
 use ecow::{EcoString, eco_format};
 
-use super::super::assignability::Mode;
+use super::super::assignability::{Mode, assignable_in};
 use super::super::diagnostic_facts::ClassObjectType;
 use super::super::{InferredType, TypeChecker, TypeCx};
 
@@ -203,8 +203,11 @@ impl TypeChecker {
         let Some(registry) = self.protocol_registry.as_deref() else {
             return diag;
         };
-        // A class object is judged by its class side, never by these methods.
-        let instances = Self::non_class_object_members(members(value));
+        // A class object is judged by its class side, never by these methods. A
+        // member that fits another way (`Nil` for `P | Nil`) lacks nothing.
+        let cx = self.cx_with_protocols(hierarchy, Some(registry));
+        let mut instances = Self::non_class_object_members(members(value));
+        instances.retain(|member| !assignable_in(member, expected, &cx, Mode::Lenient));
         for protocol in members(expected) {
             let InferredType::Known { class_name, .. } = protocol else {
                 continue;
