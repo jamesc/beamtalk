@@ -432,18 +432,21 @@ do_sync_project_clean(
     record_file_mtimes_from_snapshot(SuccessfulErlMtimes),
     SortedChanged = sort_bt_infos(ChangedInfos ++ [bt_file_info(P, Tracked) || P <- Recompiled]),
     PreLoadMtimes = snapshot_file_mtimes(SortedChanged),
-    {AllClasses, FileErrors, LoadWarnings} =
-        case SessionPid of
-            undefined ->
-                %% No session: the loads run in this process, so their
-                %% warnings are queued for its caller (an eval) to report.
-                {Cs, Es} = load_files_stateless(SortedChanged, LiveSources, LoadWait),
-                {Cs, Es, []};
-            _ ->
-                load_files_sequential(SortedChanged, LiveSources, SessionPid, LoadWait)
-        end,
-    %% In this process, so the warnings are queued for its caller, as a native module's.
-    {OtherErrors, OtherStale} = reload_other_users(OtherUses, LoadWait),
+    %% Loads in a session answer their warnings, those in this process queue them.
+    {{{AllClasses, FileErrors, SessionWarnings}, {OtherErrors, OtherStale}}, QueuedWarnings} =
+        beamtalk_refactor_support:collect_changelog_warnings(fun() ->
+            Loaded =
+                case SessionPid of
+                    undefined ->
+                        {Cs, Es} = load_files_stateless(SortedChanged, LiveSources, LoadWait),
+                        {Cs, Es, []};
+                    _ ->
+                        load_files_sequential(SortedChanged, LiveSources, SessionPid, LoadWait)
+                end,
+            {Loaded, reload_other_users(OtherUses, LoadWait)}
+        end),
+    %% Each class that uses a protocol gives the warnings of the protocol's methods again.
+    LoadWarnings = lists:uniq(SessionWarnings ++ QueuedWarnings),
     BtErrors = name_stale_uses(FileErrors, FileUses) ++ OtherErrors,
     %% Only record mtimes for .bt files that compiled successfully (no error entry).
     BtErrorPaths = sets:from_list([
@@ -724,7 +727,9 @@ reload_other_users(Uses, LoadWait) ->
     Classes = lists:usort([Class || {Class, _} <- Uses]),
     Protocols = lists:usort([Protocol || {_, Protocol} <- Uses]),
     Failed = beamtalk_repl_loader_support:with_load_wait(LoadWait, fun() ->
-        beamtalk_repl_loader_protocol:reload_users(Classes, Protocols)
+        beamtalk_repl_loader_protocol:reload_users(Classes, Protocols, #{
+            report_warnings => true
+        })
     end),
     Errors = [
         begin
@@ -929,14 +934,16 @@ tracked_sources(Path, ProtocolsOf) ->
     #{
         project_batch := binary(),
         load_wait := beamtalk_repl_loader_support:load_wait(),
-        users_later := true
+        users_later := true,
+        report_warnings := true
     }.
 new_project_batch(LoadWait) ->
     #{
         project_batch => integer_to_binary(erlang:unique_integer([positive])),
         load_wait => LoadWait,
         %% The load has them among its files, or loads them at its end.
-        users_later => true
+        users_later => true,
+        report_warnings => true
     }.
 
 -doc """

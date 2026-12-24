@@ -87,8 +87,12 @@ verification that BEAM can invoke the Rust compiler via a port.
 
 %% A compiler warning as the port sends it (BT-4449): the diagnostic's
 %% message, plus its hint as a separate field when it has one. Never folded
-%% into one string here — each REPL surface renders the hint itself.
--type warning() :: #{message := binary(), hint => binary()}.
+%% into one string here — each REPL surface renders the hint itself. A file
+%% compile's warning has its `line` too, and `file` when that is the line of
+%% another file: a protocol's, for a method the class has from it.
+-type warning() :: #{
+    message := binary(), hint => binary(), line => pos_integer(), file => binary()
+}.
 -type expression_info() :: #{
     assigned_var := binary() | none,
     step_assignments := [binary() | none],
@@ -1716,6 +1720,7 @@ reply_atoms() ->
         expansion,
         'false',
         fields,
+        file,
         from,
         hint,
         instance,

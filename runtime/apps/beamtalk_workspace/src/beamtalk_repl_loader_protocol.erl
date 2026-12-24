@@ -28,7 +28,7 @@ single-site class paths share; the loader modules call into this module from
     reload_protocol_fanout/3,
     has_users/1,
     uses_of/1,
-    reload_users/2,
+    reload_users/3,
     reload_users_of_gone/2,
     reload_protocol_fanout/4,
     is_protocol_name/1,
@@ -187,24 +187,25 @@ uses_of(Names) ->
 Compile these classes again from the source the workspace has of them and install them,
 each on its own, as a build compiles each file. For users of the protocols `Names` that a
 load has already installed or removed. Answers the classes that did not compile, which go
-on with their old code; the ones without a source are warned about.
+on with their old code; the ones without a source are warned about. `Opts` are options of
+the compile (`report_warnings`).
 """.
--spec reload_users([atom()], [binary()]) -> [{atom(), string(), term()}].
-reload_users(Users, Names) ->
+-spec reload_users([atom()], [binary()], map()) -> [{atom(), string(), term()}].
+reload_users(Users, Names, Opts) ->
     {Targets, Skipped} = partition_by_stored_source(Users),
     Failed = [
         {Class, Path, Reason}
-     || Class <- Targets, {Path, {error, Reason}} <- [reload_user(Class)]
+     || Class <- Targets, {Path, {error, Reason}} <- [reload_user(Class, Opts)]
     ],
     ok = warn_skipped_fanout_users(Names, Skipped),
     Failed.
 
--spec reload_user(atom()) -> {string(), {ok, [map()]} | {error, term()}}.
-reload_user(Class) ->
+-spec reload_user(atom(), map()) -> {string(), {ok, [map()]} | {error, term()}}.
+reload_user(Class, Opts) ->
     beamtalk_repl_loader_support:run_edit(
         [atom_to_binary(Class)],
         fun() ->
-            {Path, Compiled} = compile_fanout_user(Class, #{}),
+            {Path, Compiled} = compile_fanout_user(Class, Opts),
             case Compiled of
                 {error, _} -> {Path, Compiled};
                 _ -> {Path, beamtalk_repl_loader_reload:install_reload_result(Compiled, Path)}
@@ -236,7 +237,7 @@ reload_users_of_gone(Path, Load) ->
                     ]),
                     ok = beamtalk_refactor_support:note_changelog_result({warning, Text})
                 end,
-                reload_users(lists:usort([User || {User, _} <- uses_of(Gone)]), Gone)
+                reload_users(lists:usort([User || {User, _} <- uses_of(Gone)]), Gone, #{})
             )
     end,
     Result.

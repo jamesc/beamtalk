@@ -2439,6 +2439,8 @@ Counter reload
 
 `Workspace load:` takes a single file; a directory raises an error. Use `Workspace sync` to load a whole project.
 
+Each of them shows the warnings and hints of the files it compiles, those that `beamtalk build` shows, with the file and the line. A file that did not change is not compiled again, so its warnings are not repeated.
+
 See [Workspace and Reflection API](#workspace-and-reflection-api) for the full `Workspace` facade interface.
 
 ---

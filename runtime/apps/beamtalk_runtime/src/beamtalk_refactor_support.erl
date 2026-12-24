@@ -79,6 +79,7 @@ verbatim.
     %% The one bound on a client-named audit author (BT-5728, BT-5842).
     bound_author/1,
     note_changelog_result/1,
+    note_warnings/1,
     take_changelog_warnings/0,
     begin_changelog_warnings/0,
     collect_changelog_warnings/1,
@@ -438,6 +439,11 @@ note_changelog_result({warning, Text}) when is_binary(Text) ->
 note_changelog_result(_) ->
     ok.
 
+%% Queue warnings for whoever collects this process's, as `note_changelog_result/1`.
+-spec note_warnings([binary()]) -> ok.
+note_warnings(Warnings) ->
+    lists:foreach(fun(W) -> note_changelog_result({warning, W}) end, Warnings).
+
 %% Start collecting in this process (an eval worker): clears any stale queue and
 %% marks the process so `note_changelog_result/1` queues. Pair with
 %% `end_changelog_warnings/0`.
@@ -449,20 +455,26 @@ begin_changelog_warnings() ->
 
 %% Run `Fun`, collecting the ChangeLog warnings it queues. Returns its result and
 %% the warnings, oldest first. A raise from `Fun` ends collection first, so the
-%% process is never left marked as collecting.
+%% process is never left marked as collecting. Inside another collection, that one goes
+%% on afterwards with what it had: only the warnings `Fun` queued are answered here.
 -spec collect_changelog_warnings(fun(() -> Result)) -> {Result, [binary()]} when
     Result :: term().
 collect_changelog_warnings(Fun) ->
+    Outer = [{K, V} || K <- [?CHANGELOG_EVAL_KEY, ?CHANGELOG_WARNINGS_KEY], V <- [erlang:get(K)]],
     ok = begin_changelog_warnings(),
-    Result =
-        try
-            Fun()
-        catch
-            Class:Reason:Stack ->
-                _ = end_changelog_warnings(),
-                erlang:raise(Class, Reason, Stack)
-        end,
-    {Result, end_changelog_warnings()}.
+    try
+        Result = Fun(),
+        {Result, take_changelog_warnings()}
+    after
+        _ = end_changelog_warnings(),
+        lists:foreach(
+            fun
+                ({_, undefined}) -> ok;
+                ({K, V}) -> erlang:put(K, V)
+            end,
+            Outer
+        )
+    end.
 
 %% Stop collecting and return what was queued, oldest first.
 -spec end_changelog_warnings() -> [binary()].

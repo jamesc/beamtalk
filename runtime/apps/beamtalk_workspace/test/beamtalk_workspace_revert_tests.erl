@@ -115,7 +115,7 @@ revert_e2e_test_() ->
             fun revert_of_an_edit_of_a_moved_class_works/1,
             fun revert_of_a_trial_edit_works_after_its_class_got_another_file/1,
             fun revert_added_method_that_is_already_gone_retires_its_entry/1,
-            fun revert_of_a_trial_edit_goes_back_to_the_disk_state/1,
+            fun undoing_a_trial_edit_goes_back_to_what_was_saved/1,
             fun revert_modified_class_side_method_restores_prior_body/1,
             fun revert_new_class_removes_the_class/1,
             %% Edits of a new class before its first flush.
@@ -920,30 +920,183 @@ revert_added_method_that_is_already_gone_retires_its_entry(#{tmp := Tmp, unique 
         ?_assertEqual(DiskBefore, DiskAfter)
     ].
 
-%% Undo goes back to what is on disk, not to the previous edit, so undoing a
-%% `tryCompile:source:` made over an unflushed `compile:source:` undoes both.
-%% The rule is the same for a method that is new and for one that is on disk.
-revert_of_a_trial_edit_goes_back_to_the_disk_state(#{tmp := Tmp, unique := U}) ->
-    ClassName = list_to_binary("RevRetTrial" ++ U),
-    {ok, Pid} = define_project_class(Tmp, ClassName, ["  base => 1\n"]),
-    Path = project_class_path(Tmp, ClassName),
-    {ok, DiskBefore} = file:read_file(Path),
-    Results = [
-        begin
-            patch_method(ClassName, Selector, <<"2">>, instance, durable),
-            patch_method(ClassName, Selector, <<"3">>, instance, ephemeral),
-            beamtalk_workspace_interface_primitives:revert_method(ClassName, Selector, instance)
-        end
-     || Selector <- [<<"added">>, <<"base">>]
+%% Undoing `tryCompile:source:` leaves the method as it was before the trial, and what
+%% was saved by then still pending. Each row: what is done to a class whose file has
+%% `f => 1`, the method undone, its text after the undo (`absent` without it), the kinds
+%% still pending, and its text in the file after a flush.
+undoing_a_trial_edit_goes_back_to_what_was_saved(#{tmp := Tmp, unique := U}) ->
+    Rows = [
+        {"Saved", [{save, f, 2}, {try_it, f, 3}], f, 2, [edit], 2},
+        {"Several", [{save, f, 2}, {try_it, f, 3}, {try_it, f, 4}], f, 2, [edit], 2},
+        {"Stacked", [{save, f, 2}, {save, f, 3}, {try_it, f, 4}], f, 3, [edit, edit], 3},
+        {"Added", [{save, g, 2}, {try_it, g, 3}], g, 2, [edit], 2},
+        {"Removed", [{remove, f}, {try_it, f, 3}], f, absent, [removal], absent},
+        {"Other", [{save, f, 2}, {try_it, f, 3}, {save, g, 7}], f, 2, [edit, edit], 2},
+        {"Renamed", [{rename, f, g}, {save, g, 2}, {try_it, g, 3}], g, 2, [edit, rename], 2},
+        {"New", [new, {save, f, 2}, {try_it, f, 3}], f, 2, [edit, new], 2},
+        {"NewAdded", [new, {save, g, 2}, {try_it, g, 3}], g, 2, [edit, new], 2},
+        %% The class got a new text as a whole, which has no file.
+        {"Replaced", [{replace, 5}, {try_it, f, 3}], f, 5, [definition], 1},
+        {"SavedReplaced", [{save, f, 2}, {replace, 5}, {try_it, f, 3}], f, 5, [edit, definition],
+            2},
+        {"ReplacedSaved", [{replace, 5}, {save, f, 2}, {try_it, f, 3}], f, 2, [edit, definition],
+            1},
+        %% Nothing saved under the trial: back to the file, as before.
+        {"Alone", [{try_it, f, 3}], f, 1, [edit, edit], 1},
+        {"AloneAdded", [{try_it, g, 3}], g, absent, [], absent},
+        {"AloneRenamed", [{rename, f, g}, {try_it, g, 3}], g, 1, [edit, edit, rename], 1},
+        {"AloneFlushed", [{save, f, 2}, flush, {try_it, f, 3}], f, 2, [edit, edit], 2},
+        %% What was saved under the trial is in the file since (a flush leaves the trial).
+        {"Flushed", [{save, f, 2}, {try_it, f, 3}, flush], f, 2, [edit, edit], 2},
+        {"FlushedSeveral", [{save, f, 2}, {try_it, f, 3}, {try_it, f, 4}, flush], f, 2,
+            [edit, edit, edit], 2},
+        {"FlushedAdded", [{save, g, 2}, {try_it, g, 3}, flush], g, 2, [edit, edit], 2},
+        {"FlushedRemoved", [{remove, f}, {try_it, f, 3}, flush], f, absent, [], absent},
+        {"FlushedNew", [new, {save, f, 2}, {try_it, f, 3}, flush], f, 2, [edit, edit], 2},
+        {"FlushedMoved", [{save, f, 2}, {try_it, f, 3}, flush, move, flush], f, 2, [edit, edit], 2},
+        {"FlushedSaved", [{save, f, 2}, {try_it, f, 3}, flush, {save, f, 4}, {try_it, f, 5}], f, 4,
+            [edit, edit], 4},
+        %% Undoing the saved edit goes back to the file, as before.
+        {"Then", [{save, f, 2}, {try_it, f, 3}, {undo, f}], f, 1, [edit, edit], 1},
+        {"Over", [{try_it, f, 3}, {save, f, 2}], f, 1, [edit, edit, edit], 1}
     ],
-    {ok, _} = beamtalk_workspace_flush:flush(),
-    {ok, DiskAfter} = file:read_file(Path),
+    with_edit_servers(fun() ->
+        [
+            trial_row(
+                Tmp,
+                list_to_binary(["Trial", Tag, atom_to_list(Side), U]),
+                Side,
+                fun undo_one/3,
+                Row
+            )
+         || {Tag, _, _, _, _, _} = Row <- Rows, Side <- [instance, class]
+        ] ++
+            %% As a set (`revertAll:`), the trials are only retired.
+            [
+                trial_row(
+                    Tmp,
+                    list_to_binary(["Set", Tag, atom_to_list(Side), U]),
+                    Side,
+                    fun undo_trials_as_set/3,
+                    {"Set" ++ Tag, Steps, Selector, Live, Left, Saved}
+                )
+             || {Tag, Steps, Selector, Live, _, Saved} <- Rows,
+                Left <- set_leaves(Tag),
+                Side <- [instance, class]
+            ]
+    end).
+
+set_leaves("Saved") -> [[edit]];
+set_leaves("Several") -> [[edit]];
+%% A set leaves these alone: the class was moved, or the method saved, after a trial.
+set_leaves("FlushedMoved") -> [];
+set_leaves("FlushedSaved") -> [];
+set_leaves("Flushed" ++ _) -> [[]];
+set_leaves(_) -> [].
+
+undo_one(Name, Selector, Side) ->
+    beamtalk_workspace_interface_primitives:revert_method(Name, atom_to_binary(Selector), Side).
+
+undo_trials_as_set(Name, _Selector, _Side) ->
+    Result = beamtalk_workspace_revert_set:revert_entries([
+        beamtalk_workspace_changelog:entry_seq(E)
+     || E <- beamtalk_workspace_changelog:active_entries(),
+        beamtalk_workspace_changelog:entry_class(E) =:= Name,
+        beamtalk_workspace_changelog:entry_intent(E) =:= ephemeral
+    ]),
+    case Result of
+        {ok, #{left := []}} -> Result;
+        _ -> {left, Result}
+    end.
+
+trial_row(Tmp, Name, Side, Undo, {Tag, Steps, Selector, Live, Kinds, Saved}) ->
+    Methods = iolist_to_binary([on_side(Side), "f => 1\n"]),
+    [First | Later] = Steps,
+    {Path, Edits} =
+        case First of
+            new ->
+                {_, NewPath} = new_class(Tmp, binary_to_list(Name), Methods),
+                {NewPath, Later};
+            _ ->
+                {ok, _} = define_project_class(Tmp, Name, Methods),
+                {project_class_path(Tmp, Name), Steps}
+        end,
+    [ok = trial_step(Tmp, Name, Side, Step) || Step <- Edits],
+    Undone = Undo(Name, Selector, Side),
+    LiveNow = method_now(tracked_source(Name), Name, Selector, Side),
+    Pending = pending_kinds(Name),
+    Shown = [
+        beamtalk_workspace_changelog:entry_intent(E)
+     || E <- beamtalk_workspace_changelog:entries(),
+        beamtalk_workspace_changelog:entry_class(E) =:= Name
+    ],
+    {ok, _} = beamtalk_workspace_flush:flush_including_destructive(),
+    File =
+        case beamtalk_repl_loader_changelog_entries:class_source_file(Name) of
+            nil -> Path;
+            Now -> Now
+        end,
+    {ok, Text} = file:read_file(File),
+    Kind = fun
+        (edit) -> Side;
+        (removal) -> 'remove-method';
+        (rename) -> 'rename-method';
+        (new) -> 'new-class';
+        (definition) -> 'class-def'
+    end,
+    Method = fun
+        (absent) -> absent;
+        (N) -> string:trim(iolist_to_binary([on_side(Side), method_text(Selector, N)]))
+    end,
     [
-        ?_assertMatch([{ok, _}, {ok, _}], Results),
-        ?_assertNot(lists:member(added, local_methods(Pid, instance))),
-        ?_assert(lists:member(base, local_methods(Pid, instance))),
-        ?_assertEqual(DiskBefore, DiskAfter)
+        ?_assertMatch({Tag, {ok, _}}, {Tag, Undone}),
+        ?_assertEqual({Tag, Method(Live)}, {Tag, LiveNow}),
+        ?_assertEqual({Tag, lists:sort(lists:map(Kind, Kinds))}, {Tag, Pending}),
+        ?_assertEqual({Tag, Method(Saved)}, {Tag, method_now(Text, Name, Selector, Side)}),
+        %% The undone trial is still in the log.
+        ?_assert(lists:member(ephemeral, Shown))
     ].
+
+method_text(Selector, N) ->
+    [atom_to_binary(Selector), " => ", integer_to_binary(N)].
+
+on_side(instance) -> "  ";
+on_side(class) -> "  class ".
+
+trial_step(_Tmp, Name, Side, {save, Selector, N}) ->
+    trial_edit(Name, Side, Selector, N, durable);
+trial_step(_Tmp, Name, Side, {try_it, Selector, N}) ->
+    trial_edit(Name, Side, Selector, N, ephemeral);
+trial_step(_Tmp, Name, Side, {remove, Selector}) ->
+    _ = beamtalk_class_refactor:classRemoveSelector(side_self(Name, Side), Selector),
+    ok;
+trial_step(_Tmp, Name, Side, {rename, Old, New}) ->
+    _ = beamtalk_selector_refactor:classRenameSelector(side_self(Name, Side), Old, New),
+    ok;
+trial_step(_Tmp, Name, Side, {undo, Selector}) ->
+    {ok, _} = beamtalk_workspace_interface_primitives:revert_method(
+        Name, atom_to_binary(Selector), Side
+    ),
+    ok;
+trial_step(_Tmp, Name, Side, {replace, N}) ->
+    redefine(Name, iolist_to_binary([on_side(Side), "f => ", integer_to_binary(N), "\n"]));
+trial_step(_Tmp, _Name, _Side, flush) ->
+    {ok, #{conflicts := []}} = beamtalk_workspace_flush:flush_including_destructive(),
+    ok;
+trial_step(Tmp, Name, _Side, move) ->
+    move_class(Tmp, Name).
+
+trial_edit(Name, Side, Selector, N, Intent) ->
+    {ok, _} = patch_method(
+        Name, atom_to_binary(Selector), integer_to_binary(N), Side, Intent
+    ),
+    ok.
+
+side_self(Name, instance) -> instance_self(Name);
+side_self(Name, class) -> beamtalk_class_object:new_meta(binary_to_atom(Name)).
+
+method_now(Source, Name, Selector, Side) ->
+    beamtalk_workspace_revert:method_text(Source, Name, atom_to_binary(Selector), Side).
 
 patch_method(ClassName, Selector, Body, Side) ->
     patch_method(ClassName, Selector, Body, Side, durable).

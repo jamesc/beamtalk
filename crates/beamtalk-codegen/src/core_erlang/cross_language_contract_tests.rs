@@ -255,8 +255,8 @@ fn rpc_scan_reads_arity_wrappers_and_skips_otp_and_definitions() {
 // ── Beamtalk expression templates ───────────────────────────────────────
 
 /// Sources whose Rust builds Beamtalk expressions for the workspace: the MCP,
-/// CLI and LSP crates, and `tool_expr.rs`, the builders (`precheck_method_expr`,
-/// `flush_expr`) that the MCP server and the LSP share.
+/// CLI and LSP crates, and `tool_expr.rs`, the builder (`precheck_method_expr`)
+/// that the MCP server and the LSP share.
 const TEMPLATE_SOURCES: [&str; 4] = [
     "crates/beamtalk-mcp/src",
     "crates/beamtalk-cli/src",
@@ -437,9 +437,8 @@ fn every_selector_the_mcp_cli_and_lsp_send_is_declared_in_the_stdlib() {
         // MCP's `try_method` template; `save_method` sends the `save-method` op
         // now (BT-5203), so nothing builds a `compile:source:` send any more.
         "tryCompile:source:",
-        // `flush:confirmDestructive:` is no longer sent by any template: the MCP
-        // tool, the CLI REPL and LiveView send the `flush` op (BT-5204, BT-5206).
-        "flush:",
+        // `flush:` and `flush:confirmDestructive:` are no longer sent by any
+        // template: every surface sends the `flush` op (BT-5204, BT-5206).
         "recheckImage",
         // `removeFromSystem`, `renameTo:`, `renameSelector:to:` and
         // `removeSelector:` are no longer sent by any template: every surface
