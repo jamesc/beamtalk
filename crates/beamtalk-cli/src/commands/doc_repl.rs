@@ -30,6 +30,17 @@ const EVAL_TIMEOUT: Duration = Duration::from_mins(1);
 /// Makes each node of this run distinct (node name, cookie).
 static NODE_SERIAL: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
 
+/// A built package whose classes a docs run's examples use.
+pub(crate) struct DocPackage {
+    pub(crate) name: String,
+    pub(crate) built: crate::commands::test::BuiltPackage,
+}
+
+fn scratch_utf8(dir: &tempfile::TempDir) -> Result<&camino::Utf8Path> {
+    camino::Utf8Path::from_path(dir.path())
+        .ok_or_else(|| miette::miette!("Non-UTF-8 temp directory path"))
+}
+
 /// A workspace node started for a docs run; killed on drop, or with this process.
 pub(crate) struct DocNode {
     _guard: BeamChildGuard,
@@ -41,7 +52,8 @@ pub(crate) struct DocNode {
 
 impl DocNode {
     /// Start a node with the REPL backend on an OS-assigned port.
-    pub(crate) fn start(env: &Env) -> Result<Self> {
+    /// With `package`, the node also has that built package's classes loaded.
+    pub(crate) fn start(env: &Env, package: Option<&DocPackage>) -> Result<Self> {
         crate::commands::build_stamp::require_supported_otp()?;
         let repl_startup::DiscoveredRuntime { paths, .. } = repl_startup::discover_beam_paths()?;
         if !repl_startup::has_beam_files(&paths.stdlib_ebin) {
@@ -55,8 +67,34 @@ impl DocNode {
         let sname = format!("btdocs_{}_{serial}", std::process::id());
 
         let mut args = repl_startup::beam_pa_args(&paths);
+        let (root_package, hex_dep_names, load) = match package {
+            Some(package) => {
+                args.extend(repl_startup::pa_args(&package.built.code_paths));
+                let load = crate::commands::test::load_modules_fragment(
+                    &scratch_utf8(&scratch)?.join("package_modules.terms"),
+                    package.built.modules.iter().map(String::as_str),
+                )?;
+                (
+                    Some(package.name.as_str()),
+                    package.built.otp_apps.as_slice(),
+                    load,
+                )
+            }
+            None => (None, [].as_slice(), String::new()),
+        };
         args.push("-eval".into());
-        args.push(repl_startup::build_eval_cmd(0, None, "info", None, None, &[]).into());
+        args.push(
+            repl_startup::build_eval_cmd_loading(
+                0,
+                None,
+                "info",
+                None,
+                root_package,
+                hex_dep_names,
+                &load,
+            )
+            .into(),
+        );
 
         let mut cmd = beamtalk_process::erl::ErlCommand::probe(env);
         cmd.arg("-noshell")

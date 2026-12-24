@@ -976,3 +976,49 @@ with_start_cause_adds_only_the_reason_test() ->
         )
      || Selector <- [message, hint, details, kind, printString]
     ].
+
+%%% BT-7056: errors compiled code raises through one call, texts included.
+
+raise_late_unassigned_names_the_field_test() ->
+    #{error := Error} = raised(fun() ->
+        beamtalk_error:raise_late_unassigned('CodexClient', 'sendLine:', proc, <<"Subprocess">>)
+    end),
+    ?assertMatch(
+        #beamtalk_error{
+            kind = uninitialized_state_error, class = 'CodexClient', selector = 'sendLine:'
+        },
+        Error
+    ),
+    ?assertEqual(
+        {beamtalk_string,
+            <<"CodexClient field 'proc' (:: Subprocess) is declared `late` and has not been assigned yet">>},
+        Error#beamtalk_error.hint
+    ).
+
+raise_pattern_mismatch_carries_the_value_test_() ->
+    [
+        ?_assertMatch(
+            #{
+                error := #beamtalk_error{
+                    kind = pattern_mismatch,
+                    class = 'Object',
+                    selector = Selector,
+                    hint = {beamtalk_string, Hint},
+                    details = #{value := {1, 2}}
+                }
+            },
+            raised(fun() -> beamtalk_error:raise_pattern_mismatch(Selector, {1, 2}) end)
+        )
+     || {Selector, Hint} <- [
+            {'match:', <<"no match: arm matches the value">>},
+            {destructure, <<"value does not match the destructuring pattern">>}
+        ]
+    ].
+
+raised(Fun) ->
+    ?assertError(_, Fun()),
+    try
+        Fun()
+    catch
+        error:Wrapped -> Wrapped
+    end.

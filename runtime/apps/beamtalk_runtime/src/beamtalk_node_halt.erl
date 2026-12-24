@@ -20,7 +20,7 @@ Only if a child is stuck does the node halt without the emulator's own wait.
 
 -export([halt/1, halt_if_stuck/1]).
 -ifdef(TEST).
--export([await_children/1]).
+-export([await_children/1, await_children/2, pending/0]).
 -endif.
 
 %% How long a child may read nothing before its output is dropped (ms).
@@ -42,12 +42,11 @@ later, in `init`, and cannot be told about a stuck child.
 """.
 -spec halt_if_stuck(0..255) -> ok.
 halt_if_stuck(Code) ->
-    Pending = pending(),
-    case await_children(Pending, ?CHILD_TIMEOUT_MS) of
+    case await_children(pending(), ?CHILD_TIMEOUT_MS) of
         drained ->
             ok;
         stuck ->
-            _ = await_others(Pending),
+            _ = await_others(pending()),
             erlang:halt(Code, [{flush, false}])
     end.
 
@@ -91,9 +90,24 @@ is_child(Port) ->
         _ -> false
     end.
 
+%% `drained` only if no child has output queued at the end: in a halt that stops no
+%% process, one may have written more meanwhile, and the emulator would wait for that
+%% without a limit. Nobody was promised that it is delivered.
 -spec await_children(#{port() => non_neg_integer()}, non_neg_integer()) -> drained | stuck.
 await_children(Pending, Timeout) ->
-    await(maps:filter(fun(Port, _Given) -> is_child(Port) end, Pending), Timeout).
+    case await(children(Pending), Timeout) of
+        drained when map_size(Pending) > 0 ->
+            case map_size(children(pending())) of
+                0 -> drained;
+                _ -> stuck
+            end;
+        Answer ->
+            Answer
+    end.
+
+-spec children(#{port() => non_neg_integer()}) -> #{port() => non_neg_integer()}.
+children(Pending) ->
+    maps:filter(fun(Port, _Given) -> is_child(Port) end, Pending).
 
 -spec await_others(#{port() => non_neg_integer()}) -> drained | stuck.
 await_others(Pending) ->

@@ -406,7 +406,7 @@ impl MessageSelector {
 /// `beamtalk-codegen`'s `block_arg_for_selector`/`nested_loop_or_fold_body`
 /// (`core_erlang/control_flow/mod.rs`) recognizes for its own nested-mutation
 /// detection — deliberately narrower than, and NOT derived
-/// from, `beamtalk_core::state_threading_selectors::is_state_threaded_block_arg`
+/// from, `beamtalk_core::state_threading_selectors::state_threaded_block_arg_indices`
 /// (the canonical "which selectors thread which block-argument positions"
 /// table, ADR 0118 §7): that broader table also covers
 /// conditionals (`ifTrue:`/`ifNotNil:`/`and:`/`or:`/…) and exception

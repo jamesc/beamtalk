@@ -3020,20 +3020,21 @@ fn test_self_call_error_branch_threads_selector_class_breadcrumb() {
 
     // reraise/4 (four args: Type, Reason, Stacktrace, Context) is used, not
     // the context-free reraise/3. The 4th arg is a breadcrumb map whose
-    // 'selector' is a literal atom (known at compile time) and whose 'class'
+    // 'selector' is the atom each send passes to `'$self_send_failed'/2`
+    // (BT-7056: one error path per module) and whose 'class'
     // is a variable bound just above from a runtime lookup_class/1 call —
     // the exact fresh-var numbering is an implementation detail. Note the
     // capture group is `\w+` (no quotes) — this would fail to match a
     // literal quoted atom like 'Srv', so a successful match here already
     // proves 'class' is a variable, not a compile-time literal.
     let reraise_with_breadcrumb = regex::Regex::new(
-        r"call 'beamtalk_exception_handler':'reraise'\([\w@]+, [\w@]+, [\w@]+, ~\{'selector' => 'setup', 'class' => ([\w@]+)\}~\)",
+        r"call 'beamtalk_exception_handler':'reraise'\([\w@]+, [\w@]+, [\w@]+, ~\{'selector' => Selector, 'class' => ([\w@]+)\}~\)",
     )
     .unwrap();
     let captures = reraise_with_breadcrumb.captures(&code).unwrap_or_else(|| {
         panic!(
             "Self-dispatch error branch must call reraise/4 with a \
-             #{{selector => 'setup', class => <runtime-lookup var>}} \
+             #{{selector => Selector, class => <runtime-lookup var>}} \
              breadcrumb map. Got:\n{code}"
         )
     });
@@ -3051,6 +3052,35 @@ fn test_self_call_error_branch_threads_selector_class_breadcrumb() {
         "Breadcrumb 'class' variable {class_term} must be bound from a \
          runtime beamtalk_actor:lookup_class(self()) call. Got:\n{code}"
     );
+}
+
+/// BT-7056: the error path of a self-send is in the module once, however many
+/// sends there are, and not at all in an actor without one.
+#[test]
+fn self_sends_of_a_module_share_one_error_path() {
+    let with_sends = |sends: usize| {
+        let body = "    self setup\n".repeat(sends);
+        codegen_source(&format!(
+            "Actor subclass: Srv\n  state: value = 0\n\n  setup => self.value := 42\n\n  doWork =>\n{body}    1\n"
+        ))
+    };
+    let definition = "'$self_send_failed'/2 = fun (Selector, Answer) ->";
+    let one = with_sends(1);
+    let nine = with_sends(9);
+    assert_eq!(nine.matches(definition).count(), 1, "{nine}");
+    assert_eq!(
+        nine.matches("apply '$self_send_failed'/2('setup', ")
+            .count(),
+        9
+    );
+    for shared in ["'lookup_class'", "'reraise'(", "'build_stacktrace'"] {
+        assert_eq!(
+            nine.matches(shared).count(),
+            one.matches(shared).count(),
+            "{shared} must not grow with the sends"
+        );
+    }
+    assert!(!with_sends(0).contains("$self_send_failed"));
 }
 
 #[test]
@@ -3071,7 +3101,7 @@ fn test_self_call_error_branch_builds_the_caught_stack_bt_4850() {
     let code = codegen_source(src);
 
     let built_then_reraise = regex::Regex::new(
-        r"let ([\w@]+) = primop 'build_stacktrace'\([\w@]+\) in let [\w@]+ = call 'beamtalk_actor':'lookup_class'\(call 'erlang':'self'\(\)\) in call 'beamtalk_exception_handler':'reraise'\([\w@]+, [\w@]+, ([\w@]+), ~\{'selector' => 'setup'",
+        r"let ([\w@]+) = primop 'build_stacktrace'\([\w@]+\) in let [\w@]+ = call 'beamtalk_actor':'lookup_class'\(call 'erlang':'self'\(\)\) in call 'beamtalk_exception_handler':'reraise'\([\w@]+, [\w@]+, ([\w@]+), ~\{'selector' => Selector",
     )
     .unwrap();
     let captures = built_then_reraise.captures(&code).unwrap_or_else(|| {
@@ -3147,12 +3177,8 @@ fn test_self_call_error_branch_sealed_direct_call_breadcrumb() {
         &code,
         &["call 'beamtalk_actor':'lookup_class'(call 'erlang':'self'())"],
     );
-    let reraise_with_breadcrumb = regex::Regex::new(
-        r"call 'beamtalk_exception_handler':'reraise'\([\w@]+, [\w@]+, [\w@]+, ~\{'selector' => 'setup', 'class' => [\w@]+\}~\)",
-    )
-    .unwrap();
     assert!(
-        reraise_with_breadcrumb.is_match(&code),
+        code.contains("apply '$self_send_failed'/2('setup', "),
         "generate_direct_sealed_call must thread the selector/class \
          breadcrumb into reraise/4. Got:\n{code}"
     );
@@ -3302,12 +3328,8 @@ fn test_self_call_error_branch_tier2_self_send_breadcrumb() {
         &code,
         &["call 'beamtalk_actor':'lookup_class'(call 'erlang':'self'())"],
     );
-    let reraise_with_breadcrumb = regex::Regex::new(
-        r"call 'beamtalk_exception_handler':'reraise'\([\w@]+, [\w@]+, [\w@]+, ~\{'selector' => 'eachItem:', 'class' => [\w@]+\}~\)",
-    )
-    .unwrap();
     assert!(
-        reraise_with_breadcrumb.is_match(&code),
+        code.contains("apply '$self_send_failed'/2('eachItem:', "),
         "The self-send must thread the selector/class \
          breadcrumb into reraise/4. Got:\n{code}"
     );

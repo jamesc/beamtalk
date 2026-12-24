@@ -260,42 +260,20 @@ impl CoreErlangGenerator {
     /// BT-3943: the structured `#pattern_mismatch` raise for a failed user
     /// pattern (tuple/array destructure, `match:` with no matching arm).
     ///
-    /// Built through [`BeamtalkErrorChain`]; `with_details/2` carries the
-    /// offending value (`#{value => Value}`) and `beamtalk_error:raise/1`
-    /// throws it. Evaluates to a Core Erlang expression that never returns,
-    /// so it is usable as a `case` clause body. A raw `badmatch` /
-    /// `case_clause` still means `internal_error`; this kind is `RuntimeError`.
+    /// `selector` is `match:` or `destructure`. The runtime builds the error, with
+    /// its hint and the offending value in `details` (BT-7056): one call at each
+    /// pattern, not four and the text. It never returns, so it is usable as a
+    /// `case` clause body. A raw `badmatch` / `case_clause` still means
+    /// `internal_error`; this kind is `RuntimeError`.
     pub(super) fn pattern_mismatch_raise_doc(
-        &mut self,
         value_var: &str,
         selector: &'static str,
-        hint: &'static str,
     ) -> Document<'static> {
-        let err0 = self.fresh_temp_var("PmErr");
-        let err1 = self.fresh_temp_var("PmErr");
-        let err2 = self.fresh_temp_var("PmErr");
-        let err3 = self.fresh_temp_var("PmErr");
-        docvec![
-            BeamtalkErrorChain::new("pattern_mismatch", leaf::atom("Object"))
-                .selector(leaf::atom(selector))
-                .hint(leaf::binary_lit(hint))
-                .details(form::map_literal([(
-                    leaf::atom("value"),
-                    leaf::var(value_var.to_string()),
-                )]))
-                .build(
-                    vec![
-                        ErrorBinding::plain(err0),
-                        ErrorBinding::plain(err1),
-                        ErrorBinding::plain(err2),
-                        ErrorBinding::plain(err3.clone()),
-                    ],
-                    Document::Str(" "),
-                ),
-            "call 'beamtalk_error':'raise'(",
-            leaf::var(err3),
-            ")",
-        ]
+        form::call(
+            "beamtalk_error",
+            "raise_pattern_mismatch",
+            [leaf::atom(selector), leaf::var(value_var.to_string())],
+        )
     }
 }
 

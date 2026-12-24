@@ -48,7 +48,7 @@ typed Object subclass: SchemeEval
   ///
   /// ## Examples
   /// ```beamtalk
-  /// SchemeEval defaultEnv lookup: "+"   // => a Block
+  /// SchemeEval defaultEnv lookup: "+"   // => Block/1
   /// ```
   class defaultEnv -> SchemeEnv =>
     env := SchemeEnv empty
@@ -91,7 +91,7 @@ typed Object subclass: SchemeEval
   /// ## Examples
   /// ```beamtalk
   /// SchemeEval eval: 42 in: SchemeEval defaultEnv                             // => 42
-  /// SchemeEval eval: (SchemeSymbol withName: "+") in: SchemeEval defaultEnv   // => a Block
+  /// SchemeEval eval: (SchemeSymbol withName: "+") in: SchemeEval defaultEnv   // => Block/1
   /// ```
   class eval: expr :: SchemeExpr in: env :: SchemeScope -> SchemeValue =>
     expr match: [

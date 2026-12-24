@@ -73,7 +73,7 @@ fn new_field_names_in_later_cascade_message() {
         "Value subclass: Point\n  state: x = 0\n  describe => 1",
         "Point new: #{#bogus => 1}",
         "Point describe; new: #{#bogus => 1}",
-        "Unknown field `bogus`",
+        "unknown field `bogus` on `Point`",
     );
 }
 

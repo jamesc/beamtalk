@@ -12,7 +12,7 @@
 /// ```beamtalk
 /// // One input: a frame's environment belongs to the process that made it.
 /// frame := SchemeEval defaultEnv extend: #("x", "y") values: #(3, 4) cells: #(). frame lookup: "y"   // => 4
-/// (SchemeEval defaultEnv extend: #() values: #() cells: #()) lookup: "+"   // => a Block
+/// (SchemeEval defaultEnv extend: #() values: #() cells: #()) lookup: "+"   // => Block/1
 /// ```
 typed Value subclass: SchemeFrame
   field: bindings :: Dictionary(String, SchemeValue | SchemeCell)

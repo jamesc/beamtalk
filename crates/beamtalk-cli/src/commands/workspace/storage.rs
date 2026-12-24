@@ -329,19 +329,16 @@ pub fn read_workspace_cookie(paths: &BeamtalkPaths, workspace_id: &str) -> Resul
 /// A node whose start timed out before it reported its port is recorded with
 /// port 0 (BT-6894). Its port and nonce are then taken from the port file it
 /// writes once it is up, so a node that was only slow is found like any other.
+/// Without a record it is the node of a start that has not finished ([`starting_node`]).
 pub fn get_node_info(paths: &BeamtalkPaths, workspace_id: &str) -> Result<Option<NodeInfo>> {
-    let node_info_path = workspace_dir(paths, workspace_id)?.join("node.info");
-    let content = match fs::read_to_string(&node_info_path) {
-        Ok(c) => c,
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
-        Err(e) => {
-            return Err(miette!(
-                "Failed to read node info {}: {e}",
-                node_info_path.display()
-            ));
-        }
+    let dir = workspace_dir(paths, workspace_id)?;
+    let info = match read_node_record(&dir.join("node.info"))? {
+        Some(info) => Some(info),
+        None => starting_node(paths, workspace_id)?,
     };
-    let mut info: NodeInfo = serde_json::from_str(&content).into_diagnostic()?;
+    let Some(mut info) = info else {
+        return Ok(None);
+    };
     if info.port == 0
         && let Some((port, nonce)) = read_port_file(paths, workspace_id)?
     {
@@ -349,6 +346,58 @@ pub fn get_node_info(paths: &BeamtalkPaths, workspace_id: &str) -> Result<Option
         info.nonce = nonce;
     }
     Ok(Some(info))
+}
+
+/// The node that a record describes, `None` without that file.
+fn read_node_record(path: &std::path::Path) -> Result<Option<NodeInfo>> {
+    match fs::read_to_string(path) {
+        Ok(content) => serde_json::from_str(&content).into_diagnostic().map(Some),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(e) => Err(miette!("Failed to read node info {}: {e}", path.display())),
+    }
+}
+
+/// The file that says a start has not finished. It holds what the CLI knows of the node
+/// so far, for a CLI that is killed before it writes `node.info` (BT-6908).
+pub(super) const STARTING_FILE: &str = "starting";
+
+/// Record what is known of a node that is starting. PID 0: not known yet.
+pub(super) fn save_starting_node(
+    paths: &BeamtalkPaths,
+    workspace_id: &str,
+    info: &NodeInfo,
+) -> Result<()> {
+    let content = serde_json::to_string_pretty(info).into_diagnostic()?;
+    write_private_atomic(
+        &workspace_dir(paths, workspace_id)?.join(STARTING_FILE),
+        content.as_bytes(),
+    )
+}
+
+/// The running node of a start that has not finished: it is under way, or its CLI was
+/// killed (BT-6908). A CLI killed before it learned the PID leaves the one that the node
+/// itself wrote. That has no start time, so the process must be older than the file.
+fn starting_node(paths: &BeamtalkPaths, workspace_id: &str) -> Result<Option<NodeInfo>> {
+    let dir = workspace_dir(paths, workspace_id)?;
+    // Unreadable: written by an older version, which left it empty.
+    let Some(mut info) = read_node_record(&dir.join(STARTING_FILE)).unwrap_or_default() else {
+        return Ok(None);
+    };
+    if info.pid == 0 {
+        let Ok(written) = fs::metadata(dir.join("pid")).and_then(|file| file.modified()) else {
+            return Ok(None);
+        };
+        let Some(pid) = super::process::read_pid_file(paths, workspace_id)? else {
+            return Ok(None);
+        };
+        // Read before the check, so that it is the start time of the process checked.
+        info.start_time = read_proc_start_time(pid);
+        info.pid = pid;
+        if !beamtalk_workspace::pid_liveness::was_running_at(pid, written) {
+            return Ok(None);
+        }
+    }
+    Ok(super::node_state::recorded_process_alive(&info).then_some(info))
 }
 
 /// Save node info for a workspace.
@@ -436,7 +485,7 @@ pub fn remove_stale_runtime_files(paths: &BeamtalkPaths, workspace_id: &str) -> 
     remove_file_if_exists(&ws_dir.join("port.tmp"))?;
     remove_staged_port_files(&ws_dir)?;
     remove_file_if_exists(&ws_dir.join("pid"))?;
-    remove_file_if_exists(&ws_dir.join("starting"))?;
+    remove_file_if_exists(&ws_dir.join(STARTING_FILE))?;
     // NOTE: `startup.log` is deliberately NOT removed here.
     // The file is cleared by `start_detached_node` immediately before spawning
     // a fresh BEAM node, and otherwise kept so retry/panic messages pointing

@@ -112,7 +112,7 @@ fn attach_by_workspace_id(
         .ok_or_else(|| workspace_not_running(&workspace_id, name_or_id))?;
 
     if !workspace::is_node_running(paths, &node_info, Some(&workspace_id)) {
-        if let Some(err) = workspace::unresponsive_node_error(&workspace_id, &node_info) {
+        if let Some(err) = workspace::unresponsive_node_error(paths, &workspace_id, &node_info) {
             return Err(err);
         }
         return Err(workspace_not_running(&workspace_id, name_or_id));

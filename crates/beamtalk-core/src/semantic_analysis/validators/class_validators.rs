@@ -595,6 +595,12 @@ fn visit_new_field_names(
     });
 }
 
+/// The one wording for a name that is no declared field of the class, in a map
+/// given to a constructor and after `self.`.
+fn unknown_field_message(field: &str, class_name: &str) -> String {
+    format!("unknown field `{field}` on `{class_name}`")
+}
+
 /// Checks that symbol keys in a map literal match declared state fields.
 fn validate_map_field_names(
     pairs: &[crate::ast::MapPair],
@@ -608,12 +614,9 @@ fn validate_map_field_names(
         {
             let fields: Vec<&str> = declared_state.iter().map(EcoString::as_str).collect();
             diagnostics.push(
-                Diagnostic::warning(
-                    format!("Unknown field `{sym}` for class `{class_name}`"),
-                    *sym_span,
-                )
-                .with_hint(format!("Declared fields: {}", fields.join(", ")))
-                .with_category(DiagnosticCategory::Type),
+                Diagnostic::warning(unknown_field_message(sym, class_name), *sym_span)
+                    .with_hint(format!("Declared fields: {}", fields.join(", ")))
+                    .with_category(DiagnosticCategory::Type),
             );
         }
     }
@@ -1502,7 +1505,7 @@ fn undeclared_self_field_error(
         let names: Vec<&str> = declared.iter().map(EcoString::as_str).collect();
         format!("Declared fields: {}", names.join(", "))
     };
-    Diagnostic::error(format!("unknown field `{field}` on `{class_name}`"), span)
+    Diagnostic::error(unknown_field_message(field, class_name), span)
         .with_hint(hint)
         .with_category(DiagnosticCategory::Type)
 }

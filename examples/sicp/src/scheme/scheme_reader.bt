@@ -33,7 +33,7 @@ type SchemeExpr =
 ///
 /// ## Examples
 /// ```beamtalk
-/// SchemeReader read: "(+ 1 2)"    // => #(SchemeSymbol(+), 1, 2)
+/// SchemeReader read: "(+ 1 2)"    // => #(+, 1, 2)   // + is a SchemeSymbol
 /// SchemeReader read: "42"         // => 42
 /// SchemeReader read: "#t"         // => true
 /// SchemeReader read: "()"         // => #()
@@ -44,8 +44,8 @@ typed Object subclass: SchemeReader
   ///
   /// ## Examples
   /// ```beamtalk
-  /// SchemeReader read: "(* 6 7)"   // => #(SchemeSymbol(*), 6, 7)
-  /// SchemeReader read: "hello"     // => SchemeSymbol("hello")
+  /// SchemeReader read: "(* 6 7)"   // => #(*, 6, 7)   // * is a SchemeSymbol
+  /// SchemeReader read: "hello"     // => hello   // a SchemeSymbol
   /// ```
   class read: str :: String -> SchemeExpr =>
     {expr, rest} := self parseExpr: (self tokens: str)
@@ -156,8 +156,8 @@ typed Object subclass: SchemeReader
   /// SchemeReader read: "2.5"           // => 2.5
   /// SchemeReader read: "#t"            // => true
   /// SchemeReader read: """say """"hi"""""""  // => "say ""hi"""
-  /// SchemeReader read: "define"        // => SchemeSymbol("define")
-  /// SchemeReader read: "-"             // => SchemeSymbol("-")
+  /// SchemeReader read: "define"        // => define   // a SchemeSymbol
+  /// SchemeReader read: "-"             // => -   // a SchemeSymbol
   /// ```
   class atom: token :: String -> SchemeExpr =>
     (token startsWith: """") ifTrue: [^self stringFrom: token]
