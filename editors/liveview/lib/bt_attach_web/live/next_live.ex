@@ -23,6 +23,7 @@ defmodule BtAttachWeb.NextLive do
   require Logger
 
   import BtAttachWeb.Live.Next.Components
+  import BtAttachWeb.Live.ShellComponents, only: [logout: 1]
 
   alias BtAttach.Facade
   alias BtAttach.Workspace
