@@ -34,6 +34,9 @@
 %%
 %% Any mode takes `--skip-prepare` to reuse the existing `_build/test` instead of
 %% running rebar3 first (debugging only: it must be up to date).
+%% `--module-limit SECONDS` (reverse, random, forward) replaces the 5 minutes after
+%% which a node is stopped because the module it is at does not finish. The report
+%% then names that module and the last test it started.
 %%
 %% Modes:
 %%   alone    every suite in its own fresh `erl` node, N nodes at a time. Also
@@ -84,6 +87,13 @@
 -mode(compile).
 
 -define(NODE_TIMEOUT_MS, 900000).
+%% The limit of `reverse`, `random` and `forward`, which run the suite in one node: no module
+%% goes this long without finishing. The node as a whole has no limit but the job's, so a
+%% growing suite does not reach one (BT-7091). The slowest module takes 1.5 minutes on a CI
+%% runner and 2.5 on a slow machine (2026-12-24). `--module-limit SECONDS` replaces it.
+-define(MODULE_LIMIT_MS, 300000).
+%% EUnit's `verbose` line of a test, and its result when it is on the same line.
+-define(TEST_LINE, "^ *(\\w+:(?: ?\\d+:)? .+?)\\.\\.\\.((?:\\[[\\d.]+ s\\] )?(?:ok|\\*\\w+\\*))?").
 %% A node group runs about a quarter of the suite, in 3 to 6 minutes on a CI runner
 %% (2026-12-23), so 12 minutes is enough for four groups or more and is below the limit
 %% of `test-runtime`: a node that hangs is reported with its output, not cut off with the
@@ -146,7 +156,8 @@ main_orders(Mode, Opts) ->
                 io:format("Mode: ~s, ~b modules~n", [Mode, Total]),
                 Mode =:= random andalso io:format("Seed: ~b~n", [Seed]),
                 lists:append([
-                    run_ordered(order(Mode, Mods, Seed), Paths, Group)
+                    run_ordered(order(Mode, Mods, Seed), Paths, Group,
+                        maps:get(module_limit, Opts, ?MODULE_LIMIT_MS))
                  || {Group, Mods} <- Groups, Mods =/= []
                 ])
         end,
@@ -166,12 +177,14 @@ parse_args([ModeStr | Rest]) when
 ->
     {list_to_atom(ModeStr), parse_opts(Rest, #{})};
 parse_args(_) ->
-    fail("usage: eunit-isolation.escript alone|reverse|random|forward|groups|culprit VICTIM [--jobs N] [--groups N] [--group I] [--check-cases DIR] [--skip-prepare] [--seed S] [--part runtime|stdlib] [--shard I/N] [--only M1,M2]").
+    fail("usage: eunit-isolation.escript alone|reverse|random|forward|groups|culprit VICTIM [--jobs N] [--groups N] [--group I] [--check-cases DIR] [--skip-prepare] [--seed S] [--part runtime|stdlib] [--shard I/N] [--only M1,M2] [--module-limit SECONDS]").
 
 parse_opts([], Acc) ->
     Acc;
 parse_opts(["--skip-prepare" | Rest], Acc) ->
     parse_opts(Rest, Acc#{skip_prepare => true});
+parse_opts(["--module-limit", S | Rest], Acc) ->
+    parse_opts(Rest, Acc#{module_limit => list_to_integer(S) * 1000});
 parse_opts(["--print-order" | Rest], Acc) ->
     parse_opts(Rest, Acc#{print_order => true});
 parse_opts(["--order", L | Rest], Acc) ->
@@ -608,9 +621,9 @@ progress(Rs) ->
 status_word(#{failures := 0, crashed := false}) -> "ok";
 status_word(_) -> "FAILED".
 
-run_ordered(Mods, Paths, Group) ->
+run_ordered(Mods, Paths, Group, ModuleLimit) ->
     io:format("Group ~s: ~b modules in one node~n", [Group, length(Mods)]),
-    Rs = run_node(Mods, Paths, atom_to_list(Group)),
+    Rs = run_node(Mods, Paths, atom_to_list(Group), #{module_limit => ModuleLimit}),
     leak_report(report_dir(atom_to_list(Group)), Mods),
     [R || R <- Rs].
 
@@ -647,7 +660,9 @@ run_node(Mods, Paths, Tag) ->
     run_node(Mods, Paths, Tag, #{}).
 
 %% Opts: `cwd` (a per-node working directory, created under the report
-%% directory; default the runtime root, as in a rebar3 run) and `timeout_ms`.
+%% directory; default the runtime root, as in a rebar3 run), and either `timeout_ms`
+%% for the whole node or `module_limit` for each module. With `module_limit` EUnit also
+%% prints every test as it starts, so the report can name the one that did not end.
 run_node(Mods, Paths, Tag, Opts) ->
     Dir = report_dir(Tag),
     %% Start from an empty report directory: a `.status` or XML file left by an
@@ -664,13 +679,19 @@ run_node(Mods, Paths, Tag, Opts) ->
                 C
         end,
     PROBE = "Probe = fun() -> Bare = [N || N <- registered(), lists:prefix(\"beamtalk\", atom_to_list(N)), P <- [whereis(N)], is_pid(P), (case process_info(P, dictionary) of {dictionary, D} -> (case proplists:get_value('$ancestors', D) of [A | _] when is_pid(A) -> not is_process_alive(A); _ -> false end); _ -> false end)], Heirless = lists:sort([T || T <- ets:all(), is_atom(T), lists:prefix(\"beamtalk\", atom_to_list(T)), ets:info(T, heir) =:= none]), {lists:sort(Bare), Heirless} end",
+    ModuleLimit = maps:get(module_limit, Opts, none),
+    Verbose =
+        case ModuleLimit of
+            none -> "";
+            _ -> "verbose, "
+        end,
     Eval = lists:flatten(
         io_lib:format(
             "Dir = ~p, Mods = ~p, ~s, "
             "lists:foreach(fun(M) -> "
             "  io:format(user, \"~~n===== ~~s =====~~n\", [M]), "
             "  T0 = erlang:monotonic_time(millisecond), "
-            "  R = (catch eunit:test(M, [{report, {eunit_surefire, [{dir, Dir}]}}])), "
+            "  R = (catch eunit:test(M, [~s{report, {eunit_surefire, [{dir, Dir}]}}])), "
             "  T1 = erlang:monotonic_time(millisecond), "
             "  ok = file:write_file(filename:join(Dir, atom_to_list(M) ++ \".status\"), "
             "         io_lib:format(\"~~p.~~n~~p.~~n\", [R, T1 - T0])), "
@@ -681,7 +702,7 @@ run_node(Mods, Paths, Tag, Opts) ->
             "  ok = file:write_file(filename:join(Dir, atom_to_list(M) ++ \".leaks\"), "
             "         io_lib:format(\"~~p.~~n\", [Live])) "
             "end, Mods), halt(0).",
-            [Dir, [list_to_atom(M) || M <- Mods], PROBE]
+            [Dir, [list_to_atom(M) || M <- Mods], PROBE, Verbose]
         )
     ),
     Args = lists:append([["-pa", P] || P <- Paths]) ++
@@ -697,14 +718,81 @@ run_node(Mods, Paths, Tag, Opts) ->
     T0 = erlang:monotonic_time(millisecond),
     %% Written as it arrives: a job cut off at its own limit still has every node's log.
     {ok, Log} = file:open(filename:join(Dir, "node.log"), [write, raw]),
-    Timeout = maps:get(timeout_ms, Opts, ?NODE_TIMEOUT_MS),
-    {_Status, Out} = cmd("erl", Args, node_env(), Cwd, Timeout, fun(D) -> ok = file:write(Log, D) end),
+    Deadline =
+        case ModuleLimit of
+            none ->
+                End = T0 + maps:get(timeout_ms, Opts, ?NODE_TIMEOUT_MS),
+                fun() -> End end;
+            _ ->
+                fun() -> last_finished(Dir, T0) + ModuleLimit end
+        end,
+    {Status, Out} = cmd("erl", Args, node_env(), Cwd, Deadline, fun(D) -> ok = file:write(Log, D) end),
     ok = file:close(Log),
     Wall = erlang:monotonic_time(millisecond) - T0,
-    Rs = [collect(M, Dir, Out, Wall, length(Mods)) || M <- Mods],
+    Rs0 = [collect(M, Dir, Out, Wall, length(Mods)) || M <- Mods],
+    Rs =
+        case {Status, ModuleLimit} of
+            {timed_out, L} when is_integer(L) -> name_the_stuck(Rs0, Out, L);
+            _ -> Rs0
+        end,
     case Mods of
         [Only] -> [leak_verdict(Dir, Only, R) || R <- Rs];
         _ -> Rs
+    end.
+
+%% When the node last finished a module (it writes `M.status` then), as a monotonic
+%% time in ms; `Start` before the first.
+last_finished(Dir, Start) ->
+    Offset = erlang:time_offset(millisecond),
+    lists:max([
+        Start
+        | [
+            mtime(F) * 1000 - Offset
+         || F <- filelib:wildcard(filename:join(Dir, "*.status"))
+        ]
+    ]).
+
+mtime(File) ->
+    {ok, Info} = file:read_file_info(File, [{time, posix}]),
+    element(6, Info).
+
+%% The node was stopped because a module did not finish. The first one without a result
+%% is that module, the others were not reached.
+name_the_stuck(Rs, Out, Limit) ->
+    {Finished, [Stuck = #{module := M} | Rest]} =
+        lists:splitwith(fun(#{crashed := C}) -> not C end, Rs),
+    Why = io_lib:format("~s did not finish within ~b s", [M, Limit div 1000]),
+    Test = last_test(section_of(M, Out)),
+    io:format("  STOPPED: ~s; last test started: ~ts~n", [Why, Test]),
+    Finished ++
+        [
+            Stuck#{
+                time_ms := Limit,
+                detail := iolist_to_binary([
+                    Why,
+                    ", so the node was stopped.\nLast test started: ",
+                    Test,
+                    "\n--- node output ---\n",
+                    without_passed(section_of(M, Out))
+                ])
+            }
+        ] ++
+        [
+            R#{time_ms := 0, not_reached => true, detail := ""}
+         || R <- Rest
+        ].
+
+%% The last test that EUnit's `verbose` output names, `module:line: name...`. If its
+%% result follows, the module hangs after it: in a set-up, a clean-up or a generator.
+last_test(Section) ->
+    case re:run(Section, ?TEST_LINE, [global, multiline, {capture, [1, 2], binary}]) of
+        {match, Ms} ->
+            case lists:last(Ms) of
+                [Test, <<>>] -> Test;
+                [Test, _Result] -> [Test, " (it ended: a set-up or clean-up after it did not)"]
+            end;
+        nomatch ->
+            "none"
     end.
 
 %% A module run alone that leaves a bare-started server behind fails: the next
@@ -747,7 +835,7 @@ report_dir(Tag) ->
 
 collect(Mod, Dir, Out, Wall, NMods) ->
     StatusFile = filename:join(Dir, Mod ++ ".status"),
-    Section = section_of(Mod, Out),
+    Section = without_passed(section_of(Mod, Out)),
     case file:consult(StatusFile) of
         {ok, [R, Ms]} ->
             {Tests, Fails, Detail} = read_surefire(Dir, Mod),
@@ -785,6 +873,10 @@ collect(Mod, Dir, Out, Wall, NMods) ->
                 ])
             }
     end.
+
+%% Without the lines of the passed tests that `verbose` names.
+without_passed(Section) ->
+    re:replace(Section, "^ +\\w+:.*\\.\\.\\.(\\[[\\d.]+ s\\] )?ok\\n", "", [global, multiline, {return, binary}]).
 
 %% Output between this module's "===== M =====" marker and the next one.
 section_of(Mod, Out) ->
@@ -856,10 +948,11 @@ report(Mode, Seed, Results, ElapsedMs, Check) ->
     io:format("~n~-60s ~8s ~9s ~9s~n", ["module", "tests", "failures", "time"]),
     io:format("~s~n", [lists:duplicate(89, $-)]),
     lists:foreach(
-        fun(#{module := M, tests := T, failures := F, time_ms := Ms, crashed := C}) ->
+        fun(R = #{module := M, tests := T, failures := F, time_ms := Ms, crashed := C}) ->
             Mark =
                 case {F, C} of
                     {0, false} -> "";
+                    {_, true} when is_map_key(not_reached, R) -> "  NOT REACHED";
                     {_, true} -> "  CRASHED";
                     _ -> "  FAILED"
                 end,
@@ -889,7 +982,8 @@ report(Mode, Seed, Results, ElapsedMs, Check) ->
             halt(1);
         _ ->
             io:format("~n===== failure detail =====~n"),
-            [io:format("~n--- ~s ---~n~s~n", [M, D]) || #{module := M, detail := D} <- Failed],
+            {NotReached, Ran} = lists:partition(fun(R) -> is_map_key(not_reached, R) end, Failed),
+            [io:format("~n--- ~s ---~n~s~n", [M, D]) || #{module := M, detail := D} <- Ran],
             Mode =:= groups andalso
                 io:format(
                     "~n===== where the failures ran =====~n~s"
@@ -897,16 +991,20 @@ report(Mode, Seed, Results, ElapsedMs, Check) ->
                     [[repro_lines(R) || R <- Failed], annotations(Failed)]
                 ),
             Mode =/= groups andalso Mode =/= culprit andalso
-                io:format("~n===== reproduce locally (from runtime/) =====~n~s", [order_repro(Mode, Seed, Failed)]),
+                io:format("~n===== reproduce locally (from runtime/) =====~n~s", [order_repro(Mode, Seed, Ran)]),
             io:format(
-                "~nFAILED (~s~s): ~s~n",
+                "~nFAILED (~s~s): ~s~s~n",
                 [
                     Mode,
                     case Seed of
                         undefined -> "";
                         S -> io_lib:format(", seed ~b", [S])
                     end,
-                    string:join([M || #{module := M} <- Failed], " ")
+                    string:join([M || #{module := M} <- Ran], " "),
+                    case NotReached of
+                        [] -> "";
+                        _ -> io_lib:format(" (~b modules after it not reached)", [length(NotReached)])
+                    end
                 ]
             ),
             halt(1)
@@ -928,34 +1026,41 @@ annotations(Failed) ->
 %%% ── helpers ──────────────────────────────────────────────────────────────
 
 %% Runs an executable with env, returns {ExitStatus, Output} (stderr merged),
-%% killing it after ?NODE_TIMEOUT_MS.
+%% killing it after ?NODE_TIMEOUT_MS; the status is then `timed_out`.
 cmd(Exe, Args, Env) ->
-    cmd(Exe, Args, Env, ".", ?NODE_TIMEOUT_MS, fun(_) -> ok end).
+    End = erlang:monotonic_time(millisecond) + ?NODE_TIMEOUT_MS,
+    cmd(Exe, Args, Env, ".", fun() -> End end, fun(_) -> ok end).
 
-%% `Sink` gets each piece of the output as it arrives.
-cmd(Exe, Args, Env, Cwd, TimeoutMs, Sink) ->
+%% `Deadline` answers the monotonic time in ms at which to kill it, and is asked again
+%% when that has come. `Sink` gets each piece of the output as it arrives.
+cmd(Exe, Args, Env, Cwd, Deadline, Sink) ->
     Path = os:find_executable(Exe),
     Path =/= false orelse fail("executable not found: " ++ Exe),
     Port = open_port(
         {spawn_executable, Path},
         [exit_status, stderr_to_stdout, binary, {args, Args}, {env, Env}, {cd, Cwd}]
     ),
-    collect_port(Port, [], erlang:monotonic_time(millisecond) + TimeoutMs, Sink).
+    collect_port(Port, [], Deadline(), Deadline, Sink).
 
-collect_port(Port, Acc, Deadline, Sink) ->
-    Left = max(0, Deadline - erlang:monotonic_time(millisecond)),
+collect_port(Port, Acc, End, Deadline, Sink) ->
+    Left = max(0, End - erlang:monotonic_time(millisecond)),
     receive
         {Port, {data, D}} ->
             Sink(D),
-            collect_port(Port, [D | Acc], Deadline, Sink);
+            collect_port(Port, [D | Acc], End, Deadline, Sink);
         {Port, {exit_status, S}} ->
             {S, iolist_to_binary(lists:reverse(Acc))}
     after Left ->
-        {os_pid, Pid} = erlang:port_info(Port, os_pid),
-        os:cmd("kill -9 " ++ integer_to_list(Pid)),
-        catch port_close(Port),
-        Sink(<<"\n(timed out)\n">>),
-        {124, iolist_to_binary(lists:reverse([<<"\n(timed out)\n">> | Acc]))}
+        case Deadline() of
+            Later when Later > End ->
+                collect_port(Port, Acc, Later, Deadline, Sink);
+            _ ->
+                {os_pid, Pid} = erlang:port_info(Port, os_pid),
+                os:cmd("kill -9 " ++ integer_to_list(Pid)),
+                catch port_close(Port),
+                Sink(<<"\n(timed out)\n">>),
+                {timed_out, iolist_to_binary(lists:reverse([<<"\n(timed out)\n">> | Acc]))}
+        end
     end.
 
 fail(Msg) ->
