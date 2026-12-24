@@ -110,7 +110,30 @@ WholeF tag
 (Beamtalk classNamed: #WholeD) isNil
 // => true
 
-#(WholeSub, WholeUser, WholeC, WholeE, WholeF) do: [:c | c removeFromSystem]
+// === Two methods on one line that both use the class ===
+
+Value subclass: WholeG  class a => WholeG name. class b => WholeG name
+// => _
+
+Object subclass: WholeUserG  class a => WholeG a. class b => WholeG b
+// => _
+
+WholeG renameTo: #WholeH
+// => WholeH
+
+WholeH a
+// => #WholeH
+
+WholeH b
+// => #WholeH
+
+WholeUserG a
+// => #WholeH
+
+WholeUserG b
+// => #WholeH
+
+#(WholeSub, WholeUser, WholeC, WholeE, WholeF, WholeUserG, WholeH) do: [:c | c removeFromSystem]
 // => _
 
 Workspace changes clear
