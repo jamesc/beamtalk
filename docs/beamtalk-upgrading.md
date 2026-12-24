@@ -67,7 +67,7 @@ The compiler answers these messages itself, so your method was never used: `hash
 
 ### "Cannot override sealed method …"
 
-This is now checked across files and packages, not only within one file. So is making a subclass of a sealed class. Give your method a name of its own.
+This is now checked across files and packages, not only within one file. So is making a subclass of a sealed class. Give your method a name of its own. The most likely case is a `class new` or `class new:` on a `Value`: write `class withDefaults => self new: #{…}` instead.
 
 `isKindOf:` is newly sealed. If a class should answer for "behaves like a Foo", let callers ask `respondsTo:`, or use a protocol.
 
@@ -163,7 +163,7 @@ Json generate: #[3, 1]                      // => "[3,1]"
 Json generate: (1 to: 3)                    // => "[1,2,3]"
 ```
 
-A `Collection` subclass of your own is written as an array too. To write something else, define `asJson`. A `Dictionary` is still an object.
+Code that parses this JSON gets a `List`: send it `asSet`, `asArray` or `asBag`. A `Collection` subclass of your own is written as an array too. To write something else, define `asJson`. A `Dictionary` is still an object.
 
 ### A Set has no order
 
@@ -174,6 +174,16 @@ A `Set` happened to answer its elements sorted. Sort where the order matters:
 ```
 
 `Set elements:` and `aSet withElements:` are gone; use `Set withAll:`. `anArray fieldAt: #data` raises; use `asList`.
+
+### `parallelCollect:` of a Dictionary, and `withAll:`
+
+`parallelCollect:` of a `Dictionary` answered a `List` of the results. It now keeps the keys:
+
+```beamtalk
+#{#a => 1} parallelCollect: [:x | x + 1]    // => #{#a => 2}
+```
+
+Send `values` to the result if you want only the results. `Interval withAll:` and `Dictionary withAll:` answered their argument. Now `Interval withAll:` raises, and `Dictionary withAll:` takes a `Dictionary` or key-value pairs.
 
 ### An inherited keyword constructor answers the subclass
 
@@ -207,6 +217,8 @@ A default of a field that the constructor is given no longer runs first. You can
 ```beamtalk
 (Subprocess open: "/no/such/program" args: #()) isError   // => true
 ```
+
+Sent to a subclass of `Subprocess` that has its own `native:` backing, `open:args:`, `open:args:dir:` and `open:args:env:dir:` now start a plain `Subprocess`. Use `spawnWith:` on such a subclass.
 
 `spawnWith:` of both classes refuses an option it does not know. For `ReactiveSubprocess`, write `#cleanEnv` instead of `#clean_env`.
 
