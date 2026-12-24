@@ -37,7 +37,10 @@ rebuild_test_() ->
 setup() ->
     %% Start the runtime from scratch so the index is the one the publish path
     %% built, not whatever an earlier suite in this VM left (some clear it).
+    %% Stopping the app does not remove the classes when an earlier suite made the
+    %% class table (`beamtalk_test_boot:registry/0`), so they are removed here (BT-7088).
     _ = application:stop(beamtalk_runtime),
+    ok = beamtalk_test_class_teardown:remove_classes(),
     ok = beamtalk_test_boot:boot_real_stdlib('Integer'),
     Class = beamtalk_test_class:start_or_get(?USER_CLASS, user_class_info()),
     ?assert(beamtalk_class_registry:class_exists(?USER_CLASS)),

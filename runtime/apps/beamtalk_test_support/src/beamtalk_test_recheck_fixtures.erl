@@ -34,6 +34,9 @@ two suites loading classes into the one EUnit VM never collide.
     dashboard_name_accessor_source/1
 ]).
 
+%% The classes that were there before the test: `setup/1` answers only `ok`.
+-define(CLASSES_BEFORE, {?MODULE, classes}).
+
 -type opts() :: #{
     workspace_id := binary(),
     restart => [module()],
@@ -59,17 +62,20 @@ only useful if subscriber and receiver are the same process.
 -spec setup(opts()) -> ok.
 setup(Opts) ->
     ok = beamtalk_test_class:snapshot_instances(?MODULE),
-    beamtalk_test_boot:workspace(Opts#{announcements => true}).
+    ok = beamtalk_test_boot:workspace(Opts#{announcements => true}),
+    persistent_term:put(?CLASSES_BEFORE, beamtalk_test_class:live_names()).
 
 -doc """
 Tear down what `setup/1` started (`Opts` is the same map): unsubscribe the
-calling process, stop the workspace meta and every restarted singleton, reset
+calling process, remove the classes the test loaded (a class left behind has a
+row but, after the xref reset, no index entry; BT-7088), stop the workspace meta and every restarted singleton, reset
 the xref tables (or, with `clear_xref => false`, the compiler class caches),
 and stop the compiler port.
 """.
 -spec teardown(opts()) -> ok.
 teardown(Opts) ->
     ok = beamtalk_test_class:stop_instances_since(?MODULE),
+    ok = remove_loaded_classes(),
     beamtalk_repl_subscriptions:unsubscribe(reload_check, self()),
     beamtalk_test_proc:stop_registered(beamtalk_workspace_meta),
     [beamtalk_test_proc:stop_registered(Name) || Name <- maps:get(restart, Opts, [])],
@@ -185,6 +191,15 @@ dashboard_name_accessor_source(Prefix) ->
 %%====================================================================
 %% Internal
 %%====================================================================
+
+remove_loaded_classes() ->
+    case persistent_term:get(?CLASSES_BEFORE, undefined) of
+        undefined ->
+            ok;
+        Before ->
+            _ = persistent_term:erase(?CLASSES_BEFORE),
+            beamtalk_test_class:remove_since(Before)
+    end.
 
 -spec counter(binary()) -> atom().
 counter(Prefix) ->

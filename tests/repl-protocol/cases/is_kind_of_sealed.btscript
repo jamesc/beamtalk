@@ -1,0 +1,108 @@
+// Copyright 2026 James Casey
+// SPDX-License-Identifier: Apache-2.0
+
+// BT-6998: `Object` seals `isKindOf:`, so no class overrides it, however it is
+// defined, and compiled code can answer it from the class tag.
+
+// @load-error tests/repl-protocol/fixtures/bt6998_override.bt => Cannot override sealed method `isKindOf:` from class `Object`
+
+:load tests/repl-protocol/fixtures/bt6998_point_v1.bt
+// => Loaded: Bt6998Point
+
+Bt6998Point >> isKindOf: aClass => true
+// => ERROR: Cannot override sealed method `isKindOf:` from class `Object`
+
+Bt6998Point compile: #isKindOf: source: "isKindOf: aClass => true"
+// => ERROR: Cannot override sealed method `isKindOf:` from class `Object`
+
+:load tests/repl-protocol/fixtures/bt6998_asker.bt
+// => Loaded: Bt6998Asker
+
+asker := Bt6998Asker new
+// => _
+
+point := Bt6998Point new
+// => _
+
+#(asker isPoint: point, asker isPoint: 3, asker isPoint: asker, asker isPoint: Bt6998Point)
+// => [true,false,false,false]
+
+// The class is loaded again without `sealed` and gets a subclass. The caller was
+// compiled before that and still answers right.
+:load tests/repl-protocol/fixtures/bt6998_point_v2.bt
+// => Loaded: Bt6998Point
+
+:load tests/repl-protocol/fixtures/bt6998_sub.bt
+// => Loaded: Bt6998Sub
+
+sub := Bt6998Sub new
+// => _
+
+#(asker isPoint: point, asker isPoint: sub, asker isPoint: 3)
+// => [true,true,false]
+
+// Without the class the question has no answer, also for a value made before.
+Bt6998Sub removeFromSystem
+// => _
+
+Bt6998Point removeFromSystem
+// => _
+
+asker isPoint: point
+// => ERROR: Bt6998Point
+
+:load tests/repl-protocol/fixtures/bt6998_point_v1.bt
+// => Loaded: Bt6998Point
+
+asker isPoint: point
+// => true
+
+// A class is loaded again under `ProtoObject` and answers for itself. The caller,
+// compiled before that, asks it, and asks the class below it too.
+:load tests/repl-protocol/fixtures/bt6998_base.bt
+// => Loaded: Bt6998Base
+
+:load tests/repl-protocol/fixtures/bt6998_leaf.bt
+// => Loaded: Bt6998Leaf
+
+:load tests/repl-protocol/fixtures/bt6998_base_asker.bt
+// => Loaded: Bt6998BaseAsker
+
+baseAsker := Bt6998BaseAsker new
+// => _
+
+base := Bt6998Base new
+// => _
+
+leaf := Bt6998Leaf new
+// => _
+
+#(baseAsker isBase: base, baseAsker isLeaf: leaf)
+// => [true,true]
+
+:load tests/repl-protocol/fixtures/bt6998_base_proto.bt
+// => Loaded: Bt6998Base
+
+#(baseAsker isBase: base, baseAsker isLeaf: leaf)
+// => [false,false]
+
+// The class below it is removed: the question has no answer. Defined again below
+// a class outside `Object`, it answers for itself.
+Bt6998Leaf removeFromSystem
+// => _
+
+baseAsker isLeaf: leaf
+// => ERROR: Bt6998Leaf
+
+:load tests/repl-protocol/fixtures/bt6998_leaf.bt
+// => Loaded: Bt6998Leaf
+
+baseAsker isLeaf: leaf
+// => false
+
+// Back under `Object`, `Object>>isKindOf:` answers again.
+:load tests/repl-protocol/fixtures/bt6998_base.bt
+// => Loaded: Bt6998Base
+
+#(baseAsker isBase: base, baseAsker isLeaf: leaf, baseAsker isBase: leaf, baseAsker isBase: 3)
+// => [true,true,true,false]

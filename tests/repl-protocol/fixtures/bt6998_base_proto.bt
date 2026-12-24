@@ -1,0 +1,7 @@
+// Copyright 2026 James Casey
+// SPDX-License-Identifier: Apache-2.0
+
+// BT-6998: the class of `bt6998_base.bt`, which now answers `isKindOf:` itself.
+ProtoObject subclass: Bt6998Base
+
+  isKindOf: _aClass => false

@@ -94,14 +94,12 @@ routing_conformance_test_() ->
         {"reserved tuple tags are never Tuples", fun reserved_tuples_are_not_tuples/0},
         {"isKindOfBuiltin treats only String among reserved tuples as a plain value",
             fun reserved_tuples_are_not_plain_values/0},
-        {"with no override, isKindOfBuiltin answers the test for plain values only",
-            fun is_kind_of_builtin_answers_test_without_override/0},
+        {"isKindOfBuiltin answers the test for plain values only",
+            fun is_kind_of_builtin_answers_test_for_plain_values/0},
         {"every row's type-test guard agrees with Object>>isKindOf: for every sample",
             fun guards_agree_with_is_kind_of/0},
         {"a deliberately broken guard is caught by the agreement check",
             fun broken_guard_is_caught/0},
-        {"an isKindOf: override below Object makes isKindOfBuiltin send",
-            fun is_kind_of_override_makes_builtin_send/0},
         {"rewritten selectors are rewritten before classification",
             fun rewritten_selectors_are_rewritten/0}
     ]}.
@@ -292,11 +290,9 @@ reserved_tuples_are_not_plain_values() ->
     ?assert(beamtalk_behaviour_intrinsics:plain_value({a, 1})),
     ?assert(beamtalk_behaviour_intrinsics:plain_value(#{a => 1})).
 
-%% BT-4473: the branch the BUnit run may never reach (another test registers
-%% an `isKindOf:` extension node-wide): with the flag down, a plain value gets
-%% the compiler's test answer, which agrees with the send for every routed
-%% sample; a non-plain value (a class object) still sends.
-is_kind_of_builtin_answers_test_without_override() ->
+%% BT-4473: a plain value gets the compiler's test answer, which agrees with the
+%% send for every routed sample; a non-plain value (a class object) still sends.
+is_kind_of_builtin_answers_test_for_plain_values() ->
     lists:foreach(
         fun({#{<<"class">> := ClassBin}, Sample, _Target}) ->
             Class = binary_to_atom(ClassBin, utf8),
@@ -304,12 +300,12 @@ is_kind_of_builtin_answers_test_without_override() ->
             Sent = beamtalk_message_dispatch:send(Sample, 'isKindOf:', [K]),
             ?assertEqual(
                 Sent,
-                beamtalk_behaviour_intrinsics:kind_of_builtin(Sample, K, Sent, false),
+                beamtalk_behaviour_intrinsics:isKindOfBuiltin(Sample, K, Sent),
                 ClassBin
             ),
             ?assertEqual(
                 not Sent,
-                beamtalk_behaviour_intrinsics:kind_of_builtin(Sample, K, not Sent, false),
+                beamtalk_behaviour_intrinsics:isKindOfBuiltin(Sample, K, not Sent),
                 ClassBin
             )
         end,
@@ -318,34 +314,13 @@ is_kind_of_builtin_answers_test_without_override() ->
     IntegerClass = beamtalk_class_registry:resolve_class_object('Integer'),
     ?assertEqual(
         false,
-        beamtalk_behaviour_intrinsics:kind_of_builtin(IntegerClass, IntegerClass, true, false)
+        beamtalk_behaviour_intrinsics:isKindOfBuiltin(IntegerClass, IntegerClass, true)
     ).
-
-%% BT-4473: once any class below `Object` defines `isKindOf:` (recorded here
-%% through `note_override/2`, which a method record write calls), `isKindOfBuiltin/3`
-%% stops answering the compiler's test and sends, so the override runs. The flag
-%% is node-wide and never lowered, so this test leaves it raised for the rest of
-%% the run, which only sends more. The send answers `true` (`Port isKindOf:
-%% Port`), where the compiler's test (passed here as `false`) would not.
-is_kind_of_override_makes_builtin_send() ->
-    Port = hd(erlang:ports()),
-    PortClass = beamtalk_class_registry:resolve_class_object('Port'),
-    ok = beamtalk_default_method:note_override('Port', 'isKindOf:'),
-    ?assert(beamtalk_default_method:overridden_anywhere('isKindOf:')),
-    ?assertEqual(
-        true,
-        beamtalk_behaviour_intrinsics:isKindOfBuiltin(Port, PortClass, false)
-    ),
-    %% Unwatched selectors always count as overridden; `Object` itself never
-    %% raises the flag.
-    ?assert(beamtalk_default_method:overridden_anywhere('printString')),
-    ok = beamtalk_default_method:note_override('Object', 'isKindOf:').
 
 %% BT-4495: the lowering of `x isKindOf: C` to C's routing-fixture type test is
 %% sound only if the guard equals `Object>>isKindOf:` for every value. Check
 %% it here, against the dynamic send (never the lowered literal or
-%% `kind_of_builtin/4`), so it runs on every run whatever `isKindOf:`
-%% overrides other tests defined.
+%% `isKindOfBuiltin/3`).
 guards_agree_with_is_kind_of() ->
     ?assertEqual([], guard_disagreements(rows())).
 

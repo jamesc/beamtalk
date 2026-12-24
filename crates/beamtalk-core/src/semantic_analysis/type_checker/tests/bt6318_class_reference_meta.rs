@@ -62,28 +62,12 @@ fn every_class_reference_in_the_corpus_infers_meta() {
     );
 }
 
-fn type_messages(source: &str) -> Vec<String> {
-    let module = super::common::parse_ok(source);
-    crate::semantic_analysis::analyse(&module)
-        .result
-        .diagnostics
-        .into_iter()
-        .filter(|d| {
-            matches!(
-                d.category,
-                Some(crate::source_analysis::DiagnosticCategory::Type)
-            )
-        })
-        .map(|d| d.message.to_string())
-        .collect()
-}
-
 /// A bare `self` in a class method is the class object, so it is a `Class`
 /// wherever one is declared: a return, a union return, a typed local and an
 /// argument (BT-6318 review: the Class shortcut used to accept the instance).
 #[test]
 fn class_method_self_is_a_class() {
-    let msgs = type_messages(
+    let msgs = analyse_type_messages(
         "Object subclass: Foo\n  \
            class current -> Class => self\n  \
            class maybe: flag :: Boolean -> Class | Nil => flag ifTrue: [self] ifFalse: [nil]\n  \
@@ -99,7 +83,7 @@ fn class_method_self_is_a_class() {
 /// An instance `self` in an instance method is still not a `Class`.
 #[test]
 fn instance_method_self_is_not_a_class() {
-    let msgs = type_messages(
+    let msgs = analyse_type_messages(
         "Object subclass: Foo\n  \
            me -> Class => self\n",
     );
@@ -110,7 +94,7 @@ fn instance_method_self_is_not_a_class() {
 /// parameters, and for a `Self`-returning send on `self` (BT-6318 review).
 #[test]
 fn class_method_self_is_a_class_in_a_generic_class_and_through_yourself() {
-    let msgs = type_messages(
+    let msgs = analyse_type_messages(
         "Object subclass: Box(T)\n  \
            class current -> Class => self\n  \
            class held -> Class =>\n    \
@@ -179,7 +163,7 @@ fn class_method_self_records_meta_as_a_value_and_the_instance_as_a_receiver() {
 /// `self` itself (no `does not understand`, no type warning).
 #[test]
 fn a_send_through_a_local_bound_to_class_method_self_is_accepted() {
-    let msgs = type_messages(
+    let msgs = analyse_type_messages(
         "Object subclass: Foo\n  \
            class helper -> Integer => 1\n  \
            class direct -> Integer => self helper\n  \
@@ -195,7 +179,7 @@ fn a_send_through_a_local_bound_to_class_method_self_is_accepted() {
 /// class object, whatever the unknown parent is (phase 6 review nit).
 #[test]
 fn an_unknown_parent_excuses_a_class_object_parameter_only() {
-    let msgs = type_messages(
+    let msgs = analyse_type_messages(
         "Protocol define: Pingable\n  ping -> Integer\n\n\
          OtherFile subclass: Child\n  \
            ping => 1\n\
@@ -225,7 +209,7 @@ fn an_unknown_parent_excuses_a_class_object_parameter_only() {
 /// not from the protocol alone.
 #[test]
 fn a_protocol_alone_does_not_excuse_a_class_with_a_known_chain() {
-    let msgs = type_messages(
+    let msgs = analyse_type_messages(
         "Protocol define: Pingable\n  ping -> Integer\n\n\
          Object subclass: Silent\n  \
            other => 1\n\

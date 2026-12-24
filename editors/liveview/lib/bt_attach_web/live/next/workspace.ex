@@ -217,7 +217,7 @@ defmodule BtAttachWeb.Live.Next.Workspace do
             data-wrap="true"
             data-run="true"
             data-placeholder="Write Beamtalk here"
-            data-label="Code to run. To leave with the Tab key, press Escape first."
+            data-label="Code to run. On a keyboard, Enter runs it and Shift-Enter makes a new line. To leave with the Tab key, press Escape first."
           >
             <textarea id="work-src" name="code" class="cm-field" phx-update="ignore"></textarea>
             <div id="work-host" class="cm-host" phx-update="ignore"></div>
@@ -227,8 +227,8 @@ defmodule BtAttachWeb.Live.Next.Workspace do
                 id="work-run"
                 type="submit"
                 class="round"
-                title="Run (⌘↵ or Ctrl+↵)"
-                aria-label="Run (⌘↵ or Ctrl+↵)"
+                title="Run (Enter). New line: Shift+Enter"
+                aria-label="Run"
               >
                 <svg aria-hidden="true" width="14" height="14" viewBox="0 0 14 14">
                   <path d="M4 2.2v9.6L12 7z" fill="currentColor" />

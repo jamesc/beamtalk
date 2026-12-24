@@ -149,9 +149,8 @@ send(Receiver, 'equals:', [Arg]) when ?IS_PRIMITIVE_RECEIVER(Receiver) ->
 send(Receiver, 'isKindOf:', [Arg]) when ?IS_PRIMITIVE_RECEIVER(Receiver) ->
     %% BT-4473: `isKindOf:` on a primitive receiver, which otherwise walks the
     %% dispatch chain (and an `inherited_target` lookup) to reach
-    %% `Object>>isKindOf:`. An override on the receiver's chain still wins; see
-    %% `beamtalk_behaviour_intrinsics:primitiveIsKindOf/2`.
-    beamtalk_behaviour_intrinsics:primitiveIsKindOf(Receiver, Arg);
+    %% `Object>>isKindOf:`, which is sealed (BT-6998).
+    beamtalk_behaviour_intrinsics:objectIsKindOf(Receiver, Arg);
 send(Receiver, Selector, Args) ->
     case classify_receiver(Receiver) of
         primitive ->

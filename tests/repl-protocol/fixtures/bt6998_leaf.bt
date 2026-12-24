@@ -1,0 +1,5 @@
+// Copyright 2026 James Casey
+// SPDX-License-Identifier: Apache-2.0
+
+// BT-6998: compiled while `Bt6998Base` inherited `Object`, and never again.
+Bt6998Base subclass: Bt6998Leaf
