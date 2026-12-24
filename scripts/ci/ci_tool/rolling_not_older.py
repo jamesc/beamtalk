@@ -7,6 +7,9 @@ back as `edge`, which the packages' CI and beamtalk-uat install. So the commit m
 the one the tag points to. The same commit may be published again, and so may one that is no ancestor
 (newer, or on another line of history). No tag yet passes; a failing `gh api` call does not.
 
+Limit: a publish moves the tag last, after the assets. When one fails in between, the release holds the newer
+assets under the older tag until the next publish, and a build between the two still passes here.
+
 Usage: bt-ci rolling-not-older --repo OWNER/NAME --tag edge --sha SHA
 """
 

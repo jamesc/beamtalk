@@ -1659,7 +1659,8 @@ a run tests a range of commits, and a red `main` means "since the last green com
 that range. A re-run of an old push run gets a group of its own, so it doesn't replace the newest waiting merge.
 In `edge.yml` the publishes of all runs still go one at a time. A publish whose
 commit is older than the one `edge` has now fails (`bt-ci rolling-not-older`, BT-7043), so re-running an old edge
-run can't put its build back; to publish `edge` again, dispatch `edge.yml` on `main`.
+run can't put its build back; to publish `edge` again, dispatch `edge.yml` on `main`. A re-run uses the workflow
+file of its own commit, so don't re-run an edge run from before this check (2026-12-24).
 To test one commit of it, dispatch the workflow on a branch or tag at that commit
 (`gh workflow run ci.yml --ref <tag or branch>`; a dispatch does not take a bare SHA): it is keyed on its
 commit, so a push neither replaces it nor waits for it. A release does not need the push run: `window-gate`

@@ -234,6 +234,11 @@ class NewestMergeOnMain(unittest.TestCase):
         self.assertNotEqual(render(conc["group"], runs[0]), render(conc["group"], branch))
         script = next(s["run"] for s in job["steps"] if s.get("name") == "Publish rolling edge release")
         self.assertLess(script.index("rolling-not-older"), script.index("publish-rolling-release.sh edge"))
+        # What reads the release runs in the queue too: the dispatch only sends what this job built.
+        self.assertIn("uat-dispatch-payload.sh", job["steps"][-1]["run"])
+        text = (WORKFLOWS / "edge.yml").read_text()
+        self.assertEqual(text.count("scripts/ci/uat-dispatch-payload.sh"), 1)
+        self.assertIn("client-payload: ${{ needs.edge.outputs.payload }}", text)
 
 
 class CorpusGate(unittest.TestCase):

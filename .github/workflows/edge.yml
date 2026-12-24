@@ -161,6 +161,8 @@ jobs:
     # The only job that writes the `edge` release.
     permissions:
       contents: write
+    outputs:
+      payload: ${{ steps.uat.outputs.payload }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -275,8 +277,23 @@ jobs:
             "${ASSETS[@]}" \
             dist-installer/install.sh dist-installer/install.sh.sha256
 
+      # Here and not in notify-uat: another run's publish may start as soon as this job
+      # ends, and the payload would list that commit's assets under this one (BT-7043).
+      - name: Build uat dispatch payload
+        id: uat
+        if: github.ref == 'refs/heads/main'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          SHORT_SHA="$(git rev-parse --short HEAD)"
+          payload="$(scripts/ci/uat-dispatch-payload.sh edge \
+            "$(cat VERSION)-edge+${SHORT_SHA}" edge "${GITHUB_SHA}")"
+          echo "payload=${payload}" >> "$GITHUB_OUTPUT"
+
   # ─── uat dispatch (ADR 0154 § 3, BT-5306) ───────────────────────────
-  # Hands uat the exact published bytes: every asset's sha256 plus the OTP window.
+  # Hands uat the exact published bytes: every asset's sha256 plus the OTP window
+  # (the payload the `edge` job built).
   # A separate job so a failed dispatch can be re-run on its own, without
   # rebuilding or re-publishing the release.
   notify-uat:
@@ -288,25 +305,10 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-
-      - name: Build uat dispatch payload
-        id: uat
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          set -euo pipefail
-          SHORT_SHA="$(git rev-parse --short HEAD)"
-          payload="$(scripts/ci/uat-dispatch-payload.sh edge \
-            "$(cat VERSION)-edge+${SHORT_SHA}" edge "${GITHUB_SHA}")"
-          echo "payload=${payload}" >> "$GITHUB_OUTPUT"
-
       - name: Dispatch beamtalk-artifact to uat
         uses: peter-evans/repository-dispatch@28959ce8df70de7be546dd1250a005dd32156697 # v4.0.1
         with:
           token: ${{ secrets.UAT_DISPATCH_TOKEN }}
           repository: jamesc/beamtalk-uat
           event-type: beamtalk-artifact
-          client-payload: ${{ steps.uat.outputs.payload }}
+          client-payload: ${{ needs.edge.outputs.payload }}
