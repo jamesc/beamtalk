@@ -65,6 +65,8 @@ So the confusion was in the look-up, not in the name. `new/0` keeps its name and
 
 **When the seal was not there at compile time.** The compiler refuses a `new` below `Value` in a subclass, and an extension or a `ClassBuilder` that adds one is refused too. But the runtime does not refuse a compiled module, so an override that was compiled before the seal would keep running. Its `super new` would reach `Value`'s method, which calls the class's `new/0`, which calls the override again. Such a module, made by hand, never came to an end, on main as well as on the prototype. An override of `new:` alone has a smaller fault: such a module has no `new/1`, so `super new:` has nothing right to call, and today's fallback to `new/0` drops the argument. So `Value`'s own `new` first reads the published fact `defines_user_class_new0`, and its `new:` reads `defines_user_class_new1`. When the fact is true for the receiving class, the method raises an `instantiation_error` that names the class and says to compile it again. A subclass that only inherits an old override of `new:` has a `new/1` of its own, so its `super new:` gets the right answer and there is no error. With an old override of `new`, the subclass's `new/0` builds on its parent's, so it ends in the parent's error. Modules publish both facts today.
 
+**One old override is not caught:** a `class new` that calls `super new: …`, on a class without its own `class new:`. `Value`'s `new:` reads `defines_user_class_new1`, which is false. It then calls the class's `new/1`, which begins with `new/0`, and that is the override again. Such a module, made by hand, does not come to an end on main or on the prototype. This decision leaves that as it is. `new:` cannot simply read `defines_user_class_new0` as well, because `Queue new: #{}` has that fact too and must keep its answer. The remedy is to compile the module again: the compiler then refuses the override.
+
 ```
 > Point new: #{#x => 5}
 // Point(x: 5, y: 0)
@@ -308,7 +310,7 @@ It would amend ADR 0130 §3 and ADR 0153, which make the check exact on purpose.
 ### Positive
 - One rule for what `new` does, on every route and for every source of methods. It is in the runtime, so classes compiled before use it too. The first six reports above cannot come back in a send. BT-7046 is a rule of the compiler and stays one.
 - Literal `Foo new: #{…}` takes about a third less time, and `Dictionary new: #{…}` about a seventh of today's.
-- An error in place of an endless loop for an override that was compiled before the seal.
+- An error in place of an endless loop for an override that was compiled before the seal, except for the one case named in §1.
 - Part (a) needs no new `module_abi`, and nothing has to be compiled again for it.
 - With part (b), error texts and start logic for actors live in one place.
 
@@ -344,7 +346,7 @@ Sizes are S, M, L as used for issues. Every step passes the full test suites by 
 
 Conditions for part (a):
 - every bug above has a test on every route: literal, variable, `self`, `super`, `perform:`, from Erlang;
-- **the seal on every route** is one named test: a subclass, an extension and a `ClassBuilder` that try to give a `Value` class its own `new` or `new:` are refused, and a compiled module that has one anyway ends in the error of §1, within a time limit. A subclass that inherits the override is part of the test: `new:` answers the right instance, `new` ends in the error;
+- **the seal on every route** is one named test: a subclass, an extension and a `ClassBuilder` that try to give a `Value` class its own `new` or `new:` are refused, and a compiled module whose `new` calls `super new`, or whose `new:` calls `super new:`, ends in the error of §1, within a time limit. A `new` that calls `super new:` is the limit named in §1 and is not part of the test. A subclass that inherits the override is part of the test: `new:` answers the right instance, `new` ends in the error;
 - an abstract class is refused, with a `class new` of its own, with an inherited one, and with none;
 - `Queue new: #{}`, `Integer new: #{}` and `Dictionary new:` answer or raise what they do today, on modules from before and after the change;
 - a reload that adds or removes a `class new` or the word `abstract` takes the keys away, also in subclasses;
@@ -372,7 +374,7 @@ For part (b):
 
 ## Migration Path
 
-No source has to change, and every send answers what it does today. One exception: an override of `Value new` or `new:` that was compiled before the seal and calls `super` raises an error, where it could loop for ever or lose its argument. A subclass that only inherits such an override of `new` raises it too. One that only inherits an override of `new:` still gets its instance.
+No source has to change, and every send answers what it does today. One exception: an override that was compiled before the seal raises an error when `Value new` calls `super new`, where it looped for ever, or when `Value new:` calls `super new:`, where it lost its argument. An old `new` that calls `super new:` still loops, as today (§1). A subclass that only inherits such an override of `new` raises the error too. One that only inherits an override of `new:` still gets its instance.
 
 Erlang code can stay as it is; `beamtalk_native_api:send/3` is still the better call, because it sees inherited constructors.
 
