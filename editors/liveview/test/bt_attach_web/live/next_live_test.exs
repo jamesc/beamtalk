@@ -1306,6 +1306,14 @@ defmodule BtAttachWeb.NextLiveTest do
       assert has_element?(view, ".does", "Supervised by Shop.")
     end
 
+    test "a value that gets its name while the page is open is shown", %{conn: conn} do
+      view = open(conn, "/next/objects")
+      refute has_element?(view, "#named")
+      Stub.put_bindings([{"n", 41}])
+      send(view.pid, {:beamtalk_announcement, nil, :BindingChanged, nil, %{}})
+      assert has_element?(view, "#named .slot .short", "41")
+    end
+
     test "a busy actor is not asked what it holds until it is free", %{conn: conn} do
       {term, row} = actor("Counter")
       Stub.put_bindings([{"c", term}])

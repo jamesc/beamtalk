@@ -104,13 +104,13 @@ defmodule BtAttachWeb.Live.Next.Objects do
   """
   def show_all(socket) do
     first = for actor <- socket.assigns.actors, busy?(actor), do: actor.pid
+    socket |> assign(:first, first) |> print_values()
+  end
+
+  defp print_values(socket) do
     named = Enum.take(values(socket.assigns.names), @rows_shown)
     printed = rendered(for value <- named, do: {:term, value.term})
-
-    assign(socket,
-      first: first,
-      values: named |> Enum.map(& &1.name) |> Enum.zip(printed) |> Map.new()
-    )
+    assign(socket, :values, named |> Enum.map(& &1.name) |> Enum.zip(printed) |> Map.new())
   end
 
   @doc "The actors as the first page lists them, and how many it leaves out."
@@ -155,6 +155,7 @@ defmodule BtAttachWeb.Live.Next.Objects do
 
   def follow(socket), do: socket
 
+  @doc "The next of these reads; it is the last one when the page has changed."
   def read_actors(socket) do
     socket = assign(socket, :actors_read, false)
 
@@ -583,9 +584,10 @@ defmodule BtAttachWeb.Live.Next.Objects do
   def refresh(socket) do
     socket = socket |> assign(:object_stale, false) |> load()
 
-    case socket.assigns.object do
-      %{path: path} -> show(socket, path)
-      nil -> socket
+    case socket.assigns do
+      %{object: %{path: path}} -> show(socket, path)
+      %{place: :objects} -> print_values(socket)
+      _ -> socket
     end
   end
 
