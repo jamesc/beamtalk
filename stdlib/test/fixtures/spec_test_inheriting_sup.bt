@@ -1,0 +1,12 @@
+// Copyright 2026 James Casey
+// SPDX-License-Identifier: Apache-2.0
+
+// BT-7119: a supervisor of actors that inherit their policy, for supervision_spec_test.bt
+
+Supervisor subclass: SpecTestInheritingSup
+
+  childSpecs =>
+    #(
+      SpecTestActorInheritsTwice,
+      SpecTestActorInherits supervisionSpec withId: #named
+    )
