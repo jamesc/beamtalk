@@ -12,12 +12,16 @@ proc_stat_conformance_test() ->
         ]),
     ?assert(length(Cases) > 0 andalso length(Malformed) > 0),
     [
-        ?assertEqual({State, Threads, Start}, beamtalk_os_process:proc_stat(Line))
+        begin
+            ?assertEqual({State, Threads, Start}, beamtalk_os_process:proc_stat(Line)),
+            ?assertEqual(Ended, beamtalk_os_process:proc_look({ok, Line}) =:= not_found)
+        end
      || #{
             <<"line">> := Line,
             <<"state">> := State,
             <<"threads">> := Threads,
-            <<"start_time">> := Start
+            <<"start_time">> := Start,
+            <<"ended">> := Ended
         } <- Cases
     ],
     [?assertEqual(malformed, beamtalk_os_process:proc_stat(Line)) || Line <- Malformed].

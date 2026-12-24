@@ -424,8 +424,11 @@ defmodule BtAttachWeb.Live.MethodEditorTest do
         )
 
       assert socket.assigns.save_error == nil
-      assert socket.assigns.save_result =~ "Saved foo on Counter"
-      assert socket.assigns.save_result =~ "ChangeLog append failed: disk full"
+      assert socket.assigns.save_result == "Saved foo on Counter"
+
+      assert socket.assigns.reload_warning ==
+               "Warning: The change is live, but ChangeLog append failed: disk full"
+
       # The method itself is live: the tab is clean.
       assert [%{dirty: false}] = socket.assigns.tabs
     end
@@ -475,7 +478,10 @@ defmodule BtAttachWeb.Live.MethodEditorTest do
         )
 
       assert socket.assigns.save_result ==
-               "Counter redefined, 12 methods kept; left out: field probe — check `show` (it reads probe); no file"
+               "Counter redefined, 12 methods kept; left out: field probe"
+
+      assert socket.assigns.reload_warning ==
+               "Warning: check `show`\nHint: it reads probe\nWarning: no file"
 
       assert [%{definition_note: nil}] = socket.assigns.tabs
     end

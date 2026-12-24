@@ -28,11 +28,14 @@ profiling a function in a Beamtalk node succeeds at all.
 %% The exact module from the BT-4106 report.
 -define(ISSUE_MODULE, 'bt@stdlib@stack_frame').
 
-%% The issue's tprof repro, verbatim.
+%% The issue's tprof repro, with `call_count`: without a `pattern`, tprof walks
+%% every loaded module for either type, and a module without `module_info/1`
+%% fails both. The issue used `call_time`, but OTP 29 needs about 70 us to read that
+%% for one function (OTP 28: 1 us), so 2.5 s and more for all of a test node.
 tprof_profiles_erlang_call_with_beamtalk_loaded_test() ->
     ensure_beamtalk_loaded(),
     {Result, _Report} = tprof:profile(
-        lists, seq, [1, 10], #{type => call_time, report => return}
+        lists, seq, [1, 10], #{type => call_count, report => return}
     ),
     ?assertEqual(lists:seq(1, 10), Result).
 
@@ -45,7 +48,7 @@ eprof_profiles_erlang_call_with_beamtalk_loaded_test() ->
     ).
 
 %% Profiling Beamtalk code itself (the Buccaneer spike's use case): the
-%% profiled MFA lives in a Beamtalk-compiled module.
+%% profiled MFA lives in a Beamtalk-compiled module. `call_time` for that module.
 tprof_profiles_beamtalk_dispatch_test() ->
     ensure_beamtalk_loaded(),
     ok = beamtalk_test_boot:boot_real_stdlib('Integer'),
@@ -53,7 +56,7 @@ tprof_profiles_beamtalk_dispatch_test() ->
         'bt@stdlib@integer',
         dispatch,
         ['class', [], 5],
-        #{type => call_time, report => return}
+        #{type => call_time, report => return, pattern => {'bt@stdlib@integer', '_', '_'}}
     ),
     ?assertMatch({?BT_CLASS_OBJECT_TAG, 'Integer'}, Class).
 

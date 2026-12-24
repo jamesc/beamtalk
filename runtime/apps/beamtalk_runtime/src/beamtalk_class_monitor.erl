@@ -15,9 +15,7 @@ the restart policy instead: `beamtalk_class_registrar` registers every
 started class here via `watch/2`, and on an abnormal `'DOWN'` the monitor
 eagerly rebuilds the class through
 `beamtalk_class_registry:restart_class/1` — fresh from ETS metadata and the
-module's `__beamtalk_meta/0` — without waiting for the next message send
-(the lazy path, kept as a fallback in
-`beamtalk_class_dispatch:class_send_with_recovery/3`).
+module's `__beamtalk_meta/0`. Sends do not need the process (BT-6714).
 
 The restart limit (`beamtalk_class_restart_limit`, BT-6250) stops a crash-looping
 class from restarting forever. The monitor keeps no budget of its own (BT-6481):
@@ -25,10 +23,10 @@ class from restarting forever. The monitor keeps no budget of its own (BT-6481):
 `{error, {restart_limit, ...}}` once it is spent, and the monitor then gives up on
 the class with a `?LOG_ERROR`. Two budgets could disagree (each counted attempts
 the other did not), and when the monitor's ran out first the class was neither
-restarted nor down. A later send or lookup that recovers the class
+restarted nor down. A later look-up that recovers the class
 (`beamtalk_class_registry:recover_class/1`) is held to the same limit: while it
 is spent the class stays down and the caller gets a restart-limit error, not
-"no such class"; once the window passes, the next send or lookup restarts it.
+"no such class"; once the window passes, the next such look-up restarts it.
 The limit is per class, so one bad class never affects the others — the
 failure-isolation property a shared supervisor restart-intensity counter cannot
 provide.
@@ -292,7 +290,7 @@ restart(ClassName, Reason, Attempts) ->
             %% owner, whose compute reads `whereis_class`).
             beamtalk_class_metadata:flush_derived(),
             ?LOG_ERROR(
-                "~ts; giving up on eager restart (a send or lookup restarts it once "
+                "~ts; giving up on eager restart (a look-up restarts it once "
                 "the window passes)",
                 [beamtalk_class_restart_limit:describe(Limit)],
                 #{class => ClassName, reason => Reason}

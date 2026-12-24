@@ -49,6 +49,21 @@ pub(crate) use beamtalk_core::test_helpers::unique_temp_dir;
 pub(crate) use camino::Utf8PathBuf;
 pub(crate) use std::fs;
 
+/// What a test's type-cache load reads instead of the machine's OTP: no types,
+/// because there are none (`complete`) or because reading them failed.
+pub(crate) fn extracted_type_specs(
+    complete: bool,
+) -> beamtalk_core::ffi_type_specs::ExtractedTypeSpecs {
+    beamtalk_core::ffi_type_specs::ExtractedTypeSpecs {
+        registry: complete.then(Default::default),
+        failures: if complete {
+            Vec::new()
+        } else {
+            vec!["Erlang/OTP: test".to_string()]
+        },
+    }
+}
+
 /// Helper: writes `root/beamtalk.toml` for package `name`, declaring each of
 /// `deps` as a git dependency (checked out at `root/_build/deps/<dep>/`),
 /// and a manifest in each such checkout that already exists. The LSP reads

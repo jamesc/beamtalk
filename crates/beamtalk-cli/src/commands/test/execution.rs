@@ -456,7 +456,7 @@ fn run_bunit_tests(env: &Env, pipeline: &TestPipeline) -> Result<BunitResult> {
          io:format(\"~ts~n\", [JSON]), \
          {profile_text_cmd}\
          {cover_epilogue}\
-         init:stop(case beamtalk_test_runner:hasPassed(Result) of true -> 0; _ -> 1 end).",
+         beamtalk_script_harness:stop_node(case beamtalk_test_runner:hasPassed(Result) of true -> 0; _ -> 1 end).",
         log_to_stderr = beamtalk_cli::repl_startup::LOG_TO_STDERR_FRAGMENT,
         raw_mfa = pipeline.raw_mfa,
         property_options = pipeline.property.erlang_fragment(),
@@ -464,8 +464,7 @@ fn run_bunit_tests(env: &Env, pipeline: &TestPipeline) -> Result<BunitResult> {
 
     let mut cmd = build_beam_test_command(env, pipeline, &pa_args, &eval_cmd);
 
-    let output = cmd
-        .output()
+    let output = beamtalk_process::tether::node_output(&mut cmd)
         .into_diagnostic()
         .wrap_err("Failed to run BUnit tests")?;
 
@@ -677,14 +676,13 @@ fn run_native_eunit_tests(env: &Env, pipeline: &TestPipeline) -> Result<NativeEu
              io:format(\"NATIVE_EUNIT_DONE:~ts~n\", [M]), \
              case Res of ok -> Acc; _ -> true end \
          end, false, Mods), \
-         init:stop(case HasFailed of true -> 1; false -> 0 end).",
+         beamtalk_script_harness:stop_node(case HasFailed of true -> 1; false -> 0 end).",
         log_to_stderr = beamtalk_cli::repl_startup::LOG_TO_STDERR_FRAGMENT,
     );
 
     let mut cmd = build_beam_test_command(env, pipeline, &pa_args, &eval_cmd);
 
-    let output = cmd
-        .output()
+    let output = beamtalk_process::tether::node_output(&mut cmd)
         .into_diagnostic()
         .wrap_err("Failed to run native EUnit tests")?;
 

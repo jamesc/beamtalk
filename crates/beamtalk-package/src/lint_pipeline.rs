@@ -49,7 +49,8 @@ use beamtalk_core::semantic_analysis::alias_registry::{AliasInfo, AliasRegistry}
 use beamtalk_core::semantic_analysis::class_hierarchy::ClassInfo;
 use beamtalk_core::semantic_analysis::protocol_registry::{ProtocolInfo, ProtocolRegistry};
 use beamtalk_core::semantic_analysis::protocol_source::{
-    dedupe_provision_diagnostics, merge_protocol_sources, provision_report_target,
+    ReportedFinding, dedupe_provision_diagnostics, merge_protocol_sources, provision_report_target,
+    take_reported_provisions,
 };
 use beamtalk_core::semantic_analysis::trait_expansion::TraitUserCollector;
 use beamtalk_core::semantic_analysis::type_checker::NativeTypeRegistry;
@@ -542,6 +543,7 @@ pub fn analyse_package(
         });
 
     let mut provision_diags = Vec::new();
+    let mut reported = Vec::new();
 
     // Built once, shared by every target below.
     let package = PackageContext::new()
@@ -603,6 +605,7 @@ pub fn analyse_package(
         let (provisions, mut own): (Vec<_>, Vec<_>) =
             diags.into_iter().partition(|d| d.provision.is_some());
         provision_diags.extend(provisions);
+        reported.extend(ReportedFinding::of_file(target.path.as_str(), &own));
         // The package's alias collisions declared in this file, each reported once.
         let (declared_here, elsewhere): (Vec<_>, Vec<_>) = alias_collisions
             .into_iter()
@@ -620,6 +623,7 @@ pub fn analyse_package(
         });
     }
 
+    let _ = take_reported_provisions(&mut provision_diags, &reported, package.protocol_sources());
     let mut routed: Vec<ProvisionDiagnostic> = dedupe_provision_diagnostics(provision_diags)
         .into_iter()
         .filter_map(|diagnostic| {

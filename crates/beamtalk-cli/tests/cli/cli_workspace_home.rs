@@ -241,16 +241,22 @@ fn workspace_state_lives_under_home_not_the_profile() {
         in_profile.display()
     );
 
+    let log = |name: &str| match std::fs::read(under_home.join(name)) {
+        Ok(text) => String::from_utf8_lossy(&text).into_owned(),
+        Err(error) => format!("({error})"),
+    };
     let run = |args: &[&str]| {
         let out = cli_common::output_within(guard.command(args), std::time::Duration::from_mins(2))
             .unwrap_or_else(|e| panic!("`beamtalk {}` did not return: {e}", args.join(" ")));
         assert!(
             out.status.success(),
-            "`beamtalk {}` failed under HOME={}:\nstdout: {}\nstderr: {}",
+            "`beamtalk {}` failed under HOME={}:\nstdout: {}\nstderr: {}\nstartup.log: {}\nworkspace.log: {}",
             args.join(" "),
             home_path.display(),
             String::from_utf8_lossy(&out.stdout),
-            String::from_utf8_lossy(&out.stderr)
+            String::from_utf8_lossy(&out.stderr),
+            log("startup.log"),
+            log("workspace.log")
         );
         String::from_utf8_lossy(&out.stdout).into_owned()
     };

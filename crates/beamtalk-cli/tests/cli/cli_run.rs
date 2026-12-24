@@ -9,7 +9,7 @@
 //! that boots a real one.
 
 use crate::cli_common;
-use crate::cli_common::WorkspaceStopGuard;
+use crate::cli_common::{WorkspaceStopGuard, write_run_fixture};
 
 use predicates::prelude::*;
 use predicates::str::contains;
@@ -579,7 +579,7 @@ fn run_connected_status_lines_go_to_stderr_not_stdout() {
 
 /// The library fixture turned into an OTP application: `run .` requires an
 /// `[application]` section naming a root supervisor.
-fn application_fixture_project() -> tempfile::TempDir {
+pub(crate) fn application_fixture_project() -> tempfile::TempDir {
     let project = cli_common::fixture_project();
     std::fs::write(
         project.path().join("beamtalk.toml"),
@@ -942,16 +942,6 @@ fn run_raw_mfa_rejects_service_mode_bt_4821() {
         .assert()
         .failure()
         .stderr(contains("`--raw-mfa` applies to script mode"));
-}
-
-fn write_run_fixture(project: &std::path::Path, name: &str, source: &str) {
-    std::fs::write(
-        project.join(format!("src/{name}.bt")),
-        format!(
-            "// Copyright 2026 James Casey\n// SPDX-License-Identifier: Apache-2.0\n\n{source}"
-        ),
-    )
-    .unwrap();
 }
 
 /// BT-4835: an uncaught error from `beamtalk run` lists the frames of where it
@@ -1674,4 +1664,91 @@ fn run_service_mode_reports_why_the_start_ended_bt_6761() {
         .assert()
         .failure();
     run("start").success().stderr(contains("already running"));
+}
+
+/// BT-6929: output queued to a child program that stopped reading its input does not
+/// hold up the end of a script, however it ends. The script exits with its own status,
+/// and a reader of its result that is slow gets all of it.
+#[cfg(unix)]
+#[test]
+fn run_ends_although_a_child_does_not_read_bt_6929() {
+    use std::io::Read;
+
+    let project = cli_common::fixture_project();
+    std::fs::create_dir_all(project.path().join("native")).unwrap();
+    std::fs::write(
+        project.path().join("native/stuck_child.erl"),
+        "%% Copyright 2026 James Casey\n\
+         %% SPDX-License-Identifier: Apache-2.0\n\
+         -module(stuck_child).\n\
+         -export([start/0, terminate/0]).\n\
+         terminate() ->\n\
+         \x20   os:cmd(\"kill -TERM \" ++ os:getpid()),\n\
+         \x20   receive after infinity -> ok end.\n\
+         start() ->\n\
+         \x20   Self = self(),\n\
+         \x20   spawn(fun() ->\n\
+         \x20       Port = open_port({spawn_executable, \"/bin/sh\"},\n\
+         \x20           [{args, [\"-c\", \"exec sleep 100\"]}]),\n\
+         \x20       {os_pid, Pid} = erlang:port_info(Port, os_pid),\n\
+         \x20       true = port_command(Port, binary:copy(<<\"x\">>, 1000000)),\n\
+         \x20       Self ! {started, Pid},\n\
+         \x20       receive stop -> ok end\n\
+         \x20   end),\n\
+         \x20   receive {started, Pid} -> Pid end.\n",
+    )
+    .unwrap();
+    write_run_fixture(
+        project.path(),
+        "Stuck",
+        "Object subclass: Stuck\n\
+         \n\
+         \x20\x20class child => Console printLine: (Erlang stuck_child) start printString\n\
+         \x20\x20class returns => self child\n\
+         \x20\x20class exits => self child. Program exit: 3\n\
+         \x20\x20class terminated => self child. Erlang stuck_child terminate\n\
+         \x20\x20class halts =>\n\
+         \x20\x20\x20\x20self child\n\
+         \x20\x20\x20\x20line := \"0123456789\" repeat: 1000\n\
+         \x20\x20\x20\x201 to: 1000 do: [:_i | Console print: line]\n\
+         \x20\x20\x20\x20System halt: 4\n",
+    );
+    cli_common::beamtalk()
+        .current_dir(project.path())
+        .arg("build")
+        .assert()
+        .success();
+
+    // At once, since each waits five seconds for its child. The last one's output is
+    // read only after the others have ended.
+    let runs = [
+        ("returns", 0, 0),
+        ("exits", 3, 0),
+        ("terminated", 0, 0),
+        ("halts", 4, 10_000_000),
+    ]
+    .map(|(selector, status, printed)| {
+        let run = cli_common::beamtalk_run_std()
+            .current_dir(project.path())
+            .args(["Stuck", selector])
+            .stdout(std::process::Stdio::piped())
+            .spawn()
+            .expect("start");
+        (selector, status, printed, run)
+    });
+    for (selector, status, printed, mut run) in runs {
+        let mut output = Vec::new();
+        let mut stdout = run.stdout.take().expect("stdout");
+        stdout.read_to_end(&mut output).expect("read");
+        let ended = run.wait().expect("wait");
+        let first = output.iter().position(|b| *b == b'\n').expect("a line");
+        let child = String::from_utf8_lossy(&output[..first]).into_owned();
+        let killed = std::process::Command::new("kill").arg(&child).status();
+        assert!(
+            killed.is_ok_and(|status| status.success()),
+            "{selector} ended only after its child did"
+        );
+        assert_eq!(ended.code(), Some(status), "{selector}");
+        assert_eq!(output.len() - first - 1, printed, "{selector}");
+    }
 }

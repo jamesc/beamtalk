@@ -235,29 +235,6 @@ fn diagnostics_protocol_registry_suppresses_false_protocol_mismatch() {
     );
 }
 
-/// Extract every diagnostic's `message` string from a `handle_diagnostics`
-/// response, for the two tests above.
-fn diagnostic_messages(response: &Term) -> Vec<String> {
-    let Term::Map(m) = response else {
-        panic!("Expected map response: {response:?}");
-    };
-    let Some(Term::List(diagnostics)) = map_get(m, "diagnostics") else {
-        panic!("Expected diagnostics list: {response:?}");
-    };
-    diagnostics
-        .elements
-        .iter()
-        .map(|diag| {
-            let Term::Map(dm) = diag else {
-                panic!("Expected diagnostic map, got {diag:?}");
-            };
-            map_get(dm, "message")
-                .and_then(term_to_string)
-                .unwrap_or_default()
-        })
-        .collect()
-}
-
 /// Builds the `class_hierarchy` entry for `NullTimer` used by
 /// the `compile`/`compile_method` protocol-registry tests below —
 /// `NullTimer` stands in for the cross-file class the issue describes

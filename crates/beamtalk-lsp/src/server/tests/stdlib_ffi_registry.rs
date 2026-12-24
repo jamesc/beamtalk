@@ -36,7 +36,9 @@ async fn open_and_diagnose(file: &std::path::Path) -> Vec<String> {
 }
 
 fn runtime_specs_available() -> bool {
-    beamtalk_package::native_type_specs::extract_stdlib_type_specs().is_some()
+    beamtalk_package::native_type_specs::extract_stdlib_type_specs()
+        .registry
+        .is_some()
 }
 
 #[tokio::test]

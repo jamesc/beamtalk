@@ -687,7 +687,6 @@ classFieldKinds(Self) ->
 
 -spec named_field_kinds(atom()) -> #{atom() => eager | late}.
 named_field_kinds(ClassName) ->
-    _ = beamtalk_class_registry:ensure_class_for_row(ClassName),
     case meta_for_module(beamtalk_object_class_read:named_module(ClassName)) of
         {ok, Meta} ->
             maps:get(field_kinds, Meta, #{});
@@ -966,11 +965,10 @@ primitiveIsKindOf(Receiver, Behaviour) when
     case
         beamtalk_class_derived_cache:fetch(
             {primitive_is_kind_of, C, Behaviour},
-            fun() -> decide_primitive_is_kind_of(C, Behaviour) end,
-            fun primitive_kind_of_valid/1
+            fun() -> decide_primitive_is_kind_of(C, Behaviour) end
         )
     of
-        {kind_of, Answer, _, _} -> Answer;
+        {kind_of, Answer} -> Answer;
         _SendIt -> beamtalk_primitive:send(Receiver, 'isKindOf:', [Behaviour])
     end;
 primitiveIsKindOf(Receiver, Behaviour) ->
@@ -1052,69 +1050,39 @@ Class, Name}`, holds that verdict (`true`, `false` or `undecided`); every class
 write drops it, so a reloaded superclass is seen at once. An unregistered
 class is never cached.
 
-Strict (BT-4768): a dead process raises exactly as the send always did. The
-caller's probe covers `Name`'s class process; here the receiver's side is
-checked on every call: an actor whose process is dead, or an instance whose
-class process is dead or unregistered, answers `undecided`, and the send
-raises.
+An actor whose process is dead answers `undecided` too, and the send raises (BT-4768).
 """.
 -spec isKindOfNamed(term(), atom()) -> boolean() | undecided.
-isKindOfNamed(Receiver, Name) ->
-    isKindOfNamed(Receiver, Name, beamtalk_class_registry:whereis_class(Name)).
-
--doc """
-`isKindOfNamed/2` with the registered pid of `Name`'s class process already in
-hand (BT-4754): the compiled caller's liveness probe (`whereis`, BT-4768) is
-the one class lookup of the call. `NamePid` is that probe's answer; when the
-receiver's own class is `Name` (the common case) it is also the proof that the
-receiver's class process is alive, so nothing is looked up again. A receiver
-of another class still has its class process checked, and `undefined` (no
-registered process) answers `undecided` for a receiver of class `Name`.
-
-The hit path is this one function plus the cache fetch: a Value or primitive
-takes no `receiver_class_side/1` hop, and the liveness checks are inline.
-""".
--spec isKindOfNamed(term(), atom(), pid() | undefined) -> boolean() | undecided.
-isKindOfNamed({beamtalk_future, _}, _Name, _NamePid) ->
+isKindOfNamed({beamtalk_future, _}, _Name) ->
     %% An FFI-only future handle (BT-5909) is `undecided` here, so `isKindOf:`
     %% falls back to a real send, which sees a `Future` (BT-6887). A match arm
     %% (`valueIsKindOfClass/2`) answers `false` for it. The two paths differ
     %% only for this FFI-only value.
     undecided;
-isKindOfNamed(Receiver, _Name, _NamePid) when
-    ?IS_CLASS_OBJECT(Receiver); ?IS_METACLASS_OBJECT(Receiver)
-->
+isKindOfNamed(Receiver, _Name) when ?IS_CLASS_OBJECT(Receiver); ?IS_METACLASS_OBJECT(Receiver) ->
     %% A class or metaclass receiver's class is a metaclass: decided by a send.
     undecided;
-isKindOfNamed(#beamtalk_object{pid = Pid} = Receiver, Name, NamePid) ->
-    case receiver_class_side(Receiver) of
-        {instance, C} ->
-            Alive =
-                (not (is_pid(Pid) andalso node(Pid) =:= node()) orelse is_process_alive(Pid)) andalso
-                    class_alive(C, Name, NamePid),
-            kind_of_named_verdict(Alive, C, Name);
-        _ ->
-            undecided
+isKindOfNamed(#beamtalk_object{class = C, pid = Pid}, Name) ->
+    case not (is_pid(Pid) andalso node(Pid) =:= node()) orelse is_process_alive(Pid) of
+        true -> kind_of_named_verdict(C, Name);
+        false -> undecided
     end;
-isKindOfNamed(Receiver, Name, NamePid) ->
-    C = beamtalk_primitive:class_of(Receiver),
-    kind_of_named_verdict(class_alive(C, Name, NamePid), C, Name).
+isKindOfNamed(Receiver, Name) ->
+    kind_of_named_verdict(beamtalk_primitive:class_of(Receiver), Name).
 
--spec kind_of_named_verdict(boolean(), atom(), atom()) -> boolean() | undecided.
-kind_of_named_verdict(true, C, Name) ->
+-doc """
+`isKindOfNamed/2` for the compiled caller, which passes the class process its own check of `Name`
+found.
+""".
+-spec isKindOfNamed(term(), atom(), pid() | undefined) -> boolean() | undecided.
+isKindOfNamed(Receiver, Name, _NamePid) ->
+    isKindOfNamed(Receiver, Name).
+
+-spec kind_of_named_verdict(atom(), atom()) -> boolean() | undecided.
+kind_of_named_verdict(C, Name) ->
     beamtalk_class_derived_cache:fetch(
         {is_kind_of_named, C, Name}, fun() -> decide_kind_of_named(C, Name) end
-    );
-kind_of_named_verdict(false, _C, _Name) ->
-    undecided.
-
-%% `C`'s registered class process is alive. The caller's probe already looked
-%% `Name` up, so for `C =:= Name` its answer stands (BT-4754).
--spec class_alive(atom(), atom(), pid() | undefined) -> boolean().
-class_alive(Name, Name, NamePid) ->
-    is_pid(NamePid);
-class_alive(C, _Name, _NamePid) ->
-    is_pid(beamtalk_class_registry:whereis_class(C)).
+    ).
 
 %% The cached verdict of `isKindOfNamed/2` for an instance of `C`, from the
 %% class table alone (the registry's own walk, so one cache entry answers the
@@ -1177,17 +1145,13 @@ plain_value(_) ->
 %% `objectIsKindOf/2`'s decided answer for an instance of `C`, when `C` runs
 %% `Object>>isKindOf:`; `overridden` (cached: the next class write flushes it) when something on the chain overrides it.
 -spec decide_primitive_is_kind_of(atom(), beamtalk_class_object:t()) ->
-    {cache, {kind_of, boolean(), pid(), pid()} | overridden} | {nocache, undecided}.
+    {cache, {kind_of, boolean()} | overridden} | {nocache, undecided}.
 decide_primitive_is_kind_of(C, Behaviour) ->
     case beamtalk_default_method:owner(C, 'isKindOf:') of
         'Object' -> decide_instance_is_kind_of(C, Behaviour);
         unpublished -> {nocache, undecided};
         _Override -> {cache, overridden}
     end.
-
--spec primitive_kind_of_valid({kind_of, boolean(), pid(), pid()} | overridden) -> boolean().
-primitive_kind_of_valid(overridden) -> true;
-primitive_kind_of_valid(Decided) -> kind_of_pids_alive(Decided).
 
 %% The memoised decision for an instance of class `C` (see the doc above):
 %% the `class C` rows of the table.
@@ -1198,35 +1162,30 @@ instance_is_kind_of(C, Receiver, Behaviour) when
     case
         beamtalk_class_derived_cache:fetch(
             {is_kind_of, C, Behaviour},
-            fun() -> decide_instance_is_kind_of(C, Behaviour) end,
-            fun kind_of_pids_alive/1
+            fun() -> decide_instance_is_kind_of(C, Behaviour) end
         )
     of
-        {kind_of, Answer, _, _} -> Answer;
+        {kind_of, Answer} -> Answer;
         undecided -> is_kind_of_by_send(Receiver, Behaviour)
     end;
 instance_is_kind_of(_C, Receiver, Behaviour) ->
     is_kind_of_by_send(Receiver, Behaviour).
 
-%% Decided (and cacheable) only when `C` is a live registered class and
+%% Decided (and cacheable) only when `C` is a registered class and
 %% `Behaviour` is a canonical class or metaclass object.
 -spec decide_instance_is_kind_of(atom(), beamtalk_class_object:t()) ->
-    {cache, {kind_of, boolean(), pid(), pid()}} | {nocache, undecided}.
+    {cache, {kind_of, boolean()}} | {nocache, undecided}.
 decide_instance_is_kind_of(C, Behaviour) ->
     A = beamtalk_class_object:name(Behaviour),
-    case {beamtalk_primitive:canonical_class(C), beamtalk_primitive:canonical_class(A)} of
-        {{_, CPid}, {_, APid}} ->
+    case beamtalk_class_registry:class_exists(C) andalso beamtalk_class_registry:class_exists(A) of
+        true ->
             Answer =
                 beamtalk_class_object:is_class(Behaviour) andalso
                     beamtalk_class_derived_cache:inherits_from(C, A),
-            {cache, {kind_of, Answer, CPid, APid}};
-        _ ->
+            {cache, {kind_of, Answer}};
+        false ->
             {nocache, undecided}
     end.
-
--spec kind_of_pids_alive({kind_of, boolean(), pid(), pid()}) -> boolean().
-kind_of_pids_alive({kind_of, _, CPid, BPid}) ->
-    is_process_alive(CPid) andalso is_process_alive(BPid).
 
 %% The original `self class includesBehaviour: aClass`.
 -spec is_kind_of_by_send(term(), term()) -> term().
@@ -1268,9 +1227,9 @@ behaviour_side(_) ->
 -spec registered_side(class | meta, beamtalk_class_object:t()) -> {class | meta, atom()} | other.
 registered_side(Side, Object) ->
     Name = beamtalk_class_object:name(Object),
-    case beamtalk_primitive:canonical_class(Name) of
-        {_ClassObj, _Pid} -> {Side, Name};
-        undefined -> other
+    case beamtalk_class_registry:class_exists(Name) of
+        true -> {Side, Name};
+        false -> other
     end.
 
 -doc """
@@ -1296,7 +1255,6 @@ classDoc(Self) ->
 
 -spec named_class_doc(atom()) -> term().
 named_class_doc(ClassName) ->
-    _ = beamtalk_class_registry:ensure_class_for_row(ClassName),
     beamtalk_object_class_read:named_class_doc(ClassName).
 
 -doc """
@@ -1306,11 +1264,10 @@ ADR 0033: Post-hoc setter for class-level doc.
 """.
 -spec classSetDoc(beamtalk_class_object:t(), binary()) -> beamtalk_class_object:t().
 classSetDoc(Self, DocBinary) ->
-    %% An edit, not a read: it acts on the class the name holds now (`current_class_pid/1`)
+    %% An edit, not a read: it acts on the class the name holds now (`current_class/1`)
     %% and does not follow a racing rename (`held_read/2` is for reads, BT-6519).
-    ClassPid = beamtalk_refactor_support:current_class_pid(Self),
-    ok = beamtalk_refactor_support:refuse_in_own_class_process(ClassPid, 'doc:'),
-    ok = documented(Self, beamtalk_class_registrar:set_doc(class_name_of(ClassPid), DocBinary)),
+    ClassName = beamtalk_refactor_support:current_class(Self),
+    ok = documented(Self, beamtalk_class_registrar:set_doc(ClassName, DocBinary)),
     Self.
 
 -doc """
@@ -1321,17 +1278,11 @@ ADR 0033: Post-hoc setter for method-level doc.
 -spec classSetMethodDoc(beamtalk_class_object:t(), atom(), binary()) -> beamtalk_class_object:t().
 classSetMethodDoc(Self, Selector, DocBinary) ->
     %% An edit, not a read, as `classSetDoc/2`.
-    ClassPid = beamtalk_refactor_support:current_class_pid(Self),
-    ok = beamtalk_refactor_support:refuse_in_own_class_process(ClassPid, 'setDocForMethod:to:'),
+    ClassName = beamtalk_refactor_support:current_class(Self),
     ok = documented(
-        Self,
-        beamtalk_class_registrar:set_method_doc(class_name_of(ClassPid), Selector, DocBinary)
+        Self, beamtalk_class_registrar:set_method_doc(ClassName, Selector, DocBinary)
     ),
     Self.
-
--spec class_name_of(pid()) -> atom().
-class_name_of(ClassPid) ->
-    beamtalk_object_class_read:class_name_safe(ClassPid).
 
 %% The class was removed between the look-up and the edit.
 -spec documented(beamtalk_class_object:t(), ok | {error, term()}) -> ok.
@@ -1358,10 +1309,10 @@ A rename racing the read is followed: the read answers for the class under its n
 classDocForMethod(Self, Selector) ->
     %% By name (BT-6479): a class that is gone has no method to document.
     Method = held_by_name(Self, fun(ClassName) ->
-        case beamtalk_class_registry:ensure_class(ClassName) of
-            undefined ->
+        case beamtalk_class_registry:class_exists(ClassName) of
+            false ->
                 nil;
-            _Registered ->
+            true ->
                 case beamtalk_method_resolver:resolve_named(ClassName, Selector) of
                     {ok, Found} -> Found;
                     class_not_found -> nil
@@ -1410,8 +1361,7 @@ remove_class_recorded(Self) ->
 -spec remove_class_recorded(beamtalk_class_object:t(), beamtalk_refactor_support:author()) ->
     non_neg_integer() | undefined.
 remove_class_recorded(Self, Author) ->
-    {ClassName, ClassPid} = beamtalk_refactor_support:current_class(Self),
-    ok = beamtalk_refactor_support:refuse_in_own_class_process(ClassPid, removeFromSystem),
+    ClassName = beamtalk_refactor_support:current_class(Self),
     remove_class_by_name_recorded(ClassName, Author).
 
 -doc """
@@ -1727,7 +1677,6 @@ A rename racing the read is followed: the read answers for the class under its n
 -spec classSourceFile(beamtalk_class_object:t()) -> beamtalk_string:t() | 'nil'.
 classSourceFile(Self) ->
     ModuleName = held_by_name(Self, fun(ClassName) ->
-        _ = beamtalk_class_registry:ensure_class_for_row(ClassName),
         beamtalk_object_class_read:named_module(ClassName)
     end),
     %% BT-4173: the source path is text — answer a String (other
@@ -1749,8 +1698,7 @@ dep on beamtalk_workspace.
 """.
 -spec classReload(beamtalk_class_object:t()) -> beamtalk_class_object:t().
 classReload(Self) ->
-    {ClassName, ClassPid} = beamtalk_refactor_support:current_class(Self),
-    ok = beamtalk_refactor_support:refuse_in_own_class_process(ClassPid, reload),
+    ClassName = beamtalk_refactor_support:current_class(Self),
     ok = beamtalk_refactor_support:require_class_capability(reload, ClassName, <<"reload">>),
     ModuleName = beamtalk_protocol_registry:defining_module(
         ClassName, beamtalk_object_class:module_name_safe(ClassName)
@@ -1836,17 +1784,17 @@ directly — same as `classDoc`/`classIsSealed`-shaped reflection above: the
 registrar publishes it from meta-then-ClassInfo (see `beamtalk_class_facts:new/2`), so this
 answers correctly for a compiled class *and* a `ClassBuilder`-registered dynamic one
 with no `__beamtalk_meta/0` at all. The class is the one the object's name holds now
-(`beamtalk_refactor_support:current_class_pid/1`), so a stale object reads the class that
+(`beamtalk_refactor_support:current_class/1`), so a stale object reads the class that
 took over its name and `class_not_found` is raised when none holds it. A rename racing the
 read is followed: the read answers for the class under its new name (`held_read/2`, BT-6519).
 """.
 -spec classShapeVersion(beamtalk_class_object:t()) -> pos_integer().
 classShapeVersion(Self) ->
     held_read(Self, fun(ClassName) ->
-        case beamtalk_class_registry:ensure_class(ClassName) of
-            undefined ->
+        case beamtalk_class_registry:class_exists(ClassName) of
+            false ->
                 gone;
-            _Registered ->
+            true ->
                 case beamtalk_class_metadata:lookup_flag(ClassName, shape_version) of
                     {ok, _Version} = Found -> Found;
                     not_found -> gone
@@ -2206,17 +2154,11 @@ by_name_or_gone(ClassName, ByName) ->
     end.
 
 %% The selectors of the class named `ClassName`, read by name, or `gone` (`present_or_gone/3`).
-%% The name is made available first (`ensure_available_for_row/1`), which recovers a crashed
-%% class (so a reflection read may restart one). The answer is the row's, whether or not that
-%% reached the class (it answers `undefined` inside the class's own process and during an
-%% in-flight rename, with a row in place; BT-6468). A class at the restart limit is down: the
-%% read raises the restart-limit error (BT-6490). A kill, which restarts the class, is not a
-%% removal and answers as before.
+%% The answer is the row's.
 -spec named_selectors_or_gone(instance_selectors | class_selectors, atom()) ->
     {ok, [atom()]} | gone.
 named_selectors_or_gone(Kind, ClassName) ->
     Gen = beamtalk_class_removal:generation(ClassName),
-    _ = beamtalk_class_registry:ensure_available_for_row(ClassName),
     row_selectors_or_gone(Kind, ClassName, Gen).
 
 %% The receiver's row, read now, as `present_or_gone/3` judges it for a read that began at
@@ -2253,26 +2195,22 @@ present_or_gone(ClassName, Gen, {ok, _} = Row) ->
     end.
 
 %% `held_fact/2` by name, for a caller that answers for a gone class itself: `[]` when there is no
-%% row (`compiled_includes_selector/2`, BT-6468). A class that is down raises the restart-limit
-%% error (BT-6490), deliberately: an edit of a selector of a down class must refuse, not
-%% see `[]`. The held class-object readers raise for a missing row too.
+%% row (`compiled_includes_selector/2`, BT-6468). The held class-object readers raise for a
+%% missing row.
 -spec named_fact_or_empty(instance_selectors | class_selectors, atom()) -> [atom()].
 named_fact_or_empty(Kind, ClassName) ->
-    _ = beamtalk_class_registry:ensure_available_for_row(ClassName),
     beamtalk_object_class_read:named_selectors(Kind, ClassName).
 
 %% The own fields of the class named `ClassName`, read by name like `held_fact/2` (BT-6479);
 %% `[]` when no class holds the name.
 -spec named_fields(atom()) -> [atom()].
 named_fields(ClassName) ->
-    _ = beamtalk_class_registry:ensure_available_for_row(ClassName),
     beamtalk_object_class_read:named_instance_variables(ClassName).
 
 %% The superclass of the class named `ClassName`, read by name like `held_fact/2`;
 %% `none` when no class holds the name (an empty chain).
 -spec named_superclass(atom()) -> atom().
 named_superclass(ClassName) ->
-    _ = beamtalk_class_registry:ensure_available_for_row(ClassName),
     beamtalk_object_class_read:named_superclass(ClassName).
 
 %% Every selector of the class `Self` stands for and its ancestors, read by name at each
@@ -2351,21 +2289,10 @@ meta_for_module(Module) ->
 %% A flattened per-field map of the class named `ClassName` and its ancestors, for the
 %% `classAllField*ByName/1` readers (`collect_meta_map/2`, walked by `walk_hierarchy/3`).
 %% These answer for printing (`beamtalk_object_printer`), reflective field reads
-%% (`beamtalk_reflection`) and shape migration, which degrade for a class they cannot read
-%% rather than fail: a class that is down (restart limit spent, BT-6490) answers `#{}`
-%% here, where the walk raises the restart-limit error. A class nobody holds
-%% answers `#{}` as well. A killed class on the chain
-%% is restarted by the walk, as every walk does.
+%% (`beamtalk_reflection`) and shape migration. A class that is not there answers `#{}`.
 -spec flattened_meta_map(atom(), atom(), fun((atom()) -> map())) -> map().
 flattened_meta_map(ClassName, Key, Fallback) ->
-    case
-        beamtalk_class_restart_limit:catch_down(fun() ->
-            walk_hierarchy(ClassName, collect_meta_map(Key, Fallback), #{})
-        end)
-    of
-        {ok, Map} -> Map;
-        {down, _Error} -> #{}
-    end.
+    walk_hierarchy(ClassName, collect_meta_map(Key, Fallback), #{}).
 
 %% One level of a flattened per-field map walk (`field_types`, `field_has_default`,
 %% `field_kinds`): the level's own map from its `__beamtalk_meta/0` (`Fallback(ClassName)` for
@@ -2482,9 +2409,7 @@ rename_hops(named) -> 0;
 rename_hops(ancestor) -> ?HELD_READ_ATTEMPTS.
 
 %% One step of `walk_hierarchy/3`. The class can lose its row (a removal, a rename) between the
-%% look-up and a read of it: the step then looks it up again, a bounded number of times. A class
-%% that is down (restart limit spent) is not gone: `ensure_available/1` raises the
-%% restart-limit error (BT-6490), for every caller.
+%% look-up and a read of it: the step then looks it up again, a bounded number of times.
 %%
 %% BT-6533: each level is resolved by name (`walk_class/1`). While a rename of the class is
 %% in flight, the class still holds the old name (its row is in place) but no longer has it
@@ -2510,7 +2435,7 @@ rename_hops(ancestor) -> ?HELD_READ_ATTEMPTS.
 ) ->
     {found, {result, Acc | Result}} | {next, {atom(), Acc, ancestor}}.
 walk_step(ClassName, Fun, Acc, Attempts, Hops) ->
-    case walk_finds(ClassName) of
+    case beamtalk_class_registry:class_exists(ClassName) of
         true ->
             try
                 walk_visit(ClassName, Fun, Acc)
@@ -2543,22 +2468,6 @@ walk_visit(ClassName, Fun, Acc) ->
                 none -> {found, {result, NewAcc}};
                 Super -> {next, {Super, NewAcc, ancestor}}
             end
-    end.
-
-%% Whether a walk finds a class under `ClassName` (BT-6533): the name is available
-%% (`ensure_available_for_row/1`, which restarts a killed class and raises for one that is
-%% down), or a class that is being renamed away has unregistered the name and still holds its
-%% row for readers, until the rename drops it (`beamtalk_class_registry:current_name/1`).
--spec walk_finds(atom()) -> boolean().
-walk_finds(ClassName) ->
-    case beamtalk_class_registry:ensure_available_for_row(ClassName) of
-        undefined ->
-            case beamtalk_class_metadata:lookup_owner(ClassName) of
-                {ok, Owner} -> is_process_alive(Owner);
-                not_found -> false
-            end;
-        _Pid ->
-            true
     end.
 
 -doc """

@@ -1256,7 +1256,7 @@ mod tests {
 
     #[test]
     fn optimize_flag_parses_on_build_run_and_test_only() {
-        // BT-6099: opt-in full BEAM optimisation; off unless asked for.
+        // BT-6099: leaves out the checks of a development build; off unless asked for.
         let opt = |args: &[&str]| match Cli::try_parse_from(args).expect("parses").command {
             Some(
                 Command::Build { optimize, .. }

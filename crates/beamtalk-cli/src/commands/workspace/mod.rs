@@ -1384,7 +1384,7 @@ mod tests {
     #[ignore = "integration test — requires Erlang/OTP runtime"]
     #[serial(workspace_integration)]
     fn test_workspace_starts_under_overridden_beamtalk_home_integration() {
-        let env = &beamtalk_cli::env::Env::from_process();
+        let env = &crate::commands::test_support::node_env();
         let home = tempfile::TempDir::new().expect("tempdir");
         let home_paths = BeamtalkPaths::for_root(home.path());
         let paths = &home_paths;
@@ -1471,7 +1471,7 @@ mod tests {
     #[ignore = "integration test — requires Erlang/OTP runtime"]
     #[serial(workspace_integration)]
     fn test_node_start_queries_and_kill_integration() {
-        let env = &beamtalk_cli::env::Env::from_process();
+        let env = &crate::commands::test_support::node_env();
         let home = crate::commands::test_support::TestHome::new();
         let paths = home.paths();
         let (tw, node_info, _guard) = start_test_node(env, paths, "integ_queries");
@@ -1568,7 +1568,7 @@ mod tests {
     #[ignore = "integration test — requires Erlang/OTP runtime"]
     #[serial(workspace_integration)]
     fn test_get_or_start_workspace_lifecycle_integration() {
-        let env = &beamtalk_cli::env::Env::from_process();
+        let env = &crate::commands::test_support::node_env();
         let home = crate::commands::test_support::TestHome::new();
         let paths = home.paths();
         let tw = TestWorkspace::new(paths, "integ_lifecycle");
@@ -1673,7 +1673,7 @@ mod tests {
     fn test_concurrent_get_or_start_workspace_integration() {
         use std::sync::{Arc, Barrier};
         use std::thread;
-        let env = &beamtalk_cli::env::Env::from_process();
+        let env = &crate::commands::test_support::node_env();
         let home = crate::commands::test_support::TestHome::new();
         let paths = home.paths();
 
@@ -1782,7 +1782,7 @@ mod tests {
     #[ignore = "integration test — requires Erlang/OTP runtime"]
     #[serial(workspace_integration)]
     fn test_start_detached_node_ignores_stale_port_file_integration() {
-        let env = &beamtalk_cli::env::Env::from_process();
+        let env = &crate::commands::test_support::node_env();
         let home = crate::commands::test_support::TestHome::new();
         let paths = home.paths();
         let tw = TestWorkspace::new(paths, "integ_stale_port");
@@ -1856,7 +1856,7 @@ mod tests {
     #[ignore = "integration test — requires Erlang/OTP runtime"]
     #[serial(workspace_integration)]
     fn test_start_detached_node_cleans_up_tombstone_integration() {
-        let env = &beamtalk_cli::env::Env::from_process();
+        let env = &crate::commands::test_support::node_env();
         let home = crate::commands::test_support::TestHome::new();
         let paths = home.paths();
         let tw = TestWorkspace::new(paths, "integ_tombstone");
@@ -1920,7 +1920,7 @@ mod tests {
     #[ignore = "integration test — requires Erlang/OTP runtime"]
     #[serial(workspace_integration)]
     fn test_detached_node_cookie_not_visible_in_ps_integration() {
-        let env = &beamtalk_cli::env::Env::from_process();
+        let env = &crate::commands::test_support::node_env();
         let home = crate::commands::test_support::TestHome::new();
         let paths = home.paths();
         let (tw, node_info, _guard) = start_test_node(env, paths, "integ_cookie_ps");
@@ -1936,7 +1936,7 @@ mod tests {
     #[ignore = "integration test — requires Erlang/OTP runtime"]
     #[serial(workspace_integration)]
     fn test_list_workspaces_reports_killed_node_stale_until_pruned_integration() {
-        let env = &beamtalk_cli::env::Env::from_process();
+        let env = &crate::commands::test_support::node_env();
         let home = crate::commands::test_support::TestHome::new();
         let paths = home.paths();
         // BT-5401 (uat J10 "a killed workspace is reported differently from a
@@ -1979,7 +1979,7 @@ mod tests {
     #[ignore = "integration test — requires Erlang/OTP runtime"]
     #[serial(workspace_integration)]
     fn test_create_straight_after_graceful_stop_integration() {
-        let env = &beamtalk_cli::env::Env::from_process();
+        let env = &crate::commands::test_support::node_env();
         let home = crate::commands::test_support::TestHome::new();
         let paths = home.paths();
         // BT-5398 (uat J10 "workspace create works straight after workspace
@@ -2036,18 +2036,7 @@ mod tests {
     #[ignore = "integration test — requires Erlang/OTP runtime"]
     #[serial(workspace_integration)]
     fn test_node_with_output_stuck_in_a_port_exits_by_itself_integration() {
-        // This test evaluates code, so its node needs the compiler. The node runs
-        // outside the checkout and CI runs this binary from an archive, so
-        // neither finds it: name it, one directory above this test binary.
-        let test_exe = std::env::current_exe().unwrap();
-        let compiler_port = beamtalk_cli::compiler_port::compiler_port_in(
-            test_exe.parent().and_then(|deps| deps.parent()).unwrap(),
-        )
-        .expect("beamtalk-compiler-port is built");
-        let env = &beamtalk_cli::env::Env::from_process().with(
-            beamtalk_cli::compiler_port::COMPILER_PORT_BIN_ENV,
-            compiler_port,
-        );
+        let env = &crate::commands::test_support::node_env();
         let home = crate::commands::test_support::TestHome::new();
         let paths = home.paths();
         // BT-6894: a child that does not read its stdin, with output queued
@@ -2098,7 +2087,7 @@ mod tests {
     #[ignore = "integration test — requires Erlang/OTP runtime"]
     #[serial(workspace_integration)]
     fn test_metadata_names_node_when_start_returns_integration() {
-        let env = &beamtalk_cli::env::Env::from_process();
+        let env = &crate::commands::test_support::node_env();
         let home = crate::commands::test_support::TestHome::new();
         let paths = home.paths();
         // BT-5422 (uat J7 "bin/server <workspace-id> attaches straight after
@@ -2171,7 +2160,7 @@ mod tests {
         with_private_epmd_port(|port| {
             // Snapshot the environment *after* the port is set: the node gets
             // its epmd port from this value.
-            let env = &beamtalk_cli::env::Env::from_process();
+            let env = &crate::commands::test_support::node_env();
             let tw = TestWorkspace::new(paths, "integ_epmd_port");
             let project_path = crate::commands::test_support::stable_project_dir();
             let beam_paths = beam_dirs_for_tests();
@@ -2209,7 +2198,7 @@ mod tests {
         // must say the node name is taken, not time out waiting for a PID file.
         with_private_epmd_port(|_port| {
             // Snapshot the environment *after* the port is set (see above).
-            let env = &beamtalk_cli::env::Env::from_process();
+            let env = &crate::commands::test_support::node_env();
             let id = format!("integ_dup_{}", std::process::id());
             let project_path = crate::commands::test_support::stable_project_dir();
             let beam_paths = beam_dirs_for_tests();
@@ -2259,7 +2248,7 @@ mod tests {
     #[ignore = "integration test — requires Erlang/OTP runtime"]
     #[serial(workspace_integration)]
     fn test_stop_workspace_not_running_integration() {
-        let env = &beamtalk_cli::env::Env::from_process();
+        let env = &crate::commands::test_support::node_env();
         let home = crate::commands::test_support::TestHome::new();
         let paths = home.paths();
         let tw = TestWorkspace::new(paths, "integ_stop_notrun");

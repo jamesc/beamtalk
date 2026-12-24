@@ -97,7 +97,14 @@ pub struct CompileContext<'a> {
 /// "Source locations"). See [`CompileContext::provision_sink`].
 #[derive(Debug, Default)]
 pub struct ProvisionSink {
-    collected: Option<std::sync::Mutex<Vec<beamtalk_core::source_analysis::Diagnostic>>>,
+    collected: Option<std::sync::Mutex<Held>>,
+}
+
+#[derive(Debug, Default)]
+struct Held {
+    provisions: Vec<beamtalk_core::source_analysis::Diagnostic>,
+    /// What the analysed files reported in their own text.
+    reported: Vec<beamtalk_core::semantic_analysis::protocol_source::ReportedFinding>,
 }
 
 impl ProvisionSink {
@@ -105,14 +112,16 @@ impl ProvisionSink {
     #[must_use]
     pub fn collecting() -> Self {
         Self {
-            collected: Some(std::sync::Mutex::new(Vec::new())),
+            collected: Some(std::sync::Mutex::new(Held::default())),
         }
     }
 
-    /// Reports the provision-tagged diagnostics among `diagnostics`: held
-    /// until [`Self::flush`] when collecting, printed now otherwise.
+    /// Reports the provision-tagged diagnostics among `diagnostics`, those of
+    /// the file at `path`: held until [`Self::flush`] when collecting, printed
+    /// now otherwise.
     pub fn report(
         &self,
+        path: &str,
         diagnostics: &[beamtalk_core::source_analysis::Diagnostic],
         protocol_sources: &beamtalk_core::semantic_analysis::ProtocolSourceMap,
         options: &beamtalk_core::CompilerOptions,
@@ -122,36 +131,56 @@ impl ProvisionSink {
             .filter(|d| d.provision.is_some())
             .cloned();
         if let Some(collected) = &self.collected {
-            collected
+            let mut held = collected
                 .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner)
-                .extend(tagged);
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            held.provisions.extend(tagged);
+            held.reported.extend(
+                beamtalk_core::semantic_analysis::protocol_source::ReportedFinding::of_file(
+                    path,
+                    diagnostics,
+                ),
+            );
         } else {
             crate::diagnostic::print_provision_diagnostics(tagged, protocol_sources, options);
         }
     }
 
+    fn take(&self) -> Held {
+        self.collected
+            .as_ref()
+            .map_or_else(Held::default, |collected| {
+                std::mem::take(
+                    &mut *collected
+                        .lock()
+                        .unwrap_or_else(std::sync::PoisonError::into_inner),
+                )
+            })
+    }
+
     /// Takes everything collected so far, leaving the sink empty (always
     /// empty for a non-collecting sink).
+    #[cfg(test)]
     pub(crate) fn drain(&self) -> Vec<beamtalk_core::source_analysis::Diagnostic> {
-        self.collected.as_ref().map_or_else(Vec::new, |collected| {
-            std::mem::take(
-                &mut *collected
-                    .lock()
-                    .unwrap_or_else(std::sync::PoisonError::into_inner),
-            )
-        })
+        self.take().provisions
     }
 
     /// Prints everything collected so far (merged across users) and empties
-    /// the sink. A no-op for a non-collecting sink.
+    /// the sink. A no-op for a non-collecting sink. Returns what it left out
+    /// because the protocol's own file already reported it.
     pub fn flush(
         &self,
         protocol_sources: &beamtalk_core::semantic_analysis::ProtocolSourceMap,
         options: &beamtalk_core::CompilerOptions,
-    ) {
-        let taken = self.drain();
-        crate::diagnostic::print_provision_diagnostics(taken, protocol_sources, options);
+    ) -> Vec<beamtalk_core::source_analysis::Diagnostic> {
+        let mut held = self.take();
+        let repeated = beamtalk_core::semantic_analysis::protocol_source::take_reported_provisions(
+            &mut held.provisions,
+            &held.reported,
+            protocol_sources,
+        );
+        crate::diagnostic::print_provision_diagnostics(held.provisions, protocol_sources, options);
+        repeated
     }
 }
 
@@ -497,6 +526,7 @@ pub(crate) fn analyse_source_with_bindings(
             options,
         );
         ctx.provision_sink.report(
+            source_path.as_str(),
             &diagnostics,
             ctx.hierarchy.package.protocol_sources(),
             options,

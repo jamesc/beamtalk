@@ -622,7 +622,7 @@ defmodule BtAttachWeb.NextLive do
       The work is done in Erlang. The old screen shows that code.
     </p>
     <.trouble :if={@method.error}>{@method.error}</.trouble>
-    <p :if={@note && !@editing} class="amber" role="status">{@note}</p>
+    <p :if={@note && !@editing} class="amber lines" role="status">{@note}</p>
     <.structure_form :if={@form} form={@form} error={Structure.error(@structure_error, :form)} />
     <.trouble :if={why = Structure.error(@structure_error, :method)}>{why}</.trouble>
     <div :if={@owner and @method.source != nil and !@editing and !@form} class="line">

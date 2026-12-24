@@ -228,22 +228,23 @@ change_running(ClassName, Change, Attempts) ->
     end.
 
 -doc "Create a new instance of this class.".
--spec new(pid()) -> {ok, term()} | {error, term()}.
-new(ClassPid) ->
-    new(ClassPid, []).
+-spec new(beamtalk_object_class_read:class_ref()) -> {ok, term()} | {error, term()}.
+new(Class) ->
+    new(Class, []).
 
 -doc """
 Create a new instance with initialization arguments, in the class's constructor owner or in
 the calling process (`beamtalk_class_dispatch_caller:construct/5`), and answer the reply.
 """.
--spec new(pid(), list()) -> {ok, term()} | {error, term()}.
-new(ClassPid, Args) ->
+-spec new(beamtalk_object_class_read:class_ref(), list()) -> {ok, term()} | {error, term()}.
+new(Class, Args) ->
     Selector =
         case Args of
             [] -> 'new';
             _ -> 'new:'
         end,
-    beamtalk_class_dispatch_caller:construct(ClassPid, instantiate, Selector, Args, default).
+    ClassName = beamtalk_object_class_read:class_name_safe(Class),
+    beamtalk_class_dispatch_caller:construct(ClassName, instantiate, Selector, Args, default).
 
 -doc "Get the class's own instance-method selectors, from its row (BT-6240).".
 -spec methods(beamtalk_object_class_read:class_ref()) -> [selector()].
@@ -547,9 +548,8 @@ The selector is dropped from the class, so dispatch falls through to an
 inherited method or DNU. Answers `absent` when `Selector` has no runtime fun on
 this class.
 """.
--spec remove_class_method(pid(), selector()) -> removed | absent.
-remove_class_method(ClassPid, Selector) ->
-    ClassName = beamtalk_object_class_read:class_name_safe(ClassPid),
+-spec remove_class_method(class_name(), selector()) -> removed | absent.
+remove_class_method(ClassName, Selector) ->
     case beamtalk_class_registrar:remove_class_method(ClassName, Selector) of
         {error, Reason} ->
             beamtalk_error:raise(beamtalk_class_registrar:request_error(ClassName, Reason));

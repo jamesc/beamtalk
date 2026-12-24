@@ -453,16 +453,14 @@ compiled_class_test_() ->
 renamed(Class, Rename) ->
     New = beamtalk_test_unique:atom("Bt6709Renamed"),
     {Owner, Table} = new(Class, fun() -> {self(), ets:new(bt6709, [public])} end),
-    Held = beamtalk_class_registry:whereis_class(Class),
     _ = Rename(New),
     try
         ?assertEqual({ok, Owner}, beamtalk_constructor_owner:lookup(New)),
         ?assertEqual(not_found, beamtalk_constructor_owner:lookup(Class)),
         ?assertEqual({Owner, New}, new(New, fun() -> {self(), owned_name(New)} end)),
-        %% A class object taken before the rename follows it.
-        ?assertEqual(Owner, beamtalk_class_dispatch:class_send(Held, 'new:', [fun self/0])),
+        ?assertBtError(class_not_found, new(Class, fun self/0)),
         #{classes := Classes} = beamtalk_constructor_owner:stats(),
-        ?assertEqual(3, maps:get(New, Classes)),
+        ?assertEqual(2, maps:get(New, Classes)),
         ?assertNot(maps:is_key(Class, Classes))
     after
         ok = remove(New)
@@ -557,10 +555,9 @@ moved_while_loading(Class, Owner) ->
     ?assertEqual({ok, New}, beamtalk_class_metadata:lookup_module(Class)),
     %% One that waits in the caller, and one that is already in the owner.
     Sender = run(fun() -> send(Class, 'new:', [tag]) end),
-    ClassPid = beamtalk_class_registry:whereis_class(Class),
     InOwner = run(fun() ->
         beamtalk_constructor_owner:construct(
-            Owner, instantiate, ClassPid, {'new:', [tag]}, 4000
+            Owner, instantiate, {'new:', [tag]}, 4000
         )
     end),
     [
