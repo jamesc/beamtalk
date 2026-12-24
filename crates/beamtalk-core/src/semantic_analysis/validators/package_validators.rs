@@ -480,6 +480,27 @@ mod tests {
         assert_eq!(errors("json@Unheard subclass: Foo\n  bar => 1"), [""; 0]);
     }
 
+    /// Without a package set the run-time check reports `json@Object`, so no
+    /// other check may report it first as if it were the stdlib's `Object`.
+    #[test]
+    fn a_class_of_another_package_is_not_judged_as_the_one_of_that_name() {
+        let errors = |src: &str| {
+            crate::semantic_analysis::analyse(&parse_bt(src))
+                .diagnostics
+                .iter()
+                .filter(|d| d.severity == Severity::Error)
+                .map(|d| d.message.to_string())
+                .collect::<Vec<_>>()
+        };
+        for class in ["Object", "Integer", "Collection"] {
+            for prefix in ["", "stdlib@"] {
+                let send = format!("{prefix}{class} new");
+                assert_eq!(errors(&send).len(), 1, "for {send:?}");
+            }
+            assert_eq!(errors(&format!("json@{class} new")), [""; 0]);
+        }
+    }
+
     #[test]
     fn the_hint_names_the_package_the_class_is_from() {
         let mut diags = Vec::new();
