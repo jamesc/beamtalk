@@ -34,6 +34,23 @@ a_child_that_reads_gets_all_of_it_test() ->
         ?assertEqual({queue_size, 0}, erlang:port_info(Port, queue_size))
     end).
 
+%% Whichever port comes first, a child that reads gets all of it.
+a_slow_child_beside_a_stuck_one_gets_all_of_it_test_() ->
+    Stuck = "read line; exec sleep 60",
+    Slow = "while [ \"$(head -c 60000 | wc -c)\" -gt 0 ]; do sleep 0.1; done",
+    Check = fun(SlowPort) ->
+        ?assertEqual(stuck, beamtalk_node_halt:await_children(500)),
+        ?assertEqual({queue_size, 0}, erlang:port_info(SlowPort, queue_size))
+    end,
+    [
+        {"stuck first", fun() ->
+            with_child(Stuck, fun(_) -> with_child(Slow, Check) end)
+        end},
+        {"slow first", fun() ->
+            with_child(Slow, fun(Port) -> with_child(Stuck, fun(_) -> Check(Port) end) end)
+        end}
+    ].
+
 with_child(Script, Fun) ->
     case os:type() of
         {win32, _} -> ok;

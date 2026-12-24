@@ -161,7 +161,25 @@ stop(_State) ->
     %%
     %% BT-6929: the program's applications have stopped, so what they wrote is
     %% queued; `init` halts after this and would wait for a stuck child for ever.
-    case beamtalk_script_harness:stop_requested() of
+    case stop_status() of
         {ok, Code} -> beamtalk_node_halt:halt_if_stuck(Code);
         none -> ok
+    end.
+
+%% The status a stopping node ends with, if nothing else limits the wait for a child.
+%% `beamtalk run` and escripts have no such limit, so a stop that the program did not
+%% ask for (SIGTERM) counts too: OTP ends it with 0. A workspace node or a release has
+%% `+zhft`, which reports what was lost with status 255.
+-spec stop_status() -> {ok, 0..255} | none.
+stop_status() ->
+    case {beamtalk_script_harness:stop_requested(), beamtalk_capability:recorded()} of
+        {{ok, Code}, _} ->
+            {ok, Code};
+        {none, {ok, #{mode := run, node_owning := true}}} ->
+            case init:get_status() of
+                {stopping, _} -> {ok, 0};
+                _ -> none
+            end;
+        {none, _} ->
+            none
     end.

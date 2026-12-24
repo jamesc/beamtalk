@@ -47,7 +47,7 @@ halt_if_stuck(Code) ->
         drained ->
             ok;
         stuck ->
-            await_others(Pending),
+            _ = await_others(Pending),
             erlang:halt(Code, [{flush, false}])
     end.
 
@@ -91,43 +91,43 @@ is_child(Port) ->
         _ -> false
     end.
 
-%% The children are waited for one after the other, so several stuck ones would
-%% add up; the first one settles it.
 -spec await_children(#{port() => non_neg_integer()}, non_neg_integer()) -> drained | stuck.
 await_children(Pending, Timeout) ->
-    Children = [Child || {Port, _} = Child <- maps:to_list(Pending), is_child(Port)],
-    case lists:all(fun({Port, Given}) -> await(Port, Given, Timeout) end, Children) of
-        true -> drained;
-        false -> stuck
-    end.
+    await(maps:filter(fun(Port, _Given) -> is_child(Port) end, Pending), Timeout).
 
--spec await_others(#{port() => non_neg_integer()}) -> ok.
+-spec await_others(#{port() => non_neg_integer()}) -> drained | stuck.
 await_others(Pending) ->
-    lists:foreach(
-        fun({Port, Given}) -> is_child(Port) orelse await(Port, Given, infinity) end,
-        maps:to_list(Pending)
-    ).
+    await(maps:filter(fun(Port, _Given) -> not is_child(Port) end, Pending), infinity).
 
-%% Whether the port wrote what it had been given, unless it wrote nothing for `Timeout`.
--spec await(port(), non_neg_integer(), timeout()) -> boolean().
-await(Port, Given, Timeout) ->
-    await(Port, Given, Timeout, written(Port), erlang:monotonic_time(millisecond)).
-
-await(Port, Given, Timeout, Before, Since) ->
+%% Wait until each port wrote what it had been given, or wrote nothing for `Timeout`.
+%% All are watched together, each with its own time: several stuck ones do not add up,
+%% and none cuts off another that is still being read.
+-spec await(#{port() => non_neg_integer()}, timeout()) -> drained | stuck.
+await(Pending, Timeout) ->
     Now = erlang:monotonic_time(millisecond),
+    Waiting = [{Port, Given, written(Port), Now} || {Port, Given} <- maps:to_list(Pending)],
+    await(Waiting, Timeout, drained).
+
+await([], _Timeout, Answer) ->
+    Answer;
+await(Waiting, Timeout, Answer) ->
+    receive
+    after ?POLL_MS -> ok
+    end,
+    Now = erlang:monotonic_time(millisecond),
+    Checked = [check(Port, Timeout, Now) || Port <- Waiting],
+    NewAnswer =
+        case lists:member(stuck, Checked) of
+            true -> stuck;
+            false -> Answer
+        end,
+    await([Port || Port <- Checked, is_tuple(Port)], Timeout, NewAnswer).
+
+%% The port with its latest progress, unless waiting for it is over.
+check({Port, Given, Before, Since}, Timeout, Now) ->
     case written(Port) of
-        Written when Written =:= all; Written >= Given ->
-            true;
-        Before when is_integer(Timeout), Now - Since >= Timeout ->
-            false;
-        Written ->
-            receive
-            after ?POLL_MS -> ok
-            end,
-            Progress =
-                case Written of
-                    Before -> Since;
-                    _ -> Now
-                end,
-            await(Port, Given, Timeout, Written, Progress)
+        Written when Written =:= all; Written >= Given -> drained;
+        Before when is_integer(Timeout), Now - Since >= Timeout -> stuck;
+        Before -> {Port, Given, Before, Since};
+        Written -> {Port, Given, Written, Now}
     end.

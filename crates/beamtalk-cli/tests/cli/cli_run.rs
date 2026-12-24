@@ -1691,7 +1691,10 @@ fn run_ends_although_a_child_does_not_read_bt_6929() {
         "%% Copyright 2026 James Casey\n\
          %% SPDX-License-Identifier: Apache-2.0\n\
          -module(stuck_child).\n\
-         -export([start/0]).\n\
+         -export([start/0, terminate/0]).\n\
+         terminate() ->\n\
+         \x20   os:cmd(\"kill -TERM \" ++ os:getpid()),\n\
+         \x20   receive after infinity -> ok end.\n\
          start() ->\n\
          \x20   Self = self(),\n\
          \x20   spawn(fun() ->\n\
@@ -1713,6 +1716,7 @@ fn run_ends_although_a_child_does_not_read_bt_6929() {
          \x20\x20class child => Console printLine: (Erlang stuck_child) start printString\n\
          \x20\x20class returns => self child\n\
          \x20\x20class exits => self child. Program exit: 3\n\
+         \x20\x20class terminated => self child. Erlang stuck_child terminate\n\
          \x20\x20class halts =>\n\
          \x20\x20\x20\x20self child\n\
          \x20\x20\x20\x20line := \"0123456789\" repeat: 1000\n\
@@ -1727,17 +1731,21 @@ fn run_ends_although_a_child_does_not_read_bt_6929() {
 
     // At once, since each waits five seconds for its child. The last one's output is
     // read only after the others have ended.
-    let runs = [("returns", 0, 0), ("exits", 3, 0), ("halts", 4, 10_000_000)].map(
-        |(selector, status, printed)| {
-            let run = cli_common::beamtalk_run_std()
-                .current_dir(project.path())
-                .args(["Stuck", selector])
-                .stdout(std::process::Stdio::piped())
-                .spawn()
-                .expect("start");
-            (selector, status, printed, run)
-        },
-    );
+    let runs = [
+        ("returns", 0, 0),
+        ("exits", 3, 0),
+        ("terminated", 0, 0),
+        ("halts", 4, 10_000_000),
+    ]
+    .map(|(selector, status, printed)| {
+        let run = cli_common::beamtalk_run_std()
+            .current_dir(project.path())
+            .args(["Stuck", selector])
+            .stdout(std::process::Stdio::piped())
+            .spawn()
+            .expect("start");
+        (selector, status, printed, run)
+    });
     for (selector, status, printed, mut run) in runs {
         let mut output = Vec::new();
         let mut stdout = run.stdout.take().expect("stdout");
