@@ -739,7 +739,34 @@ before_trials(_Trials, Before) -> Before.
 %% The state of a method before the edit `Entry` records.
 -spec method_before(entry()) ->
     {ok, binary(), entry()} | {remove, entry()} | {error, no_prev_source}.
-method_before(#entry{prev_source_ref = undefined} = Entry) ->
+method_before(#entry{intent = ephemeral, selector = <<_/binary>>} = Trial) ->
+    %% What a trial recorded is the file's text when it was made. A flush leaves the
+    %% trial and writes what was saved under it, so the file says what is saved now.
+    case pending_rename_before(Trial) =:= undefined andalso method_in_file(Trial) of
+        {ok, Body} -> {ok, Body, Trial};
+        absent -> {remove, Trial};
+        _ -> recorded_before(Trial)
+    end;
+method_before(Entry) ->
+    recorded_before(Entry).
+
+%% The method of `Entry` in the file that its class has now.
+-spec method_in_file(entry()) -> {ok, binary()} | absent | unknown.
+method_in_file(#entry{class = Class, selector = Selector} = Entry) ->
+    maybe
+        File = <<_/binary>> ?= beamtalk_repl_loader_changelog_entries:class_source_file(Class),
+        {ok, Source} ?= current_source(File),
+        {ok, _Span, Body} ?=
+            beamtalk_compiler:resolve_method_span(Source, Class, Selector, entry_side(Entry)),
+        {ok, Body}
+    else
+        {error, selector_not_found, _} -> absent;
+        _ -> unknown
+    end.
+
+-spec recorded_before(entry()) ->
+    {ok, binary(), entry()} | {remove, entry()} | {error, no_prev_source}.
+recorded_before(#entry{prev_source_ref = undefined} = Entry) ->
     %% No recorded prior body. Either the method existed on disk before
     %% the patch (a modify, whose unflushed disk body IS its pre-patch
     %% body — resilience for entries predating source attribution), or it
@@ -747,7 +774,7 @@ method_before(#entry{prev_source_ref = undefined} = Entry) ->
     %% → revert = removal). recover_prev_from_disk/1 tells them
     %% apart.
     recover_prev_from_disk(Entry);
-method_before(Entry) ->
+recorded_before(Entry) ->
     case read_prev_source_body(Entry) of
         {ok, Body} -> {ok, Body, Entry};
         {error, _} -> recover_prev_from_disk(Entry)
