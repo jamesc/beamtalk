@@ -136,6 +136,46 @@ RdcG renameTo: #RdcF
 RdcG superclass
 // => RdcE
 
+// === A source that still has the old name of a renamed superclass ===
+
+Value subclass: RdcV  field: n = 1. a => #a
+// => _
+
+RdcV renameTo: #RdcW
+// => RdcW
+
+RdcV subclass: RdcVSub  field: m = 2. sum => self.n + self.m. a => super a
+// => _
+
+RdcVSub superclass
+// => RdcW
+
+RdcVSub new sum
+// => 3
+
+RdcVSub new a
+// => #a
+
+// === ClassBuilder redefines a class that others are two levels below ===
+
+RdcVSub subclass: RdcVLow  field: k = 3. low => self.k. b => #b
+// => _
+
+Object classBuilder name: #RdcW; superclass: Value; fields: #{#n => 5}; register
+// => RdcW
+
+RdcVLow removeSelector: #b
+// => _
+
+RdcVLow new low
+// => 3
+
+RdcVSub subclass: RdcVNew  field: k = 4. sum => super sum + self.k
+// => _
+
+RdcVNew new sum
+// => 11
+
 // === A running actor gains a field of a ClassBuilder superclass with its default ===
 
 Object classBuilder name: #RdcMid; superclass: Actor; fields: #{#fa => 5}; register
@@ -156,7 +196,7 @@ rdcY a
 RdcLow spawn a
 // => 5
 
-#(RdcLow, RdcMid, RdcG, RdcE, RdcC, RdcB, RdcD, RdcNew) do: [:c | c removeFromSystem]
+#(RdcVNew, RdcVLow, RdcVSub, RdcW, RdcLow, RdcMid, RdcG, RdcE, RdcC, RdcB, RdcD, RdcNew) do: [:c | c removeFromSystem]
 // => _
 
 Workspace changes clear

@@ -68,6 +68,7 @@ Extracted from `beamtalk_object_class` for single-responsibility.
     rename_in_flight/1,
     record_rename/2,
     current_name/1,
+    renamed_names/0,
     forget_renames_from/1,
     forget_renames_to_gone/0,
     meta_backing_module/1,
@@ -906,6 +907,23 @@ follow_rename(Name, Held, Depth) ->
                 _ -> not_found
             end
     end.
+
+-doc """
+The old names of renamed classes that no class has now, each with the class it stands for
+(`current_name/1`).
+""".
+-spec renamed_names() -> [{class_name(), class_name()}].
+renamed_names() ->
+    Old =
+        try
+            ets:select(beamtalk_class_renames, [{{'$1', '_', '_'}, [], ['$1']}])
+        catch
+            error:badarg -> []
+        end,
+    [
+        {Name, Current}
+     || Name <- Old, {ok, Current} <- [current_name(Name)], Current =/= Name
+    ].
 
 -spec rename_target(class_name()) -> {ok, class_name()} | not_found.
 rename_target(Name) ->
