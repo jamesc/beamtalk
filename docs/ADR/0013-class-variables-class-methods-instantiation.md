@@ -3,6 +3,8 @@
 ## Status
 Implemented (2026-02-15)
 
+> **To be amended by [ADR 0170](0170-constructors-by-ordinary-look-up.md) (Accepted 2026-12-24, not built yet), §3 instantiation protocol.** A send of `new` or `new:` will be found by the ordinary class-side look-up on every route. What the sends answer does not change.
+
 > **Amended by [ADR 0153](0153-remove-class-variables.md) (2026-11-25), §1 class variables.** `classState:`, class-variable storage and class-side `self.x` are removed. A class has no state of its own; the class-side methods and the instantiation protocol of this ADR are unchanged.
 
 > **Amended by [ADR 0142](0142-class-process-owns-only-class-state.md) (2026-10-30), §4 dynamic class dispatch.** The "future optimization" of §4 is now the general rule, and is no longer limited to ADR 0129's `class sealed` methods of sealed classes. A class method runs in the caller, through a static or a dynamic send, unless the class or any ancestor declares class variables, the selector is process-bound (`new`, `new:`, `spawn`, `spawnWith:`, `startLink`, `startLink:`, the `Supervisor` and `TestCase` run selectors), or a class-side extension or runtime fun shadows the receiving class's own methods. Static sends compile to a guarded direct call, dynamic sends resolve the defining module through a memo (`{class_method_owner, ClassPid, Selector}`), and both pass the real class reference as `ClassSelf`. The `direct_class_methods` meta table and the `nil` `ClassSelf` are gone. Class variables still live in the class process (§1 as amended by ADR 0130), and a class that declares them keeps its gen_server path.
