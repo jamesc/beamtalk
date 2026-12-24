@@ -108,14 +108,13 @@ impl<'a> FixtureCompiler<'a> {
 }
 
 impl FixtureCompiler<'_> {
-    /// Compile `source_path` to `{output_dir}/{module_name}.core` (no BEAM step,
-    /// so callers can batch several files into one `erlc` start-up).
-    pub(crate) fn generate_core_file(
+    /// What `source_path` is compiled with: the options of its scope, and the
+    /// context they are applied in. Both are the same for every file of one
+    /// package.
+    pub(crate) fn compile_inputs(
         &self,
         source_path: &Utf8Path,
-        module_name: &str,
-    ) -> Result<Utf8PathBuf> {
-        let core_file = self.output_dir.join(format!("{module_name}.core"));
+    ) -> (beamtalk_core::CompilerOptions, CompileContext<'static>) {
         let (options, hierarchy) = match &self.scope {
             FixtureScope::Package {
                 hierarchy,
@@ -186,6 +185,18 @@ impl FixtureCompiler<'_> {
             native_type_registry: self.native_type_registry.cloned(),
             ..CompileContext::default()
         };
+        (options, ctx)
+    }
+
+    /// Compile `source_path` to `{output_dir}/{module_name}.core` (no BEAM step,
+    /// so callers can batch several files into one `erlc` start-up).
+    pub(crate) fn generate_core_file(
+        &self,
+        source_path: &Utf8Path,
+        module_name: &str,
+    ) -> Result<Utf8PathBuf> {
+        let core_file = self.output_dir.join(format!("{module_name}.core"));
+        let (options, ctx) = self.compile_inputs(source_path);
         // The shared compile loop, with this one file as its only unit.
         let unit = (
             source_path.to_path_buf(),

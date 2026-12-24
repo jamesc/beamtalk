@@ -45,7 +45,7 @@ What remains, in priority order, verified against the code on `main` at the time
 4. **[BT-3823](https://linear.app/beamtalk/issue/BT-3823)** (Done, [#4346](https://github.com/jamesc/beamtalk/pull/4346)): REPL conditional arms, `on:do:`/`ensure:` blocks, `Result tryDo:` blocks and evaluated block literals are producer frames (the o7/o8 REPL pins flipped). Still open from it: a construct inside a REPL loop or fold body ([BT-3876](https://linear.app/beamtalk/issue/BT-3876)), `match:` arms as producers ([BT-3875](https://linear.app/beamtalk/issue/BT-3875); a `match:` arm write is the value-position compile error of [BT-3864](https://linear.app/beamtalk/issue/BT-3864)), and a block literal sent a `value` selector of another arity at the REPL root ([BT-3881](https://linear.app/beamtalk/issue/BT-3881)).
 5. **[BT-3753](https://linear.app/beamtalk/issue/BT-3753)** (Done, [#4232](https://github.com/jamesc/beamtalk/pull/4232)): added the statement-position rows to the Phase 0 check; the `DENY_SET` rows it introduced are retired with item 1, not separately.
 6. **Plain-closure case ([BT-3813](https://linear.app/beamtalk/issue/BT-3813))** (Done): `^xs do: [...]` inside a plain closure in a class or value-type method is accepted — codegen lowers the `^` value through the producer with the `Discard` tail; an actor method keeps the error except for conditionals. The arm and handler cases were done earlier.
-7. **[BT-3824](https://linear.app/beamtalk/issue/BT-3824)** (done): `Dictionary` defines `at:ifPresent:`/`at:ifPresent:ifAbsent:`, and their handlers are producers like `at:ifAbsent:` (the present handler's parameter is bound to the found value). `at:ifAbsentPut:` and `removeKey:ifAbsent:` stay §6 errors permanently by decision, since an immutable `Dictionary` has no such behaviour. The three `Dictionary` lookups are producers only for `Dictionary` receivers (inline behind a runtime guard; other receivers raise a structured `type_error`, and a receiver statically known not to be a `Dictionary` is a compile error).
+7. **[BT-3824](https://linear.app/beamtalk/issue/BT-3824)** (done): `Dictionary` defines `at:ifPresent:`/`at:ifPresent:ifAbsent:`, and their handlers are producers like `at:ifAbsent:` (the present handler's parameter is bound to the found value). `at:ifAbsentPut:` and `removeKey:ifAbsent:` stay §6 errors permanently by decision, since an immutable `Dictionary` has no such behaviour. The three `Dictionary` lookups are producers only for `Dictionary` receivers (inline behind a runtime guard; other receivers raise a structured error, and a receiver statically known not to be a `Dictionary` is a compile error).
 8. **[BT-3835](https://linear.app/beamtalk/issue/BT-3835)** (Done): a conditional producer's `LocalRebind` in a `StateAcc` fold frame emitted a redundant identity `MapPut`. A `MapPut` cell whose read goes through the frame's own current map is now lowered to `RebindLowering::MapHeld` (the value is bound, the map takes no version step), checked by `HeldRebindNotIdentity` (BT-3857).
 9. **[BT-3834](https://linear.app/beamtalk/issue/BT-3834)** (Done): a counted loop whose body holds a non-producer conditional with a nested loop writing an arm-local panicked the debug verifier with `StateAccLoopWithoutLocals`. A loop or fold that carries nothing now lowers as a plain loop (§2, BT-3834 amendment).
 10. **[BT-3842](https://linear.app/beamtalk/issue/BT-3842)**: Phase 5a review nits (a shared block-scope helper for `arms_lower_as_producer` and `OuterWriteWalker`; a non-`Result` `tryDo:` falls through to a generic internal error).
@@ -272,7 +272,7 @@ condition is a runtime receiver guard
 (`beamtalk_map:lookup_for_threading/3`) and whose arm is the handler (a
 `BranchArm` frame): a `Dictionary` (an untagged map) answers `{ok, Value}` or
 `error`, and any other receiver, including a value-type instance (also a map,
-but tagged), raises a structured `type_error` when the handler writes an outer
+but tagged), raises a structured error when the handler writes an outer
 local, instead of dropping the write. The guard is for receivers whose class is
 not known: a receiver statically known NOT to be a `Dictionary` (`self` or
 `super` outside a `Dictionary`, a class object, an inferred type that is a
@@ -319,7 +319,7 @@ permanent §6 `Tier2BlockNoReturnChannel` error for a receiver known not to be a
 `Dictionary`, whether the block writes an outer local or object state, and an
 unknown receiver goes through the runtime guard
 `beamtalk_map:pairs_for_threading/2` (untagged map only, else a structured
-`type_error`); a map literal needs neither.
+error); a map literal needs neither.
 
 Its result is:
 

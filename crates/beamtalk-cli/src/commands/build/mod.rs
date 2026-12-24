@@ -53,13 +53,14 @@ mod surface_key;
 // `test.rs`, `lint.rs`, `fmt.rs`, `type_coverage.rs`, `beam_compiler.rs`, and
 // `deps/path.rs` keep working unchanged.
 pub(crate) use changes::{
-    BuildGraphEdges, clean_stale_artifacts, clean_stale_bt_artifacts, detect_changes,
+    BuildGraphEdges, ChangeDetectionResult, clean_stale_artifacts, clean_stale_bt_artifacts,
+    detect_changes,
 };
 pub(crate) use class_index::{
-    CachedAst, FileIndex, Pass1Index, build_class_index, build_class_module_index,
-    collect_all_alias_infos, collect_all_class_infos, collect_sibling_src_alias_infos,
-    flatten_package_class_infos, reject_dependency_class_clashes, reject_test_class_clashes,
-    scan_source_file,
+    CachedAst, FileIndex, Pass1Index, SurfaceInputs, analysis_surface, build_class_index,
+    build_class_module_index, collect_all_alias_infos, collect_all_class_infos,
+    collect_sibling_src_alias_infos, flatten_package_class_infos, reject_dependency_class_clashes,
+    reject_test_class_clashes, scan_source_file,
 };
 pub(crate) use dependencies::build_dependencies;
 pub(crate) use environment::{
@@ -517,43 +518,84 @@ fn execute_build_passes(
 
     // Collect ALL module names for .app generation (both changed and unchanged),
     // but only compile changed files.
-    let pass2 = Pass2Files {
-        pairs: &file_module_pairs,
-        changed_set: changes
-            .changed_files
-            .iter()
-            .map(Utf8PathBuf::as_path)
-            .collect(),
-        options,
-        compile_ctx: &compile_ctx,
-        edges: &edges,
-        // An unchanged file's diagnostics from its last actual compile, so they
-        // can be replayed instead of silently vanishing the moment the file
-        // stops being recompiled.
-        previous_diagnostics: crate::commands::build_cache::load_diagnostics_cache(
-            &build_env.build_dir,
-        ),
-    };
-    let mut compiled = pass2.run(
+    let (module_names, diagnostic_summary) = compile_changes(
+        &IncrementalCompile {
+            what: "files",
+            output_dir: &build_env.build_dir,
+            pairs: &file_module_pairs,
+            options,
+            compile_ctx: &compile_ctx,
+            edges: &edges,
+        },
+        &mut changes,
         &mut cached_asts,
-        &mut changes.source_hashes,
         stub_diagnostics,
     )?;
 
-    compile_ctx
-        .provision_sink
-        .flush(compile_ctx.hierarchy.package.protocol_sources(), options);
-
-    let diagnostic_summary = finish_pass2(build_env, &mut compiled, &changes, &file_module_pairs)?;
-
     Ok(BuildPassesResult {
-        module_names: compiled.module_names,
+        module_names,
         file_module_pairs,
         hierarchy: compile_ctx.hierarchy,
         own_class_infos: index.own_class_infos,
         native_result,
         diagnostic_summary,
     })
+}
+
+/// A set of source files to bring up to date in one output directory.
+pub(crate) struct IncrementalCompile<'a, 'c> {
+    /// What the files are, for the progress line ("files", "fixtures").
+    pub(crate) what: &'a str,
+    /// Where the `.beam` files and the sidecars that describe them live.
+    pub(crate) output_dir: &'a Utf8Path,
+    /// Every file, changed or not.
+    pub(crate) pairs: &'a [SourceUnit],
+    pub(crate) options: &'a beamtalk_core::CompilerOptions,
+    pub(crate) compile_ctx: &'a CompileContext<'c>,
+    pub(crate) edges: &'a BuildGraphEdges,
+}
+
+/// Compile what [`detect_changes`] found changed among `work.pairs` to
+/// `.beam`, replay the cached diagnostics of the rest, and record in the
+/// sidecars of `work.output_dir` what the next [`detect_changes`] compares
+/// with. `beamtalk build` compiles a package's sources through it and
+/// `beamtalk test` the fixtures.
+///
+/// Returns the module of every file, compiled or not, and the summary of all
+/// their diagnostics, which `seed_diagnostics` start.
+pub(crate) fn compile_changes(
+    work: &IncrementalCompile<'_, '_>,
+    changes: &mut ChangeDetectionResult,
+    cached_asts: &mut HashMap<Utf8PathBuf, CachedAst>,
+    seed_diagnostics: Vec<beamtalk_core::source_analysis::Diagnostic>,
+) -> Result<(
+    Vec<String>,
+    beamtalk_core::source_analysis::DiagnosticSummary,
+)> {
+    let pass2 = Pass2Files {
+        pairs: work.pairs,
+        changed_set: changes
+            .changed_files
+            .iter()
+            .map(Utf8PathBuf::as_path)
+            .collect(),
+        options: work.options,
+        compile_ctx: work.compile_ctx,
+        edges: work.edges,
+        // An unchanged file's diagnostics from its last actual compile, so they
+        // can be replayed instead of silently vanishing the moment the file
+        // stops being recompiled.
+        previous_diagnostics: crate::commands::build_cache::load_diagnostics_cache(work.output_dir),
+    };
+    let mut compiled = pass2.run(cached_asts, &mut changes.source_hashes, seed_diagnostics)?;
+
+    work.compile_ctx.provision_sink.flush(
+        work.compile_ctx.hierarchy.package.protocol_sources(),
+        work.options,
+    );
+
+    let summary = finish_pass2(work, &mut compiled, changes)?;
+    Ok((compiled.module_names, summary))
 }
 
 /// The cross-file inputs folded into every file's build-graph cache key
@@ -807,12 +849,12 @@ impl<'a> UnitSink<'a> for BuildSink<'_, 'a, '_> {
 
 /// Compile the batch to BEAM, persist the sidecars and summarise diagnostics.
 fn finish_pass2(
-    build_env: &BuildEnvironment,
+    work: &IncrementalCompile<'_, '_>,
     compiled: &mut Pass2Compiled<'_>,
     changes: &changes::ChangeDetectionResult,
-    file_module_pairs: &[(Utf8PathBuf, String, Utf8PathBuf)],
 ) -> Result<beamtalk_core::source_analysis::DiagnosticSummary> {
-    let total_files = file_module_pairs.len();
+    let output_dir = work.output_dir;
+    let total_files = work.pairs.len();
     // BT-5074: the erlc worker writes beams one module at a time, so a batch
     // that fails - or a build killed mid-batch - can leave a new beam beside a
     // stored hash that still describes the previous content. Forget the batch's
@@ -820,7 +862,7 @@ fn finish_pass2(
     // nothing compiles, so a no-change build does no extra sidecar I/O.
     if !compiled.batch_files.is_empty() {
         crate::commands::build_cache::invalidate_beam_hashes(
-            &build_env.build_dir,
+            output_dir,
             compiled.batch_files.iter().copied(),
         );
     }
@@ -833,7 +875,8 @@ fn finish_pass2(
     crate::diagnostic::collect_fact("files_compiled", compiled_count.into());
     crate::diagnostic::collect_fact("files_unchanged", unchanged_count.into());
     compile_to_beam(
-        &build_env.build_dir,
+        work.what,
+        output_dir,
         &compiled.core_files,
         compiled_count,
         unchanged_count,
@@ -849,7 +892,7 @@ fn finish_pass2(
     // held the superseded file's diagnostics, which would then get replayed
     // as if it were current.
     crate::commands::build_cache::save_diagnostics_cache(
-        &build_env.build_dir,
+        output_dir,
         &compiled.new_diagnostics_cache,
     );
     // Only persist the beam-hash sidecar once compilation has
@@ -858,8 +901,8 @@ fn finish_pass2(
     // BT-5417: record each output's hash too, so the next build notices a
     // `.beam` that was overwritten or corrupted after this one wrote it.
     let mut hashes = changes.source_hashes.clone();
-    changes::record_beam_output_hashes(&build_env.build_dir, file_module_pairs, &mut hashes);
-    crate::commands::build_cache::save_beam_hash_cache(&build_env.build_dir, &hashes);
+    changes::record_beam_output_hashes(output_dir, work.pairs, &mut hashes);
+    crate::commands::build_cache::save_beam_hash_cache(output_dir, &hashes);
 
     let all_build_diags = crate::diagnostic::dedupe_provision_diagnostics(std::mem::take(
         &mut compiled.all_build_diags,
@@ -910,7 +953,7 @@ pub(crate) fn current_otp_major() -> Option<u32> {
 }
 
 /// The build-mode flags (BT-5074) that belong in the provenance stamp.
-fn env_build_flags(options: &beamtalk_core::CompilerOptions) -> String {
+pub(crate) fn env_build_flags(options: &beamtalk_core::CompilerOptions) -> String {
     crate::commands::build_stamp::build_flags(
         options.stdlib_mode,
         options.allow_primitives,
@@ -1024,7 +1067,7 @@ fn post_process_package_artifacts(
 /// the callers. `None` (no registry resolved) leaves the hash untouched. Any
 /// resolved registry, even one holding only auto-extracted OTP specs, changes
 /// the key, so most packages get a one-time full re-check after upgrading.
-fn fold_native_registry(
+pub(crate) fn fold_native_registry(
     stub_inputs_hash: String,
     registry: Option<&beamtalk_core::semantic_analysis::type_checker::NativeTypeRegistry>,
 ) -> String {
@@ -1046,7 +1089,7 @@ fn fold_native_registry(
 /// change re-checks too, and the check-enabled flag is folded in so a build
 /// without `erl` never replays a cached warning. A disabled, empty set leaves
 /// the hash untouched.
-fn fold_known_erlang_modules(
+pub(crate) fn fold_known_erlang_modules(
     analysis_surface_hash: String,
     known_erlang_modules: &beamtalk_core::ffi_type_specs::KnownErlangModules,
 ) -> String {

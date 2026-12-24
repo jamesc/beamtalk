@@ -159,6 +159,7 @@ Beamtalk uses content-hash-based change detection to avoid redundant work (BT-31
 - **Force rebuild** — `beamtalk build --force` ignores all caches and recompiles everything. Useful after toolchain upgrades or when build artifacts may be stale (e.g. switching git branches or worktrees).
 - **Orphan detection** — `.beam` files with no corresponding `.bt` source are reported as warnings (the source may have been deleted or renamed).
 - **`--warnings-as-errors` with cached diagnostics** — `build --warnings-as-errors` judges replayed cached diagnostics against the current run's options (BT-5045). A second `build --warnings-as-errors` after a plain `build` of the same sources fails on warnings, even though the files were not recompiled.
+- **Test fixtures (BT-6869)** — `beamtalk test` keeps the compiled `test/fixtures/*.bt` in `_build/dev/test_fixtures/ebin/` and decides with the same hashes, consulted signatures and provenance stamp which of them to compile again. Every run still loads all fixtures, so a test can find one by its name at run time. Outside a package (as in the repository's `stdlib/test`), the `_build/` is made next to the `fixtures/` directory. A run copies the compiled fixtures before it starts, so two runs in one checkout don't affect each other. With `BEAMTALK_NO_BUILD_LOCK=1` no fixture is kept, and every run compiles all of them.
 
 ### Diagnostic Summary (BT-2014)
 

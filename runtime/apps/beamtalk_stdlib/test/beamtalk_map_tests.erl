@@ -83,26 +83,8 @@ lookup_for_threading_nil_value_is_found_test() ->
         {ok, nil}, beamtalk_map:lookup_for_threading(#{a => nil}, 'at:ifAbsent:', a)
     ).
 
-lookup_for_threading_value_type_instance_is_not_a_dictionary_test() ->
-    %% A value-type instance is a tagged map, not a Dictionary.
-    Point = #{'$beamtalk_class' => 'Point', x => 1},
-    assert_type_error(
-        'Point', fun() -> beamtalk_map:lookup_for_threading(Point, 'at:ifAbsent:', x) end
-    ).
-
-lookup_for_threading_non_map_receivers_test() ->
-    assert_type_error('List', fun() ->
-        beamtalk_map:lookup_for_threading([], 'at:ifAbsent:', a)
-    end),
-    assert_type_error('Integer', fun() ->
-        beamtalk_map:lookup_for_threading(3, 'at:ifAbsent:', a)
-    end),
-    assert_type_error('Symbol', fun() ->
-        beamtalk_map:lookup_for_threading(nope, 'at:ifAbsent:', a)
-    end).
-
-assert_type_error(Class, Fun) ->
-    ?assertBtError(type_error, Class, 'at:ifAbsent:', Fun()).
+%% The refusal of any other receiver needs the stdlib's classes:
+%% `beamtalk_collection_tests:refuse_writing_keyed_test_/0`.
 
 %%% ============================================================================
 %%% do/2
@@ -351,19 +333,6 @@ pairs_for_threading_untagged_map_test() ->
         lists:sort(beamtalk_map:pairs_for_threading(#{a => 1, b => 2}, 'keysAndValuesDo:'))
     ),
     ?assertEqual([], beamtalk_map:pairs_for_threading(#{}, 'doWithKey:')).
-
-pairs_for_threading_tagged_map_raises_type_error_test() ->
-    %% An `Ets` handle or a value-type instance is a map tagged with its class.
-    Tagged = #{'$beamtalk_class' => 'Ets', table => some_table},
-    ?assertBtError(
-        type_error,
-        _,
-        'keysAndValuesDo:',
-        beamtalk_map:pairs_for_threading(Tagged, 'keysAndValuesDo:')
-    ).
-
-pairs_for_threading_non_map_raises_type_error_test() ->
-    ?assertBtError(type_error, _, 'doWithKey:', beamtalk_map:pairs_for_threading(42, 'doWithKey:')).
 
 %%% ============================================================================
 %%% merge/2 (BT-6211)
