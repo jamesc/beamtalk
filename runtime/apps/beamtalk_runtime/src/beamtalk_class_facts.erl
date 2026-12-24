@@ -32,7 +32,8 @@ that row back; the row and the method records are the only copy of a class's sta
     meta := map(),
     %% The view fields the definition gives; a redefinition keeps the others.
     given := #{atom() => term()},
-    %% The superclass a redefinition takes: the compiled module's, when it has one.
+    %% The superclass a redefinition takes: the compiled module's, when it has one, else the one
+    %% in `given`, else the one the class has.
     reload_superclass => class_name() | none,
     %% Return types from the meta, over the ones `given` holds.
     meta_return_types := #{instance := map(), class := map()},
@@ -156,9 +157,10 @@ kept. The superclass is the compiled module's, else the current one: a bootstrap
 a placeholder superclass, which its compiled module corrects (ADR 0057).
 """.
 -spec view(facts(), view()) -> view().
-view(Facts, #{superclass := CurrentSuperclass} = Current) ->
+view(#{given := Given} = Facts, #{superclass := CurrentSuperclass} = Current) ->
+    GivenSuperclass = maps:get(superclass, Given, CurrentSuperclass),
     build(Facts, Current, #{
-        superclass => maps:get(reload_superclass, Facts, CurrentSuperclass)
+        superclass => maps:get(reload_superclass, Facts, GivenSuperclass)
     }).
 
 -spec build(facts(), view(), map()) -> view().

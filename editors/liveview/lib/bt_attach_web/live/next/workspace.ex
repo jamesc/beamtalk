@@ -108,15 +108,24 @@ defmodule BtAttachWeb.Live.Next.Workspace do
     end
   end
 
-  @doc "The address of the object a run answered, when it answered a running actor."
-  def object({:beamtalk_object, _class, _module, pid}) when is_pid(pid) do
+  @doc """
+  The address of the object that running `code` answered: a running actor, or what
+  `code` gave a name or read by its name. Another value has no address.
+  """
+  def object({:beamtalk_object, _class, _module, pid}, _code) when is_pid(pid) do
     # As the workspace itself writes the pid: seen from here, its first number is
     # the workspace's node.
     [_node, id, serial] = pid |> :erlang.pid_to_list() |> to_string() |> String.split(".")
     Paths.object(["0.#{id}.#{String.trim_trailing(serial, ">")}"])
   end
 
-  def object(_term), do: nil
+  def object(_term, code) do
+    # A full stop with more behind it may start another statement, whose value this is.
+    case Regex.run(~r/\A\s*([a-z]\w*)\s*(?::=(?:(?!\.\s+\S).)*)?\.?\s*\z/s, code) do
+      [_, name] when name not in ~w(true false nil self super) -> Paths.object([name])
+      _ -> nil
+    end
+  end
 
   attr :entries, :list, required: true
   attr :dropped, :integer, required: true

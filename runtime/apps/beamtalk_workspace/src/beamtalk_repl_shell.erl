@@ -33,6 +33,7 @@ bindings while sharing access to actors and loaded modules.
     interrupt/2,
     interrupted_error/1,
     get_bindings/1,
+    bind/3,
     get_alias_table/1,
     get_session_id/2,
     get_session_meta/2,
@@ -222,6 +223,14 @@ interrupt(SessionPid, TargetId) ->
 -spec get_bindings(pid()) -> {ok, map()}.
 get_bindings(SessionPid) ->
     gen_server:call(SessionPid, get_bindings).
+
+-doc """
+Give `Value` the name `Name` in this session, as `name := value` does. `{error, busy}`
+while something is evaluated: the worker holds its own copy of the bindings.
+""".
+-spec bind(pid(), atom(), term()) -> ok | {error, busy}.
+bind(SessionPid, Name, Value) ->
+    gen_server:call(SessionPid, {bind, Name, Value}, control_timeout()).
 
 -doc """
 Get this session's live type alias table (ADR 0108 Phase 8).
@@ -665,6 +674,13 @@ handle_call({enqueue_mutation, Mutation}, _From, {SessionId, State, Worker}) ->
 handle_call(get_bindings, _From, {SessionId, State, Worker}) ->
     Bindings = beamtalk_repl_state:get_bindings(State),
     {reply, {ok, Bindings}, {SessionId, State, Worker}};
+handle_call({bind, Name, Value}, _From, {SessionId, State, undefined}) ->
+    Bindings = apply_one_mutation(
+        {put, Name, Value}, beamtalk_repl_state:get_bindings(State), SessionId
+    ),
+    {reply, ok, {SessionId, beamtalk_repl_state:set_bindings(Bindings, State), undefined}};
+handle_call({bind, _Name, _Value}, _From, FullState) ->
+    {reply, {error, busy}, FullState};
 handle_call(get_alias_table, _From, {SessionId, State, Worker}) ->
     AliasTable = beamtalk_repl_state:get_alias_table(State),
     {reply, {ok, AliasTable}, {SessionId, State, Worker}};

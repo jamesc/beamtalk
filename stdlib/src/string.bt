@@ -492,19 +492,26 @@ sealed typed Binary subclass: String
   /// ```
   isAlpha -> Boolean => @primitive
 
-  /// Parse the string as an integer.
+  /// Parse the string as an integer: decimal digits, optionally with a sign
+  /// before them.
+  ///
+  /// Any other text, surrounding spaces included, raises an error of kind
+  /// `#parse_error` that names the string.
   ///
   /// ## Examples
   /// ```beamtalk
   /// "42" asInteger              // => 42
+  /// "-42" asInteger             // => -42
+  /// "4.2" asInteger             // => ERROR: Cannot read "4.2" as an Integer
   /// ```
   asInteger -> Integer => @primitive
 
   /// Parse the string as an integer in the given radix (base).
   ///
   /// Radix must be between 2 and 36. Digits above 9 are case-insensitive;
-  /// a leading `-`/`+` sign is accepted. Empty input, bad digits, or an
-  /// out-of-range radix raise — use `Integer parse:radix:` for the
+  /// a leading `-`/`+` sign is accepted. Empty input and bad digits raise an
+  /// error of kind `#parse_error`, like `asInteger`, and an out-of-range radix
+  /// one of kind `#invalid_argument` — use `Integer parse:radix:` for the
   /// `Result`-based version.
   ///
   /// ## Examples
@@ -515,11 +522,18 @@ sealed typed Binary subclass: String
   /// ```
   asIntegerRadix: radix :: Integer -> Integer => @primitive
 
-  /// Parse the string as a float.
+  /// Parse the string as a float: decimal digits, optionally with a sign, a
+  /// fraction and an exponent. The text of an integer is read too.
+  ///
+  /// Any other text, surrounding spaces included, and a number no `Float` can
+  /// hold raise an error of kind `#parse_error` that names the string.
   ///
   /// ## Examples
   /// ```beamtalk
   /// "3.14" asFloat              // => 3.14
+  /// "123" asFloat               // => 123.0
+  /// "1e3" asFloat               // => 1.0e3
+  /// "12a" asFloat               // => ERROR: Cannot read "12a" as a Float
   /// ```
   asFloat -> Float => @primitive
 

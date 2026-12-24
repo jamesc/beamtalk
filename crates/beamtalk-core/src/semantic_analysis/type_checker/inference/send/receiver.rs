@@ -18,6 +18,7 @@ use crate::semantic_analysis::class_hierarchy::{ClassHierarchy, DeclaredType, Me
 use crate::semantic_analysis::number_coercion::NumberResult;
 use crate::semantic_analysis::protocol_registry::ProtocolMethodRequirement;
 use crate::semantic_analysis::receiver_knowledge;
+use crate::semantic_analysis::removed_names::{RemovedMethod, removed_method};
 use crate::semantic_analysis::type_checker::inference::generics::SelfAppliedTarget;
 use crate::semantic_analysis::type_checker::known_remote;
 use crate::semantic_analysis::type_checker::narrowing::extract::extract_variable_name;
@@ -2708,7 +2709,19 @@ impl TypeChecker {
                     Diagnostic::hint(message, span)
                 }
             }
-            .with_hint("Use `respondsTo:` to check before sending, or `@expect type` to suppress")
+            .with_hint(
+                missing_members
+                    .iter()
+                    .find_map(|m| removed_method(m.selector_class()?, selector))
+                    .map_or_else(
+                        || {
+                            "Use `respondsTo:` to check before sending, or `@expect type` to \
+                             suppress"
+                                .to_string()
+                        },
+                        RemovedMethod::hint,
+                    ),
+            )
             .with_category(crate::source_analysis::DiagnosticCategory::Dnu)
             .with_subject(crate::source_analysis::DiagnosticSubject::UnknownSelector {
                 selector: selector.into(),

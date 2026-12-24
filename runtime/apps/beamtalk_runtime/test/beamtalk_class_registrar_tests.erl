@@ -76,6 +76,8 @@ registrar_test_() ->
             fun() -> killed_in_a_removal(before) end},
         {"a class whose registrar is killed before its row is dropped exists until it is removed",
             fun() -> killed_in_a_removal('after') end},
+        {"a class whose move to another superclass was killed is a subclass of one class only",
+            fun killed_while_it_moved/0},
         {"a class defined right after its predecessor was removed gets none of its owners",
             fun removal_takes_constructed/0},
         {"an index that dies during a definition does not undo it", fun index_dies/0},
@@ -255,9 +257,7 @@ renamed_superclass() ->
     ?assertEqual({ok, New}, beamtalk_class_metadata:lookup_superclass(Sub)),
     %% A class that took the name since is the superclass.
     {ok, _} = beamtalk_class_registrar:register(Old, info()),
-    {ok, _} = beamtalk_class_registrar:register(Sub, (info())#{superclass => Old}),
     ?assertEqual({ok, New}, beamtalk_class_metadata:lookup_superclass(Sub)),
-    stop([Sub]),
     {ok, _} = beamtalk_class_registrar:register(Sub, (info())#{superclass => Old}),
     ?assertEqual({ok, Old}, beamtalk_class_metadata:lookup_superclass(Sub)),
     stop([Sub, Old, New]).
@@ -491,6 +491,30 @@ killed_in_a_removal(Point) ->
     ?assertEqual(ok, beamtalk_class_registrar:remove(Name)),
     ?assertNot(beamtalk_class_exists_flag:is_set(Name)),
     ?assertNot(beamtalk_class_registry:class_exists(Name)),
+    beamtalk_test_boot:stop_server(Next).
+
+%% A class that gets another superclass has an edge to both for a moment. The one its row does not
+%% name must go, or that superclass could never be removed.
+killed_while_it_moved() ->
+    [Named, Other, Sub] =
+        [beamtalk_test_unique:atom(Prefix) || Prefix <- ["MovedNamed", "MovedOther", "MovedSub"]],
+    [{ok, Name} = beamtalk_class_registrar:register(Name, info()) || Name <- [Named, Other]],
+    {ok, Sub} = beamtalk_class_registrar:register(Sub, (info())#{superclass => Named}),
+    ok = beamtalk_test_proc:kill_and_wait(whereis(beamtalk_class_registrar)),
+    %% The row changes right after its chain is cleared.
+    ok = meck:new(beamtalk_superclass_chain, [passthrough]),
+    ok = meck:expect(beamtalk_superclass_chain, clear, fun(_) -> exit(self(), kill) end),
+    {Mover, Ref} = spawn_monitor(fun() -> beamtalk_class_metadata:reparent(Sub, Named, Other) end),
+    receive
+        {'DOWN', Ref, process, Mover, Reason} -> ?assertEqual(killed, Reason)
+    after 4000 -> error(mover_not_killed)
+    end,
+    ok = meck:unload(beamtalk_superclass_chain),
+    ?assertEqual([Sub], beamtalk_class_registry:direct_subclasses(Other)),
+    Next = next_registrar(),
+    ?assertEqual([], beamtalk_class_registry:direct_subclasses(Other)),
+    ?assertEqual([Sub], beamtalk_class_registry:direct_subclasses(Named)),
+    stop([Named, Other, Sub]),
     beamtalk_test_boot:stop_server(Next).
 
 %% Kills the registrar when it is about to write the flag of `Name`, or has just written it.

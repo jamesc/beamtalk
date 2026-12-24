@@ -10,6 +10,7 @@
 //! 1. Missing `-moduledoc` attribute (EEP-59)
 //! 2. Missing `-doc` attribute on exported functions (EEP-59)
 //! 3. Hardcoded `'bt@...'` module references
+//! 4. The three-element class tuple of Beamtalk 0.9 and earlier
 
 use camino::{Utf8Path, Utf8PathBuf};
 
@@ -45,6 +46,7 @@ pub fn lint_erl_file(file: &Utf8Path, source: &str) -> Vec<ErlangLintDiagnostic>
     check_moduledoc(file, source, &mut diags);
     check_doc_on_exports(file, source, &mut diags);
     check_hardcoded_bt_refs(file, source, &mut diags);
+    diags.extend(old_class_tuples(file, source));
 
     diags
 }
@@ -212,6 +214,136 @@ fn check_hardcoded_bt_refs(file: &Utf8Path, source: &str, diags: &mut Vec<Erlang
             }
         }
     }
+}
+
+/// Check 4: class tuples with a third element, `{'$beamtalk_class', Name, Pid}`
+/// or the same with `'$beamtalk_metaclass'` (BT-7096).
+///
+/// Since 0.10.0 a class object is `{'$beamtalk_class', Name}`. A clause for the
+/// old tuple is valid Erlang that never matches, so nothing else reports it.
+/// `beamtalk build` and `check` warn about it too.
+#[must_use]
+pub fn old_class_tuples(file: &Utf8Path, source: &str) -> Vec<ErlangLintDiagnostic> {
+    /// A bracket that is still open.
+    struct Open<'a> {
+        at: usize,
+        /// Whether it is a `{` with nothing before that makes it a map.
+        tuple: bool,
+        /// Its first token, if that is a class tag of a tuple.
+        tag: Option<&'a str>,
+        commas: usize,
+    }
+    let mut diags = Vec::new();
+    let mut open: Vec<Open> = Vec::new();
+    let mut before = "";
+    for (at, token) in erlang_tokens(source) {
+        match token {
+            "{" | "(" | "[" | "<<" => open.push(Open {
+                at,
+                tuple: token == "{" && before != "#",
+                tag: None,
+                commas: 0,
+            }),
+            "}" | ")" | "]" | ">>" => {
+                if let Some(Open {
+                    at,
+                    tag: Some(tag),
+                    commas: 2,
+                    ..
+                }) = open.pop()
+                {
+                    let line_start = source[..at].rfind('\n').map_or(0, |i| i + 1);
+                    diags.push(ErlangLintDiagnostic {
+                        file: file.to_path_buf(),
+                        line: source[..at].matches('\n').count() + 1,
+                        column: source[line_start..at].chars().count() + 1,
+                        message: format!(
+                            "this tuple matches no class: since 0.10.0 it is `{{{tag}, Name}}`, \
+                             without a pid"
+                        ),
+                        hint: Some("remove the third element".to_string()),
+                    });
+                }
+            }
+            "," => {
+                if let Some(tuple) = open.last_mut() {
+                    tuple.commas += 1;
+                }
+            }
+            "'$beamtalk_class'" | "'$beamtalk_metaclass'" if before == "{" => {
+                if let Some(tuple) = open.last_mut().filter(|open| open.tuple) {
+                    tuple.tag = Some(token);
+                }
+            }
+            _ => {}
+        }
+        before = token;
+    }
+    diags
+}
+
+/// The tokens of Erlang `source` with their byte offsets, without white space and
+/// comments. A string, a quoted atom and a `$c` character are one token each, so
+/// what is in them is not taken for code; a word is one token too, and
+/// everything else a single character, except `<<` and `>>`.
+fn erlang_tokens(source: &str) -> impl Iterator<Item = (usize, &str)> {
+    let mut at = 0;
+    std::iter::from_fn(move || {
+        loop {
+            let rest = &source[at..];
+            let first = rest.chars().next()?;
+            let len = match first {
+                '%' => {
+                    at += rest.find('\n').unwrap_or(rest.len());
+                    continue;
+                }
+                c if c.is_whitespace() => {
+                    at += c.len_utf8();
+                    continue;
+                }
+                '"' if rest.starts_with("\"\"\"") => {
+                    // OTP 27's triple-quoted string ends with as many quotes, first
+                    // on their line.
+                    let quotes = &rest[..rest.len() - rest.trim_start_matches('"').len()];
+                    rest.match_indices('\n')
+                        .map(|(i, _)| i + 1)
+                        .find_map(|line| {
+                            let text = rest[line..].trim_start_matches([' ', '\t']);
+                            text.starts_with(quotes)
+                                .then(|| rest.len() - text.len() + quotes.len())
+                        })
+                        .unwrap_or(rest.len())
+                }
+                '"' | '\'' => {
+                    let mut escaped = false;
+                    rest.char_indices()
+                        .skip(1)
+                        .find(|&(_, c)| {
+                            let end = c == first && !escaped;
+                            escaped = c == '\\' && !escaped;
+                            end
+                        })
+                        .map_or(rest.len(), |(i, _)| i + 1)
+                }
+                '$' => {
+                    let mut chars = rest.chars().skip(1);
+                    match chars.next() {
+                        Some('\\') => 2 + chars.next().map_or(0, char::len_utf8),
+                        c => 1 + c.map_or(0, char::len_utf8),
+                    }
+                }
+                '<' if rest.starts_with("<<") => 2,
+                '>' if rest.starts_with(">>") => 2,
+                c if c.is_alphanumeric() || c == '_' => rest
+                    .find(|c: char| !(c.is_alphanumeric() || c == '_' || c == '@'))
+                    .unwrap_or(rest.len()),
+                c => c.len_utf8(),
+            };
+            let token = (at, &rest[..len]);
+            at += len;
+            return Some(token);
+        }
+    })
 }
 
 // ── Helpers ─────────────────────────────────────────────────────────────
@@ -768,5 +900,64 @@ foo() -> ok.
     #[test]
     fn arity_with_nested_list() {
         assert_eq!(count_function_arity("foo([H|T], Acc) ->"), 2);
+    }
+    /// BT-7096: `(line, column)` of each old class tuple in `source`.
+    fn old_tuples(source: &str) -> Vec<(usize, usize)> {
+        old_class_tuples(Utf8Path::new("a.erl"), source)
+            .iter()
+            .map(|d| (d.line, d.column))
+            .collect()
+    }
+
+    #[test]
+    fn an_old_class_tuple_is_found_wherever_it_is_code() {
+        assert_eq!(old_tuples("f({'$beamtalk_class', N, _}) -> N."), [(1, 3)]);
+        assert_eq!(
+            old_tuples(
+                "f([{ % the class\n  '$beamtalk_metaclass',\n g({a, b}, 1), <<1, 2>>} | _]) -> 1."
+            ),
+            [(1, 4)]
+        );
+        // After text that a careless scan loses its place in.
+        for before in [
+            "a(\"\\\"{\")",
+            "a($\", $\\', $%)",
+            "a('it\\'s {')",
+            "a(\"\"\"\n {\" '\n  \"\"\")",
+        ] {
+            let source = format!("{before} -> 1.\n\u{fc}({{'$beamtalk_class', N, P}})");
+            let found = old_tuples(&source);
+            assert_eq!(found.len(), 1, "{source}");
+            assert_eq!(found[0].1, 3, "{source}");
+        }
+        let diags = lint_erl_file(Utf8Path::new("a.erl"), "g({'$beamtalk_class', N, P}) -> 1.");
+        assert!(
+            diags.iter().any(|d| d
+                .message
+                .contains("since 0.10.0 it is `{'$beamtalk_class', Name}`")),
+            "{diags:?}"
+        );
+    }
+
+    #[test]
+    fn other_tuples_are_no_old_class_tuple() {
+        for source in [
+            "f({'$beamtalk_class', N}) -> N.",
+            "f({'$beamtalk_class', {N, a, b}}) -> N.",
+            "f({'$beamtalk_class', N, a, b}) -> N.",
+            "f(#{'$beamtalk_class' := N, a := 1, b := 2}) -> N.",
+            "f({x, '$beamtalk_class', N}) -> N.",
+            "f('$beamtalk_class', N, P) -> N.",
+            "%% {'$beamtalk_class', N, P}",
+            "f() -> \"{'$beamtalk_class', N, P}\".",
+            "-doc \"\"\"\n{'$beamtalk_class', N, P}\n\"\"\".",
+            // Not finished: no panic either.
+            "f({'$beamtalk_class', N, P",
+            "f(\"",
+            "$\\",
+            "}}",
+        ] {
+            assert_eq!(old_tuples(source), [], "{source}");
+        }
     }
 }

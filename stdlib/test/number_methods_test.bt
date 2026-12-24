@@ -96,6 +96,20 @@ TestCase subclass: NumberMethodsTest
 
   testFloatAbs => self assert: -3.14 abs equals: 3.14
 
+  // `=:=` tells the two zeros apart, `==` does not.
+  testFloatNegatedChangesTheSignOfZero =>
+    zero := 0.0
+    self assert: zero negated =:= -0.0
+    self deny: zero negated =:= 0.0
+    self assert: zero negated negated =:= 0.0
+    self assert: zero negated =:= (zero * -1.0)
+    self assert: zero negated == zero
+    self assert: zero negated printString equals: "-0.0"
+
+  testFloatAbsHasNoSign =>
+    self assert: -0.0 abs =:= 0.0
+    self assert: 0.0 abs =:= 0.0
+
   testFloatMinMax =>
     self assert: (3.14 min: 2.71) equals: 2.71
     self assert: (3.14 max: 2.71) equals: 3.14

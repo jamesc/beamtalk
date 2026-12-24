@@ -334,28 +334,26 @@ fn test_compiled_module_name_qualified_falls_back_on_registry_miss() {
 }
 
 #[test]
-fn test_compiled_module_name_qualified_falls_back_when_index_only_covers_own_package() {
-    // set_class_module_index keys every entry under this generation
-    // unit's own PackageId (see that method's doc) — including a
-    // dependency's classes merged in by beamtalk-cli's path-dependency
-    // build. A qualified reference naming that *other* package therefore
-    // still misses the registry and must fall back to
-    // resolve_qualified_module_name's convention, exactly as before this
-    // ADR: it never regresses to something worse than a miss.
+fn test_compiled_module_name_qualified_finds_a_dependency_in_the_units_index() {
+    // `set_class_module_index` keys every entry under this unit's own
+    // package, a dependency's classes too (beamtalk-cli's deps/path.rs merges
+    // them in). The module says which package an entry is of: the named
+    // package's class is in the module that the index has, which for a class
+    // in a subdirectory is not `bt@{package}@{snake}` (BT-7099).
     let mut generator = CoreErlangGenerator::new("bt@my_app@main");
     let mut index = std::collections::HashMap::new();
-    // A dependency class merged into this package's index, as
-    // beamtalk-cli's deps/path.rs does — real module name deliberately
-    // does NOT follow the bt@json@{snake} convention, so a false-positive
-    // registry hit would be obviously wrong here.
     index.insert("Parser".to_string(), "bt@json@v2@parser".to_string());
+    index.insert("Writer".to_string(), "bt@my_app@io@writer".to_string());
     generator.set_class_module_index(index);
 
     assert_eq!(
         generator.compiled_module_name_qualified("Parser", Some("json")),
-        "bt@json@parser",
-        "a qualified reference to a different package must not pick up \
-         an index entry keyed under this unit's own package"
+        "bt@json@v2@parser"
+    );
+    assert_eq!(
+        generator.compiled_module_name_qualified("Writer", Some("json")),
+        "bt@json@writer",
+        "another package's entry is not the named class"
     );
 }
 

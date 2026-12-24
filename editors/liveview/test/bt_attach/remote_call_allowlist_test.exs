@@ -86,6 +86,7 @@ defmodule BtAttach.RemoteCallAllowlistTest do
     {:beamtalk_repl_ops, :start_session, :operation_layer, :permanent},
     {:beamtalk_repl_ops, :attach_session, :operation_layer, :permanent},
     {:beamtalk_repl_ops, :session_bindings, :operation_layer, :permanent},
+    {:beamtalk_repl_ops, :session_bind, :operation_layer, :permanent},
     {:beamtalk_repl_ops, :session_alive, :operation_layer, :permanent}
   ]
 

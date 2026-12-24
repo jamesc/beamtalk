@@ -86,7 +86,7 @@ defmodule BtAttach.DocFormat do
         {code_lines, after_code} = take_indented_code([line | rest], [])
         blocks(after_code, [code_block(strip_indent(code_lines)) | acc])
 
-      blank?(line) ->
+      blank?(line) or comment?(line) ->
         # A paragraph separator on its own — nothing to emit.
         blocks(rest, acc)
 
@@ -111,10 +111,10 @@ defmodule BtAttach.DocFormat do
 
   # Consecutive `- ` / `* ` lines form one list.
   defp take_list_items([line | rest], acc) do
-    if list_item?(line) do
-      take_list_items(rest, [strip_list_marker(line) | acc])
-    else
-      {Enum.reverse(acc), [line | rest]}
+    cond do
+      list_item?(line) -> take_list_items(rest, [strip_list_marker(line) | acc])
+      comment?(line) -> take_list_items(rest, acc)
+      true -> {Enum.reverse(acc), [line | rest]}
     end
   end
 
@@ -125,10 +125,16 @@ defmodule BtAttach.DocFormat do
   # only recognised at block-start (after a blank line / doc start), so a wrapped
   # paragraph line that happens to be indented stays part of the paragraph.
   defp take_paragraph([line | rest], acc) do
-    if blank?(line) or fence?(line) or heading_level(line) > 0 or list_item?(line) do
-      {Enum.reverse(acc), [line | rest]}
-    else
-      take_paragraph(rest, [line | acc])
+    cond do
+      # Skipped: at the end of the paragraph, an indented next line would start a code block.
+      comment?(line) ->
+        take_paragraph(rest, acc)
+
+      blank?(line) or fence?(line) or heading_level(line) > 0 or list_item?(line) ->
+        {Enum.reverse(acc), [line | rest]}
+
+      true ->
+        take_paragraph(rest, [line | acc])
     end
   end
 
@@ -243,9 +249,11 @@ defmodule BtAttach.DocFormat do
     |> String.replace("\r", "\n")
   end
 
+  defp blank?(line), do: String.trim(line) == ""
+
   # A line that is an HTML comment (`<!-- btskip: … -->`, a note to the doc-example
   # runner) is not shown, as in any Markdown.
-  defp blank?(line), do: String.trim(line) == "" or line =~ ~r/^\s*<!--.*-->\s*$/
+  defp comment?(line), do: line =~ ~r/^\s*<!--.*-->\s*$/
 
   defp fence?(line), do: String.starts_with?(String.trim_leading(line), "```")
 

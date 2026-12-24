@@ -298,6 +298,7 @@ call_missing(Request) ->
 init([]) ->
     ok = beamtalk_logging_config:set_domain(runtime),
     ok = ensure_tables(),
+    ok = beamtalk_class_metadata:drop_stale_subclass_edges(),
     lists:foreach(fun finish_rename/1, beamtalk_class_registry:unfinished_renames()),
     ok = finish_unfinished(),
     ok = finish_definitions(),

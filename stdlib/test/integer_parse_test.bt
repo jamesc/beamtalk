@@ -26,15 +26,15 @@ TestCase subclass: IntegerParseTest
     self assert: ("10" asIntegerRadix: 36) equals: 36
 
   testAsIntegerRadixRaisesOnEmpty =>
-    self should: ["" asIntegerRadix: 10] raise: #badarg
+    self should: ["" asIntegerRadix: 10] raise: #parse_error
 
   testAsIntegerRadixRaisesOnBadDigits =>
-    self should: ["zz" asIntegerRadix: 16] raise: #badarg
-    self should: ["2" asIntegerRadix: 2] raise: #badarg
+    self should: ["zz" asIntegerRadix: 16] raise: #parse_error
+    self should: ["2" asIntegerRadix: 2] raise: #parse_error
 
   testAsIntegerRadixRaisesOnBadRadix =>
-    self should: ["42" asIntegerRadix: 1] raise: #badarg
-    self should: ["42" asIntegerRadix: 37] raise: #badarg
+    self should: ["42" asIntegerRadix: 1] raise: #invalid_argument
+    self should: ["42" asIntegerRadix: 37] raise: #invalid_argument
 
   // --- Integer parse:radix: (Result-based, String or Binary input) ---
   testParseRadixOk =>

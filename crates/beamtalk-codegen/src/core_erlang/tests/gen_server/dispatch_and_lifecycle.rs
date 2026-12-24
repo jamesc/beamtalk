@@ -611,8 +611,12 @@ fn test_secrets_metadata_chains_to_superclass_module() {
     let code =
         codegen("Vault subclass: PinVault\n  state: pin = nil\n  class secretState => #(#pin)\n");
     assert!(
-        code.contains("let <ParentSecrets> = call 'bt@vault':'__beamtalk_secrets'() in"),
+        code.contains("'bt@vault'> when 'true' -> call 'bt@vault':'__beamtalk_secrets'()"),
         "A subclass must chain to its superclass module's secrets. Got:\n{code}"
+    );
+    assert!(
+        code.contains("call 'beamtalk_actor_redaction':'inherited_secrets'('PinVault')"),
+        "A superclass that left its module must not keep its old secrets. Got:\n{code}"
     );
     assert!(
         code.contains(
@@ -654,7 +658,8 @@ fn test_hibernate_after_bakes_the_declared_literal() {
 fn test_hibernate_after_asks_the_superclass_module() {
     let code = codegen("Base subclass: Waiter\n  go => nil\n");
     assert!(
-        code.contains("call 'beamtalk_actor':'hibernate_after'('bt@base')"),
+        code.contains("call 'beamtalk_actor':'hibernate_after'('bt@base')")
+            && code.contains("call 'beamtalk_actor':'inherited_hibernate_after'("),
         "A class without its own value inherits. Got:\n{code}"
     );
 }

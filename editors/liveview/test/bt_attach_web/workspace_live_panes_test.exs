@@ -650,6 +650,14 @@ defmodule BtAttachWeb.WorkspaceLivePanesTest do
       assert class_modal =~ ~s(placeholder="Accumulator")
     end
 
+    test "the link to the new screen asks first when an edit would be lost", %{conn: conn} do
+      view = mount_cockpit(conn)
+      render_click(view, "browser_open_definition", %{"class" => "Counter"})
+      refute has_element?(view, ~s|a[href="/next"][data-confirm]|)
+      render_change(view, "edit_source", %{"source" => "something else"})
+      assert has_element?(view, ~s|a[href="/next"][data-confirm]|)
+    end
+
     test "a definition whose default has no text says so", %{conn: conn} do
       view = mount_cockpit(conn)
 

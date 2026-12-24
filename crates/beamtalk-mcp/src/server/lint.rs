@@ -15,7 +15,9 @@
 
 use beamtalk_core::source_analysis::Severity;
 use beamtalk_package::ffi_type_registry::{ResolvedTypeRegistry, StubReport};
-use beamtalk_package::lint_pipeline::{self, DependencyMetadata, LintGate, PackageSources};
+use beamtalk_package::lint_pipeline::{
+    self, DependencyMetadata, LintGate, PackageSources, PackageTargets,
+};
 use camino::Utf8PathBuf;
 
 /// A single lint diagnostic in structured form.
@@ -96,6 +98,67 @@ fn offline_inputs(
     (scan.into(), registry)
 }
 
+/// What [`compute_diagnostic_summary`] gathers over the packages of its path.
+#[derive(Default)]
+struct SummaryInputs {
+    all_diags: Vec<beamtalk_core::source_analysis::Diagnostic>,
+    files_checked: usize,
+    coverage: beamtalk_core::semantic_analysis::CoverageReport,
+    unreadable_files: Vec<String>,
+    unreadable_target_files: Vec<String>,
+}
+
+/// Analyse one package's files into `found`. `Err` says why types are missing,
+/// without which there is nothing to report.
+fn summarize_package(package: &PackageTargets, found: &mut SummaryInputs) -> Result<(), String> {
+    use beamtalk_core::semantic_analysis::CoverageReport;
+
+    // Pass 1. Track unreadable target files separately so the caller sees a
+    // clear error instead of a deceptively-clean `files_checked=0` summary.
+    // Unreadable package-only files produce a softer warning since
+    // cross-file extraction may be incomplete but the targets themselves
+    // were still checked.
+    let sources = lint_pipeline::parse_package_sources(
+        &package.lint_path,
+        &package.source_files,
+        |file, is_target, _| {
+            if is_target {
+                found.unreadable_target_files.push(file.to_string());
+            } else {
+                found.unreadable_files.push(file.to_string());
+            }
+        },
+    );
+    let (dependencies, resolved_registry) = offline_inputs(&sources, &package.source_files);
+    resolved_registry.require_complete()?;
+    let native_type_registry = resolved_registry.registry.map(std::sync::Arc::new);
+
+    // Pass 2: analyse each file and collect diagnostics + coverage.
+    let provision_diags = lint_pipeline::analyse_package(
+        sources,
+        dependencies,
+        native_type_registry.as_ref(),
+        |file| {
+            found.files_checked += 1;
+            found.all_diags.extend(file.diagnostics);
+            // The pipeline's own type map: a separate `infer_types` pass
+            // would run without the alias registry (BT-4537, BT-4718).
+            found.coverage.merge(CoverageReport::from_module(
+                file.module,
+                file.type_map,
+                file.class_hierarchy,
+                file.path.as_str(),
+                false,
+            ));
+        },
+    );
+    // Each flattened-provision diagnostic once, as `beamtalk lint` publishes it.
+    found
+        .all_diags
+        .extend(provision_diags.into_iter().map(|p| p.diagnostic));
+    Ok(())
+}
+
 /// Compute a diagnostic summary (counts + type coverage) for a path.
 ///
 /// Runs `beamtalk lint`'s pipeline ([`lint_pipeline`]) over the path's `.bt`
@@ -103,7 +166,6 @@ fn offline_inputs(
 /// type, and additionally computes type-coverage statistics. Returns a
 /// JSON-serializable value suitable for direct MCP tool output.
 pub(crate) fn compute_diagnostic_summary(path: &str) -> serde_json::Value {
-    use beamtalk_core::semantic_analysis::CoverageReport;
     use beamtalk_core::source_analysis::DiagnosticSummary;
 
     let lint_path = Utf8PathBuf::from(path);
@@ -125,55 +187,23 @@ pub(crate) fn compute_diagnostic_summary(path: &str) -> serde_json::Value {
         }
     };
 
-    // Pass 1. Track unreadable target files separately so the caller sees a
-    // clear error instead of a deceptively-clean `files_checked=0` summary.
-    // Unreadable package-only files produce a softer warning since
-    // cross-file extraction may be incomplete but the targets themselves
-    // were still checked.
-    let mut unreadable_files: Vec<String> = Vec::new();
-    let mut unreadable_target_files: Vec<String> = Vec::new();
-    let sources =
-        lint_pipeline::parse_package_sources(&lint_path, &source_files, |file, is_target, _| {
-            if is_target {
-                unreadable_target_files.push(file.to_string());
-            } else {
-                unreadable_files.push(file.to_string());
-            }
-        });
-    let (dependencies, resolved_registry) = offline_inputs(&sources, &source_files);
-    if let Err(message) = resolved_registry.require_complete() {
-        return serde_json::json!({
-            "error": format!("{message}\nNothing was checked."),
-            "files_checked": 0,
-            "total": 0,
-        });
+    let mut found = SummaryInputs::default();
+    for package in lint_pipeline::split_by_package(&lint_path, source_files) {
+        if let Err(message) = summarize_package(&package, &mut found) {
+            return serde_json::json!({
+                "error": format!("{message}\nNothing was checked."),
+                "files_checked": 0,
+                "total": 0,
+            });
+        }
     }
-    let native_type_registry = resolved_registry.registry.map(std::sync::Arc::new);
-
-    // Pass 2: analyse each file and collect diagnostics + coverage.
-    let mut all_diags = Vec::new();
-    let mut files_checked = 0;
-    let mut coverage = CoverageReport::default();
-    let provision_diags = lint_pipeline::analyse_package(
-        sources,
-        dependencies,
-        native_type_registry.as_ref(),
-        |file| {
-            files_checked += 1;
-            all_diags.extend(file.diagnostics);
-            // The pipeline's own type map: a separate `infer_types` pass
-            // would run without the alias registry (BT-4537, BT-4718).
-            coverage.merge(CoverageReport::from_module(
-                file.module,
-                file.type_map,
-                file.class_hierarchy,
-                file.path.as_str(),
-                false,
-            ));
-        },
-    );
-    // Each flattened-provision diagnostic once, as `beamtalk lint` publishes it.
-    all_diags.extend(provision_diags.into_iter().map(|p| p.diagnostic));
+    let SummaryInputs {
+        all_diags,
+        files_checked,
+        coverage,
+        unreadable_files,
+        unreadable_target_files,
+    } = found;
 
     // Count only files that were actually read and analysed.
     let summary = DiagnosticSummary::from_diagnostics(&all_diags, files_checked);
@@ -291,27 +321,20 @@ fn push_stub_reports(reports: &[StubReport], warnings: &mut Vec<LintDiagnostic>)
     }
 }
 
-/// Run `beamtalk lint`'s pipeline ([`lint_pipeline`]) on `path` (file or
-/// directory) and return structured results: the same `.bt` diagnostics,
-/// `.erl` lint findings and gate counts as the CLI, given the same
-/// dependency checkouts on disk (BT-4585).
-pub(crate) fn run_lint_structured(path: &str) -> LintResult {
-    let lint_path = Utf8PathBuf::from(path);
-    let (source_files, erl_files) = match lint_pipeline::collect_lint_files(&lint_path, path) {
-        Ok(files) => files,
-        Err(e) => return lint_error(path, e.to_string()),
-    };
-
-    let mut warnings = Vec::new();
-    let mut errors = Vec::new();
-    let mut gate = LintGate::default();
-
+/// Check one package's `.bt` files, as `beamtalk lint` does. `Err` says why
+/// types are missing, without which there is no verdict.
+fn lint_package(
+    package: &PackageTargets,
+    gate: &mut LintGate,
+    warnings: &mut Vec<LintDiagnostic>,
+    errors: &mut Vec<LintDiagnostic>,
+) -> Result<(), String> {
     // Pass 1. An unreadable target is an error; an unreadable package file
     // only used for cross-file extraction is a warning, since extraction
     // silently dropping it could change the diagnostics.
     let sources = lint_pipeline::parse_package_sources(
-        &lint_path,
-        &source_files,
+        &package.lint_path,
+        &package.source_files,
         |file, is_target, _| {
             if is_target {
                 errors.push(LintDiagnostic {
@@ -332,12 +355,10 @@ pub(crate) fn run_lint_structured(path: &str) -> LintResult {
             }
         },
     );
-    let (dependencies, resolved_registry) = offline_inputs(&sources, &source_files);
+    let (dependencies, resolved_registry) = offline_inputs(&sources, &package.source_files);
     // As `beamtalk lint`: no verdict without all types.
-    if let Err(message) = resolved_registry.require_complete() {
-        return lint_error(path, format!("{message}\nNothing was checked."));
-    }
-    push_stub_reports(&resolved_registry.reports, &mut warnings);
+    resolved_registry.require_complete()?;
+    push_stub_reports(&resolved_registry.reports, warnings);
     let native_type_registry = resolved_registry.registry.map(std::sync::Arc::new);
 
     // Pass 2.
@@ -349,13 +370,7 @@ pub(crate) fn run_lint_structured(path: &str) -> LintResult {
             for diag in &file.diagnostics {
                 gate.count(diag);
                 let line = diag.span.line_number(file.source);
-                push_lint_diagnostic(
-                    diag,
-                    file.path.to_string(),
-                    Some(line),
-                    &mut warnings,
-                    &mut errors,
-                );
+                push_lint_diagnostic(diag, file.path.to_string(), Some(line), warnings, errors);
             }
         },
     );
@@ -366,13 +381,30 @@ pub(crate) fn run_lint_structured(path: &str) -> LintResult {
         gate.count(&routed.diagnostic);
         let line =
             (!routed.source.is_empty()).then(|| routed.diagnostic.span.line_number(&routed.source));
-        push_lint_diagnostic(
-            &routed.diagnostic,
-            routed.path,
-            line,
-            &mut warnings,
-            &mut errors,
-        );
+        push_lint_diagnostic(&routed.diagnostic, routed.path, line, warnings, errors);
+    }
+    Ok(())
+}
+
+/// Run `beamtalk lint`'s pipeline ([`lint_pipeline`]) on `path` (file or
+/// directory) and return structured results: the same `.bt` diagnostics,
+/// `.erl` lint findings and gate counts as the CLI, given the same
+/// dependency checkouts on disk (BT-4585).
+pub(crate) fn run_lint_structured(path: &str) -> LintResult {
+    let lint_path = Utf8PathBuf::from(path);
+    let (source_files, erl_files) = match lint_pipeline::collect_lint_files(&lint_path, path) {
+        Ok(files) => files,
+        Err(e) => return lint_error(path, e.to_string()),
+    };
+
+    let mut warnings = Vec::new();
+    let mut errors = Vec::new();
+    let mut gate = LintGate::default();
+
+    for package in lint_pipeline::split_by_package(&lint_path, source_files) {
+        if let Err(message) = lint_package(&package, &mut gate, &mut warnings, &mut errors) {
+            return lint_error(path, format!("{message}\nNothing was checked."));
+        }
     }
 
     // Native `.erl` files, as `beamtalk lint` checks them.

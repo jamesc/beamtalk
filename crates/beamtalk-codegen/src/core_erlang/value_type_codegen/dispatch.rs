@@ -11,6 +11,7 @@ use super::{DISPATCH_PREFIX_SELECTORS, OwnDispatchArm};
 use super::super::CoreErlangGenerator;
 use super::super::dispatch_spec::{self, DispatchSpec, SuperclassDelegation};
 use super::super::errors::{BeamtalkErrorChain, ErrorBinding};
+use super::super::superclass_module::SuperclassModule;
 use super::super::value_accessors::{AutoSlotMethods, compute_auto_slot_methods};
 use beamtalk_cerl_doc::docvec;
 use beamtalk_cerl_doc::form::{self, Layout, case_of, clause, let_in};
@@ -107,7 +108,7 @@ impl CoreErlangGenerator {
     ) -> Document<'static> {
         let class_name = self.class_name().clone();
         let mod_name = self.module_name.clone();
-        let superclass_mod = self.superclass_module_name(class.superclass_name());
+        let superclass_mod = self.superclass_module(class);
 
         // Class-methods-only classes skip protocol boilerplate —
         // but only when there are no auto-generated slot methods either.
@@ -284,13 +285,13 @@ impl CoreErlangGenerator {
         &self,
         class: &ClassDefinition,
         class_name: &str,
-        super_mod: &str,
+        super_mod: &SuperclassModule,
     ) -> Document<'static> {
         dispatch_spec::inherited_default_arm(
             class_name,
             dispatch_spec::DefaultArmFlavour::Value {
                 one_hop: &self.one_hop_selectors(class),
-                super_module: super_mod,
+                superclass: super_mod,
             },
         )
     }
@@ -1023,7 +1024,7 @@ impl CoreErlangGenerator {
         class: &ClassDefinition,
         auto_methods: Option<&AutoSlotMethods>,
     ) -> Document<'static> {
-        let superclass_mod = self.superclass_module_name(class.superclass_name());
+        let superclass_mod = self.superclass_module(class);
 
         // If the class has a catch-all DNU handler, it accepts any
         // selector — return true unconditionally.
@@ -1077,7 +1078,7 @@ impl CoreErlangGenerator {
             &own_methods,
             &DispatchSpec {
                 reflection: &reflection,
-                superclass: superclass_mod.as_deref().map(SuperclassDelegation::Static),
+                superclass: superclass_mod.as_ref().map(SuperclassDelegation::Static),
                 dnu: false,
                 auto_slots: auto_methods,
                 // BT-4260: see the catch-all-DNU spec above.
@@ -1100,7 +1101,7 @@ impl CoreErlangGenerator {
         let class_name = self.class_name().clone();
         let mod_name = self.module_name.clone();
         let super_mod = self
-            .superclass_module_name(class.superclass_name())
+            .superclass_module(class)
             .expect("minimal dispatch requires superclass");
 
         let doc = docvec![
@@ -1131,7 +1132,7 @@ impl CoreErlangGenerator {
         class: &ClassDefinition,
     ) -> Document<'static> {
         let super_mod = self
-            .superclass_module_name(class.superclass_name())
+            .superclass_module(class)
             .expect("minimal has_method requires superclass");
 
         dispatch_spec::generate_has_method_from_spec(

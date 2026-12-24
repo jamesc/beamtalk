@@ -4421,12 +4421,12 @@
       {
         "selector": "negated",
         "signature": "negated",
-        "doc": "Negate the receiver.\n\n## Examples\n```beamtalk\n3.14 negated     // => -3.14\n```"
+        "doc": "Negate the receiver. A zero changes its sign too, as in IEEE 754: `0.0`\nand `-0.0` are equal by `==` and different by `=:=`.\n\n## Examples\n```beamtalk\n3.14 negated     // => -3.14\n0.0 negated      // => -0.0\n```"
       },
       {
         "selector": "abs",
         "signature": "abs",
-        "doc": "Absolute value of the receiver.\n\n## Examples\n```beamtalk\n-3.14 abs        // => 3.14\n2.5 abs          // => 2.5\n```"
+        "doc": "Absolute value of the receiver. That of `-0.0` is `0.0`.\n\n## Examples\n```beamtalk\n-3.14 abs        // => 3.14\n2.5 abs          // => 2.5\n-0.0 abs         // => 0.0\n```"
       },
       {
         "selector": "rounded",
@@ -8055,17 +8055,17 @@
       {
         "selector": "asInteger",
         "signature": "asInteger",
-        "doc": "Parse the string as an integer.\n\n## Examples\n```beamtalk\n\"42\" asInteger              // => 42\n```"
+        "doc": "Parse the string as an integer: decimal digits, optionally with a sign\nbefore them.\n\nAny other text, surrounding spaces included, raises an error of kind\n`#parse_error` that names the string.\n\n## Examples\n```beamtalk\n\"42\" asInteger              // => 42\n\"-42\" asInteger             // => -42\n\"4.2\" asInteger             // => ERROR: Cannot read \"4.2\" as an Integer\n```"
       },
       {
         "selector": "asIntegerRadix:",
         "signature": "asIntegerRadix: radix",
-        "doc": "Parse the string as an integer in the given radix (base).\n\nRadix must be between 2 and 36. Digits above 9 are case-insensitive;\na leading `-`/`+` sign is accepted. Empty input, bad digits, or an\nout-of-range radix raise — use `Integer parse:radix:` for the\n`Result`-based version.\n\n## Examples\n```beamtalk\n\"42\" asIntegerRadix: 10   // => 42\n\"ff\" asIntegerRadix: 16   // => 255\n\"101\" asIntegerRadix: 2   // => 5\n```"
+        "doc": "Parse the string as an integer in the given radix (base).\n\nRadix must be between 2 and 36. Digits above 9 are case-insensitive;\na leading `-`/`+` sign is accepted. Empty input and bad digits raise an\nerror of kind `#parse_error`, like `asInteger`, and an out-of-range radix\none of kind `#invalid_argument` — use `Integer parse:radix:` for the\n`Result`-based version.\n\n## Examples\n```beamtalk\n\"42\" asIntegerRadix: 10   // => 42\n\"ff\" asIntegerRadix: 16   // => 255\n\"101\" asIntegerRadix: 2   // => 5\n```"
       },
       {
         "selector": "asFloat",
         "signature": "asFloat",
-        "doc": "Parse the string as a float.\n\n## Examples\n```beamtalk\n\"3.14\" asFloat              // => 3.14\n```"
+        "doc": "Parse the string as a float: decimal digits, optionally with a sign, a\nfraction and an exponent. The text of an integer is read too.\n\nAny other text, surrounding spaces included, and a number no `Float` can\nhold raise an error of kind `#parse_error` that names the string.\n\n## Examples\n```beamtalk\n\"3.14\" asFloat              // => 3.14\n\"123\" asFloat               // => 123.0\n\"1e3\" asFloat               // => 1.0e3\n\"12a\" asFloat               // => ERROR: Cannot read \"12a\" as a Float\n```"
       },
       {
         "selector": "asAtom",
@@ -9153,7 +9153,7 @@
       {
         "selector": "selectorsMatching:",
         "signature": "selectorsMatching: aPattern",
-        "doc": "Return a sorted, deduplicated list of selectors whose name contains\n`aPattern` (case-insensitive substring match).\n\nPowers omni-bar / Cmd-T \"find any selector\" surfaces in an IDE. Collects\ninstance-side and class-side selectors, then filters by lowercase\nsubstring match.\n\nMatching uses `selectorString lowercase includesSubstring: aPattern\nlowercase`, mirroring Pharo's `SystemNavigation >>\n#allSelectorsContaining:`.\n\n## Maintained index (ADR 0087, BT-2302)\n\nThe class-body selectors are read from the runtime-maintained xref methods\ntable (`beamtalk_xref`), populated at class-load time by codegen's baked\n`register_class/0` payload — one `methods` row per `{class, side,\nselector}` definition. This is a sub-millisecond ETS read in place of the\nformer `methods` / `class methods` probe over every class in the scope.\n\nA class's rows are purged when it is removed, and the runtime drops rows of\na stale generation. A class that crashed and awaits a restart still\ncontributes its selectors: the class still exists. The rows come from\n`beamtalk_xref:definedSelectors/0`.\n\nRaises an error if the argument is not a String, or if the pattern is\nempty (an empty pattern would match every selector and is almost\ncertainly a programming error).\n\nReturns `#()` when no selectors match.\n\n## Examples\n```beamtalk\nSystemNavigation selectorsMatching: \"append\"\n  // => #(#appendBinary:contents:, ...)\nSystemNavigation selectorsMatching: \"AppEnd\"\n  // => #(#appendBinary:contents:, ...)   (case-insensitive)\nSystemNavigation selectorsMatching: \"noSelectorContainsThisXyzzy\"\n  // => #()\n```",
+        "doc": "Return a sorted, deduplicated list of selectors whose name contains\n`aPattern` (case-insensitive substring match).\n\nPowers omni-bar / Cmd-T \"find any selector\" surfaces in an IDE. Collects\ninstance-side and class-side selectors, then filters by lowercase\nsubstring match.\n\nMatching uses `selectorString lowercase includesSubstring: aPattern\nlowercase`, mirroring Pharo's `SystemNavigation >>\n#allSelectorsContaining:`.\n\n## Maintained index (ADR 0087, BT-2302)\n\nThe class-body selectors are read from the runtime-maintained xref methods\ntable (`beamtalk_xref`), populated at class-load time by codegen's baked\n`register_class/0` payload — one `methods` row per `{class, side,\nselector}` definition. This is a sub-millisecond ETS read in place of the\nformer `methods` / `class methods` probe over every class in the scope.\n\nA class's rows are purged when it is removed, and the runtime drops rows of\na stale generation. The rows come from `beamtalk_xref:definedSelectors/0`.\n\nRaises an error if the argument is not a String, or if the pattern is\nempty (an empty pattern would match every selector and is almost\ncertainly a programming error).\n\nReturns `#()` when no selectors match.\n\n## Examples\n```beamtalk\nSystemNavigation selectorsMatching: \"append\"\n  // => #(#appendBinary:contents:, ...)\nSystemNavigation selectorsMatching: \"AppEnd\"\n  // => #(#appendBinary:contents:, ...)   (case-insensitive)\nSystemNavigation selectorsMatching: \"noSelectorContainsThisXyzzy\"\n  // => #()\n```",
         "class_side": true
       }
     ],

@@ -1736,7 +1736,7 @@ Common uses:
     **The development check.** The proof rests on a list that can be wrong, and code that a proven constructor reaches (the `asList` of its argument, or a field default of a `Value`) can still create something. So a build without `--optimize`, and a class compiled in the REPL's workspace, checks each constructor that runs in the caller, and a `Value`'s generated `new` whose field defaults run code. When one leaves a link, a port, a monitor or an ETS table with the calling process, a warning is logged with the class, the selector and what was left; in a workspace it is in `workspace.log`. The fix is the same as for `class-method-process-resource` below: create the resource in an Actor. `beamtalk release`, an escript and `--optimize` builds contain no check. Timers are not checked, and because the ETS count is of the whole node, a table made by another process at the same moment can make the check name a table that the caller already owned.
 
   **The constructor owner (ADR 0167 §4).** Every other user-written `new`, `new:`, `startLink` or `startLink:` runs in a process that the class gets the first time one of them runs, one per class. That process owns what the constructor creates, so an ETS table, a port or a linked process outlives the caller:
-    - The owner lives until the class is removed (or the node stops); removing the class stops it and deletes the ETS tables its constructors made. A reload or a redefinition keeps it, and the next constructor runs the new code. A rename takes it along to the new name.
+    - The owner lives until the class is removed (or the node stops); removing the class stops it and deletes the ETS tables its constructors made. (A table that names an heir goes to that heir instead. `Ets new:type:` names the session when it runs at the REPL.) A reload or a redefinition keeps it, and the next constructor runs the new code. A rename takes it along to the new name.
     - An error in a constructor is raised in the caller, and the owner goes on. A linked process that exits is logged and does not stop it.
     - Constructors of one class run one at a time. A caller waits for its turn and its result together for at most 7 seconds (`new`, `new:`) or 60 seconds (`startLink`, `startLink:`), and then gets a `timeout` error. Different classes do not wait for each other. Two classes whose constructors each construct the other can wait for one another until that timeout.
     - `Console`, `Session current` and `File` ownership are the caller's, as if the constructor ran there.
@@ -1855,6 +1855,15 @@ with `new` / `new:`, exactly like a compiled value type:
 point := Object classBuilder name: #P; superclass: Object; fields: #{ #x => 0, #y => 0 }; register
 point new: #{ #x => 3, #y => 4 }     // => P  // fields seeded from the map
 ```
+
+**Redefining a class.** `register` with the name of an existing class replaces it, also for
+code that is compiled already: its subclasses, and callers that name the class or have a parameter
+of its type, run the new methods from then on. `superclass:` can name another superclass than the
+class had; its subclasses then inherit from there. A superclass that is missing, or that is the class
+itself or below it, is refused and nothing changes. Loading the class from source takes it back.
+
+**Actors.** A `ClassBuilder` class below `Actor` or `Supervisor` can't be started, since it has no
+code to run a process: `spawn` raises an error. Define a class in source below it and spawn that one.
 
 **Metadata parity.** Optional setters bring a builder-defined class to `:help`
 parity with a file-defined one — `methodSignatures:` / `classMethodSignatures:`,
@@ -4860,8 +4869,11 @@ Collection subclass: Batch
 **When there is a hop.** Only a process-bound selector runs in another process: `new`, `new:`, `startLink` and `startLink:` in the class's constructor owner (unless proven to run in the caller, see [Class-Side Methods](#class-side-methods-adr-0048)). A class method installed as a runtime fun runs in the caller like any other. A block passed *into* such a method runs there too, not where it was written ([BT-3022](https://linear.app/beamtalk/issue/BT-3022)). Arguments and return values cross that boundary as copies, so blocks that compute answers work normally. Two things do *not* survive the hop:
 
 - **Process-local side effects.** A block that writes to the process dictionary (`Erlang erlang put:value:`), reads `self()`, or otherwise depends on running in a particular process affects the process that runs the method. The caller sees none of it.
-- **Removing the class from its own constructor.** `removeFromSystem` stops the class's constructor owner, so from a constructor of that class it raises a structured `dispatch_error`. Any other send to the class works there, a nested `new` included: it runs in place.
-- **Re-entrant class sends.** A class method runs in its caller, so a block can message the class whose method it was passed to, and a class method can message its own class: no process waits for itself. The exception is removing a class from one of its own constructors: `removeFromSystem` then raises a structured `dispatch_error` before it does anything.
+- **Removing the class from its own constructor.** `removeFromSystem` stops the class's constructor owner, so from a constructor of that class it raises a structured `dispatch_error` before it does anything.
+
+Sends to a class from its own methods:
+
+- **Re-entrant class sends.** A class method runs in its caller, so a block can message the class whose method it was passed to, and a class method can message its own class: no process waits for itself. A constructor can too, a nested `new` included: it runs in place.
 - **Own-class sends from an inherited method are cross-class sends.** `Base foo` inside a class method that a subclass `C` inherits goes to `Base`, not to the process running the method ([BT-4317](https://linear.app/beamtalk/issue/BT-4317)). If `Base` and `C` both have a constructor that runs in their constructor owners, a `Base new:` that sends `C new:`, which then sends `Base new:`, is a cycle between two owners, like any other: `Base` waits on `C` while `C` waits on `Base`, and the send fails when the call times out.
 
 Non-local return (`^`) *does* cross the boundary: the signal is relayed back and unwinds the enclosing method as it would without the hop.
@@ -6906,10 +6918,10 @@ class). Reads through a class object (`name`, `superclass`, `allSuperclasses`,
 `includesSelector:`, `instVarNames`, `doc`, `sourceFile`, ...) answer for the class that
 holds the name. A read already under way when the class is removed answers `[]` / `false` /
 `nil` (`Counter class superclass` answers `Class`, as for a root class); a message sent after
-the removal is covered below. A reflection read may restart a class that crashed.
+the removal is covered below.
 `shapeVersion` needs the class itself and raises `class_not_found` when none holds the name.
 A class object holds its name and nothing else ([ADR 0167](ADR/0167-remove-the-per-class-process.md) §2),
-so an object kept from before a reload, a crash or a removal and redefinition is `==` to a
+so an object kept from before a reload or a removal and redefinition is `==` to a
 fresh one and has the same `hash`.
 
 A message sent through a class object after its class has been removed (one held in a
