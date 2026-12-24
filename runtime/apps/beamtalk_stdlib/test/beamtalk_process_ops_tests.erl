@@ -67,3 +67,89 @@ dict_round_trips_tagged_string_test() ->
     after
         erlang:erase(Key)
     end.
+
+%%% ============================================================================
+%%% A registration is in place when it returns (BT-7067)
+%%% ============================================================================
+
+%% Every way of asking for a process's exit reason reports the real one for an
+%% exit that another process causes afterwards, never `noproc'. A flooded
+%% off-heap target handles signals from different senders out of order often
+%% enough (1% of registrations) for 200 of them to show a monitor that is only
+%% sent, not established.
+registration_is_established_on_return_test_() ->
+    Ways = [
+        {"Pid>>monitor", fun(Pid) -> down_of(beamtalk_process_ops:monitor(Pid)) end},
+        {"Actor>>monitor", fun(Pid) ->
+            down_of(beamtalk_actor_send:sync_send_pid(Pid, monitor, [], undefined))
+        end},
+        {"Actor>>onExit:", fun(Pid) ->
+            Tag = make_ref(),
+            Self = self(),
+            Block = fun(Why) -> Self ! {Tag, Why} end,
+            ok = beamtalk_actor_send:sync_send_pid(Pid, 'onExit:', [Block], undefined),
+            fun() ->
+                receive
+                    {Tag, Why} -> Why
+                end
+            end
+        end}
+    ],
+    [
+        {Name, fun() -> ?assertEqual([], wrong_reasons(Register, 200)) end}
+     || {Name, Register} <- Ways
+    ].
+
+down_of(Ref) ->
+    fun() ->
+        receive
+            {'DOWN', Ref, process, _, Why} -> Why
+        end
+    end.
+
+wrong_reasons(Register, Runs) ->
+    Killer = spawn_link(fun killer/0),
+    Wrong = [
+        Why
+     || _ <- lists:seq(1, Runs), Why <- [exit_reason(Register, Killer)], Why =/= killed
+    ],
+    unlink(Killer),
+    exit(Killer, kill),
+    Wrong.
+
+exit_reason(Register, Killer) ->
+    Target = spawn_opt(fun discard/0, [{message_queue_data, off_heap}]),
+    Self = self(),
+    Flooders = [spawn(fun() -> flood(Target, Self) end) || _ <- [1, 2]],
+    [
+        receive
+            {flooding, F} -> ok
+        end
+     || F <- Flooders
+    ],
+    Await = Register(Target),
+    %% The kill comes from a third process, told only after the registration.
+    Killer ! {kill, Target},
+    Why = Await(),
+    lists:foreach(fun(F) -> exit(F, kill) end, Flooders),
+    Why.
+
+killer() ->
+    receive
+        {kill, Pid} -> exit(Pid, kill)
+    end,
+    killer().
+
+discard() ->
+    receive
+        _ -> discard()
+    end.
+
+flood(Target, Owner) ->
+    Target ! noise,
+    Owner ! {flooding, self()},
+    flood_on(Target).
+
+flood_on(Target) ->
+    Target ! noise,
+    flood_on(Target).

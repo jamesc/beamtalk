@@ -96,7 +96,7 @@ Monitoring a dead pid still delivers `DOWN` (reason `noproc`). Cancel with
 """.
 -spec monitor(pid()) -> reference().
 monitor(Pid) when is_pid(Pid) ->
-    erlang:monitor(process, Pid).
+    beamtalk_pid:monitor_established(Pid).
 
 -doc """
 Run `Block` in a fresh unlinked process (`erlang:spawn/1`) and answer the
