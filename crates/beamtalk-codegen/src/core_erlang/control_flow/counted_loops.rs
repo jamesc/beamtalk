@@ -1015,7 +1015,7 @@ mod bt2363_nested_counted_loops {
         assert!(
             code.contains("let _total@")
                 && code.contains(
-                    "maps':'get'('__local__total', call 'erlang':'element'(2, _ThreadedResult"
+                    "maps':'get'('__local__total', ( call 'erlang':'element'(2, _ThreadedResult"
                 ),
             "the rebound `total` must be read back from the inner loop result. Got:\n{code}"
         );

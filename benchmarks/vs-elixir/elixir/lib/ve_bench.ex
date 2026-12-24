@@ -52,6 +52,9 @@ defmodule VeBench do
 
   def adder, do: fn x -> x + 1 end
   def list100, do: Enum.to_list(1..100)
+  def set100, do: MapSet.new(1..100)
+  # Element => count, as a Beamtalk Bag keeps it.
+  def bag100, do: Map.new(1..50, &{&1, 2})
   def dict, do: %{a: 1, b: 2, k: 3}
   def dict100, do: Map.new(1..100, &{&1, &1})
   def string, do: "hello world"
@@ -111,6 +114,14 @@ defmodule VeBench do
   defbench(:fun_call, f, do: f.(41))
   defbench(:enum_reduce_sum, l, do: Enum.reduce(l, 0, fn e, acc -> acc + e end))
   defbench(:enum_each, l, do: Enum.each(l, fn e -> e end))
+  # Row 6j (BT-6656): each element once per occurrence.
+  defbench(:counts_reduce_sum, d,
+    do: Enum.reduce(d, 0, fn {e, count}, acc -> add_times(e, count, acc) end)
+  )
+
+  defp add_times(_e, 0, acc), do: acc
+  defp add_times(e, count, acc), do: add_times(e, count - 1, acc + e)
+
   defbench(:enum_map, l, do: Enum.map(l, fn e -> e * 2 end))
   # Rows 6f-6h (BT-5097): the same work with a counter the block writes.
   defbench(:enum_map_counting, l,
@@ -311,6 +322,7 @@ defmodule VeBench do
 
   defbench(:sum_reduce_range, _, do: Enum.reduce(1..100, 0, fn i, acc -> acc + i end))
   defbench(:sum_recursive, _, do: sum(1, 100, 0))
+  defbench(:each_range, _, do: Enum.each(1..100, fn i -> i end))
 
   defp sum(i, n, acc) when i <= n, do: sum(i + 1, n, acc + i)
   defp sum(_i, _n, acc), do: acc

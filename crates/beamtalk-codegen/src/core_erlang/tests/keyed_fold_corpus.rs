@@ -223,7 +223,7 @@ fn the_result_list_slot_is_the_head_of_the_filter_and_collect_accumulators() {
         let code = codegen(&src);
         let squashed: String = code.split_whitespace().collect::<Vec<_>>().join(" ");
         assert!(
-            squashed.contains("let AccList = call 'erlang':'element'(1, "),
+            squashed.contains("let AccList = ( call 'erlang':'element'(1, "),
             "{selector}: the lambda no longer reads AccList from element 1:\n{code}"
         );
     }

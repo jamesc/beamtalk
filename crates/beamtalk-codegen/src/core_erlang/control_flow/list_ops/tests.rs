@@ -277,7 +277,7 @@ fn test_search_op_with_local_mutation_uses_tuple_acc_table() {
             label,
             &code,
             &[
-                &format!("let Count@ = call 'erlang':'element'({position}, "),
+                &format!("let Count@ = ( call 'erlang':'element'({position}, "),
                 "~{'__local__count' =>",
                 "maps':'get'('__local__count'",
             ],
@@ -884,7 +884,7 @@ fn test_non_literal_callable_in_expression_position_is_a_plain_value() {
     assert_lacks(
         "No control-flow tuple should be hoisted",
         &code,
-        &["call 'erlang':'element'(1, _CF"],
+        &["( call 'erlang':'element'(1, _CF"],
     );
 }
 
@@ -928,7 +928,7 @@ fn test_each_with_index_local_mutation_desugars_in_actor() {
     assert_has(
         "eachWithIndex: local mutation: actor should re-project to {'nil', NewState}",
         &code,
-        &["{'nil', call 'erlang':'element'(2,"],
+        &["{'nil', ( call 'erlang':'element'(2,"],
     );
 }
 
@@ -1016,7 +1016,7 @@ fn test_each_with_index_value_type_reprojects_as_a_producer() {
     assert_has(
         "eachWithIndex: Value type: should re-project for the producer (BT-3841)",
         &code,
-        &["{'nil', call 'erlang':'element'(2,"],
+        &["{'nil', ( call 'erlang':'element'(2,"],
     );
 }
 
@@ -1147,7 +1147,7 @@ fn test_do_separated_by_value_type_reprojects_as_a_producer() {
     assert_has(
         "do:separatedBy: Value type: should re-project for the producer (BT-3841)",
         &code,
-        &["{'nil', call 'erlang':'element'(2,"],
+        &["{'nil', ( call 'erlang':'element'(2,"],
     );
 }
 

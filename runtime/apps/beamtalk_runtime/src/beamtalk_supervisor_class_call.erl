@@ -109,7 +109,8 @@ call_inherited_class_method_direct(ClassName, FunName, ClassSelf, ExtraArgs, Dep
 %% (`beamtalk_error:as_config_rejection/1`), or the error it stopped with, which
 %% a named start answers as `{start_failed, Error}` (BT-6936).
 %% These and a failed `initialize` become `{initialize_failed, Error}`, with the
-%% `#beamtalk_error{}` lifted out of its stop reason, so the parent's
+%% `#beamtalk_error{}` lifted out of its stop reason, or the exception object
+%% that holds it and the frames of the raise (BT-7058), so the parent's
 %% `#supervisor_start_failed` / `#child_start_failed` hint carries the
 %% child's own error (`start_failed_error/4` unwraps it) and the error's kind
 %% is never mistaken for the start's own (an `initialize` that itself hits a
@@ -134,11 +135,15 @@ actor_child_start_error(ChildModule, timeout) ->
             [beamtalk_actor_start:initialize_timeout()]
         )};
 actor_child_start_error(_ChildModule, Reason) ->
-    %% The stop reason of a raising `initialize` nests the error in an
-    %% exception object and `{Error, Stacktrace}` / `{error, _}` tuples.
-    case beamtalk_error:extract_beamtalk_error(Reason, 3) of
-        #beamtalk_error{} = Error -> {initialize_failed, Error};
-        undefined -> Reason
+    case beamtalk_exception_handler:start_cause(Reason) of
+        #{?BT_CLASS_TAG_KEY := _, error := #beamtalk_error{}} = Exception ->
+            {initialize_failed, Exception};
+        _ ->
+            %% A stop reason that nests the error in a term of its own.
+            case beamtalk_error:extract_beamtalk_error(Reason, 3) of
+                #beamtalk_error{} = Error -> {initialize_failed, Error};
+                undefined -> Reason
+            end
     end.
 
 %% The Beamtalk class name of an actor module, for error attribution; the

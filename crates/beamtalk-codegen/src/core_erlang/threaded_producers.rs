@@ -258,10 +258,7 @@ impl CoreErlangGenerator {
         let mut prelude = seed_prelude;
         prelude.extend(adoption);
         prelude.extend(self.unseed_repl_params(&seeds, frame, span));
-        Ok((
-            prelude,
-            ValueRef::Doc(CarrierRef::new(carrier.clone()).value()),
-        ))
+        Ok((prelude, ValueRef::CarrierValue(carrier.clone())))
     }
 
     /// BT-4461: the bindings a REPL construct `expr` writes (the REPL's one

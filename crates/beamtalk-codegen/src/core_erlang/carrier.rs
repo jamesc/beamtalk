@@ -53,7 +53,7 @@ impl ThreadedCarrier {
 
     /// `element(1, <carrier>)`: the construct's value, its state dropped.
     pub(in crate::core_erlang) fn into_value_doc(self) -> Document<'static> {
-        form::element(VALUE_SLOT, self.doc)
+        form::slot(VALUE_SLOT, self.doc)
     }
 }
 
@@ -69,7 +69,7 @@ impl CarrierRef {
     }
 
     fn slot(&self, index: usize) -> Document<'static> {
-        form::element(index, leaf::var(self.var.clone()))
+        form::slot(index, leaf::var(self.var.clone()))
     }
 
     /// `element(1, T)`: the construct's value.

@@ -248,7 +248,10 @@ impl CoreErlangGenerator {
             return Ok(false);
         };
         body_parts.push(threaded.value_doc);
-        body_parts.push(Self::threading_result_tail(&threaded.result_var, boundary));
+        body_parts.push(Self::threading_result_tail(
+            leaf::var(threaded.result_var),
+            boundary,
+        ));
         Ok(true)
     }
 
@@ -258,14 +261,12 @@ impl CoreErlangGenerator {
     ///
     /// Use Document/docvec! — never format!() for Core Erlang fragments.
     pub(super) fn threading_result_tail(
-        result_var: &str,
+        result: Document<'static>,
         boundary: ThreadingBoundary,
     ) -> Document<'static> {
         match boundary {
-            ThreadingBoundary::ValueType => {
-                docvec!["    ", leaf::var(result_var.to_string()), "\n"]
-            }
-            ThreadingBoundary::ClassMethod => leaf::var(result_var.to_string()),
+            ThreadingBoundary::ValueType => docvec!["    ", result, "\n"],
+            ThreadingBoundary::ClassMethod => result,
         }
     }
 }

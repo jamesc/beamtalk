@@ -11,6 +11,8 @@ the call site was compiled and has run, the next execution must run the new one.
 Each case compiles a changed copy of the real stdlib source and loads it over
 the stdlib module, runs call sites compiled before that, and puts the original
 module back.
+
+BT-6656: the same for the walks of a Set and a Bag that stand in for their `do:`.
 """.
 
 -include_lib("eunit/include/eunit.hrl").
@@ -34,6 +36,16 @@ module back.
     "    interval := 1 to: n\n"
     "    interval do: [:i | seen := seen add: i]\n"
     "    seen\n"
+    "\n"
+    "  set: n =>\n"
+    "    seen := #()\n"
+    "    (Set withAll: #(1, 2, n)) do: [:i | seen := seen add: i]\n"
+    "    seen\n"
+    "\n"
+    "  bag: n =>\n"
+    "    seen := #()\n"
+    "    (Bag withAll: #(1, 1, n)) do: [:i | seen := seen add: i]\n"
+    "    seen\n"
 >>).
 
 setup() ->
@@ -45,6 +57,8 @@ setup() ->
     {ok, ?SITE, Binary} = beamtalk_compiler:compile_core_erlang(maps:get(core_erlang, Result)),
     {module, ?SITE} = code:load_binary(?SITE, "bt6689_site.beam", Binary),
     ok = beamtalk_test_boot:wait_for_class('Bt6689Site', 50),
+    ok = beamtalk_test_boot:wait_for_class('Set', 50),
+    ok = beamtalk_test_boot:wait_for_class('Bag', 50),
     clear_flag().
 
 %% Nothing lowers the flag at run time, so a case that raised it would leave the
@@ -55,7 +69,7 @@ teardown(_) ->
 clear_flag() ->
     lists:foreach(
         fun(Family) -> persistent_term:erase(beamtalk_inlined_method:flag_key(Family)) end,
-        [interval_do, interval_walk]
+        [interval_do, interval_walk, set_walk, bag_walk]
     ).
 
 hot_load_test_() ->
@@ -63,6 +77,8 @@ hot_load_test_() ->
         {"Interval>>do: replaced", fun interval_do_replaced/0},
         {"Integer>>to: replaced", fun integer_to_replaced/0},
         {"Integer>>to:by: replaced", fun integer_to_by_replaced/0},
+        {"Set>>do: replaced", fun set_do_replaced/0},
+        {"Bag>>do: replaced", fun bag_do_replaced/0},
         {"Interval reloaded unchanged", fun interval_reloaded_unchanged/0}
     ]}.
 
@@ -96,6 +112,24 @@ integer_to_by_replaced() ->
         <<"Interval new: #{#from => self, #to => stop, #step => step}">>,
         <<"Interval new: #{#from => self, #to => stop, #step => step + 1}">>,
         fun() -> ?assertEqual([1, 3], site('byStep:')) end
+    ).
+
+set_do_replaced() ->
+    ?assertEqual([1, 2, 3], site('set:')),
+    with_stdlib_change(
+        "set",
+        <<"do: block :: Block(E, Object) -> Nil => @primitive">>,
+        <<"do: block :: Block(E, Object) -> Nil => self asList reversed do: block">>,
+        fun() -> ?assertEqual([3, 2, 1], site('set:')) end
+    ).
+
+bag_do_replaced() ->
+    ?assertEqual([1, 1, 3], site('bag:')),
+    with_stdlib_change(
+        "bag",
+        <<"count timesRepeat: [block value: elem]">>,
+        <<"block value: elem">>,
+        fun() -> ?assertEqual([1, 3], site('bag:')) end
     ).
 
 %% Loading the same source again keeps the counted loop.
