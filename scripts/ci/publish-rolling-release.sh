@@ -8,6 +8,9 @@
 # `--nightly` to download.
 #
 # Order when the release already exists (BT-6849):
+#   0. title the release "Publishing <sha>". The real title comes back as the very last
+#      call, so a publish that fails anywhere in between leaves this one, and
+#      `bt-ci rolling-not-older --same` refuses to add to or report such a release (BT-7065);
 #   1. upload every new asset as `incoming-<name>`: the slow part, during which
 #      the published names still serve the previous build;
 #   2. swap by renaming, one archive with its checksum at a time (swap_group):
@@ -195,6 +198,9 @@ replace_assets() {
     local f name published shipped="" staging
     RELEASE_API="$(gh release view "${TAG}" --json apiUrl --jq .apiUrl)"
     RELEASE_API="${RELEASE_API#https://api.github.com/}"
+
+    # rolling_not_older.py's PUBLISHING; its test pins this line.
+    gh release edit "${TAG}" --title "Publishing ${SHA}"
 
     # What a publish that died half-way left behind.
     ASSETS="$(list_assets)"
