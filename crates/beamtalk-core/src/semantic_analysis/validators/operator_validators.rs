@@ -55,6 +55,7 @@ use crate::ast::{
 };
 use crate::semantic_analysis::class_hierarchy::ClassHierarchy;
 use crate::source_analysis::{Diagnostic, Span, is_equality_operator};
+use crate::synthetic_selectors::synthesized_value_methods;
 
 /// Reject method declarations for operators that codegen never
 /// dispatches, so they cannot be written as silently-dead code.
@@ -72,7 +73,8 @@ pub(crate) fn check_non_overridable_operator_methods(
 
 /// Reject a method that the compiler answers itself, instance or class side: in
 /// a class body, a standalone `Foo >> isNil` (also an extension), a protocol's
-/// provided method, or what the fields of a value class define. The equality operators have their own error,
+/// provided method, or what the fields of a value class define. The equality
+/// operators have their own error,
 /// [`check_non_overridable_operator_methods`].
 ///
 /// A trait's copy in a using class keeps the protocol's span, so it is reported
@@ -152,37 +154,49 @@ pub(crate) fn check_compiler_answered_methods(
     }
 }
 
-/// What the fields of the value class `class` define, unless it has a method of
-/// that name: a getter each, and the constructor that takes them all. The copier
+/// What the fields of the value class `class` define: a getter each, and the
+/// constructor that takes them all ([`synthesized_value_methods`]). The copier
 /// `with<Field>:` never has a name that the compiler answers.
-fn methods_of_fields(
-    class: &ClassDefinition,
-) -> impl Iterator<Item = (MessageSelector, Span, DefinedBy<'_>)> {
-    let undefined = |methods: &[MethodDefinition], selector: &MessageSelector| {
-        !methods.iter().any(|m| m.selector.name() == selector.name())
+fn methods_of_fields(class: &ClassDefinition) -> Vec<(MessageSelector, Span, DefinedBy<'_>)> {
+    let defines = |methods: &[MethodDefinition], name: &str| {
+        methods.iter().any(|m| m.selector.name() == name)
     };
-    let getters = class.state.iter().filter_map(move |field| {
-        let selector = MessageSelector::Unary(field.name.name.clone());
-        undefined(&class.methods, &selector).then_some((
-            selector,
-            field.name.span,
-            DefinedBy::Getter,
-        ))
-    });
-    let constructor = class.state.first().and_then(|first| {
+    let synthesized = synthesized_value_methods(
+        class,
+        |name| defines(&class.methods, name),
+        |name| defines(&class.class_methods, name),
+    );
+    let mut defined: Vec<_> = class
+        .state
+        .iter()
+        .map(|field| &field.name)
+        .filter(|field| {
+            synthesized
+                .instance
+                .iter()
+                .any(|m| m.selector == field.name.as_str())
+        })
+        .map(|field| {
+            (
+                MessageSelector::Unary(field.name.clone()),
+                field.span,
+                DefinedBy::Getter,
+            )
+        })
+        .collect();
+    if let (Some(_), Some(first)) = (&synthesized.constructor, class.state.first()) {
         let parts = class
             .state
             .iter()
             .map(|f| KeywordPart::new(format!("{}:", f.name.name), f.name.span))
             .collect();
-        let selector = MessageSelector::Keyword(parts);
-        undefined(&class.class_methods, &selector).then_some((
-            selector,
+        defined.push((
+            MessageSelector::Keyword(parts),
             first.name.span,
             DefinedBy::Constructor,
-        ))
-    });
-    getters.chain(constructor)
+        ));
+    }
+    defined
 }
 
 /// The protocol that gave `class` its instance-side `method`, if one did.

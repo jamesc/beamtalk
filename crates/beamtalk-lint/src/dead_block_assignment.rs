@@ -58,9 +58,9 @@ use std::collections::HashSet;
 use crate::scope::LintScope;
 use crate::{LintContext, LintPass};
 use beamtalk_core::ast::{
-    BinarySegment, Block, ClassKind, Expression, ExpressionStatement, MethodDefinition, Module,
-    StringSegment,
+    Block, ClassKind, Expression, ExpressionStatement, MethodDefinition, Module,
 };
+use beamtalk_core::ast_walker::for_each_child;
 use beamtalk_core::semantic_analysis::block_facts::{
     block_literal_of_other_arity, outer_local_writes, threaded_construct_blocks,
 };
@@ -186,21 +186,6 @@ fn walk_expr(expr: &Expression, scope: &mut LintScope, out: &mut Out<'_>) {
             }
         }
 
-        Cascade {
-            receiver, messages, ..
-        } => {
-            walk_expr(receiver, scope, out);
-            for msg in messages {
-                for arg in &msg.arguments {
-                    walk_expr(arg, scope, out);
-                }
-            }
-        }
-
-        FieldAccess { receiver, .. } => walk_expr(receiver, scope, out),
-        Return { value, .. } => walk_expr(value, scope, out),
-        Parenthesized { expression, .. } => walk_expr(expression, scope, out),
-
         DestructureAssignment { pattern, value, .. } => {
             walk_expr(value, scope, out);
             let (ids, _) = extract_pattern_bindings(pattern);
@@ -226,49 +211,7 @@ fn walk_expr(expr: &Expression, scope: &mut LintScope, out: &mut Out<'_>) {
             }
         }
 
-        MapLiteral { pairs, .. } => {
-            for pair in pairs {
-                walk_expr(&pair.key, scope, out);
-                walk_expr(&pair.value, scope, out);
-            }
-        }
-
-        ListLiteral { elements, tail, .. } => {
-            for elem in elements {
-                walk_expr(elem, scope, out);
-            }
-            if let Some(t) = tail {
-                walk_expr(t, scope, out);
-            }
-        }
-
-        ArrayLiteral { elements, .. } | TupleLiteral { elements, .. } => {
-            for elem in elements {
-                walk_expr(elem, scope, out);
-            }
-        }
-
-        StringInterpolation { segments, .. } => {
-            for seg in segments {
-                if let StringSegment::Interpolation(e) = seg {
-                    walk_expr(e, scope, out);
-                }
-            }
-        }
-        BinaryConstruction { segments, .. } => {
-            for e in segments.iter().flat_map(BinarySegment::sub_expressions) {
-                walk_expr(e, scope, out);
-            }
-        }
-
-        Literal(..)
-        | Identifier(..)
-        | Super(..)
-        | Error { .. }
-        | ClassReference { .. }
-        | Primitive { .. }
-        | ExpectDirective { .. }
-        | Spread { .. } => {}
+        _ => for_each_child(expr, &mut |child| walk_expr(child, scope, out)),
     }
 }
 
