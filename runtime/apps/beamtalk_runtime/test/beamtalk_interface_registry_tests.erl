@@ -61,16 +61,7 @@ register_test_classes() ->
     ok.
 
 restart_class(ClassName, ClassInfo) ->
-    case beamtalk_class_registry:whereis_class(ClassName) of
-        undefined ->
-            ok;
-        Pid ->
-            try
-                gen_server:stop(Pid, normal, 5000)
-            catch
-                _:_ -> ok
-            end
-    end,
+    beamtalk_test_class:stop_graceful(ClassName),
     ensure_class_started(ClassName, ClassInfo).
 
 ensure_class_started(ClassName, ClassInfo) ->
@@ -117,7 +108,7 @@ class_named_test_() ->
             {"atom name returns beamtalk_object for known class", fun() ->
                 Result = beamtalk_interface:classNamed('Counter'),
                 ?assertMatch({?BT_CLASS_OBJECT_TAG, 'Counter'}, Result),
-                ?assert(is_pid(beamtalk_class_registry:whereis_class('Counter')))
+                ?assert(beamtalk_class_registry:class_exists('Counter'))
             end},
             {"binary name returns beamtalk_object for known class", fun() ->
                 Result = beamtalk_interface:classNamed(<<"Counter">>),

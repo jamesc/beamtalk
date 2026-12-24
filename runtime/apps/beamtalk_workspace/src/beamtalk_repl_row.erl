@@ -36,10 +36,10 @@ class is unknown or has no source.
 """.
 -spec class_source_file(atom()) -> binary() | null.
 class_source_file(ClassName) ->
-    case beamtalk_runtime_api:ensure_class(ClassName) of
-        undefined ->
+    case beamtalk_runtime_api:class_exists(ClassName) of
+        false ->
             null;
-        _Registered ->
+        true ->
             source_file_of(beamtalk_object_class_read:named_module(ClassName))
     end.
 
@@ -53,10 +53,10 @@ module, which tells nothing about where it comes from (BT-6975).
 """.
 -spec source_origin_of(atom()) -> binary().
 source_origin_of(ClassName) ->
-    case beamtalk_runtime_api:ensure_class(ClassName) of
-        undefined ->
+    case beamtalk_runtime_api:class_exists(ClassName) of
+        false ->
             <<"project">>;
-        _Registered ->
+        true ->
             ModName = beamtalk_repl_ops_browse_origin:origin_module(
                 ClassName, beamtalk_object_class_read:named_module(ClassName)
             ),

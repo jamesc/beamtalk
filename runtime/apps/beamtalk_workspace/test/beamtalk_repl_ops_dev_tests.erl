@@ -794,7 +794,7 @@ classify_receiver_self_resolves_against_edited_class_test() ->
 classify_receiver_super_resolves_against_superclass_test() ->
     %% Needs the real `Integer` class, not whatever an earlier module left (BT-4934).
     ok = beamtalk_test_boot:boot_real_stdlib('Integer'),
-    Super = beamtalk_runtime_api:superclass(beamtalk_runtime_api:whereis_class('Integer')),
+    Super = beamtalk_runtime_api:superclass('Integer'),
     ?assert(is_atom(Super) andalso Super =/= none),
     ?assertEqual(
         {instance, Super},
@@ -1703,9 +1703,9 @@ setup_dev_runtime() ->
 %% registered by the runtime bootstrap or another module. Returns {Name, Owned}
 %% where Owned is false for a reused registration (teardown must not kill it).
 start_dev_class(Name, Spec) ->
-    case beamtalk_class_registry:whereis_class(Name) of
-        undefined -> {beamtalk_test_class:start(Name, Spec), true};
-        _ -> {Name, false}
+    case beamtalk_class_registry:class_exists(Name) of
+        false -> {beamtalk_test_class:start(Name, Spec), true};
+        true -> {Name, false}
     end.
 
 teardown_dev_runtime(Classes) ->
@@ -2595,15 +2595,14 @@ string_mode_operator_run_with_slashes_test() ->
 skip_line_comment_still_spans_line_test() ->
     ?assertEqual("\nx", beamtalk_repl_editor_context:skip_line_comment("// c\nx")).
 
-%% BT-6714: a class that is removed after `ensure_class/1` found it has no row when its facts
+%% BT-6714: a class that is removed after `class_exists/1` found it has no row when its facts
 %% are read, and `show-codegen` answers as for a class that was never there.
 show_codegen_of_a_class_removed_after_the_look_up_test_() ->
     {setup,
         fun() ->
             beamtalk_test_boot:registry(),
             ok = meck:new(beamtalk_runtime_api, [passthrough, no_link]),
-            Self = self(),
-            ok = meck:expect(beamtalk_runtime_api, ensure_class, fun(_Name) -> Self end)
+            ok = meck:expect(beamtalk_runtime_api, class_exists, fun(_Name) -> true end)
         end,
         fun(_) -> meck:unload(beamtalk_runtime_api) end, fun(_) ->
             _ = 'ReplDevGoneClass',

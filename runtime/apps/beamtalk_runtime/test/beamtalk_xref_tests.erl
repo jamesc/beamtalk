@@ -1656,7 +1656,6 @@ setup_app() ->
     ensure_xref_running(),
     ensure_pg_running(),
     register_stub_classes(),
-    %% Wait for registration to land in pg.
     ok = beamtalk_test_wait:until(fun() -> beamtalk_class_registry:live_class_entries() =/= [] end),
     ok.
 
@@ -1690,15 +1689,15 @@ cleanup_app(_) ->
 %% First loaded class that defines at least one method, or `undefined`.
 first_method_bearing_class() ->
     Entries = beamtalk_class_registry:live_class_entries(),
-    case [N || {N, _Mod, Pid} <- Entries, defines_methods(Pid)] of
+    case [N || {N, _Mod} <- Entries, defines_methods(N)] of
         [] -> undefined;
         [First | _] -> First
     end.
 
-defines_methods(Pid) ->
+defines_methods(Name) ->
     try
-        beamtalk_object_class:methods(Pid) =/= [] orelse
-            beamtalk_object_class:local_class_methods(Pid) =/= []
+        beamtalk_object_class:methods(Name) =/= [] orelse
+            beamtalk_object_class:local_class_methods(Name) =/= []
     catch
         _:_ -> false
     end.

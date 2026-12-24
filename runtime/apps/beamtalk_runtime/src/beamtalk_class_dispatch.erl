@@ -1115,7 +1115,8 @@ raise_class_gone(ClassName, Selector) ->
 -doc """
 The `class_not_found` of a send to `Name`, or of a message that takes the class `Name` as an
 argument (`Selector` is then `undefined`), when no class has the name. When the class was
-renamed, the hint and the details (`renamed_to`) give its name now.
+renamed, the hint and the details (`renamed_to`) give its name now. When its module was refused
+at load, the hint says why.
 """.
 -spec no_class_error(atom(), selector() | undefined) -> #beamtalk_error{}.
 no_class_error(Name, Selector) ->
@@ -1129,10 +1130,18 @@ no_class_error(Name, Selector) ->
                 #{renamed_to => NewName}
             );
         _ ->
-            beamtalk_error:with_hint(
-                Error,
-                <<"No class has this name: it was removed, or it is not loaded on this node">>
-            )
+            beamtalk_error:with_hint(Error, no_class_hint(Name))
+    end.
+
+-spec no_class_hint(atom()) -> binary().
+no_class_hint(Name) ->
+    case beamtalk_class_registry:pending_load_error(Name) of
+        {ok, #beamtalk_error{kind = abi_mismatch, message = Message, hint = Hint}} ->
+            beamtalk_error:format_text("Its module was refused at load. ~ts. ~ts", [
+                beamtalk_error:render_text(Message), beamtalk_error:render_text(Hint)
+            ]);
+        _ ->
+            <<"No class has this name: it was removed, or it is not loaded on this node">>
     end.
 
 -doc """

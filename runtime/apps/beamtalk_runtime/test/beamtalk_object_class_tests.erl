@@ -208,9 +208,10 @@ start_link_group() ->
                 module => test_class,
                 superclass => none
             },
-            {ok, Pid} = beamtalk_object_class:start_link('PgMembershipTestClass', ClassInfo),
-            Members = beamtalk_class_registry:all_classes(),
-            ?assert(lists:member(Pid, Members))
+            {ok, _} = beamtalk_object_class:start_link('PgMembershipTestClass', ClassInfo),
+            ?assert(
+                lists:member('PgMembershipTestClass', beamtalk_class_registry:all_class_names())
+            )
         end),
         %% BT-3810 regression guard: stopping a class that `beamtalk_class_monitor` is
         %% watching (every class started via `start/2` while the runtime tree is up)
@@ -460,12 +461,6 @@ start_link_group() ->
         %%====================================================================
         %% All Classes Enumeration
         %%====================================================================
-        ?_test(begin
-            %% Test that all_classes returns a list
-            %% More thorough testing happens in other tests
-            AllClasses = beamtalk_class_registry:all_classes(),
-            ?assert(is_list(AllClasses))
-        end),
         %%====================================================================
         %% Error Handling Tests
         %%====================================================================
@@ -484,8 +479,7 @@ start_link_group() ->
     ]}.
 
 whereis_nonexistent_class_test() ->
-    Result = beamtalk_class_registry:whereis_class('NonexistentClass'),
-    ?assertEqual(undefined, Result).
+    ?assertNot(beamtalk_class_registry:class_exists('NonexistentClass')).
 
 %%====================================================================
 %% Class pid cast tests (no cast protocol: every cast is ignored)
@@ -1104,10 +1098,7 @@ qualified_drain_isolates_packages_group() ->
             ?assertMatch({error, #beamtalk_error{kind = stdlib_shadowing}}, FinalResult),
 
             %% 2. MyHelper must NOT be registered (short-circuit skipped it)
-            ?assertEqual(
-                undefined,
-                beamtalk_class_registry:whereis_class('MultiShadowHelper')
-            ),
+            ?assertNot(beamtalk_class_registry:class_exists('MultiShadowHelper')),
 
             %% 3. The error must be in the pending load errors ETS table
             PendingErrors = beamtalk_class_registry:drain_pending_load_errors_by_names(
@@ -1658,13 +1649,14 @@ bt1982_new_on_abstract_class_errors_group() ->
                 is_abstract => true
             },
             _ = beamtalk_test_class:start('BT1982AbstractNew', ClassInfo),
-            ClassPid = beamtalk_class_registry:whereis_class('BT1982AbstractNew'),
             %% new/1 delegates to new/2 with []
-            ?assertMatch({error, #beamtalk_error{}}, beamtalk_object_class:new(ClassPid)),
+            ?assertMatch(
+                {error, #beamtalk_error{}}, beamtalk_object_class:new('BT1982AbstractNew')
+            ),
             %% new/2 with args also errors on abstract
             ?assertMatch(
                 {error, #beamtalk_error{}},
-                beamtalk_object_class:new(ClassPid, [#{}])
+                beamtalk_object_class:new('BT1982AbstractNew', [#{}])
             )
         end),
         %% has_method/2 fallback: when the gen_server reports nil, we fall back to the
@@ -1736,11 +1728,10 @@ bt1982_code_change_delegates_group() ->
                 }
             },
             _ = beamtalk_test_class:start('BT1982HasClassNew', ClassInfo),
-            ClassPid = beamtalk_class_registry:whereis_class('BT1982HasClassNew'),
             %% Calling new/2 with non-empty args triggers the
             %% has_class_new_in_chain/3 branch and dispatches through the
             %% compiled class_new:/2.
-            Result = beamtalk_object_class:new(ClassPid, [anything]),
+            Result = beamtalk_object_class:new('BT1982HasClassNew', [anything]),
             %% The compiled class_new:/2 returns its raw {reply, ...}
             %% tuple which the send passes back — we just
             %% need to confirm the has_class_new_in_chain branch executed

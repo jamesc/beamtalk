@@ -100,7 +100,6 @@ that the Behaviour/Class libraries can rely on.
     primitiveIsKindOf/2,
     isKindOfBuiltin/3,
     isKindOfNamed/2,
-    isKindOfNamed/3,
     %% BT-4319: `binding :: Class` match arm on a class with subclasses
     valueIsKindOfClass/2,
     %% ADR 0036: Metaclass primitives
@@ -986,7 +985,7 @@ unregistered class name answers `false`.
 
 A future handle (FFI-only, BT-5909) answers `false`: it has no class and is
 never awaited, so a pending or rejected future never blocks or raises inside an
-arm test (the same as an exact-class arm). `isKindOfNamed/3` answers
+arm test (the same as an exact-class arm). `isKindOfNamed/2` answers
 `undecided` for it instead, so `isKindOf:` may differ from a match arm for this
 FFI-only value.
 """.
@@ -1069,14 +1068,6 @@ isKindOfNamed(#beamtalk_object{class = C, pid = Pid}, Name) ->
     end;
 isKindOfNamed(Receiver, Name) ->
     kind_of_named_verdict(beamtalk_primitive:class_of(Receiver), Name).
-
--doc """
-`isKindOfNamed/2` for the compiled caller, which passes the class process its own check of `Name`
-found.
-""".
--spec isKindOfNamed(term(), atom(), pid() | undefined) -> boolean() | undecided.
-isKindOfNamed(Receiver, Name, _NamePid) ->
-    isKindOfNamed(Receiver, Name).
 
 -spec kind_of_named_verdict(atom(), atom()) -> boolean() | undecided.
 kind_of_named_verdict(C, Name) ->

@@ -1429,7 +1429,7 @@ load_fixture_settled(Basename, ClassName) ->
     try
         %% `ensure_fixture_loaded` is idempotent: only a first registration
         %% announces `ClassLoaded`, so only then is there an event to wait for.
-        Fresh = beamtalk_class_registry:whereis_class(ClassName) =:= undefined,
+        Fresh = not beamtalk_class_registry:class_exists(ClassName),
         ok = load_fixture(Basename, ClassName),
         case Fresh of
             true ->

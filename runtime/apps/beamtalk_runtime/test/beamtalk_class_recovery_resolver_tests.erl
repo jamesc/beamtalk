@@ -128,7 +128,7 @@ recovery_test_() ->
         {"(c) reflection reaches the class and answers its facts", fun() ->
             Name = ?NAME('Reflect'),
             _ = crashed_class(Name),
-            Pid = beamtalk_runtime_api:ensure_class(Name),
+            Pid = beamtalk_class_registry:ensure_class(Name),
             ?assert(is_pid(Pid)),
             ?assertEqual(Name, beamtalk_object_class:class_name(Pid)),
             ?assertEqual('Object', beamtalk_object_class:superclass(Pid)),

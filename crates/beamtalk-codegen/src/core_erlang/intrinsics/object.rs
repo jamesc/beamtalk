@@ -27,8 +27,7 @@ use beamtalk_cerl_doc::form::{self, Layout};
 pub(in crate::core_erlang) enum KindOfFn {
     /// `isKindOfBuiltin/3`: a sealed built-in literal and its type test.
     Builtin,
-    /// `isKindOfNamed/3`: a user class literal, answered by name (BT-4757),
-    /// given the liveness probe's pid so the class is looked up once (BT-4754);
+    /// `isKindOfNamed/2`: a user class literal, answered by name (BT-4757);
     /// `undecided` means the caller takes the send (BT-4769).
     Named,
 }
@@ -45,7 +44,8 @@ impl KindOfFn {
     #[cfg(test)]
     pub(in crate::core_erlang) const fn arity(self) -> usize {
         match self {
-            Self::Builtin | Self::Named => 3,
+            Self::Builtin => 3,
+            Self::Named => 2,
         }
     }
 
@@ -310,19 +310,19 @@ impl CoreErlangGenerator {
     ///
     /// ```erlang
     /// let R = <x> in
-    /// case is_pid(whereis('beamtalk_class_C')) and not overridden_anywhere('isKindOf:') of
+    /// case class_exists('C') and not overridden_anywhere('isKindOf:') of
     ///   'true'  -> case <C's test on R> of
     ///                'true'  -> 'true'  % or isKindOfBuiltin(R, K, 'true'), see below
     ///                'false' -> 'false' % for a non-tuple, non-map R, else the call below
     ///              end
-    ///   'false' -> let K = <C> in send(R, 'isKindOf:', [K])  % override, or dead class
+    ///   'false' -> let K = <C> in send(R, 'isKindOf:', [K])  % override, or no such class
     /// end
     /// ```
     ///
     /// The fast path builds no class reference, sends nothing and makes no
-    /// runtime call besides the one `persistent_term` read and a `whereis`:
-    /// a class with no process takes the send, which raises `class_not_found`
-    /// when the class is gone (`beamtalk_behaviour_intrinsics:notInherited/1`).
+    /// runtime call besides the one `persistent_term` read and `class_exists/1`:
+    /// a class that is gone takes the send, which raises `class_not_found`
+    /// (`beamtalk_behaviour_intrinsics:notInherited/1`).
     /// The node-wide
     /// override flag is read on every execution (never cached: a later
     /// override must take effect, ADR 0142 §2).
@@ -400,9 +400,8 @@ impl CoreErlangGenerator {
             " end"
         ];
 
-        // The plain send: used when an override exists, and when the class has
-        // no process, where the send raises `class_not_found` for a class that
-        // is gone.
+        // The plain send: used when an override exists, and when the class is
+        // gone, where the send raises `class_not_found`.
         let send = self.kind_of_plain_send_doc(&recv_var, class_doc);
         let call_doc = docvec![
             "let ",
@@ -410,7 +409,7 @@ impl CoreErlangGenerator {
             " = ",
             recv_doc,
             " in case ",
-            Self::kind_of_fast_guard_doc(Self::registered_class_pid_doc(class_name)),
+            Self::kind_of_fast_guard_doc(class_name),
             " of ",
             "<'true'> when 'true' -> ",
             fast,
@@ -449,18 +448,9 @@ impl CoreErlangGenerator {
         }
     }
 
-    /// `call 'erlang':'is_pid'(whereis('beamtalk_class_<Name>'))`: whether the
-    /// class literal's process is registered and alive. The one liveness probe
-    /// of both `isKindOf:` fast paths (BT-4764 built-in, BT-4757 name-only,
-    /// BT-4768): a class with no process takes the plain send, which raises
-    /// `class_not_found` when the class is gone.
-    fn class_process_alive_doc(pid: Document<'static>) -> Document<'static> {
-        docvec!["call 'erlang':'is_pid'(", pid, ")"]
-    }
-
     /// The plain `isKindOf:` send to the class literal
     /// (`let K = <class> in send(R, 'isKindOf:', [K])`), shared by both
-    /// fast-path lowerings for their dead-class / override exit.
+    /// fast-path lowerings for their missing-class / override exit.
     fn kind_of_plain_send_doc(
         &mut self,
         recv_var: &str,
@@ -484,14 +474,14 @@ impl CoreErlangGenerator {
         ]
     }
 
-    /// The guard of both fast paths: the literal's class process is alive
-    /// ([`Self::class_process_alive_doc`]) and nothing but `Object` has
-    /// defined `isKindOf:` ([`Self::override_flag_read_doc`], read on every
-    /// execution).
-    fn kind_of_fast_guard_doc(pid: Document<'static>) -> Document<'static> {
+    /// The guard of both fast paths: the literal's class exists
+    /// ([`Self::class_exists_doc`]) and nothing but `Object` has defined
+    /// `isKindOf:` ([`Self::override_flag_read_doc`], read on every execution).
+    /// A class that is gone takes the plain send, which raises `class_not_found`.
+    fn kind_of_fast_guard_doc(class_name: &str) -> Document<'static> {
         docvec![
             "call 'erlang':'and'(",
-            Self::class_process_alive_doc(pid),
+            Self::class_exists_doc(class_name),
             ", call 'erlang':'not'(",
             Self::override_flag_read_doc("isKindOf:"),
             "))"
@@ -503,20 +493,20 @@ impl CoreErlangGenerator {
     ///
     /// ```erlang
     /// let R = <x> in
-    /// let A = let P = whereis('beamtalk_class_C') in case <guard on P> of
-    ///           'true'  -> isKindOfNamed(R, 'C', P)   % true | false | undecided
+    /// let A = case <guard> of
+    ///           'true'  -> isKindOfNamed(R, 'C')   % true | false | undecided
     ///           'false' -> 'undecided'
     ///         end in
     /// case A of
     ///   'true' -> 'true'
     ///   'false' -> 'false'
-    ///   _ -> let K = <C> in send(R, 'isKindOf:', [K])  % override, dead class, anything else
+    ///   _ -> let K = <C> in send(R, 'isKindOf:', [K])  % override, no such class, anything else
     /// end
     /// ```
     ///
     /// The fast path sends nothing and makes the one runtime call. The guard is
-    /// the one the built-in lowering uses, so a class with no process takes the
-    /// send, which raises `class_not_found` when the class is gone.
+    /// the one the built-in lowering uses, so a class that is gone takes the
+    /// send, which raises `class_not_found`.
     fn emit_named_kind_of(
         &mut self,
         receiver: &Expression,
@@ -528,7 +518,6 @@ impl CoreErlangGenerator {
         let class_doc = seq.next();
         let recv_var = self.fresh_temp_var("KindOfRecv");
         let answer_var = self.fresh_temp_var("KindOfAnswer");
-        let pid_var = self.fresh_temp_var("KindOfPid");
         let send = self.kind_of_plain_send_doc(&recv_var, class_doc);
         let call_doc = docvec![
             "let ",
@@ -537,20 +526,14 @@ impl CoreErlangGenerator {
             recv_doc,
             " in let ",
             leaf::var(answer_var.clone()),
-            " = let ",
-            leaf::var(pid_var.clone()),
-            " = ",
-            Self::registered_class_pid_doc(class_name),
-            " in case ",
-            Self::kind_of_fast_guard_doc(leaf::var(pid_var.clone())),
+            " = case ",
+            Self::kind_of_fast_guard_doc(class_name),
             " of <'true'> when 'true' -> call 'beamtalk_behaviour_intrinsics':",
             leaf::atom(KindOfFn::Named.name().to_string()),
             "(",
             leaf::var(recv_var),
             ", ",
             leaf::atom(class_name.to_string()),
-            ", ",
-            leaf::var(pid_var),
             ") <'false'> when 'true' -> 'undecided' end in case ",
             leaf::var(answer_var),
             " of <'true'> when 'true' -> 'true' <'false'> when 'true' -> 'false' ",

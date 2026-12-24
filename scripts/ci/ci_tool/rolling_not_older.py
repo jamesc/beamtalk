@@ -20,31 +20,13 @@ Usage: bt-ci rolling-not-older --repo OWNER/NAME --tag edge --sha SHA [--same]
 import argparse
 import subprocess
 import sys
-from typing import Any, Callable, Sequence
+from typing import Sequence
 
 from . import core
-from .core import gh_http_status
-
-Runner = Callable[..., Any]  # subprocess.run, or a stand-in for it
-
+from .core import GhError, GhRunner, gh_api
 
 # publish-rolling-release.sh gives the release this title, with the new commit, until it is done.
 PUBLISHING = "Publishing "
-
-
-class CheckError(Exception):
-    """GitHub could not be asked."""
-
-
-def _gh(run: Runner, path: str, jq: str) -> str | None:
-    """What `gh api path --jq jq` prints; None for a 404."""
-    out = run(["gh", "api", path, "--jq", jq], capture_output=True, text=True)
-    if out.returncode == 0:
-        return str(out.stdout).strip()
-    status = gh_http_status(out.stderr)
-    if status == 404:
-        return None
-    raise CheckError(f"gh api {path} failed (HTTP {status}): {(out.stderr or '').strip() or 'no output'}")
 
 
 def check(status: str, tag: str, sha: str, published: str) -> tuple[bool, str]:
@@ -55,7 +37,7 @@ def check(status: str, tag: str, sha: str, published: str) -> tuple[bool, str]:
             f"back. Don't re-run an old run: to publish `{tag}` again, start its workflow on main instead.")
     if status in ("ahead", "identical", "diverged"):
         return True, f"{sha} is {status} compared with {published}, which `{tag}` has now."
-    raise CheckError(f"unknown compare status {status!r}")
+    raise GhError(f"unknown compare status {status!r}")
 
 
 def add_arguments(parser: argparse.ArgumentParser) -> None:
@@ -65,16 +47,16 @@ def add_arguments(parser: argparse.ArgumentParser) -> None:
     parser.add_argument("--same", action="store_true", help="the release must have this very commit")
 
 
-def _execute(args: argparse.Namespace, run: Runner) -> int:
+def _execute(args: argparse.Namespace, run: GhRunner) -> int:
     try:
-        published = _gh(run, f"repos/{args.repo}/git/ref/tags/{args.tag}", ".object.sha")
+        published = gh_api(run, f"repos/{args.repo}/git/ref/tags/{args.tag}", ".object.sha")
         if args.same and published != args.sha:
             print(f"::error::`{args.tag}` has {published or 'no build'}, not {args.sha}, which this job belongs to. "
                   f"The run that published it sends its own files; to publish `{args.tag}` again, start its workflow "
                   "on main.", file=sys.stderr)
             return core.EXIT_FAIL
         if args.same:
-            title = _gh(run, f"repos/{args.repo}/releases/tags/{args.tag}", ".name")
+            title = gh_api(run, f"repos/{args.repo}/releases/tags/{args.tag}", ".name")
             if title is None or title.startswith(PUBLISHING):
                 print(f"::error::`{args.tag}` is not a complete release (title: {title or 'no release'}): a newer publish "
                       f"stopped halfway, so its files may be another build's. To publish `{args.tag}` again, start its "
@@ -83,11 +65,11 @@ def _execute(args: argparse.Namespace, run: Runner) -> int:
         if published is None:
             print(f"`{args.tag}` does not exist yet, nothing to be older than.")
             return core.EXIT_OK
-        status = _gh(run, f"repos/{args.repo}/compare/{published}...{args.sha}", ".status")
+        status = gh_api(run, f"repos/{args.repo}/compare/{published}...{args.sha}", ".status")
         if status is None:
-            raise CheckError(f"GitHub cannot compare {published} with {args.sha}")
+            raise GhError(f"GitHub cannot compare {published} with {args.sha}")
         ok, message = check(status, args.tag, args.sha, published)
-    except CheckError as e:
+    except GhError as e:
         print(f"::error::could not tell whether the build is older: {e}", file=sys.stderr)
         return core.EXIT_FAIL
     if ok:
@@ -101,7 +83,7 @@ def run(args: argparse.Namespace) -> int:
     return _execute(args, subprocess.run)
 
 
-def main(argv: Sequence[str] | None = None, run: Runner = subprocess.run) -> int:
+def main(argv: Sequence[str] | None = None, run: GhRunner = subprocess.run) -> int:
     """Parse and run on their own, with `gh` injectable (the tests drive this)."""
     parser = argparse.ArgumentParser(prog="bt-ci rolling-not-older", description=__doc__.split("\n\n", 1)[0])
     add_arguments(parser)

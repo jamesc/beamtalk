@@ -366,6 +366,9 @@ fn collect_lint_diagnostics_with_stub_flag(
         parse_diags,
         ProjectDiagnosticContext {
             is_stub_file,
+            // As for a file in a package: without types, a `type` or `all`
+            // directive is never stale.
+            native_type_registry: Some(std::sync::Arc::default()),
             ..Default::default()
         },
     )
@@ -681,6 +684,7 @@ mod tests {
             parse_diags,
             ProjectDiagnosticContext {
                 package: Some(&package),
+                native_type_registry: Some(std::sync::Arc::default()),
                 ..Default::default()
             },
         )

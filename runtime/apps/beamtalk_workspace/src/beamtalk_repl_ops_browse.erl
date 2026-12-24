@@ -82,14 +82,14 @@ See `docs/ADR/0096-system-browser-data-source.md`.
 -export([method_version/3]).
 
 %% `info_fields/1` (method_info() -> {Line, SourceStatus, Provenance}),
-%% `row_doc_signature/4` (the synthetic-only doc/signature
+%% `row_doc_signature/5` (the synthetic-only doc/signature
 %% resolver), and `side_to_binary/1` (boolean class_side -> `<<"class">>` /
 %% `<<"instance">>`) are the same per-selector shaping op 2 (`browse-protocols`)
 %% already does. Exported so the `methods` ws op (`beamtalk_repl_ops_dev`) — the
 %% VS Code Workspace Explorer sidebar's method-list channel — can badge/hover a
 %% compiler-generated method the same honest way the LiveView IDE method list
 %% already does, instead of a second `source_status`-shaping implementation.
--export([info_fields/1, row_doc_signature/4, side_to_binary/1, class_row/2]).
+-export([info_fields/1, row_doc_signature/5, side_to_binary/1, class_row/2]).
 
 -ifdef(TEST).
 %% Pure helpers exercised directly in EUnit: the class-definition skeleton
@@ -208,21 +208,16 @@ describe_ops() ->
 %% Lists every class in scope with the edges the class tree needs: superclass
 %% (hierarchy) + category (the Smalltalk class-category group). Extends the
 %% list-classes field set with `category` and `origin`; it does not replace
-%% list-classes (ADR 0096). Reuses `beamtalk_runtime_api:all_classes/0` and the
+%% list-classes (ADR 0096). Reuses `beamtalk_runtime_api:all_class_names/0` and the
 %% same per-class reflection list-classes uses — no new runtime bookkeeping.
 -spec browse_classes() -> [map()].
 browse_classes() ->
-    ClassPids =
-        try
-            beamtalk_runtime_api:all_classes()
-        catch
-            _:_ -> []
-        end,
+    Names = beamtalk_runtime_api:all_class_names(),
     %% The set of loaded TestCase subclasses, computed once, so each row
     %% can carry an `is_test` flag. The browser groups these under a synthetic
     %% "Tests" category — pure reflection over the class hierarchy, no user code.
     TestClasses = sets:from_list(safe_test_classes()),
-    Rows = lists:filtermap(fun(Pid) -> class_row(Pid, TestClasses) end, ClassPids),
+    Rows = lists:filtermap(fun(Name) -> class_row(Name, TestClasses) end, Names),
     lists:sort(fun(A, B) -> maps:get(<<"name">>, A) =< maps:get(<<"name">>, B) end, Rows).
 
 %% The loaded TestCase subclass atoms, or [] if discovery raises (the browser
@@ -235,13 +230,12 @@ safe_test_classes() ->
         _:_ -> []
     end.
 
--spec class_row(pid(), sets:set(atom())) -> {true, map()} | false.
-class_row(Pid, TestClasses) ->
+-spec class_row(atom(), sets:set(atom())) -> {true, map()} | false.
+class_row(Name, TestClasses) ->
     try
-        Name = beamtalk_runtime_api:class_name(Pid),
-        Super = beamtalk_runtime_api:superclass(Pid),
+        Super = beamtalk_runtime_api:superclass(Name),
         ModName = beamtalk_repl_ops_browse_origin:origin_module(
-            Name, beamtalk_runtime_api:module_name(Pid)
+            Name, beamtalk_runtime_api:module_name(Name)
         ),
         SourceFile = beamtalk_repl_row:source_file_of(ModName),
         SourceOrigin = beamtalk_repl_ops_browse_origin:source_origin_of(ModName, SourceFile),
@@ -249,18 +243,18 @@ class_row(Pid, TestClasses) ->
             <<"name">> => atom_to_binary(Name, utf8),
             <<"superclass">> => beamtalk_repl_ops_browse_support:atom_or_null(Super),
             <<"category">> => category_of(ModName),
-            <<"comment">> => beamtalk_repl_row:first_line(class_doc(Pid)),
+            <<"comment">> => beamtalk_repl_row:first_line(class_doc(Name)),
             <<"sealed">> => beamtalk_repl_ops_browse_support:safe_bool(fun() ->
-                beamtalk_runtime_api:is_sealed(Pid)
+                beamtalk_runtime_api:is_sealed(Name)
             end),
             <<"typed">> => beamtalk_repl_ops_browse_support:safe_bool(fun() ->
-                beamtalk_runtime_api:is_typed(Pid)
+                beamtalk_runtime_api:is_typed(Name)
             end),
             <<"abstract">> => beamtalk_repl_ops_browse_support:safe_bool(fun() ->
-                beamtalk_runtime_api:is_abstract(Pid)
+                beamtalk_runtime_api:is_abstract(Name)
             end),
             <<"internal">> => beamtalk_repl_ops_browse_support:safe_bool(fun() ->
-                beamtalk_runtime_api:is_internal(Pid)
+                beamtalk_runtime_api:is_internal(Name)
             end),
             <<"source_file">> => SourceFile,
             <<"origin">> => beamtalk_repl_ops_browse_origin:origin_of(SourceFile),
@@ -277,14 +271,13 @@ class_row(Pid, TestClasses) ->
             end)
         }}
     catch
-        exit:{noproc, _} ->
-            false;
-        exit:{timeout, _} ->
+        %% Removed since the names were read.
+        error:#{error := #beamtalk_error{kind = class_not_found}} ->
             false;
         Class:Reason ->
             ?LOG_WARNING(
                 "browse-classes: skipping class ~p: ~p:~p",
-                [Pid, Class, Reason],
+                [Name, Class, Reason],
                 #{domain => [beamtalk, runtime]}
             ),
             false
@@ -308,14 +301,14 @@ browse_protocols(ClassName, ClassSide) ->
         ClassName, mod_name_for_class(ClassName)
     ),
     SourceFile = beamtalk_repl_row:source_file_of(ModName),
-    %% Resolve the class pid once here (not per selector) so
+    %% Asked once here (not per selector) so
     %% `selector_row` can enrich each `synthetic` row with its resolved
-    %% signature + doc for a VS Code-style method-list hover. `undefined` when
-    %% the class is not live — rows then carry null signature/doc and the hover
+    %% signature + doc for a VS Code-style method-list hover. Without a live
+    %% class the rows carry null signature/doc and the hover
     %% falls back to the bare selector.
-    ClassPid = beamtalk_runtime_api:whereis_class(ClassName),
+    Live = beamtalk_runtime_api:class_exists(ClassName),
     SelectorRows = [
-        selector_row(ClassName, ClassSide, Sel, SourceFile, ModName, ClassPid)
+        selector_row(ClassName, ClassSide, Sel, SourceFile, ModName, Live)
      || Sel <- Selectors
     ],
     %% A protocol class object (ADR 0068) carries no instance methods of
@@ -376,13 +369,13 @@ requirement_row(Selector, SourceFile, ModName) ->
         '__protocol__' => <<"requirements">>
     }.
 
--spec selector_row(atom(), boolean(), atom(), binary() | null, atom(), pid() | undefined) ->
+-spec selector_row(atom(), boolean(), atom(), binary() | null, atom(), boolean()) ->
     map().
-selector_row(ClassName, ClassSide, Selector, SourceFile, ModName, ClassPid) ->
+selector_row(ClassName, ClassSide, Selector, SourceFile, ModName, Live) ->
     Info = beamtalk_xref:method_info(ClassName, ClassSide, Selector),
     {Line, SourceStatus, Provenance} = info_fields(Info),
     SourceOrigin = beamtalk_repl_ops_browse_origin:source_origin_of(ModName, SourceFile),
-    {Doc, Signature} = row_doc_signature(ClassPid, ClassSide, Selector, SourceStatus),
+    {Doc, Signature} = row_doc_signature(Live, ClassName, ClassSide, Selector, SourceStatus),
     #{
         <<"selector">> => atom_to_binary(Selector, utf8),
         <<"line">> => Line,
@@ -394,7 +387,7 @@ selector_row(ClassName, ClassSide, Selector, SourceFile, ModName, ClassPid) ->
         <<"package">> => beamtalk_repl_ops_browse_origin:package_of(ModName, SourceOrigin),
         %% Signature + first-line-of-doc feed the method-row hover so a
         %% hover conveys what the method is without a click. Resolved only for
-        %% `synthetic` rows (see `row_doc_signature/4`) — the client renders the
+        %% `synthetic` rows (see `row_doc_signature/5`) — the client renders the
         %% full doc's first line and falls back to the selector when both null.
         <<"signature">> => Signature,
         <<"doc">> => Doc,
@@ -409,14 +402,14 @@ selector_row(ClassName, ClassSide, Selector, SourceFile, ModName, ClassPid) ->
 %% — so a compiler-derived `spawn` inherits `Actor`'s curated
 %% doc and a value accessor shows its generated signature. Bounded to `synthetic`
 %% rows: a small, known set of compiler-injected methods, the ones whose intent a
-%% bare selector conveys least. Non-synthetic rows (and a missing class pid) stay
+%% bare selector conveys least. Non-synthetic rows (and a class that is not live) stay
 %% `{null, null}` so the browse hot path never does an unbounded per-method
 %% CompiledMethod read for every hand-written selector. Returns `{Doc, Signature}`.
--spec row_doc_signature(pid() | undefined, boolean(), atom(), beamtalk_xref:source_status()) ->
+-spec row_doc_signature(boolean(), atom(), boolean(), atom(), beamtalk_xref:source_status()) ->
     {binary() | null, binary() | null}.
-row_doc_signature(ClassPid, ClassSide, Selector, synthetic) when is_pid(ClassPid) ->
-    beamtalk_repl_docs:method_doc_signature_resolved(ClassPid, ClassSide, Selector);
-row_doc_signature(_ClassPid, _ClassSide, _Selector, _SourceStatus) ->
+row_doc_signature(true, ClassName, ClassSide, Selector, synthetic) ->
+    beamtalk_repl_docs:method_doc_signature_resolved(ClassName, ClassSide, Selector);
+row_doc_signature(_Live, _ClassName, _ClassSide, _Selector, _SourceStatus) ->
     {null, null}.
 
 -spec info_fields(beamtalk_xref:method_info() | undefined) ->
@@ -471,10 +464,10 @@ take_protocol(Row) ->
 %% is now (`disk_text/3`).
 -spec browse_method_source(atom(), boolean(), atom()) -> beamtalk_repl_ops:op_result().
 browse_method_source(ClassName, ClassSide, Selector) ->
-    case beamtalk_runtime_api:ensure_class(ClassName) of
-        undefined ->
+    case beamtalk_runtime_api:class_exists(ClassName) of
+        false ->
             beamtalk_repl_ops_browse_support:not_found_error(<<"browse-method-source">>, ClassName);
-        ClassPid ->
+        true ->
             Info = beamtalk_xref:method_info(ClassName, ClassSide, Selector),
             {Line, InfoStatus, InfoProvenance} = info_fields(Info),
             {SourceStatus, Provenance, {Source, Doc, Signature, Version}} =
@@ -487,11 +480,11 @@ browse_method_source(ClassName, ClassSide, Selector) ->
                     none ->
                         {InfoStatus, InfoProvenance,
                             method_text_fields(
-                                ClassName, ClassPid, ClassSide, Selector, InfoStatus
+                                ClassName, ClassSide, Selector, InfoStatus
                             )}
                 end,
             ModName = beamtalk_repl_ops_browse_origin:origin_module(
-                ClassName, beamtalk_runtime_api:module_name(ClassPid)
+                ClassName, beamtalk_runtime_api:module_name(ClassName)
             ),
             SourceFile = source_file_for_class(ClassName),
             SourceOrigin = beamtalk_repl_row:source_origin_of(ClassName),
@@ -566,7 +559,7 @@ source_links(null) ->
 -spec is_class_name(binary()) -> boolean().
 is_class_name(Name) ->
     try
-        beamtalk_runtime_api:whereis_class(binary_to_existing_atom(Name, utf8)) =/= undefined
+        beamtalk_runtime_api:class_exists(binary_to_existing_atom(Name, utf8))
     catch
         error:badarg -> false
     end.
@@ -580,9 +573,9 @@ is_class_name(Name) ->
 %%
 %% The fourth field is the version of the class's own method, or of having none, or
 %% null when the class did not answer.
--spec method_text_fields(atom(), pid(), boolean(), atom(), beamtalk_xref:source_status()) ->
+-spec method_text_fields(atom(), boolean(), atom(), beamtalk_xref:source_status()) ->
     {binary() | null, binary() | null, binary() | null, binary() | null}.
-method_text_fields(_ClassName, _ClassPid, _ClassSide, _Selector, unindexed_runtime_fun) ->
+method_text_fields(_ClassName, _ClassSide, _Selector, unindexed_runtime_fun) ->
     {null, null, null, ?NO_METHOD_VERSION};
 %% Synthetic methods (compiler-injected value-type
 %% auto-accessors) carry no editable user source. `source` stays null so the
@@ -596,12 +589,12 @@ method_text_fields(_ClassName, _ClassPid, _ClassSide, _Selector, unindexed_runti
 %% the method's real curated docs (a value accessor shows its generated
 %% signature) instead of a blank pane. Reusing the `help:` resolver guarantees
 %% the browser and `:help` agree.
-method_text_fields(_ClassName, ClassPid, ClassSide, Selector, synthetic) ->
+method_text_fields(ClassName, ClassSide, Selector, synthetic) ->
     {Doc, Signature} =
-        beamtalk_repl_docs:method_doc_signature_resolved(ClassPid, ClassSide, Selector),
+        beamtalk_repl_docs:method_doc_signature_resolved(ClassName, ClassSide, Selector),
     {null, Doc, Signature, ?NO_METHOD_VERSION};
-method_text_fields(ClassName, ClassPid, ClassSide, Selector, _SourceStatus) ->
-    case read_method(ClassPid, ClassSide, Selector) of
+method_text_fields(ClassName, ClassSide, Selector, _SourceStatus) ->
+    case read_method(ClassName, ClassSide, Selector) of
         MethodObj when is_map(MethodObj) ->
             {
                 method_field(MethodObj, '__source__'),
@@ -616,14 +609,14 @@ method_text_fields(ClassName, ClassPid, ClassSide, Selector, _SourceStatus) ->
     end.
 
 %% `undefined` when the class did not answer, `nil` when it has no such method.
--spec read_method(pid(), boolean(), atom()) -> term().
-read_method(ClassPid, ClassSide, Selector) ->
+-spec read_method(atom(), boolean(), atom()) -> term().
+read_method(ClassName, ClassSide, Selector) ->
     Side =
         case ClassSide of
             true -> class;
             false -> instance
         end,
-    Read = fun() -> beamtalk_runtime_api:compiled_method(ClassPid, Side, Selector) end,
+    Read = fun() -> beamtalk_runtime_api:compiled_method(ClassName, Side, Selector) end,
     beamtalk_repl_ops_browse_support:safe_class_read(Read).
 
 -doc """
@@ -640,22 +633,22 @@ method_version(ClassNameBin, Side, SelectorBin) ->
         {ok, ClassName} ->
             case
                 {
-                    beamtalk_runtime_api:ensure_class(ClassName),
+                    beamtalk_runtime_api:class_exists(ClassName),
                     beamtalk_repl_errors:safe_to_existing_atom(SelectorBin)
                 }
             of
-                {undefined, _} ->
+                {false, _} ->
                     unknown;
-                {_ClassPid, {error, _}} ->
+                {true, {error, _}} ->
                     ?NO_METHOD_VERSION;
-                {ClassPid, {ok, Selector}} ->
+                {true, {ok, Selector}} ->
                     case provision_source(ClassName, Side =:= class, Selector) of
                         {ok, Provision} ->
                             version_of_source(Provision);
                         unreadable ->
                             unreadable;
                         none ->
-                            case read_method(ClassPid, Side =:= class, Selector) of
+                            case read_method(ClassName, Side =:= class, Selector) of
                                 undefined -> unreadable;
                                 Method -> version_of(ClassName, Method)
                             end
@@ -732,18 +725,18 @@ method_field(MethodObj, Key) ->
 %% flags no disk source.
 -spec browse_class_definition(atom()) -> beamtalk_repl_ops:op_result().
 browse_class_definition(ClassName) ->
-    case beamtalk_runtime_api:ensure_class(ClassName) of
-        undefined ->
+    case beamtalk_runtime_api:class_exists(ClassName) of
+        false ->
             beamtalk_repl_ops_browse_support:not_found_error(
                 <<"browse-class-definition">>, ClassName
             );
-        ClassPid ->
-            Super = beamtalk_runtime_api:superclass(ClassPid),
+        true ->
+            Super = beamtalk_runtime_api:superclass(ClassName),
             %% A protocol class object's dispatch module is the shared
             %% `beamtalk_protocol_object`; resolve its defining module so the
             %% definition pane's category/origin/source_origin are accurate.
             ModName = beamtalk_repl_ops_browse_origin:origin_module(
-                ClassName, beamtalk_runtime_api:module_name(ClassPid)
+                ClassName, beamtalk_runtime_api:module_name(ClassName)
             ),
             SourceFile = beamtalk_repl_row:source_file_of(ModName),
             SourceOrigin = beamtalk_repl_ops_browse_origin:source_origin_of(ModName, SourceFile),
@@ -757,15 +750,15 @@ browse_class_definition(ClassName) ->
             %% the skeleton is built from one `__beamtalk_meta/0` read.
             Meta = beamtalk_repl_ops_browse_native:native_meta_of(ModName),
             IsTyped = beamtalk_repl_ops_browse_support:safe_bool(fun() ->
-                beamtalk_runtime_api:is_typed(ClassPid)
+                beamtalk_runtime_api:is_typed(ClassName)
             end),
             IsSealed = beamtalk_repl_ops_browse_support:safe_bool(fun() ->
-                beamtalk_runtime_api:is_sealed(ClassPid)
+                beamtalk_runtime_api:is_sealed(ClassName)
             end),
             IsAbstract = beamtalk_repl_ops_browse_support:safe_bool(fun() ->
-                beamtalk_runtime_api:is_abstract(ClassPid)
+                beamtalk_runtime_api:is_abstract(ClassName)
             end),
-            Slots = state_slots(ClassPid, Meta),
+            Slots = state_slots(ClassName, Meta),
             {Definition, State} =
                 case source_definition(ClassName, SourceFile, Slots) of
                     {ok, Text, SourceSlots} ->
@@ -784,7 +777,7 @@ browse_class_definition(ClassName) ->
                 <<"category">> => category_of(ModName),
                 <<"definition">> => Definition,
                 <<"state">> => State,
-                <<"comment">> => class_doc(ClassPid),
+                <<"comment">> => class_doc(ClassName),
                 <<"native">> => beamtalk_repl_ops_browse_native:meta_is_native(Meta),
                 <<"backing_module">> =>
                     beamtalk_repl_ops_browse_support:atom_or_null(
@@ -858,13 +851,13 @@ with_source_default(#{<<"name">> := Name} = Slot, Defaults) ->
 %% map (`Meta`, already resolved by the caller — the same source
 %% `beamtalk_workspace_shape_store:read_shape_from_meta/1` reads for hot-reload
 %% shape diffing). Field reflection only — no user code run.
--spec state_slots(pid(), map()) -> [map()].
-state_slots(ClassPid, Meta) ->
+-spec state_slots(atom(), map()) -> [map()].
+state_slots(ClassName, Meta) ->
     Fields = beamtalk_repl_ops_browse_support:safe_class_read(fun() ->
-        beamtalk_runtime_api:instance_variables(ClassPid)
+        beamtalk_runtime_api:instance_variables(ClassName)
     end),
     Defaults = beamtalk_repl_ops_browse_support:safe_class_read(fun() ->
-        beamtalk_runtime_api:field_defaults(ClassPid)
+        beamtalk_runtime_api:field_defaults(ClassName)
     end),
     FieldList =
         case Fields of
@@ -1016,10 +1009,10 @@ default_suffix(Default) -> [<<" = ">>, Default].
 %% surfaces never disagree about whether a class "has dividers".
 -spec browse_categories(atom()) -> beamtalk_repl_ops:op_result().
 browse_categories(ClassName) ->
-    case beamtalk_runtime_api:ensure_class(ClassName) of
-        undefined ->
+    case beamtalk_runtime_api:class_exists(ClassName) of
+        false ->
             beamtalk_repl_ops_browse_support:not_found_error(<<"browse-categories">>, ClassName);
-        _ClassPid ->
+        true ->
             %% Resolve the source file the SAME way
             %% `save-section` does (`beamtalk_repl_loader_changelog_entries:class_source_file/1`
             %% — the ADR 0082 install-hook resolver, not this module's
@@ -1314,9 +1307,9 @@ resolve_class(Cls) ->
         )
     of
         {ok, Name} ->
-            case beamtalk_runtime_api:ensure_class(Name) of
-                undefined -> {error, beamtalk_repl_errors:class_not_found_message(Cls)};
-                _Pid -> {ok, Name}
+            case beamtalk_runtime_api:class_exists(Name) of
+                false -> {error, beamtalk_repl_errors:class_not_found_message(Cls)};
+                true -> {ok, Name}
             end;
         {error, _} = Err ->
             Err
@@ -1338,9 +1331,9 @@ source_file_for_class(ClassName) ->
 
 -spec mod_name_for_class(atom()) -> atom().
 mod_name_for_class(ClassName) ->
-    case beamtalk_runtime_api:ensure_class(ClassName) of
-        undefined -> undefined;
-        Pid -> beamtalk_runtime_api:module_name(Pid)
+    case beamtalk_runtime_api:class_exists(ClassName) of
+        false -> undefined;
+        true -> beamtalk_runtime_api:module_name(ClassName)
     end.
 
 %% Class category = the declared package (ADR 0070), read via field reflection —
@@ -1353,11 +1346,11 @@ category_of(ModName) ->
         Pkg -> Pkg
     end.
 
--spec class_doc(pid()) -> binary() | null.
-class_doc(Pid) ->
+-spec class_doc(atom()) -> binary() | null.
+class_doc(ClassName) ->
     case
         beamtalk_repl_ops_browse_support:safe_class_read(fun() ->
-            beamtalk_runtime_api:class_doc(Pid)
+            beamtalk_runtime_api:class_doc(ClassName)
         end)
     of
         D when is_binary(D) -> D;

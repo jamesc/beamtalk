@@ -456,9 +456,8 @@ test_class_send_undefined() ->
 %% Counter inherits from Actor, so spawn (not new) creates instances.
 test_class_send_new() ->
     ok = beamtalk_test_class:ensure_counter_loaded(),
-    CounterPid = beamtalk_class_registry:whereis_class('Counter'),
-    ?assertNotEqual(undefined, CounterPid),
-    Result = beamtalk_class_dispatch:class_send(CounterPid, spawn, []),
+    ?assert(beamtalk_class_registry:class_exists('Counter')),
+    Result = beamtalk_class_dispatch:class_send('Counter', spawn, []),
     try
         %% spawn returns a beamtalk_object (Counter actor instance with pid)
         ?assertMatch(#beamtalk_object{class = 'Counter'}, Result)
@@ -504,11 +503,10 @@ class_send_spawn_slow_initialize_is_structured_timeout_test_() ->
 %% class_send for a selector not defined anywhere raises does_not_understand.
 test_class_send_dnu() ->
     ok = beamtalk_test_class:ensure_counter_loaded(),
-    CounterPid = beamtalk_class_registry:whereis_class('Counter'),
     ?assertBtError(
         does_not_understand,
         'Counter',
-        beamtalk_class_dispatch:class_send(CounterPid, definitelyNotAMethod, [])
+        beamtalk_class_dispatch:class_send('Counter', definitelyNotAMethod, [])
     ).
 
 %% class_send for a user-defined class method returns the result.
@@ -874,10 +872,9 @@ class_send_instantiation_test_() ->
 %% class_send(Pid, 'spawnWith:', [Map]) creates an actor with initial state.
 test_class_send_spawn_with_map() ->
     ok = beamtalk_test_class:ensure_counter_loaded(),
-    CounterPid = beamtalk_class_registry:whereis_class('Counter'),
-    ?assertNotEqual(undefined, CounterPid),
+    ?assert(beamtalk_class_registry:class_exists('Counter')),
     InitState = #{},
-    Result = beamtalk_class_dispatch:class_send(CounterPid, 'spawnWith:', [InitState]),
+    Result = beamtalk_class_dispatch:class_send('Counter', 'spawnWith:', [InitState]),
     try
         ?assertMatch(#beamtalk_object{class = 'Counter'}, Result)
         %% Stops a spawned actor, not a class: kept as try/after (not with_class).
@@ -971,9 +968,8 @@ class_chain_fallthrough_test_() ->
 %% printString is defined on Object (via Class chain) and returns a string.
 test_fallthrough_print_string() ->
     ok = beamtalk_test_class:ensure_counter_loaded(),
-    CounterPid = beamtalk_class_registry:whereis_class('Counter'),
-    ?assertNotEqual(undefined, CounterPid),
-    Result = beamtalk_class_dispatch:class_send(CounterPid, printString, []),
+    ?assert(beamtalk_class_registry:class_exists('Counter')),
+    Result = beamtalk_class_dispatch:class_send('Counter', printString, []),
     ?assertMatch({beamtalk_string, _}, Result).
 
 %%% ============================================================================
@@ -1065,10 +1061,9 @@ test_fallthrough_real_error() ->
     %% the Class chain and eventually surfaces DNU. We simply assert the
     %% operation raises a beamtalk exception.
     ok = beamtalk_test_class:ensure_counter_loaded(),
-    CounterPid = beamtalk_class_registry:whereis_class('Counter'),
     ?assertError(
         #{'$beamtalk_class' := _, error := _},
-        beamtalk_class_dispatch:class_send(CounterPid, zzNonExistentClassSel, [])
+        beamtalk_class_dispatch:class_send('Counter', zzNonExistentClassSel, [])
     ).
 
 %% class_send on an already-dead class gen_server exercises the recovery
@@ -1676,7 +1671,7 @@ class_pids(Names) ->
     [beamtalk_class_registry:whereis_class(N) || N <- Names].
 
 class_obj(Name) ->
-    beamtalk_class_registry:class_object_from_pid(beamtalk_class_registry:whereis_class(Name)).
+    beamtalk_class_object:new(Name).
 
 start_bt4073_class(ClassName, Superclass, ClassMethods) ->
     beamtalk_test_class:start(ClassName, #{

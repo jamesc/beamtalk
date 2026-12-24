@@ -208,7 +208,7 @@ class_on_load() ->
         }},
         Refused
     ),
-    ?assertEqual(undefined, beamtalk_class_registry:whereis_class(Name)),
+    ?assertNot(beamtalk_class_registry:class_exists(Name)),
     ?assertNot(beamtalk_class_derived_cache:is_paused()),
     true = code:delete(Mod),
     ?assertMatch({ok, _}, Load(Class)),

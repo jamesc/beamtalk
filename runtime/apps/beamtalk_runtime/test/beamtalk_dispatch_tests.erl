@@ -1363,10 +1363,9 @@ test_hot_patch_invalidates_cached_owner() ->
             beamtalk_dispatch:lookup(bt3482DeepMethod, [], Self, State, Leaf)
         ),
         [{_, _, {owner, Base, _}}] = derived_row({defining_method, Leaf, bt3482DeepMethod}),
-        MidPid = beamtalk_class_registry:whereis_class(Mid),
-        ?assertNotEqual(undefined, MidPid),
+        ?assert(beamtalk_class_registry:class_exists(Mid)),
         ok = beamtalk_test_class_row:install_instance_fun(
-            MidPid, bt3482DeepMethod, fun(_S, [], St) -> {reply, patched, St} end
+            Mid, bt3482DeepMethod, fun(_S, [], St) -> {reply, patched, St} end
         ),
         ?assertEqual(
             [],

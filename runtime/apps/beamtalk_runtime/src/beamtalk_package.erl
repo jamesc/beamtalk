@@ -353,7 +353,7 @@ refresh_app_classes(PkgName, AppAtom) ->
                     kind => object,
                     type_params => []
                 }
-             || {Name, Mod, _Pid} <- beamtalk_class_registry:live_class_entries(),
+             || {Name, Mod} <- beamtalk_class_registry:live_class_entries(),
                 is_atom(Mod),
                 beamtalk_module_name:package_of(Mod) =:= atom_to_binary(AppAtom, utf8),
                 not lists:member(Name, Known)

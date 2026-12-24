@@ -271,14 +271,16 @@ error_test_() ->
             ?assertEqual({value, started}, answer(Sender))
         end},
         {"a constructor that outlasts the timeout", fun(Class) ->
-            Pid = beamtalk_class_registry:whereis_class(Class),
             Test = self(),
             Slow = fun() ->
                 Test ! {running, self()},
                 hold()
             end,
             ?assertBtError(
-                timeout, Class, 'new:', beamtalk_class_dispatch:class_send(Pid, 'new:', [Slow], 50)
+                timeout,
+                Class,
+                'new:',
+                beamtalk_class_dispatch:class_send(Class, 'new:', [Slow], 50)
             ),
             Owner = running(),
             Owner ! stop,
@@ -374,7 +376,7 @@ change_test_() ->
             ?assertBtError(
                 dispatch_error, Class, removeFromSystem, new(Class, fun() -> remove(Class) end)
             ),
-            ?assert(is_pid(beamtalk_class_registry:whereis_class(Class)))
+            ?assert(beamtalk_class_registry:class_exists(Class))
         end},
         {"a removal that the constructor waits for is refused", fun(Class) ->
             beamtalk_test_boot:with_app_env(
@@ -519,7 +521,7 @@ threw_not_found(Class) ->
             throw(not_found)
         end)
     ),
-    ?assert(is_pid(beamtalk_class_registry:whereis_class(New))),
+    ?assert(beamtalk_class_registry:class_exists(New)),
     ?assertEqual(1, counters:get(Runs, 1)),
     ok = remove(New).
 
@@ -718,7 +720,7 @@ killed_test_() ->
             ok = beamtalk_test_proc:kill_and_wait(Owner),
             ?assertEqual({value, ok}, answer(Remover)),
             ?assertMatch({raised, _}, answer(Sender)),
-            ?assertEqual(undefined, beamtalk_class_registry:whereis_class(Class)),
+            ?assertNot(beamtalk_class_registry:class_exists(Class)),
             ?assertEqual(undefined, ets:info(bt6711))
         end},
         {"the constructor it ran raises, and is not run again", fun(Class) ->
@@ -819,7 +821,7 @@ new(Class, Do) -> send(Class, 'new:', [Do]).
 
 send(Class, Selector, Args) ->
     beamtalk_class_dispatch:class_send(
-        beamtalk_class_registry:whereis_class(Class), Selector, Args
+        Class, Selector, Args
     ).
 
 hold() ->

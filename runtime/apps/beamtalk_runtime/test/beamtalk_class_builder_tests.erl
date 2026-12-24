@@ -52,12 +52,7 @@ teardown(ClassNames) ->
     %% Stop and unregister any classes created during the test
     lists:foreach(
         fun(ClassName) ->
-            case beamtalk_class_registry:whereis_class(ClassName) of
-                undefined ->
-                    ok;
-                Pid when is_pid(Pid) ->
-                    beamtalk_test_proc:stop(Pid)
-            end
+            beamtalk_test_class:stop_graceful(ClassName)
         end,
         ClassNames
     ).
@@ -239,11 +234,10 @@ class_responds_to_classbuilder_test_() ->
         fun teardown/1, fun(_) ->
             [
                 ?_test(begin
-                    ClassPid = beamtalk_class_registry:whereis_class('Class'),
-                    ?assert(is_pid(ClassPid)),
+                    ?assert(beamtalk_class_registry:class_exists('Class')),
                     %% Post-bootstrap assertion: Class respondsTo: #classBuilder
                     %% (ADR 0038 Phase 1 acceptance criterion)
-                    ?assert(beamtalk_object_class:has_method(ClassPid, 'classBuilder'))
+                    ?assert(beamtalk_object_class:has_method('Class', 'classBuilder'))
                 end)
             ]
         end}.
@@ -459,8 +453,7 @@ register_missing_classname_key_test_() ->
                 methodSpecs => #{'alpha' => #{arity => 0}}
             },
             {ok, _Pid1} = beamtalk_class_builder:register(State1),
-            Pid = beamtalk_class_registry:whereis_class('BT1967HotReloadMethods'),
-            ?assert(beamtalk_object_class:has_method(Pid, 'alpha')),
+            ?assert(beamtalk_object_class:has_method('BT1967HotReloadMethods', 'alpha')),
 
             %% Hot reload with different method
             State2 = #{
@@ -1075,10 +1068,7 @@ with_free_class_edit_lock(ClassNames, Fun, StartedAt) ->
         undefined ->
             ok;
         Name ->
-            case beamtalk_class_registry:whereis_class(Name) of
-                undefined -> ok;
-                Pid -> beamtalk_test_proc:stop(Pid)
-            end
+            beamtalk_test_class:stop_graceful(Name)
     end,
     Fun().
 
@@ -1105,7 +1095,7 @@ register_refused_when_superclass_removed_before_lock_test_() ->
             }),
             ?assertMatch({error, #beamtalk_error{kind = class_not_found}}, Result),
             %% Nothing was installed.
-            ?assertEqual(undefined, beamtalk_class_registry:whereis_class('BT5850Child'))
+            ?assertNot(beamtalk_class_registry:class_exists('BT5850Child'))
         end)}.
 
 %% The re-check must not refuse a superclass that is still registered.
@@ -1172,7 +1162,7 @@ register_answers_every_edit_refusal_as_error_test_() ->
                     builderPid => self()
                 })
             ),
-            ?assertEqual(undefined, beamtalk_class_registry:whereis_class('BT5956Child'))
+            ?assertNot(beamtalk_class_registry:class_exists('BT5956Child'))
         end)}.
 
 %%% Module-level fixture (BT-4962): loading a compiled `bt@stdlib@*` module starts

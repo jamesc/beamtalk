@@ -46,10 +46,7 @@ teardown(Executor) ->
     beamtalk_workspace_callback:uninstall(),
     lists:foreach(
         fun(Name) ->
-            case beamtalk_class_registry:whereis_class(Name) of
-                undefined -> ok;
-                P -> beamtalk_test_proc:stop(P)
-            end
+            beamtalk_test_class:stop_graceful(Name)
         end,
         ['BT5858Super', 'BT5858ChildA', 'BT5858ChildB']
     ),
@@ -95,9 +92,7 @@ concurrent_siblings_all_register_test_() ->
             ],
             ?assertEqual([], [R || R <- Results, not (is_tuple(R) andalso element(1, R) =:= ok)]),
             lists:foreach(
-                fun(Name) ->
-                    beamtalk_test_proc:stop(beamtalk_class_registry:whereis_class(Name))
-                end,
+                fun beamtalk_test_class:stop_graceful/1,
                 Names
             )
         end
@@ -124,7 +119,7 @@ registration_refused_while_superclass_held_exclusively() ->
         after 5000 -> error(holder_timeout)
         end,
     ?assertMatch({error, #beamtalk_error{kind = load_error}}, child('BT5858ChildA')),
-    ?assertEqual(undefined, beamtalk_class_registry:whereis_class('BT5858ChildA')),
+    ?assertNot(beamtalk_class_registry:class_exists('BT5858ChildA')),
     Holder ! release.
 
 %% An edit of the superclass (a rename or removal) waits for an in-flight
@@ -157,7 +152,7 @@ registration_refused_when_the_executor_stays_busy() ->
     ok = application:set_env(beamtalk_workspace, registration_deadline_ms, 50),
     Holder = hold_registration(<<"BT5858ChildA">>, <<"BT5858Super">>),
     ?assertMatch({error, #beamtalk_error{kind = load_error}}, child('BT5858ChildB')),
-    ?assertEqual(undefined, beamtalk_class_registry:whereis_class('BT5858ChildB')),
+    ?assertNot(beamtalk_class_registry:class_exists('BT5858ChildB')),
     ?assertEqual([], beamtalk_workspace_edit_executor:queued()),
     Holder ! release.
 

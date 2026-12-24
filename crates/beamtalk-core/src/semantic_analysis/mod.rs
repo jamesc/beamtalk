@@ -1279,7 +1279,7 @@ fn register_type_aliases(
             diagnostics
                 .into_iter()
                 .filter(|seeded| !is_left_to_the_build(module, package, seeded))
-                .map(|seeded| seeded.diagnostic)
+                .map(|seeded| at_the_typed_name(module, package, seeded))
                 .filter(|d| !skips_alias_collision(package, d)),
         );
     }
@@ -1366,6 +1366,32 @@ fn seed_package_aliases(
 fn skips_alias_collision(package: &PackageContext, diagnostic: &Diagnostic) -> bool {
     package.alias_collisions_reported_by_caller()
         && diagnostic.subject == Some(DiagnosticSubject::PreLoadedAliasCollision)
+}
+
+/// A clash of a typed class or protocol with an alias of a project file is
+/// reported at the typed name, naming that file: the finding's own span is an
+/// offset into the file.
+fn at_the_typed_name(
+    module: &Module,
+    package: &PackageContext,
+    seeded: alias_registry::SeededDiagnostic,
+) -> Diagnostic {
+    let mut diagnostic = seeded.diagnostic;
+    let (true, Some(file), Some(alias)) = (
+        package.alias_problems_left_to_the_build(),
+        seeded.file,
+        seeded.alias,
+    ) else {
+        return diagnostic;
+    };
+    let typed = (module.classes.iter().map(|c| &c.name))
+        .chain(module.protocols.iter().map(|p| &p.name))
+        .find(|name| name.name == alias);
+    if let Some(name) = typed {
+        diagnostic.span = name.span;
+        diagnostic.hint = Some(format!("Type alias `{alias}` is declared in `{file}`").into());
+    }
+    diagnostic
 }
 
 /// Whether `seeded` is a problem that project files have without the analysed

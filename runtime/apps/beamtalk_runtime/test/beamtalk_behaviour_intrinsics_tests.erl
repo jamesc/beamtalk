@@ -50,12 +50,7 @@ teardown_workspace(ClassNames) ->
 teardown(ClassNames) ->
     lists:foreach(
         fun(ClassName) ->
-            case beamtalk_class_registry:whereis_class(ClassName) of
-                undefined ->
-                    ok;
-                Pid when is_pid(Pid) ->
-                    beamtalk_test_proc:stop(Pid)
-            end
+            beamtalk_test_class:stop_graceful(ClassName)
         end,
         ClassNames
     ),
@@ -343,10 +338,10 @@ class_class_test_() ->
                 Result = beamtalk_behaviour_intrinsics:metaclassSuperclass(MetaObj),
                 %% If Object is registered (full test suite), returns its metaclass;
                 %% otherwise nil.
-                case beamtalk_class_registry:whereis_class('Object') of
-                    undefined ->
+                case beamtalk_class_registry:class_exists('Object') of
+                    false ->
                         ?assertEqual(nil, Result);
-                    _ ->
+                    true ->
                         ?assert(beamtalk_class_object:is_metaclass(Result))
                 end
             end)
@@ -383,10 +378,10 @@ class_class_test_() ->
                 Super = beamtalk_behaviour_intrinsics:classSuperclass(ClassObj),
                 %% Superclass is 'Object'. If Object is registered (full test suite),
                 %% we get a class object; if not (isolated eunit), we get nil.
-                case beamtalk_class_registry:whereis_class('Object') of
-                    undefined ->
+                case beamtalk_class_registry:class_exists('Object') of
+                    false ->
                         ?assertEqual(nil, Super);
-                    _ ->
+                    true ->
                         ?assert(beamtalk_class_object:is_class(Super)),
                         ?assertEqual(
                             'Object',
@@ -988,10 +983,7 @@ class_remove_from_system_waits_for_busy_class_test_() ->
                             end
                         )
                     ),
-                    ?assertEqual(
-                        undefined,
-                        beamtalk_class_registry:whereis_class('BT4290RemoveBusy')
-                    )
+                    ?assertNot(beamtalk_class_registry:class_exists('BT4290RemoveBusy'))
                 end)
             end)}
     ]}.
@@ -1025,10 +1017,7 @@ class_remove_from_system_class_dies_after_unwatch_test_() ->
                 after
                     meck:unload(beamtalk_class_monitor)
                 end,
-                ?assertEqual(
-                    undefined,
-                    beamtalk_class_registry:whereis_class('BT6420DiesAfterUnwatch')
-                ),
+                ?assertNot(beamtalk_class_registry:class_exists('BT6420DiesAfterUnwatch')),
                 ?assertEqual(
                     not_found,
                     beamtalk_class_metadata:lookup_module('BT6420DiesAfterUnwatch')
@@ -1090,10 +1079,7 @@ class_remove_from_system_lazy_recovery_in_window_test_() ->
                     after 0 -> error(no_replacement_registered)
                     end,
                 ?assertNot(is_process_alive(NewPid)),
-                ?assertEqual(
-                    undefined,
-                    beamtalk_class_registry:whereis_class('BT6420RecoveredInWindow')
-                ),
+                ?assertNot(beamtalk_class_registry:class_exists('BT6420RecoveredInWindow')),
                 ?assertEqual(
                     not_found,
                     beamtalk_class_metadata:lookup_module('BT6420RecoveredInWindow')
@@ -1137,7 +1123,7 @@ remove_from_system_of_a_down_class_test_() ->
             make_down_class(Name, bt6480_down_remove),
             ?assertEqual(nil, beamtalk_behaviour_intrinsics:classRemoveFromSystemByName(Name)),
             ?assertEqual(not_found, beamtalk_class_metadata:lookup_owner(Name)),
-            ?assertEqual(undefined, beamtalk_class_registry:whereis_class(Name)),
+            ?assertNot(beamtalk_class_registry:class_exists(Name)),
             %% The shared restart history is cleared.
             ?assertEqual(ok, beamtalk_class_restart_limit:check(Name)),
             %% The BEAM module is unloaded, as for a live class.
@@ -1280,7 +1266,7 @@ remove_from_system_windows_test_() ->
                     meck:unload(beamtalk_object_class_teardown)
                 end
             end),
-            ?assertEqual(undefined, beamtalk_class_registry:whereis_class(Name)),
+            ?assertNot(beamtalk_class_registry:class_exists(Name)),
             ?assertEqual(not_found, beamtalk_class_metadata:lookup_owner(Name)),
             ?assertNot(erlang:module_loaded(Mod)),
             ?assertEqual(1, Removed)
@@ -1328,7 +1314,7 @@ remove_from_system_windows_test_() ->
              || _ <- [1, 2]
             ]),
             ?assertNot(beamtalk_class_removal:in_progress(Name)),
-            ?assertEqual(undefined, beamtalk_class_registry:whereis_class(Name)),
+            ?assertNot(beamtalk_class_registry:class_exists(Name)),
             ?assertNot(erlang:module_loaded(Mod))
         end),
         %% 2. The row vanishes after `recover_class/1` answered that the class is down: the
@@ -1392,36 +1378,24 @@ class_remove_from_system_dynamic_class_test_() ->
         ?_test(begin
             {ClassObj, Class} = register_class('BT1959RemoveCodeDel', #{}, #{}),
             beamtalk_test_class:with_class(Class, fun() ->
-                ?assertNotEqual(
-                    undefined,
-                    beamtalk_class_registry:whereis_class('BT1959RemoveCodeDel')
-                ),
+                ?assert(beamtalk_class_registry:class_exists('BT1959RemoveCodeDel')),
                 ?assertEqual(
                     nil, beamtalk_behaviour_intrinsics:classRemoveFromSystem(ClassObj)
                 ),
-                ?assertEqual(
-                    undefined,
-                    beamtalk_class_registry:whereis_class('BT1959RemoveCodeDel')
-                )
+                ?assertNot(beamtalk_class_registry:class_exists('BT1959RemoveCodeDel'))
             end)
         end),
         ?_test(begin
             {_ClassObj, Class} = register_class('BT1959RemoveByNameFail', #{}, #{}),
             beamtalk_test_class:with_class(Class, fun() ->
-                ?assertNotEqual(
-                    undefined,
-                    beamtalk_class_registry:whereis_class('BT1959RemoveByNameFail')
-                ),
+                ?assert(beamtalk_class_registry:class_exists('BT1959RemoveByNameFail')),
                 ?assertEqual(
                     nil,
                     beamtalk_behaviour_intrinsics:classRemoveFromSystemByName(
                         'BT1959RemoveByNameFail'
                     )
                 ),
-                ?assertEqual(
-                    undefined,
-                    beamtalk_class_registry:whereis_class('BT1959RemoveByNameFail')
-                )
+                ?assertNot(beamtalk_class_registry:class_exists('BT1959RemoveByNameFail'))
             end)
         end),
         %%% --- classMethods/1 — empty class returns list ---
@@ -1561,10 +1535,10 @@ class_remove_from_system_dynamic_class_test_() ->
                 ),
                 %% Grandparent's superclass is Object (if registered) or nil
                 GrandSuper = beamtalk_behaviour_intrinsics:classSuperclass(Super),
-                case beamtalk_class_registry:whereis_class('Object') of
-                    undefined ->
+                case beamtalk_class_registry:class_exists('Object') of
+                    false ->
                         ?assertEqual(nil, GrandSuper);
-                    _ ->
+                    true ->
                         ?assert(beamtalk_class_object:is_class(GrandSuper))
                 end
             end)
@@ -1621,7 +1595,7 @@ class_remove_from_system_dynamic_class_test_() ->
             %% The grounding target `Class` must be registered (production returns nil
             %% when it is absent, during early bootstrap); register it here instead of
             %% relying on an earlier module, and stop it only if this test started it.
-            StartedClass = beamtalk_class_registry:whereis_class('Class') =:= undefined,
+            StartedClass = not beamtalk_class_registry:class_exists('Class'),
             %% Register the bootstrap stub only when `Class` is absent: replacing a
             %% registered stdlib `Class` with the stub would break every later
             %% suite that needs the real one (BT-4934).
@@ -1705,9 +1679,7 @@ class_remove_from_system_dynamic_class_test_() ->
                 beamtalk_behaviour_intrinsics:classRemoveFromSystemByName(ClassName)
             ),
             %% Verify the class is gone from the registry.
-            ?assertEqual(
-                undefined, beamtalk_class_registry:whereis_class(ClassName)
-            )
+            ?assertNot(beamtalk_class_registry:class_exists(ClassName))
         end),
         %% metaclassAllMethods returns the combined method set (class-side + Behaviour
         %% protocol). Even for a dynamic class without the stdlib Class hierarchy
@@ -1934,7 +1906,7 @@ meta_fast_path_reflection_test_() ->
                     beamtalk_behaviour_intrinsics:classRemoveFromSystemByName(ClassName)
                 ),
                 %% The class is gone from the registry, and its actor with it.
-                ?assertEqual(undefined, beamtalk_class_registry:whereis_class(ClassName)),
+                ?assertNot(beamtalk_class_registry:class_exists(ClassName)),
                 ?assertNot(is_process_alive(ActorPid))
             after
                 try
@@ -1987,7 +1959,7 @@ meta_fast_path_reflection_test_() ->
                     nil,
                     beamtalk_behaviour_intrinsics:classRemoveFromSystemByName(ClassName)
                 ),
-                ?assertEqual(undefined, beamtalk_class_registry:whereis_class(ClassName)),
+                ?assertNot(beamtalk_class_registry:class_exists(ClassName)),
                 ?assertNot(is_process_alive(ActorPid))
             after
                 try
@@ -2348,9 +2320,7 @@ classRenameTo_dynamic_class_reregisters_test_() ->
         ),
         [
             ?_assertMatch({?BT_CLASS_OBJECT_TAG, 'BT3278RenameEUnitRenamed'}, Result),
-            ?_assertEqual(
-                undefined, beamtalk_class_registry:whereis_class('BT3278RenameEUnitTarget')
-            ),
+            ?_assertNot(beamtalk_class_registry:class_exists('BT3278RenameEUnitTarget')),
             ?_assertEqual(Pid, beamtalk_class_registry:whereis_class('BT3278RenameEUnitRenamed')),
             ?_assertEqual('BT3278RenameEUnitRenamed', gen_server:call(Pid, class_name))
         ]
@@ -2375,10 +2345,7 @@ classRenameTo_refuses_without_mutation_when_classification_fails_test_() ->
                 ?assertEqual(
                     Pid, beamtalk_class_registry:whereis_class('BT4792ClassifyFailTarget')
                 ),
-                ?assertEqual(
-                    undefined,
-                    beamtalk_class_registry:whereis_class('BT4792ClassifyFailRenamed')
-                )
+                ?assertNot(beamtalk_class_registry:class_exists('BT4792ClassifyFailRenamed'))
                 %% Extra teardown beside the class stop: kept as try/after (not with_class).
             after
                 beamtalk_workspace_callback_tests:unload_crashing_workspace(Mod),

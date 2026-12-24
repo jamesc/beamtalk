@@ -140,7 +140,7 @@ classes — see the moduledoc's "shape_manifest/0" section.
 project_class_names() ->
     [
         Name
-     || {Name, ModuleName, _Pid} <- beamtalk_class_registry:live_class_entries(),
+     || {Name, ModuleName} <- beamtalk_class_registry:live_class_entries(),
         beamtalk_module_activation:is_release_class_module(ModuleName)
     ].
 

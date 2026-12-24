@@ -44,7 +44,7 @@ package_origin(_App, PkgName) ->
 %% source that is loaded in the image is `both`; a file-less / ClassBuilder class
 %% (no disk source) is `runtime`. The `static` case (on disk, not loaded) is the
 %% cold-mode answer and is produced by the static (Rust) layer, not here — a
-%% class enumerated by `all_classes/0` is loaded by definition.
+%% class enumerated by `all_class_names/0` is loaded by definition.
 -spec origin_of(binary() | null) -> binary().
 origin_of(null) -> <<"runtime">>;
 origin_of(SourceFile) when is_binary(SourceFile) -> <<"both">>.

@@ -72,18 +72,13 @@ teardown(_) ->
     ok.
 
 stop_class(ClassName) ->
-    case beamtalk_class_registry:whereis_class(ClassName) of
-        undefined -> ok;
-        Pid -> beamtalk_test_proc:stop(Pid)
-    end.
+    beamtalk_test_class:stop_graceful(ClassName).
 
 class_rename_leaves_strings_comments_and_symbols_test_() ->
     {setup, fun setup/0, fun teardown/1, fun class_rename_leaves_text_alone/1}.
 
 class_rename_leaves_text_alone(_Fixture) ->
-    ClassObject = beamtalk_class_registry:class_object_from_pid(
-        beamtalk_class_registry:whereis_class('Bt6233Widget')
-    ),
+    ClassObject = beamtalk_class_object:new('Bt6233Widget'),
     _ = beamtalk_class_refactor:classRenameTo(ClassObject, 'Bt6233Gadget'),
     Source = unicode:characters_to_binary(
         beamtalk_workspace_meta:get_class_source(<<"Bt6233User">>)
@@ -113,9 +108,7 @@ user_source_text() ->
     unicode:characters_to_binary(beamtalk_workspace_meta:get_class_source(<<"Bt6233User">>)).
 
 rename_widget() ->
-    ClassObject = beamtalk_class_registry:class_object_from_pid(
-        beamtalk_class_registry:whereis_class('Bt6233Widget')
-    ),
+    ClassObject = beamtalk_class_object:new('Bt6233Widget'),
     beamtalk_class_refactor:classRenameTo(ClassObject, 'Bt6233Gadget').
 
 %% The refusal's message, or `renamed` when the rename went through.
@@ -136,8 +129,8 @@ refused_and_unchanged(Before, Reason) ->
         ?_assertNotEqual(nomatch, binary:match(Message, <<"Bt6233User>>make">>)),
         ?_assertNotEqual(nomatch, binary:match(Message, Reason)),
         ?_assertEqual(Before, user_source_text()),
-        ?_assertNotEqual(undefined, beamtalk_class_registry:whereis_class('Bt6233Widget')),
-        ?_assertEqual(undefined, beamtalk_class_registry:whereis_class('Bt6233Gadget'))
+        ?_assert(beamtalk_class_registry:class_exists('Bt6233Widget')),
+        ?_assertNot(beamtalk_class_registry:class_exists('Bt6233Gadget'))
     ].
 
 class_rename_refuses_when_the_compiler_is_down_test_() ->
