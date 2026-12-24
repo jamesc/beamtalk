@@ -1667,7 +1667,8 @@ half-published release with a complete one.
 running one and never cancels it (GitHub keeps one waiting run, the newest). As long as `nightly` has no newer
 build, "Re-run failed jobs" works for any job. After a newer build was published, `publish-nightly` refuses the
 older commit, and `liveview-ide` and `notify-uat` refuse when `nightly` has any other commit than theirs
-(`bt-ci rolling-not-older --same`), so an old run can neither replace the IDE archives nor send uat a mix of two
+(`bt-ci rolling-not-older --same`). They refuse too after a newer publish that failed halfway: the tag still names
+the older commit then, but the release is titled `Publishing <sha>` until a publish is complete. So an old run can neither replace the IDE archives nor send uat a mix of two
 builds. To publish `nightly` again, dispatch `nightly.yml` on `main`. `test_merge_queue.py` pins this (BT-7065).
 
 To test one commit of it, dispatch the workflow on a branch or tag at that commit

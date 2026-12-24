@@ -11,7 +11,8 @@ A publish moves the tag last, after the assets, so the tag names the last build 
 one fails in between, a build older than the failed one but newer than the tag still passes. That is on purpose: it
 replaces a half-published release with a complete one, and the failed build can be published again after it.
 
-`--same` is for a job that adds to a published release or reports its files: the tag must point to that very commit.
+`--same` is for a job that adds to a published release or reports its files: the tag must point to that very commit,
+and the release must not carry the title of an unfinished publish, whose files may already be on it.
 
 Usage: bt-ci rolling-not-older --repo OWNER/NAME --tag edge --sha SHA [--same]
 """
@@ -25,6 +26,10 @@ from . import core
 from .core import gh_http_status
 
 Runner = Callable[..., Any]  # subprocess.run, or a stand-in for it
+
+
+# publish-rolling-release.sh gives the release this title, with the new commit, until it is done.
+PUBLISHING = "Publishing "
 
 
 class CheckError(Exception):
@@ -68,6 +73,13 @@ def _execute(args: argparse.Namespace, run: Runner) -> int:
                   f"The run that published it sends its own files; to publish `{args.tag}` again, start its workflow "
                   "on main.", file=sys.stderr)
             return core.EXIT_FAIL
+        if args.same:
+            title = _gh(run, f"repos/{args.repo}/releases/tags/{args.tag}", ".name")
+            if title is None or title.startswith(PUBLISHING):
+                print(f"::error::`{args.tag}` is not a complete release (title: {title or 'no release'}): a newer publish "
+                      f"stopped halfway, so its files may be another build's. To publish `{args.tag}` again, start its "
+                      "workflow on main.", file=sys.stderr)
+                return core.EXIT_FAIL
         if published is None:
             print(f"`{args.tag}` does not exist yet, nothing to be older than.")
             return core.EXIT_OK

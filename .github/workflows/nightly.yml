@@ -908,8 +908,8 @@ jobs:
   # Runs once the IDE job has finished, pass or fail, so the payload lists
   # whichever IDE archives got attached; it only needs the core publish to
   # have succeeded (BT-5325).
-  # Re-run on its own after a newer nightly was published, it would list that build's
-  # files under this commit, so it refuses then (BT-7065).
+  # Re-run on its own after a newer nightly was published, or half published, it would
+  # list that build's files under this commit, so it refuses then (BT-7065).
   notify-uat:
     needs: [publish-nightly, liveview-ide]
     if: ${{ !cancelled() && github.ref == 'refs/heads/main' && needs.publish-nightly.result == 'success' }}
