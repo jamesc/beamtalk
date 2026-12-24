@@ -154,9 +154,16 @@ defmodule BtAttachWeb.Live.Next.Objects do
     socket = assign(socket, :actors_read, false)
 
     if socket.assigns.place in [:objects, :object] and socket.assigns.session_pid != nil,
-      do: socket |> load() |> follow(),
+      do: socket |> load() |> read_waiting() |> follow(),
       else: socket
   end
+
+  # What a busy actor holds, once it is free.
+  defp read_waiting(%{assigns: %{object: %{busy: true, path: path}}} = socket) do
+    if busy_root(socket.assigns, path), do: socket, else: show(socket, path)
+  end
+
+  defp read_waiting(socket), do: socket
 
   # A leading underscore marks a name the session made itself (`_error`).
   defp names(bindings) when is_list(bindings),
@@ -181,10 +188,46 @@ defmodule BtAttachWeb.Live.Next.Objects do
         do: socket,
         else: assign(socket, sent: nil, name_error: nil)
 
-    case walk(socket, path) do
-      {:ok, term} -> socket |> assign(:object, describe(socket, path, term)) |> watch(term)
-      :gone -> socket |> assign(:object, %{path: path, gone: true}) |> watch(nil)
+    socket = settle(socket, path, 2)
+
+    case {busy_root(socket.assigns, path), socket.assigns.object} do
+      {nil, _shown} ->
+        case walk(socket, path) do
+          {:ok, term} -> socket |> assign(:object, describe(socket, path, term)) |> watch(term)
+          :gone -> socket |> assign(:object, %{path: path, gone: true}) |> watch(nil)
+        end
+
+      {%{pid: pid}, %{path: ^path, gone: false, root: pid} = shown} ->
+        assign(socket, :object, %{shown | busy: true})
+
+      {%{term: term}, _shown} when tl(path) == [] ->
+        unread = {[], "It is busy, so what it holds cannot be read yet."}
+        object = %{describe(socket, path, term, unread) | busy: true}
+        socket |> assign(:object, object) |> watch(term)
+
+      _ ->
+        socket |> assign(:object, %{path: path, gone: true, busy: true}) |> watch(nil)
     end
+  end
+
+  # An actor answers what it holds between two messages, so a busy one is not asked:
+  # the page would wait, and so would one more message in the queue of an actor that
+  # is stuck. One that is only at work is free again in a moment.
+  defp settle(socket, path, tries) do
+    if tries > 0 and busy_root(socket.assigns, path) != nil do
+      Process.sleep(30)
+      socket |> load() |> settle(path, tries - 1)
+    else
+      socket
+    end
+  end
+
+  # The actor that `path` starts at, if it is busy now.
+  defp busy_root(assigns, [root | _]) do
+    with {:ok, term} <- root(assigns, root),
+         %{doing: doing} = actor when doing != nil <- running(assigns.actors, term),
+         do: actor,
+         else: (_ -> nil)
   end
 
   def leave(socket), do: socket |> assign(object: nil, sent: nil, name_error: nil) |> watch(nil)
@@ -218,13 +261,16 @@ defmodule BtAttachWeb.Live.Next.Objects do
     end
   end
 
-  defp describe(socket, [root | _] = path, term) do
-    {parts, note} = parts(socket, term)
+  defp describe(socket, path, term), do: describe(socket, path, term, parts(socket, term))
+
+  defp describe(socket, [root | _] = path, term, {parts, note}) do
     values = parts |> Enum.map(& &1.shown) |> rendered()
 
     %{
       path: path,
       gone: false,
+      busy: false,
+      root: with({:ok, root} <- root(socket.assigns, root), do: pid(root)),
       term: term,
       about: about(socket, term),
       crumbs: crumbs(path),
@@ -236,7 +282,7 @@ defmodule BtAttachWeb.Live.Next.Objects do
       # sent to a named object and not to one reached some other way.
       receiver:
         if(match?([_], path) and Enum.any?(socket.assigns.names, &(&1.name == root)), do: root),
-      printed: if(parts == [], do: [{:term, term}] |> rendered() |> hd()),
+      printed: if(parts == [] and pid(term) == nil, do: [{:term, term}] |> rendered() |> hd()),
       rows:
         Enum.zip_with(parts, values, fn part, value ->
           %{

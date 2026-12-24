@@ -347,5 +347,7 @@ a.slot:hover { background: var(--side); }
   .sec { grid-template-columns: minmax(0, 1fr); }
   .sec > h2 { padding-top: 0; }
   .slot { grid-template-columns: 110px minmax(0, 1fr); }
+  .slot.three { grid-template-columns: minmax(0, 1fr) auto; gap: 0 16px; }
+  .slot.three > :last-child { grid-column: 1 / -1; }
   .field, .edit .cm-scroller { font-size: 16px; }
 }

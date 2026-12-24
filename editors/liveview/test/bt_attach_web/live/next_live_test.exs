@@ -1302,6 +1302,34 @@ defmodule BtAttachWeb.NextLiveTest do
       assert has_element?(view, ".does", "Supervised by Shop.")
     end
 
+    test "a busy actor is not asked what it holds until it is free", %{conn: conn} do
+      {term, row} = actor("Counter")
+      Stub.put_bindings([{"c", term}])
+      Stub.seed_inspect_value("Counter", %{"value" => 3})
+      asked = fn -> Enum.count(Stub.calls(), &match?({:inspect, _}, &1)) end
+      busy = Map.merge(row, %{queue_depth: 0, doing: "timer:sleep/1"})
+      Stub.put_actors([busy])
+
+      view = open(conn, "/next/objects/c")
+      assert has_element?(view, "section", "cannot be read yet")
+      assert has_element?(view, ".does", "Busy")
+      refute has_element?(view, ".slot")
+      assert has_element?(open(conn, "/next/objects/c/value"), "p", "c is busy")
+      assert asked.() == 0
+
+      Stub.put_actors([row])
+      send(view.pid, :next_actors)
+      assert has_element?(view, ".slot", "3")
+
+      # Busy again: what it held stays, and says that it is from before.
+      Stub.put_actors([busy])
+      before = asked.()
+      send(view.pid, :next_object)
+      assert has_element?(view, ".slot", "3")
+      assert has_element?(view, "p", "This is what it held before")
+      assert asked.() == before
+    end
+
     test "what the actors do is not read on another page", %{conn: conn} do
       view = open(conn, "/next")
       before = Enum.count(Stub.calls(), &(&1 == :actors))

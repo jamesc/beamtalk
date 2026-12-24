@@ -439,9 +439,11 @@
             <div class="rows" id="running">
               <.link :for={actor <- actors} patch={Objects.path(actor)} class="slot three">
                 <span class={actor.name && "mono"}>{actor.name || actor.class}</span>
-                <span class={["mute", !actor.name && "mono"]}>
-                  {if actor.name, do: actor.class, else: actor.root}
-                </span>
+                <span class="mute"><%= if actor.name do %>
+                  {actor.class}
+                <% else %>
+                  <span class="mono">{actor.root}</span>
+                <% end %></span>
                 <.actor_state actor={actor} />
               </.link>
             </div>
@@ -465,7 +467,12 @@
 
         <section :if={@place == :object and match?(%{gone: true}, @object)}>
           <h1 class="mono">{Enum.join(@object.path, " / ")}</h1>
-          <p>It is not there any more. It stopped, or the name now means something else.</p>
+          <p :if={@object[:busy]}>
+            {hd(@object.path)} is busy, so what it holds cannot be read yet.
+          </p>
+          <p :if={!@object[:busy]}>
+            It is not there any more. It stopped, or the name now means something else.
+          </p>
           <p><.link patch={Paths.objects()} class="link">All objects</.link></p>
         </section>
 
@@ -509,6 +516,9 @@
             <.actor_state actor={actor} />
             <span :if={actor.doing} class="mute">in <span class="mono">{actor.doing}</span></span>
             <span :if={@object.about.supervisor} class="mute">{@object.about.supervisor}</span>
+          </p>
+          <p :if={@object.busy and @object.rows != []} class="mute small">
+            It is busy. This is what it held before.
           </p>
           <p :if={@object.printed} class="printed mono">{@object.printed}</p>
           <div :if={@object.rows != []} class="rows">
