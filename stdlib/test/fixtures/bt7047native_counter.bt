@@ -1,0 +1,19 @@
+// Copyright 2026 James Casey
+// SPDX-License-Identifier: Apache-2.0
+
+// BT-7047: a `native:` actor with a class method that starts it, used directly
+// and as a supervised child's `withClassMethod:` factory. Backed by the
+// runtime's beamtalk_test_native_counter gen_server.
+
+Actor subclass: Bt7047NativeCounter native: beamtalk_test_native_counter
+
+  class startAt: initial :: Integer => self spawnWith: #{#initial => initial}
+
+  /// Start one, and tell the Bt7047Starts named `name` of it.
+  class startAt: initial :: Integer recordIn: name :: Symbol =>
+    counter := self startAt: initial
+    starts :: Bt7047Starts := (Bt7047Starts named: name) unwrap
+    starts add: counter
+    counter
+
+  getValue -> Integer => self delegate

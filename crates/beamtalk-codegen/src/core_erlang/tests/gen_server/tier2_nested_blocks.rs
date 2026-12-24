@@ -145,13 +145,7 @@ fn bt3777_add_class_method_computed_body_lowers_in_enclosing_method_context() {
         .unwrap_or_else(|e| panic!("codegen should succeed. Got: {e:?}"));
     // Not weak on hosts where `assert_compiles_through_erlc` skips: the
     // computed body must never lower as a builder class self-send.
-    let probe_start = code
-        .find("<'probe'> when 'true' ->")
-        .expect("dispatch must have a `probe` clause");
-    let probe_clause = &code[probe_start..];
-    let probe_clause = &probe_clause[..probe_clause
-        .find("<OtherSelector>")
-        .unwrap_or(probe_clause.len())];
+    let probe_clause = crate::core_erlang::tests::actor_method_fn(&code, "probe");
     assert!(
         !probe_clause.contains("ClassSelf"),
         "computed body must lower in the enclosing method context. Got:\n{probe_clause}"

@@ -79,10 +79,10 @@ TestCase subclass: SpawnFailureReasonTest
   testReasonHasTheStackTraceOfARaiseInInitialize =>
     e := self raisedBy: [Bt6835PlainErrorStart spawn]
     self assert: (e reason stackTrace first printString
-      includesSubstring: "(bt6835plain_error_start.bt)"
+      includesSubstring: "Bt6835PlainErrorStart>>initialize (bt6835plain_error_start.bt)"
     )
     // The hint shows frames, not the trace as the VM keeps it.
-    self assert: (e hint includesSubstring: "bt6835plain_error_start,dispatch,")
+    self assert: (e hint includesSubstring: "bt6835plain_error_start,'__method_initialize',")
 
   testReasonOfAnErrorFromACallToErlangIsTheException =>
     // The call out to Erlang already made an exception of the `badarg`.

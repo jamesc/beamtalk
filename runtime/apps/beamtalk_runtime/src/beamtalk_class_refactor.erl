@@ -781,7 +781,7 @@ reason_text(Reason) ->
 
 %% Full site list: the class's own declaration header as the definition site, the
 %% methods that `referencesTo:` names, and the uses in class declarations
-%% (`declaration_rewrite_sites/2`). `referencesTo:` only says WHICH method mentions
+%% (`declaration_rewrite_sites/3`). `referencesTo:` only says WHICH method mentions
 %% `OldName` (owner, side, selector), without a byte span, so each hit is resolved to
 %% an exact span via `beamtalk_compiler:resolve_method_span/4` (ADR 0082). A dynamic
 %% class (no `source_file` in `Classification`) has no declaration to rewrite, matching

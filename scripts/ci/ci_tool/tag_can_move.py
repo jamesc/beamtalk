@@ -9,6 +9,8 @@ main's newest commit is fine. When main changes such a file again before the run
 branch any more and moving the tag is refused. The tag moves last, so the release then has the new files under the
 old tag (edge run 51502662120). This check comes before any file is touched.
 
+A deleted workflow file needs nothing: the nightly of 2026-12-14 (run 49248931276) moved its tag across one.
+
 Looks at main first and at the other branches only for files that main doesn't have, so it is a few API calls.
 
 `--superseded-ok` is for a channel whose next run publishes anyway (edge): when main has a newer commit, a refusal is

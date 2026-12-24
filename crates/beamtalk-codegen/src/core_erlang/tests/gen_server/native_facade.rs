@@ -65,9 +65,9 @@ fn test_native_facade_spawn_calls_backing_module() {
     let result = generate_module(&module, CodegenOptions::new("bt@test_native"));
     let code = result.unwrap();
     assert_has(
-        "spawn/1 should use the runtime's trapped start",
+        "spawn/1 should use the runtime's trapped start, which does not link the caller (BT-7047)",
         &code,
-        &["call 'beamtalk_actor':'safe_spawn_linked'('bt@test_native', Config)"],
+        &["call 'beamtalk_actor':'safe_spawn'('bt@test_native', Config)"],
     );
     assert_has(
         "the runtime reads the backing module from __beamtalk_meta/0",
@@ -305,7 +305,7 @@ fn test_native_facade_spawn_error_raises_instantiation_error() {
 #[test]
 fn test_native_facade_spawn_raises_instantiation_error_with_reason() {
     // Every failed start, `ignore` and a crash included, arrives from
-    // `safe_spawn_linked/2` as `{error, Reason}` (the runtime's
+    // `safe_spawn/2` as `{error, Reason}` (the runtime's
     // `beamtalk_native_actor_start_tests` cover each shape).
     let module = make_native_actor_module();
     let result = generate_module(&module, CodegenOptions::new("bt@test_native"));

@@ -1,0 +1,65 @@
+// Copyright 2026 James Casey
+// SPDX-License-Identifier: Apache-2.0
+
+// BT-7047: `spawn` does not link a `native:` actor to the process that starts
+// it, however the class is named, so neither ends with the other. The factory
+// of a supervised child is the exception: the supervisor restarts on the link.
+//
+// Fixtures: stdlib/test/fixtures/bt7047*.bt, exit_watch.bt
+
+TestCase subclass: NativeActorLinkTest
+  field: starter = nil
+
+  // The supervisor and Bt7047Starts have node-wide names.
+  class serial -> Boolean => true
+
+  setUp => self withStarter: Bt7047Starter spawn
+
+  tearDown => self.starter kill
+
+  testLiteralSpawn => self assertIndependent: self.starter startLiteral
+
+  testLiteralSpawnWith =>
+    self assertIndependent: (self.starter startLiteralWith: 3)
+
+  testSpawnOfAClassInAVariable =>
+    self assertIndependent: (self.starter start: Bt7047NativeCounter)
+
+  testSpawnWithOfAClassInAVariable =>
+    self assertIndependent: (self.starter start: Bt7047NativeCounter with: 3)
+
+  testSelfSpawnWithInAClassMethod =>
+    self assertIndependent: self.starter startByClassMethod
+
+  testCrashOfTheActorLeavesItsStarter =>
+    self crash: self.starter startLiteral
+    self crash: (self.starter start: Bt7047NativeCounter)
+    self assert: self.starter isAlive
+
+  testSupervisorRestartsTheChildOfAFactory =>
+    starts := (Bt7047Starts spawnAs: #bt7047_starts) unwrap
+    sup := Bt7047NativeSup supervise unwrap
+    [
+      before := starts next
+      self crash: before
+      after := starts next
+      self deny: after pid =:= before pid
+      self assert: after getValue equals: 5
+    ]
+      ensure: [
+        sup stop
+        starts stop
+      ]
+
+  // No link, and the actor answers after the process that started it was killed.
+  assertIndependent: actor =>
+    self deny: (self.starter isLinkedTo: actor)
+    self crash: self.starter
+    self assert: (actor getValue isKindOf: Integer)
+    actor stop
+
+  // Kill `actor` and wait until it is gone.
+  crash: actor =>
+    watch := ExitWatch on: actor
+    actor kill
+    self assert: watch reason equals: #killed

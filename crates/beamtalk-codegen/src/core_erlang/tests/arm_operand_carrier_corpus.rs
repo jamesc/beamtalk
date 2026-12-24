@@ -36,20 +36,10 @@ fn repro() -> &'static str {
 "
 }
 
-/// The Core Erlang of the dispatch clause of `selector`, the host's last
-/// method, up to the dispatch fallback.
-fn clause<'a>(code: &'a str, selector: &str) -> &'a str {
-    let head = format!("<'{selector}'> when 'true' ->");
-    let start = code.find(&head).expect("the dispatch clause");
-    let rest = &code[start..];
-    let end = rest.find("<OtherSelector>").unwrap_or(rest.len());
-    &rest[..end]
-}
-
 #[test]
 fn the_repro_compiles_with_no_carrier_before_the_map_literal() {
     let code = codegen(repro());
-    let method = clause(&code, "inBranchMapLiteral");
+    let method = super::actor_method_fn(&code, "inBranchMapLiteral");
     // Cell mode (ADR 0156): the fold runs against the cell and answers its
     // value directly; there is no `{Value, State}` carrier to bind and unpack.
     assert!(
@@ -512,7 +502,7 @@ fn run_fold_body_chunk(index: usize) {
         // lookup that is not inlined) runs its self-sends against the actor-state cell
         // (ADR 0137), so its fold threads no `StateAcc`.
         let code = codegen(&src);
-        let go = clause(&code, "go:");
+        let go = super::actor_method_fn(&code, "go:");
         if !go.contains("let _ThreadedResult") && go.contains("StateAcc") {
             failures.push(format!(
                 "the carrier construct should be a producer:\n{src}"

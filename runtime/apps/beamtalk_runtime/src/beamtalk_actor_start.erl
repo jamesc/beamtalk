@@ -441,7 +441,7 @@ backing module's, started by `BackingModule:start_link(Config)`, or by
 `hibernateAfter`, as the facade's own generated `spawn/1` does. The facade publishes that module as
 `backing_module` in `__beamtalk_meta/0`, read here through
 `beamtalk_class_registry:meta_backing_module/1`, so every start path that
-is handed the class's module (`safe_spawn_linked/2`, `safe_spawn_named/5`,
+is handed the class's module (`safe_spawn/2`, `safe_spawn_linked/2`, `safe_spawn_named/5`,
 and through them the facade's `spawn/1` and a supervisor's actor child,
 `beamtalk_supervisor:start_actor_child/2,3`) starts the backing module instead of calling
 `gen_server:start_link` on the facade (`undef` `init/1`).
@@ -455,12 +455,13 @@ native_backing_module(Module) ->
     end.
 
 -doc """
-BT-4577: start a `native:` actor's backing module, linked, as
+BT-4577: start a `native:` actor's backing module, as `safe_spawn/2` and
 `safe_spawn_linked/2` (`Registration = none`) and `safe_spawn_named/5`
-(`{local | global, Name}`) do for a compiled actor.
+(`{local | global, Name}`) do for a compiled actor. `Link` says whether the
+actor stays linked to the caller.
 
 This is also the start behind the facade's own `spawn/1` (BT-6743), which
-calls `safe_spawn_linked/2`. The start is
+calls `safe_spawn/2`. The start is
 `BackingModule:start_link(Config)` on the map `Config` (anything else is a `#type_error`,
 as the facade raises). There is no Beamtalk `initialize` to await and no
 init-ack target to add: the backing module's own `init/1` has run when

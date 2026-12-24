@@ -29,6 +29,11 @@ runs:
         if [ "${{ runner.os }}" = "Windows" ]; then cargo_home="$(cygpath -u "$cargo_home")"; fi
         bin="$cargo_home/bin"
         mkdir -p "$bin"
-        curl -fsSL --retry 5 --retry-connrefused --retry-delay 2 --connect-timeout 20 \
-          "https://get.nexte.st/0.9.148/${platform}" | tar -xz -C "$bin"
+        # --retry alone repeats neither a connection reset nor a failed TLS handshake. Into a
+        # file, not a pipe: a repeat after a broken transfer would send tar the start twice.
+        archive="$(mktemp)"
+        curl -fsSL --retry 5 --retry-all-errors --retry-delay 2 --connect-timeout 20 \
+          -o "$archive" "https://get.nexte.st/0.9.148/${platform}"
+        tar -xz -C "$bin" -f "$archive"
+        rm -f "$archive"
         cargo nextest --version

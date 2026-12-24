@@ -1,0 +1,21 @@
+// Copyright 2026 James Casey
+// SPDX-License-Identifier: Apache-2.0
+
+/// Test fixture (BT-7047): a process that starts `native:` actors and does not
+/// trap exits, so a link in either direction would show.
+Actor subclass: Bt7047Starter
+
+  startLiteral => Bt7047NativeCounter spawn
+
+  startLiteralWith: initial =>
+    Bt7047NativeCounter spawnWith: #{#initial => initial}
+
+  start: aClass => aClass spawn
+
+  start: aClass with: initial => aClass spawnWith: #{#initial => initial}
+
+  startByClassMethod => Bt7047NativeCounter startAt: 1
+
+  isLinkedTo: actor =>
+    links := ((Erlang erlang) process_info: (Erlang erlang) self with: #links) at: 2
+    links includes: actor pid
