@@ -496,6 +496,8 @@ publish(Name, Mode, Facts) ->
         Name, maps:get(method_xref, Facts, []), maps:get(state_var_xref, Facts, [])
     }),
     OldSuperclass = field(Name, #class_metadata.superclass),
+    %% Before the row can be seen: compiled code answers `isKindOf:` in line unless this is noted.
+    ok = beamtalk_class_outside_object:note_publish(Name, maps:get(superclass, Facts)),
     publish_with(
         Name,
         Facts,
@@ -535,9 +537,7 @@ publish_with(
 ) ->
     InstanceRecords = maps:get(instance, Records),
     ClassRecords = maps:get(class, Records),
-    %% BT-4473: a watched selector is raised before its record can be seen.
-    beamtalk_default_method:note_overrides(Name, InstanceRecords),
-    %% BT-6689: likewise a method that compiled code stands in for.
+    %% BT-6689: a method that compiled code stands in for is raised before its record can be seen.
     beamtalk_inlined_method:note_publish(Name, Records),
     ok = write_method_records(Name, instance, InstanceRecords),
     ok = write_method_records(Name, class, ClassRecords),

@@ -1,0 +1,5 @@
+// Copyright 2026 James Casey
+// SPDX-License-Identifier: Apache-2.0
+
+// BT-6998: the superclass of `Bt6998Leaf`, loaded again below under `ProtoObject`.
+Value subclass: Bt6998Base

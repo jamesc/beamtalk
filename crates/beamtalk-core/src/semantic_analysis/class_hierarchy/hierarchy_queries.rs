@@ -609,27 +609,6 @@ impl ClassHierarchy {
         })
     }
 
-    /// Whether a built-in class other than `Object` defines `selector` itself.
-    ///
-    /// Codegen asks this before inlining a built-in's `isKindOf:` (the
-    /// inline test is only right while nothing but `Object` overrides it).
-    /// Only entries under a built-in's name are read, so it records exactly
-    /// those names rather than a scan of the whole hierarchy: a project class
-    /// that shadows a built-in name replaces the entry and changes the answer,
-    /// which the by-name record keeps visible to the incremental build (BT-4690).
-    #[must_use]
-    pub fn builtin_other_than_object_defines(&self, selector: &str) -> bool {
-        self.classes
-            .iter_unrecorded()
-            .filter(|(owner, _)| owner.as_str() != "Object" && Self::is_builtin_class(owner))
-            .any(|(owner, info)| {
-                crate::semantic_analysis::consulted::record_name(owner);
-                info.methods
-                    .iter()
-                    .any(|m| m.defined_in == *owner && m.selector == selector)
-            })
-    }
-
     /// Check if the superclass chain includes Value.
     pub(super) fn ancestors_include_value(&self, superclass: Option<&EcoString>) -> bool {
         superclass_chain_includes_value(superclass.map(EcoString::as_str), |name| {

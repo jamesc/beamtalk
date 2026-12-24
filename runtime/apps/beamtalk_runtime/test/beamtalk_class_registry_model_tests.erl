@@ -87,9 +87,10 @@ property sees it in most runs.
 
 A rename writes the row of the new name before it drops the old one, so a reader that overlaps it
 may find the class under both names, and never under neither. The parallel property places a
-rename at two instants (`midway/3`, `finish/3`), with both names there in between, and only
-readers may come in between. Once the rename has answered, an interrupted one too, only the new
-name is there: a reader called after that must not find the old one.
+rename at two instants (`midway/3`, `finish/3`), with both names there in between, and nothing that
+writes a class through the registrar may come in between. Once the rename has answered, an
+interrupted one too, only the new name is there: a reader called after that must not find the old
+one.
 
 ## A held class object is sent to (ADR 0167 §2, BT-6712)
 
