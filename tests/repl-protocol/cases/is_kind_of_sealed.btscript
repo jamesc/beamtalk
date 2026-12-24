@@ -85,3 +85,24 @@ leaf := Bt6998Leaf new
 
 #(baseAsker isBase: base, baseAsker isLeaf: leaf)
 // => [false,false]
+
+// The class below it is removed: the question has no answer. Defined again below
+// a class outside `Object`, it answers for itself.
+Bt6998Leaf removeFromSystem
+// => _
+
+baseAsker isLeaf: leaf
+// => ERROR: Bt6998Leaf
+
+:load tests/repl-protocol/fixtures/bt6998_leaf.bt
+// => Loaded: Bt6998Leaf
+
+baseAsker isLeaf: leaf
+// => false
+
+// Back under `Object`, `Object>>isKindOf:` answers again.
+:load tests/repl-protocol/fixtures/bt6998_base.bt
+// => Loaded: Bt6998Base
+
+#(baseAsker isBase: base, baseAsker isLeaf: leaf, baseAsker isBase: leaf, baseAsker isBase: 3)
+// => [true,true,true,false]

@@ -1192,7 +1192,15 @@ publish_notes_a_class_that_leaves_object_test() ->
         ?assertEqual(['Bt6998Mid', 'Bt6998Low'], lists:filter(Outside, Names)),
         %% `ProtoObject` published again: what is below `Object` stays inside.
         ok = publish_under('ProtoObject', none),
-        ?assertEqual(['Bt6998Mid', 'Bt6998Low'], lists:filter(Outside, Names))
+        ?assertEqual(['Bt6998Mid', 'Bt6998Low'], lists:filter(Outside, Names)),
+        %% A rename publishes the row under the new name.
+        ok = beamtalk_class_metadata:publish(
+            'Bt6998New', create, (publish_facts(1))#{superclass => 'Bt6998Mid', backing_module => none}
+        ),
+        ?assert(Outside('Bt6998New')),
+        %% Back under `Object`: the flag stays, and the call site asks the object.
+        ok = publish_under('Bt6998Mid', 'Object'),
+        ?assert(Outside('Bt6998Mid'))
     end).
 
 %% A class published before its superclass is noted when the superclass arrives.
