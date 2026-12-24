@@ -8024,6 +8024,17 @@ another session loads under that name while the rename waits is refused
 rather than overwritten (BT-5829). Reverting a `rename-class` entry likewise
 refuses when a class already has the name it would restore.
 
+**A rename is complete or refused.** A class with a source is compiled again under its new name,
+also when it has no file because it was typed at the prompt. A class made with
+`Object classBuilder` has no source, and its definition moves to the new name as it is. When a
+compiled class's source isn't available, `renameTo:` raises an error and nothing changes. Undoing
+a rename follows the same rule: it is refused when the class was redefined the other way since.
+
+**ClassBuilder replaces the source too.** When `Object classBuilder … register` redefines a class
+that was loaded or typed, that class no longer has a source: `Counter >> increment => …` is then
+refused, since patching the old source would undo the redefinition. Load the file again to go
+back to it.
+
 **The old name is free after a rename.** A new class under it shares no code with the renamed
 one: load a file that defines `Counter` after `Counter renameTo: #Accumulator`, and there are
 two classes, each with its own methods, actors and unsaved edits. This is so in either order,
