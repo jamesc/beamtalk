@@ -1,0 +1,7 @@
+// Copyright 2026 James Casey
+// SPDX-License-Identifier: Apache-2.0
+
+// BT-6998: `Object` seals `isKindOf:`.
+Object subclass: Bt6998Override
+
+  isKindOf: aClass :: Behaviour -> Boolean => true

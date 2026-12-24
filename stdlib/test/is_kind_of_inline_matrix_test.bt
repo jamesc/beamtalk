@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 // BT-4764: `x isKindOf: C` for a sealed built-in class literal compiles to
-// C's inline type test behind the `isKindOf:` override check (no class
+// C's inline type test once C is known to exist (no class
 // reference is built on the fast path). For every class the lowering handles,
 // the lowered literal must agree with
 //   - the dynamic send (`kind:of:` takes the class as a value, so it is never
@@ -20,10 +20,8 @@
 // lowering handles:
 // `residual_dynamic_sends::is_kind_of_inline_classes_are_covered_by_the_runtime_matrix`
 // (beamtalk-codegen) derives that set from the routing fixture and fails on a
-// missing class. The override case cannot run here (installing an
-// `isKindOf:` override turns the fast path off node-wide); it is covered by
-// the serial `stdlib/test/is_kind_of_inline_override_test.bt` and
-// EUnit (`beamtalk_tagged_map_routing_conformance_tests`).
+// missing class. No class can override `isKindOf:`: `Object` seals it
+// (`tests/repl-protocol/cases/sealed_across_files.btscript`).
 //
 // Fixtures: stdlib/test/fixtures/type_pattern_actor_fixture.bt,
 //           stdlib/test/fixtures/value_point.bt

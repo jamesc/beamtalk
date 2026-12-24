@@ -2474,9 +2474,13 @@ full_is_kind_of(Receiver, Behaviour) ->
 send_is_kind_of(Receiver, Behaviour) ->
     outcome(fun() -> beamtalk_message_dispatch:send(Receiver, 'isKindOf:', [Behaviour]) end).
 
+%% What the compiled caller does for a class that exists.
 named_is_kind_of(Receiver, Behaviour, Name) ->
     outcome(fun() ->
-        beamtalk_behaviour_intrinsics:kind_of_named(Receiver, Behaviour, Name, false)
+        case beamtalk_behaviour_intrinsics:isKindOfNamed(Receiver, Name) of
+            undecided -> beamtalk_message_dispatch:send(Receiver, 'isKindOf:', [Behaviour]);
+            Answer -> Answer
+        end
     end).
 
 assert_named_agrees(Receivers, Classes) ->
@@ -2569,45 +2573,12 @@ is_kind_of_named_test_() ->
                 end),
                 ?assertNotMatch({value, _}, Sent),
                 ?assertEqual(Sent, named_is_kind_of(Proxy, Grand, 'BT4757Grand'))
-            end),
-            ?_test(begin
-                %% The override flag set: the send runs, so an override takes
-                %% effect (and the flag-set branch is the plain send). The class
-                %% defines its own `isKindOf:` (a fun), so the send is told apart
-                %% from the name-only answer; a class with none inherits `Object`'s
-                %% (BT-6663), whose send also answers true.
-                {Grand, _} = register_class(
-                    'BT4757Grand', #{}, #{'isKindOf:' => fun(_Self, _Class) -> false end}
-                ),
-                Value = #{'$beamtalk_class' => 'BT4757Grand'},
-                %% Raise the node-wide flag as a user override would
-                %% (`note_override/2`; it is never lowered, which only sends more).
-                ok = beamtalk_default_method:note_override('BT4757Grand', 'isKindOf:'),
-                ?assert(beamtalk_default_method:overridden_anywhere('isKindOf:')),
-                %% The name-only answer would be {value, true}; with the flag
-                %% up the send runs instead, so it is not answered by name.
-                Sent = outcome(fun() ->
-                    beamtalk_message_dispatch:send(Value, 'isKindOf:', [Grand])
-                end),
-                ?assertNotEqual({value, true}, Sent),
-                %% The flag is the compiled caller's guard (read in line, BT-4769):
-                %% with it up the call site never reaches isKindOfNamed/2, and
-                %% kind_of_named/4 with the flag passed in is the send.
-                ?assertEqual(
-                    Sent,
-                    outcome(fun() ->
-                        beamtalk_behaviour_intrinsics:kind_of_named(
-                            Value, Grand, 'BT4757Grand', true
-                        )
-                    end)
-                )
             end)
         ]
     end}.
 
 %% BT-4769: the verdicts of `isKindOfNamed/2` (the answer by name, or
-%% `undecided` for the send), its single cache entry, and the override-flag key
-%% the compiled caller reads in line.
+%% `undecided` for the send) and its single cache entry.
 %% White-box: reads the derived-cache `is_kind_of` row to pin which verdicts are cached; the intrinsics answer the verdict, not whether a row was cached.
 is_kind_of_named_verdicts_test_() ->
     Names = ['BT4769Grand', 'BT4769Bottom', 'BT4769Other', 'BT4769Proxy'],
@@ -2673,26 +2644,6 @@ is_kind_of_named_verdicts_test_() ->
             end)
         ]
     end}.
-
-override_flag_key_matches_shared_fixture_test() ->
-    Cases = beamtalk_test_corpus:load_json_fixture([
-        "runtime",
-        "apps",
-        "beamtalk_runtime",
-        "test",
-        "fixtures",
-        "override_flag_key_conformance.json"
-    ]),
-    ?assert(length(Cases) > 0),
-    lists:foreach(
-        fun(#{<<"selector">> := Selector, <<"key">> := Key}) ->
-            ?assertEqual(
-                list_to_tuple([binary_to_atom(K, utf8) || K <- Key]),
-                beamtalk_default_method:override_flag_key(binary_to_atom(Selector, utf8))
-            )
-        end,
-        Cases
-    ).
 
 %%% ============================================================================
 %%% valueIsKindOfClass/2 — runtime test behind `x :: Class` on non-leaf classes

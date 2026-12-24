@@ -1,0 +1,5 @@
+// Copyright 2026 James Casey
+// SPDX-License-Identifier: Apache-2.0
+
+// BT-6998: only possible once the class is no longer sealed.
+Bt6998Point subclass: Bt6998Sub

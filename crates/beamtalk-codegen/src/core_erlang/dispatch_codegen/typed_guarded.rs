@@ -1135,7 +1135,7 @@ impl CoreErlangGenerator {
     /// The tagged-map guard of [`Self::generate_typed_guarded_send`]:
     /// `direct_doc` when `receiver_var` is a map tagged exactly `class_name`,
     /// `fallback_doc` otherwise.
-    fn class_tag_guarded_doc(
+    pub(in crate::core_erlang) fn class_tag_guarded_doc(
         receiver_var: &str,
         class_name: &str,
         direct_doc: Document<'static>,

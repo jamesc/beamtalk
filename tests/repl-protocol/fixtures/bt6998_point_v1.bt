@@ -1,0 +1,6 @@
+// Copyright 2026 James Casey
+// SPDX-License-Identifier: Apache-2.0
+
+// BT-6998: a sealed class, loaded again below without `sealed`.
+sealed Value subclass: Bt6998Point
+  field: x :: Integer = 0

@@ -1,0 +1,7 @@
+// Copyright 2026 James Casey
+// SPDX-License-Identifier: Apache-2.0
+
+// BT-6998: compiled while `Bt6998Point` was sealed, and never again.
+Object subclass: Bt6998Asker
+
+  isPoint: value :: Object -> Boolean => value isKindOf: Bt6998Point

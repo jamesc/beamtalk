@@ -209,20 +209,13 @@ fn is_kind_of_user_class_literal_is_name_only() {
 
 #[test]
 fn is_kind_of_user_class_literal_builds_the_class_reference_only_on_the_send_exit() {
-    // BT-4769: the fast path reads the override flag in line (no
-    // `overridden_anywhere/1` call, hence no `lists:member/2` scan) and never
-    // builds the class reference; the one reference sits on the send exit.
+    // BT-4769: the fast path never builds the class reference; the one
+    // reference sits on the send exit. No override flag is read (BT-6998).
     let code = codegen(concat!(
         "Object subclass: Probe\n",
         "  check: v :: Object -> Boolean => v isKindOf: Probe\n",
     ));
-    assert!(
-        code.contains(
-            "call 'persistent_term':'get'({'beamtalk_default_method', 'overridden', 'isKindOf:'}, 'false')"
-        ),
-        "override flag must be read in line. Got:\n{code}"
-    );
-    assert!(!code.contains("'overridden_anywhere'"), "Got:\n{code}");
+    assert!(!code.contains("'beamtalk_default_method'"), "Got:\n{code}");
     assert_eq!(
         code.matches("{'$beamtalk_class', 'Probe'}").count(),
         1,
@@ -265,11 +258,10 @@ fn is_kind_of_user_class_literal_builds_the_class_reference_only_on_the_send_exi
 #[test]
 fn is_kind_of_fast_paths_share_one_guard() {
     // BT-4768 / BT-4769: the built-in lowering (BT-4764) and the name-only
-    // lowering (BT-4757) emit the same guard (does the class exist, then the
-    // in-line override-flag read), from one helper.
+    // lowering (BT-4757) ask the same question first: does the class exist.
     let guard = |class: &str| {
         format!(
-            "call 'erlang':'and'(call 'beamtalk_class_registry':'class_exists'('{class}'), call 'erlang':'not'(call 'persistent_term':'get'({{'beamtalk_default_method', 'overridden', 'isKindOf:'}}, 'false')))"
+            "case call 'beamtalk_class_registry':'class_exists'('{class}') of <'true'> when 'true' -> "
         )
     };
     let builtin = codegen(concat!(
@@ -282,39 +274,41 @@ fn is_kind_of_fast_paths_share_one_guard() {
     ));
     assert!(builtin.contains(&guard("String")), "Got:\n{builtin}");
     assert!(named.contains(&guard("Probe")), "Got:\n{named}");
-    assert!(
-        !builtin.contains("'overridden_anywhere'"),
-        "Got:\n{builtin}"
-    );
 }
 
 #[test]
-fn override_flag_key_matches_shared_fixture() {
-    // The Erlang side asserts the identical cases in
-    // `beamtalk_behaviour_intrinsics_tests:override_flag_key_matches_shared_fixture_test/0`.
-    let path = super::repo_root()
-        .join("runtime/apps/beamtalk_runtime/test/fixtures/override_flag_key_conformance.json");
-    let raw = std::fs::read_to_string(&path).expect("read fixture");
-    let cases: Vec<serde_json::Value> = serde_json::from_str(&raw).expect("fixture is an array");
-    assert!(!cases.is_empty());
-    for case in &cases {
-        let selector = case["selector"].as_str().expect("selector");
-        let key: Vec<&str> = case["key"]
-            .as_array()
-            .expect("key")
-            .iter()
-            .map(|k| k.as_str().expect("key atom"))
-            .collect();
-        let doc = crate::core_erlang::CoreErlangGenerator::override_flag_read_doc(selector)
-            .to_pretty_string();
-        let expected = format!(
-            "call 'persistent_term':'get'({{{}}}, 'false')",
-            key.iter()
-                .map(|a| format!("'{a}'"))
-                .collect::<Vec<_>>()
-                .join(", ")
+fn is_kind_of_user_class_literal_answers_a_value_of_exactly_that_class_inline() {
+    // BT-6998: `Object` seals `isKindOf:`, so the class tag alone decides a hit.
+    // A miss stays the runtime's, for a sealed class too: it can be loaded again
+    // without `sealed` and get subclasses.
+    for class_def in ["Value subclass: Probe", "sealed Value subclass: Probe"] {
+        let code = codegen(&format!(
+            "{class_def}\n  check: v :: Object -> Boolean => v isKindOf: Probe\n"
+        ));
+        let tag = code
+            .find("<~{'$beamtalk_class' := 'Probe'}~> when 'true' -> 'true'")
+            .unwrap_or_else(|| panic!("{class_def}: inline hit missing. Got:\n{code}"));
+        let named = code.find("'isKindOfNamed'(").expect("runtime miss");
+        assert!(tag < named, "{class_def}: Got:\n{code}");
+        super::assert_compiles_through_erlc("test", &code);
+    }
+}
+
+#[test]
+fn is_kind_of_class_outside_object_is_not_answered_inline() {
+    // An instance of a `ProtoObject` subclass, or of a class the compiler does not
+    // know, need not run `Object>>isKindOf:`.
+    for source in [
+        "ProtoObject subclass: Proxy\n  check: v => v isKindOf: Proxy\n",
+        "Object subclass: Probe\n  check: v => v isKindOf: NotKnownHere\n",
+    ] {
+        let code = codegen(source);
+        assert!(code.contains("'isKindOfNamed'("), "Got:\n{code}");
+        assert!(
+            !code.contains("'$beamtalk_class' := 'Proxy'")
+                && !code.contains("'$beamtalk_class' := 'NotKnownHere'"),
+            "Got:\n{code}"
         );
-        assert_eq!(doc, expected);
     }
 }
 
@@ -393,21 +387,23 @@ fn inline_kind_of_classes() -> Vec<&'static str> {
             let code = codegen(&format!(
                 "Object subclass: Probe\n  check: v :: Object -> Boolean => v isKindOf: {class}\n"
             ));
-            if code.contains("'overridden_anywhere'('isKindOf:')") {
+            if code.contains("'isKindOfBuiltin'(") {
                 found.push(*class);
             }
         }
     }
+    assert!(found.contains(&"Integer"), "no class is lowered: {found:?}");
     found
 }
 
 /// The text of the inline fast path of an `isKindOf:` lowering: from the
-/// guard's `true` clause (class alive, no override) up to the first class-reference
+/// guard's `true` clause (the class exists) up to the first class-reference
 /// construction (`let _KindOfClass`), which only the cold paths contain.
 fn kind_of_fast_path(code: &str) -> &str {
-    let check = "'overridden_anywhere'('isKindOf:'))) of <'true'> when 'true' -> ";
-    let start = code.find(check).expect("override check") + check.len();
-    let rest = &code[start..];
+    let check = "'class_exists'(";
+    let rest = &code[code.find(check).expect("class check")..];
+    let clause = "of <'true'> when 'true' -> ";
+    let rest = &rest[rest.find(clause).expect("true clause") + clause.len()..];
     &rest[..rest.find("let _KindOfClass").expect("cold path")]
 }
 
@@ -436,13 +432,14 @@ fn is_kind_of_builtin_fast_path_builds_no_class_reference_and_sends_nothing() {
                 "{class}: fast path must not contain {forbidden}. Got:\n{fast}"
             );
         }
-        // Whether the class exists is asked once, before the override check, so
-        // a class that is gone takes the send below, which raises.
-        let before_check = &code[..code.find("'overridden_anywhere'").unwrap()];
-        assert!(
-            before_check.contains(&format!(
+        // Whether the class exists is asked once, first, so a class that is gone
+        // takes the send below, which raises.
+        assert_eq!(
+            code.matches(&format!(
                 "call 'beamtalk_class_registry':'class_exists'('{class}')"
-            )),
+            ))
+            .count(),
+            1,
             "{class}: class check missing. Got:\n{code}"
         );
         // With no such class (the check fails) the cold path sends, with the
@@ -451,11 +448,10 @@ fn is_kind_of_builtin_fast_path_builds_no_class_reference_and_sends_nothing() {
             code.contains(&format!("= {{'$beamtalk_class', '{class}'}} in")),
             "{class}: the send takes the literal. Got:\n{code}"
         );
-        // The override is honoured with the plain send.
         assert!(
-            code.contains("<'false'> when 'true' -> let _KindOfClass")
+            code.contains("<_> when 'true' -> let _KindOfClass")
                 && code.contains("'send'(_KindOfRecv"),
-            "{class}: override fallback missing. Got:\n{code}"
+            "{class}: missing-class send missing. Got:\n{code}"
         );
     }
 }

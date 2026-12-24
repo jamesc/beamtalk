@@ -3,6 +3,8 @@
 ## Status
 Implemented (2026-02-24)
 
+> **Implemented note (BT-6998, 2026-12-24): `isKindOf:` is sealed.** The text below declares it `sealed`, but until now the shipped method was open, and compiled code read an override flag on every use. `Object>>isKindOf:` is now `sealed`: the compiler, `ClassBuilder` and a live method definition refuse an override. A module compiled before that keeps loading if it holds one, and compiled `x isKindOf: Foo` then answers from the class hierarchy, not from that method; only development builds can have such a module, because the module format of every earlier release is refused. Use `respondsTo:`, a protocol, or a `ProtoObject` proxy where "behaves like a Foo" is meant.
+
 ## Context
 
 ### Problem Statement
