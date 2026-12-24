@@ -77,12 +77,12 @@ pub use method_category::{
     categorize_methods_in_source, parse_divider_name,
 };
 pub use method_span::{MethodSide, SpanResolveError, resolve_method_span};
-pub(crate) use parser::parse_integer_literal;
 pub use parser::{
     Diagnostic, DiagnosticCategory, DiagnosticNote, DiagnosticSubject, ProvisionOrigin, Severity,
     equality_operator_is_negated, is_equality_operator, is_input_complete,
     merge_provision_diagnostics, needs_blank_line_to_complete, parse, parse_method,
 };
+pub(crate) use parser::{expect_line_length, parse_integer_literal};
 // `Span` is defined in the shared leaf module `crate::span` (ADR 0117, Decision
 // step 4) — beneath both `ast` and `source_analysis` — and re-exported here so
 // existing `source_analysis::Span` call sites keep working unchanged.

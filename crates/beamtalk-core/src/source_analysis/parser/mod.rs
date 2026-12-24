@@ -380,7 +380,8 @@ fn drop_cascaded_errors(diagnostics: Vec<Diagnostic>) -> Vec<Diagnostic> {
 /// - The last token is a keyword (`at:`), binary operator (`+`), assignment
 ///   (`:=`), cascade (`;`), return (`^`), or pipeline (`|>`) — all of which
 ///   expect a following expression
-/// - There is only a `///` comment, which belongs to the definition after it
+/// - There is only a `///` comment or an `@expect`, which belong to the
+///   definition after them
 ///
 /// Extra closing delimiters (e.g., `]` alone) are treated as complete so
 /// the evaluator can report the syntax error rather than waiting forever.
@@ -409,9 +410,40 @@ enum InputScan {
     /// mid-expression: only more input can finish it.
     Incomplete,
     /// Balanced and not mid-expression, but kept incomplete only by a class
-    /// definition without methods, a protocol definition or a `///` comment with
-    /// nothing after it: a blank line submits it.
+    /// definition without methods, a protocol definition, or a `///` comment or
+    /// `@expect` with nothing after it: a blank line submits it.
     IncompleteUntilBlankLine,
+}
+
+/// The number of tokens of the `@expect` that `tokens` start with, when it is whole and has
+/// its line to itself. `None` for anything else on the line, as in `@expect type. self foo`.
+pub(crate) fn expect_line_length(tokens: &[Token]) -> Option<usize> {
+    let (first, rest) = tokens.split_first()?;
+    if *first.kind() != TokenKind::AtExpect {
+        return None;
+    }
+    let line = rest
+        .iter()
+        .take_while(|token| !token.has_leading_newline() && !token.kind().is_eof())
+        .map(Token::kind);
+    let mut length = 1;
+    let mut category_expected = true;
+    let mut reason_seen = false;
+    for kind in line {
+        category_expected = match kind {
+            _ if reason_seen => return None,
+            TokenKind::Identifier(_) if category_expected => false,
+            _ if category_expected => return None,
+            TokenKind::String(_) => {
+                reason_seen = true;
+                false
+            }
+            kind if declarations::is_comma(kind) => true,
+            _ => return None,
+        };
+        length += 1;
+    }
+    (!category_expected).then_some(length)
 }
 
 fn scan_input(source: &str) -> InputScan {
@@ -421,12 +453,14 @@ fn scan_input(source: &str) -> InputScan {
 
     let tokens = lex_with_eof(source);
 
-    // Only a `///` comment so far: it belongs to the definition that follows (BT-7103).
-    if let [only] = tokens.as_slice()
-        && only
-            .leading_trivia()
-            .iter()
-            .any(super::Trivia::is_doc_comment)
+    // Only a `///` comment or an `@expect` so far: both belong to what follows (BT-7103).
+    let after_expect = &tokens[expect_line_length(&tokens).unwrap_or(0)..];
+    if let [end] = after_expect
+        && (after_expect.len() < tokens.len()
+            || end
+                .leading_trivia()
+                .iter()
+                .any(super::Trivia::is_doc_comment))
     {
         return InputScan::IncompleteUntilBlankLine;
     }
@@ -2827,18 +2861,28 @@ impl Parser {
     /// - `ClassName >> selector => body` (instance method)
     /// - `ClassName class >> selector => body` (class method)
     ///
-    /// either with an `@expect` on a line of its own above it.
+    /// either with an `@expect` on a line of its own above it, indented no deeper.
     ///
     /// We look ahead to detect `Identifier >>` followed by a method selector and `=>`.
     pub(super) fn is_at_standalone_method_definition(&self) -> bool {
         let mut offset = 0;
         if matches!(self.current_kind(), TokenKind::AtExpect) {
-            offset += 1;
-            while self
+            match expect_line_length(&self.tokens[self.current..]) {
+                Some(length) => offset += length,
+                None => return false,
+            }
+            // Behind other code, or deeper than the method below, it is the end of the body
+            // above.
+            let column = |token: &Token| token.indentation_after_newline();
+            let expect_column = match column(self.current_token()) {
+                None if self.current > 0 => return false,
+                column => column,
+            };
+            if self
                 .peek_token_at(offset)
-                .is_some_and(|t| !t.has_leading_newline())
+                .is_none_or(|header| expect_column > column(header))
             {
-                offset += 1;
+                return false;
             }
         }
 
