@@ -4,7 +4,7 @@
 //! BT-7059: saving one method keeps the comments of its header and those after
 //! its last statement.
 
-use super::super::{format_source, unparse_method};
+use super::super::{format_source, unparse_method, unparse_module};
 use crate::source_analysis::{lex_with_eof, parse, parse_method};
 
 /// Saving `source` unchanged writes it back.
@@ -69,5 +69,20 @@ fn a_comment_of_the_next_method_is_left_to_it() {
             "1"
         );
         assert_eq!(b.comments.leading.len(), 1, "{source}");
+    }
+}
+
+/// The `//` comments around an `@expect` stay with the declaration below it, in order.
+#[test]
+fn comments_around_an_expect_are_kept() {
+    for declaration in ["one => 1", "class one => 1", "state: one = 1"] {
+        let source = format!(
+            "Actor subclass: C\n\n  // a\n  @expect type // b\n  // c\n  {declaration}\n"
+        );
+        let (module, _) = parse(lex_with_eof(&source));
+        assert_eq!(
+            unparse_module(&module).trim_end().replace("C\n\n", "C\n"),
+            format!("Actor subclass: C\n  // a\n  // b\n  // c\n  @expect type\n  {declaration}"),
+        );
     }
 }

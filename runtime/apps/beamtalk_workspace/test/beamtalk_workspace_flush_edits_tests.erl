@@ -185,7 +185,9 @@ a_changed_method_keeps_its_doc_comment(Ctx) ->
                 Text("4")
             )
         end
-     || {Door, Side, Form} <- doors()
+     || {Door, Side, Form} <- doors(),
+        %% One text for the compiler, as `header`.
+        Form =/= sided_header
     ] ++
         [
             file_case(
@@ -208,10 +210,10 @@ a_changed_method_keeps_its_doc_comment(Ctx) ->
             ),
             edit_case(
                 Ctx,
-                comment_below_the_expect,
-                ["  /// One.\n  @expect unused\n  // A note.\n  make => 2\n"],
+                comments_at_the_expect,
+                ["  /// One.\n  @expect unused // Why.\n  // A note.\n  make => 2\n"],
                 [{compile_source, instance, "make", header, "3"}],
-                ["  // A note.\n\n  /// One.\n  @expect unused\n  make => 3\n"]
+                ["  // Why.\n  // A note.\n\n  /// One.\n  @expect unused\n  make => 3\n"]
             )
         ].
 
