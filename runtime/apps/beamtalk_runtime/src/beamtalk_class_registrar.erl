@@ -654,8 +654,7 @@ move_class(OldName, NewName) ->
 
 %% A class made with ClassBuilder has its own name for a module
 %% (`beamtalk_class_metadata:is_module_less/1`).
--spec moved_view(beamtalk_class_facts:view(), class_name(), class_name()) ->
-    beamtalk_class_facts:view().
+-spec moved_view(view(), class_name(), class_name()) -> view().
 moved_view(#{module := OldName} = View, OldName, NewName) ->
     View#{name := NewName, module := NewName};
 moved_view(View, _OldName, NewName) ->
