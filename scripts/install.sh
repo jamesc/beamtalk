@@ -180,6 +180,12 @@ check_prefix_writable() {
 
 # ─── Running workspaces ─────────────────────────────────────────────────
 
+# A check that could not be made is not a check that found nothing.
+warn_not_checked() {
+    echo "Warning: could not check whether workspaces are running from this install." >&2
+    echo "If some are, replacing it breaks them; see \`beamtalk workspace list\`." >&2
+}
+
 # The command lines of this machine's Beamtalk nodes, one per line, the process
 # id first. Processes, not the files under ~/.beamtalk/workspaces, say what
 # runs: they also show the workspaces of another user or HOME, as when the
@@ -187,6 +193,7 @@ check_prefix_writable() {
 node_command_lines() {
     case "$(uname -s)" in
         Linux)
+            [ -r /proc/self/cmdline ] || { warn_not_checked; return 0; }
             # /proc rather than ps, which small images do not have.
             grep -lF beamtalk_workspace_sup:start_link /proc/[0-9]*/cmdline 2>/dev/null |
                 while read -r _rw_file; do
@@ -196,11 +203,12 @@ node_command_lines() {
                     printf '%s %s\n' "${_rw_pid%/cmdline}" "${_rw_args}"
                 done ;;
         MINGW*|MSYS*|CYGWIN*)
-            powershell.exe -NoProfile -NonInteractive -Command \
-                "Get-CimInstance Win32_Process -Filter \"Name LIKE 'erl%' OR Name LIKE 'beam%'\" | ForEach-Object { [string]\$_.ProcessId + ' ' + (\$_.CommandLine -replace '[\\r\\n]', ' ') }" \
-                2>/dev/null </dev/null | tr -d '\r' || true ;;
+            _rw_list=$(powershell.exe -NoProfile -NonInteractive -Command \
+                "\$ErrorActionPreference = 'Stop'; Get-CimInstance Win32_Process -Filter \"Name LIKE 'erl%' OR Name LIKE 'beam%'\" | ForEach-Object { [string]\$_.ProcessId + ' ' + (\$_.CommandLine -replace '[\\r\\n]', ' ') }" \
+                2>/dev/null </dev/null) || { warn_not_checked; return 0; }
+            printf '%s\n' "${_rw_list}" | tr -d '\r' ;;
         *)
-            ps -axww -o pid=,command= 2>/dev/null || true ;;
+            ps -axww -o pid=,command= 2>/dev/null || warn_not_checked ;;
     esac
 }
 

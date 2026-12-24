@@ -160,6 +160,11 @@ fn log_path(workspace_dir: &Path) -> PathBuf {
 /// epoch is an earlier run's, whose edits this node does not have. A node
 /// writes its `pid` file first of all. Compares two modification times of one
 /// file system, never this machine's clock with another's.
+///
+/// A node that repairs or rotates the log as it starts makes it newer than its
+/// `pid`, and the earlier run's edits are listed again until this run has some.
+/// That is the safe side: they are unsaved, and their text is where it says. The
+/// entries' own times could tell, but a clock set back would then hide edits.
 fn log_is_from_an_earlier_run(workspace_dir: &Path) -> bool {
     let modified = |path: &Path| fs::metadata(path).and_then(|m| m.modified());
     matches!(

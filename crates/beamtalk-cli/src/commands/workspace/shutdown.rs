@@ -1014,9 +1014,6 @@ mod tests {
         );
     }
 
-    /// BT-6274: a refused shutdown is reported and never force-killed. The
-    /// node's PID is a live child here, so a kill would be visible.
-    #[cfg(unix)]
     /// BT-7095: a stop says which edits are in no file. With no one to ask it goes
     /// on, exit code and all; a "no" leaves the workspace and its files alone.
     #[test]
@@ -1060,6 +1057,9 @@ mod tests {
         stop_workspace(env, paths, Some(&fixture.id), false, Some(never)).expect("stops");
     }
 
+    /// BT-6274: a refused shutdown is reported and never force-killed. The
+    /// node's PID is a live child here, so a kill would be visible.
+    #[cfg(unix)]
     #[test]
     fn stop_workspace_refused_shutdown_errors_without_force_kill() {
         for reply in [

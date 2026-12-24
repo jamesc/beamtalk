@@ -629,4 +629,15 @@ PATH="$T/winbin:$PATH" sh "$SCRIPT" --check-running --prefix "$P" >"$T/out" 2>&1
 [ $rc -ne 0 ] && grep -q 'C:/Users/Me/shop  (workspace abc123, pid 41)' "$T/out" && ! grep -q 'pid 42' "$T/out"
 check "a running workspace is found on Windows" $?
 
+# A query that fails is said, not taken for "none".
+printf '#!/bin/sh\nexit 1\n' > "$T/winbin/powershell.exe"
+PATH="$T/winbin:$PATH" sh "$SCRIPT" --check-running --prefix "$P" >"$T/out" 2>&1; rc=$?
+[ $rc -eq 0 ] && grep -q 'could not check whether workspaces are running' "$T/out"
+check "a failed query for running workspaces is a warning on Windows" $?
+printf '#!/bin/sh\necho Darwin\n' > "$T/winbin/uname"
+printf '#!/bin/sh\nexit 1\n' > "$T/winbin/ps"; chmod +x "$T/winbin/ps"
+PATH="$T/winbin:$PATH" sh "$SCRIPT" --check-running --prefix "$P" >"$T/out" 2>&1; rc=$?
+[ $rc -eq 0 ] && grep -q 'could not check whether workspaces are running' "$T/out"
+check "a failed query for running workspaces is a warning on macOS" $?
+
 exit $FAILED
