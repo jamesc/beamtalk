@@ -166,7 +166,7 @@ fn methods_of_fields(class: &ClassDefinition) -> Vec<(MessageSelector, Span, Def
         |name| defines(&class.methods, name),
         |name| defines(&class.class_methods, name),
     );
-    let mut defined: Vec<_> = class
+    let mut methods: Vec<_> = class
         .state
         .iter()
         .map(|field| &field.name)
@@ -190,13 +190,13 @@ fn methods_of_fields(class: &ClassDefinition) -> Vec<(MessageSelector, Span, Def
             .iter()
             .map(|f| KeywordPart::new(format!("{}:", f.name.name), f.name.span))
             .collect();
-        defined.push((
+        methods.push((
             MessageSelector::Keyword(parts),
             first.name.span,
             DefinedBy::Constructor,
         ));
     }
-    defined
+    methods
 }
 
 /// The protocol that gave `class` its instance-side `method`, if one did.
