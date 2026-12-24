@@ -721,6 +721,9 @@ const LINT_PASS_ONLY_CATEGORIES: &[DiagnosticCategory] = &[
 const NATIVE_TYPE_CATEGORIES: &[DiagnosticCategory] = &[
     DiagnosticCategory::Type,
     DiagnosticCategory::Dnu,
+    // The redundant-annotation lint compares with the inferred type of the
+    // right-hand side, which can be an Erlang call.
+    DiagnosticCategory::TypeAnnotation,
     DiagnosticCategory::FfiNestedString,
     DiagnosticCategory::BinaryStringCompare,
     DiagnosticCategory::Sendability,
@@ -1044,7 +1047,7 @@ fn apply_expect_directives_impl(
         let any_unchecked = cats
             .iter()
             .any(|cat| expect_category_unchecked(*cat, unchecked_categories, *contains_block));
-        if !matched && !any_unchecked {
+        if !matched && (matched_error || !any_unchecked) {
             if matched_error {
                 // Say why the directive did nothing, instead of calling it stale.
                 error_targeting_directives.push(*directive_span);
@@ -1312,9 +1315,10 @@ mod tests {
     #[test]
     fn an_expect_that_erlang_types_could_satisfy_is_not_stale_without_them() {
         let source = "@expect type\nx := 1\n@expect dnu\ny := 2\n\
-                      @expect all\nz := 3\n@expect arity_mismatch\nw := 4\n";
+                      @expect all\nz := 3\n@expect arity_mismatch\nw := 4\n\
+                      @expect type_annotation\nv := 5\n";
         let (module, _) = parse(lex_with_eof(source));
-        for (native_types_read, expected) in [(true, 4), (false, 1)] {
+        for (native_types_read, expected) in [(true, 5), (false, 1)] {
             let overrides = DiagnosticsTable::new();
             let mut options = finalize_opts(&overrides, None, PreChecks::default());
             options.native_types_read = native_types_read;
@@ -1324,6 +1328,24 @@ mod tests {
                 .count();
             assert_eq!(stale, expected, "types read: {native_types_read}");
         }
+    }
+
+    /// An error the directive did meet is explained even when another
+    /// category could not be judged.
+    #[test]
+    fn an_expect_over_an_error_is_explained_without_erlang_types() {
+        let (module, _) = parse(lex_with_eof("@expect all\nx := 1\n"));
+        let span = module.expressions[1].expression.span();
+        let overrides = DiagnosticsTable::new();
+        let mut options = finalize_opts(&overrides, None, PreChecks::default());
+        options.native_types_read = false;
+        let error = Diagnostic::error("broken", span);
+        let out = finalize_diagnostics(&module, vec![error], options);
+        assert!(
+            out.iter()
+                .any(|d| d.message.starts_with("@expect cannot suppress an error")),
+            "{out:?}"
+        );
     }
 
     /// `build` cannot judge `dead_assignment` around a block, so it cannot
