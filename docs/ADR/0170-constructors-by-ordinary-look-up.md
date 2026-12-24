@@ -1,7 +1,7 @@
 # ADR 0170: Constructors Found by the Ordinary Look-up, and One Spawn Function
 
 ## Status
-Proposed (2026-12-23), BT-7018. To be built after 0.10.0. Not to be merged before the owner has decided the [open questions](#open-questions-for-the-owner).
+Proposed (2026-12-23, revised 2026-12-24), BT-7018. To be built after 0.10.0. Not to be merged before the owner has decided the [open questions](#open-questions-for-the-owner).
 
 Would amend ADR 0013 (how `new` is dispatched) and ADR 0167 §4 (the special case for `new` / `new:`).
 
@@ -14,7 +14,7 @@ An ordinary class method `foo` compiles to `class_foo(ClassSelf, …)`. `new` an
 - **allocating**: build the instance map with its declared defaults;
 - **the message**: what the class answers to `new`, which a class may define itself, inherit, get from an extension, or get at run time from a `ClassBuilder`.
 
-Because every class has its own `new/0`, an ordinary look-up would stop there and never see an inherited constructor. So the compiler and the runtime carry extra facts to tell the two apart: `defines_user_class_new0`, `defines_user_class_new1`, `inherits_user_class_new`, `chain_has_user_new1`, `has_class_new_in_chain`, `direct_constructors`. There are separate rules for `new` and `new:`, and for each route (literal class, class in a variable, `self new`). Each bug below is a route where a rule was missing.
+Because every class has its own `new/0`, an ordinary look-up would stop there and never see an inherited constructor. So the compiler and the runtime carry extra facts to tell the two apart: `defines_user_class_new0`, `defines_user_class_new1`, `inherits_user_class_new`, `chain_has_user_new1`, `has_class_new_in_chain`, `direct_constructors`. There are separate rules for `new` and `new:`, and for each route (literal class, class in a variable, `self new`). Each bug below is a place where a rule was missing. **All of them are fixed on main now**, the last two by PR #7199 while this was being written.
 
 | Bug | What went wrong |
 |---|---|
@@ -23,21 +23,10 @@ Because every class has its own `new/0`, an ordinary look-up would stop there an
 | BT-4588 | `new` / `new:` ignored a constructor added to an ancestor by an extension |
 | BT-4738 | `self new` skipped an inherited `class new`, after BT-4479 had fixed `Sub new` |
 | BT-7015 | A class's own `class new` that sent to `self` or `super` failed: the generated `new/0` passed `undefined` as self (fixed by PR #7134) |
-| BT-6859 (open) | A `new:` added to a superclass at run time is not found by a subclass |
-| Found while writing this | An instance method named `new` compiles to `new/1`, the name of the generated `new:` |
+| BT-6859 | A `new:` added to a superclass at run time was not found by a subclass |
+| BT-7046 | An instance method named `new` or `new:` took the name of a generated constructor. A unary `new` is a compile error now |
 
-The last one, run on main:
-
-```beamtalk
-Value subclass: InstNew
-  field: x :: Integer = 0
-  new -> Integer => 42
-```
-
-| Send | Answer today | Should be |
-|---|---|---|
-| `InstNew new` | `InstNew(x: <unassigned>)` | `InstNew(x: 0)` |
-| `InstNew new: #{#x => 5}` | `42` | `InstNew(x: 5)` |
+So this decision is not about a bug that users meet today. It is about whether the next route or source of methods needs its own rule again, and about the one send that is still slow, a literal `Foo new: #{…}`.
 
 ### Spawn wrappers
 
@@ -70,15 +59,15 @@ So the confusion was in the look-up, not in the name. `new/0` keeps its name and
 
 `new:` follows the same table with the class's `new/1`, which stays as it is: a checked merge over `new/0` for most classes, the argument itself for `Dictionary`, an error for primitives and opaque `native:` classes. So `Queue new: #{}`, `Integer new: #{}` and `Dictionary new: #{…}` answer or raise what they do today, and `Dictionary` gets no `class new:` and keeps its direct path.
 
-**A class with an instance method named `new`** is the one exception. That method compiles to `new/1`, and today the generated `new/0`, `new/1` and `'__new_unchecked'/1` (the merge without the check) are then left out. The compiler will always generate `new/0` and `'__new_unchecked'/1`, and the runtime, which knows each class's own instance methods, will build `new:` for such a class with the check and that merge. A module compiled before has neither function. For it, `new` and `new:` both answer the generic instance, whose unnamed fields are `<unassigned>`, until the class is compiled again. That is what `new` does today; `new:` stops running the instance method. A build with a new Beamtalk version compiles every class again (§5), so this affects only a module that got into the node some other way.
+**Instance methods** need no rule. The compiler refuses a unary instance method `new` in a value class, and an instance method `new:` has a function of its own (BT-7046). A module with such a method that was compiled before that check needs to be compiled again, as today.
 
 **Abstract classes keep refusing `new` and `new:`**, also when they define or inherit a `class new`. The compiler already refuses a literal `Shape new`, and the language reference says that an abstract class cannot be instantiated directly. The alternative is that a user's method which is found runs, and only the allocator refuses. That is closer to "an ordinary method", and it would allow an abstract class to pick a subclass in its `class new`. But an abstract subclass of `Announcer` would then answer instances of itself through the inherited constructor. Opening this later breaks nobody; closing it later would. It is [open question 4](#open-questions-for-the-owner).
 
 **When the seal was not there at compile time.** The compiler refuses a `new` below `Value` in a subclass, and an extension or a `ClassBuilder` that adds one is refused too. But the runtime does not refuse a compiled module, so an override that was compiled before the seal would keep running. Its `super new` would reach `Value`'s method, which calls the class's `new/0`, which calls the override again. Such a module, made by hand, never came to an end, on main as well as on the prototype. So `Value`'s own method will first read the published fact `defines_user_class_new0`. When it is true, it raises an `instantiation_error` that names the class and says to compile it again. No new fact is needed.
 
 ```
-> InstNew new: #{#x => 5}
-// InstNew(x: 5)
+> Point new: #{#x => 5}
+// Point(x: 5, y: 0)
 > Counter new
 // ERROR: Use spawn instead
 > Point new: #{#q => 5}
@@ -90,14 +79,14 @@ So the confusion was in the look-up, not in the name. `new/0` keeps its name and
 The ordinary route alone would make a literal `Foo new` more than ten times slower, and a class in a variable about three times as slow (see [Measurements](#measurements)). So the direct paths stay, but all of them ask one question. A send is built directly when the class is not abstract and the look-up of this selector ends
 
 - **at no user's method** (at `Value`'s own, or at nothing), or
-- **at the class's own `class new`, and the compiler has proved that it may run in the caller.** Its `new/0` calls it. These are `Set`, `Array`, `Queue`, `Random` and `Reference` in the standard library, and they are built directly today.
+- **at the class's own compiled `class new`, and the compiler has proved that it may run in the caller.** Its `new/0` calls it. These are `Set`, `Array`, `Queue`, `Random` and `Reference` in the standard library, and they are built directly today.
 
 The second case needs one published fact, the `new` entry of `direct_constructors`, which modules carry today. It stays, and the runtime keeps reading it. The facts about *whose* constructor it is, and the walks over them, go. The runtime keeps the answer per class and selector, as it does today, and drops it whenever a class changes.
 
 `Announcer` is not one of these: its `class new` is not proven, because the function that it calls is not on the safe list, so it runs in its constructor owner today (about 5.5 µs). That stays so here. Putting that function on the list is a separate, small change.
 
 - **Literal `Foo new`.** The call site does not change: one read of the class's call map with the key `{Module, new, Tag}`, then a direct call. The runtime gives the key out when the answer is yes, and takes it away when any class in the chain changes, as for every other class method.
-- **Literal `Foo new: #{…}`.** Gets the same guard with its own key `{Module, 'new:', Tag}`, then a direct call of the class's `new/1`. The key is not given out for a class with an instance method `new`, nor for one with a `class new` of its own and no `class new:`: what that answers need not be a map (`Reference`). An argument that is not written as a map is tested first. Today this send always takes the slower route.
+- **Literal `Foo new: #{…}`.** Gets the same guard with its own key `{Module, 'new:', Tag}`, then a direct call of the class's `new/1`. The key is not given out for a class with a `class new` of its own and no `class new:`, because what that answers need not be a map (`Reference`). An argument that is not written as a map is tested first. Today this send always takes the slower route.
 - **Class in a variable.** Keeps today's memo per class and selector, filled from the question above.
 - **`self new` and `self new:`** keep their direct paths (BT-5986), and `self new:` keeps skipping the check when the compiler has proved the keys (BT-6058).
 
@@ -157,10 +146,10 @@ So the change is built in two independent parts:
 
 Part (a) in both directions, run with the prototype:
 
-- **Older module, new runtime.** Works at the same speed. Call sites, keys, `new/0` and `new/1` are the same as today. The deciding code is in the runtime, so such classes get the right look-up without being compiled again, apart from those with an instance method `new` (§1).
+- **Older module, new runtime.** Works at the same speed. Call sites, keys, `new/0` and `new/1` are the same as today. The deciding code is in the runtime, so such classes use the one look-up without being compiled again.
 - **Newer module, older runtime.** A literal `new:` asks `beamtalk_class_shadow_flags:static_call_target/4` for the key `{Module, 'new:', Tag}`. The function is there. It does not know the key and answers `false`, and the call site sends the message as today. The answer is right, and the send is slower until the runtime is the new one: about 600 ns in place of 340.
 
-**Recommendation: (a) alone, in one release; (b) as its own issue, together with the next change that has to raise `module_abi` anyway.** The bugs are all in (a). A range of accepted versions was the first idea; it is [an alternative](#accept-a-range-of-module_abi) now.
+**Recommendation: (a) alone, in one release; (b) as its own issue, together with the next change that has to raise `module_abi` anyway.** The bugs were all in the part that (a) replaces. A range of accepted versions was the first idea; it is [an alternative](#accept-a-range-of-module_abi) now.
 
 ### Fit with ADR 0167 §4 and stage 3
 
@@ -170,49 +159,44 @@ Part (a) in both directions, run with the prototype:
 
 ## Measurements
 
-Main at 6788b8f0, OTP 28.5, 4 virtual CPUs on a shared host. "Prototype" is part (a) in the real compiler and runtime: branch `claude/bt-7018-step0-prototype`, commit ce1e7973. Scripts and method: `benchmarks/constructors/README.md`.
+Main at b22cda24 (after PR #7199), OTP 28.5, 4 virtual CPUs on a shared host. "Prototype" is part (a) in the real compiler and runtime: branch `claude/bt-7018-step0-prototype`, commit 8c5c0ed7. Scripts and method: `benchmarks/constructors/README.md`.
 
-Main and prototype took turns, 4 runs each of 3 code layouts and 7 rounds. The times are medians over the 12 layouts. Single layouts differ by up to a factor of two between runs, so only the large differences mean something. Reductions do not vary.
+Main and prototype took turns, 4 runs each of 3 code layouts and 7 rounds. The times are medians over the 12 layouts. Single layouts of the same code can differ by a factor of two, so only the large differences mean something. Reductions do not vary.
 
 | Send | Main, ns | Prototype, ns | Reductions, main → prototype |
 |---|--:|--:|--:|
-| `Foo new`, literal class | 39 | 34 | 3 → 3 |
-| `Foo new`, class in a variable | 188 | 156 | 19 → 19 |
-| `Foo new: #{…}`, literal class | 342 | **220** | 51 → **33** |
-| `Foo new: #{…}`, class in a variable | 389 | 363 | 49 → 49 |
-| `Dictionary new: #{…}`, literal class | 203 | **29** | 21 → **3** |
-| `Dictionary new: #{…}`, class in a variable | 195 | 163 | 19 → 19 |
-| `Set new` (its own proven `class new`), literal class | 151 | 149 | 24 → 24 |
-| `Set new`, class in a variable | 165 | 161 | 22 → 22 |
-| `Announcer new` (its own, not proven: runs in the owner), literal class | 5673 | 6038 | 76 → 76 |
-| `Announcer new`, class in a variable | 5661 | 5866 | 74 → 74 |
-| `self new`, through a class method | 244 | 217 | 17 → 17 |
-| `self new: #{…}`, through a class method | 166 | 168 | 14 → 14 |
+| `Foo new`, literal class | 39 | 43 | 3 → 3 |
+| `Foo new`, class in a variable | 160 | 162 | 19 → 19 |
+| `Foo new: #{…}`, literal class | 312 | **212** | 51 → **33** |
+| `Foo new: #{…}`, class in a variable | 335 | 350 | 49 → 49 |
+| `Dictionary new: #{…}`, literal class | 150 | **21** | 21 → **3** |
+| `Dictionary new: #{…}`, class in a variable | 159 | 161 | 19 → 19 |
+| `Set new` (its own proven `class new`), literal class | 149 | 148 | 24 → 24 |
+| `Set new`, class in a variable | 164 | 162 | 22 → 22 |
+| `Announcer new` (its own, not proven: runs in the owner), literal class | 5347 | 5461 | 77 → 77 |
+| `Announcer new`, class in a variable | 5286 | 5387 | 75 → 75 |
+| `self new`, through a class method | 201 | 207 | 17 → 17 |
+| `self new: #{…}`, through a class method | 172 | 195 | 14 → 14 |
 
-- **No send of `new` or `new:` got slower that can be told from the noise.** Three more runs of the two `Announcer` rows alone, taking turns, gave 5.5 to 5.6 µs on main and 5.5 to 5.9 µs on the prototype. Its reductions are the caller's only. A first version of the prototype looked the method up twice in the owner and was 1 µs slower there; the look-up has to be remembered, as it now is.
-- A literal `new:` compiled by the prototype and run on **main's runtime** answers the same, but takes about 605 ns and 74 reductions, because it asks for its key each time.
+- **No send of `new` or `new:` got slower that can be told from the noise**, and none takes more reductions. The same code run twice differs by as much as the slower-looking rows do. The reductions of `Announcer new` are the caller's only, so its time was compared in three more pairs of runs: 5.2 to 5.4 µs on main, 5.1 to 5.5 µs on the prototype.
+- Two earlier versions of the prototype were 0.5 to 1 µs slower there. The owner must keep today's short cut: a class's own `class new` runs through its `new/0`, without a second look-up. The benchmark rows for `Announcer` are there to catch that.
+- A literal `new:` compiled by the prototype and run on **main's runtime** answers the same, but takes about 610 ns and 74 reductions, because it asks for its key each time.
 
 What the ordinary route costs **without** the direct paths of §2, on main:
 
 | Send | Main, ns | Ordinary class method only, ns |
 |---|--:|--:|
-| `Foo new`, literal class | 39 | 531 |
-| `Foo new`, class in a variable | 188 | 586 |
-| `Foo new: #{…}`, class in a variable | 389 | 754 |
+| `Foo new`, literal class | 39 | 475 |
+| `Foo new`, class in a variable | 160 | 492 |
+| `Foo new: #{…}`, class in a variable | 335 | 741 |
 
-**Behaviour of the prototype.** All 12 377 BUnit tests and 239 stdlib tests pass. Of the 17 792 runtime tests, 10 fail: they build classes by hand with the facts that go, or without the methods that the facts describe. One of 2 286 compiler tests fails (the slow corpus tier was not run): the one that pins a literal `new:` to the slower route. Checked by hand on both builds:
+**Behaviour of the prototype.** All 12 403 BUnit tests that are not skipped and all 239 stdlib tests pass. Of the 17 887 runtime tests, 9 fail, in 3 modules: they build classes by hand with the facts that go, or without the methods that the facts describe. One of 2 291 compiler tests fails, the one that pins a literal `new:` to the slower route; the slow corpus tier was not run. Sends that were compared by hand on both builds gave the same answer or the same error text: abstract classes with a `class new` of their own, inherited or none, `Dictionary new:`, `Reference new:`, a `new:` with an argument that is not a map, a `new:` added to a superclass at run time, and a run-time `new` over `Set`.
 
-- the `new:` of `InstNew` answers `InstNew(x: 5)` on the prototype, and 42 on main;
-- a `new:` added to a superclass at run time is found by the subclass on the prototype (BT-6859), and raises on main;
-- abstract classes, `Queue new:`, `Integer new:`, `Reference new:` and `new:` with an argument that is not a map raise the same error text on both.
-
-The BUnit and stdlib suites ran on a version of the prototype that let an abstract class run its own `class new`; nothing in them depends on that. The one runtime test that does was run again after the refusal was put back.
-
-**Not built:** the generated functions for a class with an instance method `new`, and the error for an override from before the seal (§1).
+**Not built:** the error for an override from before the seal (§1).
 
 **Mixes.** `compat.sh` loads classes and callers compiled before and after the change into one running node, in six mixes, with 17 sends and Erlang calls each. With the prototype, on main's runtime and on its own, all 204 checks are right. With thin spawn functions (part b) beside main's runtime, all 102 are. The mixes cover plain `Value` classes and one actor. Abstract parents, `native:` classes and a class with its own `class new` are conditions in [Implementation](#implementation).
 
-**Spawn (part b)** is measured on main's generated code, rewritten. Starting and stopping an actor took 10 to 12 µs, and two runs of the same code differ as much as the variants do. Reductions are exact:
+**Spawn (part b)** is measured on main's generated code, rewritten. Starting and stopping an actor took 10 to 13 µs, and two runs of the same code differ as much as the variants do. Reductions are exact:
 
 | `Counter spawn stop`, literal class | Reductions |
 |---|--:|
@@ -223,16 +207,16 @@ The BUnit and stdlib suites ran on a version of the prototype that let an abstra
 
 For comparison, today's spawn with the class in a variable takes 230.
 
-**Compiled standard library**: 138 modules, 12 with spawn functions (7 actor classes, and 5 protocols that have no use for them).
+**Compiled standard library**: 138 modules, 7 of them actors.
 
 | | Main | Thin `spawn*` (part b) | No `new/1` or `spawn*` at all |
 |---|--:|--:|--:|
-| All `.beam` files, bytes | 3 790 264 | −0.4% | −1.2% |
-| BEAM code in them, bytes | 403 225 | −2.4% | −5.5% |
-| The 12 modules, `.beam`, bytes | 367 220 | −4.1% | −5.6% |
-| The 12 modules, BEAM code, bytes | 61 678 | −16% | −21% |
+| All `.beam` files, bytes | 3 760 480 | −0.2% | −0.9% |
+| BEAM code in them, bytes | 384 072 | −1.2% | −4.1% |
+| The 7 actor modules, `.beam`, bytes | 298 492 | −2.5% | −3.6% |
+| The 7 actor modules, BEAM code, bytes | 39 019 | −12% | −16% |
 
-Core Erlang to BEAM on one core took 8.3 s, and 8.1 s with thin functions. That is within the noise. Part (a) adds a few bytes at each literal `new:`. **Size and compile time are not reasons for this decision.**
+Core Erlang to BEAM on one core took 7.0 s, with and without thin functions. Part (a) adds a few bytes at each literal `new:`. **Size and compile time are not reasons for this decision.**
 
 ## Prior Art
 
@@ -244,7 +228,7 @@ Core Erlang to BEAM on one core took 8.3 s, and 8.1 s with thin functions. That 
 
 ## User Impact
 
-- **Newcomer:** nothing to learn. `Point new` and `Counter spawn` answer what they did. An instance method that happens to be called `new` no longer breaks the class.
+- **Newcomer:** nothing to learn, and no answer changes.
 - **Smalltalk developer:** `class new` is overridden and inherited like any method. They may look for `basicNew`; `Value new` stays sealed, with the error that proposes a constructor of another name.
 - **Erlang developer:** existing calls work as before. In a stack trace a failed spawn has one more runtime function; the error still names the class.
 - **Operator:** nothing changes with part (a). Part (b) raises `module_abi`, as the last two changes of that number did: a module from another version is refused with a clear error, and a normal build or upgrade never meets that.
@@ -261,18 +245,20 @@ What each does to the bugs. "Fixed" means a rule was added for that route; "cann
 | BT-4588 | cannot happen: extensions are in the look-up | fixed by a rule for extensions | as A |
 | BT-4738 | cannot happen: `self new` asks the same look-up | fixed by a second rule for `self` | as A |
 | BT-7015 | cannot happen for a send: the method is called with its class. The short cut through `new/0` needs the fix of PR #7134 | fixed by PR #7134 | as A |
-| BT-6859 | cannot happen: run-time methods are in the look-up | open, needs one more rule | as A |
-| Instance method `new` | cannot happen once the class is compiled again | open, needs its own fix | as A |
+| BT-6859 | cannot happen: run-time methods are in the look-up | fixed by a rule in two chain walks | as A |
+| BT-7046 | fixed in the compiler; A does not change it | fixed in the compiler | as A |
 
 ### B: keep today's design and fix the bugs
 
-Cheapest now. Five of the bugs are fixed. But each fix added a rule, and the next route or source of methods needs its own again: BT-4738 is BT-4479 on another route, and BT-6859 is still open. Literal `new:` would keep its slow route, unless it gets a guard of its own.
+No cost and no risk now: every known bug is fixed. This is a real choice, and stronger than when BT-7018 was filed. Literal `new:` could get the same guard here, for the same gain, as a small change of its own.
+
+What stays is the shape that made the bugs. Each fix added a rule: a published fact, a walk up the chain, or an exception for extensions or run-time methods. BT-4738 was BT-4479 on another route. BT-6859 was BT-4588 with another source of methods. The next route or source needs its own again, and the person who adds it has to know that.
 
 ### C: a separately named allocator, as the issue proposes
 
 Each class gets `'__allocate'/0`, and `new` means only the message. The names then say what they do, and a later wish to open `Value new` would find the allocator ready. Two versions of it were built as prototypes (commits e628a882 and 51815ea2). It fixes nothing that A does not fix, and it costs:
 
-- a new call site cannot build a class compiled before the change directly, because the guard names a function that is not there. That send drops from about 40 to about 160 ns until the class is compiled again, against the rule that known sends must not get slower;
+- a new call site cannot build a class compiled before the change directly, because the guard names a function that is not there. That send goes from about 40 to about 160 ns until the class is compiled again, against the rule that known sends must not get slower;
 - a new subclass of an old parent fails with `undef`, unless the runtime answers `'__allocate'` for old modules;
 - one more function in every value class.
 
@@ -301,7 +287,7 @@ It would amend ADR 0130 §3 and ADR 0153, which make the check exact on purpose.
 ## Steelman Analysis
 
 **For B:**
-- **Operator:** "It is tested, the bugs are fixed, and nobody outside sees the difference. You are changing how every object in my system is made."
+- **Operator:** "It is tested, every bug is fixed, and nobody outside sees a difference. You are changing how every object in my system is made, for tidiness."
 - **Newcomer:** "`new` already works for every class I write."
 
 **For C:**
@@ -315,25 +301,26 @@ It would amend ADR 0130 §3 and ADR 0153, which make the check exact on purpose.
 **For the range of `module_abi`:**
 - **Operator:** "I want to patch a running node with a module that my newer build machine made. Today it says no."
 
-**Tension.** The purist wants two names, or no functions at all; the BEAM developer wants the functions that callers use to stay. The BEAM side wins here because speed is a rule and the functions are already there. The designer's point is real: a test has to hold that `Value new` and `new:` stay sealed on every route. The operator's first point is why this waits until after 0.10.0, and why the spawn part is a step of its own. What decides against B is that its bugs come from the design: seven reports have one cause.
+**Tension.** The purist wants two names, or no functions at all; the BEAM developer wants the functions that callers use to stay. The BEAM side wins here because speed is a rule and the functions are already there. The designer's point is real: a test has to hold that `Value new` and `new:` stay sealed on every route. The operator's first point is why this waits until after 0.10.0, and why the spawn part is a step of its own. The operator is right that nothing is broken today. What speaks against B is only that its bugs came from the design: six of the seven reports have one cause.
 
 ## Consequences
 
 ### Positive
-- One rule for what `new` does, on every route. The seven reports above cannot come back in a class that is compiled with the change. For classes compiled before, all but the last are covered too, because the rule is in the runtime.
-- Literal `Foo new: #{…}` takes about a third less time.
+- One rule for what `new` does, on every route and for every source of methods. It is in the runtime, so classes compiled before use it too. The first six reports above cannot come back in a send. BT-7046 is a rule of the compiler and stays one.
+- Literal `Foo new: #{…}` takes about a third less time, and `Dictionary new: #{…}` about a seventh of today's.
 - An error in place of an endless loop for an override that was compiled before the seal.
 - Part (a) needs no new `module_abi`, and nothing has to be compiled again for it.
 - With part (b), error texts and start logic for actors live in one place.
 
 ### Negative
+- It changes how every object is made, and fixes nothing that is broken today.
 - The design relies on `Value new` and `new:` being sealed. Opening them later means alternative C.
 - The name `new/0` still has two bodies, depending on the class. The runtime uses the second one for the five proven constructors, and Erlang callers can meet it.
 - One published fact about user constructors stays: the proof that a class's own `class new` may run in the caller.
 - A direct Erlang call still ignores an inherited constructor.
 - `new` still has direct paths of its own for speed. It is free of special rules, not of special treatment. The refusal for abstract classes is one of those too.
 - Part (b) raises `module_abi`, so everything is compiled again once. Every new version does that anyway.
-- About ten runtime tests build classes by hand with the facts that go. They have to be rewritten to describe the class by its methods.
+- Nine runtime tests build classes by hand with the facts that go. They have to be rewritten to describe the class by its methods.
 
 ### Neutral
 - `Foo new` where `Foo` is a plain `Object` class stays a compile error, and `Value new` stays sealed.
@@ -346,8 +333,8 @@ Sizes are S, M, L as used for issues. Every step passes the full test suites by 
 **Step 0 (done): the prototype.** The look-up, the memo, the key for `new:` and the literal call site are built in the real compiler and runtime, on the branch `claude/bt-7018-step0-prototype`. Results are under [Measurements](#measurements).
 
 **Part (a), one release, `module_abi` unchanged**
-1. (M) All look-ups of `new` and `new:` through the one rule. Places that read or probe a module's constructor today and have to change or be checked, all in `runtime/apps/beamtalk_runtime/src` unless noted: `beamtalk_class_dispatch`, `beamtalk_class_shadow_flags:static_call_ref/4`, `beamtalk_class_constructor`, `beamtalk_class_instantiation` (among them `compute_is_constructible`, which knows actors by an exported `spawn/0`), `beamtalk_class_dispatch_caller:module_gone/2`, `beamtalk_value_shape`, `beamtalk_shape_migration`, and `runtime/apps/beamtalk_stdlib/src/beamtalk_test_case.erl`. A line in `just lint-banned-patterns` then keeps direct calls and probes of a module's `new` to one runtime module. This step fixes BT-6859 by itself.
-2. (S) The compiler: the guard for literal `new:` (`dispatch_codegen/class_send.rs`), and `new/0` and `'__new_unchecked'/1` also for a class with an instance method `new` (`value_type_codegen`).
+1. (M) All look-ups of `new` and `new:` through the one rule. Places that read or probe a module's constructor today and have to change or be checked, all in `runtime/apps/beamtalk_runtime/src` unless noted: `beamtalk_class_dispatch`, `beamtalk_class_shadow_flags:static_call_ref/4`, `beamtalk_class_constructor`, `beamtalk_class_instantiation` (among them `compute_is_constructible`, which knows actors by an exported `spawn/0`), `beamtalk_class_dispatch_caller:module_gone/2`, `beamtalk_value_shape`, `beamtalk_shape_migration`, and `runtime/apps/beamtalk_stdlib/src/beamtalk_test_case.erl`. A line in `just lint-banned-patterns` then keeps direct calls and probes of a module's `new` to one runtime module.
+2. (S) The compiler: the guard for literal `new:` (`dispatch_codegen/class_send.rs`).
 3. (S) `Value`'s own method raises for a class that publishes its own `class new` (§1).
 4. (S) Delete the rules that nothing reads any more: `inherits_user_class_new`, `chain_has_user_new1`, `has_class_new_in_chain`, the `instantiate` kind of `beamtalk_class_constructor`. `direct_constructors`, `defines_user_class_new0` and the compiler's chain query stay.
 
@@ -360,7 +347,7 @@ Conditions for part (a):
 - **the seal on every route** is one named test: a subclass, an extension and a `ClassBuilder` that try to give a `Value` class its own `new` or `new:` are refused, and a compiled module that has one anyway ends in the error of §1, within a time limit;
 - an abstract class is refused, with a `class new` of its own, with an inherited one, and with none;
 - `Queue new: #{}`, `Integer new: #{}` and `Dictionary new:` answer or raise what they do today, on modules from before and after the change;
-- a reload that adds or removes a `class new`, an instance method `new` or the word `abstract` takes the keys away, also in subclasses;
+- a reload that adds or removes a `class new` or the word `abstract` takes the keys away, also in subclasses;
 - `compat.sh` with modules from the previous release, among them an abstract parent, a parent in the standard library, a keyword constructor and a class with its own `class new`;
 - `benchmarks/constructors` shows no row slower than before, and no more reductions for any send of `new` or `new:`.
 
@@ -371,27 +358,23 @@ For part (b):
 
 ## Migration Path
 
-No source has to change. Three answers change:
-
-- A value class with an instance method `new` gets working constructors (table in [Context](#context)).
-- A `new:` that is added to a superclass at run time is found by its subclasses (BT-6859).
-- An override of `Value new` that was compiled before the seal raises an error, where it could loop for ever.
+No source has to change, and every send answers what it does today. One exception: an override of `Value new` that was compiled before the seal raises an error, where it could loop for ever.
 
 Erlang code can stay as it is; `beamtalk_native_api:send/3` is still the better call, because it sees inherited constructors.
 
-If the owner chooses that an abstract class may answer `new` with a `class new` of its own (question 4), that is a fourth change: `Fac new` then answers what the method answers, where today the compiler and the runtime refuse it.
+If the owner chooses that an abstract class may answer `new` with a `class new` of its own (question 4), that is a second change: `Fac new` then answers what the method answers, where today the compiler and the runtime refuse it.
 
 ## Open Questions for the Owner
 
-1. **One ordinary look-up for `new` (A), rather than fixing today's design (B)?** Recommended: yes. Seven reports have one cause, and two of them are still open.
+1. **One ordinary look-up for `new` (A), or keep today's design (B)?** Recommended: A, after 0.10.0, but without hurry. Since PR #7199 every known bug is fixed, so A is there to prevent the next one and to make the rules fewer. If that is not worth a change to how every object is made, choose B and take only the guard for literal `new:`, which gives the same speed.
 2. **Without a separately named allocator, although BT-7018 proposes one?** Recommended: yes, leave it out, as long as `Value new` and `new:` stay sealed. It fixes nothing more, and new call sites would be slow on classes compiled before. If you expect to open `Value new`, choose C now.
 3. **The constructors (part a) alone, with `module_abi` unchanged and the check left exact, rather than a range over two releases?** Recommended: yes. Part (a) works in both directions without a new number, and in normal use nobody loads a module from another compiler version.
 4. **Does an abstract class with a `class new` of its own, or an inherited one, keep refusing `new`?** Recommended: yes, as today. The compiler and the language reference say so now, and it can be opened later without breaking anyone. If you prefer "a method that is found runs", the compiler's check and the reference change too, and an abstract subclass of `Announcer` can then be instantiated.
-5. **Do the thin spawn functions (part b) at all, as a later issue of their own?** Recommended: yes, but only together with the next change that raises `module_abi` anyway. They fix no bug. They put the start of an actor in one place and make the 12 standard modules with spawn functions 4% smaller. `spawn` with a literal class then costs 119 reductions in place of 118; no time difference could be measured.
+5. **Do the thin spawn functions (part b) at all, as a later issue of their own?** Recommended: yes, but only together with the next change that raises `module_abi` anyway. They fix no bug. They put the start of an actor in one place and make the 7 actor modules of the standard library about 2.5% smaller. `spawn` with a literal class then costs 119 reductions in place of 118; no time difference could be measured.
 
 Stage 3 of ADR 0167 (BT-6716) is not a question any more: part (a) neither needs it nor builds anything that it would delete, so either can come first.
 
 ## References
-- Related issues: BT-7018; BT-4029, BT-4479, BT-4588, BT-4738, BT-7015, BT-6859; BT-5986, BT-6058; BT-6706, BT-6714, BT-6716, BT-7047
+- Related issues: BT-7018; BT-4029, BT-4479, BT-4588, BT-4738, BT-7015, BT-6859, BT-7046; BT-5986, BT-6058; BT-6706, BT-6714, BT-6716, BT-7047
 - Related ADRs: ADR 0013, ADR 0125, ADR 0129 §6, ADR 0153, ADR 0166 §6a, ADR 0167 §4
 - Measurements and prototype: `benchmarks/constructors/`

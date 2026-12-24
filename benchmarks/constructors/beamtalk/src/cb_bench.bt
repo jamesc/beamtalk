@@ -9,7 +9,9 @@
 sealed Object subclass: CbBench
 
   class point => CbPoint
+
   class counter => CbCounter
+
   class proto => CbProto
 
   class baseline: n :: Integer -> Integer =>
@@ -49,7 +51,6 @@ sealed Object subclass: CbBench
     last
 
   // === a class's own `class new`, proven to run in the caller ===
-
   class setLiteral: n :: Integer =>
     last := nil
     n timesRepeat: [last := Set new]

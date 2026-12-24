@@ -5,7 +5,10 @@
 // `make` is the `new` of the ADR and `makeWith:` its `new:`; the primitives are in
 // harness/ctor_proto.erl. They have other names because `new` is special today.
 abstract Value subclass: CbProtoBase
+
   @expect unresolved_ffi
   class make -> Self => (Erlang ctor_proto) basicNew: self
+
   @expect unresolved_ffi
-  class makeWith: args :: Dictionary -> Self => (Erlang ctor_proto) basicNew: self with: args
+  class makeWith: args :: Dictionary -> Self =>
+    (Erlang ctor_proto) basicNew: self with: args

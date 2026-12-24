@@ -7,4 +7,5 @@ Value subclass: CbPoint
   field: y :: Integer = 0
 
   class viaSelf -> Self => self new
+
   class viaSelfWith -> Self => self new: #{#x => 1, #y => 2}
