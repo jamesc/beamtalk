@@ -9572,8 +9572,9 @@ The qualified name is the same class as the short name (`stdlib@Integer == Integ
 the subclass inherits exactly as it would from the short name. In a package
 (a directory with a `beamtalk.toml`), a qualifier that is neither the current package,
 `stdlib` nor a declared dependency is a compile error (`Unknown package 'json' in
-superclass reference 'json@Parser'`). A single file compiled with no manifest has no package
-set to check against, so the qualifier is not validated there.
+superclass reference 'json@Parser'`), and so is a class of another package (`Class
+'json@Parser' not found`). A single file compiled with no manifest has no package set, so an
+undeclared qualifier is not reported there.
 
 ### Visibility and Access Control (ADR 0071)
 

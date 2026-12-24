@@ -103,7 +103,7 @@ pub(crate) use native_validators::{
 pub(crate) use operator_validators::{
     check_compiler_answered_methods, check_non_overridable_operator_methods,
 };
-pub(crate) use package_validators::check_package_qualifiers;
+pub(crate) use package_validators::{check_package_qualifiers, check_superclass_packages};
 pub(crate) use pending_call_validators::check_pending_call_receiver;
 pub use reserved_name_validators::{MODULE_INFO_FUNCTION, RESERVED_CLASS_MODULE_FUNCTIONS};
 pub(crate) use reserved_name_validators::{

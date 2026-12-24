@@ -319,12 +319,13 @@ impl CoreErlangGenerator {
         match expr {
             Expression::Literal(lit, _) => Ok(Self::expression_literal_doc(lit)),
             Expression::Identifier(id) => self.generate_identifier(id),
-            // BT-4074: a package qualifier (`pkg@Foo`) selects nothing at
-            // runtime — the class is registered under the bare name —
-            // so a qualified reference yields the same canonical class object
-            // as `Foo`.
+            // BT-4074: the class is registered under the bare name, so
+            // `pkg@Foo` yields the same canonical class object as `Foo`, once
+            // `Foo` is known to be `pkg`'s (BT-7121).
             Expression::ClassReference { name, .. } => {
-                Ok(self.generate_class_reference(&name.name))
+                let check = self.package_check_doc(expr, None);
+                let reference = self.generate_class_reference(&name.name);
+                Ok(Self::after_package_check(check, reference))
             }
             Expression::Super(_) => {
                 // Super by itself is not a valid expression - it must be used
@@ -671,7 +672,7 @@ impl CoreErlangGenerator {
         }
         let class_name = name.name.as_str();
         let error_doc = Self::class_not_found_error_doc(class_name);
-        Some(docvec![
+        let reference = docvec![
             "case ",
             Self::class_exists_doc(class_name),
             " of ",
@@ -679,7 +680,63 @@ impl CoreErlangGenerator {
             "<_> when 'true' -> ",
             leaf::atom(class_name.to_string()),
             " end",
-        ])
+        ];
+        let check = self.package_check_doc(expr, None);
+        Some(Self::after_package_check(check, reference))
+    }
+
+    /// The run-time check that the class `pkg@Name` names is `pkg`'s, for a
+    /// send of `selector` or a plain reference (BT-7121):
+    ///
+    /// ```erlang
+    /// call 'beamtalk_class_dispatch':'require_class_of_package'(#{…json…}#, 'Ctr', 'k')
+    /// ```
+    ///
+    /// The runtime has one class per name, so without it `json@Ctr` is the
+    /// app's `Ctr` when `json` has none. `None`, and no cost, for a name
+    /// without a package and for a class the compiler knows to be `pkg`'s.
+    pub(in crate::core_erlang) fn package_check_doc(
+        &self,
+        expr: &Expression,
+        selector: Option<&str>,
+    ) -> Option<Document<'static>> {
+        let Expression::ClassReference {
+            name,
+            package: Some(package),
+            ..
+        } = expr
+        else {
+            return None;
+        };
+        let class_name = name.name.as_str();
+        let known_owner = self
+            .class_hierarchy
+            .as_ref()
+            .and_then(|hierarchy| hierarchy.get_class(class_name)?.package.as_deref());
+        if known_owner == Some(package.name.as_str()) && !self.is_shadowed_class(class_name) {
+            return None;
+        }
+        let call = form::call(
+            "beamtalk_class_dispatch",
+            "require_class_of_package",
+            [
+                leaf::binary_lit(&package.name),
+                leaf::atom(class_name.to_string()),
+                leaf::atom(selector.unwrap_or("undefined").to_string()),
+            ],
+        );
+        Some(self.annotate_call_node_with_line(call, expr.span()))
+    }
+
+    /// `reference` behind its [`Self::package_check_doc`], if it needs one.
+    fn after_package_check(
+        check: Option<Document<'static>>,
+        reference: Document<'static>,
+    ) -> Document<'static> {
+        match check {
+            Some(check) => form::seq(check, reference, form::Layout::Flat),
+            None => reference,
+        }
     }
 
     /// `{'$beamtalk_class', 'Name'}`: the class object for `class_name`
