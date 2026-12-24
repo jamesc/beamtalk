@@ -351,8 +351,8 @@ fn compile_expression_request(
         let commented_source =
             beamtalk_core::unparse::unparse_method_with_leading_comments(&method_def.method);
         let mut warnings = warnings.clone();
-        // The install that follows reports the dividers of what it is given.
-        let installed = near_miss_divider_warnings(&commented_source);
+        // The install that follows reports the dividers of `method_source` only.
+        let installed = near_miss_divider_warnings(&method_source);
         warnings.retain(|w| !installed.contains(w));
         warnings.extend(unsaved_comment_warnings(
             &selector,

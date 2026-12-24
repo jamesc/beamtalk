@@ -235,3 +235,14 @@ fn a_reflowed_doc_comment_is_not_reported() {
     let warnings = save("Object subclass: C\n", &format!("run => 1\n  /// {long}"));
     assert_eq!(warnings.len(), 1, "{warnings:?}");
 }
+
+/// The install reports no divider above the header, so this compile does.
+#[test]
+fn a_divider_above_a_standalone_header_is_reported() {
+    let response = handle_compile_expression(&compile_expression_request(
+        "// == Running ==\nC >> run => 1",
+    ));
+    let warnings = messages(&response);
+    let dividers = warnings.iter().filter(|w| w.contains("section divider"));
+    assert_eq!(dividers.count(), 1, "{warnings:?}");
+}
