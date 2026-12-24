@@ -358,6 +358,7 @@ version = "0.10.0"
 dependencies = [
  "beamtalk-env",
  "beamtalk-process",
+ "flate2",
  "libc",
  "miette",
  "serde_json",

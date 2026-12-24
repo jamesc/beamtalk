@@ -44,8 +44,6 @@ dispatch(testUndef, [], _Instance) ->
 %% These all fall through to error:TestReason:TestST in run_test_method/5
 %% (they are not #beamtalk_error{} records nor `undef`, so they bypass
 %% the specialised catch clauses and reach format_test_error/3).
-dispatch(testFutureRejected, [], _Instance) ->
-    error({future_rejected, inner_reason});
 dispatch(testErrorMapWithKey, [], _Instance) ->
     error({error, #{error => raw_inner_reason}});
 dispatch(testErrorMapNoKey, [], _Instance) ->

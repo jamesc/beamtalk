@@ -14,7 +14,6 @@ Tests cover:
 - restore_propagated_ctx/1 with undefined otel context
 - erlang:function_exported guard works correctly
 - Context is attached to sync_send messages (3-tuple format)
-- Context is attached to async_send messages (4-tuple format)
 - Context is attached to cast_send messages (4-tuple format)
 """.
 -include_lib("eunit/include/eunit.hrl").
@@ -29,10 +28,6 @@ setup() ->
 
 cleanup(_) ->
     ok.
-
--doc "Start a test counter actor.".
-start_test_counter() ->
-    start_test_counter(0).
 
 start_test_counter(InitialValue) ->
     {ok, Pid} = beamtalk_test_native_counter:start_link(#{initial => InitialValue}),
@@ -153,43 +148,6 @@ cast_send_with_context_test_() ->
             after 2000 ->
                 ?assert(false)
             end
-        end}
-    ]}.
-
-%%====================================================================
-%% async_send attaches PropCtx (4-tuple message format)
-%%====================================================================
-
-async_send_with_context_test_() ->
-    {setup, fun setup/0, fun cleanup/1, [
-        {"async_send attaches PropCtx to cast message", fun() ->
-            %% Verify the message format includes PropCtx by sending to a
-            %% collector process and inspecting the raw message.
-            Self = self(),
-            Collector = spawn(fun() ->
-                receive
-                    {'$gen_cast', Msg} ->
-                        Self ! {collected, Msg}
-                after 2000 ->
-                    Self ! {collected, timeout}
-                end
-            end),
-            FuturePid = spawn(fun() ->
-                receive
-                    _ -> ok
-                end
-            end),
-            beamtalk_actor:async_send(Collector, 'testSelector', [arg1], FuturePid),
-            receive
-                {collected, {_Selector, _Args, _FuturePid, PropCtx}} when is_map(PropCtx) ->
-                    %% BT-4113: no context in this process, so nothing to carry
-                    ?assertEqual(#{}, PropCtx);
-                {collected, Other} ->
-                    ?assertEqual({expected_4_tuple_with_propctx}, Other)
-            after 2000 ->
-                ?assert(false)
-            end,
-            exit(FuturePid, kill)
         end}
     ]}.
 

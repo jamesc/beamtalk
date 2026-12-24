@@ -272,6 +272,28 @@ body_delta_new_method_all_added_test() ->
     ).
 
 %%====================================================================
+%% Unsaved edits, as the command line reads them from the log (BT-7095)
+%%====================================================================
+
+unsaved_edits_match_the_shared_conformance_fixture_test() ->
+    #{<<"cases">> := Cases} = beamtalk_test_corpus:load_json_fixture([
+        "tests", "conformance", "unsaved_edits_conformance.json"
+    ]),
+    ?assert(length(Cases) > 0),
+    lists:foreach(
+        fun(#{<<"name">> := Name, <<"entry">> := Json, <<"unsaved">> := Unsaved}) ->
+            Entry = beamtalk_workspace_changelog_codec:entry_from_json(
+                iolist_to_binary(json:encode(Json))
+            ),
+            ?assertEqual(
+                {Name, Unsaved},
+                {Name, beamtalk_workspace_changelog:is_durable_pending(Entry)}
+            )
+        end,
+        Cases
+    ).
+
+%%====================================================================
 %% JSON round-trip
 %%====================================================================
 

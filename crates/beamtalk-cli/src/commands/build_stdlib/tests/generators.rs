@@ -713,30 +713,3 @@ fn test_generate_app_src_file_rewrites_stale_content() {
             .contains("{application, beamtalk_stdlib")
     );
 }
-
-// --- runtime-only builtin list shared with Erlang (BT-4867) ---
-
-#[test]
-fn test_runtime_only_builtin_classes_are_not_generated_builtins() {
-    use beamtalk_core::semantic_analysis::class_hierarchy::ClassHierarchy;
-    assert!(ClassHierarchy::RUNTIME_ONLY_BUILTIN_CLASSES.contains(&"Future"));
-    for name in ClassHierarchy::RUNTIME_ONLY_BUILTIN_CLASSES {
-        assert!(ClassHierarchy::is_builtin_class(name));
-        assert!(!ClassHierarchy::is_generated_builtin_class(name));
-    }
-}
-
-/// The checked-in Erlang header must carry exactly the Rust runtime-only list.
-#[test]
-fn test_generated_hrl_runtime_only_list_matches_rust() {
-    let root = Utf8PathBuf::from_path_buf(beamtalk_workspace::cargo_workspace_root!())
-        .expect("workspace root is UTF-8");
-    let hrl = fs::read_to_string(
-        root.join("runtime/apps/beamtalk_runtime/include/beamtalk_generated_builtins.hrl"),
-    )
-    .unwrap();
-    assert!(
-        hrl.contains(&runtime_only_builtins_define()),
-        "run `just build-stdlib`; header out of date with ClassHierarchy::RUNTIME_ONLY_BUILTIN_CLASSES"
-    );
-}

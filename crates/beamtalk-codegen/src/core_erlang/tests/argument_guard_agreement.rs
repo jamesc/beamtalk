@@ -33,7 +33,6 @@ const TERMS: &[&str] = &[
     "#{'__class_mod__' => foo}",
     "{}",
     "{beamtalk_object, a, b, self()}",
-    "{beamtalk_future, x}",
     "{beamtalk_supervisor, a, b, c}",
     "{a, b}",
     "{a, b, c, d}",

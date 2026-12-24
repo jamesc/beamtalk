@@ -342,21 +342,6 @@ pub(super) fn generate_builtins_rs(
     write_generated_file_if_changed(&dest, &code)
 }
 
-/// The `-define(BEAMTALK_RUNTIME_ONLY_BUILTIN_CLASSES, [...]).` block (with its
-/// comment) rendered from `ClassHierarchy::RUNTIME_ONLY_BUILTIN_CLASSES`. The one
-/// rendering, used by the generator and by the header agreement test.
-pub(super) fn runtime_only_builtins_define() -> String {
-    let list = beamtalk_core::semantic_analysis::class_hierarchy::ClassHierarchy::RUNTIME_ONLY_BUILTIN_CLASSES
-        .iter()
-        .map(|n| format!("'{n}'"))
-        .collect::<Vec<_>>()
-        .join(", ");
-    format!(
-        "%% Runtime-only built-ins (no .bt source); from ClassHierarchy::RUNTIME_ONLY_BUILTIN_CLASSES.\n\
-         -define(BEAMTALK_RUNTIME_ONLY_BUILTIN_CLASSES, [{list}])."
-    )
-}
-
 /// Generate the `beamtalk_generated_builtins.hrl` Erlang header from parsed
 /// stdlib class metadata.
 ///
@@ -365,9 +350,7 @@ pub(super) fn runtime_only_builtins_define() -> String {
 /// are emitted from the exact same `class_metadata` list computed earlier in
 /// `build_stdlib()`, so they cannot drift the way the old hand-typed
 /// `beamtalk_class_metadata:all_builtins/0` list did. `beamtalk_class_metadata.erl`
-/// includes this header and prepends `?BEAMTALK_RUNTIME_ONLY_BUILTIN_CLASSES`,
-/// emitted here from `ClassHierarchy::RUNTIME_ONLY_BUILTIN_CLASSES` (e.g.
-/// `'Future'`, no `.bt` source), so Rust and Erlang share one list.
+/// includes this header.
 pub(super) fn generate_erlang_builtins_hrl(class_metadata: &[ClassMeta]) -> Result<()> {
     let sorted_meta = sorted_by_class_name(class_metadata);
 
@@ -400,7 +383,7 @@ pub(super) fn generate_erlang_builtins_hrl(class_metadata: &[ClassMeta]) -> Resu
 
     code.push_str("]).\n\n");
 
-    let _ = writeln!(code, "{}\n\n-endif.", runtime_only_builtins_define());
+    code.push_str("-endif.\n");
 
     let dest = Utf8PathBuf::from(GENERATED_BUILTINS_HRL_PATH);
     write_generated_file_if_changed(&dest, &code)

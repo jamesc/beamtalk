@@ -150,6 +150,17 @@ case [M || M <- RuntimeModules, lists:member(M, StdlibModules)] of
                 Both}
         )
 end,
+%% rebar3 runs `M_tests` with a source module M of the first run wherever it is, so one
+%% under the stdlib tests would run in both halves of `rebar3 eunit` (BT-7091).
+case [T || T <- StdlibModules, IsCompanionOf(T, SrcMods)] of
+    [] ->
+        ok;
+    Misplaced ->
+        erlang:error(
+            {"runtime/rebar.config.script: these suites are under the stdlib tests, but the "
+             "module they test is in another app; move each next to its module", Misplaced}
+        )
+end,
 Config3 = SetKey(
     beamtalk_eunit_modules,
     #{

@@ -27,7 +27,7 @@ Each file has one verdict, checked against the code in BT-6063:
 | Document | What it covers | Verdict |
 |----------|----------------|---------|
 | [REPL Internals](repl-internals.md) | Workspace pieces, sessions, evaluation, edit executor, request jobs | updated (rewritten: no compiler daemon; ADR 0157 locking and request handling) |
-| [Internal Protocols](beamtalk-protocols.md) | REPL wire protocol pointer, compiler port, actor messages, futures | updated (rewritten: compiler port, ADR 0156 cell, ADR 0157 jobs) |
+| [Internal Protocols](beamtalk-protocols.md) | REPL wire protocol pointer, compiler port, actor messages | updated (rewritten: compiler port, ADR 0156 cell, ADR 0157 jobs) |
 | [Class-Keyed ETS Tables Investigation](class-keyed-ets-tables-investigation.md) | BT-2222 survey of the class-keyed tables | historical (ADR 0158) |
 
 ## Implementation tracking

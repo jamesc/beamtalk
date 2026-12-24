@@ -20,7 +20,6 @@ For persistent workspaces (actors survive REPL disconnect, multiple sessions), s
 - [Actor Runtime Model](#actor-runtime-model)
 - [Code Generation Details](#code-generation-details)
 - [State Migration During Hot Reload](#state-migration-during-hot-reload)
-- [Future/Promise Implementation](#futurepromise-implementation)
 - [Architecture: Next Steps](#architecture-next-steps)
 - [References](#references)
 
@@ -371,7 +370,7 @@ module 'bt@counter' ['start_link'/1, 'init'/1, 'handle_cast'/2, 'handle_call'/3,
     ... case Msg of <{'cast', Selector, Args, PropCtx}> -> call 'bt@counter':'safe_dispatch'(Selector, Args, State) ...
 ```
 
-Both callbacks install the state into the cell around the dispatch (`beamtalk_actor_state:install/1` and `uninstall/1`). A `!` cast has no caller and no future.
+Both callbacks install the state into the cell around the dispatch (`beamtalk_actor_state:install/1` and `uninstall/1`). A `!` cast has no caller.
 
 ### Message Dispatch
 
@@ -383,7 +382,7 @@ counter increment      // synchronous: waits for the method, returns its value
 counter increment!     // cast: returns immediately
 ```
 
-Generated code never creates a future ([ADR 0043](ADR/0043-sync-by-default-actor-messaging.md)); see [Future/Promise Implementation](#futurepromise-implementation).
+There is no future and no `await` ([ADR 0043](ADR/0043-sync-by-default-actor-messaging.md)); `Parallel` runs work side by side and waits for it.
 
 Every compiled actor class generates its own `dispatch/4`: a `case` on the
 selector, one clause per method the class defines, which calls the method's own
@@ -564,101 +563,6 @@ The workspace loader (`beamtalk_repl_loader_activate`) loads the new module, and
 - Changing actor hierarchy
 
 **No opt-in step:** the compiler does not warn about unsafe migrations and asks for no opt-in; the runtime logs a warning when it drops an undeclared field and fails the migration (leaving the actor suspended) when a required field cannot be filled.
-
----
-
-## Future/Promise Implementation
-
-Message sends are synchronous (ADR 0043): an actor send returns the value directly, and `await`, `awaitForever` and `await:` are not messages (BT-5909). A future is an FFI-only library, `beamtalk_future`, for Erlang code and for Beamtalk that creates one through FFI, e.g. `(Erlang beamtalk_future) new`. A future handle is the tuple `{beamtalk_future, Pid}` and reports its class as `Future`. This section describes that library.
-
-### Design Choice: Lightweight Processes
-
-Each future is a lightweight BEAM process. Why?
-
-| Alternative | Pros | Cons |
-|-------------|------|------|
-| **Process per future** | Simple, isolated, exits on its own idle timeout | Memory overhead (~2KB/process) |
-| **Ref + registry** | Less memory | Complex tracking, no isolation |
-| **ETS-based** | Fast lookup | Manual cleanup, no mailbox |
-
-BEAM processes are cheap enough that process-per-future is the right default. Optimization can come later if needed.
-
-### Future Process Implementation
-
-Simplified from `beamtalk_future.erl` (the real loop also tracks a producer and a pending-cap timer):
-
-```erlang
--module(beamtalk_future).
-
-%% Spawn a new future; the handle is a tagged tuple
-new() ->
-    {beamtalk_future, spawn(fun() -> pending([]) end)}.
-
-%% Future states
-pending(Waiters) ->
-    receive
-        {resolve, Value} ->
-            %% Notify all waiters
-            [Pid ! {future_resolved, self(), Value} || Pid <- Waiters],
-            resolved(Value);
-        {reject, Reason} ->
-            [Pid ! {future_rejected, self(), Reason} || Pid <- Waiters],
-            rejected(Reason);
-        {await, Pid} ->
-            %% Add to waiters list
-            pending([Pid | Waiters]);
-        {add_callback, resolved, Callback} ->
-            pending([{callback, resolved, Callback} | Waiters]);
-        {add_callback, rejected, Callback} ->
-            pending([{callback, rejected, Callback} | Waiters])
-    end.
-
-resolved(Value) ->
-    receive
-        {await, Pid} ->
-            Pid ! {future_resolved, self(), Value},
-            resolved(Value);
-        {add_callback, resolved, Callback} ->
-            Callback(Value),
-            resolved(Value);
-        {add_callback, rejected, _} ->
-            resolved(Value)  % Ignore reject callback
-    after 300000 ->
-        ok                   % Exit after 5 minutes of inactivity
-    end.
-
-rejected(Reason) ->
-    receive
-        {await, Pid} ->
-            Pid ! {future_rejected, self(), Reason},
-            rejected(Reason);
-        {add_callback, rejected, Callback} ->
-            Callback(Reason),
-            rejected(Reason);
-        {add_callback, resolved, _} ->
-            rejected(Reason)  % Ignore resolve callback
-    after 300000 ->
-        ok                    % Exit after 5 minutes of inactivity
-    end.
-```
-
-### Waiting for a Future
-
-No message sent to a future waits for it, and `x await` on a non-future raises `does_not_understand`. Code that needs a future's value calls the library directly:
-
-```beamtalk
-// In a method or script. At the REPL the pending future on line 1 is auto-awaited and times out.
-future := (Erlang beamtalk_future) new         // => _
-future class                                   // => Future
-(Erlang beamtalk_future) resolve: future with: 7   // => _
-(Erlang beamtalk_future) await: future         // => 7
-```
-
-`beamtalk_future:await/1,2` blocks until the future resolves or rejects (a rejection raises), with a timeout. The REPL still auto-awaits a future handle it is given as a result.
-
-### Future Cleanup
-
-The BEAM never collects a process just because nothing references it, so a future ends by timeout: a settled future's process exits after 5 minutes without a message, and a pending future that nobody settles is rejected after 1 hour (a producer registered with the future lifts that cap).
 
 ---
 

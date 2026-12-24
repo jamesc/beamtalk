@@ -183,41 +183,6 @@ type_error_message_test() ->
         {beamtalk_string, <<"Type error in '+' on String">>}, Error2#beamtalk_error.message
     ).
 
-%%% Test: future_not_awaited message generation
-future_not_awaited_message_test() ->
-    Error0 = beamtalk_error:new(future_not_awaited, 'Future'),
-    Error = beamtalk_error:with_selector(Error0, 'size'),
-    ?assertEqual({beamtalk_string, <<"Sent 'size' to a Future">>}, Error#beamtalk_error.message).
-
-%%% Test: future_not_awaited with hint (from design doc example)
-future_not_awaited_with_hint_test() ->
-    Error0 = beamtalk_error:new(future_not_awaited, 'Future'),
-    Error1 = beamtalk_error:with_selector(Error0, 'size'),
-    Error2 = beamtalk_error:with_hint(
-        Error1, <<"Use 'await' to get the value: (expr await) size">>
-    ),
-    Error = beamtalk_error:with_details(Error2, #{original_selector => 'fieldNames'}),
-
-    Formatted = iolist_to_binary(beamtalk_error:format(Error)),
-    Expected = <<"Sent 'size' to a Future\nHint: Use 'await' to get the value: (expr await) size">>,
-    ?assertEqual(Expected, Formatted),
-    ?assertEqual(#{original_selector => 'fieldNames'}, Error#beamtalk_error.details).
-
-%%% Test: future_not_awaited without selector (edge case)
-future_not_awaited_without_selector_test() ->
-    %% This tests the edge case where future_not_awaited is created without selector
-    %% Should not crash - should have a reasonable default message
-    Error = beamtalk_error:new(future_not_awaited, 'Future'),
-    ?assertEqual(future_not_awaited, Error#beamtalk_error.kind),
-    ?assertEqual('Future', Error#beamtalk_error.class),
-    ?assertEqual(undefined, Error#beamtalk_error.selector),
-    %% Should have a reasonable message even without selector
-    ?assertMatch({beamtalk_string, <<"Sent message to a Future">>}, Error#beamtalk_error.message),
-
-    %% Should be able to format without crashing
-    Formatted = iolist_to_binary(beamtalk_error:format(Error)),
-    ?assertEqual(<<"Sent message to a Future">>, Formatted).
-
 %%% Test: does_not_understand with hint (from design doc example)
 does_not_understand_with_hint_test() ->
     Error0 = beamtalk_error:new(does_not_understand, 'Integer'),
@@ -749,9 +714,9 @@ is_does_not_understand_test() ->
     ?assertNot(beamtalk_error:is_does_not_understand(badarith)),
     ?assertNot(beamtalk_error:is_does_not_understand({some, tuple})).
 
-%%% BT-5973: `await`, `awaitForever` and `await:` on a non-future are a
-%%% `does_not_understand` whose hint names futures and the receiver's class.
-await_on_non_future_dnu_hint_test_() ->
+%%% BT-5973: `await`, `awaitForever` and `await:` are a
+%%% `does_not_understand` whose hint names `Parallel` and the receiver's class.
+await_dnu_hint_test_() ->
     [
         {atom_to_list(Selector), fun() ->
             Error = beamtalk_error:does_not_understand('Integer', Selector),
@@ -765,7 +730,7 @@ await_on_non_future_dnu_hint_test_() ->
             ?assertNotEqual(nomatch, binary:match(Formatted, Expected)),
             ?assertNotEqual(nomatch, binary:match(Formatted, <<"Actor sends are synchronous">>)),
             ?assertNotEqual(
-                nomatch, binary:match(Formatted, <<"(Erlang beamtalk_future) await: f">>)
+                nomatch, binary:match(Formatted, <<"use Parallel">>)
             )
         end}
      || Selector <- [await, awaitForever, 'await:']

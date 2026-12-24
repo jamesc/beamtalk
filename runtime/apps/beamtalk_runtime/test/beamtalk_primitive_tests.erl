@@ -1056,28 +1056,11 @@ send_dnu_unknown_method_on_float_test() ->
     ).
 
 %%% ============================================================================
-%%% A bare pid answers no Future protocol (BT-5909)
+%%% Sends to a bare pid
 %%% ============================================================================
 
-responds_to_pid_no_future_selectors_test() ->
-    %% The Future protocol (`await`, `whenResolved:`, ...) is not answered on
-    %% bare pids; `beamtalk_future` is an FFI-only library.
-    Pid = self(),
-    lists:foreach(
-        fun(Selector) -> ?assertEqual(false, beamtalk_primitive:responds_to(Pid, Selector)) end,
-        [await, awaitForever, 'await:', 'whenResolved:', 'whenRejected:']
-    ).
-
-send_pid_no_future_protocol_test() ->
-    F = beamtalk_future:new(),
-    {beamtalk_future, Pid} = F,
-    beamtalk_future:resolve(F, 99),
-    ?assertBtError(
-        does_not_understand, 'Pid', await, beamtalk_primitive:send(Pid, await, [])
-    ).
-
-responds_to_pid_non_future_selectors_test() ->
-    %% Non-future selectors on pid go through module dispatch
+responds_to_pid_selectors_test() ->
+    %% Selectors on a pid go through module dispatch
     Pid = self(),
     ?assertEqual(true, beamtalk_primitive:responds_to(Pid, 'class')),
     ?assertEqual(true, beamtalk_primitive:responds_to(Pid, 'printString')).
@@ -2037,11 +2020,4 @@ print_string_symbol_matches_shared_fixture_test() ->
             )
         end,
         Cases
-    ).
-
-%% BT-6887: a future handle's display text is its `printString`, not a tuple's.
-display_string_future_test() ->
-    Future = beamtalk_future:new(),
-    ?assertEqual(
-        beamtalk_primitive:print_string(Future), beamtalk_primitive:display_string(Future)
     ).
