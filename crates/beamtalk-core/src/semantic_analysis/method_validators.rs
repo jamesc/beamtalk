@@ -1072,10 +1072,11 @@ mod tests {
     }
 
     #[test]
-    fn test_while_condition_block_arity_wrong() {
-        // BT-4617: the loop evaluates its condition with no arguments.
+    fn test_receiver_block_arity_wrong() {
+        // The loop evaluates its condition with no arguments (BT-4617), and
+        // `ensure:`/`on:do:` their protected block (BT-7068).
         let registry = MethodValidatorRegistry::new();
-        for selector in ["whileTrue:", "whileFalse:"] {
+        for selector in ["whileTrue:", "whileFalse:", "ensure:", "on:do:"] {
             let validator = registry.get(selector).unwrap();
             let diags = validator.validate_receiver(&keyword_selector(selector), &make_block(1));
             assert_eq!(diags.len(), 1, "{selector}");
@@ -1105,7 +1106,7 @@ mod tests {
 
     #[test]
     fn test_receiver_arity_unchecked_by_default() {
-        // `timesRepeat:`'s receiver is an Integer; only the loops check it.
+        // `timesRepeat:`'s receiver is an Integer.
         let registry = MethodValidatorRegistry::new();
         let validator = registry.get("timesRepeat:").unwrap();
         let diags = validator.validate_receiver(&keyword_selector("timesRepeat:"), &make_block(1));
