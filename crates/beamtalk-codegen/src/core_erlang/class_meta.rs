@@ -199,7 +199,6 @@ impl CoreErlangGenerator {
     pub(in crate::core_erlang) fn generate_meta_function(
         &self,
         module: &Module,
-        synthesize_supervision_spec: bool,
     ) -> Document<'static> {
         let Some(class) = module.classes.first() else {
             return Document::Nil;
@@ -216,7 +215,6 @@ impl CoreErlangGenerator {
                 class,
                 module,
                 false,
-                synthesize_supervision_spec,
                 package_name.as_deref(),
                 self.meta_provenance(),
             ),
@@ -242,7 +240,6 @@ impl CoreErlangGenerator {
         class: &ClassDefinition,
         module: &Module,
         include_standalone: bool,
-        synthesize_supervision_spec: bool,
         package_name: Option<&str>,
         provenance: MetaProvenance<'_>,
     ) -> Document<'static> {
@@ -250,7 +247,6 @@ impl CoreErlangGenerator {
             class,
             module,
             include_standalone,
-            synthesize_supervision_spec,
             class
                 .backing_module
                 .as_ref()
@@ -300,7 +296,6 @@ impl CoreErlangGenerator {
         class: &ClassDefinition,
         module: &Module,
         include_standalone: bool,
-        synthesize_supervision_spec: bool,
         extra_entries: Document<'static>,
         package_name: Option<&str>,
         provenance: MetaProvenance<'_>,
@@ -372,7 +367,6 @@ impl CoreErlangGenerator {
             module,
             auto.as_ref(),
             include_standalone,
-            synthesize_supervision_spec,
         ));
 
         // ADR 0068: Emit type_params list for generic classes
@@ -980,7 +974,6 @@ impl CoreErlangGenerator {
         module: &Module,
         auto: Option<&AutoSlotMethods>,
         include_standalone: bool,
-        synthesize_supervision_spec: bool,
     ) -> Vec<MethodInfoEntry> {
         let sealed = class.seals_its_methods();
         let type_params = &class.type_params;
@@ -1022,18 +1015,6 @@ impl CoreErlangGenerator {
                             })
                     })
                     .collect(),
-                sealed,
-                false,
-            ));
-        }
-        // Register the synthesized supervisionSpec so class dispatch finds it locally
-        // rather than walking the chain to Actor's version (which always returns #temporary).
-        if synthesize_supervision_spec {
-            entries.push((
-                super::value_accessors::SUPERVISION_SPEC.to_string(),
-                0,
-                MetaTypeRepr::Atom("SupervisionSpec".to_string()),
-                vec![],
                 sealed,
                 false,
             ));
