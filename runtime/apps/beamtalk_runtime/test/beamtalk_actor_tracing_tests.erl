@@ -310,10 +310,10 @@ sync_send_emits_stop_event_test_() ->
             ?assertBtErrorValue(actor_dead, _, _, CaughtErr)
         end),
         %%====================================================================
-        %% Test: a sync send to a dead actor emits an error outcome
+        %% Test: a sync send to a dead actor emits an exception event
         %%====================================================================
         ?_test(begin
-            StopHandler = attach_handler([beamtalk, actor, dispatch, stop]),
+            Handler = attach_handler([beamtalk, actor, dispatch, exception]),
             try
                 Pid = start_counter(0),
                 gen_server:stop(Pid),
@@ -321,17 +321,16 @@ sync_send_emits_stop_event_test_() ->
 
                 ?assertBtError(actor_dead, beamtalk_actor:sync_send(Pid, getValue, [])),
 
-                %% Telemetry stop event should still be emitted (with error outcome)
-                begin
-                    ?awaitMessage(
-                        {telemetry_event, [beamtalk, actor, dispatch, stop], _Measurements,
-                            Metadata},
-                        1000
-                    ),
-                    ?assertEqual(error, maps:get(outcome, Metadata))
-                end
+                ?awaitMessage(
+                    {telemetry_event, [beamtalk, actor, dispatch, exception], _Measurements,
+                        Metadata},
+                    1000
+                ),
+                ?assertEqual(Pid, maps:get(pid, Metadata)),
+                ?assertEqual(getValue, maps:get(selector, Metadata)),
+                ?assertEqual(sync, maps:get(mode, Metadata))
             after
-                telemetry:detach(StopHandler)
+                telemetry:detach(Handler)
             end
         end),
         %%====================================================================
