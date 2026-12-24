@@ -106,22 +106,10 @@ pub fn collect_lint_files(
     } else if source_path.is_dir() {
         let project_root =
             find_package_root(source_path).unwrap_or_else(|| source_path.to_path_buf());
-        let native_dir = project_root.join("native");
-        if native_dir.is_dir() {
-            match FileWalker::native_erl_files().walk(&native_dir) {
-                Ok(files) => erl_files = files,
-                Err(e) => warn!("failed to scan native directory: {e}"),
-            }
+        match collect_native_erl_files(source_path, &project_root) {
+            Ok(files) => erl_files = files,
+            Err(e) => warn!("failed to scan native directory: {e}"),
         }
-        erl_files.extend(
-            FileWalker::lint_erl_files()
-                .walk(source_path)?
-                .into_iter()
-                .filter(|f| {
-                    nested_package_root(source_path, f)
-                        .is_some_and(|root| f.starts_with(root.join("native")))
-                }),
-        );
         // `stubs/` is excluded (ADR 0075): it's type-only and never
         // compiled, but this walk has no src/-only scoping to exclude it
         // implicitly the way `find_source_files` does, so a `declare
@@ -146,6 +134,35 @@ pub fn collect_lint_files(
     }
 
     Ok((source_files, erl_files))
+}
+
+/// The `native/` `.erl` files of the package at `package_root`, which holds the
+/// directory `source_path`, and of each package below `source_path`. What
+/// `beamtalk lint` checks and `beamtalk fmt` formats.
+///
+/// # Errors
+///
+/// When a directory cannot be read.
+pub fn collect_native_erl_files(
+    source_path: &Utf8Path,
+    package_root: &Utf8Path,
+) -> miette::Result<Vec<Utf8PathBuf>> {
+    let native_dir = package_root.join("native");
+    let mut files = if native_dir.is_dir() {
+        FileWalker::native_erl_files().walk(&native_dir)?
+    } else {
+        Vec::new()
+    };
+    files.extend(
+        FileWalker::lint_erl_files()
+            .walk(source_path)?
+            .into_iter()
+            .filter(|f| {
+                nested_package_root(source_path, f)
+                    .is_some_and(|root| f.starts_with(root.join("native")))
+            }),
+    );
+    Ok(files)
 }
 
 /// The `.bt` targets that belong to one package.

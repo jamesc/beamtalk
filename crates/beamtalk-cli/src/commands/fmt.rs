@@ -14,8 +14,8 @@
 //! `// => X` assertion comments that the btscript test runner expects on
 //! separate lines directly after each expression.
 //!
-//! Native `.erl` files in `native/` and `native/test/` are formatted via
-//! `erlfmt`. If erlfmt is unavailable, `.erl` files are skipped
+//! Native `.erl` files in `native/` and `native/test/`, also those of packages
+//! below the given directory, are formatted via `erlfmt`. If erlfmt is unavailable, `.erl` files are skipped
 //! with a warning.
 //!
 //! `beamtalk fmt-check <path>...` performs the same parse/unparse pass but
@@ -31,10 +31,9 @@ use crate::commands::build::collect_formattable_files_from_dir;
 use crate::commands::erlfmt;
 use crate::commands::util::write_atomic;
 use beamtalk_core::compilation::format_settings::read_line_length_for_root;
-use beamtalk_core::file_walker::FileWalker;
 use beamtalk_core::source_analysis::{Severity, lex_with_eof, parse};
 use beamtalk_core::unparse::{FormatError, LineLength, format_source, with_line_length};
-use beamtalk_package::lint_pipeline::find_package_root;
+use beamtalk_package::lint_pipeline::{collect_native_erl_files, find_package_root};
 use camino::Utf8PathBuf;
 use miette::{IntoDiagnostic, Result};
 use similar::TextDiff;
@@ -82,24 +81,25 @@ fn collect_fmt_files(paths: &[String]) -> Result<CollectedFiles> {
                     bt_files.push(file);
                 }
             }
-            // Collect native .erl files from native/ directory.
+            // Collect native .erl files, those of packages below the directory too.
             let root = find_package_root(&source_path).unwrap_or_else(|| source_path.clone());
-            let native_dir = root.join("native");
-            if native_dir.is_dir() {
-                match FileWalker::native_erl_files().walk(&native_dir) {
-                    Ok(files) => {
-                        for file in files {
-                            if erl_seen.insert(file.clone()) {
-                                erl_files.push(file);
-                            }
+            match collect_native_erl_files(&source_path, &root) {
+                Ok(files) => {
+                    for file in files {
+                        if erl_seen.insert(file.clone()) {
+                            erl_files.push(file);
                         }
                     }
-                    Err(e) => {
-                        errln!("warning: failed to scan native directory: {e}");
-                    }
+                }
+                Err(e) => {
+                    errln!("warning: failed to scan native directory: {e}");
                 }
             }
-            project_root = Some(root);
+            // Where erlfmt is built. Not in a directory that only holds packages:
+            // then it is that of the first native file.
+            if root.join("beamtalk.toml").is_file() || root.join("native").is_dir() {
+                project_root = Some(root);
+            }
         } else {
             miette::bail!("Path '{}' does not exist", path);
         }
@@ -504,6 +504,28 @@ mod tests {
             msg.contains("file"),
             "error message must mention 'file'; got: {msg:?}"
         );
+    }
+
+    /// BT-7096: the native files of a package below the given directory, and
+    /// erlfmt is not built in a directory that is no package.
+    #[test]
+    fn fmt_collects_the_native_files_of_nested_packages() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = Utf8PathBuf::from_path_buf(dir.path().to_owned()).unwrap();
+        let node = root.join("bench").join("node");
+        std::fs::create_dir_all(node.join("native")).unwrap();
+        std::fs::write(node.join("beamtalk.toml"), "[package]\nname = \"node\"\n").unwrap();
+        let erl = node.join("native").join("n.erl");
+        std::fs::write(&erl, "-module(n).\n").unwrap();
+
+        let collected = collect_fmt_files(&[root.to_string()]).unwrap();
+        assert_eq!(collected.erl_files, std::slice::from_ref(&erl));
+        assert_eq!(collected.project_root, None);
+
+        std::fs::write(root.join("beamtalk.toml"), "[package]\nname = \"outer\"\n").unwrap();
+        let collected = collect_fmt_files(&[root.to_string()]).unwrap();
+        assert_eq!(collected.erl_files, [erl]);
+        assert!(collected.project_root.is_some());
     }
 
     #[test]
