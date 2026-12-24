@@ -6562,7 +6562,7 @@
       {
         "selector": "monitor",
         "signature": "monitor",
-        "doc": "Monitor this process (`erlang:monitor(process, Pid)`).\n\nAnswers a `Reference`; when the process exits, the monitoring process\nreceives `{#DOWN, ref, #process, pid, reason}`, which a Server handles\nin `handleInfo:`. This is the same underlying call as\n`Actor>>monitor`, so the `DOWN` shape is uniform and one `handleInfo:`\nclause covers both. Monitoring a dead pid still delivers `DOWN`\n(reason `#noproc`). Cancel with `Reference>>demonitor`.\n\n## Examples\n```beamtalk\nref := workerPid monitor\nref class              // => Reference\nref demonitor          // cancel the monitor\n```"
+        "doc": "Monitor this process (`erlang:monitor(process, Pid)`).\n\nAnswers a `Reference`; when the process exits, the monitoring process\nreceives `{#DOWN, ref, #process, pid, reason}`, which a Server handles\nin `handleInfo:`. This is the same underlying call as\n`Actor>>monitor`, so the `DOWN` shape is uniform and one `handleInfo:`\nclause covers both. Monitoring a dead pid still delivers `DOWN`\n(reason `#noproc`). Cancel with `Reference>>demonitor`. For a process\non this node the monitor is in place when this returns.\n\n## Examples\n```beamtalk\nref := workerPid monitor\nref class              // => Reference\nref demonitor          // cancel the monitor\n```"
       },
       {
         "selector": "isAlive",

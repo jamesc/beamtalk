@@ -271,9 +271,7 @@ naming those the load ended, as for a class (BT-6784).
 """.
 -spec load_module_binary(atom(), string(), binary()) -> {module, atom()} | {error, term()}.
 load_module_binary(ModuleName, LoadPath, Binary) ->
-    case
-        load_binary_retrying(ModuleName, LoadPath, Binary, not_started, ?NOT_PURGED_RETRIES, [])
-    of
+    case load_binary_retrying(ModuleName, LoadPath, Binary, not_started, ?NOT_PURGED_RETRIES, []) of
         {module, _} = Loaded ->
             %% No class row is written, so nothing else moves the code mark
             %% (`Beamtalk codeMark`, BT-6758).
