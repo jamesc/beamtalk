@@ -68,6 +68,7 @@ dispatch falls through to 'Class' instance methods via beamtalk_dispatch:lookup/
     local_session_context/0,
     no_class_error/2,
     raise_undefined_class/1,
+    require_class_of_package/3,
     no_class_hint/2,
     process_bound_selectors/1,
     raise_class_gone/2,
@@ -1201,6 +1202,37 @@ raise_undefined_class(Name) ->
             beamtalk_error:new(class_not_found, Name), no_class_hint(Name, Define)
         )
     ).
+
+-doc """
+Raises `class_not_found` for `Package@Name` when the loaded class `Name` is not `Package`'s
+(BT-7121). A node has one class per name, so a send to the bare name would reach the other
+package's class.
+
+A name no class has is left to the send or reference that follows, which reports it.
+""".
+-spec require_class_of_package(binary(), atom(), atom()) -> ok.
+require_class_of_package(Package, Name, Selector) ->
+    case
+        beamtalk_class_metadata:is_published(Name) andalso
+            beamtalk_module_name:package_of(beamtalk_object_class_read:named_module(Name)) =/=
+                Package
+    of
+        false ->
+            ok;
+        true ->
+            % elp:fixme W0023 intentional atom creation, one per name written in code
+            Qualified = binary_to_atom(
+                beamtalk_error:format_text("~ts@~ts", [Package, Name]), utf8
+            ),
+            Hint = beamtalk_error:format_text(
+                "The loaded class ~ts is not from package '~ts'", [Name, Package]
+            ),
+            beamtalk_error:raise(
+                beamtalk_error:with_hint(
+                    beamtalk_error:new(class_not_found, Qualified, Selector), Hint
+                )
+            )
+    end.
 
 -doc """
 The hint for a class name that no class has: `Otherwise`, unless its module was refused at load

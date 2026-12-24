@@ -181,6 +181,23 @@ stdlib@Integer printString
 (stdlib@Array new) class
 // => Array
 
+// BT-7121: a class that is not the named package's is not found, whatever is
+// asked of it.
+json@Integer
+// => ERROR: Class 'json@Integer' not found
+
+json@Integer name
+// => ERROR: Class 'json@Integer' not found (while resolving 'name')
+
+json@Object new
+// => ERROR: Class 'json@Object' not found (while resolving 'new')
+
+3 isKindOf: json@Integer
+// => ERROR: Class 'json@Integer' not found
+
+json@Object subclass: NotOfJson
+// => ERROR: Class 'json@Object' not found
+
 // ===========================================================================
 // :help SHOWS CLASS HEADER (BT-2091: package provenance moved to follow-up)
 // ===========================================================================

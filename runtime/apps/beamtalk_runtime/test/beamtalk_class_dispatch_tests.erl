@@ -26,6 +26,7 @@ Test groups:
   16. try_class_chain_fallthrough — Class chain dispatch
   18. class_self_send/3 — self-send
   19. Class sends run in the caller (BT-4073, BT-6714)
+  20. require_class_of_package/3 — class names with a package (BT-7121)
 """.
 
 -include_lib("eunit/include/eunit.hrl").
@@ -2007,3 +2008,29 @@ test_dnu_override_rule_is_shared() ->
     after
         stop_quietly(Class)
     end.
+
+%%% ============================================================================
+%%% 20. Class names with a package (BT-7121)
+%%% ============================================================================
+
+require_class_of_package_test_() ->
+    {setup, fun setup_runtime/0, fun(_) -> ok end, [
+        {"the package's own class", fun() ->
+            ?assertEqual(ok, require(<<"stdlib">>, 'Integer', undefined))
+        end},
+        {"another package's class is not found", fun() ->
+            ?assertBtErrorHint(
+                class_not_found,
+                'json@Integer',
+                foo,
+                <<"The loaded class Integer is not from package 'json'">>,
+                require(<<"json">>, 'Integer', foo)
+            )
+        end},
+        {"a name no class has is left to the send that follows", fun() ->
+            ?assertEqual(ok, require(<<"json">>, 'BT7121NoSuchClass', foo))
+        end}
+    ]}.
+
+require(Package, Name, Selector) ->
+    beamtalk_class_dispatch:require_class_of_package(Package, Name, Selector).

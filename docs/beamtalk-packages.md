@@ -693,7 +693,16 @@ error: Unknown package 'foo' in qualified reference 'foo@Bar'
    = help: Add 'foo' to [dependencies] in beamtalk.toml
 ```
 
-A transitive dependency must be declared directly to be named in a qualifier. Single files and directories with no `beamtalk.toml` have no package set and are not checked. The language server does not check qualifiers yet.
+A transitive dependency must be declared directly to be named in a qualifier. Single files and directories with no `beamtalk.toml` have no package set, so an undeclared qualifier is not reported there. The language server does not check qualifiers yet.
+
+The class must also be that package's. If `json` has no `Ctr` and your package has one, `json@Ctr` is an error, not your `Ctr`:
+
+```text
+error: Class 'json@Ctr' not found
+   = help: The class Ctr is from package 'app', not 'json'. Write Ctr or app@Ctr for it
+```
+
+Where the compiler does not know which package a class is from, such as at the prompt, the check is made when the code runs and raises the same error (`class_not_found`).
 
 ## Collision Detection
 
