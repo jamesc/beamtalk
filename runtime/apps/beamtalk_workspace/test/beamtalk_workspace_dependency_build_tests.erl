@@ -19,7 +19,9 @@ run_test_() ->
                     fun keeps_the_end_of_a_long_output/1,
                     fun gives_up_on_a_build_that_hangs/1,
                     fun asks_no_port_for_an_exit_status/1,
-                    fun answers_a_command_that_cannot_start/1
+                    fun answers_a_command_that_cannot_start/1,
+                    fun names_the_status_of_a_silent_failure/1,
+                    fun builds_without_the_helper/1
                 ]};
         _ ->
             []
@@ -84,3 +86,42 @@ receive_any() ->
 answers_a_command_that_cannot_start(Dir) ->
     {error, Output} = beamtalk_workspace_dependency_build:run(filename:join(Dir, "none"), Dir),
     ?_assertNotEqual(nomatch, string:find(Output, "could not be run")).
+
+names_the_status_of_a_silent_failure(Dir) ->
+    Cli = command(Dir, "exit 3"),
+    Expected = {error, <<"the build ended with status 3">>},
+    [
+        ?_assertEqual(Expected, beamtalk_workspace_dependency_build:run(Cli, Dir)),
+        ?_assertEqual(Expected, without_helper(Dir, Cli, 5000))
+    ].
+
+%% A `beamtalk` installed or linked without `beamtalk-exec` can still build.
+builds_without_the_helper(Dir) ->
+    [
+        ?_assertEqual(ok, without_helper(Dir, command(Dir, "echo noise"), 5000)),
+        ?_assertEqual(
+            {error, <<"out\nreason">>},
+            without_helper(Dir, command(Dir, "echo out; echo reason >&2; exit 1"), 5000)
+        ),
+        ?_assertEqual(
+            {error, <<"the build did not finish in time">>},
+            without_helper(Dir, command(Dir, "read forever"), 20)
+        ),
+        ?_assertEqual(nothing, receive_any()),
+        ?_assertMatch({error, _}, without_helper(Dir, filename:join(Dir, "none"), 5000))
+    ].
+
+%% Run `Cli` where the helper is a file that cannot be executed.
+without_helper(Dir, Cli, TimeoutMs) ->
+    Helper = filename:join(Dir, "beamtalk-exec"),
+    ok = file:write_file(Helper, <<>>),
+    Old = os:getenv("BEAMTALK_EXEC_PORT_BIN"),
+    true = os:putenv("BEAMTALK_EXEC_PORT_BIN", Helper),
+    try
+        beamtalk_workspace_dependency_build:run(Cli, Dir, TimeoutMs)
+    after
+        case Old of
+            false -> os:unsetenv("BEAMTALK_EXEC_PORT_BIN");
+            _ -> os:putenv("BEAMTALK_EXEC_PORT_BIN", Old)
+        end
+    end.

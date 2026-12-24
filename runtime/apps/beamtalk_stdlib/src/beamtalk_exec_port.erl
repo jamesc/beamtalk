@@ -340,10 +340,13 @@ port and no message is left.
                               the default is `infinity`
 
 Answers `{error, timeout}`, or `{error, Reason}` with a binary when the program
-or the helper could not be started or the helper ended early.
+could not be started or the helper ended early. `{error, {no_helper, Reason}}`
+means that `beamtalk-exec` is missing or cannot be run: the program was not
+started.
 """.
 -spec run(binary(), [binary()], run_options()) ->
-    {ok, integer(), binary(), binary()} | {error, timeout | binary()}.
+    {ok, integer(), binary(), binary()}
+    | {error, timeout | binary() | {no_helper, binary()}}.
 run(Executable, Args, Options) ->
     Deadline = deadline(maps:get(timeout, Options, infinity)),
     Max = maps:get(max_output, Options, infinity),
@@ -359,10 +362,11 @@ run(Executable, Args, Options) ->
             end
     catch
         error:{exec_not_found, Text} ->
-            {error, unicode:characters_to_binary(Text)};
+            {error, {no_helper, unicode:characters_to_binary(Text)}};
         %% `open_port/2` raises the posix reason, e.g. `eacces`.
         error:Reason when is_atom(Reason) ->
-            {error, beamtalk_error:format_text("beamtalk-exec cannot be run: ~tp", [Reason])}
+            Text = beamtalk_error:format_text("beamtalk-exec cannot be run: ~tp", [Reason]),
+            {error, {no_helper, Text}}
     end.
 
 -spec write_input(port(), non_neg_integer(), run_options()) -> ok.
