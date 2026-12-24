@@ -50,6 +50,10 @@
 /// `argument_error`, so a misspelt `cleanEnv` does not start the program with
 /// the whole environment.
 ///
+/// `spawnWith:` does not link the actor to its caller, so the program keeps
+/// running when the caller dies: send it `close`. One started with `open:…` is
+/// linked to the process that opened it, and is ended when that one crashes.
+///
 /// ## A clean environment
 ///
 /// `env:` adds variables to the ones this node was started with, so the child

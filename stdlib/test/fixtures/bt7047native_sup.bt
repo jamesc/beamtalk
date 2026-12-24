@@ -1,0 +1,12 @@
+// Copyright 2026 James Casey
+// SPDX-License-Identifier: Apache-2.0
+
+// BT-7047: a supervisor whose `native:` child is started by a class method
+// that calls `self spawnWith:`.
+
+Supervisor subclass: Bt7047NativeSup
+
+  childSpecs =>
+    spec := Bt7047NativeCounter supervisionSpec withClassMethod: #startAt:recordIn:
+    spec := spec withArgs: #(5, #bt7047_starts)
+    #(spec withRestart: #permanent)
