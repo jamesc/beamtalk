@@ -158,7 +158,10 @@ retire_entries_honours_the_append_timeout_test_() ->
             ok = sys:suspend(Pid),
             try
                 T0 = erlang:monotonic_time(millisecond),
-                ?assertExit({timeout, _}, beamtalk_workspace_changelog:retire_entries([1])),
+                ?assertMatch(
+                    {error, {changelog_unreachable, {timeout, _}}},
+                    beamtalk_workspace_changelog:retire_entries([1])
+                ),
                 ?assert(erlang:monotonic_time(millisecond) - T0 < 3000)
             after
                 ok = sys:resume(Pid),

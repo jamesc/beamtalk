@@ -57,7 +57,8 @@ and the removal target/refusal helpers; they are not part of any
 Beamtalk-visible surface.
 
 `ensure_valid_class_name/2` is exported for the workspace `rename-class` op,
-which checks the new name before it turns it into an atom (BT-5728).
+which checks the new name before it turns it into an atom (BT-5728), and
+`refuse_uses_outside_classes/2` for the undo of a class rename (BT-7028).
 """.
 
 -include("beamtalk.hrl").
@@ -69,6 +70,8 @@ which checks the new name before it turns it into an atom (BT-5728).
     classRemoveSelectorIfAbsent/3,
     classRenameTo/2,
     classRenameTo/3,
+    refuse_uses_outside_classes/2,
+    class_uses/2,
     %% ADR 0114 Phase 4: `Workspace changes revert:`'s `'rename-class'` undo needs the
     %% SAME identity-move-then-retire sequence `classRenameTo/2`'s own forward path
     %% uses (`beamtalk_repl_loader:finish_rename_class_revert/1` calls this directly;
@@ -777,10 +780,10 @@ reason_text(Reason) ->
 discover_rename_sites(OldName, OldNameBin, NewNameBin, Classification) ->
     DefinitionSite = definition_rewrite_site(OldNameBin, NewNameBin, Classification),
     ReferenceSites =
-        reference_rewrite_sites(OldName, NewNameBin) ++
-            declaration_rewrite_sites(OldNameBin, NewNameBin),
+        reference_rewrite_sites('renameTo:', OldName, NewNameBin) ++
+            declaration_rewrite_sites('renameTo:', OldNameBin, NewNameBin),
     %% Last: a source that does not parse is refused above, naming the method.
-    ok = refuse_uses_outside_classes(OldNameBin),
+    ok = refuse_uses_outside_classes('renameTo:', OldNameBin),
     {DefinitionSite, ReferenceSites}.
 
 -spec definition_rewrite_site(binary(), binary(), map()) ->
@@ -808,26 +811,48 @@ definition_rewrite_site(_OldNameBin, _NewNameBin, _Classification) ->
     %% Dynamic class: no backing source (ChangeLog schema's sites[0] = null).
     undefined.
 
-%% A protocol or a type alias that uses the class refuses the rename (BT-6990): the
-%% rewrite changes classes only, and these would keep a name that is gone. A method that a
-%% protocol provides would then fail in every class that uses the protocol.
--spec refuse_uses_outside_classes(binary()) -> ok.
-refuse_uses_outside_classes(OldNameBin) ->
+-doc """
+Each use of the class `ClassNameBin` in the loaded classes that a rename of it would
+change now, as the method it is in. One in a class declaration has no selector and no
+side. The class's own header is not among them. `Renaming` is who asks, for the error when
+a use can't be looked up.
+""".
+-spec class_uses(renaming(), binary()) ->
+    [{binary(), binary() | undefined, instance | class | undefined}].
+class_uses(Renaming, ClassNameBin) ->
+    [
+        {Owner, Selector, Side}
+     || #{method := #{class := Owner, selector := Selector, side := Side}} <-
+            reference_rewrite_sites(Renaming, binary_to_atom(ClassNameBin), ClassNameBin) ++
+                declaration_rewrite_sites(Renaming, ClassNameBin, ClassNameBin)
+    ].
+
+%% What takes the name of a class away: a rename, or the undo of one.
+-type renaming() :: 'renameTo:' | 'revert:'.
+
+-doc """
+A protocol or a type alias that uses the class refuses its rename (BT-6990), and the undo
+of one: the rewrite changes classes only, and these would keep a name that is gone. A
+method that a protocol provides would then fail in every class that uses the protocol.
+`ClassNameBin` is the name that goes away.
+""".
+-spec refuse_uses_outside_classes(renaming(), binary()) -> ok.
+refuse_uses_outside_classes(Renaming, ClassNameBin) ->
     Used = [
         Use
-     || {Where, Source} <- sources_outside_classes(OldNameBin),
-        binary:match(Source, OldNameBin) =/= nomatch,
-        Use <- uses_outside_classes_or_refuse(OldNameBin, Where, Source)
+     || {Where, Source} <- sources_outside_classes(Renaming, ClassNameBin),
+        binary:match(Source, ClassNameBin) =/= nomatch,
+        Use <- uses_outside_classes_or_refuse(Renaming, ClassNameBin, Where, Source)
     ],
     case lists:usort(Used) of
         [] -> ok;
-        Uses -> beamtalk_error:raise(used_outside_classes_error(OldNameBin, Uses))
+        Uses -> beamtalk_error:raise(used_outside_classes_error(Renaming, ClassNameBin, Uses))
     end.
 
 %% Everything that can declare a protocol or a type alias: the sources of the loaded
 %% classes, and what the workspace knows of the project's other files.
--spec sources_outside_classes(binary()) -> [{binary(), binary()}].
-sources_outside_classes(OldNameBin) ->
+-spec sources_outside_classes(renaming(), binary()) -> [{binary(), binary()}].
+sources_outside_classes(Renaming, OldNameBin) ->
     OfClasses = [
         {<<"the file of ", Owner/binary>>, Source}
      || Class <- beamtalk_class_registry:all_class_names(),
@@ -840,50 +865,69 @@ sources_outside_classes(OldNameBin) ->
             lists:ukeysort(2, OfClasses ++ OfProject);
         {error, Reason, Message} ->
             raise_references_unresolved(
-                OldNameBin, <<"the type aliases of the project">>, Reason, Message
+                Renaming, OldNameBin, <<"the type aliases of the project">>, Reason, Message
             )
     catch
         error:undef -> OfClasses
     end.
 
--spec uses_outside_classes_or_refuse(binary(), binary(), binary()) -> [binary()].
-uses_outside_classes_or_refuse(OldNameBin, Where, Source) ->
+-spec uses_outside_classes_or_refuse(renaming(), binary(), binary(), binary()) -> [binary()].
+uses_outside_classes_or_refuse(Renaming, OldNameBin, Where, Source) ->
     try erlang:apply(beamtalk_compiler, find_uses_outside_classes, [Source, OldNameBin]) of
         {ok, Uses} ->
             Uses;
         {error, Reason, Message} ->
-            raise_references_unresolved(OldNameBin, Where, Reason, Message)
+            raise_references_unresolved(Renaming, OldNameBin, Where, Reason, Message)
     catch
         error:undef ->
             raise_references_unresolved(
-                OldNameBin, Where, workspace_unavailable, <<"the compiler is not available">>
+                Renaming,
+                OldNameBin,
+                Where,
+                workspace_unavailable,
+                <<"the compiler is not available">>
             )
     end.
 
--spec used_outside_classes_error(binary(), [binary()]) -> #beamtalk_error{}.
-used_outside_classes_error(OldNameBin, Uses) ->
+-spec used_outside_classes_error(renaming(), binary(), [binary()]) -> #beamtalk_error{}.
+used_outside_classes_error(Renaming, OldNameBin, Uses) ->
     beamtalk_error:with_hint(
         beamtalk_error:with_message(
-            beamtalk_error:new(runtime_error, binary_to_atom(OldNameBin, utf8), 'renameTo:'),
+            beamtalk_error:new(runtime_error, binary_to_atom(OldNameBin, utf8), Renaming),
             iolist_to_binary([
-                <<"Cannot rename: ">>,
+                cannot(Renaming),
+                <<": ">>,
                 OldNameBin,
                 <<" is used by ">>,
                 lists:join(<<", ">>, Uses),
                 <<". A live rename changes classes only. Nothing was changed.">>
             ])
         ),
-        <<
-            "Rename the class in the files, for example with the editor's Rename Symbol, "
-            "then run `Workspace sync`."
-        >>
+        uses_outside_classes_hint(Renaming)
     ).
+
+-spec uses_outside_classes_hint(renaming()) -> binary().
+uses_outside_classes_hint('renameTo:') ->
+    <<
+        "Rename the class in the files, for example with the editor's Rename Symbol, "
+        "then run `Workspace sync`. A type that was typed at the prompt is in no file: "
+        "type it again without the class first."
+    >>;
+uses_outside_classes_hint('revert:') ->
+    <<
+        "Take the class out of them first, then undo the rename. A type that was typed at "
+        "the prompt is in no file: type it again without the class."
+    >>.
+
+-spec cannot(renaming()) -> binary().
+cannot('renameTo:') -> <<"Cannot rename">>;
+cannot('revert:') -> <<"Cannot undo the rename">>.
 
 %% The uses of `OldName` in the declarations of all classes, outside their methods, which
 %% `referencesTo:` does not cover (BT-6990): the superclass and its type arguments, and
 %% the types and default values of fields. The renamed class's own fields are among them.
--spec declaration_rewrite_sites(binary(), binary()) -> [map()].
-declaration_rewrite_sites(OldNameBin, NewNameBin) ->
+-spec declaration_rewrite_sites(renaming(), binary(), binary()) -> [map()].
+declaration_rewrite_sites(Renaming, OldNameBin, NewNameBin) ->
     [
         #{
             class => Owner,
@@ -893,17 +937,17 @@ declaration_rewrite_sites(OldNameBin, NewNameBin) ->
             method => header_site(Owner, Start)
         }
      || {Owner, Found} <- declaration_uses(OldNameBin, class),
-        {Start, Spans} <- [declaration_uses_or_refuse(OldNameBin, Owner, Found)],
+        {Start, Spans} <- [declaration_uses_or_refuse(Renaming, OldNameBin, Owner, Found)],
         Span <- Spans
     ].
 
--spec declaration_uses_or_refuse(binary(), binary(), declaration_uses()) ->
+-spec declaration_uses_or_refuse(renaming(), binary(), binary(), declaration_uses()) ->
     {non_neg_integer(), [map()]}.
-declaration_uses_or_refuse(_OldNameBin, _Owner, {ok, #{start := Start, spans := Spans}}) ->
+declaration_uses_or_refuse(_Renaming, _OldNameBin, _Owner, {ok, #{start := Start, spans := Spans}}) ->
     {Start, Spans};
-declaration_uses_or_refuse(OldNameBin, Owner, {error, Reason, Message}) ->
+declaration_uses_or_refuse(Renaming, OldNameBin, Owner, {error, Reason, Message}) ->
     raise_references_unresolved(
-        OldNameBin, <<"the declaration of ", Owner/binary>>, Reason, Message
+        Renaming, OldNameBin, <<"the declaration of ", Owner/binary>>, Reason, Message
     ).
 
 -type declaration_uses() ::
@@ -985,8 +1029,8 @@ class_header_span(Source, ClassNameBin) ->
 %% `OldName`, deduped across its possibly-multiple line-rows (ADR 0114
 %% site-discovery spike finding #2: two mentions on two different lines of
 %% the same method are two rows; this only needs the method once).
--spec reference_rewrite_sites(atom(), binary()) -> [map()].
-reference_rewrite_sites(OldName, NewNameBin) ->
+-spec reference_rewrite_sites(renaming(), atom(), binary()) -> [map()].
+reference_rewrite_sites(Renaming, OldName, NewNameBin) ->
     Sites = beamtalk_xref:references_to(OldName),
     OldNameBin = atom_to_binary(OldName, utf8),
     Triples = lists:usort([
@@ -995,7 +1039,9 @@ reference_rewrite_sites(OldName, NewNameBin) ->
     ]),
     lists:flatmap(
         fun({Owner, ClassSide, Method}) ->
-            method_body_rewrite_sites(Owner, ClassSide, Method, OldNameBin, NewNameBin)
+            method_body_rewrite_sites(
+                Renaming, {Owner, ClassSide, Method}, OldNameBin, NewNameBin
+            )
         end,
         Triples
     ).
@@ -1008,9 +1054,9 @@ reference_rewrite_sites(OldName, NewNameBin) ->
 %% (`find_class_reference_spans/2`, BT-6233), not a text match: the class name
 %% inside a string literal, a comment or a `#Name` symbol is not a reference
 %% and stays as written.
--spec method_body_rewrite_sites(atom(), boolean(), atom(), binary(), binary()) ->
+-spec method_body_rewrite_sites(renaming(), {atom(), boolean(), atom()}, binary(), binary()) ->
     [map()].
-method_body_rewrite_sites(Owner, IsClassSide, Method, OldNameBin, NewNameBin) ->
+method_body_rewrite_sites(Renaming, {Owner, IsClassSide, Method}, OldNameBin, NewNameBin) ->
     OwnerBin = atom_to_binary(Owner, utf8),
     case current_class_source(OwnerBin) of
         undefined ->
@@ -1043,7 +1089,7 @@ method_body_rewrite_sites(Owner, IsClassSide, Method, OldNameBin, NewNameBin) ->
                             }
                         }
                      || {LStart, LEnd} <- class_reference_spans(
-                            MethodText, OldNameBin, {OwnerBin, Side, SelectorBin}
+                            Renaming, MethodText, OldNameBin, {OwnerBin, Side, SelectorBin}
                         )
                     ];
                 not_found ->
@@ -1054,7 +1100,11 @@ method_body_rewrite_sites(Owner, IsClassSide, Method, OldNameBin, NewNameBin) ->
                     %% ambiguous definition), is refused: skipping it would
                     %% leave the old name in that method (BT-6248).
                     raise_references_unresolved(
-                        OldNameBin, method_text({OwnerBin, Side, SelectorBin}), Reason, Message
+                        Renaming,
+                        OldNameBin,
+                        method_text({OwnerBin, Side, SelectorBin}),
+                        Reason,
+                        Message
                     )
             end
     end.
@@ -1091,9 +1141,9 @@ method_token_span(Source, OwnerBin, SelectorBin, ClassSide) ->
 %% (`method_parse_error`), are failures, not "no references" (BT-6248). The
 %% same holds one step earlier, for `method_token_span/4`.
 -spec class_reference_spans(
-    binary(), binary(), {binary(), instance | class, binary()}
+    renaming(), binary(), binary(), {binary(), instance | class, binary()}
 ) -> [{non_neg_integer(), non_neg_integer()}].
-class_reference_spans(MethodText, ClassNameBin, Method) ->
+class_reference_spans(Renaming, MethodText, ClassNameBin, Method) ->
     Result =
         try
             erlang:apply(beamtalk_compiler, find_class_reference_spans, [MethodText, ClassNameBin])
@@ -1104,7 +1154,9 @@ class_reference_spans(MethodText, ClassNameBin, Method) ->
         {ok, Spans} ->
             [{S, E} || #{start := S, 'end' := E} <- Spans];
         {error, Reason, Message} ->
-            raise_references_unresolved(ClassNameBin, method_text(Method), Reason, Message)
+            raise_references_unresolved(
+                Renaming, ClassNameBin, method_text(Method), Reason, Message
+            )
     end.
 
 %% `Owner>>selector`, or `Owner class>>selector`.
@@ -1112,20 +1164,21 @@ class_reference_spans(MethodText, ClassNameBin, Method) ->
 method_text({OwnerBin, instance, SelectorBin}) -> <<OwnerBin/binary, ">>", SelectorBin/binary>>;
 method_text({OwnerBin, class, SelectorBin}) -> <<OwnerBin/binary, " class>>", SelectorBin/binary>>.
 
-%% Refuse `renameTo:` because the references to `ClassNameBin` in `Where` could not be
+%% Refuse `renameTo:`, or the undo of one, because the references to `ClassNameBin` in `Where` could not be
 %% found, naming the place and the reason. The one refusal for every way that lookup
 %% fails (BT-6248).
--spec raise_references_unresolved(binary(), binary(), atom(), binary()) -> no_return().
-raise_references_unresolved(ClassNameBin, Where, Reason, Message) ->
+-spec raise_references_unresolved(renaming(), binary(), binary(), atom(), binary()) ->
+    no_return().
+raise_references_unresolved(Renaming, ClassNameBin, Where, Reason, Message) ->
     beamtalk_error:raise(
         beamtalk_error:with_message(
             beamtalk_error:new(
-                runtime_error, binary_to_atom(ClassNameBin, utf8), 'renameTo:'
+                runtime_error, binary_to_atom(ClassNameBin, utf8), Renaming
             ),
             beamtalk_error:format_text(
-                "Cannot rename: the references to ~ts in ~ts could not be "
+                "~ts: the references to ~ts in ~ts could not be "
                 "found (~tp: ~ts). Nothing was changed.",
-                [ClassNameBin, Where, Reason, Message]
+                [cannot(Renaming), ClassNameBin, Where, Reason, Message]
             )
         )
     ).

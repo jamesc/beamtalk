@@ -43,10 +43,8 @@ had none, nothing is written and the answer is a `result_does_not_parse` conflic
 fits it is still written.
 
 The temp name is unique per call (`beamtalk_workspace_file:write_temp/2`), not a
-fixed `<file>.tmp`: flush runs in its caller's process (an autoflush after a live
-patch, or a manual `Workspace flush` from another session), so two flushes can stage
-the same file at once, and with a shared temp name one could rename the other's
-half-written body into place.
+fixed `<file>.tmp`: with a shared name, what a flush that was killed left behind, or what
+another workspace of the project stages, could be renamed into place half-written.
 """.
 -spec stage(binary(), binary() | none, binary(), [term()]) ->
     {ok, string()} | {conflict, map()} | {error, #beamtalk_error{}}.

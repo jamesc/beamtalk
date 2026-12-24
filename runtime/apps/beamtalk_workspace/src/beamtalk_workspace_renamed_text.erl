@@ -348,12 +348,12 @@ apply_rename(File, Text, Rename) ->
     {ok, [{non_neg_integer(), units()}]} | {conflict, map()} | {error, #beamtalk_error{}}.
 place_groups(_File, _Text, _Rename, []) ->
     {ok, []};
-place_groups(File, Text, Rename, [{#{start := Start} = Method, Sites} | Rest]) ->
+place_groups(File, Text, Rename, [{Method, Sites} | Rest]) ->
     case site_start(Text, Rename, Method) of
         {ok, Now} ->
             maybe
                 {ok, Placed} ?= place_groups(File, Text, Rename, Rest),
-                {ok, [{Now, [{move_site(S, Now - Start), Rename} || S <- Sites]} | Placed]}
+                {ok, place_sites(Text, Rename, Method, Now, Sites) ++ Placed}
             end;
         both_defined ->
             {conflict, both_defined(File, Rename)};
@@ -364,6 +364,74 @@ place_groups(File, Text, Rename, [{#{start := Start} = Method, Sites} | Rest]) -
         {error, Reason, Message} ->
             {error, ?SUPPORT:compiler_error(File, Reason, Message)}
     end.
+
+%% The sites of one method or class header, which starts at `Now`.
+%%
+%% A class can declare a field after a method, so an edit of the method moves some of the
+%% uses in the declaration and not others (BT-7028). They are looked up again in `Text`,
+%% each a group of its own, because a method can stand between them. When there are not
+%% as many as the rename changed, `Text` was edited outside: then they go where the start
+%% of the class puts them, and the flush compares the text there. So does the class's own
+%% name, which stands before every method.
+-spec place_sites(
+    binary(),
+    entry(),
+    beamtalk_workspace_changelog:site_method(),
+    non_neg_integer(),
+    [beamtalk_workspace_changelog:site()]
+) -> [{non_neg_integer(), units()}].
+place_sites(Text, Rename, #{selector := Selector, start := Start} = Method, Now, Sites) ->
+    By = Now - Start,
+    [Definition | _] = ?LOG:entry_sites(Rename),
+    {OwnName, Uses} = lists:partition(fun(Site) -> Site =:= Definition end, Sites),
+    case Selector =:= undefined andalso declaration_uses(Text, Rename, Method, length(Uses)) of
+        {ok, Starts} ->
+            [place_site(Rename, S, By) || S <- OwnName] ++
+                lists:zipwith(
+                    fun(At, #{span := #{start := Recorded}} = Site) ->
+                        place_site(Rename, Site, At - Recorded)
+                    end,
+                    Starts,
+                    sites_by_start(Uses)
+                );
+        _ ->
+            [{Now, [{move_site(S, By), Rename} || S <- Sites]}]
+    end.
+
+-spec place_site(entry(), beamtalk_workspace_changelog:site(), integer()) ->
+    {non_neg_integer(), units()}.
+place_site(Rename, Site, By) ->
+    #{span := #{start := Start}} = Moved = move_site(Site, By),
+    {Start, [{Moved, Rename}]}.
+
+%% Where the class that a rename renamed is used in the declaration of the class of
+%% `Method`, by its old name, or by its new one when a flush has written the file already.
+-spec declaration_uses(
+    binary(), entry(), beamtalk_workspace_changelog:site_method(), non_neg_integer()
+) -> {ok, [non_neg_integer()]} | none.
+declaration_uses(_Text, _Rename, _Method, 0) ->
+    none;
+declaration_uses(Text, Rename, #{class := Class}, Count) ->
+    Old = ?LOG:entry_old_class(Rename),
+    New = ?LOG:entry_class(Rename),
+    Found = [
+        lists:sort([Start || #{start := Start} <- Spans])
+     || Name <- [Old, New],
+        Owner <- [Class | [New || Class =:= Old]],
+        {ok, #{spans := Spans}} <- [
+            beamtalk_compiler:find_declaration_uses(Text, Owner, Name, class)
+        ],
+        length(Spans) =:= Count
+    ],
+    case Found of
+        [Starts | _] -> {ok, Starts};
+        [] -> none
+    end.
+
+-spec sites_by_start([beamtalk_workspace_changelog:site()]) ->
+    [beamtalk_workspace_changelog:site()].
+sites_by_start(Sites) ->
+    lists:sort(fun(#{span := #{start := A}}, #{span := #{start := B}}) -> A =< B end, Sites).
 
 -spec apply_group(binary(), units()) -> outcome().
 apply_group(Text, Units) ->
