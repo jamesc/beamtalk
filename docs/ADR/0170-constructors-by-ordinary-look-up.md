@@ -1,9 +1,9 @@
 # ADR 0170: Constructors Found by the Ordinary Look-up, and One Spawn Function
 
 ## Status
-Proposed (2026-12-23, revised 2026-12-24), BT-7018. To be built after 0.10.0. Not to be merged before the owner has decided the [open questions](#open-questions-for-the-owner).
+Accepted (2026-12-24), BT-7018. Not built yet: part (a) comes after 0.10.0, part (b) with the next change that raises `module_abi`. The owner's answers are under [Decided questions](#decided-questions).
 
-Would amend ADR 0013 (how `new` is dispatched) and ADR 0167 §4 (the special case for `new` / `new:`).
+Amends ADR 0013 §3 (how `new` is dispatched) and ADR 0167 §4 (the special case for `new` / `new:`), once part (a) is built.
 
 ## Context
 
@@ -61,9 +61,9 @@ So the confusion was in the look-up, not in the name. `new/0` keeps its name and
 
 **Instance methods** need no rule. The compiler refuses a unary instance method `new` in a value class, and an instance method `new:` has a function of its own (BT-7046). A module with such a method that was compiled before that check needs to be compiled again, as today.
 
-**Abstract classes keep refusing `new` and `new:`**, also when they define or inherit a `class new`. The compiler already refuses a literal `Shape new`, and the language reference says that an abstract class cannot be instantiated directly. The alternative is that a user's method which is found runs, and only the allocator refuses. That is closer to "an ordinary method", and it would allow an abstract class to pick a subclass in its `class new`. But an abstract subclass of `Announcer` would then answer instances of itself through the inherited constructor. Opening this later breaks nobody; closing it later would. It is [open question 4](#open-questions-for-the-owner).
+**Abstract classes keep refusing `new` and `new:`**, also when they define or inherit a `class new`. The compiler already refuses a literal `Shape new`, and the language reference says that an abstract class cannot be instantiated directly. The alternative is that a user's method which is found runs, and only the allocator refuses. That is closer to "an ordinary method", and it would allow an abstract class to pick a subclass in its `class new`. But an abstract subclass of `Announcer` would then answer instances of itself through the inherited constructor. Opening this later breaks nobody; closing it later would. The owner decided for this ([decided question 4](#decided-questions)).
 
-**When the seal was not there at compile time.** The compiler refuses a `new` below `Value` in a subclass, and an extension or a `ClassBuilder` that adds one is refused too. But the runtime does not refuse a compiled module, so an override that was compiled before the seal would keep running. Its `super new` would reach `Value`'s method, which calls the class's `new/0`, which calls the override again. Such a module, made by hand, never came to an end, on main as well as on the prototype. An override of `new:` alone has a smaller fault: such a module has no `new/1`, so `super new:` has nothing right to call, and today's fallback to `new/0` drops the argument. So `Value`'s own `new` first reads the published fact `defines_user_class_new0`, and its `new:` reads `defines_user_class_new1`. When the fact is true, the method raises an `instantiation_error` that names the class and says to compile it again. Modules publish both facts today.
+**When the seal was not there at compile time.** The compiler refuses a `new` below `Value` in a subclass, and an extension or a `ClassBuilder` that adds one is refused too. But the runtime does not refuse a compiled module, so an override that was compiled before the seal would keep running. Its `super new` would reach `Value`'s method, which calls the class's `new/0`, which calls the override again. Such a module, made by hand, never came to an end, on main as well as on the prototype. An override of `new:` alone has a smaller fault: such a module has no `new/1`, so `super new:` has nothing right to call, and today's fallback to `new/0` drops the argument. So `Value`'s own `new` first reads the published fact `defines_user_class_new0`, and its `new:` reads `defines_user_class_new1`. When the fact is true for the receiving class, the method raises an `instantiation_error` that names the class and says to compile it again. A subclass that only inherits an old override of `new:` has a `new/1` of its own, so its `super new:` gets the right answer and there is no error. With an old override of `new`, the subclass's `new/0` builds on its parent's, so it ends in the parent's error. Modules publish both facts today.
 
 ```
 > Point new: #{#x => 5}
@@ -149,7 +149,7 @@ Part (a) in both directions, run with the prototype:
 - **Older module, new runtime.** Works at the same speed. Call sites, keys, `new/0` and `new/1` are the same as today. The deciding code is in the runtime, so such classes use the one look-up without being compiled again.
 - **Newer module, older runtime.** A literal `new:` asks `beamtalk_class_shadow_flags:static_call_target/4` for the key `{Module, 'new:', Tag}`. The function is there. It does not know the key and answers `false`, and the call site sends the message as today. The answer is right, and the send is slower until the runtime is the new one: about 610 ns in place of 310.
 
-**Recommendation: (a) alone, in one release; (b) as its own issue, together with the next change that has to raise `module_abi` anyway.** The bugs were all in the part that (a) replaces. A range of accepted versions was the first idea; it is [an alternative](#accept-a-range-of-module_abi) now.
+**Decided: (a) alone, in one release; (b) as its own issue, together with the next change that has to raise `module_abi` anyway.** The bugs were all in the part that (a) replaces. A range of accepted versions was the first idea; it is [an alternative](#accept-a-range-of-module_abi) now.
 
 ### Fit with ADR 0167 §4 and stage 3
 
@@ -344,7 +344,7 @@ Sizes are S, M, L as used for issues. Every step passes the full test suites by 
 
 Conditions for part (a):
 - every bug above has a test on every route: literal, variable, `self`, `super`, `perform:`, from Erlang;
-- **the seal on every route** is one named test: a subclass, an extension and a `ClassBuilder` that try to give a `Value` class its own `new` or `new:` are refused, and a compiled module that has one anyway ends in the error of §1, within a time limit;
+- **the seal on every route** is one named test: a subclass, an extension and a `ClassBuilder` that try to give a `Value` class its own `new` or `new:` are refused, and a compiled module that has one anyway ends in the error of §1, within a time limit. A subclass that inherits the override is part of the test: `new:` answers the right instance, `new` ends in the error;
 - an abstract class is refused, with a `class new` of its own, with an inherited one, and with none;
 - `Queue new: #{}`, `Integer new: #{}` and `Dictionary new:` answer or raise what they do today, on modules from before and after the change;
 - a reload that adds or removes a `class new` or the word `abstract` takes the keys away, also in subclasses;
@@ -358,21 +358,21 @@ For part (b):
 
 ## Migration Path
 
-No source has to change, and every send answers what it does today. One exception: an override of `Value new` or `new:` that was compiled before the seal raises an error when it calls `super`, where it could loop for ever or lose its argument.
+No source has to change, and every send answers what it does today. One exception: an override of `Value new` or `new:` that was compiled before the seal raises an error when the class itself has the override and calls `super`, where it could loop for ever or lose its argument.
 
 Erlang code can stay as it is; `beamtalk_native_api:send/3` is still the better call, because it sees inherited constructors.
 
-If the owner chooses that an abstract class may answer `new` with a `class new` of its own (question 4), that is a second change: `Fac new` then answers what the method answers, where today the compiler and the runtime refuse it.
+## Decided Questions
 
-## Open Questions for the Owner
+The owner accepted the ADR with these answers on 2026-12-24.
 
-1. **One ordinary look-up for `new` (A), or keep today's design (B)?** Recommended: A, after 0.10.0, but without hurry. Since PR #7199 every known bug is fixed, so A is there to prevent the next one and to make the rules fewer. If that is not worth a change to how every object is made, choose B and take only the guard for literal `new:`, which gives the same speed.
-2. **Without a separately named allocator, although BT-7018 proposes one?** Recommended: yes, leave it out, as long as `Value new` and `new:` stay sealed. It fixes nothing more, and new call sites would be slow on classes compiled before. If you expect to open `Value new`, choose C now.
-3. **The constructors (part a) alone, with `module_abi` unchanged and the check left exact, rather than a range over two releases?** Recommended: yes. Part (a) works in both directions without a new number, and in normal use nobody loads a module from another compiler version.
-4. **Does an abstract class with a `class new` of its own, or an inherited one, keep refusing `new`?** Recommended: yes, as today. The compiler and the language reference say so now, and it can be opened later without breaking anyone. If you prefer "a method that is found runs", the compiler's check and the reference change too, and an abstract subclass of `Announcer` can then be instantiated.
-5. **Do the thin spawn functions (part b) at all, as a later issue of their own?** Recommended: yes, but only together with the next change that raises `module_abi` anyway. They fix no bug. They put the start of an actor in one place and make the 7 actor modules of the standard library about 2.5% smaller. `spawn` with a literal class then costs 119 reductions in place of 118; no time difference could be measured.
+1. **One ordinary look-up for `new` (A), or keep today's design (B)?** *Decided:* A, after 0.10.0. Since PR #7199 every known bug is fixed, so A is there to prevent the next one and to make the rules fewer.
+2. **A separately named allocator, as BT-7018 proposes?** *Decided:* no, as long as `Value new` and `new:` stay sealed. If they are ever opened, alternative C is taken up again.
+3. **A range of `module_abi` over two releases?** *Decided:* no. Part (a) is built alone, `module_abi` stays as it is, and the check stays exact.
+4. **May an abstract class answer `new` or `new:` with a constructor of its own, or an inherited one?** *Decided:* no, it keeps refusing both.
+5. **Thin spawn functions (part b)?** *Decided:* yes, but only together with the next change that raises `module_abi` anyway. They fix no bug. `spawn` with a literal class then costs 119 reductions in place of 118.
 
-Stage 3 of ADR 0167 (BT-6716) is not a question any more: part (a) neither needs it nor builds anything that it would delete, so either can come first.
+Stage 3 of ADR 0167 (BT-6716) can come before or after part (a): part (a) neither needs it nor builds anything that it would delete.
 
 ## References
 - Related issues: BT-7018; BT-4029, BT-4479, BT-4588, BT-4738, BT-7015, BT-6859, BT-7046; BT-5986, BT-6058; BT-6706, BT-6714, BT-6716, BT-7047
