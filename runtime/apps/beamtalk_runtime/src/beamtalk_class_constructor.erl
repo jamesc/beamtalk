@@ -51,7 +51,7 @@ needs_owner(class_method, ClassName, Selector) ->
         end;
 needs_owner(instantiate, ClassName, Selector) ->
     %% BT-7018 prototype: `new` and `new:` like any constructor.
-    beamtalk_class_dispatch:constructor_answer(ClassName, Selector) =:= user andalso
+    beamtalk_class_dispatch:constructor_answer(ClassName, Selector) =/= allocator andalso
         not is_proven(ClassName, Selector).
 
 %% The compiler's verdict. `new` is always on the published process-bound list; its verdict

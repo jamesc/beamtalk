@@ -641,12 +641,20 @@ direct_constructor_owner_of(ClassName, Selector) ->
     maybe
         {ok, Module} ?= beamtalk_class_metadata:lookup_module(ClassName),
         {ok, false} ?= beamtalk_class_metadata:lookup_is_abstract(ClassName),
-        true ?= constructor_answer(ClassName, Selector) =/= user,
+        true ?= builds_directly(constructor_answer(ClassName, Selector), ClassName),
         true ?= Selector =:= new orelse new1_is_the_merge(ClassName),
         {ok, receiver_tag(ClassName), Module}
     else
         _ -> error
     end.
+
+-spec builds_directly(allocator | own | user, class_name()) -> boolean().
+builds_directly(allocator, _ClassName) ->
+    true;
+builds_directly(own, ClassName) ->
+    beamtalk_class_metadata:lookup_direct_constructor(ClassName, new) =/= error;
+builds_directly(user, _ClassName) ->
+    false.
 
 %% Whether the class's `new/1` is the generated constructor of `new:`, over a `new/0` that
 %% allocates. Not when the class has an instance method `new` (which compiles to `new/1`) or
@@ -662,10 +670,10 @@ new1_is_the_merge(ClassName) ->
 -doc """
 BT-7018 prototype (ADR 0170 §1, §2): what a send of `new` or `new:` to the class runs, by the
 one class-side look-up. `allocator`: no user's method is found (the look-up ends at `Value`'s
-own, at `Actor`'s, whose generated functions raise the same, or at nothing). `proven_own`: the
-class's own `class new`, proven to run in the caller, which its `new/0` calls. `user`: any other.
+own, at `Actor`'s, whose generated functions raise the same, or at nothing). `own`: the class's
+own compiled `class new`, which its `new/0` calls. `user`: any other, a runtime fun included.
 """.
--spec constructor_answer(class_name(), selector()) -> allocator | proven_own | user.
+-spec constructor_answer(class_name(), selector()) -> allocator | own | user.
 constructor_answer(ClassName, Selector) ->
     beamtalk_class_derived_cache:fetch({constructor_answer, ClassName, Selector}, fun() ->
         Answer = compute_constructor_answer(ClassName, Selector),
@@ -675,7 +683,7 @@ constructor_answer(ClassName, Selector) ->
         end
     end).
 
--spec compute_constructor_answer(class_name(), selector()) -> allocator | proven_own | user.
+-spec compute_constructor_answer(class_name(), selector()) -> allocator | own | user.
 compute_constructor_answer(ClassName, Selector) ->
     case find_class_side_method(Selector, ClassName, ClassName) of
         not_found ->
@@ -685,9 +693,9 @@ compute_constructor_answer(ClassName, Selector) ->
         {method, 'Actor', _} ->
             allocator;
         {method, ClassName, _} when Selector =:= new ->
-            case beamtalk_class_metadata:lookup_direct_constructor(ClassName, new) of
-                {ok, _} -> proven_own;
-                error -> user
+            case beamtalk_class_metadata:lookup_class_method_fun(ClassName, new) of
+                error -> own;
+                _ -> user
             end;
         {method, _, _} ->
             user
