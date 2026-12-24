@@ -519,7 +519,8 @@ publish(Name, Mode, Facts) ->
 %%  4. the flag is cleared only after the gate is closed (a stale true is safe);
 %%  5. what the new row no longer lists is dropped (records and funs);
 %%  6. the derived-fact cache is flushed before the static call keys are erased (a
-%%     key install re-reads the memoised verdicts), both after the row landed.
+%%     key install re-reads the memoised verdicts), both after the row landed;
+%%  7. the flag that says the class exists is set last, when the class is complete.
 -spec publish_with(
     class_name(),
     #{method_records := map(), runtime_funs := map(), atom() => term()},
@@ -557,7 +558,8 @@ publish_with(
     drop_stale_method_records(Name, instance, InstanceRecords),
     drop_stale_method_records(Name, class, ClassRecords),
     drop_class_method_funs_except(Name, maps:keys(Funs)),
-    invalidate_derived({class, Name}).
+    invalidate_derived({class, Name}),
+    beamtalk_class_exists_flag:set(Name).
 
 -doc """
 Republish a class's reflection state onto its **existing** row with one
@@ -751,16 +753,17 @@ put_reflection_facts(Row, Facts, HasFuns) ->
     }.
 
 -spec insert_row(#class_metadata{}) -> ok.
-insert_row(#class_metadata{name = Name} = Row) ->
+insert_row(Row) ->
     try
-        ets:insert(?TABLE, Row)
+        ets:insert(?TABLE, Row),
+        ok
     catch
         error:badarg ->
             %% Table vanished between new/0 and ets:insert/2 — recreate and retry once.
             new(),
-            ets:insert(?TABLE, Row)
-    end,
-    beamtalk_class_exists_flag:set(Name).
+            ets:insert(?TABLE, Row),
+            ok
+    end.
 
 -doc """
 Whether the class `Name` exists for a reader: it has a row. Its flag answers when it is set, the
@@ -787,7 +790,7 @@ table is created (an earlier one took its rows with it) and when `beamtalk_class
 sync_exists_flags() ->
     Names =
         try
-            ets:select(?TABLE, [{#class_metadata{name = '$1', _ = '_'}, [], ['$1']}])
+            ets:select(?TABLE, [{'$1', [], [{element, #class_metadata.name, '$1'}]}])
         catch
             error:badarg -> []
         end,
