@@ -61,6 +61,7 @@ verbatim.
     argument_class/1,
     current_class/1,
     require_class_responsive/3,
+    raise_constructor_running/2,
     require_class_capability/3,
     require_method_capability/3,
     has_runtime_class_fun/2,
@@ -168,21 +169,14 @@ current_class(Self) ->
 %% the caller, ask the owner to answer, bounded, before any side effect, and
 %% raise a structured `timeout` if it does not (the probe guards against a
 %% monitor held for another reason). An owner that is merely busy is not
-%% waiting on the caller, so removal waits for it.
+%% waiting on the caller, so it is left to the stop.
 %%
 %% Limits: the walk follows every monitor of a waiting process, so a busy owner
 %% whose wait chain passes a process that monitors the caller for another
 %% reason is probed and times out if it stays busy past the probe; and the
-%% check is one-shot, so an owner that starts waiting on the caller after it
-%% can still hold the stop until that wait ends.
--define(CLASS_RESPONSIVE_TIMEOUT, 5000).
-
-%% The probe's timeout (ms): 5000 unless the `beamtalk_runtime` application
-%% variable `class_responsive_timeout_ms` says otherwise. The override is for
-%% tests of the probe (BT-6081); nothing sets it in production.
--spec class_responsive_timeout() -> pos_integer().
-class_responsive_timeout() ->
-    application:get_env(beamtalk_runtime, class_responsive_timeout_ms, ?CLASS_RESPONSIVE_TIMEOUT).
+%% check is one-shot, so an owner that starts waiting on the caller after it is
+%% found out by the stop, which gives up after the same time
+%% (`raise_constructor_running/2`).
 -define(WAIT_CHAIN_MAX_PROCESSES, 64).
 
 -spec require_class_responsive(pid(), atom(), atom()) -> ok.
@@ -222,28 +216,60 @@ callees(Pid) when node(Pid) =:= node() ->
 callees(_Pid) ->
     [].
 
+-doc """
+Raise the structured `timeout` of a removal that gave up on a running constructor of the class
+(`beamtalk_constructor_owner:stop_all/1`), which started after `require_class_responsive/3`
+looked. The class's actors have been stopped by then.
+""".
+-spec raise_constructor_running(atom(), atom()) -> no_return().
+raise_constructor_running(ClassName, Selector) ->
+    beamtalk_error:raise(
+        class_busy_error(
+            ClassName,
+            Selector,
+            <<" is running a constructor and">>,
+            <<" was given up: the class is still there, and its actors were stopped">>,
+            <<
+                "End the constructor, or wait until it has ended, and remove the class "
+                "again."
+            >>
+        )
+    ).
+
+%% The class's constructor owner did not answer in time. `Doing` says what it does, and `Outcome`
+%% what became of the edit `Selector`.
+-spec class_busy_error(atom(), atom(), binary(), binary(), binary()) -> #beamtalk_error{}.
+class_busy_error(ClassName, Selector, Doing, Outcome, Hint) ->
+    Message = iolist_to_binary([
+        <<"Class '">>,
+        atom_to_binary(ClassName, utf8),
+        <<"'">>,
+        Doing,
+        <<" did not answer within ">>,
+        integer_to_binary(beamtalk_constructor_owner:responsive_timeout() div 1000),
+        <<" seconds; ">>,
+        atom_to_binary(Selector, utf8),
+        Outcome
+    ]),
+    beamtalk_error:with_hint(
+        beamtalk_error:with_message(
+            beamtalk_error:new(timeout, ClassName, Selector), Message
+        ),
+        Hint
+    ).
+
 -spec probe_class(pid(), atom(), atom()) -> ok.
 probe_class(OwnerPid, ClassName, Selector) ->
-    try gen_server:call(OwnerPid, class_name, class_responsive_timeout()) of
+    try gen_server:call(OwnerPid, class_name, beamtalk_constructor_owner:responsive_timeout()) of
         _ -> ok
     catch
         exit:{timeout, _} ->
-            Error0 = beamtalk_error:new(timeout, ClassName, Selector),
-            Error1 = beamtalk_error:with_message(
-                Error0,
-                iolist_to_binary([
-                    <<"Class '">>,
-                    atom_to_binary(ClassName, utf8),
-                    <<"' is waiting on this process and did not answer within ">>,
-                    integer_to_binary(class_responsive_timeout() div 1000),
-                    <<" seconds; ">>,
-                    atom_to_binary(Selector, utf8),
-                    <<" was not started and nothing was changed">>
-                ])
-            ),
             beamtalk_error:raise(
-                beamtalk_error:with_hint(
-                    Error1,
+                class_busy_error(
+                    ClassName,
+                    Selector,
+                    <<" is waiting on this process and">>,
+                    <<" was not started and nothing was changed">>,
                     <<
                         "A block from one of its class methods, run by another class or actor "
                         "while the class waits on it, cannot change that class. Change it from "

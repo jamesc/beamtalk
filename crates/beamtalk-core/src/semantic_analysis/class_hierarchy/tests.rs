@@ -2255,15 +2255,6 @@ fn direct_constructors_table() {
             new1: Some(true),
             keyword: None,
         },
-        // instance `new` suppresses the synthesized new/0
-        Row {
-            label: "instance new blocks new0",
-            source: "Value subclass: Pt\n  state: x :: Integer = 0\n  new => 42\n",
-            class: "Pt",
-            new0: Some(false),
-            new1: None,
-            keyword: None,
-        },
         // user `new:` runs in the class process but does not affect nullary `new`
         Row {
             label: "user class-side new: blocks new1 only",
@@ -2273,13 +2264,13 @@ fn direct_constructors_table() {
             new1: Some(false),
             keyword: None,
         },
-        // instance `new:` suppresses the synthesized new/1
+        // an instance `new:` is a method like any other (BT-7046)
         Row {
-            label: "instance new: blocks new1",
+            label: "instance new: leaves new1",
             source: "Value subclass: Pt\n  state: x :: Integer = 0\n  new: m => 42\n",
             class: "Pt",
-            new0: None,
-            new1: Some(false),
+            new0: Some(true),
+            new1: Some(true),
             keyword: None,
         },
         // `new`/`new:` of an abstract class are rejected by the runtime; keyword
@@ -2869,10 +2860,6 @@ fn explicit_class_new_needs_a_concrete_stateless_class() {
     assert!(!bt4464_explicit_new_verdict(
         "Actor subclass: Tag\n  class new => (Erlang erlang) make_ref\n"
     ));
-    // An instance-side `new` replaces `new/0`: nothing to call directly.
-    assert!(!bt4464_explicit_new_verdict(
-        "Object subclass: Tag\n  new => self\n  class new => (Erlang erlang) make_ref\n"
-    ));
 }
 
 /// BT-4475: whether `ClassHierarchy::in_caller_constructors_of` names `new:` for the
@@ -2894,6 +2881,10 @@ fn explicit_class_new1_forward_to_own_in_caller_method_runs_in_caller() {
     // An FFI forward of the parameter, on the safe table.
     assert!(bt4475_explicit_new1_verdict(
         "Object subclass: Tag\n  class new: xs => (Erlang lists) reverse: xs\n"
+    ));
+    // An instance-side `new:` is another method, and changes nothing (BT-7046).
+    assert!(bt4475_explicit_new1_verdict(
+        "Object subclass: Tag\n  new: x => x\n  class new: xs => (Erlang lists) reverse: xs\n"
     ));
 }
 
@@ -2928,10 +2919,6 @@ fn explicit_class_new1_needing_the_class_process_stays_there() {
     // A non-parameter, non-literal argument may read anything.
     assert!(!bt4475_explicit_new1_verdict(
         "Object subclass: Tag\n  class withAll: xs => (Erlang lists) reverse: xs\n  class new: xs => self withAll: self name\n"
-    ));
-    // An instance-side `new:` of the same name fails closed.
-    assert!(!bt4475_explicit_new1_verdict(
-        "Object subclass: Tag\n  new: x => x\n  class withAll: xs => (Erlang lists) reverse: xs\n  class new: xs => self withAll: xs\n"
     ));
     // The forward target's own body is checked (one hop): a target that is
     // `self delegate` on a `native:` class, a process-sensitive FFI call, a

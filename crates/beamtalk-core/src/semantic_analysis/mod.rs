@@ -1863,9 +1863,10 @@ fn run_class_aware_validators(
     // Reject user names that collide with the reserved internal `__`
     // state-key namespace (`__local__…`, `__methods__`, `__class_mod__`).
     validators::check_reserved_internal_names(module, &mut result.diagnostics);
-    // Reject a unary instance `module_info`, which would collide with the
-    // predefined `module_info/1` every generated module defines (BT-4067).
-    validators::check_reserved_module_info(module, &mut result.diagnostics);
+    // Reject a unary instance `module_info` or `new`, which would collide with
+    // a function the generated module defines (BT-4067, BT-7046).
+    let hierarchy = &result.class_hierarchy;
+    validators::check_reserved_module_functions(module, hierarchy, &mut result.diagnostics);
     // Reject method declarations for the equality operators codegen
     // lowers straight to Erlang BIFs (`=:=`, `=/=`, `==`, `/=`, ADR 0002) —
     // they never dispatch, so such a method is silently dead code.

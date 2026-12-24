@@ -366,6 +366,16 @@ change_test_() ->
         end},
         {"a removal waits for the constructor that runs, and a queued one is not run",
             fun removed_while_running/1},
+        {"a removal gives up on a constructor that does not end", fun gives_up/1},
+        {"a removal waits for an owner that has begun to stop", fun begun_to_stop/1},
+        {"a request that was given up does not end the wait for the idle scan", fun(_Class) ->
+            GivenUp = atomics:new(1, []),
+            ok = atomics:put(GivenUp, 1, 1),
+            {noreply, state, Wait} =
+                beamtalk_constructor_owner:handle_cast({class_removed, GivenUp}, state),
+            ?assert(is_integer(Wait))
+        end},
+        {"a table given to another class's owner goes with that class", fun table_given_away/1},
         {"a constructor cannot remove its own class", fun(Class) ->
             ?assertBtError(
                 dispatch_error, Class, removeFromSystem, new(Class, fun() -> remove(Class) end)
@@ -591,6 +601,79 @@ compiled(Module, Class, Version) ->
         )
     ]).
 
+%% BT-6866: the constructor starts after the removal has looked at what the owner waits for.
+gives_up(Class) ->
+    Test = self(),
+    {Owner, Table} = new(Class, fun() -> {self(), ets:new(bt6866, [public])} end),
+    ok = meck:new(beamtalk_class_removal, [passthrough]),
+    ok = meck:expect(beamtalk_class_removal, mark, fun(Name) ->
+        Remover = self(),
+        Slow = fun() ->
+            Remover ! {running, self()},
+            hold(),
+            finished
+        end,
+        Sender = spawn(fun() -> Test ! {answer, self(), {value, new(Class, Slow)}} end),
+        Owner = running(),
+        Test ! {sender, Sender},
+        meck:passthrough([Name])
+    end),
+    Remover = run(fun() ->
+        beamtalk_test_boot:with_app_env(
+            beamtalk_runtime, class_responsive_timeout_ms, 50, fun() -> remove(Class) end
+        )
+    end),
+    {raised, Error} = answer(Remover),
+    ?assertBtError(timeout, Class, removeFromSystem, erlang:error(Error)),
+    ok = meck:unload(beamtalk_class_removal),
+    ?assert(beamtalk_class_registry:class_exists(Class)),
+    ?assertNot(beamtalk_class_removal:in_progress(Class)),
+    %% The constructor ends as if nothing had been, and the owner keeps what it holds.
+    Owner ! stop,
+    Sender =
+        receive
+            {sender, Pid} -> Pid
+        after 0 -> erlang:error(not_started)
+        end,
+    ?assertEqual({value, finished}, answer(Sender)),
+    ?assertEqual(Owner, new(Class, fun self/0)),
+    ?assertEqual(Owner, ets:info(Table, owner)),
+    ok = remove(Class),
+    ?assertNot(is_process_alive(Owner)).
+
+%% BT-6866: the tables of the class are deleted by then, so the class has to go as well.
+begun_to_stop(Class) ->
+    {Killed, Table} = new(Class, fun() -> {self(), ets:new(bt6866, [public])} end),
+    ok = beamtalk_test_proc:kill_and_wait(Killed),
+    Owner = new(Class, fun self/0),
+    ok = meck:new(beamtalk_ets_heir, [passthrough]),
+    ok = meck:expect(beamtalk_ets_heir, drop, fun(Dropped) ->
+        %% sleep: the owner takes longer to stop than the removal waits for a constructor.
+        timer:sleep(600),
+        meck:passthrough([Dropped])
+    end),
+    ok = beamtalk_test_boot:with_app_env(
+        beamtalk_runtime, class_responsive_timeout_ms, 500, fun() -> remove(Class) end
+    ),
+    ?assertNot(is_process_alive(Owner)),
+    ?assertEqual(undefined, ets:info(Table)),
+    ?assertNot(beamtalk_class_registry:class_exists(Class)).
+
+%% BT-6866: the table outlives the class whose constructor made it, and then its owner.
+table_given_away(Class) ->
+    with_class(fun(Other) ->
+        Table = new(Class, fun() -> ets:new(bt6866, [public]) end),
+        OtherOwner = new(Other, fun self/0),
+        true = new(Class, fun() -> ets:give_away(Table, OtherOwner, given) end),
+        ok = remove(Class),
+        ?assertEqual(OtherOwner, ets:info(Table, owner)),
+        %% White-box: nothing else shows that the removed class left nothing behind.
+        ?assertEqual([], ets:match(beamtalk_constructor_owners, {{table, '$1'}, Class})),
+        ok = beamtalk_test_proc:kill_and_wait(OtherOwner),
+        ok = remove(Other),
+        ?assertEqual(undefined, ets:info(Table))
+    end).
+
 removed_while_running(Class) ->
     Test = self(),
     First = run(fun() ->
@@ -664,7 +747,6 @@ killed_test_() ->
             ?assertBtError(
                 class_unavailable, Class, 'new:', new(Class, fun() -> ets:new(bt6711, [public]) end)
             ),
-            ok = meck:unload(beamtalk_ets_heir),
             Table =
                 receive
                     {has_heir, Made} -> Made
@@ -723,6 +805,8 @@ killed_test_() ->
                     {started, Started} -> Started
                 after 0 -> erlang:error(not_started)
                 end,
+            %% The constructor it ran meanwhile is counted.
+            ?assertMatch(#{classes := #{Class := 1}}, beamtalk_constructor_owner:stats()),
             ?assertEqual(undefined, ets:info(OldTable)),
             ?assertEqual({ok, Next}, beamtalk_constructor_owner:lookup(Class)),
             ?assertEqual(Next, new(Class, fun self/0)),

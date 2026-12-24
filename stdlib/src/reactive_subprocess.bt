@@ -48,6 +48,9 @@
 /// `notify` (both required), `args`, `env` or `cleanEnv`, and `dir`. Any other
 /// key is an `argument_error`.
 ///
+/// The program keeps running when the process that sent `spawnWith:` or
+/// `open…` dies later: send the actor `close` to end it.
+///
 /// A program that cannot be started is an error `Result` naming it and the
 /// reason, as for `Subprocess`, which also says how the program is looked up.
 ///

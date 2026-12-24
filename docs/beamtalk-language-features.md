@@ -2814,7 +2814,7 @@ klass instanceCount         // resolves class-side method
 
 // Metatype subtyping: `C class <: Class <: Behaviour <: Object`, so a class
 // value satisfies `:: Class` / `:: Behaviour` parameters and `List(Behaviour)`
-// FFI returns. `new` / `basicNew` on a *concrete* class metatype infers an
+// FFI returns. `new` on a *concrete* class metatype infers an
 // instance of that class; on an *abstract* class (e.g. `Collection`,
 // `Behaviour`) it stays Dynamic — instantiating an abstract class is an error.
 
@@ -2824,7 +2824,7 @@ klass instanceCount         // resolves class-side method
 // open-world rules included). Sends resolve against `P`'s `class`
 // requirements (typed from their declared signatures), then the class-object
 // protocol every class answers (`name`, `printString`, `respondsTo:`, …).
-// `new` / `basicNew` infer `P` unless `P` declares `class new`. A value that
+// `new` infers `P` unless `P` declares `class new`. A value that
 // *is* a protocol object is typed `:: Protocol`. See Class Method Requirements.
 field: transport :: Transport class = TCPTransport
 // `self.transport send: s data: d` is checked against `Transport`'s
@@ -7922,6 +7922,11 @@ and a `transient` child that has exited normally but whose spec remains
 supervisor and the child, and nothing is stopped or removed. Remove the child
 from the supervisor first (`terminateChild:` then `deleteChild:`), then remove
 the class. Unsupervised actors of the class are stopped as before.
+
+A constructor of the class that is still running is waited for, for 5 seconds.
+Then `removeFromSystem` raises a `timeout` error, and the class stays. Its
+unsupervised actors have been stopped by then. Remove the class again once the
+constructor has ended.
 
 <!-- btskip: does not run as written: Cannot remove stdlib class 'Integer' -->
 ```beamtalk

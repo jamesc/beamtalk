@@ -24,32 +24,18 @@ use super::{CodeGenContext, CoreErlangGenerator};
 use beamtalk_cerl_doc::docvec;
 use beamtalk_cerl_doc::{Document, INDENT, form, leaf, line, nest};
 use beamtalk_core::ast::{
-    ClassDefinition, Expression, Literal, MessageSelector, MethodDefinition, Module,
-    ParameterDefinition, ProtocolMethodSignature, TypeAnnotation, WellKnownSelector,
+    ClassDefinition, MessageSelector, MethodDefinition, Module, ParameterDefinition,
+    ProtocolMethodSignature, TypeAnnotation,
 };
 use beamtalk_core::doc_extract::strip_skip_markers;
 use beamtalk_core::unparse::unparse_method_display_signature;
 
 impl CoreErlangGenerator {
-    /// Detect the `new => self error: "..."` pattern that indicates a class
-    /// is not constructible via `new`. Returns `true` if any method named `new` (unary)
-    /// has a single-expression body that is `self error: <StringLiteral>`.
-    fn has_raising_new(class: &ClassDefinition) -> bool {
-        class
-            .methods
-            .iter()
-            .filter(|m| m.selector == MessageSelector::Unary("new".into()))
-            .any(|m| Self::is_self_error_body(&m.body))
-    }
-
-    /// Whether the class declares a unary `new` of its own, on either
-    /// side, and so keeps control of `new/0` (`Random`, `Queue`, `Announcer`).
+    /// Whether the class declares a class-side `new` of its own, and so keeps
+    /// control of `new/0` (`Random`, `Queue`, `Announcer`):
+    /// `generate_value_type_module` emits a `new/0` that calls it.
     ///
-    /// Mirrors the `has_explicit_new` / `has_explicit_class_new` test in
-    /// `generate_value_type_module`, which is what decides whether the
-    /// auto-generated — and now possibly raising — `new/0` is emitted at all.
-    ///
-    /// One case it deliberately does not mirror: a declared `new` whose body is
+    /// One case it deliberately leaves out: a declared `new` whose body is
     /// `@intrinsic basicNew` routes back to the auto-generated constructor, so
     /// on a `native:` class it would raise despite being "declared". Only
     /// `value.bt`/`object.bt` write that body and neither is `native:`; if one
@@ -57,31 +43,9 @@ impl CoreErlangGenerator {
     /// runtime recomputes lazily from `new/0` anyway.
     fn declares_own_new(class: &ClassDefinition) -> bool {
         class
-            .methods
+            .class_methods
             .iter()
-            .chain(class.class_methods.iter())
             .any(|m| m.selector == MessageSelector::Unary("new".into()))
-    }
-
-    /// Check if a method body is a single `self error: <StringLiteral>` expression.
-    fn is_self_error_body(body: &[beamtalk_core::ast::ExpressionStatement]) -> bool {
-        if body.len() != 1 {
-            return false;
-        }
-        // Classify `error:` via the well-known enum so a future rename
-        // forces this site to update too.
-        matches!(
-            &body[0].expression,
-            Expression::MessageSend {
-                receiver,
-                selector,
-                arguments,
-                ..
-            } if receiver.is_self()
-                && matches!(selector.well_known(), Some(WellKnownSelector::Error))
-                && arguments.len() == 1
-                && matches!(&arguments[0], Expression::Literal(Literal::String(_), _))
-        )
     }
 
     /// Generates the `register_class/0` on-load function using the `ClassBuilder`
@@ -244,11 +208,10 @@ impl CoreErlangGenerator {
             );
 
             // Detect non-constructible classes at compile time.
-            // Emit `isConstructible = false` for: abstract classes, actors, and
-            // classes with `new => self error: "..."`. For all others, omit the key
-            // so the runtime can fall back to lazy computation — this is needed
-            // because primitive classes (String, Integer, etc.) have raising new/0
-            // in Erlang, not in Beamtalk AST.
+            // Emit `isConstructible = false` for abstract classes and actors. For all
+            // others, omit the key so the runtime can fall back to lazy computation —
+            // this is needed because primitive classes (String, Integer, etc.) have
+            // raising new/0 in Erlang, not in Beamtalk AST.
             //
             // A `native:` class with no declared fields and no `new` of
             // its own now compiles a raising `new/0` too (see
@@ -257,7 +220,6 @@ impl CoreErlangGenerator {
             // stating it up front keeps the registered metadata honest.
             let is_non_constructible = class.is_abstract
                 || self.context == CodeGenContext::Actor
-                || Self::has_raising_new(class)
                 || (has_opaque_native_representation(class) && !Self::declares_own_new(class));
 
             // ADR 0050 Phase 5: BuilderState carries only module/source/signature/doc metadata.

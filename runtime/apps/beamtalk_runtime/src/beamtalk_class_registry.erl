@@ -102,8 +102,10 @@ Whether a class has the name `ClassName`: its row is there (`beamtalk_class_meta
 One `persistent_term` read when it has (`beamtalk_class_metadata:is_published/1`), and no message,
 so it is safe anywhere. A class that is being defined exists once
 its row is written, one that is being removed until its row is dropped, and one that is being
-renamed under both names until the old row goes. It does not follow a finished rename:
-`current_name/1` does.
+renamed under both names until the old row goes. So while a rename is in progress a reader may find
+the class under both names, and never under neither. When the rename has answered, or the next
+registrar has finished one that was cut off, only the new name is there (BT-7073).
+It does not follow a finished rename: `current_name/1` does.
 """.
 -spec class_exists(class_name()) -> boolean().
 class_exists(ClassName) ->

@@ -15,7 +15,6 @@ use super::spec_codegen;
 use super::util::ClassIdentity;
 use super::{CodeGenContext, CoreErlangGenerator, Result};
 use beamtalk_cerl_doc::docvec;
-use beamtalk_cerl_doc::leaf;
 use beamtalk_cerl_doc::leaf::{atom, fname};
 use beamtalk_cerl_doc::{Document, INDENT, line, nest};
 use beamtalk_core::ast::Module;
@@ -66,15 +65,17 @@ impl CoreErlangGenerator {
             return self.generate_native_facade_module(module);
         }
 
+        // A file of protocols alone has nothing to start and no methods to run.
+        if module.classes.is_empty() && !module.protocols.is_empty() {
+            return self.generate_protocol_module(module);
+        }
+
         // Set context to Actor for this module
         self.context = CodeGenContext::Actor;
         self.setup_class_identity(module);
 
         // Check if module has class definitions for registration
         let has_classes = !module.classes.is_empty();
-        // Protocol-only files also need register_class/0 for protocol registration
-        let has_protocols = !module.protocols.is_empty();
-        let needs_register_class = has_classes || has_protocols;
         // Build sealed method exports
         let sealed_export_doc = self.build_sealed_export_doc(module);
         // Build class method exports
@@ -119,17 +120,8 @@ impl CoreErlangGenerator {
             Document::Nil
         };
 
-        // ADR 0127 §10: a protocol module *with provisions* exports
-        // `'__beamtalk_protocol_source'/0`, returning its own source text —
-        // the carrier a compile path uses to flatten a trait it has only as a
-        // `.beam` (no checkout). Only on modules that have provisions, and
-        // only when the source text is known.
-        let has_protocol_source = self.source_text.is_some()
-            && module
-                .protocols
-                .iter()
-                .any(beamtalk_core::semantic_analysis::trait_expansion::is_provision_bearing);
-        let protocol_source_export: Document<'static> = if has_protocol_source {
+        let protocol_source = self.protocol_source_function(module);
+        let protocol_source_export: Document<'static> = if protocol_source.is_some() {
             Document::Str(", '__beamtalk_protocol_source'/0")
         } else {
             Document::Nil
@@ -180,43 +172,7 @@ impl CoreErlangGenerator {
             .unwrap_or_default();
         let spec_suffix: Document<'static> = spec_codegen::format_spec_attributes(&spec_attrs)
             .map_or(Document::Nil, |s| docvec![",\n     ", s]);
-        // Protocol method signatures have no standalone function to
-        // attach a real `-spec` to, so they never reach `generate_class_specs`
-        // above — but a signature referencing a cross-module alias must still
-        // mark that alias as referenced *before* `generate_alias_type_attrs`
-        // runs below, or the module header never declares the named `-type`
-        // that `generate_protocol_registrations` (gen_server/methods.rs)
-        // later embeds a matching `user_type` reference for. This pass exists
-        // solely for that `referenced_aliases` side effect — the resulting
-        // Documents are discarded and rebuilt for real when the protocol
-        // registration calls are generated.
-        for protocol in &module.protocols {
-            for sig in protocol
-                .method_signatures
-                .iter()
-                .chain(protocol.class_method_signatures.iter())
-            {
-                for param in &sig.parameters {
-                    if let Some(ann) = &param.type_annotation {
-                        // Document discarded — this call's only purpose is the
-                        // `referenced_aliases` side effect recorded above.
-                        let _ = spec_codegen::type_annotation_to_spec(
-                            ann,
-                            Some(&self.alias_registry),
-                            Some(&referenced_aliases),
-                        );
-                    }
-                }
-                if let Some(ann) = &sig.return_type {
-                    // Document discarded — same reasoning as the param loop above.
-                    let _ = spec_codegen::type_annotation_to_spec(
-                        ann,
-                        Some(&self.alias_registry),
-                        Some(&referenced_aliases),
-                    );
-                }
-            }
-        }
+        self.record_protocol_alias_uses(module, &referenced_aliases);
         // Every class module that could contain a `user_type`
         // reference must also declare the matching named `-type` in the same
         // module attribute list (an `erlc` compile error otherwise) — empty
@@ -239,8 +195,8 @@ impl CoreErlangGenerator {
         // Module exports and attributes. The module skeleton itself, including
         // the predefined module_info/0,1, is `module_shell::core_module`'s.
         // Include register_class/0 export and on_load attribute when
-        // the module has classes OR protocols (protocol-only files need it too).
-        let (exports, attributes) = if needs_register_class {
+        // the module has classes.
+        let (exports, attributes) = if has_classes {
             (
                 docvec![
                     base_exports,
@@ -365,21 +321,9 @@ impl CoreErlangGenerator {
             docs.push(self.generate_meta_function(module, needs_spec_synthesis));
             // Generate register_class/0 for class system registration
             docs.push(self.generate_register_class(module, needs_spec_synthesis));
-        } else if has_protocols {
-            // Protocol-only modules need register_class/0 for protocol
-            // registration even though there are no classes.
-            docs.push(Document::Str("\n"));
-            docs.push(self.generate_register_class(module, false));
         }
 
-        if has_protocol_source && let Some(source) = self.source_text.as_deref() {
-            docs.push(docvec![
-                "\n",
-                "'__beamtalk_protocol_source'/0 = fun () ->\n    ",
-                leaf::embedded_text(source),
-                "\n",
-            ]);
-        }
+        docs.extend(protocol_source);
 
         docs.push(self.take_self_send_failed_function());
 
