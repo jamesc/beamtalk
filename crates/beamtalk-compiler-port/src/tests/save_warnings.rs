@@ -196,3 +196,22 @@ fn a_file_compile_says_the_line_of_a_near_miss_divider() {
         .collect();
     assert_eq!(lines, [Some(2)]);
 }
+
+/// A save re-wraps a long `///` paragraph; its words are all written, so it is
+/// not named. A word that is not written still is.
+#[test]
+fn a_reflowed_doc_comment_is_not_reported() {
+    let long = "word ".repeat(30);
+    for method in [
+        format!("/// {long}\nrun => 1"),
+        format!("/// {long}\n/// and more\n///\n/// last\nrun => 1"),
+    ] {
+        let warnings = save("Object subclass: C\n", &method);
+        assert!(
+            !warnings.iter().any(|w| w.contains("is not saved")),
+            "{method:?}: {warnings:?}"
+        );
+    }
+    let warnings = save("Object subclass: C\n", &format!("run => 1\n  /// {long}"));
+    assert_eq!(warnings.len(), 1, "{warnings:?}");
+}

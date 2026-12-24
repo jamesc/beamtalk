@@ -382,22 +382,42 @@ fn located_comments(source: &str) -> Vec<(usize, String)> {
 /// The comments of `source` that `written`, a rewrite of it, does not hold, as
 /// the 1-based line of `source` each starts on and its text, in source order.
 /// Of equal comments, the later ones are the missing ones (BT-7059).
+///
+/// A rewrite re-wraps `///` paragraphs, so a `///` line is held when its words
+/// are all among those of the `///` lines of `written`.
 #[must_use]
 pub fn unwritten_comments(source: &str, written: &str) -> Vec<(usize, String)> {
     let mut held: Vec<String> = located_comments(written)
         .into_iter()
-        .map(|(_, text)| text)
+        .flat_map(|(_, text)| comment_parts(&text))
         .collect();
     located_comments(source)
         .into_iter()
-        .filter(|(_, text)| match held.iter().position(|h| h == text) {
-            Some(at) => {
-                held.swap_remove(at);
-                false
+        .filter(|(_, text)| {
+            let mut missing = false;
+            for part in comment_parts(text) {
+                match held.iter().position(|h| *h == part) {
+                    Some(at) => {
+                        held.swap_remove(at);
+                    }
+                    None => missing = true,
+                }
             }
-            None => true,
+            missing
         })
         .collect()
+}
+
+/// What [`unwritten_comments`] matches of a [`normalise_comment`] form: each
+/// word of a `///` line, else the whole comment (a blank `///` line included).
+fn comment_parts(comment: &str) -> Vec<String> {
+    match comment.strip_prefix("/// ") {
+        Some(body) if !body.trim().is_empty() => body
+            .split_whitespace()
+            .map(|word| format!("/// {word}"))
+            .collect(),
+        _ => vec![comment.to_string()],
+    }
 }
 
 /// `missing` (comment texts lost from the output) ordered by the first input

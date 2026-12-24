@@ -429,10 +429,11 @@ enum Added {
 /// Saving a method keeps every comment written in it, and what is written back
 /// is the method's span again (BT-7059).
 ///
-/// Adds a comment to every line of every method in the corpus, on a line of its
+/// Adds a comment to every line of every method in the corpus: on a line of its
 /// own below it (in the header, between statements, inside them and after the
-/// last one) and then at its end, runs the save pipeline, splices the result over the method, and requires the comment
-/// to be in the file and the re-resolved span to be exactly what was saved.
+/// last one), at its end, and at its end after a `.`. Then runs the save
+/// pipeline, splices the result over the method, and requires the comment to be
+/// in the file and the re-resolved span to be exactly what was saved.
 #[test]
 fn corpus_saves_keep_a_comment_added_on_any_line() {
     if !corpus_present() {
