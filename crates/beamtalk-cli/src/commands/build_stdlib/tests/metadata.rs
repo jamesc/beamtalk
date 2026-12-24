@@ -186,7 +186,7 @@ fn test_mark_actor_subclasses_follows_chain_through_server() {
 }
 
 #[test]
-fn test_synthesized_keyword_agrees_with_anchor() {
+fn test_synthesized_value_surface_agrees_with_hierarchy() {
     // The generator's anchor (`is_value_subclass` + `auto_kw`, from the
     // real per-file `extract_class_metadata` and the cross-file
     // `mark_value_subclasses`) must agree with the hierarchy's
@@ -248,6 +248,29 @@ fn test_synthesized_keyword_agrees_with_anchor() {
                 "generator and anchor must agree for {}. Sources:\n{combined}",
                 meta.class_name
             );
+            // BT-7042: and on the methods, with their types, or the checker
+            // doesn't know a getter that the runtime answers.
+            let info = hierarchy.get_class(meta.class_name.as_str()).unwrap();
+            for (side, generated, built) in [
+                ("instance", &meta.methods, &info.methods),
+                ("class", &meta.class_methods, &info.class_methods),
+            ] {
+                let mut generated: Vec<_> = generated
+                    .iter()
+                    .map(|m| (m.selector.clone(), m.return_type.clone()))
+                    .collect();
+                let mut built: Vec<_> = built
+                    .iter()
+                    .map(|m| (m.selector.to_string(), m.return_type.clone()))
+                    .collect();
+                generated.sort_by(|a, b| a.0.cmp(&b.0));
+                built.sort_by(|a, b| a.0.cmp(&b.0));
+                assert_eq!(
+                    generated, built,
+                    "{side} methods of {}. Sources:\n{combined}",
+                    meta.class_name
+                );
+            }
         }
     }
 }

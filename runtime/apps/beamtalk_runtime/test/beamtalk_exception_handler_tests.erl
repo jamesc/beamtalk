@@ -1416,7 +1416,7 @@ has_method_pass_test() ->
 -doc "Setup class system for hierarchy tests".
 setup_class_system() ->
     beamtalk_test_boot:registry(),
-    beamtalk_test_boot:ensure_server(beamtalk_bootstrap),
+    ok = beamtalk_test_boot:bootstrap(),
     beamtalk_test_boot:boot_real_stdlib('Integer'),
     ok.
 

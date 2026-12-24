@@ -19,9 +19,8 @@ if [[ -z "${BEAMTALK:-}" ]]; then
 fi
 sysroot="$("$BEAMTALK" --print-sysroot)"
 
-# --optimize: benchmarks measure release-speed code. The default dev profile
-# compiles BEAM with no_ssa_opt (BT-5993), which is ~3x slower on some rows
-# (BT-6099) and cannot be compared with results/. The profile is printed below.
+# --optimize: benchmarks measure the code a release ships, without the checks of
+# a development build (BT-6099).
 echo "# Beamtalk BEAM profile: optimized (beamtalk build --optimize)" >&2
 (cd "$here/beamtalk" && "$BEAMTALK" build --force --optimize >&2)
 # Benchee lives in the :bench env only; the default env (run.sh) never needs it.

@@ -997,7 +997,7 @@ parse_errors(Source) ->
 -doc """
 The complete method definition for `Source' patching `Selector' (BT-4911) —
 see `beamtalk_compiler_port:complete_method_source/3'. Returns `{ok, Source}'
-or `{error, Reason, Message}' on transport failure.
+or `{error, Reason, Message}' on transport failure or a missing method header.
 """.
 -spec complete_method_source(binary(), binary()) ->
     {ok, binary()} | {error, atom(), binary()}.

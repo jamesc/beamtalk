@@ -23,7 +23,9 @@ too (BT-5727). Every op that acts on a client-supplied project path resolves it
 here against `project_root/0`.
 """.
 
--export([check_relative/1, check_relative/2, resolve/2, resolve_entry/2, project_root/0]).
+-export([
+    check_relative/1, check_relative/2, resolve/2, resolve_entry/2, project_root/0, project_file/1
+]).
 
 -define(IS_LETTER(L), ((L >= $a andalso L =< $z) orelse (L >= $A andalso L =< $Z))).
 
@@ -52,6 +54,31 @@ project_root() ->
             {error, no_project};
         {error, not_started} ->
             {error, not_started}
+    end.
+
+-doc """
+The absolute name of `Path` as the project writes it: it starts with the project root when
+the file is in the project, whichever name of the file `Path` is (see
+`beamtalk_workspace_file:path_from/2` and `listed_path/2`). Compare two paths by this: the
+working directory answers another name of the project than its root when a link leads to it
+(BT-7025). Keep a path by this too: which file another spelling of a name means can't be
+told once the file is gone.
+""".
+-spec project_file(file:filename()) -> file:filename().
+project_file(Path) ->
+    AbsPath = filename:absname(Path),
+    maybe
+        {ok, RootBin} ?= project_root(),
+        Root = beamtalk_native_text:to_native(RootBin),
+        {ok, File} ?=
+            case beamtalk_workspace_file:relative_parts(Root, AbsPath) of
+                %% Most paths start with the root, and links are slow to follow.
+                {ok, _} -> {ok, AbsPath};
+                false -> beamtalk_workspace_file:path_from(Root, AbsPath)
+            end,
+        beamtalk_workspace_file:listed_path(Root, File)
+    else
+        _ -> AbsPath
     end.
 
 -doc """
