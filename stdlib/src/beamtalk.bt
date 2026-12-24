@@ -67,8 +67,8 @@ sealed typed Object subclass: Beamtalk native: beamtalk_interface
   /// The mark moves, before the load's own call returns, when a class is loaded
   /// or removed (also by `code:load_file` or a release upgrade), and when
   /// `Workspace` loads or removes a native Erlang module. A native module loaded
-  /// by other means does not move it. It means nothing on another node or after
-  /// a restart.
+  /// by other means does not move it. Reloading a protocol moves it only through
+  /// the classes that use it. It means nothing on another node or after a restart.
   ///
   /// ## Examples
   /// ```beamtalk

@@ -13,7 +13,7 @@ a `sealed Object subclass:` (value type, no gen_server process). Methods
 are called from the compiled Beamtalk module via `native:` delegation or the
 ErlangModule proxy pattern: `(Erlang beamtalk_interface) fn: arg`.
 
-All methods are stateless reads from the class registry; no process
+All methods are stateless reads from the class registry and its caches; no process
 dictionary or ETS state is required.
 
 ## Methods
@@ -27,6 +27,8 @@ dictionary or ETS state is required.
 | `erlangHelp:'     | Formatted Erlang module documentation              |
 | `erlangHelp:selector:' | Formatted Erlang function documentation       |
 | `version'         | Beamtalk runtime version string                   |
+| `codeMark'        | A mark of the code loaded now                     |
+| `codeChangedSince:' | Whether code was loaded since a mark            |
 """.
 
 -include_lib("beamtalk_runtime/include/beamtalk.hrl").
