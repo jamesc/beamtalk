@@ -225,6 +225,7 @@ patterns = [
   "docs/beamtalk-syntax-rationale.md",
   "docs/known-limitations.md",
   "docs/beamtalk-packages.md",
+  "docs/beamtalk-upgrading.md",
   "README.md",
   "scripts/ci/doc-skip-budget.txt",
   "scripts/ci/stdlib-doc-skip-budget.txt",

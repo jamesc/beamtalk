@@ -502,7 +502,7 @@ epmd (the Erlang port mapper) keeps running after `stop`, as it always does. On 
 
 An upgrade is a restart: stop the running release and start the new one. With a changed `module_abi` there is no other way, because a running node refuses a module of another ABI. It also refuses a stdlib module that changes a method compiled code runs in place (`restart_required`, see [language features](beamtalk-language-features.md#passing-blocks-through-class-methods)). The refusal changes nothing: the class keeps its code, and its actors keep running.
 
-Use this as a CI deploy gate to catch missing migration methods before production.
+Use this as a CI deploy gate to catch missing migration methods before production. [Upgrading](beamtalk-upgrading.md#releases) has the steps for a release built with 0.9.
 
 ## REPL
 

@@ -874,6 +874,7 @@ DOC_PAGES = [
     "docs/beamtalk-syntax-rationale.md",
     "docs/known-limitations.md",
     "docs/beamtalk-packages.md",
+    "docs/beamtalk-upgrading.md",
     "README.md",
 ]
 

@@ -47,6 +47,7 @@ const PROSE_PAGES: &[(&str, &str, &str)] = &[
         "installation.html",
         "Installation",
     ),
+    ("beamtalk-upgrading.md", "upgrading.html", "Upgrading"),
     ("beamtalk-tooling.md", "tooling.html", "Tooling"),
     (
         "beamtalk-agent-native-development.md",
@@ -883,6 +884,7 @@ mod tests {
         .unwrap();
         // BT-6179: the other user docs in PROSE_PAGES
         for src in [
+            "beamtalk-upgrading.md",
             "beamtalk-packages.md",
             "beamtalk-native-erlang.md",
             "repl-protocol.md",

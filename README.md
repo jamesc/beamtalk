@@ -362,6 +362,7 @@ workflow. For AI agent contributors, see **[AGENTS.md](AGENTS.md)**.
 - [Syntax Rationale](docs/beamtalk-syntax-rationale.md) — Why we keep/change Smalltalk conventions
 - [Object Model](docs/ADR/0005-beam-object-model-pragmatic-hybrid.md) — How Smalltalk objects map to BEAM
 - [Known Limitations](docs/known-limitations.md) — Current limitations
+- [Upgrading](docs/beamtalk-upgrading.md) — Move a 0.9 project to 0.10
 
 ### Architecture
 

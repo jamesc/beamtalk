@@ -149,6 +149,11 @@ beamtalk doctor
 The `doctor` command checks all prerequisites (Erlang/OTP version, `erlc`,
 runtime, stdlib) and prints actionable fix instructions for any problems.
 
+### Upgrading
+
+To move from 0.9, flush the edits in your workspaces and stop them **before**
+you install. [Upgrading](beamtalk-upgrading.md) has all the steps.
+
 ## VS Code extension
 
 The Beamtalk VS Code extension provides syntax highlighting, an integrated

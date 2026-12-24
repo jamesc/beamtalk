@@ -126,8 +126,8 @@ impl Escape {
                  compiler runs it as a closure and does not thread it through"
             ),
             Self::BlockArity(selector) => format!(
-                "passed to `{selector}`, which the compiler threads it through only if each block \
-                 takes the arguments that `{selector}` passes it"
+                "passed to `{selector}` with a wrong number of block parameters, so the compiler \
+                 does not thread it through"
             ),
             Self::ExceptionNotInlined(selector) => format!(
                 "of an `{selector}` whose blocks are not all written in place, which the compiler \
@@ -191,7 +191,10 @@ impl Escape {
                  the block and assign `{name}` where it is called"
             ),
             Self::BlockArity(selector) => {
-                format!("give each block of the `{selector}` the parameters it is called with")
+                format!(
+                    "give each block of the `{selector}` exactly the parameters it is called \
+                     with: a block that is called with none is written `[...]`, not `[:x | ...]`"
+                )
             }
             Self::ExceptionNotInlined(selector) => format!(
                 "write both blocks of the `{selector}` directly, wrapping a block value in a \

@@ -5386,7 +5386,8 @@ fn a_write_in_a_block_of_another_arity_is_an_escape() {
     assert!(!s6.is_empty(), "{diags:?}");
     for d in s6 {
         assert!(
-            d.message.contains("only if each block takes the arguments"),
+            d.message
+                .contains("with a wrong number of block parameters"),
             "{}",
             d.message
         );
