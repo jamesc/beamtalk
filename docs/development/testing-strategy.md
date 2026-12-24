@@ -2193,7 +2193,7 @@ nightly runs everything on every platform. A failure makes `ci-ok` fail; a skip 
 
 The same patterns are the list of what it runs (`scripts/ci/os_tests.py`):
 
-* the EUnit modules (`*_tests.erl`) they match, in one `rebar3 eunit` run;
+* the EUnit modules (`*_tests.erl`) they match, in node groups as `just test-runtime` runs them;
 * the `stdlib/test` BUnit files they match, copied to `stdlib/test/os_dependent_run/`
   with only the fixtures they match. A run compiles every fixture it can see, so the
   whole fixture directory would cost minutes where these cost seconds. A test that needs
