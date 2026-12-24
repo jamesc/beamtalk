@@ -105,10 +105,10 @@ impl TypeChecker {
 
         // Infer return type for known factory methods
         match selector {
-            // ADR 0083: `basicNew` joins the constructor family so a metatype
-            // receiver `Meta{C} basicNew` infers an instance of `C` (with the
-            // abstract-class guard inside `infer_constructor_type`).
-            _ if ConstructorSelectors::Constructing.contains(selector) => self
+            // ADR 0083: a metatype receiver `Meta{C} new` infers an instance of
+            // `C` (with the abstract-class guard inside
+            // `infer_constructor_type`).
+            _ if ConstructorSelectors::Instantiation.contains(selector) => self
                 .infer_constructor_type(
                     self_class,
                     hierarchy.find_class_method(class_name, selector),
@@ -277,7 +277,7 @@ impl TypeChecker {
     /// new/new: are proper class methods on Value and found via
     /// `find_class_method` through the hierarchy, so no bypass needed.
     ///
-    /// ADR 0083: `new` / `new:` / `basicNew` are implicitly available on
+    /// ADR 0083: `new` / `new:` are implicitly available on
     /// every *concrete* Object subclass via the runtime's class instantiation
     /// path, even when no explicit class-side `new` is declared (e.g. a
     /// `sealed typed Object subclass`), so they are not reported as DNU.
@@ -300,7 +300,7 @@ impl TypeChecker {
         hierarchy: &ClassHierarchy,
     ) -> bool {
         let is_factory_selector = ConstructorSelectors::ActorSpawn.contains(selector);
-        let is_implicit_constructor = matches!(selector, "new" | "new:" | "basicNew")
+        let is_implicit_constructor = ConstructorSelectors::Implicit.contains(selector)
             && !hierarchy.is_abstract(class_name)
             && !hierarchy.is_actor_subclass(class_name);
         // ADR 0153 decision 7 (BT-5241): `Object` declares the instance-field
@@ -513,7 +513,7 @@ impl TypeChecker {
     ///
     /// For non-generic classes, returns `Known(class_name)` with no type args.
     ///
-    /// **ADR 0083 abstract-class guard:** `new` / `basicNew` on an *abstract*
+    /// **ADR 0083 abstract-class guard:** `new` / `new:` on an *abstract*
     /// class (e.g. `Collection`, `Behaviour`) must NOT be blessed as a concrete
     /// instance — at runtime instantiating an abstract class is an error, and a
     /// metatype value of an abstract class flowing into `new` (e.g. a
@@ -529,9 +529,9 @@ impl TypeChecker {
         selector: &str,
         arg_types: &[InferredType],
     ) -> InferredType {
-        // ADR 0083: guard abstract-class instantiation. `new`/`new:`/`basicNew`
+        // ADR 0083: guard abstract-class instantiation. `new`/`new:`
         // on an abstract class does not yield a concrete instance.
-        if matches!(selector, "new" | "new:" | "basicNew") && hierarchy.is_abstract(class_name) {
+        if ConstructorSelectors::Implicit.contains(selector) && hierarchy.is_abstract(class_name) {
             return InferredType::Dynamic(DynamicReason::Unknown);
         }
 

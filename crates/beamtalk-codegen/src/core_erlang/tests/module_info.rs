@@ -2,10 +2,14 @@
 // SPDX-License-Identifier: Apache-2.0
 
 //! BT-4067: every generated module exports and defines `module_info/0,1`
-//! exactly once, whatever generator built it, and still compiles.
+//! exactly once, whatever generator built it, and still compiles. BT-7046: the
+//! other functions a generated module has beside the methods of its class.
 
 use super::*;
 
+use beamtalk_core::semantic_analysis::validators::{
+    MODULE_INFO_FUNCTION, RESERVED_CLASS_MODULE_FUNCTIONS,
+};
 use beamtalk_core::test_helpers::test_support::parse_source as parse_module;
 
 fn generate_named(module: &Module, name: &str) -> String {
@@ -80,4 +84,71 @@ fn native_facade_module_has_module_info() {
 fn protocol_only_module_has_module_info() {
     let module = parse_module("Protocol define: Greeting\n  greet -> String\n");
     assert_module_info("bt@greeting", &generate_named(&module, "bt@greeting"));
+}
+
+/// The names of the functions of `arity` arguments that the module exports.
+fn exported_functions(code: &str, arity: usize) -> Vec<String> {
+    let header = code.lines().next().expect("module has a header line");
+    let exports = header
+        .split_once(" [")
+        .and_then(|(_, rest)| rest.strip_suffix(']'))
+        .expect("module has an export list");
+    exports
+        .split(", ")
+        .filter_map(|export| export.rsplit_once('/'))
+        .filter(|(_, n)| *n == arity.to_string())
+        .map(|(name, _)| name.trim_matches('\'').to_string())
+        .collect()
+}
+
+/// A unary instance method `foo` compiles to `foo/1`, so semantic analysis has
+/// to refuse the name of every other `/1` function of the module: a new one
+/// belongs in `RESERVED_CLASS_MODULE_FUNCTIONS`.
+#[test]
+fn every_generated_function_of_one_argument_is_a_reserved_selector() {
+    for (source, own) in [
+        (
+            "Value subclass: Point\n  field: x = 0\n  double => x * 2\n",
+            ["x", "double"].as_slice(),
+        ),
+        ("Value subclass: Empty\n", &[]),
+        (
+            "Object subclass: Greeter\n  hello => 1\n  class make => 1\n",
+            &["hello"],
+        ),
+        ("abstract Object subclass: Shape\n  area => 1\n", &["area"]),
+    ] {
+        let mut generated = exported_functions(&generate_named(&parse_module(source), "bt@m"), 1);
+        for name in own.iter().chain(&RESERVED_CLASS_MODULE_FUNCTIONS) {
+            let index = generated.iter().position(|function| function == name);
+            generated.remove(index.unwrap_or_else(|| panic!("`{name}/1` missing: {source}")));
+        }
+        generated.retain(|name| {
+            name != MODULE_INFO_FUNCTION && !name.starts_with("__") && !name.starts_with("class_")
+        });
+        assert!(generated.is_empty(), "{source}: {generated:?} not reserved");
+    }
+}
+
+/// An instance `new:` takes the place of no constructor (BT-7046).
+#[test]
+fn instance_side_new_with_leaves_the_constructor() {
+    let module = parse_module("Value subclass: Point\n  field: x = 0\n  new: y => x + y\n");
+    let code = generate_named(&module, "bt@point");
+    assert!(exported_functions(&code, 0).contains(&"new".to_string()));
+    assert!(exported_functions(&code, 1).contains(&"new".to_string()));
+    assert!(exported_functions(&code, 2).contains(&"new:".to_string()));
+    assert_compiles_through_erlc("bt@point", &code);
+}
+
+/// There is no protocol to start, instantiate or send a message to in its module.
+#[test]
+fn protocol_only_module_only_registers_its_protocols() {
+    let module = parse_module("Protocol define: Greeting\n  greet -> String\n");
+    let code = generate_named(&module, "bt@greeting");
+    let header = code.lines().next().expect("module has a header line");
+    assert_eq!(
+        header,
+        "module 'bt@greeting' ['register_class'/0, 'module_info'/0, 'module_info'/1]"
+    );
 }

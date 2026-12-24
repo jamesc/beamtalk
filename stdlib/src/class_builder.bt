@@ -224,8 +224,8 @@ typed Actor subclass: ClassBuilder
   /// Set whether instances of the class can be created via `new` / `new:`
   /// (ADR 0084, BT-2268).
   ///
-  /// File-defined classes infer this from the `new => self error:` pattern;
-  /// the builder path sets it explicitly. Leaving it unset (`nil`) lets the
+  /// The compiler sets it to `false` for an abstract class and for an actor in
+  /// a source file; the builder path sets it explicitly. Leaving it unset (`nil`) lets the
   /// runtime compute constructibility lazily, as it does for primitive classes.
   ///
   /// ## Examples

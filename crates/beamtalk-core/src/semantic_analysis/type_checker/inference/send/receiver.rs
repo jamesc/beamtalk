@@ -12,7 +12,7 @@
 //! receiver's instance-side method lookup, and a `Union`-typed receiver's
 //! per-member resolution.
 
-use crate::ast::{ConstructorSelectors, Expression, MessageSelector, WellKnownSelector};
+use crate::ast::{Expression, MessageSelector, WellKnownSelector};
 use crate::construct_descriptors::Construct;
 use crate::semantic_analysis::class_hierarchy::{ClassHierarchy, DeclaredType, MethodInfo};
 use crate::semantic_analysis::number_coercion::NumberResult;
@@ -2096,7 +2096,7 @@ impl TypeChecker {
     ///    result is its declared return type (`Self` is an instance of some
     ///    conformer, i.e. `P`; `Self class` is `P class`). A signature naming
     ///    one of the protocol's type parameters is unchecked (`Dynamic`).
-    /// 2. `new` / `basicNew` with no such requirement: an instance of some
+    /// 2. `new` with no such requirement: an instance of some
     ///    conformer, `P`.
     /// 3. The class-object protocol every class object answers
     ///    (`Metaclass` → `Class` → `Behaviour` → `Object`), as for a `Meta`
@@ -2167,7 +2167,7 @@ impl TypeChecker {
             };
         }
 
-        if ConstructorSelectors::PlainNew.contains(selector) {
+        if selector == "new" {
             return instance_ty;
         }
 
