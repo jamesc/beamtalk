@@ -569,3 +569,93 @@ fn compile_method_records_the_side_the_caller_named() {
         );
     }
 }
+
+/// The recorded text and the merged class for `method_source` as a new text of `one`.
+fn compile_one(standing: &str, method_source: &str, whole: Option<&str>) -> (String, String) {
+    let class = format!("Object subclass: Doc\n\n{standing}\n\n  /// Two.\n  two => 2\n");
+    let mut request = Map::from([
+        (atom("command"), atom("compile_method")),
+        (atom("class_source"), binary(&class)),
+        (atom("method_source"), binary(method_source)),
+        (atom("selector"), binary("one")),
+        (atom("is_class_method"), atom("false")),
+    ]);
+    if let Some(whole) = whole {
+        request.map.insert(atom("whole_method"), atom(whole));
+    }
+    let response = handle_request(&Term::from(request));
+    assert_eq!(
+        response_status(&response).as_deref(),
+        Some("ok"),
+        "{response:?}"
+    );
+    (
+        response_field_str(&response, "method_source").unwrap(),
+        response_field_str(&response, "merged_class_source").unwrap(),
+    )
+}
+
+#[test]
+fn compile_method_keeps_what_the_new_text_does_not_mention() {
+    let standing = "  /// One.\n  @expect unused\n  sealed one -> Integer => 1";
+    for (new, whole, recorded) in [
+        ("one => 3", None, "/// One.\n@expect unused\none => 3"),
+        (
+            "one => 3",
+            Some("false"),
+            "/// One.\n@expect unused\none => 3",
+        ),
+        ("one => 3", Some("true"), "one => 3"),
+        (
+            "/// New.\none => 3",
+            None,
+            "/// New.\n@expect unused\none => 3",
+        ),
+        (
+            "@expect dnu\none => 3",
+            None,
+            "/// One.\n@expect dnu\none => 3",
+        ),
+        // A bare body has no header to leave a type or a modifier out of.
+        (
+            "3",
+            None,
+            "/// One.\n@expect unused\nsealed one -> Integer => 3",
+        ),
+        (
+            "/// New.\n3",
+            None,
+            "/// New.\n@expect unused\nsealed one -> Integer => 3",
+        ),
+    ] {
+        let (source, merged) = compile_one(standing, new, whole);
+        assert_eq!(source, recorded, "{new:?} {whole:?}");
+        let indented = recorded.replace('\n', "\n  ");
+        assert!(
+            merged.contains(&format!("Doc\n\n  {indented}\n\n  /// Two.\n  two => 2")),
+            "{new:?} {whole:?}:\n{merged}"
+        );
+    }
+}
+
+#[test]
+fn complete_method_source_keeps_what_the_new_text_does_not_mention() {
+    let complete = |source: &str, whole: &str| {
+        let response = handle_request(&Term::from(Map::from([
+            (atom("command"), atom("complete_method_source")),
+            (atom("source"), binary(source)),
+            (atom("selector"), binary("one")),
+            (atom("standing"), binary("/// One.\none -> Integer => 1")),
+            (atom("whole_method"), atom(whole)),
+        ])));
+        response_field_str(&response, "source").unwrap_or_else(|| panic!("{response:?}"))
+    };
+    assert_eq!(complete("one => 3", "false"), "/// One.\none => 3");
+    assert_eq!(complete("one => 3", "true"), "one => 3");
+    assert_eq!(complete("3", "false"), "/// One.\none -> Integer => 3");
+    // Text that is complete stays byte for byte as written.
+    assert_eq!(
+        complete("/// New.\none =>  3", "false"),
+        "/// New.\none =>  3"
+    );
+}

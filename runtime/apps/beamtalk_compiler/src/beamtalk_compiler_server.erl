@@ -135,7 +135,7 @@ to avoid temp files on disk.
     {reshape_method_source, 4},
     {resolve_method_insertion, 3},
     {parse_errors, 2},
-    {complete_method_source, 3}
+    {complete_method_source, 4}
 ]).
 
 -ifdef(TEST).

@@ -175,13 +175,7 @@ fn class_prefix(method: &MethodDefinition) -> Document<'static> {
 ///
 /// Falls back to a pure whitespace shift ([`shift_method_indent`]) when the
 /// source does not re-parse cleanly — a malformed or partial body must still get
-/// *some* re-indent rather than be dropped. This fallback also covers a body
-/// carrying a leading `@expect` directive: `parse_method` does not consume a
-/// top-level `@expect` (it is attached by the class-body parser, not
-/// `parse_method_definition`), so such a body re-parses as `None` and is shifted
-/// rather than re-laid-out. A width-sensitive `@expect` method (rare — `@expect`
-/// is mostly on narrow test methods) could therefore still diverge from disk; the
-/// corpus round-trip test would catch it if any such method existed.
+/// *some* re-indent rather than be dropped.
 #[must_use]
 pub fn reindent_method_source(base_indent: &str, source: &str) -> String {
     let Some(method) = parse_clean_method(source) else {
@@ -231,13 +225,25 @@ pub fn reshape_method_source(replaced: &str, source: &str) -> Option<String> {
             source,
         )),
         (Some(_), None) => None,
-        (None, Some(method)) => Some(lay_out_method(
-            base_indent,
-            &method,
-            class_prefix(&method),
-            EmitLeadingComments::No,
-            source,
-        )),
+        (None, Some(mut method)) => {
+            // A `//` comment below the `@expect` of `replaced` is inside the text that is
+            // replaced, and not part of the method: it stays, above it.
+            let inside = parse_clean_method(replaced).map(|m| m.comments.leading);
+            let emit_leading = match inside {
+                Some(leading) if !leading.is_empty() => {
+                    method.comments.leading = leading;
+                    EmitLeadingComments::Yes
+                }
+                _ => EmitLeadingComments::No,
+            };
+            Some(lay_out_method(
+                base_indent,
+                &method,
+                class_prefix(&method),
+                emit_leading,
+                source,
+            ))
+        }
         (None, None) => Some(shift_method_indent(base_indent, source)),
     }
 }

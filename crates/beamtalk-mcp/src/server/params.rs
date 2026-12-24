@@ -377,7 +377,7 @@ pub struct DiagnosticSummaryParams {
 /// descriptions.
 macro_rules! method_body_rule {
     () => {
-        "For a unary selector, 'body' is the source on the right-hand side of '=>' (e.g. \"self.balance\"), or the whole method. A keyword or binary selector takes parameters that only the method header names, so 'body' must be the whole method, header included (e.g. \"withdraw: amount => self.balance := self.balance - amount\")."
+        "For a unary selector, 'body' is the source on the right-hand side of '=>' (e.g. \"self.balance\"), or the whole method. A keyword or binary selector takes parameters that only the method header names, so 'body' must be the whole method, header included (e.g. \"withdraw: amount => self.balance := self.balance - amount\"). The method keeps its `///` doc comment and its `@expect` when 'body' has none; put a `///` comment in 'body' to replace the old one."
     };
 }
 pub(crate) use method_body_rule;

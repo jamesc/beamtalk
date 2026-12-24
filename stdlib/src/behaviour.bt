@@ -537,6 +537,9 @@ abstract Object subclass: Behaviour
   /// directly with the body value so a quote char or multi-line body never has
   /// to be escaped back into source.
   ///
+  /// A `///` doc comment or an `@expect` that the method has now stays when
+  /// `aSource` has none; one in `aSource` replaces it.
+  ///
   /// The patch recompiles this class from the source the workspace holds for
   /// it, so it needs a class with stored source. A stdlib class is refused
   /// ("built-in methods are read-only in the workspace"), and a class with no

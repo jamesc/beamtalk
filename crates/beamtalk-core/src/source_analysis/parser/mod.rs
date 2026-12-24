@@ -295,7 +295,16 @@ pub fn parse_method(tokens: Vec<Token>) -> (Option<crate::ast::MethodDefinition>
     let header_expect = expect_on_header_line(&tokens);
     let mut parser = Parser::new(tokens);
     parser.input = ParserInput::Method;
-    let method = parser.parse_method_definition();
+    // An `@expect` above the header is part of the method, as in a class body.
+    let pending = parser.parse_pending_declaration_expect();
+    let method = parser.parse_method_definition().map(|mut method| {
+        pending.apply_to(
+            &mut method.expect,
+            &mut method.doc_comment,
+            &mut method.comments,
+        );
+        method
+    });
 
     // The method is an edit unit of a class body, where an `@expect` on the
     // `=>` line is a declaration-level directive in the wrong place. Outside a

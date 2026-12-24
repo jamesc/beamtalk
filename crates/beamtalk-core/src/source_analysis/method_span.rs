@@ -28,7 +28,7 @@
 //!
 //! The returned span covers:
 //! - **start**: the beginning of the line of the method's first **leading
-//!   comment** (its `///` doc comment, when present), including that line's
+//!   comment** (its `///` doc comment, when present) or its `@expect`, including that line's
 //!   indentation; or, when the method has no leading comment, the beginning of
 //!   the method's own line (including its indentation). The doc comment and
 //!   indentation are *included* so the span is the verbatim, full-line region a
@@ -224,8 +224,8 @@ pub(crate) fn resolve_in_module(
 /// any doc comment attached above it) from the resolved definition span.
 /// `resolve_span` is always the WIDER `StandaloneMethodDefinition::span`
 /// (anchored at the class-name token) for that case; for an ordinary class-body
-/// method there is no such outer wrapper, so `resolve_span` just equals
-/// `method.span`.
+/// method there is no such outer wrapper, so `resolve_span` is `method.span`,
+/// from the method's `@expect` on if it has one ([`span_from_expect`]).
 #[derive(Clone, Copy)]
 pub(crate) struct MatchedDefinition<'a> {
     /// The matched method's own AST node — its `selector`/`is_sealed`/
@@ -285,7 +285,7 @@ pub(crate) fn find_matching_definitions<'a>(
             if method.selector.matches(selector) {
                 matches.push(MatchedDefinition {
                     method,
-                    resolve_span: method.span,
+                    resolve_span: span_from_expect(method.expect.as_ref(), method.span),
                 });
             }
         }
@@ -319,9 +319,9 @@ pub(crate) fn find_matching_definitions<'a>(
 }
 
 /// Collects the instance/class method definitions in `class_def` matching
-/// the selector and side. `resolve_span` equals `method.span` here — an
-/// ordinary class-body method has no outer wrapper construct distinct from
-/// its own span (see `MatchedDefinition`'s doc for the standalone-extension
+/// the selector and side. `resolve_span` is `method.span` (and the `@expect`)
+/// here — an ordinary class-body method has no outer wrapper construct
+/// distinct from its own span (see `MatchedDefinition`'s doc for the standalone-extension
 /// case where that's NOT true).
 fn collect_matches<'a>(
     class_def: &'a ClassDefinition,
@@ -337,10 +337,16 @@ fn collect_matches<'a>(
         if method.selector.matches(selector) {
             out.push(MatchedDefinition {
                 method,
-                resolve_span: method.span,
+                resolve_span: span_from_expect(method.expect.as_ref(), method.span),
             });
         }
     }
+}
+
+/// The span of a method or field with the `@expect` that belongs to it, which its AST span
+/// leaves out: it stands above it, and the doc comment above that.
+pub(crate) fn span_from_expect<A, B>(expect: Option<&(A, B, Span)>, span: Span) -> Span {
+    expect.map_or(span, |(_, _, expect)| expect.merge(span))
 }
 
 /// Computes the definition span for a method (or a field declaration) whose AST
@@ -658,6 +664,28 @@ Protocol define: Greetable
         assert!(text.contains("value -> Integer =>"));
         // Verbatim full-line slice: round-trips exactly.
         assert_eq!(splice(ATOMIC, span, text), ATOMIC);
+    }
+
+    #[test]
+    fn an_expect_and_the_doc_comment_above_it_are_in_the_span() {
+        for header in ["one => 1", "class one => 1"] {
+            let method = format!("  /// One.\n  @expect unused\n  {header}\n");
+            let src =
+                format!("Object subclass: C\n  zero => 0\n\n  // Note.\n{method}\n  two => 2\n");
+            let side = if header.starts_with("class") {
+                MethodSide::Class
+            } else {
+                MethodSide::Instance
+            };
+            let span = resolve(&src, "C", "one", side).expect("one resolves");
+            assert_eq!(&src[span.as_range()], method);
+        }
+        let src = "Protocol define: P\n\n  /// One.\n  @expect unused\n  one => 1\n";
+        let span = resolve(src, "P", "one", MethodSide::Instance).expect("one resolves");
+        assert_eq!(
+            &src[span.as_range()],
+            "  /// One.\n  @expect unused\n  one => 1\n"
+        );
     }
 
     #[test]
