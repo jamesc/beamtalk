@@ -529,13 +529,13 @@ ops() ->
         %% The divider-grouped ("// === Name ===") method view.
         e(<<"browse-categories">>, beamtalk_repl_ops_browse, [<<"class">>], [], always, read),
         %% One of `class` / `module` is required (`module` addresses a standalone
-        %% native module with no backing class); `selector` narrows to a
-        %% `handle_call` clause. The one-of rule is enforced by the handler.
+        %% native module with no backing class); `selector` (with `side`, `instance`
+        %% unless given) asks for the code of one method. The one-of rule is enforced by the handler.
         e(
             <<"browse-native-source">>,
             beamtalk_repl_ops_browse,
             [],
-            [<<"class">>, <<"module">>, <<"selector">>],
+            [<<"class">>, <<"module">>, <<"selector">>, <<"side">>],
             always,
             read,
             <<"One of `class` / `module` is required.">>

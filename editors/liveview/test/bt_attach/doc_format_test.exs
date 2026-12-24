@@ -18,6 +18,18 @@ defmodule BtAttach.DocFormatTest do
     end
   end
 
+  test "a line that is an HTML comment is not shown, except in code" do
+    doc =
+      "Before.\n<!-- btskip: `agent` is not bound -->\n```beamtalk\nagent run\n<!-- kept -->\n```"
+
+    shown = html(doc)
+
+    assert shown =~ "Before."
+    refute shown =~ "btskip"
+    assert shown =~ "agent run"
+    assert shown =~ "kept"
+  end
+
   describe "empty input" do
     test "nil renders nothing" do
       assert DocFormat.to_html(nil) == nil

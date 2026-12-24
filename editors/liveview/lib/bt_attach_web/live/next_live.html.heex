@@ -56,7 +56,7 @@
         <.link
           :for={class <- @recent}
           patch={Paths.class(class)}
-          class={["item", match?(%{name: ^class}, @page) && "on"]}
+          class={["item", class == shown_class(assigns) && "on"]}
         >
           {class}
         </.link>
@@ -103,7 +103,7 @@
         <.link
           :for={row <- group.rows}
           patch={Paths.class(row.name)}
-          class={["item", match?(%{name: name} when name == row.name, @page) && "on"]}
+          class={["item", row.name == shown_class(assigns) && "on"]}
           style={"--d:#{row.depth}"}
         >
           {row.name}
@@ -163,7 +163,7 @@
 
         <%!-- ── Code: a class ─────────────────────────────────────────── --%>
         <section
-          :if={@view == :code and @page == nil and @uses == nil and @attached}
+          :if={@view == :code and @page == nil and @uses == nil and @erlang == nil and @attached}
           class="empty"
         >
           <h1>Code</h1>
@@ -207,6 +207,10 @@
               {if @page.origin == "stdlib",
                 do: "Standard library",
                 else: @page.package || "Dependency"}
+            </span>
+            <span :if={@page.erlang} class="mute">
+              In Erlang:
+              <.link patch={Paths.erlang(@page.name)} class="link mono">{@page.erlang}</.link>
             </span>
             <span :if={@role == :owner and @page.origin == "project"} class="end">
               <button
@@ -352,6 +356,26 @@
               do: "It has no methods of its own.",
               else: "No method matches."}
           </p>
+        </section>
+
+        <%!-- ── Code: the Erlang file behind a class ─────────────────── --%>
+        <section :if={@view == :code and @erlang}>
+          <nav class="crumbs" aria-label="The class">
+            <.link patch={Paths.class(@erlang.class)} class="link mono">{@erlang.class}</.link>
+            <span class="mute" aria-hidden="true">/</span>
+          </nav>
+          <h1 :if={@erlang.module} class="mono">{@erlang.module}</h1>
+          <p :if={@erlang.path} class="mute small mono path">{@erlang.path}</p>
+          <.trouble :if={@erlang.error}>{@erlang.error}</.trouble>
+          <p :if={@erlang.lines == nil and @erlang.error == nil} class="mute">
+            This module came without its source.
+          </p>
+          <.erlang
+            :if={@erlang.lines}
+            lines={@erlang.lines}
+            marked={@erlang.marked}
+            label={"Source of #{@erlang.module}"}
+          />
         </section>
 
         <%!-- ── Code: everything with one name ───────────────────────── --%>

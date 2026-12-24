@@ -87,6 +87,8 @@ defmodule BtAttachWeb.Router do
       live "/next", NextLive, :home
       live "/next/code/:class", NextLive, :class
       live "/next/code/:class/:side/:selector", NextLive, :method
+      live "/next/erlang/:class", NextLive, :erlang
+      live "/next/erlang/:class/:side/:selector", NextLive, :erlang
       live "/next/uses/:selector", NextLive, :uses
       live "/next/objects", NextLive, :objects
       live "/next/objects/*path", NextLive, :object

@@ -170,10 +170,12 @@ handle_term(<<"browse-native-source">>, Params, _Msg, _SessionPid) ->
                 ModuleName, beamtalk_repl_ops_browse_native:optional_selector(Params)
             );
         none ->
-            case validate_class(Params) of
-                {ok, ClassName} ->
+            case validate_class_optional_side(Params) of
+                {ok, {ClassName, ClassSide}} ->
                     beamtalk_repl_ops_browse_native:browse_native_source(
-                        ClassName, beamtalk_repl_ops_browse_native:optional_selector(Params)
+                        ClassName,
+                        ClassSide,
+                        beamtalk_repl_ops_browse_native:optional_selector(Params)
                     );
                 {error, Reason} ->
                     beamtalk_repl_ops_browse_support:arg_error(<<"browse-native-source">>, Reason)
@@ -499,15 +501,11 @@ browse_method_source(ClassName, ClassSide, Selector) ->
                 %% the old text the new version.
                 <<"version">> => Version,
                 %% True when this is a `self delegate` method (ADR 0056)
-                %% on a native-backed class — the real implementation lives in a
-                %% `handle_call` clause of the backing module, reachable via
-                %% `browse-native-source`. The signal is the compiler's own
-                %% `is_self_delegate` decision, made visible at runtime: the native
-                %% facade generates a `dispatch_<selector>` function ONLY for a
-                %% `self delegate` method (native_facade.rs), so its export is a
-                %% precise marker — no body-text heuristic.
+                %% on a native-backed class, on either side: the real
+                %% implementation is in the backing module, reachable via
+                %% `browse-native-source`.
                 <<"native_delegate">> => beamtalk_repl_ops_browse_native:is_native_delegate(
-                    ModName, ClassSide, Selector
+                    ClassName, ModName, ClassSide, Selector
                 ),
                 %% The method's `///` doc-comment and rendered
                 %% signature, carried alongside the editable source so the
@@ -781,7 +779,7 @@ browse_class_definition(ClassName) ->
                 <<"native">> => beamtalk_repl_ops_browse_native:meta_is_native(Meta),
                 <<"backing_module">> =>
                     beamtalk_repl_ops_browse_support:atom_or_null(
-                        beamtalk_class_registry:meta_backing_module(Meta)
+                        beamtalk_repl_ops_browse_native:native_module(Meta)
                     ),
                 %% Reflected class modifiers for the IDE's editor-header
                 %% modifier badges. The `definition` above also carries these as
@@ -1255,6 +1253,16 @@ validate_class_side(Params) ->
             end;
         {error, _} = Err ->
             Err
+    end.
+
+%% As `validate_class_side/1`, for the instance side when no `side` is given.
+-spec validate_class_optional_side(map()) ->
+    {ok, {atom(), boolean()}} | {error, binary()}.
+validate_class_optional_side(Params) ->
+    case {validate_class(Params), maps:is_key(<<"side">>, Params)} of
+        {{ok, ClassName}, false} -> {ok, {ClassName, false}};
+        {{ok, _}, true} -> validate_class_side(Params);
+        {{error, _} = Err, _} -> Err
     end.
 
 -spec validate_class_side_selector(map()) ->

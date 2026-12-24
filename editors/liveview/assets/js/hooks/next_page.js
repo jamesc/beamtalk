@@ -48,7 +48,7 @@ export const NextPage = {
 
     // Opening a method on the class already shown keeps the place, so the list the
     // reader clicked in does not jump away. Any other place starts at its top, or
-    // at the method its address names. Back and forward return to where the reader
+    // at the method or the Erlang function its address names. Back and forward return to where the reader
     // was: the page scrolls in an element of its own, which the browser does not
     // remember.
     this.at = location.href
@@ -87,7 +87,9 @@ function scroller() {
 
 function start() {
   const open = document.getElementById("open-method")
+  const line = document.getElementById("marked-line")
   if (open) open.closest(".sec").scrollIntoView({ block: "nearest" })
+  else if (line) line.scrollIntoView({ block: "center" })
   else scroller().scrollTo(0, 0)
 }
 
