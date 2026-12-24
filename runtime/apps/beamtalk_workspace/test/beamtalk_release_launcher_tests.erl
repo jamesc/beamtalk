@@ -466,8 +466,9 @@ collect_port(Port, Acc) ->
                 more ->
                     collect_port(Port, Out)
             end;
-        {Port, {exit_status, Status}} ->
-            error({erl_exited_without_answer, Status, Acc})
+        %% Not `exit_status`, which on Windows can come before the answer (BT-7118).
+        {Port, eof} ->
+            error({erl_ended_without_answer, Acc})
     after 30000 -> error({erl_timeout, Acc})
     end.
 
@@ -541,7 +542,7 @@ collect_port_ends_a_wait_for_a_key_test_() ->
                         ),
                         Port = open_port(
                             {spawn_executable, Sh},
-                            [{args, [Script]}, exit_status, stderr_to_stdout]
+                            [{args, [Script]}, eof, stderr_to_stdout]
                         ),
                         ?assertEqual("[a].", collect_port(Port, []))
                     end)
@@ -561,7 +562,7 @@ collect_port_survives_a_child_that_closed_stdin_test_() ->
                 {_, Ref} = spawn_monitor(fun() ->
                     Port = open_port(
                         {spawn_executable, Sh},
-                        [{args, ["-c", Script]}, exit_status, stderr_to_stdout]
+                        [{args, ["-c", Script]}, eof, stderr_to_stdout]
                     ),
                     exit({answered, collect_port(Port, [])})
                 end),
@@ -592,7 +593,7 @@ erl_dist_words(Erl, Dir, N, Text) ->
             "K <- [ssl_dist_opt, ssl_dist_optfile, proto_dist]], M]), halt().",
     Port = open_port(
         {spawn_executable, Erl},
-        [{args, ["-noshell", "-args_file", File, "-eval", Eval]}, exit_status, stderr_to_stdout]
+        [{args, ["-noshell", "-args_file", File, "-eval", Eval]}, eof, stderr_to_stdout]
     ),
     Out = collect_port(Port, []),
     {ok, Tokens, _} = erl_scan:string(Out),

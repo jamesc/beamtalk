@@ -184,6 +184,7 @@ name = "beamtalk-build"
 version = "0.10.0"
 dependencies = [
  "beamtalk-cerl-doc",
+ "tempfile",
 ]
 
 [[package]]

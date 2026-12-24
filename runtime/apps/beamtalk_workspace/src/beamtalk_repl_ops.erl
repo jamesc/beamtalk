@@ -29,7 +29,7 @@ layer into two halves:
   request from an op name and a flat params map, then calls `dispatch/4`.
 * `render/2` — the one rendering function for such a caller (display text for
   a term, a term list or an error).
-* `start_session/2`, `attach_session/2`, `session_bindings/1`,
+* `start_session/2`, `attach_session/2`, `session_bindings/1`, `session_bind/3`,
   `session_alive/1`, `session_count/0` — the one implementation of starting a
   session, attaching an owner to it, reading its live bindings and probing it
   (BT-5202), used by the WebSocket handler and by LiveView. A session is not an
@@ -122,6 +122,7 @@ dist-attached clients consume the live terms directly without any JSON step.
     start_session/2,
     attach_session/2,
     session_bindings/1,
+    session_bind/3,
     session_alive/1,
     session_count/0,
     with_warnings/2,
@@ -219,7 +220,7 @@ request(Op, Params, SessionPid, Grant) when
 %% distribution-attached client renders errors locally, with no remote call on
 %% the error path, so the workspace computes the text once, here, when it builds
 %% the reply. Every reply of `request/3,4`, `start_session/2` and
-%% `session_bindings/1` passes through this. Any other reply is returned as is.
+%% `session_bindings/1`, `session_bind/3` passes through this. Any other reply is returned as is.
 -spec with_formatted_text(Result) -> Result when Result :: term().
 with_formatted_text({error, #beamtalk_error{} = Err}) ->
     {error, put_formatted(Err)};
@@ -307,21 +308,66 @@ Inspector follows) asks here. Returns `{ok, #{atom() => term()}}` or
 """.
 -spec session_bindings(pid()) -> {ok, map()} | {error, #beamtalk_error{}}.
 session_bindings(SessionPid) when is_pid(SessionPid) ->
-    with_formatted_text(session_bindings_term(SessionPid)).
+    with_formatted_text(
+        ask_session(fun() ->
+            {ok, #{} = Bindings} = beamtalk_repl_shell:get_bindings(SessionPid),
+            {ok, Bindings}
+        end)
+    ).
 
--spec session_bindings_term(pid()) -> {ok, map()} | {error, #beamtalk_error{}}.
-session_bindings_term(SessionPid) ->
-    try beamtalk_repl_shell:get_bindings(SessionPid) of
-        {ok, Bindings} when is_map(Bindings) -> {ok, Bindings}
+-doc """
+Give a live term a name in a session, as `name := value` does there. The value is
+already known, so nothing is evaluated: the Inspector keeps an answer under a name
+without sending the message again, and names an actor that has none.
+
+Term-only, like `session_bindings/1`, and with the same errors; also `session_busy`
+while the session evaluates something, and `type_error` for text that is no name.
+""".
+-spec session_bind(pid(), binary(), term()) -> ok | {error, #beamtalk_error{}}.
+session_bind(SessionPid, Name, Value) when is_pid(SessionPid), is_binary(Name) ->
+    with_formatted_text(
+        case is_variable_name(Name) of
+            true ->
+                ask_session(fun() ->
+                    case beamtalk_repl_shell:bind(SessionPid, binary_to_atom(Name), Value) of
+                        ok -> ok;
+                        {error, busy} -> {error, session_busy_error()}
+                    end
+                end);
+            false ->
+                {error,
+                    beamtalk_repl_errors:make(
+                        type_error,
+                        'REPL',
+                        <<"Not a name: ", Name/binary>>,
+                        <<"A name starts with a lowercase letter; letters, digits and _ follow.">>
+                    )}
+        end
+    ).
+
+-spec is_variable_name(binary()) -> boolean().
+is_variable_name(Name) ->
+    byte_size(Name) =< 255 andalso
+        not lists:member(Name, [<<"self">>, <<"super">>, <<"nil">>, <<"true">>, <<"false">>]) andalso
+        re:run(Name, <<"\\A[a-z][A-Za-z0-9_]*\\z">>, [{capture, none}]) =:= match.
+
+-spec session_busy_error() -> #beamtalk_error{}.
+session_busy_error() ->
+    beamtalk_repl_errors:make(
+        session_busy,
+        'REPL',
+        <<"Session did not answer">>,
+        <<"The session is busy; try again.">>
+    ).
+
+%% `Ask`, with an exit of its call to the session's shell as an error.
+-spec ask_session(fun(() -> Reply)) -> Reply | {error, #beamtalk_error{}}.
+ask_session(Ask) ->
+    try
+        Ask()
     catch
         exit:{timeout, _} ->
-            {error,
-                beamtalk_repl_errors:make(
-                    session_busy,
-                    'REPL',
-                    <<"Session did not answer">>,
-                    <<"The session is busy; try again.">>
-                )};
+            {error, session_busy_error()};
         exit:{Reason, _} when Reason =:= noproc; Reason =:= normal; Reason =:= shutdown ->
             {error,
                 beamtalk_repl_errors:make(
@@ -331,7 +377,7 @@ session_bindings_term(SessionPid) ->
                     <<"The session has ended; start a new one.">>
                 )};
         exit:Reason ->
-            ?LOG_WARNING("Reading session bindings failed", #{
+            ?LOG_WARNING("Asking a session failed", #{
                 reason => Reason, domain => [beamtalk, runtime]
             }),
             {error,
@@ -339,7 +385,7 @@ session_bindings_term(SessionPid) ->
                     session_unavailable,
                     'REPL',
                     <<"Session unavailable">>,
-                    <<"The session could not be read; try again.">>
+                    <<"The session could not be asked; try again.">>
                 )}
     end.
 
@@ -389,6 +435,7 @@ byte-identical to what the WebSocket surfaces show.
   the WebSocket sends: `term_to_json/1`).
 * `render(values, Terms)` — `render(value, T)` for each term, in order, in one
   round-trip.
+* `render(classes, Terms)` — the name of the class of each term, in order.
 * `render(error, Reason)` — `{Structured, Message}`: the `#beamtalk_error{}` for
   any error reason (`beamtalk_repl_errors:ensure_structured_error/1`; a
   structured reason passes through) and the user-facing message text
@@ -399,11 +446,14 @@ Rendering never feeds back into `dispatch/4`: it is display only.
 -spec render
     (value, term()) -> term();
     (values, [term()]) -> [term()];
+    (classes, [term()]) -> [binary()];
     (error, term()) -> {#beamtalk_error{}, binary()}.
 render(value, Term) ->
     beamtalk_repl_json:term_to_json(Term);
 render(values, Terms) when is_list(Terms) ->
     [beamtalk_repl_json:term_to_json(T) || T <- Terms];
+render(classes, Terms) when is_list(Terms) ->
+    [atom_to_binary(beamtalk_primitive:class_of(T)) || T <- Terms];
 render(error, Reason) ->
     {
         beamtalk_repl_errors:ensure_structured_error(Reason),

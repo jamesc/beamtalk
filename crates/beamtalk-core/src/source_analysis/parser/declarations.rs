@@ -1138,13 +1138,11 @@ impl Parser {
     /// a hardcoded `col <= 2` would misidentify a body-level `@expect` there
     /// as declaration-level and silently truncate the body.
     ///
-    /// Unlike `is_at_method_definition()`, this is gated on `in_class_body`
-    /// alone (no `!self.in_class_body` fallback): declaration-level `@expect`
-    /// is only ever captured by `parse_class_body`'s `pending_expect` loop,
-    /// so outside a class body — e.g. a Tonel-style standalone `Class >>
-    /// selector => body` method, which has no such capture — an `@expect`
-    /// can only ever be the ordinary statement-level directive, never a
-    /// boundary, regardless of indentation.
+    /// Unlike `is_at_method_definition()`, this has no `!self.in_class_body`
+    /// fallback. Outside a class body an `@expect` is a declaration's only
+    /// above a `Class >> selector => body`, and
+    /// `is_at_standalone_method_definition` decides that; every other one is
+    /// the statement-level directive, whatever its indentation.
     pub(super) fn is_at_declaration_level_expect(&self) -> bool {
         (self.in_class_body || self.in_protocol_body)
             && self

@@ -1139,6 +1139,40 @@ fn declaration_level_expect_after_prior_method_attaches_to_next_method() {
     );
 }
 
+/// Only an `@expect` with its line to itself, indented no deeper than the method below it,
+/// belongs to that method. Any other is part of the body above, also as its last line.
+#[test]
+fn an_expect_in_a_body_stays_in_the_method_above() {
+    for line in [
+        "@expect type. self foo",
+        "@expect type \"why\". self foo",
+        "@expect type, unused. x := self foo",
+        "@expect type.\n  self foo",
+        // A line of its own, but indented as the body is.
+        "self foo\n  @expect type",
+    ] {
+        let source = format!("C >> one =>\n  {line}\n\n@expect unused\nC >> two => 2\n");
+        let module = parse_ok(&source);
+        let [one, two] = module.method_definitions.as_slice() else {
+            panic!("two methods in {source:?}");
+        };
+        assert_eq!(one.method.body.len(), 2, "{source:?}");
+        assert!(one.method.expect.is_none(), "{source:?}");
+        assert!(two.method.expect.is_some(), "{source:?}");
+
+        let source = format!("C >> one =>\n  {line}\nC >> two => 2\n");
+        let module = parse_ok(&source);
+        assert_eq!(module.method_definitions.len(), 2, "{source:?}");
+        assert_eq!(module.method_definitions[0].method.body.len(), 2);
+        assert!(module.method_definitions[1].method.expect.is_none());
+    }
+
+    // On the header's own line, where `fmt` puts a body that is only the directive.
+    let module = parse_ok("C >> one => @expect type\nC >> two => 2\n");
+    assert_eq!(module.method_definitions[0].method.body.len(), 1);
+    assert!(module.method_definitions[1].method.expect.is_none());
+}
+
 #[test]
 fn standalone_method_statement_level_expect_inside_body_still_works() {
     // Regression guard for `is_at_declaration_level_expect`'s boundary check:
