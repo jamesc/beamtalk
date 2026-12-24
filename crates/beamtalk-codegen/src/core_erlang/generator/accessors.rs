@@ -321,8 +321,10 @@ impl CoreErlangGenerator {
     /// Gives REPL expression codegen the class hierarchy a `Pattern::Type` arm
     /// is lowered against, so `n :: Number` at the top level lowers to the same
     /// subclass-aware `isKindOf:` test as in a compiled method instead of an
-    /// exact class-tag test that an `Integer` never satisfies (BT-6213). Only
-    /// type-pattern lowering reads it ([`Self::pattern_class_hierarchy`]).
+    /// exact class-tag test that an `Integer` never satisfies (BT-6213). A send
+    /// of an inherited class method to a class literal reads it too, for the
+    /// class that defines the method (BT-6690); both through
+    /// [`Self::pattern_class_hierarchy`].
     pub fn set_pattern_class_hierarchy(
         &mut self,
         hierarchy: &beamtalk_core::semantic_analysis::class_hierarchy::ClassHierarchy,
@@ -330,7 +332,7 @@ impl CoreErlangGenerator {
         self.repl_pattern_hierarchy = Some(hierarchy.clone());
     }
 
-    /// The hierarchy type-pattern lowering consults: module codegen's
+    /// The hierarchy type-pattern lowering and inherited class sends consult: module codegen's
     /// `class_hierarchy`, else the REPL's.
     pub(in crate::core_erlang) fn pattern_class_hierarchy(
         &self,

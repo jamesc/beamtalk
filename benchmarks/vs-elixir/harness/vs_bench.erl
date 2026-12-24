@@ -670,7 +670,7 @@ compiles_to("3c") -> "guarded direct call, as 3a: open class (ADR 0142, BT-4301)
 compiles_to("3d") ->
     "send(C, 'double:', [21]) -> class_send: runs in the caller (ADR 0142, BT-4300)";
 compiles_to("3e") ->
-    "class_send of the class name: inherited method resolved by the owner memo, runs in the caller (BT-4300)";
+    "guarded direct call, as 3a: the defining class's function under the receiving class's static call key (BT-6690)";
 compiles_to("3k") ->
     "folded constant: one persistent_term:get of the class's static call key, its {constant_value, 1, Mod, Fun, Tag} key matched in the map, then the literal 1 in place (BT-4363)";
 compiles_to("3l") ->

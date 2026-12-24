@@ -508,3 +508,100 @@ fn qualified_spawn_on_known_non_spawnable_class_keeps_its_named_module() {
         "a package-qualified spawn keeps its named module. Got:\n{code}"
     );
 }
+
+// --- inherited class methods (BT-6690) ------------------------------------
+
+/// `Lexer`, an open subclass of `superclass` with no class method of its own.
+fn lexer(superclass: &str) -> ClassInfo {
+    ClassInfo {
+        package: Some("json".into()),
+        ..ClassInfo::test("Lexer", Some(superclass))
+    }
+}
+
+/// Compiles a `Caller` whose method body is `send` against `ambient`.
+fn caller_sending(send: &str, ambient: Vec<ClassInfo>) -> String {
+    let source = format!("Object subclass: Caller\n  useIt -> Object =>\n    {send}\n");
+    let tokens = beamtalk_core::source_analysis::lex_with_eof(&source);
+    let (module, _) = beamtalk_core::source_analysis::parse(tokens);
+    generate_module(
+        &module,
+        CodegenOptions::new("bt@app@caller").with_class_hierarchy(ambient),
+    )
+    .expect("codegen should succeed")
+}
+
+#[test]
+fn inherited_class_method_send_calls_the_definer_keyed_by_the_receiver() {
+    let code = caller_sending(
+        "Lexer parse: 1",
+        vec![sealed_parser(Some("json")), lexer("Parser")],
+    );
+    assert!(
+        code.contains(DIRECT_PARSE),
+        "an inherited class method should direct-call its definer. Got:\n{code}"
+    );
+    assert!(
+        code.contains("'Lexer class static calls'")
+            && code.contains("'class_parse:', 'Lexer class'}"),
+        "the guard must be the receiving class's, not the definer's. Got:\n{code}"
+    );
+    assert!(
+        code.contains("'class_send'('Lexer', 'parse:'"),
+        "the fallback is the dynamic send to the receiving class. Got:\n{code}"
+    );
+}
+
+#[test]
+fn inherited_class_method_send_with_a_shadowed_name_stays_a_class_send() {
+    let shadowed_definer = vec![
+        sealed_parser(Some("json")),
+        sealed_parser(Some("xml")),
+        lexer("Parser"),
+    ];
+    let shadowed_receiver = vec![
+        sealed_parser(Some("json")),
+        lexer("Parser"),
+        ClassInfo {
+            package: Some("xml".into()),
+            ..lexer("Parser")
+        },
+    ];
+    for ambient in [shadowed_definer, shadowed_receiver] {
+        let code = caller_sending("Lexer parse: 1", ambient);
+        assert!(
+            !code.contains(DIRECT_PARSE) && code.contains(CLASS_SEND),
+            "neither name may pin a module when shadowed. Got:\n{code}"
+        );
+    }
+}
+
+#[test]
+fn class_send_below_an_unknown_superclass_stays_a_class_send() {
+    // `Missing` could define or override the selector.
+    let code = caller_sending(
+        "Lexer parse: 1",
+        vec![sealed_parser(Some("json")), lexer("Missing")],
+    );
+    assert!(
+        !code.contains(DIRECT_PARSE) && code.contains(CLASS_SEND),
+        "an incomplete chain names no definer. Got:\n{code}"
+    );
+}
+
+#[test]
+fn class_methods_the_runtime_answers_itself_stay_class_sends_when_inherited() {
+    for (superclass, send, function) in [
+        ("Supervisor", "Lexer supervise", "class_supervise"),
+        ("DynamicSupervisor", "Lexer supervise", "class_supervise"),
+        ("Actor", "Lexer spawnAs: #a", "class_spawnAs:"),
+        ("TestCase", "Lexer runAll", "class_runAll"),
+        ("TestCase", "Lexer run: #testA", "class_run:"),
+    ] {
+        let code = caller_sending(send, vec![lexer(superclass)]);
+        assert!(
+            !code.contains(&format!("'{function}'")),
+            "`{send}` inherited from {superclass} must not call the body. Got:\n{code}"
+        );
+    }
+}

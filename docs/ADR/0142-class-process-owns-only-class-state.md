@@ -20,6 +20,7 @@ Implemented (2026-10-30); accepted 2026-10-29. Epic BT-4297.
 > - **Class-literal signal sends (BT-4270).** BT-4115's unguarded caller-side raise for `Error signal: m` was the last unguarded class-side verdict. It now sits behind a static call key of its own, `{caller_safe_raise, Primitive, DefiningModule, Fun, ReceiverTag}`, installed by `static_call_target/4` under the same conditions as a direct-call key (extended to an inherited owner without a runtime fun) plus the defining module's metadata mapping the selector to that primitive, and erased by the same writers. Row 8b stays at about 89 reductions (86 before), where the plain dynamic path cost 155 (`results/bench-bt4270.md`).
 > - **Constant class methods (BT-4363, BT-4504).** A class-literal send of a class-side method whose whole body is one scalar literal (`Errors protocolError` with `class protocolError => 1`; since BT-4504 also a float, string, symbol, character, `nil`, `true` or `false`, carried as the term it compiles to and certified with `=:=`) answers the literal in place behind a static call key of its own, `{constant_value, Value, Module, Fun, ReceiverTag}`. `static_call_target/4` installs it under the same conditions as a direct-call key, plus the class's published metadata row mapping the selector to that value (`constant_class_methods`, generated from the method source and published on registration and reload, not read from the module, whose old code is still current during a reload's `-on_load`); the same writers erase it, as does a change to that row, so an extension, a runtime fun, `removeSelector:` or a reload that changes the body is honoured. Sealing plays no part. The send costs 1 reduction instead of 3 for the guarded direct call.
 > - **Resolved (BT-4307)**: an ancestor's class-side extension counts as that ancestor's method on every class-side path; the owner memo declines when one answers first, so the class process runs it.
+> - **Inherited class methods (BT-6690, amended 2026-12-24).** A literal send of an inherited class method no longer stays on the dynamic path (§2). It is a guarded direct call of the defining class's function under the receiving class's static call key, `{DefiningModule, Fun, ReceiverTag}`. The runtime needed no change: BT-4270 already made `static_call_target/4` accept an inherited owner and made an ancestor's write erase its descendants' keys. A call site whose selector a nearer class has since defined finds no key and takes `class_send`, until its own class is compiled again. Methods inherited from `Actor`, `Supervisor`, `DynamicSupervisor` and `TestCase` stay dynamic, because the runtime answers some of them without running the body (`supervise`, `spawnAs:`, `runAll`). Row 3e went from 22 reductions to 3 (`results/bench-bt6690.md`).
 > - **Explicit own-class sends (BT-4317, amended 2026-11-04)**: see the amendment at the end of §2.
 
 ## Context
@@ -195,7 +196,8 @@ end
 - An **inherited** class method sent to a literal receiver goes through the
   dynamic path, which itself now runs in the caller through the memo. No call
   site names a superclass module, so nothing goes stale when the hierarchy
-  changes.
+  changes. (Amended by BT-6690: it is a guarded direct call too, see the
+  implemented note.)
 - **When the flag is erased.**
   - Today it is erased only when an extension is registered or removed
     (`beamtalk_extensions:register`/`remove`), or when an ADR 0084 runtime
