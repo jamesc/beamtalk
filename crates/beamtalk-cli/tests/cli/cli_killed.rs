@@ -222,7 +222,8 @@ fn a_node_whose_start_was_killed_can_be_stopped_bt_6908() {
     let home = tempfile::tempdir().expect("home");
     let name = format!("bt6908_{}", std::process::id());
     let pid_file = home.path().join("workspaces").join(&name).join("pid");
-    let mut create = Started::with(dir, &["workspace", "create", &name], |cmd| {
+    let args = ["workspace", "create", &name, "--background"];
+    let mut create = Started::with(dir, &args, |cmd| {
         cmd.env("BEAMTALK_HOME", home.path());
     });
     let node = create.wait_for("the node did not start", || {
