@@ -354,6 +354,37 @@ defmodule BtAttachWeb.WorkspaceGitRevertRefreshTest do
       assert eventually(fn -> render(view) =~ "unflushed" end)
     end
 
+    test "a save's own push keeps its message and warnings, though the text comes back formatted",
+         %{conn: conn} do
+      {:ok, view, _html} = live(owner_conn(conn), "/")
+      open_increment_tab(view)
+
+      # The workspace answers `answered` for the method when the push is read.
+      save_and_push = fn answered ->
+        StubWorkspaceClient.put_save_warnings(["Unused variable `n`"])
+
+        render_hook(view, "save_method", %{
+          "tab" => "method:Counter:instance:increment",
+          "class" => "Counter",
+          "selector" => "increment",
+          "source" => "increment =>\n    n := 1\n    self.value"
+        })
+
+        StubWorkspaceClient.update_compiled_source("Counter", "increment", answered)
+        send(view.pid, :do_source_refresh)
+        render(view)
+      end
+
+      html = save_and_push.("increment =>\n  n := 1\n  self.value")
+      assert html =~ "Saved increment on Counter"
+      assert html =~ "Warning: Unused variable `n`"
+
+      # Someone else's change came in with it.
+      html = save_and_push.("increment =>\n  n := 2\n  self.value")
+      refute html =~ "Saved increment on Counter"
+      refute html =~ "Unused variable"
+    end
+
     test "a ClassRemoved push is handled without crashing the LiveView", %{conn: conn} do
       {:ok, view, _html} = live(owner_conn(conn), "/")
 
