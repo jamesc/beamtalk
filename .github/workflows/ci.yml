@@ -5,7 +5,7 @@ name: CI
 
 # docs/learning/** is put back after '!docs/**' (a later pattern overrides an
 # earlier one): its fixtures and chapters feed the MCP example corpus that
-# `just build` generates (build-corpus, BT-4614) and test-integration-a's
+# `just build` generates (build-corpus, BT-4614) and test-integration-b's
 # test-learn step (BT-3927), so a learning-guide-only change must still run
 # CI. docs/beamtalk-language-features.md is put back too: its code blocks also
 # feed the corpus (BT-4554). build-corpus's docs_corpus_sources_trigger_full_ci
@@ -138,12 +138,12 @@ jobs:
       # The core-diff snapshot pipelines changed: `by-path`'s core-diff-modes runs on a PR.
       core_diff_modes: ${{ steps.filter.outputs.core_diff_modes }}
       # docs/learning/, a published reference page or the doctest pipeline
-      # changed: test-integration-a runs its test-learn step.
+      # changed: test-integration-b runs its test-learn step.
       learn: ${{ steps.filter.outputs.learn }}
       # runtime/ changed: test-beam runs its Dialyzer step.
       runtime: ${{ steps.filter.outputs.runtime }}
       # Rust/Cargo sources, the recipes or workflows that build them changed:
-      # check-release-build runs.
+      # check-release-build runs, outside a pull request.
       rust: ${{ steps.filter.outputs.rust }}
       # beamtalk-exec (or the manifests it builds from) changed: `lint`
       # cross-checks it for Windows (BT-5057).
@@ -657,9 +657,11 @@ jobs:
   # dev-dependency feature unification, e.g. via `--all-targets`).
   # Runs only when Rust/Cargo sources or the recipes/workflows that build them
   # change (the `rust` output of `changes`); always on main.
+  # Not on a pull request (2026-12-24): in two weeks and 1,970 runs it was never the only red
+  # job, and it took 2.4 minutes of each. A push to main runs it, and `just ci` does locally.
   check-release-build:
     needs: changes
-    if: needs.changes.outputs.rust == 'true'
+    if: github.event_name != 'pull_request' && needs.changes.outputs.rust == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
@@ -777,8 +779,9 @@ jobs:
   # test-parity and test-learn into it to save two queued builds); once the Rust
   # job is split that would be the longest job on a PR. The two halves are
   # balanced by measured suite time (see testing-strategy.md):
-  #   integration-a: REPL protocol, learning guide
-  #   integration-b: MCP, workspace integration, parity
+  #   integration-a: REPL protocol
+  #   integration-b: MCP, workspace integration, parity, learning guide, stdlib examples; on a
+  #                  pull request the generated -spec attributes too
   # Every suite runs even when an earlier one failed (`!cancelled()`), so one red suite
   # never hides another's verdict. Both jobs carry the same gate and the same failure dump.
   #
@@ -815,17 +818,6 @@ jobs:
         if: ${{ !cancelled() }}
         run: just run-test-repl-protocol
 
-      - name: Test learning guide and reference pages (docs/)
-        if: ${{ !cancelled() && needs.changes.outputs.learn == 'true' }}
-        run: just run-test-learn
-
-      # Stdlib `///` examples (BT-6176): every ```beamtalk block with a `// =>` line in
-      # stdlib/src runs in a session of its own; same gate as the learning guide, since
-      # both run against the compiler, the runtime and the stdlib.
-      - name: Test stdlib doc-comment examples (stdlib/src)
-        if: ${{ !cancelled() && needs.changes.outputs.learn == 'true' }}
-        run: just run-test-stdlib-docs
-
       # On any failure, surface epmd state + the most recent workspace startup
       # logs. The recurring "REPL did not report port" flake (BT-1599 and its
       # 2026-06 recurrence) means a workspace BEAM node booted but never became
@@ -839,7 +831,7 @@ jobs:
     needs: [changes, build]
     if: needs.changes.outputs.code == 'true'
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 16
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -875,6 +867,17 @@ jobs:
         if: ${{ !cancelled() && github.event_name == 'pull_request' }}
         run: just run-dialyzer-specs
 
+      - name: Test learning guide and reference pages (docs/)
+        if: ${{ !cancelled() && needs.changes.outputs.learn == 'true' }}
+        run: just run-test-learn
+
+      # Stdlib `///` examples (BT-6176): every ```beamtalk block with a `// =>` line in
+      # stdlib/src runs in a session of its own; same gate as the learning guide, since
+      # both run against the compiler, the runtime and the stdlib.
+      - name: Test stdlib doc-comment examples (stdlib/src)
+        if: ${{ !cancelled() && needs.changes.outputs.learn == 'true' }}
+        run: just run-test-stdlib-docs
+
       # On any failure, surface epmd state + the most recent workspace startup
       # logs. The recurring "REPL did not report port" flake (BT-1599 and its
       # 2026-06 recurrence) means a workspace BEAM node booted but never became
@@ -890,7 +893,7 @@ jobs:
   # BT-4119) need a full environment, and beamtalk-uat's J5 and J1/J2 assert
   # most of what they do against the published bundle. They are no longer
   # per-PR jobs and not required checks: `full-env.yml` runs them on a push to
-  # main, in the nightly and on a PR that carries `ci:uat`.
+  # main and in the nightly (`test-install` has its own per-platform runs there), never on a PR.
 
   # ─── Single required check (BT-5086) ───────────────────────────────────
   # Branch protection should require this one job. `if: always()` makes it run
