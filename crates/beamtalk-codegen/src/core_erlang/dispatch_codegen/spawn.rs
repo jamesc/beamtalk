@@ -411,10 +411,7 @@ impl CoreErlangGenerator {
         }
         registry
             .module_for_class(&self.own_package_id(), class_name)
-            .is_none_or(|module| {
-                module.as_str().rsplit('@').next()
-                    != Some(beamtalk_core::ast::to_module_name(class_name).as_str())
-            })
+            .is_none_or(|module| !is_usual_module(module.as_str(), class_name))
     }
 
     /// See [`Self::spawn_module_resolved_at_runtime`] for when the module is
@@ -568,5 +565,39 @@ impl CoreErlangGenerator {
             args_doc,
             ")"
         ])
+    }
+}
+
+/// Whether `module` ends as the module of a file of `class_name` does:
+/// `bt@pkg@rn_x` for `RnX`, or `bt@pkg@scheme@env` for a `SchemeEnv` in
+/// `scheme/env.bt`.
+fn is_usual_module(module: &str, class_name: &str) -> bool {
+    let name = beamtalk_core::ast::to_module_name(class_name);
+    let mut tail = String::new();
+    for segment in module.rsplit('@') {
+        tail = if tail.is_empty() {
+            segment.to_string()
+        } else {
+            format!("{segment}_{tail}")
+        };
+        if tail == name {
+            return true;
+        }
+    }
+    false
+}
+
+#[cfg(test)]
+mod tests {
+    use super::is_usual_module;
+
+    #[test]
+    fn usual_module_is_named_after_the_class() {
+        assert!(is_usual_module("bt@rn_x", "RnX"));
+        assert!(is_usual_module("bt@pkg@sub@rn_x", "RnX"));
+        assert!(is_usual_module("bt@sicp@scheme@env", "SchemeEnv"));
+        assert!(!is_usual_module("bt@rn_x__2", "RnX"));
+        assert!(!is_usual_module("bt@rn_x", "RnY"));
+        assert!(!is_usual_module("bt@rn_x", "X"));
     }
 }

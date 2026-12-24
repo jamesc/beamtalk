@@ -605,3 +605,68 @@ fn class_methods_the_runtime_answers_itself_stay_class_sends_when_inherited() {
         );
     }
 }
+
+// --- a class that is not in the module its name gives (BT-6614) -----------
+
+/// The spawn of `RnX` in a unit whose index holds `entries`.
+fn rn_x_spawn(entries: &[(&str, &str)]) -> String {
+    let mut generator = CoreErlangGenerator::new("bt@main");
+    generator.set_class_module_index(
+        entries
+            .iter()
+            .map(|(class, module)| ((*class).to_string(), (*module).to_string()))
+            .collect(),
+    );
+    let receiver = Expression::ClassReference {
+        name: Identifier::new("RnX", Span::new(0, 3)),
+        package: None,
+        span: Span::new(0, 3),
+    };
+    generator
+        .generate_message_send(&receiver, &MessageSelector::Unary("spawn".into()), &[])
+        .expect("codegen should succeed")
+        .to_pretty_string()
+}
+
+#[test]
+fn spawn_pins_only_the_usual_module_of_a_known_class() {
+    let usual = rn_x_spawn(&[("RnX", "bt@rn_x")]);
+    assert!(usual.contains("call 'bt@rn_x':'spawn'("), "Got:\n{usual}");
+
+    // `bt@rn_x` may be the module of another class, a renamed one.
+    for entries in [
+        &[("RnY", "bt@rn_x")][..],
+        &[("RnY", "bt@rn_x"), ("RnX", "bt@rn_x__2")],
+        &[("RnX", "bt@other")],
+    ] {
+        let looked_up = rn_x_spawn(entries);
+        assert!(
+            looked_up.contains(&format!("{RUNTIME_MODULE_LOOKUP}'RnX', 'spawn', 'actor')")),
+            "{entries:?} must look the module up. Got:\n{looked_up}"
+        );
+    }
+}
+
+/// `RnY` compiled into the module it had as `RnX`: everything the class says
+/// about itself goes to that module, the `initialize` of a new actor too.
+#[test]
+fn renamed_class_calls_its_own_module() {
+    let source = "Actor subclass: RnY\n  state: n = 0\n  initialize => self.n := 1\n  \
+                  class make => RnY spawn\n";
+    let (module, diagnostics) =
+        beamtalk_core::source_analysis::parse(beamtalk_core::source_analysis::lex_with_eof(source));
+    assert!(diagnostics.is_empty(), "{diagnostics:?}");
+    for entries in [vec![], vec![("RnX", "bt@rn_x")]] {
+        let index = entries
+            .into_iter()
+            .map(|(class, module): (&str, &str)| (class.to_string(), module.to_string()))
+            .collect();
+        let code = generate_module(
+            &module,
+            CodegenOptions::new("bt@rn_x").with_class_module_index(index),
+        )
+        .expect("codegen should succeed");
+        assert!(!code.contains("'bt@rn_y'"), "Got:\n{code}");
+        assert!(code.contains("call 'bt@rn_x':'spawn'("), "Got:\n{code}");
+    }
+}

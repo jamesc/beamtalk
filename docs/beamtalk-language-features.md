@@ -8044,6 +8044,21 @@ another session loads under that name while the rename waits is refused
 rather than overwritten (BT-5829). Reverting a `rename-class` entry likewise
 refuses when a class already has the name it would restore.
 
+**The old name is free after a rename.** A new class under it shares no code with the renamed
+one: load a file that defines `Counter` after `Counter renameTo: #Accumulator`, and there are
+two classes, each with its own methods, actors and unsaved edits. This is so in either order,
+after a flush and after a restart. Two things made before the rename still go by the old name:
+
+- a value (an instance of a `Value` class) holds the name of its class, so it does not
+  understand the renamed class's messages, and once there is a new `Counter` it is one;
+- an actor goes on running, belongs to the renamed class and is removed and updated with it,
+  but a reference to it from before the rename answers the old name to `class`.
+
+**A class that its file no longer defines stays.** When you change `Counter` to `Tally` in
+`counter.bt` and load the file, `Tally` is new and `Counter` is still there, unchanged. The load
+warns: `Counter is no longer defined in src/counter.bt; it stays in this workspace until you
+remove it (Counter removeFromSystem)`. To keep the actors, use `renameTo:` instead.
+
 `renameSelector:to:` renames the definition and every `self`/`super` send it
 can prove reaches it, or nothing. When one of those sends cannot be rewritten
 the rename is refused before anything changes, rather than leaving that send
