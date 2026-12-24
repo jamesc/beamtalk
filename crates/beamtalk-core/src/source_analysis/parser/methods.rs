@@ -745,6 +745,7 @@ impl Parser {
     /// error: package-qualified extension methods were removed (ADR 0152).
     pub(super) fn parse_standalone_method_definition(&mut self) -> StandaloneMethodDefinition {
         let start = self.current_token().span();
+        let pending = self.parse_pending_declaration_expect();
 
         // Collect leading comments from the class-name token's leading trivia.
         // parse_identifier() advances past the class name without reading trivia,
@@ -863,6 +864,14 @@ impl Parser {
         // internally-computed `leading_blank_line` describes a different gap
         // that nothing renders).
         method.comments.leading_blank_line = leading_blank_line;
+
+        if pending.expect.is_some() {
+            pending.apply_to(
+                &mut method.expect,
+                &mut method.doc_comment,
+                &mut method.comments,
+            );
+        }
 
         let span = start.merge(method.span);
 

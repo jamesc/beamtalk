@@ -12,9 +12,9 @@
 //! type alias / protocol / native declarations in `protocols.rs`.
 
 use crate::ast::{
-    ClassDefinition, ClassModifiers, CommentAttachment, DeclaredKeyword, ExpectCategory,
-    Expression, Identifier, Literal, MethodDefinition, ProtocolUse, ShapeVersionDeclaration,
-    SlotKind, StateDeclaration, TypeAnnotation, TypeParamDecl,
+    ClassDefinition, ClassModifiers, Comment, CommentAttachment, CommentKind, DeclaredKeyword,
+    ExpectCategory, Expression, Identifier, Literal, MethodDefinition, ProtocolUse,
+    ShapeVersionDeclaration, SlotKind, StateDeclaration, TypeAnnotation, TypeParamDecl,
 };
 use crate::source_analysis::{Span, TokenKind};
 use ecow::EcoString;
@@ -125,10 +125,10 @@ impl PendingDeclarationExpect {
     /// Applies this pending `@expect`/doc comment/leading comments onto the
     /// declaration that follows it in source. `expect` always overwrites (a
     /// declaration can't already carry one — nothing sets it before this
-    /// call); `doc_comment`/`comments` only fill in if the declaration's own
-    /// token had none of its own (both would otherwise be left dangling on the
-    /// `@expect` token's leading trivia — see
-    /// `Parser::parse_pending_declaration_expect`).
+    /// call); `doc_comment` only fills in if the declaration's own token had
+    /// none, and the leading comments go before the declaration's own (both
+    /// would otherwise be left dangling on the `@expect` token's leading trivia
+    /// — see `Parser::parse_pending_declaration_expect`).
     pub(super) fn apply_to(
         self,
         expect: &mut Option<(Vec<ExpectCategory>, Option<EcoString>, Span)>,
@@ -143,9 +143,7 @@ impl PendingDeclarationExpect {
             *doc_comment = self.doc_comment;
         }
         // Decide `leading_blank_line` explicitly, independently of
-        // whether `leading`/`trailing` get replaced below, rather than
-        // piggybacking on the `comments.is_empty()` check below (which only
-        // ever looks at `leading`/`trailing`). When an `@expect` was
+        // what is in `leading` below. When an `@expect` was
         // actually present, it — and anything directly above it — is the
         // true start of this declaration's leading trivia, so the
         // blank-line-before-`@expect` signal always wins over the
@@ -163,6 +161,8 @@ impl PendingDeclarationExpect {
         let expect_leading_blank_line = self.comments.leading_blank_line;
         if comments.is_empty() {
             *comments = self.comments;
+        } else {
+            comments.leading.splice(0..0, self.comments.leading);
         }
         if had_expect {
             comments.leading_blank_line = expect_leading_blank_line;
@@ -730,8 +730,16 @@ impl Parser {
         // a fallback plain comment by `collect_comment_attachment`'s own
         // `unattached_doc_comment_indices` check.
         let doc_comment = self.collect_doc_comment();
-        let comments = self.collect_comment_attachment();
+        let mut comments = self.collect_comment_attachment();
         let expect = Some(self.parse_declaration_expect());
+        // A comment at the end of the `@expect` line has no place of its own. A `///`
+        // there documents nothing (BT-5183), and would above the declaration.
+        comments
+            .leading
+            .extend(self.collect_trailing_comment().map(|comment| Comment {
+                kind: CommentKind::Line,
+                ..comment
+            }));
         PendingDeclarationExpect {
             expect,
             doc_comment,

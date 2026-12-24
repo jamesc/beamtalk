@@ -1070,6 +1070,10 @@ String exactly as the caller supplied it. The accepted forms are:
     supply parameter names for a keyword/binary selector, so for those a full
     definition is required (a bare body would fail to compile).
 
+A definition without a `///' comment or an `@expect' keeps those that the method has now,
+in the running class and in the file. `{whole, Source}' (`compile_method/7') deletes them
+(BT-7103).
+
 Either way the synthesized `>>' expression (`ClassName >> definition') is
 recompiled to recover the canonical MethodInfo.
 
@@ -1102,7 +1106,7 @@ recompile the class with the prior class-side body. Otherwise equivalent to
 -spec compile_method(
     binary(),
     atom() | binary(),
-    binary(),
+    beamtalk_repl_loader_methods:method_text(),
     durable | ephemeral,
     binary(),
     human | agent,
@@ -1222,7 +1226,13 @@ remove_class(ClassNameBin) ->
     end.
 
 -spec do_compile_method(
-    binary(), binary(), binary(), durable | ephemeral, binary(), human | agent, instance | class
+    binary(),
+    binary(),
+    beamtalk_repl_loader_methods:method_text(),
+    durable | ephemeral,
+    binary(),
+    human | agent,
+    instance | class
 ) ->
     {ok, binary()} | {error, term()}.
 do_compile_method(ClassNameBin, SelectorBin, Source, Intent, Author, AuthorKind, Side) ->
