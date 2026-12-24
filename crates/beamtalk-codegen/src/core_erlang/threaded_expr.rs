@@ -321,7 +321,10 @@ impl CoreErlangGenerator {
     /// site is a closed expression and drops the locals it writes. So
     /// `lower_root_statement_with_producer` registers this site for the
     /// statement ([`Self::with_added_producer_site`]) and checks it.
-    pub(super) fn construct_statement_site(&self, stmt: &Expression) -> Option<(Span, Vec<String>)> {
+    pub(super) fn construct_statement_site(
+        &self,
+        stmt: &Expression,
+    ) -> Option<(Span, Vec<String>)> {
         if self.is_repl_mode() {
             return None;
         }

@@ -715,9 +715,8 @@ impl CoreErlangGenerator {
         }
         let Some((var_name, value)) = assign else {
             let own_site = self.construct_statement_site(expr).map(|(span, _)| span);
-            let tv = self.with_added_producer_site(own_site, |this| {
-                this.threaded_expression(expr, frame)
-            })?;
+            let tv = self
+                .with_added_producer_site(own_site, |this| this.threaded_expression(expr, frame))?;
             stmts.extend(tv.prelude);
             // A pure value is the caller's to read or to drop (BT-6666).
             if tv.value.is_pure() {
