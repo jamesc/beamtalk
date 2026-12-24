@@ -14,15 +14,6 @@ use super::*;
 /// (ADR 0156): `element(2, get('$bt_actor_state'))`.
 const CELL: &str = "call 'erlang':'element'(2, call 'erlang':'get'('$bt_actor_state'))";
 
-/// Renders `text` exactly as [`beamtalk_cerl_doc::leaf::binary_lit`] would
-/// inline it into generated Core Erlang (`#{#<byte>(8,1,...),...}#`) — error
-/// hints are UTF-8 byte-segment binaries, not literal source text, so a
-/// hint-text assertion must compare against this encoded form rather than
-/// the human-readable string.
-fn hint_binary(text: &str) -> String {
-    beamtalk_cerl_doc::leaf::binary_lit(text).to_pretty_string()
-}
-
 /// Instance branch: `self.proc` on a `late` field must compile to the
 /// presence-only two-arm `maps:find` guard, not a bare `maps:get`, and the
 /// result must be real erlc-valid Core Erlang.
@@ -52,16 +43,14 @@ fn late_instance_field_read_emits_guarded_maps_find_and_compiles() {
         code.contains("<'error'> when 'true' ->"),
         "the guard must have an absent-key ('error') arm. Got:\n{code}"
     );
-    assert!(
-        code.contains("'uninitialized_state_error'"),
-        "the absent-key arm must construct an uninitialized_state_error. Got:\n{code}"
-    );
-    let expected_hint = hint_binary(
-        "CodexClient field 'proc' (:: Subprocess) is declared `late` and has not been assigned yet",
+    // BT-7056: the runtime writes the text from the names (`beamtalk_error_tests`).
+    let raise = format!(
+        "call 'beamtalk_error':'raise_late_unassigned'('CodexClient', 'sendLine:', 'proc', {})",
+        beamtalk_cerl_doc::leaf::binary_lit("Subprocess").to_pretty_string()
     );
     assert!(
-        code.contains(&expected_hint),
-        "the hint must name the class, field, and declared type per the ADR's documented text. Got:\n{code}"
+        code.contains(&raise),
+        "the absent-key arm must name the class, method, field and declared type. Got:\n{code}"
     );
     // Bare maps:get on 'proc' must never appear — every read is guarded.
     assert!(

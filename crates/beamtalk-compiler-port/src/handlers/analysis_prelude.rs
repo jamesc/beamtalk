@@ -84,7 +84,8 @@ pub(super) enum SourceExtent {
 ///   defined in the REPL); two packages can each have one of a name (BT-6949). The
 ///   stdlib's protocols are baked into the compiler and need no entry.
 /// - `known_type_aliases`: the session's aliases, with those of the file's
-///   project (`scope`).
+///   project (`scope`), or for text that belongs to no file those of the project
+///   the workspace runs.
 ///
 /// A protocol from another package than `scope`'s is stamped with its package, as
 /// `beamtalk build` does, so `uses: dep@Name` finds it and its bodies resolve
@@ -115,7 +116,12 @@ pub(super) fn request_package(
         SourceExtent::WholeFile => scope.whole_file_aliases(session_aliases),
         SourceExtent::Part => scope.aliases(session_aliases),
     };
-    Ok(PackageContext::new()
+    let mut package = PackageContext::new();
+    if scope.uses_workspace_aliases() {
+        // A problem in a project file's aliases must not fail the typed line.
+        package = package.with_alias_problems_left_to_the_build();
+    }
+    Ok(package
         .with_classes(extract_class_hierarchy(request))
         .with_declared_names(scope.declared_names())
         .with_protocols(extract_protocol_registry(request))

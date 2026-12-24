@@ -103,7 +103,7 @@ def evaluate(expr, **contexts):
     body = re.sub(r"!(?!=)", " not ", body)
     env = {k: _Ctx(v) if isinstance(v, dict) else v for k, v in contexts.items()}
     env.update(true=True, false=False, null=None, always=lambda: True, hashFiles=lambda *_: "", fromJSON=json.loads,
-               contains=lambda hay, needle: needle in hay)
+               contains=lambda hay, needle: needle in hay, format=lambda text, *args: text.format(*args))
     return eval(body, {"__builtins__": {}}, env)  # our own workflow text, not input
 
 
@@ -203,11 +203,7 @@ class NewestMergeOnMain(unittest.TestCase):
                                "run_attempt": attempt,
                                "event": {"action": "", "label": {"name": ""}}}}
 
-        edge = yaml.safe_load((WORKFLOWS / "edge.yml").read_text())["concurrency"]
-        self.assertIn("github.ref == 'refs/heads/main' && 'edge'", edge["group"])
-        self.assertIs(edge["cancel-in-progress"], False)
-        # Not edge.yml: its publishes stay in one queue, re-runs too (testing-strategy.md, What `main` tests).
-        for name in sorted(set(self.TESTED) - {"edge.yml"}):
+        for name in self.TESTED:
             conc = yaml.safe_load((WORKFLOWS / name).read_text())["concurrency"]
             first, second = ctx("push", "refs/heads/main", "s1"), ctx("push", "refs/heads/main", "s2")
             with self.subTest(name):
@@ -226,6 +222,51 @@ class NewestMergeOnMain(unittest.TestCase):
                     # A dispatch tests a replaced commit: no push may replace it.
                     dispatch = ctx("workflow_dispatch", "refs/heads/main", "s1")
                     self.assertNotEqual(render(conc["group"], first), render(conc["group"], dispatch))
+
+
+    def test_a_rolling_publish_first_checks_that_it_is_not_older(self):
+        for name, tag in (("edge.yml", "edge"), ("nightly.yml", "nightly")):
+            with self.subTest(name):
+                text = (WORKFLOWS / name).read_text()
+                check = f'rolling-not-older --repo "${{GITHUB_REPOSITORY}}" --tag {tag} --sha "${{GITHUB_SHA}}"\n'
+                publish = f'publish-rolling-release.sh {tag} "${{GITHUB_SHA}}"'
+                self.assertEqual((text.count(check), text.count(publish)), (1, 1))
+                self.assertLess(text.index(check), text.index(publish))
+
+    def test_a_nightly_on_main_runs_to_its_end_and_adds_only_to_its_own_release(self):
+        nightly = yaml.safe_load((WORKFLOWS / "nightly.yml").read_text())
+        conc = nightly["concurrency"]
+        def ctx(ref, attempt):
+            return {"github": {"ref": ref, "workflow": "Nightly", "run_attempt": attempt}}
+
+        main, rerun = ctx("refs/heads/main", 1), ctx("refs/heads/main", 2)
+        self.assertEqual(render(conc["group"], main), render(conc["group"], rerun))
+        self.assertFalse(evaluate(str(conc["cancel-in-progress"]), **main))
+        self.assertTrue(evaluate(str(conc["cancel-in-progress"]), **ctx("refs/heads/b", 1)))
+
+        payload = next(s["run"] for s in nightly["jobs"]["notify-uat"]["steps"] if s.get("id") == "uat")
+        self.assertIn("--tag nightly --sha \"${GITHUB_SHA}\" --same", payload)
+        self.assertLess(payload.index("--same"), payload.index("uat-dispatch-payload.sh"))
+
+        steps = yaml.safe_load((WORKFLOWS / "liveview-release.yml").read_text())["jobs"]["build"]["steps"]
+        check, = (i for i, s in enumerate(steps) if "--same" in s.get("run", ""))
+        upload, = (i for i, s in enumerate(steps) if "gh release upload" in s.get("run", ""))
+        self.assertLess(check, upload)
+        self.assertIn("inputs.rolling", steps[check]["if"])
+
+    def test_edge_publishes_one_at_a_time_and_nothing_older(self):
+        job = yaml.safe_load((WORKFLOWS / "edge.yml").read_text())["jobs"]["edge"]
+        conc = job["concurrency"]
+        self.assertIs(conc["cancel-in-progress"], False)
+        runs = [{"github": {"ref": "refs/heads/main", "sha": sha, "run_attempt": n}} for sha, n in (("s1", 1), ("s2", 2))]
+        self.assertEqual(*(render(conc["group"], run) for run in runs))
+        branch = {"github": {"ref": "refs/heads/b", "sha": "s1", "run_attempt": 1}}
+        self.assertNotEqual(render(conc["group"], runs[0]), render(conc["group"], branch))
+        # What reads the release runs in the queue too: the dispatch only sends what this job built.
+        self.assertIn("uat-dispatch-payload.sh", job["steps"][-1]["run"])
+        text = (WORKFLOWS / "edge.yml").read_text()
+        self.assertEqual(text.count("scripts/ci/uat-dispatch-payload.sh"), 1)
+        self.assertIn("client-payload: ${{ needs.edge.outputs.payload }}", text)
 
 
 class CorpusGate(unittest.TestCase):

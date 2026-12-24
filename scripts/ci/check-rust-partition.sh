@@ -18,12 +18,15 @@ trap 'rm -rf "$tmp"' EXIT
 if [ -n "${BEAMTALK_NEXTEST_ARCHIVE:-}" ]; then
     mkdir -p "$tmp/extract"
     targets=(--archive-file "$BEAMTALK_NEXTEST_ARCHIVE" --extract-to "$tmp/extract" --extract-overwrite --workspace-remap "$root")
+    # Nothing is compiled, so a listing takes seconds; twice one never ended (see the script).
+    limit=(python3 -I "$root/scripts/ci/dump_if_hung.py" 120)
 else
     targets=(--lib --bins --tests --examples)
+    limit=()
 fi
 # Windows runs this under Git Bash: MSYS must not rewrite the filterset's `/regex/`
 # arguments into Windows paths, and `python3` there can be the Store alias stub.
-list() { MSYS2_ARG_CONV_EXCL='*' cargo nextest list "${targets[@]}" --message-format json -E "$filter" "$@"; }
+list() { MSYS2_ARG_CONV_EXCL='*' ${limit[@]+"${limit[@]}"} cargo nextest list "${targets[@]}" --message-format json -E "$filter" "$@"; }
 if [[ "${OSTYPE:-}" == msys* ]]; then py=python; else py=python3; fi
 list > "$tmp/full.json"
 shards=()

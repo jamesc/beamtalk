@@ -134,8 +134,11 @@ check "existing: upload comes before the stale-asset removal" \
   '[ "$(line_of "release upload")" -lt "$(line_of "delete-asset")" ]'
 check "existing: tag moved after assets" \
   '[ "$(line_of "delete-asset")" -lt "$(line_of "api -X PATCH repos/o/r/git/refs/tags/edge")" ]'
-check "existing: notes refreshed last" \
-  '[ "$(line_of "api -X PATCH repos/o/r/git/refs")" -lt "$(line_of "release edit edge")" ]'
+MARK="^release edit edge --title Publishing abc123$"
+check "existing: marked as being published before any asset is touched" \
+  '[ "$(line_of "$MARK")" -lt "$(grep -nE "^(release (upload|delete-asset)|api -X)" "$T/log" | head -1 | cut -d: -f1)" ]'
+check "existing: the real title and notes are the last call, after the tag" \
+  'tail -1 "$T/log" | grep -q "^release edit edge --title Edge --notes-file" && [ "$(grep -c "^release edit" "$T/log")" -eq 2 ]'
 
 check "existing: every upload comes before the first rename" \
   '[ "$(grep -n "^release upload" "$T/log" | tail -1 | cut -d: -f1)" -lt "$(line_of "releases/assets/")" ]'
@@ -147,16 +150,22 @@ check "existing: uploads never replace a published name" \
 seed $OLD; OLD_STATE="$(state)"
 FAKE_RELEASE_EXISTS=1 FAKE_FAIL_ON="release upload" run
 check "failed upload: script fails" '[ "$RC" -ne 0 ]'
-check "failed upload: no tag move, rename, delete or edit" \
-  '! grep -qE "^(api -X|release delete|release edit)" "$T/log"'
+check "failed upload: no tag move, rename or delete" \
+  '! grep -qE "^(api -X|release delete)" "$T/log"'
+check "failed upload: stays marked as being published" \
+  'grep -q "$MARK" "$T/log" && [ "$(grep -c "^release edit" "$T/log")" -eq 1 ]'
 check "failed upload: old assets untouched" '[ "$(state)" = "$OLD_STATE" ]'
+FAKE_RELEASE_EXISTS=1 FAKE_FAIL_ON="release edit" run
+check "failed mark: script fails before it touches an asset or the tag" \
+  '[ "$RC" -ne 0 ] && ! grep -qE "^(api -X|release upload|release delete)" "$T/log"'
 
 # A rename that keeps failing: the pair gets its old files back, whichever of
 # the four renames it was, and the next publish cleans up and succeeds.
 for r in "other.tar.gz.sha256>outgoing-other.tar.gz.sha256" "other.tar.gz>outgoing-other.tar.gz" \
          "incoming-other.tar.gz>other.tar.gz" "incoming-other.tar.gz.sha256>other.tar.gz.sha256"; do
   FAKE_RELEASE_EXISTS=1 FAKE_FAIL_RENAME="$r" run
-  check "failed rename $r: script fails, tag not moved" '[ "$RC" -ne 0 ] && ! grep -q "refs/tags" "$T/log"'
+  check "failed rename $r: script fails, tag not moved, still marked" \
+    '[ "$RC" -ne 0 ] && ! grep -q "refs/tags" "$T/log" && [ "$(grep -c "^release edit" "$T/log")" -eq 1 ]'
   check "failed rename $r: the old pair is back" \
     '[ "$(state | grep -c "^other.tar.gz\(.sha256\)\?=old other")" -eq 2 ]'
 done
@@ -257,7 +266,8 @@ check "ref check failure: no POST fall-through" '! grep -q "^api -X POST" "$T/lo
 FAKE_RELEASE_EXISTS=1 FAKE_PATCH_ERR="Server Error (HTTP 500)" run
 check "other PATCH failure: script fails" '[ "$RC" -ne 0 ]'
 check "other PATCH failure: no delete or POST fall-through" '! grep -qE "^api -X (POST|DELETE)" "$T/log"'
-check "other PATCH failure: release notes not edited" '! grep -q "^release edit" "$T/log"'
+check "other PATCH failure: release notes not edited, still marked" \
+  'grep -q "$MARK" "$T/log" && [ "$(grep -c "^release edit" "$T/log")" -eq 1 ]'
 ERR_OUT="$(FAKE_RELEASE_EXISTS=1 FAKE_PATCH_ERR="Server Error (HTTP 500)" PATH="$T/bin:$PATH" FAKE_LOG="$T/log2" GITHUB_REPOSITORY=o/r bash "$SCRIPT" edge abc "t" "$T/notes.md" "$T/assets/new.tar.gz" 2>&1 || true)"
 check "other PATCH failure: own error reported" '[[ "$ERR_OUT" == *"Server Error"* ]]'
 
@@ -271,13 +281,13 @@ check "refused PATCH: tag deleted then created at the new sha" \
   '[ "$(line_of "api -X PATCH repos/o/r/git/refs")" -lt "$(line_of "api -X DELETE repos/o/r/git/refs/tags/edge")" ] && [ "$(line_of "api -X DELETE")" -lt "$(line_of "api -X POST repos/o/r/git/refs -f ref=refs/tags/edge -f sha=abc123")" ]'
 check "refused PATCH: published (not draft) right after the create, before assets are touched again" \
   '[ "$(line_of "sha=abc123")" -lt "$(line_of "release edit edge --draft=false --prerelease")" ]'
-check "refused PATCH: release notes refreshed after" 'grep -q "^release edit edge --title" "$T/log"'
+check "refused PATCH: release notes refreshed after" 'tail -1 "$T/log" | grep -q "^release edit edge --title Edge --notes-file"'
 check "refused PATCH: release itself never deleted" '! grep -q "^release delete " "$T/log"'
 FAKE_RELEASE_EXISTS=1 FAKE_PATCH_ERR="$DENIED" FAKE_OLD_SHA=old999 FAKE_POST_ERR_SHA=abc123 run
 check "refused PATCH, create fails: script fails" '[ "$RC" -ne 0 ]'
 check "refused PATCH, create fails: old tag put back" 'grep -q "^api -X POST repos/o/r/git/refs -f ref=refs/tags/edge -f sha=old999" "$T/log"'
 check "refused PATCH, create fails: release left published after the restore" \
-  '[ "$(line_of "sha=old999")" -lt "$(line_of "release edit edge --draft=false")" ] && [ "$(grep -c "^release edit" "$T/log")" -eq 1 ]'
+  '[ "$(line_of "sha=old999")" -lt "$(line_of "release edit edge --draft=false")" ] && [ "$(grep -c "^release edit" "$T/log")" -eq 2 ]'
 FAKE_RELEASE_EXISTS=1 FAKE_PATCH_ERR="$DENIED" FAKE_OLD_SHA=old999 FAKE_DELETE_ERR="$DENIED" run
 check "refused PATCH, delete fails: script fails without a POST" '[ "$RC" -ne 0 ] && ! grep -q "^api -X POST" "$T/log"'
 

@@ -53,9 +53,11 @@ result_text(#{'isOk' := IsOk} = Result, Max) ->
             true -> {<<"Result ok: ">>, maps:get('okValue', Result)};
             false -> {<<"Result error: ">>, maps:get('errReason', Result)}
         end,
-    %% Not below 0: the structural printer cannot cut to a negative length.
-    Left = max(0, beamtalk_list_shape:shrink(Max, byte_size(Label))),
-    <<Label/binary, (element_text(Value, Left))/binary>>.
+    case beamtalk_list_shape:shrink(Max, byte_size(Label)) of
+        %% The label alone overruns `Max`: the value would only be cut.
+        Left when Left < 0 -> Label;
+        Left -> <<Label/binary, (element_text(Value, Left))/binary>>
+    end.
 
 %% Each distinct element once, `element x count` when the count is above one.
 -spec bag_text(map(), beamtalk_list_shape:limit()) -> binary().

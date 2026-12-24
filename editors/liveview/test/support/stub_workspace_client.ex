@@ -637,7 +637,10 @@ defmodule BtAttachWeb.StubWorkspaceClient do
       :error -> :ok
     end
 
-    {:ok, path}
+    case get(:save_warnings) do
+      [_ | _] = warnings -> {:ok, path, warnings}
+      _ -> {:ok, path}
+    end
   end
 
   # Records the call and drops the newest seeded change it names.
@@ -1746,7 +1749,7 @@ defmodule BtAttachWeb.StubWorkspaceClient do
     do: record({:remove_method, class, selector, side}) && {:ok, []}
 
   def remove_class(class, _author \\ "liveview"),
-    do: record({:remove_class, class}) && {:ok, []}
+    do: record({:remove_class, class}) && {:ok, get(:save_warnings) || []}
 
   def rename_class(class, new_name, _author \\ "liveview"),
     do: record({:rename_class, class, new_name}) && {:ok, []}

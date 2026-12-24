@@ -234,6 +234,9 @@ pub struct CoreErlangGenerator {
     /// The bindings of the large literals in the `when:` guards of the `match:`
     /// being lowered ([`Self::with_hoisted_guard_literals`]); `None` outside one.
     pub(in crate::core_erlang) hoisted_guard_literals: Option<Vec<Document<'static>>>,
+    /// Whether the module being generated has a cell-mode self-send, so needs the
+    /// function its error path calls ([`Self::take_self_send_failed_function`]).
+    pub(in crate::core_erlang) uses_self_send_failed: bool,
     /// ADR 0118 phase 1a: sub-expressions `threaded_expression`'s
     /// sequencing rule (`threaded_prelude.rs`) has already compiled — each one's value
     /// (a sequencing temp, or a state-effecting producer's pure result
@@ -707,6 +710,7 @@ impl CoreErlangGenerator {
             current_class_field_types: std::collections::HashMap::new(),
             precompiled_subexprs: std::collections::HashMap::new(),
             hoisted_guard_literals: None,
+            uses_self_send_failed: false,
             current_send_span: None,
             local_producer_sites: std::collections::HashSet::new(),
             repl_map_vars: std::collections::HashSet::new(),

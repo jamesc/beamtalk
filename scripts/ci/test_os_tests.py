@@ -143,6 +143,10 @@ class Selection(unittest.TestCase):
         args = dict(os_tests.RUST_TESTS)["beamtalk-exec"]
         named = {name for flag, name in zip(args, args[1:]) if flag == "--test"}
         self.assertEqual(named, {p.stem for p in (ROOT / "crates/beamtalk-exec/tests").glob("*.rs")})
+        # Nor a library or a second binary, whose unit tests `-p` would run.
+        source = ROOT / "crates/beamtalk-exec"
+        self.assertFalse((source / "src/lib.rs").exists() or (source / "src/bin").exists())
+        self.assertEqual((source / "Cargo.toml").read_text(encoding="utf-8").count("[[bin]]"), 1)
 
     def test_copies_left_by_a_killed_run_are_not_selected(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -168,6 +172,23 @@ class Main(unittest.TestCase):
                 mock.patch.object(os_tests, "bunit", lambda *_: 0), \
                 mock.patch.object(j, "run", lambda *_, **__: 0):
             self.assertEqual(os_tests.main(["--epmd-port=1"]), 0)
+
+
+class Build(unittest.TestCase):
+    def test_the_whole_workspace_is_built_with_the_features_of_the_tests(self):
+        with mock.patch.object(j, "run", return_value=0) as run:
+            self.assertEqual(os_tests.build(), 0)
+        cargo = run.call_args_list[0].args[0]
+        # As every stage after it, or cargo compiles beamtalk-core and what uses it twice.
+        self.assertIn("--workspace", cargo)
+        self.assertIn("--test", cargo)
+
+    @unittest.skipIf(j.IS_WINDOWS, "one node there")
+    def test_eunit_takes_the_binary_as_given(self):
+        with mock.patch.object(j, "eunit_node_groups", return_value=0) as groups:
+            self.assertEqual(os_tests.eunit(["a_tests", "b_tests"]), 0)
+        env, *args = groups.call_args.args
+        self.assertEqual((env["BEAMTALK_RUN_ONLY"], args), ("1", ["--only", "a_tests,b_tests"]))
 
 
 class Bunit(unittest.TestCase):

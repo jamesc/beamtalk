@@ -1073,6 +1073,29 @@ impl ClassHierarchy {
             .map(|class| (class, self.sealed_rule_errors(class, stdlib_mode)))
             .collect()
     }
+    /// Names the protocol and the class in each sealed-rule error about a
+    /// provision in `diagnostics`. The build reports them before the methods
+    /// are known to be provisions.
+    pub(in crate::semantic_analysis) fn name_sealed_provisions(
+        &self,
+        module: &Module,
+        stdlib_mode: bool,
+        diagnostics: &mut Vec<Diagnostic>,
+    ) {
+        let named: Vec<Diagnostic> = module
+            .classes
+            .iter()
+            .flat_map(|class| self.sealed_rule_errors(class, stdlib_mode))
+            .filter(|error| error.provision.is_some())
+            .collect();
+        diagnostics.retain(|reported| {
+            !named
+                .iter()
+                .any(|error| error.span == reported.span && error.message == reported.message)
+        });
+        diagnostics.extend(named);
+    }
+
     /// The sealed-class and sealed-method checks again, now that the other
     /// files' classes are known (BT-6769). In `diagnostics`, the errors of this
     /// check replace those of the first one, which may say less, or repeat for a
@@ -1092,9 +1115,11 @@ impl ClassHierarchy {
                 // By place and message: the hint of `first` may name a package
                 // that was not known when the error was reported.
                 diagnostics.retain(|reported| {
-                    !first
-                        .iter()
-                        .any(|old| old.span == reported.span && old.message == reported.message)
+                    !first.iter().any(|old| {
+                        old.span == reported.span
+                            && old.message == reported.message
+                            && old.provision == reported.provision
+                    })
                 });
                 diagnostics.extend(self.sealed_rule_errors(class, stdlib_mode));
             }
@@ -1141,7 +1166,11 @@ impl ClassHierarchy {
                 if let Some((owner, _)) =
                     self.find_sealed_method_in_ancestors(superclass.name.as_str(), &selector)
                 {
-                    diagnostics.push(self.sealed_override_error(&selector, &owner, false, method));
+                    let mut error = self.sealed_override_error(&selector, &owner, false, method);
+                    if let Some(protocol) = self.provision_of(&class.name.name, &selector) {
+                        error.set_provision_origin(protocol, class.name.name.clone());
+                    }
+                    diagnostics.push(error);
                 }
             }
         }

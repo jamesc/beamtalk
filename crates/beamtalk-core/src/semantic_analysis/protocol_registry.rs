@@ -1173,6 +1173,8 @@ mod tests {
                         expect: None,
                         comments: CommentAttachment::default(),
                         doc_comment: None,
+                        header_comments: Vec::new(),
+                        end_comments: Vec::new(),
                         span: span(),
                     }
                 })
@@ -1217,6 +1219,8 @@ mod tests {
             expect: None,
             comments: CommentAttachment::default(),
             doc_comment: None,
+            header_comments: Vec::new(),
+            end_comments: Vec::new(),
             span: span(),
         }
     }

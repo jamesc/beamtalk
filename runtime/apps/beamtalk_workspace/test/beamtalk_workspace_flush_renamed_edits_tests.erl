@@ -7,11 +7,9 @@
 What `Workspace flush` writes when method edits and method renames are pending for
 the same methods (BT-6910, ADR 0082, ADR 0114).
 
-`sequences/1` generates every valid sequence of adding, patching, removing and
-renaming over two method names, and of renaming the class once (three steps on the
-instance side, two on the class side), so each pair of edits occurs in each order, on
-each side. Every sequence is made on a
-class loaded from a real `.bt` file and flushed, and must keep these rules:
+`beamtalk_workspace_flush_edit_rename_orders_tests` makes every short sequence of those
+edits; here are the single cases. The edits are made on a class loaded from a real `.bt`
+file and flushed, and must keep these rules:
 
   - no entry is marked flushed without being written: after each flush, an entry is
     marked, or the flush names it as skipped or in conflict;
@@ -23,107 +21,29 @@ class loaded from a real `.bt` file and flushed, and must keep these rules:
 -include_lib("eunit/include/eunit.hrl").
 -include_lib("beamtalk_runtime/include/beamtalk.hrl").
 
+-import(beamtalk_workspace_flush_test_helpers, [
+    accounted/1,
+    caller/2,
+    eval/1,
+    fixture/1,
+    in_steps/0,
+    load/2,
+    methods/2,
+    pending_seqs/0,
+    revert/3,
+    save/4,
+    sequence_name/1,
+    start_text/2,
+    step/4,
+    text/3,
+    undo/3
+]).
+
 %%====================================================================
 %% Fixtures
 %%====================================================================
 
 renamed_edits_test_() ->
-    {setup, fun suite_setup/0, fun suite_teardown/1,
-        {foreach, fun case_setup/0, fun case_teardown/1, [
-            fun three_steps/1,
-            fun same_text_both_ways/1,
-            fun patch_waits_for_the_rename/1,
-            fun new_method_under_the_old_name/1,
-            fun patched_sender_waits/1,
-            fun other_method_does_not_wait/1,
-            fun rename_after_the_file_shifted/1,
-            fun undo_goes_back_through_the_rename/1,
-            fun undo_of_the_rename_is_refused/1,
-            fun older_version_is_not_written/1,
-            fun older_edit_is_not_written_for_one_that_cannot_be/1,
-            fun edit_after_a_definition_and_a_rename/1,
-            fun retry_of_a_written_rename/1,
-            fun flush_after_one_file_failed/1,
-            fun flush_after_marking_failed/1,
-            fun rename_onto_a_removed_method/1,
-            fun save_again_after_the_rename_alone/1,
-            fun edits_after_a_class_rename/1,
-            fun filtered_class_rename_keeps_live_edits/1,
-            fun unwritten_edit_stays_live/1,
-            fun flush_waits_for_a_save/1,
-            fun edit_during_a_flush/1,
-            fun removal_during_a_flush/1,
-            fun undo_during_a_flush/1,
-            fun outside_edit_after_an_edit_during_a_flush/1,
-            fun flush_inside_an_edit/1,
-            fun flush_that_stops_before_it_writes/1,
-            fun flush_whose_caller_dies/1,
-            fun edit_from_before_the_rename_is_named/1,
-            fun older_edit_is_not_written_after_a_class_rename/1,
-            fun older_header_is_not_written_after_a_class_rename/1,
-            fun edits_in_other_files/1,
-            fun undo_of_a_class_rename/1,
-            fun new_header_after_a_class_rename/1,
-            fun undo_of_a_header_after_a_class_rename/1,
-            fun new_class_text_after_a_class_rename/1,
-            fun new_header_of_a_subclass/1,
-            fun class_rename_in_declarations/1,
-            fun undo_of_a_class_rename_in_declarations/1,
-            fun definition_after_a_class_rename/1,
-            fun class_rename_with_uses_outside_classes/1,
-            fun undo_of_a_class_rename_with_uses_outside_classes/1,
-            fun undo_of_a_class_rename_with_later_users/1,
-            fun undo_of_a_class_rename_with_a_user_renamed_since/1,
-            fun class_rename_with_field_after_a_method/1,
-            fun method_rename_in_declarations/1,
-            fun edits_after_a_move/1,
-            fun class_rename_after_one_file_failed/1,
-            fun removal_after_a_class_rename/1,
-            fun one_of_two_renames_written/1,
-            fun new_method_removed_after_half_a_rename/1,
-            fun undo_of_half_a_rename_is_refused/1
-        ]}}.
-
-suite_setup() ->
-    beamtalk_test_boot:compiler(),
-    ok = beamtalk_test_boot:boot_real_stdlib('Value'),
-    ok = beamtalk_test_wait:class('Value'),
-    ok = beamtalk_capability:set(#{mode => workspace, include_compiler => true}),
-    ok = beamtalk_workspace_callback:register(beamtalk_workspace_callback_impl),
-    ok.
-
-suite_teardown(_) ->
-    ok = beamtalk_workspace_callback:unregister(),
-    ok = beamtalk_capability:clear(),
-    _ = application:stop(beamtalk_compiler),
-    ok.
-
-case_setup() ->
-    {WorkspaceId, _Home, _OldHome} = Handle = beamtalk_test_fs:start_changelog_workspace(),
-    Project = beamtalk_test_fs:tmp_dir("flush_renamed"),
-    ok = beamtalk_test_proc:stop_registered(beamtalk_workspace_meta),
-    {ok, _} = beamtalk_workspace_meta:start_link(#{
-        workspace_id => WorkspaceId,
-        project_path => list_to_binary(Project),
-        created_at => erlang:system_time(second)
-    }),
-    #{
-        handle => Handle,
-        project => Project,
-        unique => beamtalk_test_unique:id(),
-        classes => beamtalk_test_class:live_names()
-    }.
-
-case_teardown(#{handle := Handle, project := Project, classes := Classes}) ->
-    try
-        ok = beamtalk_test_class:remove_since(Classes)
-    after
-        ok = beamtalk_test_proc:stop_registered(beamtalk_workspace_meta),
-        ok = beamtalk_test_fs:stop_changelog_workspace(Handle),
-        beamtalk_test_fs:rm_rf(Project)
-    end.
-
-%%====================================================================
 %% Every sequence
 %%====================================================================
 
@@ -167,109 +87,58 @@ sequences(Length, State) ->
     lists:append([
         [[Step] | [[Step | Rest] || Rest <- sequences(Length - 1, After)]]
      || {Step, After} <- steps(State)
+=======
+    fixture([
+        fun patch_waits_for_the_rename/1,
+        fun new_method_under_the_old_name/1,
+        fun patched_sender_waits/1,
+        fun other_method_does_not_wait/1,
+        fun rename_after_the_file_shifted/1,
+        fun undo_goes_back_through_the_rename/1,
+        fun undo_of_the_rename_is_refused/1,
+        fun older_version_is_not_written/1,
+        fun older_edit_is_not_written_for_one_that_cannot_be/1,
+        fun edit_after_a_definition_and_a_rename/1,
+        fun retry_of_a_written_rename/1,
+        fun flush_after_one_file_failed/1,
+        fun flush_after_marking_failed/1,
+        fun rename_onto_a_removed_method/1,
+        fun save_again_after_the_rename_alone/1,
+        fun edits_after_a_class_rename/1,
+        fun filtered_class_rename_keeps_live_edits/1,
+        fun unwritten_edit_stays_live/1,
+        fun flush_waits_for_a_save/1,
+        fun edit_during_a_flush/1,
+        fun removal_during_a_flush/1,
+        fun undo_during_a_flush/1,
+        fun outside_edit_after_an_edit_during_a_flush/1,
+        fun flush_inside_an_edit/1,
+        fun flush_that_stops_before_it_writes/1,
+        fun flush_whose_caller_dies/1,
+        fun edit_from_before_the_rename_is_named/1,
+        fun older_edit_is_not_written_after_a_class_rename/1,
+        fun older_header_is_not_written_after_a_class_rename/1,
+        fun edits_in_other_files/1,
+        fun undo_of_a_class_rename/1,
+        fun new_header_after_a_class_rename/1,
+        fun undo_of_a_header_after_a_class_rename/1,
+        fun new_class_text_after_a_class_rename/1,
+        fun new_header_of_a_subclass/1,
+        fun class_rename_in_declarations/1,
+        fun undo_of_a_class_rename_in_declarations/1,
+        fun definition_after_a_class_rename/1,
+        fun class_rename_with_uses_outside_classes/1,
+        fun undo_of_a_class_rename_with_uses_outside_classes/1,
+        fun undo_of_a_class_rename_with_later_users/1,
+        fun undo_of_a_class_rename_with_a_user_renamed_since/1,
+        fun class_rename_with_field_after_a_method/1,
+        fun method_rename_in_declarations/1,
+        fun edits_after_a_move/1,
+        fun class_rename_after_one_file_failed/1,
+        fun removal_after_a_class_rename/1,
+        fun new_method_removed_after_half_a_rename/1,
+        fun undo_of_half_a_rename_is_refused/1
     ]).
-
-steps({Methods, ClassRenames}) ->
-    [
-        {Step, {After, ClassRenames}}
-     || {Step, After} <-
-            [{{save, M}, lists:usort([M | Methods])} || M <- [aa, bbb]] ++
-                [{{remove, M}, Methods -- [M]} || M <- Methods] ++
-                [
-                    {{rename, M, New}, [New]}
-                 || [M] <- [Methods], New <- [aa, bbb] -- [M]
-                ]
-    ] ++ [{Step, {Methods, []}} || Step <- ClassRenames].
-
-%% Make the edits, flush, and answer the file's text with the class name taken out.
-written(#{project := Project, unique := U}, Side, Sequence, Flush) ->
-    beamtalk_workspace_changelog:clear(),
-    First = "Renamed" ++ U ++ "x" ++ beamtalk_test_unique:id(),
-    load(filename:join(Project, First ++ ".bt"), start_text(First, Side)),
-    Class = lists:foldl(
-        fun
-            ({_, rename_class}, Name) ->
-                New = "New" ++ Name,
-                eval([Name, " renameTo: #", New]),
-                New;
-            ({N, Step}, Name) ->
-                step(Name, Side, Step, 10 + N),
-                Name
-        end,
-        First,
-        lists:enumerate(Sequence)
-    ),
-    Live = methods(Class, Side),
-    lists:foreach(
-        fun(_Summary) -> ?assertEqual(Live, methods(Class, Side)) end,
-        Flush()
-    ),
-    ?assertEqual([], beamtalk_workspace_changelog:active_entries()),
-    ?assertEqual([Class ++ ".bt"], filelib:wildcard("*" ++ First ++ ".bt", Project)),
-    Path = filename:join(Project, Class ++ ".bt"),
-    {ok, Text} = file:read_file(Path),
-    load(Path, Text),
-    ?assertEqual(Live, methods(Class, Side)),
-    string:replace(Text, Class, "CLASS", all).
-
-%% Edits first. An edit or method rename from before another rename goes before it, as
-%% the conflicts say.
-in_steps() ->
-    [
-        accounted(fun beamtalk_workspace_flush:flush/0),
-        beamtalk_workspace_flush:flush('rename-method', true),
-        accounted(fun beamtalk_workspace_flush:flush/0),
-        #{conflicts := []} = accounted(fun beamtalk_workspace_flush:flush_including_destructive/0)
-    ].
-
-%% An edit from before a rename in the same file has to be flushed first (ADR 0114);
-%% the flush says so and writes nothing.
-at_once() ->
-    case accounted(fun beamtalk_workspace_flush:flush_including_destructive/0) of
-        #{conflicts := []} = Summary ->
-            [Summary];
-        #{conflicts := [#{reason := Reason, detail := Detail} | _], files := []} = Summary ->
-            ?assert(
-                lists:member(Reason, [
-                    <<"mixed_rename_method_and_pending_edit">>,
-                    <<"mixed_rename_and_ordinary_edit">>
-                ])
-            ),
-            ?assertMatch({_, _}, binary:match(Detail, <<"Flush that first">>)),
-            [Summary | in_steps()]
-    end.
-
-%% Flush, and check that every entry pending before is marked or named.
-accounted(Flush) ->
-    Before = pending_seqs(),
-    {ok, #{skipped := Skipped, conflicts := Conflicts} = Summary} = Flush(),
-    Named =
-        [Seq || #{seq := Seq} <- Skipped] ++
-            lists:append([Seqs || #{seqs := Seqs} <- Conflicts]),
-    StillPending = pending_seqs(),
-    ?assertEqual([], (Before -- StillPending) -- (Before -- Named)),
-    case Conflicts of
-        [] ->
-            Shadowed = [
-                Seq
-             || {Seq, Key} <- pending_keys(),
-                lists:any(fun({S, K}) -> K =:= Key andalso S > Seq end, pending_keys())
-            ],
-            ?assertEqual([], (StillPending -- Named) -- Shadowed);
-        _ ->
-            %% A conflict stops the whole flush.
-            ?assertEqual(Before, StillPending)
-    end,
-    Summary.
-
-pending_seqs() ->
-    [Seq || {Seq, _} <- pending_keys()].
-
-pending_keys() ->
-    [
-        {beamtalk_workspace_changelog:entry_seq(E), beamtalk_workspace_changelog:shadow_key(E)}
-     || E <- beamtalk_workspace_changelog:active_entries()
-    ].
 
 %%====================================================================
 %% Single cases, with their exact bytes
@@ -632,64 +501,6 @@ save_again_after_the_rename_alone(Ctx) ->
         end}
      || Side <- [instance, class]
     ].
-
-%% Two renames of unrelated methods in one file. A flush by selector writes the one of
-%% `bbb` and leaves the other pending, with edits of `bbb` made before and after it.
-%% The edits are every sequence that the method allows, of up to two steps before that
-%% flush and one after it.
-one_of_two_renames_written(Ctx) ->
-    [
-        {sequence_name([Side, First, Before, After]), fun() ->
-            two_renames_case(Ctx, Side, First, Before, After)
-        end}
-     || {Side, Length} <- [{instance, 2}, {class, 1}],
-        First <- [aa, xx],
-        {Before, {Exists, Undo}} <- edit_sequences(Length, {true, none}),
-        %% Edits made before the other rename are written by this flush too, and a
-        %% written edit cannot be undone.
-        {After, _} <- edit_sequences(1, {Exists, maps:get(First, #{aa => none, xx => Undo})})
-    ].
-
-two_renames_case(#{project := Project, unique := U}, Side, First, Before, After) ->
-    beamtalk_workspace_changelog:clear(),
-    Class = "Two" ++ U ++ "x" ++ beamtalk_test_unique:id(),
-    Path = filename:join(Project, Class ++ ".bt"),
-    load(Path, text(Class, Side, [{"xx", "3"}, {"aa", "1"}])),
-    Renames = #{aa => {rename, aa, bbb}, xx => {rename, xx, yyy}},
-    [step(Class, Side, maps:get(M, Renames), 0) || M <- [First | [aa, xx] -- [First]]],
-    edits(Class, Side, Before, 10),
-    {ok, #{conflicts := []}} = beamtalk_workspace_flush:flush(bbb, true),
-    edits(Class, Side, After, 20),
-    Live = methods(Class, Side),
-    _ = in_steps(),
-    ?assertEqual([], beamtalk_workspace_changelog:active_entries()),
-    {ok, Text} = file:read_file(Path),
-    load(Path, Text),
-    ?assertEqual(Live, methods(Class, Side)).
-
-edits(Class, Side, Steps, Base) ->
-    lists:foreach(
-        fun
-            ({_, undo}) -> undo(Class, bbb, Side);
-            ({N, Kind}) -> step(Class, Side, {Kind, bbb}, Base + N)
-        end,
-        lists:enumerate(Steps)
-    ).
-
-%% Every sequence of up to `Length` edits of `bbb`, with the state after it: whether the
-%% method exists, and whether it did before the edit that can be undone (`none`).
-edit_sequences(0, State) ->
-    [{[], State}];
-edit_sequences(Length, {Exists, Undo} = State) ->
-    Steps =
-        [{save, {true, Exists}}] ++
-            [{remove, {false, true}} || Exists] ++
-            [{undo, {Undo, none}} || Undo =/= none],
-    [{[], State}] ++
-        [
-            {[Step | Rest], Last}
-         || {Step, After} <- Steps, {Rest, Last} <- edit_sequences(Length - 1, After)
-        ].
 
 %% The rename is written in the class's own file and not in the subclass's, so it stays
 %% pending. A new method under the old name, made after it, is then removed: no flush
@@ -1860,88 +1671,8 @@ with_class_rename(#{project := Project, unique := U}, Order, Side, Edit) ->
     end,
     {New, filename:join(Project, New ++ ".bt")}.
 
-%%====================================================================
-%% Helpers
-%%====================================================================
-
 start(#{project := Project, unique := U}, Side) ->
     Class = "Renamed" ++ U ++ atom_to_list(Side),
     Path = filename:join(Project, Class ++ ".bt"),
     load(Path, start_text(Class, Side)),
     {Class, Path}.
-
-start_text(Class, Side) ->
-    text(Class, Side, [{"aa", "1"}, {"sum", caller(Side, "aa")}]).
-
-caller(_Side, Selector) ->
-    "self " ++ Selector ++ " + 1".
-
-text(Class, Side, Methods) ->
-    iolist_to_binary([
-        ["Value subclass: ", Class, "\n"],
-        [["\n  ", side_prefix(Side), Selector, " => ", Body, "\n"] || {Selector, Body} <- Methods]
-    ]).
-
-side_prefix(class) -> "class ";
-side_prefix(instance) -> "".
-
-step(Class, Side, {save, Selector}, Value) ->
-    save(Class, Side, atom_to_list(Selector), integer_to_list(Value));
-step(Class, Side, {remove, Selector}, _Value) ->
-    eval([receiver(Class, Side), " removeSelector: #", atom_to_list(Selector)]);
-step(Class, Side, {rename, Old, New}, _Value) ->
-    eval([
-        receiver(Class, Side),
-        [" renameSelector: #", atom_to_list(Old), " to: #", atom_to_list(New)]
-    ]).
-
-save(Class, Side, Selector, Body) ->
-    eval([receiver(Class, Side), " >> ", Selector, " => ", Body]).
-
-undo(Class, Selector, Side) ->
-    {ok, _} = revert(Class, Selector, Side).
-
-revert(Class, Selector, Side) ->
-    beamtalk_workspace_revert:revert_method(
-        list_to_binary(Class), atom_to_binary(Selector), atom_to_binary(Side)
-    ).
-
-receiver(Class, instance) -> Class;
-receiver(Class, class) -> Class ++ " class".
-
-eval(Expression) ->
-    {ok, Value, _, _, _} = beamtalk_repl_eval:do_eval(
-        lists:flatten(Expression), beamtalk_repl_state:new()
-    ),
-    Value.
-
-load(Path, Source) ->
-    ok = file:write_file(Path, Source),
-    {ok, _, _} = beamtalk_repl_loader:handle_load(
-        Path, beamtalk_repl_state:new(), beamtalk_repl_compiler:build_class_indexes()
-    ),
-    ok.
-
-%% The class's own methods on `Side` with their answers. `sum` has no answer while
-%% the method it calls is removed.
-methods(Class, Side) ->
-    ClassObject = beamtalk_class_registry:resolve_class_object(list_to_atom(Class)),
-    Pid = beamtalk_runtime_api:whereis_class(list_to_atom(Class)),
-    {Receiver, Selectors} =
-        case Side of
-            instance ->
-                {
-                    beamtalk_message_dispatch:send(ClassObject, new, []),
-                    beamtalk_runtime_api:local_instance_methods(Pid)
-                };
-            class ->
-                {ClassObject, beamtalk_runtime_api:local_class_methods(Pid)}
-        end,
-    lists:sort([{Selector, answer(Receiver, Selector)} || Selector <- Selectors]).
-
-answer(Receiver, Selector) ->
-    try
-        beamtalk_message_dispatch:send(Receiver, Selector, [])
-    catch
-        error:_ -> no_answer
-    end.

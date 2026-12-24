@@ -521,8 +521,8 @@ pub(crate) fn parse_class_info_from_meta_term(
         handle_scope: map_get(m, "handle_scope")
             .and_then(term_to_atom)
             .map(ecow::EcoString::from),
-        // BEAM metadata comes from successfully-compiled modules, whose
-        // surfaces are complete by construction.
+        // A compiled module's surface is complete; only its field set can be
+        // unknown here, when its metadata predates `fields` (see above).
         surface_incomplete: !fields_known,
         // Not carried in BEAM metadata: conservatively none runs in the caller.
         in_caller_constructors: Vec::new(),
@@ -533,9 +533,6 @@ pub(crate) fn parse_class_info_from_meta_term(
         state_has_default,
         state_kinds,
         initialize_assigns,
-        // BT-1948 (ADR 0124 §6): the `fieldAt:put:`/`perform:` dynamic-writer
-        // scan result, carried in `__beamtalk_meta` (BT-6644); a real meta map
-        // from before the key existed decodes as `true` ("may write").
         has_dynamic_field_writer,
         methods,
         class_methods,

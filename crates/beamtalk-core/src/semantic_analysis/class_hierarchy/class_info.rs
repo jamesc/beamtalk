@@ -447,10 +447,10 @@ pub struct ClassInfo {
     /// class's own [`crate::ast::MethodDefinition`]s (ADR 0124 §6), both
     /// here and by `beamtalk-cli`'s `build_stdlib` for generated-builtin
     /// `ClassInfo`s (mirroring how [`Self::initialize_assigns`] is
-    /// computed in both places). `false` only for metadata that predates
-    /// this field (`#[serde(default)]`, or a `.beam` built before
-    /// `__beamtalk_meta` carried `'has_dynamic_field_writer'`, BT-6644). It
-    /// feeds [`super::ClassHierarchy::all_initialize_assigns`]'s
+    /// computed in both places). A `.beam` whose `__beamtalk_meta` predates
+    /// `'has_dynamic_field_writer'` decodes as `true`, "may write" (BT-6644);
+    /// a cached `ClassInfo` that predates the field as `false`
+    /// (`#[serde(default)]`). It feeds [`super::ClassHierarchy::all_initialize_assigns`]'s
     /// `has_dynamic_writer` (which only demotes BT-1948's construction-site
     /// finding from Warning to Hint) and the undeclared-field check's
     /// exemption for a chain that can add a field at run time.

@@ -1245,8 +1245,9 @@ fn register_type_aliases(
     // `Timeout` class).
     let current_alias_names: std::collections::HashSet<&EcoString> =
         module.type_aliases.iter().map(|a| &a.name.name).collect();
-    if let Some(seeding) =
-        replayable_alias_seeding(module, package, exclude_own_classes, current_package)
+    if !package.alias_problems_left_to_the_build()
+        && let Some(seeding) =
+            replayable_alias_seeding(module, package, exclude_own_classes, current_package)
     {
         // The package's aliases were seeded once, for every file this file's own
         // declarations cannot affect: take that outcome, and leave in the
@@ -1277,6 +1278,7 @@ fn register_type_aliases(
         result.diagnostics.extend(
             diagnostics
                 .into_iter()
+                .filter(|seeded| !is_left_to_the_build(module, package, seeded))
                 .map(|seeded| seeded.diagnostic)
                 .filter(|d| !skips_alias_collision(package, d)),
         );
@@ -1364,6 +1366,24 @@ fn seed_package_aliases(
 fn skips_alias_collision(package: &PackageContext, diagnostic: &Diagnostic) -> bool {
     package.alias_collisions_reported_by_caller()
         && diagnostic.subject == Some(DiagnosticSubject::PreLoadedAliasCollision)
+}
+
+/// Whether `seeded` is a problem that project files have without the analysed
+/// text, for a `package` that leaves those to the build. Kept: what is about a
+/// session alias (it has no file), and a clash with a class or protocol that
+/// `module` declares. A report about no one alias is a cycle among the loaded
+/// aliases; one that the text closes is reported when it is registered.
+fn is_left_to_the_build(
+    module: &Module,
+    package: &PackageContext,
+    seeded: &alias_registry::SeededDiagnostic,
+) -> bool {
+    package.alias_problems_left_to_the_build()
+        && !seeded.alias.as_ref().is_some_and(|alias| {
+            seeded.file.is_none()
+                || module.classes.iter().any(|class| class.name.name == *alias)
+                || module.protocols.iter().any(|p| p.name.name == *alias)
+        })
 }
 
 /// `diagnostics` (from registering `module`'s own aliases) without the
@@ -1756,20 +1776,28 @@ fn attribute_pass_findings(
         }
         validate(&without, result);
         let mut remaining = std::mem::take(&mut result.diagnostics);
-        for diagnostic in &mut found {
-            if let Some(index) = remaining
-                .iter()
-                .position(|d| d.span == diagnostic.span && d.message == diagnostic.message)
+        // Findings already attributed take their copies first, so that of two
+        // alike findings the other one is left for this provision.
+        for attributed in [true, false] {
+            for diagnostic in found
+                .iter_mut()
+                .filter(|d| d.provision.is_some() == attributed)
             {
-                remaining.swap_remove(index);
-            } else if diagnostic.provision.is_none()
-                // A finding about a class is at its name, in the module's file.
-                && !module.classes.iter().any(|c| c.name.span == diagnostic.span)
-                && methods.iter().any(|(_, span)| {
-                    span.start() <= diagnostic.span.start() && diagnostic.span.end() <= span.end()
-                })
-            {
-                diagnostic.set_provision_origin(protocol.clone(), user.clone());
+                if let Some(index) = remaining
+                    .iter()
+                    .position(|d| d.span == diagnostic.span && d.message == diagnostic.message)
+                {
+                    remaining.swap_remove(index);
+                } else if !attributed
+                    // A finding about a class is at its name, in the module's file.
+                    && !module.classes.iter().any(|c| c.name.span == diagnostic.span)
+                    && methods.iter().any(|(_, span)| {
+                        span.start() <= diagnostic.span.start()
+                            && diagnostic.span.end() <= span.end()
+                    })
+                {
+                    diagnostic.set_provision_origin(protocol.clone(), user.clone());
+                }
             }
         }
     }

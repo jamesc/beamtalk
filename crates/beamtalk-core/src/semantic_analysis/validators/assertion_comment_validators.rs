@@ -92,7 +92,8 @@ fn assertion_comments(source: &str) -> Vec<Span> {
 
 /// Whether `comment` belongs to the method spanning `method`.
 fn is_inside(source: &str, method: Span, comment: Span) -> bool {
-    let (start, end) = (method.start() as usize, method.end() as usize);
+    let start = method.start() as usize;
+    let end = code_end(source, method);
     let at = comment.start() as usize;
     if at < start {
         return false;
@@ -118,6 +119,17 @@ fn is_inside(source: &str, method: Span, comment: Span) -> bool {
     only_trivia
         && column(source, at) > indentation(source, start)
         && !is_top_level_note(source, between, comment)
+}
+
+/// The end of the last token of `method`. Its span also covers the comments on
+/// the lines after that, which are judged here by where they stand.
+fn code_end(source: &str, method: Span) -> usize {
+    let text = source.get(method.as_range()).unwrap_or_default();
+    let last = lex_with_eof(text)
+        .iter()
+        .rfind(|token| !token.kind().is_eof())
+        .map_or(0, |token| token.span().end() as usize);
+    method.start() as usize + last
 }
 
 /// Whether `comment`, after `between` (the text since a method's last token),

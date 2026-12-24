@@ -859,9 +859,8 @@ pub fn while_body_block(body: &Expression) -> Option<&Block> {
 /// `[...] whileTrue` is the keyword loop with an empty body there (BT-4313),
 /// so it always threads. On a raw parse it would answer `None`.
 ///
-/// The one rule the ADR 0131 §6 validator (`Escape::ConditionBodyNotLiteral`
-/// on `Some(false)`) and `beamtalk-lint`'s `dead_block_assignment` (no warning
-/// on `Some(true)`) read.
+/// The rule the ADR 0131 §6 validator (`Escape::ConditionBodyNotLiteral`)
+/// reads.
 #[must_use]
 pub fn while_condition_threads(selector: &str, arguments: &[Expression]) -> Option<bool> {
     crate::construct_descriptors::is_while_loop_selector(selector)
