@@ -372,11 +372,11 @@ defmodule BtAttachWeb.Live.Next.Objects do
 
         processes =
           for row <- Processes.tree_rows(rows) do
-            pid = plain_pid(Processes.pid_text(row))
+            pid = Processes.pid_text(row)
             root = Map.get(roots, pid)
 
             %{
-              name: plain_pid(Processes.label(row)),
+              name: Processes.label(row),
               class: row["class"] || row["kind"],
               pid: pid,
               depth: row["depth"],
@@ -388,15 +388,6 @@ defmodule BtAttachWeb.Live.Next.Objects do
 
       other ->
         assign(socket, processes: nil, processes_error: Code.error_text(other))
-    end
-  end
-
-  # The workspace answers a pid as the text of its own string term,
-  # `{beamtalk_string,<<"#Pid<0.136.0>">>}` (BT-6921). Any other text is kept.
-  defp plain_pid(text) do
-    case Regex.run(~r/\A\{beamtalk_string,<<"#Pid(<[\d.]+>)">>\}\z/, text) do
-      [_, pid] -> pid
-      nil -> text
     end
   end
 

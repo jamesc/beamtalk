@@ -481,8 +481,8 @@ defmodule BtAttachWeb.StubWorkspaceClient do
 
   @doc """
   Test helper (BT-5206): the next `save_method/4` replies `{:ok, class, warnings}`,
-  as the workspace does when the method is live but its ChangeLog entry could not
-  be recorded.
+  as the workspace does when the compiler warns, or the method is live but its
+  ChangeLog entry could not be recorded.
   """
   def put_save_warnings(warnings) when is_list(warnings), do: put(:save_warnings, warnings)
 
