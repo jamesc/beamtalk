@@ -312,6 +312,13 @@ actors_carry_the_workspace_pid_text_test() ->
         {actors, Actors} = request(<<"actors">>, #{}),
         [Listed] = [A || #{pid := P} = A <- Actors, P =:= Actor],
         ?assertEqual(pid_text(Actor), maps:get(pid_text, Listed)),
+        ?assertMatch(#{queue_depth := 0, doing := null}, Listed),
+        %% Suspended, it runs `sys`'s loop: it takes no message, and one waits.
+        ok = sys:suspend(Actor),
+        gen_server:cast(Actor, anything),
+        {actors, Later} = request(<<"actors">>, #{}),
+        [Busy] = [A || #{pid := P} = A <- Later, P =:= Actor],
+        ?assertMatch(#{queue_depth := 1, doing := <<"sys:suspend_loop", _/binary>>}, Busy),
         %% The wire encoder picks its own fields: `pid_text` is not on it.
         Msg = {protocol_msg, <<"actors">>, <<"m1">>, <<"s1">>, #{}},
         Json = beamtalk_repl_ops_actors:handle(<<"actors">>, #{}, Msg, self()),

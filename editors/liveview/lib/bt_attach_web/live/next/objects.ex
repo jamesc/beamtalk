@@ -3,9 +3,9 @@
 
 defmodule BtAttachWeb.Live.Next.Objects do
   @moduledoc """
-  The Objects view of `/next` (ADR 0169 Decision 1): what has a name in this
-  session, which actors are running, what one of them holds, the process tree and
-  the transcript.
+  The Inspector of `/next` (ADR 0169 Decision 1): which actors are running and what
+  each of them does, what else has a name in this session, one object with what it
+  holds and understands, the process tree and the transcript.
 
   An object's address is a path: a binding's name (or an actor's pid) and then
   one step per slot, key or position, so the page is found again by walking the
@@ -16,6 +16,7 @@ defmodule BtAttachWeb.Live.Next.Objects do
 
   import Phoenix.Component, only: [assign: 2, assign: 3, update: 3]
 
+  alias BtAttach.DocFormat
   alias BtAttach.Facade
   alias BtAttach.Workspace
   alias BtAttachWeb.Live.Dock.Processes
@@ -29,16 +30,24 @@ defmodule BtAttachWeb.Live.Next.Objects do
   @value_shown 2000
   @transcript_kept 500
 
+  # How often what the actors do is read again while it is on the page. An actor
+  # announces a change of what it holds, not that it is busy.
+  @actors_read_ms 3000
+
   def init_assigns do
     %{
       names: [],
       actors: [],
+      actors_read: false,
+      first: [],
+      values: %{},
       objects_error: nil,
       object: nil,
       watched: nil,
       stopping: nil,
       object_stale: false,
       sent: nil,
+      name_error: nil,
       processes: nil,
       processes_error: nil,
       system_processes: false,
@@ -56,7 +65,7 @@ defmodule BtAttachWeb.Live.Next.Objects do
 
     case {names, actors} do
       {{:ok, names}, {:ok, rows}} when is_list(rows) ->
-        named = for {_name, {:beamtalk_object, _, _, pid}} <- names, is_pid(pid), do: pid
+        named = for {name, {:beamtalk_object, _, _, pid}} <- names, is_pid(pid), do: {pid, name}
 
         assign(socket,
           objects_error: nil,
@@ -68,8 +77,10 @@ defmodule BtAttachWeb.Live.Next.Objects do
                 root: String.trim(row.pid_text, "<") |> String.trim_trailing(">"),
                 class: to_string(row.class),
                 pid: pid,
-                named: pid in named,
-                term: {:beamtalk_object, row.class, row.module, pid}
+                name: with({_, name} <- List.keyfind(named, pid, 0), do: name),
+                term: {:beamtalk_object, row.class, row.module, pid},
+                waiting: Map.get(row, :queue_depth, 0),
+                doing: with(:null <- Map.get(row, :doing), do: nil)
               }
             end
         )
@@ -82,11 +93,70 @@ defmodule BtAttachWeb.Live.Next.Objects do
     end
   end
 
-  @doc "The running actors that no name leads to, as many as a list shows."
-  def unnamed(actors), do: actors |> Enum.reject(& &1.named) |> Enum.take(@rows_shown)
+  @doc """
+  Open the first page: the actors that have something to do come first, and stay
+  where they are while they are read again, so that nothing moves under a finger.
+  """
+  def show_all(socket) do
+    first = for actor <- socket.assigns.actors, busy?(actor), do: actor.pid
+    named = Enum.take(values(socket.assigns.names), @rows_shown)
+    printed = rendered(for value <- named, do: {:term, value.term})
 
-  @doc "How many actors `unnamed/1` left out."
-  def more(actors), do: max(Enum.count(actors, &(not &1.named)) - @rows_shown, 0)
+    assign(socket,
+      first: first,
+      values: named |> Enum.map(& &1.name) |> Enum.zip(printed) |> Map.new()
+    )
+  end
+
+  @doc "The actors as the first page lists them, and how many it leaves out."
+  def listed(actors, first) do
+    {shown, more} =
+      actors |> Enum.sort_by(&{&1.pid not in first, &1.name == nil}) |> Enum.split(@rows_shown)
+
+    {shown, length(more)}
+  end
+
+  @doc "The names that lead to something other than a running actor."
+  def values(names),
+    do: Enum.reject(names, &match?({:beamtalk_object, _, _, pid} when is_pid(pid), &1.term))
+
+  @doc "The page of a running actor: by its name when it has one."
+  def path(actor), do: Paths.object([actor.name || actor.root])
+
+  defp busy?(actor), do: actor.doing != nil or actor.waiting > 0
+
+  @doc "What an actor does, in a few words."
+  def state(%{doing: nil, waiting: 0}), do: "Idle"
+  def state(%{doing: doing, waiting: 0}) when doing != nil, do: "Busy"
+  def state(%{doing: nil, waiting: count}), do: waiting(count)
+  def state(%{waiting: count}), do: "Busy, " <> waiting(count)
+
+  defp waiting(1), do: "1 message waiting"
+  defp waiting(count), do: "#{count} messages waiting"
+
+  @doc "The running actor that is on the page, if one is."
+  def running(actors, {:beamtalk_object, _, _, pid}), do: Enum.find(actors, &(&1.pid == pid))
+  def running(_actors, _term), do: nil
+
+  @doc "Read what the actors do again, every few seconds as long as it is on the page."
+  def follow(%{assigns: %{actors_read: false}} = socket) do
+    if Phoenix.LiveView.connected?(socket) do
+      Process.send_after(self(), :next_actors, @actors_read_ms)
+      assign(socket, :actors_read, true)
+    else
+      socket
+    end
+  end
+
+  def follow(socket), do: socket
+
+  def read_actors(socket) do
+    socket = assign(socket, :actors_read, false)
+
+    if socket.assigns.place in [:objects, :object] and socket.assigns.session_pid != nil,
+      do: socket |> load() |> follow(),
+      else: socket
+  end
 
   # A leading underscore marks a name the session made itself (`_error`).
   defp names(bindings) when is_list(bindings),
@@ -109,7 +179,7 @@ defmodule BtAttachWeb.Live.Next.Objects do
     socket =
       if match?(%{path: ^path}, socket.assigns.object),
         do: socket,
-        else: assign(socket, sent: nil)
+        else: assign(socket, sent: nil, name_error: nil)
 
     case walk(socket, path) do
       {:ok, term} -> socket |> assign(:object, describe(socket, path, term)) |> watch(term)
@@ -117,7 +187,7 @@ defmodule BtAttachWeb.Live.Next.Objects do
     end
   end
 
-  def leave(socket), do: socket |> assign(object: nil, sent: nil) |> watch(nil)
+  def leave(socket), do: socket |> assign(object: nil, sent: nil, name_error: nil) |> watch(nil)
 
   defp walk(socket, [root | steps]) do
     with {:ok, term} <- root(socket.assigns, root) do
@@ -155,6 +225,8 @@ defmodule BtAttachWeb.Live.Next.Objects do
     %{
       path: path,
       gone: false,
+      term: term,
+      about: about(socket, term),
       crumbs: crumbs(path),
       name: List.last(path),
       what: what(term),
@@ -175,6 +247,87 @@ defmodule BtAttachWeb.Live.Next.Objects do
         end),
       note: note
     }
+  end
+
+  # What does not change with every message to the object: read once a visit.
+  defp about(%{assigns: %{object: %{term: shown, about: about}}} = socket, term) do
+    if class(shown) == class(term) and pid(shown) == pid(term),
+      do: about,
+      else: about(assign(socket, :object, nil), term)
+  end
+
+  defp about(socket, term) do
+    ctx = RequestContext.build(socket)
+    class = class(term) || View.scalar_kind(term)
+
+    %{
+      doc: class_doc(class, ctx),
+      messages: Code.messages(socket.assigns.rows, class, ctx),
+      supervisor: supervisor(term, ctx)
+    }
+  end
+
+  # The first paragraph of the class's comment: what it is for.
+  defp class_doc(class, ctx) do
+    case Facade.dispatch(:browse_class_definition, %{class: class}, ctx) do
+      {:value, %{"comment" => comment}} when is_binary(comment) ->
+        comment
+        |> String.trim()
+        |> String.split(~r/\n\s*\n/, parts: 2)
+        |> hd()
+        |> DocFormat.to_html()
+
+      _ ->
+        nil
+    end
+  end
+
+  defp supervisor({:beamtalk_object, _, _, pid} = term, ctx) when is_pid(pid) do
+    case Facade.dispatch(:supervision, %{term: term}, ctx) do
+      {:ok, %{supervisor: nil}} -> "No supervisor."
+      {:ok, %{supervisor: supervisor}} -> "Supervised by #{supervisor}."
+      _ -> nil
+    end
+  end
+
+  defp supervisor(_term, _ctx), do: nil
+
+  defp pid({:beamtalk_object, _, _, pid}), do: pid
+  defp pid(_term), do: nil
+
+  @doc """
+  Whether an answer could take the place of the object it came from: a value, unlike
+  an actor, never changes, so `c add: 1` answers another one and leaves `c` as it was.
+  """
+  def new_value?(%{actor: false, term: term, what: what, receiver: name}, %{answer: {:ok, answer}})
+      when name != nil,
+      do: answer != term and what(answer) == what
+
+  def new_value?(_object, _sent), do: false
+
+  @doc "Give the answer the name of the object it came from."
+  def keep_answer(%{assigns: %{object: object, sent: sent}} = socket) do
+    if object != nil and sent != nil and new_value?(object, sent) do
+      {:ok, answer} = sent.answer
+      name(socket, object.receiver, answer)
+    else
+      socket
+    end
+  end
+
+  @doc "Give the actor on the page a name."
+  def name_actor(%{assigns: %{object: %{actor: true, receiver: nil, term: term}}} = socket, name),
+    do: name(socket, String.trim(name), term)
+
+  def name_actor(socket, _name), do: socket
+
+  defp name(%{assigns: %{session_pid: pid}} = socket, name, term) do
+    ctx = RequestContext.build(socket)
+
+    case Facade.dispatch(:name_term, %{session_pid: pid, name: name, term: term}, ctx) do
+      :ok -> socket |> assign(:name_error, nil) |> refresh()
+      other -> assign(socket, :name_error, Code.error_text(other))
+    end
   end
 
   defp crumbs(path) do

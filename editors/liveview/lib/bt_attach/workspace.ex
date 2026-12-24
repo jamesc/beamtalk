@@ -414,7 +414,8 @@ defmodule BtAttach.Workspace do
   actor (`pid`, `class`, `module`, `spawned_at`, and `system` for a
   runtime-started one), plus `pid_text`, the pid as the workspace node prints
   it (`<0.123.0>`, the form every other surface shows; the operation supplies
-  it). Answers `{:ok, actors}` or `{:error, reason}`.
+  it), `queue_depth`, the messages that wait for it, and `doing`, the function
+  it is in, or `null` while it only waits for a message. Answers `{:ok, actors}` or `{:error, reason}`.
   """
   def actors do
     case dispatch_simple("actors", %{}) do
@@ -1610,6 +1611,20 @@ defmodule BtAttach.Workspace do
   end
 
   def pid_stats(_term), do: {:error, :not_inspectable}
+
+  @doc """
+  Give `term` the name `name` in the session, as `name := term` does, without
+  evaluating anything. `:ok`, or `{:error, reason}` for text that is no name and
+  for a session that is busy or gone.
+  """
+  def name_term(session_pid, name, term) when is_pid(session_pid) and is_binary(name) do
+    case rpc(:beamtalk_repl_ops, :session_bind, [session_pid, name, term]) do
+      :ok -> :ok
+      {:error, reason} -> {:error, reason}
+      {:badrpc, reason} -> {:error, {:unreachable, reason}}
+      other -> {:error, {:unexpected_reply, other}}
+    end
+  end
 
   @doc """
   List the current workspace bindings for `session_pid` as `{name, term}` pairs.

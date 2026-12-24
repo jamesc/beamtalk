@@ -1248,12 +1248,112 @@ defmodule BtAttachWeb.NextLiveTest do
       refute {:kill_actor, term} in Stub.calls()
     end
 
-    test "an actor without a name can be looked at, not written to", %{conn: conn} do
-      {_, row} = actor("Counter")
+    test "an actor without a name gets one before it is written to", %{conn: conn} do
+      {term, row} = actor("Counter")
       Stub.put_actors([row])
       view = open(conn, "/next/objects/0.901.0")
       assert has_element?(view, "h1", "0.901.0")
       refute has_element?(view, "#send-form")
+      # Without a box, a message leads to its code.
+      assert has_element?(view, ".messages a", "increment")
+
+      Stub.put_name_term_result({:error, "Not a name: X"})
+      view |> form("#name-form", name: "X") |> render_submit()
+      assert has_element?(view, ".send", "Not a name: X")
+
+      Stub.put_name_term_result(:ok)
+      view |> form("#name-form", name: " c ") |> render_submit()
+      assert {:name_term, "c", term} in Stub.calls()
+      assert_patch(view, "/next/objects/c")
+      assert has_element?(view, "#send-form")
+    end
+
+    test "actors with something to do come first, and stay in place", %{conn: conn} do
+      {_, idle} = actor("Counter")
+      {busy_term, busy} = actor("Clock", 2)
+      busy = Map.merge(busy, %{queue_depth: 3, doing: "gen:do_call/4"})
+      Stub.put_actors([idle, busy])
+      Stub.put_bindings([{"n", 41}])
+      Stub.set_supervision({:ok, %{name: nil, supervisor: "Shop", starts_again: true}})
+      view = open(conn, "/next/objects")
+
+      assert [first, second] = code(view, "#running .slot")
+      assert first =~ "Clock" and first =~ "Busy, 3 messages waiting"
+      assert second =~ "Counter" and second =~ "Idle"
+      assert has_element?(view, "#named .slot", "41")
+      refute has_element?(view, "#named .slot", "Counter")
+
+      # Read again while it is on the page: what each does changes, not the order.
+      Stub.put_actors([
+        Map.merge(idle, %{queue_depth: 1, doing: :null}),
+        Map.merge(busy, %{queue_depth: 0, doing: :null})
+      ])
+
+      send(view.pid, :next_actors)
+      assert [first, second] = code(view, "#running .slot")
+      assert first =~ "Clock" and first =~ "Idle"
+      assert second =~ "Counter" and second =~ "1 message waiting"
+
+      Stub.put_actors([idle, busy])
+      Stub.put_bindings([{"c", busy_term}])
+      view = open(conn, "/next/objects/c")
+      assert has_element?(view, ".does", "Busy, 3 messages waiting")
+      assert has_element?(view, ".does", "gen:do_call/4")
+      assert has_element?(view, ".does", "Supervised by Shop.")
+    end
+
+    test "what the actors do is not read on another page", %{conn: conn} do
+      view = open(conn, "/next")
+      before = Enum.count(Stub.calls(), &(&1 == :actors))
+      send(view.pid, :next_actors)
+      render(view)
+      assert Enum.count(Stub.calls(), &(&1 == :actors)) == before
+    end
+
+    test "the messages an object understands are written into its box", %{conn: conn} do
+      {term, row} = actor("Counter")
+      Stub.put_bindings([{"c", term}])
+      Stub.put_actors([row])
+      view = open(conn, "/next/objects/c")
+
+      assert view |> element(".messages .sel", "withValue:") |> render() =~
+               ~s(&quot;detail&quot;:{&quot;at&quot;:11,&quot;text&quot;:&quot;withValue: &quot;})
+
+      assert view |> element(".messages .sel", "increment") |> render() =~
+               ~s(&quot;text&quot;:&quot;increment&quot;)
+    end
+
+    test "a new value can take the name of the object it came from", %{conn: conn} do
+      Stub.put_bindings([{"n", 5}])
+      Stub.put_eval_results(%{"n + 1" => {:ok, 6, "", []}, "n printString" => {:ok, "5", "", []}})
+      view = open(conn, "/next/objects/n")
+
+      send_message = fn message ->
+        view |> form("#send-form", message: message) |> render_submit()
+        render_async(view)
+      end
+
+      send_message.("printString")
+      refute has_element?(view, "#new-value")
+
+      send_message.("+ 1")
+      assert has_element?(view, "#new-value", "is as it was")
+      view |> element("#new-value button", "Keep as n") |> render_click()
+      # The answer itself: the message is not sent again.
+      assert {:name_term, "n", 6} in Stub.calls()
+      assert Enum.count(Stub.calls(), &(&1 == {:eval, "n + 1"})) == 1
+      refute has_element?(view, "#new-value")
+      assert has_element?(view, ".printed", "6")
+    end
+
+    test "a result that has a name leads to its page", %{conn: conn} do
+      Stub.put_bindings([{"n", 5}])
+      view = open(conn, "/next")
+      run_code(view, "n := 5\nn\nn + 1\ntrue")
+      assert has_element?(view, ~s|.entry:nth-child(1) .value a[href="/next/objects/n"]|)
+      assert has_element?(view, ~s|.entry:nth-child(2) .value a[href="/next/objects/n"]|)
+      refute has_element?(view, ".entry:nth-child(3) .value a")
+      refute has_element?(view, ".entry:nth-child(4) .value a")
     end
 
     test "what is run is listed with its value, or the error", %{conn: conn} do
