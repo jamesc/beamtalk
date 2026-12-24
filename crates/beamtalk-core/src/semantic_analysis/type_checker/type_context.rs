@@ -41,6 +41,7 @@ use std::sync::{Arc, LazyLock};
 use crate::semantic_analysis::alias_registry::{AliasDecl, AliasRegistry};
 use crate::semantic_analysis::class_hierarchy::ClassHierarchy;
 use crate::semantic_analysis::protocol_registry::ProtocolRegistry;
+use crate::semantic_analysis::walk_steps;
 
 use super::assignability::Mode;
 use super::{DynamicReason, InferredType};
@@ -409,22 +410,34 @@ impl<'a> TypeCx<'a> {
     /// constructor within its component's size; a reference met again at the
     /// top level is cut to `Dynamic`, so this ends whatever it is given.
     pub(crate) fn head_normal(&self, ty: &InferredType) -> InferredType {
-        self.head_normal_seen(ty, &mut Vec::new())
+        self.head_normal_seen(ty, &mut Vec::new(), &mut Vec::new())
     }
 
-    fn head_normal_seen(&self, ty: &InferredType, seen: &mut Vec<AliasDecl>) -> InferredType {
+    /// [`Self::head_normal`], with `path` holding the aliases being unfolded
+    /// and `done` the references unfolded before. The members of every alias
+    /// met end up in one union, so a reference that was unfolded once adds
+    /// nothing and is skipped; `path` alone would unfold a reference once per
+    /// way to reach it.
+    fn head_normal_seen(
+        &self,
+        ty: &InferredType,
+        path: &mut Vec<AliasDecl>,
+        done: &mut Vec<InferredType>,
+    ) -> InferredType {
         match ty {
             InferredType::AliasRef { decl, .. } => {
-                if seen.contains(decl) {
+                if path.contains(decl) {
                     self.unfold.exceeded.set(true);
                     return InferredType::Dynamic(DynamicReason::Unknown);
                 }
-                seen.push(decl.clone());
+                walk_steps::step();
+                path.push(decl.clone());
                 let unfolded = self
                     .unfold(ty)
                     .unwrap_or(InferredType::Dynamic(DynamicReason::Unknown));
-                let normal = self.head_normal_seen(&unfolded, seen);
-                seen.pop();
+                let normal = self.head_normal_seen(&unfolded, path, done);
+                path.pop();
+                done.push(ty.clone());
                 normal
             }
             InferredType::Union { members, .. }
@@ -432,11 +445,20 @@ impl<'a> TypeCx<'a> {
                     .iter()
                     .any(|m| matches!(m, InferredType::AliasRef { .. })) =>
             {
-                let members: Vec<InferredType> = members
-                    .iter()
-                    .map(|m| self.head_normal_seen(m, seen))
-                    .collect();
-                InferredType::union_of(&members)
+                let mut normal: Vec<InferredType> = Vec::with_capacity(members.len());
+                for member in members {
+                    if !done.contains(member) {
+                        normal.push(self.head_normal_seen(member, path, done));
+                    }
+                }
+                // The union of no members is `Never`, which adds nothing to the
+                // union this one is a member of; `union_of` reads an empty
+                // list as "nothing known".
+                if normal.is_empty() {
+                    InferredType::Never
+                } else {
+                    InferredType::union_of(&normal)
+                }
             }
             other => other.clone(),
         }

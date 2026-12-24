@@ -5,13 +5,14 @@
 //!
 //! **DDD Context:** Semantic Analysis
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use crate::semantic_analysis::alias_registry::AliasRegistry;
 use crate::semantic_analysis::class_hierarchy::{ClassHierarchy, DeclaredType};
 use crate::semantic_analysis::protocol_registry::ProtocolRegistry;
+use crate::semantic_analysis::walk_steps;
 use crate::source_analysis::{Diagnostic, DiagnosticCategory, Span};
-use ecow::EcoString;
+use ecow::{EcoString, eco_format};
 
 use super::super::assignability::{
     Mode, assignable_in, resolve_declared_boundary, return_refinement,
@@ -424,6 +425,7 @@ impl TypeChecker {
             let Some((info, next)) = registry.instantiation(&current) else {
                 break;
             };
+            walk_steps::step();
             self.referenced_aliases.insert(info.name.clone());
             if registry.is_recursive(&info.name) {
                 break;
@@ -503,46 +505,40 @@ impl TypeChecker {
     /// a union operand at some depth, aliases expanded: `Animal & (Barker |
     /// Nil)`, `(A | B) & P`. Such a type distributes into a union whose
     /// protocol operands only the argument check can judge, so the
-    /// conformance pass leaves it alone. `path` holds the aliases being
-    /// expanded, stopping at a repeat (an alias cycle is a reported error).
+    /// conformance pass leaves it alone.
     pub(in super::super) fn intersection_has_union_operand(
         &mut self,
         declared: &DeclaredType,
-        path: &mut Vec<EcoString>,
     ) -> bool {
-        match declared {
-            DeclaredType::Intersection { left, right } => {
-                self.operand_has_union(left, path) || self.operand_has_union(right, path)
-            }
-            _ => match self.alias_expansion(declared) {
-                Some((name, expansion)) if !path.contains(&name) => {
-                    path.push(name);
-                    let found = self.intersection_has_union_operand(&expansion, path);
-                    path.pop();
-                    found
-                }
-                _ => false,
-            },
-        }
+        self.reaches_union_operand(declared, false, &mut HashSet::new())
     }
 
-    /// One operand of [`Self::intersection_has_union_operand`]'s
-    /// intersection: a union, or (an alias to) an intersection with one.
-    fn operand_has_union(&mut self, operand: &DeclaredType, path: &mut Vec<EcoString>) -> bool {
-        if let DeclaredType::Union(_) = operand {
-            return true;
-        }
-        match self.alias_expansion(operand) {
-            Some((name, expansion)) => {
-                if path.contains(&name) {
-                    return false;
-                }
-                path.push(name);
-                let found = self.operand_has_union(&expansion, path);
-                path.pop();
-                found
+    /// [`Self::intersection_has_union_operand`] of `declared`, or, when
+    /// `is_operand`, whether `declared` as an operand of an intersection is a
+    /// union or an intersection with one. `seen` holds the alias references
+    /// (as written) asked about before in this walk, with the question: the
+    /// first `true` ends the walk, so asking again answers nothing new. It
+    /// also ends the walk on an alias cycle, a reported error.
+    fn reaches_union_operand(
+        &mut self,
+        declared: &DeclaredType,
+        is_operand: bool,
+        seen: &mut HashSet<(EcoString, bool)>,
+    ) -> bool {
+        match declared {
+            DeclaredType::Union(_) => is_operand,
+            DeclaredType::Intersection { left, right } => {
+                self.reaches_union_operand(left, true, seen)
+                    || self.reaches_union_operand(right, true, seen)
             }
-            None => self.intersection_has_union_operand(operand, path),
+            _ => {
+                seen.insert((eco_format!("{declared}"), is_operand))
+                    && self
+                        .alias_expansion(declared)
+                        .is_some_and(|(_, expansion)| {
+                            self.reaches_union_operand(&expansion, is_operand, seen)
+                        })
+            }
         }
     }
 
