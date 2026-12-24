@@ -233,7 +233,8 @@ revert_e2e_test_() ->
             fun undoing_an_edit_from_before_the_file_was_loaded_is_refused/1,
             fun undoing_an_edit_from_before_a_new_definition_is_refused/1,
             fun undoing_a_change_goes_back_to_the_file_loaded_before_it/1,
-            fun a_rename_of_another_class_is_no_load/1
+            fun a_rename_of_another_class_is_no_load/1,
+            fun undoing_a_set_after_the_file_was_loaded_between_two_definitions/1
         ]}}.
 
 %% Start the heavy, node-global apps once for the whole suite (the compiler port
@@ -3313,6 +3314,37 @@ undoing_a_change_goes_back_to_the_file_loaded_before_it(#{tmp := Tmp, unique := 
         Before <- [defined, changed, added, removed],
         Change <- [tried, saved, removed, removed_class, defined, renamed, renamed_class],
         How <- [alone, as_set]
+    ].
+
+%% Replaced, loaded from its changed file, replaced again. No entry was made with the
+%% file there, but the second definition says that it took one away.
+undoing_a_set_after_the_file_was_loaded_between_two_definitions(Ctx) ->
+    #{tmp := Tmp, unique := U} = Ctx,
+    [
+        {
+            lists:flatten(io_lib:format("~p ~p", [Side, Change])),
+            fun() ->
+                beamtalk_workspace_changelog:clear(),
+                {Name, Path, _} = saved_class(Tmp, lists:concat(["Between", U, Side, Change])),
+                ok = redefine(Name, evaluated(changed, Side)),
+                Text = iolist_to_binary([
+                    <<"Actor subclass: ">>, Name, <<"\n">>, on_side(Side), <<"f => 5\n">>
+                ]),
+                ok = file:write_file(Path, Text),
+                {ok, _} = beamtalk_repl_loader_reload:reload_class_file(Path),
+                Older = pending_seqs(),
+                ok = redefine(Name, iolist_to_binary([on_side(Side), <<"f => 8\n">>])),
+                _ = Change =:= none orelse later_change(Tmp, Name, Side, Change),
+                {ok, #{left := []}} =
+                    beamtalk_workspace_revert_set:revert_entries(pending_seqs() -- Older),
+                ?assertEqual(code_of(Text), code_of(tracked_source(Name))),
+                {ok, _} = beamtalk_workspace_flush:flush_including_destructive(),
+                {ok, Written} = file:read_file(Path),
+                ?assertEqual(code_of(Text), code_of(Written))
+            end
+        }
+     || Side <- [instance, class],
+        Change <- [none, tried, saved, removed, removed_class, defined]
     ].
 
 %% The rename is of a class with a file, and is an entry of the class without one as well.

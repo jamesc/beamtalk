@@ -554,10 +554,8 @@ undo_definition(ClassNameBin, [First | _], Source) ->
 %% text out of date, and then what is answered has no definition to read.
 -spec earlier_definitions(binary(), entry()) -> [entry()].
 earlier_definitions(ClassNameBin, First) ->
-    Ahead = by_seq([
-        E
-     || E <- pending(ClassNameBin), ?LOG:entry_seq(E) < ?LOG:entry_seq(First)
-    ]),
+    Pending = pending_before(ClassNameBin, ?LOG:entry_seq(First)),
+    Ahead = by_seq(?LOG:since_loaded(Pending, ?LOG:had_file(First))),
     case ?LOG:entry_flushable(First) of
         true -> lists:dropwhile(fun(E) -> not is_definition_edit(E) end, not_methods(Ahead));
         false -> []

@@ -865,7 +865,7 @@ The entries of `NewestFirst`, all of one class, that still describe it: without 
 before its file was loaded. `HadFile` says whether the class had a file just after them.
 
 A load makes no entry, and leaves what was done without a file pending. It shows in that the
-class had no file at one entry and had one at the next. Whoever asks what a method or a class
+class had no file at one entry and had one at the next, or just before it. Whoever asks what a method or a class
 was at some entry has to go by these, not by all that is pending.
 """.
 -spec since_loaded([entry()], boolean() | unknown) -> [entry()].
@@ -874,8 +874,13 @@ since_loaded([], _HadFile) ->
 since_loaded([Entry | Older], HadFile) ->
     case had_file(Entry) of
         false when HadFile =:= true -> [];
-        unknown -> [Entry | since_loaded(Older, HadFile)];
-        Had -> [Entry | since_loaded(Older, Had)]
+        %% A whole new definition that took the class's file away: it had one before.
+        false when Entry#entry.undo_source_file =/= undefined ->
+            [Entry | since_loaded(Older, true)];
+        unknown ->
+            [Entry | since_loaded(Older, HadFile)];
+        Had ->
+            [Entry | since_loaded(Older, Had)]
     end.
 
 -doc "Whether its class had a file when an entry was made, if the entry says so.".
