@@ -720,6 +720,10 @@ abstract Object subclass: Behaviour
   /// error names the place: this rewrites classes only. Protocols and type
   /// aliases themselves are renamed in their source file for now.
   ///
+  /// The old name is free afterwards: a new class under it shares no code with
+  /// the renamed one. A value made before the rename still goes by the old
+  /// name, and so does `class` of an older reference to an actor.
+  ///
   /// ## Examples
   /// <!-- btskip: illustrative: a loaded fixture class is a dependency and cannot be renamed -->
   /// ```beamtalk

@@ -658,7 +658,7 @@ install(
     },
     %% The `.beam` is the module's file, as when it was first activated: its
     %% classes find their source and documentation through it.
-    Opts = #{load => load_kind(Classes), load_path => File},
+    Opts = #{load => load_kind(Classes), load_path => File, replaces => any},
     beamtalk_repl_loader_support:run_edit(
         beamtalk_repl_loader_support:class_keys(Classes),
         fun() ->
