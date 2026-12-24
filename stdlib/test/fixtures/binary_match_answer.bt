@@ -1,0 +1,30 @@
+// Copyright 2026 James Casey
+// SPDX-License-Identifier: Apache-2.0
+
+// BT-7110 fixture: methods that end in a `match:` on binary patterns, beside
+// one that goes on to use its value (see `binary_match_answer_test.bt`).
+
+sealed Value subclass: BinaryMatchAnswer
+
+  /// The sum of the digits before a `;`, and what is left.
+  sum: bytes to: n :: Integer =>
+    bytes match: [
+      <<$;, rest/binary>> -> {n, rest};
+      <<c, rest/binary>> when: [c > 57] -> self error: "not a digit, before {rest size}";
+      <<c, rest/binary>> -> self sum: rest to: n + c - 48;
+      nil -> {n, nil};
+      other -> {n, #other, other}
+    ]
+
+  answer: x =>
+    x match: [
+      <<$z, _rest/binary>> -> 1 / 0;
+      <<$a, rest/binary>> -> rest
+    ]
+
+  use: x =>
+    t := x match: [
+      <<$z, _rest/binary>> -> 1 / 0;
+      <<$a, rest/binary>> -> rest
+    ]
+    #[t]

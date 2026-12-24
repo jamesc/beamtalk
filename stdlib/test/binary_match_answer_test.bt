@@ -1,0 +1,49 @@
+// Copyright 2026 James Casey
+// SPDX-License-Identifier: Apache-2.0
+
+// BT-7110: a `match:` on binary patterns that ends a method tries the value as
+// it is first, and a `String`'s bytes after that, in a function of its own.
+// The generated code is pinned in `beamtalk-codegen`'s `tests/match_arm_runs.rs`;
+// these tests pin what a program sees, stack traces included. Fixture:
+// `fixtures/binary_match_answer.bt`.
+
+TestCase subclass: BinaryMatchAnswerTest
+
+  bytes: text :: String -> Binary => Binary fromBytes: text toBytes
+
+  testBinaryAndStringTakeTheSameArms =>
+    m := BinaryMatchAnswer new
+    {total, rest} := m sum: "1234;xy" to: 0
+    self assert: total equals: 10
+    self assert: rest equals: (self bytes: "xy")
+    self assert: (m sum: (self bytes: "1234;xy") to: 0) equals: {total, rest}
+
+  // The arms after the binary ones see the value the match was given.
+  testLaterArmsSeeTheOriginalValue =>
+    m := BinaryMatchAnswer new
+    self assert: (m sum: nil to: 1) equals: {1, nil}
+    self assert: (m sum: 7 to: 1) equals: {1, #other, 7}
+    self assert: (m sum: "" to: 1) equals: {1, #other, ""}
+    self assert: (m sum: (self bytes: "") to: 1) equals: {1, #other, self bytes: ""}
+
+  testNoArmMatches =>
+    m := BinaryMatchAnswer new
+    self should: [m answer: "b"] raise: #pattern_mismatch
+    self should: [m answer: 3] raise: #pattern_mismatch
+    self should: [m use: "b"] raise: #pattern_mismatch
+
+  topFrame: block :: Block -> String =>
+    [
+      block value
+      "no error"
+    ] on: Error do: [:e | e stackTrace first printString]
+
+  // An arm is the method's own code: no `[] in`, and its own line.
+  testAnErrorInAnArmNamesTheMethod =>
+    m := BinaryMatchAnswer new
+    answered := self topFrame: [m answer: "z"]
+    self assert: (answered startsWith: "BinaryMatchAnswer>>answer: (")
+    self assert: (answered endsWith: "binary_match_answer.bt:21)")
+    used := self topFrame: [m use: "z"]
+    self assert: (used startsWith: "BinaryMatchAnswer>>use: (")
+    self assert: (used endsWith: "binary_match_answer.bt:27)")

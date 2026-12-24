@@ -1072,11 +1072,20 @@ comps_prefix(Prefix, Comps, false) ->
 last_component([]) -> "";
 last_component(Comps) -> lists:last(Comps).
 
+%% The method a function was lifted out of, and whether what was lifted is a block.
+%% The arms of a binary `match:` that ends a method are lifted as
+%% `-name/Arity-_MatchBytes@N/2-M-` (BT-7110, `StringRetry` in the compiler's
+%% `match_lowering.rs`): they are the method's own code, not a block of it.
 -spec fun_name_parts(atom()) -> {binary(), boolean()}.
 fun_name_parts(Fun) ->
     FunStr = atom_to_list(Fun),
     %% Lazy match keeps selectors that themselves contain '/' (`/`, `//`) intact.
-    case re:run(FunStr, "^-(.+?)/[0-9]+-", [{capture, all_but_first, list}, unicode]) of
+    case
+        re:run(FunStr, "^-(.+?)/[0-9]+-(_MatchBytes@)?", [
+            {capture, all_but_first, list}, unicode
+        ])
+    of
         {match, [BaseName]} -> {unicode:characters_to_binary(BaseName), true};
+        {match, [BaseName, _MatchArms]} -> {unicode:characters_to_binary(BaseName), false};
         nomatch -> {unicode:characters_to_binary(FunStr), false}
     end.
