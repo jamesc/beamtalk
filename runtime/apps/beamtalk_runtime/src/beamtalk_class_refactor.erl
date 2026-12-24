@@ -797,8 +797,9 @@ discover_rename_sites(OldName, OldNameBin, NewNameBin, Classification) ->
     {DefinitionSite, ReferenceSites}.
 
 %% The sites of every use of the class but its own header: those in methods, then those in
-%% class declarations. A method's span is of whole lines, so in a class typed on one line it
-%% has the header too, whose names are left to the declarations (BT-7105).
+%% class declarations. A method's span is of whole lines, so it can have the header and other
+%% methods in it. Each use is one site: the header's are left to the declarations, and one that
+%% two methods have is the first one's (BT-7105).
 -spec use_sites(renaming(), binary(), binary()) -> [map()].
 use_sites(Renaming, OldNameBin, NewNameBin) ->
     %% First: when a source does not parse, the refusal names the method.
@@ -811,9 +812,13 @@ use_sites(Renaming, OldNameBin, NewNameBin) ->
         end ++ [{Class, Span} || #{class := Class, span := Span} <- InDeclarations],
     [
         Site
-     || #{class := Class, span := Span} = Site <- InMethods,
+     || #{class := Class, span := Span} = Site <- lists:uniq(fun site_place/1, InMethods),
         not lists:member({Class, Span}, InHeaders)
     ] ++ InDeclarations.
+
+-spec site_place(map()) -> {binary(), map()}.
+site_place(#{class := Class, span := Span}) ->
+    {Class, Span}.
 
 %% Where the class's name is in its own header, in its tracked source.
 -spec own_header(binary()) -> {ok, non_neg_integer(), map()} | not_found.

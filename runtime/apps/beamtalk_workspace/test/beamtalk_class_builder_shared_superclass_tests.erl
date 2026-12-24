@@ -27,7 +27,9 @@ shared_superclass_test_() ->
         fun registration_refused_while_superclass_held_exclusively/0,
         fun superclass_edit_waits_for_registration/0,
         fun registration_refused_when_the_executor_stays_busy/0,
-        fun registration_deadline_counts_from_its_start/0
+        fun registration_deadline_counts_from_its_start/0,
+        fun an_edit_behind_a_redefinition_finds_no_old_source/0,
+        fun a_redefinition_keeps_what_it_tells_the_compiler/0
     ]}.
 
 setup() ->
@@ -175,6 +177,59 @@ registration_deadline_counts_from_its_start() ->
     ?assert(erlang:monotonic_time(millisecond) - Before < 2000),
     ?assertEqual([], beamtalk_workspace_edit_executor:queued()),
     Holder ! release.
+
+%% BT-7105: a redefinition with ClassBuilder drops the class's source under the lock. A patch
+%% that waits behind it would otherwise compile the source of the class that is gone.
+an_edit_behind_a_redefinition_finds_no_old_source() ->
+    ok = beamtalk_test_proc:stop_registered(beamtalk_workspace_meta),
+    {ok, Workspace} = beamtalk_workspace_meta:start_link(#{
+        workspace_id => <<"bt7105">>,
+        project_path => undefined,
+        created_at => erlang:system_time(second),
+        mode => run
+    }),
+    {ok, _} = child('BT5858ChildA'),
+    ok = beamtalk_workspace_meta:set_class_source(<<"BT5858ChildA">>, <<"old">>),
+    ?assertEqual(<<"old">>, beamtalk_workspace_meta:get_class_source(<<"BT5858ChildA">>)),
+    Holder = hold_registration(<<"BT5858ChildB">>, <<"BT5858Super">>),
+    Self = self(),
+    Redefining = spawn(fun() -> Self ! {redefined, child('BT5858ChildA')} end),
+    ok = wait_executor_queued(Redefining, 200),
+    Patching = spawn(fun() ->
+        beamtalk_workspace_edit_executor:run(#{keys => [<<"BT5858ChildA">>]}, fun() ->
+            Self ! {found, beamtalk_workspace_meta:get_class_source(<<"BT5858ChildA">>)}
+        end)
+    end),
+    ok = wait_executor_queued(Patching, 200),
+    Holder ! release,
+    receive
+        {redefined, Result} -> ?assertMatch({ok, _}, Result)
+    after 5000 -> error(never_redefined)
+    end,
+    receive
+        {found, Source} -> ?assertEqual(undefined, Source)
+    after 5000 -> error(edit_never_ran)
+    end,
+    beamtalk_test_proc:stop(Workspace).
+
+%% BT-7105: with a `meta` map the registration itself tells the compiler of the class, and that
+%% stays; without one, what the compiler had of the class goes.
+a_redefinition_keeps_what_it_tells_the_compiler() ->
+    beamtalk_test_boot:compiler(),
+    Meta = #{
+        class => 'BT5858ChildA',
+        superclass => 'BT5858Super',
+        module_abi => beamtalk_module_abi:abi()
+    },
+    {ok, _} = beamtalk_class_builder:register(#{
+        className => 'BT5858ChildA',
+        superclassRef => 'BT5858Super',
+        builderPid => self(),
+        meta => Meta
+    }),
+    ?assertMatch(#{'BT5858ChildA' := _}, beamtalk_compiler_server:get_classes()),
+    {ok, _} = child('BT5858ChildA'),
+    ?assertNot(is_map_key('BT5858ChildA', beamtalk_compiler_server:get_classes())).
 
 %% A registration in flight: the executor edit a `ClassBuilder` registration
 %% runs (`with_free_class_edit_lock/3`), parked inside its body until released.
