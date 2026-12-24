@@ -1,8 +1,7 @@
 # Beamtalk Internal Protocols
 
 The protocols Beamtalk components use to talk to each other: the REPL wire
-protocol, the compiler port, the actor message protocol, and the future
-protocol.
+protocol, the compiler port and the actor message protocol.
 
 ## Overview
 
@@ -11,7 +10,6 @@ protocol.
 | Clients ↔ workspace (REPL, MCP, LSP, IDE) | WebSocket, JSON | [repl-protocol.md](../repl-protocol.md) (authoritative) |
 | Runtime ↔ compiler | OTP port, `{packet, 4}`, ETF | [Below](#compiler-port) |
 | Actor messages | BEAM messages to a `gen_server` | [Below](#actor-message-protocol) |
-| Futures (FFI only) | BEAM messages to a future process | [Below](#future-protocol) |
 
 There is no compiler daemon and no Unix-socket JSON-RPC protocol. The compiler
 daemon was replaced by the OTP port (ADR 0022).

@@ -121,13 +121,11 @@ state_secret_slots_redacted_test() ->
 
 message_shapes_test_() ->
     Ctx = #{},
-    Fut = self(),
     Cases = [
         {{'login:', [pw], Ctx}, {'login:', ?R, Ctx}},
         {{'login:', [pw]}, {'login:', ?R}},
         {{cast, 'login:', [pw], Ctx}, {cast, 'login:', ?R, Ctx}},
         {{cast, 'login:', [pw]}, {cast, 'login:', ?R}},
-        {{'login:', [pw], Fut, Ctx}, {'login:', ?R, Fut, Ctx}},
         {
             {'$beamtalk_wire', 1, call, 'login:', w, Ctx},
             {'$beamtalk_wire', 1, call, 'login:', ?R, Ctx}

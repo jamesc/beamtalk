@@ -724,8 +724,6 @@ redact_request({cast, Sel, Args, Ctx}, Ss) when is_atom(Sel), is_list(Args) ->
     {cast, Sel, redact_args(Sel, Args, Ss), Ctx};
 redact_request({cast, Sel, Args}, Ss) when is_atom(Sel), is_list(Args) ->
     {cast, Sel, redact_args(Sel, Args, Ss)};
-redact_request({Sel, Args, Fut, Ctx}, Ss) when is_atom(Sel), is_list(Args), is_pid(Fut) ->
-    {Sel, redact_args(Sel, Args, Ss), Fut, Ctx};
 redact_request({Sel, Args, Ctx}, Ss) when is_atom(Sel), is_list(Args) ->
     {Sel, redact_args(Sel, Args, Ss), Ctx};
 redact_request({Sel, Args}, Ss) when is_atom(Sel), is_list(Args) ->
