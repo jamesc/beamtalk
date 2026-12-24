@@ -897,6 +897,7 @@ sync_stop(ActorPid, Reason, Timeout, Selector) ->
             )
     end.
 
+-doc "Whether `Timeout` is a valid `gen_server:stop/3` timeout.".
 -spec is_stop_timeout(term()) -> boolean().
 is_stop_timeout(infinity) -> true;
 is_stop_timeout(Timeout) -> is_integer(Timeout) andalso Timeout >= 0.

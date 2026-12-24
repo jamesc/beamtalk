@@ -175,7 +175,7 @@ Object subclass: Demo
       check: "one live worker left"
       is: farm liveCount =:= 1
 
-    // ---- Phase 8: no links — a remote actor is not supervised ----
+    // ---- Phase 7: no links — a remote actor is not supervised ----
     report info: "remote actors are not linked: worker2's actors died with their node and were not restarted"
 
     upSub unsubscribe
