@@ -22,6 +22,11 @@ use std::fs;
 /// says `Object` (e.g. `Collection(E) subclass: Bag(E)`); its chain, which
 /// spans files, says `Value`, as `apply_class_kind_writeback` decides for
 /// codegen.
+///
+/// Such a class gets its getters, `with*:` copiers and keyword constructor
+/// here ([`ClassMeta::indirect_value_methods`]), as the hierarchy gives them to
+/// a user's indirect Value subclass (`ClassHierarchy::propagate_class_kind`,
+/// BT-7042).
 pub(super) fn mark_value_subclasses(class_metadata: &mut [ClassMeta]) {
     let superclass_of: std::collections::HashMap<String, String> = class_metadata
         .iter()
@@ -34,6 +39,11 @@ pub(super) fn mark_value_subclasses(class_metadata: &mut [ClassMeta]) {
                 Some(meta.superclass_name.as_str()).filter(|s| *s != "none"),
                 |name| superclass_of.get(name).map(String::as_str),
             );
+        let (instance, class_side) = std::mem::take(&mut meta.indirect_value_methods);
+        if meta.is_value_subclass {
+            meta.methods.extend(instance);
+            meta.class_methods.extend(class_side);
+        }
     }
 }
 
@@ -139,6 +149,10 @@ pub(super) struct ClassMeta {
     /// every class: an indirect Value subclass is only known to be one once
     /// every file's metadata is in ([`mark_value_subclasses`]).
     pub(super) auto_kw: Option<String>,
+    /// The instance and class-side methods that the class gets if its chain
+    /// turns out to reach `Value`. [`mark_value_subclasses`] takes them. Empty
+    /// for a direct `Value subclass:`, which has them already.
+    pub(super) indirect_value_methods: (Vec<MethodMeta>, Vec<MethodMeta>),
     /// Whether the class compiles as a Value: its superclass chain, over all
     /// stdlib classes, reaches `Value` (BT-4132). The post-writeback kind,
     /// not the AST kind `class_kind` (which is `Value` only for a direct
@@ -763,17 +777,18 @@ pub(super) fn extract_class_metadata(
 
     // Synthesize auto-generated methods for Value subclasses with state,
     // capturing the keyword-constructor decision for the anchor. Every other
-    // class records the same decision without synthesis: whether it is an
-    // indirect Value subclass is only known once all files are read.
-    let auto_kw =
-        if class.class_kind == beamtalk_core::ast::ClassKind::Value && !class.state.is_empty() {
-            synthesize_value_auto_methods(class, &mut methods, &mut class_methods)
-        } else {
-            beamtalk_core::synthetic_selectors::synthesized_keyword_constructor(
-                class.state.iter().map(|s| s.name.name.as_str()),
-                |sel| class_methods.iter().any(|m| m.selector == sel),
-            )
-        };
+    // class keeps them aside: whether it is an indirect Value subclass is only
+    // known once all files are read.
+    let (user_methods, user_class_methods) = (methods.len(), class_methods.len());
+    let auto_kw = synthesize_value_auto_methods(class, &mut methods, &mut class_methods);
+    let indirect_value_methods = if class.class_kind == beamtalk_core::ast::ClassKind::Value {
+        (Vec::new(), Vec::new())
+    } else {
+        (
+            methods.split_off(user_methods),
+            class_methods.split_off(user_class_methods),
+        )
+    };
 
     // Mark Timer methods that spawn their block argument
     if class_name == "Timer" {
@@ -835,6 +850,7 @@ pub(super) fn extract_class_metadata(
         superclass_type_args,
         handle_scope: class.handle_scope.as_ref().map(|s| s.name.to_string()),
         auto_kw,
+        indirect_value_methods,
         // Decided across files by `mark_value_subclasses`.
         is_value_subclass: false,
         in_caller_constructors,

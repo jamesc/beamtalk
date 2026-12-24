@@ -46,6 +46,7 @@ impl ClassMeta {
             superclass_type_args: vec![],
             handle_scope: None,
             auto_kw: None,
+            indirect_value_methods: (Vec::new(), Vec::new()),
             is_value_subclass: false,
             in_caller_constructors: Vec::new(),
         }

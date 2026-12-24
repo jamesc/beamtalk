@@ -1504,7 +1504,7 @@ Plain subclass: Labelled
 
 #[test]
 fn sealed_inherited_method_is_not_double_reported_by_3a() {
-    // A provision replacing a *sealed* inherited method (`yourself`, sealed
+    // A provision replacing a *sealed* inherited method (`fieldNames`, sealed
     // on `Object`) is already an error via `ClassHierarchy`'s existing
     // sealed-override check (it runs over every class-body method, including
     // a spliced-in provision, unconditionally — no `overriding:` can silence
@@ -1512,7 +1512,7 @@ fn sealed_inherited_method_is_not_double_reported_by_3a() {
     // selector.
     let diagnostics = analyse(
         "Protocol define: Reflective
-  yourself -> Object => nil
+  fieldNames -> Object => nil
 
 Value subclass: Weird
   uses: Reflective",
@@ -1527,7 +1527,7 @@ Value subclass: Weird
         "expected the existing sealed-override error: {diagnostics:?}"
     );
     assert!(
-        find_diagnostic(&diagnostics, "provides `yourself`").is_none(),
+        find_diagnostic(&diagnostics, "provides `fieldNames`").is_none(),
         "§3a must not duplicate the sealed-override diagnostic: {diagnostics:?}"
     );
 }
