@@ -1868,9 +1868,9 @@ with the same `>>` patcher used for instance methods (see *Live Patching* and
 The class-side dispatch path picks up the new class method immediately (ADR 0084).
 Installing a runtime `classMethods:` fun over a selector the class's current compiled
 module already exports is accepted, with a warning in the log (naming the class, the
-selector and the module): dynamic sends (`Class sel`, `perform:`) run the fun, but the
-class's own compiled self-sends keep running the compiled method until the next reload
-(ADR 0166).
+selector and the module): from then on every send runs the fun, the `self` sends of the
+class's own compiled methods included, until a reload of the class brings the compiled
+method back (ADR 0166).
 Separately, a runtime class-method fun (a builder `classMethods:` fun) is
 removable: `X class removeSelector: #sel` takes it back (BT-4438; see
 *Removing methods* below). To add or replace a method on a running class from
@@ -2814,7 +2814,7 @@ klass instanceCount         // resolves class-side method
 
 // Metatype subtyping: `C class <: Class <: Behaviour <: Object`, so a class
 // value satisfies `:: Class` / `:: Behaviour` parameters and `List(Behaviour)`
-// FFI returns. `new` / `basicNew` on a *concrete* class metatype infers an
+// FFI returns. `new` on a *concrete* class metatype infers an
 // instance of that class; on an *abstract* class (e.g. `Collection`,
 // `Behaviour`) it stays Dynamic — instantiating an abstract class is an error.
 
@@ -2824,7 +2824,7 @@ klass instanceCount         // resolves class-side method
 // open-world rules included). Sends resolve against `P`'s `class`
 // requirements (typed from their declared signatures), then the class-object
 // protocol every class answers (`name`, `printString`, `respondsTo:`, …).
-// `new` / `basicNew` infer `P` unless `P` declares `class new`. A value that
+// `new` infers `P` unless `P` declares `class new`. A value that
 // *is* a protocol object is typed `:: Protocol`. See Class Method Requirements.
 field: transport :: Transport class = TCPTransport
 // `self.transport send: s data: d` is checked against `Transport`'s
@@ -4411,7 +4411,7 @@ items sort: [:a :b | a < b]
 | `xs collect: [:x \| [t := t + x]]` | `` `t` is assigned in a block answered by the block of a collection operation `` |
 | `b ensure: [t := 9]` (`b` a block value) | `` `t` is assigned in a block of an `ensure:` whose blocks are not all written in place, which the compiler runs as a closure and does not thread it through `` |
 
-A message with two blocks (`ifTrue:ifFalse:`, `ifFalse:ifTrue:`, `ifNil:ifNotNil:`, `ifNotNil:ifNil:`, `do:separatedBy:`) needs only the block that assigns the local written in place. The other one may be any expression that answers a block: `c ifTrue: [t := 1] ifFalse: b` and `c ifTrue: [t := 1] ifFalse: (self handlerFor: x)` keep the write. The expression is evaluated once, after the receiver and before a block runs, as in any other send, and what is not a block, or takes another number of arguments, raises the usual error (BT-7062). A literal block that assigns a local and takes the wrong number of arguments (`c ifTrue: [:p | t := 1] ifFalse: b`) is a compile error.
+A message with two blocks (`ifTrue:ifFalse:`, `ifFalse:ifTrue:`, `ifNil:ifNotNil:`, `ifNotNil:ifNil:`, `do:separatedBy:`) needs only the block that assigns the local written in place. The other one may be any expression that answers a block: `c ifTrue: [t := 1] ifFalse: b` and `c ifTrue: [t := 1] ifFalse: (self handlerFor: x)` keep the write. The expression is evaluated once, after the receiver and before a block runs, as in any other send, and what is not a block, or takes another number of arguments, raises the usual error (BT-7062). A literal block that assigns a local and takes the wrong number of arguments (`c ifTrue: [:p | t := 1] ifFalse: b`) is a compile error, in a message with one block too (`c ifTrue: [:p | t := 1]`, `c and: [:p | t := 1. true]`; BT-7068).
 
 An `on:do:` or `ensure:` threads a write only when its protected block and its handler or cleanup are both block literals: with a block value in either position (`b ensure: [t := 9]`, `[t := 9] ensure: c`) the compiler runs the literal block as a closure, so the write is the same error (BT-4430). Wrap the block value in a literal (`[b value] ensure: [t := 9]`); a `^` in such a block still returns from the method. This is the language rule, not a gap ([ADR 0133](ADR/0133-scope-of-captured-variable-mutation-in-blocks.md), amendment BT-4430): `on:do:` and `ensure:` are in place only when both operands are block literals. An actor field write in such a block is fine (`b ensure: [self.n := 9]`): it writes the actor's live state. A stored block is an error however it is used later, a `value` send included; so is a self-send to a `sealed` method of an actor's own class, which ADR 0131 §6 (BT-3755) exempted and ADR 0133 retires, and so is a collection message (`do:`, `inject:into:`, ...) an actor sends to `self` or `super` inside its own method, which is a message to its own method rather than the inlined collection loop (BT-3918). A class method is said to run in another process when its selector is process-bound; a block passed to one that runs in the caller is reported like a block passed to any other method ([ADR 0142](ADR/0142-class-process-owns-only-class-state.md)). A block literal that assigns a captured local and is passed as an Erlang FFI argument (`Erlang lists foreach: [:e \| t := t + e] with: xs`) is the same compile error (BT-3917): Erlang calls it as a plain fun and the write would be dropped. Return the value from the block and use the call's result instead (ADR 0041 §Erlang Interop Boundary); a block that only reads captured variables is fine. The same holds for value-type object state: a block that assigns `self.field` in a value-type method and escapes is the same compile error, reported at the assignment as `self.field` (BT-3922; a `Value` subclass reports `Cannot assign to slot` instead, since value types are immutable). An actor field write in an escaping block is legal: the block writes the live state at home (ADR 0137). Reading captured variables and `^` inside an escaping block are unaffected, and so are writes to the block's own parameters and locals.
 
@@ -7659,6 +7659,8 @@ Analogous to Smalltalk's `Smalltalk` global. Works everywhere, with no workspace
 | `erlangHelp: "module" selector: #fun` | `String` | Documentation for one function of an Erlang module |
 | `releaseInfo` | `Dictionary` | This node's release provenance; `#{#release => nil}` on a non-release node (never an error) |
 | `shapeManifest` | `Dictionary` | `className -> #{#version, #fields, #migrations}` for every registered project class (ADR 0125 §3.4) |
+| `codeMark` | `CodeMark` | A mark of the code loaded now; only for `codeChangedSince:` |
+| `codeChangedSince: mark` | `Boolean` | Whether code was loaded since the mark was taken |
 
 ```beamtalk
 Beamtalk version
@@ -7676,6 +7678,29 @@ Beamtalk help: Integer
 Beamtalk help: Integer selector: #+
 // => "== Integer >> + ==\n_"
 ```
+
+A long-running engine that holds processes or blocks can ask whether a reload may be behind a loss.
+Code that has been replaced twice is purged: a process still running it is ended, and a block made by
+it raises `badfun`. Take the mark no later than you start the process or obtain the block, and keep
+it as long as you hold that: one taken anew at each step can miss a reload.
+
+```beamtalk
+mark := Beamtalk codeMark
+Beamtalk codeChangedSince: mark
+// => false
+Object subclass: MarkProbe
+Beamtalk codeChangedSince: mark
+// => true
+```
+
+The mark moves before the load's own call returns: for every class load and removal, including a
+`code:load_file` or release upgrade of a compiled class, and for a native Erlang module that
+`Workspace` loads or removes. A native module loaded by other means does not move it. It may answer
+`true` although nothing you use changed, and is always `true` for a mark taken during a load. A mark
+means nothing on another node or after a restart.
+
+`aClass beamModuleName` answers the BEAM module that holds a class's compiled code, or `nil`. It is
+for tools; the compiler chooses the name.
 
 `Beamtalk` has no namespace-snapshot accessor. Use `Beamtalk classNamed:` / `Beamtalk allClasses`
 for the class registry, or `SystemNavigation` for queries over it.
@@ -7897,6 +7922,11 @@ and a `transient` child that has exited normally but whose spec remains
 supervisor and the child, and nothing is stopped or removed. Remove the child
 from the supervisor first (`terminateChild:` then `deleteChild:`), then remove
 the class. Unsupervised actors of the class are stopped as before.
+
+A constructor of the class that is still running is waited for, for 5 seconds.
+Then `removeFromSystem` raises a `timeout` error, and the class stays. Its
+unsupervised actors have been stopped by then. Remove the class again once the
+constructor has ended.
 
 <!-- btskip: does not run as written: Cannot remove stdlib class 'Integer' -->
 ```beamtalk

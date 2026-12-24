@@ -140,7 +140,7 @@ class RealTable(unittest.TestCase):
 
     def test_it_agrees_with_ci_yml_and_the_files_that_read_it(self):
         table = c.load()
-        self.assertEqual(c.check(table, core.load_jobs(core.REPO_ROOT / core.CI_WORKFLOW)), [])
+        self.assertEqual(c.check(table, core.load_ci_jobs(core.REPO_ROOT / core.CI_WORKFLOW)), [])
 
     def test_every_sharded_job_of_ci_yml_reads_its_matrix_from_the_table(self):
         table = c.load()
@@ -154,7 +154,8 @@ GATE_CASES = {
         "actions": ([".github/actions/corpus-tier/action.yml"], {"desktop": "true", "exec": "true", "fixture_readers": "true", "learn": "true", "rust": "true", "vscode": "true"}),
         "broker": (["crates/beamtalk-desktop-broker/a.rs"], {"desktop": "true", "learn": "true", "rust": "true"}),
         "cargo": (["Cargo.lock"], {"desktop": "true", "exec": "true", "fixture_readers": "true", "learn": "true", "rust": "true"}),
-        "ci-yml": ([".github/workflows/ci.yml"], {"desktop": "true", "exec": "true", "fixture_readers": "true", "learn": "true", "rust": "true", "vscode": "true"}),
+        "by-path-yml": ([".github/workflows/ci-by-path.yml"], {"core_diff_modes": "true", "desktop": "true", "os_dependent": "true", "rust": "true"}),
+        "ci-yml": ([".github/workflows/ci.yml"], {"exec": "true", "fixture_readers": "true", "learn": "true", "rust": "true", "vscode": "true"}),
         "cli-core-diff": (["crates/beamtalk-cli/src/commands/build_stdlib/a.rs"], {"core_diff_modes": "true", "learn": "true", "rust": "true"}),
         "crates-core": (["crates/beamtalk-core/src/lib.rs"], {"fixture_readers": "true", "learn": "true", "rust": "true"}),
         "desktop": (["desktop/src-tauri/x.rs"], {"desktop": "true"}),
@@ -163,7 +164,8 @@ GATE_CASES = {
         "exec": (["crates/beamtalk-exec/src/lib.rs"], {"exec": "true", "learn": "true", "rust": "true", "os_dependent": "true"}),
         "harness": (["scripts/ci/eunit-isolation.escript"], {"rust": "true", "os_dependent": "true"}),
         "hrl": (["runtime/apps/beamtalk_runtime/include/beamtalk.hrl"], {"learn": "true", "runtime": "true", "vscode": "true"}),
-        "justfile": (["Justfile"], {"core_diff_modes": "true", "desktop": "true", "fixture_readers": "true", "learn": "true", "rust": "true", "vscode": "true"}),
+        "core-diff-just": (["scripts/ci/core-diff.just"], {"core_diff_modes": "true", "rust": "true"}),
+        "justfile": (["Justfile"], {"desktop": "true", "fixture_readers": "true", "learn": "true", "rust": "true", "vscode": "true"}),
         "learn": (["docs/learning/ch1.md"], {"learn": "true"}),
         "mixed": (["README.md", "crates/beamtalk-lsp/x.rs", "examples/a.bt"], {"learn": "true", "rust": "true"}),
         "os-bunit": (["stdlib/test/file_links_test.bt"], {"learn": "true", "os_dependent": "true"}),

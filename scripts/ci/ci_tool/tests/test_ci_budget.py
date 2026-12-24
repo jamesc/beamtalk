@@ -255,7 +255,7 @@ class BudgetsFile(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         cls.budget = b.load_budget()
-        cls.jobs = core.load_jobs(core.REPO_ROOT / core.CI_WORKFLOW)
+        cls.jobs = core.load_ci_jobs(core.REPO_ROOT / core.CI_WORKFLOW)
 
     def test_targets_are_the_adr_numbers(self):
         t = self.budget["targets"]
@@ -279,6 +279,14 @@ class BudgetsFile(unittest.TestCase):
             self.assertIn(entry["timeout"], ("2x", "generous"), name)
             if entry["timeout"] == "2x":
                 self.assertEqual(self.jobs[name]["timeout-minutes"], 2 * entry["budget"], name)
+
+    def test_the_combined_beam_job_keeps_the_limits_of_the_two_jobs_it_was(self):
+        limits = [s["timeout-minutes"] for s in self.jobs["test-beam"]["steps"] if "beam-suite" in s.get("uses", "")]
+        self.assertEqual(limits, [12, 20])
+
+    def test_a_job_of_a_called_workflow_is_measured_under_its_own_name(self):
+        self.assertEqual(b.job_family("by-path / test-desktop"), "test-desktop")
+        self.assertEqual(b.job_family("test-rust (3)"), "test-rust")
 
     def test_every_test_job_is_2x_or_says_why_not(self):
         for name in self.jobs:

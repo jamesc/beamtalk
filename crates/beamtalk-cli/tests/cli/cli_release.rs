@@ -1983,7 +1983,11 @@ fn release_upgrade_reads_a_value_older_than_its_field_test() {
              \n\
              \x20\x20class hotLoaded =>\n\
              \x20\x20\x20\x20setting := Setting new\n\
+             \x20\x20\x20\x20mark := Beamtalk codeMark\n\
+             \x20\x20\x20\x20before := Beamtalk codeChangedSince: mark\n\
              \x20\x20\x20\x20(Erlang code) load_abs: ((Erlang erlang) binary_to_atom: \"{MODULE}\")\n\
+             \x20\x20\x20\x20after := Beamtalk codeChangedSince: mark\n\
+             \x20\x20\x20\x20(File writeAll: \"mark.txt\" contents: #(before, after) printString) unwrap\n\
              \x20\x20\x20\x20self report: setting to: \"hot.txt\"\n\
              \n\
              \x20\x20class report: setting to: path =>\n\
@@ -2026,6 +2030,11 @@ fn release_upgrade_reads_a_value_older_than_its_field_test() {
     std::fs::copy(new_release.join(new_module), root.join(&beam)).expect("copy the new module");
     let hot = eval(&old_release, "value_hot", "ValueProbe hotLoaded", "hot.txt");
     assert_eq!(String::from_utf8_lossy(&hot), EXPECTED);
+    // BT-6758: the hot load moved the code mark before it returned.
+    assert_eq!(
+        std::fs::read_to_string(root.join("mark.txt")).expect("the mark report"),
+        "#(false, true)"
+    );
 }
 
 /// `PATH` without the directories that hold an `epmd.exe` (BT-5381).

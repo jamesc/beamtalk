@@ -341,9 +341,9 @@ def add_arguments(parser: argparse.ArgumentParser) -> None:
 
 def run(args: argparse.Namespace) -> int:
     recipes = load_recipes()
-    workflow = core.load_workflow(WORKFLOW)
+    workflow = {"jobs": core.load_ci_jobs(WORKFLOW)}
     table = tomllib.loads(TABLE.read_text(encoding="utf-8"))
-    # A job with no recipe (check-exec-windows) has a row in the shard table but nothing to check here.
+    # A job with no recipe has a row in the shard table but nothing to check here.
     table["jobs"] = {
         job: row["recipes"]
         for job, row in tomllib.loads(JOB_TABLE.read_text(encoding="utf-8"))["job"].items()

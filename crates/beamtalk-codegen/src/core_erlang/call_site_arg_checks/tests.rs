@@ -322,3 +322,32 @@ fn perform_with_arguments_call_site_reads_like_its_callee() {
         "'perform:withArguments:timeout:', 2, 'args', 'List', "
     );
 }
+
+/// BT-7068: an inlined list message hands the Erlang function a block of the
+/// arity the method declares; a literal block is known to be one.
+#[test]
+fn a_list_message_gives_a_block_of_another_arity_the_arity_error() {
+    for (body, arity) in [
+        ("x collect: y", 1),
+        ("x do: y", 1),
+        ("x anySatisfy: y", 1),
+        ("x takeWhile: y", 1),
+        ("x count: y", 1),
+        ("x sort: y", 2),
+    ] {
+        let core = compile(body);
+        assert_eq!(
+            core.matches("'beamtalk_collection':'block_of_arity'(")
+                .count(),
+            1,
+            "`{body}` should wrap a block of another arity:\n{core}"
+        );
+        assert!(
+            core.replace(char::is_whitespace, "")
+                .contains(&format!(",{arity})endin")),
+            "`{body}` should ask for a block of {arity}:\n{core}"
+        );
+    }
+    let core = compile("x collect: [:e | e]");
+    assert!(!core.contains("block_of_arity"), "{core}");
+}

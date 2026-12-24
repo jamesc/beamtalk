@@ -75,17 +75,18 @@ is_proven(ClassName, Selector) ->
 Run the constructor in the calling process and answer `{ok, Result}` or `{error, _}`, which
 `beamtalk_class_dispatch` turns into the send's result. Nothing is raised: a non-local return
 and a script exit are answered as errors, which the caller throws again
-(`beamtalk_class_dispatch:class_reply/1`). `{error, not_found}`: a `class_method` that
-the class does not have. The class is read from its row now, so a constructor that waited for
+(`beamtalk_class_dispatch:class_reply/1`). `no_method`: a `class_method` that the class does
+not have, so nothing ran; an `{error, _}` always comes from something that ran. The class is read from its row now, so a constructor that waited for
 a reload runs the new code.
 
 `gone`: nothing ran, because no class has the name `ClassName` any more: it was removed or
 renamed since the send found it.
 """.
--spec run(kind(), atom(), list(), class_name()) -> {ok, term()} | {error, term()} | gone.
+-spec run(kind(), atom(), list(), class_name()) ->
+    {ok, term()} | {error, term()} | no_method | gone.
 run(class_method, Selector, Args, ClassName) ->
     case beamtalk_class_dispatch:run_class_method(Selector, Args, ClassName) of
-        no_method -> unless_gone(ClassName, fun() -> {error, not_found} end);
+        no_method -> unless_gone(ClassName, fun() -> no_method end);
         Reply -> Reply
     end;
 run(instantiate, Selector, Args, ClassName) ->
@@ -143,23 +144,25 @@ instantiate(Selector, Args, ClassName) ->
 has_class_side(new, ClassName, _Module) ->
     is_shadowed(ClassName, new) orelse beamtalk_class_metadata:inherits_user_class_new(ClassName);
 has_class_side('new:', ClassName, Module) ->
-    is_shadowed(ClassName, 'new:') orelse has_class_new_in_chain(ClassName, Module).
+    has_class_new_in_chain(ClassName, Module).
 
 %% The `new/0` or `new/1` the compiler generated, or the generic instance of a class with no
-%% module. `handle_new/3` answers an `error`; the rest is caught here.
+%% module. The class's own compiled `class new` runs in here too. `handle_new/3` answers an
+%% `error`; an exit or a throw is caught here and answered as any other class method's is.
 -spec generated(list(), class_name(), module() | undefined) -> {ok, term()} | {error, term()}.
 generated(Args, ClassName, Module) ->
     try
         beamtalk_class_instantiation:handle_new(Args, ClassName, Module)
     catch
-        _Class:Reason -> {error, Reason}
+        Class:Reason:ST -> beamtalk_class_dispatch:raised_reply(Class, Reason, ST)
     end.
 
 -doc """
 Whether an ADR 0084 runtime class-method fun of `ClassName` answers the constructor
 `Selector` (BT-4409). The raw shadow flag (`beamtalk_class_shadow_flags:is_shadowed/1`, one
 `persistent_term` read) pre-screens the common unshadowed class. Only the class's own funs
-count: an ancestor's `new:` fun is found by `beamtalk_class_metadata:chain_has_user_new1/1`.
+count: the walks up the chain ask it for each class (`has_class_new_in_chain/2`,
+`beamtalk_class_metadata:chain_has_user_new0/1` and `chain_has_user_new1/1`).
 """.
 -spec is_shadowed(class_name(), atom()) -> boolean().
 is_shadowed(ClassName, Selector) ->
@@ -167,10 +170,11 @@ is_shadowed(ClassName, Selector) ->
         beamtalk_class_metadata:lookup_class_method_fun(ClassName, Selector) =/= error.
 
 -doc """
-Check whether `class_new:/2` is exported anywhere in the superclass chain.
+Whether a class-side `new:` is defined anywhere in the superclass chain: a module that
+exports `class_new:/2`, or a runtime fun (ADR 0084), which a class can get after its
+subclasses were compiled (BT-6859).
 
-Walks the ETS hierarchy table from `ClassName` upward.  Returns `true` as soon as
-a module exporting `class_new:'/2` is found, `false` if none is found in the chain.
+Walks the ETS hierarchy table from `ClassName` upward and stops at the first one.
 This correctly supports inherited `class new:` constructors: a subclass that does
 not override `class new:` will still route through the parent's implementation.
 
@@ -196,7 +200,7 @@ has_class_new_in_chain(ClassName, Module) ->
 
 -spec step_class_new(atom(), class_name()) -> beamtalk_hierarchy:step_result(true).
 step_class_new(Module, Name) ->
-    case erlang:function_exported(Module, 'class_new:', 2) of
+    case is_shadowed(Name, 'new:') orelse erlang:function_exported(Module, 'class_new:', 2) of
         true ->
             {found, true};
         false ->

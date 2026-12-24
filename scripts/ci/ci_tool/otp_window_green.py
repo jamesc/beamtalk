@@ -2,8 +2,8 @@
 # SPDX-License-Identifier: Apache-2.0
 """`bt-ci otp-window-green`: has a commit passed the BEAM suites on every OTP in the support window? (BT-6082)
 
-ADR 0159 decision 2: a push to `main` runs the BEAM suites (test-beam,
-test-runtime, test-dialyzer) on the newest OTP only; the whole window runs
+ADR 0159 decision 2: a push to `main` runs the BEAM suites (beam,
+runtime, dialyzer) on the newest OTP only; the whole window runs
 nightly. ADR 0125 §3.3 relies on Dialyzer running on every supported major
 before a release claims both, so release.yml cuts a release only from a commit
 whose full window is green, and runs the window itself when it is not.
@@ -13,7 +13,8 @@ suites, some successful job on that commit is named for it. The jobs may come
 from any run of the workflows below, so a nightly run, a manual otp-window.yml
 run and the push-to-main run (which covers the newest major) can add up to the
 whole window. A pull-request run never counts: its head is not the commit that
-was merged, and its test-dialyzer skips the spec check.
+was merged, and it skips Dialyzer's spec check. ci.yml's Dialyzer never counts either: it
+is a step of `test-beam`, whose name doesn't say that it ran.
 
   bt-ci otp-window-green <repo> <sha> [otp-support.toml]
       prints the missing (suite, major) pairs; writes `green=true|false` to
@@ -35,7 +36,7 @@ from . import core
 # The workflows whose jobs count, by file name, and the jobs' names for a suite.
 WORKFLOWS = {"ci.yml", "nightly.yml", "otp-window.yml"}
 SUITES = ("beam", "runtime", "dialyzer")
-# ci.yml names its jobs `test-<suite> (<otp>)`; otp-window.yml names them
+# ci.yml names its jobs `test-<suite> (<otp>)` (beam and runtime; until 2026-12-24 dialyzer); otp-window.yml names them
 # `otp-window-<suite> (<otp>)`, and a caller prefixes `<caller> / `.
 JOB = re.compile(r"(?:^|/ )(?:test|otp-window)-(beam|runtime|dialyzer) \((\d+)\)$")
 

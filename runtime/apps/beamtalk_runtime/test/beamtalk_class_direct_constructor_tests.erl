@@ -608,6 +608,56 @@ new1_chain_test_() ->
         end}
     ]}.
 
+%% BT-6859: a constructor that a class gets at run time is a fun, so neither an export nor a fact
+%% of the compiler says that it is there. A subclass that was there before finds it.
+runtime_constructor_test_() ->
+    {setup, fun setup/0, fun(_) -> ok end, [
+        {
+            atom_to_list(Selector) ++ " added to a superclass at run time is run by its subclasses",
+            fun() -> inherited_at_run_time(Selector, Args) end
+        }
+     || {Selector, Args} <- [{new, []}, {'new:', [#{}]}]
+    ]}.
+
+inherited_at_run_time(Selector, Args) ->
+    [Parent, Compiled, Grandchild, Built] =
+        Names = [
+            beamtalk_test_unique:atom(Prefix)
+         || Prefix <- ["Bt6859Parent", "Bt6859Compiled", "Bt6859Grandchild", "Bt6859Built"]
+        ],
+    NoUserNew = #{defines_user_class_new0 => false, defines_user_class_new1 => false},
+    Direct = NoUserNew#{direct_constructors => [new, 'new:']},
+    _ = beamtalk_test_class:start(Parent, class_info(NoUserNew)),
+    _ = start_subclass(Compiled, Parent, Direct),
+    _ = start_subclass(Grandchild, Compiled, Direct),
+    {ok, _} = beamtalk_class_registrar:register(Built, #{superclass => Parent}),
+    Install = fun(Tag) ->
+        Fun =
+            case Selector of
+                new -> fun(Self) -> {Tag, beamtalk_class_object:name(Self)} end;
+                'new:' -> fun(Self, _) -> {Tag, beamtalk_class_object:name(Self)} end
+            end,
+        ok = beamtalk_test_class_row:install_class_fun(Parent, Selector, Fun)
+    end,
+    Answers = fun() ->
+        [
+            beamtalk_class_dispatch:class_send(Name, Selector, Args)
+         || Name <- [Compiled, Grandchild, Built]
+        ]
+    end,
+    Tagged = fun(Tag) -> [{Tag, Name} || Name <- [Compiled, Grandchild, Built]] end,
+    try
+        Before = Answers(),
+        ok = Install(first),
+        ?assertEqual(Tagged(first), Answers()),
+        ok = Install(second),
+        ?assertEqual(Tagged(second), Answers()),
+        removed = beamtalk_object_class:remove_class_method(Parent, Selector),
+        ?assertEqual(Before, Answers())
+    after
+        [beamtalk_test_class:stop(Name) || Name <- lists:reverse(Names)]
+    end.
+
 -define(NEW0_HELPER, beamtalk_class_direct_ctor_new0_helper).
 -define(USER_NEW0, #{new => #{arity => 0}}).
 

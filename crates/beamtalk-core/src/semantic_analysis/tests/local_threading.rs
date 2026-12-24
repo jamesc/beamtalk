@@ -5328,8 +5328,8 @@ fn a_write_next_to_a_block_value_is_threaded_or_an_escape() {
     }
 }
 
-/// A literal block that takes another number of arguments than the two-block
-/// send passes it raises `arity_mismatch` when it runs. A write in it, or in a
+/// A literal block that takes another number of arguments than a conditional or
+/// `do:separatedBy:` passes it raises `arity_mismatch` when it runs. A write in it, or in a
 /// writing block next to it, can't be threaded, so it is an escape.
 #[test]
 fn a_write_in_a_block_of_another_arity_is_an_escape() {
@@ -5341,12 +5341,42 @@ fn a_write_in_a_block_of_another_arity_is_an_escape() {
         "c ifFalse: [:p | t := 9] ifTrue: [nil]\nt",
         "c ifNil: [:p | t := 9] ifNotNil: [:v | nil]\nt",
         "b := [5]\nc ifTrue: [:p | t := 9] ifFalse: b\nt",
+        "c ifNil: [nil] ifNotNil: [:v :w | t := 9]\nt",
+        // BT-7068: a send with one block.
+        "c ifTrue: [:p | t := 9]\nt",
+        "c ifFalse: [:p | t := 9]\nt",
+        "c and: [:p | t := 9. true]\nt",
+        "c or: [:p | t := 9. true]\nt",
+        "c ifNil: [:p | t := 9]\nt",
+        "c ifNotNil: [:v :w | t := 9]\nt",
+        // As a value, in a nested construct, and with a `^`.
+        "r := c ifTrue: [:p | t := 9]\nr printString size + t",
+        "#(1, 2) do: [:e | c ifTrue: [:p | t := e]]\nt",
+        "c ifTrue: [:p | t := 9. ^t]\nt",
+        "c ifTrue: [:p | #(1, 2) do: [:e | t := e]]\nt",
     ] {
         let body = format!("c := 1 > 2\n{body}");
         for src in [in_class(&body), in_value(&body), in_actor(&body)] {
             let diags = adr0131_diagnostics_with(&src, &[]);
             let s6 = of_category(&diags, DiagnosticCategory::Tier2BlockNoReturnChannel);
             assert_eq!(s6.len(), 1, "{src}: {diags:?}");
+        }
+    }
+    // A block that takes the arguments it is passed, or that ignores the value
+    // of an `ifNotNil:`, is threaded; one that writes no local is no escape.
+    for body in [
+        "c ifTrue: [t := 9]\nt",
+        "c and: [t := 9. true]\nt",
+        "c ifNil: [t := 9]\nt",
+        "c ifNotNil: [t := 9]\nt",
+        "c ifNotNil: [:v | t := 9]\nt",
+        "c ifTrue: [:p | t]\nt",
+        "c and: [:q | q foo: t]\nt",
+    ] {
+        let body = format!("c := 1 > 2\n{body}");
+        for src in [in_class(&body), in_value(&body), in_actor(&body)] {
+            let diags = adr0131_diagnostics_with(&src, &[]);
+            assert!(diags.is_empty(), "{src}: {diags:?}");
         }
     }
     // Both blocks write.
@@ -5356,7 +5386,7 @@ fn a_write_in_a_block_of_another_arity_is_an_escape() {
     assert!(!s6.is_empty(), "{diags:?}");
     for d in s6 {
         assert!(
-            d.message.contains("takes the wrong number of arguments"),
+            d.message.contains("only if each block takes the arguments"),
             "{}",
             d.message
         );

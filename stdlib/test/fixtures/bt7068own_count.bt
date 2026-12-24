@@ -1,0 +1,7 @@
+// Copyright 2026 James Casey
+// SPDX-License-Identifier: Apache-2.0
+
+/// A class whose `count:` runs a block without arguments (BT-7068).
+Value subclass: Bt7068OwnCount
+
+  count: aBlock => aBlock value

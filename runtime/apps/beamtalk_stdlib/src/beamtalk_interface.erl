@@ -13,7 +13,7 @@ a `sealed Object subclass:` (value type, no gen_server process). Methods
 are called from the compiled Beamtalk module via `native:` delegation or the
 ErlangModule proxy pattern: `(Erlang beamtalk_interface) fn: arg`.
 
-All methods are stateless reads from the class registry; no process
+All methods are stateless reads from the class registry and its caches; no process
 dictionary or ETS state is required.
 
 ## Methods
@@ -27,6 +27,8 @@ dictionary or ETS state is required.
 | `erlangHelp:'     | Formatted Erlang module documentation              |
 | `erlangHelp:selector:' | Formatted Erlang function documentation       |
 | `version'         | Beamtalk runtime version string                   |
+| `codeMark'        | A mark of the code loaded now                     |
+| `codeChangedSince:' | Whether code was loaded since a mark            |
 """.
 
 -include_lib("beamtalk_runtime/include/beamtalk.hrl").
@@ -37,7 +39,9 @@ dictionary or ETS state is required.
     classNamed/1,
     help/1, help/2,
     erlangHelp/1, erlangHelp/2,
-    version/0
+    version/0,
+    codeMark/0,
+    codeChangedSince/1
 ]).
 
 -ifdef(TEST).
@@ -118,6 +122,34 @@ Called via `(Erlang beamtalk_interface) erlangHelp: "lists" selector: #reverse`.
     beamtalk_string:t().
 erlangHelp(ModuleArg, SelectorArg) ->
     beamtalk_primitive:string_from_binary(handle_erlang_help(ModuleArg, SelectorArg)).
+
+-doc """
+A mark of the code loaded now (`Beamtalk codeMark`). The memo generation:
+every class load, removal and native module load changes it before the load
+returns, and it is `undefined` while a class module is being loaded.
+""".
+-spec codeMark() -> integer() | undefined.
+codeMark() ->
+    beamtalk_class_derived_cache:generation().
+
+-doc """
+Whether code was loaded since `codeMark/0` answered `Mark`
+(`Beamtalk codeChangedSince:`). A mark taken during a load says nothing, so the
+answer for it is `true`.
+""".
+-spec codeChangedSince(integer() | undefined) -> boolean().
+codeChangedSince(undefined) ->
+    true;
+codeChangedSince(Mark) when is_integer(Mark) ->
+    Mark =/= codeMark();
+codeChangedSince(Other) ->
+    Error = beamtalk_error:new(type_error, 'Beamtalk', 'codeChangedSince:'),
+    beamtalk_error:raise(
+        beamtalk_error:with_hint(
+            beamtalk_error:with_details(Error, #{got => Other}),
+            <<"Pass what `Beamtalk codeMark` answered">>
+        )
+    ).
 
 -doc """
 Return the Beamtalk runtime version string.

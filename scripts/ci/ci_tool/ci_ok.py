@@ -83,8 +83,25 @@ def verdict(needs: Mapping[str, Any], jobs: Jobs) -> list[str]:
     return problems
 
 
-def structure(jobs: Jobs) -> list[str]:
-    """ci-ok must exist, run always, and need every other job."""
+def _text(expression: Any) -> str:
+    return " ".join(str(expression).replace("${{", "").replace("}}", "").split())
+
+
+def called_problems(name: str, job: Mapping[str, Any], inner: Jobs) -> list[str]:
+    """A called workflow's result says nothing about a job inside that was skipped. So each may be skipped only by
+    an input that is a path gate, and the caller must run whenever one of those inputs is true."""
+    problems = []
+    for inner_name, body in sorted(inner.items()):
+        given = _text(job.get("with", {}).get(str(body.get("if", "")).removeprefix("inputs."), ""))
+        if not str(body.get("if", "")).startswith("inputs.") or not OUTPUT.search(given):
+            problems.append(f"{name} / {inner_name}: its `if:` must be one input, `inputs.<gate>`, that {name} sets from a `changes` output")
+        elif given not in _text(job.get("if", "")):
+            problems.append(f"{name}: its `if:` must also be true when `{given}` is, or {inner_name} is skipped unseen")
+    return problems
+
+
+def structure(jobs: Jobs, called: Mapping[str, Jobs] | None = None) -> list[str]:
+    """ci-ok must exist, run always, and need every other job. `called`: the jobs of the workflow a job calls."""
     if JOB not in jobs:
         return [f"no `{JOB}` job"]
     ok = jobs[JOB]
@@ -105,6 +122,8 @@ def structure(jobs: Jobs) -> list[str]:
             continue
         if not (path_gated(job) or code_gated(name, jobs)):
             problems.append(f"{name} is not gated on a `changes` output (it would run on docs-only PRs)")
+        if called and name in called:
+            problems += called_problems(name, job, called[name])
     return problems
 
 
@@ -125,7 +144,8 @@ def run(args: argparse.Namespace) -> int:
             return core.EXIT_FAIL
         core.out("ci-ok: every needed job succeeded or was skipped for a stated reason")
         return core.EXIT_OK
-    problems = structure(jobs)
+    called = {name: inner for name, job in jobs.items() if (inner := core.called_jobs(path, job)) is not None}
+    problems = structure(jobs, called)
     for p in problems:
         core.out(f"{path}: {p}")
     return core.EXIT_FAIL if problems else core.EXIT_OK

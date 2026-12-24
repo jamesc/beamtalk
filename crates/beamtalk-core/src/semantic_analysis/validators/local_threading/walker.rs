@@ -1217,11 +1217,12 @@ impl<'d> Walker<'d> {
             && !crate::semantic_analysis::block_facts::exception_send_inlined(
                 &sel, receiver, arguments,
             );
-        // BT-7062: nor is a two-armed conditional or a `do:separatedBy:` with a
-        // block that is not a literal, or that takes another number of arguments.
-        let pair_not_inlined = construct_send
-            && crate::semantic_analysis::block_facts::block_pair_not_inlined(selector, arguments);
-        let construct_send = construct_send && !exception_not_inlined && !pair_not_inlined;
+        // Nor is a two-armed conditional or a `do:separatedBy:` with a block
+        // that is not a literal (BT-7062), or any conditional with a block that
+        // takes another number of arguments (BT-7068).
+        let blocks_not_inlined = construct_send
+            && crate::semantic_analysis::block_facts::blocks_not_inlined(selector, arguments);
+        let construct_send = construct_send && !exception_not_inlined && !blocks_not_inlined;
         // EXEMPTION (lookup producer, BT-3798): the handler blocks of a lookup
         // accepted as a producer at this position (`check_construct`); a
         // block in any other argument position is a key that is a block value.
@@ -1291,9 +1292,9 @@ impl<'d> Walker<'d> {
         // a protected body) is a block value passed to `sel`, in every send.
         let escape = if exception_not_inlined {
             Escape::ExceptionNotInlined(sel.clone())
-        } else if pair_not_inlined {
-            if crate::ast::normalize::writes_next_to_another_arity(selector, arguments) {
-                Escape::PairArity(sel.clone())
+        } else if blocks_not_inlined {
+            if crate::ast::normalize::has_literal_of_another_arity(selector, arguments) {
+                Escape::BlockArity(sel.clone())
             } else {
                 Escape::PairNotInlined(sel.clone())
             }

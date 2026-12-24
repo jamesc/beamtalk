@@ -1368,20 +1368,18 @@ fn skips_alias_collision(package: &PackageContext, diagnostic: &Diagnostic) -> b
         && diagnostic.subject == Some(DiagnosticSubject::PreLoadedAliasCollision)
 }
 
-/// A clash of a typed class or protocol with an alias of a project file is
-/// reported at the typed name, naming that file: the finding's own span is an
-/// offset into the file.
+/// A clash of a typed class or protocol with a project or session alias is
+/// reported at the typed name, naming the alias's file if it has one: the
+/// finding's own span is an offset into the alias's declaring text.
 fn at_the_typed_name(
     module: &Module,
     package: &PackageContext,
     seeded: alias_registry::SeededDiagnostic,
 ) -> Diagnostic {
     let mut diagnostic = seeded.diagnostic;
-    let (true, Some(file), Some(alias)) = (
-        package.alias_problems_left_to_the_build(),
-        seeded.file,
-        seeded.alias,
-    ) else {
+    // An alias without a file has no span any caller can place.
+    let relocate = package.alias_problems_left_to_the_build() || seeded.file.is_none();
+    let (true, Some(alias)) = (relocate, seeded.alias) else {
         return diagnostic;
     };
     let typed = (module.classes.iter().map(|c| &c.name))
@@ -1389,7 +1387,9 @@ fn at_the_typed_name(
         .find(|name| name.name == alias);
     if let Some(name) = typed {
         diagnostic.span = name.span;
-        diagnostic.hint = Some(format!("Type alias `{alias}` is declared in `{file}`").into());
+        if let Some(file) = seeded.file {
+            diagnostic.hint = Some(format!("Type alias `{alias}` is declared in `{file}`").into());
+        }
     }
     diagnostic
 }
@@ -1863,9 +1863,10 @@ fn run_class_aware_validators(
     // Reject user names that collide with the reserved internal `__`
     // state-key namespace (`__local__…`, `__methods__`, `__class_mod__`).
     validators::check_reserved_internal_names(module, &mut result.diagnostics);
-    // Reject a unary instance `module_info`, which would collide with the
-    // predefined `module_info/1` every generated module defines (BT-4067).
-    validators::check_reserved_module_info(module, &mut result.diagnostics);
+    // Reject a unary instance `module_info` or `new`, which would collide with
+    // a function the generated module defines (BT-4067, BT-7046).
+    let hierarchy = &result.class_hierarchy;
+    validators::check_reserved_module_functions(module, hierarchy, &mut result.diagnostics);
     // Reject method declarations for the equality operators codegen
     // lowers straight to Erlang BIFs (`=:=`, `=/=`, `==`, `/=`, ADR 0002) —
     // they never dispatch, so such a method is silently dead code.

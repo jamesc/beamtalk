@@ -1,0 +1,11 @@
+// Copyright 2026 James Casey
+// SPDX-License-Identifier: Apache-2.0
+
+// BT-6959: a body that throws the atom the runtime once used for "no such method".
+Value subclass: Bt6959Thrower
+
+  class lookUp => (Erlang erlang) throw: #not_found
+
+  class startLink => (Erlang erlang) throw: #not_found
+
+  lookUp => (Erlang erlang) throw: #not_found

@@ -1,0 +1,7 @@
+// Copyright 2026 James Casey
+// SPDX-License-Identifier: Apache-2.0
+
+// BT-6959: a constructor of its own, which the generated `new/0` calls.
+Object subclass: Bt6959NewThrows
+
+  class new => (Erlang erlang) throw: #not_found

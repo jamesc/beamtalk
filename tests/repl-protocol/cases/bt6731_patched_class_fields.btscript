@@ -1,0 +1,39 @@
+// Copyright 2026 James Casey
+// SPDX-License-Identifier: Apache-2.0
+
+// A class that was patched at the prompt is still checked for undeclared
+// fields, and so is its subclass (BT-6731).
+
+Value subclass: Bt6731Point
+  field: x = 0
+  one => self.x
+// => "Bt6731Point"
+
+Bt6731Point >> two => 2
+// => "Bt6731Point>>two"
+
+Bt6731Point >> bad => self.typo
+// => ERROR: unknown field `typo` on `Bt6731Point`
+
+Bt6731Point compile: #three source: "three => 3"
+// => Bt6731Point
+
+Bt6731Point class >> make => self new
+// => "Bt6731Point>>make"
+
+Bt6731Point removeSelector: #two
+// => Bt6731Point
+
+Bt6731Point >> bad => self.typo
+// => ERROR: unknown field `typo` on `Bt6731Point`
+
+Bt6731Point subclass: Bt6731Sub
+  bad => self.typo
+// => ERROR: unknown field `typo` on `Bt6731Sub`
+
+// A patch that can add a field ends the check.
+Bt6731Point >> put: name => self fieldAt: name put: 1
+// => "Bt6731Point>>put:"
+
+Bt6731Point >> late => self.typo
+// => "Bt6731Point>>late"

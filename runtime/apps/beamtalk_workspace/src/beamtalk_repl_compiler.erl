@@ -558,6 +558,8 @@ compile_expression_via_port(Mode, Expression, ModuleName, Bindings, KnownTypeAli
                                 selector,
                                 is_class_method,
                                 method_source,
+                                commented_method_source,
+                                header_warnings,
                                 return_type,
                                 param_types
                             ],

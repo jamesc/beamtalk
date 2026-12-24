@@ -28,7 +28,7 @@ TestCase subclass: AsBlockTest
 
   testOneArgBlockForTwoArgParamIsRejected =>
     self should: [#(1, 2) inject: 0 into: #squared asBlock] raise: #arity_mismatch
-    self should: [#(2, 1) sort: #squared asBlock] raise: #type_error
+    self should: [#(2, 1) sort: #squared asBlock] raise: #arity_mismatch
 
   testSymbolNonUnaryRaises =>
     self should: [#at: asBlock] raise: #type_error

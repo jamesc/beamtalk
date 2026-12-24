@@ -941,6 +941,8 @@ load_packages(Packages, Prepared, Installed, LoadWait) ->
     _ = [code:soft_purge(M) || #code{module = M} <- Packages],
     case code:finish_loading(Prepared) of
         ok ->
+            %% Native modules write no class row (`Beamtalk codeMark`, BT-6758).
+            ok = beamtalk_class_derived_cache:invalidate(),
             beamtalk_repl_loader_support:with_load_wait(LoadWait, fun() ->
                 lists:foreach(
                     fun(#code{module = Module} = Code) ->

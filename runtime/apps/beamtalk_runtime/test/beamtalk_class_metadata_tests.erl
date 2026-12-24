@@ -19,11 +19,11 @@
 %% ?SUBCLASS_INDEX, so it must be cleared/restored in lockstep with ?TABLE —
 %% otherwise edges from one test's classes (e.g. 'Object' -> 'Actor') leak
 %% into the next test's match_subclasses/1 assertions via the index table,
-%% which ets:delete_all_objects(?TABLE) alone does not touch.
+%% which dropping the rows alone does not touch.
 with_clean_table(Fun) ->
     beamtalk_class_metadata:new(),
     Saved = beamtalk_test_class_row:snapshot_tables(),
-    ets:delete_all_objects(?TABLE),
+    beamtalk_test_class_row:drop_rows(),
     ets:delete_all_objects(?SUBCLASS_INDEX),
     try
         Fun()
@@ -36,7 +36,7 @@ with_clean_table(Fun) ->
 with_clean_tables(Fun) ->
     beamtalk_class_metadata:new(),
     Saved = beamtalk_test_class_row:snapshot_tables(),
-    ets:delete_all_objects(?TABLE),
+    beamtalk_test_class_row:drop_rows(),
     ets:delete_all_objects(?FUN_TABLE),
     ets:delete_all_objects(?SUBCLASS_INDEX),
     try
@@ -646,6 +646,7 @@ with_no_main_table(Fun) ->
     Saved = beamtalk_test_class_row:snapshot_tables(),
     %% White-box: drops the metadata table to reach the table-absent branches.
     ets:delete(?TABLE),
+    beamtalk_class_metadata:sync_exists_flags(),
     ets:delete_all_objects(?SUBCLASS_INDEX),
     try
         Fun()
@@ -693,7 +694,7 @@ lookup_methods_when_table_absent_test() ->
 lookup_class_method_fun_when_fun_table_absent_test() ->
     beamtalk_class_metadata:new(),
     Saved = beamtalk_test_class_row:snapshot_tables(),
-    ets:delete_all_objects(?TABLE),
+    beamtalk_test_class_row:drop_rows(),
     ets:delete_all_objects(?FUN_TABLE),
     try
         %% Set up a class with the gate flag enabled while both tables exist.
@@ -1106,3 +1107,68 @@ reader_loop(Name, Allowed, N) ->
         true -> reader_loop(Name, Allowed, N - 1);
         false -> exit({torn_row, Row})
     end.
+
+%%====================================================================
+%% The flag `is_published/1` reads first (`beamtalk_class_exists_flag`, BT-7069)
+%%====================================================================
+
+published_flag_follows_the_row_test() ->
+    Name = beamtalk_test_unique:atom("BT7069Flag"),
+    ?assertNot(beamtalk_class_metadata:is_published(Name)),
+    lists:foreach(
+        fun(_) ->
+            ok = beamtalk_class_metadata:publish(Name, create, publish_facts(1)),
+            ?assert(beamtalk_class_exists_flag:is_set(Name)),
+            ?assert(beamtalk_class_metadata:is_published(Name)),
+            true = beamtalk_class_metadata:delete(Name),
+            ?assertNot(beamtalk_class_exists_flag:is_set(Name)),
+            ?assertNot(beamtalk_class_metadata:is_published(Name))
+        end,
+        [first, defined_again]
+    ).
+
+%% What a writer killed between the row and its flag leaves: the class exists.
+row_without_its_flag_is_published_test() ->
+    Name = beamtalk_test_unique:atom("BT7069Row"),
+    ok = beamtalk_class_metadata:publish(Name, create, publish_facts(1)),
+    ok = beamtalk_class_exists_flag:clear(Name),
+    ?assert(beamtalk_class_metadata:is_published(Name)),
+    ok = beamtalk_class_metadata:sync_exists_flags(),
+    ?assert(beamtalk_class_exists_flag:is_set(Name)),
+    true = beamtalk_class_metadata:delete(Name).
+
+%% The order of the two writes: a set flag implies a row at each point.
+flag_is_set_after_the_row_and_cleared_before_it_test() ->
+    Name = beamtalk_test_unique:atom("BT7069Order"),
+    Self = self(),
+    Seen = fun(Write, N) -> N =:= Name andalso (Self ! {Write, has_row(Name)}) end,
+    ok = meck:new(beamtalk_class_exists_flag, [passthrough]),
+    ok = meck:expect(beamtalk_class_exists_flag, set, fun(N) ->
+        Seen(set, N),
+        meck:passthrough([N])
+    end),
+    ok = meck:expect(beamtalk_class_exists_flag, clear, fun(N) ->
+        ok = meck:passthrough([N]),
+        Seen(cleared, N),
+        ok
+    end),
+    try
+        ok = beamtalk_class_metadata:publish(Name, create, publish_facts(1)),
+        ?awaitMessage({set, true}),
+        true = beamtalk_class_metadata:delete(Name),
+        ?awaitMessage({cleared, true}),
+        ?assertNot(beamtalk_class_metadata:is_published(Name))
+    after
+        meck:unload(beamtalk_class_exists_flag)
+    end.
+
+has_row(Name) -> beamtalk_class_metadata:lookup_module(Name) =/= not_found.
+
+%% A table that is created again has no rows, so no flag of the earlier one may stay.
+new_table_keeps_no_flag_test() ->
+    Name = beamtalk_test_unique:atom("BT7069Gone"),
+    with_no_main_table(fun() ->
+        ok = beamtalk_class_exists_flag:set(Name),
+        ok = beamtalk_class_metadata:new(),
+        ?assertNot(beamtalk_class_exists_flag:is_set(Name))
+    end).

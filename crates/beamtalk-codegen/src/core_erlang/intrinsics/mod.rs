@@ -208,6 +208,7 @@ pub(in crate::core_erlang) enum PureBooleanShape<'a> {
 }
 
 mod block_calls;
+pub(in crate::core_erlang) use block_calls::other_arity_apply_doc;
 mod boolean;
 mod logger;
 mod object;

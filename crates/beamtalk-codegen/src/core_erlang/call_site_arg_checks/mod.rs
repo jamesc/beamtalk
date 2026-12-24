@@ -44,6 +44,18 @@ fn declared_type_head(ty: &DeclaredType) -> Option<&str> {
     }
 }
 
+/// The number of arguments a block of the declared type takes: `Block(A, B, R)`
+/// takes two, as the last type argument is the result. `None` for a plain
+/// `Block`, which says nothing about it, and for any other type.
+fn declared_block_arity(ty: &DeclaredType) -> Option<usize> {
+    match ty {
+        DeclaredType::Generic { base, parameters } if base == "Block" => {
+            parameters.len().checked_sub(1)
+        }
+        _ => None,
+    }
+}
+
 /// The checks of one lowered send: `(test, raise)` per checked parameter, in
 /// parameter order. Empty when nothing is checked.
 type CheckPlan = Vec<(Document<'static>, Document<'static>)>;
@@ -179,6 +191,70 @@ impl CoreErlangGenerator {
             self.call_site_check_plan(proven_class, selector, receiver, args),
             arm,
         )
+    }
+
+    /// Makes each of the listed block arguments of a primitive take the number
+    /// of arguments its parameter declares (`Block(E, Boolean)` takes one), for
+    /// `body`, which passes them to an Erlang function
+    /// (BT-7068). `args` lists the `(zero-based parameter index, bound
+    /// variable)` of each.
+    ///
+    /// Erlang functions that take a fun guard its arity, so a block of another
+    /// arity would fail there with a `function_clause`, which says nothing about
+    /// the block. `beamtalk_collection:block_of_arity/2` wraps such a block in a
+    /// fun that applies it when it is called, which raises the ordinary arity
+    /// error. A block that is never run raises nothing, as in a method written
+    /// in Beamtalk.
+    ///
+    /// ```text
+    /// let Block = case call 'erlang':'is_function'(Block, 1) of
+    ///               <'true'> when 'true' -> Block
+    ///               <'false'> when 'true' ->
+    ///                 call 'beamtalk_collection':'block_of_arity'(Block, 1)
+    ///             end in <body>
+    /// ```
+    pub(in crate::core_erlang) fn with_blocks_of_declared_arity(
+        &self,
+        class: &str,
+        selector: &str,
+        args: &[(usize, &str)],
+        body: Document<'static>,
+    ) -> Document<'static> {
+        if self.is_shadowed_class(class) {
+            return body;
+        }
+        let Some(method) = self
+            .pattern_class_hierarchy()
+            .and_then(|hierarchy| hierarchy.find_method(class, selector))
+        else {
+            return body;
+        };
+        args.iter().rev().fold(body, |body, &(index, var)| {
+            let Some(arity) = method
+                .param_types
+                .get(index)
+                .and_then(Option::as_ref)
+                .and_then(declared_block_arity)
+            else {
+                return body;
+            };
+            let arity = leaf::int_lit(i64::try_from(arity).unwrap_or(i64::MAX));
+            let block = || leaf::var(var.to_string());
+            let block_of_arity = form::case_of(
+                form::call("erlang", "is_function", [block(), arity.clone()]),
+                [
+                    form::clause([leaf::atom("true")], None, block(), Layout::Flat),
+                    form::clause(
+                        [leaf::atom("false")],
+                        None,
+                        form::call("beamtalk_collection", "block_of_arity", [block(), arity]),
+                        Layout::Flat,
+                    ),
+                ],
+                Layout::Flat,
+            );
+            form::let_in(block(), block_of_arity, body, Layout::Flat)
+        })
     }
 
     /// A lowered send whose operands are expression documents (`[receiver,

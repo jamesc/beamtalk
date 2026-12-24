@@ -123,6 +123,7 @@ that the Behaviour/Class libraries can rely on.
     remove_class_unrecorded/1,
     %% ADR 0040 Phase 2 — class-based reload
     classSourceFile/1,
+    classBeamModuleName/1,
     classReload/1,
     %% ADR 0068 Phase 2c: Runtime protocol queries
     classConformsTo/2,
@@ -1444,7 +1445,12 @@ remove_class(ClassName, RunsIn, Author) ->
     try
         stop_class_actors(ActorPids),
         %% Before the code is unloaded: what a constructor linked may run it.
-        ok = beamtalk_constructor_owner:stop_all(ClassName),
+        case beamtalk_constructor_owner:stop_all(ClassName) of
+            ok ->
+                ok;
+            {error, timeout} ->
+                beamtalk_refactor_support:raise_constructor_running(ClassName, removeFromSystem)
+        end,
         case beamtalk_class_registrar:remove(ClassName) of
             {error, Reason} ->
                 %% Nothing is unloaded, and the user can remove the class again.
@@ -1554,6 +1560,20 @@ classSourceFile(Self) ->
     case beamtalk_reflection:source_file_from_module(ModuleName) of
         nil -> nil;
         Path -> beamtalk_primitive:string_from_binary(Path)
+    end.
+
+-doc "The BEAM module of the class (`Behaviour beamModuleName`, BT-6758), or nil.".
+-spec classBeamModuleName(beamtalk_class_object:t()) -> module() | 'nil'.
+classBeamModuleName(Self) ->
+    %% A protocol's class row holds the shared `beamtalk_protocol_object`.
+    ByName = fun(ClassName) ->
+        beamtalk_protocol_registry:defining_module(
+            ClassName, beamtalk_class_registry:backing_module(ClassName)
+        )
+    end,
+    case held_by_name(Self, ByName) of
+        undefined -> nil;
+        Module -> Module
     end.
 
 -doc """

@@ -19,7 +19,7 @@
 stdlib_setup() ->
     %% Start the real runtime application (xref, ETS heir, bootstrap, pg, ...) the
     %% way a release does, instead of hand-starting bare pieces. The class
-    %% registry's shared ETS tables (`beamtalk_class_pids`, ...) are created
+    %% registry's shared ETS tables (`beamtalk_class_metadata`, ...) are created
     %% by whichever process registers a class first; without the supervised
     %% `beamtalk_ets_heir` they die with that short-lived owner, and every
     %% class then reads as unregistered (BT-4934). xref and bootstrap come up

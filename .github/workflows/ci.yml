@@ -81,7 +81,7 @@ on:
 # branch or tag at that commit: a dispatch is keyed on its SHA, so it neither replaces
 # nor waits for a push. A merge-group run is keyed on its SHA too (BT-5247): each queue
 # entry has its own test commit, so no entry cancels another or a PR run. This workflow
-# never reacts to labels; the opt-in macOS/Windows/desktop run is ci-platforms.yml.
+# never reacts to labels; label-checks.yml starts the opt-in runs.
 concurrency:
   group: ${{ github.workflow }}-${{ (github.event_name == 'pull_request' || (github.event_name == 'push' && github.run_attempt == 1)) && github.ref || github.sha }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
@@ -115,9 +115,9 @@ jobs:
   # the full Linux suite, on the newest OTP in the window (BT-6082; the whole
   # window runs nightly, before a release, and on a PR that changes the window
   # files, see `otp_window`). macOS, Windows and the
-  # desktop tests are ci-platforms.yml's (schedule / workflow_dispatch / the
-  # `ci:all-platforms` PR label); only the ubuntu desktop leg for a PR touching
-  # the desktop app's own paths stays here.
+  # desktop tests are platform-checks.yml's (nightly / workflow_dispatch / the
+  # `ci:all-platforms` PR label); only a PR touching the paths of ci-by-path.yml's jobs
+  # gets a desktop, macOS or core-diff job here.
   #
   # The Rust corpus tier: `test-corpus` below runs it in the merge queue when
   # the `corpus` gate matches. On a PR it is corpus.yml's opt-in early run
@@ -131,28 +131,28 @@ jobs:
       # and `ci-ok` run. Always true on a push to main, a dispatch or a
       # merge_group run.
       code: ${{ steps.filter.outputs.code }}
-      # A PR touched the desktop app's own paths: test-desktop (ubuntu) runs.
+      # A PR touched the desktop app's own paths: `by-path`'s test-desktop (ubuntu) runs.
       # Never true on a push to main.
       desktop: ${{ steps.filter.outputs.desktop }}
-      # The core-diff snapshot pipelines changed: core-diff-modes has work.
+      # The core-diff snapshot pipelines changed: `by-path`'s core-diff-modes runs on a PR.
       core_diff_modes: ${{ steps.filter.outputs.core_diff_modes }}
       # docs/learning/, a published reference page or the doctest pipeline
       # changed: test-integration-a runs its test-learn step.
       learn: ${{ steps.filter.outputs.learn }}
-      # runtime/ changed: test-dialyzer runs the (slow) `just dialyzer` step.
+      # runtime/ changed: test-beam runs its Dialyzer step.
       runtime: ${{ steps.filter.outputs.runtime }}
       # Rust/Cargo sources, the recipes or workflows that build them changed:
       # check-release-build runs.
       rust: ${{ steps.filter.outputs.rust }}
-      # beamtalk-exec (or the manifests it builds from) changed:
-      # check-exec-windows cross-checks it for Windows (BT-5057).
+      # beamtalk-exec (or the manifests it builds from) changed: `lint`
+      # cross-checks it for Windows (BT-5057).
       exec: ${{ steps.filter.outputs.exec }}
       # Code whose behaviour depends on the operating system, or its tests:
-      # test-macos-os runs (BT-6871). Never true on a push to main: the pull
+      # `by-path`'s test-macos-os runs (BT-6871). Never true on a push to main: the pull
       # request ran it, and the nightly runs everything on every platform.
       os_dependent: ${{ steps.filter.outputs.os_dependent }}
       # The VS Code extension, or something its tests read from outside
-      # editors/vscode (BT-5033): test-vscode runs.
+      # editors/vscode (BT-5033): `lint` runs its tests.
       vscode: ${{ steps.filter.outputs.vscode }}
       # A shared runtime fixture, or a Rust crate that reads one, changed:
       # test-rust runs the corpus-tier fixture readers (BT-5033).
@@ -196,7 +196,7 @@ jobs:
             push|workflow_dispatch|merge_group)
               # push (main) / workflow_dispatch / merge_group (the merge
               # queue's test commit, BT-5247): the full Linux suite; no
-              # desktop (ci-platforms.yml's).
+              # desktop (platform-checks.yml's).
               corpus=true
               # BT-6082: a push to main runs one OTP version; the window runs
               # nightly and before a release. A manual dispatch asks for the
@@ -303,7 +303,7 @@ jobs:
   # lints and the fast Rust tier) followed by the ~15 min corpus tier in the
   # same job. Splitting them lets each run in parallel on its own runner, so a
   # typical PR's wall-clock is the slowest job, not their sum. macOS and
-  # Windows are ci-platforms.yml's opt-in `platform-check` job.
+  # Windows are platform-checks.yml's opt-in `platform-check` job.
   #
   # Rust cache policy (BT-4609): every job that runs the dev-profile
   # `just build` shares one rust-cache entry (`shared-key: linux-test`), which the
@@ -388,7 +388,7 @@ jobs:
       # test-check-stdlib-class-beams, test-core-diff-normalise and
       # test-vs-elixir-nightly). The recipes carry their own history; see
       # their Justfile comments. Not in the group, deliberately: dialyzer
-      # (test-dialyzer job), JS/Elixir formatting beyond fmt-check
+      # (test-beam job), JS/Elixir formatting beyond fmt-check
       # (the liveview workflow runs lint-elixir).
       - name: Clippy, format and repo lints
         run: just clippy fmt-check lint-repo test-grammar test-github-extension
@@ -408,6 +408,33 @@ jobs:
       # per run for zero wall-clock cost (it takes seconds alongside clippy).
       - name: Check codegen dependency boundary (BT-3371)
         run: just check-codegen-boundary
+
+      # The two path-gated checks below were jobs of their own, about half a minute each and
+      # mostly set-up this job has done already. Same gates, same time limits; they run even
+      # when a step above failed, so one failure doesn't hide another.
+      #
+      # beamtalk-exec compiles for Windows (BT-5057). `cargo check` needs no linker, and its
+      # dependencies are pure Rust, so a Linux runner type-checks the Windows cfg half (lib and
+      # tests). A missing `#[cfg(unix)]`-gated import broke Windows on main once (#5530) because
+      # only the opt-in platform job built it. rust-toolchain.toml pins the channel cargo
+      # uses, so the target goes on that toolchain.
+      - name: Check beamtalk-exec and beamtalk-process for Windows (warnings denied)
+        if: ${{ !cancelled() && needs.changes.outputs.exec == 'true' }}
+        timeout-minutes: 15
+        env:
+          RUSTFLAGS: -D warnings
+        run: |
+          rustup target add x86_64-pc-windows-msvc
+          cargo check --target x86_64-pc-windows-msvc -p beamtalk-exec -p beamtalk-process --all-targets
+
+      # The VS Code extension (BT-5033): `tsc`, Biome and all of `npm test`, among them
+      # workspaceClient.test.ts, which pins WORKSPACE_PROTOCOL_VERSION to the runtime's
+      # ?PROTOCOL_VERSION, and opPayloads.test.ts, the TypeScript reader of the per-op wire
+      # payload fixture. `test-grammar` above runs only two of its test files.
+      - name: VS Code extension (tsc, Biome lint and vitest)
+        if: ${{ !cancelled() && needs.changes.outputs.vscode == 'true' }}
+        timeout-minutes: 15
+        run: just test-vscode
 
   # ─── Build once (BT-6090, ADR 0159 decision 1, step B) ──────────────────
   # One job builds; every job that runs a test downloads what it built. Before this each
@@ -446,6 +473,8 @@ jobs:
     runs-on: ubuntu-latest
     # Generous, not 2x its budget: a change to Cargo.toml misses the Rust cache and builds cold.
     timeout-minutes: 40
+    outputs:
+      otp-matrix: ${{ steps.otp-matrix.outputs.matrix }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -462,6 +491,23 @@ jobs:
 
       - name: Build
         run: just build
+
+      # The OTP versions test-beam and test-runtime run on (ADR 0125 §3.1). otp-support.toml is
+      # the one declared source of the support window, and `beamtalk otp-matrix`
+      # (crates/beamtalk-cli/src/otp_support.rs) its one reader;
+      # crates/beamtalk-cli/tests/cli/cli_otp_matrix.rs asserts that its output is the window.
+      # BT-6082 (ADR 0159 decision 2): the newest OTP (`last` after the numeric sort), unless
+      # `changes` says the full window runs (`otp_window`). See the comment above test-beam.
+      - name: Compute the OTP support-window matrix
+        id: otp-matrix
+        env:
+          FULL_WINDOW: ${{ needs.changes.outputs.otp_window }}
+        run: |
+          matrix="$(just run-otp-matrix)"
+          if [ "$FULL_WINDOW" != "true" ]; then
+            matrix="$(jq -c 'sort_by(tonumber) | [last]' <<< "$matrix")"
+          fi
+          echo "matrix=$matrix" >> "$GITHUB_OUTPUT"
 
       # BT-5032: `just build` regenerates the checked-in build-stdlib outputs in place, so a
       # stale one would pass every other step; this diffs them against HEAD (generated_builtins.rs,
@@ -605,70 +651,6 @@ jobs:
           fi
           python3 -I scripts/ci/nextest_slowest.py "$junit" "Rust tests (test-rust, shard ${{ matrix.shard }})" --binaries 5 --tests 10 | tee -a "$GITHUB_STEP_SUMMARY"
 
-  # ─── VS Code extension: type-check, lint, tests (BT-5033) ──────────────
-  # CI used to run only `npm run test:grammar` (2 of the extension's test
-  # files) and the Biome format check, so `tsc` and the rest of `npm test`
-  # never ran: among them workspaceClient.test.ts, which pins
-  # WORKSPACE_PROTOCOL_VERSION to the runtime's ?PROTOCOL_VERSION, and
-  # opPayloads.test.ts, the TypeScript reader of the per-op wire payload
-  # fixture. Gated by the `vscode` path decision above; always on main.
-  test-vscode:
-    needs: changes
-    if: needs.changes.outputs.vscode == 'true'
-    runs-on: ubuntu-latest
-    timeout-minutes: 15
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-
-      - name: Install Just
-        uses: extractions/setup-just@53165ef7e734c5c07cb06b3c8e7b647c5aa16db3 # v4
-
-      - name: Setup Node.js
-        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v6
-        with:
-          node-version-file: .tool-versions
-          cache: 'npm'
-          cache-dependency-path: editors/vscode/package-lock.json
-
-      - name: tsc, Biome lint and vitest
-        run: just test-vscode
-
-  # ─── Desktop app (Tauri) crate tests (BT-3061) ─────────────────────────
-  # desktop/src-tauri is excluded from the root Cargo workspace (root
-  # Cargo.toml's `exclude`, see desktop/README.md) because it needs the
-  # Tauri toolchain — webkit2gtk-4.1/glib/gtk3 dev packages on Linux;
-  # WebView2 (preinstalled) on Windows and WKWebView (part of the OS) on
-  # macOS need no extra packages — that the rest of the workspace doesn't
-  # require, so `just build`/`just test`'s `cargo build --workspace` never
-  # touches it. That left this crate's `#[cfg(test)]` unit tests (e.g.
-  # `commands::tests::locked_recovers_from_a_poisoned_mutex`) running only
-  # via a manual local `cargo test -p beamtalk-desktop` (easy to forget) or
-  # indirectly via desktop/e2e/'s whole-stack Playwright scripts — this job
-  # closes that gap on every platform desktop-release.yml ships for
-  # (BT-3061). Runs `just test-desktop`, which mirrors this same
-  # webkit2gtk-4.1 install list from desktop-release.yml's build job (minus
-  # `patchelf`, needed only for that lane's AppImage bundling, not for
-  # compiling/testing this crate).
-  #
-  # Owned here only for the narrow case: ubuntu, on a PR (unlabelled) that
-  # touches the desktop app's own paths, so a desktop change gets at least one
-  # check. All three OSes (opt-in label, schedule, workflow_dispatch) are the
-  # `platform-desktop` job in ci-platforms.yml. Both use the one composite
-  # action, .github/actions/test-desktop.
-  test-desktop:
-    needs: changes
-    if: needs.changes.outputs.desktop == 'true'
-    runs-on: ubuntu-latest
-    timeout-minutes: 30
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-
-      - uses: ./.github/actions/test-desktop
-
   # BT-4749: the release workspace build must stay warning-free and must not
   # link test-only codegen code (the `test` feature leaking in through
   # dev-dependency feature unification, e.g. via `--all-targets`).
@@ -693,255 +675,33 @@ jobs:
       - name: Check release build (warnings denied, no test-only code)
         run: just check-release-build
 
-  # ─── beamtalk-exec compiles for Windows (BT-5057) ──────────────────────
-  # `cargo check` needs no linker, and beamtalk-exec's dependencies are pure
-  # Rust, so a Linux runner type-checks the Windows cfg half (lib and tests)
-  # in about a minute. A missing `#[cfg(unix)]`-gated import broke Windows
-  # on main once (#5530) because only the opt-in platform job built it.
-  check-exec-windows:
+  # ─── Checks that few pull requests need ────────────────────────────────
+  # The desktop app's tests, the OS-dependent tests on macOS and the core-diff snapshot check, in
+  # ci-by-path.yml: a called workflow is one entry in a pull request's list of checks when
+  # nothing in it runs, instead of one per job. `ci-ok` needs this job, and its result is the
+  # worst of the jobs inside. Each job inside runs on the input of its name, and the `if:` below
+  # reads the same `changes` outputs; `just test-ci-ok` checks that the two agree.
+  by-path:
     needs: changes
-    if: needs.changes.outputs.exec == 'true'
-    runs-on: ubuntu-latest
-    timeout-minutes: 15
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-
-      - name: Set up Beamtalk toolchain
-        uses: ./.github/actions/setup-beamtalk
-        with:
-          erlang: 'false'
-          just: 'false'
-          rust-cache-shared-key: linux-exec-windows-check
-
-      # rust-toolchain.toml pins the channel cargo actually uses, so the target
-      # goes on that toolchain.
-      - name: Add the Windows target
-        run: rustup target add x86_64-pc-windows-msvc
-
-      - name: Check beamtalk-exec and beamtalk-process for Windows (warnings denied)
-        env:
-          RUSTFLAGS: -D warnings
-        run: cargo check --target x86_64-pc-windows-msvc -p beamtalk-exec -p beamtalk-process --all-targets
-
-  # ─── core-diff snapshot-only vs full equivalence (BT-3934) ────────────
-  # `core-diff`'s snapshot-only mode (BT-3887) is only sound if it leaves
-  # exactly the same `.core` files as a full run. These jobs snapshot the PR
-  # head in both modes and fail on any difference; a third snapshot, of a
-  # worktree at another path, checks the snapshots do not depend on the
-  # checkout directory (BT-4939). Runs only when the command pipelines or
-  # core-diff recipes change.
-  #
-  # BT-6272: the three snapshots are parallel jobs (they were one job that built
-  # and snapshotted one after the other, 16.6 minutes) and `core-diff-modes`, the
-  # name `ci-ok` and the budget know, compares them. Each snapshot job writes the
-  # same normalised tree the recipe always wrote and uploads it; the snapshots
-  # are pure functions of the commit, so nothing is built twice for the same
-  # mode. They keep their own build (the snapshot recipes `cargo run` the
-  # dev-profile binary; the `build` job's plain binary is another artifact).
-  core-diff-snapshot-only:
-    needs: changes
-    if: github.event_name == 'pull_request' && needs.changes.outputs.core_diff_modes == 'true'
-    runs-on: ubuntu-latest
-    timeout-minutes: 30
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-
-      - name: Setup Beamtalk toolchain
-        uses: ./.github/actions/setup-beamtalk
-        with:
-          rust-cache-shared-key: linux-test
-          rust-cache-save-if: 'false'
-          erlang-cache: 'true'
-
-      - name: Snapshot the .core output (snapshot-only)
-        run: just core-diff-snapshot target/core-diff-snapshots/core-diff-snapshot-only snapshot-only
-
-      - name: Upload the snapshot
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
-        with:
-          name: core-diff-snapshot-only
-          path: target/core-diff-snapshots/core-diff-snapshot-only
-          retention-days: 1
-          if-no-files-found: error
-
-  core-diff-full:
-    needs: changes
-    if: github.event_name == 'pull_request' && needs.changes.outputs.core_diff_modes == 'true'
-    runs-on: ubuntu-latest
-    timeout-minutes: 30
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-
-      - name: Setup Beamtalk toolchain
-        uses: ./.github/actions/setup-beamtalk
-        with:
-          rust-cache-shared-key: linux-test
-          rust-cache-save-if: 'false'
-          erlang-cache: 'true'
-
-      - name: Snapshot the .core output (full)
-        run: just core-diff-snapshot target/core-diff-snapshots/core-diff-full full
-
-      - name: Upload the snapshot
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
-        with:
-          name: core-diff-full
-          path: target/core-diff-snapshots/core-diff-full
-          retention-days: 1
-          if-no-files-found: error
-
-  # BT-4939: `core-diff:enforce` compares a head and a base built in different
-  # directories; this is the snapshot of one commit from a different directory.
-  # The full-history checkout the one job used is not needed: the worktree is
-  # `git worktree add HEAD`.
-  core-diff-relocated:
-    needs: changes
-    if: github.event_name == 'pull_request' && needs.changes.outputs.core_diff_modes == 'true'
-    runs-on: ubuntu-latest
-    timeout-minutes: 30
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-
-      - name: Setup Beamtalk toolchain
-        uses: ./.github/actions/setup-beamtalk
-        with:
-          rust-cache-shared-key: linux-test
-          rust-cache-save-if: 'false'
-          erlang-cache: 'true'
-
-      - name: Snapshot the .core output of a relocated worktree (snapshot-only)
-        run: just core-diff-relocated target/core-diff-snapshots/core-diff-relocated
-
-      - name: Upload the snapshot
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
-        with:
-          name: core-diff-relocated
-          path: target/core-diff-snapshots/core-diff-relocated
-          retention-days: 1
-          if-no-files-found: error
-
-  core-diff-modes:
-    needs: [changes, core-diff-snapshot-only, core-diff-full, core-diff-relocated]
-    if: github.event_name == 'pull_request' && needs.changes.outputs.core_diff_modes == 'true'
-    runs-on: ubuntu-latest
-    timeout-minutes: 30
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-
-      - name: Setup just
-        uses: ./.github/actions/setup-beamtalk
-        with:
-          rust: 'false'
-          erlang: 'false'
-          rust-cache: 'false'
-
-      - name: Download the snapshots
-        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
-        with:
-          pattern: core-diff-*
-          path: target/core-diff-snapshots
-
-      - name: Compare snapshot-only with full, and with the relocated worktree
-        run: just core-diff-compare-ci
-
-  # ─── The OS-dependent tests on macOS (BT-6871, BT-6879) ────────────────
-  # Everything else here runs on Linux only, so a macOS-only failure in file,
-  # subprocess, console or path behaviour first showed in the nightly
-  # (BT-6852). This runs the tests `[gate.os_dependent]` of scripts/ci/ci-table.toml
-  # names, and only for a pull request that changes a path it matches. It is a job
-  # here, not a call of platform-checks.yml, because `ci-ok` can only wait for
-  # jobs of this workflow and that file's checks are opt-in. It builds for itself
-  # (the `build` job's artifacts are Linux ones) on the image nightly.yml's `macos`
-  # job uses, and restores platform-check's Rust cache without saving one. If the
-  # wait for a macOS runner gets much worse, take it out of `ci-ok` (informational).
-  # No Windows leg: it took 10m18s warm, over the 10 minute limit (BT-6879).
-  test-macos-os:
-    needs: changes
-    if: needs.changes.outputs.os_dependent == 'true'
-    runs-on: macos-15
-    timeout-minutes: 40
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-
-      - name: Setup Beamtalk toolchain
-        uses: ./.github/actions/setup-beamtalk
-        with:
-          # The same debug profile as platform-check, which saves the entry.
-          rust-cache-shared-key: platform-check
-          rust-cache-save-if: 'false'
-          erlang-cache: 'true'
-
-      - name: OS-dependent tests (EUnit, BUnit, Rust)
-        run: just test-os-dependent
-
-  # ─── OTP support-window matrix (ADR 0125 §3.1, BT-3572) ────────────────
-  # otp-support.toml is the single declared source of the OTP support
-  # window; this job is the only place ci.yml turns it into GitHub Actions
-  # matrix values, via `just otp-matrix` (a thin wrapper over the hidden
-  # `beamtalk otp-matrix` subcommand — crates/beamtalk-cli/src/otp_support.rs
-  # is the one reader). No Erlang/OTP install needed here: the reader is
-  # pure Rust and needs no running BEAM. The drift test
-  # (crates/beamtalk-cli/tests/cli/cli_otp_matrix.rs) asserts this same
-  # subcommand's output equals the declared window, so this job's matrix can
-  # never silently drift from doctor's/build's/release's own window checks.
-  otp-matrix:
-    needs: changes
-    if: needs.changes.outputs.code == 'true'
-    runs-on: ubuntu-latest
-    timeout-minutes: 15
-    outputs:
-      matrix: ${{ steps.otp-matrix.outputs.matrix }}
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-
-      - name: Setup Beamtalk toolchain
-        uses: ./.github/actions/setup-beamtalk
-        with:
-          erlang: 'false'
-          # `just otp-matrix` builds the debug CLI, as `build` does.
-          rust-cache-shared-key: linux-test
-          rust-cache-save-if: 'false'
-
-      # BT-6082 (ADR 0159 decision 2): the newest OTP in the window (`last`
-      # after the numeric sort), unless `changes` says the full window runs
-      # (`otp_window`: a PR that touches the window files, a manual dispatch,
-      # or a merge-queue run). A push to main runs one OTP, as a PR does; the
-      # whole window runs nightly (nightly.yml) and before a release
-      # (release.yml). See the comment above test-beam.
-      - name: Compute OTP support-window matrix
-        id: otp-matrix
-        env:
-          FULL_WINDOW: ${{ needs.changes.outputs.otp_window }}
-        run: |
-          matrix="$(just otp-matrix)"
-          if [ "$FULL_WINDOW" != "true" ]; then
-            matrix="$(jq -c 'sort_by(tonumber) | [last]' <<< "$matrix")"
-          fi
-          echo "matrix=$matrix" >> "$GITHUB_OUTPUT"
+    if: >-
+      needs.changes.outputs.desktop == 'true' ||
+      needs.changes.outputs.os_dependent == 'true' ||
+      (github.event_name == 'pull_request' && needs.changes.outputs.core_diff_modes == 'true')
+    uses: ./.github/workflows/ci-by-path.yml
+    with:
+      desktop: ${{ needs.changes.outputs.desktop == 'true' }}
+      os_dependent: ${{ needs.changes.outputs.os_dependent == 'true' }}
+      core_diff_modes: ${{ github.event_name == 'pull_request' && needs.changes.outputs.core_diff_modes == 'true' }}
 
   # ─── Full test suite on Linux only (requires Erlang/OTP) ──────────────
   # Split into parallel jobs for faster CI (~5 min wall-clock vs ~16 min sequential).
   # None of them builds (BT-6090): each downloads the `build` job's artifacts and runs the
   # run-only recipes, and a leg on a newer OTP compiles only its own EUnit test profile or
   # Dialyzer PLT over the `.tool-versions` OTP's beams.
-  # Rust unit tests already run in the 'lint' / 'test-rust' jobs above (and ci-platforms.yml's 'platform-check').
+  # Rust unit tests already run in the 'lint' / 'test-rust' jobs above (and platform-checks.yml's 'platform-check').
   #
-  # test-beam, test-runtime and test-dialyzer run on the newest OTP in the
-  # otp-matrix job's window (ADR 0125 §3.1), on a pull request and on a push to
+  # test-beam (with Dialyzer) and test-runtime run on the newest OTP in the
+  # `build` job's `otp-matrix` output (ADR 0125 §3.1), on a pull request and on a push to
   # main alike (ADR 0159 decision 2, BT-6082). The whole window runs when
   # `changes.otp_window` is true: a PR that changes otp-support.toml,
   # .tool-versions or runtime/rebar.config*, a manual dispatch, a merge-queue
@@ -954,29 +714,48 @@ jobs:
   # OTP-version-sensitive compiled output.
 
   test-beam:
-    needs: [otp-matrix, build]
+    needs: [changes, build]
     strategy:
       fail-fast: false
       matrix:
-        otp: ${{ fromJson(needs.otp-matrix.outputs.matrix) }}
+        otp: ${{ fromJson(needs.build.outputs.otp-matrix) }}
     runs-on: ubuntu-latest
-    timeout-minutes: 12
+    # The two steps' own limits (12 and 20, as when they were two jobs) and the set-up around them.
+    timeout-minutes: 35
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
 
-      - uses: ./.github/actions/beam-suite-beam
+      - name: Stdlib, BUnit, metamorphic and example suites
+        uses: ./.github/actions/beam-suite-beam
+        timeout-minutes: 12
         with:
           otp: ${{ matrix.otp }}
           from-build: 'true'
 
+      # Dialyzer, a job of its own until 2026-12-24 (`test-dialyzer`): the same OTP and the same
+      # downloads as the suites above. It runs only when runtime/ changed, or the OTP window
+      # files did (`otp_window`: a bump of otp-support.toml or .tool-versions must get Dialyzer
+      # on every OTP, ADR 0125 §3.3). Both are true on a workflow_dispatch, and `runtime` on a
+      # push to main. It runs even when a suite above failed. Its `dialyzer-specs` step runs only
+      # outside a PR, on the OTP(s) in the matrix; a PR validates the specs once in
+      # test-integration-b instead (see the comment there, BT-4379).
+      - name: Dialyzer
+        if: ${{ !cancelled() && (needs.changes.outputs.runtime == 'true' || needs.changes.outputs.otp_window == 'true') }}
+        uses: ./.github/actions/beam-suite-dialyzer
+        timeout-minutes: 20
+        with:
+          otp: ${{ matrix.otp }}
+          from-build: 'true'
+          setup: 'false'
+
   test-runtime:
-    needs: [otp-matrix, build]
+    needs: [changes, build]
     strategy:
       fail-fast: false
       matrix:
-        otp: ${{ fromJson(needs.otp-matrix.outputs.matrix) }}
+        otp: ${{ fromJson(needs.build.outputs.otp-matrix) }}
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
@@ -985,31 +764,6 @@ jobs:
           persist-credentials: false
 
       - uses: ./.github/actions/beam-suite-runtime
-        with:
-          otp: ${{ matrix.otp }}
-          from-build: 'true'
-
-  test-dialyzer:
-    needs: [changes, otp-matrix, build]
-    # The whole job only runs when runtime/ changed, or when the OTP window
-    # files did (`otp_window`: a bump of otp-support.toml or .tool-versions must
-    # get Dialyzer on every OTP, ADR 0125 §3.3). Both are always true on a
-    # push to main (and on a workflow_dispatch). Its `dialyzer-specs` step runs
-    # only outside a PR, on the OTP(s) in the matrix; a PR validates the specs
-    # once in test-integration-b instead (see the comment there, BT-4379).
-    if: needs.changes.outputs.runtime == 'true' || needs.changes.outputs.otp_window == 'true'
-    strategy:
-      fail-fast: false
-      matrix:
-        otp: ${{ fromJson(needs.otp-matrix.outputs.matrix) }}
-    runs-on: ubuntu-latest
-    timeout-minutes: 20
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-
-      - uses: ./.github/actions/beam-suite-dialyzer
         with:
           otp: ${{ matrix.otp }}
           from-build: 'true'
@@ -1114,7 +868,7 @@ jobs:
 
       # Generated -spec attributes are OTP-independent, but the Dialyzer that judges them is not.
       # A PR validates them once, here, on the .tool-versions OTP (BT-4379); a push to main /
-      # workflow_dispatch validates them in test-dialyzer on its matrix's OTP. Not in `build`, which
+      # workflow_dispatch validates them in test-beam on its matrix's OTP. Not in `build`, which
       # every test job waits for: this compiles the stdlib itself, with the downloaded `beamtalk`.
       - name: Dialyzer spec validation (generated -spec attributes)
         if: ${{ !cancelled() && github.event_name == 'pull_request' }}
@@ -1150,7 +904,7 @@ jobs:
   ci-ok:
     name: ci-ok
     if: ${{ always() }}
-    needs: [changes, docs-checks, lint, build, test-rust, test-vscode, test-desktop, test-macos-os, check-release-build, check-exec-windows, core-diff-snapshot-only, core-diff-full, core-diff-relocated, core-diff-modes, test-corpus, otp-matrix, test-beam, test-runtime, test-dialyzer, test-integration-a, test-integration-b]
+    needs: [changes, docs-checks, lint, build, test-rust, by-path, check-release-build, test-corpus, test-beam, test-runtime, test-integration-a, test-integration-b]
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:

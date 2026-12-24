@@ -1,0 +1,14 @@
+// Copyright 2026 James Casey
+// SPDX-License-Identifier: Apache-2.0
+
+// ADR 0166 decision 5 (BT-6616), see runtime_fun_over_compiled.btscript.
+
+Object subclass: RuntimeFunOverCompiled
+
+  class greet -> Symbol => #compiled
+
+  // `self greet` before and after `aBlock`, from one running compiled method.
+  class aroundGreet: aBlock :: Block =>
+    before := self greet
+    aBlock value
+    #(before, self greet)

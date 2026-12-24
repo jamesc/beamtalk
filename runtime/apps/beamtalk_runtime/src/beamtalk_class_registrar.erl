@@ -53,7 +53,8 @@ It keeps no state, so nothing is lost but that request, whose caller gets
 
 - a definition, a redefinition or an edit was made or not made: the row is one insert. What
   follows the row (the index, the `uses:` list, the compiler's copy, the announcement) may be
-  missing, and making the request again completes it;
+  missing, and making the request again completes it. A redefinition can also leave the records
+  of methods the class no longer has, so `Foo >> #sel` answers one, until then (BT-7070);
 - a rename took effect as a whole or not at all: the new registrar finishes the one it finds
   begun (`finish_rename/1`). Made again after it took effect, it answers `class_not_found`,
   because the old name has no class any more;
@@ -288,6 +289,7 @@ init([]) ->
 -spec ensure_tables() -> ok.
 ensure_tables() ->
     ok = beamtalk_class_metadata:new(),
+    ok = beamtalk_class_metadata:sync_exists_flags(),
     ok = beamtalk_class_registry:ensure_rename_tables(),
     beamtalk_class_registry:ensure_static_call_keys_table().
 

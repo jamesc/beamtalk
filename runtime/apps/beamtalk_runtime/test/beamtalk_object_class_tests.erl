@@ -37,7 +37,7 @@ teardown(StopOwners) ->
     beamtalk_test_class_teardown:remove_classes(),
     %% Clean up unified class metadata table entries
     try
-        ets:delete_all_objects(beamtalk_class_metadata)
+        beamtalk_test_class_row:drop_rows()
     catch
         _:_ -> ok
     end,

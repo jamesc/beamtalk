@@ -3,8 +3,8 @@
 #
 # The BEAM suites on every OTP in the support window (BT-6082, ADR 0159 decision 2).
 #
-# A push to `main` and a pull request run the BEAM suites (test-beam,
-# test-runtime, test-dialyzer) on the newest OTP in the window only (ci.yml).
+# A push to `main` and a pull request run the BEAM suites (test-beam
+# with Dialyzer, test-runtime) on the newest OTP in the window only (ci.yml).
 # This workflow runs them on EVERY OTP in the window, on Linux:
 #   * nightly.yml calls it every night, and publish-nightly waits for it, so a
 #     nightly build has passed the full window for its commit;
