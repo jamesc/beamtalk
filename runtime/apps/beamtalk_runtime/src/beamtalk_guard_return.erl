@@ -23,17 +23,19 @@ as the guard's own block did.
 The compiler uses this for a guard whose block is `[^v]` with a `v` that
 has no effects, so it makes no difference that `v` is evaluated after the
 receiver's method has unwound rather than inside it. It also uses it for a
-guard on a comparison against a declared parameter (`x > 0 ifTrue: [^self
-one]` with `x :: Integer`, BT-4823), where the comparison answers a Boolean
-while the declaration holds and only a receiver that broke it reaches this
-module. There the block may hold any statements before the `^`, and they run
+one-branch guard whose condition is a Boolean by declared types: a comparison
+against a declared parameter (`x > 0 ifTrue: [^self one]` with `x ::
+Integer`, BT-4823), or any condition the type checker types `Boolean` from
+declared types (`(self isDone: x) ifTrue: [^self one]` with `isDone: x ->
+Boolean`, BT-7107). Only a value that breaks its declaration is then sent the
+selector here. There the block may hold any statements before the `^`, and they run
 after the receiver's own `ifTrue:` has unwound, like `v`. So nothing that
 `ifTrue:` puts around its call to the block wraps them any more: an
 `ensure:` cleanup runs before them instead of after, an `on:do:` handler no
 longer catches an error they raise, and for an actor receiver they run in the
-caller's process. This shows only for a receiver that broke its declaration,
-defines its own ordering operator (`<`, `>`, `<=`, `>=`) and answers a
-non-Boolean.
+caller's process. This shows only when a value breaks its declared type, so
+that the condition is not a Boolean, and the condition's class defines its own
+`ifTrue:` or `ifFalse:`.
 """.
 
 -include("beamtalk.hrl").
