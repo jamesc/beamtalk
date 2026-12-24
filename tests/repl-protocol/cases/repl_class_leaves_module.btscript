@@ -90,7 +90,7 @@ MvMid subclass: MvLow  field: l = 3. i => super i. all => #(self.t, self.m, self
 // => _
 
 MvLow new all
-// => #(1, 2, 3)
+// => [1,2,3]
 
 MvLow new i
 // => #mid
@@ -119,7 +119,7 @@ _low := MvActLow spawn
 // => _
 
 _low log
-// => #(#base, #low)
+// => ["#base","#low"]
 
 _low sum
 // => 7
@@ -165,7 +165,7 @@ _safe := (Erlang beamtalk_class_metadata) lookup_module: #MvSafe
 // => _
 
 (Erlang beamtalk_actor_redaction) secret_slots: _safe unwrap
-// => #(#pw, #pin)
+// => ["#pw","#pin"]
 
 (Erlang beamtalk_actor) hibernate_after: _safe unwrap
 // => 1000
@@ -174,7 +174,7 @@ Object classBuilder name: #MvVault; superclass: MvTopVault; fields: #{#pw => 1};
 // => MvVault
 
 (Erlang beamtalk_actor_redaction) secret_slots: _safe unwrap
-// => #(#top, #pin)
+// => ["#top","#pin"]
 
 (Erlang beamtalk_actor) hibernate_after: _safe unwrap
 // => 7000
@@ -213,7 +213,7 @@ MvC superclass
 // => MvB
 
 MvA subclasses
-// => #()
+// => []
 
 MvD new leaf
 // => #b

@@ -199,20 +199,23 @@ check_superclass(_ClassInfo, #{moduleName := _}) ->
 check_superclass(#{name := ClassName, superclass := ClassName}, _State) ->
     {error, superclass_cycle_error(ClassName, ClassName)};
 check_superclass(#{name := ClassName, superclass := Superclass}, _State) ->
-    case beamtalk_class_registry:class_exists(Superclass) of
-        false ->
-            case beamtalk_class_registry:class_exists(ClassName) of
-                false ->
+    %% The registration takes the class that a renamed one is now.
+    case beamtalk_class_registry:current_name(Superclass) of
+        not_found ->
+            case beamtalk_class_metadata:lookup_superclass(ClassName) of
+                not_found ->
                     ok;
-                true ->
+                {ok, Superclass} ->
+                    ok;
+                {ok, _Other} ->
                     {error,
                         beamtalk_error:with_hint(
                             beamtalk_error:new(class_not_found, Superclass, 'superclass:'),
                             <<"Nothing was changed. Define the superclass first">>
                         )}
             end;
-        true ->
-            case beamtalk_class_registry:inherits_from(Superclass, ClassName) of
+        {ok, Current} ->
+            case beamtalk_class_registry:inherits_from(Current, ClassName) of
                 true -> {error, superclass_cycle_error(ClassName, Superclass)};
                 false -> ok
             end
