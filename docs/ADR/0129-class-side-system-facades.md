@@ -471,7 +471,8 @@ comment and the `beamtalk new` template all say this.
   - The Logger route is stateless: `show:` followed by `show:` produces two
     events, not one line.
   - Ordering relative to `Console`, which writes synchronously, is not
-    guaranteed.
+    guaranteed. *(Since BT-7140 what one process prints through both stays
+    in order.)*
 - **`Object>>show:` / `showCr:`** delegate to `Transcript`.
 - **`TranscriptStream`** remains as the REPL stream's actor class, without
   `current`, `current:` or `resetCurrent`.
@@ -895,7 +896,8 @@ names but aren't". It leaves two names per concept.
   are qualified accordingly.
 - **Transcript caveats.**
   - The Logger route is not line-exact.
-  - Its ordering relative to `Console` is not guaranteed.
+  - Its ordering relative to `Console` is not guaranteed. *(Since BT-7140 it
+    is, for one process.)*
   - Capturing it depends on context: Logger configuration outside a
     workspace, the stream inside one.
 - **New output in `run` mode and tests.** Transcript output now appears at

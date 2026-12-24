@@ -7848,7 +7848,9 @@ Outside a workspace the Logger route prints plain text, one line per event, so t
 consecutive `show:` sends are two events, not one line. Each send writes to stdout
 before it returns, as `Console` does: no line is dropped, what one process prints
 through the two stays in order, and a reader that doesn't keep up slows the program
-down. Silencing or redirecting the output is ordinary Logger configuration on the
+down. The exception is a process started from another node, whose output belongs to
+that node: its lines are sent there through a queue, which can drop lines when very
+many wait. Silencing or redirecting the output is ordinary Logger configuration on the
 transcript domain.
 
 **Guidance:** `Transcript` exists for newcomers and REPL use. Programs should use
