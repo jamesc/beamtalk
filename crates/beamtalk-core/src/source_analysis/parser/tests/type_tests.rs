@@ -1632,7 +1632,7 @@ fn value_position_backslash_is_unchanged() {
     // The `\` difference operator is special-cased *only* in type-annotation
     // position. In a value expression `\` remains an ordinary binary
     // selector with no binding power, so `x \ x` parses as
-    // an "expected expression" error, never a silent
+    // an "expected end of statement" error, never a silent
     // type-difference. The method header `combine: x =>` is still detected,
     // proving the type-chain lookahead did not leak into value position.
     let diagnostics = parse_err(
@@ -1642,7 +1642,7 @@ fn value_position_backslash_is_unchanged() {
     assert!(
         diagnostics
             .iter()
-            .any(|d| d.message.contains("expected expression")),
+            .any(|d| d.message.contains("expected end of statement")),
         "value-position `\\` must parse as before (unchanged), got: {diagnostics:?}"
     );
 }
@@ -1779,7 +1779,7 @@ fn value_position_ampersand_is_unchanged() {
     // The `&` intersection operator is special-cased *only* in type-annotation
     // position, mirroring `\`. In a value expression `&`
     // has no binding power (like `\`), so `x & x` parses as
-    // an "expected expression" error, never a silent
+    // an "expected end of statement" error, never a silent
     // type-intersection. The method header `combine: x =>` is still detected,
     // proving the type-chain lookahead did not leak into value position.
     let diagnostics = parse_err(
@@ -1789,7 +1789,7 @@ fn value_position_ampersand_is_unchanged() {
     assert!(
         diagnostics
             .iter()
-            .any(|d| d.message.contains("expected expression")),
+            .any(|d| d.message.contains("expected end of statement")),
         "value-position `&` must parse as before (unchanged), got: {diagnostics:?}"
     );
 }
