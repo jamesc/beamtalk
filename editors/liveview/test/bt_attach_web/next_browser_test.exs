@@ -95,6 +95,12 @@ defmodule BtAttachWeb.NextBrowserTest do
     |> visit("/next")
     |> assert_has(".phx-connected .entry:nth-child(2) .value", text: "21")
     |> assert_has("#work-cm .cm-content", text: "a + 2")
+    # The arrows bring back what ran, as it was typed, and then the unsent text.
+    |> press("#work-cm .cm-content", "ArrowUp")
+    |> assert_has("#work-cm .cm-line:nth-child(1)", text: "a := 20")
+    |> assert_has("#work-cm .cm-line:nth-child(2)", text: "a + 1")
+    |> press("#work-cm .cm-content", "ArrowDown")
+    |> assert_has("#work-cm .cm-content", text: "a + 2")
   end
 
   test "Enter takes the chosen completion, and runs once the name is complete", %{conn: conn} do

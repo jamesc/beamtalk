@@ -55,20 +55,13 @@ import { backendHover, hoverQuery } from "./cm_hover"
 import { backendLint, lintQuery, refreshLint } from "./cm_lint"
 import { gotoDefinition, gotoQuery } from "./cm_goto"
 import { wrapUnderIndent } from "./cm_wrap"
+import { inputHistory } from "./input_history"
+import { readTab, writeTab } from "./tab_store"
 
-// A browser can refuse storage, or have no room: the text is then only on the page.
-function readUnsent(key) {
-  try {
-    return window.sessionStorage.getItem(key)
-  } catch {
-    return null
-  }
-}
-
-function writeUnsent(key, text) {
-  try {
-    window.sessionStorage.setItem(key, text)
-  } catch {}
+// Whether two positions are in the same row as shown: a long line has several.
+function sameRow(view, a, b) {
+  const [one, other] = [view.coordsAtPos(a), view.coordsAtPos(b)]
+  return !!one && !!other && Math.abs(one.top - other.top) < view.defaultLineHeight / 2
 }
 
 export const CmEditor = {
@@ -167,12 +160,30 @@ export const CmEditor = {
       )
       // What is not run yet is still there after the page is loaded again.
       this.unsent = `unsent:${this.el.id}`
-      this.field.value = readUnsent(this.unsent) || this.field.value
+      this.field.value = readTab(this.unsent) || this.field.value
+      // ↑ in the first row and ↓ in the last one walk through what was run. The
+      // completion list has the arrows first, and elsewhere they move the cursor.
+      const past = inputHistory(`history:${this.el.id}`)
+      const recall = (view, edge, text) => {
+        const { main } = view.state.selection
+        if (!main.empty || !sameRow(view, main.head, edge)) return false
+        const found = text()
+        if (found !== null) this.setText(found)
+        return found !== null
+      }
+      extensions.unshift(
+        keymap.of([
+          { key: "ArrowUp", run: (v) => recall(v, 0, () => past.prev(v.state.doc.toString())) },
+          { key: "ArrowDown", run: (v) => recall(v, v.state.doc.length, past.next) },
+        ]),
+      )
+      let sent = ""
+      this.el.closest("form").addEventListener("submit", () => (sent = this.field.value))
       this.handleEvent("work_set", ({ text }) => {
-        this.view.dispatch({
-          changes: { from: 0, to: this.view.state.doc.length, insert: text },
-          selection: { anchor: text.length },
-        })
+        // Emptied: what was sent runs now.
+        if (text === "") past.add(sent)
+        else past.leave()
+        this.setText(text)
         this.view.focus()
       })
     }
@@ -250,11 +261,19 @@ export const CmEditor = {
     }
   },
 
+  setText(text) {
+    this.view.dispatch({
+      changes: { from: 0, to: this.view.state.doc.length, insert: text },
+      selection: { anchor: text.length },
+      scrollIntoView: true,
+    })
+  },
+
   // Mirror the editor doc into the form field and fire `input` so LiveView's
   // change tracking (phx-change / phx-debounce) and form submit see it.
   syncField(update) {
     this.field.value = update.state.doc.toString()
-    if (this.unsent) writeUnsent(this.unsent, this.field.value)
+    if (this.unsent) writeTab(this.unsent, this.field.value)
     this.field.dispatchEvent(new Event("input", { bubbles: true }))
   },
 
