@@ -169,7 +169,10 @@ saved_methods_warn(Ctx = #{class := Class}) ->
         _ = write(Ctx, Class, [header(Class), "  one => 1\n"]),
         [] = sync(Ctx),
         Expected = [<<"Integer does not understand 'zzqxwv'">>],
-        ?assertEqual(Expected, lists:uniq(eval([Class, " >> one => 3 zzqxwv"]))),
+        ?assertEqual(Expected, eval([Class, " >> one => 3 zzqxwv"])),
+        ?assertEqual(
+            Expected ++ Expected, eval([Class, " >> one => (3 zzqxwv) + (4 zzqxwv)"])
+        ),
         _ = eval([Class, " >> one => 1"]),
         ?assertEqual(Expected, eval([Class, " compile: #one source: \"3 zzqxwv\""])),
         _ = eval([Class, " >> one => 1"]),
