@@ -115,20 +115,12 @@ main(_) ->
     ]),
 
     %% BT-2384: isolate the loaded-class-set computation that the miss-policy
-    %% partition depends on. The old path (`live_class_entries/0`) issues one
-    %% gen_server:call per loaded class; the new path (`loaded_class_entries/0`)
-    %% is a single ETS scan plus local is_process_alive/1 filtering.
-    {RegWalkUs, _} = time_avg(
-        fun() -> length(beamtalk_class_registry:live_class_entries()) end, 200
-    ),
+    %% partition depends on: one scan of the class rows.
     {EtsReadUs, _} = time_avg(
-        fun() -> length(beamtalk_class_registry:loaded_class_entries()) end, 1000
+        fun() -> length(beamtalk_class_registry:all_class_names()) end, 1000
     ),
     io:format("~n=== loaded-class set (miss-partition input) ===~n", []),
-    io:format("registry walk  (live_class_entries/0,   200 iters): ~.3f ms/op~n", [
-        RegWalkUs / 1000
-    ]),
-    io:format("ETS read       (loaded_class_entries/0, 1000 iters): ~.3f ms/op~n", [
+    io:format("ETS read       (all_class_names/0, 1000 iters): ~.3f ms/op~n", [
         EtsReadUs / 1000
     ]),
     ok.

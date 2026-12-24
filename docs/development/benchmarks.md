@@ -55,9 +55,10 @@ arm (walk every loaded class, fetch each method's source, call
 (BT-6396); the "before" figures recorded below were measured while it existed.
 
 It also isolates the **loaded-class-set** computation the miss-policy partition
-depends on (BT-2384): the old `beamtalk_class_registry:live_class_entries/0`
-registry walk (one `gen_server:call` per loaded class) vs the new
-`loaded_class_entries/0` single ETS scan.
+depends on (BT-2384): `beamtalk_class_registry:all_class_names/0`, a single ETS
+scan. The figures below compare its predecessor `loaded_class_entries/0` with the
+registry walk before it (`live_class_entries/0`, one `gen_server:call` per loaded
+class); classes have had no process since ADR 0167.
 
 ### Workspace
 
