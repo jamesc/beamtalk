@@ -9,7 +9,7 @@
 //! that boots a real one.
 
 use crate::cli_common;
-use crate::cli_common::WorkspaceStopGuard;
+use crate::cli_common::{WorkspaceStopGuard, write_run_fixture};
 
 use predicates::prelude::*;
 use predicates::str::contains;
@@ -579,7 +579,7 @@ fn run_connected_status_lines_go_to_stderr_not_stdout() {
 
 /// The library fixture turned into an OTP application: `run .` requires an
 /// `[application]` section naming a root supervisor.
-fn application_fixture_project() -> tempfile::TempDir {
+pub(crate) fn application_fixture_project() -> tempfile::TempDir {
     let project = cli_common::fixture_project();
     std::fs::write(
         project.path().join("beamtalk.toml"),
@@ -782,11 +782,11 @@ fn warm_rebuild_with_a_git_dependency_compiles_nothing_bt_6201() {
     assert!(warm.contains("nothing to compile"), "warm rebuild: {warm}");
 }
 
-/// BT-6201: `run .` builds with the same BEAM profile as `build` (the profile
-/// is part of the provenance stamp), so the `build` after a `run .` of the same
+/// BT-6201: `run .` builds with the same flags as `build` (they are
+/// part of the provenance stamp), so the `build` after a `run .` of the same
 /// project, with its git dependency, recompiles nothing. uat's J3 sequence:
-/// build, run, stop, build. `run --optimize` is the opt-in that switches the
-/// profile, and rebuilds once, as `build --optimize` does.
+/// build, run, stop, build. `run --optimize` is the opt-in that changes
+/// them, and rebuilds once, as `build --optimize` does.
 #[test]
 #[ignore = "requires beamtalk binary and erlang runtime (boots a live workspace, slow)"]
 fn build_after_run_service_mode_compiles_nothing_bt_6201() {
@@ -942,16 +942,6 @@ fn run_raw_mfa_rejects_service_mode_bt_4821() {
         .assert()
         .failure()
         .stderr(contains("`--raw-mfa` applies to script mode"));
-}
-
-fn write_run_fixture(project: &std::path::Path, name: &str, source: &str) {
-    std::fs::write(
-        project.join(format!("src/{name}.bt")),
-        format!(
-            "// Copyright 2026 James Casey\n// SPDX-License-Identifier: Apache-2.0\n\n{source}"
-        ),
-    )
-    .unwrap();
 }
 
 /// BT-4835: an uncaught error from `beamtalk run` lists the frames of where it

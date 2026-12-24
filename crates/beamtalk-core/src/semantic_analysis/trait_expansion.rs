@@ -1542,8 +1542,9 @@ const OVERRIDE_ALLOWLIST_ROOTS: &[&str] = &["Object", "Value"];
 ///   it — "a protocol with no users is still checked" (§5) — for a
 ///   self-send outside required ∪ provided ∪ `Object`, statelessness
 ///   (`self.slot`), the reserved-selector list, `@primitive`/`@intrinsic`
-///   and `sealed`/`internal`. A provided `hash` is refused by
-///   `check_hash_methods` (BT-6774).
+///   and `sealed`/`internal`. A provided `hash`, `isNil` or other
+///   selector that the compiler answers itself is refused by
+///   `check_compiler_answered_methods` (BT-6774, BT-6845).
 /// - **Class-side** (§3 step 5, §3a, §8): only classes with at least one
 ///   `uses:` line — required-selector resolution, `excluding:`/`overriding:`
 ///   name validity, "excluding can break conformance", the `overriding:`

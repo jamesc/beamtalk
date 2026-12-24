@@ -1890,8 +1890,8 @@ mod bt3419_stateful_condition_tests {
     /// BT-6581: the mandelbrot inner loop, an `and:` condition over locals in
     /// a class method. The direct-params loop hands its three locals back in
     /// one fresh map expression; before, the exit arm built the map with
-    /// `maps:new()` and a `maps:put` per local, each a remote call in the
-    /// default (`no_ssa_opt`) package build. The `and:` is a `case`, and no
+    /// `maps:new()` and a `maps:put` per local, each a remote call unless
+    /// `erlc`'s SSA optimiser folds it. The `and:` is a `case`, and no
     /// closure is built for it outside its non-Boolean fallback arm.
     #[test]
     fn bt6581_class_method_while_exit_is_one_map_expression() {

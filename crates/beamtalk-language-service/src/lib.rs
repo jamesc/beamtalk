@@ -1292,6 +1292,41 @@ impl SimpleLanguageService {
     }
 }
 
+impl SimpleLanguageService {
+    /// Places the findings in `module`'s provisions in `module`, naming where
+    /// each lies in its protocol's file; see
+    /// [`beamtalk_core::semantic_analysis::protocol_source::anchor_provision_diagnostics`].
+    fn anchor_provisions(
+        &self,
+        diagnostics: &mut Vec<beamtalk_core::source_analysis::Diagnostic>,
+        module: &Module,
+    ) {
+        use beamtalk_core::semantic_analysis::protocol_source::{
+            ProtocolSource, ProtocolSourceMap, anchor_provision_diagnostics, insert_protocol_source,
+        };
+        let mut sources = ProtocolSourceMap::new();
+        for origin in diagnostics.iter().filter_map(|d| d.provision.as_ref()) {
+            let package = origin.package.as_deref();
+            let Some(file) = self.project_index.protocol_file(&origin.protocol, package) else {
+                continue;
+            };
+            let Some(data) = self.get_file(file) else {
+                continue;
+            };
+            insert_protocol_source(
+                &mut sources,
+                &origin.protocol,
+                ProtocolSource {
+                    path: Some(file.as_str().into()),
+                    text: data.source.as_str().into(),
+                    package: origin.package.clone(),
+                },
+            );
+        }
+        anchor_provision_diagnostics(diagnostics, module, &sources);
+    }
+}
+
 impl LanguageService for SimpleLanguageService {
     fn update_file(&mut self, file: Utf8PathBuf, content: String) {
         self.index_file(&file, content, true);
@@ -1424,6 +1459,13 @@ impl LanguageService for SimpleLanguageService {
                     data.diagnostics.clone(),
                     &ctx,
                 );
+                // As in `beamtalk build`; it matches on spans, so before they
+                // are moved.
+                beamtalk_core::compilation::diagnostics_policy::apply_protocol_expect_directives(
+                    &self.project_index.cross_file_protocol_defs_for(file),
+                    &mut diags,
+                );
+                self.anchor_provisions(&mut diags, &data.module);
                 // BT-6135: the package's alias collisions declared in this
                 // file — each is reported once, here, not in every file.
                 diags.extend(alias_collisions.into_iter().map(|c| c.diagnostic));

@@ -647,7 +647,7 @@ fn inline_class_flattens_a_carried_protocol() {
 }
 
 /// The live check of an editor buffer reports an unknown protocol only when it is
-/// unknown, and leaves out findings that lie in the protocol's file.
+/// unknown, and names the protocol's file for a finding that lies there.
 #[test]
 fn diagnostics_know_a_carried_protocol() {
     let request = |source: &str| {
@@ -664,16 +664,64 @@ fn diagnostics_know_a_carried_protocol() {
         findings(&handle_request(&Term::from(request)))
     };
     assert_eq!(check(RANKED_SOURCE), Vec::<String>::new());
-    assert_eq!(
-        check(&format!(
-            "{RANKED_SOURCE}\n\n  broken -> Integer => \"text\"\n"
-        )),
-        Vec::<String>::new(),
-        "the position of this error is in the protocol's file"
+    let found = check(&format!(
+        "{RANKED_SOURCE}\n\n  broken -> Integer => \"text\"\n"
+    ));
+    assert!(
+        found
+            .iter()
+            .any(|finding| finding.contains("(in protocol Ranked, ranked.bt:")),
+        "{found:?}"
     );
     let missing = findings(&handle_request(&Term::from(request(VERSION_SOURCE))));
     assert!(
         missing.iter().any(|m| m.contains("unknown protocol")),
         "{missing:?}"
+    );
+}
+
+/// A finding in a method the buffer's class gets from another file's protocol
+/// is reported on the `uses:` clause, naming the place in that file.
+#[test]
+fn diagnostics_reports_a_finding_in_a_provided_method() {
+    let protocol = "Protocol define: Probing\n  shout => nowhere\n";
+    let source = "Object subclass: Alpha\n  uses: Probing\n";
+    let request = Map::from([
+        (atom("command"), atom("diagnostics")),
+        (atom("source"), binary(source)),
+        (
+            atom("protocol_sources"),
+            protocol_source_list(&[("Probing", protocol, Some("src/probing.bt"))]),
+        ),
+    ]);
+
+    let response = handle_diagnostics(&request);
+    let messages = diagnostic_messages(&response);
+    let expected = "Undefined variable: nowhere (in protocol Probing, src/probing.bt:2:12)";
+    assert!(messages.iter().any(|m| m == expected), "{messages:?}");
+}
+
+/// An `@expect` in the protocol's method covers the finding in every user, as in
+/// `beamtalk build`.
+#[test]
+fn diagnostics_honours_an_expect_in_a_provided_method() {
+    let protocol =
+        "Protocol define: Probing\n  shout => [\n    @expect dnu\n    3 bogus\n  ] value\n";
+    let request = Map::from([
+        (atom("command"), atom("diagnostics")),
+        (
+            atom("source"),
+            binary("Object subclass: Alpha\n  uses: Probing\n"),
+        ),
+        (
+            atom("protocol_sources"),
+            protocol_source_list(&[("Probing", protocol, Some("src/probing.bt"))]),
+        ),
+    ]);
+
+    let messages = diagnostic_messages(&handle_diagnostics(&request));
+    assert!(
+        !messages.iter().any(|m| m.contains("bogus")),
+        "{messages:?}"
     );
 }

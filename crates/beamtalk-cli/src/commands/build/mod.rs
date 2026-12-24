@@ -31,7 +31,7 @@ use camino::{Utf8Path, Utf8PathBuf};
 use miette::Result;
 use tracing::{debug, error, info, instrument};
 
-use crate::beam_compiler::{BeamProfile, ClassHierarchyContext, CompileContext};
+use crate::beam_compiler::{ClassHierarchyContext, CompileContext};
 use crate::commands::deps::toolchain::explain_manifest_error;
 use compile_loop::{
     CompileSession, SourceUnit, UnitCompiled, UnitPlan, UnitSink, compile_package_sources,
@@ -418,7 +418,8 @@ fn flush_provision_on_error<T>(
     options: &beamtalk_core::CompilerOptions,
 ) -> Result<T> {
     if result.is_err() {
-        ctx.provision_sink
+        let _ = ctx
+            .provision_sink
             .flush(ctx.hierarchy.package.protocol_sources(), options);
     }
     result
@@ -526,11 +527,6 @@ fn execute_build_passes(
             options,
             compile_ctx: &compile_ctx,
             edges: &edges,
-            beam_profile: if options.optimize_beam {
-                BeamProfile::Optimized
-            } else {
-                BeamProfile::Dev
-            },
         },
         &mut changes,
         &mut cached_asts,
@@ -558,7 +554,6 @@ pub(crate) struct IncrementalCompile<'a, 'c> {
     pub(crate) options: &'a beamtalk_core::CompilerOptions,
     pub(crate) compile_ctx: &'a CompileContext<'c>,
     pub(crate) edges: &'a BuildGraphEdges,
-    pub(crate) beam_profile: BeamProfile,
 }
 
 /// Compile what [`detect_changes`] found changed among `work.pairs` to
@@ -595,12 +590,12 @@ pub(crate) fn compile_changes(
     };
     let mut compiled = pass2.run(cached_asts, &mut changes.source_hashes, seed_diagnostics)?;
 
-    work.compile_ctx.provision_sink.flush(
+    let repeated = work.compile_ctx.provision_sink.flush(
         work.compile_ctx.hierarchy.package.protocol_sources(),
         work.options,
     );
 
-    let summary = finish_pass2(work, &mut compiled, changes)?;
+    let summary = finish_pass2(work, &mut compiled, changes, &repeated)?;
     Ok((compiled.module_names, summary))
 }
 
@@ -788,6 +783,7 @@ impl<'a> Pass2Files<'a, '_> {
         // A replayed provision diagnostic joins the other users' so it is
         // still reported once, against the protocol's file.
         self.compile_ctx.provision_sink.report(
+            file.as_str(),
             cached_diags,
             self.compile_ctx.hierarchy.package.protocol_sources(),
             self.options,
@@ -858,6 +854,7 @@ fn finish_pass2(
     work: &IncrementalCompile<'_, '_>,
     compiled: &mut Pass2Compiled<'_>,
     changes: &changes::ChangeDetectionResult,
+    repeated_provisions: &[beamtalk_core::source_analysis::Diagnostic],
 ) -> Result<beamtalk_core::source_analysis::DiagnosticSummary> {
     let output_dir = work.output_dir;
     let total_files = work.pairs.len();
@@ -884,7 +881,6 @@ fn finish_pass2(
         work.what,
         output_dir,
         &compiled.core_files,
-        work.beam_profile,
         compiled_count,
         unchanged_count,
         total_files,
@@ -911,9 +907,9 @@ fn finish_pass2(
     changes::record_beam_output_hashes(output_dir, work.pairs, &mut hashes);
     crate::commands::build_cache::save_beam_hash_cache(output_dir, &hashes);
 
-    let all_build_diags = crate::diagnostic::dedupe_provision_diagnostics(std::mem::take(
-        &mut compiled.all_build_diags,
-    ));
+    let mut all_build_diags = std::mem::take(&mut compiled.all_build_diags);
+    crate::diagnostic::remove_repeated_provisions(&mut all_build_diags, repeated_provisions);
+    let all_build_diags = crate::diagnostic::dedupe_provision_diagnostics(all_build_diags);
     Ok(
         beamtalk_core::source_analysis::DiagnosticSummary::from_diagnostics(
             &all_build_diags,

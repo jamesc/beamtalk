@@ -6,9 +6,10 @@
 %%% **DDD Context:** REPL Session Context
 
 -moduledoc """
-What a detached workspace node says about how its start-up ended (BT-6761).
+What a workspace node says about how its start-up ended (BT-6761).
 
-The node has no stderr and the CLI cannot collect its exit status, so the
+A node in the foreground writes its error to stderr (`failed/3`). A detached
+node has no stderr and the CLI cannot collect its exit status, so the
 startup `-eval` leaves both on disk, next to `startup.log`:
 
 * `startup.status` holds `ok`, `exit N` (`Program exit: N` escaped the start:
@@ -28,9 +29,9 @@ so a message logged just before the node ends is not lost.
 
 -include_lib("beamtalk_runtime/include/beamtalk.hrl").
 
--export([begin_boot/0, started/1, failed/4]).
+-export([begin_boot/0, started/1, failed/3, failed/4]).
 -ifdef(TEST).
--export([record_failure/4]).
+-export([record_failure/4, terminal_report/3]).
 -endif.
 %% Logger handler callback.
 -export([log/2]).
@@ -52,6 +53,26 @@ started(LogPath) ->
     write_status(LogPath, "ok").
 
 -doc """
+Say on stderr why the start-up of a foreground node failed, and halt the node with
+the status `failed/4` uses.
+""".
+-spec failed(error | exit | throw, term(), list()) -> no_return().
+failed(Class, Reason, Stacktrace) ->
+    {Text, Code} = terminal_report(Class, Reason, Stacktrace),
+    io:put_chars(standard_error, Text),
+    beamtalk_script_harness:halt_node(Code).
+
+%% A stack trace only for an error that has no message of its own.
+-doc false.
+-spec terminal_report(error | exit | throw, term(), list()) -> {unicode:chardata(), 0..255}.
+terminal_report(Class, Reason, Stacktrace) ->
+    case {find_exit(Reason), find_error(Reason)} of
+        {{ok, N}, _} -> {[], N};
+        {none, {ok, _}} -> {[error_text(Reason), "\n"], 1};
+        {none, none} -> {[error_text(Reason), "\n", trace(Class, Reason, Stacktrace)], 1}
+    end.
+
+-doc """
 Record why the start-up failed, and halt the node: with status `N` for a
 `Program exit: N` that escaped the start, with 1 for anything else.
 """.
@@ -69,11 +90,7 @@ record_failure(Class, Reason, Stacktrace, LogPath) ->
             {ok, N} ->
                 {["exit ", integer_to_list(N)], N, Logged, []};
             none ->
-                Trace = io_lib:format("~tp:~tp~n~tp~n", [
-                    Class,
-                    beamtalk_value_redaction:redact(Reason),
-                    beamtalk_value_redaction:redact(Stacktrace)
-                ]),
+                Trace = trace(Class, Reason, Stacktrace),
                 {"crash", 1, Logged ++ [error_text(Reason)], Trace}
         end,
     Report = [
@@ -86,6 +103,14 @@ record_failure(Class, Reason, Stacktrace, LogPath) ->
     write_status(LogPath, Status),
     end_capture(),
     Code.
+
+-spec trace(error | exit | throw, term(), list()) -> io_lib:chars().
+trace(Class, Reason, Stacktrace) ->
+    io_lib:format("~tp:~tp~n~tp~n", [
+        Class,
+        beamtalk_value_redaction:redact(Reason),
+        beamtalk_value_redaction:redact(Stacktrace)
+    ]).
 
 -spec write_status(file:filename_all(), iodata()) -> ok.
 write_status(LogPath, Status) ->

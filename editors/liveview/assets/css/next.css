@@ -63,6 +63,7 @@ code, .mono { font-family: var(--mono); font-size: 13px; font-variant-ligatures:
 .bad, .trouble { color: var(--bad); }
 .trouble { white-space: pre-wrap; overflow-wrap: anywhere; padding: 6px 0; }
 .amber { color: var(--amberink); }
+.lines { white-space: pre-wrap; overflow-wrap: anywhere; }
 .end { margin-left: auto; }
 .sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 

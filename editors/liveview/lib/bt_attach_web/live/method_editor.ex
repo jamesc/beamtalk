@@ -382,12 +382,12 @@ defmodule BtAttachWeb.Live.MethodEditor do
                RequestContext.build(socket)
              ) do
           {:ok, saved_class} ->
-            method_saved(socket, tab_id, source, selector, saved_class, nil)
+            method_saved(socket, tab_id, source, {saved_class, side, selector}, nil)
 
-          # The method is live but its ChangeLog entry was not recorded, so `flush`
-          # will not write it: say so beside the success status (BT-5206).
+          # The method is live, but the compiler warns, or its ChangeLog entry was not
+          # recorded, so `flush` will not write it (BT-5206).
           {:ok, saved_class, warnings} ->
-            method_saved(socket, tab_id, source, selector, saved_class, warnings)
+            method_saved(socket, tab_id, source, {saved_class, side, selector}, warnings)
 
           {:error, reason} ->
             # `reason` may be a facade RBAC denial (`:unauthorized`) for a
@@ -401,16 +401,24 @@ defmodule BtAttachWeb.Live.MethodEditor do
   # The patch is live + logged; refresh the change-history pane so the new entry is
   # visible (ChangeLog coherence). A successful compile also clears the active
   # tab's dirty dot and re-bases it on the compiled source.
-  defp method_saved(socket, tab_id, source, selector, saved_class, warnings) do
+  defp method_saved(socket, tab_id, source, {saved_class, side, selector}, warnings) do
+    # The refresh that follows is known by this text (`Refresh`'s `resync_active_tab/2`).
+    saved_source =
+      case method_source_info(socket, saved_class, side, selector) do
+        %{source: ""} -> source
+        %{source: answered} -> answered
+      end
+
     socket
     |> assign(
-      save_result: Warnings.append("Saved #{selector} on #{saved_class}", warnings),
+      save_result: "Saved #{selector} on #{saved_class}",
       save_error: nil,
       flush_result: nil,
       flush_error: nil,
-      reload_warning: nil
+      reload_warning: Warnings.block(warnings)
     )
     |> compile_clean(tab_id, source)
+    |> assign(:saved_source, saved_source)
     |> promote_new_method_tab(tab_id, saved_class, selector)
     |> WorkspaceLive.assign_changes()
   end
@@ -449,11 +457,11 @@ defmodule BtAttachWeb.Live.MethodEditor do
           {:ok, answer, _output, warnings} ->
             socket
             |> assign(
-              save_result: answer |> compiled(tab.class) |> Warnings.append(warnings),
+              save_result: compiled(answer, tab.class),
               save_error: nil,
               flush_result: nil,
               flush_error: nil,
-              reload_warning: nil
+              reload_warning: Warnings.block(warnings)
             )
             |> compile_clean(tab.id, source, echo_to_come?(socket))
             # What the editor shows is now all there is.
@@ -1359,7 +1367,8 @@ defmodule BtAttachWeb.Live.MethodEditor do
     # comparing the tab's re-read body isn't a reliable enough signal on
     # its own (it's blind for `:def` tabs, whose editable body a push
     # refresh never re-reads at all).
-    |> assign(:save_echo_pending, echo_to_come?)
+    # No method's text belongs to this save; `method_saved/5` puts its own.
+    |> assign(save_echo_pending: echo_to_come?, saved_source: nil)
   end
 
   # `:save_echo_pending` follows the refresh a save causes itself (its echo):

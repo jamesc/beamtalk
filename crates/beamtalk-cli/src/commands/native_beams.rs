@@ -137,7 +137,8 @@ pub(crate) fn compile_changed(
 const STAGING_DIR: &str = ".native-staging";
 
 /// Remove the staging directory a killed native build left in `record_dir`.
-/// The caller holds the project build lock, so no other build is using it.
+/// The caller holds the project build lock, so no other build is using it, and the
+/// `erlc` of the killed one ended with it ([`beamtalk_process::tether`]).
 pub(crate) fn remove_leftover_staging(record_dir: &Utf8Path) {
     if let Err(e) = remove_staging(&record_dir.join(STAGING_DIR)) {
         tracing::debug!(error = %e, "native staging directory kept");

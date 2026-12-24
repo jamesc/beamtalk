@@ -58,6 +58,27 @@ pub struct FlattenedHierarchy {
     pub hierarchy_diagnostics: Vec<Diagnostic>,
 }
 
+/// Attributes to its protocol a finding the hierarchy build made about a
+/// flattened method, such as an override of a sealed one. The build reports it
+/// at the method, before the method is known to be a provision.
+fn attribute_hierarchy_findings(
+    module: &Module,
+    hierarchy: &ClassHierarchy,
+    diagnostics: &mut [Diagnostic],
+) {
+    for class in &module.classes {
+        for method in &class.methods {
+            let name = &class.name.name;
+            let Some(protocol) = hierarchy.provision_of(name, &method.selector.name()) else {
+                continue;
+            };
+            for diagnostic in diagnostics.iter_mut().filter(|d| d.span == method.span) {
+                diagnostic.set_provision_origin(protocol.clone(), name.clone());
+            }
+        }
+    }
+}
+
 /// Flattens `module`'s `uses:` lines in place, optionally peels it, builds its
 /// [`ClassHierarchy`] and stamps `MethodInfo::origin` on the provided methods.
 pub fn flatten_and_build_hierarchy(
@@ -83,9 +104,10 @@ pub fn flatten_and_build_hierarchy(
     } else {
         PeeledParens::default()
     };
-    let (mut hierarchy, hierarchy_diagnostics) =
+    let (mut hierarchy, mut hierarchy_diagnostics) =
         ClassHierarchy::build_with_options(module, spec.stdlib_mode);
     trait_expansion::apply_origins(&mut hierarchy, &origins);
+    attribute_hierarchy_findings(module, &hierarchy, &mut hierarchy_diagnostics);
     FlattenedHierarchy {
         expansion_diagnostics,
         resolved_uses,

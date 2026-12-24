@@ -20,6 +20,7 @@ verification that BEAM can invoke the Rust compiler via a port.
     unexpected_port_response/2,
     unexpected_diag_response/2,
     open/0, open/1,
+    start/0,
     compile_expression/4, compile_expression/5,
     compile_expression_trace/4, compile_expression_trace/5,
     resolve_completion_type/3,
@@ -63,6 +64,7 @@ verification that BEAM can invoke the Rust compiler via a port.
 
 -ifdef(TEST).
 -export([
+    start/1,
     handle_response/1,
     handle_complete_method_response/1,
     find_compiler_binary/0,
@@ -75,6 +77,9 @@ verification that BEAM can invoke the Rust compiler via a port.
 
 %% Default per-request budget for a port round trip.
 -define(PORT_TIMEOUT_MS, 30000).
+%% The compiler binary, and the variable that names another one.
+-define(COMPILER_BIN, "beamtalk-compiler-port").
+-define(COMPILER_BIN_ENV, "BEAMTALK_COMPILER_PORT_BIN").
 %% Completion lookups run on the REPL keystroke path, so they get a shorter
 %% budget — latency budget per ADR 0045.
 -define(COMPLETION_TIMEOUT_MS, 5000).
@@ -152,11 +157,7 @@ port_roundtrip(Port, Request, Tag, TimeoutMs, HandleFun, Shape) ->
                     domain => [beamtalk, runtime], command => Tag, port => Port
                 }),
                 %% Close the port so any late response cannot poison the next request.
-                (try
-                    port_close(Port)
-                catch
-                    _:_ -> ok
-                end),
+                close(Port),
                 transport_error(Shape, timeout)
             end
     catch
@@ -226,6 +227,73 @@ Finds the binary relative to the project root or via PATH.
 -spec open() -> port().
 open() ->
     open(find_compiler_binary()).
+
+-doc """
+Open a port and wait until the compiler answers, so a binary that is missing,
+can't be run or ends at once is noticed here and not at the first compile
+(BT-6928). `{error, Text}' says which binary was tried and what is wrong with it.
+The caller must trap exits.
+""".
+-spec start() -> {ok, port()} | {error, binary()}.
+start() ->
+    case find_binary(?COMPILER_BIN_ENV, ?COMPILER_BIN) of
+        {ok, Path} -> start(Path);
+        error -> {error, not_found_text()}
+    end.
+
+-spec start(file:filename()) -> {ok, port()} | {error, binary()}.
+start(Path) ->
+    try open(Path) of
+        Port ->
+            case probe(Port) of
+                ok ->
+                    {ok, Port};
+                {error, What} ->
+                    close(Port),
+                    {error, start_error_text(Path, What)}
+            end
+    catch
+        error:Reason ->
+            {error, start_error_text(Path, ["can't be run: ", file:format_error(Reason)])}
+    end.
+
+%% Not `port_roundtrip/6': a program that ends without reading its input makes the
+%% write fail, which arrives as an `EXIT' of the port and not as an exit status.
+-spec probe(port()) -> ok | {error, iodata()}.
+probe(Port) ->
+    _ =
+        try
+            port_command(Port, term_to_binary(#{command => version}))
+        catch
+            %% Already closed: its exit status is in the mailbox.
+            error:badarg -> closed
+        end,
+    receive
+        {Port, {data, Reply}} ->
+            try binary_to_term(Reply, [safe]) of
+                #{status := ok} -> ok;
+                _ -> {error, "is not a Beamtalk compiler"}
+            catch
+                error:badarg -> {error, "is not a Beamtalk compiler"}
+            end;
+        {Port, {exit_status, Status}} ->
+            {error, io_lib:format("ended at once with status ~b", [Status])};
+        {'EXIT', Port, _} ->
+            {error, "ended at once"}
+    after ?PORT_TIMEOUT_MS ->
+        {error, io_lib:format("did not answer within ~b s", [?PORT_TIMEOUT_MS div 1000])}
+    end.
+
+-spec start_error_text(file:filename(), iodata()) -> binary().
+start_error_text(Path, What) ->
+    unicode:characters_to_binary(["The compiler '", Path, "' ", What, "."]).
+
+-spec not_found_text() -> binary().
+not_found_text() ->
+    Tried = [["'", Path, "', "] || Path <- candidates(?COMPILER_BIN_ENV, ?COMPILER_BIN)],
+    unicode:characters_to_binary([
+        "The compiler '", ?COMPILER_BIN, "' was not found. Tried: ", Tried, "PATH."
+    ]).
 
 -doc "Open a port to the compiler binary at the given path.".
 -spec open(file:filename_all()) -> port().
@@ -1867,10 +1935,14 @@ handle_complete_method_response(Other) ->
 to_binary(A) when is_atom(A) -> atom_to_binary(A, utf8);
 to_binary(B) when is_binary(B) -> B.
 
--doc "Close the compiler port.".
+-doc "Close the compiler port. One whose program has ended may be closed already.".
 -spec close(port()) -> true.
 close(Port) ->
-    port_close(Port).
+    try
+        port_close(Port)
+    catch
+        error:badarg -> true
+    end.
 
 %%% Internal functions
 
@@ -2172,9 +2244,9 @@ Looks for the binary in the cargo target directory first (development),
 then falls back to PATH.
 """.
 find_compiler_binary() ->
-    case find_binary("BEAMTALK_COMPILER_PORT_BIN", "beamtalk-compiler-port") of
+    case find_binary(?COMPILER_BIN_ENV, ?COMPILER_BIN) of
         {ok, Path} -> Path;
-        error -> error({compiler_not_found, "beamtalk-compiler-port binary not found"})
+        error -> error({compiler_not_found, not_found_text()})
     end.
 
 -doc """
@@ -2187,20 +2259,7 @@ cli_binary() ->
 
 -spec find_binary(string(), string()) -> {ok, file:filename()} | error.
 find_binary(EnvVar, Name) ->
-    %% The environment (set by the CLI for installed mode), then the cargo target
-    %% directory (development mode), then PATH.
-    ExeName =
-        case os:type() of
-            {win32, _} -> Name ++ ".exe";
-            _ -> Name
-        end,
-    Target = filename:join(find_project_root(), "target"),
-    Candidates = [
-        os:getenv(EnvVar, ""),
-        filename:join([Target, "debug", ExeName]),
-        filename:join([Target, "release", ExeName])
-    ],
-    case lists:search(fun filelib:is_regular/1, Candidates) of
+    case lists:search(fun filelib:is_regular/1, candidates(EnvVar, Name)) of
         {value, Path} ->
             {ok, Path};
         false ->
@@ -2209,6 +2268,23 @@ find_binary(EnvVar, Name) ->
                 Path -> {ok, Path}
             end
     end.
+
+-doc "Where `find_binary/2' looks before PATH.".
+-spec candidates(string(), string()) -> [file:filename()].
+candidates(EnvVar, Name) ->
+    %% The environment (set by the CLI for installed mode), then the cargo target
+    %% directory (development mode), then PATH.
+    ExeName =
+        case os:type() of
+            {win32, _} -> Name ++ ".exe";
+            _ -> Name
+        end,
+    Target = filename:join(find_project_root(), "target"),
+    [Path || Path <- [os:getenv(EnvVar, "")], Path =/= ""] ++
+        [
+            filename:join([Target, "debug", ExeName]),
+            filename:join([Target, "release", ExeName])
+        ].
 
 -doc "Find the project root by looking for Cargo.toml.".
 find_project_root() ->

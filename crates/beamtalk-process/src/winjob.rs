@@ -49,7 +49,8 @@ use windows_sys::Win32::System::Diagnostics::ToolHelp::{
     CreateToolhelp32Snapshot, TH32CS_SNAPTHREAD, THREADENTRY32, Thread32First, Thread32Next,
 };
 use windows_sys::Win32::System::JobObjects::{
-    AssignProcessToJobObject, CreateJobObjectW, JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE,
+    AssignProcessToJobObject, CreateJobObjectW, JOB_OBJECT_LIMIT,
+    JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE, JOB_OBJECT_LIMIT_SILENT_BREAKAWAY_OK,
     JOBOBJECT_EXTENDED_LIMIT_INFORMATION, JobObjectExtendedLimitInformation,
     SetInformationJobObject, TerminateJobObject,
 };
@@ -74,6 +75,24 @@ impl JobHandle {
     ///
     /// # Errors
     ///
+    /// As [`with_limits`](Self::with_limits).
+    pub fn new() -> io::Result<Self> {
+        Self::with_limits(0)
+    }
+
+    /// [`new`](Self::new), but what an assigned process starts is not in the job.
+    ///
+    /// # Errors
+    ///
+    /// As [`with_limits`](Self::with_limits).
+    pub fn for_one_process() -> io::Result<Self> {
+        Self::with_limits(JOB_OBJECT_LIMIT_SILENT_BREAKAWAY_OK)
+    }
+
+    /// Create a kill-on-close job with more limit flags.
+    ///
+    /// # Errors
+    ///
     /// Returns the OS error if `CreateJobObjectW` or `SetInformationJobObject`
     /// fails.
     ///
@@ -83,7 +102,7 @@ impl JobHandle {
     /// is a small, fixed struct size that always fits in a `u32`; the
     /// `try_from`/`expect` here exists only to avoid an `as` truncating cast,
     /// not because this can realistically overflow.
-    pub fn new() -> io::Result<Self> {
+    fn with_limits(flags: JOB_OBJECT_LIMIT) -> io::Result<Self> {
         // SAFETY: FFI per the documented Win32 contract. A null security-
         // attributes pointer and null name are both explicitly valid inputs
         // (default security descriptor, anonymous job) — nothing here reads
@@ -94,19 +113,33 @@ impl JobHandle {
             return Err(io::Error::last_os_error());
         }
         let job = Self(handle);
+        job.set_limits(JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE | flags)?;
+        Ok(job)
+    }
 
+    /// Close the job without killing the processes still in it.
+    ///
+    /// # Errors
+    ///
+    /// Returns the OS error if `SetInformationJobObject` fails; the job's processes
+    /// are then killed.
+    pub fn release(self) -> io::Result<()> {
+        self.set_limits(0)
+    }
+
+    fn set_limits(&self, flags: JOB_OBJECT_LIMIT) -> io::Result<()> {
         // SAFETY: zero-initializing this struct is valid — every field is a
         // plain integer/handle-sized type with no invariant zero would
         // violate (the same pattern Win32 docs themselves show for this
         // call: zero everything, then set only the one flag needed).
         let mut info: JOBOBJECT_EXTENDED_LIMIT_INFORMATION = unsafe { std::mem::zeroed() };
-        info.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
+        info.BasicLimitInformation.LimitFlags = flags;
         // SAFETY: `info` is a validly-initialized, correctly-sized instance
-        // of the struct this information class expects; `job.0` is the
-        // just-created, still-owned handle.
+        // of the struct this information class expects; `self.0` is a valid
+        // job handle owned by `self`.
         let ok = unsafe {
             SetInformationJobObject(
-                job.0,
+                self.0,
                 JobObjectExtendedLimitInformation,
                 std::ptr::addr_of!(info).cast(),
                 u32::try_from(std::mem::size_of::<JOBOBJECT_EXTENDED_LIMIT_INFORMATION>())
@@ -116,7 +149,7 @@ impl JobHandle {
         if ok == 0 {
             return Err(io::Error::last_os_error());
         }
-        Ok(job)
+        Ok(())
     }
 
     /// Assign `process` — and everything it spawns from this point on — to
@@ -218,17 +251,26 @@ impl JobHandle {
 ///
 /// Creating the job, spawning, assigning or resuming fails.
 pub fn spawn_in_job(cmd: &mut Command) -> io::Result<(Child, JobHandle)> {
-    spawn_in_job_with(cmd, JobHandle::assign)
+    spawn_in_job_with(cmd, JobHandle::new()?, JobHandle::assign)
+}
+
+/// [`spawn_in_job`] for the child alone: what it starts runs outside the job and
+/// outlives it.
+///
+/// # Errors
+///
+/// As [`spawn_in_job`].
+pub fn spawn_alone_in_job(cmd: &mut Command) -> io::Result<(Child, JobHandle)> {
+    spawn_in_job_with(cmd, JobHandle::for_one_process()?, JobHandle::assign)
 }
 
 /// [`spawn_in_job`] with the assignment step injected, so a test can make it
 /// fail and observe that the child is killed.
 fn spawn_in_job_with(
     cmd: &mut Command,
+    job: JobHandle,
     assign: impl FnOnce(&JobHandle, &Child) -> io::Result<()>,
 ) -> io::Result<(Child, JobHandle)> {
-    // Created before `spawn`, so a failure here has nothing to unwind.
-    let job = JobHandle::new()?;
     let mut child = cmd.spawn()?;
     if let Err(e) = assign(&job, &child).and_then(|()| resume_initial_thread(&child)) {
         // `TerminateProcess` (what `Child::kill` is on Windows) works on a
@@ -394,16 +436,31 @@ mod tests {
     }
 
     #[test]
+    fn a_released_job_leaves_its_processes_running() {
+        let (mut child, job) = spawn_in_job(&mut long_running()).expect("spawn_in_job");
+        job.release().expect("release");
+        assert!(child.try_wait().expect("try_wait").is_none());
+        child.kill().expect("kill");
+        // `TerminateProcess` by `kill` exits with 1; a closing job with 0.
+        assert_eq!(child.wait().expect("wait").code(), Some(1));
+    }
+
+    #[test]
     fn assignment_failure_kills_the_child() {
         let mut observed: Option<HANDLE> = None;
-        let result = spawn_in_job_with(&mut long_running(), |_, child| {
-            // SAFETY: plain Win32 call on the PID of a live child we hold;
-            // the returned handle is checked and closed below.
-            let h = unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, child.id()) };
-            assert!(!h.is_null(), "OpenProcess failed");
-            observed = Some(h);
-            Err(io::Error::other("injected assignment failure"))
-        });
+        let result = spawn_in_job_with(
+            &mut long_running(),
+            JobHandle::new().unwrap(),
+            |_, child| {
+                // SAFETY: plain Win32 call on the PID of a live child we hold;
+                // the returned handle is checked and closed below.
+                let h =
+                    unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, child.id()) };
+                assert!(!h.is_null(), "OpenProcess failed");
+                observed = Some(h);
+                Err(io::Error::other("injected assignment failure"))
+            },
+        );
         assert!(result.is_err());
         let h = observed.expect("assign was called");
         let mut code = 0u32;
