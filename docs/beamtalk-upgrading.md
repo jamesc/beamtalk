@@ -227,8 +227,8 @@ An `on:do:` handler for the old class or kind no longer catches these:
 | Bad options for `Subprocess spawnWith:` or `open:…` | `instantiation_error` | `argument_error` or `type_error` |
 | An unknown field in something that an actor's own `initialize` creates, such as `aClass new: #{…}` | `unknown_field` | `InstantiationError`, with the first error as its `reason` |
 | A `native:` actor whose `init/1` stops with a Beamtalk error, started with `spawnAs:` or `spawnWith:as:` | the child's own error | `InstantiationError`, with that error as its `reason` |
-| The same, started with `DynamicSupervisor startChild:name:` | the child's own error | `child_start_failed`, with that error as its `reason` |
-| The same, as the `reason` of the `SupervisionChildCrashed` announcement | the kind of the child's error | `initialize_failed` |
+| The same, or a `native:` child that refuses its options, such as a `Subprocess` without a program, started with `DynamicSupervisor startChild:name:` | the child's own error | `child_start_failed`, with that error as its `reason` |
+| A pool child that fails in one of these two ways, as the `reason` of the `SupervisionChildCrashed` announcement | the kind of the child's error | `initialize_failed` |
 
 `5 % 2.5` still raises a `type_error`, with a text that names the argument. Convert it first:
 
@@ -275,9 +275,9 @@ An upgrade is a restart. A running node refuses modules of another version, so d
 
 See [Deploying](development/deploying.md) for the rest.
 
-**Stored data.** `Binary deserialize:` reads what 0.9.0 wrote with `Binary serialize:`. If you read it with Erlang's `binary_to_term`, or get it from a node that still runs 0.9.0, a `Set` with more than 32 elements needs care: it answers every message correctly, but it is not equal to the same `Set` built new, so a `Dictionary` with it as a key does not find it. Convert it with `Set withAll: old asList`.
+**Stored data.** `Binary deserialize:` reads what 0.9.0 wrote with `Binary serialize:`, and Beamtalk messages between nodes are converted too. A `Set` needs care if you read it with Erlang's `binary_to_term`, or if your own Erlang code receives it from a node that still runs 0.9.0. If it has more than 32 elements, or both `1` and `1.0`, it answers every message correctly, but it may not be the same (`=:=`) as that `Set` built new. A `Dictionary` with it as a key then does not find it. Convert it with `Set withAll: old asList`.
 
-The other way round does not work. 0.9.0 cannot read a `Set` with more than 32 elements that 0.10 wrote: `includes:` answers `false` and `size` raises an error. Keep a copy of your data files if you may have to go back.
+The other way round does not work for files. 0.9.0 cannot use a `Set` with more than 32 elements that 0.10 wrote with `Binary serialize:`: `includes:` answers `false` and `size` raises an error. Keep a copy of your data files if you may have to go back.
 
 If you kept the output of `bin/<name> rpc` or `remote_console` calls, look through it: up to 0.9.0 a crash report there could show values of `class secretState`.
 
