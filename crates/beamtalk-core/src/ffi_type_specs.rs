@@ -1301,7 +1301,7 @@ pub fn discover_otp_beam_files() -> Result<OtpDiscovery> {
         return Ok(cached);
     }
     // BT-5990: read the OTP tree from disk; boot `erl` only when that cannot
-    // be done with confidence (a version-manager shim, an unusual layout).
+    // be done with confidence (an unusual layout).
     let discovery = match discover_from_filesystem() {
         Some(d) => d,
         None => probe_otp_installation()?,
@@ -2673,6 +2673,14 @@ mod tests {
         let Some(root) = probe_root_dir() else {
             return; // no Erlang in this test environment
         };
+        // The root found without starting `erl` is the one `erl` reports, behind a
+        // version manager's shim too.
+        if let Some(located) = crate::otp_layout::locate_erl_root() {
+            assert_eq!(
+                std::fs::canonicalize(located).unwrap(),
+                std::fs::canonicalize(&root).unwrap()
+            );
+        }
         let probed = probe_otp_installation().unwrap();
         assert!(probed.discovered, "probe must succeed when erl runs");
         let fast = discovery_from_root(&root)
