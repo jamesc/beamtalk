@@ -157,7 +157,8 @@ fn escript_bundles_path_dependencies_and_native_modules_bt_6911() {
 
 /// The Erlang modules that a start uses are loaded together, under the names they have
 /// when Erlang finds them itself: loading one of them again works, and Erlang sees none
-/// of them as changed. An error still tells the line it happened on.
+/// of them as changed. An error still tells the line it happened on. A module that the
+/// project has too (`telemetry_app`) is left to Erlang.
 #[test]
 fn escript_loads_the_modules_of_its_start_together_bt_7054() {
     let project = tempfile::tempdir().expect("tempdir");
@@ -172,6 +173,11 @@ fn escript_loads_the_modules_of_its_start_together_bt_7054() {
                  Console printLine: (Erlang start_modules) line printString\n",
             ),
             (
+                "native/telemetry_app.erl",
+                "-module(telemetry_app).\n-behaviour(application).\n-export([start/2, stop/1]).\n\
+                 start(_, _) -> telemetry_sup:start_link().\nstop(_) -> ok.\n",
+            ),
+            (
                 "native/start_modules.erl",
                 r#"-module(start_modules).
 -export([check/0, line/0]).
@@ -184,6 +190,8 @@ check() ->
                || P <- binary_to_term(List)],
     true = length(Modules) > 50,
     {_, _} = lists:keyfind(beamtalk_class_registry, 1, Modules),
+    false = lists:keyfind(telemetry_app, 1, Modules),
+    {file, _} = code:is_loaded(telemetry_app),
     [] = [M || {M, File} <- Modules, code:is_loaded(M) =/= {file, File}],
     [] = [M || M <- code:modified_modules(), lists:keymember(M, 1, Modules)],
     {module, _} = code:load_file(beamtalk_class_registry),
@@ -201,7 +209,7 @@ line() ->
         ],
     );
     build_command(project.path()).assert().success();
-    assert_prints(&run_escript(project.path(), &[]), "#loaded\n18\n");
+    assert_prints(&run_escript(project.path(), &[]), "#loaded\n20\n");
 }
 
 /// A registry package that depends on a git package, which brings a native

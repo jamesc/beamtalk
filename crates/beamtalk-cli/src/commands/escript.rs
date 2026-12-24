@@ -753,10 +753,12 @@ main(_) ->
 
 %% The archive paths of the modules that a start of the runtime loads and that the
 %% bootstrap calls. Erlang names those it cannot load together: the classes, which
-%% have an `on_load`.
+%% have an `on_load`. A module that two applications have is left out as well, so that
+%% Erlang picks one of them as it always does.
 start_modules(BootBeam, Entries) ->
     ok = code:add_pathsa(lists:usort([filename:dirname(Source) || {_, Source} <- Entries])),
     {module, Boot} = code:load_abs(filename:rootname(BootBeam)),
+    ok = beamtalk_logging_config:log_to_stderr(),
     {ok, _} = Boot:start_runtime(),
     {ok, {Boot, [{imports, Calls}]}} = beam_lib:chunks(BootBeam, [imports]),
     _ = [code:ensure_loaded(M) || {M, _, _} <- Calls],
@@ -765,11 +767,14 @@ start_modules(BootBeam, Entries) ->
                filename:extension(Path) =:= ".beam",
                Module <- [list_to_atom(filename:basename(Path, ".beam"))],
                code:is_loaded(Module) =/= false],
-    Alone = case code:prepare_loading(Used) of
+    Names = [Module || {Module, _, _} <- Used],
+    Twice = Names -- lists:usort(Names),
+    Once = [Entry || {Module, _, _} = Entry <- Used, not lists:member(Module, Twice)],
+    Alone = case code:prepare_loading(Once) of
         {ok, _} -> [];
         {error, Errors} -> [Module || {Module, on_load_not_allowed} <- Errors]
     end,
-    [Path || {Module, Path, _} <- Used, not lists:member(Module, Alone)].
+    [Path || {Module, Path, _} <- Once, not lists:member(Module, Alone)].
 
 %% An application that is neither bundled nor part of Erlang/OTP would only
 %% show as a failed start when the escript runs.
@@ -805,8 +810,8 @@ spec(File) ->
         Other -> fail("cannot read ~ts: ~tp", [File, Other])
     end.
 
-%% Without a module's debug information and documentation, which nothing can read from
-%% inside an archive: they are more than half of its size.
+%% Without a module's debug information and documentation: they are more than half of the
+%% archive, and only a program that reads its own abstract code would miss them.
 readf(F) ->
     case {file:read_file(F), filename:extension(F)} of
         {{ok, Bin}, ".beam"} -> without_debug_information(F, Bin);
