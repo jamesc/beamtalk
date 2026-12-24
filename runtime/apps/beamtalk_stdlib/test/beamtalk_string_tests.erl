@@ -1125,10 +1125,12 @@ as_float_rejects_other_text_test_() ->
     ].
 
 as_float_out_of_range_says_so_test() ->
-    #beamtalk_error{kind = Kind, hint = Hint} =
-        raised(fun() -> beamtalk_string:as_float(string(~"1e999")) end),
-    ?assertEqual(
-        {parse_error, string(~"The number is outside the range of a Float")}, {Kind, Hint}
+    ?assertBtErrorHint(
+        parse_error,
+        'String',
+        asFloat,
+        {beamtalk_string, ~"The number is outside the range of a Float"},
+        beamtalk_string:as_float(string(~"1e999"))
     ).
 
 as_integer_test_() ->
@@ -1164,19 +1166,22 @@ as_integer_test_() ->
 
 %% The message names the text, and a long text does not flood it.
 conversion_error_names_a_bounded_text_test() ->
-    #beamtalk_error{message = Short} =
-        raised(fun() -> beamtalk_string:as_integer(string(~"12a")) end),
-    ?assertEqual(string(~"Cannot read \"12a\" as an Integer"), Short),
+    ?assertBtErrorMessage(
+        parse_error,
+        'String',
+        asInteger,
+        {beamtalk_string, ~"Cannot read \"12a\" as an Integer"},
+        beamtalk_string:as_integer(string(~"12a"))
+    ),
     Long = binary:copy(~"x", 100000),
-    #beamtalk_error{message = {beamtalk_string, Cut}} =
-        raised(fun() -> beamtalk_string:as_float(string(Long)) end),
-    ?assert(byte_size(Cut) < 200).
+    ?assertBtErrorWith(
+        parse_error,
+        'String',
+        asFloat,
+        fun(#beamtalk_error{message = {beamtalk_string, Cut}}) ->
+            ?assert(byte_size(Cut) < 200)
+        end,
+        beamtalk_string:as_float(string(Long))
+    ).
 
 string(Text) -> beamtalk_primitive:string_from_binary(Text).
-
-raised(Fun) ->
-    try Fun() of
-        Value -> error({no_error, Value})
-    catch
-        error:#{error := Error} -> Error
-    end.
