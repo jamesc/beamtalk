@@ -24,17 +24,30 @@ construction and cross-reference table reset. Replaces the per-file
     backdate_workspace_activity/2
 ]).
 
--doc "The process that watches the install job `JobPid` (BT-6965).".
+-doc """
+The process that watches the install job `JobPid` (BT-6965). It starts the job and monitors it
+after that, so a job that has just announced itself may not have its monitor yet: wait for it.
+""".
 -spec install_wrapper(pid()) -> pid().
 install_wrapper(JobPid) ->
-    {monitored_by, Watchers} = process_info(JobPid, monitored_by),
-    [Wrapper] = [
-        P
-     || P <- Watchers,
-        is_pid(P),
-        {beamtalk_workspace_install_job, wrapper_main, _} <- [proc_lib:translate_initial_call(P)]
-    ],
-    Wrapper.
+    beamtalk_test_wait:value(
+        fun() ->
+            {monitored_by, Watchers} = process_info(JobPid, monitored_by),
+            Wrappers = [
+                P
+             || P <- Watchers,
+                is_pid(P),
+                {beamtalk_workspace_install_job, wrapper_main, _} <- [
+                    proc_lib:translate_initial_call(P)
+                ]
+            ],
+            case Wrappers of
+                [Wrapper] -> {ok, Wrapper};
+                _ -> Wrappers
+            end
+        end,
+        2000
+    ).
 
 -doc """
 Install a stand-in eval worker in a `beamtalk_repl_shell` (BT-6066).
