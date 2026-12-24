@@ -38,6 +38,30 @@ TestCase subclass: TypedGuardReturnTest
       self assert: (r splitLast: -3) equals: #[-3, 10]
     ]
 
+  // BT-7117: a guard's block and the statements after it use one name, each for
+  // a local of its own.
+  testSameNameInTheGuardAndAfterIt =>
+    self receivers do: [:r |
+      self assert: (r sameNameInGuard: 3) equals: 107
+      self assert: (r sameNameInGuard: -3) equals: -4
+      self assert: (r sameNameInGuards: 8) equals: 1017
+      self assert: (r sameNameInGuards: 6) equals: 112
+      self assert: (r sameNameInGuards: 4) equals: 33
+      self assert: (r sameNameInGuards: 1) equals: #[0, 1]
+      self assert: (r sameNameBefore: 3) equals: 110
+      self assert: (r sameNameBefore: -3) equals: 10
+      self should: [r sameNameInGuard: nil] raise: #does_not_understand
+    ]
+
+  testConditionOnAValueTypedBySingleSymbols =>
+    self receivers do: [:r |
+      self assert: (r whenSymbol: nil) equals: #none
+      self assert: (r whenSymbol: #left) equals: #isLeft
+      self assert: (r whenSymbol: #right) equals: #right
+      // A value that breaks the annotation is asked `isNil` all the same.
+      self assert: (r whenSymbol: (self untyped: 3)) equals: 3
+    ]
+
   testDestructuringThatFailsStillRaises =>
     self receivers do: [:r |
       self assert: (r splitWrong: 1) equals: #tagged
@@ -80,6 +104,15 @@ TestCase subclass: TypedGuardReturnTest
     a := TypedGuardReturnActor spawn
     self assert: ([a countDown: 3] ensure: [a note: 100]) equals: #done
     self assert: a log equals: 100
+
+  testActorEvaluatesASameNamedGuardInOrder =>
+    a := TypedGuardReturnActor spawn
+    taken := a notedSameName: 2
+    self assert: a log equals: taken
+    late := a notedSameName: -2
+    self assert: a log equals: late
+    // 1, then 1 * 10 more; 1, then (12 + 5) more.
+    self assert: #[taken, late] equals: #[11, 29]
 
   testActorKeepsStateWrittenBeforeAndInsideTheGuard =>
     a := TypedGuardReturnActor spawn

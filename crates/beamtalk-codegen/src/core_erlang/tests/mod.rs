@@ -631,6 +631,7 @@ mod fold_acc_shape_agreement;
 mod fold_locals_carried_corpus;
 mod fresh_temp_namespace;
 mod gen_server;
+mod guard_return_locals;
 mod guard_returns;
 mod inline_block_local_in_loop_corpus;
 mod inlined_loop_cell_corpus;

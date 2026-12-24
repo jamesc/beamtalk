@@ -53,6 +53,47 @@ Value subclass: TypedGuardReturnValue
     (self claim: x) ifTrue: [^self tag: #tagged]
     #late
 
+  class sameNameInGuard: n :: Integer =>
+    n > 0 ifTrue: [
+      v := n * 2
+      v := v + 1
+      ^self add: v to: 100
+    ]
+    v := n - 1
+    v
+
+  class sameNameInGuards: n :: Integer =>
+    n > 5 ifTrue: [
+      v := n * 2
+      n > 7 ifTrue: [
+        w := v + 1
+        ^self add: w to: 1000
+      ]
+      ^self add: v to: 100
+    ]
+    w := n - 1
+    (self positive: w) ifTrue: [
+      v := w * 10
+      ^self add: v to: w
+    ]
+    v := #[w, n]
+    v
+
+  /// As `sameNameInGuard:`, with the name bound before the guard as well.
+  class sameNameBefore: n :: Integer =>
+    v := 7
+    n > 0 ifTrue: [
+      v := v + n
+      ^self add: v to: 100
+    ]
+    v := v - n
+    v
+
+  class whenSymbol: s :: #left | #right | Nil =>
+    s isNil ifTrue: [^self tag: #none]
+    s =:= #left ifTrue: [^self tag: #isLeft]
+    s
+
   countDown: n :: Integer =>
     m := n - 1
     m >= 0 ifTrue: [^self countDown: m]
@@ -98,6 +139,47 @@ Value subclass: TypedGuardReturnValue
   whenClaimed: x =>
     (self claim: x) ifTrue: [^self tag: #tagged]
     #late
+
+  sameNameInGuard: n :: Integer =>
+    n > 0 ifTrue: [
+      v := n * 2
+      v := v + 1
+      ^self add: v to: 100
+    ]
+    v := n - 1
+    v
+
+  sameNameInGuards: n :: Integer =>
+    n > 5 ifTrue: [
+      v := n * 2
+      n > 7 ifTrue: [
+        w := v + 1
+        ^self add: w to: 1000
+      ]
+      ^self add: v to: 100
+    ]
+    w := n - 1
+    (self positive: w) ifTrue: [
+      v := w * 10
+      ^self add: v to: w
+    ]
+    v := #[w, n]
+    v
+
+  /// As `sameNameInGuard:`, with the name bound before the guard as well.
+  sameNameBefore: n :: Integer =>
+    v := 7
+    n > 0 ifTrue: [
+      v := v + n
+      ^self add: v to: 100
+    ]
+    v := v - n
+    v
+
+  whenSymbol: s :: #left | #right | Nil =>
+    s isNil ifTrue: [^self tag: #none]
+    s =:= #left ifTrue: [^self tag: #isLeft]
+    s
 
   // Conditions the checker cannot prove to be Booleans.
   whenUnion: b :: Boolean | Nil =>
