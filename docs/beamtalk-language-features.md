@@ -3223,6 +3223,8 @@ display: 42                // Integer conforms to Printable
 
 Classes that override `doesNotUnderstand:args:` conform to every protocol (they can respond to any message).
 
+The checker tests conformance wherever a protocol, or a union with one such as `Printable | Nil`, is the declared type of a place a value goes to: a method argument (on either side of the class, including sends to `self` and `super`), a method's return value, a slot and its default, and a typed local. The warning names the missing methods. It is the same for a protocol of the same file, of another file of the package, of a dependency and of the standard library. A value whose class the checker cannot know completely (a `Dynamic` value, a class with an unknown parent) is not reported.
+
 ### Protocol Composition
 
 <!-- btskip: sketch with `...` placeholders instead of method bodies -->

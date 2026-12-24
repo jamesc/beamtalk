@@ -10,11 +10,11 @@ use crate::semantic_analysis::string_utils::edit_distance;
 use crate::source_analysis::{Diagnostic, DiagnosticCategory, DiagnosticSubject, Severity, Span};
 use ecow::EcoString;
 
-use super::super::TypeChecker;
 use super::super::diagnostic_facts::{
     AssignmentTypeMismatch, CrossObjectFieldMutation, DynamicInTypedClass,
 };
 use super::super::shape_assignability::ShapeMismatch;
+use super::super::{InferredType, TypeChecker};
 
 impl TypeChecker {
     /// Render an [`AssignmentTypeMismatch`] detected by
@@ -22,6 +22,9 @@ impl TypeChecker {
     pub(in super::super) fn emit_assignment_type_mismatch(
         &mut self,
         mismatch: &AssignmentTypeMismatch,
+        inferred: &InferredType,
+        declared: &InferredType,
+        hierarchy: &ClassHierarchy,
         span: Span,
     ) {
         if let Some(nonconformance) = &mismatch.nonconformance {
@@ -33,32 +36,32 @@ impl TypeChecker {
                 ));
             return;
         }
-        self.diagnostics.push(
-            Diagnostic::warning(
-                format!(
-                    "Type mismatch: declared as {}, got {}",
-                    mismatch.declared_display, mismatch.inferred_display
-                ),
-                span,
-            )
-            .with_category(DiagnosticCategory::Type)
-            .with_hint(
-                match mismatch
-                    .shape_mismatch
-                    .as_ref()
-                    .map(ShapeMismatch::describe)
-                {
-                    Some(detail) => format!(
-                        "The right-hand side has type {} which is not assignable to {}: {detail}",
-                        mismatch.inferred_display, mismatch.declared_display
-                    ),
-                    None => format!(
-                        "The right-hand side has type {} which is not assignable to {}",
-                        mismatch.inferred_display, mismatch.declared_display
-                    ),
-                },
+        let diag = Diagnostic::warning(
+            format!(
+                "Type mismatch: declared as {}, got {}",
+                mismatch.declared_display, mismatch.inferred_display
             ),
+            span,
+        )
+        .with_category(DiagnosticCategory::Type)
+        .with_hint(
+            match mismatch
+                .shape_mismatch
+                .as_ref()
+                .map(ShapeMismatch::describe)
+            {
+                Some(detail) => format!(
+                    "The right-hand side has type {} which is not assignable to {}: {detail}",
+                    mismatch.inferred_display, mismatch.declared_display
+                ),
+                None => format!(
+                    "The right-hand side has type {} which is not assignable to {}",
+                    mismatch.inferred_display, mismatch.declared_display
+                ),
+            },
         );
+        self.diagnostics
+            .push(self.with_missing_protocol_methods(diag, inferred, declared, hierarchy));
     }
 
     /// Render a [`CrossObjectFieldMutation`] detected by

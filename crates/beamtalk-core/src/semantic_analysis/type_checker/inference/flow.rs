@@ -130,7 +130,13 @@ impl TypeChecker {
                     &self.cx_with_protocols(hierarchy, self.protocol_registry.as_deref()),
                 )
             {
-                self.emit_assignment_type_mismatch(&mismatch, binding.span.merge(class.span));
+                self.emit_assignment_type_mismatch(
+                    &mismatch,
+                    &position,
+                    &declared,
+                    hierarchy,
+                    binding.span.merge(class.span),
+                );
             }
             env.set_local(binding.name.clone(), declared);
         }
@@ -173,7 +179,7 @@ impl TypeChecker {
                     &declared,
                     &self.cx_with_protocols(hierarchy, self.protocol_registry.as_deref()),
                 ) {
-                    self.emit_assignment_type_mismatch(&mismatch, *span);
+                    self.emit_assignment_type_mismatch(&mismatch, d, &declared, hierarchy, *span);
                 }
             }
             let name = match &pair.value {

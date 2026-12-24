@@ -300,7 +300,8 @@ impl TypeChecker {
 
     /// Checks argument types against declared parameter types in an FFI signature.
     ///
-    /// Types are matched positionally (ADR 0075 — FFI calls are positional).
+    /// Types are matched positionally (ADR 0075 — FFI calls are positional). A
+    /// protocol, which a stub can name, is judged by conformance.
     pub(in crate::semantic_analysis::type_checker) fn check_ffi_argument_types(
         &mut self,
         module_name: &str,
@@ -345,7 +346,7 @@ impl TypeChecker {
             let expected_is_object =
                 WellKnownClass::from_str(expected) == Some(WellKnownClass::Object);
 
-            match arg_ty {
+            let diag = match arg_ty {
                 InferredType::Known { .. } | InferredType::Singleton { .. } => {
                     let Some(actual) = &arg_ty.source_name() else {
                         continue;
@@ -358,7 +359,7 @@ impl TypeChecker {
                         || assignable_in(
                             arg_ty,
                             &erase_union_type_args(&param.type_),
-                            &self.cx(hierarchy),
+                            &self.cx_with_protocols(hierarchy, self.protocol_registry.as_deref()),
                             Mode::Lenient,
                         )
                     {
@@ -370,14 +371,14 @@ impl TypeChecker {
                     let actual_display = arg_ty.display_for_diagnostic().unwrap_or_else(|| {
                         InferredType::class_name_for_diagnostic(actual.as_str())
                     });
-                    self.diagnostics.push(Diagnostic::warning(
+                    Diagnostic::warning(
                         format!(
                             "{module_name}:{function_name}/{arity} {param_label} expects {expected_display}, got {actual_display}",
                             arity = sig.arity,
                         ),
                         span,
-                    ).with_hint("Use `@expect type` to suppress if the call is intentional")
-                    .with_category(DiagnosticCategory::Type));
+                    )
+                    .with_hint("Use `@expect type` to suppress if the call is intentional")
                 }
                 InferredType::Union { members, .. } => {
                     // Every member of the argument's union
@@ -390,7 +391,7 @@ impl TypeChecker {
                     let (compat, incompatible) = match classify_union_arg_assignable(
                         members,
                         &erase_union_type_args(&param.type_),
-                        &self.cx(hierarchy),
+                        &self.cx_with_protocols(hierarchy, self.protocol_registry.as_deref()),
                     ) {
                         UnionArgCompat::AllCompatible | UnionArgCompat::Unclassifiable => {
                             continue;
@@ -408,7 +409,7 @@ impl TypeChecker {
                         "{module_name}:{function_name}/{arity} {param_label} expects {expected_display}, got {union_display}",
                         arity = sig.arity,
                     );
-                    let diag = if compat == 0 {
+                    if compat == 0 {
                         Diagnostic::warning(base_message, span).with_hint(format!(
                             "No member of {union_display} is compatible with {expected_display}"
                         ))
@@ -421,15 +422,15 @@ impl TypeChecker {
                         Diagnostic::hint(base_message, span).with_hint(format!(
                             "Some members of the union are not compatible with {expected_display}: {list}"
                         ))
-                    };
-                    self.diagnostics
-                        .push(diag.with_category(DiagnosticCategory::Type));
+                    }
                 }
-                _ => {
-                    // Meta/Negation/Intersection/Never argument shapes are not
-                    // handled by this check — same conservative skip as before.
-                }
-            }
+                // Meta/Negation/Intersection/Never argument shapes are not
+                // handled by this check — same conservative skip as before.
+                _ => continue,
+            };
+            let diag = self.with_missing_protocol_methods(diag, arg_ty, &param.type_, hierarchy);
+            self.diagnostics
+                .push(diag.with_category(DiagnosticCategory::Type));
         }
     }
 

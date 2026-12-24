@@ -52,7 +52,7 @@ fn a_dictionary_value_type_argument_is_compared() {
 }
 
 /// The class side is where the argument path alone decides: the variance pass
-/// (`check_variance_in_expr`) reads an *instance* receiver's class, so a
+/// (`check_variance_for_send`) reads an *instance* receiver's class, so a
 /// class-method call's `List(Integer)` argument was compared by name only.
 const CLASS_SIDE: &str = "Value subclass: Probe\n  \
     class takeStrings: l :: List(String) -> Integer => 1\n  \
