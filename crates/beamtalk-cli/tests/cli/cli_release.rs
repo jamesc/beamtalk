@@ -858,6 +858,7 @@ fn release_launcher_eval_adopts_program_exit_code_test() {
     make_releasable(project.path());
     add_exiter_class(project.path());
     cli_common::add_log_main_class(project.path());
+    cli_common::add_many_lines_class(project.path());
     cli_common::beamtalk()
         .current_dir(project.path())
         .args(["release", "--output"])
@@ -885,6 +886,13 @@ fn release_launcher_eval_adopts_program_exit_code_test() {
         .output()
         .expect("spawn bin/<name> eval");
     cli_common::assert_log_main_output(&logged);
+
+    // BT-7140
+    let many = isolated_launcher(&output_dir, "cli_subprocess_fixture", "l1many")
+        .args(["eval", "ManyLines go"])
+        .output()
+        .expect("spawn bin/<name> eval");
+    cli_common::assert_many_lines(&many);
 
     // BT-7004: with no stdin the entry reads end of input, and what it prints
     // after that is not lost.

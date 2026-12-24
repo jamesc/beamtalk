@@ -7845,9 +7845,13 @@ Transcript recent
 ```
 
 Outside a workspace the Logger route prints plain text, one line per event, so two
-consecutive `show:` sends are two events, not one line, and ordering relative to
-`Console` (which writes synchronously) is not guaranteed. Silencing or redirecting
-the output is ordinary Logger configuration on the transcript domain.
+consecutive `show:` sends are two events, not one line. Each send writes to stdout
+before it returns, as `Console` does: no line is dropped, what one process prints
+through the two stays in order, and a reader that doesn't keep up slows the program
+down. The exception is a process started from another node, whose output belongs to
+that node: its lines are sent there through a queue, which can drop lines when very
+many wait. Silencing or redirecting the output is ordinary Logger configuration on the
+transcript domain.
 
 **Guidance:** `Transcript` exists for newcomers and REPL use. Programs should use
 `Logger` (structured logging, ADR 0064) for diagnostics and `Console` for plain
