@@ -3,7 +3,7 @@
 
 /// SchemeScope — where a Scheme expression finds and changes its variables.
 ///
-/// Two kinds of scope conform: the global `SchemeEnv`, an actor that
+/// Two kinds of scope conform: the global `SchemeEnv`, which
 /// top-level `define` updates in place, and a `SchemeFrame`, the bindings of
 /// one procedure call, whose mutable variables live in `SchemeCell`s.
 Protocol define: SchemeScope

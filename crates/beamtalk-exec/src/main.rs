@@ -20,8 +20,8 @@
 //!   command of its own so that an older binary, which ignores unknown fields,
 //!   refuses it rather than starting the child with everything.
 //! - `#{command => start, child_id => N, executable => Bin, args => [Bin],
-//!       env => #{Bin => Bin}, clean_env => bool, dir => Bin}` — as `spawn`
-//!   (or, with `clean_env => true`, `spawn_clean`), but answered with exactly
+//!       env => #{Bin => Bin | nil}, clean_env => bool, dir => Bin}` — as `spawn`
+//!   (or, with `clean_env => true`, `spawn_clean`, which refuses `nil`), but answered with exactly
 //!   one `started` or `start_failed` before any other event for the child
 //!   (BT-6882). A `start` that fails gets no `error` and no `exit`. It is a
 //!   command of its own so that an older binary refuses it with `error`, and

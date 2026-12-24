@@ -951,7 +951,7 @@ raise_subclass_responsibility_hint_for_the_declaring_class_test() ->
     InstanceSide = raised_subclass_responsibility(42, 'Integer', false, '+'),
     [
         ?assertEqual(
-            {beamtalk_string, <<"Define the method in the receiver's class">>},
+            {beamtalk_string, <<"Send the message to a subclass that defines the method">>},
             Error#beamtalk_error.hint
         )
      || Error <- [ClassSide, InstanceSide]
