@@ -496,6 +496,8 @@ publish(Name, Mode, Facts) ->
         Name, maps:get(method_xref, Facts, []), maps:get(state_var_xref, Facts, [])
     }),
     OldSuperclass = field(Name, #class_metadata.superclass),
+    %% Before the row can be seen: compiled code answers `isKindOf:` in line unless this is noted.
+    ok = beamtalk_class_outside_object:note_publish(Name, maps:get(superclass, Facts)),
     publish_with(
         Name,
         Facts,

@@ -278,7 +278,8 @@ fn is_kind_of_fast_paths_share_one_guard() {
 
 #[test]
 fn is_kind_of_user_class_literal_answers_a_value_of_exactly_that_class_inline() {
-    // BT-6998: `Object` seals `isKindOf:`, so the class tag alone decides a hit.
+    // BT-6998: `Object` seals `isKindOf:`, so the class tag decides a hit,
+    // unless the class was loaded again outside `Object`.
     // A miss stays the runtime's, for a sealed class too: it can be loaded again
     // without `sealed` and get subclasses.
     for class_def in ["Value subclass: Probe", "sealed Value subclass: Probe"] {
@@ -286,7 +287,11 @@ fn is_kind_of_user_class_literal_answers_a_value_of_exactly_that_class_inline() 
             "{class_def}\n  check: v :: Object -> Boolean => v isKindOf: Probe\n"
         ));
         let tag = code
-            .find("<~{'$beamtalk_class' := 'Probe'}~> when 'true' -> 'true'")
+            .find(concat!(
+                "<~{'$beamtalk_class' := 'Probe'}~> when 'true' -> ",
+                "case call 'beamtalk_class_outside_object':'is_set'('Probe') of ",
+                "<'true'> when 'true' -> 'undecided' <_> when 'true' -> 'true' end"
+            ))
             .unwrap_or_else(|| panic!("{class_def}: inline hit missing. Got:\n{code}"));
         let named = code.find("'isKindOfNamed'(").expect("runtime miss");
         assert!(tag < named, "{class_def}: Got:\n{code}");

@@ -56,3 +56,32 @@ asker isPoint: point
 
 asker isPoint: point
 // => true
+
+// A class is loaded again under `ProtoObject` and answers for itself. The caller,
+// compiled before that, asks it, and asks the class below it too.
+:load tests/repl-protocol/fixtures/bt6998_base.bt
+// => Loaded: Bt6998Base
+
+:load tests/repl-protocol/fixtures/bt6998_leaf.bt
+// => Loaded: Bt6998Leaf
+
+:load tests/repl-protocol/fixtures/bt6998_base_asker.bt
+// => Loaded: Bt6998BaseAsker
+
+baseAsker := Bt6998BaseAsker new
+// => _
+
+base := Bt6998Base new
+// => _
+
+leaf := Bt6998Leaf new
+// => _
+
+#(baseAsker isBase: base, baseAsker isLeaf: leaf)
+// => [true,true]
+
+:load tests/repl-protocol/fixtures/bt6998_base_proto.bt
+// => Loaded: Bt6998Base
+
+#(baseAsker isBase: base, baseAsker isLeaf: leaf)
+// => [false,false]

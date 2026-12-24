@@ -475,7 +475,11 @@ impl CoreErlangGenerator {
     /// let R = <x> in
     /// let A = case class_exists('C') of
     ///           'true' -> case R of
-    ///                       #{'$beamtalk_class' := 'C'} -> 'true'
+    ///                       #{'$beamtalk_class' := 'C'} ->
+    ///                         case beamtalk_class_outside_object:is_set('C') of
+    ///                           'true' -> 'undecided'
+    ///                           _ -> 'true'
+    ///                         end
     ///                       _ -> isKindOfNamed(R, 'C')   % true | false | undecided
     ///                     end
     ///           _ -> 'undecided'
@@ -490,8 +494,10 @@ impl CoreErlangGenerator {
     /// The fast path sends nothing, and calls the runtime only for a receiver that
     /// is not a Value of exactly `C` (BT-6998). That clause is there only when `C`
     /// is known to inherit `Object`: an instance of another class (a `ProtoObject`
-    /// proxy) does not run `Object>>isKindOf:`. A class that is gone takes the send,
-    /// which raises `class_not_found`.
+    /// proxy) does not run `Object>>isKindOf:`. `C` can be loaded again outside
+    /// `Object` after this was compiled: the runtime then sets the flag that the clause
+    /// asks for, and the call site sends. A class that is gone takes the send, which
+    /// raises `class_not_found`.
     ///
     /// A miss is always the runtime's to answer, also for a `sealed` `C`: a class can
     /// be loaded again without `sealed` and get subclasses, and nothing would tell the
@@ -520,7 +526,16 @@ impl CoreErlangGenerator {
             .as_ref()
             .is_some_and(|h| h.is_subclass_of(class_name, "Object"));
         let answer_doc = if inherits_object {
-            Self::class_tag_guarded_doc(&recv_var, class_name, Document::Str("'true'"), named_call)
+            let hit = docvec![
+                "case ",
+                form::call(
+                    "beamtalk_class_outside_object",
+                    "is_set",
+                    [leaf::atom(class_name.to_string())],
+                ),
+                " of <'true'> when 'true' -> 'undecided' <_> when 'true' -> 'true' end"
+            ];
+            Self::class_tag_guarded_doc(&recv_var, class_name, hit, named_call)
         } else {
             named_call
         };
