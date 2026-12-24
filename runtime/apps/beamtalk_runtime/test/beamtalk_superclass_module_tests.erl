@@ -12,6 +12,8 @@ compiled code does with it.
 """.
 
 -include_lib("eunit/include/eunit.hrl").
+-include_lib("beamtalk_test_support/include/beamtalk_test_assert.hrl").
+-include("beamtalk.hrl").
 
 -define(CLASS, 'SuperclassModuleFx').
 -define(MOD, 'bt@superclass_module_fx').
@@ -27,7 +29,9 @@ note_test_() ->
             {"a class made with ClassBuilder has no module", fun module_less/0},
             {"a class loaded again after ClassBuilder is called directly again", fun back/0},
             {"a class loaded into another module is not in the old one", fun moved/0},
-            {"a class that is gone keeps a note until it is there again", fun gone/0}
+            {"a class that is gone keeps a note until it is there again", fun gone/0},
+            {"a removal that is finished later writes the note too", fun removal_finished/0},
+            {"a send to a class that went is class_not_found", fun class_went/0}
         ]}.
 
 stays() ->
@@ -59,6 +63,16 @@ gone() ->
     %% No row before it, but a note: the class is in `?MOD` again.
     ok = beamtalk_superclass_module:note_publish(?CLASS, undefined, ?MOD),
     ?assertEqual(?MOD, seen()).
+
+%% The first try took the row, and was killed before the note.
+removal_finished() ->
+    ?assertNot(beamtalk_class_metadata:delete(?CLASS)),
+    ?assertEqual(removed, seen()).
+
+class_went() ->
+    ?assertBtError(
+        class_not_found, ?CLASS, foo, beamtalk_dispatch:inherited_value(foo, [], #{}, ?CLASS)
+    ).
 
 %% The compiler emits no direct call for such a name, so there is nothing to note.
 name_too_long_for_a_key_test() ->

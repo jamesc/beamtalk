@@ -93,7 +93,9 @@ actor_of_a_renamed_class_test_() ->
                 #{'Bt6614Old' := Old, 'Bt6614New' := New} =
                     beamtalk_actor_scan:scan_marked_classes(['Bt6614Old', 'Bt6614New']),
                 ?assertEqual([], Old),
-                ?assertMatch([{Pid, _}], New)
+                ?assertMatch([{Pid, _}], New),
+                ?assert(beamtalk_actor_scan:is_running('bt@bt6614_old')),
+                ?assertNot(beamtalk_actor_scan:is_running('bt@bt6614_old__2'))
             end
         end}.
 

@@ -189,6 +189,9 @@ Object classBuilder name: #MvVault; superclass: MvTopVault; fields: #{#pw => 1};
 (Erlang beamtalk_actor_redaction) declares_secrets: _safe unwrap
 // => true
 
+(Erlang beamtalk_json_mapping) secretSlots: MvSafe spawn
+// => ERROR: Cannot read the secretState of MvSafe
+
 // === Another superclass (BT-7100) ===
 
 Value subclass: MvA  i => #a. onlyA => #onlyA. class k => #a
