@@ -162,6 +162,7 @@ jobs:
     permissions:
       contents: write
     outputs:
+      # Empty when nothing was published.
       payload: ${{ steps.uat.outputs.payload }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -233,8 +234,18 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: python3 scripts/ci/bt-ci version-ahead --repo "${GITHUB_REPOSITORY}"
 
-      - name: Publish rolling edge release
+      # GitHub refuses to move the tag to a commit whose workflow files changed again on
+      # main. Asked before any file is touched; the newer commit's run publishes then, so it
+      # is a notice and the steps below are skipped (BT-5742).
+      - name: Check the edge tag can move to this commit
+        id: tag
         if: github.ref == 'refs/heads/main'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 scripts/ci/bt-ci tag-can-move --repo "${GITHUB_REPOSITORY}" --tag edge --sha "${GITHUB_SHA}" --superseded-ok
+
+      - name: Publish rolling edge release
+        if: steps.tag.outputs.can-move == 'true'
         # The only step that writes the `edge` release.
         env:
           GH_TOKEN: ${{ github.token }}
@@ -283,7 +294,7 @@ jobs:
       # one's dispatch is the one uat needs.
       - name: Build uat dispatch payload
         id: uat
-        if: github.ref == 'refs/heads/main'
+        if: steps.tag.outputs.can-move == 'true'
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
@@ -302,7 +313,7 @@ jobs:
     needs: [edge]
     # Also after a publish whose macOS leg failed (linux-only assets): an
     # implicit success() would skip it, since a `build` leg upstream failed.
-    if: ${{ !cancelled() && needs.edge.result == 'success' && github.ref == 'refs/heads/main' }}
+    if: ${{ !cancelled() && needs.edge.result == 'success' && needs.edge.outputs.payload != '' }}
     # Pinned, not floating: ADR 0154 § 3.
     runs-on: ubuntu-24.04
     timeout-minutes: 10

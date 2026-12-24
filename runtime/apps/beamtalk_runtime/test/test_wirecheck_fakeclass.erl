@@ -8,17 +8,16 @@
 Minimal stand-in "class" gen_server for the ADR 0126 Phase 0.5 wire-check
 spike (BT-3579 (e), `beamtalk_dist_wirecheck_tests`).
 
-A real class gen_server (`beamtalk_object_class.erl`) answers `class_name`; its
-module is a fact of the class row, not a call (BT-6240). See
-`beamtalk_behaviour_intrinsics:atom_to_class_object/1`, which the spike calls directly rather than standing up a full compiled `.bt`
-class (and the real class-instantiation/registration machinery) on two peer
-nodes just to prove one rewrite. It also answers a `demo_call` selector
+The spike predates ADR 0167: a class had a process then, which answered `class_name`.
+It uses this one rather than a full compiled `.bt` class (and the real
+class-instantiation/registration machinery) on two peer nodes just to prove one rewrite.
+It also answers a `demo_call` selector
 whose reply names the node it ran on, so the spike test can tell which
 node's process actually handled a "class-side send" after the by-name
 rewrite BT-3579 (e) prototypes.
 """.
 
--export([start/1]).
+-export([start/1, registry_name/1]).
 -export([init/1, handle_call/3, handle_cast/2]).
 
 -doc """
@@ -29,8 +28,11 @@ negative case in BT-3579 (a); mirrors `test_counter:start/1`'s same
 unlinked-for-cross-node-driving convention.
 """.
 start(ClassName) ->
-    RegName = beamtalk_class_registry:registry_name(ClassName),
-    gen_server:start({local, RegName}, ?MODULE, ClassName, []).
+    gen_server:start({local, registry_name(ClassName)}, ?MODULE, ClassName, []).
+
+-doc "The name the stand-in for `ClassName` is registered under.".
+registry_name(ClassName) ->
+    list_to_atom("test_wirecheck_class_" ++ atom_to_list(ClassName)).
 
 init(ClassName) ->
     {ok, ClassName}.

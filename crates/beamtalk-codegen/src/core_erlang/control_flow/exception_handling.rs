@@ -1251,7 +1251,7 @@ mod tests {
                 "the filter must ask whether the class exists. Got:\n{code}"
             );
             assert!(
-                code.contains("'class_not_found', 'Error'"),
+                code.contains("'beamtalk_class_dispatch':'raise_undefined_class'('Error')"),
                 "an undefined filter class must still raise class_not_found. Got:\n{code}"
             );
             assert!(

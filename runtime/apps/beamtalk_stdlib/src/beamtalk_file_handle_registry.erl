@@ -12,8 +12,8 @@ Handle-registry for `File open:mode:`.
 `open:mode:` hands the caller a `FileHandle` it must close itself — see
 `beamtalk_file:'open:mode:'/2`. Without this registry an unclosed handle
 could survive the caller's death, because the descriptor may be opened by a
-process other than the caller (the File class gen_server, or a holder process
-standing in for a REPL session). This server is the reclamation and
+process other than the caller (a holder process standing in for a REPL
+session). This server is the reclamation and
 diagnostics substrate: it tracks every outstanding `open:mode:` handle
 against an *owner*, and closes an owner's handles when the owner dies.
 

@@ -250,14 +250,14 @@ responds_to_actor_inherited_method_test_() ->
         fun() ->
             %% Hard failure (not a skip) if the stdlib never registers Counter.
             ok = beamtalk_test_class:ensure_fixture_loaded('Counter', 'bt@counter'),
-            case beamtalk_class_registry:whereis_class('Counter') of
-                undefined ->
+            case beamtalk_class_registry:class_exists('Counter') of
+                false ->
                     error({class_not_registered, 'Counter'});
-                CounterPid ->
+                true ->
                     CounterObj = #beamtalk_object{
                         class = 'Counter',
                         class_mod = 'bt@counter',
-                        pid = CounterPid
+                        pid = self()
                     },
                     %% Local method — defined directly in Counter
                     ?assertEqual(true, beamtalk_primitive:responds_to(CounterObj, 'increment')),
@@ -792,7 +792,7 @@ class_of_object_by_name_test_() ->
                 %% beamtalk_object_class:module_name/1 (a gen_server:call to the class's
                 %% own pid), which deadlocks when called from a process that class's pid
                 %% is itself synchronously blocked waiting on (e.g. `self new class`
-                %% inside a block ADR 0109 runs in a different class's process). The fix
+                %% inside a block ADR 0109 runs in another process). The fix
                 %% reads beamtalk_class_metadata's ETS-backed row instead — no message
                 %% send, so no such cycle. Pin that the resolved module actually matches
                 %% the metadata table's row, not just that a result comes back.
@@ -800,26 +800,21 @@ class_of_object_by_name_test_() ->
                 ClassObj = beamtalk_primitive:class_of_object_by_name('Integer'),
                 ?assertEqual(ExpectedModule, beamtalk_class_object:module(ClassObj))
             end},
-        {"a live class process with no metadata row is no class (BT-3052, BT-6484)", fun() ->
-            %% A registered class process without a row is what a first start looks like
-            %% before `init/1` publishes it; a reader by name treats that class as missing
-            %% (BT-6484, `beamtalk_class_metadata:is_acknowledged/1`). Delete 'Integer's
-            %% live row to reach that state: the name answers unresolved (the bare atom,
-            %% not cached), and never a gen_server call. Save and restore the row (in an
-            %% after-clause, so it survives an assertion failure) since 'Integer' is a
-            %% shared bootstrap class other tests in this suite depend on.
+        {"a class with no metadata row is no class (BT-3052, BT-6484)", fun() ->
+            %% A name without a row answers unresolved (the bare atom, not cached). Save and
+            %% restore the rows (in an after-clause, so it survives an assertion failure)
+            %% since 'Integer' is a shared bootstrap class other tests in this suite depend on.
             Saved = beamtalk_test_class_row:snapshot_tables(),
             beamtalk_test_class_row:delete('Integer'),
             try
                 ?assertEqual(not_found, beamtalk_class_metadata:lookup_module('Integer')),
-                ?assert(is_pid(beamtalk_class_registry:whereis_class('Integer'))),
                 ?assertEqual('Integer', beamtalk_primitive:class_of_object_by_name('Integer'))
             after
                 beamtalk_test_class_row:restore_tables(Saved)
             end
         end},
         {"class object is cached: repeated calls are structurally equal (BT-4117)", fun() ->
-            {_, _} = beamtalk_test_dynamic_class:register('Bt4117Cached'),
+            _ = beamtalk_test_dynamic_class:register('Bt4117Cached'),
             try
                 First = beamtalk_primitive:class_of_object_by_name('Bt4117Cached'),
                 ?assertMatch({?BT_CLASS_OBJECT_TAG, 'Bt4117Cached'}, First),
@@ -832,11 +827,11 @@ class_of_object_by_name_test_() ->
                     lists:seq(1, 5)
                 )
             after
-                stop_named_class('Bt4117Cached')
+                beamtalk_test_class:stop('Bt4117Cached')
             end
         end},
         {"redefinition is seen by the next call (BT-4117)", fun() ->
-            {_, _} = beamtalk_test_dynamic_class:register('Bt4117Redefined'),
+            _ = beamtalk_test_dynamic_class:register('Bt4117Redefined'),
             try
                 ?assertMatch(
                     {?BT_CLASS_OBJECT_TAG, 'Bt4117Redefined'},
@@ -849,33 +844,10 @@ class_of_object_by_name_test_() ->
                 ?assertEqual({?BT_CLASS_OBJECT_TAG, 'Bt4117Redefined'}, Redefined),
                 ?assertEqual('bt@redefined@mod', beamtalk_class_object:module(Redefined))
             after
-                stop_named_class('Bt4117Redefined')
-            end
-        end},
-        {"restart with a new pid is seen by the next call (BT-4117)", fun() ->
-            {_, Pid1} = beamtalk_test_dynamic_class:register('Bt4117Restarted'),
-            {?BT_CLASS_OBJECT_TAG, _} =
-                beamtalk_primitive:class_of_object_by_name('Bt4117Restarted'),
-            ok = stop_named_class('Bt4117Restarted'),
-            {_, Pid2} = beamtalk_test_dynamic_class:register('Bt4117Restarted'),
-            try
-                ?assertNotEqual(Pid1, Pid2),
-                {?BT_CLASS_OBJECT_TAG, _} =
-                    beamtalk_primitive:class_of_object_by_name('Bt4117Restarted')
-            after
-                stop_named_class('Bt4117Restarted')
+                beamtalk_test_class:stop('Bt4117Redefined')
             end
         end}
     ]}.
-
-stop_named_class(Name) ->
-    case beamtalk_class_registry:whereis_class(Name) of
-        undefined ->
-            ok;
-        Pid ->
-            beamtalk_test_proc:stop(Pid),
-            ok
-    end.
 
 %%% ============================================================================
 %%% camel_to_snake/1 Tests (via class_name_to_module)

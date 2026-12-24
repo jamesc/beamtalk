@@ -8,12 +8,8 @@
 -moduledoc """
 Bootstrap the runtime environment.
 
-Bootstrap no longer creates class processes for ProtoObject,
-Object, and Actor. Those are now registered by their compiled stdlib
+ProtoObject, Object and Actor are defined by their compiled stdlib
 modules' on_load via beamtalk_stdlib:load_compiled_stdlib_modules().
-
-Bootstrap only ensures pg (process group) is started, which is needed
-by the class registry (beamtalk_object_class) before any classes load.
 
 ADR 0032 Phase 0: Bootstrap registers the 'Class' stub
 (beamtalk_class_bt) immediately after pg starts, before stdlib loads.
@@ -45,8 +41,7 @@ start_link() ->
 -doc """
 Initialize the runtime environment.
 
-Starts pg (process group) which is required by the class registry.
-Class processes are created by compiled stdlib modules' on_load.
+Compiled stdlib modules define their classes in on_load.
 
 ADR 0032 Phase 0: Also registers the 'Class' stub so the
 class chain dispatch fallthrough is available from startup.

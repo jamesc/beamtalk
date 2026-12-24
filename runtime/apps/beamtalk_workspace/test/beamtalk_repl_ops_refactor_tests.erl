@@ -80,7 +80,7 @@ setup() ->
 teardown(#{proj_dir := ProjDir, changelog_ws := ChangelogWs}) ->
     lists:foreach(
         fun(ClassName) ->
-            beamtalk_test_class:stop_graceful(ClassName)
+            beamtalk_test_class:stop(ClassName)
         end,
         fixture_classes()
     ),

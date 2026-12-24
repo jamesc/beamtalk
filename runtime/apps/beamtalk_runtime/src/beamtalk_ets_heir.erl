@@ -10,8 +10,8 @@
 Dedicated `{heir, ...}` process for every runtime ETS table (BT-3787).
 
 An ETS table dies with its owner unless it names an heir. The runtime's tables
-are created by whichever process first needs them — the application master, a
-class gen_server, `beamtalk_trace_store`, `beamtalk_announcements`, or (in
+are created by whichever process first needs them — the application master,
+`beamtalk_class_registrar`, `beamtalk_trace_store`, `beamtalk_announcements`, or (in
 tests) an EUnit process — so each one names this process as its heir and
 survives its owner's death.
 

@@ -9,7 +9,8 @@
 -include_lib("beamtalk_test_support/include/beamtalk_test_assert.hrl").
 
 %% Called from a class compiled by
-%% `t_load_over_running_old_code_names_the_ended/0`.
+%% `t_load_over_running_old_code_names_the_ended/0` and
+%% `t_load_renames_a_running_method/0`.
 -export([await/1]).
 
 %%====================================================================
@@ -761,7 +762,7 @@ stop_classes_loaded_since(Proj) ->
         _ ->
             lists:foreach(
                 fun(Name) ->
-                    beamtalk_test_class:stop_graceful(Name),
+                    beamtalk_test_class:stop(Name),
                     ok = beamtalk_xref:purge_class(Name)
                 end,
                 live_class_names() -- Before
@@ -1368,7 +1369,7 @@ t_load_over_running_old_code_names_the_ended() ->
             "Loading OldCodeWaiter ended 1 process(es) that still ran its code from before "
             "the previous load: OldCodeWaiter ",
             pid_to_list(ActorPid),
-            " in beamtalk_repl_loader_tests:await/1, called from OldCodeWaiter>>dispatch"
+            " in beamtalk_repl_loader_tests:await/1, called from OldCodeWaiter>>wait:"
         ]),
         Warning
     ),
@@ -1378,6 +1379,86 @@ t_load_over_running_old_code_names_the_ended() ->
     Replacement = beamtalk_object_class:class_send('OldCodeWaiter', spawn, []),
     ?assertEqual(3, beamtalk_message_dispatch:send(Replacement, answer, [])),
     beamtalk_test_proc:stop(Replacement#beamtalk_object.pid).
+
+%% BT-7056: an actor's method is a function of its own. A load that renames one
+%% method and removes another, while a call of the first runs and others wait:
+%% the running call finishes, its self-send reaches the new code, and the waiting
+%% calls get the class's answer as it is now. The same in a sealed class, whose
+%% self-sends call the method's function directly.
+t_load_renames_a_running_method() ->
+    load_renames_a_running_method("RenamesOpen", ""),
+    load_renames_a_running_method("RenamesSealed", "sealed ").
+
+load_renames_a_running_method(Name, Modifier) ->
+    Class = list_to_atom(Name),
+    Wait = " test => (Erlang beamtalk_repl_loader_tests await: test) + self part\n\n",
+    Source = fun(Methods) ->
+        iolist_to_binary([Modifier, "Actor subclass: ", Name, "\n\n", Methods])
+    end,
+    Before = Source(["  work:", Wait, "  part => 1\n\n  removed => 0\n"]),
+    After = Source(["  labour:", Wait, "  part => 2\n"]),
+    Path = write_bt_under(live_project_dir(), "src", Name ++ ".bt", Before),
+    {ok, _} = beamtalk_repl_loader_reload:reload_class_file(Path),
+    Actor = beamtalk_object_class:class_send(Class, spawn, []),
+    ActorPid = Actor#beamtalk_object.pid,
+    {ok, compiled, Binary, _Classes, Module} =
+        beamtalk_repl_loader_reload:compile_reload_source_by_path(
+            binary_to_list(After), Path, Class
+        ),
+    Test = self(),
+    Send = fun(Selector, Args) ->
+        {_, Mon} = spawn_monitor(fun() ->
+            exit(
+                try
+                    {answered, beamtalk_message_dispatch:send(Actor, Selector, Args, infinity)}
+                catch
+                    _:#{error := #beamtalk_error{kind = Kind, selector = Of}} -> {Kind, Of}
+                end
+            )
+        end),
+        Mon
+    end,
+    Answer = fun(Mon) ->
+        receive
+            {'DOWN', Mon, process, _, Reason} -> Reason
+        end
+    end,
+    Running = Send('work:', [Test]),
+    receive
+        {waiting, ActorPid} -> ok
+    end,
+    %% The compiler's name of the method's function is not in what a trace shows.
+    {current_stacktrace, Stack} = process_info(ActorPid, current_stacktrace),
+    ?assertMatch(
+        [_],
+        [
+            Shown
+         || #{<<"display">> := Shown} <- beamtalk_stack_frame:structured_frames(Stack),
+            string:prefix(Shown, [Name, ">>work: ("]) =/= nomatch
+        ]
+    ),
+    Queued = [Send('work:', [Test]), Send(removed, []), Send(part, [])],
+    ok = beamtalk_test_wait:until(fun() ->
+        {message_queue_len, length(Queued)} =:= process_info(ActorPid, message_queue_len)
+    end),
+    {module, Module} = code:load_binary(Module, Path, Binary),
+    ?assert(erlang:check_process_code(ActorPid, Module)),
+    ActorPid ! {release, 40},
+    ?assertEqual({answered, 42}, Answer(Running)),
+    ?assertEqual(
+        [
+            {does_not_understand, 'work:'},
+            {does_not_understand, removed},
+            {answered, 2}
+        ],
+        [Answer(Mon) || Mon <- Queued]
+    ),
+    Renamed = Send('labour:', [Test]),
+    receive
+        {waiting, ActorPid} -> ActorPid ! {release, 5}
+    end,
+    ?assertEqual({answered, 7}, Answer(Renamed)),
+    beamtalk_test_proc:stop(ActorPid).
 
 await(Test) ->
     Test ! {waiting, self()},
@@ -2190,6 +2271,9 @@ loader_integration_test_() ->
                 {timeout, 180, fun() -> t_two_protocol_reloads(Proj) end}},
             {"a load over old code in use names the processes it ended (BT-6765)",
                 {timeout, 30, fun() -> t_load_over_running_old_code_names_the_ended() end}},
+            {"a load renames a method while a call of it runs (BT-7056)", fun() ->
+                t_load_renames_a_running_method()
+            end},
             {"a load that keeps finding old code names the class (BT-5724)",
                 {timeout, 30, fun() -> t_not_purged_names_holders() end}},
             %% BT-5743: the paths BT-5724 left outside the single writer.

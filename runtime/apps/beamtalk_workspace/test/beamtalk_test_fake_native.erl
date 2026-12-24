@@ -46,16 +46,18 @@ with_system_native(Classes, Fun) ->
 
 with_index(Pid, Classes, Fun) ->
     beamtalk_class_metadata:new(),
-    ClassProcs = [{C, start_class(C)} || C <- Classes],
-    [
-        ok = beamtalk_test_class_row:put_backing_module(C, ?MODULE)
-     || {C, P} <- ClassProcs
-    ],
+    lists:foreach(
+        fun(Class) ->
+            Class = start_class(Class),
+            ok = beamtalk_test_class_row:put_backing_module(Class, ?MODULE)
+        end,
+        Classes
+    ),
     try
         Fun(Pid)
     after
-        ets:match_delete(beamtalk_backing_module_index, {?MODULE, '_', '_'}),
-        [beamtalk_test_class:stop(P) || {_, P} <- ClassProcs],
+        ets:match_delete(beamtalk_backing_module_index, {?MODULE, '_'}),
+        lists:foreach(fun beamtalk_test_class:stop/1, Classes),
         try
             gen_server:stop(Pid)
         catch
@@ -63,7 +65,7 @@ with_index(Pid, Classes, Fun) ->
         end
     end.
 
-%% A real class process backed by this module, so `module_name_safe/1` answers.
+%% A real class backed by this module, so `module_name_safe/1` answers.
 start_class(Class) ->
     beamtalk_test_class:start(Class, #{
         name => Class,

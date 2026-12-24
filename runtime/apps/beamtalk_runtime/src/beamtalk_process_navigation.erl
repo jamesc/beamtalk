@@ -321,27 +321,9 @@ on(#{?BT_CLASS_TAG_KEY := 'Node', name := Name}, Limit) ->
 %% failure taxonomy: `noconnection` -> `node_down`, `timeout` -> `timeout`,
 %% anything else -> a generic `runtime_error` naming the reason).
 %%
-%% Unlike `remote_shape_manifest/1` (a plain map of primitives), a
-%% `SupervisionNode`'s `behaviourClass` field is a live class object
-%% (`#beamtalk_object{}`, the target node's own `Counter` class gen_server) —
-%% `erpc:call/5` alone would copy that raw record across as plain Erlang term
-%% data, so a `behaviourClass` compared against *this* node's own `Counter`
-%% (e.g. `tree findClass: Counter`) would never match (wrong node, wrong
-%% pid). ADR 0126 §5.1's generic class-object-to-by-name rewrite does not
-%% reach it either: that rewrite lives in `beamtalk_wire`'s *outer* term walk,
-%% and a `SupervisionNode` (a `Value`) is handed to `pack_wire/1`'s *inner*
-%% recursion once met, which — per ADR 0123 — only descends into fields
-%% *declared* as `Value` types; `behaviourClass :: Class | Nil` is
-%% `Object`-kind, not `Value`-kind, so it is untouched (the wire ADR's own
-%% documented "Known, inherited scope gap": a nested Object-kind field is not
-%% composed generically). Rather than special-case the whole `Class` tier
-%% inside the shared wire codec for the sake of one tooling op,
-%% `remote_snapshot_target/1` rewrites just this one field to a by-name
-%% reference on the target node before it crosses, and `class_ref_in/1`
-%% below resolves it back against *this* node's own class registry after —
-%% the same by-name-rewrite *idea* ADR 0126 §5.1 already establishes for
-%% every other class-object crossing, applied narrowly where the generic
-%% walk's own documented gap leaves it undone.
+%% A node's `behaviourClass` crosses as a by-name reference (`remote_snapshot_target/1`) and
+%% `class_ref_in/1` resolves it here: `nil` when this node does not have the class. The wire
+%% codec does not do that for a class in a field of a `Value` (ADR 0126 §5.1).
 -spec remote_default_snapshot(node(), non_neg_integer()) ->
     {ok, [node_map()]} | {error, #beamtalk_error{}}.
 remote_default_snapshot(Name, Limit) ->
@@ -633,11 +615,6 @@ infra_deny_list() ->
             beamtalk_stdlib,
             beamtalk_trace_store,
             beamtalk_reactive_subprocess_sup,
-            %% Class gen_servers moved under a supervisor; keep them
-            %% (and their recovery monitor) out of the default snapshot, as
-            %% class processes always were before supervision.
-            beamtalk_class_sup,
-            beamtalk_class_monitor,
             beamtalk_constructor_owner_sup,
             %% Workspace plumbing: the workspace supervisor itself, the
             %% ChangeLog, the compiler server/port, the REPL compiler.
@@ -990,16 +967,11 @@ supervisor_callback_module(Pid) ->
     end.
 
 %% Map a compiled module atom to its Beamtalk class name via the class
-%% registry's metadata rows, or `nil` for a non-Beamtalk (foreign) module. A
-%% class whose process is down but whose row remains still resolves (the old
-%% live-class-entries read skipped it). Reliable: it matches
+%% registry's metadata rows, or `nil` for a non-Beamtalk (foreign) module. Reliable: it matches
 %% the registry's recorded module, never reconstructs the name from text.
 %%
 %% `beamtalk_class_registry:class_name_for_module/1` reads one module's own
-%% cached row (one small ETS read, independent of the class count): no
-%% `gen_server:call` to a class process (this
-%% can run inside one, where such calls deadlock two classes against each
-%% other, BT-3820) and no per-call scan of every loaded class, however many
+%% cached row (one small ETS read, independent of the class count): no per-call scan of every loaded class, however many
 %% supervisor-looking pids a snapshot walk meets (the fan-out BT-3605 hit
 %% inside a remote `erpc` worker).
 -spec class_name_for_module(module() | nil) -> atom() | nil.
@@ -1426,7 +1398,7 @@ build_restarting_node(Id, ParentPid) ->
 %% stable: ADR 0092 §3). Configuration is per instance (ADR 0135 §2): the
 %% values are the ones this supervisor's `init/1` read from the instance and
 %% recorded in its process dictionary (`beamtalk_supervisor:configured_flags/1`),
-%% so the snapshot never runs user code or messages a class process. A
+%% so the snapshot never runs user code. A
 %% `DynamicSupervisor` reports `simpleOneForOne`. `restartIntensity` is the
 %% configured `#{maxRestarts, window}` budget — never a per-child restart
 %% *count* (deliberately out of scope, ADR §3). Foreign supervisors (no

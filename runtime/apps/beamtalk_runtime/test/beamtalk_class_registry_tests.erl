@@ -14,54 +14,6 @@ and class object identity functions.
 -include("beamtalk.hrl").
 -include_lib("beamtalk_test_support/include/beamtalk_test_assert.hrl").
 
-%%% ============================================================================
-%%% registry_name tests
-%%% ============================================================================
-
-registry_name_test() ->
-    ?assertEqual(
-        beamtalk_class_Counter,
-        beamtalk_class_registry:registry_name('Counter')
-    ).
-
-%% `registered_class_name/1` reads back what `registry_name/1` builds.
-registered_class_name_test() ->
-    Name = beamtalk_test_unique:atom("BT6781Registered"),
-    Registered = beamtalk_class_registry:registry_name(Name),
-    ?assertEqual(unknown, beamtalk_class_registry:registered_class_name(self())),
-    true = erlang:register(Registered, self()),
-    try
-        ?assertEqual(Name, beamtalk_class_registry:registered_class_name(self()))
-    after
-        erlang:unregister(Registered)
-    end.
-
-registry_name_object_test() ->
-    ?assertEqual(
-        beamtalk_class_Object,
-        beamtalk_class_registry:registry_name('Object')
-    ).
-
-%% BT-4754: the memoised name is the same atom the unmemoised computation
-%% produced, on first call and on repeat calls, for several names (including
-%% metaclass-style and non-identifier names).
-registry_name_memo_matches_unmemoised_test() ->
-    Names = ['Counter', 'Object', 'Point class', 'BT4754Memo', 'Foo Bar'],
-    lists:foreach(
-        fun(Name) ->
-            Expected = binary_to_atom(
-                <<"beamtalk_class_", (atom_to_binary(Name, utf8))/binary>>, utf8
-            ),
-            ?assertEqual(Expected, beamtalk_class_registry:registry_name(Name)),
-            ?assertEqual(Expected, beamtalk_class_registry:registry_name(Name)),
-            ?assertEqual(
-                Expected,
-                persistent_term:get({beamtalk_class_registry, registry_name, Name})
-            )
-        end,
-        Names
-    ).
-
 %% Codegen writes a class's metaclass tag and its class objects as constants
 %% (`util::metaclass_tag`, `class_object_tuple_doc` in beamtalk-codegen). The
 %% shared fixture is the single source both sides are pinned to; the Rust side
@@ -373,17 +325,11 @@ all_subclasses_test_() ->
         ]}.
 
 %%% ============================================================================
-%%% whereis_class tests
+%%% class_exists tests
 %%% ============================================================================
 
-whereis_class_unregistered_test() ->
+class_exists_unregistered_test() ->
     ?assertNot(beamtalk_class_registry:class_exists('NonExistentClass12345')).
-
-whereis_class_registered_test() ->
-    RegName = beamtalk_class_registry:registry_name('TestClassBT708'),
-    register(RegName, self()),
-    ?assertEqual(self(), beamtalk_class_registry:whereis_class('TestClassBT708')),
-    unregister(RegName).
 
 %%% ============================================================================
 %%% all_class_names tests
@@ -397,7 +343,7 @@ all_class_names_test() ->
     ?assertEqual([], Listed()),
     Name = beamtalk_test_class:start(Name, #{superclass => none}),
     ?assertEqual([Name], Listed()),
-    ok = beamtalk_test_class:stop_graceful(Name),
+    ok = beamtalk_test_class:stop(Name),
     ?assertEqual([], Listed()).
 
 %%% ============================================================================
@@ -409,17 +355,9 @@ live_class_entries_test_() ->
         fun() ->
             beamtalk_class_registry:ensure_pg_started(),
             ClassInfo = #{superclass => none, methods => #{}, class_methods => #{}},
-            {ok, Pid} = beamtalk_object_class:start_link('LiveEntriesTestClass1090', ClassInfo),
-            Pid
+            beamtalk_test_class:start('LiveEntriesTestClass1090', ClassInfo)
         end,
-        fun(Pid) ->
-            (try
-                gen_server:stop(Pid)
-            catch
-                _:_ -> ok
-            end)
-        end,
-        [
+        fun beamtalk_test_class:stop/1, [
             {"returns a list", fun() ->
                 Result = beamtalk_class_registry:live_class_entries(),
                 ?assert(is_list(Result))
@@ -440,78 +378,6 @@ live_class_entries_test_() ->
                 ?assert(lists:member('LiveEntriesTestClass1090', Names))
             end}
         ]}.
-
-%% BT-3820 regression: two class methods that each run `live_class_entries/0` at the same
-%% time must not wait on each other. Both are held at a barrier until both are inside their
-%% method.
-live_class_entries_no_cross_class_deadlock_test_() ->
-    {timeout, 30, fun() ->
-        beamtalk_class_registry:ensure_pg_started(),
-        Coord = self(),
-        NameA = 'BT3820DeadlockA',
-        NameB = 'BT3820DeadlockB',
-        Probe = fun(_ClassSelf) ->
-            Coord ! {in_handler, self()},
-            receive
-                {go, Me} when Me =:= self() -> ok
-            after 10000 -> exit(barrier_timeout)
-            end,
-            [Name || {Name, _Mod} <- beamtalk_class_registry:live_class_entries()]
-        end,
-        Info = fun() ->
-            #{
-                superclass => none,
-                module => bt3820_no_module,
-                class_methods => #{bt3820Probe => #{block => Probe, arity => 1}}
-            }
-        end,
-        ClassA = beamtalk_test_class:start(NameA, Info()),
-        ClassB = beamtalk_test_class:start(NameB, Info()),
-        try
-            Callers = [
-                spawn_link(fun() ->
-                    Coord ! {result, P, beamtalk_class_dispatch:class_send(P, bt3820Probe, [])}
-                end)
-             || P <- [ClassA, ClassB]
-            ],
-            %% Wait until both class processes are inside their handlers, then release.
-            InHandler = [
-                begin
-                    ?awaitMessage({in_handler, H}, 10000),
-                    H
-                end
-             || _ <- Callers
-            ],
-            [H ! {go, H} || H <- InHandler],
-            Start = erlang:monotonic_time(millisecond),
-            Results = [
-                begin
-                    ?awaitMessage({result, P, Names}, 15000),
-                    {P, Names}
-                end
-             || P <- [ClassA, ClassB]
-            ],
-            Elapsed = erlang:monotonic_time(millisecond) - Start,
-            lists:foreach(
-                fun({_P, Names}) ->
-                    ?assert(lists:member(NameA, Names)),
-                    ?assert(lists:member(NameB, Names))
-                end,
-                Results
-            ),
-            %% Far below the 5s gen_server:call timeout the deadlock would burn.
-            ?assert(Elapsed < 4000)
-        after
-            [
-                try
-                    gen_server:stop(P, normal, 5000)
-                catch
-                    _:_ -> ok
-                end
-             || P <- [ClassA, ClassB]
-            ]
-        end
-    end}.
 
 %%% ============================================================================
 %%% backing-module reverse index tests
@@ -573,7 +439,7 @@ backing_module_index_lifecycle_test_() ->
                 ?assert(
                     lists:member(Class, beamtalk_class_metadata:classes_backing_module(Backing))
                 ),
-                ok = beamtalk_test_class:stop_graceful(ClassRef),
+                ok = beamtalk_test_class:stop(ClassRef),
                 ?assertNot(
                     lists:member(Class, beamtalk_class_metadata:classes_backing_module(Backing))
                 )
@@ -595,7 +461,7 @@ backing_module_index_lifecycle_test_() ->
                         )
                     )
                 after
-                    beamtalk_test_class:stop_graceful(ClassRef)
+                    beamtalk_test_class:stop(ClassRef)
                 end
             end},
             {"reload to a new backing module moves the class, not duplicates it", fun() ->
@@ -635,33 +501,22 @@ backing_module_index_lifecycle_test_() ->
                         )
                     )
                 after
-                    beamtalk_test_class:stop_graceful(ClassName)
+                    beamtalk_test_class:stop(ClassName)
                 end
             end}
         ]}.
 
-%% A rebuild (same name, new owner) replaces the old owner's row and index rows;
-%% the old owner's late removal must not clobber the replacement: the removal is
-%% scoped to the owner, so it leaves the new owner's rows alone.
-backing_module_index_reload_keeps_new_pid_test() ->
+%% A definition over a row replaces its index row, and the removal drops it.
+backing_module_index_follows_the_class_test() ->
     Class = 'BackingIndexPidGuard2736',
     Backing = bt_backing_pid_guard_2736,
-    OldPid = spawn(fun() ->
-        ok = beamtalk_test_class_row:put_backing_module(Class, Backing)
-    end),
-    ok = beamtalk_test_wait:dead(OldPid, 1000),
+    ok = beamtalk_test_class_row:put_backing_module(Class, Backing),
     ?assertEqual([Class], beamtalk_class_metadata:classes_backing_module(Backing)),
-    %% The rebuild (this process) takes the row over, restamping the index row.
     ok = beamtalk_test_class_row:insert(Class, undefined, [], 'Object', false),
     ok = beamtalk_test_class_row:put_backing_module(Class, Backing),
-    try
-        ?assertNot(beamtalk_class_metadata:delete_if_owner(Class, OldPid)),
-        ?assertEqual([Class], beamtalk_class_metadata:classes_backing_module(Backing)),
-        ?assert(beamtalk_class_metadata:delete_if_owner(Class, self())),
-        ?assertEqual([], beamtalk_class_metadata:classes_backing_module(Backing))
-    after
-        beamtalk_test_class_row:delete(Class)
-    end.
+    ?assertEqual([Class], beamtalk_class_metadata:classes_backing_module(Backing)),
+    ?assert(beamtalk_class_metadata:delete(Class)),
+    ?assertEqual([], beamtalk_class_metadata:classes_backing_module(Backing)).
 
 %%% ============================================================================
 %%% get_method_return_type / get_class_method_return_type tests
@@ -702,17 +557,8 @@ get_method_return_type_test_() ->
             ),
             {Saved, [ObjClass, ParentClass, ChildClass]}
         end,
-        fun({Saved, Pids}) ->
-            lists:foreach(
-                fun(Pid) ->
-                    (try
-                        gen_server:stop(Pid)
-                    catch
-                        _:_ -> ok
-                    end)
-                end,
-                Pids
-            ),
+        fun({Saved, Classes}) ->
+            lists:foreach(fun beamtalk_test_class:stop/1, Classes),
             beamtalk_test_class_row:restore_tables(Saved)
         end,
         [
@@ -780,7 +626,7 @@ user_classes_test_() ->
         end,
         fun(Class) ->
             (try
-                beamtalk_test_class:stop_graceful(Class)
+                beamtalk_test_class:stop(Class)
             catch
                 _:_ -> ok
             end)
@@ -808,219 +654,6 @@ user_classes_test_() ->
                 )
             end}
         ]}.
-
-%%% ============================================================================
-%%% ETS table ownership / heir tests
-%%% ============================================================================
-
-pid_table_survives_owner_death_test_() ->
-    {setup,
-        fun() ->
-            %% The `foreign` branch below asserts the app-created table's heir; make
-            %% that so even if an earlier module created the table before the app.
-            ok = beamtalk_test_boot:boot_real_stdlib('Integer'),
-            ok = beamtalk_test_boot:app_owned_table(beamtalk_class_pids),
-            %% Save the pid rows; the test drops the table (when this process owns it)
-            %% so it can be recreated from a spawned (transient) process to test heir
-            %% behavior. A table a persistent process owns is left alone.
-            Saved = beamtalk_test_class_row:save_class_pids(),
-            case Saved of
-                %% White-box on purpose: drops the pid table so it is recreated from a transient process, to test its heir.
-                {owned, _} -> ets:delete(beamtalk_class_pids);
-                _ -> ok
-            end,
-            Saved
-        end,
-        fun beamtalk_test_class_row:restore_class_pids/1, fun() ->
-            %% When the ETS heir is alive, heir option is set and the table
-            %% should survive the creating process dying.
-            case whereis(beamtalk_ets_heir) of
-                undefined ->
-                    %% Can't test heir behavior without the heir process.
-                    %% Just verify ensure_pid_table is idempotent.
-                    beamtalk_class_registry:ensure_pid_table(),
-                    ?assertNotEqual(undefined, ets:info(beamtalk_class_pids));
-                SupPid ->
-                    %% Delete existing table to recreate from a spawned process
-                    case ets:info(beamtalk_class_pids) of
-                        undefined ->
-                            ok;
-                        _ ->
-                            case ets:info(beamtalk_class_pids, owner) =:= self() of
-                                true ->
-                                    %% White-box on purpose: drops the pid table so it is recreated from a transient process, to test its heir.
-                                    ets:delete(beamtalk_class_pids);
-                                false ->
-                                    %% Can't delete a table we don't own;
-                                    %% just test that heir is set.
-                                    Heir = ets:info(beamtalk_class_pids, heir),
-                                    ?assertEqual(SupPid, Heir),
-                                    ok
-                            end
-                    end,
-                    case ets:info(beamtalk_class_pids) of
-                        undefined ->
-                            %% Create table from a transient process
-                            TestPid = self(),
-                            Spawned = spawn(fun() ->
-                                ok = beamtalk_class_registry:record_class_pid(
-                                    self(), 'TestHeirClass'
-                                ),
-                                TestPid ! {table_created, ets:info(beamtalk_class_pids, heir)},
-                                receive
-                                    stop -> ok
-                                end
-                            end),
-                            receive
-                                {table_created, HeirPid} ->
-                                    ?assertEqual(SupPid, HeirPid),
-                                    %% Kill the owner process and wait for it to exit
-                                    MRef = erlang:monitor(process, Spawned),
-                                    Spawned ! stop,
-                                    ?awaitMessage({'DOWN', MRef, process, Spawned, _}),
-                                    %% Table should still exist (inherited by beamtalk_ets_heir)
-                                    ?assertNotEqual(undefined, ets:info(beamtalk_class_pids))
-                            after 5000 ->
-                                ?assert(false)
-                            end;
-                        _ ->
-                            %% Table already exists and we verified heir above
-                            ok
-                    end
-            end
-        end}.
-
-heir_option_returns_empty_when_no_heir_test() ->
-    %% ensure_pid_table creates the table whether or not `beamtalk_ets_heir`
-    %% is running (`beamtalk_ets_heir_tests` covers heir_option/0 directly).
-    beamtalk_class_registry:ensure_pid_table(),
-    ?assertNotEqual(undefined, ets:info(beamtalk_class_pids)).
-
-%%% ============================================================================
-%%% restart_class tests
-%%% ============================================================================
-
-restart_class_no_module_test() ->
-    %% Attempting to restart a class with no module table entry should fail.
-    ?assertMatch(
-        {error, {no_module_for_class, 'NonExistentRestart1888'}},
-        beamtalk_class_registry:restart_class('NonExistentRestart1888')
-    ).
-
-restart_class_recovery_test_() ->
-    {setup,
-        fun() ->
-            beamtalk_class_registry:ensure_pg_started(),
-            beamtalk_class_metadata:new(),
-            beamtalk_class_registry:ensure_pid_table(),
-            HierSaved = beamtalk_test_class_row:snapshot_tables(),
-            %% Start a class, then kill it to test recovery
-            ClassInfo = #{
-                module => beamtalk_class_bt,
-                superclass => none,
-                methods => #{},
-                class_methods => #{}
-            },
-            {ok, Pid} = beamtalk_object_class:start('RestartTest1888', ClassInfo),
-            %% Verify it's alive and registered
-            ?assert(beamtalk_class_registry:class_exists('RestartTest1888')),
-            {HierSaved, Pid}
-        end,
-        fun({HierSaved, _Pid}) ->
-            %% Clean up the restarted class if it exists
-            case beamtalk_class_registry:whereis_class('RestartTest1888') of
-                undefined ->
-                    ok;
-                P ->
-                    (try
-                        gen_server:stop(P)
-                    catch
-                        _:_ -> ok
-                    end)
-            end,
-            beamtalk_test_class_row:restore_tables(HierSaved)
-        end,
-        [
-            {"kill and restart class", fun() ->
-                OldPid = beamtalk_class_registry:whereis_class('RestartTest1888'),
-                ?assert(is_pid(OldPid)),
-                %% BT-5056: `start/2` registered the class with
-                %% `beamtalk_class_monitor`, whose 'DOWN' handler restarts a
-                %% killed class eagerly (BT-4622) and can re-register it before
-                %% the assertion below runs. Unwatch (synchronous; no-op if
-                %% the monitor is not running) so the manual `restart_class/1`
-                %% path stays the one under test, as in BT-4748.
-                ok = beamtalk_class_monitor:unwatch('RestartTest1888'),
-                %% Kill the class process and wait for it to exit
-                MRef = erlang:monitor(process, OldPid),
-                exit(OldPid, kill),
-                ?awaitMessage({'DOWN', MRef, process, OldPid, _}),
-                %% Should be unregistered now
-                ?assertEqual(
-                    undefined, beamtalk_class_registry:whereis_class('RestartTest1888')
-                ),
-                %% Restart it
-                {ok, NewPid} = beamtalk_class_registry:restart_class('RestartTest1888'),
-                ?assert(is_pid(NewPid)),
-                ?assertNotEqual(OldPid, NewPid),
-                %% Should be registered again
-                ?assertEqual(NewPid, beamtalk_class_registry:whereis_class('RestartTest1888')),
-                %% BT-4552: the dead incarnation still names its class, so a
-                %% class object holding OldPid recovers instead of raising
-                %% `Class 'unknown' not found`.
-                ?assertEqual(
-                    {ok, 'RestartTest1888'},
-                    beamtalk_class_registry:class_name_for_pid(OldPid)
-                ),
-                ?assertEqual(
-                    {ok, 'RestartTest1888'},
-                    beamtalk_class_registry:class_name_for_pid(NewPid)
-                ),
-                %% A graceful stop (removeFromSystem) reclaims the kept dead
-                %% incarnation's row along with its own.
-                ok = gen_server:stop(NewPid),
-                ?assertEqual(not_found, beamtalk_class_registry:class_name_for_pid(OldPid)),
-                ?assertEqual(not_found, beamtalk_class_registry:class_name_for_pid(NewPid))
-            end}
-        ]}.
-
-%%% ============================================================================
-%%% class_name_for_pid tests
-%%% ============================================================================
-
-class_name_for_pid_test_() ->
-    {setup,
-        fun() ->
-            beamtalk_class_registry:ensure_pid_table(),
-            ok
-        end,
-        fun(_) -> ok end, [
-            {"record and lookup", fun() ->
-                Pid = self(),
-                beamtalk_class_registry:record_class_pid(Pid, 'PidLookupTest1888'),
-                ?assertEqual(
-                    {ok, 'PidLookupTest1888'}, beamtalk_class_registry:class_name_for_pid(Pid)
-                ),
-                %% Clean up
-                ok = beamtalk_class_registry:forget_class_pids(Pid, 'PidLookupTest1888')
-            end},
-            {"not found for unknown pid", fun() ->
-                %% BT-6618: a pid of a node that is not this one, so no row of the shared
-                %% pid table (a dead local class process's, say) can carry its key.
-                FakePid = remote_pid(),
-                ?assertNotEqual(node(), node(FakePid)),
-                ?assertEqual(not_found, beamtalk_class_registry:class_name_for_pid(FakePid))
-            end}
-        ]}.
-
-%% A pid of the node `bt6618_absent@nowhere`, built from the external term format
-%% (a local pid number could be one a dead class process once held).
-remote_pid() ->
-    NodeAtom = <<"bt6618_absent@nowhere">>,
-    Bin =
-        <<131, 88, 119, (byte_size(NodeAtom)), NodeAtom/binary, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0,
-            1>>,
-    binary_to_term(Bin).
 
 %%% ============================================================================
 %%% is_stdlib_module tests
@@ -1253,47 +886,6 @@ bt1982_heir_option_with_heir_process_test() ->
         Cleanup()
     end.
 
-%% restart_class finds module but the existing class process is already alive →
-%% returns {ok, ExistingPid} via the {already_started, _} branch.
-bt1982_restart_class_already_started_test_() ->
-    {setup,
-        fun() ->
-            beamtalk_class_registry:ensure_pg_started(),
-            beamtalk_class_metadata:new(),
-            ClassName = 'BT1982RestartAS',
-            ClassInfo = #{
-                name => ClassName,
-                module => beamtalk_class_bt,
-                superclass => none,
-                instance_methods => #{},
-                class_methods => #{}
-            },
-            {ok, Pid} = beamtalk_object_class:start(ClassName, ClassInfo),
-            %% Record in module table so restart_class can find it.
-            beamtalk_test_class_row:insert(
-                ClassName, beamtalk_class_bt, undefined, undefined, undefined
-            ),
-            {ClassName, Pid}
-        end,
-        fun({_Name, Pid}) ->
-            try
-                gen_server:stop(Pid, normal, 1000)
-            catch
-                _:_ -> ok
-            end
-        end,
-        fun({ClassName, Pid}) ->
-            [
-                ?_test(begin
-                    %% restart_class should hit the {already_started, ExistingPid} branch.
-                    Result = beamtalk_class_registry:restart_class(ClassName),
-                    ?assertMatch({ok, _}, Result),
-                    {ok, ReturnedPid} = Result,
-                    ?assertEqual(Pid, ReturnedPid)
-                end)
-            ]
-        end}.
-
 %% user_classes/0 is callable and returns a list when pg is running.
 bt1982_user_classes_returns_list_test() ->
     beamtalk_class_registry:ensure_pg_started(),
@@ -1314,76 +906,8 @@ bt1982_drain_pending_errors_no_table_test() ->
     %% Restore table for subsequent tests.
     beamtalk_class_registry:ensure_pending_errors_table().
 
-%% restart_class success path: class process is dead but module exists.
-%% Covers the warning log + {ok, NewPid} branch of restart_class/1.
-bt1982_restart_class_recovers_dead_process_test_() ->
-    {setup,
-        fun() ->
-            beamtalk_class_registry:ensure_pg_started(),
-            beamtalk_class_metadata:new(),
-            beamtalk_class_registry:ensure_pid_table(),
-            ClassName = 'BT1982RestartRecover',
-            ClassInfo = #{
-                name => ClassName,
-                module => beamtalk_class_bt,
-                superclass => none,
-                instance_methods => #{},
-                class_methods => #{}
-            },
-            %% Use start/2 (unlinked) so we can kill it without taking
-            %% down the EUnit test supervisor.
-            {ok, Pid} = beamtalk_object_class:start(ClassName, ClassInfo),
-            beamtalk_test_class_row:insert(
-                ClassName, beamtalk_class_bt, undefined, undefined, undefined
-            ),
-            %% Kill the class process so restart_class can resurrect it.
-            MRef = monitor(process, Pid),
-            exit(Pid, kill),
-            receive
-                {'DOWN', MRef, process, Pid, _} -> ok
-            after 2000 -> throw(timeout_killing_class)
-            end,
-            ClassName
-        end,
-        fun(ClassName) ->
-            beamtalk_test_class:stop_graceful(ClassName)
-        end,
-        fun(ClassName) ->
-            [
-                ?_test(begin
-                    Result = beamtalk_class_registry:restart_class(ClassName),
-                    ?assertMatch({ok, _}, Result),
-                    {ok, NewPid} = Result,
-                    ?assert(is_process_alive(NewPid))
-                end)
-            ]
-        end}.
-
-%% class_name_for_pid returns not_found when the pid table does not exist. The rows of the
-%% live classes are put back (BT-7002): a class without one is asked for its name by every
-%% read by pid, which then waits for the registrar (`beamtalk_object_class_read:await_name/1`).
-%% The runtime is up, so the new table goes to its heir and outlives this test's process.
-bt1982_class_name_for_pid_no_table_test() ->
-    ok = beamtalk_test_boot:boot_real_stdlib('Integer'),
-    Heir = whereis(beamtalk_ets_heir),
-    {ok, Pid} = beamtalk_object_class:start('BT7002Kept', #{superclass => none}),
-    beamtalk_test_class:with_class('BT7002Kept', fun() ->
-        {_, Saved} = beamtalk_test_class_row:save_class_pids(),
-        try
-            %% White-box on purpose: drops the pid table to reach the no-table branch.
-            true = ets:delete(beamtalk_class_pids),
-            ?assertEqual(not_found, beamtalk_class_registry:class_name_for_pid(Pid))
-        after
-            ok = beamtalk_test_class_row:restore_class_pids({owned, Saved})
-        end,
-        ?assertEqual({ok, 'BT7002Kept'}, beamtalk_class_registry:class_name_for_pid(Pid)),
-        ?assertEqual(Heir, ets:info(beamtalk_class_pids, heir))
-    end).
-
-%% get_method_return_type walks to superclass via hierarchy lookup when the
-%% class is registered but process exit during call produces `not_found` —
-%% the walk-to-superclass branch.
-bt1982_get_method_return_type_walks_on_process_exit_test_() ->
+%% get_method_return_type walks to the superclass when the class has no return type.
+bt1982_get_method_return_type_walks_to_superclass_test_() ->
     {setup,
         fun() ->
             beamtalk_class_registry:ensure_pg_started(),
@@ -1406,19 +930,7 @@ bt1982_get_method_return_type_walks_on_process_exit_test_() ->
             ),
             [ParentClass, ChildClass]
         end,
-        fun(Pids) ->
-            lists:foreach(
-                fun(P) ->
-                    try
-                        gen_server:stop(P)
-                    catch
-                        _:_ -> ok
-                    end
-                end,
-                Pids
-            )
-        end,
-        fun(_) ->
+        fun(Classes) -> lists:foreach(fun beamtalk_test_class:stop/1, Classes) end, fun(_) ->
             [
                 %% Child has no type but parent does — walk through hierarchy.
                 ?_assertEqual(
@@ -1462,33 +974,16 @@ bt1982_drain_warnings_qualified_no_table_test() ->
 %% Test removed: invalidate_subclass_flattened_tables_test
 
 %%% ============================================================================
-%%% BT-3826: no class-to-class blocking calls inside class handlers
+%%% Reading another class from inside a class method
 %%% ============================================================================
 
-%% BT-3826 regression harness. Starts two dynamic classes whose class-side probe
-%% runs `Site(OtherName)` inside the class handler, holding both handlers at a
-%% barrier until both are inside so each is busy serving a call when it reads the
-%% other's state. If `Site` blocks on a `gen_server:call` into the other class,
-%% each handler waits on the other's (busy) mailbox until the 5s call timeout --
-%% the shape of BT-3820's `class_name` deadlock. Returns `[{Name, Outcome}]`
-%% (`{ok, Result}` | `{raised, Class, Reason}`) after asserting both finished far
-%% below the 5s timeout.
-%%
-%% `Extra` is merged into both classes' ClassInfo.
-bt3826_two_busy_classes(Tag, Extra, Site) ->
-    beamtalk_class_registry:ensure_pg_started(),
-    Coord = self(),
+%% Two classes whose class method `bt3826Probe` runs `Site(OtherName)`. Returns
+%% `[{Name, Answer}]`. `Extra` is merged into both classes' ClassInfo.
+bt3826_two_classes(Tag, Extra, Site) ->
     NameA = list_to_atom("BT3826" ++ Tag ++ "A"),
     NameB = list_to_atom("BT3826" ++ Tag ++ "B"),
     Info = fun(Other) ->
-        Probe = fun(_ClassSelf) ->
-            Coord ! {in_handler, self()},
-            receive
-                {go, Me} when Me =:= self() -> ok
-            after 10000 -> exit(barrier_timeout)
-            end,
-            Site(Other)
-        end,
+        Probe = fun(_ClassSelf) -> Site(Other) end,
         maps:merge(
             #{
                 superclass => none,
@@ -1501,181 +996,133 @@ bt3826_two_busy_classes(Tag, Extra, Site) ->
             maps:remove(class_methods, Extra)
         )
     end,
-    ClassA = beamtalk_test_class:start(NameA, Info(NameB)),
-    ClassB = beamtalk_test_class:start(NameB, Info(NameA)),
+    Names = [
+        beamtalk_test_class:start(NameA, Info(NameB)),
+        beamtalk_test_class:start(NameB, Info(NameA))
+    ],
     try
-        Named = [{NameA, ClassA}, {NameB, ClassB}],
-        _Callers = [
-            spawn_link(fun() ->
-                Outcome =
-                    try
-                        {ok, beamtalk_class_dispatch:class_send(P, bt3826Probe, [])}
-                    catch
-                        Class:Reason -> {raised, Class, Reason}
-                    end,
-                Coord ! {result, N, Outcome}
-            end)
-         || {N, P} <- Named
-        ],
-        InHandler = [
-            begin
-                ?awaitMessage({in_handler, H}, 10000),
-                H
-            end
-         || _ <- Named
-        ],
-        [H ! {go, H} || H <- InHandler],
-        Start = erlang:monotonic_time(millisecond),
-        Results = [
-            begin
-                ?awaitMessage({result, N, R}, 15000),
-                {N, R}
-            end
-         || {N, _} <- Named
-        ],
-        Elapsed = erlang:monotonic_time(millisecond) - Start,
-        %% Far below the 5s gen_server:call timeout a deadlock would burn.
-        ?assert(Elapsed < 4000),
-        Results
+        [{Name, beamtalk_class_dispatch:class_send(Name, bt3826Probe, [])} || Name <- Names]
     after
-        [
-            try
-                gen_server:stop(P, normal, 5000)
-            catch
-                _:_ -> ok
-            end
-         || P <- [ClassA, ClassB]
-        ]
+        lists:foreach(fun beamtalk_test_class:stop/1, Names)
     end.
 
 %% Reflection intrinsics (`Foo methods`, `fieldNames`, `allInstVarNames`,
 %% `canUnderstand:`, `Foo class selectors`) read a *different* class's state from
 %% inside a class handler.
-bt3826_reflection_no_cross_class_deadlock_test_() ->
-    {timeout, 30, fun() ->
-        Extra = #{
-            instance_methods => #{bt3826Foo => #{block => fun() -> ok end, arity => 0}},
-            fields => [bt3826X, bt3826Y]
-        },
-        Site = fun(Other) ->
-            Obj = beamtalk_class_registry:resolve_class_object(Other),
-            Meta = beamtalk_class_object:to_meta(Obj),
-            #{
-                methods => beamtalk_behaviour_intrinsics:classLocalMethods(Obj),
-                fields => beamtalk_behaviour_intrinsics:classFieldNames(Obj),
-                all_fields => beamtalk_behaviour_intrinsics:classAllFieldNamesByName(Other),
-                field_kinds => beamtalk_behaviour_intrinsics:classFieldKinds(Obj),
-                includes => beamtalk_behaviour_intrinsics:classIncludesSelector(Obj, bt3826Foo),
-                understands => beamtalk_behaviour_intrinsics:classCanUnderstandFromName(
-                    Other, bt3826Foo
-                ),
-                class_side => beamtalk_behaviour_intrinsics:metaclassLocalClassMethods(Meta),
-                class_side_all => beamtalk_behaviour_intrinsics:metaclassClassMethods(Meta),
-                class_side_has => beamtalk_behaviour_intrinsics:metaclassIncludesSelector(
-                    Meta, bt3826Probe
-                )
-            }
+bt3826_reflection_of_another_class_test() ->
+    Extra = #{
+        instance_methods => #{bt3826Foo => #{block => fun() -> ok end, arity => 0}},
+        fields => [bt3826X, bt3826Y]
+    },
+    Site = fun(Other) ->
+        Obj = beamtalk_class_registry:resolve_class_object(Other),
+        Meta = beamtalk_class_object:to_meta(Obj),
+        #{
+            methods => beamtalk_behaviour_intrinsics:classLocalMethods(Obj),
+            fields => beamtalk_behaviour_intrinsics:classFieldNames(Obj),
+            all_fields => beamtalk_behaviour_intrinsics:classAllFieldNamesByName(Other),
+            field_kinds => beamtalk_behaviour_intrinsics:classFieldKinds(Obj),
+            includes => beamtalk_behaviour_intrinsics:classIncludesSelector(Obj, bt3826Foo),
+            understands => beamtalk_behaviour_intrinsics:classCanUnderstandFromName(
+                Other, bt3826Foo
+            ),
+            class_side => beamtalk_behaviour_intrinsics:metaclassLocalClassMethods(Meta),
+            class_side_all => beamtalk_behaviour_intrinsics:metaclassClassMethods(Meta),
+            class_side_has => beamtalk_behaviour_intrinsics:metaclassIncludesSelector(
+                Meta, bt3826Probe
+            )
+        }
+    end,
+    Results = bt3826_two_classes("Reflect", Extra, Site),
+    lists:foreach(
+        fun({_Name, R}) ->
+            ?assertMatch(#{}, R),
+            ?assertEqual([bt3826Foo], maps:get(methods, R)),
+            ?assertEqual([bt3826X, bt3826Y], maps:get(fields, R)),
+            ?assertEqual([bt3826X, bt3826Y], maps:get(all_fields, R)),
+            ?assertEqual(#{bt3826X => eager, bt3826Y => eager}, maps:get(field_kinds, R)),
+            ?assert(maps:get(includes, R)),
+            ?assert(maps:get(understands, R)),
+            ?assertEqual([bt3826Probe], maps:get(class_side, R)),
+            ?assertEqual([bt3826Probe], maps:get(class_side_all, R)),
+            ?assert(maps:get(class_side_has, R))
         end,
-        Results = bt3826_two_busy_classes("Reflect", Extra, Site),
-        lists:foreach(
-            fun({_Name, Outcome}) ->
-                ?assertMatch({ok, #{}}, Outcome),
-                {ok, R} = Outcome,
-                ?assertEqual([bt3826Foo], maps:get(methods, R)),
-                ?assertEqual([bt3826X, bt3826Y], maps:get(fields, R)),
-                ?assertEqual([bt3826X, bt3826Y], maps:get(all_fields, R)),
-                ?assertEqual(#{bt3826X => eager, bt3826Y => eager}, maps:get(field_kinds, R)),
-                ?assert(maps:get(includes, R)),
-                ?assert(maps:get(understands, R)),
-                ?assertEqual([bt3826Probe], maps:get(class_side, R)),
-                ?assertEqual([bt3826Probe], maps:get(class_side_all, R)),
-                ?assert(maps:get(class_side_has, R))
-            end,
-            Results
-        )
-    end}.
+        Results
+    ).
 
 %% `get_method_return_type/2` and `get_class_method_return_type/2` (the REPL
 %% type-chain walk).
-bt3826_return_type_no_cross_class_deadlock_test_() ->
-    {timeout, 30, fun() ->
-        Extra = #{
-            method_return_types => #{bt3826Foo => 'Integer'},
-            class_method_return_types => #{bt3826Make => 'String'}
-        },
-        Site = fun(Other) ->
-            {
-                beamtalk_class_registry:get_method_return_type(Other, bt3826Foo),
-                beamtalk_class_registry:get_class_method_return_type(Other, bt3826Make),
-                beamtalk_class_registry:get_method_return_type(Other, bt3826Missing)
-            }
+bt3826_return_type_of_another_class_test() ->
+    Extra = #{
+        method_return_types => #{bt3826Foo => 'Integer'},
+        class_method_return_types => #{bt3826Make => 'String'}
+    },
+    Site = fun(Other) ->
+        {
+            beamtalk_class_registry:get_method_return_type(Other, bt3826Foo),
+            beamtalk_class_registry:get_class_method_return_type(Other, bt3826Make),
+            beamtalk_class_registry:get_method_return_type(Other, bt3826Missing)
+        }
+    end,
+    Results = bt3826_two_classes("RetType", Extra, Site),
+    lists:foreach(
+        fun({_Name, Outcome}) ->
+            ?assertEqual({{ok, 'Integer'}, {ok, 'String'}, {error, not_found}}, Outcome)
         end,
-        Results = bt3826_two_busy_classes("RetType", Extra, Site),
-        lists:foreach(
-            fun({_Name, Outcome}) ->
-                ?assertEqual({ok, {{ok, 'Integer'}, {ok, 'String'}, {error, not_found}}}, Outcome)
-            end,
-            Results
-        )
-    end}.
+        Results
+    ).
 
 %% `beamtalk_protocol_registry:conforms_to/2` (what `conformingClasses` runs
-%% inside class handlers): instance-side `classCanUnderstandFromName/2` plus the
+%% inside class methods): instance-side `classCanUnderstandFromName/2` plus the
 %% class-side chain check.
-bt3826_conforms_to_no_cross_class_deadlock_test_() ->
-    {timeout, 30, fun() ->
-        beamtalk_protocol_registry:init(),
-        Proto = 'BT3826Proto',
-        ok = beamtalk_protocol_registry:register_protocol(#{
-            name => Proto,
-            required_methods => [#{selector => bt3826Foo, arity => 0}],
-            required_class_methods => [#{selector => bt3826Probe, arity => 1}],
-            type_params => []
-        }),
-        Extra = #{
-            instance_methods => #{bt3826Foo => #{block => fun() -> ok end, arity => 0}}
-        },
-        Site = fun(Other) ->
-            beamtalk_protocol_registry:invalidate_conforms_cache(),
-            beamtalk_protocol_registry:conforms_to(Other, Proto)
-        end,
-        try
-            Results = bt3826_two_busy_classes("Conforms", Extra, Site),
-            lists:foreach(
-                fun({_Name, Outcome}) -> ?assertEqual({ok, true}, Outcome) end,
-                Results
-            )
-        after
-            beamtalk_protocol_registry:unregister_protocol(Proto)
-        end
-    end}.
+bt3826_conforms_to_of_another_class_test() ->
+    beamtalk_protocol_registry:init(),
+    Proto = 'BT3826Proto',
+    ok = beamtalk_protocol_registry:register_protocol(#{
+        name => Proto,
+        required_methods => [#{selector => bt3826Foo, arity => 0}],
+        required_class_methods => [#{selector => bt3826Probe, arity => 1}],
+        type_params => []
+    }),
+    Extra = #{
+        instance_methods => #{bt3826Foo => #{block => fun() -> ok end, arity => 0}}
+    },
+    Site = fun(Other) ->
+        beamtalk_protocol_registry:invalidate_conforms_cache(),
+        beamtalk_protocol_registry:conforms_to(Other, Proto)
+    end,
+    try
+        Results = bt3826_two_classes("Conforms", Extra, Site),
+        lists:foreach(
+            fun({_Name, Outcome}) -> ?assert(Outcome) end,
+            Results
+        )
+    after
+        beamtalk_protocol_registry:unregister_protocol(Proto)
+    end.
 
 %% The miss path: a selector the *other* class does not define falls through the
 %% local check to the module probe (`module_name_safe/1`) and up the hierarchy.
 %% Every step of `has_method/2` / `canUnderstand:` / `conforms_to/2` must stay
 %% message-free there too, not only on a hit.
-bt3826_has_method_miss_no_cross_class_deadlock_test_() ->
-    {timeout, 30, fun() ->
-        Site = fun(Other) ->
-            {
-                beamtalk_behaviour_intrinsics:classCanUnderstandFromName(Other, bt3826Missing),
-                beamtalk_object_class:has_method(
-                    beamtalk_class_registry:whereis_class(Other), bt3826Missing
-                ),
-                beamtalk_object_class:has_method_local(
-                    Other, bt3826Missing
-                )
-            }
-        end,
-        Results = bt3826_two_busy_classes("Miss", #{}, Site),
-        lists:foreach(
-            fun({_Name, Outcome}) -> ?assertEqual({ok, {false, false, false}}, Outcome) end,
-            Results
-        )
-    end}.
+bt3826_has_method_miss_of_another_class_test() ->
+    Site = fun(Other) ->
+        {
+            beamtalk_behaviour_intrinsics:classCanUnderstandFromName(Other, bt3826Missing),
+            beamtalk_object_class:has_method(Other, bt3826Missing),
+            beamtalk_object_class:has_method_local(
+                Other, bt3826Missing
+            )
+        }
+    end,
+    Results = bt3826_two_classes("Miss", #{}, Site),
+    lists:foreach(
+        fun({_Name, Outcome}) -> ?assertEqual({false, false, false}, Outcome) end,
+        Results
+    ).
 
 %% The published reflection facts follow the class through hot-patching, so the
-%% ETS-backed readers never disagree with the class process's own state.
+%% readers never answer an earlier definition.
 bt3826_reflection_follows_class_mutation_test() ->
     beamtalk_class_registry:ensure_pg_started(),
     Name = 'BT3826MutationClass',
@@ -1722,55 +1169,52 @@ bt3826_reflection_follows_class_mutation_test() ->
         ?assert(beamtalk_object_class:has_method(Class, bt3826Baz)),
         ?assertNot(beamtalk_object_class:has_method(Class, bt3826Foo))
     after
-        beamtalk_test_class:stop_graceful(Class)
+        beamtalk_test_class:stop(Class)
     end.
 
 %%% ============================================================================
-%%% BT-3832: CompiledMethod lookups, class flags and hierarchy docs without
-%%% class-to-class blocking calls
+%%% BT-3832: CompiledMethod lookups, class flags and hierarchy docs
 %%% ============================================================================
 
 %% `beamtalk_method_resolver:resolve/2` (`Behaviour >>`) returns a full
 %% `CompiledMethod` for another class, instance side and class side.
-bt3832_method_resolver_no_cross_class_deadlock_test_() ->
-    {timeout, 30, fun() ->
-        Extra = #{
-            instance_methods => #{bt3832Foo => #{block => fun() -> ok end, arity => 0}},
-            method_source => #{bt3832Foo => <<"bt3832Foo => 1">>},
-            method_signatures => #{bt3832Foo => <<"bt3832Foo -> Integer">>},
-            method_docs => #{bt3832Foo => <<"Foo doc.">>}
-        },
-        Site = fun(Other) ->
-            Meta = beamtalk_class_object:new_meta(Other),
-            {
-                beamtalk_method_resolver:resolve(Other, bt3832Foo),
-                beamtalk_method_resolver:resolve(Other, bt3832Missing),
-                beamtalk_method_resolver:resolve(Meta, bt3826Probe),
-                beamtalk_method_resolver:resolve(Meta, bt3832Missing)
-            }
+bt3832_method_resolver_of_another_class_test() ->
+    Extra = #{
+        instance_methods => #{bt3832Foo => #{block => fun() -> ok end, arity => 0}},
+        method_source => #{bt3832Foo => <<"bt3832Foo => 1">>},
+        method_signatures => #{bt3832Foo => <<"bt3832Foo -> Integer">>},
+        method_docs => #{bt3832Foo => <<"Foo doc.">>}
+    },
+    Site = fun(Other) ->
+        Meta = beamtalk_class_object:new_meta(Other),
+        {
+            beamtalk_method_resolver:resolve(Other, bt3832Foo),
+            beamtalk_method_resolver:resolve(Other, bt3832Missing),
+            beamtalk_method_resolver:resolve(Meta, bt3826Probe),
+            beamtalk_method_resolver:resolve(Meta, bt3832Missing)
+        }
+    end,
+    Results = bt3826_two_classes("Resolver", Extra, Site),
+    lists:foreach(
+        fun({_Name, Outcome}) ->
+            ?assertMatch({_, nil, _, nil}, Outcome),
+            {Inst, nil, ClassSide, nil} = Outcome,
+            ?assertMatch(
+                #{
+                    '__selector__' := bt3832Foo,
+                    '__source__' := <<"bt3832Foo => 1">>,
+                    '__signature__' := <<"bt3832Foo -> Integer">>,
+                    '__doc__' := <<"Foo doc.">>
+                },
+                Inst
+            ),
+            ?assertMatch(#{'__selector__' := bt3826Probe}, ClassSide)
         end,
-        Results = bt3826_two_busy_classes("Resolver", Extra, Site),
-        lists:foreach(
-            fun({_Name, Outcome}) ->
-                ?assertMatch({ok, {_, nil, _, nil}}, Outcome),
-                {ok, {Inst, nil, ClassSide, nil}} = Outcome,
-                ?assertMatch(
-                    #{
-                        '__selector__' := bt3832Foo,
-                        '__source__' := <<"bt3832Foo => 1">>,
-                        '__signature__' := <<"bt3832Foo -> Integer">>,
-                        '__doc__' := <<"Foo doc.">>
-                    },
-                    Inst
-                ),
-                ?assertMatch(#{'__selector__' := bt3826Probe}, ClassSide)
-            end,
-            Results
-        )
-    end}.
+        Results
+    ).
 
 %% The published record tracks hot patches, doc updates and the class-side
-%% inheritance walk, and equals what the class process itself answers.
+%% inheritance walk.
 bt3832_compiled_method_records_track_class_state_test() ->
     beamtalk_class_registry:ensure_pg_started(),
     SuperName = 'BT3832RecSuper',
@@ -1786,7 +1230,7 @@ bt3832_compiled_method_records_track_class_state_test() ->
         module => bt3832_no_module
     }),
     try
-        %% Inherited class-side method: ETS walk == the class process's own walk.
+        %% Inherited class-side method.
         Inherited = beamtalk_object_class_read:compiled_method_safe(SubClass, class, bt3832Make),
         ?assertMatch(
             #{'__selector__' := bt3832Make, '__source__' := <<"class make => 1">>}, Inherited
@@ -1811,51 +1255,42 @@ bt3832_compiled_method_records_track_class_state_test() ->
             Patched
         ),
         %% Stopping the class drops its records.
-        beamtalk_test_class:stop_graceful(SuperClass),
+        beamtalk_test_class:stop(SuperClass),
         ?assertEqual(
             not_found,
             beamtalk_class_metadata:lookup_method_record(SuperName, instance, bt3832Patched)
         ),
         ?assertEqual(#{}, beamtalk_class_metadata:lookup_method_records(SuperName, class))
     after
-        [
-            try
-                gen_server:stop(P, normal, 5000)
-            catch
-                _:_ -> ok
-            end
-         || P <- [SubClass, SuperClass]
-        ]
+        lists:foreach(fun beamtalk_test_class:stop/1, [SubClass, SuperClass])
     end.
 
 %% The class-flag accessors (`is_sealed`, `is_typed`, `is_abstract`,
 %% `is_internal`, `shape_version`) read another class's flags.
-bt3832_class_flags_no_cross_class_deadlock_test_() ->
-    {timeout, 30, fun() ->
-        Extra = #{
-            is_sealed => true,
-            is_typed => true,
-            is_abstract => true,
-            is_internal => true,
-            shape_version => 3
-        },
-        Site = fun(Other) ->
-            {
-                beamtalk_object_class:is_sealed(Other),
-                beamtalk_object_class:is_typed(Other),
-                beamtalk_object_class:is_abstract(Other),
-                beamtalk_object_class:is_internal(Other),
-                beamtalk_object_class:shape_version(Other)
-            }
+bt3832_class_flags_of_another_class_test() ->
+    Extra = #{
+        is_sealed => true,
+        is_typed => true,
+        is_abstract => true,
+        is_internal => true,
+        shape_version => 3
+    },
+    Site = fun(Other) ->
+        {
+            beamtalk_object_class:is_sealed(Other),
+            beamtalk_object_class:is_typed(Other),
+            beamtalk_object_class:is_abstract(Other),
+            beamtalk_object_class:is_internal(Other),
+            beamtalk_object_class:shape_version(Other)
+        }
+    end,
+    Results = bt3826_two_classes("Flags", Extra, Site),
+    lists:foreach(
+        fun({_Name, Outcome}) ->
+            ?assertEqual({true, true, true, true, 3}, Outcome)
         end,
-        Results = bt3826_two_busy_classes("Flags", Extra, Site),
-        lists:foreach(
-            fun({_Name, Outcome}) ->
-                ?assertEqual({ok, {true, true, true, true, 3}}, Outcome)
-            end,
-            Results
-        )
-    end}.
+        Results
+    ).
 
 %% Flags follow an `update_class` (hot reload) without a call.
 bt3832_class_flags_follow_update_class_test() ->
@@ -1876,111 +1311,42 @@ bt3832_class_flags_follow_update_class_test() ->
         ?assert(beamtalk_object_class:is_sealed(Class)),
         ?assertEqual(2, beamtalk_object_class:shape_version(Class))
     after
-        beamtalk_test_class:stop_graceful(Class)
+        beamtalk_test_class:stop(Class)
     end.
 
 %% `beamtalk_hierarchy_docs` (`Beamtalk help:`, REPL `:help`) walks another
-%% class's hierarchy from inside a class handler.
-bt3832_hierarchy_docs_no_cross_class_deadlock_test_() ->
-    {timeout, 30, fun() ->
-        Extra = #{
-            instance_methods => #{bt3832Foo => #{block => fun() -> ok end, arity => 0}}
-        },
-        Site = fun(Other) ->
-            {
-                beamtalk_hierarchy_docs:find_defining_class(Other, bt3832Foo),
-                beamtalk_hierarchy_docs:find_defining_class_method(Other, bt3826Probe),
-                maps:keys(beamtalk_hierarchy_docs:collect_flattened_methods(Other)),
-                beamtalk_hierarchy_docs:collect_flattened_class_methods(Other)
-            }
+%% class's hierarchy from inside a class method.
+bt3832_hierarchy_docs_of_another_class_test() ->
+    Extra = #{
+        instance_methods => #{bt3832Foo => #{block => fun() -> ok end, arity => 0}}
+    },
+    Site = fun(Other) ->
+        {
+            beamtalk_hierarchy_docs:find_defining_class(Other, bt3832Foo),
+            beamtalk_hierarchy_docs:find_defining_class_method(Other, bt3826Probe),
+            maps:keys(beamtalk_hierarchy_docs:collect_flattened_methods(Other)),
+            beamtalk_hierarchy_docs:collect_flattened_class_methods(Other)
+        }
+    end,
+    Results = bt3826_two_classes("HierDocs", Extra, Site),
+    lists:foreach(
+        fun({Name, Outcome}) ->
+            %% Site(Other) is given the *other* class's name.
+            Other =
+                case Name of
+                    'BT3826HierDocsA' -> 'BT3826HierDocsB';
+                    'BT3826HierDocsB' -> 'BT3826HierDocsA'
+                end,
+            ?assertEqual(
+                {Other, Other, [bt3832Foo], #{bt3826Probe => Other}},
+                Outcome
+            )
         end,
-        Results = bt3826_two_busy_classes("HierDocs", Extra, Site),
-        lists:foreach(
-            fun({Name, Outcome}) ->
-                %% Site(Other) is given the *other* class's name.
-                Other =
-                    case Name of
-                        'BT3826HierDocsA' -> 'BT3826HierDocsB';
-                        'BT3826HierDocsB' -> 'BT3826HierDocsA'
-                    end,
-                ?assertEqual(
-                    {ok, {Other, Other, [bt3832Foo], #{bt3826Probe => Other}}},
-                    Outcome
-                )
-            end,
-            Results
-        )
-    end}.
-
-%% BT-4552: restart keeps only the newest dead incarnations' reverse-index
-%% rows (8), and never touches a live pid's row.
-bt4552_prune_dead_class_pids_caps_dead_rows_test() ->
-    beamtalk_class_registry:ensure_pid_table(),
-    Name = 'BT4552PruneCap',
-    Dead = [
-        begin
-            P = spawn(fun() -> ok end),
-            MRef = monitor(process, P),
-            ?awaitMessage({'DOWN', MRef, process, P, _}),
-            beamtalk_class_registry:record_class_pid(P, Name),
-            P
-        end
-     || _ <- lists:seq(1, 11)
-    ],
-    Live = self(),
-    beamtalk_class_registry:record_class_pid(Live, Name),
-    try
-        ok = beamtalk_class_registry:prune_dead_class_pids(Name),
-        Kept = [P || P <- Dead, beamtalk_class_registry:class_name_for_pid(P) =:= {ok, Name}],
-        ?assertEqual(lists:nthtail(3, lists:sort(Dead)), lists:sort(Kept)),
-        ?assertEqual({ok, Name}, beamtalk_class_registry:class_name_for_pid(Live))
-    after
-        ets:match_delete(beamtalk_class_pids, {'_', Name})
-    end.
-
-%% BT-4622: a callback exception is a crash, not a removal. terminate/2 keeps
-%% the class's metadata and reverse-index row (as an untrappable kill does),
-%% so the class restarts under its own name and a class object holding the
-%% dead pid still names it; a deliberate stop then removes it fully. This
-%% flips the BT-4552 pin, which expected the row gone and no restart.
-bt4622_callback_crash_keeps_class_restartable_test() ->
-    beamtalk_class_registry:ensure_pg_started(),
-    beamtalk_class_metadata:new(),
-    beamtalk_class_registry:ensure_pid_table(),
-    Name = 'BT4622CallbackCrash',
-    {ok, Pid} = beamtalk_object_class:start(Name, #{
-        name => Name,
-        module => beamtalk_class_bt,
-        superclass => none,
-        instance_methods => #{},
-        class_methods => #{}
-    }),
-    ?assertEqual({ok, Name}, beamtalk_class_registry:class_name_for_pid(Pid)),
-    MRef = monitor(process, Pid),
-    %% No handle_call clause matches: function_clause, then terminate/2.
-    ?assertExit(_, gen_server:call(Pid, bt4622_no_such_call)),
-    ?awaitMessage({'DOWN', MRef, process, Pid, Reason}),
-    ?assertNot(beamtalk_class_registry:is_deliberate_stop(Reason)),
-    %% Metadata and the dead pid's row survive the crash.
-    ?assertEqual({ok, beamtalk_class_bt}, beamtalk_class_metadata:lookup_module(Name)),
-    ?assertEqual({ok, Name}, beamtalk_class_registry:class_name_for_pid(Pid)),
-    %% Restart (eager, if a monitor is running, else here) keeps the name
-    %% and module; the dead incarnation still names the class.
-    {ok, NewPid} = beamtalk_class_registry:restart_class(Name),
-    ?assertNotEqual(Pid, NewPid),
-    ?assertEqual(NewPid, beamtalk_class_registry:whereis_class(Name)),
-    ?assertEqual(beamtalk_class_bt, beamtalk_object_class:module_name(NewPid)),
-    ?assertEqual({ok, Name}, beamtalk_class_registry:class_name_for_pid(Pid)),
-    ?assertEqual({ok, Name}, beamtalk_class_registry:class_name_for_pid(NewPid)),
-    %% A deliberate stop (removeFromSystem) removes the class fully.
-    ok = gen_server:stop(NewPid),
-    ?assertEqual(not_found, beamtalk_class_metadata:lookup_module(Name)),
-    ?assertEqual(not_found, beamtalk_class_registry:class_name_for_pid(Pid)),
-    ?assertEqual(not_found, beamtalk_class_registry:class_name_for_pid(NewPid)),
-    ?assertMatch({error, _}, beamtalk_class_registry:restart_class(Name)).
+        Results
+    ).
 
 %% BT-4622: the deliberate-stop reasons, shared by terminate/2 and
-%% beamtalk_class_monitor.
+%% the reader of a constructor owner's exit.
 is_deliberate_stop_test() ->
     ?assert(beamtalk_class_registry:is_deliberate_stop(normal)),
     ?assert(beamtalk_class_registry:is_deliberate_stop(shutdown)),
@@ -1989,257 +1355,11 @@ is_deliberate_stop_test() ->
     ?assertNot(beamtalk_class_registry:is_deliberate_stop({function_clause, []})),
     ?assertNot(beamtalk_class_registry:is_deliberate_stop(noproc)).
 
-%% BT-4552: a rename moves the kept dead incarnations to the new name.
-bt4552_rename_class_pids_moves_rows_test() ->
-    beamtalk_class_registry:ensure_pid_table(),
-    Old = 'BT4552RenameOld',
-    New = 'BT4552RenameNew',
-    DeadPid = spawn(fun() -> ok end),
-    MRef = monitor(process, DeadPid),
-    ?awaitMessage({'DOWN', MRef, process, DeadPid, _}),
-    beamtalk_class_registry:record_class_pid(DeadPid, Old),
-    %% A live pid naming OldName (restarted mid-rename) keeps its name.
-    Live = self(),
-    beamtalk_class_registry:record_class_pid(Live, Old),
-    try
-        ok = beamtalk_class_registry:rename_class_pids(Old, New),
-        ?assertEqual({ok, New}, beamtalk_class_registry:class_name_for_pid(DeadPid)),
-        ?assertEqual({ok, Old}, beamtalk_class_registry:class_name_for_pid(Live))
-    after
-        ok = beamtalk_class_registry:forget_class_pids(DeadPid, New),
-        ok = beamtalk_class_registry:forget_class_pids(Live, Old)
-    end.
-
 %%% ============================================================================
-%%% BT-4646: a crashed module-less (ClassBuilder) class is removed, not restarted
+%%% Removal, rename and redefinition of a class
 %%% ============================================================================
 
-bt4646_builder_class(Name) ->
-    bt4646_builder_class(Name, 'Object').
-
-bt4646_builder_class(Name, Super) ->
-    beamtalk_class_registry:ensure_pg_started(),
-    beamtalk_class_metadata:new(),
-    beamtalk_class_registry:ensure_pid_table(),
-    InstFun = fun(Self, _Args, State) -> {reply, inst_ok, State, Self} end,
-    ClassFun = fun(_ClassSelf) -> class_ok end,
-    {ok, Pid} = beamtalk_class_builder:register(#{
-        className => Name,
-        superclassRef => Super,
-        fieldSpecs => #{},
-        methodSpecs => #{ping => InstFun},
-        classMethods => #{make => ClassFun}
-    }),
-    Pid.
-
-%% Counts `ClassRemoved` announcements for `Name` via a stand-in
-%% `beamtalk_announcements` that forwards each one to the test process.
-%%
-%% BT-6144: announcements are made by class and registry processes, so one
-%% can arrive after `Fun` returns, and a test that does not count them (the
-%% rebuild tests) never receives its own. The mock forwards through a relay
-%% process; on the way out the relay is stopped (and awaited) and what it
-%% already delivered is flushed, so nothing reaches a later test sharing
-%% this EUnit process.
-bt4646_with_announce_spy(Name, Fun) ->
-    Self = self(),
-    Relay = spawn(fun() -> bt4646_relay(Self) end),
-    RelayRef = monitor(process, Relay),
-    Standin =
-        case whereis(beamtalk_announcements) of
-            undefined ->
-                P = spawn(fun() ->
-                    receive
-                        stop -> ok
-                    end
-                end),
-                register(beamtalk_announcements, P),
-                P;
-            _ ->
-                undefined
-        end,
-    ok = meck:new(beamtalk_announcements, [passthrough, no_link]),
-    ok = meck:expect(beamtalk_announcements, system_announce_running, fun
-        ('ClassRemoved', #{className := N}) when N =:= Name ->
-            Relay ! {bt4646_removed, N},
-            ok;
-        (_, _) ->
-            ok
-    end),
-    try
-        Fun()
-    after
-        meck:unload(beamtalk_announcements),
-        case Standin of
-            undefined ->
-                ok;
-            _ ->
-                unregister(beamtalk_announcements),
-                Standin ! stop
-        end,
-        Relay ! stop,
-        receive
-            {'DOWN', RelayRef, process, Relay, _} -> ok
-        end,
-        bt4646_flush_removed()
-    end.
-
-bt4646_relay(Owner) ->
-    receive
-        stop ->
-            ok;
-        {bt4646_removed, _} = Msg ->
-            Owner ! Msg,
-            bt4646_relay(Owner)
-    end.
-
-bt4646_flush_removed() ->
-    receive
-        {bt4646_removed, _} -> bt4646_flush_removed()
-    after 0 -> ok
-    end.
-
-bt4646_assert_removed(Name, Pid) ->
-    ?assertNot(beamtalk_class_registry:class_exists(Name)),
-    ?assertEqual(not_found, beamtalk_class_metadata:lookup_module(Name)),
-    ?assertNot(
-        lists:keymember(Name, 1, beamtalk_class_registry:live_class_entries())
-    ),
-    ?assertNot(lists:member(Name, beamtalk_class_registry:all_class_names())),
-    ?assertEqual(not_found, beamtalk_class_registry:class_name_for_pid(Pid)),
-    ?assertEqual([], ets:match_object(beamtalk_class_method_funs, {{Name, '_'}, '_', '_'})).
-
-bt4646_await_down(Pid, MRef) ->
-    ?awaitMessage({'DOWN', MRef, process, Pid, Reason}),
-    Reason.
-
-bt4646_count_removed(Name, Acc) ->
-    receive
-        {bt4646_removed, Name} -> bt4646_count_removed(Name, Acc + 1)
-    after 200 -> Acc
-    end.
-
-%% BT-6144: a spy test that does not count what it announced must not leave the
-%% announcements in the shared EUnit process (the rebuild tests do not count).
-bt4646_spy_leaves_no_mail_behind_test() ->
-    Name = 'BT6144SpyNoMail',
-    bt4646_with_announce_spy(Name, fun() ->
-        ok = beamtalk_announcements:system_announce_running('ClassRemoved', #{className => Name}),
-        ok = beamtalk_announcements:system_announce_running('ClassRemoved', #{className => Name})
-    end),
-    ?assertEqual([], [M || {bt4646_removed, _} = M <- element(2, process_info(self(), messages))]).
-
-bt4646_module_less_kill_removes_class_test() ->
-    Name = 'BT4646KillRemoved',
-    bt4646_with_announce_spy(Name, fun() ->
-        Pid = bt4646_builder_class(Name),
-        ?assertEqual({ok, Name}, beamtalk_class_registry:class_name_for_pid(Pid)),
-        MRef = monitor(process, Pid),
-        exit(Pid, kill),
-        bt4646_await_down(Pid, MRef),
-        %% An eager monitor restart may win the race; either way the class is
-        %% removed, never restarted.
-        Result = beamtalk_class_registry:restart_class(Name),
-        ?assert(
-            Result =:= {error, {module_less_class_removed, Name}} orelse
-                element(1, Result) =:= error
-        ),
-        ?assertNotMatch({ok, _}, Result),
-        bt4646_assert_removed(Name, Pid),
-        ?assertEqual(1, bt4646_count_removed(Name, 0)),
-        %% A later restart attempt finds nothing to restart and announces nothing.
-        ?assertMatch(
-            {error, {no_module_for_class, Name}}, beamtalk_class_registry:restart_class(Name)
-        ),
-        ?assertEqual(0, bt4646_count_removed(Name, 0))
-    end).
-
-bt4646_module_less_callback_exception_removes_class_test() ->
-    Name = 'BT4646CallbackRemoved',
-    bt4646_with_announce_spy(Name, fun() ->
-        Pid = bt4646_builder_class(Name),
-        MRef = monitor(process, Pid),
-        %% No handle_call clause matches: function_clause, then terminate/2.
-        ?assertExit(_, gen_server:call(Pid, bt4646_no_such_call)),
-        Reason = bt4646_await_down(Pid, MRef),
-        ?assertNot(beamtalk_class_registry:is_deliberate_stop(Reason)),
-        Result = beamtalk_class_registry:restart_class(Name),
-        ?assertNotMatch({ok, _}, Result),
-        bt4646_assert_removed(Name, Pid),
-        ?assertEqual(1, bt4646_count_removed(Name, 0))
-    end).
-
-bt4646_module_less_restart_returns_removed_error_test() ->
-    Name = 'BT4646ErrorShape',
-    Pid = bt4646_builder_class(Name),
-    %% Stop the monitor from racing us: kill, then restart immediately; if the
-    %% monitor got there first the class is already gone (no_module_for_class).
-    MRef = monitor(process, Pid),
-    exit(Pid, kill),
-    bt4646_await_down(Pid, MRef),
-    case beamtalk_class_registry:restart_class(Name) of
-        {error, {module_less_class_removed, Name}} -> ok;
-        {error, {no_module_for_class, Name}} -> ok
-    end,
-    bt4646_assert_removed(Name, Pid).
-
-%% A compiled (module-backed) class restarts exactly as before.
-bt4646_compiled_class_still_restarts_test() ->
-    beamtalk_class_registry:ensure_pg_started(),
-    beamtalk_class_metadata:new(),
-    beamtalk_class_registry:ensure_pid_table(),
-    Name = 'BT4646CompiledRestart',
-    {ok, Pid} = beamtalk_object_class:start(Name, #{
-        name => Name,
-        module => beamtalk_class_bt,
-        superclass => none,
-        instance_methods => #{},
-        class_methods => #{}
-    }),
-    MRef = monitor(process, Pid),
-    exit(Pid, kill),
-    bt4646_await_down(Pid, MRef),
-    {ok, NewPid} =
-        case beamtalk_class_registry:restart_class(Name) of
-            {ok, P} -> {ok, P};
-            Other -> Other
-        end,
-    ?assert(is_process_alive(NewPid)),
-    ?assertEqual(NewPid, beamtalk_class_registry:whereis_class(Name)),
-    ok = gen_server:stop(NewPid).
-
-%% The removal runs in the caller of restart_class/1. When that caller is an
-%% unrelated live class process (lazy recovery from a class method) it must not
-%% drop the caller from class enumeration (`all_classes/0`).
-bt4646_removal_does_not_evict_caller_from_enumeration_test() ->
-    Builder = 'BT4646CrashedBuilder',
-    BuilderPid = bt4646_builder_class(Builder),
-    %% Keep the eager monitor out of the race so the helper does the removal.
-    ok = beamtalk_class_monitor:unwatch(Builder),
-    MRef = monitor(process, BuilderPid),
-    exit(BuilderPid, kill),
-    bt4646_await_down(BuilderPid, MRef),
-    Parent = self(),
-    {Helper, HRef} = spawn_monitor(fun() ->
-        ok = beamtalk_test_class_row:insert('BT4646Caller', undefined, [], 'Object', false),
-        ok = beamtalk_class_registry:record_class_pid(self(), 'BT4646Caller'),
-        Result = beamtalk_class_registry:restart_class(Builder),
-        Parent !
-            {bt4646_done, Result, beamtalk_class_registry:class_exists('BT4646Caller')},
-        receive
-            stop -> ok
-        end
-    end),
-    ?awaitMessage({bt4646_done, Result, CallerExists}),
-    ?assertEqual({error, {module_less_class_removed, Builder}}, Result),
-    ?assert(CallerExists),
-    Helper ! stop,
-    erlang:demonitor(HRef, [flush]),
-    ok = beamtalk_test_wait:dead(Helper, 5000),
-    beamtalk_class_registry:forget_class_pids(Helper, 'BT4646Caller'),
-    beamtalk_test_class_row:delete('BT4646Caller').
-
-%% BT-4794, BT-4808: a class rebuilt under the same name while the dead one is being removed
+%% BT-4794, BT-4808: a class rebuilt under the same name while the earlier one is being removed
 %% stays registered, with its own funs, method records, flags and subclass edge. The removal
 %% is held after it has claimed the row and before it drops the first thing that hangs off
 %% it; the rebuild waits for it.
@@ -2252,59 +1372,53 @@ bt4794_rebuild_during_removal_under_another_superclass_test() ->
 
 bt4794_rebuild_during_removal(Name, Super) ->
     Registrar = beamtalk_test_boot:ensure_server(beamtalk_class_registrar),
-    OldPid = bt4808_builder_class(Name, 'Object'),
+    Name = bt4808_builder_class(Name, 'Object'),
     ?assert(beamtalk_class_shadow_flags:is_set(runtime_fun, Name)),
-    %% Keep the eager monitor out of the race so this test does the removal.
-    ok = beamtalk_class_monitor:unwatch(Name),
-    MRef = monitor(process, OldPid),
-    exit(OldPid, kill),
-    bt4646_await_down(OldPid, MRef),
     Test = self(),
+    Once = counters:new(1, []),
     Mod = beamtalk_class_shadow_flags,
     ok = meck:new(Mod, [passthrough, no_link]),
-    ok = meck:expect(Mod, clear_if_owner, fun(Kind, N, Owner) ->
-        case {Kind, N, Owner} of
-            {runtime_fun, Name, OldPid} ->
+    ok = meck:expect(Mod, clear, fun(Kind, N) ->
+        case {Kind, N, counters:get(Once, 1)} of
+            {runtime_fun, Name, 0} ->
+                counters:add(Once, 1, 1),
                 Test ! {bt4794_held, self()},
                 ?awaitMessage(bt4794_go);
             _ ->
                 ok
         end,
-        meck:passthrough([Kind, N, Owner])
+        meck:passthrough([Kind, N])
     end),
     try
         _Remover = spawn_link(fun() ->
-            Test ! {bt4794_removed, beamtalk_class_registry:restart_class(Name)}
+            Test ! {bt4794_removed, beamtalk_class_registrar:remove(Name)}
         end),
         ?awaitMessage({bt4794_held, Held}),
+        ?assertNot(beamtalk_class_registry:class_exists(Name)),
         Definer = spawn_link(fun() ->
             Test ! {bt4794_rebuilt, bt4808_builder_class(Name, Super)}
         end),
         ok = beamtalk_test_wait:until(fun() -> beamtalk_test_class_row:awaits_registrar(Definer) end),
         Held ! bt4794_go,
         ?awaitMessage({bt4794_removed, Removed}),
-        ?assertEqual({error, {module_less_class_removed, Name}}, Removed),
-        ?awaitMessage({bt4794_rebuilt, NewPid}),
-        ok = beamtalk_class_monitor:unwatch(Name),
-        ?assertEqual(NewPid, beamtalk_class_registry:whereis_class(Name)),
-        ?assertEqual({ok, Name}, beamtalk_class_registry:class_name_for_pid(NewPid)),
+        ?assertEqual(ok, Removed),
+        ?awaitMessage({bt4794_rebuilt, Name}),
         ?assert(beamtalk_class_registry:class_exists(Name)),
-        bt4808_assert_dependents_intact(Name, Super, NewPid),
-        ok = gen_server:stop(NewPid)
+        bt4808_assert_dependents_intact(Name, Super),
+        beamtalk_test_class:stop(Name)
     after
         meck:unload(Mod),
         beamtalk_test_boot:stop_server(Registrar)
     end.
 
-bt4808_assert_dependents_intact(Name, Super, NewPid) ->
-    ?assertEqual({ok, NewPid}, beamtalk_class_metadata:lookup_owner(Name)),
+bt4808_assert_dependents_intact(Name, Super) ->
     ?assert(beamtalk_class_metadata:has_runtime_class_methods(Name)),
     ?assertMatch({ok, _}, beamtalk_class_metadata:lookup_class_method_fun(Name, make)),
     ?assertMatch({ok, _}, beamtalk_class_metadata:lookup_method_record(Name, instance, ping)),
     ?assertMatch({ok, _}, beamtalk_class_metadata:lookup_method_record(Name, class, make)),
     ?assert(beamtalk_class_shadow_flags:is_set(runtime_fun, Name)),
     ?assertEqual([Name], [N || N <- beamtalk_class_metadata:match_subclasses(Super), N =:= Name]),
-    %% The superclass the rebuild left has no edge from the dead class.
+    %% The superclass the rebuild left has no edge from the removed class.
     case Super of
         'Object' ->
             ok;
@@ -2312,113 +1426,49 @@ bt4808_assert_dependents_intact(Name, Super, NewPid) ->
             ?assertNot(lists:member(Name, beamtalk_class_metadata:match_subclasses('Object')))
     end.
 
-%% A class that dies and is rebuilt before the removal runs (the claim is lost)
-%% has the dead owner's leftovers restamped or replaced, never deleted.
-bt4808_claim_lost_leaves_rebuilt_dependents_test() ->
-    Name = 'BT4808ClaimLost',
-    OldPid = bt4808_builder_class(Name, 'Object'),
-    ok = beamtalk_class_monitor:unwatch(Name),
-    MRef = monitor(process, OldPid),
-    exit(OldPid, kill),
-    bt4646_await_down(OldPid, MRef),
-    NewPid = bt4808_builder_class(Name, 'Object'),
-    ok = beamtalk_class_monitor:unwatch(Name),
-    ?assertNot(beamtalk_class_metadata:delete_if_owner(Name, OldPid)),
-    bt4808_assert_dependents_intact(Name, 'Object', NewPid),
-    %% One edge, not one per owner.
-    ?assertEqual(
-        1, length([N || N <- beamtalk_class_metadata:match_subclasses('Object'), N =:= Name])
-    ),
-    ok = gen_server:stop(NewPid).
-
-%% The flag step compares and erases under the tag lock `set/3` takes. Hold it,
-%% queue the dead owner's clear behind it, and let the rebuild's raise land
-%% (as `set/3` does, under the lock) before the clear gets its turn: the clear
-%% must re-read under the lock and keep the rebuilt class's flag.
-bt4808_flag_clear_rechecks_under_the_tag_lock_test() ->
-    Name = 'BT4808FlagRace',
-    Tag = beamtalk_class_registry:class_object_tag(Name),
-    Dead = spawn(fun() -> ok end),
-    beamtalk_test_wait:dead(Dead),
-    Live = spawn(fun() ->
-        receive
-            stop -> ok
-        end
-    end),
-    Key = {beamtalk_class_shadow, runtime_fun, Name},
-    persistent_term:put(Key, Dead),
-    Test = self(),
-    try
-        beamtalk_class_shadow_flags:with_tag_lock(Tag, fun() ->
-            Clearer = spawn_link(fun() ->
-                ok = beamtalk_class_shadow_flags:clear_if_owner(runtime_fun, Name, Dead),
-                Test ! bt4808_cleared
-            end),
-            %% The clearer saw its owner in the flag and now waits for the lock.
-            beamtalk_test_wait:until(fun() ->
-                lists:member(
-                    Clearer,
-                    beamtalk_fifo_lock:queue({beamtalk_class_shadow_flags, direct_flag, Tag})
-                )
-            end),
-            persistent_term:put(Key, Live)
-        end),
-        ?awaitMessage(bt4808_cleared),
-        ?assertEqual(Live, persistent_term:get(Key, false)),
-        %% And the dead owner's own flag is erased.
-        persistent_term:put(Key, Dead),
-        ok = beamtalk_class_shadow_flags:clear_if_owner(runtime_fun, Name, Dead),
-        ?assertNot(beamtalk_class_shadow_flags:is_set(runtime_fun, Name))
-    after
-        persistent_term:erase(Key),
-        Live ! stop
-    end.
-
-%% A rebuild that wins the claim race drops the dead owner's funs and method
-%% records it does not redefine (a later removal only matches its own).
-bt4808_rebuild_drops_dead_owners_leftover_entries_test() ->
+%% A definition over a class that is there drops the funs and method records it does not define.
+bt4808_define_drops_the_leftover_entries_test() ->
     Name = 'BT4808Orphans',
-    Dead = spawn(fun() ->
-        ok = beamtalk_test_class_row:insert(Name, undefined, [], 'Object', false),
-        beamtalk_class_metadata:put_class_method_fun(Name, gone, #{
-            block => fun() -> ok end, arity => 0
-        }),
-        beamtalk_test_class_row:put_facts(Name, #{
-            method_records => #{
-                instance => #{},
-                class => #{gone => #{info => #{}, source => <<>>, signature => none, doc => none}}
-            }
-        })
-    end),
-    beamtalk_test_wait:dead(Dead),
+    ok = beamtalk_test_class_row:insert(Name, undefined, [], 'Object', false),
+    ok = beamtalk_class_metadata:put_class_method_fun(Name, gone, #{
+        block => fun() -> ok end, arity => 0
+    }),
+    beamtalk_test_class_row:put_facts(Name, #{
+        method_records => #{
+            instance => #{},
+            class => #{gone => #{info => #{}, source => <<>>, signature => none, doc => none}}
+        }
+    }),
     ?assertMatch({ok, _}, beamtalk_class_metadata:lookup_method_record(Name, class, gone)),
     ok = beamtalk_test_class_row:insert(Name, undefined, [], 'Object', false),
-    ?assertEqual([], ets:match_object(beamtalk_class_method_funs, {{Name, '_'}, '_', '_'})),
+    ?assertEqual(error, beamtalk_class_metadata:lookup_class_method_fun(Name, gone)),
     ?assertEqual(not_found, beamtalk_class_metadata:lookup_method_record(Name, class, gone)),
-    true = beamtalk_class_metadata:delete_if_owner(Name, self()).
+    true = beamtalk_class_metadata:delete(Name).
 
-%% A class tearing itself down whose row is already gone still drops what it
-%% stamped (funs, records, flags, edge); a row naming another owner is left.
-bt4808_delete_if_owner_without_row_drops_own_dependents_test() ->
+%% What a writer that was killed right after it dropped the row left is found, and a second
+%% removal drops it (funs, records, flags, edge).
+bt4808_delete_without_a_row_drops_the_dependents_test() ->
     Name = 'BT4808NoRow',
-    Pid = bt4808_builder_class(Name, 'Object'),
-    ok = beamtalk_class_monitor:unwatch(Name),
+    Name = bt4808_builder_class(Name, 'Object'),
+    ?assertNot(lists:member(Name, beamtalk_class_metadata:unfinished())),
     %% White-box on purpose: removes the class row directly to reach the "row already gone" teardown path.
     true = ets:delete(beamtalk_class_metadata, Name),
-    ?assertNot(beamtalk_class_metadata:delete_if_owner(Name, Pid)),
-    ?assertEqual([], ets:match_object(beamtalk_class_method_funs, {{Name, '_'}, '_', '_'})),
+    ?assert(lists:member(Name, beamtalk_class_metadata:unfinished())),
+    ?assertNot(beamtalk_class_metadata:delete(Name)),
+    ?assertNot(lists:member(Name, beamtalk_class_metadata:unfinished())),
+    ?assertEqual(error, beamtalk_class_metadata:lookup_class_method_fun(Name, make)),
+    ?assertEqual(not_found, beamtalk_class_metadata:lookup_method_record(Name, instance, ping)),
     ?assertNot(beamtalk_class_shadow_flags:is_set(runtime_fun, Name)),
-    ?assertNot(lists:member(Name, beamtalk_class_metadata:match_subclasses('Object'))),
-    gen_server:stop(Pid).
+    ?assertNot(lists:member(Name, beamtalk_class_metadata:match_subclasses('Object'))).
 
 %% A rename copies the process-bound selector list (and the rest) from the old name. A class
 %% defined under the old name while the rename runs must not supply them. The rename is held
-%% at `publish_class`, just after it released the old name; the define waits for it.
+%% at `publish_class`; the define waits for it.
 bt4808_rename_copies_its_own_facts_not_a_same_name_class_test() ->
     Old = 'BT4808RenameOld',
     New = 'BT4808RenameNew',
-    Pid = bt4808_builder_class(Old, 'Object'),
-    ok = beamtalk_class_monitor:unwatch(Old),
+    Registrar = beamtalk_test_boot:ensure_server(beamtalk_class_registrar),
+    Old = bt4808_builder_class(Old, 'Object'),
     ok = beamtalk_test_class_row:put_facts(Old, #{process_bound_selectors => [ping]}),
     Test = self(),
     ok = meck:new(beamtalk_class_publish, [passthrough, no_link]),
@@ -2433,7 +1483,7 @@ bt4808_rename_copies_its_own_facts_not_a_same_name_class_test() ->
         meck:passthrough([Mode, View, Meta, Explicit, Xref])
     end),
     try
-        Renamer = spawn_link(fun() ->
+        _Renamer = spawn_link(fun() ->
             Test ! {bt4808_renamed, beamtalk_object_class:rename(Old, New)}
         end),
         Parked =
@@ -2441,27 +1491,22 @@ bt4808_rename_copies_its_own_facts_not_a_same_name_class_test() ->
                 ?awaitMessage({bt4808_parked, P}),
                 P
             end,
-        %% The old name is free now: a define of it waits for the rename.
         Definer = spawn_link(fun() ->
             Test ! {bt4808_defined, bt4808_builder_class(Old, 'Object')}
         end),
         ok = beamtalk_test_wait:until(fun() -> beamtalk_test_class_row:awaits_registrar(Definer) end),
-        ?assert(is_process_alive(Definer)),
         Parked ! bt4808_go,
         ?awaitMessage({bt4808_renamed, Result}),
-        ?assertEqual({ok, Pid}, Result),
-        ?awaitMessage({bt4808_defined, Interloper}),
-        ok = beamtalk_class_monitor:unwatch(Old),
+        ?assertEqual({ok, New}, Result),
+        ?awaitMessage({bt4808_defined, Old}),
         ok = beamtalk_test_class_row:put_facts(Old, #{process_bound_selectors => [make]}),
         ?assertEqual({ok, [ping]}, beamtalk_class_metadata:lookup_process_bound_selectors(New)),
-        %% And the same-name class keeps its own row and fact.
-        ?assertEqual({ok, Interloper}, beamtalk_class_metadata:lookup_owner(Old)),
+        %% And the same-name class keeps its own fact.
         ?assertEqual({ok, [make]}, beamtalk_class_metadata:lookup_process_bound_selectors(Old)),
-        _ = Renamer,
-        ok = gen_server:stop(Interloper),
-        ok = gen_server:stop(Pid)
+        lists:foreach(fun beamtalk_test_class:stop/1, [Old, New])
     after
-        meck:unload(beamtalk_class_publish)
+        meck:unload(beamtalk_class_publish),
+        beamtalk_test_boot:stop_server(Registrar)
     end.
 
 %% BT-6486: a rename moves on the records that lead to the old name, and only those: a record
@@ -2472,32 +1517,27 @@ bt6486_a_rename_moves_only_the_records_that_led_to_it_test() ->
     New = 'BT6486RenameNew',
     Other = 'BT6486RenameOther',
     Earlier = 'BT6486RenameEarlier',
-    Pid = bt4808_builder_class(Earlier, 'Object'),
-    OtherPid = bt4808_builder_class(Other, 'Object'),
-    {ok, Pid} = beamtalk_object_class:rename(Earlier, Old),
-    ?assertEqual({ok, Pid}, beamtalk_object_class:rename(Old, New)),
+    Earlier = bt4808_builder_class(Earlier, 'Object'),
+    Other = bt4808_builder_class(Other, 'Object'),
+    {ok, Old} = beamtalk_object_class:rename(Earlier, Old),
+    ?assertEqual({ok, New}, beamtalk_object_class:rename(Old, New)),
     ?assertEqual({ok, New}, beamtalk_class_registry:current_name(Earlier)),
-    ?assertEqual({ok, OtherPid}, beamtalk_object_class:rename(Other, Old)),
+    ?assertEqual({ok, Old}, beamtalk_object_class:rename(Other, Old)),
     ?assertEqual({ok, Old}, beamtalk_class_registry:current_name(Other)),
     ?assertEqual({ok, New}, beamtalk_class_registry:current_name(Earlier)),
-    EarlierPid = bt4808_builder_class(Earlier, 'Object'),
+    Earlier = bt4808_builder_class(Earlier, 'Object'),
     ?assertEqual({ok, Earlier}, beamtalk_class_registry:current_name(Earlier)),
-    ok = gen_server:stop(EarlierPid),
+    ok = beamtalk_test_class:stop(Earlier),
     ?assertEqual(not_found, beamtalk_class_registry:current_name(Earlier)),
-    ok = gen_server:stop(OtherPid),
-    ok = gen_server:stop(Pid).
+    lists:foreach(fun beamtalk_test_class:stop/1, [Old, New]).
 
-%% BT-6492: an `update_class/2` of the class a rename is moving. The rename `Old -> New` is
-%% parked at `publish_class`, after it released `Old` and before it holds `New`: the class
-%% is alive with no registered name. The update waits for the rename (it is parked on the
-%% rename's mark, `beamtalk_class_removal:await_mark/3`) and
-%% answers as if it ran after: the class is not at `Old` any more, `class_not_found`, and
-%% not `class_unavailable ... unregistered_alive`.
+%% BT-6492: an `update_class/2` of the class a rename is moving waits for the rename, which is
+%% held at `publish_class`, and answers as if it ran after: there is no class `Old` any more.
 bt6492_update_class_waits_for_rename_test() ->
     Old = 'BT6492RenameOld',
     New = 'BT6492RenameNew',
-    Pid = bt4808_builder_class(Old, 'Object'),
-    ok = beamtalk_class_monitor:unwatch(Old),
+    Registrar = beamtalk_test_boot:ensure_server(beamtalk_class_registrar),
+    Old = bt4808_builder_class(Old, 'Object'),
     Test = self(),
     ok = meck:new(beamtalk_class_publish, [passthrough, no_link]),
     ok = meck:expect(beamtalk_class_publish, publish_class, fun(Mode, View, Meta, Explicit, Xref) ->
@@ -2518,91 +1558,30 @@ bt6492_update_class_waits_for_rename_test() ->
         Updater = spawn_link(fun() ->
             Test ! {bt6492_updated, beamtalk_object_class:update_class(Old, #{name => Old})}
         end),
-        %% The update has met the window and is waiting for it to close.
-        ok = beamtalk_test_wait:until(fun() ->
-            erlang:process_info(Updater, current_function) =:=
-                {current_function, {beamtalk_class_removal, wait_for_mark, 4}}
-        end),
+        ok = beamtalk_test_wait:until(fun() -> beamtalk_test_class_row:awaits_registrar(Updater) end),
         Parked ! bt6492_go,
         ?awaitMessage({bt6492_renamed, Renamed}),
-        ?assertEqual({ok, Pid}, Renamed),
+        ?assertEqual({ok, New}, Renamed),
         ?awaitMessage({bt6492_updated, Updated}),
         ?assertEqual({error, {class_not_found, Old}}, Updated),
-        ok = gen_server:stop(Pid)
+        beamtalk_test_class:stop(New)
     after
-        meck:unload(beamtalk_class_publish)
-    end.
-
-%% BT-6501: a look-up of the process (`recover_class/1`, `ensure_class/1`) of the class a rename is moving. The rename `Old -> New` is parked at
-%% `publish_class`, after it released `Old` and before it holds `New`. Each reader waits for the
-%% rename and answers as if it ran after: `Old` is not a class any more (`undefined`,
-%% `not_registered`), never `unregistered_alive` and never a raise of `class_unavailable`.
-bt6501_readers_wait_for_rename_test() ->
-    Old = 'BT6501RenameOld',
-    New = 'BT6501RenameNew',
-    Pid = bt4808_builder_class(Old, 'Object'),
-    ok = beamtalk_class_monitor:unwatch(Old),
-    Test = self(),
-    ok = meck:new(beamtalk_class_publish, [passthrough, no_link]),
-    ok = meck:expect(beamtalk_class_publish, publish_class, fun(Mode, View, Meta, Explicit, Xref) ->
-        case maps:get(name, View) =:= New of
-            true ->
-                Test ! {bt6501_parked, self()},
-                ?awaitMessage(bt6501_go);
-            false ->
-                ok
-        end,
-        meck:passthrough([Mode, View, Meta, Explicit, Xref])
-    end),
-    try
-        _Renamer = spawn_link(fun() ->
-            Test ! {bt6501_renamed, beamtalk_object_class:rename(Old, New)}
-        end),
-        ?awaitMessage({bt6501_parked, Parked}),
-        Readers = [
-            {recover, fun() -> beamtalk_class_registry:recover_class(Old) end},
-            {ensure_class, fun() -> beamtalk_class_registry:ensure_class(Old) end}
-        ],
-        Spawned = [
-            {Tag, spawn_link(fun() -> Test ! {bt6501_read, Tag, Read()} end)}
-         || {Tag, Read} <- Readers
-        ],
-        %% Every reader has met the window and is waiting for it to close.
-        ok = beamtalk_test_wait:until(fun() ->
-            lists:all(
-                fun({_Tag, Reader}) ->
-                    erlang:process_info(Reader, current_function) =:=
-                        {current_function, {beamtalk_class_removal, wait_for_mark, 4}}
-                end,
-                Spawned
-            )
-        end),
-        Parked ! bt6501_go,
-        ?awaitMessage({bt6501_renamed, Renamed}),
-        ?assertEqual({ok, Pid}, Renamed),
-        ?awaitMessage({bt6501_read, recover, Recovered}),
-        ?assertEqual({error, not_registered}, Recovered),
-        ?awaitMessage({bt6501_read, ensure_class, Ensured}),
-        ?assertEqual(undefined, Ensured),
-        ?assertEqual({ok, New}, beamtalk_class_registry:current_name(Old)),
-        ok = gen_server:stop(Pid)
-    after
-        meck:unload(beamtalk_class_publish)
+        meck:unload(beamtalk_class_publish),
+        beamtalk_test_boot:stop_server(Registrar)
     end.
 
 %% BT-6501: a rename clears only its own mark. A class that took the old name while the rename
 %% was finishing, and began a rename of its own, keeps the mark it wrote.
 bt6501_clear_renaming_keeps_another_marks_test() ->
     Name = 'BT6501MarkOwner',
-    beamtalk_class_registry:ensure_pid_table(),
     First = spawn_link(fun() -> ?awaitMessage(bt6501_stop) end),
     Second = spawn_link(fun() -> ?awaitMessage(bt6501_stop) end),
     try
-        ok = beamtalk_class_registry:mark_renaming(Name, First),
-        ok = beamtalk_class_registry:mark_renaming(Name, Second),
+        ok = beamtalk_class_registry:mark_renaming(Name, 'BT6501MarkNew', First),
+        ok = beamtalk_class_registry:mark_renaming(Name, 'BT6501MarkNew', Second),
         ok = beamtalk_class_registry:clear_renaming(Name, First),
         %% White-box: the mark is the registry's own table row; there is no reader of its owner.
-        ?assertEqual([{Name, Second}], ets:lookup(beamtalk_class_renaming, Name)),
+        ?assertEqual([{Name, 'BT6501MarkNew', Second}], ets:lookup(beamtalk_class_renaming, Name)),
         ok = beamtalk_class_registry:clear_renaming(Name, Second),
         %% White-box: as above.
         ?assertEqual([], ets:lookup(beamtalk_class_renaming, Name))
@@ -2620,8 +1599,7 @@ bt6501_reflection_readers_do_not_wait_for_rename_test() ->
     New = 'BT6501ReflectNew',
     beamtalk_class_registry:ensure_pg_started(),
     beamtalk_class_metadata:new(),
-    beamtalk_class_registry:ensure_pid_table(),
-    {ok, Pid} = beamtalk_class_builder:register(#{
+    {ok, Old} = beamtalk_class_builder:register(#{
         className => Old,
         superclassRef => 'Object',
         fieldSpecs => #{},
@@ -2629,7 +1607,6 @@ bt6501_reflection_readers_do_not_wait_for_rename_test() ->
         classMethods => #{},
         classDoc => <<"Reflect doc">>
     }),
-    ok = beamtalk_class_monitor:unwatch(Old),
     Self = beamtalk_class_object:new(Old),
     Before = {
         beamtalk_behaviour_intrinsics:classDoc(Self),
@@ -2670,78 +1647,32 @@ bt6501_reflection_readers_do_not_wait_for_rename_test() ->
         ?assertEqual(Before, During),
         Parked ! bt6501_reflect_go,
         ?awaitMessage({bt6501_reflect_renamed, Renamed}),
-        ?assertEqual({ok, Pid}, Renamed),
-        ok = gen_server:stop(Pid)
+        ?assertEqual({ok, New}, Renamed),
+        beamtalk_test_class:stop(New)
     after
         meck:unload(beamtalk_class_publish)
-    end.
-
-%% BT-6494: a class killed between `rename/2`'s look-up and its call. The call finds a dead
-%% pid (`noproc`); the rename resolves again and the class, which has no module to restart
-%% from, is gone (`update_class/2`'s documented answer for that case). The caller gets an
-%% answer, never an exit.
-bt6494_rename_of_killed_class_answers_gone_test() ->
-    Old = 'BT6494RenameOld',
-    New = 'BT6494RenameNew',
-    Pid = bt4808_builder_class(Old, 'Object'),
-    ok = beamtalk_class_monitor:unwatch(Old),
-    Killed = counters:new(1, []),
-    ok = meck:new(beamtalk_class_registry, [passthrough, no_link]),
-    ok = meck:expect(beamtalk_class_registry, recover_class, fun(Name) ->
-        Answer = meck:passthrough([Name]),
-        case Name =:= Old andalso counters:get(Killed, 1) =:= 0 of
-            true ->
-                counters:add(Killed, 1, 1),
-                Ref = erlang:monitor(process, Pid),
-                exit(Pid, kill),
-                ?awaitMessage({'DOWN', Ref, process, Pid, _});
-            false ->
-                ok
-        end,
-        Answer
-    end),
-    try
-        ?assertEqual(
-            {error, {class_unavailable, Old, {module_less_class_removed, Old}}},
-            beamtalk_object_class:rename(Old, New)
-        ),
-        ?assertEqual(1, counters:get(Killed, 1))
-    after
-        meck:unload(beamtalk_class_registry)
     end.
 
 bt4808_builder_class(Name, Super) ->
     beamtalk_class_registry:ensure_pg_started(),
     beamtalk_class_metadata:new(),
-    beamtalk_class_registry:ensure_pid_table(),
     InstFun = fun(Self, _Args, State) -> {reply, inst_ok, State, Self} end,
     ClassFun = fun(_ClassSelf) -> class_ok end,
-    {ok, Pid} = beamtalk_class_builder:register(#{
+    {ok, Name} = beamtalk_class_builder:register(#{
         className => Name,
         superclassRef => Super,
         fieldSpecs => #{},
         methodSpecs => #{ping => InstFun},
         classMethods => #{make => ClassFun}
     }),
-    Pid.
+    Name.
 
-bt4794_delete_if_owner_only_deletes_matching_owner_test() ->
-    Name = 'BT4794DeleteIfOwner',
-    Other = spawn(fun() ->
-        receive
-            stop -> ok
-        end
-    end),
+delete_answers_whether_there_was_a_row_test() ->
+    Name = 'BT4794Delete',
     ok = beamtalk_test_class_row:insert(Name, undefined, [], 'Object', false),
-    {ok, Owner} = beamtalk_class_metadata:lookup_owner(Name),
-    ?assertEqual(self(), Owner),
-    ?assertNot(beamtalk_class_metadata:delete_if_owner(Name, Other)),
-    ?assertMatch({ok, _}, beamtalk_class_metadata:lookup_owner(Name)),
-    ?assert(beamtalk_class_metadata:delete_if_owner(Name, Owner)),
-    ?assertEqual(not_found, beamtalk_class_metadata:lookup_owner(Name)),
-    %% Idempotent once the row is gone.
-    ?assertNot(beamtalk_class_metadata:delete_if_owner(Name, Owner)),
-    Other ! stop.
+    ?assert(beamtalk_class_metadata:delete(Name)),
+    ?assertNot(beamtalk_class_registry:class_exists(Name)),
+    ?assertNot(beamtalk_class_metadata:delete(Name)).
 
 %%% ============================================================================
 %%% BT-4758: memoised class_object_tag/1 and change-only snapshot writes
@@ -2776,7 +1707,7 @@ snapshot_rows_removed_test() ->
     ?assertEqual(undefined, ets:info(beamtalk_class_state_snapshot)).
 
 %% BT-6544: a rename of a superclass carries its subclasses and its `uses:` list. Before the
-%% fix the subclass's row and process still named the old superclass, so `direct_subclasses/1`,
+%% fix the subclass's row still named the old superclass, so `direct_subclasses/1`,
 %% `all_subclasses/1` and `inherits_from/2` of the new name answered nothing, an inherited
 %% send to the subclass was not understood, and the `uses:` list stayed under the old name.
 bt6544_rename_carries_subclasses_and_uses_test() ->
@@ -2786,19 +1717,19 @@ bt6544_rename_carries_subclasses_and_uses_test() ->
     SubSub = 'BT6544RenameSubSub',
     Proto = 'BT6544RenameProto',
     ok = beamtalk_protocol_registry:init(),
-    Pid = bt6544_class(Old, 'Object', #{ping => fun(_Self) -> pong end}),
-    SubPid = bt6544_class(Sub, Old, #{}),
-    SubSubPid = bt6544_class(SubSub, Sub, #{}),
+    Old = bt6544_class(Old, 'Object', #{ping => fun(_Self) -> pong end}),
+    Sub = bt6544_class(Sub, Old, #{}),
+    SubSub = bt6544_class(SubSub, Sub, #{}),
     ok = beamtalk_protocol_registry:register_uses(Old, [Proto]),
     try
-        ?assertEqual({ok, Pid}, beamtalk_object_class:rename(Old, New)),
+        ?assertEqual({ok, New}, beamtalk_object_class:rename(Old, New)),
         ?assertEqual({ok, New}, beamtalk_class_metadata:lookup_superclass(Sub)),
         ?assertEqual([Sub], beamtalk_class_registry:direct_subclasses(New)),
         ?assertEqual([Sub, SubSub], beamtalk_class_registry:all_subclasses(New)),
         ?assertEqual([], beamtalk_class_registry:direct_subclasses(Old)),
         ?assert(beamtalk_class_registry:inherits_from(Sub, New)),
         ?assert(beamtalk_class_registry:inherits_from(SubSub, New)),
-        ?assertEqual(New, beamtalk_object_class:superclass(SubPid)),
+        ?assertEqual(New, beamtalk_object_class:superclass(Sub)),
         %% `ping` is defined only on the renamed class.
         ?assertMatch(
             {reply, pong, _}, beamtalk_dispatch:lookup(ping, [], bt6544_self, #{}, SubSub)
@@ -2806,29 +1737,25 @@ bt6544_rename_carries_subclasses_and_uses_test() ->
         ?assertEqual([Proto], beamtalk_protocol_registry:used_protocols(New)),
         ?assertEqual([], beamtalk_protocol_registry:used_protocols(Old)),
         ?assertEqual([New], beamtalk_protocol_registry:users_of(Proto)),
-        %% The subclass's own process follows too: a later republish of its row (an update
-        %% that names no superclass keeps the process's) does not bring the old name back.
-        %% The sync makes the renamer's cast handled before the update is sent.
-        ok = beamtalk_test_wait:sync(SubPid),
+        %% An update of the subclass that names no superclass does not bring the old name back.
         ?assertMatch({ok, _}, beamtalk_object_class:update_class(Sub, #{instance_methods => #{}})),
         ?assertEqual({ok, New}, beamtalk_class_metadata:lookup_superclass(Sub)),
         ?assertEqual([Sub], beamtalk_class_registry:direct_subclasses(New))
     after
         ok = beamtalk_protocol_registry:unregister_uses(New),
         ok = beamtalk_protocol_registry:unregister_uses(Old),
-        lists:foreach(fun beamtalk_test_proc:stop/1, [SubSubPid, SubPid, Pid])
+        lists:foreach(fun beamtalk_test_class:stop/1, [SubSub, Sub, New])
     end.
 
-%% An unwatched ClassBuilder class under `Super` with the value-shaped methods `Methods`.
+%% A ClassBuilder class under `Super` with the value-shaped methods `Methods`.
 bt6544_class(Name, Super, Methods) ->
-    {ok, Pid} = beamtalk_class_builder:register(#{
+    {ok, Name} = beamtalk_class_builder:register(#{
         className => Name,
         superclassRef => Super,
         fieldSpecs => #{},
         methodSpecs => Methods
     }),
-    ok = beamtalk_class_monitor:unwatch(Name),
-    Pid.
+    Name.
 
 %% BT-6544, BT-6558, BT-6561: a subclass that is defined while its superclass is being renamed,
 %% and names the superclass as it was, is the renamed class's subclass, and stays it when an
@@ -2863,7 +1790,7 @@ subclass_defined_inside_a_rename(Prefix, Define) ->
      || Suffix <- ["Old", "New", "Sub"]
     ],
     Registrar = beamtalk_test_boot:ensure_server(beamtalk_class_registrar),
-    Pid = bt6544_class(Old, 'Object', #{ping => fun(_Self) -> pong end}),
+    Old = bt6544_class(Old, 'Object', #{ping => fun(_Self) -> pong end}),
     Test = self(),
     ok = meck:new(beamtalk_class_publish, [passthrough, no_link]),
     ok = meck:expect(beamtalk_class_publish, publish_class, fun(Mode, View, Meta, Explicit, Xref) ->
@@ -2876,7 +1803,7 @@ subclass_defined_inside_a_rename(Prefix, Define) ->
         end,
         meck:passthrough([Mode, View, Meta, Explicit, Xref])
     end),
-    SubPid =
+    Sub =
         try
             _Renamer = spawn_link(fun() ->
                 Test ! {bt6544_renamed, beamtalk_object_class:rename(Old, New)}
@@ -2889,23 +1816,22 @@ subclass_defined_inside_a_rename(Prefix, Define) ->
             end),
             Parked ! bt6544_go,
             ?awaitMessage({bt6544_renamed, Renamed}),
-            ?assertEqual({ok, Pid}, Renamed),
+            ?assertEqual({ok, New}, Renamed),
             ?awaitMessage({bt6544_defined, {ok, Defined}}),
             Defined
         after
             meck:unload(beamtalk_class_publish)
         end,
-    ok = beamtalk_class_monitor:unwatch(Sub),
-    Unrelated = bt6544_class(Old, 'Object', #{}),
+    Old = bt6544_class(Old, 'Object', #{}),
     try
         ?assertEqual({ok, New}, beamtalk_class_metadata:lookup_superclass(Sub)),
-        ?assertEqual(New, beamtalk_object_class:superclass(SubPid)),
+        ?assertEqual(New, beamtalk_object_class:superclass(Sub)),
         ?assertEqual([Sub], beamtalk_class_registry:direct_subclasses(New)),
         ?assertEqual([], beamtalk_class_registry:direct_subclasses(Old)),
         %% `ping` is defined only on the renamed class.
         ?assertMatch({reply, pong, _}, beamtalk_dispatch:lookup(ping, [], bt6544_self, #{}, Sub))
     after
-        lists:foreach(fun beamtalk_test_proc:stop/1, [SubPid, Unrelated, Pid]),
+        lists:foreach(fun beamtalk_test_class:stop/1, [Sub, Old, New]),
         beamtalk_test_boot:stop_server(Registrar)
     end.
 

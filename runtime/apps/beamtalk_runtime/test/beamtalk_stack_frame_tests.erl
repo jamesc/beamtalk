@@ -107,6 +107,17 @@ dispatch_class_test_() ->
 dispatch_method_test() ->
     ?assertEqual('+', beamtalk_stack_frame:dispatch('method', [], make_test_frame())).
 
+%% BT-7056: an actor's method answers its selector, not the function's name.
+dispatch_method_of_an_actor_test() ->
+    Method = fun(ClassName, Function) ->
+        Frame = (make_test_frame())#{class_name => ClassName, function => Function},
+        beamtalk_stack_frame:dispatch('method', [], Frame)
+    end,
+    ?assertEqual('at:put:', Method('Counter', '__method_at:put:')),
+    ?assertEqual(increment, Method('Counter', '__sealed_increment')),
+    ?assertEqual(dispatch, Method('Counter', dispatch)),
+    ?assertEqual('__method_x', Method(nil, '__method_x')).
+
 dispatch_receiver_class_test() ->
     ?assertEqual('Integer', beamtalk_stack_frame:dispatch('receiverClass', [], make_test_frame())).
 
@@ -282,7 +293,7 @@ module_to_class_resolves_acronym_class_via_registry_test_() ->
         end,
         fun(Class) ->
             (try
-                beamtalk_test_class:stop_graceful(Class)
+                beamtalk_test_class:stop(Class)
             catch
                 _:_ -> ok
             end)
@@ -339,7 +350,7 @@ frame_table_test_() ->
         fun({Mods, Pids}) ->
             _ = Pids,
             [
-                beamtalk_test_class:stop_graceful(N)
+                beamtalk_test_class:stop(N)
              || N <- ['Bt4815Solo', 'Bt4815Dupe', 'Bt4815Nest']
             ],
             [unload_module(M) || M <- Mods]
@@ -454,7 +465,7 @@ frame_table_test_() ->
                         code:delete(?OLD_B),
                         ?assertEqual(<<"Bt4815Old>>go">>, render({?OLD_A, go, 1, []}))
                     after
-                        beamtalk_test_class:stop_graceful('Bt4815Old'),
+                        beamtalk_test_class:stop('Bt4815Old'),
                         unload_module(?OLD_A),
                         unload_module(?OLD_B)
                     end
@@ -478,7 +489,7 @@ frame_table_test_() ->
                             load_empty_module(?LATE_B),
                             ?assertEqual(<<"bt5989a@Bt5989Late>>go">>, render(Frame))
                         after
-                            beamtalk_test_class:stop_graceful('Bt5989Late'),
+                            beamtalk_test_class:stop('Bt5989Late'),
                             unload_module(?LATE_A),
                             unload_module(?LATE_B)
                         end
@@ -499,7 +510,7 @@ frame_table_test_() ->
                         load_empty_module(?LATE_B),
                         ?assertEqual(<<"bt5989a@Bt5989Late>>go">>, render(Frame))
                     after
-                        beamtalk_test_class:stop_graceful('Bt5989Late'),
+                        beamtalk_test_class:stop('Bt5989Late'),
                         unload_module(?LATE_A),
                         unload_module(?LATE_B)
                     end
@@ -913,11 +924,11 @@ format_frame_raw_matches_shared_fixture_test() ->
 %%% ===================================================================
 %%% Actor selector lookup (BT-4817, ADR 0139 amendment decision 1)
 %%%
-%%% An actor's methods are clauses of one `dispatch/4`, so the renderer names
-%%% the method from `__beamtalk_method_lines/0`, the sorted tuple of
-%%% `{StartLine, Selector}` the compiler emits. The fixture module below has
-%%% the exact shape the generator emits (pinned on the Rust side by the actor
-%%% codegen snapshots): methods `tick:` at line 14 and `reset` at 20 in
+%%% An actor's method is a function of its own (BT-7056). In a module compiled
+%%% before that, the methods are clauses of one `dispatch/4`, so the renderer
+%%% names the method from `__beamtalk_method_lines/0`, a sorted tuple of
+%%% `{StartLine, Selector}`. The fixture module below has the exact shape those
+%%% modules have: methods `tick:` at line 14 and `reset` at 20 in
 %%% `counter.bt`, and two methods flattened in from `greetable.bt`.
 %%% ===================================================================
 
@@ -940,13 +951,32 @@ actor_selector_test_() ->
             register_class('Legacy4817', ?NO_TABLE_MOD)
         end,
         fun(_) ->
-            beamtalk_test_class:stop_graceful('Ticker4817'),
-            beamtalk_test_class:stop_graceful('Legacy4817'),
+            beamtalk_test_class:stop('Ticker4817'),
+            beamtalk_test_class:stop('Legacy4817'),
             unload_module(?ACTOR_MOD),
             unload_module(?NO_TABLE_MOD)
         end,
         fun(_) ->
             [
+                {"a method with its own function", fun() ->
+                    [
+                        ?assertEqual(Shown, render(Frame))
+                     || {Shown, Frame} <- [
+                            {<<"Ticker4817>>tick: (counter.bt:17)">>,
+                                {?ACTOR_MOD, '__method_tick:', 3, loc(17)}},
+                            {<<"Ticker4817>>tick: (counter.bt:17)">>,
+                                {?ACTOR_MOD, '__sealed_tick:', 3, loc(17)}},
+                            {<<"[] in Ticker4817>>tick: (counter.bt:17)">>,
+                                {?ACTOR_MOD, '-__method_tick:/3-fun-0-', 1, loc(17)}},
+                            {<<"Ticker4817>>at:put: (counter.bt:2)">>,
+                                {?ACTOR_MOD, '__method_at:put:', 4, loc(2)}}
+                        ]
+                    ],
+                    ?assertEqual(
+                        <<"Ticker4817>>reset">>,
+                        beamtalk_stack_frame:render_mfa({?ACTOR_MOD, '__method_reset', 2})
+                    )
+                end},
                 {"first method", fun() ->
                     ?assertEqual(
                         <<"Ticker4817>>increment (counter.bt:3)">>,

@@ -184,13 +184,6 @@ revert_e2e_test_() ->
             fun undoing_a_set_with_a_saved_entry_undoes_nothing/1,
             fun undoing_a_set_twice_has_nothing_left_to_undo/1,
             fun undoing_a_set_takes_a_list_of_change_entries/1,
-            %% BT-5942: an edit issued from inside a class process.
-            fun class_process_removing_its_own_class_fails_at_once/1,
-            fun class_process_removing_another_class_completes/1,
-            fun class_process_renaming_its_own_class_fails_at_once/1,
-            fun class_process_renaming_its_own_selector_fails_at_once/1,
-            fun class_process_saving_its_own_method_fails_at_once/1,
-            fun class_process_registering_over_its_own_class_fails_at_once/1,
             fun remove_method_default_still_refuses_stdlib/1,
             fun remove_method_allow_stdlib_removes_from_a_stdlib_class/1,
             fun remove_method_unknown_policy_fails_closed/1,
@@ -205,7 +198,6 @@ revert_e2e_test_() ->
             %% resolution required fix.
             fun remove_selector_instance_side_logs_remove_method_changelog_entry/1,
             fun remove_selector_class_side_logs_remove_method_changelog_entry/1,
-            fun an_edit_of_a_class_whose_process_is_down_keeps_its_file/1,
             %% ADR 0113 Phase 1: "remove-class" ChangeLog entries
             %% for `removeFromSystem`.
             fun remove_from_system_logs_remove_class_changelog_entry/1,
@@ -2600,24 +2592,6 @@ remove_selector_instance_side_logs_remove_method_changelog_entry(#{tmp := Tmp, u
         )
     ].
 
-%% BT-6714: a class whose process is dead, and that its restart limit keeps dead, is edited like
-%% any other: its file is known from its row, so the edit is flushed there.
-an_edit_of_a_class_whose_process_is_down_keeps_its_file(#{tmp := Tmp, unique := U}) ->
-    ClassName = list_to_binary("Bt6714Down" ++ U),
-    {ok, Class} = define_project_class(Tmp, ClassName, ["  base => 1\n", "  greet => 2\n"]),
-    ok = beamtalk_test_class:take_down(Class, beamtalk_class_registry:whereis_class(Class)),
-    File = beamtalk_repl_loader_changelog_entries:class_source_file(ClassName),
-    _ = beamtalk_class_refactor:classRemoveSelector(instance_self(ClassName), greet),
-    Entry = only_remove_method_entry(ClassName, <<"greet">>),
-    [
-        ?_assertEqual(project_class_path(Tmp, ClassName), File),
-        ?_assert(beamtalk_workspace_changelog:entry_flushable(Entry)),
-        ?_assertEqual(
-            project_class_path(Tmp, ClassName),
-            beamtalk_workspace_changelog:entry_source_file(Entry)
-        )
-    ].
-
 %% Same as above for the class side: `Counter class removeSelector: #foo`
 %% logs side = class.
 remove_selector_class_side_logs_remove_method_changelog_entry(#{tmp := Tmp, unique := U}) ->
@@ -2638,169 +2612,10 @@ remove_selector_class_side_logs_remove_method_changelog_entry(#{tmp := Tmp, uniq
         )
     ].
 
-%%====================================================================
-%% BT-5942 — an edit issued from inside a class process
-%%====================================================================
-
-%% Code running in a class gen_server (a process-bound selector body) that
-%% edits its own class used to block until the harness timeout: the install job
-%% that holds the class lock called back into the class process, which was
-%% waiting for the job. It must complete, or fail at once with a structured
-%% #beamtalk_error{}. `sys:replace_state/3` runs the fun inside the class
-%% process, the context a process-bound selector body runs in. Each case starts
-%% the lock server and job supervisor, as the workspace does.
--define(CLASS_PROCESS_LIMIT_MS, 10000).
-
-class_process_removing_its_own_class_fails_at_once(#{tmp := Tmp, unique := U}) ->
-    with_edit_servers(fun() ->
-        ClassName = list_to_binary("Bt5942RmSelf" ++ U),
-        {ok, Class} = define_project_class(Tmp, ClassName, ["  base => 1\n"]),
-        ClassAtom = binary_to_atom(ClassName, utf8),
-        Result = in_class_process(Class, fun() ->
-            beamtalk_behaviour_intrinsics:classRemoveFromSystemByName(ClassAtom)
-        end),
-        [
-            ?_assertMatch({raised, #{error := #beamtalk_error{kind = load_error}}}, Result),
-            ?_assert(beamtalk_class_registry:class_exists(Class))
-        ]
-    end).
-
-class_process_removing_another_class_completes(#{tmp := Tmp, unique := U}) ->
-    with_edit_servers(fun() ->
-        Editor = list_to_binary("Bt5942RmEditor" ++ U),
-        Victim = list_to_binary("Bt5942RmVictim" ++ U),
-        {ok, EditorClass} = define_project_class(Tmp, Editor, ["  base => 1\n"]),
-        {ok, _} = define_project_class(Tmp, Victim, ["  base => 1\n"]),
-        VictimAtom = binary_to_atom(Victim, utf8),
-        Result = in_class_process(EditorClass, fun() ->
-            beamtalk_behaviour_intrinsics:classRemoveFromSystemByName(VictimAtom)
-        end),
-        [
-            ?_assertEqual({returned, nil}, Result),
-            ?_assertNot(beamtalk_class_registry:class_exists(VictimAtom)),
-            ?_assert(beamtalk_class_registry:class_exists(EditorClass))
-        ]
-    end).
-
-class_process_renaming_its_own_class_fails_at_once(#{tmp := Tmp, unique := U}) ->
-    with_edit_servers(fun() ->
-        ClassName = list_to_binary("Bt5942RenSelf" ++ U),
-        {ok, Class} = define_project_class(Tmp, ClassName, ["  base => 1\n"]),
-        NewName = list_to_atom("Bt5942Renamed" ++ U),
-        Self = instance_self(ClassName),
-        Result = in_class_process(Class, fun() ->
-            beamtalk_class_refactor:classRenameTo(Self, NewName)
-        end),
-        [
-            ?_assertMatch({raised, #{error := #beamtalk_error{}}}, Result),
-            ?_assert(beamtalk_class_registry:class_exists(Class))
-        ]
-    end).
-
-class_process_renaming_its_own_selector_fails_at_once(#{tmp := Tmp, unique := U}) ->
-    with_edit_servers(fun() ->
-        ClassName = list_to_binary("Bt5942RenSel" ++ U),
-        {ok, Class} = define_project_class(Tmp, ClassName, ["  base => 1\n"]),
-        Self = instance_self(ClassName),
-        Result = in_class_process(Class, fun() ->
-            beamtalk_selector_refactor:classRenameSelector(Self, base, renamedBase)
-        end),
-        [
-            ?_assertMatch({raised, #{error := #beamtalk_error{}}}, Result),
-            ?_assert(beamtalk_class_registry:class_exists(Class))
-        ]
-    end).
-
-class_process_saving_its_own_method_fails_at_once(#{tmp := Tmp, unique := U}) ->
-    with_edit_servers(fun() ->
-        ClassName = list_to_binary("Bt5942Save" ++ U),
-        {ok, Class} = define_project_class(Tmp, ClassName, ["  base => 1\n"]),
-        Result = in_class_process(Class, fun() ->
-            beamtalk_repl_eval:compile_method(
-                ClassName, <<"added">>, <<"^ 42">>, durable, <<"sess">>, human
-            )
-        end),
-        [
-            ?_assertMatch({raised, #{error := #beamtalk_error{kind = load_error}}}, Result),
-            ?_assert(beamtalk_class_registry:class_exists(Class)),
-            ?_assertNot(lists:member(added, beamtalk_runtime_api:local_instance_methods(Class)))
-        ]
-    end).
-
-%% A `ClassBuilder` registration (`with_free_class_edit_lock/3`) is an edit of
-%% the executor (BT-5956), so the class-process rule applies: a class process
-%% registering over its own class is refused at once with the structured
-%% `load_error`, as its own method save is. Before BT-5956 it ran the fun and
-%% returned (registration was a bare lock take); the real registration would
-%% then have called back into the class process it runs in.
-class_process_registering_over_its_own_class_fails_at_once(#{tmp := Tmp, unique := U}) ->
-    with_edit_servers(fun() ->
-        ClassName = list_to_binary("Bt5942Reg" ++ U),
-        {ok, Class} = define_project_class(Tmp, ClassName, ["  base => 1\n"]),
-        ClassAtom = binary_to_atom(ClassName, utf8),
-        Result = in_class_process(Class, fun() ->
-            beamtalk_workspace_callback:with_free_class_edit_lock([ClassAtom], fun() -> ok end)
-        end),
-        [
-            ?_assertMatch({raised, #{error := #beamtalk_error{kind = load_error}}}, Result),
-            ?_assert(beamtalk_class_registry:class_exists(Class))
-        ]
-    end).
-
-%% Run `Fun` inside the process of class `Class`. `{returned, V}`, `{raised, Reason}`
-%% (the `#beamtalk_error{}` or other term it raised) or `timeout`: a call that
-%% blocks is a failure here, not a hung suite.
-in_class_process(Class, Fun) ->
-    Pid = beamtalk_class_registry:whereis_class(Class),
-    Self = self(),
-    Ref = make_ref(),
-    {Caller, Mon} = spawn_monitor(fun() ->
-        Reply =
-            try
-                %% White-box on purpose: `replace_state` runs the fun inside the class process, which is the only way to reach behaviour that depends on running there.
-                sys:replace_state(
-                    Pid,
-                    fun(State) ->
-                        Outcome =
-                            try
-                                {returned, Fun()}
-                            catch
-                                error:Reason -> {raised, Reason};
-                                exit:Reason -> {exited, Reason}
-                            end,
-                        Self ! {Ref, Outcome},
-                        State
-                    end,
-                    ?CLASS_PROCESS_LIMIT_MS
-                )
-            catch
-                exit:Why -> {sys_failed, Why}
-            end,
-        Self ! {Ref, {done, Reply}}
-    end),
-    Result =
-        receive
-            {Ref, {done, {sys_failed, Why}}} ->
-                {timeout, Why};
-            {Ref, {done, _}} ->
-                receive
-                    {Ref, Outcome} -> Outcome
-                after 0 -> no_outcome
-                end;
-            {Ref, Outcome} ->
-                Outcome
-        after ?CLASS_PROCESS_LIMIT_MS + 5000 -> timeout
-        end,
-    erlang:demonitor(Mon, [flush]),
-    exit(Caller, kill),
-    Result.
-
 with_edit_servers(Body) ->
     beamtalk_test_proc:stop_registered(beamtalk_workspace_edit_executor),
     beamtalk_test_proc:stop_registered(beamtalk_workspace_install_job_sup),
     {ok, Sup} = beamtalk_workspace_install_job_sup:start_link(),
-    %% BT-5955: the BT-5942 cases run the entry points through the single-writer
-    %% edit executor, with its class-process submitter rule.
     {ok, Executor} = beamtalk_workspace_edit_executor:start_link(),
     try
         Body()

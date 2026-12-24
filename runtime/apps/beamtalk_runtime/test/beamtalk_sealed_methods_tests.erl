@@ -162,12 +162,12 @@ builder_refuses_what_the_compiler_answers() ->
 builder_accepts_what_is_not_sealed() ->
     with_chain(fun() ->
         %% `make` is sealed on the class side only, `foo` on the instance side only.
-        {ok, Pid} = beamtalk_class_builder:register(
+        {ok, Class} = beamtalk_class_builder:register(
             builder(?MID, #{bar => fun(_Self) -> 2 end, make => fun(_Self) -> 2 end}, #{
                 foo => fun(_ClassSelf) -> 2 end
             })
         ),
-        beamtalk_test_proc:stop(Pid)
+        beamtalk_test_class:stop(Class)
     end).
 
 %% A reload that seals `foo` runs after `register/1` was called and before the
@@ -191,8 +191,8 @@ with_free_class_edit_lock([?SUB], Register, _StartedAt) ->
 a_compiled_class_still_loads() ->
     with_chain(fun() ->
         State = builder(?BASE, #{foo => #{arity => 0}}, #{}),
-        {ok, Pid} = beamtalk_class_builder:register(State#{moduleName => ?SUB}),
-        beamtalk_test_proc:stop(Pid)
+        {ok, Class} = beamtalk_class_builder:register(State#{moduleName => ?SUB}),
+        beamtalk_test_class:stop(Class)
     end).
 
 %% A module built before they were refused defines them on both sides.
@@ -202,8 +202,8 @@ a_compiled_class_with_answered_selectors_still_loads() ->
         State = builder(?BASE, #{hash => Method, isNil => Method}, #{
             hash => Method, isNil => Method
         }),
-        {ok, Pid} = beamtalk_class_builder:register(State#{moduleName => ?SUB}),
-        beamtalk_test_proc:stop(Pid)
+        {ok, Class} = beamtalk_class_builder:register(State#{moduleName => ?SUB}),
+        beamtalk_test_class:stop(Class)
     end).
 
 a_reload_that_seals_warns() ->

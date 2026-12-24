@@ -21,7 +21,7 @@ silently dropped the live one.
 here (`new_job/2`, `start_wrapper/1`, `await/3`):
 
 * The job is linked to its supervisor only, so it is not killed with the
-  eval worker, WebSocket handler or class process that asked for the edit.
+  eval worker or WebSocket handler that asked for the edit.
 * The caller waits on a monitor. If the caller dies, the job carries on and
   its reply is dropped.
 * The caller's group leader is snapshotted and handed to the job. No other
@@ -44,10 +44,7 @@ here (`new_job/2`, `start_wrapper/1`, `await/3`):
   rolled forward (activation, source store, ChangeLog), one that died before it
   is discarded. The journal format and the rule live in that module.
 
-A caller that is a class process (a process-bound selector body, BT-5942) runs
-the region inline, since a job would call back into it while it waits; an edit
-of its own class is refused at once with a structured `load_error`. A caller
-that is in an edit already (`in_edit/0`) runs it inline too.
+A caller that is in an edit already (`in_edit/0`) runs the region inline.
 
 **Interrupt after commit (BT-5928, ADR 0157 owner decision 1(b)).** A job
 claims its commit with `claim_commit/0` immediately before `code:load_binary/3`.
@@ -72,7 +69,6 @@ caller. A job started while the supervisor is restarting runs unsupervised.
     waiting_edit/0,
     mark_edit/0,
     unmark_edit/0,
-    is_class_process/0,
     claim_commit/0,
     interrupt/1
 ]).
@@ -80,7 +76,6 @@ caller. A job started while the supervisor is restarting runs unsupervised.
 %% A2): it builds the job in the submitter, starts the wrapper itself when the
 %% edit's turn comes, and the submitter awaits the reply.
 -export([
-    refuse_own_class/1,
     new_job/2,
     track_caller/1,
     untrack_caller/1,
@@ -100,10 +95,8 @@ caller. A job started while the supervisor is restarting runs unsupervised.
 %% In a job that an outer edit waits for: the rows (`?COMMITS`) of the edits around it, as
 %% `{Caller, Job}`.
 -define(OUTER_ROWS_KEY, '$beamtalk_install_job_outer_rows').
-%% Set in a process that runs an edit's body itself, outside a job: a class
-%% process the edit executor has granted its slot, or the wrapper finishing a
-%% dead job's install.
--define(EDIT_KEY, '$beamtalk_edit_slot').
+%% Set in the wrapper while it finishes a dead job's install.
+-define(EDIT_KEY, '$beamtalk_edit').
 %% One row per running job, keyed by its caller: `{Caller, Job, pending |
 %% committed | cancelled}`. Owned by `beamtalk_workspace_install_job_sup`.
 -define(COMMITS, beamtalk_install_job_commits).
@@ -148,8 +141,8 @@ wrapper() ->
 
 -doc """
 Whether the calling process already runs inside an edit of the single writer
-(`beamtalk_workspace_edit_executor`): an install job, or a process that holds the
-executor's slot itself (`mark_edit/0`). An edit it submits runs inline, since
+(`beamtalk_workspace_edit_executor`): an install job, or the wrapper that finishes a
+dead job's install (`mark_edit/0`). An edit it submits runs inline, since
 queuing it would wait for the edit the process is part of.
 """.
 -spec in_edit() -> boolean().
@@ -462,59 +455,6 @@ untrack_caller(Caller) ->
             ets:delete(?COMMITS, Caller),
             ok
     end.
-
-%% The caller is a class gen_server: code a process-bound selector (`new`,
-%% `spawn`, ...) runs there. A job it waits for would call back into it (the
-%% class's own name, module and hot reload are answered by that process), so the
-%% region runs in the class process itself (ADR 0157, "Re-entrant edits", case
-%% 1; BT-5942). With the executor running it first takes the executor's slot.
--doc "Whether the calling process is a class gen_server.".
--spec is_class_process() -> boolean().
-is_class_process() ->
-    own_class_name() =/= undefined.
-
--spec own_class_name() -> atom() | undefined.
-own_class_name() ->
-    case beamtalk_class_registry:class_name_for_pid(self()) of
-        {ok, Name} -> Name;
-        not_found -> undefined
-    end.
-
-%% An edit of the calling class process's own class (or of a class sharing its
-%% module) cannot run: the install stops, reloads or asks the very process that
-%% is running it. Refuse it at once, before anything changes, so it is a
-%% structured error and not a wait for a timeout (BT-5942).
--doc """
-Raise a structured `load_error` when `Keys` name the class whose process the
-caller is (BT-5942); `ok` for every other caller.
-""".
--spec refuse_own_class([binary()]) -> ok.
-refuse_own_class(Keys) ->
-    case own_class_name() of
-        undefined ->
-            ok;
-        Name ->
-            case lists:member(beamtalk_workspace_edit_executor:key(Name), Keys) of
-                false -> ok;
-                true -> beamtalk_error:raise(own_class_edit_error(Name))
-            end
-    end.
-
--spec own_class_edit_error(atom()) -> #beamtalk_error{}.
-own_class_edit_error(Name) ->
-    Error0 = beamtalk_error:new(load_error, Name),
-    Error1 = beamtalk_error:with_message(
-        Error0,
-        iolist_to_binary([
-            <<"Class ">>,
-            atom_to_binary(Name, utf8),
-            <<" cannot be edited from its own class process">>
-        ])
-    ),
-    beamtalk_error:with_hint(
-        Error1,
-        <<"Nothing changed. Make the edit from outside the class's process-bound methods (new, spawn, startLink, ...), for example from the REPL or a request.">>
-    ).
 
 -doc """
 The job record for running `Fun` on behalf of the calling process: its

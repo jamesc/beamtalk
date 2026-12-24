@@ -1070,7 +1070,7 @@ setup_chain_registry() ->
     [IntClass, BoolClass].
 
 teardown_chain_registry(Classes) ->
-    lists:foreach(fun beamtalk_test_class:stop_graceful/1, Classes).
+    lists:foreach(fun beamtalk_test_class:stop/1, Classes).
 
 walk_mixed_chain_binary_plus_returns_integer() ->
     Result = beamtalk_repl_editor_context:walk_mixed_chain('TestChainInteger', [{binary, '+'}]),
@@ -1709,7 +1709,7 @@ start_dev_class(Name, Spec) ->
     end.
 
 teardown_dev_runtime(Classes) ->
-    lists:foreach(fun beamtalk_test_class:stop_graceful/1, Classes).
+    lists:foreach(fun beamtalk_test_class:stop/1, Classes).
 
 complete_no_cursor_class_prefix_returns_class() ->
     %% No "cursor" field: get_completions matches the class by prefix.

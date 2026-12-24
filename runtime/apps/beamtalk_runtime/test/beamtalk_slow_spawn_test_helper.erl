@@ -8,8 +8,8 @@
 -moduledoc """
 BT-5021: implementation module for a test actor class whose `initialize`
 outlasts the init timeout (a test shortens it with the `initialize_timeout_ms`
-application variable), so `class_send(Class, spawn, [])` reaches the
-class process's own structured `timeout` reply.
+application variable), so `class_send(Class, spawn, [])` raises
+the structured `timeout` error.
 """.
 
 -export([spawn/0, spawn/1]).

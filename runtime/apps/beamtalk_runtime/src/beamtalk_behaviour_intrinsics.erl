@@ -10,9 +10,8 @@ Thin Behaviour/Class intrinsics (ADR 0032 Phase 2).
 
 These functions back the `@primitive "classXxx"` declarations in `lib/behaviour.bt`
 and `lib/class.bt`. Each function receives a class object `Self`
-(a `#beamtalk_object{}` tuple with a ClassPid at position 4) and exposes
-either raw data from the class gen_server state / registry or small,
-hierarchy-aware queries over that data.
+(`{'$beamtalk_class', Name}`) and exposes either raw data from the class's
+published row or small, hierarchy-aware queries over that data.
 
 Richer hierarchy-walking and protocol logic still lives in Beamtalk-level
 code; this module provides a minimal, side-effect-free intrinsic surface
@@ -26,10 +25,10 @@ that the Behaviour/Class libraries can rely on.
 | classAllSuperclasses/1      | Recursively walks the superclass chain from classSuperclass/1 |
 | classSubclasses/1           | Direct subclasses from class registry                     |
 | classAllSubclasses/1        | All subclasses from class registry                        |
-| classLocalMethods/1         | Local method dictionary from class gen_server state       |
+| classLocalMethods/1         | Local method dictionary from the class's row              |
 | classMethods/1              | Combined local + inherited methods via superclass chain   |
 | classIncludesSelector/2     | Membership check in local method dictionary               |
-| classFieldNames/1           | Field names from class gen_server state                   |
+| classFieldNames/1           | Field names from the class's row                          |
 | classAllFieldNames/1        | Combined field names via superclass chain                 |
 | classAllFieldNamesByName/1  | Same as classAllFieldNames/1, by ClassName (no instance needed) |
 | classAllFieldTypesByName/1  | Flattened field name -> declared type (ADR 0123 Phase 2) |
@@ -143,7 +142,7 @@ that the Behaviour/Class libraries can rely on.
 ]).
 
 -ifdef(TEST).
--export([plain_value/1, kind_of_builtin/4, kind_of_named/4, stop_class_gen_server/2]).
+-export([plain_value/1, kind_of_builtin/4, kind_of_named/4]).
 -endif.
 
 %%% ============================================================================
@@ -231,18 +230,13 @@ Full chain walk for all methods is implemented in Behaviour.methods (pure Beamta
 Reads the class row (ADR 0158), so a method installed or removed
 on the live class is seen (BT-6234); `__beamtalk_meta/0` is not consulted.
 
-**Reads by name (BT-6432).** A class object stands for its class name, not for the
-process it holds: the name is resolved with `beamtalk_class_registry:ensure_class/1`
-(which recovers a crashed class) and the answer is for whichever class holds the name
-now, so after a removal and redefinition an old class object reads the new class. When
-no class holds the name it raises the structured `class_not_found` (BT-6466), also for a
-class object from another node whose class this node does not have, never a raw exit. It answers `[]` only for the instant between a class
-registering its name and publishing its row at the end of `init/1`. It never exits `noproc` or
-`{normal, ...}`, whether the process crashed or was removed on purpose, and never reads
-by pid (`read_published/3`). A removal racing the read answers the class's data until the
-removal drops the class's row and `class_not_found` after, on either side of the class
-(BT-6513, BT-6517). A rename racing the read is followed: the read answers for the class under its new name
-(`held_read/3`, BT-6519).
+**Reads by name (BT-6432).** A class object stands for its class name, and the answer is for
+whichever class holds the name now, so after a removal and redefinition an old class object
+reads the new class. When no class holds the name it raises the structured `class_not_found`
+(BT-6466), also for a class object from another node whose class this node does not have. A
+removal racing the read answers the class's data until the removal drops the class's row and
+`class_not_found` after, on either side of the class (BT-6513, BT-6517). A rename racing the read
+is followed: the read answers for the class under its new name (`held_read/3`, BT-6519).
 
 When called on a metaclass object (Foo class methods), returns
 user-defined class methods instead of instance methods.
@@ -316,9 +310,8 @@ Return all method selectors understood by instances (full inheritance chain).
 
 Reads the class row at each hierarchy level (BT-6234).
 
-Reads by name, as `classLocalMethods/1` does (BT-6432): the receiver's name is
-resolved with `ensure_class/1`, so a class that is gone raises `class_not_found`
-(BT-6466) and the call never exits `noproc` or `{normal, ...}`. A rename racing the read is followed: the read answers for the class under its new name
+Reads by name, as `classLocalMethods/1` does (BT-6432): a class that is gone raises
+`class_not_found` (BT-6466). A rename racing the read is followed: the read answers for the class under its new name
 (`held_read/3`, BT-6519).
 
 When called on a metaclass object (Foo class allMethods), walks
@@ -734,7 +727,7 @@ class's entry wins.
 
 A dynamic level with no `__beamtalk_meta/0` (ClassBuilder-built) contributes
 `'eager'` for every field *it* reports, via that level's own
-`beamtalk_object_class_read:instance_variables_safe(ClassPid)` fallback — same degrade as
+`beamtalk_object_class_read:instance_variables_safe/1` fallback — same degrade as
 `classFieldKinds/1`. Returns `#{}` for an unregistered class.
 """.
 -spec classAllFieldKindsByName(atom()) -> #{atom() => eager | late}.
@@ -782,9 +775,7 @@ classIncludesSelector(Self, Selector) ->
 %% ClassBuilder runtime funs included.
 %%
 %% Reads by the class object's name, as `classIncludesSelector/2` does (BT-6443, BT-6468):
-%% a class that is gone answers `false` and the call never exits `noproc`; the row is
-%% answered even when `ensure_class/1` cannot reach the class, and the read may restart a
-%% crashed class. The refactor operations resolve the class first
+%% a class that is gone answers `false`. The refactor operations resolve the class first
 %% (`beamtalk_class_refactor:removal_target/1`), so a gone class raises `class_not_found`
 %% before this is asked. A rename racing the read is followed: the read answers for the class
 %% under its new name (`held_read/3`, BT-6519).
@@ -845,14 +836,11 @@ classClass(Self) ->
 
 -doc """
 `Object>>isKindOf:` — answer `Receiver class includesBehaviour: Behaviour`
-without messaging any class process (BT-4065).
+without its sends (BT-4065).
 
 The Beamtalk definition, `self class includesBehaviour: aClass`, sends
 `includesBehaviour:`, then `inheritsFrom:` and `allSuperclasses`, to the
-receiver's class object; each of those is a `gen_server:call` into that class's
-process (to rule out a user class method of the same name, which `Behaviour`'s
-sealing forbids) before falling through to the `Behaviour` method. Every
-`isKindOf:` in the node queued on the receiver's class process.
+receiver's class object.
 
 This computes the same answer from the class table. `includesBehaviour:` is
 `self == aBehaviour or: [self allSuperclasses includes: aBehaviour]`, where
@@ -882,28 +870,18 @@ registered, a future — takes the original route,
 `includesBehaviour:` sent to `class_of_object(Receiver)`, so its answer
 (or error) is unchanged.
 
-One transient difference: `classAllSuperclasses/1` stops at the first
-ancestor with no registered process, while `inherits_from/2` walks metadata
-rows. The two disagree only while an intermediate ancestor's process has been
-killed without `terminate/2` (its row survives) and before its supervisor
-restarts it; this answers as if the class were still there.
-
 A class-object receiver (`Counter isKindOf: X`) still reaches this method by a
 class-side send; only the `includesBehaviour:`/`inheritsFrom:`/
 `allSuperclasses` sends this used to make are gone.
 
 **Instance fast path (BT-4221).** For a receiver that is an ordinary instance
 (a primitive, a Value, an actor — anything but a class object, a metaclass or
-a future), deciding the table above costs four cache lookups plus two
-`class_name_for_pid` reads per call. The decision for an instance of class
+a future), deciding the table above costs four cache lookups per call. The decision for an instance of class
 `C` against a given behaviour object is a function of `(C, Behaviour)` and the
 class table alone, so it is memoised in `beamtalk_class_derived_cache` under
 `{is_kind_of, C, Behaviour}` — one lookup per call. Only decided answers
-(both sides canonical) are cached, together with the pids of the two classes, and a
-hit is used only while both pids are alive: the same liveness rule
-`beamtalk_primitive:canonical_class/1` applies, so a class process killed without a
-restart still falls back to the send. Every class write (definition, reload,
-restart) bumps the cache generation, which drops the entry, exactly as it
+(both sides canonical) are cached. Every class write (definition, reload,
+rename, removal) bumps the cache generation, which drops the entry, exactly as it
 drops the `inherits_from/2` and class-object entries it was derived from.
 """.
 -spec objectIsKindOf(term(), term()) -> boolean().
@@ -980,7 +958,7 @@ subclass of it?
 
 Answers `Value isKindOf: Class` for an instance of any representation, from the
 class table (`beamtalk_class_derived_cache:inherits_from/2`), without sending a
-message: a match arm must not run user code or call into a class process. An
+message: a match arm must not run user code. An
 unregistered class name answers `false`.
 
 A future handle (FFI-only, BT-5909) answers `false`: it has no class and is
@@ -1014,8 +992,8 @@ the ordinary send, unchanged.
 
 The compiled caller (BT-4764) answers inline when the receiver's test passes
 and, for a receiver that is neither a tuple nor a map, when it fails; it checks
-that the class process is alive first, and takes the plain send (which raises
-`class_not_found` for a dead class) otherwise. This function is the cold path
+that the class exists first, and takes the plain send (which raises
+`class_not_found` for a missing class) otherwise. This function is the cold path
 for tuple and map receivers and for strategies that cannot prove a plain value.
 It does not look at `Behaviour` on its plain-value branch.
 """.
@@ -1034,7 +1012,7 @@ answer when it can be given by name, else `undecided`.
 
 The compiled caller has already checked that no class other than `Object` has
 defined `isKindOf:` (the override flag, read on every execution, ADR 0142 §2)
-and that `Name`'s class process is alive (BT-4768); on `undecided` it builds
+and that the class `Name` exists (BT-4768); on `undecided` it builds
 the class reference and takes the ordinary send, so this function never needs
 the reference. While nothing overrides `isKindOf:` the send would run
 `objectIsKindOf/2`; for an ordinary instance that is `inherits_from(Class,
@@ -1227,7 +1205,7 @@ registered_side(Side, Object) ->
 Return the class documentation string, or nil if none set.
 
 ADR 0033: Runtime-embedded documentation.
-The class gen_server stores `none` internally; we return `nil` for Beamtalk.
+The class's row stores `none`; we return `nil` for Beamtalk.
 
 A rename racing the read is followed: the read answers for the class under its new name
 (`held_read/3`, BT-6519).
@@ -1369,8 +1347,7 @@ Safety checks (raises errors for):
 Cleanup sequence:
   1. Stop all live actors of this class (found by the process scan)
   2. Stop the class's constructor owner, with what its constructors made (ADR 0167 §4)
-  3. Stop the class gen_server (`beamtalk_class_registrar` removes what it held); for a
-     class that is down (BT-6480), remove its dead registration instead
+  3. Drop the class's row (`beamtalk_class_registrar:remove/1`)
   4. Purge the BEAM module (code:soft_purge + code:delete)
   5. Purge derived registries — xref, protocol registry,
      compiler cache, workspace class_sources (via
@@ -1415,77 +1392,46 @@ remove_class_by_name_recorded(ClassName, Author) ->
 -spec remove_from_system_locked(atom(), remover()) ->
     non_neg_integer() | undefined.
 remove_from_system_locked(ClassName, Author) ->
-    remove_recovered(ClassName, beamtalk_class_registry:recover_class(ClassName), Author).
-
--spec remove_recovered(atom(), {ok, pid()} | {error, term()}, remover()) ->
-    non_neg_integer() | undefined.
-remove_recovered(ClassName, Recovered, Author) ->
-    case Recovered of
-        {error, {restart_limit, _, _, _}} ->
-            %% The class exists but is not restarted again (BT-6254): it is down, and
-            %% removing it is the way out (BT-6480).
-            remove_down_class(ClassName, Author);
-        {error, _} ->
-            beamtalk_refactor_support:raise_class_not_found(ClassName);
-        {ok, ClassPid} ->
-            ok = beamtalk_refactor_support:require_class_responsive(
-                ClassPid, ClassName, removeFromSystem
-            ),
-            Module = beamtalk_object_class:module_name_safe(ClassName),
-            remove_class(ClassName, Module, {live, ClassPid}, Author)
+    case beamtalk_class_registry:class_exists(ClassName) of
+        true ->
+            remove_class(ClassName, beamtalk_object_class:module_name_safe(ClassName), Author);
+        false ->
+            beamtalk_refactor_support:raise_class_not_found(ClassName)
     end.
 
 -doc """
-The removal of a class, live or down (BT-6480), so the two paths cannot drift apart: the
-safety checks, the actor scan and stop, the unload of the BEAM module and the registry
-purge are one sequence, in one order: stop (or remove the dead rows), unload the module,
-then announce, so a failed unload announces nothing. `Target` is `{live, ClassPid}` or
-`down` (the process is dead and the restart limit is spent). A down class has no process
-to stop; its rows go through
-`beamtalk_object_class_teardown:remove_dead_class_registration/3` (`silent`), which also
-clears the restart history (`beamtalk_class_restart_limit`, the only budget). Never a call
-to the class monitor from that teardown (BT-6481).
+The removal of a class: the safety checks, the stop of its actors and constructor owners, the
+drop of its row, the unload of its BEAM module, and then the purge of the registries and the
+notification of the workspace, so a failed unload notifies nobody.
 
-A define that revives the class meanwhile does not win (a define does not take the class
-edit lock): the removal runs again on the revived class (BT-6493), whether the define
-registered it before the teardown (`{alive, _}`) or after it, before the module was
-unloaded (the check after the unload). The rerun holds the first pass's removal mark
-(BT-6497), so a caller waiting for the removal (`beamtalk_class_removal:await/1`) is woken
-once, when the last pass returns. The check is the last step before the announcement,
-so the pass that announces is the one that saw no class. A define whose registration lands
-after that check is not undone: its class process stays. Accepted (BT-6493): the purge
-and the announcement are keyed by name, so that class's derived facts (xref, workspace
-class sources) are purged and `ClassRemoved` is announced for it, and if the define loaded
-its module before the unload, that module was unloaded under it, so the class answers
-`undef` to a send; the next define restores both. The rerun is not bounded: a define that
-registers the name again on every pass keeps the removal running, as only a person's
-repeated defines can. A removal that finds nothing to remove because another teardown removed the
-registration after `recover_class/1` raises `class_not_found` (though this call has
-already unwatched the class and stopped its instances) and announces nothing: that
-teardown announced `ClassRemoved`, so it is announced once per removed class. That teardown
-does not unload the BEAM module, so a class built from a module (not a module-less
-`ClassBuilder` class, the one the racing teardown serves) can leave it loaded then.
+A define that brings the class back meanwhile does not win (a define does not take the class
+edit lock): the removal runs again on it (BT-6493), under the removal mark that the first pass
+set (BT-6497), so a caller that waits for the removal (`beamtalk_class_removal:await/1`) is
+woken once, when the last pass returns. The check for one is the last step before the purge. A
+define that lands after that check is not undone. Accepted (BT-6493): the purge is keyed by
+name, so that class's derived facts (xref, workspace class sources) are purged, and if the
+define loaded its module before the unload, that module was unloaded under it, so the class
+answers `undef` to a send; the next define restores both. The rerun is not bounded: a define
+that makes the class again on every pass keeps the removal running, as only a person's repeated
+defines can.
 """.
--spec remove_class(atom(), atom(), {live, pid()} | down, remover()) ->
-    non_neg_integer() | undefined.
-remove_class(ClassName, RunsIn, Target, Author) ->
+-spec remove_class(atom(), atom(), remover()) -> non_neg_integer() | undefined.
+remove_class(ClassName, RunsIn, Author) ->
     Module = beamtalk_protocol_registry:defining_module(ClassName, RunsIn),
     ok = require_removable(ClassName, Module),
     %% Snapshot the class's current full source and its on-disk flushability
     %% classification BEFORE any teardown step below runs:
     %% `beamtalk_class_lifecycle:class_removed/2` purges the very class_sources entry and
-    %% class-registry pid this reads.
+    %% row this reads.
     ClassNameBin = atom_to_binary(ClassName, utf8),
     RemovalSnapshot = beamtalk_refactor_support:capture_class_removal_snapshot(ClassNameBin),
     %% BT-4936: refuse while any supervisor holds a child of this class, before anything
-    %% is unwatched, killed or removed. One scan serves the supervision check, the
-    %% self-kill check and the stop below. Actors are not linked to their class process,
-    %% so a down class can still have instances.
+    %% is killed or removed. One scan serves the supervision check, the
+    %% self-kill check and the stop below.
     ActorPids = class_actor_pids(ClassName),
     ok = refuse_if_supervised(ClassName, Module, ActorPids),
     ok = refuse_if_caller_is_instance(ClassName, ActorPids),
-    %% The constructor owner is stopped below too, so it is held to the same check as the
-    %% class process (`remove_recovered/3`).
+    %% The constructor owners are stopped below too.
     lists:foreach(
         fun(Owner) ->
             ok = beamtalk_refactor_support:require_class_responsive(
@@ -1494,41 +1440,31 @@ remove_class(ClassName, RunsIn, Target, Author) ->
         end,
         beamtalk_constructor_owner:owners(ClassName)
     ),
-    %% BT-6427: a lazy restart that is part-way through reads this mark and stops itself.
     ok = beamtalk_class_removal:mark(ClassName),
     try
-        %% BT-6485: a lazy restart that checked the mark before it was set has
-        %% registered its name (or failed) before this goes on, so the stop below
-        %% finds it; a later one sees the mark.
-        ok = beamtalk_class_removal:await_restarts(ClassName),
-        %% Stop eager crash recovery for this class before killing its actors.
-        beamtalk_class_monitor:unwatch(ClassName),
         stop_class_actors(ActorPids),
         %% Before the code is unloaded: what a constructor linked may run it.
         ok = beamtalk_constructor_owner:stop_all(ClassName),
-        case remove_class_process(ClassName, Module, Target) of
-            {alive, _Pid} ->
-                retry;
+        case beamtalk_class_registrar:remove(ClassName) of
+            {error, Reason} ->
+                %% Nothing is unloaded, and the user can remove the class again.
+                beamtalk_error:raise(beamtalk_class_registrar:request_error(ClassName, Reason));
             gone ->
-                %% BT-6493: the registration vanished after `recover_class/1` (another
-                %% teardown removed and announced it): this removal removed nothing,
-                %% so it is the removal of a class that is not there.
                 beamtalk_refactor_support:raise_class_not_found(ClassName);
-            _Stopped ->
+            ok ->
+                %% From here on a read that overlapped the removal answers the class gone; a
+                %% removal that raised before this point removed nothing (BT-6518).
+                ok = beamtalk_class_removal:row_dropped(ClassName),
                 ok = unload_module(ClassName, Module),
-                case beamtalk_class_registry:whereis_class(ClassName) of
-                    Defined when is_pid(Defined) ->
-                        %% BT-6493: a define registered the class after its rows were
-                        %% torn down and before (or while) the module was unloaded; a
-                        %% define does not take the class edit lock. Nothing is
-                        %% announced for this pass: the removal runs again on the
-                        %% defined class (stop, unload) and announces once, last.
+                case beamtalk_class_registry:class_exists(ClassName) of
+                    true ->
                         retry;
-                    undefined ->
+                    false ->
                         %% Purge every derived registry (xref, protocol registry,
                         %% compiler cache, workspace class_sources), then notify the
                         %% workspace and REPL.
-                        ok = announce_removal(Target, ClassName, Module),
+                        ok = beamtalk_class_lifecycle:class_removed(ClassName, Module),
+                        ok = publish_class_removed(ClassName, Module),
                         record_removal(ClassNameBin, RemovalSnapshot, Author)
                 end
         end
@@ -1539,21 +1475,10 @@ remove_class(ClassName, RunsIn, Target, Author) ->
         %% done, clears the mark and wakes the waiters; each outer one finds no row.
         %% One frame per pass is accepted; a pass only repeats while a define keeps
         %% reviving the class.
-        retry -> rerun_removal(ClassName, Author);
+        retry -> remove_from_system_locked(ClassName, Author);
         Seq -> Seq
     after
         beamtalk_class_removal:unmark(ClassName)
-    end.
-
-%% The rerun of a removal on a class a define revived (BT-6493), under the mark the removal
-%% still holds (BT-6497). The mark refuses every restart, this one's too: a revived class that
-%% died since has its dead rows removed as a down class's are. Every other answer is the
-%% first pass's.
--spec rerun_removal(atom(), remover()) -> non_neg_integer() | undefined.
-rerun_removal(ClassName, Author) ->
-    case beamtalk_class_registry:recover_class(ClassName) of
-        {error, {class_being_removed, _}} -> remove_down_class(ClassName, Author);
-        Recovered -> remove_recovered(ClassName, Recovered, Author)
     end.
 
 -spec record_removal(binary(), map(), remover()) -> non_neg_integer() | undefined.
@@ -1562,45 +1487,10 @@ record_removal(_ClassNameBin, _Snapshot, unrecorded) ->
 record_removal(ClassNameBin, Snapshot, Author) ->
     beamtalk_refactor_support:log_class_removal(ClassNameBin, Snapshot, Author).
 
-%% Stop the class gen_server (`beamtalk_class_registrar` removes what it held) or, for a
-%% down class, remove its dead registration without announcing it. `{alive, Pid}` says the
-%% class was revived meanwhile. Once the row is gone, the removal records that it dropped it
-%% (`beamtalk_class_removal:row_dropped/1`): from then on a read that overlapped the removal
-%% answers the class gone, and a removal that raised before this point removed nothing
-%% (BT-6518).
--spec remove_class_process(atom(), atom(), {live, pid()} | down) ->
-    ok | gone | {alive, pid()}.
-remove_class_process(ClassName, _Module, {live, ClassPid}) ->
-    ok = stop_class_gen_server(ClassName, ClassPid),
-    beamtalk_class_removal:row_dropped(ClassName);
-remove_class_process(ClassName, Module, down) ->
-    case beamtalk_object_class_teardown:remove_dead_class_registration(ClassName, Module, silent) of
-        {alive, _} = Revived ->
-            Revived;
-        {error, Reason} ->
-            %% Nothing is unloaded or announced, and the user can remove the class again. (A
-            %% registrar killed right after it dropped the row leaves only the module: then
-            %% the class is not found any more.)
-            beamtalk_error:raise(beamtalk_class_registrar:request_error(ClassName, Reason));
-        Dropped ->
-            ok = beamtalk_class_removal:row_dropped(ClassName),
-            Dropped
-    end.
-
-%% The registry purge and the workspace notification, after the module is unloaded, so a
-%% failed unload announces nothing. A down class's announcement also flushes the derived
-%% facts and announces `ClassRemoved`.
--spec announce_removal({live, pid()} | down, atom(), atom()) -> ok.
-announce_removal({live, _}, ClassName, Module) ->
-    ok = beamtalk_class_lifecycle:class_removed(ClassName, Module),
-    publish_class_removed(ClassName, Module);
-announce_removal(down, ClassName, Module) ->
-    beamtalk_object_class_teardown:announce_dead_class_removed(ClassName, Module).
-
 -doc """
-The safety checks of a removal, for a live class and for a down one alike: refuse a
-class or protocol of the standard library and a class with direct subclasses, raising a
-structured error. `Module` is the one that defines the class.
+The safety checks of a removal: refuse a class or protocol of the standard library and a
+class with direct subclasses, raising a structured error. `Module` is the one that defines
+the class.
 """.
 -spec require_removable(atom(), atom()) -> ok.
 require_removable(ClassName, Module) ->
@@ -1643,17 +1533,6 @@ require_removable(ClassName, Module) ->
                     beamtalk_error:raise(Error2)
             end
     end.
-
--doc """
-`removeFromSystem` of a class that is down: its process is dead and its restart limit is
-spent (BT-6480). The class is removed, not refused with the restart-limit error (BT-6254),
-which stays for operations that need it running.
-""".
--spec remove_down_class(atom(), remover()) ->
-    non_neg_integer() | undefined.
-remove_down_class(ClassName, Author) ->
-    Module = beamtalk_object_class_read:named_module(ClassName),
-    remove_class(ClassName, Module, down, Author).
 
 -doc """
 Return the source file path for this class, or nil if not set.
@@ -1798,10 +1677,9 @@ The registered name of the class behind a class or metaclass object, or `nil`
 once that class has been removed (`Behaviour liveName`, BT-6291, ADR of
 SystemNavigation native wrappers D8).
 
-Never sends a message to the class process: `beamtalk_class_object:live_name/1` reads
-the class rows and cannot exit. It answers `nil` for a class that was removed, from the moment
-the removal drops the class's row, and for a name whose class was renamed. A
-crashed class keeps its row until it is removed, so it still answers its name (BT-4552).
+`beamtalk_class_object:live_name/1` reads the class rows. It answers `nil` for a class that
+was removed, from the moment the removal drops the class's row, and for a name whose class was
+renamed.
 A metaclass answers its class's name, without ` class`.
 """.
 -spec classLiveName(beamtalk_class_object:t()) -> atom() | 'nil'.
@@ -2173,7 +2051,7 @@ row_selectors_or_gone(Kind, ClassName, Gen) ->
 %% Gone: no row (no class holds the name, BT-6466, or a removal has dropped it), or a removal
 %% that has dropped the row since (`beamtalk_class_removal:removed_since/2`), whose row may be
 %% a class defined after it. An empty row is judged like any other (BT-6517): a removal's
-%% teardown drops the whole row in one step (`beamtalk_class_metadata:delete_if_owner/2`) and
+%% teardown drops the whole row in one step (`beamtalk_class_metadata:delete/1`) and
 %% never leaves an emptied one, so an empty row is a class with no selectors on that side
 %% (often the class side), and the class side and the instance side of one class object agree.
 -spec present_or_gone(atom(), non_neg_integer(), {ok, T} | not_found) -> {ok, T} | gone.
@@ -2610,9 +2488,8 @@ refuse_if_supervised(ClassName, Module, ActorPids) ->
 -doc """
 Raise a structured error (nothing killed, nothing removed) when the calling
 process is itself an instance of the class (`Foo removeFromSystem` run by a
-`Foo` actor). Stopping the class's actors would kill the caller part-way, after
-the class monitor was unwatched but before the class process, module and
-registries were cleaned up.
+`Foo` actor). Stopping the class's actors would kill the caller part-way, before
+the class's row, module and registries were cleaned up.
 """.
 -spec refuse_if_caller_is_instance(atom(), [pid()]) -> ok.
 refuse_if_caller_is_instance(ClassName, ActorPids) ->
@@ -2663,65 +2540,6 @@ marked actors are killed whether or not an actor list is running.
 -spec stop_class_actors([pid()]) -> ok.
 stop_class_actors(ActorPids) ->
     lists:foreach(fun kill_and_wait/1, ActorPids).
-
--doc """
-Stop the class gen_server, tolerating a class process that is already dead.
-
-The class monitor is unwatched before this runs, so nothing restarts a class
-that dies in the window between the unwatch and this stop. A bare
-`gen_server:stop/1` would then exit `noproc` (or with the crash reason, if the
-process dies mid-stop) into the caller of `removeFromSystem`. The class is gone
-either way, so a dead process answers `ok`; an exit from a process that is
-still alive is a real failure and is re-raised.
-
-A process that died without a deliberate stop never ran `terminate/2`, so its
-registration (metadata row, pid index rows, restart allowance, `ClassRemoved`
-announcement) is still in place and would let lazy recovery revive the removed
-class. The same teardown is run here for the dead pid (owner-scoped, so a no-op
-for rows a replacement owns; `ClassRemoved` may be announced twice if a
-`terminate/2` that ran then crashed).
-""".
--spec stop_class_gen_server(atom(), pid()) -> ok.
-stop_class_gen_server(ClassName, ClassPid) ->
-    try
-        gen_server:stop(ClassPid)
-    catch
-        exit:Reason:Stacktrace ->
-            case is_process_alive(ClassPid) of
-                false ->
-                    beamtalk_object_class_teardown:remove_registration_of(ClassName, ClassPid),
-                    stop_lazily_recovered_class(ClassName);
-                true ->
-                    erlang:raise(exit, Reason, Stacktrace)
-            end
-    end.
-
--doc """
-Lazy recovery does not take the class edit lock, so a send to the class from
-another process can restart the dead class (and put it back under the class
-monitor) before the dead-pid teardown above ran. That replacement must not
-survive the removal, or the module is deleted under a live class. Unwatch and
-stop whatever now holds the name, until nothing does. This only sees a
-replacement that has already registered its name. A restart still part-way
-through (past `recover_class/1`'s metadata check, name not yet registered) is
-closed at its source (BT-6427): `removeFromSystem` marks the class
-(`beamtalk_class_removal`) before it unwatches it, and `restart_class/1` reads
-the mark before and after `start/2`, stopping the class it started when the
-mark is set. Whichever of the two runs first, the other sees it. A restart that
-read the mark before it was set may still be in `start/2` when the removal gets
-here, so the removal first waits for the class's restart lock
-(`beamtalk_class_removal:await_restarts/1`, BT-6485): the name is then
-registered and this scan stops it, before the removal returns.
-""".
--spec stop_lazily_recovered_class(atom()) -> ok.
-stop_lazily_recovered_class(ClassName) ->
-    case beamtalk_class_registry:whereis_class(ClassName) of
-        NewPid when is_pid(NewPid) ->
-            beamtalk_class_monitor:unwatch(ClassName),
-            stop_class_gen_server(ClassName, NewPid);
-        undefined ->
-            ok
-    end.
 
 -doc "Kill the actor `Pid` of a class that is being removed and wait until it is dead.".
 -spec kill_and_wait(pid()) -> ok.

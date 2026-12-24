@@ -140,7 +140,7 @@ remove_loaded_class(Name) ->
     case beamtalk_class_registry:class_exists(Name) of
         true ->
             Mod = beamtalk_object_class:module_name_safe(Name),
-            ok = beamtalk_test_class:stop_graceful(Name),
+            ok = beamtalk_test_class:stop(Name),
             beamtalk_test_module:unload(Mod);
         false ->
             ok

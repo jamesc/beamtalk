@@ -353,7 +353,7 @@ real_stdlib_delegate_callers_test_() ->
 
 %% Boot the real runtime + stdlib so `Subprocess`'s facade module is loaded from
 %% its real compiled BEAM — not a hand-written test double — and registered as a
-%% live class process. Delegates to the shared `beamtalk_test_boot` (in
+%% live class. Delegates to the shared `beamtalk_test_boot` (in
 %% `beamtalk_test_support`) fixture (same helper `beamtalk_repl_docs_tests`'s
 %% integration tests use in this app's test suite, and the
 %% `beamtalk_stdlib` regression test uses too) rather than a second copy of

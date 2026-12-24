@@ -79,15 +79,14 @@ subclass's diff too, even on a reload that never touches the superclass's own
 module. The ancestor walk reads `beamtalk_class_metadata` only (module +
 superclass, both ETS-resident) — deliberately **not**
 `beamtalk_behaviour_intrinsics:classAllFieldTypesByName/1`, which walks the
-*live* chain (`walk_hierarchy/3`: each ancestor is resolved to a class process,
-restarted if killed, and followed through a rename, BT-6533); this store's own
+*live* chain (`walk_hierarchy/3`: each ancestor is followed through a rename, BT-6533); this store's own
 contract (mirrored from `prime/1`'s "seed once" degrade) only ever required a
 class to be *registered* in
-`beamtalk_class_metadata`, never a live process, and this module's tests
+`beamtalk_class_metadata`, and this module's tests
 build fixtures that way. Both walks share `beamtalk_hierarchy:walk_ancestors/3`
 (the one depth-guarded ancestor-walk primitive every hierarchy walker in this
 codebase is built on), so the two are a shared-leaf-module split on *how a
-node is probed* (registry pid vs. metadata row), not two independent
+node is probed* (live class vs. metadata row), not two independent
 reimplementations of *how to walk and merge*. The walk-and-merge itself now
 lives one level further down, as `beamtalk_class_metadata:
 flatten_ancestor_map/2` (ADR 0125 §2.2/§3.4) — this module's

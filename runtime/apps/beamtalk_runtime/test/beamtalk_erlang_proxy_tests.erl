@@ -797,6 +797,26 @@ direct_call_actor_monitor_coercion_test() ->
     erlang:demonitor(Ref, [flush]),
     gen_server:stop(Counter).
 
+%% ADR 0167 §2: a class is no process, so an Erlang function that wants a pid refuses it.
+direct_call_class_argument_test() ->
+    Teardown = beamtalk_test_boot:registry(),
+    try
+        Name = beamtalk_test_unique:atom("Bt6714FfiArgument"),
+        Name = beamtalk_test_class:start(Name, #{superclass => none, module => ?MODULE}),
+        Class = beamtalk_class_object:new(Name),
+        beamtalk_test_class:with_class(Name, fun() ->
+            ?assertEqual(Class, beamtalk_erlang_proxy:direct_call(erlang, hd, [[Class]])),
+            ?assertBtError(
+                type_error, beamtalk_erlang_proxy:direct_call(erlang, link, [Class])
+            )
+        end),
+        ?assertBtError(
+            class_not_found, beamtalk_erlang_proxy:direct_call(erlang, link, [Class])
+        )
+    after
+        Teardown()
+    end.
+
 %%% ===================================================================
 %%% ADR 0076: ok/error tuple → Result coercion
 %%% ===================================================================

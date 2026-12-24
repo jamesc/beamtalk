@@ -311,10 +311,10 @@ metaclass_dispatch_test_() ->
 metaclass_dispatch_via_primitive() ->
     %% ADR 0036: Metaclass objects dispatch synchronously via beamtalk_primitive:send.
     %% Metaclass is a special class tag that bypasses actor gen_server dispatch.
-    %% Use the real Object class pid, tagged as Metaclass so dispatch routes correctly.
+    %% Use the real Object class, tagged as Metaclass so dispatch routes correctly.
     ?assert(beamtalk_class_registry:class_exists('Object')),
     MetaObj = beamtalk_class_object:new_meta(
-        beamtalk_object_class_read:class_name_safe('Object')
+        'Object'
     ),
     %% Sending 'name' to a Metaclass-tagged object goes through primitive dispatch
     %% which calls metaclass_object_send and returns the metaclass name.
@@ -327,7 +327,7 @@ send4_metaclass_ignores_timeout() ->
     %% send/4 with Metaclass receiver falls through to beamtalk_primitive:send
     ?assert(beamtalk_class_registry:class_exists('Object')),
     MetaObj = beamtalk_class_object:new_meta(
-        beamtalk_object_class_read:class_name_safe('Object')
+        'Object'
     ),
     Result = beamtalk_message_dispatch:send(MetaObj, name, [], 5000),
     ?assertEqual('Object class', Result).

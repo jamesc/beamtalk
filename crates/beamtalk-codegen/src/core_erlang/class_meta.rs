@@ -88,7 +88,7 @@ pub(crate) struct MetaProvenance<'a> {
     /// this class's directly-callable constructors (`new` and/or
     /// `new:`), emitted as `'direct_constructors'` (omitted when empty).
     /// Dynamic `class_send` for these selectors builds in the caller via a
-    /// direct module call instead of routing through the class process.
+    /// direct module call instead of routing through the class's constructor owner.
     pub direct_constructors: &'a [String],
     /// BT-3916: the class defines, outside the stdlib, a collection message the
     /// stdlib's collection methods run through; emitted as

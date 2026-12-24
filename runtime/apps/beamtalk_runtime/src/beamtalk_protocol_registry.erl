@@ -74,16 +74,9 @@ See also: beamtalk_behaviour_intrinsics — backs the class-side primitives
 ## Conformance Cache
 
 `conforms_to/2` is a structural check: for every required selector it walks
-the ancestor chain via `classCanUnderstandFromName/2`, which is a
-`gen_server:call` per level — measured at 59-135 µs/call on a live 109-class
-workspace (`docs/internal/adr-0115-phase1-spike-findings.md` §3), four orders
-of magnitude above the ETS lookups around it. (Since BT-3826 the walk reads the
-ETS-published class metadata instead, so it no longer sends any message to a
-class process -- required because it runs inside class handlers -- but the cache
-still skips the repeated hierarchy walk.) Results are cached in a second
-ETS table (`beamtalk_protocol_conforms_cache`) keyed by `{ClassName,
-ProtocolName}`, so a repeated pair is an ETS lookup with no `gen_server:call`
-at all.
+the ancestor chain via `classCanUnderstandFromName/2`. Results are cached in a
+second ETS table (`beamtalk_protocol_conforms_cache`) keyed by `{ClassName,
+ProtocolName}`, so a repeated pair is one ETS lookup.
 
 Invalidation is a conservative whole-cache flush rather than fine-grained
 per-class/per-protocol tracking — conformance depends on the *transitive*
@@ -436,8 +429,7 @@ Returns `false` if:
 - The class is missing one or more required selectors (instance or class)
 
 Results are cached in `?CONFORMS_CACHE_TABLE`, keyed by
-`{ClassName, ProtocolName}` — a repeated pair is a plain ETS lookup with no
-`gen_server:call` to any class process. See this module's "Conformance
+`{ClassName, ProtocolName}` — a repeated pair is a plain ETS lookup. See this module's "Conformance
 Cache" doc for the full invalidation list and why a generation-stamped entry,
 not a whole-table flush, is what actually makes a stale entry unreturnable
 across a class or protocol mutation.
@@ -497,7 +489,7 @@ compute_conforms_to(ClassName, ProtocolName) ->
                 InstanceOk andalso ClassOk
             catch
                 Kind:Reason:ST ->
-                    %% If the class process is dead or unreachable, assume non-conformance
+                    %% If the class is gone, assume non-conformance
                     ?LOG_DEBUG(
                         "Protocol conformance check failed for ~p (protocol ~p): ~p:~p",
                         [ClassName, ProtocolName, Kind, Reason],
@@ -860,7 +852,7 @@ user_class_objects(ProtocolName) ->
 
 -doc """
 Resolve class-name atoms to class objects. A name whose class is no longer
-registered (removed between the index read and the lookup) is dropped rather
+defined (removed between the index read and the lookup) is dropped rather
 than leaking `nil`/an atom into a `List(Behaviour)`.
 """.
 -spec to_class_objects([atom()]) -> [beamtalk_class_object:class_object()].
@@ -868,35 +860,9 @@ to_class_objects(Names) ->
     [
         Obj
      || Name <- Names,
-        Obj <- [resolve_class_object_safe(Name)],
+        Obj <- [beamtalk_class_registry:resolve_class_object(Name)],
         Obj =/= undefined
     ].
-
--doc """
-`beamtalk_class_registry:resolve_class_object/1` does a `whereis` snapshot then
-a `gen_server:call`; a class process that exits in between (removal or hot
-reload) raises `noproc`. Treat that as "no longer registered", as
-`beamtalk_class_registry:live_class_entries/0` does.
-""".
--spec resolve_class_object_safe(atom()) -> beamtalk_class_object:class_object() | undefined.
-resolve_class_object_safe(Name) ->
-    try
-        case beamtalk_class_registry:resolve_class_object(Name) of
-            undefined ->
-                undefined;
-            Obj ->
-                %% Resolving a class object touches no class process. Ask for its
-                %% row, so a class removed since it was resolved is still dropped.
-                case beamtalk_class_object:module(Obj) of
-                    undefined -> undefined;
-                    _Module -> Obj
-                end
-        end
-    catch
-        %% noproc/timeout, or the class process dying mid-call (exits with its
-        %% real termination reason: normal, shutdown, ...).
-        exit:_ -> undefined
-    end.
 
 -doc "The protocol's required instance methods.".
 -spec all_required_methods(map()) -> [map()].
@@ -920,7 +886,7 @@ Does `ClassName`'s class side understand `Selector`? The class-side dispatch
 lookup's own answer (`beamtalk_class_dispatch:class_understands_class_selector/2`:
 local and inherited class methods, runtime-installed class-method funs), so
 conformance agrees with `respondsTo:` and with what a send would find. Reads ETS and
-`persistent_term` only, never a class process (BT-3826).
+`persistent_term` only (BT-3826).
 """.
 -spec class_has_class_method(atom(), atom()) -> boolean().
 class_has_class_method(ClassName, Selector) ->

@@ -8,8 +8,7 @@
 -moduledoc """
 The spawn family and the test run selectors run in the caller (ADR 0167 §3).
 
-The class process of each class sent to is suspended (`sys:suspend/1`), so a send that asks
-it anything gets no answer. The rest covers what the class process used to guarantee: a
+A send waits on no other process, and what a class process once guaranteed still holds: a
 `native:` actor is not linked to its sender, a start that meets a removal or a new module,
 and the bounds. `beamtalk_class_load_window_tests` covers a class that is loading.
 """.
@@ -35,7 +34,7 @@ teardown(_) ->
     _ = meck:unload(),
     ok.
 
-suspended_class_process_test_() ->
+caller_selectors_test_() ->
     {foreach, fun setup/0, fun teardown/1, [
         {"spawn", fun() -> spawns('Counter', spawn, [], 0) end},
         {"spawnWith:", fun() -> spawns('Counter', 'spawnWith:', [#{value => 10}], 10) end},
@@ -61,32 +60,34 @@ suspended_class_process_test_() ->
             ok = meck:new(beamtalk_test_runner, [passthrough]),
             ok = meck:expect(beamtalk_test_runner, runAll, fun() -> {all, self()} end),
             ok = meck:expect(beamtalk_test_runner, runAll, fun(N) -> {all, N, self()} end),
-            ?assertMatch({value, Pid, {all, Pid}}, suspended_in('TestRunner', runAll, [])),
-            ?assertMatch({value, Pid, {all, 2, Pid}}, suspended_in('TestRunner', 'runAll:', [2]))
+            ?assertMatch({value, Pid, {all, Pid}}, sender_and_value('TestRunner', runAll, [])),
+            ?assertMatch(
+                {value, Pid, {all, 2, Pid}}, sender_and_value('TestRunner', 'runAll:', [2])
+            )
         end},
         {"a class whose published list still names the selectors", fun older_build/0},
         {"spawnAs: of a class whose published list still names it", fun older_build_named/0}
     ]}.
 
 spawns(ClassName, Selector, Args, Value) ->
-    {value, #beamtalk_object{class = ClassName, pid = Pid}} = suspended(ClassName, Selector, Args),
+    {value, #beamtalk_object{class = ClassName, pid = Pid}} = value_of(ClassName, Selector, Args),
     ?assertEqual({ok, Value}, gen_server:call(Pid, {getValue, []})),
     beamtalk_test_proc:kill_and_wait(Pid).
 
 spawns_named(Selector, Before, After, Value) ->
     Name = beamtalk_test_unique:atom("caller_spawn"),
-    {value, Result} = suspended('Counter', Selector, Before ++ [Name] ++ After),
+    {value, Result} = value_of('Counter', Selector, Before ++ [Name] ++ After),
     #{okValue := #beamtalk_object{class = 'Counter', pid = Pid}} = Result,
     ?assertEqual(Pid, whereis(Name)),
     ?assertEqual({ok, Value}, gen_server:call(Pid, {getValue, []})),
     beamtalk_test_proc:kill_and_wait(Pid).
 
 assert_summary(Expected, Selector, Args) ->
-    {value, {beamtalk_string, Summary}} = suspended('BifFallbackTestCase', Selector, Args),
+    {value, {beamtalk_string, Summary}} = value_of('BifFallbackTestCase', Selector, Args),
     ?assertNotEqual({Summary, nomatch}, {Summary, binary:match(Summary, Expected)}).
 
 runs(Selector, Args, Total) ->
-    ?assertMatch({value, #{total := Total}}, suspended('TestRunner', Selector, Args)).
+    ?assertMatch({value, #{total := Total}}, value_of('TestRunner', Selector, Args)).
 
 %% A class an older build compiled publishes the list it was built with.
 older_build() ->
@@ -254,7 +255,7 @@ with_native(Start, Fun) ->
     end).
 
 %%% ============================================================================
-%%% Removal, reload, a class process that is down
+%%% Removal and reload
 %%% ============================================================================
 
 race_test_() ->
@@ -264,7 +265,6 @@ race_test_() ->
         {"a spawn sent while the class is being removed", fun spawn_during_removal/0},
         {"a module replaced before its spawn is entered", fun module_replaced/0},
         {"a spawn through the object of a removed class", fun removed_class_object/0},
-        {"a class process that is down is restarted, and one actor starts", fun class_down/0},
         {"a named actor started while its class was removed is stopped", fun named_removed/0},
         {"a named start that fails answers a Result, and the sender lives", fun named_fails/0},
         {"a named actor outlives its sender", fun named_outlives_sender/0},
@@ -308,7 +308,7 @@ spawn_during_removal() ->
         ok = beamtalk_test_wait:until(fun() ->
             process_info(Gone, status) =:= {status, waiting}
         end),
-        ok = beamtalk_test_class:stop_graceful(Class),
+        ok = beamtalk_test_class:stop(Class),
         ok = beamtalk_class_removal:row_dropped(Class),
         ok = beamtalk_class_removal:unmark(Class),
         ?assertBtError(class_not_found, Class, spawn, answer(Gone))
@@ -363,14 +363,6 @@ removed_class_object() ->
             end)
         end)
     end).
-
-class_down() ->
-    ClassPid = beamtalk_class_registry:whereis_class('Counter'),
-    beamtalk_test_proc:kill_and_wait(ClassPid),
-    #beamtalk_object{pid = Pid} = beamtalk_class_dispatch:class_send(ClassPid, spawn, []),
-    ?assert(is_process_alive(Pid)),
-    ?assertNotEqual(ClassPid, beamtalk_class_registry:whereis_class('Counter')),
-    beamtalk_test_proc:kill_and_wait(Pid).
 
 named_removed() ->
     Name = beamtalk_test_unique:atom("caller_spawn"),
@@ -616,33 +608,23 @@ class_send(Name, Selector, Args) ->
         Name, Selector, Args
     ).
 
-%% The result of a send made while the class process is suspended.
-suspended(Name, Selector, Args) ->
-    {value, _Sender, Value} = suspended_in(Name, Selector, Args),
+value_of(Name, Selector, Args) ->
+    {value, _Sender, Value} = sender_and_value(Name, Selector, Args),
     {value, Value}.
 
-suspended_in(Name, Selector, Args) ->
-    ClassPid = beamtalk_class_registry:whereis_class(Name),
-    ok = sys:suspend(ClassPid),
-    try
-        Sender = send(Name, Selector, Args),
-        {value, Value} = answer(Sender),
-        {value, Sender, Value}
-    after
-        ok = sys:resume(ClassPid)
-    end.
+sender_and_value(Name, Selector, Args) ->
+    Sender = send(Name, Selector, Args),
+    {value, Value} = answer(Sender),
+    {value, Sender, Value}.
 
 %% Send from a process of its own, so that one that is never answered cannot outlast the test.
 send(Name, Selector, Args) ->
-    send_to(beamtalk_class_registry:whereis_class(Name), Selector, Args).
-
-send_to(ClassPid, Selector, Args) ->
     Test = self(),
     spawn(fun() ->
         put(bt6706_test, Test),
         Answer =
             try
-                {value, beamtalk_class_dispatch:class_send(ClassPid, Selector, Args)}
+                {value, beamtalk_class_dispatch:class_send(Name, Selector, Args)}
             catch
                 error:Wrapped -> {raised, Wrapped}
             end,

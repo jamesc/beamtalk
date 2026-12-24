@@ -22,9 +22,7 @@ setup() ->
     beamtalk_test_boot:registry().
 
 teardown(_) ->
-    %% Clean up all registered class processes (BT-3815: unwatched first so
-    %% beamtalk_class_monitor cannot resurrect them mid-teardown).
-    beamtalk_test_class_teardown:stop_class_processes().
+    beamtalk_test_class_teardown:remove_classes().
 
 %%====================================================================
 %% Bootstrap Tests

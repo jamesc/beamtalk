@@ -763,6 +763,10 @@ impl CoreErlangGenerator {
         block: &Block,
         selector_atom: &str,
     ) -> Result<Document<'static>> {
+        // BT-7062: a block value the normaliser wrapped goes as itself.
+        if let Some(value) = beamtalk_core::ast::normalize::written_block_value(block) {
+            return self.expression_doc(value);
+        }
         if self.fallback_passes_closure(block) {
             return self.generate_block(block);
         }

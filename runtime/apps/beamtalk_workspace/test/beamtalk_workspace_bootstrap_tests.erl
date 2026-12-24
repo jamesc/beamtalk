@@ -250,7 +250,7 @@ activate_project_modules_registers_class_test_() ->
         end}.
 
 cleanup_activation_test_class() ->
-    beamtalk_test_class:stop_graceful('BT748ActivationFixture').
+    beamtalk_test_class:stop('BT748ActivationFixture').
 
 purge_activation_fixture_module() ->
     beamtalk_test_module:unload('bt@BT748ActivationFixture'),
@@ -413,7 +413,7 @@ sort_modules_by_dependency_test_() ->
 cleanup_bt745_classes() ->
     lists:foreach(
         fun(ClassName) ->
-            beamtalk_test_class:stop_graceful(ClassName)
+            beamtalk_test_class:stop(ClassName)
         end,
         ['BT745Parent', 'BT745Child']
     ).
@@ -700,7 +700,7 @@ compile_activation_fixture_with_source(ModName, ClassName, SourcePath) ->
     BeamBin.
 
 cleanup_test_source_class(ClassName) ->
-    beamtalk_test_class:stop_graceful(ClassName).
+    beamtalk_test_class:stop(ClassName).
 
 %%====================================================================
 %% `:sync` baseline seeded from the activated build

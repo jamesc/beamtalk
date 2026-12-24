@@ -60,7 +60,7 @@ cls class           // => Counter class  // metaclass object
 
 ### A Class Killed Mid-Send
 
-A class method runs in its caller, so killing the class's process does not interrupt it or run it again. A constructor whose constructor owner is killed while it runs raises `class_unavailable` and is not run again (it may have done part of its work).
+A constructor whose constructor owner is killed while it runs raises `class_unavailable` and is not run again (it may have done part of its work).
 
 A send to a class is answered from the class's table row, so a class whose process was killed answers as before. A send that overlaps a rename of its class can raise `class_not_found` for the old name.
 

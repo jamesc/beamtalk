@@ -54,9 +54,7 @@ TestCase subclass: ProtocolQueriesTest
   // --- Protocol.conformingClasses: ---
 
   // Note: conformingClasses with a known protocol is tested via EUnit
-  // (beamtalk_protocol_registry_tests.erl). The BUnit test environment
-  // makes iterating all live class processes unreliable due to gen_server
-  // timeouts during hierarchy walks.
+  // (beamtalk_protocol_registry_tests.erl).
   testConformingClassesUnknownReturnsEmpty =>
     // Unknown protocol returns empty list
     classes := Protocol conformingClasses: #NonExistentProtocol

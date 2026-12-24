@@ -532,7 +532,7 @@ impl ClassHierarchy {
     /// name is shadowed ([`Self::is_shadowed_class`], BT-4283). A shadowed
     /// name is one last-wins runtime class, so this hierarchy's entry need not
     /// be the class the send reaches, and codegen sends it dynamically: a
-    /// block passed to it may run in that class's process. Local threading's
+    /// block passed to it may run in that class's constructor owner. Local threading's
     /// passed-block escape and the `actor-state-abroad` lint ask this for a class
     /// reference receiver; a `self class` receiver is the running class
     /// itself and asks [`Self::runs_class_method_in_caller`] directly.
@@ -678,7 +678,7 @@ impl ClassHierarchy {
                         // whose chain includes it must never be classified
                         // ClosedComplete.
                         surface_incomplete: true,
-                        // Stub: its `new:` (if any) is unknown; the class process is the safe default.
+                        // Stub: its `new:` (if any) is unknown; the constructor owner is the safe default.
                         in_caller_constructors: Vec::new(),
                         // Stub: no compiled module is known.
                         is_module_less: true,

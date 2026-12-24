@@ -222,7 +222,7 @@ native_fallback_is_listing_only_test() ->
         ?assert(is_process_alive(Shared)),
         ?assert(is_process_alive(Bare))
     after
-        ets:match_delete(beamtalk_backing_module_index, {?MODULE, '_', '_'}),
+        ets:match_delete(beamtalk_backing_module_index, {?MODULE, '_'}),
         Shared ! stop,
         Bare ! stop,
         beamtalk_test_class:stop(ClassBName),
@@ -234,8 +234,7 @@ native_fallback_is_listing_only_test() ->
 %%% ---------------------------------------------------------------------
 
 %% `Foo removeFromSystem` run by a `Foo` actor would kill the caller part-way
-%% (after the class monitor was unwatched, before the class process, module and
-%% registries were cleaned up). It is refused up front instead; nothing is
+%% (before the module and the registries were cleaned up). It is refused up front instead; nothing is
 %% stopped or removed.
 remove_from_system_refuses_from_own_instance_test() ->
     Class = 'Bt4947SelfClass',

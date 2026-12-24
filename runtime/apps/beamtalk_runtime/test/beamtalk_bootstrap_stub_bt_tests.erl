@@ -43,15 +43,14 @@ register_class_test_() ->
 %% Start from a clean class registry: earlier modules that boot the real stdlib
 %% leave `Class` registered under 'Behaviour', while these tests assert the
 %% bootstrap-time registration (BT-4679: the original per-stub modules only passed
-%% because of where they ran in the suite). Unwatched stop first so
-%% beamtalk_class_monitor cannot resurrect the classes mid-teardown (BT-3815).
+%% because of where they ran in the suite).
 setup_bootstrap() ->
-    beamtalk_test_class_teardown:stop_class_processes(),
+    beamtalk_test_class_teardown:remove_classes(),
     beamtalk_test_boot:registry(),
     ok = beamtalk_test_boot:bootstrap().
 
 teardown_bootstrap(_) ->
-    beamtalk_test_class_teardown:stop_class_processes().
+    beamtalk_test_class_teardown:remove_classes().
 
 %% Bootstrap already registered the class; verify it is there.
 registered(Class) ->
