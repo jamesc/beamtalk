@@ -2456,10 +2456,17 @@ define_interrupted(Name, Sels, Point) ->
     end).
 
 %% The registrar can be killed by another command first, so the write is made until it has been
-%% killed at `Point`.
+%% killed at `Point`. One interrupted write of its kind at a time: two that arm the same kill share
+%% it, and the second is not interrupted (found by the parallel soak, seed `11,22,33`, case 9670).
 interrupted(Write, Point, Make) ->
-    ok = arm_registrar_kill(Write, Point),
-    interrupted(Write, Point, Make, 100).
+    Lock = {interrupting, Write},
+    beamtalk_test_wait:until(fun() -> ets:insert_new(?EFFECTS, {Lock, self()}) end),
+    try
+        ok = arm_registrar_kill(Write, Point),
+        interrupted(Write, Point, Make, 100)
+    after
+        true = ets:delete(?EFFECTS, Lock)
+    end.
 
 interrupted(Write, Point, Make, Left) when Left > 0 ->
     Answer = Make(),

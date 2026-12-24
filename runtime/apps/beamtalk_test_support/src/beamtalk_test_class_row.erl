@@ -255,15 +255,11 @@ restore bypasses (BT-4064).
 %% White-box: restore plumbing: puts back the class tables a test rewrote (allowlisted under BT-6141).
 restore_tables({Meta, Funs, Index}) ->
     beamtalk_class_metadata:new(),
-    ets:delete_all_objects(beamtalk_class_metadata),
     ets:delete_all_objects(?FUN_TABLE),
     ets:delete_all_objects(beamtalk_class_subclass_index),
-    ets:insert(beamtalk_class_metadata, Meta),
     ets:insert(?FUN_TABLE, Funs),
     ets:insert(beamtalk_class_subclass_index, Index),
-    beamtalk_class_metadata:sync_exists_flags(),
-    beamtalk_class_derived_cache:invalidate(),
-    ok.
+    restore_metadata_rows({exists, Meta}).
 
 -doc """
 Save the class-metadata rows without creating the table, for a test of

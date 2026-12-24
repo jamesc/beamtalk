@@ -1167,16 +1167,8 @@ has_row(Name) -> beamtalk_class_metadata:lookup_module(Name) =/= not_found.
 %% A table that is created again has no rows, so no flag of the earlier one may stay.
 new_table_keeps_no_flag_test() ->
     Name = beamtalk_test_unique:atom("BT7069Gone"),
-    beamtalk_class_metadata:new(),
-    ok = beamtalk_class_metadata:publish(Name, create, publish_facts(1)),
-    Saved = beamtalk_test_class_row:snapshot_tables(),
-    %% White-box: a metadata table that dies.
-    ets:delete(?TABLE),
-    try
+    with_no_main_table(fun() ->
+        ok = beamtalk_class_exists_flag:set(Name),
         ok = beamtalk_class_metadata:new(),
-        ?assertNot(beamtalk_class_metadata:is_published(Name))
-    after
-        beamtalk_test_class_row:restore_tables(Saved)
-    end,
-    ?assert(beamtalk_class_metadata:is_published(Name)),
-    true = beamtalk_class_metadata:delete(Name).
+        ?assertNot(beamtalk_class_exists_flag:is_set(Name))
+    end).
