@@ -368,8 +368,14 @@ jobs:
         shell: bash
         run: |
           "$BEAMTALK_BUNDLE_BIN" --version
-          cargo nextest run -p beamtalk-cli --test cli --no-fail-fast --no-capture \
-            -E 'test(=cli_repl_console::ctrl_c_interrupts_an_evaluation_through_the_uat_relay_bt_5971) + test(=cli_run::run_subprocess_open_finds_the_installed_helper_without_path_bt_6159)'
+          # One run per test: nextest fails when a filter matches no test, so a renamed one can't
+          # drop out unseen behind the other.
+          failed=0
+          for t in cli_repl_console::ctrl_c_interrupts_an_evaluation_through_the_uat_relay_bt_5971 \
+                   cli_run::run_subprocess_open_finds_the_installed_helper_without_path_bt_6159; do
+            cargo nextest run -p beamtalk-cli --test cli --no-capture -E "test(=$t)" || failed=1
+          done
+          exit "$failed"
 
       - name: Upload artifact
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7

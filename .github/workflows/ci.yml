@@ -892,7 +892,7 @@ jobs:
   # BT-4119) need a full environment, and beamtalk-uat's J5 and J1/J2 assert
   # most of what they do against the published bundle. They are no longer
   # per-PR jobs and not required checks: `full-env.yml` runs them on a push to
-  # main, in the nightly and on a PR that carries `ci:uat`.
+  # main and in the nightly (`test-install` has its own per-platform runs there), never on a PR.
 
   # ─── Single required check (BT-5086) ───────────────────────────────────
   # Branch protection should require this one job. `if: always()` makes it run

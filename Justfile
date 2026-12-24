@@ -345,7 +345,7 @@ ci-changed:
     if matches_any cluster; then
       just test-cluster
     else
-      echo "⏭️  cluster/runtime paths untouched — skipping test-cluster (CI's full-env.yml runs it on main, nightly and ci:uat)"
+      echo "⏭️  cluster/runtime paths untouched — skipping test-cluster (CI's full-env.yml runs it on main and nightly)"
     fi
 
     if matches_any erlang; then
@@ -370,7 +370,7 @@ ci-changed:
     if matches_any install; then
       just test-install
     else
-      echo "⏭️  install/launcher paths untouched — skipping test-install (CI's full-env.yml runs it on main, nightly and ci:uat)"
+      echo "⏭️  install/launcher paths untouched — skipping test-install (CI's full-env.yml runs it on main and nightly)"
     fi
 
     just test-grammar
