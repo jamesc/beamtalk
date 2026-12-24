@@ -205,6 +205,7 @@ defmodule BtAttachWeb.Live.Next.Code do
       definition_note: ClassDefinition.note(definition),
       origin: origin(row),
       package: text(row, "package"),
+      protocol?: definition["is_protocol"] == true,
       sections: sections,
       inherited: []
     }
@@ -641,7 +642,7 @@ defmodule BtAttachWeb.Live.Next.Code do
           {:saved, class, side, target, accepted(socket, key)}
 
         {:ok, _class, warnings} ->
-          text = "Accepted.\n" <> Warnings.block(warnings)
+          text = Warnings.below("Accepted.", warnings)
           note = %{key: {class, side, target}, text: text}
           {:saved, class, side, target, socket |> accepted(key) |> assign(:edit_note, note)}
 
