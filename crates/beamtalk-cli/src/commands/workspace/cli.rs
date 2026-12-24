@@ -26,8 +26,8 @@ pub enum WorkspaceCommand {
         #[arg(long, default_value = "text")]
         format: crate::commands::OutputFormat,
 
-        /// Only show workspaces with this status (`running`, `stopped`, `stale` or
-        /// `unresponsive`)
+        /// Only show workspaces with this status (`running`, `starting`, `stopped`,
+        /// `stale` or `unresponsive`)
         #[arg(long, value_enum, ignore_case = true)]
         status: Option<super::lifecycle::WorkspaceStatus>,
 
@@ -564,22 +564,18 @@ fn print_list_table(paths: &BeamtalkPaths, mut rows: Vec<ListRow>, total: usize)
         }
     }
 
-    let running = rows
-        .iter()
-        .filter(|r| r.status == WorkspaceStatus::Running)
-        .count();
-    let stale = rows
-        .iter()
-        .filter(|r| r.status == WorkspaceStatus::Stale)
-        .count();
-    let unresponsive = rows
-        .iter()
-        .filter(|r| r.status == WorkspaceStatus::Unresponsive)
-        .count();
-    let stopped = rows.len() - running - stale - unresponsive;
-    // Mention stale/unresponsive workspaces only when there are some, so the
+    let count = |status| rows.iter().filter(|r| r.status == status).count();
+    let running = count(WorkspaceStatus::Running);
+    let starting = count(WorkspaceStatus::Starting);
+    let stale = count(WorkspaceStatus::Stale);
+    let unresponsive = count(WorkspaceStatus::Unresponsive);
+    let stopped = count(WorkspaceStatus::Stopped);
+    // Mention starting/stale/unresponsive workspaces only when there are some, so the
     // common line is unchanged.
     let mut counts = format!("{running} running, {stopped} stopped");
+    if starting > 0 {
+        let _ = write!(counts, ", {starting} starting");
+    }
     if stale > 0 {
         let _ = write!(counts, ", {stale} stale");
     }
@@ -603,7 +599,7 @@ fn print_list_table(paths: &BeamtalkPaths, mut rows: Vec<ListRow>, total: usize)
 
 /// List all workspaces with formatted output.
 ///
-/// `status_filter` is validated by clap (`running`/`stopped`/`stale`/`unresponsive`,
+/// `status_filter` is validated by clap (a [`WorkspaceStatus`](super::lifecycle::WorkspaceStatus),
 /// case-insensitive); `project_filter` (with `nested`) is parsed by
 /// [`ProjectFilter::parse`](super::lifecycle::ProjectFilter::parse). Both
 /// filters also apply to `--format json` output so scripts can use them too.

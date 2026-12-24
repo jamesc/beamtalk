@@ -338,6 +338,16 @@ defmodule BtAttachWeb.Live.ClassModalsTest do
       assert socket.assigns.save_result =~ "Created new class"
     end
 
+    test "a new class's warnings go in the warning notice, not in the success line" do
+      StubWorkspaceClient.put_save_warnings(["Unused variable x"])
+
+      {:noreply, socket} =
+        ClassModals.handle_event("new_class", %{"name" => "Greeter"}, base_socket())
+
+      refute socket.assigns.save_result =~ "Unused"
+      assert socket.assigns.reload_warning == "Warning: Unused variable x"
+    end
+
     test "a blank superclass falls back to Object" do
       socket = base_socket()
 

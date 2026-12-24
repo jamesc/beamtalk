@@ -713,10 +713,8 @@ impl CoreErlangGenerator {
     /// `beamtalk_core::ast::is_loop_or_fold_block_arg` — the single
     /// source of truth for this NARROWER loop/fold-shape table (deliberately
     /// not the broader
-    /// `beamtalk_core::state_threading_selectors::is_state_threaded_block_arg`
-    /// canonical table shared by `threaded_locals_of` and
-    /// `beamtalk-lint`'s `DeadAssignment` check — see that function's doc
-    /// comment for why). That table also covers `ifTrue:`/`ifFalse:`/
+    /// `beamtalk_core::state_threading_selectors::state_threaded_block_arg_indices`
+    /// canonical table — see that function's doc comment for why). That table also covers `ifTrue:`/`ifFalse:`/
     /// `ifTrue:ifFalse:` (threaded via dedicated codegen elsewhere, not this
     /// loop/fold table) — explicitly excluded below so a conditional's
     /// block is never misclassified as a nested loop/fold body by this

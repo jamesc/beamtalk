@@ -300,11 +300,7 @@ impl CoreErlangGenerator {
                     });
                     if !exhaustive {
                         let no_match_var = this.fresh_temp_var("NoMatch");
-                        let raise = this.pattern_mismatch_raise_doc(
-                            &match_var,
-                            "match:",
-                            "no match: arm matches the value",
-                        );
+                        let raise = Self::pattern_mismatch_raise_doc(&match_var, "match:");
                         parts.push(docvec![
                             " <",
                             leaf::var(no_match_var),
@@ -785,11 +781,7 @@ impl CoreErlangGenerator {
         if arms.is_empty() {
             // BT-3943: user-visible no-arm failure is a structured
             // `#pattern_mismatch`, not a raw `case_clause` (`internal_error`).
-            return Ok(self.pattern_mismatch_raise_doc(
-                match_var,
-                "match:",
-                "no match: arm matches the value",
-            ));
+            return Ok(Self::pattern_mismatch_raise_doc(match_var, "match:"));
         }
 
         let arm = &arms[0];

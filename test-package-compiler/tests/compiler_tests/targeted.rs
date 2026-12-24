@@ -442,8 +442,8 @@ fn self_send_open_actor(core: &Core) {
     );
     assert_has(
         bar,
-        "call 'beamtalk_exception_handler':'reraise'(",
-        "a failed self-send re-raises with the original stacktrace",
+        "apply '$self_send_failed'/2('foo', ",
+        "a failed self-send goes to the module's error path",
     );
 }
 
@@ -1845,7 +1845,7 @@ fn legacy_self_send(core: &Core) {
         core.dispatch_clause("ping"),
         &[
             "call 'beamtalk_actor_send':'self_dispatch_cell'(Self, 'pong', [])",
-            "call 'beamtalk_exception_handler':'reraise'(",
+            "apply '$self_send_failed'/2('pong', ",
             "{'reply', _CellReply, call 'beamtalk_actor_state':'take'()}",
         ],
         "a `self` send in a legacy block goes through the actor's own dispatch and re-raises failures",

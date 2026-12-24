@@ -143,6 +143,10 @@ class Selection(unittest.TestCase):
         args = dict(os_tests.RUST_TESTS)["beamtalk-exec"]
         named = {name for flag, name in zip(args, args[1:]) if flag == "--test"}
         self.assertEqual(named, {p.stem for p in (ROOT / "crates/beamtalk-exec/tests").glob("*.rs")})
+        # Nor a library or a second binary, whose unit tests `-p` would run.
+        source = ROOT / "crates/beamtalk-exec"
+        self.assertFalse((source / "src/lib.rs").exists() or (source / "src/bin").exists())
+        self.assertEqual((source / "Cargo.toml").read_text(encoding="utf-8").count("[[bin]]"), 1)
 
     def test_copies_left_by_a_killed_run_are_not_selected(self):
         with tempfile.TemporaryDirectory() as tmp:

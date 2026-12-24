@@ -224,7 +224,7 @@
                 phx-value-what="class"
                 phx-value-class={@page.name}
                 phx-disable-with="Removing…"
-                data-confirm={"Remove the class #{@page.name}? It is gone from the running system at once, and its running objects are stopped. Its file stays until you delete it under Changes."}
+                data-confirm={"Remove the class #{@page.name}? It is gone from the running system at once, and its running objects are stopped. #{Structure.file_stays(@page)}"}
               >
                 Remove
               </button>
@@ -234,7 +234,7 @@
             <.structure_form form={@form} error={Structure.error(@structure_error, :form)} />
           </div>
           <.trouble :if={why = Structure.error(@structure_error, :class)}>{why}</.trouble>
-          <p :if={Code.note(@edit_note, @page)} class="amber" role="status">
+          <p :if={Code.note(@edit_note, @page)} class="amber lines" role="status">
             {Code.note(@edit_note, @page)}
           </p>
           <div :if={@page.doc} class="doc">{@page.doc}</div>
@@ -590,7 +590,7 @@
           <p :if={@changes == [] and @changes_error == nil} class="mute">
             Everything that runs is on disk.
           </p>
-          <p :if={@saved || @undone} role="status" class="good">{@saved || @undone}</p>
+          <p :if={@saved || @undone} role="status" class="good lines">{@saved || @undone}</p>
           <div :if={@left != []} role="status">
             <p class="amber">Left as it is:</p>
             <p :for={line <- @left} class="small">{line}</p>
@@ -724,7 +724,7 @@
             </form>
           </div>
           <.trouble :if={@commit_error}>{@commit_error}</.trouble>
-          <p :if={@committed} role="status" class="good">{@committed}</p>
+          <p :if={@committed} role="status" class="good lines">{@committed}</p>
           <div :if={match?(%{files: _}, @git)} class="block">
             <button
               type="button"

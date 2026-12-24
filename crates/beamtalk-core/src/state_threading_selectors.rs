@@ -233,12 +233,10 @@ pub fn is_inlined_conditional_send(sel: &str, arguments: &[Expression]) -> bool 
 }
 
 /// ADR 0118 §Decision 7: the single "which selectors thread which
-/// block-argument positions" table. `beamtalk-core::ast::well_known::is_state_threaded_block_arg`
-/// (consulted by `beamtalk-codegen`'s `block_arg_for_selector`) and (via a
-/// thin per-crate wrapper) `beamtalk-lint`'s `DeadAssignment` check must both
-/// stay derived from this table rather than keeping their own parallel copy,
-/// so neither one silently drifts out of step with `and:`/`or:` or any
-/// future addition.
+/// block-argument positions" table, for a selector on its own. Whether a
+/// block of a given *send* threads is
+/// [`threaded_construct_blocks`](crate::semantic_analysis::block_facts::threaded_construct_blocks),
+/// which codegen and `beamtalk-lint`'s `DeadAssignment` check read (BT-7057).
 ///
 /// Returns the 0-based argument indices of `sel` whose block-literal
 /// argument's outer-local mutations are threaded back to the caller via the
@@ -246,11 +244,9 @@ pub fn is_inlined_conditional_send(sel: &str, arguments: &[Expression]) -> bool 
 /// **not** mean that argument is compiled as an isolated closure — see the
 /// caveat below for the one selector where that distinction bites
 /// (`detect:ifNone:`). An index can be excluded from this table because:
-/// `sel` isn't a state-threading selector at all; its threading is
-/// context-dependent (`eachWithIndex:`/`do:separatedBy:` only thread inside
-/// an Actor's own fold, not always — see
-/// `CoreErlangGenerator::enumeration_threads_actor_state` in
-/// `beamtalk-codegen`); the threaded block is the *receiver*, not an
+/// `sel` isn't a state-threading selector at all; it threads through the fold
+/// it is desugared to (`eachWithIndex:`/`do:separatedBy:`,
+/// [`producer_body_arg_index`]); the threaded block is the *receiver*, not an
 /// argument (`whileTrue:`/`whileFalse:`'s condition block, `on:do:`/
 /// `ensure:`'s try/protected block, `value`/`value:`'s block) — receiver
 /// position is a separate table, [`is_state_threaded_block_receiver`],
@@ -271,13 +267,6 @@ pub fn is_inlined_conditional_send(sel: &str, arguments: &[Expression]) -> bool 
 #[must_use]
 pub fn state_threaded_block_arg_indices(sel: &str) -> &'static [usize] {
     descriptor_of(sel).map_or(&[], |row| row.threaded_args)
-}
-
-/// Returns `true` if a block-literal argument at `arg_index` for `selector`
-/// is state-threaded per [`state_threaded_block_arg_indices`].
-#[must_use]
-pub fn is_state_threaded_block_arg(selector: &str, arg_index: usize) -> bool {
-    state_threaded_block_arg_indices(selector).contains(&arg_index)
 }
 
 /// The receiver-position companion to [`state_threaded_block_arg_indices`]:
@@ -1004,7 +993,7 @@ mod tests {
     }
 
     // ---------------------------------------------------------------
-    // state_threaded_block_arg_indices / is_state_threaded_block_arg
+    // state_threaded_block_arg_indices
     // (ADR 0118 §7 — the one selector table)
     // ---------------------------------------------------------------
 
@@ -1044,8 +1033,6 @@ mod tests {
                 &[0],
                 "expected {sel:?} to thread only its argument at index 0"
             );
-            assert!(is_state_threaded_block_arg(sel, 0), "{sel:?} arg 0");
-            assert!(!is_state_threaded_block_arg(sel, 1), "{sel:?} arg 1");
         }
     }
 
@@ -1085,9 +1072,6 @@ mod tests {
     fn threaded_block_arg_two_block_selectors() {
         for sel in ["ifTrue:ifFalse:", "ifNil:ifNotNil:", "ifNotNil:ifNil:"] {
             assert_eq!(state_threaded_block_arg_indices(sel), &[0, 1], "{sel:?}");
-            assert!(is_state_threaded_block_arg(sel, 0));
-            assert!(is_state_threaded_block_arg(sel, 1));
-            assert!(!is_state_threaded_block_arg(sel, 2));
         }
     }
 
@@ -1106,22 +1090,17 @@ mod tests {
         assert_eq!(state_threaded_block_arg_indices("to:do:"), &[1]);
         assert_eq!(state_threaded_block_arg_indices("inject:into:"), &[1]);
         assert_eq!(state_threaded_block_arg_indices("on:do:"), &[1]);
-        assert!(!is_state_threaded_block_arg("to:do:", 0));
-        assert!(is_state_threaded_block_arg("to:do:", 1));
     }
 
     #[test]
     fn threaded_block_arg_third_arg_selector() {
         assert_eq!(state_threaded_block_arg_indices("to:by:do:"), &[2]);
-        assert!(is_state_threaded_block_arg("to:by:do:", 2));
-        assert!(!is_state_threaded_block_arg("to:by:do:", 1));
     }
 
     #[test]
-    fn threaded_block_arg_context_dependent_selectors_are_empty() {
-        // eachWithIndex:/do:separatedBy: only thread inside an Actor's own
-        // fold (see this function's doc comment) — not unconditionally, so
-        // they're excluded from this table rather than claimed incorrectly.
+    fn threaded_block_arg_desugared_selectors_are_empty() {
+        // eachWithIndex:/do:separatedBy: thread through the fold they are
+        // desugared to (see this function's doc comment).
         assert_eq!(
             state_threaded_block_arg_indices("eachWithIndex:"),
             &[] as &[usize]
@@ -1138,7 +1117,6 @@ mod tests {
             state_threaded_block_arg_indices("customLoop:"),
             &[] as &[usize]
         );
-        assert!(!is_state_threaded_block_arg("customLoop:", 0));
     }
 
     /// ADR 0118 §7 conformance test: enumerates every

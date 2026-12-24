@@ -286,10 +286,15 @@ pub(crate) fn remove_repeated_provisions(
     repeated: &[CoreDiagnostic],
 ) {
     diagnostics.retain(|d| {
-        d.provision.is_none()
-            || !repeated
-                .iter()
-                .any(|r| r.span == d.span && r.message == d.message)
+        d.provision.as_ref().is_none_or(|origin| {
+            !repeated.iter().any(|r| {
+                r.span == d.span
+                    && r.message == d.message
+                    && r.provision.as_ref().is_some_and(|other| {
+                        other.protocol == origin.protocol && other.package == origin.package
+                    })
+            })
+        })
     });
 }
 

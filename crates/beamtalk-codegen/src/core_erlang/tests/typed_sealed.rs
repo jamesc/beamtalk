@@ -43,7 +43,7 @@ fn sealed_value_typed_param_sends_direct_with_tag_guard() {
     assert_has(
         "direct call should be guarded on the runtime class tag.",
         &code,
-        &["maps':'get'('$beamtalk_class'"],
+        &["<~{'$beamtalk_class' := "],
     );
     assert_has(
         "guard mismatch should fall back to the dynamic send.",
@@ -73,7 +73,7 @@ fn destructured_tuple_local_sends_direct_with_tag_guard() {
     assert_has(
         "direct call should be guarded on the runtime class tag.",
         &code,
-        &["maps':'get'('$beamtalk_class'"],
+        &["<~{'$beamtalk_class' := "],
     );
 }
 
@@ -94,7 +94,7 @@ fn sealed_object_typed_param_sends_direct() {
     assert_has(
         "direct call should be guarded on the runtime class tag.",
         &code,
-        &["maps':'get'('$beamtalk_class'"],
+        &["<~{'$beamtalk_class' := "],
     );
     super::assert_compiles_through_erlc("test", &code);
 }
@@ -122,22 +122,22 @@ fn sealed_value_keyword_send_binds_args_once() {
     assert_has(
         "direct call should be guarded on the runtime class tag.",
         &code,
-        &["maps':'get'('$beamtalk_class'"],
+        &["<~{'$beamtalk_class' := "],
     );
     // Exactly one `let` binding per operand: the single argument temp is
-    // bound once and read three times (direct args list + both fallback
-    // args lists), the receiver temp once and read five times (is_map,
-    // maps:get, direct call, both fallback sends). Any inlining or double
+    // bound once and read twice (direct args list + fallback args
+    // list), the receiver temp once and read three times (tag pattern,
+    // direct call, fallback send). Any inlining or double
     // binding changes these counts.
     assert_eq!(
         code.matches("TTaggedArg").count(),
-        4,
-        "argument should be bound once and read three times. Got:\n{code}"
+        3,
+        "argument should be bound once and read twice. Got:\n{code}"
     );
     assert_eq!(
         code.matches("TTaggedRecv").count(),
-        6,
-        "receiver should be bound once and read five times. Got:\n{code}"
+        4,
+        "receiver should be bound once and read three times. Got:\n{code}"
     );
     super::assert_compiles_through_erlc("test", &code);
 }
@@ -240,7 +240,7 @@ fn open_value_typed_param_sends_direct_with_tag_guard() {
     assert_has(
         "the direct call should be guarded on the exact class tag.",
         &code,
-        &["<'OpenWidget'> when 'true' ->"],
+        &["<~{'$beamtalk_class' := 'OpenWidget'}~> when 'true' ->"],
     );
     assert_has(
         "guard mismatch should fall back to the dynamic send.",
@@ -284,14 +284,14 @@ fn open_value_with_subclass_guards_on_the_declared_class() {
         "parent-typed receiver should guard on the parent's tag",
         &code,
         &[
-            "<'OpenBase'> when 'true' ->",
+            "<~{'$beamtalk_class' := 'OpenBase'}~> when 'true' ->",
             "call 'bt@open_base':'dispatch'('x'",
         ],
     );
     assert_lacks(
         "the guard must name the declared class only.",
         &code,
-        &["<'OpenSub'> when 'true' ->"],
+        &["<~{'$beamtalk_class' := 'OpenSub'}~> when 'true' ->"],
     );
 }
 
@@ -311,7 +311,10 @@ fn open_value_self_send_sends_direct() {
     assert_has(
         "an open Value self-send should take the guarded direct call",
         &code,
-        &["<'OpenPoint'> when 'true' ->", "apply 'x'/1("],
+        &[
+            "<~{'$beamtalk_class' := 'OpenPoint'}~> when 'true' ->",
+            "apply 'x'/1(",
+        ],
     );
     super::assert_compiles_through_erlc("test", &code);
 }
@@ -417,8 +420,8 @@ fn routed_union_typed_param_sends_direct_with_guard_chain() {
         "call 'bt@gadget':'dispatch'('ping'",
         "call 'bt@stdlib@integer':'dispatch'('ping'",
         "call 'erlang':'is_integer'(",
-        "<'Widget'> when 'true'",
-        "<'Gadget'> when 'true'",
+        "<~{'$beamtalk_class' := 'Widget'}~> when 'true'",
+        "<~{'$beamtalk_class' := 'Gadget'}~> when 'true'",
         "beamtalk_message_dispatch':'send'(",
     ] {
         assert_has(&format!("missing {fragment:?}"), &code, &[fragment]);
@@ -439,8 +442,18 @@ fn union_with_duplicate_members_dedupes_arms() {
         "Object subclass: Gadget\n",
         "  ping => 1\n",
     ));
-    assert_eq!(code.matches("<'Widget'> when 'true'").count(), 1, "{code}");
-    assert_eq!(code.matches("<'Gadget'> when 'true'").count(), 1, "{code}");
+    assert_eq!(
+        code.matches("<~{'$beamtalk_class' := 'Widget'}~> when 'true'")
+            .count(),
+        1,
+        "{code}"
+    );
+    assert_eq!(
+        code.matches("<~{'$beamtalk_class' := 'Gadget'}~> when 'true'")
+            .count(),
+        1,
+        "{code}"
+    );
 }
 
 #[test]
@@ -1719,13 +1732,16 @@ fn sealed_value_typed_class_is_inlined_behind_the_tag_guard() {
     assert_has(
         "inline class should be guarded on the runtime class tag.",
         &code,
-        &["maps':'get'('$beamtalk_class', _TClassRecv"],
+        &[
+            "case _TClassRecv",
+            "<~{'$beamtalk_class' := 'SealedWidget'}~>",
+        ],
     );
     assert_has(
         "a tag match should look the class pid up by its compile-time registered name",
         &code,
         &[
-            "<'SealedWidget'> when 'true' -> case call 'erlang':'whereis'('beamtalk_class_SealedWidget') of",
+            "<~{'$beamtalk_class' := 'SealedWidget'}~> when 'true' -> case call 'erlang':'whereis'('beamtalk_class_SealedWidget') of",
         ],
     );
     assert_has(
@@ -1733,12 +1749,12 @@ fn sealed_value_typed_class_is_inlined_behind_the_tag_guard() {
         &code,
         &["{'$beamtalk_class', 'SealedWidget'}"],
     );
-    // Miss arms: the inner tag mismatch, the non-map arm and a removed class
-    // (`whereis` answers 'undefined') each fall back to the dynamic call.
+    // Miss arms: another tag or a value that is no map, and a removed class
+    // (`whereis` answers 'undefined'), each fall back to the dynamic call.
     assert_eq!(
         code.matches("call 'beamtalk_primitive':'class_of_object'(_TClassRecv")
             .count(),
-        3,
+        2,
         "every miss arm should fall back to class_of_object/1. Got:\n{code}"
     );
     // Only the `classOf:` body: the value class's own `dispatch/3` follows it.
@@ -1768,11 +1784,11 @@ fn typed_class_binds_the_receiver_once() {
         "sealed Value subclass: SealedWidget\n",
         "  field: x :: Integer = 0\n",
     ));
-    // Bound once, read by is_map, maps:get and the three fallbacks.
+    // Bound once, read by the tag pattern and the two fallbacks.
     assert_eq!(
         code.matches("TClassRecv").count(),
-        6,
-        "receiver should be bound once and read five times. Got:\n{code}"
+        4,
+        "receiver should be bound once and read three times. Got:\n{code}"
     );
     super::assert_compiles_through_erlc("test", &code);
 }

@@ -43,9 +43,9 @@ fn cell_sealed_own_keyword_method_calls_standalone_fn_directly() {
         ],
     );
     assert_has(
-        "the error branch carries the selector/class breadcrumb",
+        "an error answer goes to the module's error path with the selector",
         &code,
-        &["~{'selector' => 'add:to:', 'class' => "],
+        &["apply '$self_send_failed'/2('add:to:', "],
     );
     assert_lacks(
         "a sealed self-send must not use self_dispatch_cell, safe_dispatch or the instance-class lookup",
@@ -79,9 +79,9 @@ fn cell_sealed_inherited_selector_calls_dispatch_directly() {
         ],
     );
     assert_has(
-        "the error branch carries the selector/class breadcrumb",
+        "an error answer goes to the module's error path with the selector",
         &code,
-        &["~{'selector' => 'inherited:', 'class' => "],
+        &["apply '$self_send_failed'/2('inherited:', "],
     );
     assert_lacks(
         "no standalone function and no self_dispatch_cell for an inherited selector",
@@ -239,7 +239,7 @@ fn cell_mode_self_sends_use_the_call_for_their_class_kind() {
         assert_has(
             label,
             &code,
-            &[call, &format!("~{{'selector' => '{selector}', 'class' => ")],
+            &[call, &format!("apply '$self_send_failed'/2('{selector}', ")],
         );
         assert_lacks(
             label,

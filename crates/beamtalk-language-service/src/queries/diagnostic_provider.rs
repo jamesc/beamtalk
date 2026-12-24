@@ -565,7 +565,7 @@ mod tests {
 
         let has_warning = diagnostics
             .iter()
-            .any(|d| d.message.contains("Unknown field") && d.message.contains('z'));
+            .any(|d| d.message.contains("unknown field") && d.message.contains('z'));
         assert!(
             has_warning,
             "Expected unknown field warning, got: {diagnostics:?}"
@@ -581,7 +581,7 @@ mod tests {
 
         let has_field_warning = diagnostics
             .iter()
-            .any(|d| d.message.contains("Unknown field"));
+            .any(|d| d.message.contains("unknown field"));
         assert!(
             !has_field_warning,
             "Should not warn for valid fields, got: {diagnostics:?}"
@@ -597,7 +597,7 @@ mod tests {
 
         let diag = diagnostics
             .iter()
-            .find(|d| d.message.contains("Unknown field"))
+            .find(|d| d.message.contains("unknown field"))
             .expect("Should have unknown field warning");
         assert!(
             diag.hint
@@ -639,7 +639,7 @@ mod tests {
 
         let has_field_warning = diagnostics
             .iter()
-            .any(|d| d.message.contains("Unknown field"));
+            .any(|d| d.message.contains("unknown field"));
         assert!(
             !has_field_warning,
             "Should not warn about fields for class with no state, got: {diagnostics:?}"

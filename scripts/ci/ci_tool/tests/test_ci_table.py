@@ -161,7 +161,7 @@ GATE_CASES = {
         "docs": (["docs/foo.md"], {}),
         "empty": ([], {}),
         "exec": (["crates/beamtalk-exec/src/lib.rs"], {"exec": "true", "learn": "true", "rust": "true", "os_dependent": "true"}),
-        "harness": (["scripts/ci/eunit-isolation.escript"], {"rust": "true"}),
+        "harness": (["scripts/ci/eunit-isolation.escript"], {"rust": "true", "os_dependent": "true"}),
         "hrl": (["runtime/apps/beamtalk_runtime/include/beamtalk.hrl"], {"learn": "true", "runtime": "true", "vscode": "true"}),
         "justfile": (["Justfile"], {"core_diff_modes": "true", "desktop": "true", "fixture_readers": "true", "learn": "true", "rust": "true", "vscode": "true"}),
         "learn": (["docs/learning/ch1.md"], {"learn": "true"}),

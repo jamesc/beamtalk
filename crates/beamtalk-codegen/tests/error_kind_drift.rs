@@ -7,7 +7,9 @@
 //! Four hand-kept views of "which error kinds exist" must agree:
 //!
 //! 1. the kinds Rust codegen emits (`BeamtalkErrorChain::new("kind", ..)` and
-//!    any literal `beamtalk_error:new('kind', ..)` text left in codegen source);
+//!    any literal `beamtalk_error:new('kind', ..)` text left in codegen source),
+//!    and the kinds of the `raise_*` functions of `beamtalk_error.erl`, which
+//!    compiled code calls instead of building the error itself;
 //! 2. `kind_to_class/1` in `beamtalk_exception_handler.erl` (the source of
 //!    truth for which kinds classify into the `Exception` hierarchy);
 //! 3. the kind list in the `#beamtalk_error{}` doc comment in `beamtalk.hrl`;
@@ -203,14 +205,41 @@ fn non_test_source(src: &str) -> &str {
     &src[..cut]
 }
 
-/// Kinds emitted by non-test codegen source.
+/// The kind each `raise_*` function of `beamtalk_error.erl` that `codegen` (a
+/// non-test source text) calls gives its error: the first argument of the
+/// function's `new(kind, ..)` / `new_fmt(kind, ..)`.
+fn runtime_raise_kinds(codegen: &str, runtime: &str) -> BTreeSet<String> {
+    let mut kinds = BTreeSet::new();
+    for (idx, _) in codegen.match_indices("\"raise_") {
+        let Some((function, _)) = codegen[idx + 1..].split_once('"') else {
+            continue;
+        };
+        let Some((_, body)) = runtime.split_once(&format!("\n{function}(")) else {
+            continue;
+        };
+        let body = body.split("\n-").next().unwrap_or(body);
+        kinds.extend(
+            ["new(", "new_fmt("]
+                .iter()
+                .flat_map(|call| body.split(call).skip(1))
+                .filter_map(|rest| rest.split_once(','))
+                .map(|(kind, _)| kind.trim().to_string())
+                .filter(|kind| is_kind(kind)),
+        );
+    }
+    kinds
+}
+
+/// Kinds emitted by non-test codegen source, or by the runtime for it.
 fn emitted_kinds() -> BTreeSet<String> {
     let mut files = Vec::new();
     rust_files(&repo_root().join("crates/beamtalk-codegen/src"), &mut files);
+    let runtime = read("runtime/apps/beamtalk_runtime/src/beamtalk_error.erl");
     let mut kinds = BTreeSet::new();
     for file in files {
         let src = fs::read_to_string(&file).expect("read source");
         let src = non_test_source(&src);
+        kinds.extend(runtime_raise_kinds(src, &runtime));
         // `BeamtalkErrorChain::new(kind, ..)` (errors.rs) takes the kind first.
         for (idx, _) in src.match_indices("BeamtalkErrorChain::new(") {
             let open = idx + "BeamtalkErrorChain::new".len();
