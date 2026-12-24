@@ -388,6 +388,8 @@ impl CoreErlangGenerator {
             ]);
         }
 
+        docs.push(self.take_self_send_failed_function());
+
         Ok(super::module_shell::core_module(
             self.module_name.to_string(),
             exports,

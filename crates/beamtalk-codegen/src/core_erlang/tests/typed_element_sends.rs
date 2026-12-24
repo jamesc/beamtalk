@@ -31,7 +31,7 @@ const GUARDED: &str = "call 'bt@body':'dispatch'('x'";
 const DYNAMIC_X: &str = ", 'x', [])";
 const DYNAMIC: &str = "beamtalk_message_dispatch':'send'(";
 /// The class-tag guard's arm for the element class.
-const TAG_ARM: &str = "<'Body'> when 'true'";
+const TAG_ARM: &str = "<~{'$beamtalk_class' := 'Body'}~> when 'true'";
 
 fn assert_guarded(what: &str, method: &str) {
     let code = codegen(&caller("List(Body)", method));
@@ -43,7 +43,7 @@ fn assert_guarded(what: &str, method: &str) {
     assert_has(
         &format!("{what}: the guard is the class tag."),
         &code,
-        &["maps':'get'('$beamtalk_class'", TAG_ARM],
+        &["<~{'$beamtalk_class' := ", TAG_ARM],
     );
     assert_lacks(
         &format!("{what}: no direct Mod:x/1 call."),

@@ -27,7 +27,7 @@ fn sealed_own_class_typed_send_calls_the_arm_locally() {
         "  sumWith: other :: Pt -> Integer => self x + other x\n",
     ));
     assert!(
-        code.contains("<'Pt'> when 'true' -> apply 'x'/1("),
+        code.contains("<~{'$beamtalk_class' := 'Pt'}~> when 'true' -> apply 'x'/1("),
         "an own-class typed send should call the getter arm locally. Got:\n{code}"
     );
     assert!(
@@ -49,7 +49,7 @@ fn open_own_class_self_send_calls_the_arm_locally() {
         "  twice -> Integer => self scaled: 2\n",
     ));
     assert!(
-        code.contains("<'Box'> when 'true' -> apply 'scaled:'/2("),
+        code.contains("<~{'$beamtalk_class' := 'Box'}~> when 'true' -> apply 'scaled:'/2("),
         "an open own-class self-send should call its arm locally. Got:\n{code}"
     );
     super::assert_compiles_through_erlc("test", &code);
