@@ -606,7 +606,6 @@ fn tuple_guard_rejects_reserved_heads_at_every_size() {
     let code = builtin_typed_send("Tuple");
     for tag in [
         "beamtalk_string",
-        "beamtalk_future",
         "beamtalk_object",
         "beamtalk_supervisor",
     ] {

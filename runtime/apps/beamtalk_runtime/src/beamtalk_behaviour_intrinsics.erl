@@ -934,8 +934,8 @@ compiler resolved to a sealed built-in with an exact representation test
 (BT-4473), and `TestAnswer` is that test applied to `Receiver` — the same test
 a `binding :: Class` match arm uses, from the shared routing fixture.
 
-For a plain value — anything but an actor, class object or supervisor handle,
-a future (any tuple headed by one of those reserved tags), or a map the
+For a plain value — anything but an actor, class object or supervisor handle
+(any tuple headed by one of those reserved tags), or a map the
 runtime treats as tagged (`beamtalk_tagged_map:is_tagged/1`) — the class is one
 of the stdlib's built-ins. The send would run `Object>>isKindOf:`, which is
 sealed (BT-6998), and its answer is `TestAnswer`: a value passes the test exactly when its class is
@@ -966,7 +966,7 @@ builds the class reference and takes the ordinary send, so this function never n
 the reference. `Object` seals `isKindOf:`, so the send would run
 `objectIsKindOf/2`; for an ordinary instance that is `inherits_from(Class,
 Name)` on the class table, answered here directly by name: no class-object
-cache key. A class-object or metaclass receiver, a future, a class that is not
+cache key. A class-object or metaclass receiver, a class that is not
 in the class table, or one that does not inherit `Object` (a `ProtoObject`
 proxy forwarding `doesNotUnderstand:` never runs `Object>>isKindOf:`) answers
 `undecided`.
@@ -1013,7 +1013,7 @@ decide_kind_of_named(C, Name) ->
 
 %% A value whose class is a stdlib built-in reached without dispatch to user
 %% code: not a tuple headed by one of the routing fixture's reserved tags other
-%% than `String`'s (an actor or class object, a supervisor handle, a future,
+%% than `String`'s (an actor or class object, a supervisor handle,
 %% whatever its size) and not a map the runtime treats as tagged (a Value, an
 %% Object-kind instance, a `'__class_mod__'` map, the native proxy). Pinned to
 %% the fixture's `reserved_tuple_tags` by
@@ -1078,7 +1078,7 @@ is_kind_of_by_send(Receiver, Behaviour) ->
 %% ordinary instance, whose class `C` is named by the receiver alone;
 %% `{meta, Name}` for a class object or metaclass whose class is the
 %% canonical metaclass of a live registered class; `other` otherwise (a
-%% future, a class object whose name no class holds).
+%% class object whose name no class holds).
 -spec receiver_class_side(term()) -> {instance | meta, atom()} | other.
 receiver_class_side(Receiver) when ?IS_CLASS_OBJECT(Receiver); ?IS_METACLASS_OBJECT(Receiver) ->
     %% A class object's class is the metaclass of that name, and class_of_object/1 of a

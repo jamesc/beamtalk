@@ -37,7 +37,8 @@ use beamtalk_core::semantic_analysis::class_hierarchy::{ClassHierarchy, ClassInf
 // `beamtalk_tagged_map_routing_conformance_tests` checks the runtime routes
 // each fixture row as the fixture says. The rest of the `Exception` family is
 // deliberately not a row (ruled out by a superclass-chain walk in
-// [`CoreErlangGenerator::typed_tagged_target`], so future exception subclasses are covered without listing them).
+// [`CoreErlangGenerator::typed_tagged_target`], so new exception subclasses are
+// covered without listing them).
 // The fixture's supervisor-family rows are not non-tagged-map exclusions
 // either: their subclasses share the `beamtalk_supervisor` tuple, so they are
 // ruled out by a superclass-chain walk too ([`supervisor_family_root`]).

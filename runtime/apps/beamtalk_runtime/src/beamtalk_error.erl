@@ -375,7 +375,7 @@ extract_from_tuple(T, I, Size, Depth) ->
     end.
 
 %% BT-4159 / BT-4230: render a `signal:reason:` term Beamtalk-style.
-%% A small walker that never awaits a future or messages an actor directly:
+%% A small walker that never messages an actor directly:
 %% strings print quoted, symbols with `#`, lists as `#(..)`, wrapped Exceptions
 %% via `format/1`. A value object whose class overrides `printString` (it may
 %% hide a field) prints through the override, bounded and never raising

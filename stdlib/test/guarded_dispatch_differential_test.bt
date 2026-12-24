@@ -102,8 +102,7 @@ DispatchDifferentialCase subclass: GuardedDispatchDifferentialTest
       args: #(Erlang erlang binary_to_atom: path, #(#imports))
     (reply value at: 2) first at: 2
 
-  // A pid that has exited: a future-protocol send to it only posts a
-  // message, so it answers the same however often it is sent.
+  // A pid that has exited.
   deadPid =>
     pid := [nil] fork
     50 timesRepeat: [pid isAlive ifTrue: [Timer sleep: 10]]
@@ -123,9 +122,7 @@ DispatchDifferentialCase subclass: GuardedDispatchDifferentialTest
     @expect dnu
     r noSuch: 1 selector: 2
 
-  // BT-4390: `Pid` special selectors (the future protocol `send_pid/3`
-  // answers through `beamtalk_future`); neither is declared on the class, so
-  // the checker would flag the send.
+  // Selectors `Pid` does not understand, so the checker would flag the send.
   typedPidWhenResolved: r :: Pid =>
     @expect dnu
     r whenResolved: [:v | v]

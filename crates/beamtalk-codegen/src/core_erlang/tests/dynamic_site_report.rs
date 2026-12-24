@@ -4,7 +4,7 @@
 //! BT-4292: the dynamic-site report (`BEAMTALK_CODEGEN_DIAGNOSTICS=1`) names
 //! each dynamic send's receiver type and the gate that kept it dynamic, and
 //! the routing-table-driven type-pattern guards close the gaps the shared
-//! fixture records (the `'__class_mod__'` map, the future tuple).
+//! fixture records (the `'__class_mod__'` map).
 
 use super::codegen;
 
@@ -334,7 +334,6 @@ fn tuple_type_pattern_rejects_every_reserved_tag() {
     ));
     for tag in [
         "beamtalk_string",
-        "beamtalk_future",
         "beamtalk_object",
         "beamtalk_supervisor",
     ] {

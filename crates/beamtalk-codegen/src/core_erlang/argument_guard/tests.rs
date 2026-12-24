@@ -539,9 +539,7 @@ io:format("DONE~n"), halt().
 /// its error must reach the caller in the shape of an error the method body
 /// raises, across every send boundary Beamtalk code has: a sync send (`.`), a
 /// cast (`!`, where the error is the actor's exit reason, ADR 0134) and
-/// `perform:`/`perform:withArguments:`. A future is not a send shape of
-/// Beamtalk code (BT-5909); `beamtalk_actor:async_send/4` is FFI-only and the
-/// generated `handle_cast` never settles a future, with or without a prologue.
+/// `perform:`/`perform:withArguments:`.
 ///
 /// The probe is a test-only allowlisted class (`GuardProbe`; the shipped list
 /// stays empty). `add:` is guarded by the prologue; `bodyAdd:` is unguarded and

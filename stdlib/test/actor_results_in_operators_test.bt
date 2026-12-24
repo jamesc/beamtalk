@@ -1,13 +1,9 @@
 // Copyright 2026 James Casey
 // SPDX-License-Identifier: Apache-2.0
 
-// Tests that actor method results work correctly in binary operations
-// with sync-by-default dispatch. Actor method calls return values directly
-// (via gen_server:call), so binary ops (+, ==, <, >, etc.) receive the
-// resolved value, not a Future. The codegen wraps operands with
-// beamtalk_future:maybe_await/1 for backward compatibility during migration
+// The result of a send to an actor is a plain value, so it works as an operand.
 
-TestCase subclass: FutureAutoAwaitTest
+TestCase subclass: ActorResultsInOperatorsTest
   field: a = nil
 
   setUp => self.a := ActorChainingFixture spawn

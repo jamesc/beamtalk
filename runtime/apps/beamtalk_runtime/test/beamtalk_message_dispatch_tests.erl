@@ -32,7 +32,7 @@ actor_teardown(_) ->
 
 actor_test_() ->
     {setup, fun actor_setup/0, fun actor_teardown/1, [
-        %% ADR 0043: sync-by-default — actor dispatch returns value directly, not a future
+        %% ADR 0043: sync-by-default — actor dispatch returns the value directly
         {"actor dispatch returns value directly (sync)", fun actor_returns_value_directly/0},
         {"actor dispatch dead actor raises error", fun actor_dead_raises_error/0},
         {"class object dispatch returns value", fun class_object_returns_value/0}
@@ -43,9 +43,7 @@ actor_returns_value_directly() ->
     %% Use a real gen_server (test_counter) since dummy procs don't handle gen_server calls.
     {ok, Counter} = test_counter:start_link(0),
     Obj = #beamtalk_object{class = 'Counter', class_mod = test_counter, pid = Counter},
-    %% Send returns the direct value, not a future
-    Result = beamtalk_message_dispatch:send(Obj, 'getValue', []),
-    ?assertNot(beamtalk_future:is_future(Result)),
+    ?assertEqual(0, beamtalk_message_dispatch:send(Obj, 'getValue', [])),
     gen_server:stop(Counter).
 
 actor_dead_raises_error() ->

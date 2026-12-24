@@ -715,11 +715,11 @@ strip_unknown_segment(General, Type) ->
 %% (Symbol, `nil`, `true`, `false`), a String, or a bitstring capped to
 %% ?BS_FAIL_VALUE_BYTES bytes — renders as its Beamtalk `printString`, whose
 %% primitive printing runs no user code. Anything else (a list, tuple or map,
-%% including a Value Object or a future, a pid, a fun) renders with the
+%% including a Value Object, a pid, a fun) renders with the
 %% Erlang term format limited to depth 20 (`~0tP`), where a value whose class
 %% overrides `printString` shows as `ClassName(...)`, not its fields: the
 %% override may hide them (BT-6798). So the formatter runs no
-%% user `printString` and never awaits a future. Its cost is bounded by the
+%% user `printString`. Its cost is bounded by the
 %% byte cap and the depth limit, not by the size of the value, with one
 %% exception: an integer is printed in full before the message is cut, so a
 %% very large Integer costs time that grows with its digit count (`~0tP`
@@ -899,7 +899,7 @@ ensure_wrapped(Other, Stacktrace) ->
 -doc """
 An already-wrapped exception keeps the stacktrace it carries: that one was
 taken where the exception was raised, and a later catch (dispatch, a
-`sync_call` relay, a reraise, a rejected future) sees only its own, shallower
+`sync_call` relay, a reraise) sees only its own, shallower
 stack. The catch stack backfills an exception that carries none, or only an
 empty one (BT-4837). The cost is one map lookup on the error path; the success
 path is untouched.
@@ -1195,7 +1195,7 @@ Re-raise a caught exception unchanged (`Exception>>pass`, BT-4057).
 wrapped exception's `details.reason` is exactly the term that was caught, and
 `pass` then re-raises that term with that class. Every other case re-raises the
 wrapped exception itself as an `error` (the caught value already was a Beamtalk
-exception, or was substituted by one, e.g. an unwrapped rejected future). The
+exception, or was substituted by one). The
 stacktrace is the one captured at catch time (`raise_stacktrace/1`; argument
 values were already dropped then).
 """.
@@ -1284,8 +1284,8 @@ frames(_) ->
 The stacktrace to show for a caught exception: the raise-site stack the
 exception carries when it has one, else the stack of the catch (BT-4850).
 
-An exception that crossed a process (an actor reply, a class-process relay, a
-rejected future) keeps the callee's stack, which is the one that names where it
+An exception that crossed a process (an actor reply, a constructor-owner relay)
+keeps the callee's stack, which is the one that names where it
 happened; the catch stack of the process that finally caught it only shows the
 caller. A bare Erlang reason carries nothing, so its catch stack is the only
 one. The single rule behind the `beamtalk run` and `beamtalk test` traces.
