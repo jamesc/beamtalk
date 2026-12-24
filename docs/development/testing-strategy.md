@@ -1661,8 +1661,7 @@ In `edge.yml` the publishes of all runs still go one at a time. A publish whose
 commit is older than the one `edge` has now fails (`bt-ci rolling-not-older`, BT-7043), so re-running an old edge
 run can't put its build back; to publish `edge` again, dispatch `edge.yml` on `main`. A re-run uses the workflow
 file of its own commit, so don't re-run an edge run from before this check (2026-12-24). The check reads the tag, which a publish moves
-last: after a publish that failed between the assets and the tag, a build between the two still passes.
-`nightly.yml` makes the same check.
+last: after a publish that failed between the assets and the tag, a build between the two still passes (BT-7065).
 To test one commit of it, dispatch the workflow on a branch or tag at that commit
 (`gh workflow run ci.yml --ref <tag or branch>`; a dispatch does not take a bare SHA): it is keyed on its
 commit, so a push neither replaces it nor waits for it. A release does not need the push run: `window-gate`
