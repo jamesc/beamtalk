@@ -20,8 +20,8 @@
 # A name is thus missing for a few small API calls, not for an upload. A failure
 # in step 1 leaves the previous release as it was; one in step 2 puts the pair being
 # swapped back. GitHub can refuse the tag move when workflow files changed; the callers
-# ask `bt-ci tag-can-move` before they start this script (BT-5742). When the release does not exist the tag is placed first and the
-# release created from it.
+# ask `bt-ci tag-can-move` before they start this script (BT-5742). When the release
+# does not exist the tag is placed first and the release created from it.
 #
 # Usage: scripts/ci/publish-rolling-release.sh <tag> <sha> <title> <notes-file> <asset>...
 # Needs: gh authenticated (GH_TOKEN), GITHUB_REPOSITORY, contents: write.
