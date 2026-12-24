@@ -518,7 +518,8 @@ selected_function(ClassName, ModName, ClassSide, Selector, Content) ->
                 none
         end,
     case Place of
-        none -> null;
+        none ->
+            null;
         #{name := N, arity := A, line := From, end_line := To} ->
             #{<<"name">> => N, <<"arity">> => A, <<"line">> => From, <<"end_line">> => To}
     end.

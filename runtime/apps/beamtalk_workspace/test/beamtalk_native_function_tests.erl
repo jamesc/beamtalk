@@ -115,9 +115,12 @@ found({Class, ClassSide, Method}) ->
         #{<<"name">> := Name, <<"arity">> := Arity} ->
             %% An actor's clause can be in a function of its own module only.
             erlang:function_exported(binary_to_atom(Module), binary_to_atom(Name), Arity) orelse
-                maps:get(kind, beamtalk_repl_ops_browse_native:native_meta_of(
-                    beamtalk_runtime_api:module_name(Class)
-                )) =:= actor;
+                maps:get(
+                    kind,
+                    beamtalk_repl_ops_browse_native:native_meta_of(
+                        beamtalk_runtime_api:module_name(Class)
+                    )
+                ) =:= actor;
         null ->
             false
     end.
