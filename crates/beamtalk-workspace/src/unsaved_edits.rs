@@ -336,7 +336,7 @@ mod tests {
     }
 
     /// A 0.9.0 entry with `fields` in place of its own.
-    fn entry(fields: Value) -> Value {
+    fn entry(fields: &Value) -> Value {
         let mut entry: Value = serde_json::from_str(V0_9_0.lines().nth(1).unwrap()).unwrap();
         for (key, value) in fields.as_object().unwrap() {
             entry[key] = value.clone();
@@ -347,7 +347,7 @@ mod tests {
     #[test]
     fn a_rename_and_a_removal_say_what_was_done() {
         use serde_json::json;
-        let of = |fields| target_of(&entry(fields));
+        let of = |fields: Value| target_of(&entry(&fields));
         assert_eq!(
             of(json!({"kind": "rename-method", "old_selector": "size", "selector": "count"})),
             "Cart >> size renamed to count"
@@ -366,7 +366,7 @@ mod tests {
         );
 
         // Without a text there is none to point at.
-        let removal = entry(json!({"kind": "remove-method", "source_ref": null}));
+        let removal = entry(&json!({"kind": "remove-method", "source_ref": null}));
         let dir = workspace(&format!("{removal}\n"));
         let notice = unsaved_edits_notice(dir.path()).unwrap();
         assert!(notice.contains("  Cart >> extra removed\n"), "{notice}");
