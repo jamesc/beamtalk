@@ -126,6 +126,8 @@ release nodes do not start a workspace, so this code is a no-op there.
     method_before/1,
     recorded_text_before/3,
     edits_since_defined/3,
+    since_loaded/2,
+    had_file/1,
     rewrote/3,
     %% ADR 0114: per-site body persistence for the shared
     %% multi-site rewrite mechanism — see this function's doc.
@@ -857,6 +859,47 @@ edits_since_defined(Class, Selector, Side) ->
         E#entry.kind =/= 'rename-method',
         entry_side(E) =:= Side
     ].
+
+-doc """
+The entries of `NewestFirst`, all of one class, that still describe it: without those from
+before its file was loaded. `HadFile` says whether the class had a file just after them.
+
+A load makes no entry, and leaves what was done without a file pending. It shows in that the
+class had no file at one entry and had one at the next. Whoever asks what a method or a class
+was at some entry has to go by these, not by all that is pending.
+""".
+-spec since_loaded([entry()], boolean() | unknown) -> [entry()].
+since_loaded([], _HadFile) ->
+    [];
+since_loaded([Entry | Older], HadFile) ->
+    case had_file(Entry) of
+        false when HadFile =:= true -> [];
+        unknown -> [Entry | since_loaded(Older, HadFile)];
+        Had -> [Entry | since_loaded(Older, Had)]
+    end.
+
+-doc "Whether its class had a file when an entry was made, if the entry says so.".
+-spec had_file(entry()) -> boolean() | unknown.
+had_file(#entry{kind = 'rename-class', sites = [#{source_file := File} | _]}) ->
+    %% The first site is where the class is defined.
+    is_binary(File);
+had_file(#entry{kind = Kind}) when
+    Kind =:= 'rename-class'; Kind =:= 'rename-method'; Kind =:= 'new-class'
+->
+    unknown;
+had_file(#entry{source_file = <<_/binary>>}) ->
+    true;
+had_file(#entry{not_flushable_reason = Reason}) when
+    Reason =:= <<"dynamic">>; Reason =:= <<"stdlib">>
+->
+    false;
+had_file(#entry{prev_absent = true}) ->
+    unknown;
+had_file(#entry{not_flushable_reason = <<_/binary>>}) ->
+    %% It could not be read, or is not of the project.
+    true;
+had_file(_Entry) ->
+    unknown.
 
 -spec defines(entry(), binary()) -> boolean().
 defines(#entry{kind = 'class-def', source_file = File, class = Class}, Class) ->

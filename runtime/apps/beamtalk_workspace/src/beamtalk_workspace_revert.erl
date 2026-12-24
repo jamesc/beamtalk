@@ -577,9 +577,10 @@ refuse_edit_with_later_rename(Entry) ->
             )
     end.
 
-%% An edit of a class without a file recorded what the class's own text had, which says
-%% nothing about a definition that replaced the class since. Going back to it would take
-%% away what that brought. `check_not_in_another_file/1` is for a file loaded since.
+%% What an edit recorded says nothing about a definition that replaced the class since.
+%% Going back to it would take away what that brought, and undoing the definition would
+%% bring back what was undone. Once the class was loaded from its file again, the file
+%% has what to go back to; `check_not_in_another_file/1` is for an edit made without one.
 -spec refuse_edit_of_earlier_definition(beamtalk_workspace_changelog:entry()) -> ok.
 refuse_edit_of_earlier_definition(Entry) ->
     Seq = beamtalk_workspace_changelog:entry_seq(Entry),
@@ -591,7 +592,10 @@ refuse_edit_of_earlier_definition(Entry) ->
     IsCurrent = lists:any(
         fun(E) -> beamtalk_workspace_changelog:entry_seq(E) =:= Seq end, Current
     ),
-    case IsCurrent orelse not is_edit_without_file(Entry) of
+    HasFile = beamtalk_repl_loader_changelog_entries:has_project_file(
+        beamtalk_workspace_changelog:entry_class(Entry)
+    ),
+    case IsCurrent orelse HasFile of
         true -> ok;
         false -> beamtalk_error:raise(defined_since_error(Entry))
     end.
@@ -1487,11 +1491,9 @@ undone_with(Entry) ->
     HasFile = beamtalk_repl_loader_changelog_entries:has_project_file(
         beamtalk_workspace_changelog:entry_class(Entry)
     ),
-    case HasFile orelse beamtalk_workspace_changelog:pending_seqs_since_defined(Target) of
+    case HasFile of
         true -> beamtalk_workspace_changelog:pending_target_seqs(Target);
-        %% `Entry` itself is from before the replacement.
-        [] -> beamtalk_workspace_changelog:pending_target_seqs(Target);
-        Seqs -> Seqs
+        false -> beamtalk_workspace_changelog:pending_seqs_since_defined(Target)
     end.
 
 -spec retire_undone_add(binary(), atom(), [non_neg_integer()]) ->
