@@ -711,9 +711,9 @@ validate_class_method_arities(_ClassName, _Other) ->
 ADR 0166 decision 12: the `{Selector, Module}` pairs of `classMethods:` funs installed
 under a selector that the class's current compiled module already exports.
 
-Dynamic sends (`Class sel`, `perform:`) then run the fun, while the class's own
-compiled self-sends keep running the compiled method until the next reload. The fun
-is still installed (no restriction). One `erlang:function_exported/3` per fun, at
+Every later send runs the fun, compiled self-sends included (their guard reads the
+class's flag, decision 5's R1), until a reload of the class brings the compiled method
+back. The fun is still installed (no restriction). One `erlang:function_exported/3` per fun, at
 install time only, never per send. A class with no registered module, or whose
 module is not loaded, has none. Read before the registration: afterwards the class's
 module is the new row's (`warn_shadowed_compiled_class_methods/2` logs them).
@@ -747,7 +747,7 @@ warn_shadowed_compiled_class_methods(ClassName, Shadowed) ->
         fun({Selector, Module}) ->
             ?LOG_WARNING(
                 "Runtime class method replaces a compiled selector; "
-                "compiled self-sends keep running the compiled method until the next reload",
+                "every send runs it until the class is next reloaded",
                 #{
                     class => ClassName,
                     selector => Selector,
