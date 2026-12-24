@@ -205,36 +205,52 @@ Stop the owners of a class whose removal is marked (`beamtalk_class_removal:mark
 for them, and delete the ETS tables its constructors made. No new owner starts meanwhile:
 `init/1` sees the mark.
 
-A constructor that is running is waited for, for `responsive_timeout/0` at most: it can wait
-for the caller, or never end. `{error, timeout}` then, and its owner stays, with all it holds.
+A constructor that is running is waited for, for `responsive_timeout/0` at most in all: it can
+wait for the caller, or never end. `{error, timeout}` then, and its owner stays, with all it holds.
+(Of the two owners that a class can have after a rename, the other may have ended.) An owner that
+has begun to stop is waited for without a limit: it runs no constructor any more.
 """.
 -spec stop_all(class_name()) -> ok | {error, timeout}.
 stop_all(ClassName) ->
-    stop_all(owners(ClassName), ClassName).
+    Deadline = erlang:monotonic_time(millisecond) + responsive_timeout(),
+    stop_all(owners(ClassName), Deadline, ClassName).
 
--spec stop_all([pid()], class_name()) -> ok | {error, timeout}.
-stop_all([], ClassName) ->
+-spec stop_all([pid()], integer(), class_name()) -> ok | {error, timeout}.
+stop_all([], _Deadline, ClassName) ->
     forget(ClassName);
-stop_all([Owner | Rest], ClassName) ->
-    case stop(Owner, responsive_timeout()) of
-        ok -> stop_all(Rest, ClassName);
+stop_all([Owner | Rest], Deadline, ClassName) ->
+    case stop(Owner, Deadline) of
+        ok -> stop_all(Rest, Deadline, ClassName);
         {error, timeout} = Error -> Error
     end.
 
-%% The request says when it is given up: an owner that comes to it later goes on. (The one
-%% `gen_server:stop/3` sends is obeyed however late it is read.)
--spec stop(pid(), pos_integer()) -> ok | {error, timeout}.
-stop(Owner, Timeout) ->
+%% The owner and the remover both claim the request, and the first one has it: the owner to stop,
+%% the remover to give up. So a removal that gave up leaves an owner that goes on, however late
+%% that one reads the request. (The one `gen_server:stop/3` sends is always obeyed.)
+-spec stop(pid(), integer()) -> ok | {error, timeout}.
+stop(Owner, Deadline) ->
     Ref = monitor(process, Owner),
-    GivenUp = erlang:monotonic_time(millisecond) + Timeout,
-    gen_server:cast(Owner, {class_removed, GivenUp}),
+    Request = atomics:new(1, []),
+    gen_server:cast(Owner, {class_removed, Request}),
     receive
         %% Whatever it died of: a constructor can kill it.
         {'DOWN', Ref, process, Owner, _Reason} -> ok
-    after Timeout ->
-        demonitor(Ref, [flush]),
-        {error, timeout}
+    after max(0, Deadline - erlang:monotonic_time(millisecond)) ->
+        case claim(Request) of
+            true ->
+                demonitor(Ref, [flush]),
+                {error, timeout};
+            false ->
+                receive
+                    {'DOWN', Ref, process, Owner, _Reason} -> ok
+                end
+        end
     end.
+
+%% Whether this process is the first to claim the request.
+-spec claim(atomics:atomics_ref()) -> boolean().
+claim(Request) ->
+    atomics:exchange(Request, 1, 1) =:= 0.
 
 -doc """
 How long (ms) the removal of a class waits for a constructor of the class that is running: 5000
@@ -367,10 +383,11 @@ handle_call(_Request, _From, State) ->
 
 handle_cast(class_removed, State) ->
     {stop, ?CLASS_REMOVED, State};
-handle_cast({class_removed, GivenUp}, State) ->
-    case erlang:monotonic_time(millisecond) < GivenUp of
+handle_cast({class_removed, Request}, State) ->
+    case claim(Request) of
         true -> {stop, ?CLASS_REMOVED, State};
-        false -> {noreply, State}
+        %% The message ended a wait for the idle scan, so wait again.
+        false -> {noreply, State, ?IDLE_SCAN_MS}
     end;
 handle_cast(_Msg, State) ->
     {noreply, State}.

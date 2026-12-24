@@ -118,14 +118,17 @@ pub const RESERVED_CLASS_MODULE_FUNCTIONS: [&str; 3] = ["new", "has_method", "ha
 /// class does not change meaning when it moves between kinds. The names in
 /// [`RESERVED_CLASS_MODULE_FUNCTIONS`] are ordinary selectors of an actor,
 /// whose methods are no functions of its module, so they are refused for the
-/// other kinds only.
+/// other kinds only. A class with an ancestor that the hierarchy does not know
+/// counts as an actor here, as it can be one.
 pub(crate) fn check_reserved_module_functions(
     module: &Module,
     hierarchy: &ClassHierarchy,
     diagnostics: &mut Vec<Diagnostic>,
 ) {
+    let can_be_actor =
+        |name: &str| hierarchy.is_actor_subclass(name) || hierarchy.has_cross_file_parent(name);
     for class in &module.classes {
-        let is_actor = hierarchy.is_actor_subclass(&class.name.name);
+        let is_actor = can_be_actor(&class.name.name);
         for method in &class.methods {
             check_method_function(method, is_actor, diagnostics);
         }
@@ -143,7 +146,7 @@ pub(crate) fn check_reserved_module_functions(
     }
     for standalone in &module.method_definitions {
         if !standalone.is_class_method {
-            let is_actor = hierarchy.is_actor_subclass(&standalone.class_name.name);
+            let is_actor = can_be_actor(&standalone.class_name.name);
             check_method_function(&standalone.method, is_actor, diagnostics);
         }
     }
@@ -416,6 +419,8 @@ mod tests {
             "Actor subclass: Counter\n  state: new = 0\n  new => 1\n",
             "Actor subclass: Counter\n  run => 1\n\nCounter >> new => 2\n",
             "Value subclass: Point\n  new: x => x\n  class new => super new\n",
+            "Elsewhere subclass: Child\n  new => 1\n",
+            "Elsewhere subclass: Child\n  run => 1\n\nChild >> new => 2\n",
             "Object subclass: Widget\n  state: new = 0\n  spawn => 1\n",
         ] {
             let diagnostics = module_function_diagnostics_for(source);
