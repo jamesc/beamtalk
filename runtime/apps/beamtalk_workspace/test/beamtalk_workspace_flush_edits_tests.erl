@@ -51,18 +51,17 @@ flush_edits_test_() ->
         ]}}.
 
 suite_setup() ->
-    beamtalk_test_boot:compiler(),
+    Compiler = beamtalk_test_boot:plain_compiler(),
     ok = beamtalk_test_boot:boot_real_stdlib('Value'),
     ok = beamtalk_test_wait:class('Value'),
     ok = beamtalk_capability:set(#{mode => workspace, include_compiler => true}),
     ok = beamtalk_workspace_callback:register(beamtalk_workspace_callback_impl),
-    ok.
+    Compiler.
 
-suite_teardown(_) ->
+suite_teardown(Compiler) ->
     ok = beamtalk_workspace_callback:unregister(),
     ok = beamtalk_capability:clear(),
-    _ = application:stop(beamtalk_compiler),
-    ok.
+    ok = beamtalk_test_boot:stop_plain_compiler(Compiler).
 
 case_setup() ->
     {WorkspaceId, _Home, _OldHome} = Handle = beamtalk_test_fs:start_changelog_workspace(),
