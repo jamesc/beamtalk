@@ -45,9 +45,9 @@ byte-oriented output).
 
 Runs the command through the platform shell (`/bin/sh -c` on Unix,
 `cmd.exe /d /s /c` on Windows) via an Erlang port.
-Blocks until the command has exited and its stdout is closed, or the default
-30-second timeout fires. A process that the command leaves running and that still
-has its stdout is waited for too.
+Blocks until the command's stdout is closed (on Unix, until it has exited too), or
+the default 30-second timeout fires. A process that the command leaves running and
+that still has its stdout is waited for too.
 The exit status is not reported: a failing command answers what it wrote to
 stdout.
 Raises `#beamtalk_error{kind = timeout}` on timeout,
