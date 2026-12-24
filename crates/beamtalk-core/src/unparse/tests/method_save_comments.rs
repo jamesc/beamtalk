@@ -5,7 +5,7 @@
 //! its last statement.
 
 use super::super::{format_source, unparse_method};
-use crate::source_analysis::{lex_with_eof, parse_method};
+use crate::source_analysis::{lex_with_eof, parse, parse_method};
 
 /// Saving `source` unchanged writes it back.
 fn assert_unchanged(source: &str) {
@@ -48,5 +48,26 @@ fn formatting_leaves_a_comment_with_the_method_it_is_indented_under() {
         "Object subclass: C\n\n  a =>\n    1\n    // about a\n",
     ] {
         assert_eq!(format_source(source).as_deref(), Ok(source));
+    }
+}
+
+/// A header that does not start its line (`@expect` before it, a second method
+/// after a `.`, a class header ahead of it) takes no comment of the next method.
+#[test]
+fn a_comment_of_the_next_method_is_left_to_it() {
+    for source in [
+        "Object subclass: C\n  @expect type a => 1\n  // about b\n  b => 2\n",
+        "Object subclass: C\n  z => 0. a => 1\n  // about b\n  b => 2\n",
+        "Object subclass: C a => 1\n  // about b\n  b => 2\n",
+    ] {
+        let (module, _) = parse(lex_with_eof(source));
+        let methods = &module.classes[0].methods;
+        let (a, b) = (&methods[methods.len() - 2], &methods[methods.len() - 1]);
+        assert_eq!(a.end_comments, [], "{source}");
+        assert_eq!(
+            &source[a.span.end() as usize - 1..a.span.end() as usize],
+            "1"
+        );
+        assert_eq!(b.comments.leading.len(), 1, "{source}");
     }
 }

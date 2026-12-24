@@ -12,6 +12,7 @@ use crate::source_analysis::{Span, TokenKind, Trivia};
 
 use super::declarations::{SelectorContext, is_state_like_declaration_keyword, is_uses_keyword};
 use super::{Diagnostic, DiagnosticCategory, Parser, ParserInput, comment_from_trivia};
+use crate::source_analysis::Token;
 
 /// The length of a piece of trivia in source bytes.
 #[expect(
@@ -39,6 +40,13 @@ impl Parser {
         // same column a differently-indented header would produce (see
         // `current_method_header_indent`'s doc comment).
         let header_indent = self.current_token().indentation_after_newline();
+        // The indentation of the line the header is on, which it need not
+        // start (`@expect type a => 1`).
+        let line_indent = self.tokens[..=self.current]
+            .iter()
+            .rev()
+            .find_map(Token::indentation_after_newline)
+            .unwrap_or(0);
         let doc_comment = self.collect_doc_comment();
         let mut comments = self.collect_comment_attachment();
         let mut method_is_sealed = false;
@@ -111,7 +119,7 @@ impl Parser {
         let spelling_mark = self.number_spellings.len();
         let gap_mark = self.gap_comments.len();
         let body = self.parse_method_body();
-        let end_comments = self.take_method_end_comments(header_indent.unwrap_or(0));
+        let end_comments = self.take_method_end_comments(line_indent);
         let pipeline_sends = self.pipeline_sends.drain(pipeline_mark..).collect();
         let literal_comments = crate::ast::LiteralComments::from_records(
             self.literal_comments.drain(literal_mark..),
@@ -192,6 +200,11 @@ impl Parser {
         // The next token on the same line as the body is not past its end.
         let token = self.current_token();
         let all = self.input == ParserInput::Method && self.is_at_end();
+        // A comment no deeper than what follows it belongs to that.
+        let next_indent = token
+            .indentation_after_newline()
+            .filter(|_| !self.is_at_end());
+        let header_indent = header_indent.max(next_indent.unwrap_or(0));
         let mut column = None;
         let mut claimed = 0;
         for (pos, trivia) in token.leading_trivia().iter().enumerate() {
