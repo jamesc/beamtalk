@@ -512,3 +512,23 @@ fn an_undefined_name_in_a_provision_is_tagged_and_reported_once() {
     assert_eq!(origin.protocol.as_str(), "Broken");
     assert_eq!(origin.users.len(), 2);
 }
+
+/// Validators know nothing about provisions; their findings are attributed all
+/// the same, and the class's own are not.
+#[test]
+fn a_validator_finding_in_a_provision_is_tagged() {
+    let defs =
+        protocol_defs("Protocol define: Broken\n  shout =>\n    x := 1\n    x := x\n    x\n");
+    let diagnostics = analyse_user(
+        "Object subclass: Alpha\n  uses: Broken\n  own =>\n    y := 1\n    y := y\n    y\n",
+        &defs,
+    );
+    let tags: Vec<_> = diagnostics
+        .iter()
+        .filter(|d| d.message.contains("Redundant assignment"))
+        .map(|d| d.provision.as_ref().map(|origin| origin.protocol.as_str()))
+        .collect();
+    assert_eq!(tags.len(), 2, "{diagnostics:?}");
+    assert!(tags.contains(&Some("Broken")), "{diagnostics:?}");
+    assert!(tags.contains(&None), "{diagnostics:?}");
+}

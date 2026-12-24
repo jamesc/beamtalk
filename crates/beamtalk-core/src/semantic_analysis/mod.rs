@@ -17,7 +17,7 @@
 use crate::ast::{Module, normalize};
 use crate::source_analysis::{Diagnostic, DiagnosticSubject, Span};
 use ecow::EcoString;
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::Arc;
 use trait_expansion::ProtocolDefMap;
 
@@ -752,23 +752,25 @@ pub fn analyse_full(module: &Module, ctx: AnalysisContext<'_>) -> AnalysedModule
     );
 
     let module: &Module = &prepared_module;
-    run_validators(
-        module,
-        &mut result,
-        &ValidatorContext {
-            written_module,
-            native_type_registry: native_type_registry.as_deref(),
-            known_vars,
-            stdlib_mode,
-            skip_module_expression_lint,
-            known_erlang_modules: &known_erlang_modules,
-            is_stub_file,
-            known_packages: known_packages.as_ref(),
-            current_package,
-            provision_packages: &provision_packages,
-        },
-        report_unknown_names,
-    );
+    attribute_validator_findings(module, &mut result, |module, result| {
+        run_validators(
+            module,
+            result,
+            &ValidatorContext {
+                written_module,
+                native_type_registry: native_type_registry.as_deref(),
+                known_vars,
+                stdlib_mode,
+                skip_module_expression_lint,
+                known_erlang_modules: &known_erlang_modules,
+                is_stub_file,
+                known_packages: known_packages.as_ref(),
+                current_package,
+                provision_packages: &provision_packages,
+            },
+            report_unknown_names,
+        );
+    });
 
     stdlib_protocols::stamp_provision_packages(&mut result.diagnostics, &resolved_uses);
 
@@ -1699,6 +1701,69 @@ fn run_validators(
     run_native_and_match_validators(module, result, cx);
     run_structural_validators(module, result, cx, report_unknown_names);
     run_visibility_validators(module, result, cx);
+}
+
+/// Runs `validate` on `module` and attributes to its protocol whatever it finds
+/// in a method flattened in from one (ADR 0127): the span of such a finding is in
+/// the protocol's file. A finding is in the provisions of one `uses:` of one class
+/// when a run without them does not report it, which holds for every validator
+/// without each having to know about provisions.
+fn attribute_validator_findings(
+    module: &Module,
+    result: &mut AnalysisResult,
+    validate: impl Fn(&Module, &mut AnalysisResult),
+) {
+    let mut provisions: BTreeMap<(EcoString, EcoString), Vec<(EcoString, Span)>> = BTreeMap::new();
+    for class in &module.classes {
+        for method in &class.methods {
+            let selector = method.selector.name();
+            if let Some(protocol) = result
+                .class_hierarchy
+                .provision_of(&class.name.name, &selector)
+            {
+                provisions
+                    .entry((class.name.name.clone(), protocol))
+                    .or_default()
+                    .push((selector, method.span));
+            }
+        }
+    }
+
+    let before = result.diagnostics.len();
+    validate(module, result);
+    if provisions.is_empty() {
+        return;
+    }
+    let mut found = result.diagnostics.split_off(before);
+    let earlier = std::mem::take(&mut result.diagnostics);
+
+    for ((user, protocol), methods) in provisions {
+        let mut without = module.clone();
+        for class in without.classes.iter_mut().filter(|c| c.name.name == user) {
+            class
+                .methods
+                .retain(|m| !methods.iter().any(|(s, _)| *s == m.selector.name()));
+        }
+        validate(&without, result);
+        let mut remaining = std::mem::take(&mut result.diagnostics);
+        for diagnostic in &mut found {
+            if let Some(index) = remaining
+                .iter()
+                .position(|d| d.span == diagnostic.span && d.message == diagnostic.message)
+            {
+                remaining.swap_remove(index);
+            } else if diagnostic.provision.is_none()
+                && methods.iter().any(|(_, span)| {
+                    span.start() <= diagnostic.span.start() && diagnostic.span.end() <= span.end()
+                })
+            {
+                diagnostic.set_provision_origin(protocol.clone(), user.clone());
+            }
+        }
+    }
+
+    result.diagnostics = earlier;
+    result.diagnostics.append(&mut found);
 }
 
 /// Phase 5: class-aware diagnostics.

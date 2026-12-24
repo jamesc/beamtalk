@@ -1459,6 +1459,12 @@ impl LanguageService for SimpleLanguageService {
                     data.diagnostics.clone(),
                     &ctx,
                 );
+                // As in `beamtalk build`; it matches on spans, so before they
+                // are moved.
+                beamtalk_core::compilation::diagnostics_policy::apply_protocol_expect_directives(
+                    &self.project_index.cross_file_protocol_defs_for(file),
+                    &mut diags,
+                );
                 self.anchor_provisions(&mut diags, &data.module);
                 // BT-6135: the package's alias collisions declared in this
                 // file — each is reported once, here, not in every file.

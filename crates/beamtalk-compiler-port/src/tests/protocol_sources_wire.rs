@@ -700,3 +700,28 @@ fn diagnostics_reports_a_finding_in_a_provided_method() {
     let expected = "Undefined variable: nowhere (in protocol Probing, src/probing.bt:2:12)";
     assert!(messages.iter().any(|m| m == expected), "{messages:?}");
 }
+
+/// An `@expect` in the protocol's method covers the finding in every user, as in
+/// `beamtalk build`.
+#[test]
+fn diagnostics_honours_an_expect_in_a_provided_method() {
+    let protocol =
+        "Protocol define: Probing\n  shout => [\n    @expect dnu\n    3 bogus\n  ] value\n";
+    let request = Map::from([
+        (atom("command"), atom("diagnostics")),
+        (
+            atom("source"),
+            binary("Object subclass: Alpha\n  uses: Probing\n"),
+        ),
+        (
+            atom("protocol_sources"),
+            protocol_source_list(&[("Probing", protocol, Some("src/probing.bt"))]),
+        ),
+    ]);
+
+    let messages = diagnostic_messages(&handle_diagnostics(&request));
+    assert!(
+        !messages.iter().any(|m| m.contains("bogus")),
+        "{messages:?}"
+    );
+}

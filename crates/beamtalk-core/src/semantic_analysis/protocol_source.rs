@@ -142,10 +142,12 @@ pub fn anchor_provision_diagnostics(
         let Some(origin) = diagnostic.provision.as_ref() else {
             continue;
         };
-        if module
-            .protocols
-            .iter()
-            .any(|p| p.name.name == origin.protocol)
+        // A protocol of the package being compiled carries no package stamp.
+        if origin.package.is_none()
+            && module
+                .protocols
+                .iter()
+                .any(|p| p.name.name == origin.protocol)
         {
             continue;
         }
