@@ -40,8 +40,8 @@ can run again, and `beamtalk_stdlib:init/0` is itself idempotent (a normal stdli
     lock_table/0,
     start_app/1,
     compiler/0,
-    plain_compiler/0,
-    stop_plain_compiler/1,
+    without_optimiser/0,
+    stop_compiler/1,
     app_owned_table/1,
     drop_init_gate_rows/1,
     no_compiler/0,
@@ -389,15 +389,16 @@ compiler() ->
     ok.
 
 -doc """
-`compiler/0` for a suite that compiles and loads many small classes, about what the workspace
-does with them and not about the code they compile to. The Erlang compiler leaves out its SSA
-optimiser, which takes more than half of such a compile (BT-7091): the module does the same,
-slower. An `ERL_COMPILER_OPTIONS` from outside stays as it is. Hand the result to
-`stop_plain_compiler/1`.
+For a suite that compiles and loads many small classes, about what the workspace does with
+them and not about the code they compile to: the Erlang compiler leaves out its SSA
+optimiser, which takes more than half of such a compile (BT-7091). The module does the same,
+slower. An `ERL_COMPILER_OPTIONS` from outside stays as it is.
+
+Make it the last step of the suite's `setup`: EUnit runs no cleanup after a `setup` that
+fails, and the option would stay. Hand the result to `stop_compiler/1`.
 """.
--spec plain_compiler() -> set | kept.
-plain_compiler() ->
-    ok = compiler(),
+-spec without_optimiser() -> set | kept.
+without_optimiser() ->
     case os:getenv("ERL_COMPILER_OPTIONS") of
         false ->
             true = os:putenv("ERL_COMPILER_OPTIONS", "[no_ssa_opt]"),
@@ -406,9 +407,9 @@ plain_compiler() ->
             kept
     end.
 
--doc "Stop the compiler application, and optimise again.".
--spec stop_plain_compiler(set | kept) -> ok.
-stop_plain_compiler(Options) ->
+-doc "Undo `without_optimiser/0`, and stop the compiler application that `compiler/0` started.".
+-spec stop_compiler(set | kept) -> ok.
+stop_compiler(Options) ->
     Options =:= kept orelse os:unsetenv("ERL_COMPILER_OPTIONS"),
     _ = application:stop(beamtalk_compiler),
     ok.

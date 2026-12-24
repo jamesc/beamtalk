@@ -34,17 +34,17 @@ fixture(Cases) ->
         {foreach, fun case_setup/0, fun case_teardown/1, Cases}}.
 
 suite_setup() ->
-    Compiler = beamtalk_test_boot:plain_compiler(),
+    ok = beamtalk_test_boot:compiler(),
     ok = beamtalk_test_boot:boot_real_stdlib('Value'),
     ok = beamtalk_test_wait:class('Value'),
     ok = beamtalk_capability:set(#{mode => workspace, include_compiler => true}),
     ok = beamtalk_workspace_callback:register(beamtalk_workspace_callback_impl),
-    Compiler.
+    beamtalk_test_boot:without_optimiser().
 
-suite_teardown(Compiler) ->
+suite_teardown(Options) ->
     ok = beamtalk_workspace_callback:unregister(),
     ok = beamtalk_capability:clear(),
-    ok = beamtalk_test_boot:stop_plain_compiler(Compiler).
+    ok = beamtalk_test_boot:stop_compiler(Options).
 
 case_setup() ->
     {WorkspaceId, _Home, _OldHome} = Handle = beamtalk_test_fs:start_changelog_workspace(),

@@ -246,7 +246,7 @@ revert_e2e_test_() ->
 %% Start the heavy, node-global apps once for the whole suite (the compiler port
 %% + runtime). Stopping/restarting them per case is slow and flaky.
 suite_setup() ->
-    Compiler = beamtalk_test_boot:plain_compiler(),
+    ok = beamtalk_test_boot:compiler(),
     %% Boot the runtime and the real stdlib: the stdlib-policy tests assert the
     %% stdlib class `ErlangModule` is registered, which must not depend on an
     %% earlier suite having loaded it (BT-6276).
@@ -258,12 +258,12 @@ suite_setup() ->
     ok = beamtalk_capability:set(#{mode => workspace, include_compiler => true}),
     %% BT-4792: the runtime reaches the workspace pipeline through this callback.
     ok = beamtalk_workspace_callback:register(beamtalk_workspace_callback_impl),
-    Compiler.
+    beamtalk_test_boot:without_optimiser().
 
-suite_teardown(Compiler) ->
+suite_teardown(Options) ->
     ok = beamtalk_workspace_callback:unregister(),
     ok = beamtalk_capability:clear(),
-    ok = beamtalk_test_boot:stop_plain_compiler(Compiler).
+    ok = beamtalk_test_boot:stop_compiler(Options).
 
 %% Per-case: an isolated workspace (unique id + temp HOME/project) plus the
 %% changelog and meta gen_servers, with `project_path` pointing at the temp tree
