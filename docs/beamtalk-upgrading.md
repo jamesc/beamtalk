@@ -251,6 +251,20 @@ An `on:do:` handler for the old class or kind no longer catches these:
 
 `JsonMapping` refuses an entry with a key other than `#field`, `#key` and `#using`, with an `argument_error`. `File listDirectory:` answers a `Result error:` if a name in the directory is not valid UTF-8; it left such names out before.
 
+### `Future` is gone
+
+Sends to actors are not affected; they already waited for the answer in 0.9. This is only about code that used futures through Erlang. Search for `beamtalk_future`, `async_send`, `future_not_awaited` and `future_expired`.
+
+- To run work side by side and wait for all of it, use `Parallel`. Each block gives a `Result`:
+
+  ```beamtalk
+  (Parallel all: #([1 + 1], [2 + 2])) collect: [:r | r value]   // => #(2, 4)
+  ```
+
+- To send a request, go on working and get the answer later, use a [`PendingCall`](beamtalk-language-features.md#pending-calls-pendingcall) in a `Server`.
+- To send without wanting an answer, use a cast: `worker refresh!`.
+- Remove `on:do:` handlers for `#future_not_awaited` and `#future_expired`. Nothing raises them now.
+
 ### Class names and `renameTo:`
 
 In a source file, `x class == Foo` answers `false` where no class `Foo` exists, with no error. (The prompt still raises one.) Messages to `Foo` still raise `class_not_found`. Look for the warning ``Unresolved class `Foo` ``. After `Foo renameTo: #Bar`, a variable that holds the class as `Foo` raises `class_not_found` too; `Foo liveName` answers `nil`.
