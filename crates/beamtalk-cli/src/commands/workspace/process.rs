@@ -101,13 +101,19 @@ pub(super) fn start_unfinished(paths: &BeamtalkPaths, workspace_id: &str) -> boo
         .is_ok_and(|dir| dir.join(STARTING_FILE).exists() && !startup_report::has_started(&dir))
 }
 
+/// Whether the node of the last start has said that the start failed.
+pub(super) fn start_failed(paths: &BeamtalkPaths, workspace_id: &str) -> bool {
+    start_unfinished(paths, workspace_id)
+        && workspace_dir(paths, workspace_id).is_ok_and(|dir| startup_report::has_failed(&dir))
+}
+
 /// Whether the last start has not finished and may still do so: it began less than
-/// [`start_limit`] ago.
+/// [`start_limit`] ago and has not failed.
 pub(super) fn is_starting(paths: &BeamtalkPaths, workspace_id: &str) -> bool {
     start_unfinished(paths, workspace_id)
+        && !start_failed(paths, workspace_id)
         && workspace_dir(paths, workspace_id)
             .ok()
-            .filter(|dir| !startup_report::has_failed(dir))
             .and_then(|dir| {
                 std::fs::metadata(dir.join(STARTING_FILE))
                     .ok()?
@@ -1051,6 +1057,7 @@ mod tests {
         let said = dir.join(startup_report::STATUS_FILE);
         std::fs::write(&said, "crash").unwrap();
         assert_eq!(status(), WorkspaceStatus::Unresponsive);
+        assert!(refusal().contains("is still running but failed to start"));
         std::fs::remove_file(&said).unwrap();
         // The start began longer ago than it may take.
         date(STARTING_FILE, earlier);

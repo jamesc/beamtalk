@@ -10,7 +10,7 @@
 //!
 //! **DDD Context:** CLI
 
-use super::process::{is_starting, start_unfinished};
+use super::process::{is_starting, start_failed, start_unfinished};
 use super::storage::{NodeInfo, read_port_file};
 use beamtalk_cli::env::BeamtalkPaths;
 use std::net::TcpStream;
@@ -161,7 +161,9 @@ pub fn unresponsive_node_error(
                 info.pid
             );
         }
-        let problem = if start_unfinished(paths, workspace_id) {
+        let problem = if start_failed(paths, workspace_id) {
+            "failed to start"
+        } else if start_unfinished(paths, workspace_id) {
             "has not finished starting"
         } else {
             "does not answer"
