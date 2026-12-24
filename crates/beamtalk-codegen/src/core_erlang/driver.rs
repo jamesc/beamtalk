@@ -300,9 +300,13 @@ fn generate_prepared(
     // changed, so the facts derived from it are recomputed over the clone;
     // reflected method source keeps the bodies as written.
     let guard_rewritten_storage;
-    let module: &Module = if guard_returns::has_guard_returns(module) {
+    let guard_types = guard_returns::GuardTypes {
+        type_map: &generator.type_map,
+        hierarchy: &hierarchy,
+    };
+    let module: &Module = if guard_returns::has_guard_returns(module, guard_types) {
         let mut owned = module.clone();
-        generator.guard_rewrite = guard_returns::rewrite_guard_returns(&mut owned);
+        generator.guard_rewrite = guard_returns::rewrite_guard_returns(&mut owned, guard_types);
         generator.semantic_facts = beamtalk_core::semantic_analysis::compute_semantic_facts(&owned);
         guard_rewritten_storage = owned;
         &guard_rewritten_storage

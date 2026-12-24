@@ -1,0 +1,71 @@
+// Copyright 2026 James Casey
+// SPDX-License-Identifier: Apache-2.0
+
+// BT-7107: a guard (`c ifTrue: [^self again: x]`) whose condition the type
+// checker types `Boolean`, and a guard beside a destructuring assignment,
+// compile as direct returns. The generated code is pinned in
+// `beamtalk-codegen`'s `tests/guard_returns.rs`; these tests pin that every
+// method kind answers and does what the guard as written does. Fixtures:
+// `fixtures/typed_guard_return_{value,actor}.bt`.
+
+TestCase subclass: TypedGuardReturnTest
+
+  // Receivers whose methods share the selectors below.
+  receivers =>
+    #[TypedGuardReturnValue new, TypedGuardReturnValue, TypedGuardReturnActor spawn]
+
+  testLocalConditionRecurses =>
+    self receivers do: [:r |
+      self assert: (r countDown: 5) equals: #done
+      self assert: (r countDown: 0) equals: #done
+    ]
+
+  testSelfSendCondition =>
+    self receivers do: [:r |
+      self assert: (r sumTo: 4 from: 0) equals: 10
+      self assert: (r sumTo: 0 from: 7) equals: 7
+      self assert: (r unlessPositive: -1) equals: #tagged
+      self assert: (r unlessPositive: 1) equals: #positive
+    ]
+
+  testDestructuringAroundGuards =>
+    self receivers do: [:r |
+      self assert: (r splitBefore: 3) equals: 13
+      self assert: (r splitBefore: -3) equals: 10
+      self assert: (r splitAfter: 3) equals: #tagged
+      self assert: (r splitAfter: -3) equals: 7
+      self assert: (r splitLast: 3) equals: #tagged
+      self assert: (r splitLast: -3) equals: #[-3, 10]
+    ]
+
+  testDestructuringThatFailsStillRaises =>
+    self receivers do: [:r |
+      self assert: (r splitWrong: 1) equals: #tagged
+      self should: [r splitWrong: -1] raise: #pattern_mismatch
+    ]
+
+  // `test:`-style methods that break their `-> Boolean`: the condition is sent
+  // the guard's own selector, and its answer decides as the guard would.
+  testConditionThatBreaksItsReturnType =>
+    self receivers do: [:r |
+      self assert: (r whenClaimed: NonBooleanCondCalling new) equals: #tagged
+      self assert: (r whenClaimed: NonBooleanCondIgnoring new) equals: #late
+      self assert: (r whenClaimed: true) equals: #tagged
+      self assert: (r whenClaimed: false) equals: #late
+      self should: [r whenClaimed: nil] raise: #does_not_understand
+    ]
+
+  testEnsureAroundAGuardedMethodRuns =>
+    a := TypedGuardReturnActor spawn
+    self assert: ([a countDown: 3] ensure: [a note: 100]) equals: #done
+    self assert: a log equals: 100
+
+  testActorKeepsStateWrittenBeforeAndInsideTheGuard =>
+    a := TypedGuardReturnActor spawn
+    self assert: (a noteWhile: 3) equals: #empty
+    // 3 + 2 + 1 before each guard, 10 in each taken one.
+    self assert: a log equals: 36
+    // The condition is a self-send that writes state, and so is the value.
+    self assert: (a notedPositive: 1) equals: 48
+    self assert: (a notedPositive: -1) equals: #late
+    self assert: a log equals: 49
