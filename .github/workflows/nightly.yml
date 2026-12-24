@@ -856,6 +856,8 @@ jobs:
         run: |
           # A re-run of an old run must not put its older build back (BT-7043).
           python3 scripts/ci/bt-ci rolling-not-older --repo "${GITHUB_REPOSITORY}" --tag nightly --sha "${GITHUB_SHA}"
+          # Red before any file is touched if GitHub would refuse the tag move at the end (BT-5742).
+          python3 scripts/ci/bt-ci tag-can-move --repo "${GITHUB_REPOSITORY}" --tag nightly --sha "${GITHUB_SHA}"
           # Update in place; the previous release is only replaced once the new
           # assets are uploaded (scripts/ci/publish-rolling-release.sh, BT-5094).
           cat > nightly-notes.md <<NOTES
