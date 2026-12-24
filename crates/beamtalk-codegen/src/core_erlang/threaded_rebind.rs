@@ -23,7 +23,7 @@
 //! stays at the walkers; this module is only the per-local read.
 
 use super::CoreErlangGenerator;
-use beamtalk_cerl_doc::{Document, docvec, leaf};
+use beamtalk_cerl_doc::{Document, docvec, form, leaf};
 
 /// Which Core Erlang variable a rebound threaded local gets (BT-4888).
 ///
@@ -78,28 +78,23 @@ impl CoreErlangGenerator {
     /// `let <core_var> = call 'maps':'get'(<key>, <state_var>)` — no `in`
     /// terminator (call sites differ in layout around it). With
     /// `default`, the 3-arity `maps:get(Key, State, Default)` form.
+    ///
+    /// The read is marked `compiler_generated`: a local the code after it does
+    /// not read is rebound all the same (BT-6666).
     pub(super) fn state_get_let_doc(
         core_var: String,
         key: String,
         state_var: &str,
         default: Option<String>,
     ) -> Document<'static> {
-        let tail = match default {
-            Some(d) => docvec![
-                ", ",
-                leaf::var(state_var.to_string()),
-                ", ",
-                leaf::var(d),
-                ")"
-            ],
-            None => docvec![", ", leaf::var(state_var.to_string()), ")"],
-        };
+        let args = [leaf::atom(key), leaf::var(state_var.to_string())]
+            .into_iter()
+            .chain(default.map(leaf::var));
         docvec![
             "let ",
             leaf::var(core_var),
-            " = call 'maps':'get'(",
-            leaf::atom(key),
-            tail,
+            " = ",
+            leaf::compiler_generated(form::call("maps", "get", args)),
         ]
     }
 

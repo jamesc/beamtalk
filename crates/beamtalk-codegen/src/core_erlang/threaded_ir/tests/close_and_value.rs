@@ -120,6 +120,18 @@ fn close_does_not_report_binds_nested_inside_a_threaded_node() {
     );
 }
 
+/// BT-6666: a carrier projection is dropped when nobody reads it, but is not
+/// moved past a sibling's prelude; a `Doc` may do anything, so neither.
+#[test]
+fn carrier_value_is_pure_but_not_trivial() {
+    let carrier = ValueRef::CarrierValue("_CF1".to_string());
+    assert!(carrier.is_pure());
+    assert!(!ThreadedValue::pure(carrier).value_is_trivial());
+    let doc = ValueRef::Doc(docvec!["_X"]);
+    assert!(!doc.is_pure());
+    assert!(!ThreadedValue::pure(doc).value_is_trivial());
+}
+
 #[test]
 fn value_is_trivial_only_for_bare_vars_and_literals() {
     assert!(ThreadedValue::pure(ValueRef::Var("_Tmp0".to_string())).value_is_trivial());

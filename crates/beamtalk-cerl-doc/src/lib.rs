@@ -444,8 +444,9 @@ fn len_as_isize(len: usize) -> isize {
 }
 
 impl Document<'_> {
-    /// Whether this document is exactly one line-annotation node built by
-    /// [`leaf::annotated`] / [`leaf::annotated_bare`] (BT-4392).
+    /// Whether this document is exactly one annotation node built by
+    /// [`leaf::annotated`], [`leaf::annotated_bare`] (BT-4392) or
+    /// [`leaf::compiler_generated`].
     #[must_use]
     pub fn is_annotated(&self) -> bool {
         matches!(self, Document::Annotated(_))

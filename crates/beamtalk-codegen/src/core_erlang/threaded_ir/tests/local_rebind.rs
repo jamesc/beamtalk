@@ -205,7 +205,7 @@ fn method_body_non_member_is_a_plain_let() {
     assert_eq!(
         render_str(&ir),
         "let _CF3 = call 'm':'construct'(T) in \
-         let _T1 = call 'maps':'get'('__local__t', call 'erlang':'element'(2, _CF3)) in "
+         let _T1 = ( call 'maps':'get'('__local__t', ( call 'erlang':'element'(2, _CF3) -| ['compiler_generated'] )) -| ['compiler_generated'] ) in "
     );
     assert_eq!(verify(&ir), Vec::new());
 }
@@ -237,7 +237,7 @@ fn repl_method_body_member_puts_into_the_bindings_map() {
     assert_eq!(
         render_str(&ir),
         "let _CF3 = call 'm':'construct'(T) in \
-         let _T1 = call 'maps':'get'('t', call 'erlang':'element'(2, _CF3)) in \
+         let _T1 = ( call 'maps':'get'('t', ( call 'erlang':'element'(2, _CF3) -| ['compiler_generated'] )) -| ['compiler_generated'] ) in \
          let State1 = call 'maps':'put'('t', _T1, State) in "
     );
     assert_eq!(verify(&ir), Vec::new());
@@ -273,9 +273,9 @@ fn state_acc_member_puts_its_local_key_and_non_member_is_a_plain_let() {
     assert_eq!(
         render_str(&ir),
         "let _CF3 = call 'm':'construct'(T) in \
-         let _T1 = call 'maps':'get'('__local__t', call 'erlang':'element'(2, _CF3)) in \
+         let _T1 = ( call 'maps':'get'('__local__t', ( call 'erlang':'element'(2, _CF3) -| ['compiler_generated'] )) -| ['compiler_generated'] ) in \
          let State1 = call 'maps':'put'('__local__t', _T1, State) in \
-         let _Tmp2 = call 'maps':'get'('__local__tmp', call 'erlang':'element'(2, _CF3)) in ",
+         let _Tmp2 = ( call 'maps':'get'('__local__tmp', ( call 'erlang':'element'(2, _CF3) -| ['compiler_generated'] )) -| ['compiler_generated'] ) in ",
         "a member is put into the frame's map; a non-member (a temp the frame \
          does not thread) must not leave a stray `__local__` key behind"
     );
@@ -338,7 +338,7 @@ fn direct_params_member_joins_the_loop_argument_chain() {
     assert!(
         rendered.contains(
             "let _CF3 = call 'm':'construct'(T) in  \
-             let _T7 = call 'erlang':'element'(2, _CF3) in "
+             let _T7 = ( call 'erlang':'element'(2, _CF3) -| ['compiler_generated'] ) in "
         ),
         "{mode:?}: the rebind is a Gensym Bind reading the flat slot: {rendered}"
     );
@@ -366,7 +366,9 @@ fn direct_params_non_member_is_a_plain_let_outside_the_loop_chain() {
     let ir = vec![while_loop(ThreadingMode::DirectParams, frame, prelude)];
     let rendered = render_str(&ir);
     assert!(
-        rendered.contains("let _Tmp7 = call 'erlang':'element'(2, _CF3) in "),
+        rendered.contains(
+            "let _Tmp7 = ( call 'erlang':'element'(2, _CF3) -| ['compiler_generated'] ) in "
+        ),
         "{rendered}"
     );
     assert!(
@@ -415,8 +417,8 @@ fn tuple_acc_member_is_a_loop_param_and_non_member_a_plain_let() {
     assert_eq!(
         render_str(&ir),
         "let _CF3 = call 'm':'construct'(T) in \
-         let _T4 = call 'erlang':'element'(2, _CF3) in \
-         let _Tmp5 = call 'erlang':'element'(3, _CF3) in "
+         let _T4 = ( call 'erlang':'element'(2, _CF3) -| ['compiler_generated'] ) in \
+         let _Tmp5 = ( call 'erlang':'element'(3, _CF3) -| ['compiler_generated'] ) in "
     );
     assert_eq!(verify(&ir), Vec::new());
 }
@@ -440,9 +442,9 @@ fn branch_arm_member_puts_into_the_seeded_state_acc_and_non_member_is_a_let() {
     assert_eq!(
         render_str(&ir),
         "let _CF3 = call 'm':'construct'(T) in \
-         let _T1 = call 'maps':'get'('__local__t', call 'erlang':'element'(2, _CF3)) in \
+         let _T1 = ( call 'maps':'get'('__local__t', ( call 'erlang':'element'(2, _CF3) -| ['compiler_generated'] )) -| ['compiler_generated'] ) in \
          let State1 = call 'maps':'put'('__local__t', _T1, State) in \
-         let _Tmp2 = call 'maps':'get'('__local__tmp', call 'erlang':'element'(2, _CF3)) in "
+         let _Tmp2 = ( call 'maps':'get'('__local__tmp', ( call 'erlang':'element'(2, _CF3) -| ['compiler_generated'] )) -| ['compiler_generated'] ) in "
     );
     assert_eq!(verify(&ir), Vec::new());
 }
@@ -483,8 +485,8 @@ fn actor_state_family_bind_renders_first_and_rebinds_read_the_new_state() {
     assert_eq!(
         render_str(&ir),
         "let _CF3 = call 'm':'construct'(T) in \
-         let State1 = call 'erlang':'element'(2, _CF3) in \
-         let _T1 = call 'maps':'get'('__local__t', State1) in "
+         let State1 = ( call 'erlang':'element'(2, _CF3) -| ['compiler_generated'] ) in \
+         let _T1 = ( call 'maps':'get'('__local__t', State1) -| ['compiler_generated'] ) in "
     );
     assert_eq!(verify(&ir), Vec::new());
 }
@@ -528,7 +530,7 @@ fn map_held_rebind_binds_the_value_without_a_put_or_a_version_step() {
     let text = render_str(&[stmt]);
     assert_eq!(
         text,
-        "let _T1 = call 'maps':'get'('__local__t', State1) in "
+        "let _T1 = ( call 'maps':'get'('__local__t', State1) -| ['compiler_generated'] ) in "
     );
     assert!(
         !text.contains("'maps':'put'"),
@@ -544,7 +546,7 @@ fn map_put_rebind_reading_the_carrier_keeps_its_put() {
     let ir = vec![map_put_rebind(frame, None, state(1, frame))];
     assert_eq!(
         render_str(&ir),
-        "let _T1 = call 'maps':'get'('__local__t', call 'erlang':'element'(2, _CF3)) in \
+        "let _T1 = ( call 'maps':'get'('__local__t', ( call 'erlang':'element'(2, _CF3) -| ['compiler_generated'] )) -| ['compiler_generated'] ) in \
          let State2 = call 'maps':'put'('__local__t', _T1, State1) in "
     );
 }
@@ -1333,7 +1335,9 @@ fn a_state_acc_member_read_through_the_frames_current_map_is_held_not_put() {
     let rendered = render_str(&ir);
     assert!(!rendered.contains("'maps':'put'"), "{rendered}");
     assert!(
-        rendered.ends_with("let _T1 = call 'maps':'get'('__local__t', State1) in "),
+        rendered.ends_with(
+            "let _T1 = ( call 'maps':'get'('__local__t', State1) -| ['compiler_generated'] ) in "
+        ),
         "{rendered}"
     );
     assert_eq!(verify(&ir), Vec::new());

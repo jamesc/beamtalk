@@ -233,10 +233,7 @@ pub(in crate::core_erlang) fn extract_family_slots(
         .map(|(i, prefix)| {
             let FamilyVersionStep { source, target } = step(prefix);
             let slot = base_arity + i + 1;
-            let value = ValueRef::Doc(docvec![form::element(
-                slot,
-                leaf::var(tuple_var.to_string())
-            ),]);
+            let value = ValueRef::Doc(docvec![form::slot(slot, leaf::var(tuple_var.to_string())),]);
             ThreadedStmt::Bind {
                 target,
                 source,
@@ -359,11 +356,34 @@ impl FoldFamilySlots {
     /// After the fold: the kind's own accumulator back under `acc_out`, and
     /// each family under its `out_vars` entry.
     pub(in crate::core_erlang) fn unwrap_result(&self, acc_out: &str) -> Document<'static> {
-        let mut docs = vec![Self::element_binding(acc_out, &self.result_var, 1)];
-        for (i, out) in self.out_vars.iter().enumerate() {
-            docs.push(Self::element_binding(out, &self.result_var, i + 2));
+        docvec![
+            Self::element_binding(acc_out, &self.result_var, 1),
+            self.unwrap_families(),
+        ]
+    }
+
+    /// [`Self::unwrap_result`] of a `do:` fold, whose accumulator holds the
+    /// threaded `locals` and nothing else: with none it is not read, and only
+    /// the families are bound (BT-6666).
+    pub(in crate::core_erlang) fn unwrap_do_result(
+        &self,
+        acc_out: &str,
+        locals: &[String],
+    ) -> Document<'static> {
+        if locals.is_empty() {
+            self.unwrap_families()
+        } else {
+            self.unwrap_result(acc_out)
         }
-        Document::Vec(docs)
+    }
+
+    fn unwrap_families(&self) -> Document<'static> {
+        let families = self.out_vars.iter().enumerate();
+        Document::Vec(
+            families
+                .map(|(i, out)| Self::element_binding(out, &self.result_var, i + 2))
+                .collect(),
+        )
     }
 
     /// Closes the fold's result tuple `base` (an open `{...` prefix) with the

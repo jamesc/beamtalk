@@ -150,9 +150,9 @@ impl CoreErlangGenerator {
                 .as_ref()
                 .map_or(fold_result.as_str(), FoldFamilySlots::result_var)
                 .to_string();
-            let unwrap = slots
-                .as_ref()
-                .map_or(Document::Nil, |s| s.unwrap_result(&fold_result));
+            let unwrap = slots.as_ref().map_or(Document::Nil, |s| {
+                s.unwrap_do_result(&fold_result, &plan.threaded_locals)
+            });
             let extract_doc = plan.generate_tuple_extract_suffix_doc(&fold_result, 1, self);
             // BT-6096: a fold carrying `Self` (`slots`) is a value-type fold whose body
             // writes a field. Inside a direct-params loop that is a nested field write,

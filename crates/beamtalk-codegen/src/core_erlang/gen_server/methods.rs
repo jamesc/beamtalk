@@ -284,12 +284,13 @@ impl CoreErlangGenerator {
                     // frame the rest of the body lowers in.
                     let mut producer: Vec<ThreadedStmt> = Vec::new();
                     let frame = this.current_frame();
-                    if let Some(result_var) =
+                    if let Some(value) =
                         this.lower_root_statement_with_producer_in(expr, &mut producer, frame)?
                     {
                         let mut doc = this.closure_prelude_doc(&producer, expr.span());
                         if is_last {
-                            doc = docvec![doc, Self::cell_reply_doc(leaf::var(result_var))];
+                            let value_doc = this.threaded_value_doc(&value);
+                            doc = docvec![doc, Self::cell_reply_doc(value_doc)];
                         }
                         stmts.push(ThreadedStmt::Statement(doc, expr.span()));
                         continue;
