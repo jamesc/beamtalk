@@ -2009,7 +2009,7 @@ defmodule BtAttach.WorkspaceRpcTest do
       assert Workspace.supervisor_children(self()) == {:error, {:unexpected_reply, :odd}}
     end
 
-    test "a future handle degrades to a minimal process-info snapshot (`process-info` op)" do
+    test "a bare pid degrades to a minimal process-info snapshot (`process-info` op)" do
       pid = self()
 
       mock_rpc(
@@ -2027,7 +2027,7 @@ defmodule BtAttach.WorkspaceRpcTest do
         )
       )
 
-      assert Workspace.inspect_value({:beamtalk_future, pid}) ==
+      assert Workspace.inspect_value(pid) ==
                {:ok,
                 %{
                   "status" => "waiting",
