@@ -84,8 +84,10 @@ defmodule BtAttachWeb.NextBrowserTest do
     conn
     |> visit("/next")
     |> assert_has(".phx-connected #work-cm .cm-content")
-    |> type("#work-cm .cm-content", "a := 20. a + 1")
-    |> press("#work-cm .cm-content", "Control+Enter")
+    |> type("#work-cm .cm-content", "a := 20")
+    |> press("#work-cm .cm-content", "Shift+Enter")
+    |> type("#work-cm .cm-content", "a + 1")
+    |> press("#work-cm .cm-content", "Enter")
     |> assert_has(".entry:nth-child(1) .value", text: "20")
     |> assert_has(".entry:nth-child(2) .value", text: "21")
     |> refute_has("#work-cm .cm-content", text: "a + 1")
@@ -93,6 +95,21 @@ defmodule BtAttachWeb.NextBrowserTest do
     |> visit("/next")
     |> assert_has(".phx-connected .entry:nth-child(2) .value", text: "21")
     |> assert_has("#work-cm .cm-content", text: "a + 2")
+  end
+
+  test "Enter takes the chosen completion, and runs once the name is complete", %{conn: conn} do
+    conn
+    |> visit("/next")
+    |> assert_has(".phx-connected #work-cm .cm-content")
+    |> type("#work-cm .cm-content", "Collectio")
+    |> assert_has(".cm-tooltip-autocomplete [aria-selected]", text: "Collection")
+    # The list ignores keys in its first 75 ms, as nobody has seen it yet.
+    |> evaluate("new Promise((done) => setTimeout(done, 150))")
+    |> press("#work-cm .cm-content", "Enter")
+    |> assert_has("#work-cm .cm-content", text: "Collection")
+    |> refute_has(".entry")
+    |> press("#work-cm .cm-content", "Enter")
+    |> assert_has(".entry .value", text: "Collection")
   end
 
   test "the arrow keys walk the results of Go to anything", %{conn: conn} do
