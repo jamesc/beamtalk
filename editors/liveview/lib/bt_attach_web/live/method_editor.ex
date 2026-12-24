@@ -411,7 +411,6 @@ defmodule BtAttachWeb.Live.MethodEditor do
 
     socket
     |> assign(
-      saved_source: saved_source,
       save_result: "Saved #{selector} on #{saved_class}",
       save_error: nil,
       flush_result: nil,
@@ -419,6 +418,7 @@ defmodule BtAttachWeb.Live.MethodEditor do
       reload_warning: Warnings.block(warnings)
     )
     |> compile_clean(tab_id, source)
+    |> assign(:saved_source, saved_source)
     |> promote_new_method_tab(tab_id, saved_class, selector)
     |> WorkspaceLive.assign_changes()
   end
@@ -1367,7 +1367,8 @@ defmodule BtAttachWeb.Live.MethodEditor do
     # comparing the tab's re-read body isn't a reliable enough signal on
     # its own (it's blind for `:def` tabs, whose editable body a push
     # refresh never re-reads at all).
-    |> assign(:save_echo_pending, echo_to_come?)
+    # No method's text belongs to this save; `method_saved/5` puts its own.
+    |> assign(save_echo_pending: echo_to_come?, saved_source: nil)
   end
 
   # `:save_echo_pending` follows the refresh a save causes itself (its echo):

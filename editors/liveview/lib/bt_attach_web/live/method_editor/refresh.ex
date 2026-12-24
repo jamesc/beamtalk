@@ -200,6 +200,8 @@ defmodule BtAttachWeb.Live.MethodEditor.Refresh do
   defp resync_active_tab(socket, tabs) do
     # While a definition still compiles, the banner on screen is an earlier save's.
     save_echo? = socket.assigns[:save_echo_pending] == true
+    # A saved definition has no such text; what the editor shows stands in for it.
+    saved_source = socket.assigns[:saved_source] || socket.assigns[:edit_source]
 
     case Enum.find(tabs, &(&1.id == socket.assigns[:active_tab])) do
       %{dirty: false} = active ->
@@ -213,7 +215,7 @@ defmodule BtAttachWeb.Live.MethodEditor.Refresh do
 
         keep_banner? =
           save_echo? and
-            (active.kind != :method or active.source == socket.assigns[:saved_source])
+            (active.kind != :method or active.source == saved_source)
 
         if keep_banner? do
           MethodEditor.sync_active_fields(socket, active)
