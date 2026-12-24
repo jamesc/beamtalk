@@ -7,6 +7,7 @@
 //
 // Fixtures: stdlib/test/fixtures/bt6835*.bt
 //           stdlib/test/fixtures/bt6936*.bt
+//           stdlib/test/fixtures/bt7058nested_failing_sup.bt
 //           stdlib/test/fixtures/uninitialized_state_actor.bt
 //           stdlib/test/fixtures/secret_api_token.bt
 //           stdlib/test/fixtures/bt4577native_counter.bt
@@ -72,10 +73,7 @@ TestCase subclass: SpawnFailureReasonTest
 
   // === The original error ===
   testReasonKeepsTheStackTraceOfTheRaise =>
-    e := self raisedBy: [Bt6835CustomErrorStart spawn]
-    self assert: (e reason stackTrace first printString
-      includesSubstring: "Bt6835CustomErrorStart>>open"
-    )
+    self assertRaisedInOpen: (self raisedBy: [Bt6835CustomErrorStart spawn])
 
   // BT-6936: also when `initialize` raises in its own body, not in a method it calls.
   testReasonHasTheStackTraceOfARaiseInInitialize =>
@@ -184,6 +182,18 @@ TestCase subclass: SpawnFailureReasonTest
     self assertCustomCause: (Bt6835FailingSup spawnAs: #bt6835_sup) error
     self assertCustomCause: (self raisedBy: [Bt6835FailingSup spawn])
 
+  // BT-7058: with the frames that a direct spawn has, also below a nested supervisor.
+  testSupervisorChildKeepsTheStackTrace =>
+    self assertRaisedInOpen: (Bt6835FailingSup supervise) error
+    self assertRaisedInOpen: (Bt7058NestedFailingSup supervise) error
+
+  testPoolChildKeepsTheStackTrace =>
+    pool := Bt6835FailingPool spawn
+    self assertRaisedInOpen: (pool startChild) error
+    self assertRaisedInOpen: (pool startChild: #{#port => 1}) error
+    self assertRaisedInOpen: (pool startChild: #{#port => 1} name: #bt7058_child) error
+    pool stop
+
   testSupervisorChildWithAnErlangError =>
     e := (Bt6835ErlangFailingSup supervise) error
     self assert: e kind equals: #supervisor_start_failed
@@ -261,6 +271,12 @@ TestCase subclass: SpawnFailureReasonTest
     self assert: e reason class equals: Bt6835StartError
     self assert: e reason message equals: "cannot listen"
     self assert: e reason reason equals: #eaddrinuse
+
+  assertRaisedInOpen: e =>
+    self assertCustomCause: e
+    self assert: (e reason stackTrace first printString
+      includesSubstring: "Bt6835CustomErrorStart>>open"
+    )
 
   assertPlain: e =>
     self assert: e class equals: InstantiationError
