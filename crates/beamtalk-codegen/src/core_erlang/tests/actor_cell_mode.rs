@@ -90,7 +90,9 @@ fn a_nil_arm_that_assigns_a_local_lowers_in_cell_mode_and_unpacks_a_fold_produce
         "the method lowers in cell mode: {code}"
     );
     assert!(
-        code.contains("call 'maps':'get'('__local__m', call 'erlang':'element'(2, _ThreadedResult"),
+        code.contains(
+            "call 'maps':'get'('__local__m', ( call 'erlang':'element'(2, _ThreadedResult"
+        ),
         "the arm unpacks the fold's local: {code}"
     );
 }
@@ -105,7 +107,9 @@ fn a_class_method_closure_unpacks_a_fold_producer_assigned_to_a_local() {
     let (module, _) = beamtalk_core::source_analysis::parse(tokens);
     let code = generate_module(&module, CodegenOptions::new("cm2")).expect("codegen");
     assert!(
-        code.contains("call 'maps':'get'('__local__m', call 'erlang':'element'(2, _ThreadedResult"),
+        code.contains(
+            "call 'maps':'get'('__local__m', ( call 'erlang':'element'(2, _ThreadedResult"
+        ),
         "the closure unpacks the fold's local: {code}"
     );
 }
@@ -119,7 +123,9 @@ fn a_nil_arm_unpacks_a_fold_producer_nested_in_an_assigned_operand() {
     let (module, _) = beamtalk_core::source_analysis::parse(tokens);
     let code = generate_module(&module, CodegenOptions::new("nn")).expect("codegen");
     assert!(
-        code.contains("call 'maps':'get'('__local__m', call 'erlang':'element'(2, _ThreadedResult"),
+        code.contains(
+            "call 'maps':'get'('__local__m', ( call 'erlang':'element'(2, _ThreadedResult"
+        ),
         "the arm unpacks the nested fold's local: {code}"
     );
 }
@@ -149,7 +155,7 @@ fn a_list_op_statement_writing_an_outer_local_rebinds_it_in_cell_mode() {
         );
         assert!(
             code.contains(
-                "call 'maps':'get'('__local__n', call 'erlang':'element'(2, _ThreadedResult"
+                "call 'maps':'get'('__local__n', ( call 'erlang':'element'(2, _ThreadedResult"
             ),
             "{selector}: rebinds the written local: {code}"
         );

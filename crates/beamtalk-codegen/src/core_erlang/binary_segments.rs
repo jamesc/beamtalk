@@ -143,6 +143,40 @@ where
     expanded
 }
 
+/// The bytes a string literal contributes to a construction: UTF-8 for a bare
+/// or `utf8` segment, else the segment's own encoding. `None` where the
+/// expansion per character has to stay: another segment type, a size, or
+/// `native` endianness, which depends on the host.
+pub(in crate::core_erlang) fn string_segment_bytes<V: BinarySegmentValue>(
+    seg: &BinarySegment<V>,
+) -> Option<Vec<u8>> {
+    let Some((Literal::String(text), _)) = seg.value.binary_literal() else {
+        return None;
+    };
+    if seg.size.is_some() || seg.unit.is_some() {
+        return None;
+    }
+    let endianness = seg.endianness.unwrap_or(BinaryEndianness::Big);
+    match (seg.segment_type, endianness) {
+        (None | Some(BinarySegmentType::Utf8), _) => Some(text.as_bytes().to_vec()),
+        (Some(BinarySegmentType::Utf16), BinaryEndianness::Big) => {
+            Some(text.encode_utf16().flat_map(u16::to_be_bytes).collect())
+        }
+        (Some(BinarySegmentType::Utf16), BinaryEndianness::Little) => {
+            Some(text.encode_utf16().flat_map(u16::to_le_bytes).collect())
+        }
+        (Some(BinarySegmentType::Utf32), BinaryEndianness::Big) => {
+            let points = text.chars().map(u32::from);
+            Some(points.flat_map(u32::to_be_bytes).collect())
+        }
+        (Some(BinarySegmentType::Utf32), BinaryEndianness::Little) => {
+            let points = text.chars().map(u32::from);
+            Some(points.flat_map(u32::to_le_bytes).collect())
+        }
+        _ => None,
+    }
+}
+
 /// The float an integer literal in a `float` segment denotes — `erlc`
 /// applies `float/1` to it (BT-4376). Shared by both directions.
 #[expect(

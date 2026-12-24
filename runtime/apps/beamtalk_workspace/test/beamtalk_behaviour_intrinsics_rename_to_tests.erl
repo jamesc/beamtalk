@@ -166,6 +166,25 @@ widget_class_object() ->
 rename_to_success_test_() ->
     {setup, fun setup/0, fun teardown/1, fun rename_to_success/1}.
 
+%% BT-6714: a class whose process is down still has its row, so a rename takes that row away.
+rename_of_a_class_whose_process_is_down_test_() ->
+    {setup, fun setup/0, fun teardown/1, fun(#{widget_path := Path}) ->
+        Class = widget_class_object(),
+        ok = beamtalk_test_class:take_down(
+            'Bt3278Widget', beamtalk_class_registry:whereis_class('Bt3278Widget')
+        ),
+        Result = beamtalk_class_refactor:classRenameTo(Class, 'Bt3278WidgetRenamed'),
+        [
+            ?_assertMatch({?BT_CLASS_OBJECT_TAG, 'Bt3278WidgetRenamed'}, Result),
+            ?_assert(beamtalk_class_registry:class_exists('Bt3278WidgetRenamed')),
+            ?_assertNot(beamtalk_class_registry:class_exists('Bt3278Widget')),
+            ?_assertEqual(
+                list_to_binary(Path),
+                beamtalk_repl_loader_changelog_entries:class_source_file(<<"Bt3278WidgetRenamed">>)
+            )
+        ]
+    end}.
+
 rename_to_success(_Fixture) ->
     OldPid = beamtalk_class_registry:whereis_class('Bt3278Widget'),
     Result = beamtalk_class_refactor:classRenameTo(

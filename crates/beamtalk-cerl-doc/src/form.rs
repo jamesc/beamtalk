@@ -199,6 +199,14 @@ pub fn element(index: usize, tuple: Document<'_>) -> Document<'_> {
     )
 }
 
+/// [`element`] for unpacking a tuple the compiler built itself (a construct's
+/// answer, a fold's accumulator), marked [`leaf::compiler_generated`]: whether
+/// the code after it reads the slot is not known here (BT-6666).
+#[must_use]
+pub fn slot(index: usize, tuple: Document<'static>) -> Document<'static> {
+    leaf::compiler_generated(element(index, tuple))
+}
+
 /// `let <A, B> = value in body` — the multi-value `let`, binding each of
 /// `vars` (variable documents) to the corresponding value of a multi-value
 /// `value` (e.g. a `values`-returning call or a `<A, B>` tuple of results).
@@ -478,6 +486,16 @@ mod tests {
         assert_eq!(
             element(2, v("T")).to_pretty_string(),
             "call 'erlang':'element'(2, T)"
+        );
+    }
+
+    #[test]
+    fn slot_is_an_element_call_erlc_does_not_warn_about() {
+        let doc = slot(2, v("T"));
+        assert!(doc.is_annotated());
+        assert_eq!(
+            doc.to_pretty_string(),
+            "( call 'erlang':'element'(2, T) -| ['compiler_generated'] )"
         );
     }
 

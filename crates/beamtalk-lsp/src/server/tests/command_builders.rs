@@ -10,78 +10,82 @@ use super::*;
 // ----------------------------------------------------------------------
 
 #[test]
-fn build_flush_with_no_arguments_returns_workspace_flush() {
-    let expr = build_command_expression(CMD_FLUSH, &[]).expect("ok");
-    assert_eq!(expr, "Workspace flush");
+fn build_flush_with_no_arguments_flushes_everything() {
+    assert_eq!(
+        flush_request(CMD_FLUSH, &[]),
+        serde_json::json!({"op": "flush"})
+    );
+}
+
+/// The request of a `beamtalk.flush*` command, without its id.
+fn flush_request(command: &str, arguments: &[serde_json::Value]) -> serde_json::Value {
+    let call = build_command_call(command, arguments).expect("ok");
+    assert_eq!(call.op(), "flush");
+    let mut request = call.request();
+    request.as_object_mut().expect("an object").remove("id");
+    request
 }
 
 #[test]
 fn build_flush_rejects_extra_arguments() {
-    let err = build_command_expression(CMD_FLUSH, &[serde_json::json!("extra")]).expect_err("err");
+    let err = build_command_call(CMD_FLUSH, &[serde_json::json!("extra")]).expect_err("err");
     assert!(err.contains("expected no arguments"));
 }
 
 #[test]
-fn build_flush_class_with_valid_name_returns_class_filter() {
-    let expr =
-        build_command_expression(CMD_FLUSH_CLASS, &[serde_json::json!("Counter")]).expect("ok");
-    assert_eq!(expr, "Workspace flush: Counter");
+fn build_flush_class_names_the_class_as_text() {
+    // Not as a class reference in an expression: one to a class that was removed
+    // raises, and its pending changes could not be written.
+    assert_eq!(
+        flush_request(CMD_FLUSH_CLASS, &[serde_json::json!("Counter")]),
+        serde_json::json!({"op": "flush", "class": "Counter"})
+    );
 }
 
 #[test]
 fn build_flush_class_rejects_lowercase_first_letter() {
-    let err = build_command_expression(CMD_FLUSH_CLASS, &[serde_json::json!("counter")])
-        .expect_err("err");
+    let err =
+        build_command_call(CMD_FLUSH_CLASS, &[serde_json::json!("counter")]).expect_err("err");
     assert!(err.contains("must start with an uppercase letter"));
 }
 
 #[test]
 fn build_flush_class_rejects_special_chars() {
-    let err = build_command_expression(CMD_FLUSH_CLASS, &[serde_json::json!("Counter; rm -rf /")])
+    let err = build_command_call(CMD_FLUSH_CLASS, &[serde_json::json!("Counter; rm -rf /")])
         .expect_err("err");
     assert!(err.contains("invalid character"));
 }
 
 #[test]
 fn build_flush_class_rejects_empty() {
-    let err = build_command_expression(CMD_FLUSH_CLASS, &[serde_json::json!("")]).expect_err("err");
+    let err = build_command_call(CMD_FLUSH_CLASS, &[serde_json::json!("")]).expect_err("err");
     assert!(err.contains("must not be empty"));
 }
 
 #[test]
-fn build_flush_file_emits_symbol_keyed_dictionary() {
-    let expr = build_command_expression(CMD_FLUSH_FILE, &[serde_json::json!("src/counter.bt")])
-        .expect("ok");
-    assert_eq!(expr, "Workspace flush: #{ #file => \"src/counter.bt\" }");
+fn build_flush_file_passes_the_path_as_it_is() {
+    for path in ["src/counter.bt", "a\\b\"c{d"] {
+        assert_eq!(
+            flush_request(CMD_FLUSH_FILE, &[serde_json::json!(path)]),
+            serde_json::json!({"op": "flush", "file": path})
+        );
+    }
 }
 
 #[test]
-fn build_flush_file_escapes_quotes_and_braces() {
-    // A pathological path with `"`, `\`, and `{` to confirm the
-    // Beamtalk string escape rules match `beamtalk-mcp`.
-    let expr =
-        build_command_expression(CMD_FLUSH_FILE, &[serde_json::json!("a\\b\"c{d")]).expect("ok");
-    assert_eq!(expr, "Workspace flush: #{ #file => \"a\\\\b\"\"c\\{d\" }");
-}
-
-#[test]
-fn build_flush_kind_accepts_bare_kind() {
-    let expr =
-        build_command_expression(CMD_FLUSH_KIND, &[serde_json::json!("new-class")]).expect("ok");
-    assert_eq!(expr, "Workspace flush: #'new-class'");
-}
-
-#[test]
-fn build_flush_kind_accepts_quoted_symbol() {
-    let expr =
-        build_command_expression(CMD_FLUSH_KIND, &[serde_json::json!("#'new-class'")]).expect("ok");
-    assert_eq!(expr, "Workspace flush: #'new-class'");
+fn build_flush_kind_accepts_a_bare_kind_and_a_quoted_symbol() {
+    for kind in ["new-class", "#'new-class'"] {
+        assert_eq!(
+            flush_request(CMD_FLUSH_KIND, &[serde_json::json!(kind)]),
+            serde_json::json!({"op": "flush", "kind": "new-class"})
+        );
+    }
 }
 
 #[test]
 fn build_flush_kind_rejects_invalid_chars() {
-    let err = build_command_expression(CMD_FLUSH_KIND, &[serde_json::json!("new class")])
-        .expect_err("err");
+    let err =
+        build_command_call(CMD_FLUSH_KIND, &[serde_json::json!("new class")]).expect_err("err");
     assert!(err.contains("must be an identifier"));
 }
 
@@ -128,10 +132,10 @@ fn save_class_is_not_an_expression_command() {
 
 #[test]
 fn other_commands_still_send_eval() {
-    let call = build_command_call(CMD_FLUSH, &[]).expect("ok");
+    let call = build_command_call(CMD_RECHECK_IMAGE, &[]).expect("ok");
     let request = call.request();
     assert_eq!(request["op"], "eval");
-    assert_eq!(request["code"], "Workspace flush");
+    assert_eq!(request["code"], "Workspace recheckImage");
 }
 
 #[test]
@@ -181,16 +185,15 @@ fn build_save_class_accepts_object_wrapped_arguments() {
 
 #[test]
 fn command_warnings_lists_an_eval_replys_warnings() {
-    // BT-5776: an eval command that loads a class (`beamtalk.flush` reloading
-    // a moved class) reports a protocol recheck's warning in the eval reply.
+    // BT-5776: a compile warning of the command's expression.
     let response: beamtalk_repl_protocol::ReplResponse = serde_json::from_value(
-        serde_json::json!({"value": "ok", "warnings": ["Loaded, but C kept the old provisions of P."], "status": ["done"]}),
+        serde_json::json!({"value": "ok", "warnings": ["unused variable"], "status": ["done"]}),
     )
     .expect("response");
-    let call = CommandCall::Eval("Workspace flush".to_string());
+    let call = CommandCall::Eval("Workspace recheckImage".to_string());
     assert_eq!(
         command_warnings(&call, &response),
-        vec!["Warning: Loaded, but C kept the old provisions of P.".to_string()]
+        vec!["Warning: unused variable".to_string()]
     );
     let save = CommandCall::SaveClass {
         source: "Object subclass: X".to_string(),
@@ -201,6 +204,9 @@ fn command_warnings_lists_an_eval_replys_warnings() {
     )
     .expect("response");
     assert_eq!(command_warnings(&save, &saved), vec!["w1".to_string()]);
+    // A flush that reloads a moved class reports a protocol recheck's warning so.
+    let flush = build_command_call(CMD_FLUSH, &[]).expect("ok");
+    assert_eq!(command_warnings(&flush, &saved), vec!["w1".to_string()]);
     // BT-5802: a `remove-method` reply's value warnings too.
     let remove = CommandCall::RemoveMethod {
         class: "Counter".to_string(),

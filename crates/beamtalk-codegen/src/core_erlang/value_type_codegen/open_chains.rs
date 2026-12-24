@@ -520,7 +520,7 @@ impl CoreErlangGenerator {
             ),
         )];
         if let Some(s) = &slots {
-            post_docs.push(s.unwrap_result(&fold_result));
+            post_docs.push(s.unwrap_do_result(&fold_result, &threaded_locals));
         }
         // Binding the canonical names updates the scope so subsequent
         // method-body expressions look up these Erlang variables.
@@ -624,7 +624,7 @@ impl CoreErlangGenerator {
             ),
         ));
         if let Some(s) = &slots {
-            docs.push(s.unwrap_result(&fold_result));
+            docs.push(s.unwrap_do_result(&fold_result, &fold_plan.threaded_locals));
         }
         // The extraction rebinds each local under its current Core name (the
         // suffix reads it via `lookup_var`), shadowing the pre-loop binding for

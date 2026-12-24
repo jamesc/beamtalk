@@ -23,11 +23,24 @@ its name, never by a process (ADR 0167). Replaces the per-file `start_class/N`, 
     ensure_fixture_loaded/2,
     ensure_counter_loaded/0,
     stop_graceful/1,
+    take_down/2,
     snapshot_instances/1,
     stop_instances_since/1,
     live_names/0,
     remove_since/1
 ]).
+
+-doc """
+Take the class `Name` down: spend its restart limit and kill its process `Pid`, so that nothing
+starts it again. Its row stays (BT-6480).
+""".
+-spec take_down(atom(), pid()) -> ok.
+take_down(Name, Pid) ->
+    {Max, _Window} = beamtalk_class_restart_limit:limit(),
+    lists:foreach(fun(_) -> ok = beamtalk_class_restart_limit:record(Name) end, lists:seq(1, Max)),
+    ok = beamtalk_test_proc:kill_and_wait(Pid),
+    {error, {restart_limit, _, _, _}} = beamtalk_class_restart_limit:check(Name),
+    ok.
 
 -doc "`start/3` with the default `ClassInfo` overrides (none).".
 -spec start(atom(), map()) -> atom().

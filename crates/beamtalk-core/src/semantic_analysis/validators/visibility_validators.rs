@@ -444,14 +444,7 @@ fn provision_origin(
     if method.is_class_method {
         return None;
     }
-    let selector = method.selector.name();
-    hierarchy
-        .get_class(&class.name.name)?
-        .methods
-        .iter()
-        .find(|m| m.selector == selector)?
-        .origin
-        .clone()
+    hierarchy.provision_of(&class.name.name, &method.selector.name())
 }
 
 /// E0401 for flattened provisions: their references are checked against the

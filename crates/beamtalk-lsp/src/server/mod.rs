@@ -14,7 +14,7 @@
 //! reload listener, flush listener, command, config, hover, and conversion
 //! helpers each have their own submodule.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex, RwLock};
 
@@ -311,12 +311,10 @@ pub struct Backend {
     /// in order, so tests can assert each root is extracted once.
     #[cfg(test)]
     type_cache_extractions: Mutex<Vec<PathBuf>>,
-    /// Test seam (BT-4383): when set, overrides whether `load_type_cache`'s
-    /// per-root `extract_type_specs` call succeeds (`true`: an empty
-    /// registry; `false`: `None`, as with an uncompiled runtime), so tests
-    /// don't depend on the machine's OTP type data.
+    /// Test seam (BT-4383): when set, what `load_type_cache` reads for every
+    /// root, so tests don't depend on the machine's OTP type data.
     #[cfg(test)]
-    type_cache_outcome: Mutex<Option<bool>>,
+    type_cache_outcome: Mutex<Option<beamtalk_core::ffi_type_specs::ExtractedTypeSpecs>>,
     /// Cached OTP lib directory (e.g., `/usr/lib/erlang/lib`); resolved once at startup.
     otp_lib_dir: Mutex<Option<PathBuf>>,
     /// ADR 0082 Phase 3: lazy-attached WebSocket client to the
@@ -361,10 +359,29 @@ pub struct Backend {
 /// alone and merged in — earlier-loaded roots win a module collision.
 #[derive(Default)]
 pub(in crate::server) struct LoadedTypeCache {
-    /// Roots whose type cache has been extracted and merged.
+    /// Roots whose types were all read and merged into `registry`.
     roots: HashSet<PathBuf>,
     registry: beamtalk_core::semantic_analysis::type_checker::NativeTypeRegistry,
+    /// What could be read of each root that is read again on the next load.
+    /// Not in `registry`, whose entries win over later ones: a module of which
+    /// only the project's stubs are known would hide the module read in full.
+    incomplete:
+        BTreeMap<PathBuf, beamtalk_core::semantic_analysis::type_checker::NativeTypeRegistry>,
     known_erlang_modules: beamtalk_core::ffi_type_specs::KnownErlangModules,
+    /// What the user was told about missing types, so that a retry that fails
+    /// in the same way is silent.
+    announced: HashSet<String>,
+}
+
+impl LoadedTypeCache {
+    /// Every type read so far; a root read in full wins over the incomplete ones.
+    fn all_types(&self) -> beamtalk_core::semantic_analysis::type_checker::NativeTypeRegistry {
+        let mut all = self.registry.clone();
+        for incomplete in self.incomplete.values() {
+            all.merge(incomplete.clone());
+        }
+        all
+    }
 }
 
 #[tower_lsp::async_trait]
@@ -844,16 +861,14 @@ impl LanguageServer for Backend {
 
     /// ADR 0082 Phase 3: dispatch `workspace/executeCommand`.
     ///
-    /// Each LSP command compiles to a Beamtalk expression submitted via the
-    /// existing `evaluate` REPL op on the attached workspace. Per ADR 0082
-    /// the language is the API — there are no new workspace-side ops. This
-    /// handler:
+    /// Each LSP command sends one REPL op to the attached workspace: a
+    /// structured one where there is one, else `evaluate` with a Beamtalk
+    /// expression. This handler:
     ///
-    /// 1. Looks up the command and builds the Beamtalk expression (see
-    ///    [`build_command_expression`]).
+    /// 1. Looks up the command and builds the call (see [`build_command_call`]).
     /// 2. Attaches to a running workspace lazily if not already attached (see
     ///    [`Backend::ensure_runtime_attached`]).
-    /// 3. Submits the expression and returns the result value to the editor.
+    /// 3. Sends it and returns the result value to the editor.
     ///
     /// A missing workspace (`beamtalk run .` not active) surfaces a friendly
     /// `MessageType::WARNING` log to the client and an `internal_error`
@@ -952,7 +967,7 @@ impl LanguageServer for Backend {
                     let value = response.value.unwrap_or(serde_json::Value::Null);
                     // The INFO line would repeat a ChangeLog-recording value's
                     // warnings, already logged above.
-                    let has_warnings = answered.records_change() && !warnings.is_empty();
+                    let has_warnings = answered.warns_in_value() && !warnings.is_empty();
                     if !pretty.is_empty() && !has_warnings {
                         self.client
                             .log_message(
@@ -993,16 +1008,16 @@ fn flush_conflicts(
 }
 
 /// The warnings a command's reply carries, one log line each: an editing op's
-/// reply value `warnings` (`save-class`, `remove-method`: a `ChangeLog` entry
-/// that could not be recorded), or an eval reply's warnings (a class load's
-/// protocol recheck that kept the old provisions, BT-5776, or a compile
-/// warning of the command's expression). `call` is the call that produced
+/// reply value `warnings` (a `ChangeLog` entry that could not be recorded, or,
+/// for `flush`, a class load's protocol recheck that kept the old provisions,
+/// BT-5776), or an eval reply's warnings (a compile warning of the command's
+/// expression). `call` is the call that produced
 /// `response`, so an `ifAbsent` fallback's eval reply is read as an eval.
 fn command_warnings(
     call: &CommandCall,
     response: &beamtalk_repl_protocol::ReplResponse,
 ) -> Vec<String> {
-    if call.records_change() {
+    if call.warns_in_value() {
         return beamtalk_repl_protocol::changelog_warnings(response.value.as_ref())
             .into_iter()
             .map(str::to_string)

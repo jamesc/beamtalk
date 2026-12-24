@@ -8,6 +8,10 @@
 //! wire representation `respond`'s richer diagnostic responses build
 //! from.
 
+use beamtalk_core::semantic_analysis::protocol_source::{
+    ProtocolSourceMap, provision_report_target,
+};
+
 // ---------------------------------------------------------------------------
 // Diagnostic filtering helpers
 // ---------------------------------------------------------------------------
@@ -25,12 +29,20 @@ pub(crate) fn filter_error_diagnostics(
 /// A warning as it travels to the REPL: the diagnostic's message plus its
 /// optional hint, kept as separate fields (BT-4449). The port never folds
 /// the hint into the message — each surface renders it its own way.
-#[derive(Debug, Clone, PartialEq, Eq)]
+///
+/// A warning of a file compile also says where it is, for a caller that
+/// compiles many files and shows their warnings together (BT-6983).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub(crate) struct Warning {
     /// Human-readable warning message.
     pub(crate) message: String,
     /// The diagnostic's hint (e.g. ADR 0144's `missing: class defaultPort`).
     pub(crate) hint: Option<String>,
+    /// The line of the diagnosed text (from 1), in `file` when that is there.
+    pub(crate) line: Option<u32>,
+    /// The file of the text when it is another than the compiled one: a
+    /// protocol's, for a method the class has from it.
+    pub(crate) file: Option<String>,
 }
 
 impl Warning {
@@ -38,7 +50,7 @@ impl Warning {
     pub(crate) fn message_only(message: impl Into<String>) -> Self {
         Self {
             message: message.into(),
-            hint: None,
+            ..Self::default()
         }
     }
 
@@ -47,7 +59,44 @@ impl Warning {
         Self {
             message: d.message.to_string(),
             hint: d.hint.as_ref().map(ToString::to_string),
+            ..Self::default()
         }
+    }
+
+    /// The warnings and hints of a compiled file, each with its place. A lint
+    /// is left out, as `beamtalk build` does.
+    pub(crate) fn of_file(
+        diagnostics: &[beamtalk_core::source_analysis::Diagnostic],
+        source: &str,
+        protocol_sources: &ProtocolSourceMap,
+    ) -> Vec<Self> {
+        use beamtalk_core::source_analysis::Severity;
+        diagnostics
+            .iter()
+            .filter(|d| matches!(d.severity, Severity::Warning | Severity::Hint))
+            .map(|d| {
+                let (file, line) = reported_place(d, source, protocol_sources);
+                Self {
+                    line: Some(line),
+                    file,
+                    ..Self::from_diagnostic(d)
+                }
+            })
+            .collect()
+    }
+}
+
+/// Where a diagnostic of a compiled file is: its line, and the file when that is
+/// the one of a protocol whose text the request carried.
+pub(crate) fn reported_place(
+    diagnostic: &beamtalk_core::source_analysis::Diagnostic,
+    source: &str,
+    protocol_sources: &ProtocolSourceMap,
+) -> (Option<String>, u32) {
+    match provision_report_target(diagnostic, protocol_sources) {
+        // No text: a protocol of the request's own source.
+        Some((file, text)) if !text.is_empty() => (Some(file), diagnostic.span.line_number(text)),
+        _ => (None, diagnostic.span.line_number(source)),
     }
 }
 
@@ -56,11 +105,12 @@ impl From<&DiagInfo> for Warning {
         Self {
             message: d.message.clone(),
             hint: d.hint.clone(),
+            ..Self::default()
         }
     }
 }
 
-/// The warnings a file/method compile response carries, from its
+/// The warnings a method compile response carries, from its
 /// partitioned warning `DiagInfo`s.
 pub(crate) fn warnings_from_diag_infos(warnings: &[DiagInfo]) -> Vec<Warning> {
     warnings.iter().map(Warning::from).collect()

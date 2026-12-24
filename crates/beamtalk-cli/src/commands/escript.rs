@@ -26,7 +26,7 @@
 
 use beamtalk_cli::env::Env;
 use beamtalk_process::{err, errln, outln};
-use std::collections::HashSet;
+use std::collections::{BTreeSet, HashSet};
 use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -40,7 +40,10 @@ use beamtalk_cli::repl_startup;
 use beamtalk_cli::erlc::ErlcInvocation;
 
 use beamtalk_codegen::core_erlang::escape_atom_chars;
+use beamtalk_core::ast::Expression;
+use beamtalk_core::ast_walker::{for_each_root_expr, walk_expression};
 use beamtalk_core::build_layout::BuildLayout;
+use beamtalk_core::source_analysis::{lex_with_eof, parse};
 use beamtalk_package::manifest::{self, ParsedManifest, ReleaseConfig};
 
 use crate::beam_compiler::escape_erlang_string;
@@ -100,6 +103,7 @@ pub fn build_escript(
     let otp_apps = BeamEnvironment::from_layout(&build_layout, project_root)?.otp_apps;
     let closure = escript_closure(&build_layout, &parsed, &otp_apps)?;
     check_priv_dirs(&closure.staged_apps, options)?;
+    warn_about_started_programs(project_root, &parsed, options)?;
 
     let entries = archive_entries(&closure.staged_apps)?;
     let bootstrap = Bootstrap {
@@ -290,6 +294,11 @@ fn check_priv_dirs(apps: &[StagedApp], options: &beamtalk_core::CompilerOptions)
         "these packages have files in priv/, which are not in the escript. The program cannot \
          read or run them: `code:priv_dir/1` answers a path inside the archive.\n{others}"
     );
+    warn(&message, options)
+}
+
+/// Report `message`, as an error if the build treats warnings as errors.
+fn warn(message: &str, options: &beamtalk_core::CompilerOptions) -> Result<()> {
     if options.warnings_as_errors {
         miette::bail!("{message}\nThe build treats warnings as errors.");
     }
@@ -297,6 +306,78 @@ fn check_priv_dirs(apps: &[StagedApp], options: &beamtalk_core::CompilerOptions)
         err!("warning: {message}");
     }
     Ok(())
+}
+
+/// The classes that start a program through the `beamtalk-exec` helper, which is not
+/// in the archive. `OS run:` starts the shell without it.
+const CLASSES_NEEDING_THE_HELPER: &[&str] = &["Subprocess", "ReactiveSubprocess"];
+
+/// Warn when the project or a dependency uses one of [`CLASSES_NEEDING_THE_HELPER`],
+/// and name the places (BT-6927). Only the author knows whether the escript will run
+/// on machines without Beamtalk.
+fn warn_about_started_programs(
+    project_root: &Utf8Path,
+    parsed: &ParsedManifest,
+    options: &beamtalk_core::CompilerOptions,
+) -> Result<()> {
+    let graph = beamtalk_project::dependency_graph::discover_dependency_graph(
+        project_root,
+        parsed.dependencies.clone(),
+    );
+    let project = (parsed.package.name.as_str(), project_root);
+    let dependencies = graph
+        .found
+        .iter()
+        .map(|dep| (dep.name.as_str(), dep.root.as_path()));
+    let mut places = String::new();
+    for (name, root) in std::iter::once(project).chain(dependencies) {
+        list_files(&mut places, name, &uses_of_the_helper(root)?);
+    }
+    if places.is_empty() {
+        return Ok(());
+    }
+    warn(
+        &format!(
+            "these places use {}. Starting a program with it needs the helper `beamtalk-exec`, \
+             which is not in the escript: it only works on a machine with Beamtalk on its PATH. `OS run:` works in an escript.\n\
+             {places}",
+            CLASSES_NEEDING_THE_HELPER.join(" or ")
+        ),
+        options,
+    )
+}
+
+/// Where the sources of the package at `root` name one of
+/// [`CLASSES_NEEDING_THE_HELPER`], as `src/file.bt:line`.
+fn uses_of_the_helper(root: &Utf8Path) -> Result<Vec<Utf8PathBuf>> {
+    let mut places = Vec::new();
+    for file in beamtalk_core::file_walker::collect_project_source_files(root)? {
+        let source = std::fs::read_to_string(&file)
+            .into_diagnostic()
+            .wrap_err_with(|| format!("Failed to read '{file}'"))?;
+        let shown = to_forward_slash(file.strip_prefix(root).unwrap_or(&file).as_str());
+        for line in lines_naming_the_helper_classes(&source) {
+            places.push(format!("{shown}:{line}").into());
+        }
+    }
+    Ok(places)
+}
+
+/// The lines, each once and in order, on which code in `source` names one of
+/// [`CLASSES_NEEDING_THE_HELPER`].
+fn lines_naming_the_helper_classes(source: &str) -> BTreeSet<u32> {
+    let (module, _) = parse(lex_with_eof(source));
+    let mut lines = BTreeSet::new();
+    for_each_root_expr(&module, |root| {
+        walk_expression(root, &mut |expr| {
+            if let Expression::ClassReference { name, span, .. } = expr
+                && CLASSES_NEEDING_THE_HELPER.contains(&name.name.as_str())
+            {
+                lines.insert(span.line_number(source));
+            }
+        });
+    });
+    lines
 }
 
 /// `file`, found under the `priv/` directory `dir`, as `priv/<path>` with `/`
@@ -688,6 +769,20 @@ mod tests {
     use crate::commands::test_support::ScratchDir;
 
     // -- resolve_entry_and_output ---------------------------------------
+
+    /// Code counts, wherever it is; a comment, a string and `OS run:` do not.
+    #[test]
+    fn only_code_that_names_a_helper_class_is_a_use() {
+        let source = "/// Subprocess in a comment\n\
+            Object subclass: Tool\n\
+            \n  \
+              class a => \"Subprocess\"\n  \
+              class b => OS run: \"ls\"\n  \
+              class c => [Subprocess open: \"ls\" args: #()] value\n  \
+              class d: sink => ReactiveSubprocess open: \"ls\" args: #() notify: sink\n";
+        let lines = lines_naming_the_helper_classes(source);
+        assert_eq!(lines.into_iter().collect::<Vec<_>>(), [6, 7]);
+    }
 
     #[test]
     fn test_resolve_entry_and_output_missing_entry_bails() {

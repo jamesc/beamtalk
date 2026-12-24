@@ -29,9 +29,7 @@ without) and three selectors. Collisions are where the bugs are.
 | `define_killed/2` | `register/2` with the class process killed after its row is published and before the define has answered (a hook on `beamtalk_class_publish:register_xref/2`), alone on its name. The define answers `ok`, and the class has crashed: a `define/2`, then a `kill/1`. A name that is there is only updated |
 | `remove/1` | the runtime's removal order: `beamtalk_class_monitor:unwatch/1`, then a stop of the class process |
 | `kill/1` | `beamtalk_test_proc:kill_and_wait/1` on the class process; the pull-request form then waits until the class is live again or its row is gone |
-| `exhaust/1` | kills a backed class, waiting for each restart, until a kill is not restarted: the restart limit is spent and the class is **down** (BT-6442) |
-| `recover/1` | `beamtalk_class_registry:recover_class/1`: `ok`, `not_registered`, or `down` |
-| `lookup/1`, `responds/2`, `method_at/2` | readers that take the class **name** and resolve it themselves (`ensure_class/1`, `classCanUnderstandFromName/2`, `>>`): one command each |
+| `lookup/1`, `responds/2`, `method_at/2` | readers that take the class **name** and resolve it themselves (`class_exists/1`, `classCanUnderstandFromName/2`, `>>`): one command each |
 | `rename/2` | `beamtalk_object_class:rename/2`: the class at one name takes another; the old name then answers `undefined`, a held class object fails as the old name does, and a read already under way follows the move (BT-6486, BT-6712) |
 | `resolve/1`, then `class_methods/1`, `class_local_methods/1`, `class_includes/2` | readers that take a class **object**, which stands for its name: resolve, then use, with a kill or removal allowed between the two (BT-6432) |
 | `send/3` | a message sent to the class by the normal dispatch path, `dynamic` (`beamtalk_message_dispatch:send/3`) or `static` (a compiled class-literal send: the static-call map, else `static_call_target/4`, else dynamic); BT-6441 |
@@ -72,14 +70,10 @@ Once the class is removed the table is gone.
 Races that ordinary use reaches were fixed in the runtime. Windows that need a process killed at an
 exact moment are noted at the code that steps around them (search for `BT-6711`):
 
-* a class and the registrar that crash together: until the next registrar is there, a look-up
-  finds nothing (`asked/1`), and afterwards it is a look-up that restarts the class, not always the
-  monitor (`is_restarted/3`);
+* a registrar that dies in the middle of a rename: until the next one has finished it, the class
+  answers to neither name (`asked/1`);
 * a registrar killed between starting the process of a crash restart and writing its row
   (`stop_class/1`);
-* a class killed again in the middle of its restart, while a send holds the new process
-  (`unless_killed_twice/2`, BT-6714);
-* a class that crashes while it is being removed (`after_removal/2`);
 * a held class object of a class that was renamed, has no module and crashed (`await_crash_removal/1`).
 
 Not modelled: a registrar killed after the row of a define or a removal leaves the compiler server,
@@ -162,41 +156,16 @@ old name answers `undefined`, `false` and `[]` until another class takes it.
 `kill/1` has two forms (decision 4). The pull-request form (the fixture of the
 sequential `_test_`) waits until the class is a live process again or its row is
 gone. The nightly form (the soak) returns at the `'DOWN'`, so the commands that
-follow run inside the recovery window. A reader that holds a class object may then
-still see the row of the killed incarnation, which `stale` in the state allows.
+follow run inside the recovery window. A reader may then still see the row of the killed
+incarnation, which `stale` in the state allows.
 
-## The restart limit: `down` is a third state (BT-6442, BT-6490, ADR 0162 amendment)
+## A crashed class process changes no answer (BT-6714)
 
-A class whose restart limit is spent has a row and no process. It **exists but is
-unavailable**: neither absent nor live. The rule (BT-6490):
-
-* A name resolver (`lookup/1`, `resolve/1`) answers `undefined`: the class has no process.
-* `recover_class/1` answers the restart-limit error (`down`), not `not_registered`, and
-  `update_class/2` answers `class_unavailable` with that reason (`redefine`).
-* Every other read or send that reaches the class raises the typed restart-limit error
-  (`beamtalk_class_restart_limit:limit_error/1`, the one `removeFromSystem` raises, see
-  `is_limit_error/1`; `down` in the model): the by-name readers (`responds`, `method_at`), a
-  held class object's readers (`allMethods`, `classLocalMethods`, `classIncludesSelector`) and
-  a send to the class.
-* A walk up the superclass chain that **reaches** a down class raises the same error: a read
-  whose answer is decided before the walk gets there is unaffected (a subclass that holds the
-  selector answers it). A class whose restarts are spent does not keep serving through its
-  subclasses, so a send never runs the down superclass's compiled class method.
-* `{ok, []}` or `false` for a down class is a runtime bug.
-
-The model keeps `live/1` (the classes with a process, for the name resolvers) and `view/1`
-(`classes` with each down class as `down`, for the readers). The limit is `beamtalk_class_restart_limit:limit/0` (3 restarts in 30 s,
-`class_restart_limit` in the `beamtalk_runtime` application environment); one case never
-runs longer than the window, so the model does not expire it. The window is exercised by
-`down_ends_when_the_window_passes_test_/0`, which shrinks it with
-`beamtalk_test_boot:with_app_env/4`.
-
-`exhaust/1` is the only way into `down`, and a class that is down stays down until the case
-ends, or until it is defined or removed. A `define` of it revives it with a fresh restart
-budget (BT-6471), and a `remove` of it clears the restart history (BT-6470), so both are
-generated for a down class; the model clears `down` and the kill count. `update_class/2` of
-it keeps answering `class_unavailable` (`redefine`). `exhaust/1` needs a class that has used none of its budget, so the model
-knows exactly where the limit is.
+A class exists when it has a row, whether its process runs or not. So a read or a send during a
+crash restart answers from the row, and there is no "down" class for a reader. What `kill/1` still
+changes is the row itself: a restart writes it again from the module, and a class without a module is
+removed. In the nightly form both happen after `kill/1` has returned, and until then every read, by
+name or through a class object, and every send may answer from the killed incarnation (`stale`).
 
 ## A held class object follows its name (BT-6439)
 
@@ -227,10 +196,8 @@ contract change: it must fail `held_object_follows_name_test_/0` and the postcon
     teardown/1
 ]).
 -export([
-    exhaust/1,
     send/3,
     patch/2,
-    recover/1,
     define/2,
     define_killed/2,
     redefine/2,
@@ -409,7 +376,7 @@ held_object_follows_name() ->
 %% that leads to it, so a held object that followed the rename answers `class_not_found`,
 %% also after a define of the new name (seed `1797,811643,35787531`).
 held_read_after_kill_of_a_renamed_module_less_class_test_() ->
-    down_case(fun() ->
+    settled_case(fun() ->
         ok = define('BT0162RegD', [alpha]),
         Held = resolve('BT0162RegD'),
         ok = rename('BT0162RegD', 'BT0162RegE'),
@@ -424,7 +391,7 @@ held_read_after_kill_of_a_renamed_module_less_class_test_() ->
 %% BT-6712: a send and a constructor do not follow the rename: an object held across it finds no
 %% class until a new one has the old name. What was made before moved with the renamed class.
 held_object_is_sent_to_across_a_rename_test_() ->
-    down_case(fun() ->
+    settled_case(fun() ->
         ok = define('BT0162RegD', [alpha]),
         Held = resolve('BT0162RegD'),
         Answered = {ran, fun_, free, [alpha]},
@@ -449,7 +416,7 @@ held_object_is_sent_to_across_a_rename_test_() ->
 %% it. A class defined under its name is a new one: a class object that followed a rename to
 %% the crashed class does not read it.
 held_read_when_the_name_is_defined_before_the_removal_test_() ->
-    down_case(fun() ->
+    settled_case(fun() ->
         ok = define('BT0162RegD', [alpha]),
         Held = resolve('BT0162RegD'),
         ok = rename('BT0162RegD', 'BT0162RegE'),
@@ -474,36 +441,6 @@ held_all_removed_class_test_() ->
             ?assertEqual(class_not_found, class_methods(Held))
         end)
     end}.
-
-%% The window of the restart limit ends: a class that is down comes back once its
-%% restarts fall out of the window (BT-6442). The window is shrunk through the application
-%% variable the limit reads, as the executor's restart gap is, with no hook in the runtime.
-down_ends_when_the_window_passes_test_() ->
-    {setup, fun() -> setup(settled) end, fun teardown/1,
-        {timeout, 30, fun() ->
-            around_case(fun() ->
-                beamtalk_test_boot:with_app_env(
-                    beamtalk_runtime,
-                    class_restart_limit,
-                    #{max => 2, window_ms => 3000},
-                    fun down_ends_when_the_window_passes/0
-                )
-            end)
-        end}}.
-
-down_ends_when_the_window_passes() ->
-    Name = 'BT0162RegA',
-    ok = define(Name, [alpha]),
-    ok = exhaust(Name),
-    %% Down: the third answer, not "no such class". It has no process (`lookup/1`), and a
-    %% read that reaches it is refused (BT-6490).
-    ?assertEqual(down, recover(Name)),
-    ?assertEqual(undefined, lookup(Name)),
-    ?assertEqual(down, responds(Name, alpha)),
-    ?assertEqual(down, redefine(Name, [alpha])),
-    %% The restarts leave the window: the next caller restarts the class.
-    beamtalk_test_wait:until(fun() -> recover(Name) =:= ok end),
-    ?assertEqual({ok, true}, method_at(Name, alpha)).
 
 %% A removal racing a held read (BT-6466): the read answers the class's data or
 %% `class_not_found`, never a raw `{normal, ...}` / `noproc` exit. Many readers hold the
@@ -600,36 +537,27 @@ send_racing_removal() ->
         Senders
     ).
 
-%% BT-6499 (the shrunk counterexample of seed `7,8,9`, case 1860): a send to a class that
-%% was killed, while a removal of it is in flight, answered `class_not_found` at the removal's
-%% mark, though the row was still there and a read after the answer found the class. The
-%% send now waits for the removal to return (`ensure_available/1` is the model's own path),
-%% so the class is not gone before the removal is done, and is gone after.
-send_waits_for_a_removal_in_flight_test_() ->
-    {setup, fun() -> setup(settled) end, fun teardown/1, fun() ->
-        around_case(fun send_waits_for_a_removal_in_flight/0)
-    end}.
-
-send_waits_for_a_removal_in_flight() ->
-    Name = 'BT0162RegB',
-    ok = define(Name, [beta, gamma]),
-    Held = resolve(Name),
-    ok = beamtalk_class_removal:mark(Name),
-    try
-        ok = beamtalk_class_monitor:unwatch(Name),
-        ok = beamtalk_test_proc:kill_and_wait(beamtalk_class_registry:whereis_class(Name)),
-        Sender = send_async(Name, alpha),
-        ok = beamtalk_test_wait:until(fun() -> waiting_for_removal(Sender) end),
-        %% The removal is not done: the class is still read, and the send has not answered.
-        ?assertEqual({ok, [beta, gamma]}, class_local_methods(Held)),
-        finish_removal(Name),
-        beamtalk_class_removal:unmark(Name),
-        ?assertEqual(class_not_found, await_send(Sender)),
-        ?assertEqual(class_not_found, class_local_methods(Held))
-    after
-        beamtalk_class_removal:unmark(Name)
-    end,
-    ok = remove(Name).
+%% BT-6499 (seed `7,8,9`, case 1860): a send and a read agree while a removal is in flight. The class
+%% is there until the removal has dropped its row, also when its process is gone, and is gone after.
+send_during_a_removal_in_flight_test_() ->
+    settled_case(fun() ->
+        Name = 'BT0162RegB',
+        ok = define(Name, [beta, gamma]),
+        Held = resolve(Name),
+        Ran = send(Name, beta, dynamic),
+        ok = beamtalk_class_removal:mark(Name),
+        try
+            ok = beamtalk_class_monitor:unwatch(Name),
+            ok = beamtalk_test_proc:kill_and_wait(beamtalk_class_registry:whereis_class(Name)),
+            ?assertEqual(Ran, send(Name, beta, dynamic)),
+            ?assertEqual({ok, [beta, gamma]}, class_local_methods(Held)),
+            finish_removal(Name),
+            ?assertEqual(class_not_found, send(Name, beta, dynamic)),
+            ?assertEqual(class_not_found, class_local_methods(Held))
+        after
+            beamtalk_class_removal:unmark(Name)
+        end
+    end).
 
 %% The removal's teardown of a class whose process is dead, run under its mark. Unlike the
 %% real removal, which tears down silently (`remove_dead_class_registration/3` with `silent`)
@@ -645,157 +573,13 @@ finish_removal(Name) ->
         _ -> ok
     end.
 
-%% Is `Sender` parked in `beamtalk_class_removal:await/2`?
-waiting_for_removal({Sender, _Ref}) ->
-    %% White-box: the wait is a `receive` in `wait_for_mark/4`. A rename wait parks there
-    %% too; these tests park only removals, so the match does not tell the two apart.
-    case process_info(Sender, current_function) of
-        {current_function, {beamtalk_class_removal, wait_for_mark, 4}} -> true;
-        _ -> false
-    end.
-
-send_async(Name, Sel) ->
-    Parent = self(),
-    Ref = make_ref(),
-    Pid = spawn_link(fun() ->
-        Parent ! {Ref, self(), try_send(Name, Sel)}
-    end),
-    {Pid, Ref}.
-
-try_send(Name, Sel) ->
-    try
-        send(Name, Sel, dynamic)
-    catch
-        Class:Reason -> {raw, Class, Reason}
-    end.
-
-await_send({Pid, Ref}) ->
-    receive
-        {Ref, Pid, Answer} -> Answer
-    after 4000 -> {error, no_answer}
-    end.
-
-%% A define of a class that is down revives it with a fresh restart budget (BT-6471), and a
-%% removal clears the history of a class that is down (BT-6470): either way the next kill is
-%% restarted, not down.
-define_revives_a_down_class_test_() ->
-    down_case(fun() ->
-        Name = 'BT0162RegA',
-        ok = define(Name, [alpha]),
-        ok = exhaust(Name),
-        ?assertEqual(down, recover(Name)),
-        ok = define(Name, [beta]),
-        ?assertEqual(ok, recover(Name)),
-        ok = kill(Name),
-        ?assertEqual(ok, recover(Name))
-    end).
-
-%% A define that fails has had no effect (BT-6438): refused by the ABI gate before any
-%% process starts, it leaves the class down, with its restart history.
-failed_define_leaves_a_down_class_down_test_() ->
-    down_case(fun() ->
-        Name = 'BT0162RegA',
-        ok = define(Name, [alpha]),
-        ok = exhaust(Name),
-        Bad = (info(Name, [beta]))#{meta => #{class => Name, module_abi => -1}},
-        ?assertMatch(
-            {error, #beamtalk_error{kind = abi_mismatch}},
-            beamtalk_class_registrar:register(Name, Bad)
-        ),
-        ?assertEqual(down, recover(Name)),
-        ?assertNotEqual(ok, beamtalk_class_restart_limit:check(Name))
-    end).
-
-remove_clears_the_history_of_a_down_class_test_() ->
-    down_case(fun() ->
-        Name = 'BT0162RegA',
-        ok = define(Name, [alpha]),
-        ok = exhaust(Name),
-        ok = remove(Name),
-        ?assertEqual(ok, beamtalk_class_restart_limit:check(Name)),
-        ok = define(Name, [alpha]),
-        ok = kill(Name),
-        ?assertEqual(ok, recover(Name))
-    end).
-
 %% A held read after the removal (the seed `1797,695669,103190034` counterexample).
 held_all_after_remove_test_() ->
-    down_case(fun() ->
+    settled_case(fun() ->
         ok = define('BT0162RegB', [alpha, beta, gamma]),
         Held = resolve('BT0162RegB'),
         ok = remove('BT0162RegB'),
         ?assertEqual(class_not_found, class_methods(Held))
-    end).
-
-%% BT-6490: a class that is down exists but is unavailable. Every read or send that reaches
-%% it raises the restart-limit error `update_class/2` raises (`down` here), and so does one
-%% that walks up the chain to it. It never answers `[]`, and never runs its compiled method.
-down_class_is_unavailable_to_a_held_read_test_() ->
-    down_case(fun() ->
-        ok = define('BT0162RegA', [alpha, beta, gamma]),
-        Held = resolve('BT0162RegA'),
-        ok = exhaust('BT0162RegA'),
-        ?assertEqual(down, class_methods(Held)),
-        ?assertEqual(down, class_local_methods(Held)),
-        ?assertEqual(down, class_includes(Held, alpha))
-    end).
-
-down_class_is_unavailable_to_a_by_name_read_test_() ->
-    down_case(fun() ->
-        ok = define('BT0162RegA', [alpha]),
-        ok = exhaust('BT0162RegA'),
-        ?assertEqual(down, responds('BT0162RegA', alpha)),
-        ?assertEqual(down, method_at('BT0162RegA', alpha)),
-        ?assertEqual(down, send('BT0162RegA', alpha, dynamic)),
-        ?assertEqual(down, send('BT0162RegA', alpha, static))
-    end).
-
-%% The replay of BT-6490: C's superclass is the down A.
-down_superclass_is_unavailable_up_the_chain_test_() ->
-    down_case(fun() ->
-        ok = define('BT0162RegA', [alpha, beta, gamma]),
-        Held = resolve('BT0162RegA'),
-        ok = exhaust('BT0162RegA'),
-        ?assertEqual(down, class_methods(Held)),
-        ok = define('BT0162RegC', [beta, gamma]),
-        ?assertEqual(down, send('BT0162RegC', alpha, static)),
-        ?assertEqual(down, send('BT0162RegC', alpha, dynamic)),
-        %% C holds `beta`: the walk stops there, before it reaches A.
-        ?assertEqual({ran, fun_, 'BT0162RegC', [beta, gamma]}, send('BT0162RegC', beta, dynamic)),
-        ?assertEqual(true, responds('BT0162RegC', beta)),
-        ?assertEqual(down, responds('BT0162RegC', alpha)),
-        ?assertEqual(down, class_methods(resolve('BT0162RegC'))),
-        %% A define revives it: it answers again.
-        ok = define('BT0162RegA', [alpha]),
-        ?assertEqual({ran, compiled, 'BT0162RegA', alpha}, send('BT0162RegC', alpha, static))
-    end).
-
-%% BT-6490 review: a constructor can run in the receiving class's constructor owner, which
-%% answers what it is given. The walk's restart-limit error is a reply, never a raise, and
-%% the subclass keeps its process.
-down_superclass_does_not_crash_the_subclass_process_test_() ->
-    down_case(fun() ->
-        ok = define('BT0162RegA', [alpha]),
-        ok = define('BT0162RegC', [beta]),
-        Pid = beamtalk_class_registry:whereis_class('BT0162RegC'),
-        ok = exhaust('BT0162RegA'),
-        {error, Error} = beamtalk_class_dispatch:run_class_method(alpha, [], 'BT0162RegC'),
-        ?assert(beamtalk_class_restart_limit:is_limit_error(Error)),
-        ?assertEqual(Pid, beamtalk_class_registry:whereis_class('BT0162RegC'))
-    end).
-
-%% BT-6481: a class killed and redefined around a killed define still spends its whole
-%% restart budget and ends down. The shrunk sequence the BT-6437 soak found: `exhaust` timed
-%% out because a restart killed while it was published left the class neither restarted nor down.
-exhaust_after_kill_remove_and_killed_defines_test_() ->
-    recovery_window_case(fun() ->
-        ok = kill('BT0162RegB'),
-        ok = remove('BT0162RegB'),
-        ?assertEqual(ok, define_killed('BT0162RegA', [alpha])),
-        ok = define('BT0162RegB', [alpha, beta, gamma]),
-        ?assertEqual(ok, define_killed('BT0162RegC', [alpha])),
-        ?assertEqual(ok, exhaust('BT0162RegB')),
-        ?assertEqual(down, recover('BT0162RegB'))
     end).
 
 %% BT-6488 (ADR 0162 decision 6: a model bug, not a runtime one). In the nightly form
@@ -867,8 +651,8 @@ send_after_kill_of_ancestor_cases_test_() ->
      || Form <- [settled, recovery_window]
     ].
 
-%% BT-6506: a kill of the module-less C overlapping a lookup of C, a define of C, a send and a
-%% recover. On 4d7905c (seed `7,8,9`, case 2844) `lookup(C)` stalled about 500 ms and then
+%% BT-6506: a kill of the module-less C overlapping a lookup of C, a define of C, a send and
+%% another lookup. On 4d7905c (seed `7,8,9`, case 2844) `lookup(C)` stalled about 500 ms and then
 %% answered `undefined`. The removal-marks table then died with the first parallel branch that
 %% marked a class, so an in-flight restart stopped the class it had started, and the harness
 %% locks slept up to 8 s after a release (both BT-6508). Once both were fixed the shape
@@ -885,7 +669,7 @@ module_less_kill_overlapping_lookup_and_define_test_() ->
                 [
                     {set, {var, 3}, {call, ?MODULE, kill, ['BT0162RegC']}},
                     {set, {var, 4}, {call, ?MODULE, lookup, ['BT0162RegC']}},
-                    {set, {var, 5}, {call, ?MODULE, recover, ['BT0162RegD']}}
+                    {set, {var, 5}, {call, ?MODULE, lookup, ['BT0162RegD']}}
                 ],
                 [
                     {set, {var, 6}, {call, ?MODULE, send, ['BT0162RegA', Sel, Via]}},
@@ -918,7 +702,7 @@ killed_define_after_two_kills_test_() ->
         ok = kill('BT0162RegB'),
         ok = kill('BT0162RegB'),
         ?assertEqual(ok, define_killed('BT0162RegB', [alpha, beta, gamma])),
-        ?assertEqual(ok, recover('BT0162RegB'))
+        ?assertEqual(true, lookup('BT0162RegB'))
     end).
 
 %% BT-6512: a define takes effect when its row is there. A class object held under the name of
@@ -926,7 +710,7 @@ killed_define_after_two_kills_test_() ->
 %% define is held just before the row and just after it.
 held_read_during_a_define_after_a_rename_test_() ->
     [
-        down_case(fun() ->
+        settled_case(fun() ->
             ok = define('BT0162RegE', [alpha, beta]),
             Held = resolve('BT0162RegE'),
             ?assertNotEqual(undefined, Held),
@@ -958,7 +742,7 @@ held_read_during_a_define_after_a_rename_test_() ->
 %% A class object held under the old name then reads the new class. Shrunk from the parallel
 %% soak, seed `101,102,103`, case 1800.
 define_of_the_old_name_inside_a_rename_test_() ->
-    down_case(fun() ->
+    settled_case(fun() ->
         ok = define('BT0162RegE', [alpha, beta]),
         Held = resolve('BT0162RegE'),
         Parent = self(),
@@ -979,8 +763,8 @@ define_of_the_old_name_inside_a_rename_test_() ->
         end,
         ?assertEqual(ok, await_answer(renamed, Renamer)),
         ?assertEqual(ok, await_answer(defined, Definer)),
-        ?assert(is_pid(lookup('BT0162RegD'))),
-        ?assert(is_pid(lookup('BT0162RegE'))),
+        ?assert(lookup('BT0162RegD')),
+        ?assert(lookup('BT0162RegE')),
         ?assertEqual({ok, false}, class_includes(Held, beta)),
         ?assertEqual([true, false], [responds('BT0162RegE', S) || S <- [alpha, beta]]),
         ?assertEqual([true, true], [responds('BT0162RegD', S) || S <- [alpha, beta]])
@@ -1002,7 +786,7 @@ await_answer(Tag, From) ->
 %% (BT-6512 review): the second rename's own registration drops the record of the first, so
 %% the rename does not move it onto itself. A held object follows the class back.
 rename_back_records_no_self_loop_test_() ->
-    down_case(fun() ->
+    settled_case(fun() ->
         ok = define('BT0162RegE', [alpha]),
         Held = resolve('BT0162RegE'),
         ok = rename('BT0162RegE', 'BT0162RegD'),
@@ -1019,7 +803,7 @@ rename_back_records_no_self_loop_test_() ->
 %% `includesSelector:` read the row, so the second answered `{ok, true}` after the first had
 %% said the class was gone. Shrunk from the parallel soak, seed `7,8,9`, case 1878.
 held_reads_agree_during_a_removal_test_() ->
-    down_case(fun() ->
+    settled_case(fun() ->
         ok = define('BT0162RegC', [alpha, beta, gamma]),
         Held = resolve('BT0162RegC'),
         ?assertNotEqual(undefined, Held),
@@ -1067,7 +851,7 @@ held_reads_agree_during_a_removal_test_() ->
 held_read_when_a_rename_moves_the_class_off_the_resolved_name_test_() ->
     [
         {Title,
-            down_case([beamtalk_class_removal], fun() ->
+            settled_case([beamtalk_class_removal], fun() ->
                 ok = define('BT0162RegE', [alpha, beta]),
                 Held = resolve('BT0162RegE'),
                 ?assertNotEqual(undefined, Held),
@@ -1094,7 +878,7 @@ with_rename_after_resolve(Resolved, Moved, Read) ->
 
 %% Run `Read` in this process with a rename of `Resolved` to `Moved` made inside its first call
 %% of `Mod:Fun(Resolved)` (an arity-1 function the read calls by name), made once. The case
-%% mocks `Mod` (`down_case/2`).
+%% mocks `Mod` (`settled_case/2`).
 with_rename_inside(Mod, Fun, Resolved, Moved, Read) ->
     with_rename_inside(before_call, Mod, Fun, Resolved, Moved, Read).
 
@@ -1135,7 +919,7 @@ with_rename_inside(When, Mod, Fun, Asked, Resolved, Moved, Read) ->
 %% Run `Read` in this process with a rename of `Resolved` to `Moved` made right after the
 %% first resolve of the held name `Held` (`beamtalk_class_registry:current_name/1`), which
 %% answers the name it resolved before the rename: the read has the name and has read nothing
-%% by it. Made once. The case mocks `beamtalk_class_registry` (`down_case/2`).
+%% by it. Made once. The case mocks `beamtalk_class_registry` (`settled_case/2`).
 with_rename_after_resolving(Held, Resolved, Moved, Read) ->
     with_rename_inside(
         after_call, beamtalk_class_registry, current_name, Held, Resolved, Moved, Read
@@ -1143,9 +927,8 @@ with_rename_after_resolving(Held, Resolved, Moved, Read) ->
 
 %% BT-6519: every read through a class object follows a rename that moves the class off the
 %% name it resolved, as `classIncludesSelector:` does above (BT-6503). The rename is made
-%% where every one of these reads has resolved the name and not yet read the row: its call of
-%% `beamtalk_class_registry:ensure_available_for_row/1` on that name, which each makes before
-%% it reads the row, before the fix and after it. Each read runs twice: once with a rename
+%% where every one of these reads has resolved the name and not yet read the row
+%% (`with_rename_after_resolving/4`). Each read runs twice: once with a rename
 %% `E` to `D` inside it, then with the rename back inside it (the held object stands for `D`,
 %% and the rename moves the class off `D`). Before the fix, `classFieldNames` answered `[]`,
 %% the superclass reads answered no superclass and `compiled_includes_selector/2` answered
@@ -1153,15 +936,14 @@ with_rename_after_resolving(Held, Resolved, Moved, Read) ->
 held_reads_follow_a_rename_after_the_resolve_test_() ->
     [
         {Title,
-            down_case([beamtalk_class_registry], fun() ->
+            settled_case([beamtalk_class_registry], fun() ->
                 {Held, Meta} = define_renamed_reads_class(),
                 ?assertEqual({ok, Expected}, held_read(fun() -> Read(Held, Meta) end)),
                 ?assertEqual(
                     [{ok, Expected}, {ok, Expected}],
                     [
-                        with_rename_inside(
-                            beamtalk_class_registry,
-                            ensure_available_for_row,
+                        with_rename_after_resolving(
+                            'BT0162RegE',
                             Resolved,
                             Moved,
                             fun() -> held_read(fun() -> Read(Held, Meta) end) end
@@ -1253,7 +1035,7 @@ renamed_reads() ->
 %% `record_class_pid/2`, between the publish and the drop of the old row) while every read
 %% runs; each answers as before the rename. The rename is then let finish.
 held_reads_during_an_in_flight_rename_test_() ->
-    down_case([beamtalk_class_registry], fun() ->
+    settled_case([beamtalk_class_registry], fun() ->
         {Held, Meta} = define_renamed_reads_class(),
         Test = self(),
         try
@@ -1304,7 +1086,7 @@ held_reads_during_an_in_flight_rename_test_() ->
 %% by its registered name, found no class there (during the rename and after it) and ended
 %% at `C`: no inherited fields, selectors or superclasses.
 walks_follow_a_rename_of_an_ancestor_test_() ->
-    down_case([beamtalk_class_registry], fun() ->
+    settled_case([beamtalk_class_registry], fun() ->
         {Held, Meta} = define_ancestor_walks_classes(),
         Before = ancestor_walks(Held, Meta),
         ?assertEqual(ancestor_walks_answer('BT0162RegE'), Before),
@@ -1358,12 +1140,12 @@ walks_follow_a_rename_of_an_ancestor_test_() ->
 
 %% BT-6533, from review: the walk has resolved the ancestor `E` (its process) and a rename of
 %% `E` to `D` then runs to the end, dropping `E`'s row, before the walk reads the level. The
-%% rename is made inside the walk's `ensure_available_for_row/1` of `E`, after it has answered.
+%% rename is made inside the walk's `class_exists/1` of `E`, after it has answered.
 %% A level read by the name the walk resolved finds no row there, and `allMethods` answered
 %% `C`'s selectors without `E`'s. Each read answers the full chain, with the ancestor under
 %% `D`, the name it holds by then (BT-6714). The class is renamed back to `E` after each read.
 walks_follow_a_rename_of_an_ancestor_after_its_resolve_test_() ->
-    down_case([beamtalk_class_registry], fun() ->
+    settled_case([beamtalk_class_registry], fun() ->
         {Held, Meta} = define_ancestor_walks_classes(),
         Expected = ancestor_walks_answer('BT0162RegD'),
         Answers = lists:map(
@@ -1371,7 +1153,7 @@ walks_follow_a_rename_of_an_ancestor_after_its_resolve_test_() ->
                 Answer = with_rename_inside(
                     after_call,
                     beamtalk_class_registry,
-                    ensure_available_for_row,
+                    class_exists,
                     'BT0162RegE',
                     'BT0162RegD',
                     fun() -> held_read(Read) end
@@ -1444,17 +1226,13 @@ ancestor_walks_answer(Super) ->
         {"respondsTo: an inherited selector", {ok, true}}
     ].
 
-%% BT-6534: `classShapeVersion` and `classDocForMethod` make the class available with
-%% `ensure_class/1`, which waits for a rename that is in flight, so the case above (a rename
-%% made after the name is resolved) is not where they meet one. Here the rename is parked
-%% inside the renaming class's `record_class_pid/2` (between the publish of the new name's row
-%% and the drop of the old one) before the read starts, and the read starts with the held
-%% object standing for the old name. The read waits for the rename, then answers for the new
-%% name. The renamer is released once the read is waiting.
+%% Reads made while a rename is in flight: it is parked between the publish of the new name's row
+%% and the drop of the old one (`record_class_pid/2`). The held object stands for the old name,
+%% whose row is still there, so the read answers without waiting.
 held_reads_started_during_an_in_flight_rename_test_() ->
     [
         {Title,
-            down_case([beamtalk_class_registry], fun() ->
+            settled_case([beamtalk_class_registry], fun() ->
                 Held = define_class_facts(),
                 try
                     ?assertEqual({ok, Expected}, held_read(fun() -> Read(Held) end)),
@@ -1472,17 +1250,17 @@ held_reads_started_during_an_in_flight_rename_test_() ->
         ]
     ].
 
-%% The same two reads, with the rename made and finished after `ensure_class/1` has answered for
-%% the old name and before the row is read (BT-6714): the read answers for the new name.
+%% The same two reads, with the rename made and finished after the held name is resolved
+%% and before the row is read (BT-6714): the read answers for the new name.
 held_reads_follow_a_rename_after_the_look_up_test_() ->
     [
         {Title,
-            down_case([beamtalk_class_registry], fun() ->
+            settled_case([beamtalk_class_registry], fun() ->
                 Held = define_class_facts(),
                 try
                     ?assertEqual(
                         {ok, Expected},
-                        rename_after(beamtalk_class_registry, ensure_class, fun() ->
+                        rename_after(beamtalk_class_registry, current_name, fun() ->
                             held_read(fun() -> Read(Held) end)
                         end)
                     )
@@ -1505,7 +1283,7 @@ held_reads_follow_a_rename_after_the_look_up_test_() ->
 name_walks_follow_a_rename_of_an_ancestor_test_() ->
     [
         {Title,
-            down_case([Mod], fun() ->
+            settled_case([Mod], fun() ->
                 _ = define_ancestor_walks_classes(),
                 ?assertEqual(Expected, rename_after(Mod, Fun, Read))
             end)}
@@ -1516,40 +1294,39 @@ name_walks_follow_a_rename_of_an_ancestor_test_() ->
                     Error#beamtalk_error.kind
                 end,
                 does_not_understand},
-            {"Foo >> sel", beamtalk_class_registry, ensure_available,
+            {"Foo >> sel", beamtalk_class_registry, class_exists,
                 fun() ->
                     #{'__selector__' := Selector} =
                         beamtalk_method_resolver:resolve('BT0162RegC', gamma),
                     Selector
                 end,
                 gamma},
-            {"help: the defining class", beamtalk_class_registry, ensure_class,
+            {"help: the defining class", beamtalk_class_registry, class_exists,
                 fun() -> beamtalk_hierarchy_docs:find_defining_class('BT0162RegC', gamma) end,
                 'BT0162RegD'},
-            {"help: the defining class of a class method", beamtalk_class_registry, ensure_class,
+            {"help: the defining class of a class method", beamtalk_class_registry, class_exists,
                 fun() -> beamtalk_hierarchy_docs:find_defining_class_method('BT0162RegC', make) end,
                 'BT0162RegD'},
-            {"help: the methods", beamtalk_class_registry, ensure_class,
+            {"help: the methods", beamtalk_class_registry, class_exists,
                 fun() ->
                     #{alpha := {Own, _}, gamma := {Inherited, _}} =
                         beamtalk_hierarchy_docs:collect_flattened_methods('BT0162RegC'),
                     {Own, Inherited}
                 end,
                 {'BT0162RegC', 'BT0162RegD'}},
-            {"help: the class methods", beamtalk_class_registry, ensure_class,
+            {"help: the class methods", beamtalk_class_registry, class_exists,
                 fun() -> beamtalk_hierarchy_docs:collect_flattened_class_methods('BT0162RegC') end,
                 #{make => 'BT0162RegD'}}
         ]
     ].
 
-%% BT-6714: a method that a ClassBuilder class holds as a fun is found by name. The class is
-%% renamed after the look-up of the fun has found it (as the class asked, or as the superclass
-%% of the subclass asked) and before it reads the row; the method is still found, for the class
-%% itself and for one that inherits it.
+%% BT-6714: a method that a ClassBuilder class holds as a fun is found by name, also when the class
+%% that holds it is renamed after the walk from a subclass has read its name and before it reads its
+%% row.
 runtime_fun_follows_a_rename_after_the_look_up_test_() ->
     [
         {Title,
-            down_case([Mod], fun() ->
+            settled_case([Mod], fun() ->
                 Method = fun(_Self) -> called end,
                 {ok, _} = beamtalk_class_registrar:register('BT0162RegE', #{
                     superclass => none,
@@ -1575,8 +1352,6 @@ runtime_fun_follows_a_rename_after_the_look_up_test_() ->
                 )
             end)}
      || {Title, How, Asked, Mod, Fun} <- [
-            {"the look-up", look_up, 'BT0162RegE', beamtalk_class_registry, whereis_class},
-            {"a send", send, 'BT0162RegE', beamtalk_class_registry, whereis_class},
             {"the look-up in a subclass", look_up, 'BT0162RegC', beamtalk_class_metadata,
                 lookup_superclass},
             {"a send to an instance of a subclass", send, 'BT0162RegC', beamtalk_class_metadata,
@@ -1585,15 +1360,15 @@ runtime_fun_follows_a_rename_after_the_look_up_test_() ->
     ].
 
 %% BT-6714: an ancestor that a removal took after the walk found it ends the walk there, as one
-%% that is not registered does. The row of `E` is hidden once `ensure_class/1` has answered for
+%% that is not registered does. The row of `E` is hidden once `class_exists/1` has answered for
 %% it (a removal itself is refused while `E` has the subclass `C`).
 name_walks_end_at_a_removed_ancestor_test_() ->
     [
         {Title,
-            down_case([beamtalk_class_registry, beamtalk_class_metadata], fun() ->
+            settled_case([beamtalk_class_registry, beamtalk_class_metadata], fun() ->
                 _ = define_ancestor_walks_classes(),
                 Gone = atomics:new(1, []),
-                ok = meck:expect(beamtalk_class_registry, ensure_class, fun(Name) ->
+                ok = meck:expect(beamtalk_class_registry, class_exists, fun(Name) ->
                     Answer = meck:passthrough([Name]),
                     Name =:= 'BT0162RegE' andalso atomics:put(Gone, 1, 1),
                     Answer
@@ -1622,9 +1397,8 @@ name_walks_end_at_a_removed_ancestor_test_() ->
 rename_after(Mod, Fun, Read) ->
     with_rename_inside(after_call, Mod, Fun, 'BT0162RegE', 'BT0162RegD', Read).
 
-%% `Read(Held)` started while `E` is being renamed to `D`: the renamer is parked in
-%% `record_class_pid/2`, the reader is started, and the renamer is released when the reader
-%% is waiting for the rename (`beamtalk_class_removal:await_mark/3`).
+%% `Read(Held)` made while `E` is being renamed to `D`: the renamer is parked in
+%% `record_class_pid/2`.
 read_during_in_flight_rename(Held, Read) ->
     Test = self(),
     try
@@ -1649,36 +1423,15 @@ read_during_in_flight_rename(Held, Read) ->
                 {parked, Renaming} -> Renaming
             after 5000 -> erlang:error(rename_not_parked)
             end,
-        %% A read that raises answers `{raised, _}`, not an exit that takes the case with it.
-        Reader = spawn_link(fun() ->
-            Test !
-                {read,
-                    try
-                        held_read(fun() -> Read(Held) end)
-                    catch
-                        Class:Reason -> {raised, Class, Reason}
-                    end}
-        end),
-        ok = beamtalk_test_wait:until(fun() -> waiting_for_rename(Reader) end),
+        Answer = held_read(fun() -> Read(Held) end),
         Parked ! release,
         receive
             {renamed, Renamed} -> ?assertMatch({ok, _}, Renamed)
         after 5000 -> erlang:error({rename_not_finished, Renamer})
         end,
-        receive
-            {read, Answer} -> Answer
-        after 5000 -> erlang:error({read_not_finished, Reader})
-        end
+        Answer
     after
         unmock(beamtalk_class_registry, record_class_pid, 2)
-    end.
-
-waiting_for_rename(Reader) ->
-    case erlang:process_info(Reader, current_stacktrace) of
-        {current_stacktrace, Frames} ->
-            lists:any(fun({Mod, _, _, _}) -> Mod =:= beamtalk_class_removal end, Frames);
-        undefined ->
-            false
     end.
 
 %% The class names of class and metaclass objects, in order.
@@ -1697,7 +1450,7 @@ class_names(Objs) -> [element(2, Obj) || Obj <- Objs].
 held_reads_of_class_facts_follow_a_rename_after_the_resolve_test_() ->
     [
         {Title,
-            down_case([mocked_by(Where)], fun() ->
+            settled_case([mocked_by(Where)], fun() ->
                 Held = define_class_facts(),
                 try
                     ?assertEqual({ok, Expected}, held_read(fun() -> Read(Held) end)),
@@ -1789,7 +1542,7 @@ remove_fact_classes() ->
 %% `{Title, Where, Read, Expected}`: `Where` is where the rename is made (`rename_inside/4`).
 class_fact_reads() ->
     Name = fun(Objs) -> class_names(Objs) end,
-    ForRow = {beamtalk_class_registry, ensure_class_for_row},
+    ForRow = resolve,
     ByName = resolve,
     [
         {"classDoc", ForRow, fun(H) -> beamtalk_behaviour_intrinsics:classDoc(H) end,
@@ -1847,7 +1600,7 @@ load_source_module() ->
 %% generation and before it reads the row. The read used to count the removal's unmark as a
 %% finished removal and raise `class_not_found` for a class that was still there.
 held_read_survives_a_removal_that_raised_after_its_mark_test_() ->
-    down_case([beamtalk_class_removal, beamtalk_object_class_read], fun() ->
+    settled_case([beamtalk_class_removal, beamtalk_object_class_read], fun() ->
         ok = define('BT0162RegC', [alpha, beta, gamma]),
         Held = resolve('BT0162RegC'),
         ?assertNotEqual(undefined, Held),
@@ -1897,7 +1650,7 @@ removal_that_raises(Name) ->
 %% answer `class_not_found`. The empty class side used to answer `class_not_found` from the
 %% mark while the instance side still answered the class.
 held_class_side_and_instance_side_agree_during_a_removal_test_() ->
-    down_case(fun() ->
+    settled_case(fun() ->
         {ok, _} = beamtalk_class_registrar:register('BT0162RegC', #{
             superclass => none, instance_methods => #{alpha => #{arity => 0}}
         }),
@@ -1943,7 +1696,7 @@ held_class_side_and_instance_side_agree_during_a_removal_test_() ->
 %% A define ends the rename away from its name for good, also when the new class crashes at
 %% once: a class object held under the name does not go back to the renamed class.
 held_object_does_not_follow_a_rename_past_a_killed_define_test_() ->
-    down_case(fun() ->
+    settled_case(fun() ->
         ok = define('BT0162RegE', [alpha, beta]),
         Held = resolve('BT0162RegE'),
         ok = rename('BT0162RegE', 'BT0162RegD'),
@@ -1951,69 +1704,17 @@ held_object_does_not_follow_a_rename_past_a_killed_define_test_() ->
         ?assertEqual(class_not_found, class_includes(Held, beta))
     end).
 
-%% BT-6628: a restart that passed `check/1` while the class still had a slot, and starts
-%% after the class is down, starts nothing. A reader (`method_at` during `exhaust`) is held
-%% between its check and its start while another restart spends the last slot and that
-%% process is killed. It used to bring the class back, so `redefine` answered `ok`, not
-%% `down`. The limit is checked again, and the attempt recorded, where the starts are
-%% serialised (`beamtalk_class_sup`).
-restart_checked_before_the_class_went_down_starts_nothing_test_() ->
-    down_case([beamtalk_class_removal], fun() ->
-        Name = 'BT0162RegA',
-        ok = define(Name, [alpha]),
-        %% Only the callers here restart the class, until the first restart watches it again.
-        ok = beamtalk_class_monitor:unwatch(Name),
-        ok = beamtalk_class_restart_limit:record(Name),
-        ok = beamtalk_class_restart_limit:record(Name),
-        ok = beamtalk_test_proc:kill_and_wait(beamtalk_class_registry:whereis_class(Name)),
-        try
-            ok = meck:expect(beamtalk_class_removal, with_restart_lock, fun(N, Fun) ->
-                case erlang:erase(park_restart) of
-                    undefined ->
-                        ok;
-                    Parent ->
-                        Parent ! {parked, self()},
-                        %% sleep: bounded, under EUnit's 5 s case timeout.
-                        receive
-                            go -> ok
-                        after 4000 -> ok
-                        end
-                end,
-                meck:passthrough([N, Fun])
-            end),
-            Parent = self(),
-            Late = spawn_link(fun() ->
-                erlang:put(park_restart, Parent),
-                Parent ! {answered, self(), beamtalk_class_registry:recover_class(Name)}
-            end),
-            receive
-                {parked, Late} -> ok
-            after 4000 -> error(not_parked)
-            end,
-            ?assertEqual(ok, recover(Name)),
-            ok = beamtalk_test_proc:kill_and_wait(beamtalk_class_registry:whereis_class(Name)),
-            beamtalk_test_wait:sync(beamtalk_class_monitor),
-            ?assertEqual(down, recover(Name)),
-            Late ! go,
-            ?assertMatch({error, {restart_limit, Name, _, _}}, await_answer(answered, Late)),
-            ?assertEqual(undefined, beamtalk_class_registry:whereis_class(Name)),
-            ?assertEqual(down, redefine(Name, [alpha]))
-        after
-            unmock(beamtalk_class_removal, with_restart_lock, 2)
-        end
-    end).
-
 recovery_window_case(Fun) ->
     {setup, fun() -> setup(recovery_window) end, fun teardown/1, fun() -> around_case(Fun) end}.
 
-down_case(Fun) -> down_case([], Fun).
+settled_case(Fun) -> settled_case([], Fun).
 
-%% `down_case/1` with `Mods` mocked, passing through, for the whole case. Installing and
+%% `settled_case/1` with `Mods` mocked, passing through, for the whole case. Installing and
 %% removing a mock of `beamtalk_class_registry` recompiles 2,100 lines each time (0.7 s in all),
 %% so it is done here, outside the 5 s limit of a case, and never in one (BT-6810). A case
 %% sets its expectations and takes them back with `unmock/3`. The mocks are removed also when
 %% the case was killed at its limit: one left behind fails every later case that mocks it.
-down_case(Mods, Fun) ->
+settled_case(Mods, Fun) ->
     {setup,
         fun() ->
             Fixture = setup(settled),
@@ -2034,7 +1735,7 @@ unmock(Mod, Fun, Arity) ->
 %% runs 20,000 cases per property on one fixture, and a history that grows with every
 %% define made each case slower than the one before, until the soak outran its limit.
 fixture_mock_keeps_no_history_test_() ->
-    down_case(fun() ->
+    settled_case(fun() ->
         ok = define('BT0162RegC', [alpha]),
         ok = redefine('BT0162RegC', [alpha, beta]),
         ?assertEqual([], meck:history(beamtalk_class_publish))
@@ -2327,7 +2028,6 @@ initial_state() ->
         kills => #{},
         stale => #{},
         handles => [],
-        down => #{},
         hist => #{},
         renames => #{},
         patched => #{},
@@ -2342,7 +2042,6 @@ command(S = #{handles := Handles, made := Made}) ->
         {2, ?M:call(?MODULE, responds, [There, sel()])},
         {2, ?M:call(?MODULE, method_at, [There, sel()])},
         {3, ?M:call(?MODULE, resolve, [There])},
-        {2, ?M:call(?MODULE, recover, [There])},
         {3, ?M:call(?MODULE, send, [There, sel(), via()])},
         {2, ?M:call(?MODULE, patch, [There, sel()])},
         {3, ?M:call(?MODULE, row, [There])}
@@ -2386,7 +2085,6 @@ command(S = #{handles := Handles, made := Made}) ->
             {2, ?M:call(?MODULE, redefine, [There, sels()])},
             {2, ?M:call(?MODULE, remove, [There])},
             {2, ?M:call(?MODULE, kill, [There])},
-            {1, ?M:call(?MODULE, exhaust, [There])},
             {1, ?M:call(?MODULE, set_doc, [There])},
             {1, ?M:call(?MODULE, kill_registrar, [])},
             {3, ?M:call(?MODULE, construct, [There])},
@@ -2406,11 +2104,6 @@ point() -> ?M:elements([before_row, after_row]).
 
 precondition(#{kills := Kills}, {call, _, F, [N | _]}) when F =:= kill; F =:= define_killed ->
     maps:get(N, Kills, 0) < ?MAX_KILLS;
-%% `exhaust` spends the whole restart budget of a backed class that has used none of it, so
-%% the model knows the class is down afterwards (BT-6442).
-precondition(#{classes := C, kills := Kills, down := Down}, {call, _, exhaust, [N]}) ->
-    maps:is_key(N, C) andalso backed(N) andalso maps:get(N, Kills, 0) =:= 0 andalso
-        not maps:is_key(N, Down);
 %% A rename of a class that has been killed would meet its restart: only a class and a target
 %% that have used no budget, and are not the same name.
 precondition(S, {call, M, rename_interrupted, [O, N, _Point]}) ->
@@ -2433,15 +2126,15 @@ precondition(_, _) ->
 
 next_state(S, R, Call) ->
     Step = effect_of(S, Call),
-    note_history(S, note_made(S, Step, note_docs(S, Step, next_state_live(S, R, Step)))).
+    note_history(S, note_made(S, Step, note_docs(S, Step, next_state_up(S, R, Step)))).
 
 %% What an interrupted write does. The row is one insert, so a definition whose registrar is
 %% killed before it has done nothing, and one whose registrar is killed after it is a
 %% definition. A rename that has begun is finished by the next registrar.
-effect_of(#{down := Down}, {call, M, define_interrupted, [N, Sels, Point]}) ->
+effect_of(_S, {call, M, define_interrupted, [N, Sels, Point]}) ->
     case Point of
-        after_row when not is_map_key(N, Down) -> {call, M, define, [N, Sels]};
-        _ -> {call, M, no_effect, []}
+        after_row -> {call, M, define, [N, Sels]};
+        before_row -> {call, M, no_effect, []}
     end;
 effect_of(_S, {call, M, rename_interrupted, [O, N, _Point]}) ->
     {call, M, rename, [O, N]};
@@ -2450,15 +2143,14 @@ effect_of(_S, Call) ->
 
 %% The class doc: the one of the last definition, or the last edit. It is in the class's row
 %% beside the selectors, so the two are read together (`row/1`).
-note_docs(Old, Step, S = #{docs := Docs, classes := C, down := Down}) ->
+note_docs(Old, Step, S = #{docs := Docs, classes := C}) ->
     New =
         case Step of
             {call, _, define, [N, Sels]} ->
                 Docs#{N => {defined, Sels}};
             {call, _, Redefine, [N, Sels]} when
                 Redefine =:= redefine orelse Redefine =:= define_killed,
-                is_map_key(N, C),
-                not is_map_key(N, Down)
+                is_map_key(N, C)
             ->
                 case is_there(Old, N) of
                     true -> Docs#{N => {defined, Sels}};
@@ -2467,9 +2159,7 @@ note_docs(Old, Step, S = #{docs := Docs, classes := C, down := Down}) ->
             {call, _, set_doc, [N]} when is_map_key(N, C) ->
                 Docs#{N => edited};
             %% A restart reads the module, which has none of a definition's own facts.
-            {call, _, Kill, [N]} when
-                Kill =:= kill orelse Kill =:= exhaust, not is_map_key(N, Down)
-            ->
+            {call, _, kill, [N]} ->
                 Docs#{N => none};
             {call, _, rename, [O, N]} when is_map_key(N, C), is_map_key(O, Docs) ->
                 case moves(Old, O, N) of
@@ -2518,15 +2208,15 @@ is_there(#{classes := C}, N) -> is_map_key(N, C).
 
 %% Whether a rename of `O` to `N` takes effect. Not in a parallel run where the class or the
 %% target is not as it was generated.
-moves(#{classes := C, down := Down}, O, N) ->
-    is_map_key(O, C) andalso not is_map_key(N, C) andalso not is_map_key(O, Down).
+moves(#{classes := C}, O, N) ->
+    is_map_key(O, C) andalso not is_map_key(N, C).
 
 %% What each class has held so far in the case (`hist`), absent as `[]`: a read that
 %% spans several classes may answer from different instants, so the parallel form checks
 %% it against everything a class held (BT-6437), the sequential form against `classes`.
 note_history(Old0, S = #{hist := Hist}) ->
-    Old = live(Old0),
-    New = live(S),
+    #{classes := Old} = Old0,
+    #{classes := New} = S,
     S#{
         hist := lists:foldl(
             fun(N, H) ->
@@ -2540,24 +2230,6 @@ note_history(Old0, S = #{hist := Hist}) ->
             ?NAMES
         )
     }.
-
-%% A class that is down (BT-6442) stays down until the case ends, or until it is defined
-%% (BT-6471: revived, with a fresh restart budget) or removed (BT-6470: the history is
-%% cleared). A `kill` finds no process. `redefine` answers the restart-limit error and
-%% changes nothing. `define_killed` skips a down class (`skip_if_down/2`): it changes nothing.
-next_state_live(S = #{down := Down, kills := K}, R, Call = {call, _, F, [N | _]}) when
-    F =:= define; F =:= define_killed; F =:= remove; F =:= kill; F =:= redefine
-->
-    case Down of
-        #{N := _} when F =:= define; F =:= remove ->
-            next_state_up(S#{down := maps:remove(N, Down), kills := maps:remove(N, K)}, R, Call);
-        #{N := _} ->
-            S;
-        _ ->
-            next_state_up(S, R, Call)
-    end;
-next_state_live(S, R, Call) ->
-    next_state_up(S, R, Call).
 
 next_state_up(
     S = #{classes := C, stale := St, patched := P, renames := Rn}, _R, {call, _, define, [N, Sels]}
@@ -2622,7 +2294,7 @@ next_state_up(
     _R,
     {call, _, remove, [N]}
 ) ->
-    %% A removal forgets the restart history, whether the class was up or down, and the
+    %% A removal forgets the restart history, and the
     %% records that lead to the name (`forget_renames_to/1`).
     S#{
         renames := maps:filter(fun(_, T) -> T =/= N end, Rn),
@@ -2666,27 +2338,13 @@ next_state_up(
         _ ->
             S
     end;
-next_state_up(
-    S = #{kills := K, stale := St, down := Down, classes := C, patched := P},
-    _R,
-    {call, _, exhaust, [N]}
-) ->
-    %% The restart budget is spent and the last kill was not restarted: down. The class
-    %% keeps its row, so a row reader in the nightly form may still see the killed
-    %% incarnation's selectors, as after any kill.
-    S#{
-        kills := K#{N => ?MAX_KILLS},
-        down := Down#{N => true},
-        patched := maps:remove(N, P),
-        stale := St#{N => lists:usort([maps:get(N, C) | maps:get(N, St, [])])}
-    };
 next_state_up(S = #{classes := C, handles := Hs}, R, {call, _, resolve, [N]}) ->
     case C of
         #{N := _} -> S#{handles := [{R, N} | Hs]};
         _ -> S
     end;
-next_state_up(S = #{made := Made}, R, {call, _, construct, [N]}) ->
-    case is_map_key(N, live(S)) of
+next_state_up(S = #{classes := C, made := Made}, R, {call, _, construct, [N]}) ->
+    case is_map_key(N, C) of
         true -> S#{made := [{R, N} | Made]};
         false -> S
     end;
@@ -2697,8 +2355,6 @@ next_state_up(S, _R, _Call) ->
 
 postcondition(_S, {call, _, F, _}, R) when F =:= define; F =:= define_killed ->
     R =:= ok;
-postcondition(#{down := Down}, {call, _, redefine, [N, _]}, R) when is_map_key(N, Down) ->
-    R =:= down;
 postcondition(#{classes := C}, {call, _, redefine, [N, _]}, R) ->
     case C of
         #{N := _} -> R =:= ok;
@@ -2716,11 +2372,8 @@ postcondition(S, {call, _, rename_interrupted, [O, N, _Point]}, R) ->
         true -> R =:= registrar_down;
         false -> R =:= not_renamed
     end;
-postcondition(#{down := Down}, {call, _, define_interrupted, [N, _, _]}, R) ->
-    case Down of
-        #{N := _} -> R =:= skipped;
-        _ -> R =:= registrar_down
-    end;
+postcondition(_S, {call, _, define_interrupted, _}, R) ->
+    R =:= registrar_down;
 postcondition(_S, {call, _, kill_registrar, []}, R) ->
     R =:= ok;
 postcondition(#{classes := C, stale := St}, {call, _, set_doc, [N]}, R) ->
@@ -2737,9 +2390,8 @@ postcondition(_S, {call, _, F, _}, moved_on) when
     F =:= send; F =:= construct; F =:= send_held; F =:= construct_held
 ->
     ?M:concurrent();
-postcondition(S, {call, _, construct, [N]}, R) ->
-    case view(S) of
-        #{N := down} -> R =:= down;
+postcondition(#{classes := C}, {call, _, construct, [N]}, R) ->
+    case C of
         #{N := _} -> is_made(R) orelse (R =:= owner_killed andalso ?M:concurrent());
         _ -> R =:= class_not_found
     end;
@@ -2763,42 +2415,26 @@ postcondition(#{made := Made}, {call, _, read_made, [T]}, R) ->
     end;
 postcondition(_S, {call, _, remove, _}, R) ->
     R =:= ok;
-postcondition(_S, {call, _, exhaust, _}, R) ->
-    R =:= ok;
-%% The third answer (BT-6442): a class that is down answers the restart-limit error, not
-%% "no such class".
-postcondition(#{classes := C, down := Down}, {call, _, recover, [N]}, R) ->
-    case {Down, C} of
-        {#{N := _}, _} -> R =:= down;
-        {_, #{N := _}} -> R =:= ok;
-        _ -> R =:= not_registered
-    end;
 %% Two killers may both find the process alive: a kill has no postcondition.
 postcondition(_S, {call, _, kill, _}, _R) ->
     true;
 postcondition(S, {call, _, lookup, [N]}, R) ->
-    C = live(S),
-    is_pid(R) =:= maps:is_key(N, C);
+    lists:member(R, [is_map_key(N, C) || C <- windows(S, N)]);
 postcondition(S, {call, _, responds, [N, Sel]}, R) ->
-    R =:= understands(view(S), N, Sel) orelse spans_instants(S, N, Sel, R);
+    lists:member(R, [understands(C, N, Sel) || C <- windows(S, N)]) orelse
+        spans_instants(S, N, Sel, R);
 postcondition(S, {call, _, method_at, [N, Sel]}, R) ->
-    C = view(S),
-    case C of
-        #{N := _} ->
-            case understands(C, N, Sel) of
-                down ->
-                    R =:= down;
-                Understood ->
-                    R =:= {ok, Understood} orelse
-                        (is_tuple(R) andalso element(1, R) =:= ok andalso
-                            spans_instants(S, N, Sel, element(2, R)))
-            end;
-        _ ->
-            R =:= not_found
-    end;
+    lists:member(R, [
+        case C of
+            #{N := _} -> {ok, understands(C, N, Sel)};
+            _ -> not_found
+        end
+     || C <- windows(S, N)
+    ]) orelse
+        (is_tuple(R) andalso element(1, R) =:= ok andalso
+            spans_instants(S, N, Sel, element(2, R)));
 postcondition(S, {call, _, resolve, [N]}, R) ->
-    C = live(S),
-    (R =/= undefined) =:= maps:is_key(N, C);
+    lists:member(R =/= undefined, [is_map_key(N, C) || C <- windows(S, N)]);
 postcondition(S, {call, _, send, [N, Sel, _Via]}, R) ->
     sent(S, N, Sel, R);
 postcondition(S, {call, _, patch, [N, Sel]}, R) ->
@@ -2832,18 +2468,13 @@ row_is(#{classes := C, docs := Docs, stale := St}, N, R) ->
 is_made({made, _Table, _Key}) -> true;
 is_made(_) -> false.
 
-%% The classes that have a process. A class that is down is in `classes` but has none: the
-%% name resolvers (`lookup/1`, `resolve/1`) answer `undefined` for it.
-live(#{classes := C, down := Down}) ->
-    maps:without(maps:keys(Down), C).
-
-%% A class that is down exists but is unavailable (BT-6490, ADR 0162): it has its row and its
-%% name, and no process. Every read or send that reaches it, including a walk up the
-%% superclass chain, raises the restart-limit error (`down` here), never `[]`, `false`, or
-%% the answer of its compiled method. `view/1` is `classes` with each down class as `down`;
-%% the readers walk it (`understands/3`, `chain_sels/2`, `sent_answer/4`, `held/5`).
-view(#{classes := C, down := Down}) ->
-    maps:fold(fun(N, _, Acc) -> Acc#{N => down} end, C, maps:with(maps:keys(C), Down)).
+%% What the classes of `N`'s chain may answer from: as they are now and, in the nightly form, every
+%% mix with a killed incarnation that the restart, or the removal, has not replaced yet.
+windows(#{classes := C, stale := St}, N) ->
+    case form() of
+        settled -> [C];
+        recovery_window -> [C1 || {C1, _} <- incarnations(C, #{}, St, none, chain_names(N))]
+    end.
 
 %% A class object stands for its class name, not for one process (BT-6432): every read
 %% through it resolves the name and answers for whichever class holds it now, or raises
@@ -2853,18 +2484,16 @@ view(#{classes := C, down := Down}) ->
 %% run holds no class object (`undefined`): there is nothing to read (`unresolved`).
 held(_S, _H, _Answer, unresolved, _Kind) ->
     true;
-held(S = #{stale := St, down := Down0}, H, Answer, R, Kind) ->
-    C = view(S),
+held(S = #{stale := St, classes := C}, H, Answer, R, Kind) ->
     N = held_name(S, H),
     Now =
         case maps:find(N, C) of
-            {ok, down} -> [down];
             {ok, Sels0} -> [Answer(Sels0)];
             error -> [class_not_found]
         end,
     Window =
         case {form(), Kind} of
-            {recovery_window, row} when not is_map_key(N, Down0) ->
+            {recovery_window, row} ->
                 [Answer(Sels) || Sels <- maps:get(N, St, [])];
             _ ->
                 []
@@ -2882,7 +2511,7 @@ held_name(S = #{handles := Hs}, H) ->
     current_name(S, Held).
 
 %% The name a class object that holds `Held` stands for (`beamtalk_class_registry:current_name/1`):
-%% the held name when a class holds it (a class that is down holds its row), else the rename
+%% the held name when a class holds it, else the rename
 %% record, followed hop by hop. A chain that ends at no class leaves a name nothing holds,
 %% which reads empty.
 current_name(#{classes := C, renames := Rn}, Held) ->
@@ -2906,8 +2535,6 @@ current_name(C, Rn, Name, Held, Left) ->
 %% there (`walk_step/5` ends the walk with what it has).
 understands(C, N, Sel) ->
     case C of
-        #{N := down} ->
-            down;
         #{N := Sels} ->
             case lists:member(Sel, Sels) of
                 true ->
@@ -2922,20 +2549,13 @@ understands(C, N, Sel) ->
             false
     end.
 
-%% The selectors of `N` and its ancestors, or `down` when the walk reaches a class that is down.
+%% The selectors of `N` and its ancestors.
 chain_sels(C, N) ->
     case C of
-        #{N := down} ->
-            down;
         #{N := Sels} ->
             case ?EDGES of
-                #{N := Up} ->
-                    case chain_sels(C, Up) of
-                        down -> down;
-                        UpSels -> lists:usort(Sels ++ UpSels)
-                    end;
-                _ ->
-                    Sels
+                #{N := Up} -> lists:usort(Sels ++ chain_sels(C, Up));
+                _ -> Sels
             end;
         _ ->
             []
@@ -2948,8 +2568,7 @@ chain_sels(C, N) ->
 %% and `false` needs every class on the chain to have lacked it at some point. The check
 %% applies only while a parallel run is judged (`beamtalk_test_model:concurrent/0`); a
 %% sequential case, where no command overlaps another, has to match the state exactly.
-spans_instants(S = #{hist := Hist}, N, Sel, R) ->
-    C = live(S),
+spans_instants(#{hist := Hist, classes := C}, N, Sel, R) ->
     beamtalk_test_model:concurrent() andalso
         begin
             Chain = chain_names(N),
@@ -2982,20 +2601,15 @@ chain_names(N) ->
 held_all(_S, _H, unresolved) ->
     true;
 held_all(S = #{hist := Hist, classes := All}, H, R) ->
-    C = live(S),
     N = held_name(S, H),
-    %% No class holds the name: the structured `class_not_found` (BT-6466, BT-6491). A class
-    %% that is down still holds it: the read raises the restart-limit error (BT-6490).
-    case maps:is_key(N, All) of
-        false -> R =:= class_not_found;
-        true -> held_all_present(R, S, C, N, Hist)
-    end.
-
-held_all_present(R, S, C, N, Hist) ->
-    case chain_sels(view(S), N) of
-        down -> R =:= down;
-        Sels -> R =:= {ok, Sels} orelse held_all_spans(R, C, N, Hist)
-    end.
+    lists:member(R, [
+        case C of
+            #{N := _} -> {ok, chain_sels(C, N)};
+            %% No class holds the name: the structured `class_not_found` (BT-6466, BT-6491).
+            _ -> class_not_found
+        end
+     || C <- windows(S, N)
+    ]) orelse (is_map_key(N, All) andalso held_all_spans(R, All, N, Hist)).
 
 held_all_spans(R, C, N, Hist) ->
     beamtalk_test_model:concurrent() andalso
@@ -3023,8 +2637,7 @@ held_all_spans(R, C, N, Hist) ->
 %% map shows as. In the nightly form the killed incarnation's row, of the receiver or of an ancestor, may still answer
 %% (`stale`), as for the row readers. A send that spans classes is linearizable per step,
 %% as the other chain reads are (`sent_spans/4`).
-sent(S = #{stale := St, patched := P}, N, Sel, R) ->
-    C = view(S),
+sent(S = #{classes := C, stale := St, patched := P}, N, Sel, R) ->
     Now =
         case C of
             #{N := _} -> [sent_answer(C, P, N, Sel)];
@@ -3045,8 +2658,7 @@ sent(S = #{stale := St, patched := P}, N, Sel, R) ->
     lists:member(R, Now ++ Window) orelse sent_spans(S, N, Sel, R).
 
 %% Every mix of the chain's classes as they are now and as a killed incarnation of each
-%% was (with or without a patch of `Sel`, which the restart dropped). A class that is down has
-%% no incarnation to answer from.
+%% was (with or without a patch of `Sel`, which the restart dropped).
 incarnations(C, P, _St, _Sel, []) ->
     [{C, P}];
 incarnations(C, P, St, Sel, [K | Ks]) ->
@@ -3061,8 +2673,6 @@ incarnations(C, P, St, Sel, [K | Ks]) ->
 
 sent_answer(C, P, K, Sel) ->
     case C of
-        #{K := down} ->
-            down;
         #{K := Sels} ->
             case lists:member(Sel, Sels) of
                 true -> ran(K, Sels, Sel, lists:member(Sel, maps:get(K, P, [])));
@@ -3094,8 +2704,7 @@ fun_tag(Name) ->
 %% next step an ancestor after another. A class on the chain ran it if it held the selector
 %% (with these selectors, for a fun) at some point of the case; no class holds it if every
 %% class on the chain lacked it at some point.
-sent_spans(#{hist := Hist} = S, N, Sel, R) ->
-    C = live(S),
+sent_spans(#{hist := Hist, classes := C}, N, Sel, R) ->
     beamtalk_test_model:concurrent() andalso
         begin
             Held = fun(K) -> [maps:get(K, C, []) | maps:get(K, Hist, [[]])] end,
@@ -3122,8 +2731,8 @@ sent_spans(#{hist := Hist} = S, N, Sel, R) ->
         end.
 
 %% A compiled class-side method of a backed class that exists can be shadowed by a runtime fun.
-patchable(S, N, Sel) ->
-    backed(N) andalso lists:member(Sel, maps:get(N, live(S), [])).
+patchable(#{classes := C}, N, Sel) ->
+    backed(N) andalso lists:member(Sel, maps:get(N, C, [])).
 
 %%% ===========================================================================
 %%% The calls the commands make
@@ -3170,16 +2779,7 @@ class_fun(Name, Sels) ->
 %%% The locks are always taken in the order of `?LOCK_ORDER`, so they cannot deadlock.
 %%% ---------------------------------------------------------------------------
 
-%% ACCEPTED, a test-only command (BT-6442): `exhaust` is not one step but a loop of kills and
-%% waits that ends when the class is down, and the model knows where the limit is only for a
-%% class that has spent none of it. A `define` in the loop revives the class with a fresh
-%% budget (BT-6471) and a `remove` takes it away (the loop then answers `{exhaust, not_down}`),
-%% so neither has one answer against it. Locks `define_down` (`define`, `define_killed`,
-%% `exhaust`) and `remove_down` (`remove`, `exhaust`). They are two locks, not one, so a
-%% `define` and a `remove` of the same class do overlap, which BT-6444 decided (a reload waits
-%% for the removal).
-%%
-%% `lookup` and `resolve` (`ensure_class/1`) overlap `kill` freely: a kill is not a
+%% `lookup` and `resolve` (`class_exists/1`) overlap `kill` freely: a kill is not a
 %% removal, so a lookup during a kill's restart answers the class (BT-6467).
 %%
 %% `send` overlaps `kill` and `remove` freely (BT-6472): a send that meets a kill of the class
@@ -3192,8 +2792,8 @@ class_fun(Name, Sels) ->
 %% the `runtime_fun` flag from the caller, outside the registrar. The flag has one writer, the
 %% registrar (`beamtalk_class_shadow_flags` moduledoc), so a second one racing a
 %% `define`, `redefine`, `kill` or `remove` is not a state the runtime reaches. `patch` is kept
-%% apart from those four and from `exhaust` (a loop of kills); it still overlaps every reader.
-%% Lock `patch_write`: `patch`, `define`, `redefine`, `kill`, `remove` and `exhaust`.
+%% apart from those four; it still overlaps every reader.
+%% Lock `patch_write`: `patch`, `define`, `redefine`, `kill` and `remove`.
 %%
 %% NOT A FINDING, decided (BT-6484, found by BT-6483): a `define` that overlaps a `kill`
 %% of the same class. The define takes effect when its row is there, so to a reader the kill
@@ -3207,20 +2807,8 @@ class_fun(Name, Sels) ->
 %% resolves and retries as `update_class/2` does; `bt6494_rename_of_killed_class_...` pins
 %% it), but the model has no single answer for the overlap. Ordinary use does not kill a class
 %% at that moment. Lock `rename_kill`, taken on both names of a `rename` (in name order) and
-%% on the name of `kill` and `exhaust`.
-%%
-%% A `recover` (`recover_class/1`) of a class that a `rename` is moving waits for the rename and
-%% answers as before or after it (BT-6501), so it takes no lock against `rename`.
-%%
-%% EXCLUDED, kill-timing (BT-6505): a `send` to a class that `exhaust` is killing. When a kill
-%% lands on the restart the send is waiting for, the send's crash recovery
-%% (`beamtalk_class_dispatch_recovery:handle_class_crash_recovery/3`: `restart_class/1`
-%% answers `{error, killed}`) and `ensure_available/1` (`{error, killed}` from
-%% `recover_class/1`) answer `class_not_found`, though the class still exists. Only kills that
-%% land back to back inside a restart reach it; ordinary use does not, and one `kill` during a
-%% send is still overlapped (BT-6472). Lock `exhaust_send`: `send`, `construct`,
-%% `row` and `exhaust`, on the receiver's name.
--define(LOCK_ORDER, [patch_write, define_down, remove_down, rename_kill, exhaust_send]).
+%% on the name of `kill`.
+-define(LOCK_ORDER, [patch_write, rename_kill]).
 
 excluding(Name, Locks, Fun) ->
     shared(Name, fun() -> locked(Name, Locks, Fun) end).
@@ -3244,34 +2832,9 @@ exclusive(Name, Fun) ->
         Fun()
     end).
 
-%% The commands that are running on the name, and the kills of it that have finished.
+%% The commands that are running on the name.
 gate_count(Name) ->
     persistent_term:get({?MODULE, gate_count, Name}).
-
-kills_done(Name) ->
-    counters:get(gate_count(Name), 2).
-
-%% EXCLUDED, kill-timing (BT-6505): a send that meets two crashes of its class. A send makes
-%% itself again once and then answers a typed error (`docs/development/testing-strategy.md`,
-%% the class registry contract), here `class_not_found`, though the class still exists. So that
-%% answer is asked again when two kills of the class have finished during the send, and only then.
-unless_killed_twice(Name, Send) ->
-    Before = kills_done(Name),
-    case Send() of
-        class_not_found ->
-            case kills_done(Name) - Before >= 2 of
-                true -> unless_killed_twice(Name, Send);
-                false -> class_not_found
-            end;
-        %% NOT FIXED, kill-timing (BT-6714): a class killed while it restarts, after its new
-        %% process took the name and before the registrar recorded the process. A send that found
-        %% that process cannot tell whose it was, and answers `class_not_found` for the class
-        %% `unknown`. It is asked again. The window goes away with the class process.
-        class_unknown ->
-            unless_killed_twice(Name, Send);
-        Answer ->
-            Answer
-    end.
 
 locked(Name, Locks, Fun) ->
     Ordered = [L || L <- ?LOCK_ORDER, lists:member(L, Locks)],
@@ -3330,7 +2893,7 @@ harness_lock_waiter_is_queued_test() ->
 
 %% What the class builder and a module's load do.
 define(Name, Sels) ->
-    excluding(Name, [patch_write, define_down], fun() -> define_class(Name, info(Name, Sels)) end).
+    excluding(Name, [patch_write], fun() -> define_class(Name, info(Name, Sels)) end).
 
 define_class(Name, Info) ->
     case write(doc_of(Info), fun() -> beamtalk_class_registrar:register(Name, Info) end) of
@@ -3367,13 +2930,10 @@ write(Write, Make, Left) when Left > 0 ->
             end
     end.
 
-%% NOT FIXED, kill-timing (BT-6711): a class and the registrar that crash together. The class is
-%% restarted by a request to the registrar, so a read that needs the class meanwhile answers
-%% as if there were no such class. A read made once the next registrar is there finds it. The
-%% same goes for a registrar that dies in the middle of a rename: until the next one has
-%% finished it, the class answers to neither name. So a read that found nothing, and that met
-%% either of the two, is made again. Any other answer is judged as it is, and so is every read
-%% of the row alone (`row/1`).
+%% NOT FIXED, kill-timing (BT-6711): a registrar that dies in the middle of a rename. Until the next
+%% one has finished it, the class can answer to neither name. So a read that found nothing, and
+%% that met a new registrar or an unfinished rename, is made again. Any other answer is judged as
+%% it is, and so is every read of the row alone (`row/1`).
 asked(Read) ->
     asked(Read, 100).
 
@@ -3403,12 +2963,9 @@ found_nothing(Answer) ->
         undefined,
         not_found,
         class_not_found,
-        not_registered,
         does_not_understand,
         false,
         registrar_down,
-        {recover, {error, unregistered_alive}},
-        unregistered_alive,
         {ok, false},
         {ok, []}
     ]).
@@ -3482,20 +3039,13 @@ kill_registrar() ->
     end,
     await_registrar().
 
-%% A definition whose registrar is killed right before, or right after, it writes the row. A
-%% class that is down is skipped, as by `define_killed/2`: the restart history that the
-%% definition clears after the row would stay.
+%% A definition whose registrar is killed right before, or right after, it writes the row.
 define_interrupted(Name, Sels, Point) ->
-    excluding(Name, [patch_write, define_down], fun() ->
+    excluding(Name, [patch_write], fun() ->
         Info = info(Name, Sels),
-        case is_down(Name) of
-            true ->
-                skipped;
-            false ->
-                interrupted(doc_of(Info), Point, fun() ->
-                    beamtalk_class_registrar:register(Name, Info)
-                end)
-        end
+        interrupted(doc_of(Info), Point, fun() ->
+            beamtalk_class_registrar:register(Name, Info)
+        end)
     end).
 
 %% The registrar can be killed by another command first, so the write is made until it has been
@@ -3533,13 +3083,7 @@ interrupted(Write, Point, Make, Left) when Left > 0 ->
 %% name that is there no process is started, and none is killed.
 define_killed(Name, Sels) ->
     exclusive(Name, fun() ->
-        locked(Name, [define_down], fun() ->
-            %% A class that is down is skipped: `quiesce/1` would wait for a restart that
-            %% the limit refuses.
-            skip_if_down(Name, fun() ->
-                define_killed_armed(Name, Sels)
-            end)
-        end)
+        define_killed_armed(Name, Sels)
     end).
 
 define_killed_armed(Name, Sels) ->
@@ -3574,8 +3118,9 @@ quiesce(Name) ->
         is_pid(beamtalk_class_registry:whereis_class(Name)) orelse
             beamtalk_class_metadata:lookup_owner(Name) =:= not_found orelse
             begin
-                %% BY DESIGN: as in `is_restarted/3`. The registrar can have died before this.
-                _ = recover_class(Name),
+                %% BY DESIGN (BT-6711): a class process that dies before a registrar that was killed
+                %% right after the row could have it watched is not restarted by the monitor.
+                _ = beamtalk_class_registry:recover_class(Name),
                 false
             end
     end).
@@ -3626,13 +3171,6 @@ take_kill(Name) ->
         false -> ok
     end.
 
-%% The check and the command are one step, under the lock `exhaust` holds.
-skip_if_down(Name, Fun) ->
-    case is_down(Name) of
-        true -> ok;
-        false -> Fun()
-    end.
-
 redefine(Name, Sels) ->
     excluding(Name, [patch_write], fun() -> redefine_class(Name, Sels) end).
 
@@ -3642,7 +3180,6 @@ redefine_class(Name, Sels) ->
         {ok, _} -> ok;
         took_effect -> ok;
         not_found -> not_found;
-        down -> down;
         Other -> {update_class, Other}
     end.
 
@@ -3673,9 +3210,6 @@ unavailable(Name, Answer) ->
             Why =:= {class_being_removed, Name}
         ->
             not_found;
-        %% Documented on `update_class/2`: the class exists and its restart limit is spent.
-        {error, {class_unavailable, Name, {restart_limit, Name, _, _}}} ->
-            down;
         Other ->
             Other
     end.
@@ -3726,14 +3260,12 @@ forget_effect(Write) ->
     true = ets:delete(?EFFECTS, Write),
     ok.
 
-%% An answer that says the rename found no class has had no effect; a class that is down
-%% likewise (`rename/2` restarts nothing past the limit).
+%% An answer that says the rename found no class has had no effect.
 rename_answer(not_found) -> not_renamed;
-rename_answer(down) -> not_renamed;
 rename_answer(Other) -> {rename, Other}.
 
 remove(Name) ->
-    excluding(Name, [patch_write, remove_down], fun() -> remove_class(Name) end).
+    excluding(Name, [patch_write], fun() -> remove_class(Name) end).
 
 %% The runtime's removal order: unwatch, then the class removal's own stop
 %% (`stop_class_gen_server/2`, which tolerates a class that dies first, BT-6420). A class
@@ -3807,7 +3339,6 @@ kill_class(Name) ->
     case beamtalk_class_registry:whereis_class(Name) of
         Pid when is_pid(Pid) ->
             ok = beamtalk_test_proc:kill_and_wait(Pid),
-            ok = counters:add(gate_count(Name), 2, 1),
             killed(Name, Pid);
         undefined ->
             ok
@@ -3820,93 +3351,20 @@ killed(Name, Pid) ->
         recovery_window -> ok
     end.
 
-%% Spend the whole restart budget of a class (BT-6442): kill it, wait for the restart, and
-%% again, until a kill is not restarted because the limit is spent. The class is then down:
-%% it has a row, no process, and `recover_class/1` answers the restart-limit error. Held
-%% under `define_down` and `remove_down`, so no `define` or `remove` meets a class half way to down. A
-%% reader may overlap it: a kill is not a removal (BT-6467), so a reader answers the class
-%% until it is down and the down answer after, and a reader's own restart only spends a
-%% slot sooner. Both forms of `kill/1` end here the same way, because every kill is waited for.
-exhaust(Name) ->
-    excluding(Name, [patch_write, define_down, remove_down, rename_kill, exhaust_send], fun() ->
-        exhaust_class(Name, 10)
-    end).
-
-exhaust_class(Name, 0) ->
-    {exhaust, not_down, Name};
-exhaust_class(Name, Left) ->
-    ok = await_registrar(),
-    Before = registrar_state(),
-    case beamtalk_class_registry:whereis_class(Name) of
-        Pid when is_pid(Pid) ->
-            ok = beamtalk_test_proc:kill_and_wait(Pid),
-            await_class(Name, exhaust, fun() -> is_restarted(Name, Pid, Before) end),
-            exhaust_class(Name, Left - 1);
-        undefined ->
-            case is_down(Name) of
-                true ->
-                    %% The monitor has seen the last 'DOWN' and given up; nothing is queued.
-                    beamtalk_test_wait:sync(beamtalk_class_monitor),
-                    ok;
-                false ->
-                    %% A restart is on its way: wait for it, then kill that process.
-                    await_class(Name, exhaust, fun() ->
-                        is_restarted(Name, undefined, Before)
-                    end),
-                    exhaust_class(Name, Left - 1)
-            end
-    end.
-
-%% Whether another process than `Old` is there, or the class is gone or down.
-%%
-%% BY DESIGN (BT-6711): a class process that dies before a registrar that was killed right
-%% after the row could have it watched is not restarted by the monitor. The class is then a
-%% crashed one that the next look-up restarts, so look it up once the registrar has died.
-is_restarted(Name, Old, Before) ->
-    case beamtalk_class_registry:whereis_class(Name) of
-        Pid when is_pid(Pid), Pid =/= Old ->
-            true;
-        _ ->
-            IsGoneOrDown = gone_or_down(Name),
-            %% The next poll judges what the look-up did.
-            IsGoneOrDown orelse is_steady(Before, registrar_state()) orelse recover_class(Name),
-            IsGoneOrDown
-    end.
-
-%% `ensure_class/1` with the reason: a class that is down answers the restart-limit
-%% error, which is not the answer for a class that is not there (BT-6442). The other
-%% reasons are the ones `update/2` folds into "not found".
-recover(Name) ->
-    shared(Name, fun() ->
-        after_removal(Name, fun() -> asked(fun() -> recover_class(Name) end) end)
-    end).
-
-recover_class(Name) ->
-    case beamtalk_class_registry:recover_class(Name) of
-        {ok, _Pid} -> ok;
-        {error, not_registered} -> not_registered;
-        {error, {restart_limit, Name, _, _}} -> down;
-        {error, {no_module_for_class, Name}} -> not_registered;
-        {error, {module_less_class_removed, Name}} -> not_registered;
-        {error, {class_being_removed, Name}} -> not_registered;
-        {error, {registrar_down, _}} -> registrar_down;
-        Other -> {recover, Other}
-    end.
-
 %% The pull-request form: return once the class is a live (new) process again, or its
 %% row is gone. Nothing here resolves the class, so only the monitor restarts it.
 settle(Name, Old) ->
     await_class(Name, settle, fun() ->
         case beamtalk_class_registry:whereis_class(Name) of
             Pid when is_pid(Pid) -> Pid =/= Old;
-            undefined -> gone_or_down(Name)
+            undefined -> beamtalk_class_metadata:lookup_owner(Name) =:= not_found
         end
     end).
 
-%% A wait for a class's restart (`quiesce/1`, `exhaust_class/2`, `settle/2`). A timeout
+%% A wait for a class's restart (`quiesce/1`, `settle/2`). A timeout
 %% raises `{class_wait_timeout, Where, Name, State}` with what the runtime holds for the class
 %% (`class_state/1`), so the counterexample of a hang classifies it (BT-6489): a class left
-%% dead with restarts left, one down too early, or a monitor that is stuck.
+%% dead with restarts left, or a monitor that is stuck.
 await_class(Name, Where, Pred) ->
     try beamtalk_test_wait:until(Pred) of
         Answer -> Answer
@@ -3941,33 +3399,16 @@ monitor_state(Mon, Name) ->
             }
     end.
 
-%% No process, and no restart coming: the row is gone, or the restart limit is spent, so
-%% the class is down (BT-6442). A restart on its way has not spent its slot yet (`record/1`
-%% runs after the start), so a class that is about to come back is not down.
-gone_or_down(Name) ->
-    beamtalk_class_metadata:lookup_owner(Name) =:= not_found orelse
-        beamtalk_class_restart_limit:check(Name) =/= ok.
-
-%% Down: its row is there, no process holds the name, and the restart limit is spent.
-is_down(Name) ->
-    beamtalk_class_registry:whereis_class(Name) =:= undefined andalso
-        beamtalk_class_metadata:lookup_owner(Name) =/= not_found andalso
-        beamtalk_class_restart_limit:check(Name) =/= ok.
-
 lookup(Name) ->
-    shared(Name, fun() -> ensure_class(Name) end).
+    shared(Name, fun() -> is_class(Name) end).
 
-ensure_class(Name) ->
-    after_removal(Name, fun() ->
-        asked(fun() -> beamtalk_class_registry:ensure_class(Name) end)
-    end).
+is_class(Name) ->
+    asked(fun() -> beamtalk_class_registry:class_exists(Name) end).
 
 %% NOT FIXED, kill-timing (BT-6711): a class that crashes while it is being removed. The
-%% removal's mark refuses the restart, so a look-up answers "no such class" from the mark on,
-%% though a restart that was already running can still bring the class back until the removal
-%% has dropped the row. A send waits for the removal (`ensure_available/1`, BT-6499); a look-up
-%% does not. So a "not there" given while the row is there and its removal runs is asked again
-%% once the removal is over.
+%% removal's mark refuses the restart, so a write answers "no such class" from the mark on, though
+%% the row is there until the removal has dropped it. So that answer is asked again once the
+%% removal is over.
 after_removal(Name, Ask) ->
     Answer = Ask(),
     case
@@ -3988,28 +3429,21 @@ after_removal(Name, Ask) ->
 %% (`static_call_target/4`), else the dynamic send. A hit calls the compiled function
 %% itself, so a stale map shows as an answer the class does not give.
 send(Name, Sel, Via) ->
-    excluding(Name, [exhaust_send], fun() ->
+    shared(Name, fun() ->
         answered(Name, fun() -> send_class(Name, Sel, Via) end)
     end).
 
 send_class(Name, Sel, Via) ->
-    try beamtalk_class_registry:ensure_available(Name) of
-        undefined ->
-            class_not_found;
-        _Pid ->
-            Obj = beamtalk_class_object:new(Name),
-            case Via of
-                dynamic -> send_dynamic(Obj, Sel);
-                static -> send_static(Name, Obj, Sel)
-            end
-    catch
-        error:Raised -> raised_send(Raised)
+    Obj = beamtalk_class_object:new(Name),
+    case Via of
+        dynamic -> send_dynamic(Obj, Sel);
+        static -> send_static(Name, Obj, Sel)
     end.
 
 %% The answer of a send to the class that `Name` stands for, or `moved_on`.
 answered(Name, Send) ->
     Before = stands_for(Name),
-    Answer = unless_killed_twice(Name, fun() -> asked(Send) end),
+    Answer = asked(Send),
     case moved_on(Name, Before, stands_for(Name)) of
         true -> moved_on;
         false -> Answer
@@ -4044,25 +3478,14 @@ send_dynamic(Obj, Sel) ->
 %% answer, so it re-raises.
 raised_send(#{error := #beamtalk_error{kind = does_not_understand}}) ->
     does_not_understand;
-raised_send(#{error := #beamtalk_error{kind = class_not_found, class = unknown}}) ->
-    class_unknown;
-raised_send(#{error := #beamtalk_error{kind = class_not_found} = E}) ->
-    not_found_or_down(E);
+raised_send(#{error := #beamtalk_error{kind = class_not_found}}) ->
+    class_not_found;
 raised_send(#{
     error := #beamtalk_error{
         kind = class_unavailable, details = #{reason := {registrar_down, _}}
     }
 }) ->
     registrar_down;
-%% The class is between its two names, because the registrar that renamed it died. As for
-%% `recover_class/1`, the send is made again once the next registrar has finished the rename
-%% (`asked/1`), and it is wrong with a registrar that nothing happened to.
-raised_send(#{
-    error := #beamtalk_error{
-        kind = class_unavailable, details = #{reason := unregistered_alive}
-    }
-}) ->
-    unregistered_alive;
 raised_send(Other) ->
     erlang:error(Other).
 
@@ -4114,7 +3537,7 @@ patch_class(Name, Sel) ->
 %% to publish the row, which this second writer would then overwrite with the dead
 %% incarnation's; and when the registrar is killed before that, the next one drops the process.
 published_class(Name) ->
-    case ensure_class(Name) of
+    case asked(fun() -> beamtalk_class_registry:ensure_class(Name) end) of
         undefined ->
             undefined;
         Pid ->
@@ -4137,7 +3560,7 @@ can_understand(Name, Sel) ->
     catch
         error:Reason:Stack ->
             case beamtalk_error:extract_beamtalk_error(Reason, 3) of
-                #beamtalk_error{kind = class_not_found} = E -> not_found_or_down(E);
+                #beamtalk_error{kind = class_not_found} -> class_not_found;
                 _ -> erlang:raise(error, Reason, Stack)
             end
     end.
@@ -4155,32 +3578,23 @@ method_at(Name, Sel) ->
         end)
     end).
 
-%% A class that is down raises the restart-limit error, a `class_not_found` that carries it
-%% (BT-6490); a class that is not there raises the plain one.
-not_found_or_down(Error) ->
-    case beamtalk_class_restart_limit:is_limit_error(Error) of
-        true -> down;
-        false -> class_not_found
-    end.
-
 %% The raise `>>` makes for a class that is not there: a `does_not_understand` error.
 %% Anything else is not an answer the model knows, so it re-raises.
 raised_not_found(#{error := #beamtalk_error{kind = does_not_understand}}) -> not_found;
-raised_not_found(#{error := #beamtalk_error{kind = class_not_found} = E}) -> not_found_or_down(E);
+raised_not_found(#{error := #beamtalk_error{kind = class_not_found}}) -> class_not_found;
 raised_not_found(Other) -> erlang:error(Other).
 
 %% Resolve: the class object a caller would hold.
 resolve(Name) ->
     shared(Name, fun() ->
-        case ensure_class(Name) of
-            undefined -> undefined;
-            _Pid -> beamtalk_class_object:new(Name)
+        case is_class(Name) of
+            false -> undefined;
+            true -> beamtalk_class_object:new(Name)
         end
     end).
 
 %% Every reader of a class object reads BY NAME (BT-6432): it resolves the object's name
-%% with `ensure_class/1` and answers for whichever class holds the name now, so a killed
-%% class is recovered and a gone one raises `class_not_found`. None exits `noproc`; an exit
+%% and answers for whichever class holds the name now; a gone one raises `class_not_found`. None exits `noproc`; an exit
 %% fails the case. `allMethods` walks the hierarchy by name too (`all_selectors/2`).
 class_methods(undefined) ->
     unresolved;
@@ -4207,7 +3621,7 @@ class_includes(Obj, Sel) ->
     end).
 
 %% A message sent to a class object from an earlier `resolve` (ADR 0167 §2), by the normal
-%% dispatch path. The locks are those of `send/3`, on the name the object holds.
+%% dispatch path.
 send_held(undefined, _Sel) ->
     unresolved;
 send_held(Obj, Sel) ->
@@ -4221,7 +3635,7 @@ construct_held(Obj) ->
 
 to_held(Obj, Send) ->
     Name = beamtalk_class_object:name(Obj),
-    excluding(Name, [exhaust_send], fun() ->
+    shared(Name, fun() ->
         answered(Name, Send)
     end).
 
@@ -4239,7 +3653,7 @@ await_crash_removal({_, Held}) ->
         case beamtalk_class_registry:current_name(Held) of
             {ok, Now} when Now =/= Held ->
                 IsCrashed = beamtalk_class_registry:is_gone_without_module(Now) =/= false,
-                IsCrashed andalso ensure_class(Now),
+                IsCrashed andalso beamtalk_class_registry:ensure_class(Now),
                 not IsCrashed;
             _ ->
                 true
@@ -4252,7 +3666,7 @@ held_read_once(Read) ->
     catch
         error:Reason:Stack ->
             case beamtalk_error:extract_beamtalk_error(Reason, 3) of
-                #beamtalk_error{kind = class_not_found} = E -> not_found_or_down(E);
+                #beamtalk_error{kind = class_not_found} -> class_not_found;
                 _ -> erlang:raise(error, Reason, Stack)
             end
     end.
@@ -4264,13 +3678,12 @@ held_read_once(Read) ->
 %% Reads of the class's row, as every reader makes them, with nothing resolved or restarted.
 %% The definition of a pool class says the same thing in several columns (`info/2`), so a row
 %% that mixes two definitions disagrees with itself: `torn`.
-%% `exhaust` kills several times, and its first restart already drops the doc of a definition.
 %%
 %% BY DESIGN (BT-6544): a rename writes the new row before it drops the old one, so for a moment
 %% both names have a row, and two reads could see the class under the new name and then under the
 %% old one. A row read while a rename runs is checked for being whole, and read again after it.
 row(Name) ->
-    excluding(Name, [exhaust_send], fun() -> read_row(Name, 100) end).
+    shared(Name, fun() -> read_row(Name, 100) end).
 
 read_row(Name, Left) when Left > 0 ->
     Row = read_whole(Name, ?ROW_READS),
@@ -4343,22 +3756,12 @@ set_doc(Name) ->
 %% A constructor sent to the class by the normal dispatch path. It runs in the class's
 %% constructor owner and makes a table there: `{made, Table, Key}`.
 construct(Name) ->
-    excluding(Name, [exhaust_send], fun() ->
+    shared(Name, fun() ->
         answered(Name, fun() -> construct_once(Name) end)
     end).
 
 construct_once(Name) ->
-    try
-        case beamtalk_class_registry:ensure_available(Name) of
-            undefined ->
-                class_not_found;
-            _Pid ->
-                send_constructor(beamtalk_class_object:new(Name))
-        end
-    catch
-        error:Raised ->
-            raised_send(Raised)
-    end.
+    send_constructor(beamtalk_class_object:new(Name)).
 
 send_constructor(Obj) ->
     try

@@ -1152,7 +1152,7 @@ fn actor_enumeration_ops(core: &Core) {
         gaps,
         &[
             "call 'lists':'foldl'(",
-            "{'nil', call 'erlang':'element'(2, _EnumFold@",
+            "{'nil', ( call 'erlang':'element'(2, _EnumFold@",
         ],
         "a local-mutating `do:separatedBy:` folds and re-projects the fold result",
     );

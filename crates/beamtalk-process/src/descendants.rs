@@ -76,6 +76,20 @@ pub fn kill_and_reap(reap_within: Duration) {
     let _ = reap_within;
 }
 
+/// The running process `root` and all its descendants; empty when it has ended.
+#[cfg(unix)]
+#[must_use]
+pub fn process_tree(root: u32) -> BTreeSet<u32> {
+    unix::process_table().map_or_else(BTreeSet::new, |table| unix::tree_in(root, &table))
+}
+
+/// `SIGKILL` the process `root` and all its descendants, frozen first like in
+/// [`kill_and_reap`]. Reaps nothing: `root` need not be this process's child.
+#[cfg(unix)]
+pub fn kill_tree(root: u32) {
+    unix::kill_tree(root);
+}
+
 /// Whether the process inherited `signal` as ignored (`SIG_IGN`), as under
 /// `nohup` (SIGHUP) or a parent that keeps Ctrl-C from reaching it
 /// (SIGINT). A binary that installs its own handler to clean up on a
@@ -150,7 +164,7 @@ mod unix {
     pub(super) fn kill_and_reap(within: Duration) {
         let deadline = Instant::now() + within;
         loop {
-            let tree = freeze_tree();
+            let tree = freeze(descendants_of_self);
             if tree.is_empty() {
                 return;
             }
@@ -167,21 +181,39 @@ mod unix {
         }
     }
 
-    /// `SIGSTOP` every descendant, walking the tree again until a walk finds
+    fn descendants_of_self(table: &[(u32, u32)]) -> BTreeSet<u32> {
+        descendants_of(std::process::id(), table)
+    }
+
+    /// `root`, if it is in the table, and its descendants.
+    pub(super) fn tree_in(root: u32, table: &[(u32, u32)]) -> BTreeSet<u32> {
+        let mut tree = descendants_of(root, table);
+        if table.iter().any(|&(pid, _)| pid == root) {
+            tree.insert(root);
+        }
+        tree
+    }
+
+    pub(super) fn kill_tree(root: u32) {
+        for pid in freeze(|table| tree_in(root, table)) {
+            signal(pid, libc::SIGKILL);
+        }
+    }
+
+    /// `SIGSTOP` every process of the tree `find` picks from the table, walking the tree again until a walk finds
     /// no new one (a stopped process cannot spawn), and return them all.
     ///
     /// The pids come from a snapshot, so one may have exited and been
     /// reused by an unrelated process before it was stopped. Each walk
     /// therefore also checks what it stopped earlier: a stopped descendant
-    /// cannot exit or be reparented (its parent is stopped too, or is us),
+    /// cannot exit or be reparented (its parent is stopped too, or not in the tree),
     /// so one no longer in the tree was not ours, and is resumed and
     /// dropped. Only pids a later walk confirmed are returned for killing.
-    fn freeze_tree() -> BTreeSet<u32> {
-        let me = std::process::id();
+    fn freeze(find: impl Fn(&[(u32, u32)]) -> BTreeSet<u32>) -> BTreeSet<u32> {
         let mut frozen = BTreeSet::new();
         for walk in 0..=MAX_WALKS {
             let Some(table) = process_table() else { break };
-            let tree = descendants_of(me, &table);
+            let tree = find(&table);
             frozen.retain(|pid| {
                 let ours = tree.contains(pid);
                 if !ours {
@@ -237,7 +269,7 @@ mod unix {
     }
 
     #[cfg(target_os = "linux")]
-    fn process_table() -> Option<Vec<(u32, u32)>> {
+    pub(super) fn process_table() -> Option<Vec<(u32, u32)>> {
         let entries = std::fs::read_dir("/proc").ok()?;
         Some(
             entries
@@ -253,7 +285,7 @@ mod unix {
     }
 
     #[cfg(not(target_os = "linux"))]
-    fn process_table() -> Option<Vec<(u32, u32)>> {
+    pub(super) fn process_table() -> Option<Vec<(u32, u32)>> {
         ps_table().map(|(table, _)| table)
     }
 

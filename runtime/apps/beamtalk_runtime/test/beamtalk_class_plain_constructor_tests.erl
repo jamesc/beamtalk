@@ -59,7 +59,7 @@ runtime_fun_flips_verdict() ->
         %% Same object, slow path: still one `new/0` call, no throwaway instance.
         ?assertEqual(1, new_calls(fun() -> self_new([]) end)),
         ?assertMatch(#{a := 1}, self_new([])),
-        removed = beamtalk_object_class:remove_class_method(Pid, new),
+        removed = beamtalk_object_class:remove_class_method(?CLASS, new),
         ?assertEqual({plain, ?CLASS}, beamtalk_class_instantiation:plain_constructor(?CLASS)),
         ?assertEqual(1, new_calls(fun() -> self_new([]) end))
     end).

@@ -151,9 +151,9 @@ superclass_level(ClassName) ->
         none ->
             none;
         SuperName ->
-            case beamtalk_class_registry:ensure_class(SuperName) of
-                undefined -> none;
-                _Registered -> SuperName
+            case beamtalk_class_registry:class_exists(SuperName) of
+                false -> none;
+                true -> SuperName
             end
     end.
 

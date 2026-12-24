@@ -20,10 +20,11 @@ use crate::ast::{
     MessageSelector, MethodDefinition, Module, Pattern,
 };
 use crate::ast_walker::cascade_shared_receiver;
+use crate::semantic_analysis::ClassHierarchy;
 use crate::semantic_analysis::scope::{BindingKind, Scope};
 use crate::source_analysis::{Diagnostic, DiagnosticCategory, Span};
 use ecow::EcoString;
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 /// Where a `super` occurrence sits (BT-4258, [`NameResolver::resolve_super`]).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -89,6 +90,9 @@ pub struct NameResolver {
     /// What each variable name resolves to, when [`resolve_variable_names`]
     /// asks for it; `None` in an ordinary diagnostics run.
     occurrences: Option<Vec<NameOccurrence>>,
+    /// `(class, selector)` to protocol, for the instance methods that are
+    /// flattened provisions; see [`Self::attribute_provisions`].
+    provisions: HashMap<(EcoString, EcoString), EcoString>,
 }
 
 impl NameResolver {
@@ -101,6 +105,7 @@ impl NameResolver {
             builder_class_method_depth: 0,
             hidden_module_names: HashSet::new(),
             occurrences: None,
+            provisions: HashMap::new(),
         }
     }
 
@@ -222,6 +227,13 @@ impl NameResolver {
         // and REPL known vars, which would produce false positives.
     }
 
+    /// Records which of `module`'s methods are provisions flattened in from a
+    /// protocol (ADR 0127), so what is found in one is attributed to it: its
+    /// spans lie in the protocol's file.
+    pub fn attribute_provisions(&mut self, hierarchy: &ClassHierarchy, module: &Module) {
+        self.provisions = super::provided_methods(hierarchy, module);
+    }
+
     /// Pre-defines known variables (for REPL context).
     ///
     /// Variables passed in `known_vars` are treated as already defined,
@@ -252,7 +264,14 @@ impl NameResolver {
 
         // Resolve instance methods
         for method in &class.methods {
+            let diagnostics_before = self.diagnostics.len();
             self.resolve_method(method);
+            let key = (class.name.name.clone(), method.selector.name());
+            if let Some(protocol) = self.provisions.get(&key) {
+                for diagnostic in &mut self.diagnostics[diagnostics_before..] {
+                    diagnostic.set_provision_origin(protocol.clone(), key.0.clone());
+                }
+            }
         }
 
         // Resolve class methods

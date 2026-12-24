@@ -48,9 +48,9 @@ pub(crate) fn try_method_expr(class: &str, selector: &str, body: &str, side: Met
     )
 }
 
-/// Add the `ChangeLog` warnings an operation reply carries to `text`. A change
-/// whose entry could not be recorded is live but `flush` will not write it, so
-/// say so rather than reporting a clean save.
+/// Add the warnings an operation reply carries to `text`: the compiler's of the
+/// saved code, and a change whose entry could not be recorded, which is live but
+/// `flush` will not write it. Say so rather than reporting a clean save.
 fn append_changelog_warnings(text: &mut String, value: Option<&serde_json::Value>) {
     for warning in beamtalk_repl_protocol::changelog_warnings(value) {
         text.push_str("\nWarning: ");

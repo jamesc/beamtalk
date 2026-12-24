@@ -16,7 +16,7 @@ use crate::cli_common::{self, manifest, write_files};
 
 use predicates::prelude::PredicateBooleanExt as _;
 use predicates::str::contains;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::process::Output;
 
 /// `dir` as a git repository with one commit; returns its `file://` URL.
@@ -34,19 +34,6 @@ fn build_command(project: &Path) -> assert_cmd::Command {
     cmd
 }
 
-/// The `bin` directory of the Erlang/OTP on `PATH`, which holds Erlang's own
-/// programs only (`PATH` may reach them through a directory that also holds
-/// `beamtalk`, or through a version manager's shims).
-pub(crate) fn erlang_bin() -> PathBuf {
-    let output = std::process::Command::new("erl")
-        .args(["-noshell", "-eval"])
-        .arg("io:put_chars(code:root_dir()), halt().")
-        .output()
-        .expect("run erl");
-    assert!(output.status.success(), "erl failed: {output:?}");
-    Path::new(String::from_utf8_lossy(&output.stdout).trim()).join("bin")
-}
-
 /// Copy `project`'s escript to an empty directory and run it there with only
 /// Erlang and the system's own programs on `PATH`, and no variable that leads
 /// to a Beamtalk install.
@@ -59,7 +46,10 @@ pub(crate) fn run_escript(project: &Path, args: &[&str]) -> Output {
         .args(args)
         .current_dir(away.path())
         .env_clear()
-        .env("PATH", format!("{}:/usr/bin:/bin", erlang_bin().display()))
+        .env(
+            "PATH",
+            format!("{}:/usr/bin:/bin", cli_common::erlang_bin().display()),
+        )
         .env("HOME", away.path())
         .output()
         .expect("run the escript")
@@ -425,6 +415,59 @@ fn escript_build_warns_about_priv_data_files_bt_6911() {
         .stderr(contains("  certs:\n    priv/cacerts.pem\n"))
         .stderr(contains("  app:\n    priv/own.txt\n"));
     assert_prints(&run_escript(&app, &[]), "3\n");
+}
+
+/// BT-6927: `beamtalk-exec` is not in the archive. The build names the places that
+/// need it, in the project and in a dependency, and the program says what is missing.
+/// `OS run:` works without it and is not named.
+#[test]
+fn escript_that_starts_programs_says_what_it_needs_bt_6927() {
+    let root = tempfile::tempdir().expect("tempdir");
+    write_files(
+        root.path(),
+        &[
+            ("lib/beamtalk.toml", &manifest("runner", "")),
+            (
+                "lib/src/Runner.bt",
+                "Object subclass: Runner\n\n  class go =>\n    \
+                 Subprocess open: \"echo\" args: #(\"x\")\n",
+            ),
+            (
+                "app/beamtalk.toml",
+                &manifest("app", "[dependencies]\nrunner = { path = \"../lib\" }\n"),
+            ),
+            (
+                "app/src/Sink.bt",
+                "Actor subclass: Sink\n\n  stdoutLine: _line => nil\n",
+            ),
+            (
+                "app/src/Cli.bt",
+                "Object subclass: Cli\n\n  class main: _args :: List(String) -> Nil =>\n    \
+                 Console printLine: (OS run: \"echo shell\")\n    \
+                 Console printLine: Runner go printString\n    \
+                 opened := ReactiveSubprocess open: \"echo\" args: #(\"x\") notify: Sink spawn\n    \
+                 Console printLine: opened printString\n",
+            ),
+        ],
+    );
+    let app = root.path().join("app");
+
+    build_command(&app)
+        .assert()
+        .success()
+        .stderr(contains("not in the escript"))
+        .stderr(contains("`OS run:` works in an escript"))
+        .stderr(contains(
+            "  app:\n    src/Cli.bt:6\n  runner:\n    src/Runner.bt:4\n",
+        ));
+
+    let output = run_escript(&app, &[]);
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(stdout.starts_with("shell\n"), "{stdout}{stderr}");
+    let refused = stdout.matches("needs Beamtalk on this machine").count();
+    assert_eq!(refused, 2, "{stdout}{stderr}");
+    assert_eq!(stderr, "", "no crash report");
 }
 
 /// Accept one HTTP request on a free loopback port and answer it with `body`.

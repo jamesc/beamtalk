@@ -1110,7 +1110,7 @@ impl ThreadingPlan {
                 "let ",
                 leaf::var(core_var),
                 " = ",
-                form::element(idx, leaf::var(final_acc_var.to_string())),
+                form::slot(idx, leaf::var(final_acc_var.to_string())),
                 " in ",
             ]);
         }

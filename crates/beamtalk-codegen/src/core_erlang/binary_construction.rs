@@ -37,7 +37,7 @@
 
 use super::binary_segments::{
     SegmentDirection, expand_utf_string_literals, float_segment_value, folded_float_bytes,
-    segment_spec_tail,
+    segment_spec_tail, string_segment_bytes,
 };
 use super::{CodeGenError, CoreErlangGenerator, Result};
 use beamtalk_cerl_doc::Document;
@@ -53,6 +53,11 @@ enum SegmentValue<'a> {
     Literal(&'a Literal),
     /// An operand, already bound to this Core variable.
     Var(String),
+}
+
+/// The bytes of a string-literal segment of [`leaf::LARGE_TEXT_BYTES`] or more.
+fn large_string_bytes(seg: &BinarySegment<Expression>) -> Option<Vec<u8>> {
+    string_segment_bytes(seg).filter(|bytes| bytes.len() >= leaf::LARGE_TEXT_BYTES)
 }
 
 /// Whether a segment value is a raw BEAM bitstring by its syntax alone, so a
@@ -99,11 +104,17 @@ impl CoreErlangGenerator {
             .iter()
             .enumerate()
             .flat_map(|(index, seg)| {
-                expand_utf_string_literals(std::slice::from_ref(seg), |c, span| {
-                    Expression::Literal(Literal::Character(c), span)
-                })
-                .into_iter()
-                .map(move |expanded| (index + 1, expanded))
+                // A large string literal is spliced whole, below.
+                let expanded = if large_string_bytes(seg).is_some() {
+                    vec![seg.clone()]
+                } else {
+                    expand_utf_string_literals(std::slice::from_ref(seg), |c, span| {
+                        Expression::Literal(Literal::Character(c), span)
+                    })
+                };
+                expanded
+                    .into_iter()
+                    .map(move |expanded| (index + 1, expanded))
             })
             .collect();
 
@@ -133,6 +144,14 @@ impl CoreErlangGenerator {
         let mut bindings: Vec<Document<'static>> = Vec::new();
         let mut parts: Vec<Document<'static>> = Vec::new();
         for (source_segment, seg) in &segments {
+            // BT-6895: one Core Erlang string, not a segment per byte. Its bytes
+            // are constant, so it cannot fail and carries no segment number.
+            if let Some(bytes) = large_string_bytes(seg) {
+                let var =
+                    self.bind_construction_operand(leaf::embedded_bytes(&bytes), &mut bindings);
+                parts.push(leaf::binary_var_segment(var));
+                continue;
+            }
             let value = if let Some((lit, _)) = seg.value.binary_literal() {
                 SegmentValue::Literal(lit)
             } else {
@@ -192,8 +211,8 @@ impl CoreErlangGenerator {
     }
 
     /// One construction segment's Core segments: usually one, none for an
-    /// empty string literal, and one per byte for a string literal or a
-    /// folded float.
+    /// empty string literal, and one per byte for a string literal (a large one
+    /// is spliced by the caller) or a folded float.
     ///
     /// A segment that can fail at run time — every `#<Value>(...)` segment,
     /// literal or not, as `erlc` annotates them — carries its 1-based source

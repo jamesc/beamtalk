@@ -48,7 +48,7 @@ beamtalk generate native MyActor # Generate skeleton gen_server from a native: A
 
 For full details on `beamtalk.toml`, dependencies, lockfiles, qualified names, and collision detection, see the [Package Management](beamtalk-packages.md) guide.
 
-**`beamtalk build --escript`** packs the project, all of its dependencies (path, git, registry and native, transitive ones included) and the Beamtalk runtime into one executable file. The machine that runs it needs Erlang/OTP, not Beamtalk. Files in a package's `priv/` cannot be used from inside it: a native library (`.so`, `.dll`, `.dylib`) fails the build, and any other file is a warning that names the package and the file. A link in `priv/` to a directory outside its package fails the build too. Use `beamtalk release` for a program that needs them.
+**`beamtalk build --escript`** packs the project, all of its dependencies (path, git, registry and native, transitive ones included) and the Beamtalk runtime into one executable file. The machine that runs it needs Erlang/OTP, not Beamtalk. Files in a package's `priv/` cannot be used from inside it: a native library (`.so`, `.dll`, `.dylib`) fails the build, and any other file is a warning that names the package and the file. A link in `priv/` to a directory outside its package fails the build too. Use `beamtalk release` for a program that needs them. `Subprocess` and `ReactiveSubprocess` start programs through the helper `beamtalk-exec`, which is not in the file: they need Beamtalk on the `PATH` of the machine that runs it, and answer an error `Result` that says so without it. The build warns and names each place that uses them, in the project and in its dependencies. Use `OS run:` in an escript: it needs no helper, but does less. It runs one shell command line and waits for its end (30 seconds, or the `timeout:` given), answers what the command wrote to standard output (UTF-8 text, at most 10 MB), and reports no exit status. It cannot write to the command's input, read its output line by line, or set its environment or directory, and text you do not control must not go into the command line.
 
 ### Project Types
 
@@ -182,7 +182,9 @@ When walking a directory, `beamtalk lint` — like `fmt` and MCP lint — skips 
 
 A `.beamtalk-lint-exempt` file in the linted directory lists subdirectory names (one per line, `#` comments) whose diagnostics are suppressed: they are not printed, not counted, and do not affect the exit code. The exempted directories still feed cross-file context — resolution and type information — so they do not create false positives in the files that are reported. This is CLI-only; MCP `lint` does not read the file.
 
-`beamtalk lint` also loads FFI type signatures from the build cache (`_build/type_cache/`) so that lint and build agree on Erlang FFI return types. Cache entries are validated against live `.beam` file mtimes and against the producing compiler's Erlang→Beamtalk type-mapping stamp (BT-2852) — if the underlying module has been recompiled since the cache was written, or the entry was written by a `beamtalk` build with different type-mapping logic, the stale entry is skipped and lint falls back to untyped-FFI inference. If the project has never been built, lint proceeds without a cache (matching its pre-cache behaviour).
+`beamtalk lint` types calls to Erlang functions from the `-spec`s of the installed Erlang/OTP, the package's own Erlang modules and its dependencies, as `beamtalk build` does, and needs no build first. What it reads is cached in `_build/type_cache/`, checked against the `.beam` files.
+
+If some of these types cannot be read, for example because `erl` does not start, `beamtalk lint`, `beamtalk type-coverage` and MCP `lint` stop with an error that gives the reason: without the types they would report correct calls and miss wrong ones. `beamtalk build`, `check` and `test` print the same text as a warning and go on, and the language server shows it as a message.
 
 ### `long-line` lint (BT-6344)
 
@@ -397,6 +399,7 @@ The compiler server is also notified of the change so its class cache stays curr
 The Beamtalk compiler (`beamtalk-core`, written in Rust) runs as an OTP Port managed by `beamtalk_compiler_server` — a supervised gen_server inside the BEAM node ([ADR 0022](ADR/0022-embedded-compiler-via-otp-port.md)). This replaces the older separate-daemon architecture and provides:
 
 - **Supervised lifecycle** — The compiler port is restarted automatically on crash. No orphaned socket files or manual recovery.
+- **A workspace needs its compiler to start** — If the compiler can't be started, `beamtalk repl`, `beamtalk run .` and the MCP server end with the reason and the path of the program. A running workspace is never stopped for it. A program (`beamtalk run Class selector`, a release) runs without a compiler and logs why.
 - **Cross-platform** — OTP Ports work on all platforms (Linux, macOS, Windows). No Unix-specific IPC.
 - **Stateless port** — The Rust compiler binary is a pure function: source code + metadata in, Core Erlang out. All session state (class cache, known variables) lives in the Erlang gen_server and is injected per request via ETF (Erlang Term Format) over length-prefixed frames.
 
@@ -622,7 +625,7 @@ Actor(Counter, 0.497.0)
 
 `Workspace load:` takes a single file; passing a directory raises `Failed to read file: eisdir`. To load several files, use `:sync` (the whole project) or one `Workspace load:` per file. Loading a directory is deliberately not provided (BT-5113): `:sync` is the multi-file path and understands `beamtalk.toml`, source roots and incremental reuse, which a bare directory walk would not.
 
-**`:sync`** loads (or reloads) the entire project defined by `beamtalk.toml` in the current directory. It is incremental — unchanged files are skipped:
+**`:sync`** loads (or reloads) the entire project defined by `beamtalk.toml` in the current directory. It is incremental: unchanged files are skipped, except that a class is compiled again when a protocol it `uses:` changed:
 
 <!-- btskip: REPL transcript: lines begin with `> `, so it is not evaluable source -->
 ```beamtalk
@@ -856,8 +859,10 @@ Flushed 1 change(s) across 1 file(s)
 #{}
 ```
 
-If `flush` detects an external edit on a target file the offending entries stay
-pending and surface under the result's `#conflicts` field. Recover with
+If `flush` detects an external edit on a target file, nothing is written; the
+entries stay pending and the result's `conflicts` name the file. When a target
+file is gone, its entries stay pending too, but as a rule the other files are
+written, and `:flush` begins with "Partial flush". Recover with
 `Workspace changes revert: anEntry` (undo one change, e.g. by re-installing a
 method's prior body), `Workspace changes revertAll: entries` (undo several in one
 step; it leaves alone what someone else edited since), `Workspace changes clear` (drop the pending ChangeLog
@@ -1364,7 +1369,7 @@ Path arguments of `lint`, `diagnostic_summary`, `load_file`, `load_project`, `te
 | `list_actors` | List live actors (PID and class) |
 | `supervision_tree` | Snapshot the live supervision tree (`scope`: `default` or `system`) |
 | `nodes` | List connected BEAM nodes with their shape-skew counts |
-| `save_method` | Durable live patch (ADR 0082): wraps `aClass compile: #sel source: body`; logs a durable ChangeEntry. Optional `side` (`instance`, the default, or `class`) installs a class-side method (BT-5165) |
+| `save_method` | Durable live patch (ADR 0082): wraps `aClass compile: #sel source: body`; logs a durable ChangeEntry. Optional `side` (`instance`, the default, or `class`) installs a class-side method (BT-5165). For a keyword or binary selector the body must be the whole method, header included, because only the header names the parameters (BT-6902) |
 | `try_method` | Ephemeral spike (ADR 0082): wraps `aClass tryCompile: #sel source: body` (`aClass class tryCompile: ...` with `side` `class`, BT-5165); logs an ephemeral ChangeEntry (not flushable — pruned on workspace restart or via `Workspace changes clear`) |
 | `save_class` | Create a new class file (ADR 0082): sends the `save-class` op (`Workspace newClass: source at: path` semantics); logs a `kind: #'new-class'` ChangeEntry (flush writes the file to disk) |
 | `remove_method` | Remove a method from a class (ADR 0112): wraps `Behaviour>>removeSelector:` with optional `if_absent` fallback |

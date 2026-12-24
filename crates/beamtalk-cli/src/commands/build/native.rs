@@ -815,7 +815,7 @@ fn native_git_fetch_hint(allowed: &str) -> String {
 /// otherwise keep landing on the version it cached at the previous build.
 /// Best effort: with no network rebar3 still compiles from its cache.
 fn refresh_package_index(mut cmd: std::process::Command) {
-    match cmd.output() {
+    match beamtalk_process::tether::output(&mut cmd) {
         Ok(out) if out.status.success() => debug!("Refreshed rebar3 package index"),
         Ok(out) => debug!(
             status = %out.status,
@@ -833,12 +833,14 @@ fn fetch_native_deps(
     rebar3: &Path,
     git_protocols: &str,
 ) -> Result<()> {
-    let fetched = cmd.output().into_diagnostic().wrap_err_with(|| {
-        format!(
-            "Failed to run rebar3 get-deps (tried '{}').\nIs Erlang/OTP installed?",
-            rebar3.display()
-        )
-    })?;
+    let fetched = beamtalk_process::tether::output(&mut cmd)
+        .into_diagnostic()
+        .wrap_err_with(|| {
+            format!(
+                "Failed to run rebar3 get-deps (tried '{}').\nIs Erlang/OTP installed?",
+                rebar3.display()
+            )
+        })?;
     if !fetched.status.success() {
         let combined = format!(
             "{}{}",
@@ -1437,12 +1439,14 @@ fn run_rebar3_compile(
         &native_apps(layout, locked),
     )?;
 
-    let output = cmd.output().into_diagnostic().wrap_err_with(|| {
-        format!(
-            "Failed to run rebar3 compile (tried '{}').\nIs Erlang/OTP installed?",
-            rebar3.display()
-        )
-    })?;
+    let output = beamtalk_process::tether::output(&mut cmd)
+        .into_diagnostic()
+        .wrap_err_with(|| {
+            format!(
+                "Failed to run rebar3 compile (tried '{}').\nIs Erlang/OTP installed?",
+                rebar3.display()
+            )
+        })?;
 
     if !output.status.success() {
         let stderr = String::from_utf8_lossy(&output.stderr);
