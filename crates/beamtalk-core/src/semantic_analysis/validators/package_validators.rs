@@ -7,11 +7,13 @@
 //!
 //! Validates that package qualifiers in `ClassReference` nodes and
 //! `StandaloneMethodDefinition` targets, `uses: pkg@Proto` lines and the
-//! bodies of a protocol's provided methods name a known package: a declared
-//! dependency, the current package or the stdlib.
+//! bodies of a protocol's provided methods name a known package (a declared
+//! dependency, the current package or the stdlib), and that a qualified class
+//! name is not that of another package's class (BT-7121).
 
 use crate::ast::{Expression, Identifier, Module};
 use crate::ast_walker::walk_expression;
+use crate::semantic_analysis::ClassHierarchy;
 use crate::semantic_analysis::trait_expansion::missing_protocol_diagnostic;
 use crate::source_analysis::Diagnostic;
 use std::collections::HashSet;
@@ -26,6 +28,58 @@ fn unknown_package_diagnostic(pkg: &Identifier, message: String) -> Diagnostic {
     ))
 }
 
+/// What a package qualifier is checked against.
+struct Qualifiers<'a> {
+    known_packages: &'a HashSet<String>,
+    hierarchy: &'a ClassHierarchy,
+}
+
+impl Qualifiers<'_> {
+    /// The error for the class name `pkg@name`, if it has one: nobody declared
+    /// `pkg`, or the class called `name` belongs to another package. A running
+    /// system has one class per name, so `json@Ctr` can then never name a class.
+    /// `reference` is what the name is called in the first message.
+    ///
+    /// A class whose package is unknown (loaded at the prompt or from a file
+    /// outside a package), or that several packages declare, is left to the
+    /// run-time check. A name no class has is `check_unresolved_classes`'s.
+    fn class_name_error(
+        &self,
+        pkg: &Identifier,
+        name: &Identifier,
+        reference: &str,
+    ) -> Option<Diagnostic> {
+        let qualified = format!("{}@{}", pkg.name, name.name);
+        if !self.known_packages.contains(pkg.name.as_str()) {
+            return Some(unknown_package_diagnostic(
+                pkg,
+                format!(
+                    "Unknown package '{}' in {reference} '{qualified}'",
+                    pkg.name
+                ),
+            ));
+        }
+        if !self
+            .hierarchy
+            .qualified_ref_names_other_class(&name.name, Some(&pkg.name))
+            || self.hierarchy.is_shadowed_class(&name.name)
+        {
+            return None;
+        }
+        let owner = self.hierarchy.get_class(&name.name)?.package.as_deref()?;
+        Some(
+            Diagnostic::error(
+                format!("Class '{qualified}' not found"),
+                pkg.span.merge(name.span),
+            )
+            .with_hint(format!(
+                "The class {0} is from package '{owner}', not '{1}'. Write {0} or {owner}@{0} for it",
+                name.name, pkg.name
+            )),
+        )
+    }
+}
+
 /// Validates all package qualifiers in the module against known dependencies.
 ///
 /// `module` must be the module as written, not its flattened form: a
@@ -34,7 +88,8 @@ fn unknown_package_diagnostic(pkg: &Identifier, message: String) -> Diagnostic {
 /// the wrong file).
 ///
 /// Emits an error for each package qualifier that doesn't match a known
-/// package. Build the `known_packages` set with
+/// package, and for each qualified name of a class that `hierarchy` knows to
+/// be another package's (BT-7121). Build the `known_packages` set with
 /// [`known_qualifier_packages`](crate::semantic_analysis::known_qualifier_packages):
 /// the `[dependencies]` of `beamtalk.toml`, the package itself and the stdlib.
 ///
@@ -45,30 +100,30 @@ fn unknown_package_diagnostic(pkg: &Identifier, message: String) -> Diagnostic {
 pub fn check_package_qualifiers(
     module: &Module,
     known_packages: &HashSet<String>,
+    hierarchy: &ClassHierarchy,
     diagnostics: &mut Vec<Diagnostic>,
 ) {
     if known_packages.is_empty() {
         return;
     }
+    let qualifiers = &Qualifiers {
+        known_packages,
+        hierarchy,
+    };
 
     // Check class references in top-level expressions
     for stmt in &module.expressions {
-        check_expression_packages(&stmt.expression, known_packages, diagnostics);
+        check_expression_packages(&stmt.expression, qualifiers, diagnostics);
     }
 
     // Check class references within class definitions
     for class in &module.classes {
         // Check superclass if it has a package qualifier
-        if let Some(ref pkg) = class.superclass_package
-            && !known_packages.contains(pkg.name.as_str())
-        {
-            let superclass_name = class.superclass.as_ref().map_or("?", |s| s.name.as_str());
-            diagnostics.push(unknown_package_diagnostic(
+        if let (Some(pkg), Some(superclass)) = (&class.superclass_package, &class.superclass) {
+            diagnostics.extend(qualifiers.class_name_error(
                 pkg,
-                format!(
-                    "Unknown package '{}' in superclass reference '{}@{}'",
-                    pkg.name, pkg.name, superclass_name
-                ),
+                superclass,
+                "superclass reference",
             ));
         }
 
@@ -98,20 +153,20 @@ pub fn check_package_qualifiers(
         // Check expressions in method bodies
         for method in &class.methods {
             for stmt in &method.body {
-                check_expression_packages(&stmt.expression, known_packages, diagnostics);
+                check_expression_packages(&stmt.expression, qualifiers, diagnostics);
             }
         }
 
         for method in &class.class_methods {
             for stmt in &method.body {
-                check_expression_packages(&stmt.expression, known_packages, diagnostics);
+                check_expression_packages(&stmt.expression, qualifiers, diagnostics);
             }
         }
 
         // Check state variable default values
         for state in &class.state {
             if let Some(ref default) = state.default_value {
-                check_expression_packages(default, known_packages, diagnostics);
+                check_expression_packages(default, qualifiers, diagnostics);
             }
         }
     }
@@ -123,7 +178,7 @@ pub fn check_package_qualifiers(
     for protocol in &module.protocols {
         for method in &protocol.provided_methods {
             for stmt in &method.body {
-                check_expression_packages(&stmt.expression, known_packages, diagnostics);
+                check_expression_packages(&stmt.expression, qualifiers, diagnostics);
             }
         }
     }
@@ -131,7 +186,7 @@ pub fn check_package_qualifiers(
     // Check standalone method definitions
     for method_def in &module.method_definitions {
         for stmt in &method_def.method.body {
-            check_expression_packages(&stmt.expression, known_packages, diagnostics);
+            check_expression_packages(&stmt.expression, qualifiers, diagnostics);
         }
     }
 }
@@ -140,26 +195,17 @@ pub fn check_package_qualifiers(
 /// references (walked with the shared [`walk_expression`]).
 fn check_expression_packages(
     expr: &Expression,
-    known_packages: &HashSet<String>,
+    qualifiers: &Qualifiers<'_>,
     diagnostics: &mut Vec<Diagnostic>,
 ) {
     walk_expression(expr, &mut |e| {
-        let Expression::ClassReference {
+        if let Expression::ClassReference {
             name,
             package: Some(pkg),
             ..
         } = e
-        else {
-            return;
-        };
-        if !known_packages.contains(pkg.name.as_str()) {
-            diagnostics.push(unknown_package_diagnostic(
-                pkg,
-                format!(
-                    "Unknown package '{}' in qualified reference '{}@{}'",
-                    pkg.name, pkg.name, name.name
-                ),
-            ));
+        {
+            diagnostics.extend(qualifiers.class_name_error(pkg, name, "qualified reference"));
         }
     });
 }
@@ -167,6 +213,7 @@ fn check_expression_packages(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::semantic_analysis::class_hierarchy::ClassInfo;
     use crate::source_analysis::Severity;
     use crate::test_helpers::test_support::parse_bt;
 
@@ -290,7 +337,12 @@ mod tests {
             let module = parse_bt(src);
             let known: HashSet<String> = known_packages.iter().map(ToString::to_string).collect();
             let mut diags = Vec::new();
-            check_package_qualifiers(&module, &known, &mut diags);
+            check_package_qualifiers(
+                &module,
+                &known,
+                &ClassHierarchy::with_builtins(),
+                &mut diags,
+            );
             let errors: Vec<_> = diags
                 .iter()
                 .filter(|d| d.severity == Severity::Error)
@@ -321,13 +373,100 @@ mod tests {
         }
     }
 
+    /// `(class, message)` for every error on `src`, in a package `app` that
+    /// depends on `json`. `Ctr` is `app`'s, `Parser` is `json`'s and the package
+    /// of `Loose` is unknown.
+    fn class_name_errors(src: &str) -> Vec<String> {
+        let mut hierarchy = ClassHierarchy::with_builtins();
+        let class = |name: &str, package: Option<&str>| ClassInfo {
+            package: package.map(Into::into),
+            ..ClassInfo::test(name, Some("Object"))
+        };
+        hierarchy.add_from_beam_meta(vec![
+            class("Ctr", Some("app")),
+            class("Parser", Some("json")),
+            class("Loose", None),
+        ]);
+        let known = crate::semantic_analysis::known_qualifier_packages(Some("app"), ["json"]);
+        let mut diags = Vec::new();
+        check_package_qualifiers(&parse_bt(src), &known, &hierarchy, &mut diags);
+        assert!(diags.iter().all(|d| d.severity == Severity::Error));
+        diags.iter().map(|d| d.message.to_string()).collect()
+    }
+
+    /// BT-7121: a qualified name of another package's class names no class, in
+    /// every place one can stand.
+    #[test]
+    fn a_class_of_another_package_is_not_found() {
+        for src in [
+            "json@Ctr k",
+            "json@Ctr",
+            "json@Ctr spawn",
+            "3 isKindOf: json@Ctr",
+            "[1] on: json@Ctr do: [:e | e]",
+            "Object subclass: Foo\n  bar => json@Ctr new",
+            "Object subclass: Foo\n  class bar => json@Ctr new",
+            "Object subclass: Foo\n  state: x = json@Ctr new",
+            "json@Ctr subclass: Foo\n  bar => 1",
+            "Protocol define: P\n  bar => json@Ctr new",
+        ] {
+            assert_eq!(
+                class_name_errors(src),
+                ["Class 'json@Ctr' not found"],
+                "for {src:?}"
+            );
+        }
+        assert_eq!(
+            class_name_errors("json@Integer"),
+            ["Class 'json@Integer' not found"]
+        );
+    }
+
+    /// Only a class known to be another package's is reported.
+    #[test]
+    fn a_class_name_that_may_be_right_is_not_reported() {
+        for src in [
+            "json@Parser k",
+            "app@Ctr k",
+            "Ctr k",
+            "stdlib@Integer",
+            "json@Loose k",
+            "json@Unheard k",
+        ] {
+            assert_eq!(class_name_errors(src), [""; 0], "for {src:?}");
+        }
+    }
+
+    #[test]
+    fn the_hint_names_the_package_the_class_is_from() {
+        let mut diags = Vec::new();
+        check_package_qualifiers(
+            &parse_bt("json@Integer"),
+            &crate::semantic_analysis::known_qualifier_packages(None, ["json"]),
+            &ClassHierarchy::with_builtins(),
+            &mut diags,
+        );
+        assert_eq!(
+            diags[0].hint.as_deref(),
+            Some(
+                "The class Integer is from package 'stdlib', not 'json'. \
+                 Write Integer or stdlib@Integer for it"
+            )
+        );
+    }
+
     #[test]
     fn qualified_superclass_unknown_package() {
         let module = parse_bt("xml@Parser subclass: LenientParser\n  parse => 42");
         let mut known = HashSet::new();
         known.insert("json".to_string());
         let mut diags = Vec::new();
-        check_package_qualifiers(&module, &known, &mut diags);
+        check_package_qualifiers(
+            &module,
+            &known,
+            &ClassHierarchy::with_builtins(),
+            &mut diags,
+        );
 
         assert!(
             diags
@@ -345,7 +484,12 @@ mod tests {
         let mut known = HashSet::new();
         known.insert("json".to_string());
         let mut diags = Vec::new();
-        check_package_qualifiers(&module, &known, &mut diags);
+        check_package_qualifiers(
+            &module,
+            &known,
+            &ClassHierarchy::with_builtins(),
+            &mut diags,
+        );
 
         assert!(
             diags
@@ -364,7 +508,12 @@ mod tests {
         let mut known = HashSet::new();
         known.insert("json".to_string());
         let mut diags = Vec::new();
-        check_package_qualifiers(&module, &known, &mut diags);
+        check_package_qualifiers(
+            &module,
+            &known,
+            &ClassHierarchy::with_builtins(),
+            &mut diags,
+        );
 
         assert!(
             diags
@@ -387,7 +536,12 @@ mod tests {
         let mut known = HashSet::new();
         known.insert("json".to_string());
         let mut diags = Vec::new();
-        check_package_qualifiers(&module, &known, &mut diags);
+        check_package_qualifiers(
+            &module,
+            &known,
+            &ClassHierarchy::with_builtins(),
+            &mut diags,
+        );
 
         assert!(
             diags
@@ -403,7 +557,12 @@ mod tests {
         let mut known = HashSet::new();
         known.insert("json".to_string());
         let mut diags = Vec::new();
-        check_package_qualifiers(&module, &known, &mut diags);
+        check_package_qualifiers(
+            &module,
+            &known,
+            &ClassHierarchy::with_builtins(),
+            &mut diags,
+        );
 
         assert!(
             diags
@@ -426,7 +585,12 @@ mod tests {
         let mut known = HashSet::new();
         known.insert("json".to_string());
         let mut diags = Vec::new();
-        check_package_qualifiers(&module, &known, &mut diags);
+        check_package_qualifiers(
+            &module,
+            &known,
+            &ClassHierarchy::with_builtins(),
+            &mut diags,
+        );
 
         assert!(
             diags
@@ -461,7 +625,12 @@ mod tests {
         let module = parse_bt(source);
         let known: HashSet<String> = known.iter().map(|k| (*k).to_string()).collect();
         let mut diags = Vec::new();
-        check_package_qualifiers(&module, &known, &mut diags);
+        check_package_qualifiers(
+            &module,
+            &known,
+            &ClassHierarchy::with_builtins(),
+            &mut diags,
+        );
         diags
             .into_iter()
             .filter(|d| d.severity == Severity::Error)
@@ -557,7 +726,12 @@ mod tests {
             missing_protocol_diagnostic(use_of("nosuchpkg")),
             missing_protocol_diagnostic(use_of("json")),
         ];
-        check_package_qualifiers(&module, &known, &mut diags);
+        check_package_qualifiers(
+            &module,
+            &known,
+            &ClassHierarchy::with_builtins(),
+            &mut diags,
+        );
 
         let messages: Vec<_> = diags.iter().map(|d| d.message.to_string()).collect();
         assert_eq!(messages.len(), 2, "{messages:?}");

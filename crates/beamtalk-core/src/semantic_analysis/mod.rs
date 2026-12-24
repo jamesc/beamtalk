@@ -2184,7 +2184,12 @@ fn run_structural_validators(
 
     // Phase 7: Package qualifier validation (ADR 0070 Phase 2)
     if let Some(packages) = cx.known_packages {
-        validators::check_package_qualifiers(cx.written_module, packages, &mut result.diagnostics);
+        validators::check_package_qualifiers(
+            cx.written_module,
+            packages,
+            &result.class_hierarchy,
+            &mut result.diagnostics,
+        );
     }
 }
 
