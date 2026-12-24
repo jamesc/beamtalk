@@ -217,7 +217,9 @@ tcp_cleanup({_Port, SupPid}) ->
             ok = beamtalk_test_wait:dead(SupPid);
         false ->
             ok
-    end.
+    end,
+    %% Later suites run in this process too.
+    process_flag(trap_exit, false).
 
 %% Helper: connect, send a JSON op, receive response via WebSocket
 tcp_send_op(Port, OpJson) ->

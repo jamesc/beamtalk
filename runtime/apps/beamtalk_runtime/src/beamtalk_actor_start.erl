@@ -277,7 +277,7 @@ async_init_and_loop(Module, InitArgs) ->
     %% `enter_loop` has no public way to pass the parent, so this is deliberate.
     put('$ancestors', [self() | get('$ancestors')]),
     HibernateOptions = beamtalk_actor:hibernate_options(Module),
-    case Module:init(InitArgs) of
+    case init_or_raise(Module, InitArgs) of
         {ok, State} ->
             gen_server:enter_loop(Module, HibernateOptions, State, self(), infinity);
         {ok, State, Action} ->
@@ -288,6 +288,20 @@ async_init_and_loop(Module, InitArgs) ->
             exit(normal);
         Other ->
             exit({bad_return_value, Other})
+    end.
+
+%% `Module:init/1`, where a rejection of the caller's options
+%% (`beamtalk_error:as_config_rejection/1`) is raised. No spawner waits here to turn that
+%% record into an exception, and Beamtalk code reads the exit reason in the `#DOWN`.
+init_or_raise(Module, InitArgs) ->
+    try
+        Module:init(InitArgs)
+    catch
+        exit:#beamtalk_error{} = Reason:Stack ->
+            case beamtalk_error:is_config_rejection(Reason) of
+                true -> erlang:raise(error, beamtalk_exception_handler:wrap(Reason), Stack);
+                false -> erlang:raise(exit, Reason, Stack)
+            end
     end.
 
 %% Shared unlinked start for safe_spawn/2 and safe_spawn_monitored/2:
@@ -556,9 +570,11 @@ hibernate_after_declared_by(Class) ->
     {ok, pid()} | {error, term()}.
 start_native(_Backing, _StartArgs, Config, _Registration, _Link) when not is_map(Config) ->
     {error,
-        beamtalk_error:with_hint(
-            beamtalk_error:new(type_error, 'Actor', 'spawnWith:'),
-            <<"spawnWith: expects a Dictionary argument">>
+        beamtalk_error:as_config_rejection(
+            beamtalk_error:with_hint(
+                beamtalk_error:new(type_error, 'Actor', 'spawnWith:'),
+                <<"spawnWith: expects a Dictionary argument">>
+            )
         )};
 start_native(Backing, StartArgs, _Config, Registration, Link) ->
     case name_holder(Registration) of

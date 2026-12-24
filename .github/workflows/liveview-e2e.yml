@@ -58,7 +58,7 @@ on:
       - 'scripts/ci/liveview-workspace-test-files.sh'
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
+  group: ${{ github.workflow }}-${{ github.event_name == 'push' && github.run_attempt != 1 && github.sha || github.ref }}
   # A running run on main finishes; only the newest waiting one is kept (as in ci.yml).
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 

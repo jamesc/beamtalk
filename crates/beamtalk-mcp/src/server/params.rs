@@ -373,6 +373,15 @@ pub struct DiagnosticSummaryParams {
     pub path: Option<String>,
 }
 
+/// What the `body` of a method tool holds (BT-6902), for the tool and parameter
+/// descriptions.
+macro_rules! method_body_rule {
+    () => {
+        "For a unary selector, 'body' is the source on the right-hand side of '=>' (e.g. \"self.balance\"), or the whole method. A keyword or binary selector takes parameters that only the method header names, so 'body' must be the whole method, header included (e.g. \"withdraw: amount => self.balance := self.balance - amount\")."
+    };
+}
+pub(crate) use method_body_rule;
+
 /// Parameters for the `precheck_method` MCP tool (ADR 0105 Phase 3).
 #[derive(Debug, serde::Deserialize, schemars::JsonSchema)]
 pub struct PrecheckMethodParams {
@@ -386,10 +395,12 @@ pub struct PrecheckMethodParams {
         description = "Method selector the pending edit targets (e.g. \"increment\", \"at:put:\", \"+\"). Accepted with or without a leading '#'."
     )]
     pub selector: String,
-    /// Pending method source body as a String value (the right-hand side of `=>`).
-    #[schemars(
-        description = "The pending method body source as a String value (the right-hand side of '=>'). Nothing installs — this is a read-only pre-save check."
-    )]
+    /// Pending method source as a String value.
+    #[schemars(description = concat!(
+        "The pending method source as a String value. ",
+        method_body_rule!(),
+        " Nothing installs — this is a read-only pre-save check."
+    ))]
     pub body: String,
 }
 
@@ -417,10 +428,12 @@ pub struct SaveMethodParams {
         description = "Method selector to install (e.g. \"increment\", \"at:put:\", \"+\"). Accepted with or without a leading '#'."
     )]
     pub selector: String,
-    /// Method source body as a String value (the right-hand side of `=>`).
-    #[schemars(
-        description = "The method body source as a String value (the right-hand side of '=>'). Sent verbatim in the `save-method` op — no escaping required by the caller."
-    )]
+    /// Method source as a String value.
+    #[schemars(description = concat!(
+        "The method source as a String value. ",
+        method_body_rule!(),
+        " Sent verbatim in the `save-method` op — no escaping required by the caller."
+    ))]
     pub body: String,
     /// Which side of the class the method belongs to.
     #[serde(default)]
@@ -443,10 +456,12 @@ pub struct TryMethodParams {
         description = "Method selector to install (e.g. \"increment\", \"at:put:\", \"+\"). Accepted with or without a leading '#'."
     )]
     pub selector: String,
-    /// Method source body as a String value (the right-hand side of `=>`).
-    #[schemars(
-        description = "The method body source as a String value (the right-hand side of '=>'). Passed verbatim to Behaviour>>tryCompile:source: — no escaping required by the caller."
-    )]
+    /// Method source as a String value.
+    #[schemars(description = concat!(
+        "The method source as a String value. ",
+        method_body_rule!(),
+        " Passed verbatim to Behaviour>>tryCompile:source: — no escaping required by the caller."
+    ))]
     pub body: String,
     /// Which side of the class the method belongs to.
     #[serde(default)]

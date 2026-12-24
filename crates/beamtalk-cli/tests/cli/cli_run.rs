@@ -1404,6 +1404,63 @@ fn run_console_read_all_answers_the_rest_of_stdin_bt_6630() {
     );
 }
 
+/// BT-6631: `Console linesDo:` answers every line of a multi-megabyte stdin, a
+/// pipe (read line by line) and a redirected file (read in large chunks) alike,
+/// and a block that leaves early with `^` loses none of the input read ahead:
+/// `readLine`, a second `linesDo:` and `readAll` go on with the next line.
+#[test]
+fn run_console_lines_do_and_early_exit_keep_all_of_stdin_bt_6631() {
+    let project = cli_common::fixture_project();
+    write_run_fixture(
+        project.path(),
+        "LinesDoProbe",
+        "Object subclass: LinesDoProbe\n\
+         \n\
+         \x20\x20class upTo: last :: String -> String =>\n\
+         \x20\x20\x20\x20Console linesDo: [:line | line =:= last ifTrue: [^line]]\n\
+         \x20\x20\x20\x20\"none\"\n\
+         \n\
+         \x20\x20class main: args =>\n\
+         \x20\x20\x20\x20Console printLine: (LinesDoProbe upTo: \"stop\")\n\
+         \x20\x20\x20\x20Console printLine: Console readLine\n\
+         \x20\x20\x20\x20Console printLine: (LinesDoProbe upTo: \"stop\")\n\
+         \x20\x20\x20\x20Console print: Console readAll\n\
+         \x20\x20\x20\x20Console linesDo: [:line | Console printLine: \"unexpected {line}\"]\n",
+    );
+
+    // Over 2 MB before the second `stop`, so it lies chunks after the first.
+    let mut body = String::new();
+    for i in 0..45_000 {
+        use std::fmt::Write as _;
+        writeln!(body, "{i:06} ACGTACGTACGTACGTACGTACGTACGTACGTACGTACGT café").unwrap();
+    }
+    let rest = "rest é\r\nno newline";
+    let input = format!("a\r\nstop\r\nnext\n{body}stop\n{rest}");
+
+    let file = project.path().join("input.txt");
+    std::fs::write(&file, &input).expect("write input");
+    let expected = format!("stop\nnext\nstop\n{rest}");
+
+    let piped = cli_common::beamtalk_run()
+        .current_dir(project.path())
+        .args(["LinesDoProbe", "main:", "x"])
+        .write_stdin(input)
+        .assert()
+        .success()
+        .get_output()
+        .clone();
+    assert_eq!(String::from_utf8_lossy(&piped.stdout), expected);
+
+    let redirected = cli_common::beamtalk_run_std()
+        .current_dir(project.path())
+        .args(["LinesDoProbe", "main:", "x"])
+        .stdin(std::fs::File::open(&file).expect("open input"))
+        .output()
+        .expect("run beamtalk");
+    assert!(redirected.status.success(), "{redirected:?}");
+    assert_eq!(String::from_utf8_lossy(&redirected.stdout), expected);
+}
+
 /// BT-6643: `File open: "/dev/stdin" do: [:h | h lines do: …]` answers each
 /// line as it arrives on a pipe, not all of them at end of input. The reader
 /// hands each line to an actor that sends to a not-yet-loaded class
@@ -1415,11 +1472,6 @@ fn run_console_read_all_answers_the_rest_of_stdin_bt_6630() {
 #[cfg(target_os = "linux")]
 #[test]
 fn run_file_lines_of_piped_stdin_arrive_before_end_of_input_bt_6643() {
-    use std::io::{BufRead as _, BufReader, Write as _};
-    use std::process::Stdio;
-    use std::sync::mpsc;
-    use std::time::Duration;
-
     let project = cli_common::fixture_project();
     write_run_fixture(
         project.path(),
@@ -1442,9 +1494,48 @@ fn run_file_lines_of_piped_stdin_arrive_before_end_of_input_bt_6643() {
          \x20\x20class demo -> Object => Registry serve: Registry spawn\n",
     );
 
+    converse_over_open_stdin(
+        project.path(),
+        &["Registry", "demo"],
+        &[("a\n", &["got a", "h aa"]), ("b\n", &["got b", "h bb"])],
+    );
+}
+
+/// BT-6631: `Console linesDo:` on a pipe runs its block with each line as it
+/// arrives (`tail -f log | program`), not once a chunk is full or the pipe closes.
+#[test]
+fn run_console_lines_do_on_an_open_pipe_answers_each_line_bt_6631() {
+    let project = cli_common::fixture_project();
+    write_run_fixture(
+        project.path(),
+        "LivePipeProbe",
+        "Object subclass: LivePipeProbe\n\
+         \x20\x20class demo -> Nil =>\n\
+         \x20\x20\x20\x20Console linesDo: [:line | Console printLine: \"got {line}\"]\n",
+    );
+    converse_over_open_stdin(
+        project.path(),
+        &["LivePipeProbe", "demo"],
+        &[("a\n", &["got a"]), ("b\n", &["got b"])],
+    );
+}
+
+/// Run `beamtalk run args` and hold a conversation over its stdin, a pipe that
+/// stays open: write each line, then wait for its outputs before the next line. A
+/// program that waits for more input than that never answers.
+fn converse_over_open_stdin(
+    project: &std::path::Path,
+    args: &[&str],
+    exchanges: &[(&str, &[&str])],
+) {
+    use std::io::{BufRead as _, BufReader, Write as _};
+    use std::process::Stdio;
+    use std::sync::mpsc;
+    use std::time::Duration;
+
     let mut child = cli_common::beamtalk_run_std()
-        .current_dir(project.path())
-        .args(["Registry", "demo"])
+        .current_dir(project)
+        .args(args)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::null())
@@ -1479,14 +1570,15 @@ fn run_file_lines_of_piped_stdin_arrive_before_end_of_input_bt_6643() {
     };
 
     // The first wait covers the build as well as the read.
-    stdin.write_all(b"a\n").expect("write a");
-    stdin.flush().expect("flush a");
-    expect("got a", Duration::from_mins(1), &mut child);
-    expect("h aa", Duration::from_secs(15), &mut child);
-    stdin.write_all(b"b\n").expect("write b");
-    stdin.flush().expect("flush b");
-    expect("got b", Duration::from_secs(15), &mut child);
-    expect("h bb", Duration::from_secs(15), &mut child);
+    let mut limit = Duration::from_mins(1);
+    for (line, outputs) in exchanges {
+        stdin.write_all(line.as_bytes()).expect("write a line");
+        stdin.flush().expect("flush a line");
+        for want in *outputs {
+            expect(want, limit, &mut child);
+            limit = Duration::from_secs(15);
+        }
+    }
     drop(stdin);
     let status = child.wait().expect("wait for beamtalk run");
     assert!(status.success(), "beamtalk run exited with {status}");

@@ -1234,9 +1234,9 @@ impl CoreErlangGenerator {
     /// The `{K, V}` pairs of the dictionary bound to `dict_var` that the keyed
     /// fold iterates: `maps:to_list/1` for a map literal, the receiver guard
     /// `beamtalk_map:pairs_for_threading/2` otherwise (it answers an untagged
-    /// map's pairs and raises a structured `type_error` for `Ets`, a value-type
-    /// instance, a user class or a non-map, instead of walking the wrong
-    /// entries; the keyed counterpart of `lookup_for_threading/3`, BT-3841).
+    /// map's pairs and raises `stateful_block_dispatch` for `Ets`, a value-type
+    /// instance or a user class, `does_not_understand` for a receiver without the
+    /// selector, instead of walking the wrong entries; the keyed counterpart of `lookup_for_threading/3`, BT-3841).
     fn keyed_pairs_doc(
         dict_var: &str,
         literal_receiver: bool,

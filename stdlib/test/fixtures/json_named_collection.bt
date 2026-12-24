@@ -1,0 +1,18 @@
+// Copyright 2026 James Casey
+// SPDX-License-Identifier: Apache-2.0
+
+// A Collection with its own `asJson`, which wins over the inherited one (BT-7021).
+Collection subclass: JsonNamedCollection
+
+  class withAll: _list :: List -> JsonNamedCollection => self new
+
+  size -> Integer => 2
+
+  do: block :: Block -> Nil =>
+    block value: 1
+    block value: 2
+    nil
+
+  printString -> String => "JsonNamedCollection"
+
+  asJson -> Object => #{"items" => self asList}

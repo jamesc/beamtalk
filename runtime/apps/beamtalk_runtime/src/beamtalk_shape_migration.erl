@@ -584,6 +584,8 @@ pack(Instance, Policy, Depth) ->
             %% Its storage is not a field. The envelope is the one that nodes
             %% before 0.10.0 send and read (`unpack/3` has the other half).
             {ok, {beamtalk_shape, 'Set', 1, #{elements => beamtalk_set:as_list(Instance)}}};
+        'Array' ->
+            {ok, {beamtalk_shape, 'Array', 1, #{data => beamtalk_tagged_map:array_data(Instance)}}};
         undefined ->
             {error,
                 beamtalk_error:with_hint(
@@ -658,7 +660,12 @@ reject_tier(_Tier, _Policy) -> false.
 -spec pack_field_value(tier(), term(), pack_policy(), non_neg_integer()) ->
     {ok, term()} | {error, #beamtalk_error{}}.
 pack_field_value(value_nested, Value, Policy, Depth) when is_map(Value) ->
-    case beamtalk_tagged_map:is_tagged(Value) of
+    %% The declared type can be wider than the value: an Array in a field of type
+    %% `Collection`, which is a Value.
+    case
+        beamtalk_tagged_map:is_tagged(Value) andalso
+            not is_builtin_passthrough(beamtalk_tagged_map:class_of(Value))
+    of
         true -> pack(Value, Policy, Depth + 1);
         false -> {ok, Value}
     end;
@@ -849,6 +856,10 @@ unpack({beamtalk_shape, 'Set', _ShapeVersion, #{elements := Elements}}, _Policy,
     is_list(Elements)
 ->
     {ok, beamtalk_set:from_list(Elements)};
+unpack({beamtalk_shape, 'Array', _ShapeVersion, #{data := Data}}, _Policy, _Depth) when
+    is_map(Data)
+->
+    {ok, #{?BT_CLASS_TAG_KEY => 'Array', data => Data}};
 unpack({beamtalk_shape, Class, ShapeVersion, Fields}, Policy, Depth) when
     is_atom(Class), is_integer(ShapeVersion), ShapeVersion > 0, is_map(Fields)
 ->

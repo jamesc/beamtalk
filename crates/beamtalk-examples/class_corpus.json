@@ -702,6 +702,7 @@
       "sort",
       "sort:",
       "printString",
+      "new",
       "withAll:",
       "new:"
     ],
@@ -800,6 +801,12 @@
         "selector": "printString",
         "signature": "printString",
         "doc": "Return a developer-readable string representation.\n\n## Examples\n```beamtalk\n#[1, 2, 3] printString       // => \"#[1, 2, 3]\"\n```"
+      },
+      {
+        "selector": "new",
+        "signature": "new",
+        "doc": "Create an empty Array.\n\n## Examples\n```beamtalk\nArray new                        // => #[]\n```",
+        "class_side": true
       },
       {
         "selector": "withAll:",
@@ -903,6 +910,7 @@
     "superclass": "Collection",
     "doc": "Bag — Immutable multiset (unordered collection allowing duplicate elements).\n\nA Bag is a collection that allows multiple occurrences of the same element.\nIt is backed by a Dictionary mapping elements to occurrence counts.\nOperations that \"modify\" a bag return a new bag — the original is unchanged.\n\nDeliberately has no `first`/`last` — a Bag promises no ordering, so\neither name would misleadingly suggest one. Use `anyOne` to grab a\nsingle element (no ordering guarantee, may differ between calls), or\n`asList first` / `asList last` if you specifically want the order\n`asList` currently answers in.\n\n## Examples\n```beamtalk\nBag new class                           // => Bag\n(Bag new add: 1) occurrencesOf: 1      // => 1\n(Bag withAll: #(1, 1, 2)) size         // => 3\n```",
     "methods": [
+      "counts",
       "size",
       "occurrencesOf:",
       "includes:",
@@ -915,6 +923,11 @@
       "withAll:"
     ],
     "method_details": [
+      {
+        "selector": "counts",
+        "signature": "counts",
+        "doc": "How often each element occurs, as a Dictionary.\n\n## Examples\n```beamtalk\n(Bag withAll: #(\"a\", \"b\", \"a\")) counts                  // => #{\"a\" => 2, \"b\" => 1}\nJson generate: (Bag withAll: #(\"a\", \"a\")) counts        // => \"\\{\"\"a\"\":2}\"\n```"
+      },
       {
         "selector": "size",
         "signature": "size",
@@ -1363,6 +1376,7 @@
       "asString",
       "asStringUnchecked",
       "asStringLossy",
+      "asJson",
       "asBase64",
       "asBase64Url",
       "asBase64UrlUnpadded",
@@ -1453,6 +1467,11 @@
         "selector": "asStringLossy",
         "signature": "asStringLossy",
         "doc": "Decode these bytes as UTF-8, writing U+FFFD (the replacement character)\nfor each invalid sequence, so the answer is always a valid String.\n\nOne U+FFFD replaces one \"maximal subpart\" of an ill-formed sequence\n(the Unicode and WHATWG rule, as web browsers decode). Valid UTF-8 comes\nback unchanged. Use `asString` to reject bad input instead.\n\n## Examples\n```beamtalk\n(Binary fromBytes: #(104, 105)) asStringLossy           // => \"hi\"\n(Binary fromBytes: #(97, 255, 98)) asStringLossy size   // => 3\n```"
+      },
+      {
+        "selector": "asJson",
+        "signature": "asJson",
+        "doc": "The value itself: `Json generate:` writes a String, or a Binary that is valid UTF-8, as a\nstring."
       },
       {
         "selector": "asBase64",
@@ -2399,6 +2418,7 @@
       "asArray",
       "asSet",
       "asBag",
+      "asJson",
       "asString",
       "elements",
       "withAll:"
@@ -2555,6 +2575,11 @@
         "doc": "Convert to a `Bag`, counting occurrences.\n\n## Examples\n```beamtalk\n(#(1, 1, 2) asBag) occurrencesOf: 1   // => 2\n```"
       },
       {
+        "selector": "asJson",
+        "signature": "asJson",
+        "doc": "What `Json generate:` writes for this collection: the array of its elements, in\nthe order of `asList`.\n\nEvery element is written out, so a large `Interval`, or a `Bag` that counts one\nelement very often, gives a long array. Write `aBag counts`, or a Dictionary with\n`from` and `to`, where the short form is wanted. A `Dictionary` is written as an\nobject. A subclass overrides `asJson` to choose another form.\n\nIt reads all elements, so for a collection that never ends it does not finish, as\nwith `asList`.\n\n## Examples\n```beamtalk\n(1 to: 3) asJson                               // => #(1, 2, 3)\nJson generate: #[1, #[2, 3]]                   // => \"[1,[2,3]]\"\nJson generate: (Bag withAll: #(\"a\", \"a\"))      // => \"[\"\"a\"\",\"\"a\"\"]\"\n```"
+      },
+      {
         "selector": "asString",
         "signature": "asString",
         "doc": "Return a string representation."
@@ -2640,6 +2665,7 @@
       "flush",
       "readLine",
       "readLine:",
+      "linesDo:",
       "readAll",
       "isTerminal",
       "isErrorTerminal",
@@ -2693,6 +2719,12 @@
         "selector": "readLine:",
         "signature": "readLine: prompt",
         "doc": "Write a prompt to stdout (no newline), then read one line from stdin.\n\nSame return contract as `readLine`.\n\n## Examples\n```beamtalk\n// Under `beamtalk run`; returns nil when stdin is closed.\nConsole readLine: \"name? \"\n// => _\n```",
+        "class_side": true
+      },
+      {
+        "selector": "linesDo:",
+        "signature": "linesDo: block",
+        "doc": "Run `block` with each line left on stdin, its line ending stripped.\nReturns nil.\n\nThe lines are those a `readLine` loop answers. On a pipe or a terminal\n`block` runs with each line as soon as it arrives, so it suits\n`tail -f log | program`. When stdin is redirected from a file\n(`program < file`), it is read several times faster than by a `readLine`\nloop (not on Windows), a megabyte at a time and never as a whole.\n\nA `block` that leaves early (`^`, an exception) or reads for itself loses\nno input: the next `readLine`, `readAll` or `linesDo:` in the same process\ngoes on with the following line. Another process does not see what was\nread ahead. A closed stdin (e.g. under the REPL) has no lines.\nRaises a `#beamtalk_error` on a genuine mid-stream read failure.\n\n## Examples\n```beamtalk\n// Under `beamtalk run`; stdin has no lines when it is closed.\nConsole linesDo: [:line | Console printLine: line size]\n// => nil\n```",
         "class_side": true
       },
       {
@@ -2997,6 +3029,7 @@
       "select:",
       "doWithKey:",
       "keysAndValuesDo:",
+      "asJson",
       "printString",
       "withAll:"
     ],
@@ -3095,6 +3128,11 @@
         "selector": "keysAndValuesDo:",
         "signature": "keysAndValuesDo: block",
         "doc": "Iterate over each key-value pair, evaluating `block` with key and value.\n\n## Examples\n```beamtalk\n#{#a => 1} keysAndValuesDo: [:k :v | Transcript show: k]\n```"
+      },
+      {
+        "selector": "asJson",
+        "signature": "asJson",
+        "doc": "The value itself: `Json generate:` writes a Dictionary as an object."
       },
       {
         "selector": "printString",
@@ -4013,7 +4051,7 @@
       {
         "selector": "lines:",
         "signature": "lines: path",
-        "doc": "Return a lazy Stream of lines from a file (class method).\n\nOpens the file and returns `Result ok: stream` on success, or\n`Result error: err` on failure. The Stream reads one line at a time\nand closes the handle automatically when exhausted. Constant memory —\nsafe for large files.\n\nCross-process constraint: file-backed Streams must be consumed\nby the same process that created them.\n\nAn I/O error part-way through ends the Stream as if the file were\nexhausted and logs a warning; it is not raised (a line that is not\nvalid UTF-8 does raise `parse_error`). Intended: a lazy `Stream` has no channel for\na late error. Use `File readAll:` when a failure must be seen\n(BT-5030).\n\nOn Linux, a FIFO or a terminal (`/dev/stdin` under a pipe or at a\nprompt) answers each line as soon as it arrives, not at end of input.\nThe same holds for `open:do:` (BT-6643). On macOS and Windows the lines\nare the same, but come in chunks: once the writer has filled a read\nbuffer or closed the pipe.\n\n## Examples\n```beamtalk\n(File lines: \"data.csv\") unwrap take: 5\n(File lines: \"log.txt\") unwrap select: [:l | l includesSubstring: \"ERROR\"]\n```",
+        "doc": "Return a lazy Stream of lines from a file (class method).\n\nOpens the file and returns `Result ok: stream` on success, or\n`Result error: err` on failure. The Stream answers one line at a time\nand closes the handle automatically when exhausted. It holds at most a\nmegabyte of the file and the current line, so it is safe for large files.\n\nAnother process may consume the Stream while the one that created it is\nalive, but only one process at a time.\n\nAn I/O error part-way through ends the Stream as if the file were\nexhausted and logs a warning; it is not raised (a line that is not\nvalid UTF-8 does raise `parse_error`). Intended: a lazy `Stream` has no channel for\na late error. Use `File readAll:` when a failure must be seen\n(BT-5030).\n\nOn Linux, a FIFO or a terminal (`/dev/stdin` under a pipe or at a\nprompt) answers each line as soon as it arrives, not at end of input.\nThe same holds for `open:do:` (BT-6643). On macOS and Windows the lines\nare the same, but come in chunks: once the writer has filled a read\nbuffer or closed the pipe.\n\n## Examples\n```beamtalk\n(File lines: \"data.csv\") unwrap take: 5\n(File lines: \"log.txt\") unwrap select: [:l | l includesSubstring: \"ERROR\"]\n```",
         "class_side": true
       },
       {
@@ -4203,7 +4241,7 @@
       {
         "selector": "lines",
         "signature": "lines",
-        "doc": "Return a lazy Stream of lines from this file handle.\n\nThe Stream reads lines one at a time, starting from the handle's current\nposition, and is bounded by the handle's lifetime: from a `open:do:` or\n`open:mode:do:` block it must be consumed inside that block, and from a\ncaller-owned `open:mode:` handle it must not outlive your `close`.\n\nUnlike the rest of the handle protocol this answers a Stream rather than\na `Result`, so there is nowhere to put an error — a closed or write-only\nhandle raises instead.\n\n## Examples\n\n```beamtalk\nFile open: \"data.csv\" do: [:handle |\n  handle lines do: [:line | Transcript show: line].\n].\n```\n\nStays inline FFI (not `self delegate`): the backing function lives on\n`beamtalk_file`, not this class's own `beamtalk_file_handle` module."
+        "doc": "Return a lazy Stream of lines from this file handle.\n\nThe Stream answers lines one at a time, starting from the handle's current\nposition and moving it past each one, so `read:`, `position` or another\n`lines` goes on after the last line answered. It is bounded by the\nhandle's lifetime: from a `open:do:` or `open:mode:do:` block it must be\nconsumed inside that block, and from a caller-owned `open:mode:` handle it\nmust not outlive your `close`.\n\nUnlike the rest of the handle protocol this answers a Stream rather than\na `Result`, so there is nowhere to put an error — a closed or write-only\nhandle raises instead.\n\n## Examples\n\n```beamtalk\nFile open: \"data.csv\" do: [:handle |\n  handle lines do: [:line | Transcript show: line].\n].\n```\n\nStays inline FFI (not `self delegate`): the backing function lives on\n`beamtalk_file`, not this class's own `beamtalk_file_handle` module."
       },
       {
         "selector": "read:",
@@ -5161,7 +5199,7 @@
       {
         "selector": "generate:",
         "signature": "generate: value",
-        "doc": "Generate a JSON string from a Beamtalk value (class method).\n\nDictionaries become JSON objects, Lists and Sets become arrays (a Set in no particular order),\nStrings become JSON strings, Integer/Float become numbers, true/false become JSON booleans,\nnil becomes null. Custom objects that implement `asJson` are converted via that hook (see the\nclass comment for the convention).\n\n## Examples\n```beamtalk\nJson generate: #(1, 2, 3)          // => \"[1,2,3]\"\nJson generate: nil                 // => \"null\"\nJson generate: 42                  // => \"42\"\n```",
+        "doc": "Generate a JSON string from a Beamtalk value (class method).\n\nDictionaries become JSON objects, other collections become arrays (a Set and a Bag in no\nparticular order), Strings become JSON strings, Integer/Float become numbers, true/false\nbecome JSON booleans, nil becomes null. Custom objects that implement `asJson` are converted\nvia that hook (see the class comment for the convention).\n\n## Examples\n```beamtalk\nJson generate: #(1, 2, 3)          // => \"[1,2,3]\"\nJson generate: nil                 // => \"null\"\nJson generate: 42                  // => \"42\"\n```",
         "class_side": true
       },
       {
@@ -6557,7 +6595,7 @@
   {
     "name": "ProcessDictionary",
     "superclass": "Object",
-    "doc": "ProcessDictionary — the calling process's own dictionary.\n\nEvery operation acts on **the process that calls it**, never on the class\nprocess and never on another process. Its class methods run in the\ncaller (ADR 0142), so `ProcessDictionary at:`\nreads the dictionary of whoever sent the message; a value written in one\nprocess is invisible to every other process.\n\nMissing keys answer `nil` (not Erlang's raw `undefined`), so a lookup is\nsafe to chain with `ifNil:`.\n\n## Intended Uses\n- **Owner-bound state**: a value that belongs to the process that is\n  serving a request, such as the current request id or a per-connection\n  handle.\n- **Per-request marks**: set a mark at the start of a request, read it\n  deep in the call stack, and `erase:` it when the request ends.\n\n## Non-Goals\nThis is not a general mutable global. Nothing here is shared between\nprocesses, nothing survives the process, and keys are **not** namespaced,\nso pick keys that cannot collide with other libraries (for example a\npackage-prefixed Symbol). Prefer an Actor, an `AtomicCounter` or an Ets table for\nstate that several processes need.\n\n## Absence\n\"Absent\" means the key holds Erlang's `undefined` (a Beamtalk `#undefined`\nSymbol) or is not there at all. Two consequences:\n- A stored `#undefined` reads as absent: `at:` answers `nil` and\n  `at:ifAbsent:` runs its block, and `at:put:` / `erase:` report `nil` as\n  the previous value.\n- A stored `nil` is a real value: `at:ifAbsent:` answers `nil` without\n  running its block, while `at:` answers `nil` for it exactly as for a\n  missing key. So `at:` cannot tell stored `nil` from absence; use\n  `keys includes:` for a membership test, not `at:ifAbsent:`.\n\n## Examples\n```beamtalk\nProcessDictionary at: #requestId put: 42     // => nil\nProcessDictionary at: #requestId             // => 42\nProcessDictionary at: #missing               // => nil\nProcessDictionary at: #missing ifAbsent: [0] // => 0\nProcessDictionary erase: #requestId          // => 42\n(ProcessDictionary keys includes: #requestId) // => false\n```",
+    "doc": "ProcessDictionary — the calling process's own dictionary.\n\nEvery operation acts on **the process that calls it**, never on the class\nprocess and never on another process. Its class methods run in the\ncaller (ADR 0142), so `ProcessDictionary at:`\nreads the dictionary of whoever sent the message; a value written in one\nprocess is invisible to every other process.\n\nThe REPL and the IDE evaluate every input in a process of its own, so there\n`ProcessDictionary at: #a put: 1` and then, as a second input,\n`ProcessDictionary at: #a` answers `nil`.\n\nMissing keys answer `nil` (not Erlang's raw `undefined`), so a lookup is\nsafe to chain with `ifNil:`.\n\n## Intended Uses\n- **Owner-bound state**: a value that belongs to the process that is\n  serving a request, such as the current request id or a per-connection\n  handle.\n- **Per-request marks**: set a mark at the start of a request, read it\n  deep in the call stack, and `erase:` it when the request ends.\n\n## Non-Goals\nThis is not a general mutable global. Nothing here is shared between\nprocesses, nothing survives the process, and keys are **not** namespaced,\nso pick keys that cannot collide with other libraries (for example a\npackage-prefixed Symbol). Prefer an Actor, an `AtomicCounter` or an Ets table for\nstate that several processes need.\n\n## Absence\n\"Absent\" means the key holds Erlang's `undefined` (a Beamtalk `#undefined`\nSymbol) or is not there at all. Two consequences:\n- A stored `#undefined` reads as absent: `at:` answers `nil` and\n  `at:ifAbsent:` runs its block, and `at:put:` / `erase:` report `nil` as\n  the previous value.\n- A stored `nil` is a real value: `at:ifAbsent:` answers `nil` without\n  running its block, while `at:` answers `nil` for it exactly as for a\n  missing key. So `at:` cannot tell stored `nil` from absence; use\n  `keys includes:` for a membership test, not `at:ifAbsent:`.\n\n## Examples\n```beamtalk\nProcessDictionary at: #requestId put: 42     // => nil\nProcessDictionary at: #requestId             // => 42\nProcessDictionary at: #missing               // => nil\nProcessDictionary at: #missing ifAbsent: [0] // => 0\nProcessDictionary erase: #requestId          // => 42\n(ProcessDictionary keys includes: #requestId) // => false\n```",
     "methods": [
       "at:",
       "at:ifAbsent:",
@@ -8140,7 +8178,7 @@
   {
     "name": "Subprocess",
     "superclass": "Actor",
-    "doc": "Subprocess — Actor for interactive bidirectional communication with OS processes.\n\nBacked by `beamtalk_subprocess.erl` (hand-written gen_server). State — port,\nstdout/stderr queues, exitCode, portClosed flag — lives entirely in the Erlang\ngen_server; there are no Beamtalk-level state: declarations.\n\n## Basic usage\n\n```beamtalk\nagent := (Subprocess open: \"echo\" args: #(\"hello\")) unwrap\nline := agent readLine.   // => \"hello\"\nagent exitCode.           // => 0\nagent close.\n```\n\n## Arguments are not shell syntax\n\nNo shell reads the arguments: each element of the list reaches the program\nas one argument, whatever it contains.\n\n```beamtalk\nagent := (Subprocess open: \"echo\" args: #(\"a & b\", \"$HOME\")) unwrap\nagent readLine.   // => \"a & b $HOME\"\nagent close.\n```\n\nOn Windows this also holds for a `.cmd` or `.bat` file (give the name with\nits extension): spaces, `\"`, `&`, `|`, `^` and `%VAR%` in an argument stay\ntext. An argument with a line break cannot be passed to a batch file, so the\nprogram is not started. Starting a shell yourself (`sh -c`, `cmd /c`) gives\nthis up: its command line is shell syntax. Use `OS run:` for that on\nWindows, since `cmd` does not understand how a quote in an argument is\nescaped.\n\n## Environment and working directory\n\n```beamtalk\nagent := Subprocess open: \"make\" args: #(\"test\")\n  env: #{#\"CI\" => #\"true\"}\n  dir: \"/path/to/project\"\n```\n\n## Options of `spawnWith:`\n\n`spawnWith:` takes a Dictionary with the Symbol keys `executable`\n(required), `args`, `env` or `cleanEnv`, and `dir`. Any other key is an\n`argument_error`, so a misspelt `cleanEnv` does not start the program with\nthe whole environment.\n\n## A clean environment\n\n`env:` adds variables to the ones this node was started with, so the child\ncan read all of them, secrets included. `cleanEnv:` gives the child only the\nvariables you pass:\n\n```beamtalk\nagent := (Subprocess open: \"/usr/bin/env\" args: #()\n  cleanEnv: #{\"GREETING\" => \"hello\"} dir: \"/\") unwrap\nagent readLine.   // => \"GREETING=hello\"\nagent close.\n```\n\nTo leave out only a few of them, give each a `nil` value in `env:`. The\nchild does not have the variable at all, unlike one set to `\"\"`. (`cleanEnv:`\ninherits nothing, so it refuses `nil`.)\n\n```beamtalk\nagent := (Subprocess open: \"/usr/bin/env\" args: #()\n  env: #{\"HOME\" => nil} dir: \"/\") unwrap\nagent lines asList anySatisfy: [:line | line startsWith: \"HOME=\"]   // => false\nagent close.\n```\n\nNothing is added for you, so pass what the program needs. Usually that is\nsome of `PATH`, `HOME`, `TMPDIR` and `LANG`. On Windows many programs fail\nwithout `SystemRoot`, which is not passed through either:\n\n```beamtalk\nenv := #{\"PATH\" => (System getEnv: \"PATH\"), \"HOME\" => (System getEnv: \"HOME\")}.   // => _\n```\n\nWithout a `PATH`, a bare command name is looked up in the operating system's\ndefault (`/bin` and `/usr/bin` on Linux and macOS). Windows also searches its\nsystem directories and then this node's `PATH`. An absolute path always\nworks.\n\n## A program that cannot be started\n\nEvery `open:…` answers an error `Result` that names the program and why it\nwas not started: it was not found, it is not executable, or `dir:` cannot be\nused. The arguments and environment are never in the error.\n\n```beamtalk\nfailed := Subprocess open: \"no-such-program\" args: #()\nfailed isError.   // => true\nfailed error message.\n// => \"cannot start 'no-such-program': program not found\"\n```\n\nA bare name is looked up in the `PATH` the program is given: the one in\n`env:` or `cleanEnv:`, else the one this node has.\n\n`OS run:` is different: it starts a shell, not the program, and does not\nreport a program the shell could not start.\n\n## Streaming stdout\n\n```beamtalk\nagent lines do: [:line | Transcript show: line]\n```\n\n@see ReactiveSubprocess (for push-mode async delivery)\n@see OS (for simple one-shot commands via run:)",
+    "doc": "Subprocess — Actor for interactive bidirectional communication with OS processes.\n\nBacked by `beamtalk_subprocess.erl` (hand-written gen_server). State — port,\nstdout/stderr queues, exitCode, portClosed flag — lives entirely in the Erlang\ngen_server; there are no Beamtalk-level state: declarations.\n\n## Basic usage\n\n```beamtalk\nagent := (Subprocess open: \"echo\" args: #(\"hello\")) unwrap\nline := agent readLine.   // => \"hello\"\nagent exitCode.           // => 0\nagent close.\n```\n\n## Arguments are not shell syntax\n\nNo shell reads the arguments: each element of the list reaches the program\nas one argument, whatever it contains.\n\n```beamtalk\nagent := (Subprocess open: \"echo\" args: #(\"a & b\", \"$HOME\")) unwrap\nagent readLine.   // => \"a & b $HOME\"\nagent close.\n```\n\nOn Windows this also holds for a `.cmd` or `.bat` file (give the name with\nits extension): spaces, `\"`, `&`, `|`, `^` and `%VAR%` in an argument stay\ntext. An argument with a line break cannot be passed to a batch file, so the\nprogram is not started. Starting a shell yourself (`sh -c`, `cmd /c`) gives\nthis up: its command line is shell syntax. Use `OS run:` for that on\nWindows, since `cmd` does not understand how a quote in an argument is\nescaped.\n\n## Environment and working directory\n\n```beamtalk\nagent := Subprocess open: \"make\" args: #(\"test\")\n  env: #{#\"CI\" => #\"true\"}\n  dir: \"/path/to/project\"\n```\n\n## Options of `spawnWith:`\n\n`spawnWith:` takes a Dictionary with the Symbol keys `executable`\n(required), `args`, `env` or `cleanEnv`, and `dir`. Any other key is an\n`argument_error`, so a misspelt `cleanEnv` does not start the program with\nthe whole environment.\n\n## A clean environment\n\n`env:` adds variables to the ones this node was started with, so the child\ncan read all of them, secrets included. `cleanEnv:` gives the child only the\nvariables you pass:\n\n```beamtalk\nagent := (Subprocess open: \"/usr/bin/env\" args: #()\n  cleanEnv: #{\"GREETING\" => \"hello\"} dir: \"/\") unwrap\nagent readLine.   // => \"GREETING=hello\"\nagent close.\n```\n\nNothing is added for you, so pass what the program needs. Usually that is\nsome of `PATH`, `HOME`, `TMPDIR` and `LANG`. On Windows many programs fail\nwithout `SystemRoot`, which is not passed through either:\n\n```beamtalk\nenv := #{\"PATH\" => (System getEnv: \"PATH\"), \"HOME\" => (System getEnv: \"HOME\")}.   // => _\n```\n\nWithout a `PATH`, a bare command name is looked up in the operating system's\ndefault (`/bin` and `/usr/bin` on Linux and macOS). Windows also searches its\nsystem directories and then this node's `PATH`. An absolute path always\nworks.\n\n## Removing an inherited variable\n\nTo leave out only a few of them, give each a `nil` value in `env:`. The\nchild does not have the variable at all, unlike one set to `\"\"`. (`cleanEnv:`\ninherits nothing, so it refuses `nil`.)\n\n```beamtalk\nagent := (Subprocess open: \"/usr/bin/env\" args: #()\n  env: #{\"HOME\" => nil} dir: \"/\") unwrap\nagent lines asList anySatisfy: [:line | line startsWith: \"HOME=\"]   // => false\nagent close.\n```\n\n## A program that cannot be started\n\nEvery `open:…` answers an error `Result` that names the program and why it\nwas not started: it was not found, it is not executable, or `dir:` cannot be\nused. The arguments and environment are never in the error.\n\n```beamtalk\nfailed := Subprocess open: \"no-such-program\" args: #()\nfailed isError.   // => true\nfailed error message.\n// => \"cannot start 'no-such-program': program not found\"\n```\n\nA bare name is looked up in the `PATH` the program is given: the one in\n`env:` or `cleanEnv:`, else the one this node has.\n\n`OS run:` is different: it starts a shell, not the program, and does not\nreport a program the shell could not start.\n\n## Streaming stdout\n\n```beamtalk\nagent lines do: [:line | Transcript show: line]\n```\n\n@see ReactiveSubprocess (for push-mode async delivery)\n@see OS (for simple one-shot commands via run:)",
     "methods": [
       "writeLine:",
       "readLine",
@@ -10025,6 +10063,7 @@
       "unwrapOrElse:",
       "asString",
       "printString",
+      "asJson",
       "do:",
       "atRandom",
       "withAll:",
@@ -10075,6 +10114,11 @@
         "selector": "printString",
         "signature": "printString",
         "doc": "Return the human-readable representation of the tuple.\n\n## Examples\n```beamtalk\nresult printString   // => \"{#ok, 42}\"\n```"
+      },
+      {
+        "selector": "asJson",
+        "signature": "asJson",
+        "doc": "A Tuple has no JSON form, unlike other collections: raises a type error. So it\nconforms to `JsonRepresentable`, which asks only for the method, but can't be encoded."
       },
       {
         "selector": "do:",

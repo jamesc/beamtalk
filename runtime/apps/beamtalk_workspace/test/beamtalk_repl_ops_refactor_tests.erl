@@ -567,8 +567,15 @@ assert_tree_row(Row) ->
         } when is_integer(Count) andalso is_boolean(IsSup),
         Row
     ),
-    #{<<"pid">> := Pid} = Row,
-    ?assert(Pid =:= null orelse is_binary(Pid)).
+    #{<<"pid">> := Pid, <<"parentPid">> := Parent} = Row,
+    assert_node_pid(Pid),
+    assert_node_pid(Parent).
+
+%% BT-6921: the text `process-info` takes, so a client can open a row.
+assert_node_pid(null) ->
+    ok;
+assert_node_pid(Pid) ->
+    ?assertEqual(Pid, list_to_binary(pid_to_list(list_to_pid(binary_to_list(Pid))))).
 
 %% BT-5821: past the cap only the first rows are built, and `truncated` says
 %% so; under it the reply is whole.

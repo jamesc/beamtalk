@@ -201,7 +201,8 @@ sealed typed Object subclass: SelectorAudit
 
   /// Group indexed send rows (`beamtalk_xref:allSends/0`) by their sent
   /// selector into `result` (`selector -> [sites]`), dropping any send that is
-  /// excluded. Returns the (possibly extended) Dictionary.
+  /// excluded. Returns the (possibly extended) Dictionary; each site list is
+  /// newest first, and the query reverses it once.
   ///
   /// Internal helper for `unimplementedSelectors`. Each `row` is a Dictionary with atom keys
   /// `#sent` (the sent selector), `#owner` (class-name Symbol), `#class_side` (Boolean), `#method`

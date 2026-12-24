@@ -22,6 +22,7 @@ use crate::respond::{
 };
 
 use beamtalk_core::semantic_analysis::ProtocolSourceMap;
+use beamtalk_core::source_analysis::{Diagnostic, Span, Token, TokenKind, is_binary_selector};
 
 use super::inline_definitions::derive_class_module_name;
 
@@ -46,10 +47,18 @@ struct ResolvedMethodSource {
 /// not parse AND a `selector` is supplied is the header inserted, after any
 /// leading whitespace/comments (so they round-trip), and the result re-parsed.
 ///
+/// Only a unary header can be synthesised: the header of a keyword or binary
+/// method names its parameters, which the selector alone does not. A source
+/// without that header is `Err` with the message that says to send the whole
+/// method (BT-6902).
+///
 /// When neither form parses, the original's diagnostics are kept if the parser
 /// recovered a method with the requested selector (the header was there, the
 /// body is broken); otherwise the synthesised form's (a broken bare body).
-fn resolve_method_source(method_source: String, selector: Option<&str>) -> ResolvedMethodSource {
+fn resolve_method_source(
+    method_source: String,
+    selector: Option<&str>,
+) -> Result<ResolvedMethodSource, String> {
     use beamtalk_core::source_analysis::{lex_with_eof, parse_method};
 
     let (method, diagnostics) = parse_method(lex_with_eof(&method_source));
@@ -65,19 +74,69 @@ fn resolve_method_source(method_source: String, selector: Option<&str>) -> Resol
         _ => false,
     };
     let Some(selector) = selector.filter(|_| needs_header) else {
-        return ResolvedMethodSource {
+        return Ok(ResolvedMethodSource {
             source: method_source,
             method,
             diagnostics,
-        };
+        });
     };
+    if selector.ends_with(':') || is_binary_selector(selector) {
+        // A header that is there but broken keeps the parser's own report.
+        return if starts_with_header(&method_source, selector) {
+            Ok(ResolvedMethodSource {
+                source: method_source,
+                method,
+                diagnostics,
+            })
+        } else {
+            Err(missing_header_message(selector))
+        };
+    }
     let source = with_synthesised_header(&method_source, selector);
     let (method, diagnostics) = parse_method(lex_with_eof(&source));
-    ResolvedMethodSource {
+    Ok(ResolvedMethodSource {
         source,
         method,
         diagnostics,
-    }
+    })
+}
+
+/// Whether `source` opens with the header of the keyword or binary `selector`,
+/// after any `class` / `sealed` / `internal` modifiers.
+fn starts_with_header(source: &str, selector: &str) -> bool {
+    let first_part = selector.split_inclusive(':').next().unwrap_or(selector);
+    beamtalk_core::source_analysis::lex_with_eof(source)
+        .iter()
+        .map(Token::kind)
+        .find(|kind| {
+            !matches!(kind, TokenKind::Identifier(word)
+                if matches!(word.as_str(), "class" | "sealed" | "internal"))
+        })
+        .is_some_and(|kind| match kind {
+            TokenKind::Keyword(part) | TokenKind::BinarySelector(part) => part == first_part,
+            // Binary selectors with token kinds of their own.
+            TokenKind::Arrow => first_part == "->",
+            TokenKind::GtGt => first_part == ">>",
+            _ => false,
+        })
+}
+
+/// The error for a keyword or binary method sent without its header.
+fn missing_header_message(selector: &str) -> String {
+    let header = if selector.ends_with(':') {
+        selector
+            .split_inclusive(':')
+            .enumerate()
+            .map(|(i, part)| format!("{part} arg{}", i + 1))
+            .collect::<Vec<_>>()
+            .join(" ")
+    } else {
+        format!("{selector} other")
+    };
+    format!(
+        "The method header of `{selector}` is missing, and only the header names its \
+         parameters. Send the whole method, header included: `{header} => ...`"
+    )
 }
 
 /// Parse `method_source` as exactly one method definition (see
@@ -86,7 +145,11 @@ fn parse_method_source(
     method_source: String,
     selector: Option<&str>,
 ) -> Result<beamtalk_core::ast::MethodDefinition, Term> {
-    let resolved = resolve_method_source(method_source, selector);
+    let resolved = resolve_method_source(method_source, selector).map_err(|message| {
+        // About the text as a whole: the empty span reports line 1.
+        let diagnostic = Diagnostic::error(message, Span::default());
+        diagnostic_error_response(&[&diagnostic], "", &ProtocolSourceMap::new())
+    })?;
     let errors = filter_error_diagnostics(&resolved.diagnostics);
     if !errors.is_empty() {
         return Err(diagnostic_error_response(
@@ -110,13 +173,18 @@ fn parse_method_source(
 ///
 /// Request fields: `source` (binary), `selector` (binary).
 /// Response: `#{status => ok, source => <<...>>}`; parse problems are NOT
-/// reported here — the caller's own compile/splice step surfaces them.
+/// reported here — the caller's own compile/splice step surfaces them. The one
+/// exception is a keyword or binary method without its header, which there is
+/// no complete definition for.
 pub(crate) fn handle_complete_method_source(request: &Map) -> Term {
     let Some(source) = map_get(request, "source").and_then(term_to_string) else {
         return error_response(&["Missing or invalid 'source' field".to_string()]);
     };
     let selector = map_get(request, "selector").and_then(term_to_string);
-    let resolved = resolve_method_source(source, selector.as_deref());
+    let resolved = match resolve_method_source(source, selector.as_deref()) {
+        Ok(resolved) => resolved,
+        Err(message) => return error_response(&[message]),
+    };
     Term::from(Map::from([
         (atom("status"), atom("ok")),
         (atom("source"), binary(&resolved.source)),
@@ -355,7 +423,9 @@ pub(crate) fn handle_compile_method(request: &Map) -> Term {
             stdlib_mode,
             stdlib_shadowing: false,
             extra: Vec::new(),
-            source: None,
+            // Lines of warnings, like those of the other class-context ones,
+            // are the merged source's.
+            source: Some(&merged_class_source),
         },
     );
     let referenced_aliases = analysis.referenced_aliases.clone();
