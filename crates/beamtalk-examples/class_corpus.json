@@ -1028,7 +1028,7 @@
       {
         "selector": "codeMark",
         "signature": "codeMark",
-        "doc": "A mark of the code that is loaded now, to ask later with\n`codeChangedSince:` whether more was loaded. Reading it is cheap enough to\ndo at each step of a long-running job.\n\nThe mark moves, before the load's own call returns, when a class is loaded\nor removed (also by `code:load_file` or a release upgrade), and when\n`Workspace` loads or removes a native Erlang module. A native module loaded\nby other means does not move it. It means nothing on another node or after\na restart.\n\n## Examples\n```beamtalk\nmark := Beamtalk codeMark\nBeamtalk codeChangedSince: mark   // => false\n```",
+        "doc": "A mark of the code that is loaded now, to ask later with\n`codeChangedSince:` whether more was loaded. Reading it is cheap. Take it\nno later than you start a process or obtain a block, and keep it as long\nas you hold that: one taken anew at each step can miss a reload.\n\nThe mark moves, before the load's own call returns, when a class is loaded\nor removed (also by `code:load_file` or a release upgrade), and when\n`Workspace` loads or removes a native Erlang module. A native module loaded\nby other means does not move it. It means nothing on another node or after\na restart.\n\n## Examples\n```beamtalk\nmark := Beamtalk codeMark\nBeamtalk codeChangedSince: mark   // => false\n```",
         "class_side": true
       },
       {

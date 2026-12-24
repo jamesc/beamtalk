@@ -27,3 +27,5 @@ TestCase subclass: CodeMarkTest
   testBeamModuleName =>
     self assert: Integer beamModuleName class equals: Symbol
     self assert: Integer class beamModuleName equals: Integer beamModuleName
+    // A protocol's own module, not the one its class object is served by.
+    self assert: Printable beamModuleName =/= #beamtalk_protocol_object

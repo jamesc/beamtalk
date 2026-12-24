@@ -1560,7 +1560,13 @@ classSourceFile(Self) ->
 -doc "The BEAM module of the class (`Behaviour beamModuleName`, BT-6758), or nil.".
 -spec classBeamModuleName(beamtalk_class_object:t()) -> module() | 'nil'.
 classBeamModuleName(Self) ->
-    case held_by_name(Self, fun beamtalk_class_registry:backing_module/1) of
+    %% A protocol's class row holds the shared `beamtalk_protocol_object`.
+    ByName = fun(ClassName) ->
+        beamtalk_protocol_registry:defining_module(
+            ClassName, beamtalk_class_registry:backing_module(ClassName)
+        )
+    end,
+    case held_by_name(Self, ByName) of
         undefined -> nil;
         Module -> Module
     end.

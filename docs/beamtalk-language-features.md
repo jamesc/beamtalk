@@ -7681,7 +7681,8 @@ Beamtalk help: Integer selector: #+
 
 A long-running engine that holds processes or blocks can ask whether a reload may be behind a loss.
 Code that has been replaced twice is purged: a process still running it is ended, and a block made by
-it raises `badfun`.
+it raises `badfun`. Take the mark no later than you start the process or obtain the block, and keep
+it as long as you hold that: one taken anew at each step can miss a reload.
 
 ```beamtalk
 mark := Beamtalk codeMark

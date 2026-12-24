@@ -82,7 +82,11 @@ native_module_load_moves_the_code_mark_test() ->
     Mark = beamtalk_class_derived_cache:generation(),
     try
         {module, Mod} = beamtalk_repl_loader_support:load_module_binary(Mod, "", Binary),
-        ?assertNotEqual(Mark, beamtalk_class_derived_cache:generation())
+        ?assertNotEqual(Mark, beamtalk_class_derived_cache:generation()),
+        %% A failed load may have ended processes already.
+        Before = beamtalk_class_derived_cache:generation(),
+        {error, _} = beamtalk_repl_loader_support:load_module_binary(Mod, "", <<"not a beam">>),
+        ?assertNotEqual(Before, beamtalk_class_derived_cache:generation())
     after
         beamtalk_test_module:unload(Mod)
     end.

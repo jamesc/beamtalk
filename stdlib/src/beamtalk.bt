@@ -60,8 +60,9 @@ sealed typed Object subclass: Beamtalk native: beamtalk_interface
   // === Code loading ===
 
   /// A mark of the code that is loaded now, to ask later with
-  /// `codeChangedSince:` whether more was loaded. Reading it is cheap enough to
-  /// do at each step of a long-running job.
+  /// `codeChangedSince:` whether more was loaded. Reading it is cheap. Take it
+  /// no later than you start a process or obtain a block, and keep it as long
+  /// as you hold that: one taken anew at each step can miss a reload.
   ///
   /// The mark moves, before the load's own call returns, when a class is loaded
   /// or removed (also by `code:load_file` or a release upgrade), and when
