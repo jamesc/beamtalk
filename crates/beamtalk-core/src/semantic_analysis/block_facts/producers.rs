@@ -571,6 +571,52 @@ pub fn producer_packed_blocks(expr: &Expression) -> Vec<&Block> {
     packed
 }
 
+/// The block literals of the send `expr` whose outer-local writes codegen
+/// threads back to the caller, in source order. Empty for any other expression,
+/// and for a construct that does not thread in this shape (a loop whose body is
+/// not a literal, a lookup that is not
+/// [`dictionary_inline`](crate::state_threading_selectors::LookupShape::dictionary_inline)).
+///
+/// The one rule for "is a write in this block lost?" (BT-7057): codegen's
+/// `lowered_construct_blocks` packs these blocks, and `beamtalk-lint`'s
+/// `dead_assignment` warns only about the others. A selector alone cannot
+/// answer it, since the shape of the whole send decides.
+#[must_use]
+pub fn threaded_construct_blocks(expr: &Expression) -> Vec<&Block> {
+    let Some(construct) = local_threading_construct(expr) else {
+        return Vec::new();
+    };
+    match construct.family {
+        LocalThreadingFamily::Conditional
+        | LocalThreadingFamily::Exception
+        | LocalThreadingFamily::TryDo
+        | LocalThreadingFamily::BlockValue => construct.blocks,
+        LocalThreadingFamily::Lookup => lookup_arm_blocks(expr).unwrap_or_default(),
+        // The body is packed whether or not `whileTrue:`'s condition is a
+        // literal block (`aBlock whileTrue: [...]`).
+        LocalThreadingFamily::Loop | LocalThreadingFamily::Fold
+            if producer_body_block(expr).is_some() =>
+        {
+            producer_packed_blocks(expr)
+        }
+        LocalThreadingFamily::Loop | LocalThreadingFamily::Fold => {
+            let Expression::MessageSend { arguments, .. } = expr.unwrap_parens() else {
+                return Vec::new();
+            };
+            if crate::construct_descriptors::is_while_loop_selector(&construct.selector) {
+                return Vec::new();
+            }
+            crate::state_threading_selectors::state_threaded_block_arg_indices(&construct.selector)
+                .iter()
+                .filter_map(|&i| match arguments.get(i) {
+                    Some(Expression::Block(block)) => Some(block),
+                    _ => None,
+                })
+                .collect()
+        }
+    }
+}
+
 /// BT-3855: the handler block of the producer `expr` when the producer runs it
 /// inside its own body frame as the arm of a conditional statement
 /// ([`crate::state_threading_selectors::producer_handler_is_body_arm`]:
