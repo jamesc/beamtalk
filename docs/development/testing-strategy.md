@@ -1652,10 +1652,12 @@ jobs whose result depends on the OTP version; every other suite runs on the OTP 
 the newest waiting one, as `edge.yml` does. A running run is never cancelled. When merges land faster than a
 run takes, the ones in between get no run of their own: theirs ends as `cancelled` without starting a job. So
 a run tests a range of commits, and a red `main` means "since the last green commit"; `ci-triage.yml` names
-that range. In the six test workflows a re-run of an old push run gets a group of its own, so it doesn't replace the
-newest waiting merge. `edge.yml` is the exception: its publishes must stay in one queue, so a re-run of an old
-edge run can still replace the newest waiting one, and a re-run of its publish job puts the older build back.
-Don't re-run an old edge run; dispatch `edge.yml` on `main` instead.
+that range. A re-run of an old push run gets a group of its own, so it doesn't replace the newest waiting merge.
+In `edge.yml` the publishes of all runs still go one at a time. A publish whose
+commit is older than the one `edge` has now fails (`bt-ci rolling-not-older`, BT-7043), so re-running an old edge
+run can't put its build back; to publish `edge` again, dispatch `edge.yml` on `main`. A re-run uses the workflow
+file of its own commit, so don't re-run an edge run from before this check (2026-12-24). The check reads the tag, which a publish moves
+last: after a publish that failed between the assets and the tag, a build between the two still passes (BT-7065).
 To test one commit of it, dispatch the workflow on a branch or tag at that commit
 (`gh workflow run ci.yml --ref <tag or branch>`; a dispatch does not take a bare SHA): it is keyed on its
 commit, so a push neither replaces it nor waits for it. A release does not need the push run: `window-gate`
@@ -2043,6 +2045,7 @@ fully type-annotated (`python3 -m mypy --strict ci_tool --exclude ci_tool/tests`
 | `bt-ci ci-ok verdict ci.yml` / `bt-ci ci-ok check [ci.yml]` | the `ci-ok` verdict from `$NEEDS` (which skips count as green) and the structural check that `ci-ok` needs every job and every job is gated | `ci_ok.py` |
 | `bt-ci code-filter [ci.yml]` | prints `true` when a changed path (stdin) is code for `ci.yml` | `ci_code_filter.py`, `path_filter.py` |
 | `bt-ci promote-verify verify\|waiver-payload\|recheck\|file-bug` | verifies a release candidate before `promote.yml` promotes it (`just test-promote-verify`) | `promote_verify.py` |
+| `bt-ci rolling-not-older --repo OWNER/NAME --tag TAG --sha SHA` | the commit is not older than the one the rolling tag has now; `edge.yml` and `nightly.yml` run it in the step that publishes (BT-7043) | (new) |
 | `bt-ci version-ahead --repo OWNER/NAME` | `VERSION` is strictly ahead of every published release; `nightly.yml` and `edge.yml` run it before publishing (`just test-version-ahead`) | `check_version_ahead.py` |
 | `bt-ci otp-window-green REPO SHA` | the commit passed the three BEAM suites on every OTP in `otp-support.toml`; `release.yml`'s `window-gate` runs it | `otp_window_green.py` |
 | `bt-ci ci-recipes` | `just ci` runs what `ci.yml` runs (`ci-recipes.toml`; `just check-ci-recipes`) | `check_ci_recipes.py` |
@@ -2083,6 +2086,7 @@ list cannot go stale. Counts of tracked top-level entries: 99 before BT-6054, 80
 | `package_release.py`, `test_package_release.py` | the logic of the reusable `package-release.yml` (version-change detection, tag check, registry entry writer; BT-6218); the tests pin it, the workflow's shape and a fixture shared with `publish.rs`; `just test-ci-ok` runs them |
 | `package_deps_bump.py`, `test_package_deps_bump.py` | the script behind the reusable `package-deps-bump.yml` workflow (BT-6217): it runs in a package repo's job, not in this repo's CI, and is tested against a fixture project with a fake runner |
 | `claude_review_ranges.py`, `test_claude_review_ranges.py` | the diffs `claude-review.yml` gives the reviewer (BT-6861); one file with no imports from `ci_tool`, because the package repositories carry copies of that workflow; `just test-ci-ok` runs the tests |
+| `dump_if_hung.py`, `test_dump_if_hung.py` | runs a command and, if it is still running after a limit, prints what its processes wait for and fails; `check-rust-partition.sh` lists a nextest archive with it |
 | `core_diff_normalise.py`, `test_core_diff_normalise.py` | a data normaliser for the corpus `.core` diff |
 | `check-lint-parity.py`, `check-pins.py`, `check_docs_refs.py`, `check_env_docs.py`, `lint-unchecked-params.py`, `unchecked-reason-spellings.txt`, `check_long_lines.py`, `check_adr_status.py`, `test_check_adr_status.py`, `lint_retired_syntax.py`, `test_lint_retired_syntax.py`, `lint_duplicate_tests.py`, `test_lint_duplicate_tests.py`, `check_generated.py`, `test_check_generated.py`, `check_release_binaries.py`, `test_check_release_binaries.py` | lints of repository content (lint levels, tool pins, `long-line` findings in the stdlib and examples, doc references, environment variables, ADR status against the ADR index, retired Beamtalk syntax in docs, tests with identical bodies, files with a `GENERATED` header against their generator, the installer's binary list against `release-binaries.txt`; `unchecked-reason-spellings.txt` is the fixture the unchecked lint and the formatter's doc reflow both read). They read no workflow and decide no job or release, so they are outside the gating group; a candidate for a later port |
 | `corpus-gate.sh`, `publish-guard.sh`, `publish-mode.sh`, `determine-version.sh`, `test-publish-guard.sh`, `test-determine-version.sh` | gating logic in bash, each with a bash test or a `test_merge_queue.py` pin. Not ported: a rewrite of the release path from bash to Python is a separate decision, so these are the open follow-ups of BT-6054 |
