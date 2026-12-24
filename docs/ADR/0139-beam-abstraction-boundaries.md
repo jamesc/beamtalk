@@ -181,7 +181,11 @@ apply when a case is unclear.
 
 ### Decisions
 
-1. **Actor frames get their selector from a line→selector table.** Actor
+1. **Actor frames get their selector from a line→selector table.**
+   *(Superseded for new modules by BT-7056: an actor method is a function
+   `__method_<selector>`, `__sealed_<selector>` in a sealed class, so the MFA
+   names it, with or without a line. The renderer still reads the table of
+   modules compiled before that.)* Actor
    methods are clauses of `dispatch/4`, so the MFA alone cannot name the
    method. The compiler emits, per actor-style module, a sorted table of
    `{StartLine, Selector}` as a generated function returning a constant

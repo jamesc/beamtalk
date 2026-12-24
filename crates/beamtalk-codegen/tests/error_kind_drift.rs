@@ -215,7 +215,7 @@ fn runtime_raise_kinds(codegen: &str, runtime: &str) -> BTreeSet<String> {
             continue;
         };
         let Some((_, body)) = runtime.split_once(&format!("\n{function}(")) else {
-            continue;
+            panic!("codegen calls `{function}`, which `beamtalk_error.erl` does not define");
         };
         let body = body.split("\n-").next().unwrap_or(body);
         kinds.extend(

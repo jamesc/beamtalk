@@ -107,6 +107,7 @@ if [[ "${1:-}" == "--self-test" ]]; then
     }
     check 1 "at bt@user@Hpack>>class_encode:headers:table: (hpack.bt:40)"
     check 1 "Undefined function: 'bt@catalina':'class_start:'/2"
+    check 1 "at Ticker>>__method_tick: (ticker.bt:4)"
     check 1 "at Ticker>>dispatch/4"
     check 1 "at safe_dispatch"
     check 1 "at -collect:/2-fun-0-"

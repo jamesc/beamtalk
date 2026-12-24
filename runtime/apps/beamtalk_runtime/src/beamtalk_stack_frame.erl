@@ -830,12 +830,18 @@ frame_parts(#{module := Module, function := Function} = Frame, Cwd) ->
             Base#{
                 class => class_part(Kind, Module, ClassName, maps:get(package, Frame, nil)),
                 selector =>
-                    case ClassSide orelse not (IsBlock orelse maps:get(arity, Frame, 0) =:= 4) of
-                        true ->
+                    case {ClassSide, IsBlock orelse maps:get(arity, Frame, 0) =:= 4} of
+                        {true, _} ->
                             Selector;
-                        false ->
+                        {false, false} ->
+                            strip_actor_method(Selector);
+                        {false, true} ->
                             actor_selector(
-                                Kind, Module, Selector, Line, maps:get(file, Frame, nil)
+                                Kind,
+                                Module,
+                                strip_actor_method(Selector),
+                                Line,
+                                maps:get(file, Frame, nil)
                             )
                     end,
                 class_side => ClassSide,
@@ -843,8 +849,16 @@ frame_parts(#{module := Module, function := Function} = Frame, Cwd) ->
             }
     end.
 
-%% Actor methods are clauses of one `dispatch/4`, so the MFA of a frame inside
-%% one reads `dispatch`. The compiler emits `__beamtalk_method_lines/0`, a list
+%% An actor's method is a function of its own, `__method_<selector>`, or
+%% `__sealed_<selector>` in a sealed class (BT-7056). The prefix is the
+%% compiler's.
+-spec strip_actor_method(binary()) -> binary().
+strip_actor_method(<<"__method_", Selector/binary>>) when Selector =/= <<>> -> Selector;
+strip_actor_method(<<"__sealed_", Selector/binary>>) when Selector =/= <<>> -> Selector;
+strip_actor_method(Name) -> Name.
+
+%% For modules compiled before BT-7056, whose actor methods are clauses of one
+%% `dispatch/4`: the MFA of a frame inside one reads `dispatch`. Such a module has `__beamtalk_method_lines/0`, a list
 %% of `{File, Rows}` where `Rows` is a tuple of `{StartLine, Selector}` sorted by
 %% line, one entry per source file the module's methods come from (a
 %% `uses:`-flattened method's lines are in its protocol's file). The method is

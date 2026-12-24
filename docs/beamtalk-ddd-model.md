@@ -467,7 +467,7 @@ Actors are the classes that inherit from `Actor`; every other class goes through
 
 **Key Patterns:**
 - **One Module per Class:** each class → one module `bt@<package>@<file>` holding the gen_server callbacks, `dispatch/4`, class-side functions and `__beamtalk_meta/0`
-- **Dispatch Clauses:** methods are clauses of the module's `dispatch/4`; `method_table/0` is a module function
+- **Dispatch Clauses:** each method is a function, which its clause of the module's `dispatch/4` calls; `method_table/0` is a module function
 - **Self Record:** `#beamtalk_object{}` bundles class + pid for reflection
 
 ### Standard Library Context
@@ -609,7 +609,7 @@ impl LanguageService {
 #### 1. Actor (Aggregate Root)
 
 **Invariants:**
-- State map contains `'__class_mod__'` and `'__shape_version__'`; methods are clauses of the module's `dispatch/4`
+- State map contains `'__class_mod__'` and `'__shape_version__'`; methods are functions of the module, called by the clauses of its `dispatch/4`
 - Actor pid must be valid and alive
 - Method arity must match selector keyword count
 - Self reference must match actor's actual class and pid
