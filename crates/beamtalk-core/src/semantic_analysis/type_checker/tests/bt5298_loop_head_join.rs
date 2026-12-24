@@ -12,19 +12,6 @@
 
 use super::common::*;
 
-fn type_messages(source: &str) -> Vec<String> {
-    let (_, parse_diags) =
-        crate::source_analysis::parse(crate::source_analysis::lex_with_eof(source));
-    assert!(
-        parse_diags.is_empty(),
-        "fixture must parse: {parse_diags:?}"
-    );
-    type_dnu_diags(source)
-        .iter()
-        .map(|d| d.message.to_string())
-        .collect()
-}
-
 fn return_mismatches(diags: &[String]) -> Vec<&String> {
     diags
         .iter()
@@ -38,7 +25,7 @@ fn return_mismatches(diags: &[String]) -> Vec<&String> {
 /// narrows it to one.
 #[test]
 fn nil_local_reassigned_in_do_body_is_string_at_early_return() {
-    let diags = type_messages(
+    let diags = type_dnu_messages(
         r#"Object subclass: Probe
   class a: items :: List(String) -> Result(Integer, String) =>
     refused := nil
@@ -59,7 +46,7 @@ fn nil_local_reassigned_in_do_body_is_string_at_early_return() {
 /// `whileTrue:` whose condition block is the receiver.
 #[test]
 fn nested_write_in_while_true_body_reaches_its_early_return() {
-    let diags = type_messages(
+    let diags = type_dnu_messages(
         r#"Object subclass: Probe
   class b: n :: Integer -> Result(Integer, String) =>
     last := nil
@@ -82,7 +69,7 @@ fn nested_write_in_while_true_body_reaches_its_early_return() {
 /// rather than the `nil` the local started as.
 #[test]
 fn loop_written_wrong_type_is_still_reported() {
-    let diags = type_messages(
+    let diags = type_dnu_messages(
         r"Object subclass: Probe
   class c: items :: List(Integer) -> Result(Integer, String) =>
     refused := nil
@@ -107,7 +94,7 @@ fn loop_written_wrong_type_is_still_reported() {
 /// `Integer | String`, which the return check does not report.)
 #[test]
 fn run_once_arm_keeps_its_entry_type() {
-    let diags = type_messages(
+    let diags = type_dnu_messages(
         r#"Object subclass: Probe
   class e: flag :: Boolean -> Symbol =>
     x := 3
@@ -129,7 +116,7 @@ fn run_once_arm_keeps_its_entry_type() {
 /// A block invoked with `value` runs once too.
 #[test]
 fn value_receiver_block_keeps_its_entry_type() {
-    let diags = type_messages(
+    let diags = type_dnu_messages(
         r#"Object subclass: Probe
   class f -> Symbol =>
     x := 3
@@ -149,7 +136,7 @@ fn value_receiver_block_keeps_its_entry_type() {
 /// diagnostic inside a loop body is reported once, not once per pass.
 #[test]
 fn speculative_pass_does_not_duplicate_diagnostics() {
-    let diags = type_messages(
+    let diags = type_dnu_messages(
         r"Object subclass: Probe
   class g: items :: List(Integer) -> Integer =>
     total := nil
@@ -172,7 +159,7 @@ fn speculative_pass_does_not_duplicate_diagnostics() {
 /// and a `String` after, so `prev` is a `String` from the third run on.
 #[test]
 fn chained_writes_reach_a_fixpoint() {
-    let diags = type_messages(
+    let diags = type_dnu_messages(
         r"Object subclass: Probe
   class h: items :: List(String) -> Result(Integer, String) =>
     prev := nil
@@ -195,7 +182,7 @@ fn chained_writes_reach_a_fixpoint() {
 /// body reaches the condition's early return.
 #[test]
 fn while_true_condition_sees_body_writes() {
-    let diags = type_messages(
+    let diags = type_dnu_messages(
         r#"Object subclass: Probe
   class s: n :: Integer -> Result(Integer, String) =>
     last := nil
@@ -217,7 +204,7 @@ fn while_true_condition_sees_body_writes() {
 /// separator sees the body's writes.
 #[test]
 fn separator_block_sees_body_writes() {
-    let diags = type_messages(
+    let diags = type_dnu_messages(
         r"Object subclass: Probe
   class t: items :: List(String) -> Result(Integer, String) =>
     last := nil
@@ -238,7 +225,7 @@ fn separator_block_sees_body_writes() {
 /// send frame, as the real body does.
 #[test]
 fn stored_block_write_in_loop_body_reaches_loop_head() {
-    let diags = type_messages(
+    let diags = type_dnu_messages(
         r"Object subclass: Probe
   class u: items :: List(String) -> Result(Integer, String) =>
     x := nil
@@ -260,7 +247,7 @@ fn stored_block_write_in_loop_body_reaches_loop_head() {
 /// local narrower than a later run sees: it enters the block as `Dynamic`.
 #[test]
 fn unconverged_loop_head_falls_back_to_dynamic() {
-    let diags = type_messages(
+    let diags = type_dnu_messages(
         r"Object subclass: Probe
   class v: items :: List(String) -> Result(Integer, String) =>
     p := nil
@@ -288,7 +275,7 @@ fn unconverged_loop_head_falls_back_to_dynamic() {
 /// selector neither member understands is still reported after the send.
 #[test]
 fn sibling_with_parameters_keeps_a_precise_join() {
-    let diags = type_messages(
+    let diags = type_dnu_messages(
         r#"Object subclass: Probe
   class w: items :: List(String) -> Integer =>
     last := nil
@@ -308,7 +295,7 @@ fn sibling_with_parameters_keeps_a_precise_join() {
 /// `value`.
 #[test]
 fn cascaded_value_block_gets_the_loop_head_join() {
-    let diags = type_messages(
+    let diags = type_dnu_messages(
         r#"Object subclass: Probe
   class x -> Result(Integer, String) =>
     x := nil

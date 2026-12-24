@@ -8,17 +8,6 @@
 
 use super::common::*;
 
-fn type_messages(source: &str) -> Vec<String> {
-    let module = parse_ok(source);
-    crate::semantic_analysis::analyse(&module)
-        .result
-        .diagnostics
-        .into_iter()
-        .filter(|d| matches!(d.category, Some(DiagnosticCategory::Type)))
-        .map(|d| d.message.to_string())
-        .collect()
-}
-
 const PROBE: &str = "Value subclass: Probe\n  \
     takeStrings: l :: List(String) -> Integer => 1\n  \
     takeNumbers: l :: List(Number) -> Integer => 1\n  \
@@ -27,7 +16,7 @@ const PROBE: &str = "Value subclass: Probe\n  \
 
 #[test]
 fn a_mismatched_type_argument_is_reported() {
-    let msgs = type_messages(&format!(
+    let msgs = analyse_type_messages(&format!(
         "{PROBE}  bad: l :: List(Integer) -> Integer => self takeStrings: l\n"
     ));
     assert_eq!(msgs.len(), 1, "got: {msgs:#?}");
@@ -36,7 +25,7 @@ fn a_mismatched_type_argument_is_reported() {
 
 #[test]
 fn a_matching_type_argument_is_accepted() {
-    let msgs = type_messages(&format!(
+    let msgs = analyse_type_messages(&format!(
         "{PROBE}  ok: l :: List(String) -> Integer => self takeStrings: l\n"
     ));
     assert!(msgs.is_empty(), "got: {msgs:#?}");
@@ -44,7 +33,7 @@ fn a_matching_type_argument_is_accepted() {
 
 #[test]
 fn a_subclass_type_argument_is_accepted_and_a_bare_side_is_gradual() {
-    let msgs = type_messages(&format!(
+    let msgs = analyse_type_messages(&format!(
         "{PROBE}  sub: l :: List(Integer) -> Integer => self takeNumbers: l\n  \
            bareActual: l :: List -> Integer => self takeStrings: l\n  \
            bareExpected: l :: List(Integer) -> Integer => self takeAny: l\n"
@@ -54,7 +43,7 @@ fn a_subclass_type_argument_is_accepted_and_a_bare_side_is_gradual() {
 
 #[test]
 fn a_dictionary_value_type_argument_is_compared() {
-    let msgs = type_messages(&format!(
+    let msgs = analyse_type_messages(&format!(
         "{PROBE}  bad: d :: Dictionary(Symbol, String) -> Integer => self takePairs: d\n  \
            ok: d :: Dictionary(Symbol, Integer) -> Integer => self takePairs: d\n"
     ));
@@ -72,7 +61,7 @@ const CLASS_SIDE: &str = "Value subclass: Probe\n  \
 
 #[test]
 fn a_class_side_call_with_a_mismatched_type_argument_is_reported() {
-    let msgs = type_messages(&format!(
+    let msgs = analyse_type_messages(&format!(
         "{CLASS_SIDE}  class bad: l :: List(Integer) -> Integer => self takeStrings: l\n"
     ));
     assert_eq!(msgs.len(), 1, "got: {msgs:#?}");
@@ -81,7 +70,7 @@ fn a_class_side_call_with_a_mismatched_type_argument_is_reported() {
 
 #[test]
 fn a_class_side_call_with_matching_gradual_or_wider_type_arguments_is_accepted() {
-    let msgs = type_messages(&format!(
+    let msgs = analyse_type_messages(&format!(
         "{CLASS_SIDE}  class ok: l :: List(String) -> Integer => self takeStrings: l\n  \
            class sub: l :: List(Integer) -> Integer => self takeNumbers: l\n  \
            class bareActual: l :: List -> Integer => self takeStrings: l\n  \
@@ -92,7 +81,7 @@ fn a_class_side_call_with_matching_gradual_or_wider_type_arguments_is_accepted()
 
 #[test]
 fn a_class_literal_receiver_compares_the_type_argument_too() {
-    let msgs = type_messages(&format!(
+    let msgs = analyse_type_messages(&format!(
         "{CLASS_SIDE}Value subclass: Caller\n  \
            bad: l :: List(Integer) -> Integer => Probe takeStrings: l\n  \
            ok: l :: List(String) -> Integer => Probe takeStrings: l\n"
@@ -106,7 +95,7 @@ fn a_class_literal_receiver_compares_the_type_argument_too() {
 /// must skip an argument by span, not by message text: one warning, not two.
 #[test]
 fn nil_in_a_type_argument_warns_once_on_an_instance_side_call() {
-    let msgs = type_messages(
+    let msgs = analyse_type_messages(
         "Value subclass: Probe\n  \
            takeMaybe: l :: List(String | nil) -> Integer => 1\n  \
            run: l :: List(Integer) -> Integer => self takeMaybe: l\n",
@@ -119,7 +108,7 @@ fn nil_in_a_type_argument_warns_once_on_an_instance_side_call() {
 /// `Sized`, so a `List(Box)` variable fits a `List(Sized)` parameter.
 #[test]
 fn a_protocol_type_argument_is_judged_structurally() {
-    let msgs = type_messages(
+    let msgs = analyse_type_messages(
         "Protocol define: Sized\n  size -> Integer\n\n\
          Object subclass: Box\n  size -> Integer => 1\n\
          Object subclass: Taker\n  \
@@ -137,7 +126,7 @@ const OPT: &str = "type Opt = #a | #b\n";
 /// slot only at a call, instance side or class side.
 #[test]
 fn a_symbol_slot_fits_a_symbol_literal_slot_for_an_argument() {
-    let msgs = type_messages(&format!(
+    let msgs = analyse_type_messages(&format!(
         "{OPT}Value subclass: P\n  \
            take: xs :: List(Opt) -> Integer => 1\n  \
            run: ys :: List(Symbol) -> Integer => self take: ys\n  \
@@ -150,7 +139,7 @@ fn a_symbol_slot_fits_a_symbol_literal_slot_for_an_argument() {
 /// A declared return stays strict: `List(Symbol)` is not a `List(Opt)`.
 #[test]
 fn a_symbol_slot_does_not_fit_a_symbol_literal_slot_for_a_return() {
-    let msgs = type_messages(&format!(
+    let msgs = analyse_type_messages(&format!(
         "{OPT}Value subclass: P\n  ret: syms :: List(Symbol) -> List(Opt) => syms\n"
     ));
     assert_eq!(msgs.len(), 1, "got: {msgs:#?}");
@@ -163,7 +152,7 @@ fn a_symbol_slot_does_not_fit_a_symbol_literal_slot_for_a_return() {
 /// A shape slot is unchanged: `#{#k => Symbol}` is not a `#{#k => #a}`.
 #[test]
 fn a_shape_slot_is_unchanged() {
-    let msgs = type_messages(
+    let msgs = analyse_type_messages(
         "Value subclass: P\n  \
            shape: s :: #{#k => Symbol} -> Integer =>\n    \
              t :: #{#k => #a} := s\n    \
@@ -180,7 +169,7 @@ fn a_shape_slot_is_unchanged() {
 /// `Known` parameter (BT-6320 review).
 #[test]
 fn a_symbol_slot_fits_through_a_union_parameter_and_a_nested_slot() {
-    let msgs = type_messages(&format!(
+    let msgs = analyse_type_messages(&format!(
         "{OPT}Value subclass: P\n  \
            takeMaybe: xs :: List(Opt) | Nil -> Integer => 1\n  \
            runMaybe: ys :: List(Symbol) -> Integer => self takeMaybe: ys\n  \
@@ -198,7 +187,7 @@ fn a_symbol_slot_fits_through_a_union_parameter_and_a_nested_slot() {
 /// literal still warns (`List(#c)` is never a `List(#a | #b)`).
 #[test]
 fn a_wrong_symbol_literal_slot_still_warns() {
-    let msgs = type_messages(&format!(
+    let msgs = analyse_type_messages(&format!(
         "{OPT}Value subclass: P\n  \
            take: xs :: List(Opt) -> Integer => 1\n  \
            run: ys :: List(#c) -> Integer => self take: ys\n  \
@@ -235,7 +224,7 @@ fn a_wrong_symbol_literal_slot_still_warns() {
 /// wrong literal in a sibling (`List(#c) | List(Symbol)`).
 #[test]
 fn a_mixed_union_argument_warns_for_the_wrong_literal_member() {
-    let msgs = type_messages(&format!(
+    let msgs = analyse_type_messages(&format!(
         "{OPT}Value subclass: P\n  \
            take: xs :: List(Opt) -> Integer => 1\n  \
            runMixedUnion: ys :: List(#c) | List(Symbol) -> Integer => self take: ys\n"
@@ -247,7 +236,7 @@ fn a_mixed_union_argument_warns_for_the_wrong_literal_member() {
 /// A union argument of a `Symbol`-slot list and a right-literal list is still accepted.
 #[test]
 fn a_union_argument_of_symbol_slot_lists_is_accepted() {
-    let msgs = type_messages(&format!(
+    let msgs = analyse_type_messages(&format!(
         "{OPT}Value subclass: P\n  \
            take: xs :: List(Opt) -> Integer => 1\n  \
            runUnion: ys :: List(Symbol) | List(#a) -> Integer => self take: ys\n"
