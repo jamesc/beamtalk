@@ -331,7 +331,7 @@ workflow. For AI agent contributors, see **[AGENTS.md](AGENTS.md)**.
 - ✅ **REPL** — Interactive evaluation with variable persistence, `:sync`, `:interrupt`, parallel `:test`
 - ✅ **Lexer & Parser** — Full expression parsing with error recovery
 - ✅ **Core Erlang codegen** — Compiles to BEAM bytecode via `erlc`
-- ✅ **Actors & Supervision** — Spawn actors with state, sync/async messages, futures, OTP supervision with Result-shaped lifecycle, named registration
+- ✅ **Actors & Supervision** — Spawn actors with state, sync sends and casts, OTP supervision with Result-shaped lifecycle, named registration
 - ✅ **Field assignments** — Actor state mutations via `:=`
 - ✅ **Method dispatch** — Full message routing (unary, binary, keyword)
 - ✅ **Pattern matching** — `match:` expressions with literal, variable, and constructor patterns
@@ -362,6 +362,7 @@ workflow. For AI agent contributors, see **[AGENTS.md](AGENTS.md)**.
 - [Syntax Rationale](docs/beamtalk-syntax-rationale.md) — Why we keep/change Smalltalk conventions
 - [Object Model](docs/ADR/0005-beam-object-model-pragmatic-hybrid.md) — How Smalltalk objects map to BEAM
 - [Known Limitations](docs/known-limitations.md) — Current limitations
+- [Upgrading](docs/beamtalk-upgrading.md) — Move a 0.9 project to 0.10
 
 ### Architecture
 

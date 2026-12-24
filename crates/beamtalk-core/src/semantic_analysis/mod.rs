@@ -62,6 +62,7 @@ pub mod trait_expansion;
 pub mod type_checker;
 pub mod validators;
 pub mod value_secrets;
+mod walk_steps;
 
 // Property-based tests for semantic analysis (ADR 0011 Phase 2)
 #[cfg(test)]

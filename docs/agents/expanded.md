@@ -266,9 +266,7 @@ call 'erlang':'error'(Error1)
 | `type_error` | Wrong argument type | `"hello" + 42` |
 | `arity_mismatch` | Wrong argument count | Missing/extra args |
 | `instantiation_error` | Wrong instantiation | `Actor new` (use `spawn`) |
-| `future_not_awaited` | Message to Future | `(future) size` |
-| `future_expired` | Future process exited or orphaned | `await` on a settled-and-discarded future |
-| `timeout` | Operation timeout | Await exceeds deadline |
+| `timeout` | Operation timeout | A send that is not answered in time |
 
 ### Benefits of Structured Errors
 
@@ -369,7 +367,7 @@ Identifies which component of the codebase the issue affects:
 | `repl` | REPL backend and CLI interaction | `runtime/apps/beamtalk_workspace/src/beamtalk_repl_eval.erl`, `crates/beamtalk-cli/src/commands/repl/` |
 | `cli` | Command-line interface and build tooling | `crates/beamtalk-cli/` |
 | `codegen` | Code generation to Core Erlang/BEAM | `crates/beamtalk-codegen/src/core_erlang/mod.rs` |
-| `runtime` | Erlang runtime: actors, futures, OTP integration | `runtime/apps/` |
+| `runtime` | Erlang runtime: actors, OTP integration | `runtime/apps/` |
 | `parser` | Lexer, parser, AST | `crates/beamtalk-core/src/source_analysis/`, `crates/beamtalk-core/src/ast/mod.rs` |
 
 #### Issue Type
@@ -496,7 +494,7 @@ runtime/
 ├── rebar.config            # Umbrella project config (ADR 0007, 0009)
 ├── apps/
 │   ├── beamtalk_runtime/   # Core runtime OTP application (ADR 0009)
-│   │   ├── src/            # Runtime source (primitives, object system, actors, futures)
+│   │   ├── src/            # Runtime source (primitives, object system, actors)
 │   │   ├── include/        # Header files (beamtalk.hrl)
 │   │   ├── test/           # Runtime unit tests (*.erl)
 │   │   ├── config/         # OTP sys.config
@@ -593,7 +591,7 @@ beamtalk_stdlib (compiled stdlib)
 #### 6. REPL-Protocol Tests (REPL Integration)
 **Location:** `tests/repl-protocol/cases/*.btscript`
 - Require a running REPL daemon (started automatically by test harness)
-- Test workspace bindings, REPL commands, variable persistence, auto-await
+- Test workspace bindings, REPL commands, variable persistence
 - Test `ERROR:` assertion patterns and `@load-error` directives
 - Runs via `just test-repl-protocol` (~50s)
 - **Only use for tests that genuinely need the REPL**
@@ -609,7 +607,7 @@ beamtalk_stdlib (compiled stdlib)
 | Complex actor interactions, multiple assertions | `stdlib/test/*.bt` (BUnit) |
 | Workspace bindings (Transcript, Beamtalk) | `tests/repl-protocol/cases/` |
 | REPL commands, variable persistence | `tests/repl-protocol/cases/` |
-| Auto-await, `ERROR:` assertions | `tests/repl-protocol/cases/` |
+| `ERROR:` assertions | `tests/repl-protocol/cases/` |
 
 #### Test Fixture Organization (BT-239)
 

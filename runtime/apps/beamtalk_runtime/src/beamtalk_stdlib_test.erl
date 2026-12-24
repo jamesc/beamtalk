@@ -192,9 +192,6 @@ run_one({error, EvalMod, ExpectedKind, _VarName, Location}, Bindings) ->
         %% Direct #beamtalk_error{} records
         error:{beamtalk_error, Kind, _, _, _, _, _} ->
             check_error_kind(Kind, ExpectedKind, Location, Bindings);
-        %% Future-rejected errors
-        throw:{future_rejected, {beamtalk_error, Kind, _, _, _, _, _}} ->
-            check_error_kind(Kind, ExpectedKind, Location, Bindings);
         %% Plain atom errors (e.g., badarith, badarg)
         error:ExpectedKind ->
             {Bindings, {pass, Location}};
@@ -308,10 +305,6 @@ format_result({beamtalk_supervisor, _, _, _} = Sup) ->
     %% ADR 0094: supervisors render kind-headed and positional,
     %% Supervisor(Class, pid) / DynamicSupervisor(Class, pid) by ancestry.
     beamtalk_primitive:print_string(Sup);
-format_result({beamtalk_future, _} = Future) ->
-    %% Auto-await tagged futures before formatting.
-    Value = beamtalk_future:await(Future),
-    format_result(Value);
 format_result(V) ->
     beamtalk_error:term_text(V).
 

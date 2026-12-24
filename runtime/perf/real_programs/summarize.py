@@ -28,7 +28,7 @@ SCOPE_MODS = {"beamtalk_class_dispatch_self", "beamtalk_class_shadow_flags"}
 
 ACTOR_MODS = {"beamtalk_actor", "beamtalk_actor_state", "beamtalk_actor_send", "beamtalk_actor_ctx",
               "beamtalk_actor_start", "beamtalk_actor_registry", "gen_server", "gen", "proc_lib",
-              "beamtalk_future", "beamtalk_trace_store", "beamtalk_refactor_support"}
+              "beamtalk_trace_store", "beamtalk_refactor_support"}
 DISPATCH_MODS = {"beamtalk_message_dispatch", "beamtalk_dispatch", "beamtalk_method_resolver",
                  "beamtalk_primitive", "beamtalk_object_ops", "beamtalk_collection_selectors"}
 ERROR_MODS = {"beamtalk_error", "beamtalk_exception_handler", "beamtalk_guard_return"}

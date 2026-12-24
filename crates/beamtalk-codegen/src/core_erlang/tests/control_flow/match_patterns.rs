@@ -1318,7 +1318,6 @@ fn test_tuple_arm_guard_is_limited_to_reserved_tags_of_its_size() {
         &three,
         &[
             "'beamtalk_string'",
-            "'beamtalk_future'",
             "'beamtalk_object'",
             "'beamtalk_supervisor'",
             "'$beamtalk_class', ",
@@ -1332,7 +1331,6 @@ fn test_tuple_arm_guard_is_limited_to_reserved_tags_of_its_size() {
         &two,
         &[
             "'beamtalk_string'",
-            "'beamtalk_future'",
             "'$beamtalk_class', 2)",
             "'$beamtalk_metaclass', 2)",
         ],

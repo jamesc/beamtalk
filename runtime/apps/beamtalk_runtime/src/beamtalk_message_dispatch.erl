@@ -168,7 +168,7 @@ send(Receiver, Selector, Args) ->
                     Value;
                 ask_actor ->
                     %% ADR 0043: sync-by-default — use gen_server:call so the
-                    %% send returns the value directly, not a Future. The
+                    %% send returns the value directly. The
                     %% record's class rides along (BT-4113), so the send never
                     %% looks it up.
                     beamtalk_actor:sync_send_known(Ref, ActorClass, Selector, Args)

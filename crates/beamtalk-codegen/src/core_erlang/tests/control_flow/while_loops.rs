@@ -141,10 +141,6 @@ fn test_block_repeat_infinite_loop() {
         !output.contains("case"),
         "repeat should NOT have a case (no condition). Got: {output}"
     );
-    assert!(
-        !output.contains("beamtalk_future"),
-        "repeat should NOT create futures. Got: {output}"
-    );
 }
 
 #[test]

@@ -272,15 +272,14 @@ undo_whole('class-def', ClassNameBin, Before, Covered) ->
         {error, Error} -> leave(Before ++ Covered, message(Error))
     end;
 undo_whole('new-class', ClassNameBin, [], [New | _] = Covered) ->
-    Earlier = [E || E <- pending(ClassNameBin), ?LOG:entry_seq(E) < ?LOG:entry_seq(New)],
-    case {Earlier, ?REVERT:check_name_not_taken(New, Covered)} of
-        {[], ok} ->
+    %% A class is created only while none has its name, so what is still pending from before
+    %% is of another class, which was removed. That stays as it is.
+    case ?REVERT:check_name_not_taken(New, Covered) of
+        ok ->
             _ = ?REVERT:remove_reverted_class(ClassNameBin),
             {Covered, []};
-        {[], {error, Error}} ->
-            leave(Covered, message(Error));
-        {[_ | _], _} ->
-            leave(Covered, <<"the class has unsaved changes from before it was created">>)
+        {error, Error} ->
+            leave(Covered, message(Error))
     end;
 undo_whole('remove-class', ClassNameBin, Before, [Removal]) ->
     case ?LOG:find_revert_target(ClassNameBin, 'remove-class') of

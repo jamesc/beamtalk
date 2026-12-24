@@ -36,7 +36,7 @@ use camino::Utf8Path;
 use std::collections::HashMap;
 
 /// A validated, compiled module name — either a generated `bt@...` module or
-/// a hand-written native backing module (ADR 0056), e.g. `beamtalk_future`.
+/// a hand-written native backing module (ADR 0056).
 ///
 /// Constructed by resolving a class through a [`ClassModuleRegistry`], or
 /// reconstructed at a trust boundary (the Pass-1 build cache, the
@@ -54,8 +54,8 @@ pub enum ModuleName {
     /// `"bt@sicp@scheme@env"`.
     Generated(String),
     /// A hand-written native backing module (ADR 0016's `beamtalk_*`
-    /// underscore namespace reserved for native runtime code), e.g.
-    /// `"beamtalk_future"` for a builtin with no `stdlib/src/*.bt` source.
+    /// underscore namespace reserved for native runtime code), for a class
+    /// with no `.bt` source.
     ///
     /// ADR 0119 Phase 1: the variant exists so `ModuleName` can
     /// represent this case, but nothing seeds or resolves one yet — no
@@ -706,7 +706,7 @@ mod tests {
         // represent a hand-written-Erlang-backed class, but nothing seeds or
         // resolves one yet (see the type's doc). This only exercises the
         // variant's equality/hash behavior through the registry
-        // generically — it is not a `Future` regression test.
+        // generically.
         let mut registry = ClassModuleRegistry::new();
         let native = ModuleName::Native("beamtalk_widget".to_string());
         registry.insert(PackageId::Stdlib, "Widget", native.clone());
@@ -736,41 +736,6 @@ mod tests {
         assert_eq!(
             registry.module_for_class(&PackageId::Stdlib, "BEAMError"),
             Some(&module)
-        );
-    }
-
-    #[test]
-    fn bt_3437_future_native_backing_module_resolves_to_real_module_not_a_guessed_bt_module() {
-        // ADR 0119 Decision: `Future` is a runtime-only builtin
-        // backed by hand-written `beamtalk_future.erl` (ADR 0056), with no
-        // `stdlib/src/Future.bt` source file. Nothing seeds it into the
-        // registry today — no live call site actually resolves `Future`'s
-        // module (see `ModuleName::Native`'s doc and
-        // `compute_direct_call_eligible`'s gate) — but the design must
-        // still resolve it *correctly* were it ever registered: to its real
-        // `Native("beamtalk_future")` backing module, never a guessed
-        // `Generated("bt@stdlib@future")`/`Generated("bt@future")` module
-        // that doesn't exist (the class of mistake the old four-tier
-        // best-effort convention would make for any class with no `.bt`
-        // source to derive a path from).
-        let mut registry = ClassModuleRegistry::new();
-        let native = ModuleName::Native("beamtalk_future".to_string());
-        registry.insert(PackageId::Stdlib, "Future", native.clone());
-
-        assert_eq!(
-            registry.module_for_class(&PackageId::Stdlib, "Future"),
-            Some(&native),
-            "Future must resolve to its real native backing module"
-        );
-        // Not the nonexistent generated modules a naming-convention guess
-        // would produce for a class with no source file to derive from.
-        assert_ne!(
-            registry.module_for_class(&PackageId::Stdlib, "Future"),
-            Some(&ModuleName::Generated("bt@stdlib@future".to_string()))
-        );
-        assert_ne!(
-            registry.module_for_class(&PackageId::Stdlib, "Future"),
-            Some(&ModuleName::Generated("bt@future".to_string()))
         );
     }
 

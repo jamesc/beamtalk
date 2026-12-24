@@ -235,7 +235,7 @@ fn symbol_argument_test(subject: &Document<'static>) -> Document<'static> {
 
 /// The guard form of `x :: Tuple` ([`Guard::UnreservedTuple`], BT-5853):
 /// `is_tuple(V)` and, for every reserved tag, `not is_record(V, Tag, Size)`.
-/// A reserved tagged tuple (an actor reference, a `String`, a future, a
+/// A reserved tagged tuple (an actor reference, a `String`, a
 /// supervisor handle) is structurally a plain tuple, so a tuple pattern of
 /// its size must not match it. `tests::string_symbol_comparison_right_operand::
 /// boolean_guard_tests_agree_with_the_case_renderers` runs it against
@@ -1289,7 +1289,6 @@ impl CoreErlangGenerator {
     /// runtime gives another meaning: a tuple of a reserved tag's size whose
     /// first element is that tag ([`routing::reserved_tuple_tags`], from the
     /// shared routing fixture — `{'beamtalk_string', _}` is a `String`,
-    /// `{'beamtalk_future', _}` an FFI-only future handle (BT-5909),
     /// `{'beamtalk_object', _, _, _}` an actor or class object and
     /// `{'beamtalk_supervisor', _, _, _}` a supervisor handle). Without these
     /// exclusions each is *also* a plain Erlang tuple structurally, so

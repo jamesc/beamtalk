@@ -486,17 +486,28 @@
 
           <div :if={@object.receiver && @role == :owner} class="send">
             <h2 class="part">Send it a message</h2>
-            <form phx-submit="send" class="line" id="send-form">
-              <label class="mono" for="send-in">{@object.receiver}</label>
-              <input
-                id="send-in"
-                name="message"
-                class="field mono"
-                autocomplete="off"
-                autocapitalize="off"
-                spellcheck="false"
-                placeholder="deposit: 100"
-              />
+            <form phx-submit="send" class="line run-box" id="send-form">
+              <span class="mono">{@object.receiver}</span>
+              <div
+                id={"send-cm-#{@object.receiver}"}
+                class="cm-wrap"
+                phx-hook="CmEditor"
+                data-autocomplete="true"
+                data-wrap="true"
+                data-run="true"
+                data-receiver={@object.receiver}
+                data-placeholder="Message"
+                data-label={"Message to #{@object.receiver}. Enter sends it; on a touch device use the Send button. To leave with the Tab key, press Escape first."}
+              >
+                <textarea
+                  id={"send-src-#{@object.receiver}"}
+                  name="message"
+                  class="cm-field"
+                  phx-update="ignore"
+                ></textarea>
+                <div id={"send-host-#{@object.receiver}"} class="cm-host" phx-update="ignore">
+                </div>
+              </div>
               <button type="submit" class="btn" disabled={@running != nil}>Send</button>
             </form>
             <.outcome :if={@sent} outcome={@sent} />
@@ -795,6 +806,7 @@
       open={@work_open}
       running={@running}
       pending={@pending}
+      owner={WorkspaceSession.scope_token("work", @current_user)}
     />
   </div>
 

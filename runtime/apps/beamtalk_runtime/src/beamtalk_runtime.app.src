@@ -1,5 +1,5 @@
 {application, beamtalk_runtime, [
-    {description, "Beamtalk Runtime - Actor and Future implementations"},
+    {description, "Beamtalk Runtime - Actor and class implementations"},
     {vsn, {cmd, "escript ../../../scripts/version.escript"}},
     {modules, []},
     {registered, [beamtalk_classes, beamtalk_object_watch]},

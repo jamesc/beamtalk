@@ -114,10 +114,6 @@ pub struct ClassHierarchy {
     shadowed_class_names: crate::semantic_analysis::ShadowedClassNames,
 }
 impl ClassHierarchy {
-    /// Runtime-only built-in classes (no `.bt` source), e.g. `Future`. The one
-    /// source `beamtalk build-stdlib` emits into the Erlang generated header.
-    pub const RUNTIME_ONLY_BUILTIN_CLASSES: &'static [&'static str] =
-        builtins::RUNTIME_ONLY_BUILTIN_CLASSES;
     /// Returns true if the given class name is a built-in class.
     ///
     /// This is a fast O(1) check suitable for hot paths.
@@ -135,15 +131,14 @@ impl ClassHierarchy {
     /// Returns true if the given class name has runtime shadowing protection.
     ///
     /// Only stdlib classes with the `bt@stdlib@` module prefix are protected
-    /// at runtime. Runtime-only built-ins like `Future` are excluded.
+    /// at runtime.
     #[must_use]
     pub fn is_runtime_protected_class(name: &str) -> bool {
         builtins::is_runtime_protected_class(name)
     }
     /// Returns true if the given class name is a *generated* stdlib built-in
     /// class — one with a real `stdlib/src/*.bt` source file, parsed by
-    /// `beamtalk build-stdlib` (as opposed to a runtime-only built-in like
-    /// `Future`, which has no source file — see [`Self::is_builtin_class`]).
+    /// `beamtalk build-stdlib`.
     ///
     /// ADR 0119 step 0: this is the one correct, already-parsed
     /// answer to "is this a known stdlib class" — `beamtalk-codegen`'s
