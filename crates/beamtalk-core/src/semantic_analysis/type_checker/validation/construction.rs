@@ -106,7 +106,7 @@ impl TypeChecker {
                 if !Self::slot_accepts(
                     &class_only(value_ty),
                     &declared_resolved,
-                    &self.cx_with_protocols(hierarchy, self.protocol_registry.as_deref()),
+                    &self.cx(hierarchy),
                 ) {
                     // Render `UndefinedObject` as `Nil` in user-facing messages.
                     let declared_display = declared_display.clone();
@@ -177,11 +177,7 @@ impl TypeChecker {
                 let instance_members = Self::non_class_object_members(members);
                 let Some((compat, total, incompatible)) =
                     Self::classify_union_members_with(&instance_members, |member, _| {
-                        Self::slot_accepts(
-                            member,
-                            &declared_resolved,
-                            &self.cx_with_protocols(hierarchy, self.protocol_registry.as_deref()),
-                        )
+                        Self::slot_accepts(member, &declared_resolved, &self.cx(hierarchy))
                     })
                 else {
                     return; // Contains Dynamic — skip
@@ -234,7 +230,7 @@ impl TypeChecker {
                 if !Self::metatype_assignable(
                     value_ty,
                     &declared_resolved,
-                    &self.cx_with_protocols(hierarchy, self.protocol_registry.as_deref()),
+                    &self.cx(hierarchy),
                     Mode::Strict,
                 ) {
                     let declared_display = declared_display.clone();
@@ -786,11 +782,7 @@ impl TypeChecker {
         // A protocol-typed slot is judged by structural conformance, as an
         // assignment to it is (`check_field_assignment`).
         let accepts = |value: &InferredType| {
-            Self::slot_accepts(
-                value,
-                &declared_resolved,
-                &self.cx_with_protocols(hierarchy, self.protocol_registry.as_deref()),
-            )
+            Self::slot_accepts(value, &declared_resolved, &self.cx(hierarchy))
         };
         let (value_display, hint) = match &value_ty {
             InferredType::Known { .. } | InferredType::Singleton { .. } => {
@@ -970,7 +962,7 @@ impl TypeChecker {
                     if !Self::slot_accepts(
                         &class_only(&inferred),
                         &resolved_declared,
-                        &self.cx_with_protocols(hierarchy, self.protocol_registry.as_deref()),
+                        &self.cx(hierarchy),
                     ) =>
                 {
                     let value_type = value_type_text.clone().unwrap_or_default();
@@ -1025,14 +1017,7 @@ impl TypeChecker {
                     let instance_members = Self::non_class_object_members(members);
                     let Some((compat, total, incompatible)) =
                         Self::classify_union_members_with(&instance_members, |member, _| {
-                            Self::slot_accepts(
-                                member,
-                                &resolved_declared,
-                                &self.cx_with_protocols(
-                                    hierarchy,
-                                    self.protocol_registry.as_deref(),
-                                ),
-                            )
+                            Self::slot_accepts(member, &resolved_declared, &self.cx(hierarchy))
                         })
                     else {
                         continue; // Contains Dynamic — skip
@@ -1093,7 +1078,7 @@ impl TypeChecker {
                     if Self::metatype_assignable(
                         &inferred,
                         &resolved_declared,
-                        &self.cx_with_protocols(hierarchy, self.protocol_registry.as_deref()),
+                        &self.cx(hierarchy),
                         Mode::Strict,
                     ) {
                         continue;

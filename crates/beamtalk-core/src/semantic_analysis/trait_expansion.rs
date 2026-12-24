@@ -1581,7 +1581,13 @@ pub fn check_after_hierarchy(
             if class.uses.is_empty() {
                 continue;
             }
-            check_class_trait_usage(class, &protocols, hierarchy, &mut diagnostics);
+            check_class_trait_usage(
+                class,
+                &protocols,
+                hierarchy,
+                protocol_registry,
+                &mut diagnostics,
+            );
         }
     }
 
@@ -1755,6 +1761,7 @@ fn check_class_trait_usage(
     class: &ClassDefinition,
     protocols: &ProtocolLookup<'_>,
     hierarchy: &ClassHierarchy,
+    protocol_registry: &ProtocolRegistry,
     diagnostics: &mut Vec<Diagnostic>,
 ) {
     let Some(class_info) = hierarchy.get_class(class.name.name.as_str()) else {
@@ -1788,7 +1795,14 @@ fn check_class_trait_usage(
             diagnostics,
         );
         check_required_selectors(class, use_, protocol, hierarchy, is_open_world, diagnostics);
-        check_dropped_provision_overrides(class, use_, protocol, hierarchy, diagnostics);
+        check_dropped_provision_overrides(
+            class,
+            use_,
+            protocol,
+            hierarchy,
+            protocol_registry,
+            diagnostics,
+        );
     }
 
     check_overriding_acknowledgement(class, class_info, hierarchy, is_open_world, diagnostics);
@@ -1940,6 +1954,7 @@ fn check_dropped_provision_overrides(
     use_: &ProtocolUse,
     protocol: &ProtocolDefinition,
     hierarchy: &ClassHierarchy,
+    protocol_registry: &ProtocolRegistry,
     diagnostics: &mut Vec<Diagnostic>,
 ) {
     let excluded: HashSet<&str> = use_.excluding.iter().map(|id| id.name.as_str()).collect();
@@ -1977,6 +1992,7 @@ fn check_dropped_provision_overrides(
             own_method,
             protocol,
             hierarchy,
+            protocol_registry,
             diagnostics,
         );
     }
@@ -1996,6 +2012,7 @@ fn check_signature_override_compatibility(
     own_method: &MethodDefinition,
     protocol: &ProtocolDefinition,
     hierarchy: &ClassHierarchy,
+    protocol_registry: &ProtocolRegistry,
     diagnostics: &mut Vec<Diagnostic>,
 ) {
     let selector = own_method.selector.name();
@@ -2019,6 +2036,7 @@ fn check_signature_override_compatibility(
             &DeclaredType::from(dropped_ty),
             &DeclaredType::from(own_ty),
             hierarchy,
+            protocol_registry,
         ) {
             diagnostics.push(
                 Diagnostic::warning(

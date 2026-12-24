@@ -17,7 +17,7 @@ use crate::semantic_analysis::class_hierarchy::{ClassHierarchy, DeclaredType, Me
 use crate::semantic_analysis::method_validators::block_arity_diagnostic;
 use crate::semantic_analysis::type_checker::BareGenericDeclaration;
 use crate::semantic_analysis::type_checker::TypeCx;
-use crate::semantic_analysis::type_checker::assignability::{Mode, assignable_in};
+use crate::semantic_analysis::type_checker::assignability::disjoint;
 use crate::semantic_analysis::type_checker::bare_generic::BareGenericFact;
 use crate::semantic_analysis::type_checker::narrowing::facts::{CondFacts, Facts};
 use crate::semantic_analysis::type_checker::narrowing::refinement::RefinementLayer;
@@ -172,8 +172,9 @@ impl TypeChecker {
     }
 
     /// Warn when an `on:do:` handler's parameter type is unrelated to the
-    /// exception type `expected` (BT-6554): neither is assignable to the
-    /// other, so the handler can never receive what it declares. The handler
+    /// exception type `expected` (BT-6554): no value is of both, so the
+    /// handler can never receive what it declares. A protocol is never
+    /// unrelated: a subclass of the exception class may conform to it. The handler
     /// is a block literal with an annotated first parameter, or any
     /// expression typed `Block(P, R)`.
     fn check_on_do_handler_param(
@@ -198,9 +199,7 @@ impl TypeChecker {
         if matches!(param_ty, InferredType::Dynamic(_)) {
             return;
         }
-        let related = assignable_in(param_ty, expected, &self.cx(hierarchy), Mode::Lenient)
-            || assignable_in(expected, param_ty, &self.cx(hierarchy), Mode::Lenient);
-        if related {
+        if !disjoint(expected, param_ty, &self.cx(hierarchy)) {
             return;
         }
         let span = match handler_arg {

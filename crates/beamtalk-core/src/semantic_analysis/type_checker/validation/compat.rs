@@ -68,7 +68,11 @@ impl TypeChecker {
         return_refinement(
             &read(actual),
             &read(expected),
-            &TypeCx::alias_free(hierarchy, None),
+            &TypeCx::alias_free_without_protocols(
+                hierarchy,
+                "`return_refinement` leaves every type that mentions a protocol unjudged; \
+                 judging one here would recurse through protocols that name each other",
+            ),
         )
     }
 

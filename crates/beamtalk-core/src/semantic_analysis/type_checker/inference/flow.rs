@@ -124,11 +124,8 @@ impl TypeChecker {
             // alias dependencies), not as a bare class name.
             let declared = self.resolve_pattern_class(class, hierarchy);
             if let Some(position) = position
-                && let Some(mismatch) = Self::detect_assignment_type_mismatch(
-                    &position,
-                    &declared,
-                    &self.cx_with_protocols(hierarchy, self.protocol_registry.as_deref()),
-                )
+                && let Some(mismatch) =
+                    Self::detect_assignment_type_mismatch(&position, &declared, &self.cx(hierarchy))
             {
                 self.emit_assignment_type_mismatch(
                     &mismatch,
@@ -174,11 +171,9 @@ impl TypeChecker {
                 (&pair.value, &pair.default, &default_ty)
             {
                 let declared = self.resolve_pattern_class(class, hierarchy);
-                if let Some(mismatch) = Self::detect_assignment_type_mismatch(
-                    d,
-                    &declared,
-                    &self.cx_with_protocols(hierarchy, self.protocol_registry.as_deref()),
-                ) {
+                if let Some(mismatch) =
+                    Self::detect_assignment_type_mismatch(d, &declared, &self.cx(hierarchy))
+                {
                     self.emit_assignment_type_mismatch(&mismatch, d, &declared, hierarchy, *span);
                 }
             }
@@ -274,11 +269,7 @@ impl TypeChecker {
             (Some(pos), InferredType::Known { class_name, .. })
                 if !Self::is_dynamic_position(pos) =>
             {
-                let refined = Self::intersect_with_class(
-                    pos,
-                    class_name,
-                    &self.cx_with_protocols(hierarchy, self.protocol_registry.as_deref()),
-                );
+                let refined = Self::intersect_with_class(pos, class_name, &self.cx(hierarchy));
                 // A position disjoint from `T` intersects to `Never`,
                 // which would silence every later check on the
                 // binding. Keep the bare `T` (BT-5332) instead.
@@ -901,7 +892,7 @@ impl TypeChecker {
                 aliases,
                 protocol_registry,
             );
-            Some(Self::non_nil_type(&current_ty, &aliases.cx(None, None)))
+            Some(Self::non_nil_type(&current_ty, &aliases.structural_cx()))
         } else {
             None
         }
@@ -986,7 +977,7 @@ impl TypeChecker {
                         let narrowed = Self::intersect_with_class(
                             &residual_scrutinee_ty,
                             &class.name,
-                            &self.cx_with_protocols(hierarchy, self.protocol_registry.as_deref()),
+                            &self.cx(hierarchy),
                         );
                         // `_ :: T` (BT-5294) binds nothing to narrow.
                         if binding.name != "_" {

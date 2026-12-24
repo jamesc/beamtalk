@@ -160,7 +160,7 @@ impl TypeChecker {
                             .any(|value| Self::class_object_narrows_into(member, value, cx)),
                         None => inferred_rest
                             .as_ref()
-                            .is_some_and(|rest| nominal_strict(member, rest, cx)),
+                            .is_some_and(|rest| slot_strict(member, rest, cx)),
                     });
             widening || narrowing
         } else {
@@ -292,7 +292,7 @@ impl TypeChecker {
         // nominal rule's unknown-class leniency must not decide.
         let protocol_involved = Self::protocol_involved(&value, declared, cx);
         instances.is_empty()
-            || (!protocol_involved && nominal_strict(&value, declared, cx))
+            || (!protocol_involved && slot_strict(&value, declared, cx))
             || Self::members_conform_structurally(instances, Self::union_members(declared), cx)
     }
 
@@ -364,8 +364,8 @@ impl TypeChecker {
             let narrows = !matches!(
                 declared,
                 InferredType::Negation { .. } | InferredType::Intersection { .. }
-            ) && nominal_strict(declared, inferred_ty, cx);
-            return nominal_strict(inferred_ty, declared, cx) || narrows;
+            ) && slot_strict(declared, inferred_ty, cx);
+            return slot_strict(inferred_ty, declared, cx) || narrows;
         }
         Self::members_conform_structurally(inferred_members, declared_members, cx)
             || Self::members_conform_structurally(declared_members, inferred_members, cx)
@@ -406,7 +406,7 @@ impl TypeChecker {
         if Self::protocol_involved(value, declared, cx) {
             Self::instances_widen(std::slice::from_ref(value), declared, cx)
         } else {
-            nominal_strict(value, declared, cx)
+            slot_strict(value, declared, cx)
         }
     }
 
@@ -531,12 +531,11 @@ impl TypeChecker {
             (InferredType::Known { class_name, .. }, _)
                 if Self::is_protocol_type(class_name, hierarchy, registry) =>
             {
-                nominal_strict(&InferredType::known("Object"), declared, cx)
+                slot_strict(&InferredType::known("Object"), declared, cx)
             }
             _ => {
-                nominal_strict(value, declared, cx)
-                    || (union
-                        && assignable_in(value, declared, &cx.without_protocols(), Mode::Lenient))
+                slot_strict(value, declared, cx)
+                    || (union && assignable_in(value, declared, cx, Mode::Lenient))
             }
         }
     }
@@ -600,11 +599,9 @@ impl TypeChecker {
         span: Span,
         hierarchy: &ClassHierarchy,
     ) {
-        let Some(mismatch) = Self::detect_assignment_type_mismatch(
-            inferred,
-            declared,
-            &self.cx_with_protocols(hierarchy, self.protocol_registry.as_deref()),
-        ) else {
+        let Some(mismatch) =
+            Self::detect_assignment_type_mismatch(inferred, declared, &self.cx(hierarchy))
+        else {
             return;
         };
         // ADR 0147: a literal value points at the offending key.
@@ -776,9 +773,8 @@ impl TypeChecker {
     }
 }
 
-/// The nominal slot rule: [`assignable`] in [`Mode::Strict`] with no protocol
-/// registry, so a protocol name is judged as a class name and structural
-/// conformance stays with the explicit protocol arms of this file.
-fn nominal_strict(actual: &InferredType, expected: &InferredType, cx: &TypeCx<'_>) -> bool {
-    assignable_in(actual, expected, &cx.without_protocols(), Mode::Strict)
+/// The slot rule: [`assignable`] in [`Mode::Strict`]. A protocol, also one in
+/// a type argument (`List(Engine)`), is judged by conformance.
+fn slot_strict(actual: &InferredType, expected: &InferredType, cx: &TypeCx<'_>) -> bool {
+    assignable_in(actual, expected, cx, Mode::Strict)
 }

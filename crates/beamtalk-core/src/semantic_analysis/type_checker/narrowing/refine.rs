@@ -76,11 +76,7 @@ impl TypeChecker {
                 // same math, without re-reporting the "can never be true" hint.
                 None if info.class_test.is_some() => {
                     let current_ty = self.narrowing_variable_type(&info.variable, env, hierarchy);
-                    Self::compute_class_narrowing(
-                        info,
-                        &current_ty,
-                        &self.cx_with_protocols(hierarchy, self.protocol_registry.as_deref()),
-                    )
+                    Self::compute_class_narrowing(info, &current_ty, &self.cx(hierarchy))
                 }
                 None => info,
             })
@@ -112,7 +108,7 @@ impl TypeChecker {
         );
         info.false_type = Some(std::mem::replace(
             &mut info.true_type,
-            Self::non_nil_type(&current_ty, &aliases.cx(None, None)),
+            Self::non_nil_type(&current_ty, &aliases.structural_cx()),
         ));
         info
     }
@@ -322,7 +318,7 @@ impl TypeChecker {
         // yields `intersect = Never` for the unreachable branch — the diagnostic
         // for that case is emitted separately by
         // `check_impossible_singleton_comparison`.
-        let cx = aliases.cx(Some(hierarchy), protocol_registry);
+        let cx = aliases.cx(hierarchy);
         let holds = InferredType::intersect(&current_ty, &matched, provenance.clone(), &cx);
         let removed = InferredType::difference(&current_ty, &matched, provenance, &cx);
         if eq.negated {
@@ -361,11 +357,7 @@ impl TypeChecker {
             return info;
         };
         let current_ty = self.narrowing_variable_type(&info.variable, env, hierarchy);
-        let refined_info = Self::compute_class_narrowing(
-            info,
-            &current_ty,
-            &self.cx_with_protocols(hierarchy, self.protocol_registry.as_deref()),
-        );
+        let refined_info = Self::compute_class_narrowing(info, &current_ty, &self.cx(hierarchy));
         self.check_impossible_class_comparison(
             &current_ty,
             &class_name,
@@ -437,7 +429,7 @@ impl TypeChecker {
                 current_ty,
                 &pattern,
                 TypeProvenance::Inferred(Span::default()),
-                &cx.without_protocols(),
+                cx,
             ));
         }
         info

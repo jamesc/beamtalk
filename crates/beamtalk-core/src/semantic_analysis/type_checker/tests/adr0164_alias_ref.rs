@@ -505,10 +505,10 @@ fn every_context_the_checker_builds_has_its_alias_table_and_one_memo() {
     let resolution = checker.resolution_context(&hierarchy);
     let views = [
         checker.cx(&hierarchy),
-        checker.cx_with_protocols(&hierarchy, None),
         checker.structural_cx(),
-        parts.cx(&hierarchy, None),
-        resolution.cx(None, None),
+        parts.cx(&hierarchy),
+        resolution.cx(&hierarchy),
+        resolution.structural_cx(),
     ];
     for view in &views {
         assert!(view.aliases().is_some_and(|a| a.has_alias("Json")));

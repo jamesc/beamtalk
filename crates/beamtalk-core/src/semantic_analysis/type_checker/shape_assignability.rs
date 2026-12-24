@@ -478,7 +478,7 @@ impl TypeChecker {
         };
         // Against a shape: only a `Dictionary` (gradually) can stand in.
         if matches!(expected, InferredType::Shape { .. }) {
-            if !class_slot_assignable(aname, "Dictionary", cx.hierarchy())
+            if !class_slot_assignable(aname, "Dictionary", cx)
                 || (!is_dictionary(aname) && cx.hierarchy().has_class(aname))
                     && !cx.hierarchy().is_subclass_of(aname, "Dictionary")
             {
@@ -509,7 +509,7 @@ impl TypeChecker {
         if cx.hierarchy().is_protocol_class(ename) {
             return Ok(());
         }
-        if !class_slot_assignable(aname, ename, cx.hierarchy()) {
+        if !class_slot_assignable(aname, ename, cx) {
             return Err(ShapeMismatch::Incompatible);
         }
         // A union slot of a typed `Dictionary` is left unjudged (BT-6355);
@@ -625,7 +625,7 @@ impl TypeChecker {
         headline: impl FnOnce(&str, &str) -> String,
     ) -> bool {
         let parts = self.cx_parts();
-        let cx = parts.cx(hierarchy, None);
+        let cx = parts.cx(hierarchy);
         if !(expected.contains_shape(&cx) || actual.contains_shape(&cx)) {
             return false;
         }

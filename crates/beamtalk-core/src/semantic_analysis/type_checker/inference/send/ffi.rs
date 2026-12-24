@@ -359,7 +359,7 @@ impl TypeChecker {
                         || assignable_in(
                             arg_ty,
                             &erase_union_type_args(&param.type_),
-                            &self.cx_with_protocols(hierarchy, self.protocol_registry.as_deref()),
+                            &self.cx(hierarchy),
                             Mode::Lenient,
                         )
                     {
@@ -391,7 +391,7 @@ impl TypeChecker {
                     let (compat, incompatible) = match classify_union_arg_assignable(
                         members,
                         &erase_union_type_args(&param.type_),
-                        &self.cx_with_protocols(hierarchy, self.protocol_registry.as_deref()),
+                        &self.cx(hierarchy),
                     ) {
                         UnionArgCompat::AllCompatible | UnionArgCompat::Unclassifiable => {
                             continue;

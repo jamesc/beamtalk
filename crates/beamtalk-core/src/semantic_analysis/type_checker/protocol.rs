@@ -712,13 +712,12 @@ impl TypeChecker {
         &mut self,
         module: &Module,
         hierarchy: &ClassHierarchy,
-        protocol_registry: &ProtocolRegistry,
     ) {
         // Check state field declarations with generic type annotations
         for class in &module.classes {
             for state_decl in &class.state {
                 if let Some(TypeAnnotation::Generic { .. }) = state_decl.type_annotation {
-                    self.check_state_variance(class, state_decl, hierarchy, protocol_registry);
+                    self.check_state_variance(class, state_decl, hierarchy);
                 }
             }
         }
@@ -727,7 +726,7 @@ impl TypeChecker {
         // (nested sends included, as in the conformance pass).
         for (expr, in_class_method) in checked_expressions(module) {
             crate::ast_walker::walk_sends(expr, &mut |send| {
-                self.check_variance_for_send(&send, in_class_method, hierarchy, protocol_registry);
+                self.check_variance_for_send(&send, in_class_method, hierarchy);
             });
         }
     }
@@ -741,7 +740,6 @@ impl TypeChecker {
         class: &crate::ast::ClassDefinition,
         state_decl: &crate::ast::StateDeclaration,
         hierarchy: &ClassHierarchy,
-        protocol_registry: &ProtocolRegistry,
     ) {
         if state_decl.default_value.is_none() {
             return;
@@ -794,11 +792,7 @@ impl TypeChecker {
             return;
         };
 
-        if !assignable_with_variance(
-            &inferred,
-            &resolved_declared,
-            &self.cx_with_protocols(hierarchy, Some(protocol_registry)),
-        ) {
+        if !assignable_with_variance(&inferred, &resolved_declared, &self.cx(hierarchy)) {
             // Render `UndefinedObject` as `Nil` in user-facing messages.
             let declared_display = InferredType::class_name_for_diagnostic(declared_type.as_str());
             let value_display = InferredType::class_name_for_diagnostic(value_type.as_str());
@@ -842,7 +836,6 @@ impl TypeChecker {
         send: &crate::ast_walker::SendRef<'_>,
         in_class_method: bool,
         hierarchy: &ClassHierarchy,
-        protocol_registry: &ProtocolRegistry,
     ) {
         let receiver = send.receiver;
         let selector = send.selector;
@@ -940,7 +933,7 @@ impl TypeChecker {
                                 if !assignable_with_variance(
                                     arg_type,
                                     &expected_resolved,
-                                    &self.cx_with_protocols(hierarchy, Some(protocol_registry)),
+                                    &self.cx(hierarchy),
                                 ) {
                                     let param_pos = i + 1;
                                     // Render `UndefinedObject` as `Nil` in user-facing messages.

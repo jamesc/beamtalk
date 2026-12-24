@@ -98,11 +98,7 @@ impl TypeChecker {
         hierarchy: &ClassHierarchy,
     ) {
         if matches!(current_ty, InferredType::Dynamic(_) | InferredType::Never)
-            || Self::type_admits_singleton(
-                current_ty,
-                singleton,
-                &self.cx_with_protocols(hierarchy, self.protocol_registry.as_deref()),
-            )
+            || Self::type_admits_singleton(current_ty, singleton, &self.cx(hierarchy))
         {
             return;
         }

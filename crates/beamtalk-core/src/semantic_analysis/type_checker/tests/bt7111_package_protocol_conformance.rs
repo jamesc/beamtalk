@@ -36,12 +36,16 @@ const ENGINE_USER: &str = fixture!("engine_user.bt");
 /// `beamtalk build` hands them in: classes and protocols apart; with
 /// `protocol_entries`, each protocol also as a class entry, as the language
 /// server hands them in.
-fn diags_beside(others: &[&str], source: &str, protocol_entries: bool) -> Vec<Diagnostic> {
+pub(super) fn diags_beside(
+    others: &[&str],
+    source: &str,
+    protocol_entries: bool,
+) -> Vec<Diagnostic> {
     diags_with_natives(others, NativeTypeRegistry::new(), source, protocol_entries)
 }
 
 /// [`diags_beside`], with the types of Erlang functions in view.
-fn diags_with_natives(
+pub(super) fn diags_with_natives(
     others: &[&str],
     natives: NativeTypeRegistry,
     source: &str,
@@ -99,12 +103,20 @@ fn marked_lines(source: &str) -> Vec<usize> {
         .collect()
 }
 
-fn assert_marked_lines_reported(source: &str, diags: &[Diagnostic]) {
+/// Exactly the marked lines of `source` are reported, each once.
+#[track_caller]
+pub(super) fn assert_marked_lines(source: &str, diags: &[Diagnostic]) {
     assert_eq!(
         lines_of(source, diags),
         marked_lines(source),
         "got: {diags:#?}"
     );
+}
+
+/// [`assert_marked_lines`], and each report names the method `Bad` lacks.
+#[track_caller]
+pub(super) fn assert_marked_lines_reported(source: &str, diags: &[Diagnostic]) {
+    assert_marked_lines(source, diags);
     for diag in diags {
         let hint = diag.hint.as_deref().unwrap_or_default();
         assert!(

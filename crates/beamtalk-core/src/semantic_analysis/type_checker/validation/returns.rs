@@ -185,7 +185,7 @@ impl TypeChecker {
         }
 
         let parts = self.cx_parts();
-        let cx = parts.cx(hierarchy, None);
+        let cx = parts.cx(hierarchy);
         // ADR 0164 §4: a body headed by a recursive alias reference is judged
         // by its head-normal form, which carries the alias's name for the
         // diagnostic.
@@ -288,7 +288,7 @@ impl TypeChecker {
                 // sides carry them, the type arguments (`Result(Array(Integer),
                 // Error)` against `Result(Array(String), Error)`, a positional
                 // tuple of another arity).
-                if !assignable_in(body_type, &expected, &self.cx_with_protocols(hierarchy, self.protocol_registry.as_deref()), Mode::Lenient) {
+                if !assignable_in(body_type, &expected, &self.cx(hierarchy), Mode::Lenient) {
                     let expected_display = expected.display_for_diagnostic().unwrap_or_else(|| {
                         expected_nominal.map_or_else(
                             || EcoString::from("Dynamic"),
@@ -319,7 +319,7 @@ impl TypeChecker {
                 // `Result` base class matches.
                 let compatible = members
                     .iter()
-                    .any(|member| Self::body_fits_union_member(body_type, member, &self.cx_with_protocols(hierarchy, self.protocol_registry.as_deref())));
+                    .any(|member| Self::body_fits_union_member(body_type, member, &self.cx(hierarchy)));
                 if !compatible {
                     let selector = method.selector.name();
                     let union_display = expected
@@ -495,12 +495,7 @@ impl TypeChecker {
             return;
         }
         let declared_type = expected.display_annotation();
-        if Self::metatype_assignable(
-            body_type,
-            expected,
-            &self.cx_with_protocols(hierarchy, self.protocol_registry.as_deref()),
-            Mode::Lenient,
-        ) {
+        if Self::metatype_assignable(body_type, expected, &self.cx(hierarchy), Mode::Lenient) {
             return;
         }
         let expected_display = expected
@@ -663,13 +658,9 @@ impl TypeChecker {
         }) {
             return;
         }
-        let all_compatible = members.iter().all(|member| {
-            Self::body_fits_expected(
-                member,
-                expected,
-                &self.cx_with_protocols(hierarchy, self.protocol_registry.as_deref()),
-            )
-        });
+        let all_compatible = members
+            .iter()
+            .all(|member| Self::body_fits_expected(member, expected, &self.cx(hierarchy)));
         if all_compatible {
             return;
         }

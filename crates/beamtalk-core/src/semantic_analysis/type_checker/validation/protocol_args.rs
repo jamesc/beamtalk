@@ -129,12 +129,7 @@ impl TypeChecker {
         span: Span,
         describe: impl FnOnce(ClassObjectType<'_>) -> (String, String),
     ) -> Option<Diagnostic> {
-        let refused = Self::refused_class_object(
-            members,
-            declared,
-            &self.cx_with_protocols(hierarchy, self.protocol_registry.as_deref()),
-            mode,
-        )?;
+        let refused = Self::refused_class_object(members, declared, &self.cx(hierarchy), mode)?;
         let (message, hint) = describe(refused);
         Some(Self::metatype_mismatch_diagnostic(
             refused,
@@ -205,7 +200,7 @@ impl TypeChecker {
         };
         // A class object is judged by its class side, never by these methods. A
         // member that fits another way (`Nil` for `P | Nil`) lacks nothing.
-        let cx = self.cx_with_protocols(hierarchy, Some(registry));
+        let cx = self.cx(hierarchy);
         let mut instances = Self::non_class_object_members(members(value));
         instances.retain(|member| !assignable_in(member, expected, &cx, Mode::Lenient));
         for protocol in members(expected) {
