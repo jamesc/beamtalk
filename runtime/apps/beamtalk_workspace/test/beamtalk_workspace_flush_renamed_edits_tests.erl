@@ -735,7 +735,9 @@ edit_during_a_flush(Ctx) ->
             definition,
             rename_class
         ],
-        not (Flush =/= new_method andalso lists:member(Edit, [{remove, bbb}, {rename, bbb, ddd}]))
+        not (Flush =/= new_method andalso lists:member(Edit, [{remove, bbb}, {rename, bbb, ddd}])),
+        %% These change the class, whichever side the flushed method is on.
+        Side =:= instance orelse not lists:member(Edit, [move, definition, rename_class])
     ].
 
 %% Something for a flush to write: a changed method, a new method, a new class, or a

@@ -3604,10 +3604,10 @@ class_of_kind(saved, Tmp, Tag, Body) ->
 undoing_a_change_goes_back_to_the_file_loaded_before_it(#{tmp := Tmp, unique := U}) ->
     [
         {
-            lists:flatten(io_lib:format("~p ~p ~p ~p", [Side, Before, Change, How])),
+            lists:flatten(io_lib:format("~p ~p", [Side, Before])),
             fun() ->
                 beamtalk_workspace_changelog:clear(),
-                Tag = lists:concat(["Older", U, Side, Before, Change, How]),
+                Tag = lists:concat(["Older", U, Side, Before]),
                 {Name, Path, _} = saved_class(Tmp, Tag),
                 Text = iolist_to_binary([
                     <<"Value subclass: ">>, Name, <<"\n">>, on_side(Side), <<"f => 1\n">>
@@ -3617,18 +3617,30 @@ undoing_a_change_goes_back_to_the_file_loaded_before_it(#{tmp := Tmp, unique := 
                 _ = [ok = trial_step(Tmp, Name, Side, edit_step(Before)) || Before =/= defined],
                 {ok, _} = beamtalk_repl_loader_reload:reload_class_file(Path),
                 Older = pending_seqs(),
-                {Now, Target} = later_change(Tmp, Name, Side, Change),
-                ok = undo_later(How, Now, Side, Target, pending_seqs() -- Older),
-                ?assertEqual(code_of(Text), code_of(tracked_source(Name))),
+                Loaded = {code_of(Text), Older},
+                %% Each undo leaves the class as the file has it, which is where the next
+                %% change starts: loading a new class for each took most of the time.
+                [
+                    begin
+                        {Now, Target} = later_change(Tmp, Name, Side, Change),
+                        ok = undo_later(How, Now, Side, Target, pending_seqs() -- Older),
+                        ?assertEqual(
+                            {Change, How, Loaded},
+                            {Change, How, {code_of(tracked_source(Name)), pending_seqs()}}
+                        )
+                    end
+                 || Change <- [
+                        tried, saved, removed, removed_class, defined, renamed, renamed_class
+                    ],
+                    How <- [alone, as_set]
+                ],
                 {ok, _} = beamtalk_workspace_flush:flush_including_destructive(),
                 {ok, Written} = file:read_file(Path),
                 ?assertEqual(code_of(Text), code_of(Written))
             end
         }
      || Side <- [instance, class],
-        Before <- [defined, changed, added, removed],
-        Change <- [tried, saved, removed, removed_class, defined, renamed, renamed_class],
-        How <- [alone, as_set]
+        Before <- [defined, changed, added, removed]
     ].
 
 %% Replaced, loaded from its changed file, replaced again. No entry was made with the
