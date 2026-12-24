@@ -14,6 +14,7 @@
 //! stayed in `source_analysis`, via the shared
 //! [`crate::source_analysis::corpus_test_support`] leaf module.
 
+use crate::unparse::unwritten_comments;
 use std::collections::BTreeSet;
 
 use super::super::{reindent_method_source, unparse_method};
@@ -414,4 +415,108 @@ fn corpus_receiver_span_walk_matches_syntactic_send_walk() {
         KNOWN_DIVERGENT_METHODS.len(),
         known_divergences_seen.len(),
     );
+}
+
+/// Where [`corpus_saves_keep_a_comment_added_on_any_line`] writes its comment.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Added {
+    OwnLine,
+    LineEnd,
+    /// At a line's end, after a `.` terminating its statement.
+    AfterPeriod,
+}
+
+/// Saving a method keeps every comment written in it, and what is written back
+/// is the method's span again (BT-7059).
+///
+/// Adds a comment to every line of every method in the corpus: on a line of its
+/// own below it (in the header, between statements, inside them and after the
+/// last one), at its end, and at its end after a `.`. Then runs the save
+/// pipeline, splices the result over the method, and requires the comment to be
+/// in the file and the re-resolved span to be exactly what was saved.
+#[test]
+fn corpus_saves_keep_a_comment_added_on_any_line() {
+    if !corpus_present() {
+        return;
+    }
+    let mut checked = 0usize;
+    let mut failures: Vec<String> = Vec::new();
+
+    for path in &corpus_files() {
+        let source = read_corpus_file(path);
+        let (module, _diags) = parse(lex_with_eof(&source));
+
+        for target in enumerate_methods(&module) {
+            let resolve = |module: &Module, source: &str| {
+                resolve_in_module(module, source, &target.class, &target.selector, target.side)
+            };
+            let Ok(span) = resolve(&module, &source) else {
+                continue;
+            };
+            let disk_slice = &source[span.as_range()];
+            let base = base_indent(disk_slice);
+            let lines: Vec<&str> = disk_slice.trim_end_matches('\n').split('\n').collect();
+            let header = lines
+                .iter()
+                .position(|l| !l.trim_start().starts_with("///"))
+                .unwrap_or(0);
+            let places = [Added::OwnLine, Added::LineEnd, Added::AfterPeriod];
+            for (after, added) in (header..lines.len()).flat_map(|i| places.map(|a| (i, a))) {
+                let mut edited: Vec<String> = lines.iter().map(|&l| l.to_string()).collect();
+                if added == Added::OwnLine {
+                    // Indented as the next line, and deeper than the header.
+                    let next = lines.get(after + 1).copied().unwrap_or(lines[after]);
+                    let indent = base_indent(next).len().max(base.len() + 2);
+                    edited.insert(after + 1, format!("{}// added here", " ".repeat(indent)));
+                } else {
+                    if added == Added::AfterPeriod {
+                        edited[after].push('.');
+                    }
+                    edited[after].push_str("  // added here");
+                }
+                let edited = edited.join("\n");
+
+                let (method, diagnostics) =
+                    parse_method(lex_with_eof(&dedent(&edited, base.len())));
+                let Some(method) = method.filter(|_| {
+                    !diagnostics
+                        .iter()
+                        .any(|d| d.severity == crate::source_analysis::Severity::Error)
+                }) else {
+                    // Not a place a comment can go.
+                    continue;
+                };
+                checked += 1;
+                let saved = match_trailing_newline(
+                    &reindent_method_source(base, &unparse_method(&method)),
+                    disk_slice,
+                );
+                let mut file = source.clone();
+                file.replace_range(span.as_range(), &saved);
+                let (reparsed, _) = parse(lex_with_eof(&file));
+                let unwritten = unwritten_comments(&edited, &saved);
+                let problem = if !saved.contains("// added here") || !unwritten.is_empty() {
+                    "lost"
+                } else if resolve(&reparsed, &file).map(|s| &file[s.as_range()]) != Ok(&saved) {
+                    "outside the method's span afterwards"
+                } else {
+                    continue;
+                };
+                failures.push(format!(
+                    "{}: {}.{} line {after}, {added:?}, ({problem}):\n{edited}\n--- saved ---\n{saved}",
+                    path.display(),
+                    target.class,
+                    target.selector,
+                ));
+            }
+        }
+    }
+
+    assert!(
+        failures.is_empty(),
+        "{} of {checked} saves lost or misplaced a comment:\n{}",
+        failures.len(),
+        failures[..failures.len().min(8)].join("\n\n")
+    );
+    assert!(checked > 500, "expected >500 saves, ran {checked}");
 }

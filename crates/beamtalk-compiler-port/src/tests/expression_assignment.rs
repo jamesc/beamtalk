@@ -273,21 +273,19 @@ fn complete_method_source_synthesises_only_for_a_bare_body() {
 }
 
 #[test]
-fn complete_method_source_keeps_comments_in_front_of_the_header() {
+fn complete_method_source_puts_opening_comments_in_the_body() {
     assert_eq!(
         complete_method_source("//x\nbareBody", "increment"),
-        "//x\nincrement => bareBody"
+        "increment =>\n  //x\nbareBody"
     );
-    // Trailing whitespace on the comment line: no extra separator.
-    let commented = "// comment ends with space ";
-    assert_eq!(
-        complete_method_source(commented, "increment"),
-        format!("{commented}increment => ")
-    );
-    // A comment-only source ending mid-comment gets a fresh line for the header.
     assert_eq!(
         complete_method_source("// comment ends with letter", "increment"),
-        "// comment ends with letter\nincrement => "
+        "increment =>\n  // comment ends with letter"
+    );
+    // A doc block stays above the header, on a line of its own.
+    assert_eq!(
+        complete_method_source("/// Doc.", "increment"),
+        "/// Doc.\nincrement => "
     );
 }
 

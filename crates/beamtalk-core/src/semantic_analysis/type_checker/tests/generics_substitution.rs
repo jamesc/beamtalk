@@ -198,6 +198,8 @@ fn check_return_type_handles_generic_declared_type() {
         is_class_method: false,
         span: span(),
         doc_comment: None,
+        header_comments: Vec::new(),
+        end_comments: Vec::new(),
         expect: None,
         comments: CommentAttachment::default(),
     };

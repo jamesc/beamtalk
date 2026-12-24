@@ -11,7 +11,7 @@ use super::{
     ProtocolDefinition, ProtocolMethodSignature, ProtocolUse, SlotKind, StandaloneMethodDefinition,
     StateDeclaration, TypeAliasDefinition, TypeAnnotation, TypeParamDecl, break_, concat, docvec,
     fill, fits_within, group, if_broken, join_docs, leading_ends_with_orphaned_doc_comment, leaf,
-    line, nest, nil, statement_expression_docs, unparse_comment,
+    line, nest, nil, signature_parts, statement_expression_docs, unparse_comment,
     unparse_comment_attachment_leading, unparse_declaration_signature, unparse_doc_comment,
     unparse_expression, unparse_expression_statement, unparse_literal, unparse_literal_at,
     unparse_type_annotation_wrapping, value_with_separator,
@@ -710,6 +710,19 @@ pub(super) enum EmitLeadingComments {
     NoStandalone,
 }
 
+/// A method's [`MethodDefinition::end_comments`], each on a line of its own.
+fn unparse_end_comments(method: &MethodDefinition) -> Vec<Document<'static>> {
+    let mut docs: Vec<Document<'static>> = Vec::new();
+    for comment in &method.end_comments {
+        if comment.preceding_blank_line {
+            docs.push(line());
+        }
+        docs.push(line());
+        docs.push(unparse_comment(comment));
+    }
+    docs
+}
+
 pub(super) fn unparse_method_definition_inner(
     method: &MethodDefinition,
     prefix: Document<'static>,
@@ -789,10 +802,16 @@ pub(super) fn unparse_method_definition_inner(
                 header_and_body.push(Document::Str("  "));
                 header_and_body.push(unparse_comment(trail));
             }
+            header_and_body.push(nest(2, concat(unparse_end_comments(method))));
         }
         // A comment after the `=>` forces the multi-line shape below, which
         // prints it right after the arrow (BT-6302).
-        [single] if single.comments.leading.is_empty() && method.comments.trailing.is_none() => {
+        [single]
+            if single.comments.leading.is_empty()
+                && method.comments.trailing.is_none()
+                && method.header_comments.is_empty()
+                && method.end_comments.is_empty() =>
+        {
             // Single expression with no leading comments — try inline,
             // break to indented next line if too wide or if body is multi-line.
             let body = unparse_expression(&single.expression);
@@ -840,6 +859,7 @@ pub(super) fn unparse_method_definition_inner(
                     body_docs.push(unparse_comment(trail));
                 }
             }
+            body_docs.extend(unparse_end_comments(method));
             header_and_body.push(nest(2, concat(body_docs)));
         }
     }
@@ -918,6 +938,10 @@ fn unparse_method_signature(method: &MethodDefinition) -> Document<'static> {
         nil()
     };
 
+    if !method.header_comments.is_empty() {
+        return docvec![internal, sealed, unparse_commented_header(method)];
+    }
+
     // BT-6288: the keyword parts are separated by a break, and the later
     // parts are indented two levels under the method, so a header that does
     // not fit puts each part on its own line, `=>` ending the last. The
@@ -936,6 +960,54 @@ fn unparse_method_signature(method: &MethodDefinition) -> Document<'static> {
         unparse_unchecked_markers(method),
         " =>"
     ]
+}
+
+/// The selector, parameters, return type and `=>` of a header with comments in
+/// it: one keyword part per line, each followed by the comments of its gap,
+/// since a `//` comment ends the line it is on (BT-7059).
+fn unparse_commented_header(method: &MethodDefinition) -> Document<'static> {
+    let parts = signature_parts(
+        &method.selector,
+        &method.parameters,
+        unparse_type_annotation_wrapping,
+    );
+    let last = parts.len().saturating_sub(1);
+    let mut docs: Vec<Document<'static>> = Vec::new();
+    for (i, part) in parts.into_iter().enumerate() {
+        if i > 0 {
+            docs.push(line());
+        }
+        docs.push(part);
+        if i == last {
+            if let Some(ret) = &method.return_type {
+                docs.push(docvec![" -> ", unparse_type_annotation_wrapping(ret)]);
+            }
+            docs.push(unparse_unchecked_markers(method));
+        }
+        let Some(gap) = method.header_comments.get(i) else {
+            continue;
+        };
+        for comment in &gap.same_line {
+            docs.push(docvec!["  ", unparse_comment(comment)]);
+        }
+        for comment in &gap.own_line {
+            docs.push(line());
+            docs.push(unparse_comment(comment));
+        }
+    }
+    let ends_in_comment = method
+        .header_comments
+        .get(last)
+        .is_some_and(|gap| !gap.is_empty());
+    let arrow = if ends_in_comment {
+        docvec![line(), "=>"]
+    } else {
+        Document::Str(" =>")
+    };
+    nest(
+        METHOD_HEADER_CONTINUATION_INDENT,
+        docvec![concat(docs), arrow],
+    )
 }
 
 /// ` @unchecked(p)` for each unchecked parameter (ADR 0160 §9), in source order.

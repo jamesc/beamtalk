@@ -271,6 +271,8 @@ fn bt2022_generic_type_param_in_declared_args_not_warned() {
         is_class_method: false,
         span: span(),
         doc_comment: None,
+        header_comments: Vec::new(),
+        end_comments: Vec::new(),
         expect: None,
         comments: CommentAttachment::default(),
     };
