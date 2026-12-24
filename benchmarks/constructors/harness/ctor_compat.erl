@@ -48,11 +48,11 @@ scenario(Name, Modules) ->
     check("subclass: CbPoint3 new", fun() -> ?BENCH:'class_newSubLiteral:'(Self, 3) end, fun(?P3(0, 0, 0)) -> true end),
     check("subclass: c new", fun() -> ?BENCH:'class_newVariable:c:'(Self, 3, Point3) end, fun(?P3(0, 0, 0)) -> true end),
     check("subclass: c new: #{..}", fun() -> ?BENCH:'class_newWithVariable:c:'(Self, 3, Point3) end, fun(?P3(1, 2, 0)) -> true end),
-    %% Inherited and own constructors: every route twice, so the second send is a warm one.
+    %% Inherited and own constructors: every route twice, cold and warm.
     Send = fun(Selector, Args) -> apply(?MIXES, Selector, [beamtalk_class_registry:resolve_class_object('CbMixes') | Args]) end,
     Class = fun beamtalk_class_registry:resolve_class_object/1,
     [
-        check(Label, fun() -> _ = catch Fun(), Fun() end, Ok)
+        check(Label, fun() -> Cold = Fun(), Cold = Fun() end, Ok)
      || {Label, Fun, Ok} <- [
             {"abstract parent: CbSquare new", fun() -> Send(class_square, []) end, fun(?SQUARE(1)) -> true end},
             {"abstract parent: CbSquare new: #{..}", fun() -> Send(class_squareWith, []) end, fun(?SQUARE(2)) -> true end},
@@ -67,7 +67,7 @@ scenario(Name, Modules) ->
             {"own class new: c new", fun() -> Send('class_variable:', [Class('CbOwn')]) end, fun([own, ?CLASS('CbOwn')]) -> true end},
             {"inherited class new: CbOwnSub new", fun() -> Send(class_ownSub, []) end, fun([own, ?CLASS('CbOwnSub')]) -> true end},
             {"inherited class new: c new", fun() -> Send('class_variable:', [Class('CbOwnSub')]) end, fun([own, ?CLASS('CbOwnSub')]) -> true end},
-            {"Queue new: #{}", fun() -> class_of(Send(class_queueWith, [])) end, fun('Queue') -> true end}
+            {"native class: Queue new: #{} refused", fun() -> refused(fun() -> Send('class_variable:with:', [Class('Queue'), #{}]) end) end, fun(instantiation_error) -> true end}
         ]
     ],
     check("CbCounter spawn stop", fun() -> ?BENCH:'class_spawnLiteral:'(Self, 3) end, fun(nil) -> true end),

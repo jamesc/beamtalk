@@ -14,8 +14,6 @@ sealed Object subclass: CbMixes
 
   class announcer => CbAnnouncer new
 
-  class queueWith => Queue new: #{}
-
   class keyword => CbPoint x: 1 y: 2
 
   class variable: c => c new
