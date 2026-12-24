@@ -292,12 +292,28 @@ fn actor_must_spawn_error(class_name: &str, selector: &str, span: Span) -> Diagn
 const OBJECT_KIND_NEW_HINT: &str = "Object subclasses are not instantiable. For a stateless service, use class-side methods; for data or a scoped query object, use `Value subclass:`.";
 
 /// Creates a diagnostic for using `new`/`new:` on an Object-kind class.
-fn object_kind_new_error(class_name: &str, selector: &str, span: Span) -> Diagnostic {
+///
+/// A class with a `new` of its own (`Reference`) is instantiable, only not with
+/// `new:`, so the hint names the constructor it has.
+fn object_kind_new_error(
+    class_name: &str,
+    selector: &str,
+    hierarchy: &ClassHierarchy,
+    span: Span,
+) -> Diagnostic {
+    let has_new = selector == "new:"
+        && (hierarchy.has_own_class_method(class_name, "new")
+            || hierarchy.chain_has_user_new0(class_name));
+    let hint = if has_new {
+        format!("Use `{class_name} new` to make one; it takes no initial values")
+    } else {
+        OBJECT_KIND_NEW_HINT.to_string()
+    };
     Diagnostic::error(
         format!("Object-kind class `{class_name}` cannot be instantiated with `{selector}`"),
         span,
     )
-    .with_hint(OBJECT_KIND_NEW_HINT)
+    .with_hint(hint)
     .with_category(DiagnosticCategory::Type)
 }
 
@@ -452,7 +468,8 @@ fn check_object_new_in_class_methods(
                             // none of its own.
                             && !(sel == "new" && hierarchy.chain_has_user_new0(class_name))
                         {
-                            diagnostics.push(object_kind_new_error(class_name, sel, span));
+                            diagnostics
+                                .push(object_kind_new_error(class_name, sel, hierarchy, span));
                         }
                     };
                     match expr {
@@ -546,7 +563,9 @@ fn uninstantiable_new_error(
     span: Span,
 ) -> Diagnostic {
     match kind {
-        UninstantiableNew::ObjectKind => object_kind_new_error(class_name, selector, span),
+        UninstantiableNew::ObjectKind => {
+            object_kind_new_error(class_name, selector, hierarchy, span)
+        }
         UninstantiableNew::OpaqueNative => {
             opaque_native_new_error(class_name, selector, hierarchy, span)
         }

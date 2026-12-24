@@ -359,6 +359,9 @@ leaf's keys and skip), and `build_generic_instance/3`.
 Non-map `InitArgs` passes through untouched — each caller already handles
 that shape itself (`spawn/1` and `handle_new_generic/2` raise `type_error`;
 `new/1` lets `maps:merge/2` fail as before).
+
+A `BaseState` that is not a map means the class's own `new` answers a value
+with no fields to set (`Reference`), so `new:` raises `instantiation_error`.
 """.
 -spec check_init_args(class_name(), atom(), map(), term(), [atom()]) -> term().
 check_init_args(Class, Selector, BaseState, InitArgs, ExtraAllowed) when
@@ -405,8 +408,24 @@ check_init_args(Class, Selector, BaseState, InitArgs, ExtraAllowed) when
             ),
             beamtalk_error:raise(Error3)
     end;
+check_init_args(Class, 'new:', BaseState, _InitArgs, _ExtraAllowed) when not is_map(BaseState) ->
+    beamtalk_error:raise(no_new_with_args_error(Class));
 check_init_args(_Class, _Selector, _BaseState, InitArgs, _ExtraAllowed) ->
     InitArgs.
+
+-spec no_new_with_args_error(class_name()) -> #beamtalk_error{}.
+no_new_with_args_error(Class) ->
+    Error0 = beamtalk_error:new(instantiation_error, Class, 'new:'),
+    Error1 = beamtalk_error:with_message(
+        Error0,
+        beamtalk_error:format_text(
+            "~ts new: cannot be used: ~ts new answers a value with no fields to set",
+            [Class, Class]
+        )
+    ),
+    beamtalk_error:with_hint(
+        Error1, beamtalk_error:format_text("Use `~ts new` to make one", [Class])
+    ).
 
 -doc """
 `check_init_args/5` for a generated actor's `init/1`: an undeclared key ends the
@@ -698,17 +717,28 @@ handle_new_compiled(Args, ClassName, Module) ->
                         false ->
                             erlang:apply(Module, new, []);
                         true ->
-                            Error1 = beamtalk_error:new(type_error, ClassName, 'new:'),
-                            Error2 = beamtalk_error:with_hint(
-                                Error1, <<"new: expects a Dictionary argument">>
-                            ),
-                            beamtalk_error:raise(Error2)
+                            refuse_non_map_init(ClassName, Module)
                     end
             end,
         {ok, Result}
     catch
         error:Error ->
             {error, Error}
+    end.
+
+%% `new:` with a non-map argument, on a class that `new` can build: either the
+%% argument is wrong, or no argument would do (`check_init_args/5`).
+-spec refuse_non_map_init(class_name(), module()) -> no_return().
+refuse_non_map_init(ClassName, Module) ->
+    case erlang:apply(Module, new, []) of
+        Default when is_map(Default) ->
+            Error1 = beamtalk_error:new(type_error, ClassName, 'new:'),
+            Error2 = beamtalk_error:with_hint(
+                Error1, <<"new: expects a Dictionary argument">>
+            ),
+            beamtalk_error:raise(Error2);
+        _ ->
+            beamtalk_error:raise(no_new_with_args_error(ClassName))
     end.
 
 %%====================================================================
