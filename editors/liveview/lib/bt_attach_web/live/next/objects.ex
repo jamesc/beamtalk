@@ -145,6 +145,9 @@ defmodule BtAttachWeb.Live.Next.Objects do
   def running(actors, {:beamtalk_object, _, _, pid}), do: Enum.find(actors, &(&1.pid == pid))
   def running(_actors, _term), do: nil
 
+  @doc "The name of the running actor `term`, when it has one."
+  def name_of(actors, term), do: with(%{name: name} <- running(actors, term), do: name)
+
   @doc "Read what the actors do again, every few seconds as long as it is on the page."
   def follow(%{assigns: %{actors_read: false}} = socket) do
     if Phoenix.LiveView.connected?(socket) do
@@ -162,7 +165,7 @@ defmodule BtAttachWeb.Live.Next.Objects do
     socket = assign(socket, :actors_read, false)
 
     if socket.assigns.place in [:objects, :object] and socket.assigns.session_pid != nil,
-      do: socket |> load_actors() |> read_waiting() |> follow(),
+      do: socket |> load_actors() |> print_missing() |> read_waiting() |> follow(),
       else: socket
   end
 
@@ -174,8 +177,19 @@ defmodule BtAttachWeb.Live.Next.Objects do
     end
   end
 
+  # The name of an actor that stopped goes over to the values, which have a text.
+  defp print_missing(%{assigns: %{place: :objects} = assigns} = socket) do
+    shown = assigns.names |> values(assigns.actors) |> Enum.take(@rows_shown)
+
+    if Enum.all?(shown, &is_map_key(assigns.values, &1.name)),
+      do: socket,
+      else: print_values(socket)
+  end
+
+  defp print_missing(socket), do: socket
+
   # What a busy actor holds, once it is free.
-  defp read_waiting(%{assigns: %{object: %{busy: true, path: path}}} = socket),
+  defp read_waiting(%{assigns: %{object: %{busy: busy, path: path}}} = socket) when busy != false,
     do: show(socket, path)
 
   defp read_waiting(socket), do: socket
@@ -215,13 +229,14 @@ defmodule BtAttachWeb.Live.Next.Objects do
     end
   end
 
-  # `name` is the step of `path` that leads to the busy actor.
+  # `name` is the step of `path` that leads to the busy actor. `busy` of the object is
+  # `true` for the object itself, and that name for an actor on the way to it.
   defp show_busy(socket, path, %{pid: pid, term: term}, name, through) do
     shown = socket.assigns.object
 
     cond do
       match?(%{path: ^path, gone: false}, shown) and pid in shown.through ->
-        assign(socket, :object, %{shown | busy: true})
+        assign(socket, :object, %{shown | busy: length(through) == length(path) or name})
 
       length(through) == length(path) ->
         unread = {[], "It is busy, so what it holds cannot be read yet."}

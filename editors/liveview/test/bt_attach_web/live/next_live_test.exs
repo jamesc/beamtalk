@@ -1300,6 +1300,31 @@ defmodule BtAttachWeb.NextLiveTest do
       assert has_element?(view, ~s|#named a[href="/next/objects/old"]|)
     end
 
+    test "an actor that stops while the first page is open keeps its text", %{conn: conn} do
+      {term, row} = actor("Counter")
+      Stub.put_actors([row])
+      Stub.put_bindings([{"c", term}])
+      view = open(conn, "/next/objects")
+      refute has_element?(view, "#named")
+
+      Stub.put_actors([])
+      send(view.pid, :next_actors)
+      assert has_element?(view, "#named .slot .short", "Counter")
+    end
+
+    test "an actor with a name, reached another way, leads to the page of its name",
+         %{conn: conn} do
+      {outer, outer_row} = actor("Bank")
+      {inner, inner_row} = actor("Counter", 2)
+      Stub.put_actors([outer_row, inner_row])
+      Stub.put_bindings([{"b", outer}, {"w", inner}])
+      Stub.seed_inspect_value("Bank", %{"worker" => inner})
+      view = open(conn, "/next/objects/b/worker")
+
+      refute has_element?(view, "#name-form")
+      assert has_element?(view, ~s|#its-name a[href="/next/objects/w"]|, "w")
+    end
+
     test "actors with something to do come first, and stay in place", %{conn: conn} do
       {_, idle} = actor("Counter")
       {busy_term, busy} = actor("Clock", 2)
@@ -1393,8 +1418,18 @@ defmodule BtAttachWeb.NextLiveTest do
       Stub.put_actors([outer_row, busy])
       before = asked.()
       send(view.pid, :next_object)
-      assert has_element?(view, "p", "This is what it held before")
+      assert has_element?(view, "p", "It is busy. This is what")
       assert asked.() == before
+
+      # Now the outer one is: the page names it, and does not call this one busy.
+      Stub.put_actors([
+        Map.merge(outer_row, %{queue_depth: 0, doing: "timer:sleep/1"}),
+        inner_row
+      ])
+
+      send(view.pid, :next_actors)
+      assert has_element?(view, "p", ~r/b is busy. This is what\s+worker held before/)
+      assert has_element?(view, ".does", "Idle")
     end
 
     test "what the actors do is not read on another page", %{conn: conn} do
