@@ -211,6 +211,6 @@ fn parametric_alias_with_arguments_is_a_union_operand_of_an_intersection() {
         left: Box::new(DeclaredType::simple("Printable")),
         right: Box::new(DeclaredType::parse(operand)),
     };
-    assert!(checker.intersection_has_union_operand(&with("Opt"), &mut Vec::new()));
-    assert!(checker.intersection_has_union_operand(&with("Opt(Integer)"), &mut Vec::new()));
+    assert!(checker.intersection_has_union_operand(&with("Opt")));
+    assert!(checker.intersection_has_union_operand(&with("Opt(Integer)")));
 }
