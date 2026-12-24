@@ -96,7 +96,6 @@ that the Behaviour/Class libraries can rely on.
     %% BT-4065: `Object>>isKindOf:` in the caller, no class-process sends
     objectIsKindOf/2,
     notInherited/1,
-    primitiveIsKindOf/2,
     isKindOfBuiltin/3,
     isKindOfNamed/2,
     %% BT-4319: `binding :: Class` match arm on a class with subclasses
@@ -143,7 +142,7 @@ that the Behaviour/Class libraries can rely on.
 ]).
 
 -ifdef(TEST).
--export([plain_value/1, kind_of_builtin/4, kind_of_named/4]).
+-export([plain_value/1]).
 -endif.
 
 %%% ============================================================================
