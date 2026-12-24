@@ -83,7 +83,7 @@ The ordinary route alone would make a literal `Foo new` more than ten times slow
 - **at no user's method** (at `Value`'s own, or at nothing), or
 - **at the class's own compiled `class new`, and the compiler has proved that it may run in the caller.** Its `new/0` calls it. These are `Set`, `Array`, `Queue`, `Random` and `Reference` in the standard library, and they are built directly today.
 
-The second case needs one published fact, the `new` entry of `direct_constructors`, which modules carry today. It stays, and the runtime keeps reading it. The facts about *whose* constructor it is, and the walks over them, go. The runtime keeps the answer per class and selector, as it does today, and drops it whenever a class changes.
+The second case needs one published fact, the `new` entry of `direct_constructors`, which modules carry today. It stays, and the runtime keeps reading it. The facts about an *inherited* constructor, and the walks over them, go. `defines_user_class_new0` and `defines_user_class_new1`, which speak of the class itself, stay for the error in §1. The runtime keeps the answer per class and selector, as it does today, and drops it whenever a class changes.
 
 `Announcer` is not one of these: its `class new` is not proven, because the function that it calls is not on the safe list, so it runs in its constructor owner today (about 5.5 µs). That stays so here. Putting that function on the list is a separate, small change.
 
@@ -318,7 +318,7 @@ It would amend ADR 0130 §3 and ADR 0153, which make the check exact on purpose.
 - It changes how every object is made, and fixes nothing that is broken today.
 - The design relies on `Value new` and `new:` being sealed. Opening them later means alternative C.
 - The name `new/0` still has two bodies, depending on the class. The runtime uses the second one for the five proven constructors, and Erlang callers can meet it.
-- One published fact about user constructors stays: the proof that a class's own `class new` may run in the caller.
+- Three published facts about user constructors stay: `direct_constructors`, the proof that a class's own `class new` may run in the caller, and `defines_user_class_new0` and `defines_user_class_new1`, which the error in §1 reads.
 - A direct Erlang call still ignores an inherited constructor.
 - `new` still has direct paths of its own for speed. It is free of special rules, not of special treatment. The refusal for abstract classes is one of those too.
 - Part (b) raises `module_abi`, so everything is compiled again once. Every new version does that anyway.
@@ -374,7 +374,7 @@ For part (b):
 
 ## Migration Path
 
-No source has to change, and every send answers what it does today. One exception: an override that was compiled before the seal raises an error when `Value new` calls `super new`, where it looped for ever, or when `Value new:` calls `super new:`, where it lost its argument. An old `new` that calls `super new:` still loops, as today (§1). A subclass that only inherits such an override of `new` raises the error too. One that only inherits an override of `new:` still gets its instance.
+No source has to change, and every send answers what it does today. One exception: an override that was compiled before the seal raises an error if it is an override of `new` that calls `super new`, where it looped for ever, or an override of `new:` that calls `super new:`, where it lost its argument. An old `new` that calls `super new:` still loops, as today (§1). A subclass that only inherits such an override of `new` raises the error too. One that only inherits an override of `new:` still gets its instance.
 
 Erlang code can stay as it is; `beamtalk_native_api:send/3` is still the better call, because it sees inherited constructors.
 
