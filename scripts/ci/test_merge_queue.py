@@ -224,10 +224,10 @@ class NewestMergeOnMain(unittest.TestCase):
                     self.assertNotEqual(render(conc["group"], first), render(conc["group"], dispatch))
 
 
-    def test_edge_publishes_wait_in_one_queue_that_drops_none(self):
+    def test_edge_publishes_one_at_a_time_and_nothing_older(self):
         job = yaml.safe_load((WORKFLOWS / "edge.yml").read_text())["jobs"]["edge"]
         conc = job["concurrency"]
-        self.assertEqual((conc["queue"], conc["cancel-in-progress"]), ("max", False))
+        self.assertIs(conc["cancel-in-progress"], False)
         runs = [{"github": {"ref": "refs/heads/main", "sha": sha, "run_attempt": n}} for sha, n in (("s1", 1), ("s2", 2))]
         self.assertEqual(*(render(conc["group"], run) for run in runs))
         branch = {"github": {"ref": "refs/heads/b", "sha": "s1", "run_attempt": 1}}

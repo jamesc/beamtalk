@@ -1657,7 +1657,7 @@ the newest waiting one, as `edge.yml` does. A running run is never cancelled. Wh
 run takes, the ones in between get no run of their own: theirs ends as `cancelled` without starting a job. So
 a run tests a range of commits, and a red `main` means "since the last green commit"; `ci-triage.yml` names
 that range. A re-run of an old push run gets a group of its own, so it doesn't replace the newest waiting merge.
-In `edge.yml` the publishes of all runs still wait in one queue, and none is dropped from it. A publish whose
+In `edge.yml` the publishes of all runs still go one at a time. A publish whose
 commit is older than the one `edge` has now fails (`bt-ci rolling-not-older`, BT-7043), so re-running an old edge
 run can't put its build back; to publish `edge` again, dispatch `edge.yml` on `main`.
 To test one commit of it, dispatch the workflow on a branch or tag at that commit

@@ -149,11 +149,11 @@ jobs:
     # The job decides from the artifacts present, since `needs.build.result` is
     # one result for the whole matrix.
     if: ${{ !cancelled() }}
-    # One publish at a time, whichever run it belongs to. `queue: max` keeps every waiting
-    # publish; without it a second one waiting would replace the first (BT-7043).
+    # One publish at a time, whichever run it belongs to (BT-7043). Push runs come one by one
+    # (the group above), so a waiting publish is replaced only when two re-runs publish within
+    # the same half minute; the next merge then publishes.
     concurrency:
       group: ${{ github.ref == 'refs/heads/main' && 'edge-publish' || format('edge-publish-{0}', github.ref) }}
-      queue: max
       cancel-in-progress: false
     # Pinned, not floating: ADR 0154 § 3.
     runs-on: ubuntu-24.04
