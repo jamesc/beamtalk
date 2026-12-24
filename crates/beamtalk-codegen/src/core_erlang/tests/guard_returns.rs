@@ -455,9 +455,10 @@ fn same_file_extension_guard_is_not_recorded() {
     .0;
     let rewrite = crate::core_erlang::guard_returns::rewrite_guard_returns(
         &mut module,
-        crate::core_erlang::guard_returns::GuardTypes {
+        crate::core_erlang::guard_types::GuardTypes {
             type_map: &beamtalk_core::semantic_analysis::TypeMap::new(),
             hierarchy: &beamtalk_core::semantic_analysis::ClassHierarchy::with_builtins(),
+            inferred_returns: &std::collections::HashMap::new(),
         },
     );
     assert!(rewrite.bodies.is_empty());
@@ -737,4 +738,43 @@ fn untyped_condition_with_an_effectful_return_keeps_the_frame() {
         );
         assert!(code.contains("make_ref"), "{body}\n{code}");
     }
+}
+
+#[test]
+fn condition_typed_by_an_undeclared_return_type_keeps_the_frame() {
+    // A subclass may override an unannotated `ready` with a method that
+    // answers a non-Boolean, and breaks no declaration: the block's effects
+    // must still run inside that receiver's own `ifTrue:`.
+    for body in [
+        "self ready ifTrue: [^self run]\n    0",
+        "r := self ready\n    r ifTrue: [^self run]\n    0",
+        "r := false\n    self all do: [:e | r := e > 1]\n    r ifTrue: [^self run]\n    0",
+        "self size > 2 ifTrue: [^self run]\n    0",
+        "(self run; ready) ifTrue: [^self run]\n    0",
+    ] {
+        let code = |annotation: &str, all: &str| {
+            codegen_checked(
+                &format!(
+                    "Object subclass: U\n  ready{annotation} => true\n  size{all} => 3\n  \
+                     all => #(1, 2)\n  run => 1\n  go =>\n    {body}\n"
+                ),
+                "guards",
+            )
+        };
+        assert!(code("", "").contains("make_ref"), "{body}");
+        if !body.contains("self all") && !body.contains(';') {
+            assert_no_nlr_frame(&code(" -> Boolean", " -> Integer"));
+        }
+    }
+}
+
+#[test]
+fn undeclared_methods_that_decide_no_condition_do_not_matter() {
+    // `log:` and `run` are not annotated, but no condition depends on them.
+    let code = codegen_checked(
+        "Object subclass: U\n  ready -> Boolean => true\n  log: x => true\n  run => 1\n  \
+         go =>\n    self log: 1\n    self ready ifTrue: [\n      self log: 2\n      ^self run\n    ]\n    self run\n",
+        "guards",
+    );
+    assert_no_nlr_frame(&code);
 }

@@ -84,7 +84,8 @@
 //!   ending in `^` is accepted. Any other condition the type checker types
 //!   `Boolean` (`self isDone` with `-> Boolean`, `m >= 0` on a local inferred
 //!   `Integer`) is accepted on the same terms (BT-7107), so that a guard's
-//!   `^self again: x` is a tail call. A declared comparison is not a Boolean by
+//!   `^self again: x` is a tail call, unless the type rests on an undeclared
+//!   return type ([`guard_types`](super::guard_types)). A declared comparison is not a Boolean by
 //!   construction, so the other shapes keep their NLR frame, except a tail
 //!   two-branch conditional with plain values (see below). Its receiver is then recorded
 //!   in [`GuardRewrite::conditions`], and codegen
@@ -123,7 +124,7 @@ use beamtalk_core::ast::{
 };
 use beamtalk_core::ast_walker::walk_expression;
 use beamtalk_core::semantic_analysis::facts::body_has_block_nlr;
-use beamtalk_core::semantic_analysis::{ClassHierarchy, TypeMap, extract_pattern_bindings};
+use beamtalk_core::semantic_analysis::{TypeMap, extract_pattern_bindings};
 use beamtalk_core::source_analysis::Span;
 use beamtalk_core::state_threading_selectors::{
     StructuralBinary, is_inlined_conditional_send, structural_binary,
@@ -134,6 +135,7 @@ use crate::core_erlang::dispatch_codegen::typed_guarded::trusted_instance_class;
 use crate::core_erlang::expr_shape::is_atomic_operand;
 use crate::core_erlang::field_types::{ComparisonKinds, trusted_param_types};
 use crate::core_erlang::generator::CoreErlangGenerator;
+use crate::core_erlang::guard_types::GuardTypes;
 use crate::core_erlang::operators::{
     ProvenKind, comparison_is_bare, is_ordering_comparison, proven_comparison_kind,
 };
@@ -220,27 +222,6 @@ impl GuardRewrite {
     #[cfg(test)]
     pub(in crate::core_erlang) fn is_empty(&self) -> bool {
         self.bodies.is_empty()
-    }
-}
-
-/// What the type checker knows about the module being rewritten.
-#[derive(Clone, Copy)]
-pub(in crate::core_erlang) struct GuardTypes<'t> {
-    pub(in crate::core_erlang) type_map: &'t TypeMap,
-    pub(in crate::core_erlang) hierarchy: &'t ClassHierarchy,
-}
-
-impl<'t> GuardTypes<'t> {
-    /// The types of `method`'s expressions, or `None` for a protocol provision
-    /// flattened into `class` (ADR 0127): its spans are offsets into the
-    /// protocol's file, so an entry found by span may be another expression's.
-    fn of_method(self, class: &str, method: &MethodDefinition) -> Option<&'t TypeMap> {
-        (method.is_class_method
-            || self
-                .hierarchy
-                .provision_of(class, &method.selector.name())
-                .is_none())
-        .then_some(self.type_map)
     }
 }
 
@@ -401,7 +382,7 @@ impl<'t> Rewriter<'t> {
     /// inferred `Integer`, a field, a send's result) counts as a declared one,
     /// and any other expression the checker types `Boolean` as a declared
     /// Boolean (BT-7107): `self isDone` with `-> Boolean` answers one unless
-    /// the method breaks its own return type. See [`Self::is_typed_boolean`].
+    /// the method breaks its own return type.
     ///
     /// A comparison on a proven receiver whose right operand is a declared
     /// parameter (`0 < x`, `x :: Integer`) is the same: a Boolean while the
@@ -1172,6 +1153,7 @@ impl CoreErlangGenerator {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use beamtalk_core::semantic_analysis::ClassHierarchy;
     use beamtalk_core::unparse::unparse_method;
 
     fn parse(source: &str) -> Module {
@@ -1190,6 +1172,7 @@ mod tests {
         f(GuardTypes {
             type_map: &TypeMap::new(),
             hierarchy: &ClassHierarchy::with_builtins(),
+            inferred_returns: &HashMap::new(),
         })
     }
 

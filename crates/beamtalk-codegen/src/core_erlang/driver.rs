@@ -13,10 +13,10 @@
 //! (`compute_direct_call_eligible`, `is_actor_class`) live here too.
 
 use crate::core_erlang::generator::CoreErlangGenerator;
-use crate::core_erlang::guard_returns;
 use crate::core_erlang::{
     CodeGenError, CodegenOptions, DirectCallClassInfo, DirectCallTable, GeneratedModule, Result,
 };
+use crate::core_erlang::{guard_returns, guard_types};
 use beamtalk_cerl_doc::Document;
 use beamtalk_core::ast::{Module, normalize};
 use beamtalk_core::semantic_analysis::flattened_hierarchy::{FlattenSpec, flattened_hierarchy_of};
@@ -300,9 +300,10 @@ fn generate_prepared(
     // changed, so the facts derived from it are recomputed over the clone;
     // reflected method source keeps the bodies as written.
     let guard_rewritten_storage;
-    let guard_types = guard_returns::GuardTypes {
+    let guard_types = guard_types::GuardTypes {
         type_map: &generator.type_map,
         hierarchy: &hierarchy,
+        inferred_returns: &generator.method_return_types_written_back,
     };
     let module: &Module = if guard_returns::has_guard_returns(module, guard_types) {
         let mut owned = module.clone();
