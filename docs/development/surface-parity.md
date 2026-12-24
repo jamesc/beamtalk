@@ -411,7 +411,7 @@ The git ops are **`surface-specific` to the LiveView cockpit** — the human-fac
 |---------|---------------|-------------------|----------|----------------|-------|
 | `describe` | -- | `surface-specific: transport handshake` | `describe` | -- | Capability discovery (list supported ops) |
 | `health` | -- | `surface-specific: operator probe` | -- | -- | Workspace health probe |
-| `shutdown` | `workspace stop` | `surface-specific: lifecycle command` | -- | -- | Graceful workspace shutdown (the node runs `init:stop()`). `admin` access; the request carries the node `cookie`, and a missing or wrong one is refused as `auth_error`. The CLI sends it (`RequestBuilder::shutdown`, `workspace/shutdown.rs`) from `workspace stop` — `--force` skips it and kills the OS process — and when a `repl --ephemeral` that started its workspace exits. The LSP's own `shutdown` request is LSP lifecycle, unrelated to this op. |
+| `shutdown` | `workspace stop` | `surface-specific: lifecycle command` | -- | -- | Graceful workspace shutdown (the node runs `init:stop()`). Lists the edits that are in no file yet first, and asks in a terminal (BT-7095); the version-mismatch message of the CLI, MCP and LSP lists the same. `admin` access; the request carries the node `cookie`, and a missing or wrong one is refused as `auth_error`. The CLI sends it (`RequestBuilder::shutdown`, `workspace/shutdown.rs`) from `workspace stop` — `--force` skips it and kills the OS process — and when a `repl --ephemeral` that started its workspace exits. The LSP's own `shutdown` request is LSP lifecycle, unrelated to this op. |
 
 ## CLI-Only Commands (no REPL op equivalent)
 

@@ -13,12 +13,15 @@
 #   curl ... | sh -s -- --uninstall               # remove an installed copy
 #   curl ... | sh -s -- --insecure-skip-checksum  # install without verifying
 #                                                 # the archive's SHA-256
+#   curl ... | sh -s -- --ignore-running          # replace an install that running
+#                                                 # workspaces use
 #
 # Environment variables:
 #   BEAMTALK_VERSION   - version to install (default: latest)
 #   BEAMTALK_NIGHTLY   - set to 1 for nightly build
 #   BEAMTALK_EDGE      - set to 1 for the edge build
 #   BEAMTALK_PREFIX    - install prefix (default: ~/.beamtalk)
+#   BEAMTALK_IGNORE_RUNNING - set to 1 for --ignore-running
 #   GITHUB_TOKEN       - optional; authenticates the GitHub API fallback of the
 #                        "latest release" lookup (GH_TOKEN also works). The
 #                        lookup first reads the redirect of
@@ -44,6 +47,8 @@ EDGE="${BEAMTALK_EDGE:-}"
 PREFIX="${BEAMTALK_PREFIX:-${DEFAULT_PREFIX}}"
 SKIP_CHECKSUM=""
 UNINSTALL=""
+IGNORE_RUNNING="${BEAMTALK_IGNORE_RUNNING:-}"
+CHECK_RUNNING=""
 
 while [ $# -gt 0 ]; do
     case "$1" in
@@ -61,9 +66,15 @@ while [ $# -gt 0 ]; do
             SKIP_CHECKSUM=1; shift ;;
         --uninstall)
             UNINSTALL=1; shift ;;
+        --ignore-running)
+            IGNORE_RUNNING=1; shift ;;
+        # Only the check, for `just install`, which copies the files itself.
+        --check-running)
+            CHECK_RUNNING=1; shift ;;
         --help)
             echo "Usage: install.sh [--version VERSION] [--nightly | --edge] [--prefix PATH]"
-            echo "                  [--insecure-skip-checksum] | --uninstall"
+            echo "                  [--insecure-skip-checksum] [--ignore-running]"
+            echo "       install.sh --uninstall [--prefix PATH] [--ignore-running]"
             echo ""
             echo "Options:"
             echo "  --version VERSION   Install a specific version (e.g., v0.1.0)"
@@ -74,6 +85,9 @@ while [ $# -gt 0 ]; do
             echo "  --insecure-skip-checksum"
             echo "                      Install even if the archive's SHA-256 cannot be fetched"
             echo "                      or verified (by default that is an error)"
+            echo "  --ignore-running    Go on even if running workspaces use the install that is"
+            echo "                      replaced (by default that is an error: they break, and"
+            echo "                      their unsaved edits can be lost)"
             echo "  --uninstall         Remove beamtalk from PATH's prefix and exit"
             echo ""
             echo "Environment variables:"
@@ -81,6 +95,8 @@ while [ $# -gt 0 ]; do
             echo "  BEAMTALK_NIGHTLY    Set to 1 for nightly build"
             echo "  BEAMTALK_EDGE       Set to 1 for edge build"
             echo "  BEAMTALK_PREFIX     Same as --prefix"
+            echo "  BEAMTALK_IGNORE_RUNNING"
+            echo "                      Set to 1 for --ignore-running"
             echo "  GITHUB_TOKEN        Optional; authenticates the latest-release API fallback"
             exit 0
             ;;
@@ -159,6 +175,96 @@ check_prefix_writable() {
         return 0
     fi
     echo "Error: cannot create install prefix $(display_path "${PREFIX}"): ${reason}"
+    exit 1
+}
+
+# ─── Running workspaces ─────────────────────────────────────────────────
+
+# The command lines of this machine's Beamtalk nodes, one per line, the process
+# id first. Processes, not the files under ~/.beamtalk/workspaces, say what
+# runs: they also show the workspaces of another user or HOME, as when the
+# installer runs under sudo.
+node_command_lines() {
+    case "$(uname -s)" in
+        Linux)
+            # /proc rather than ps, which small images do not have.
+            grep -lF beamtalk_workspace_sup:start_link /proc/[0-9]*/cmdline 2>/dev/null |
+                while read -r _rw_file; do
+                    _rw_pid="${_rw_file#/proc/}"
+                    # One that ended since (the grep itself, for one) is left out.
+                    { _rw_args=$(tr '\0\n' '  ' < "${_rw_file}"); } 2>/dev/null || continue
+                    printf '%s %s\n' "${_rw_pid%/cmdline}" "${_rw_args}"
+                done ;;
+        MINGW*|MSYS*|CYGWIN*)
+            powershell.exe -NoProfile -NonInteractive -Command \
+                "Get-CimInstance Win32_Process -Filter \"Name LIKE 'erl%' OR Name LIKE 'beam%'\" | ForEach-Object { [string]\$_.ProcessId + ' ' + (\$_.CommandLine -replace '[\\r\\n]', ' ') }" \
+                2>/dev/null </dev/null | tr -d '\r' || true ;;
+        *)
+            ps -axww -o pid=,command= 2>/dev/null || true ;;
+    esac
+}
+
+# The workspaces that run from PREFIX, one "  <project>  (workspace <id>, pid
+# <pid>)" per line. A node names its code directories on its command line.
+running_workspaces() {
+    [ -d "${PREFIX}/lib/beamtalk/lib" ] || return 0
+    _rw_dir=$(cd "${PREFIX}" && pwd)
+    _rw_real=$(cd "${PREFIX}" && pwd -P)
+    _rw_windows=""
+    case "$(uname -s)" in
+        MINGW*|MSYS*|CYGWIN*)
+            _rw_windows=1
+            _rw_dir=$(cygpath -m "${_rw_dir}")
+            _rw_real=$(cygpath -m "${_rw_real}") ;;
+    esac
+    node_command_lines |
+        RW_DIR="${_rw_dir}" RW_REAL="${_rw_real}" RW_WINDOWS="${_rw_windows}" awk '
+            # The text between `start` and the next quote, "" when there is none.
+            function quoted(line, start,    at) {
+                at = index(line, start)
+                if (!at) return ""
+                line = substr(line, at + length(start))
+                return substr(line, 1, index(line, "\"") - 1)
+            }
+            function uses(line, dir) {
+                return index(line, "-pa " dir "/lib/beamtalk/lib/") ||
+                    index(line, "-pa \"" dir "/lib/beamtalk/lib/")
+            }
+            {
+                line = $0
+                if (ENVIRON["RW_WINDOWS"]) {
+                    gsub(/\\"/, "\"", line)
+                    gsub(/\\+/, "/", line)
+                    if (!uses(tolower(line), tolower(ENVIRON["RW_DIR"])) &&
+                        !uses(tolower(line), tolower(ENVIRON["RW_REAL"]))) next
+                } else if (!uses(line, ENVIRON["RW_DIR"]) && !uses(line, ENVIRON["RW_REAL"])) next
+                if (!index(line, "beamtalk_workspace_sup:start_link")) next
+                project = quoted(line, "project_path => <<\"")
+                if (project == "") project = quoted(line, "file:set_cwd(\"")
+                if (project == "") project = "unknown project"
+                id = quoted(line, "workspace_id => <<\"")
+                printf "  %s  (%spid %s)\n", project, (id == "" ? "" : "workspace " id ", "), $1
+            }'
+}
+
+# Stop before anything is changed when workspaces run from the install in PREFIX
+# (BT-7095). A node loads modules when it first needs them, so one whose install
+# is replaced ends up with code of two versions, and can no longer save its edits.
+check_running_workspaces() {
+    [ "${IGNORE_RUNNING}" != "1" ] || return 0
+    running=$(running_workspaces)
+    [ -n "${running}" ] || return 0
+    {
+        echo "Error: workspaces are running from the beamtalk in $(display_path "${PREFIX}"):"
+        echo ""
+        printf '%s\n' "${running}"
+        echo ""
+        echo "Changing it now would break them, and their unsaved edits could be lost."
+        echo "Nothing has been changed. For each of them, in its project folder:"
+        echo "  1. save the edits: run \`beamtalk repl\`, then \`Workspace flush\`"
+        echo "  2. stop it: \`beamtalk workspace stop\`"
+        echo "Then try again. To go on regardless: --ignore-running, or BEAMTALK_IGNORE_RUNNING=1."
+    } >&2
     exit 1
 }
 
@@ -735,7 +841,13 @@ print_build_identity() {
 # ─── Main ────────────────────────────────────────────────────────────────
 
 main() {
+    if [ "${CHECK_RUNNING}" = "1" ]; then
+        check_running_workspaces
+        return
+    fi
+
     if [ "${UNINSTALL}" = "1" ]; then
+        check_running_workspaces
         uninstall_beamtalk
         return
     fi
@@ -743,6 +855,7 @@ main() {
     # Before anything else: the check is local and names the prefix even
     # where the platform turns out to be unsupported.
     check_prefix_writable
+    check_running_workspaces
     detect_platform
     resolve_version
 

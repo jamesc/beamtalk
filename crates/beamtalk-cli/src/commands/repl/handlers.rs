@@ -350,7 +350,7 @@ fn handle_remove_class(arg: &str, client: &mut ReplClient) {
         return;
     };
     let class = arg.trim();
-    if confirm_destructive_action(&format!(
+    if confirm(&format!(
         "Remove class {class} from the running workspace? This takes effect in memory immediately; the file on disk is untouched until a later `:flush-destructive` (or `Workspace flushIncludingDestructive`)."
     )) {
         refactor_and_display(client, &refactor);
@@ -368,7 +368,7 @@ const FLUSH_DESTRUCTIVE_USAGE: &str =
 /// the unscoped `flush` with `confirm_destructive`, which deletes every pending
 /// `.bt` file the workspace's `ChangeLog` has a `remove-class` entry for.
 fn handle_flush_destructive(client: &mut ReplClient) {
-    if confirm_destructive_action(
+    if confirm(
         "This permanently deletes the source file for every pending class removal in the workspace. Continue?",
     ) {
         flush_and_display(client, beamtalk_repl_protocol::FlushScope::All, true);
@@ -384,7 +384,7 @@ fn handle_flush_destructive(client: &mut ReplClient) {
 fn handle_flush_destructive_arg(selector: &str, client: &mut ReplClient) {
     match beamtalk_cli::repl_meta_commands::flush_scope_for(selector) {
         Some(scope) => {
-            if confirm_destructive_action(&format!(
+            if confirm(&format!(
                 "This applies the pending destructive changes matching `{selector}` (deleting or moving source files). Continue?"
             )) {
                 flush_and_display(client, scope.as_scope(), true);
@@ -412,7 +412,7 @@ fn handle_rename_class(arg: &str, client: &mut ReplClient) {
     else {
         unreachable!("rename_class_for builds a RenameClass");
     };
-    if confirm_destructive_action(&format!(
+    if confirm(&format!(
         "Rename class {class} to {new_name}? This rewrites in-project cross-file references and takes effect in memory immediately; the file on disk is untouched until a later `:flush-destructive` (or `Workspace flushIncludingDestructive`)."
     )) {
         refactor_and_display(client, &refactor);
@@ -441,7 +441,7 @@ fn handle_rename_method(arg: &str, client: &mut ReplClient) {
     else {
         unreachable!("rename_method_for builds a RenameMethod");
     };
-    if confirm_destructive_action(&format!(
+    if confirm(&format!(
         "Rename {class}>>#{selector} to #{new_selector}? This auto-rewrites only structurally-safe self/super sends and takes effect in memory immediately; the file on disk is untouched until a later `:flush-destructive` (or `Workspace flushIncludingDestructive`)."
     )) {
         refactor_and_display(client, &refactor);
@@ -457,11 +457,11 @@ fn handle_rename_method(arg: &str, client: &mut ReplClient) {
 /// declines, so a destructive REPL command (`:remove-class`,
 /// `:flush-destructive`) never proceeds without an explicit affirmative (ADR
 /// 0113 "Surface": the REPL's confirmation gesture for a Tier-2/destructive
-/// operation).
+/// operation). `workspace stop` asks with it too.
 ///
 /// The answer is read by `input::read_answer`, so piped stdin is split into
 /// lines the same way the REPL's own prompt splits it (BT-5764).
-fn confirm_destructive_action(message: &str) -> bool {
+pub(crate) fn confirm(message: &str) -> bool {
     let (explanation, question) = confirmation_prompt(message);
     outln!("{explanation}");
     is_affirmative(super::input::read_answer(question))
@@ -852,42 +852,42 @@ mod tests {
     }
 
     #[test]
-    fn confirm_destructive_action_accepts_y() {
+    fn confirm_accepts_y() {
         assert!(answers_yes("y"));
     }
 
     #[test]
-    fn confirm_destructive_action_accepts_yes_case_insensitive() {
+    fn confirm_accepts_yes_case_insensitive() {
         assert!(answers_yes("YES"));
     }
 
     #[test]
-    fn confirm_destructive_action_accepts_y_with_surrounding_whitespace() {
+    fn confirm_accepts_y_with_surrounding_whitespace() {
         assert!(answers_yes("  y  "));
     }
 
     #[test]
-    fn confirm_destructive_action_declines_n() {
+    fn confirm_declines_n() {
         assert!(!answers_yes("n"));
     }
 
     #[test]
-    fn confirm_destructive_action_declines_blank_line() {
+    fn confirm_declines_blank_line() {
         assert!(!answers_yes(""));
     }
 
     #[test]
-    fn confirm_destructive_action_declines_garbage() {
+    fn confirm_declines_garbage() {
         assert!(!answers_yes("maybe"));
     }
 
     #[test]
-    fn confirm_destructive_action_declines_eof() {
+    fn confirm_declines_eof() {
         assert!(!is_affirmative(Ok(None)));
     }
 
     #[test]
-    fn confirm_destructive_action_declines_read_error() {
+    fn confirm_declines_read_error() {
         assert!(!is_affirmative(Err(std::io::Error::other("broken pipe"))));
     }
 

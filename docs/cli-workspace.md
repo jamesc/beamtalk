@@ -70,15 +70,23 @@ Options:
 ```text
 Stop a running workspace
 
+Lists the edits that `Workspace flush` has not written to your files, and where their text is. In a terminal it then asks before it stops the workspace, unless `--force` is given.
+
 Usage: beamtalk workspace stop [OPTIONS] [NAME]
 
 Arguments:
-  [NAME]  Workspace name or ID to stop (default: current project's workspace)
+  [NAME]
+          Workspace name or ID to stop (default: current project's workspace)
 
 Options:
-      --force       Force stop without graceful shutdown
-  -v, --verbose...  Increase logging verbosity (-v: debug, -vv+: trace)
-  -h, --help        Print help
+      --force
+          Force stop without graceful shutdown
+
+  -v, --verbose...
+          Increase logging verbosity (-v: debug, -vv+: trace)
+
+  -h, --help
+          Print help (see a summary with '-h')
 ```
 
 ## `beamtalk workspace status`

@@ -24,11 +24,12 @@ use super::node_state::{
 };
 use super::storage::{
     NodeInfo, acquire_workspace_lock, cleanup_stale_node_info, get_node_info,
-    read_workspace_cookie, workspace_exists,
+    read_workspace_cookie, workspace_dir, workspace_exists,
 };
 use beamtalk_repl_protocol::handshake::AUTH_REJECTED_PREFIX;
 use beamtalk_repl_protocol::{ReplResponse, RequestBuilder};
 use beamtalk_workspace::pid_liveness::{still_same_process, wait_until_ended};
+use beamtalk_workspace::unsaved_edits::unsaved_edits_notice;
 
 use crate::commands::protocol::ProtocolClient;
 
@@ -383,18 +384,46 @@ fn stop_gracefully(
 /// graceful shutdown times out, whether the port never closes or the process
 /// never exits after it. Reports "stopped" and forgets the node only once its
 /// process has gone (BT-6894).
+///
+/// Unsaved edits of a running workspace are said first, with the place of their
+/// text (BT-7095). With `confirm`, it is asked with that text and `false` leaves
+/// the workspace running; without it, the text is printed and the stop goes on.
 pub fn stop_workspace(
     env: &Env,
     paths: &BeamtalkPaths,
     name_or_id: Option<&str>,
     force: bool,
+    confirm: Option<fn(&str) -> bool>,
 ) -> Result<()> {
+    // Before the lock: a start of this workspace must not wait for an answer.
+    let workspace_id = super::lifecycle::resolve_workspace_id_or_cwd(paths, name_or_id)?;
+    if let Some(notice) = unsaved_edits_of_running(paths, &workspace_id)? {
+        match confirm {
+            Some(confirm) if !confirm(&notice) => {
+                return Err(miette!("Workspace '{workspace_id}' was not stopped"));
+            }
+            Some(_) => {}
+            None => errln!("{notice}"),
+        }
+    }
     let policy = if force {
         ExitPolicy::FORCED
     } else {
         ExitPolicy::GRACEFUL
     };
     stop_workspace_with(env, paths, name_or_id, force, policy)
+}
+
+/// What to say about the unsaved edits of a workspace whose node still runs.
+/// `None` for one that does not: its edits went when it stopped.
+fn unsaved_edits_of_running(paths: &BeamtalkPaths, workspace_id: &str) -> Result<Option<String>> {
+    let Some(info) = get_node_info(paths, workspace_id)? else {
+        return Ok(None);
+    };
+    if !recorded_process_alive(&info) && !answers_on_port(paths, &info, Some(workspace_id)) {
+        return Ok(None);
+    }
+    Ok(unsaved_edits_notice(&workspace_dir(paths, workspace_id)?))
 }
 
 /// [`stop_workspace`] with the policy for a node that outlives its port.
@@ -961,7 +990,7 @@ mod tests {
             "node.info must stay while the process lives"
         );
 
-        stop_workspace(env, paths, Some(&id), true).expect("--force finds and ends it");
+        stop_workspace(env, paths, Some(&id), true, None).expect("--force finds and ends it");
         assert!(!is_process_alive(node.child.id()), "killed");
         assert!(get_node_info(paths, &id).unwrap().is_none());
     }
@@ -976,7 +1005,8 @@ mod tests {
         // so `wait_for_workspace_exit` succeeds without ever force-killing.
         let fixture = WorkspaceFixture::new(paths, "graceful", port, 999_999);
 
-        stop_workspace(env, paths, Some(&fixture.id), false).expect("graceful stop should succeed");
+        stop_workspace(env, paths, Some(&fixture.id), false, None)
+            .expect("graceful stop should succeed");
 
         assert!(
             get_node_info(paths, &fixture.id).unwrap().is_none(),
@@ -987,6 +1017,49 @@ mod tests {
     /// BT-6274: a refused shutdown is reported and never force-killed. The
     /// node's PID is a live child here, so a kill would be visible.
     #[cfg(unix)]
+    /// BT-7095: a stop says which edits are in no file. With no one to ask it goes
+    /// on, exit code and all; a "no" leaves the workspace and its files alone.
+    #[test]
+    fn stop_workspace_with_unsaved_edits_asks_only_when_it_can() {
+        let env = &Env::from_process();
+        let home = crate::commands::test_support::TestHome::new();
+        let paths = home.paths();
+        let port = spawn_shutdown_server(ShutdownReply::Ack);
+        let fixture = WorkspaceFixture::new(paths, "stop_unsaved", port, 0);
+        let changes = workspace_dir(paths, &fixture.id).unwrap().join("changes");
+        std::fs::create_dir(&changes).unwrap();
+        std::fs::write(
+            changes.join("changes.jsonl"),
+            r#"{"epoch":1,"intent":"durable","flushed":false,"kind":"instance","class":"Cart","selector":"total","source_ref":"000000-source.bt"}"#,
+        )
+        .unwrap();
+
+        let decline: fn(&str) -> bool = |notice| {
+            assert!(notice.contains("1 unsaved edit:"), "{notice}");
+            assert!(notice.contains("Cart >> total"), "{notice}");
+            false
+        };
+        let err = stop_workspace(env, paths, Some(&fixture.id), false, Some(decline)).unwrap_err();
+        assert!(err.to_string().contains("was not stopped"), "{err}");
+        assert!(get_node_info(paths, &fixture.id).unwrap().is_some());
+
+        stop_workspace(env, paths, Some(&fixture.id), false, None).expect("stops without asking");
+        assert!(get_node_info(paths, &fixture.id).unwrap().is_none());
+        assert!(changes.join("changes.jsonl").exists());
+    }
+
+    /// Without unsaved edits nobody is asked.
+    #[test]
+    fn stop_workspace_without_unsaved_edits_does_not_ask() {
+        let env = &Env::from_process();
+        let home = crate::commands::test_support::TestHome::new();
+        let paths = home.paths();
+        let port = spawn_shutdown_server(ShutdownReply::Ack);
+        let fixture = WorkspaceFixture::new(paths, "stop_saved", port, 0);
+        let never: fn(&str) -> bool = |notice| panic!("asked: {notice}");
+        stop_workspace(env, paths, Some(&fixture.id), false, Some(never)).expect("stops");
+    }
+
     #[test]
     fn stop_workspace_refused_shutdown_errors_without_force_kill() {
         for reply in [
@@ -1004,7 +1077,7 @@ mod tests {
                 .expect("spawn sleep");
             let fixture = WorkspaceFixture::new(paths, "refused", port, child.id());
 
-            let err = stop_workspace(env, paths, Some(&fixture.id), false).unwrap_err();
+            let err = stop_workspace(env, paths, Some(&fixture.id), false, None).unwrap_err();
             let msg = err.to_string();
             assert!(msg.contains("refused"), "got: {msg}");
             assert!(msg.contains("Invalid"), "got: {msg}");
@@ -1033,7 +1106,7 @@ mod tests {
         let port = spawn_shutdown_server(ShutdownReply::Hangup);
         let fixture = WorkspaceFixture::new(paths, "tcp-fail-pid0", port, 0);
 
-        let err = stop_workspace(env, paths, Some(&fixture.id), false).unwrap_err();
+        let err = stop_workspace(env, paths, Some(&fixture.id), false, None).unwrap_err();
         let msg = err.to_string();
         assert!(msg.contains("TCP shutdown failed"), "got: {msg}");
         assert!(msg.contains("process ID unknown"), "got: {msg}");
@@ -1051,7 +1124,7 @@ mod tests {
         let port = listener.local_addr().expect("local_addr").port();
         let fixture = WorkspaceFixture::new(paths, "force-pid0", port, 0);
 
-        let err = stop_workspace(env, paths, Some(&fixture.id), true).unwrap_err();
+        let err = stop_workspace(env, paths, Some(&fixture.id), true, None).unwrap_err();
         assert!(
             err.to_string().contains("Force-kill is not available"),
             "got: {err}"
@@ -1070,7 +1143,7 @@ mod tests {
         // bind/drop window for a parallel test to steal the port through.
         let fixture = WorkspaceFixture::new(paths, "not-running", closed_port(), 4_194_304);
 
-        let err = stop_workspace(env, paths, Some(&fixture.id), false).unwrap_err();
+        let err = stop_workspace(env, paths, Some(&fixture.id), false, None).unwrap_err();
         assert!(err.to_string().contains("is not running"), "got: {err}");
     }
 }

@@ -45,6 +45,10 @@ pub enum WorkspaceCommand {
     },
 
     /// Stop a running workspace
+    ///
+    /// Lists the edits that `Workspace flush` has not written to your files, and
+    /// where their text is. In a terminal it then asks before it stops the
+    /// workspace, unless `--force` is given.
     Stop {
         /// Workspace name or ID to stop (default: current project's workspace)
         name: Option<String>,
@@ -220,7 +224,10 @@ pub fn run(paths: &BeamtalkPaths, env: &Env, command: WorkspaceCommand) -> Resul
             nested,
         ),
         WorkspaceCommand::Stop { name, force } => {
-            stop_workspace(env, paths, name.as_deref(), force)
+            // Nobody is there to answer without a terminal, and `--force` is an answer.
+            let ask = !force && std::io::IsTerminal::is_terminal(&std::io::stdin());
+            let confirm = ask.then_some(super::super::repl::confirm as fn(&str) -> bool);
+            stop_workspace(env, paths, name.as_deref(), force, confirm)
         }
         WorkspaceCommand::Prune {
             dry_run,
@@ -1392,11 +1399,12 @@ mod tests {
             "prune spares a hung node's workspace"
         );
 
-        let err = stop_workspace(env, paths, Some(&hung), false)
+        let err = stop_workspace(env, paths, Some(&hung), false, None)
             .unwrap_err()
             .to_string();
         assert!(err.contains("not responding"), "got: {err}");
-        stop_workspace(env, paths, Some(&hung), true).expect("stop --force kills a hung node");
+        stop_workspace(env, paths, Some(&hung), true, None)
+            .expect("stop --force kills a hung node");
         // BT-6246: force-stop returns once the process is dead to
         // `is_process_alive` (a zombie with a released address space counts
         // as dead), which can be just before the parent can reap it. Wait for

@@ -50,26 +50,20 @@ fn expected_identity(
     cookie: &str,
     allow_legacy: bool,
 ) -> Result<Option<String>> {
-    let owners = beamtalk_workspace::workspaces_with_cookie_in(workspaces_root, cookie);
     let port_file = |id: &str| beamtalk_workspace::read_port_file_under(workspaces_root, id);
-    // More than one owner only for a copied workspace directory: prefer the
-    // one whose port file names this port, else the first by id.
-    let Some(id) = owners
-        .iter()
-        .find(|id| matches!(port_file(id), Ok(Some((p, _))) if p == port))
-        .or_else(|| owners.first())
+    let Some(id) = beamtalk_workspace::workspace_with_cookie_in(workspaces_root, cookie, port)
     else {
         return Ok(None);
     };
     if allow_legacy
         && matches!(
-            port_file(id),
+            port_file(&id),
             Ok(Some((file_port, None))) if file_port == port
         )
     {
         return Ok(None);
     }
-    handshake::nonce_for_dialled_port(id, port_file(id).ok().flatten(), port)
+    handshake::nonce_for_dialled_port(&id, port_file(&id).ok().flatten(), port)
         .map(Some)
         .map_err(|e| miette!("{e}"))
 }
@@ -261,6 +255,7 @@ impl ProtocolClient {
         // belongs to before the cookie is sent. The version-exempt shutdown
         // surface also accepts a port file without any nonce.
         let identity: IdentityCheck = {
+            let workspaces_root = workspaces_root.clone();
             let cookie = cookie.to_string();
             Arc::new(move || {
                 expected_identity(&workspaces_root, port, &cookie, !verify_versions)
@@ -277,7 +272,10 @@ impl ProtocolClient {
             handshake_timeout: timeout,
             identity,
         };
-        let link = Blocking::connect(spec, resume).map_err(|e| miette!("{e}"))?;
+        let link = Blocking::connect(spec, resume).map_err(|e| {
+            let e = handshake::with_unsaved_edits(e, &workspaces_root, cookie, port);
+            miette!("{e}")
+        })?;
         link.set_reply_timeout(read_timeout);
         let session_id = link.session_id();
         Ok(Self {

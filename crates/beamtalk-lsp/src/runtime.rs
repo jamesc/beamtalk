@@ -414,12 +414,18 @@ impl RuntimeClient {
                 },
             })?;
 
+        // A node of another version is about to be stopped: say what goes with it.
+        let refused = |e: String| RuntimeError::Connect {
+            port,
+            reason: match beamtalk_workspace::workspaces_base_dir() {
+                Ok(root) => handshake::with_unsaved_edits(e, &root, cookie, port),
+                Err(_) => e,
+            },
+        };
         perform_auth_handshake(&mut ws, cookie, nonce)
             .await
-            .map_err(|e| RuntimeError::Connect { port, reason: e })?;
-        verify_server_versions(&mut ws)
-            .await
-            .map_err(|e| RuntimeError::Connect { port, reason: e })?;
+            .map_err(refused)?;
+        verify_server_versions(&mut ws).await.map_err(refused)?;
 
         info!(port, "LSP runtime client connected to workspace");
 
