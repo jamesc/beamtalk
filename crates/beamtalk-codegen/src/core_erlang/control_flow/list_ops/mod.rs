@@ -473,7 +473,8 @@ impl CoreErlangGenerator {
 
     /// Common footer shared by the literal-block and `ValueType`
     /// non-literal-callable paths: guards the receiver with `is_list`,
-    /// dispatching to `lists:{operation}` when it is, or falling back to an
+    /// dispatching to the list operation (`lists`, or `beamtalk_condition` for
+    /// one that tests the block's answer) when it is, or falling back to an
     /// ordinary message send (for a receiver that responds to the selector
     /// itself, e.g. a user-defined collection) when it is not.
     fn generate_simple_list_op_footer(
