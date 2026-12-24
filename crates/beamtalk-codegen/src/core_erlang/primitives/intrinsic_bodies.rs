@@ -303,6 +303,17 @@ impl CoreErlangGenerator {
         if is_quoted {
             let params = self.current_method_params.clone();
             if let Some(code) = primitives::generate_primitive_bif(&class_name, name, &params) {
+                let args: Vec<(usize, &str)> =
+                    params.iter().map(String::as_str).enumerate().collect();
+                // The method's own selector: a primitive's name may differ
+                // (`String>>do:` is `@primitive "each:"`).
+                let selector = self.current_method_selector.clone();
+                let code = self.with_blocks_of_declared_arity(
+                    &class_name,
+                    selector.as_deref().unwrap_or(name),
+                    &args,
+                    code,
+                );
                 // `do:`/`collect:`/`select:`/`reject:`/`inject:into:` are
                 // real BIF-lowered bodies, already correct for a Tier 1 (pure)
                 // block via generic dispatch. Guard against a Tier 2 (stateful)
@@ -479,12 +490,7 @@ impl CoreErlangGenerator {
             IntrinsicBody::BlockValue {
                 arity,
                 real_selector,
-            } => self.generate_block_value_structural_fallback(
-                name,
-                *arity,
-                real_selector,
-                class_name,
-            ),
+            } => self.generate_block_value_structural_fallback(*arity, real_selector, class_name),
 
             // `whileTrue`/`whileFalse`/`repeat`/`onDo`/`ensure` — Block's
             // `whileTrue:`/`whileFalse:`/`repeat`/`on:do:`/`ensure:`. The other half
@@ -501,13 +507,7 @@ impl CoreErlangGenerator {
                 negate,
                 real_selector,
                 body,
-            } => self.generate_while_structural_fallback(
-                name,
-                *negate,
-                real_selector,
-                *body,
-                class_name,
-            ),
+            } => self.generate_while_structural_fallback(*negate, real_selector, *body, class_name),
             IntrinsicBody::Repeat => self.generate_repeat_structural_fallback(class_name),
             IntrinsicBody::OnDo => self.generate_on_do_structural_fallback(class_name),
             IntrinsicBody::Ensure => self.generate_ensure_structural_fallback(class_name),

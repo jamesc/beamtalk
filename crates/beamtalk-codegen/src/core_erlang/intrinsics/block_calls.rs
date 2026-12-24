@@ -66,6 +66,19 @@ fn is_function_case(
     )
 }
 
+/// The last branch of a structural fallback's arity tests on the block `fun`,
+/// reached by a block of an arity no other branch takes: applies it to `args`,
+/// which raises the ordinary arity error (`arity_mismatch`; BT-7068).
+///
+/// The branch must not send the message again: that comes back to the same
+/// method with the same block, and never ends.
+pub(in crate::core_erlang) fn other_arity_apply_doc(
+    fun: Document<'static>,
+    args: Document<'static>,
+) -> Document<'static> {
+    form::call("erlang", "apply", [fun, docvec!["[", args, "]"]])
+}
+
 impl CoreErlangGenerator {
     /// Tries to generate code for Block evaluation and loop intrinsics.
     ///
@@ -1141,9 +1154,9 @@ impl CoreErlangGenerator {
     ///   a Tier 1 block simply called with the wrong argument count (both present
     ///   as arity+1 relative to the selector's expected arity), so the error
     ///   message/hint deliberately don't assert a specific cause.
-    /// - Neither (defensive; Block is `sealed` so `Self` is always a fun in
-    ///   practice): falls through to the original runtime-dispatch placeholder,
-    ///   unchanged from before this fix.
+    /// - Neither (a fun of another arity; Block is `sealed`, so `Self` is
+    ///   always a fun): applies it, which raises the ordinary arity error
+    ///   ([`other_arity_apply_doc`]).
     ///
     /// Adversarial review: the arity ambiguity above cuts both ways.
     /// A genuinely Tier 2 block whose *declared* arity is one less than the
@@ -1163,7 +1176,6 @@ impl CoreErlangGenerator {
     /// version of that here.
     pub(in crate::core_erlang) fn generate_block_value_structural_fallback(
         &mut self,
-        intrinsic_name: &str,
         arity: usize,
         real_selector: &str,
         class_name: &str,
@@ -1186,19 +1198,7 @@ impl CoreErlangGenerator {
             STATEFUL_BLOCK_DISPATCH_HINT,
         );
 
-        let runtime_module =
-            super::super::primitive_bindings::PrimitiveBindingTable::runtime_module_for_class(
-                class_name,
-            );
-        let placeholder_branch = form::call_atoms(
-            leaf::atom(runtime_module),
-            leaf::atom("dispatch"),
-            [
-                leaf::atom(intrinsic_name),
-                docvec!["[", params_doc.clone(), "]"],
-                Document::Str(self_var),
-            ],
-        );
+        let other_arity = other_arity_apply_doc(Document::Str(self_var), params_doc.clone());
 
         is_function_case(
             [
@@ -1216,7 +1216,7 @@ impl CoreErlangGenerator {
                     leaf::int_lit(i64::try_from(arity + 1).unwrap_or(i64::MAX)),
                 ],
                 stateful_branch,
-                placeholder_branch,
+                other_arity,
                 ClauseSpelling::Bracketed,
             ),
             ClauseSpelling::Bracketed,

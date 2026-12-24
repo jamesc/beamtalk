@@ -652,3 +652,28 @@ list_factories_reject_a_non_collection_naming_the_selector_test_() ->
             {'new:', elements, fun beamtalk_collection:listNew/1}
         ]
     ].
+
+%%% ============================================================================
+%%% block_of_arity/2 (BT-7068)
+%%% ============================================================================
+
+block_of_arity_keeps_a_block_of_that_arity_test() ->
+    Block = fun(X) -> X end,
+    ?assertEqual(Block, beamtalk_collection:block_of_arity(Block, 1)).
+
+block_of_arity_keeps_what_is_no_block_test() ->
+    ?assertEqual(42, beamtalk_collection:block_of_arity(42, 1)).
+
+%% The fun has the arity asked for, and raises `badarity` with the block and its
+%% arguments only when it is called.
+block_of_arity_applies_a_block_of_another_arity_test_() ->
+    Block = fun(_, _, _, _) -> ran end,
+    [
+        ?_test(begin
+            Args = lists:seq(1, Arity),
+            Fun = beamtalk_collection:block_of_arity(Block, Arity),
+            ?assert(is_function(Fun, Arity)),
+            ?assertError({badarity, {Block, Args}}, apply(Fun, Args))
+        end)
+     || Arity <- [0, 1, 2, 3]
+    ].
