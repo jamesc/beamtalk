@@ -913,9 +913,7 @@ exception in `architecture-principles.md` rests on that. A model module exports 
   case runs in a process of its own, and one still running after 60 s is killed and fails as
   `{case_timeout, Ms, Stacks}`, with the stacks of the case and its parallel branches. The first
   failing run is saved and printed before shrinking starts, and shrinking stops after 5 minutes with
-  the smallest failing case found by then. The class registry model's waits on a restart raise
-  `{class_wait_timeout, Where, Name, State}` with the class's pid, row, restart-limit answer and
-  monitor entry.
+  the smallest failing case found by then.
 - **The parallel property checks real-time order** for a model that exports `real_time_order/0`
   returning `true` (the class registry model does; BT-6436). PropEr's own parallel check accepts any
   interleaving that satisfies the postconditions, ignoring that an operation which had returned
