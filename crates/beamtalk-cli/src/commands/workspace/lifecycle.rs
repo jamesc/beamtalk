@@ -7,6 +7,7 @@
 
 use beamtalk_cli::env::{BeamtalkPaths, Env};
 use beamtalk_process::errln;
+use beamtalk_workspace::unsaved_edits::unsaved_edits_of_every_run_in;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
@@ -744,10 +745,22 @@ pub struct PruneReport {
     /// (a read error), running, of unknown liveness, or outside the
     /// `--project` filter (see [`UnreadableWorkspace::matches_project_filter`]).
     pub kept_unreadable: Vec<UnreadableWorkspace>,
+    /// Stopped workspaces left in place because deleting them would delete the
+    /// text of unsaved edits (BT-7095), each with what to say about it.
+    pub kept_edits: Vec<KeptEdits>,
     /// Workspaces outside a single-project `--project` directory filter that
     /// `--nested` would have included (BT-5731), so a caller that matched
     /// nothing can say why.
     pub only_with_nested: usize,
+}
+
+/// One workspace [`prune_workspaces`] kept for the unsaved edits in it.
+#[derive(Debug, Clone, Serialize)]
+pub struct KeptEdits {
+    /// The workspace that was kept.
+    pub workspace_id: String,
+    /// How many edits are in no file, and where their text is.
+    pub reason: String,
 }
 
 /// One workspace [`prune_workspaces`] could not remove.
@@ -925,12 +938,17 @@ impl UnreadableWorkspace {
 /// dropped silently.
 /// `nested` widens a directory `project_filter` from its enclosing project
 /// to every project at or below it (see [`ProjectFilter::parse`]).
+///
+/// A workspace with unsaved edits is kept and lands in
+/// [`PruneReport::kept_edits`]: its directory has the only copy of their text
+/// (BT-7095). `discard_edits` removes it like any other.
 pub fn prune_workspaces(
     env: &Env,
     paths: &BeamtalkPaths,
     dry_run: bool,
     project_filter: Option<&str>,
     nested: bool,
+    discard_edits: bool,
 ) -> Result<PruneReport> {
     let filter = project_filter
         .map(|raw| ProjectFilter::parse(raw, nested, true))
@@ -953,19 +971,23 @@ pub fn prune_workspaces(
             report.kept_unreadable.push(ws);
             continue;
         }
-        match prune_unreadable_one(env, paths, &ws.workspace_id, dry_run) {
-            Ok(UnreadablePrune::Removed) => {
+        match prune_unreadable_one(env, paths, &ws.workspace_id, dry_run, discard_edits) {
+            Ok(PruneOutcome::Removed) => {
                 report.removed_unreadable.push(ws.workspace_id.clone());
                 report.removed.push(ws.workspace_id);
             }
-            Ok(UnreadablePrune::Running) => {
+            Ok(PruneOutcome::Running) => {
                 report.skipped_running += 1;
                 report.kept_unreadable.push(ws);
             }
-            Ok(UnreadablePrune::NodeUnknown) => report.kept_unreadable.push(ws),
+            Ok(PruneOutcome::NodeUnknown) => report.kept_unreadable.push(ws),
+            Ok(PruneOutcome::HasEdits(reason)) => report.kept_edits.push(KeptEdits {
+                workspace_id: ws.workspace_id,
+                reason,
+            }),
             // Rewritten since it was listed: a readable workspace now, for
             // the next prune to judge by the ordinary rules.
-            Ok(UnreadablePrune::Readable) => {}
+            Ok(PruneOutcome::Readable) => {}
             Err(err) => report.failed.push(PruneFailure {
                 workspace_id: ws.workspace_id,
                 error: err.to_string(),
@@ -991,9 +1013,16 @@ pub fn prune_workspaces(
             continue;
         }
 
-        match prune_one(env, paths, &ws.workspace_id, dry_run) {
-            Ok(true) => report.removed.push(ws.workspace_id),
-            Ok(false) => report.skipped_running += 1,
+        match prune_one(env, paths, &ws.workspace_id, dry_run, discard_edits) {
+            Ok(PruneOutcome::Removed) => report.removed.push(ws.workspace_id),
+            Ok(PruneOutcome::HasEdits(reason)) => report.kept_edits.push(KeptEdits {
+                workspace_id: ws.workspace_id,
+                reason,
+            }),
+            // The last two are about a corrupt `metadata.json` only.
+            Ok(PruneOutcome::Running | PruneOutcome::NodeUnknown | PruneOutcome::Readable) => {
+                report.skipped_running += 1;
+            }
             Err(err) => report.failed.push(PruneFailure {
                 workspace_id: ws.workspace_id,
                 error: err.to_string(),
@@ -1005,9 +1034,14 @@ pub fn prune_workspaces(
     Ok(report)
 }
 
-/// Prune one listed workspace under its lock: `Ok(true)` when removed (or,
-/// with `dry_run`, removable), `Ok(false)` when it re-probed as running.
-fn prune_one(env: &Env, paths: &BeamtalkPaths, workspace_id: &str, dry_run: bool) -> Result<bool> {
+/// Prune one listed workspace under its lock, unless it re-probes as running.
+fn prune_one(
+    env: &Env,
+    paths: &BeamtalkPaths,
+    workspace_id: &str,
+    dry_run: bool,
+    discard_edits: bool,
+) -> Result<PruneOutcome> {
     // Serialize with a concurrent start: a node that comes up between
     // listing and deletion re-probes as running here and is spared.
     let _lock = acquire_workspace_lock(env, paths, workspace_id)?;
@@ -1017,22 +1051,54 @@ fn prune_one(env: &Env, paths: &BeamtalkPaths, workspace_id: &str, dry_run: bool
         status,
         WorkspaceStatus::Running | WorkspaceStatus::Starting | WorkspaceStatus::Unresponsive
     ) {
-        return Ok(false);
+        return Ok(PruneOutcome::Running);
+    }
+    remove_stopped(paths, workspace_id, dry_run, discard_edits)
+}
+
+/// Remove the directory of a workspace that is certainly stopped, with its lock
+/// held, unless it has unsaved edits. A change log that cannot be read may have
+/// some.
+fn remove_stopped(
+    paths: &BeamtalkPaths,
+    workspace_id: &str,
+    dry_run: bool,
+    discard_edits: bool,
+) -> Result<PruneOutcome> {
+    let dir = workspace_dir(paths, workspace_id)?;
+    if !discard_edits {
+        match unsaved_edits_of_every_run_in(&dir) {
+            Ok(unsaved) if unsaved.edits.is_empty() => {}
+            Ok(unsaved) => {
+                return Ok(PruneOutcome::HasEdits(format!(
+                    "{} unsaved edit(s), text in {}",
+                    unsaved.edits.len(),
+                    unsaved.sources.display()
+                )));
+            }
+            Err(e) => {
+                return Ok(PruneOutcome::HasEdits(format!(
+                    "it may have unsaved edits, its change log cannot be read ({e})"
+                )));
+            }
+        }
     }
     if !dry_run {
         // The directory only: the `.lock` file beside it must survive (see
         // `prune_workspaces`).
-        remove_workspace_dir_metadata_last(&workspace_dir(paths, workspace_id)?)?;
+        remove_workspace_dir_metadata_last(&dir)?;
     }
-    Ok(true)
+    Ok(PruneOutcome::Removed)
 }
 
-/// Outcome of [`prune_unreadable_one`].
-enum UnreadablePrune {
+/// Outcome of [`prune_one`] and [`prune_unreadable_one`].
+enum PruneOutcome {
     /// Removed (or, with `dry_run`, removable).
     Removed,
     /// Its node is running or unresponsive: spared.
     Running,
+    /// Its directory has the text of unsaved edits: spared, for this reason.
+    HasEdits(String),
     /// Its `node.info` could not be read either, so whether its node is alive
     /// is unknown: spared.
     NodeUnknown,
@@ -1053,25 +1119,23 @@ fn prune_unreadable_one(
     paths: &BeamtalkPaths,
     workspace_id: &str,
     dry_run: bool,
-) -> Result<UnreadablePrune> {
+    discard_edits: bool,
+) -> Result<PruneOutcome> {
     let _lock = acquire_workspace_lock(env, paths, workspace_id)?;
     if get_workspace_metadata(paths, workspace_id).is_ok() {
-        return Ok(UnreadablePrune::Readable);
+        return Ok(PruneOutcome::Readable);
     }
     match get_node_info(paths, workspace_id) {
-        Err(_) => return Ok(UnreadablePrune::NodeUnknown),
+        Err(_) => return Ok(PruneOutcome::NodeUnknown),
         Ok(Some(info))
             if answers_on_port(paths, &info, Some(workspace_id))
                 || recorded_process_alive(&info) =>
         {
-            return Ok(UnreadablePrune::Running);
+            return Ok(PruneOutcome::Running);
         }
         Ok(_) => {}
     }
-    if !dry_run {
-        remove_workspace_dir_metadata_last(&workspace_dir(paths, workspace_id)?)?;
-    }
-    Ok(UnreadablePrune::Removed)
+    remove_stopped(paths, workspace_id, dry_run, discard_edits)
 }
 
 /// Remove a workspace directory, deleting `metadata.json` only after
@@ -1640,8 +1704,14 @@ mod tests {
         let thread_paths = home_paths.clone();
         let env = env.clone();
         let pruner = std::thread::spawn(move || {
-            let report =
-                prune_workspaces(&env, &thread_paths, false, Some("prune-lock-race"), false);
+            let report = prune_workspaces(
+                &env,
+                &thread_paths,
+                false,
+                Some("prune-lock-race"),
+                false,
+                false,
+            );
             let _ = tx.send(());
             report
         });
@@ -1712,8 +1782,15 @@ mod tests {
         fs::write(stuck.join("held"), b"x").unwrap();
         fs::set_permissions(&stuck, fs::Permissions::from_mode(0o500)).unwrap();
 
-        let report =
-            prune_workspaces(env, paths, false, Some("prune-partial-failure"), false).unwrap();
+        let report = prune_workspaces(
+            env,
+            paths,
+            false,
+            Some("prune-partial-failure"),
+            false,
+            false,
+        )
+        .unwrap();
         assert_eq!(report.failed.len(), 1, "{report:?}");
         assert!(
             workspace_exists(paths, &ws_id).unwrap(),
@@ -1729,8 +1806,15 @@ mod tests {
         );
 
         fs::set_permissions(&stuck, fs::Permissions::from_mode(0o700)).unwrap();
-        let report =
-            prune_workspaces(env, paths, false, Some("prune-partial-failure"), false).unwrap();
+        let report = prune_workspaces(
+            env,
+            paths,
+            false,
+            Some("prune-partial-failure"),
+            false,
+            false,
+        )
+        .unwrap();
         assert_eq!(report.removed, vec![ws_id.clone()], "{report:?}");
         assert!(
             !workspace_dir(paths, &ws_id).unwrap().exists(),
@@ -1763,7 +1847,7 @@ mod tests {
         let app = project("app");
         project("other");
         let dry_run = |dir: &Path, nested: bool| {
-            prune_workspaces(env, paths, true, Some(dir.to_str().unwrap()), nested).unwrap()
+            prune_workspaces(env, paths, true, Some(dir.to_str().unwrap()), nested, false).unwrap()
         };
 
         assert_eq!(dry_run(&app, false).removed, ["prune-dir-app"]);
@@ -1776,7 +1860,7 @@ mod tests {
             ["prune-dir-app", "prune-dir-other"]
         );
         assert!(
-            prune_workspaces(env, paths, true, Some("./no-such-dir-xyz"), false).is_err(),
+            prune_workspaces(env, paths, true, Some("./no-such-dir-xyz"), false, false).is_err(),
             "a path that does not exist is an error, never a substring match"
         );
     }
@@ -1800,10 +1884,12 @@ mod tests {
         )
         .unwrap();
 
-        let report = prune_workspaces(env, paths, true, Some("no-such-project"), false).unwrap();
+        let report =
+            prune_workspaces(env, paths, true, Some("no-such-project"), false, false).unwrap();
         assert_eq!(report.skipped_releases, 0, "release is outside the filter");
 
-        let report = prune_workspaces(env, paths, true, Some("prune-release"), false).unwrap();
+        let report =
+            prune_workspaces(env, paths, true, Some("prune-release"), false, false).unwrap();
         assert_eq!(report.skipped_releases, 1, "release is inside the filter");
         assert!(report.removed.is_empty());
     }

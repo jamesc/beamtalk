@@ -187,7 +187,9 @@ pub enum WorkspaceCommand {
     /// accumulate in `workspace list`, as do stale ones (their node exited
     /// without `stop`). Prune removes them, including a stopped workspace
     /// whose `metadata.json` is corrupt. Running workspaces and releases are
-    /// never touched.
+    /// never touched. A workspace with edits that are in no file is kept too, as
+    /// its directory has the only copy of their text, unless `--discard-edits`
+    /// is given.
     Prune {
         /// Show what would be removed without deleting anything
         #[arg(long)]
@@ -205,6 +207,11 @@ pub enum WorkspaceCommand {
         /// that directory, not only the project that contains it
         #[arg(long, requires = "project")]
         nested: bool,
+
+        /// Also prune workspaces with unsaved edits, and delete the text of
+        /// those edits
+        #[arg(long)]
+        discard_edits: bool,
     },
 }
 
@@ -233,7 +240,15 @@ pub fn run(paths: &BeamtalkPaths, env: &Env, command: WorkspaceCommand) -> Resul
             dry_run,
             project,
             nested,
-        } => run_prune(env, paths, dry_run, project.as_deref(), nested),
+            discard_edits,
+        } => run_prune(
+            env,
+            paths,
+            dry_run,
+            project.as_deref(),
+            nested,
+            discard_edits,
+        ),
         WorkspaceCommand::Status { name } => run_status(paths, name.as_deref()),
         WorkspaceCommand::Attach {
             name,
@@ -683,8 +698,10 @@ fn run_prune(
     dry_run: bool,
     project_filter: Option<&str>,
     nested: bool,
+    discard_edits: bool,
 ) -> Result<()> {
-    let report = super::prune_workspaces(env, paths, dry_run, project_filter, nested)?;
+    let report =
+        super::prune_workspaces(env, paths, dry_run, project_filter, nested, discard_edits)?;
 
     if report.removed.is_empty() && report.failed.is_empty() {
         outln!("Nothing to prune.");
@@ -703,6 +720,12 @@ fn run_prune(
                 if dry_run { "would remove" } else { "removed" }
             );
         }
+    }
+    for kept in &report.kept_edits {
+        outln!("kept {}: {}", kept.workspace_id, kept.reason);
+    }
+    if !report.kept_edits.is_empty() {
+        outln!("`--discard-edits` removes them too, with the text of their edits.");
     }
     // An unreadable workspace prune left in place is never dropped
     // silently (BT-5787).
@@ -1167,14 +1190,14 @@ mod tests {
         // `listener` is held to end of scope: keeps the port accepting.
 
         // Dry run reports but deletes nothing.
-        run_prune(env, paths, true, None, false).expect("dry run should succeed");
+        run_prune(env, paths, true, None, false, false).expect("dry run should succeed");
         assert!(
             workspace_exists(paths, &stopped).unwrap(),
             "dry run must not delete the stopped workspace"
         );
 
         // Scoped to the stopped one by --project: running is out of scope.
-        run_prune(env, paths, false, Some("prune-stopped"), false)
+        run_prune(env, paths, false, Some("prune-stopped"), false, false)
             .expect("scoped prune should succeed");
         assert!(
             !workspace_exists(paths, &stopped).unwrap(),
@@ -1186,11 +1209,50 @@ mod tests {
         );
 
         // Nothing left to prune now except the running workspace.
-        run_prune(env, paths, false, None, false).expect("second prune should succeed");
+        run_prune(env, paths, false, None, false, false).expect("second prune should succeed");
         assert!(
             workspace_exists(paths, &running).unwrap(),
             "running workspace must survive an unscoped prune too"
         );
+    }
+
+    /// BT-7095: the text of an edit that is in no file is only in the workspace's
+    /// directory, so prune keeps it until it is told to delete it.
+    #[test]
+    fn prune_keeps_a_workspace_with_unsaved_edits_unless_told_to_discard_them() {
+        let env = &beamtalk_cli::env::Env::from_process();
+        let tmp = tempfile::TempDir::new().expect("tempdir");
+        let paths = &BeamtalkPaths::for_root(tmp.path());
+        let id = format!("prune-edits-{}", std::process::id());
+        run_create(env, paths, &id).expect("create");
+        let changes = super::super::storage::workspace_dir(paths, &id)
+            .unwrap()
+            .join("changes");
+        std::fs::create_dir_all(&changes).unwrap();
+        let log = |flushed: bool| {
+            let line = format!(
+                r#"{{"epoch":1,"intent":"durable","flushed":{flushed},"class":"Cart","selector":"total"}}"#
+            );
+            std::fs::write(changes.join("changes.jsonl"), line).unwrap();
+        };
+        let prune = |dry_run, discard| {
+            super::super::prune_workspaces(env, paths, dry_run, None, false, discard).unwrap()
+        };
+
+        log(false);
+        let report = prune(false, false);
+        assert!(report.removed.is_empty(), "{report:?}");
+        assert!(report.kept_edits[0].reason.contains("1 unsaved edit"));
+        assert!(workspace_exists(paths, &id).unwrap());
+        assert_eq!(prune(true, true).removed, [id.as_str()]);
+
+        // Saved edits don't keep it.
+        log(true);
+        assert_eq!(prune(true, false).removed, [id.as_str()]);
+
+        log(false);
+        assert_eq!(prune(false, true).removed, [id.as_str()]);
+        assert!(!workspace_exists(paths, &id).unwrap());
     }
 
     /// BT-5401: a workspace whose node died without `workspace stop` (its
@@ -1277,7 +1339,7 @@ mod tests {
         );
         run_list(paths, false, None, None, false).expect("table with a stale row prints");
 
-        run_prune(env, paths, false, Some("stale-killed"), false).expect("prune");
+        run_prune(env, paths, false, Some("stale-killed"), false, false).expect("prune");
         assert!(
             !workspace_exists(paths, &stale).unwrap(),
             "prune removes a stale workspace"
@@ -1393,7 +1455,7 @@ mod tests {
             workspace_status(paths, Some(&hung)).unwrap().status,
             WorkspaceStatus::Unresponsive
         );
-        run_prune(env, paths, false, Some("hung-"), false).expect("prune");
+        run_prune(env, paths, false, Some("hung-"), false, false).expect("prune");
         assert!(
             workspace_exists(paths, &hung).unwrap(),
             "prune spares a hung node's workspace"

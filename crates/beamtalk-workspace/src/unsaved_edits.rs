@@ -93,11 +93,31 @@ pub fn unsaved_edits_notice(workspace_dir: &Path) -> Option<String> {
 ///
 /// The change log exists but cannot be read.
 pub fn unsaved_edits_in(workspace_dir: &Path) -> io::Result<UnsavedEdits> {
-    let changes = changes_dir(workspace_dir);
-    let log_path = changes.join("changes.jsonl");
+    let mut entries = read_log(workspace_dir)?;
+    if log_is_from_an_earlier_run(workspace_dir) {
+        entries.clear();
+    }
+    // Every run of the node is an epoch of its own, the newest the highest.
+    let epoch = entries.iter().filter_map(epoch_of).max();
+    entries.retain(|e| epoch_of(e) == epoch);
+    Ok(unsaved_among(&entries, workspace_dir))
+}
+
+/// The unsaved edits of every run of the workspace in `workspace_dir` that its
+/// log still has: what is lost when the directory is deleted.
+///
+/// # Errors
+///
+/// The change log exists but cannot be read.
+pub fn unsaved_edits_of_every_run_in(workspace_dir: &Path) -> io::Result<UnsavedEdits> {
+    Ok(unsaved_among(&read_log(workspace_dir)?, workspace_dir))
+}
+
+/// The entries of the change log, oldest first; none without a log.
+fn read_log(workspace_dir: &Path) -> io::Result<Vec<Value>> {
+    let log_path = log_path(workspace_dir);
     let log = match fs::read(&log_path) {
-        Ok(log) if !log_is_from_an_earlier_run(workspace_dir, &log_path) => log,
-        Ok(_) => Vec::new(),
+        Ok(log) => log,
         Err(e) if e.kind() == io::ErrorKind::NotFound => Vec::new(),
         Err(e) => {
             return Err(io::Error::new(
@@ -108,38 +128,42 @@ pub fn unsaved_edits_in(workspace_dir: &Path) -> io::Result<UnsavedEdits> {
     };
     // The node skips a line it cannot decode, and so does this. The last one
     // may be half written.
-    let entries: Vec<Value> = log
+    Ok(log
         .split(|b| *b == b'\n')
         .filter_map(|line| serde_json::from_slice(line).ok())
-        .collect();
-    // Every run of the node is an epoch of its own, the newest the highest.
-    let epoch = entries.iter().filter_map(epoch_of).max();
-    let edits = entries
-        .iter()
-        .filter(|e| epoch_of(e) == epoch && is_durable_pending(e))
-        .map(|e| UnsavedEdit {
-            target: target_of(e),
-            source: text_of(e, "source_ref").map(str::to_string),
-        })
-        .collect();
-    Ok(UnsavedEdits {
-        edits,
-        sources: changes.join("sources"),
-    })
+        .collect())
+}
+
+fn unsaved_among(entries: &[Value], workspace_dir: &Path) -> UnsavedEdits {
+    UnsavedEdits {
+        edits: entries
+            .iter()
+            .filter(|e| is_durable_pending(e))
+            .map(|e| UnsavedEdit {
+                target: target_of(e),
+                source: text_of(e, "source_ref").map(str::to_string),
+            })
+            .collect(),
+        sources: changes_dir(workspace_dir).join("sources"),
+    }
 }
 
 fn changes_dir(workspace_dir: &Path) -> PathBuf {
     workspace_dir.join("changes")
 }
 
+fn log_path(workspace_dir: &Path) -> PathBuf {
+    changes_dir(workspace_dir).join("changes.jsonl")
+}
+
 /// Whether the log was last written before the node started: then its newest
 /// epoch is an earlier run's, whose edits this node does not have. A node
 /// writes its `pid` file first of all. Compares two modification times of one
 /// file system, never this machine's clock with another's.
-fn log_is_from_an_earlier_run(workspace_dir: &Path, log_path: &Path) -> bool {
+fn log_is_from_an_earlier_run(workspace_dir: &Path) -> bool {
     let modified = |path: &Path| fs::metadata(path).and_then(|m| m.modified());
     matches!(
-        (modified(log_path), modified(&workspace_dir.join("pid"))),
+        (modified(&log_path(workspace_dir)), modified(&workspace_dir.join("pid"))),
         (Ok(log), Ok(started)) if log < started
     )
 }
@@ -225,6 +249,8 @@ mod tests {
             .replace("\"epoch\":1", "\"epoch\":2");
         let dir = workspace(&format!("{V0_9_0}{newer}\n{{\"epoch\":3,\"intent\":\"dur"));
         assert_eq!(unsaved_edits_in(dir.path()).unwrap().edits.len(), 1);
+        let all = unsaved_edits_of_every_run_in(dir.path()).unwrap();
+        assert_eq!(all.edits.len(), 3);
     }
 
     #[test]

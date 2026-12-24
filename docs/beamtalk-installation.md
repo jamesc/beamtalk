@@ -133,7 +133,8 @@ stays on disk, in `~/.beamtalk/workspaces/<id>/changes/sources/`
   that names its `class`, its `selector` and the file with its text
   (`source_ref`). `"flushed":false` marks an edit that was not saved.
 
-Copy the texts you want to keep into your source files.
+Copy the texts you want to keep into your source files. `beamtalk workspace prune`
+keeps a workspace with such edits; `--discard-edits` deletes it and the texts.
 
 ## Manual install from release archive
 

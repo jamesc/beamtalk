@@ -228,7 +228,7 @@ Options:
 ```text
 Delete on-disk state for stopped and stale workspaces
 
-`stop` leaves the workspace directory behind, so stopped entries accumulate in `workspace list`, as do stale ones (their node exited without `stop`). Prune removes them, including a stopped workspace whose `metadata.json` is corrupt. Running workspaces and releases are never touched.
+`stop` leaves the workspace directory behind, so stopped entries accumulate in `workspace list`, as do stale ones (their node exited without `stop`). Prune removes them, including a stopped workspace whose `metadata.json` is corrupt. Running workspaces and releases are never touched. A workspace with edits that are in no file is kept too, as its directory has the only copy of their text, unless `--discard-edits` is given.
 
 Usage: beamtalk workspace prune [OPTIONS]
 
@@ -244,6 +244,9 @@ Options:
 
       --nested
           With a directory `--project`, also prune every project at or below that directory, not only the project that contains it
+
+      --discard-edits
+          Also prune workspaces with unsaved edits, and delete the text of those edits
 
   -h, --help
           Print help (see a summary with '-h')

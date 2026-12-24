@@ -1960,7 +1960,8 @@ mod tests {
             WorkspaceStatus::Stale
         );
 
-        let report = prune_workspaces(env, paths, false, Some(&tw.id), false).expect("prune");
+        let report =
+            prune_workspaces(env, paths, false, Some(&tw.id), false, false).expect("prune");
         assert_eq!(
             report.removed,
             vec![tw.id.clone()],
