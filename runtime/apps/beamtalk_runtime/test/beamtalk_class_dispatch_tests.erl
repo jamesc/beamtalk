@@ -2043,6 +2043,19 @@ require_class_of_package_test_() ->
                 require(<<"json">>, 'Integer', undefined)
             )
         end},
+        {"every class and protocol of the stdlib is the stdlib's", fun() ->
+            %% In a shared node, other tests' protocols may be registered too.
+            Protocols = [
+                P
+             || P <- beamtalk_protocol_registry:all_protocol_names(),
+                #{module := M} <- [beamtalk_protocol_registry:protocol_info(P)],
+                beamtalk_module_name:package_of(M) =:= <<"stdlib">>
+            ],
+            ?assert(lists:member('Printable', Protocols)),
+            Names = beamtalk_package:classes(<<"stdlib">>) ++ Protocols,
+            ?assertEqual([], [N || N <- Names, not beamtalk_class_metadata:is_published(N)]),
+            [?assertEqual({N, ok}, {N, require(<<"stdlib">>, N, undefined)}) || N <- Names]
+        end},
         {"a protocol is of the package that declares it", fun() ->
             ?assertEqual(ok, require(<<"stdlib">>, 'Printable', undefined)),
             beamtalk_test_boot:with_app_env(
