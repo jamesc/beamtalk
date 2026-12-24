@@ -11,7 +11,8 @@ old tag (edge run 51502662120). This check comes before any file is touched.
 
 A deleted workflow file needs nothing: the nightly of 2026-12-14 (run 49248931276) moved its tag across one.
 
-Looks at main first and at the other branches only for files that main doesn't have, so it is a few API calls.
+Looks at main first, then at the branch that holds this channel's files (`bt-ci hold-workflow-files`), and at the
+other branches only for files that neither has, so it is a few API calls.
 
 `--superseded-ok` is for a channel whose next run publishes anyway (edge): when main has a newer commit, a refusal is
 a notice and exit 0. `can-move=true|false` goes to $GITHUB_OUTPUT, for the steps after it.
@@ -34,6 +35,11 @@ MAIN = "main"
 PER_PAGE = 100
 
 
+def holding_branch(tag: str) -> str:
+    """The branch that keeps the workflow files of the build that `tag` moves to next."""
+    return f"rolling-{tag}"
+
+
 def missing(new: dict[str, str], old: dict[str, str], branches: Iterable[dict[str, str]]) -> list[str]:
     """The files of `new` that differ from `old` and are in none of `branches` ({path: blob sha} each)."""
     need = {path: blob for path, blob in new.items() if old.get(path) != blob}
@@ -50,13 +56,14 @@ def _workflows(run: GhRunner, repo: str, ref: str) -> dict[str, str]:
     return {path: blob for blob, path in (line.split(" ", 1) for line in (listing or "").splitlines())}
 
 
-def _branches(run: GhRunner, repo: str) -> Iterator[dict[str, str]]:
-    yield _workflows(run, repo, f"refs/heads/{MAIN}")
+def _branches(run: GhRunner, repo: str, first: Sequence[str]) -> Iterator[dict[str, str]]:
+    for name in first:
+        yield _workflows(run, repo, f"refs/heads/{name}")
     page = 1
     while True:
         names = (gh_api(run, f"repos/{repo}/branches?per_page={PER_PAGE}&page={page}", ".[].name") or "").splitlines()
         for name in names:
-            if name != MAIN:
+            if name not in first:
                 yield _workflows(run, repo, f"refs/heads/{name}")
         if len(names) < PER_PAGE:
             return
@@ -84,7 +91,7 @@ def _execute(args: argparse.Namespace, run: GhRunner) -> int:
             raise GhError(f"{args.sha} has no files under {WORKFLOWS}")
         old_sha = gh_api(run, f"repos/{args.repo}/git/ref/tags/{args.tag}", ".object.sha")
         old = _workflows(run, args.repo, old_sha) if old_sha else {}
-        files = missing(new, old, _branches(run, args.repo))
+        files = missing(new, old, _branches(run, args.repo, (MAIN, holding_branch(args.tag))))
         superseded = bool(files) and args.superseded_ok and gh_api(
             run, f"repos/{args.repo}/compare/{MAIN}...{args.sha}", ".status") == "behind"
     except GhError as e:

@@ -427,7 +427,7 @@ else
   require_sudo
   _NODE_TMP="$(mktemp)"
   fetch https://deb.nodesource.com/setup_lts.x "${_NODE_TMP}"
-  $SUDO bash "${_NODE_TMP}"
+  $SUDO bash "${_NODE_TMP}" < /dev/null
   rm -f "${_NODE_TMP}"
   $SUDO apt-get install -y -qq nodejs
   ok "Node.js $(node --version) installed"
@@ -586,7 +586,7 @@ else
   SKILLS_INIT_TMP="$(mktemp)"
   if fetch "${SKILLS_INIT_URL}" "${SKILLS_INIT_TMP}" \
     && echo "${SKILLS_INIT_SHA256}  ${SKILLS_INIT_TMP}" | sha256sum -c --status - 2>/dev/null; then
-    if bash "${SKILLS_INIT_TMP}"; then
+    if bash "${SKILLS_INIT_TMP}" < /dev/null; then
       ok "Skills and agents linked"
     else
       warn "Skills installer failed; continuing without skills (re-run later, or SKIP_SKILLS=1)"
