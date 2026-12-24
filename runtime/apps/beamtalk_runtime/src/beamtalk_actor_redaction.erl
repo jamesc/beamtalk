@@ -74,8 +74,6 @@ put on the wire:
   `{'$beamtalk_wire', V, call, Selector, WireArgs, PropCtx}` from another node;
 - fire-and-forget cast: `{cast, Selector, Args, PropCtx}` (or without
   `PropCtx`), and `{'$beamtalk_wire', V, cast, Selector, WireArgs, PropCtx}`;
-- async send: `{Selector, Args, FuturePid, PropCtx}` (local only: a remote
-  async send is not supported, ADR 0126 Amendment BT-4989);
 - continuation: `{continue, {'$bt_continue', [{Selector, Args}]}}`.
 
 A `perform:` send naming a secret selector, at any depth of nested

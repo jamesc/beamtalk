@@ -635,10 +635,9 @@ counter isAlive ifTrue: [counter increment]
 
 > **Superseded (BT-5909, BT-5973).** Message sends to actors are synchronous
 > (ADR 0043), and `await`, `awaitForever` and `await:` are no longer messages:
-> on a non-future they raise `does_not_understand`. A hung actor is bounded by
-> the send timeout (`gen_server:call`), not by an `await` timeout. Futures
-> survive only as the FFI library `beamtalk_future`; code that needs one calls
-> `(Erlang beamtalk_future) await: future` (there is a timeout variant).
+> they raise `does_not_understand`. A hung actor is bounded by the send timeout
+> (`gen_server:call`), not by an `await` timeout. The last remains of futures
+> are gone too (BT-6994).
 
 ---
 
@@ -1257,8 +1256,8 @@ Beamtalk objects are `#beamtalk_object{}` records. Use the helper module:
 %% Preferred: beamtalk helper module
 Obj = counter:spawn(),
 beamtalk:send(Obj, increment, []),              %% Sync call
-Future = beamtalk:send_async(Obj, increment, []), %% Historical (BT-5909): FFI-only future library
-Result = beamtalk:await(Future),                %% Historical; use beamtalk_future:await/1
+Future = beamtalk:send_async(Obj, increment, []), %% Historical: futures are gone (BT-6994)
+Result = beamtalk:await(Future),                %% Historical
 
 %% Low-level: extract pid and use gen_server directly
 Pid = Obj#beamtalk_object.pid,

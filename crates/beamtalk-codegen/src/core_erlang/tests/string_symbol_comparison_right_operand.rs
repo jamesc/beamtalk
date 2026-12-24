@@ -197,7 +197,7 @@ fn an_unknown_receiver_guard_has_no_binary_arm() {
 }
 
 /// Terms the expression and `case` renderers are run over, reserved tagged
-/// tuples (an actor reference, a future, a supervisor handle) included (BT-5853).
+/// tuples (an actor reference, a supervisor handle) included (BT-5853).
 const GUARD_AGREEMENT_TERMS: &[&str] = &[
     "{beamtalk_string, <<\"a\">>}",
     "{beamtalk_string, <<\"a\">>, x}",
@@ -214,7 +214,6 @@ const GUARD_AGREEMENT_TERMS: &[&str] = &[
     "#{}",
     "{}",
     "{beamtalk_object, a, b, self()}",
-    "{beamtalk_future, x}",
     "{beamtalk_supervisor, a, b, c}",
     "{a, b}",
     "{a, b, c, d}",

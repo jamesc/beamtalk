@@ -343,7 +343,7 @@ is_plain_erlang_term(_) ->
 
 %% True when `Term` is, or contains, a value whose runtime representation is
 %% not what an operator reads as that value: a String, an actor, class or
-%% supervisor, a future, an error, a Block, or a tagged value object.
+%% supervisor, an error, a Block, or a tagged value object.
 -spec contains_beamtalk_value(term()) -> boolean().
 contains_beamtalk_value({beamtalk_string, Bin}) when is_binary(Bin) ->
     true;
@@ -352,8 +352,6 @@ contains_beamtalk_value(#beamtalk_object{}) ->
 contains_beamtalk_value(#beamtalk_error{}) ->
     true;
 contains_beamtalk_value({beamtalk_supervisor, _, _, _}) ->
-    true;
-contains_beamtalk_value({beamtalk_future, _}) ->
     true;
 contains_beamtalk_value(Fun) when is_function(Fun) ->
     true;

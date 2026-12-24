@@ -328,28 +328,6 @@ load_wrapped_bt_error_eval(Mod, Kind) ->
     ],
     beamtalk_test_module:load(Mod, Forms).
 
-load_future_rejected_eval(Mod, Kind) ->
-    %% Throw a future_rejected tuple — matched by run_one's future-rejected clause.
-    %% Use record syntax so the compiler catches field-order changes in beamtalk.hrl.
-    ErrRecord = #beamtalk_error{
-        kind = Kind,
-        class = 'TestClass',
-        selector = undefined,
-        message = <<"test">>,
-        hint = undefined,
-        details = #{}
-    },
-    ErrTuple = erl_parse:abstract(ErrRecord),
-    ThrowArg = {tuple, 1, [{atom, 1, future_rejected}, ErrTuple]},
-    Forms = [
-        {attribute, 1, module, Mod},
-        {attribute, 1, export, [{eval, 1}]},
-        {function, 1, eval, 1, [
-            {clause, 1, [{var, 1, 'Bindings'}], [], [{call, 1, {atom, 1, throw}, [ThrowArg]}]}
-        ]}
-    ],
-    beamtalk_test_module:load(Mod, Forms).
-
 %%% ============================================================================
 %%% run_and_assert/2 — Output-suppression and module-lifetime helpers
 %%% ============================================================================
@@ -470,20 +448,6 @@ run_and_assert_error_wrapped_exception_pass_test() ->
             suppress_output(fun() ->
                 beamtalk_stdlib_test:run_and_assert(btst_label, [
                     {error, Mod, type_error, none, <<"test:1 `expr`">>}
-                ])
-            end)
-        )
-    end).
-
-run_and_assert_error_future_rejected_pass_test() ->
-    Mod = unique_mod("btst_frp_"),
-    load_future_rejected_eval(Mod, assertion_failed),
-    with_module(Mod, fun() ->
-        ?assertEqual(
-            ok,
-            suppress_output(fun() ->
-                beamtalk_stdlib_test:run_and_assert(btst_label, [
-                    {error, Mod, assertion_failed, none, <<"test:1 `future`">>}
                 ])
             end)
         )

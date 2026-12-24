@@ -924,16 +924,6 @@ impl CoreErlangGenerator {
         class_name: &str,
     ) -> Option<DirectCallClassInfo> {
         let class_info = hierarchy.get_class(class_name)?;
-        // Runtime-only builtins without `.bt` source (e.g. `Future` — see
-        // `class_hierarchy/builtins.rs`) have empty `class_methods` and no
-        // constructor anchor, so the insert condition below keeps them from
-        // reaching `compiled_module_name` (which would emit a reference to a
-        // nonexistent `bt@...` module). If `Future` (or another no-`.bt`-source
-        // builtin) ever gains real class methods or constructors, its module
-        // resolution needs a real registry answer (`ClassModuleRegistry`'s
-        // `ModuleName::Native` variant exists for exactly this) — not
-        // implemented speculatively now, since no current call site resolves
-        // such a module at all.
         let mut selectors = std::collections::HashSet::new();
         // Skip the method scan (but not the constructor rule below) for
         // method-less classes: a method-less Value still gets a direct `new/0`.

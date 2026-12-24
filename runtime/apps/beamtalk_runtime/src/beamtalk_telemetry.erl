@@ -336,7 +336,7 @@ handle_event(EventName, Measurements, Metadata, #{block := Block, id := Id}) ->
 
 -doc """
 Wrap one actor send (ADR 0069 Phase 2a): a send to `Pid` (an actor of
-`Class`) of `Selector`, in `Mode` (`sync`, `async` or `cast`). `Fun` performs
+`Class`) of `Selector`, in `Mode` (`sync` or `cast`). `Fun` performs
 the send and answers `{Result, Outcome}`, `Outcome` being `ok`, `error` or
 `cast`; the span answers `Result`.
 
@@ -363,7 +363,7 @@ a handler that treats it as one cannot raise on it (and `telemetry`
 permanently detaches a handler that raises).
 """.
 -spec dispatch_span(
-    pid() | {atom(), node()}, atom(), atom(), sync | async | cast, fun(() -> {term(), atom()})
+    pid() | {atom(), node()}, atom(), atom(), sync | cast, fun(() -> {term(), atom()})
 ) ->
     term().
 dispatch_span(Pid, Class, Selector, Mode, Fun) when not is_pid(Pid) ->

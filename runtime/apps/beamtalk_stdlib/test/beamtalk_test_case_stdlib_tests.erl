@@ -236,15 +236,6 @@ execute_tests_runall_no_methods_test() ->
 %%% bypass the specialised catch clauses and hit format_test_error/3.
 %%% ============================================================================
 
-decode_error_future_rejected_test() ->
-    %% {future_rejected, Inner} → "future rejected: ..."
-    Result = beamtalk_test_case:run_test_method(
-        'FakeTest', tc_run_helper, testFutureRejected, #{}, nil
-    ),
-    ?assertMatch({fail, testFutureRejected, Msg, _} when is_binary(Msg), Result),
-    {fail, _, Msg, _} = Result,
-    ?assertNotEqual(nomatch, binary:match(Msg, <<"future rejected">>)).
-
 decode_error_error_map_with_key_test() ->
     %% {error, Map} with error key present → recurses into inner value
     Result = beamtalk_test_case:run_test_method(
@@ -569,17 +560,6 @@ should_raise_matches_exception_map_test() ->
             '$beamtalk_class' => 'Exception',
             error => #beamtalk_error{kind = my_kind, class = 'TestCase', message = <<"m">>}
         })
-    end,
-    ?assertEqual(nil, beamtalk_test_case:should_raise(Block, my_kind)).
-
-%% Line 652: {future_rejected, Reason} → recursive delegation → hits line 657
-should_raise_matches_future_rejected_test() ->
-    Block = fun() ->
-        error(
-            {future_rejected, #beamtalk_error{
-                kind = my_kind, class = 'TestCase', message = <<"m">>
-            }}
-        )
     end,
     ?assertEqual(nil, beamtalk_test_case:should_raise(Block, my_kind)).
 

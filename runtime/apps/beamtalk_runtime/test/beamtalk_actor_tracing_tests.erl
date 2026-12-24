@@ -8,7 +8,7 @@
 -moduledoc """
 EUnit tests for actor send wrapper telemetry instrumentation (ADR 0069 Phase 2a).
 
-Tests cover: telemetry events emitted by sync_send/3, async_send/4, cast_send/3,
+Tests cover: telemetry events emitted by sync_send/3, cast_send/3,
 aggregate counter updates, trace event capture when enabled, error handling
 preservation (timeout, actor_dead), and lifecycle method exclusion.
 
@@ -120,39 +120,6 @@ sync_send_emits_stop_event_test_() ->
                         ?assertEqual('Counter', maps:get(class, Metadata)),
                         ?assertEqual(getValue, maps:get(selector, Metadata)),
                         ?assertEqual(sync, maps:get(mode, Metadata)),
-                        ?assertEqual(ok, maps:get(outcome, Metadata))
-                    end
-                after
-                    gen_server:stop(Pid)
-                end
-            after
-                telemetry:detach(StopHandler)
-            end
-        end),
-        %%====================================================================
-        %% Test: async_send emits telemetry stop event
-        %%====================================================================
-        ?_test(begin
-            StopHandler = attach_handler([beamtalk, actor, dispatch, stop]),
-            try
-                Pid = start_counter(0),
-                try
-                    %% Create a future to receive the async result
-                    {beamtalk_future, FuturePid} = beamtalk_future:new(),
-                    beamtalk_actor:async_send(Pid, getValue, [], FuturePid),
-
-                    %% Verify stop event was emitted
-                    begin
-                        ?awaitMessage(
-                            {telemetry_event, [beamtalk, actor, dispatch, stop], Measurements,
-                                Metadata},
-                            1000
-                        ),
-                        ?assert(maps:is_key(duration, Measurements)),
-                        ?assertEqual(Pid, maps:get(pid, Metadata)),
-                        ?assertEqual('Counter', maps:get(class, Metadata)),
-                        ?assertEqual(getValue, maps:get(selector, Metadata)),
-                        ?assertEqual(async, maps:get(mode, Metadata)),
                         ?assertEqual(ok, maps:get(outcome, Metadata))
                     end
                 after
@@ -343,30 +310,27 @@ sync_send_emits_stop_event_test_() ->
             ?assertBtErrorValue(actor_dead, _, _, CaughtErr)
         end),
         %%====================================================================
-        %% Test: Dead actor error preserved for async_send
+        %% Test: a sync send to a dead actor emits an exception event
         %%====================================================================
         ?_test(begin
-            StopHandler = attach_handler([beamtalk, actor, dispatch, stop]),
+            Handler = attach_handler([beamtalk, actor, dispatch, exception]),
             try
                 Pid = start_counter(0),
                 gen_server:stop(Pid),
                 beamtalk_test_wait:dead(Pid),
 
-                %% Async send to dead actor should reject the future
-                {beamtalk_future, FuturePid} = beamtalk_future:new(),
-                beamtalk_actor:async_send(Pid, getValue, [], FuturePid),
+                ?assertBtError(actor_dead, beamtalk_actor:sync_send(Pid, getValue, [])),
 
-                %% Telemetry stop event should still be emitted (with error outcome)
-                begin
-                    ?awaitMessage(
-                        {telemetry_event, [beamtalk, actor, dispatch, stop], _Measurements,
-                            Metadata},
-                        1000
-                    ),
-                    ?assertEqual(error, maps:get(outcome, Metadata))
-                end
+                ?awaitMessage(
+                    {telemetry_event, [beamtalk, actor, dispatch, exception], _Measurements,
+                        Metadata},
+                    1000
+                ),
+                ?assertEqual(Pid, maps:get(pid, Metadata)),
+                ?assertEqual(getValue, maps:get(selector, Metadata)),
+                ?assertEqual(sync, maps:get(mode, Metadata))
             after
-                telemetry:detach(StopHandler)
+                telemetry:detach(Handler)
             end
         end),
         %%====================================================================
@@ -725,14 +689,13 @@ sync_send_emits_stop_event_test_() ->
             end
         end),
         %%====================================================================
-        %% Test: Async stop emits lifecycle event.
+        %% Test: stop emits lifecycle event.
         %%====================================================================
         ?_test(begin
             StopHandler = attach_handler([beamtalk, actor, lifecycle, stop]),
             try
                 Pid = start_counter(0),
-                {beamtalk_future, FuturePid} = beamtalk_future:new(),
-                beamtalk_actor:async_send(Pid, stop, [], FuturePid),
+                ok = beamtalk_actor:sync_send(Pid, stop, []),
                 %% Verify lifecycle stop event was emitted
                 begin
                     ?awaitMessage(
@@ -749,15 +712,14 @@ sync_send_emits_stop_event_test_() ->
             end
         end),
         %%====================================================================
-        %% Test: Async kill emits lifecycle event.
+        %% Test: kill emits lifecycle event.
         %%====================================================================
         ?_test(begin
             KillHandler = attach_handler([beamtalk, actor, lifecycle, kill]),
             OldTrap = process_flag(trap_exit, true),
             try
                 Pid = start_counter(0),
-                {beamtalk_future, FuturePid} = beamtalk_future:new(),
-                beamtalk_actor:async_send(Pid, kill, [], FuturePid),
+                ok = beamtalk_actor:sync_send(Pid, kill, []),
                 %% Flush the EXIT message from the linked actor
                 receive
                     {'EXIT', Pid, _} -> ok

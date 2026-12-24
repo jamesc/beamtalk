@@ -16,7 +16,7 @@
 //!   - **Error signaling**: `error:` → Error construction and signaling
 //!   - **Object identity**: `yourself`, `hash` → Identity and representation
 //!   - **Object reflection**: `respondsTo:`, `fieldNames`, `fieldAt:`, `fieldAt:put:` → Runtime introspection
-//! - **Dynamic dispatch**: `perform:`, `perform:withArguments:` → Runtime type-based dispatch (actors → async/Future, primitives → sync/value)
+//! - **Dynamic dispatch**: `perform:`, `perform:withArguments:` → Runtime type-based dispatch
 //!
 //! Unlike type-specific dispatch (which goes through `beamtalk_primitive:send/3`
 //! at runtime), these intrinsics generate efficient inline code because they are

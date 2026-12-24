@@ -567,31 +567,6 @@ term_to_json_supervisor_tuple_test() ->
     ?assert(binary:match(Result, <<"#Supervisor<">>) =:= nomatch),
     exit(Pid, kill).
 
-term_to_json_future_timeout_test() ->
-    Pid = spawn(fun() ->
-        receive
-            _ -> ok
-        end
-    end),
-    Result = beamtalk_repl_json:term_to_json({future_timeout, Pid}),
-    ?assert(binary:match(Result, <<"#Future<timeout,">>) =/= nomatch),
-    exit(Pid, kill).
-
-term_to_json_tagged_future_timeout_test() ->
-    %% Tagged future variant of future_timeout
-    Pid = spawn(fun() ->
-        receive
-            _ -> ok
-        end
-    end),
-    Result = beamtalk_repl_json:term_to_json({future_timeout, {beamtalk_future, Pid}}),
-    ?assert(binary:match(Result, <<"#Future<timeout,">>) =/= nomatch),
-    exit(Pid, kill).
-
-term_to_json_future_rejected_test() ->
-    Result = beamtalk_repl_json:term_to_json({future_rejected, some_reason}),
-    ?assert(binary:match(Result, <<"#Future<rejected:">>) =/= nomatch).
-
 term_to_json_generic_tuple_test() ->
     Result = beamtalk_repl_json:term_to_json({a, b, c}),
     %% Tuples formatted with symbol notation for atoms
@@ -763,15 +738,6 @@ format_error_message_eval_error_wrapped_exception_test() ->
     ?assert(binary:match(Msg, <<"TypeError">>) =/= nomatch).
 
 %%% term_to_json additional tests
-
-term_to_json_future_pending_test() ->
-    %% Futures are now tagged tuples {beamtalk_future, Pid}
-    Future = beamtalk_future:new(),
-    {beamtalk_future, FuturePid} = Future,
-    ok = beamtalk_test_wait:sync(FuturePid),
-    Result = beamtalk_repl_json:term_to_json(Future),
-    ?assertEqual(<<"#Future<pending>">>, Result),
-    beamtalk_future:resolve(Future, ok).
 
 term_to_json_nested_map_test() ->
     %% Nested maps are pre-formatted as Beamtalk syntax
@@ -960,20 +926,6 @@ encode_error_kind_survives_the_other_encoders_test() ->
 encode_error_kind_of_an_unstructured_reason_test() ->
     ?assert(is_binary(error_kind_of(some_error))).
 
-%%% ============================================================================
-%%% term_to_json_future_pid/1 completed path (line 383)
-%%% ============================================================================
-
-%% The `false` branch of is_process_alive/1 in term_to_json_future_pid/1 fires
-%% when the underlying future process has already exited.  Monitor guarantees
-%% the process is gone before the assertion.
-term_to_json_future_completed_test() ->
-    Pid = spawn(fun() -> ok end),
-    MRef = erlang:monitor(process, Pid),
-    ?awaitMessage({'DOWN', MRef, process, Pid, _}, 1000),
-    Result = beamtalk_repl_json:term_to_json({beamtalk_future, Pid}),
-    ?assertEqual(<<"#Future<completed>">>, Result).
-
 %%% BT-4912: value_type/1 classifies the raw value, not its rendered text
 
 value_type_scalars_test() ->
@@ -996,9 +948,6 @@ value_type_list_test() ->
 
 value_type_block_test() ->
     ?assertEqual(<<"block">>, beamtalk_repl_json:value_type(fun(X) -> X end)).
-
-value_type_future_test() ->
-    ?assertEqual(<<"future">>, beamtalk_repl_json:value_type({future_rejected, boom})).
 
 value_type_error_and_object_test() ->
     ?assertEqual(

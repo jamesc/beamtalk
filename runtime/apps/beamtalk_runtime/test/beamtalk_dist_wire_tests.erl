@@ -11,15 +11,13 @@ Two-node wire integration suite (ADR 0126 Phase 3b, BT-3601).
 Exercises the `'\$beamtalk_wire'` tag end to end — sender-side encode,
 `gen_server:call`/`cast` across a real `peer` node (BT-3578 harness,
 `beamtalk_dist_test_helper`), the receiver's `handle_call`/`handle_cast`
-prelude, and the reply/future-resolution encode path — rather than
+prelude, and the reply encode path — rather than
 `beamtalk_wire`'s own encode/decode unit tests (`beamtalk_wire_tests.erl`,
-BT-3600) or the raw block/NLR/future mechanics the Phase 0.5 spike already
+BT-3600) or the raw block/NLR mechanics the Phase 0.5 spike already
 proved (`beamtalk_dist_wirecheck_tests.erl`, BT-3579/BT-3582).
 
 One of the ADR's required scenarios — NLR relay over a sync call — is **not**
-duplicated here (async future resolution across nodes is withdrawn: remote
-async sends are unsupported and raise, asserted by
-`remote_async_send_raises_instead_of_hanging` below, BT-4989):
+duplicated here:
 every remote send this issue's sender-side changes make now goes through
 the `'\$beamtalk_wire'` tag automatically (decided purely by
 `node(ActorPid) =/= node()`, ADR 0126 §5.1), so
@@ -35,7 +33,6 @@ assertions here.
 
 -export([
     ensure_fixture_loaded/2,
-    spawn_unlinked_box_actor/0,
     install_meta_stub/2,
     restore_meta_stub/1
 ]).
@@ -94,11 +91,6 @@ wire_test_() ->
                     "a wire-tagged cast of an unrecognised kind is dropped, not "
                     "tail-recursed into forever (BT-3613 livelock guard)",
                     fun() -> unrecognised_kind_cast_does_not_livelock(PeerNode) end
-                },
-                {
-                    "a remote async_send to a compiled actor raises at once and never "
-                    "leaves a future pending (BT-4989)",
-                    fun() -> remote_async_send_raises_instead_of_hanging(PeerNode) end
                 },
                 {
                     "a wire-tagged call of an unrecognised kind falls through to "
@@ -317,8 +309,8 @@ migrate_forward_through_wire(PeerNode) ->
 unrecognised_kind_cast_does_not_livelock(PeerNode) ->
     {ok, RemotePid} = rpc:call(PeerNode, test_wire_actor, start, [0]),
     try
-        %% A wire-shaped 6-tuple whose `kind` is neither `cast` nor
-        %% `async` — e.g. a `call`-kind envelope delivered via cast, or a
+        %% A wire-shaped 6-tuple whose `kind` is not `cast` —
+        %% e.g. a `call`-kind envelope delivered via cast, or a
         %% corrupted/future-version message. Sent directly with
         %% gen_server:cast/2 rather than through cast_send/3, since no
         %% legitimate sender ever wire-tags a cast this way.
@@ -350,47 +342,6 @@ unrecognised_kind_call_does_not_livelock(PeerNode) ->
         ),
         %% The actor survived and is still responsive.
         ?assertEqual(0, beamtalk_actor:sync_send(RemotePid, getValue, []))
-    after
-        rpc:call(PeerNode, gen_server, stop, [RemotePid])
-    end.
-
-%%====================================================================
-%% Remote async_send is unsupported and fails loudly (BT-4989, ADR 0126 §5.1)
-%%====================================================================
-
--doc """
-Runs ON the peer: load the compiled `BoxActor` fixture, spawn an instance and
-unlink it from the `erpc` worker so it outlives the call (the same
-spawn-then-unlink sequence `beamtalk_dist_wirecheck_tests:spawn_via_erpc/2`
-uses).
-""".
--spec spawn_unlinked_box_actor() -> pid().
-spawn_unlinked_box_actor() ->
-    ok = ensure_fixture_loaded(box_actor, 'BoxActor'),
-    Pid = element(4, 'bt@box_actor':spawn()),
-    unlink(Pid),
-    Pid.
-
-%% No compiled actor decodes an async wire envelope, so a remote `async_send/4`
-%% used to cast one into the generated `handle_cast/2` catch-all and leave the
-%% future pending forever. It must now raise before anything is sent. The whole
-%% attempt is bounded by a timeout so a regression fails instead of hanging.
-remote_async_send_raises_instead_of_hanging(PeerNode) ->
-    RemotePid = erpc:call(PeerNode, ?MODULE, spawn_unlinked_box_actor, []),
-    try
-        Future = beamtalk_future:new(),
-        ?assertError(
-            #{
-                '$beamtalk_class' := _,
-                error := #beamtalk_error{kind = unsupported_operation, selector = volume}
-            },
-            beamtalk_actor:async_send(RemotePid, volume, [], beamtalk_future:pid(Future))
-        ),
-        %% The future is settled too, so nothing is left waiting on it.
-        ?assertThrow(
-            {future_rejected, #beamtalk_error{kind = unsupported_operation, selector = volume}},
-            beamtalk_future:await(Future, 1000)
-        )
     after
         rpc:call(PeerNode, gen_server, stop, [RemotePid])
     end.

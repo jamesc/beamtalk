@@ -643,7 +643,6 @@ EUnit tests for the Erlang runtime modules.
 | Test File | Tests |
 |-----------|-------|
 | `beamtalk_actor_tests.erl` | Actor lifecycle, message dispatch, doesNotUnderstand |
-| `beamtalk_future_tests.erl` | Future creation, resolution, rejection, await |
 | `beamtalk_hot_reload_tests.erl` | Hot code reload, state migration |
 | `beamtalk_codegen_simulation_tests.erl` | Codegen round-trip via EUnit simulation |
 
@@ -698,12 +697,12 @@ reached as a companion, fail the config load. An entry is a known-red suite
 waiting on a fix (its reason names the failing tests); delete the entry in the
 PR that fixes it.
 
-**Example** (`beamtalk_future_tests.erl`):
+**Example** (`beamtalk_actor_tests.erl`):
 ```erlang
-resolve_sets_value_test() ->
-    {ok, Future} = beamtalk_future:new(),
-    ok = beamtalk_future:resolve(Future, 42),
-    ?assertEqual(42, beamtalk_future:await(Future)).
+sync_message_with_reply_test() ->
+    {ok, Counter} = test_counter:start_link(10),
+    ?assertEqual(10, gen_server:call(Counter, {getValue, []})),
+    gen_server:stop(Counter).
 ```
 
 **Test fixtures:** `test_counter.erl`, `test_throwing_actor.erl`, etc.
@@ -1290,7 +1289,7 @@ find tests/repl-protocol/cases -name '*.btscript' | wc -l
 **What they test:**
 - Workspace bindings (`Workspace bind:as:` / `Workspace bindings`) and the class-side facades that need a live workspace (`Workspace`, `Transcript recent`/`clear`)
 - REPL commands (`:sync`, variable persistence)
-- Actor auto-await behavior
+- Sends to actors
 - `ERROR:` assertion patterns
 - Integration between the compiler port and runtime
 
@@ -2675,7 +2674,7 @@ TestCase subclass: MyFeatureTest
 2. Add expressions with `// => expected_result` annotations
 3. Run `just test-repl-protocol`
 
-**Use this for:** Workspace bindings, REPL commands, variable persistence, auto-await, `ERROR:` patterns.
+**Use this for:** Workspace bindings, REPL commands, variable persistence, `ERROR:` patterns.
 
 Example test file:
 ```smalltalk
