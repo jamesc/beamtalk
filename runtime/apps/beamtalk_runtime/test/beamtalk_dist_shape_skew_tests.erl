@@ -112,6 +112,7 @@ its own copy via `start_peer/2`'s identical call.
 """.
 setup() ->
     {ok, _Started} = beamtalk_test_boot:start_app(beamtalk_runtime),
+    Classes = beamtalk_test_class:live_names(),
     {ok, Peer, PeerNode} = beamtalk_dist_test_helper:start_peer(
         "bt3602_skew", #{connection => standard_io}
     ),
@@ -119,11 +120,14 @@ setup() ->
     %% `force_disconnect/1`, so each scenario's `nodeup` comes after it has
     %% subscribed.
     AutoConnect = beamtalk_dist_test_helper:forbid_auto_connect(Peer),
-    {Peer, PeerNode, AutoConnect}.
+    {Peer, PeerNode, AutoConnect, Classes}.
 
-cleanup({Peer, _PeerNode, AutoConnect}) ->
+%% The fixture classes are removed: a class row outlives its suite, and even the
+%% runtime application when an earlier suite made the class table (BT-7088).
+cleanup({Peer, _PeerNode, AutoConnect, Classes}) ->
     ok = beamtalk_dist_test_helper:restore_auto_connect(AutoConnect),
-    beamtalk_dist_test_helper:stop_peer(Peer).
+    _ = beamtalk_dist_test_helper:stop_peer(Peer),
+    beamtalk_test_class:remove_since(Classes).
 
 -doc """
 Load `Basename`'s compiled fixture module and register it under
@@ -171,7 +175,7 @@ install_shape_version_stub(ClassName, StubBasename, ShapeVersion) ->
 
 shape_skew_test_() ->
     {timeout, 120,
-        {setup, fun setup/0, fun cleanup/1, fun({Peer, PeerNode, _AutoConnect}) ->
+        {setup, fun setup/0, fun cleanup/1, fun({Peer, PeerNode, _AutoConnect, _Classes}) ->
             [
                 %% First: it asserts exact skew_count values, and the later
                 %% scenarios leave other fixture classes skewed for good.
