@@ -79,6 +79,18 @@ def debug_dir():
     return Path(os.environ.get("CARGO_TARGET_DIR") or j.ROOT / "target").resolve() / "debug"
 
 
+def eunit(modules):
+    """Fresh nodes at once, one per core, as `just test-runtime` runs the whole suite (BT-6084)."""
+    names = ",".join(modules)
+    if j.IS_WINDOWS:  # the escript does not run there
+        return j.run(["rebar3", "eunit", "--cover=false", "--module=" + names], cwd=j.RUNTIME)
+    os.chdir(j.RUNTIME)
+    try:
+        return j.eunit_node_groups(dict(os.environ), "--only", names)
+    finally:
+        os.chdir(j.ROOT)
+
+
 def bunit(tests, fixtures, root=j.ROOT):
     run_dir = root / BUNIT_RUN_DIR
     shutil.rmtree(run_dir, ignore_errors=True)
@@ -121,9 +133,7 @@ def main(argv=None):
 
     stage("build", build)
     if not failed:
-        # One rebar3 run: each run compiles every test module again.
-        stage(f"EUnit ({len(modules)} modules)", lambda: j.run(
-            ["rebar3", "eunit", "--cover=false", "--module=" + ",".join(modules)], cwd=j.RUNTIME))
+        stage(f"EUnit ({len(modules)} modules)", lambda: eunit(modules))
         stage(f"BUnit ({len(tests)} files)", lambda: bunit(tests, fixtures))
         for crate, args in RUST_TESTS:
             stage(f"cargo test of {crate}", lambda args=args: j.run(
