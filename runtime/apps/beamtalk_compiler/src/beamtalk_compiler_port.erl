@@ -1670,6 +1670,7 @@ reply_atoms() ->
         method_source,
         methods,
         missing,
+        missing_header,
         module_name,
         name,
         names,
