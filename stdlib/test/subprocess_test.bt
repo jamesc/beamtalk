@@ -223,6 +223,45 @@ TestCase subclass: SubprocessTest
       ] ensure: [System unsetEnv: "BT_PARENT_MARKER"]
     ]
 
+  // BT-6831: nil in env: removes an inherited variable.
+
+  // Prints every environment variable, one a line.
+  envListArgs => self.isUnix ifTrue: [#()] ifFalse: [#("/c", "set")]
+
+  envListExe => self.isUnix ifTrue: ["/usr/bin/env"] ifFalse: ["cmd"]
+
+  // Windows ignores the case of a name, so remove by another spelling there.
+  removedName =>
+    self.isUnix ifTrue: ["BT_PARENT_MARKER"] ifFalse: ["bt_parent_marker"]
+
+  testEnvNilRemovesAnInheritedVariable =>
+    System setEnv: "BT_PARENT_MARKER" value: "planted"
+    System setEnv: "BT_PARENT_KEPT" value: "kept"
+    [
+      env := #{self removedName => nil, "BT_ONLY" => "1", "BT_NEVER_SET" => nil}
+      agent := (Subprocess open: self envListExe args: self envListArgs env: env dir: self envDir
+      ) unwrap
+      lines := self linesOf: agent
+      self deny: (lines anySatisfy: [:line | line startsWith: "BT_PARENT_MARKER"])
+      self deny: (lines anySatisfy: [:line | line startsWith: "BT_NEVER_SET"])
+      self assert: (lines includes: "BT_PARENT_KEPT=kept")
+      self assert: (lines includes: "BT_ONLY=1")
+      self assert: agent stop equals: #ok
+    ]
+      ensure: [
+        System unsetEnv: "BT_PARENT_MARKER"
+        System unsetEnv: "BT_PARENT_KEPT"
+      ]
+
+  testCleanEnvRefusesNil =>
+    result := Subprocess
+      open: self shellExe
+      args: #()
+      cleanEnv: #{"BT_GONE" => nil}
+      dir: self envDir
+    self assert: result isError
+    self assert: result error selector equals: #open:args:cleanEnv:dir:
+
   testCleanEnvErrorDoesNotShowValues =>
     result := Subprocess
       open: self shellExe

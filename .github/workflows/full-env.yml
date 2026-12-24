@@ -46,7 +46,7 @@ on:
 # one group, where a running run finishes and only the newest waiting one is kept. A label event for any other label gets its own group (and the
 # jobs' `if:` skips it), so it can't cancel a real run.
 concurrency:
-  group: ${{ github.workflow }}-${{ (github.event_name == 'pull_request' || github.event_name == 'push') && github.ref || github.sha }}${{ github.event.action == 'labeled' && github.event.label.name != 'ci:uat' && '-label-noop' || '' }}
+  group: ${{ github.workflow }}-${{ (github.event_name == 'pull_request' || (github.event_name == 'push' && github.run_attempt == 1)) && github.ref || github.sha }}${{ github.event.action == 'labeled' && github.event.label.name != 'ci:uat' && '-label-noop' || '' }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 permissions:

@@ -146,7 +146,7 @@ execution_mode_has_one_input() ->
     Name = 'Bt5158ProcessBound',
     Generated = generated(),
     Methods = maps:from_list([{S, #{arity => selector_arity(S)}} || S <- [testSelf | Generated]]),
-    Pid = beamtalk_test_class:start(Name, #{
+    Class = beamtalk_test_class:start(Name, #{
         superclass => none,
         module => beamtalk_class_dispatch_test_helper,
         class_methods => Methods,
@@ -161,7 +161,7 @@ execution_mode_has_one_input() ->
             {owner, Name, _, _, Name, _, class_testSelf},
             beamtalk_class_dispatch:in_caller_owner(Name, testSelf)
         ),
-        ?assertEqual(self(), beamtalk_class_dispatch:class_send(Pid, testSelf, [])),
+        ?assertEqual(self(), beamtalk_class_dispatch:class_send(Class, testSelf, [])),
         ok = beamtalk_test_class_row:put_facts(Name, #{process_bound_selectors => []}),
         [
             ?assertMatch({S, {owner, Name, _, _, Name, _, _}}, {
@@ -170,7 +170,7 @@ execution_mode_has_one_input() ->
          || S <- Generated
         ]
     after
-        beamtalk_test_proc:stop(Pid)
+        beamtalk_test_class:stop_graceful(Class)
     end.
 
 selector_arity(S) ->

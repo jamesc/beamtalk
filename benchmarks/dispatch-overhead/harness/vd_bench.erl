@@ -42,6 +42,7 @@ rows() ->
         {"s2", self_send, "sealed Value: self helper", 100000, 'selfHelperSealed:p:', [point]},
         {"s3", self_send, "open Value: self helper", 100000, 'selfHelperOpen:p:', [open_point]},
         {"s4", self_send, "actor method: self count", 20000, 'selfActor:c:', [counter]},
+        {"s5", super_send, "open Value: a method that does super helper", 100000, 'superInstance:p:', [super_point]},
         {"i1", actor_intrinsic, "Actor intrinsic: self continueWith: #noop", 2000, 'intrinsicContinue:c:', [counter]},
         {"i2", actor_intrinsic, "Actor intrinsic: self stopWith: #normal", 2000, 'intrinsicStop:c:', [fresh_counter]},
         {"i3", actor_intrinsic, "Actor intrinsic: self terminate: #normal (default)", 2000, 'intrinsicTerminate:c:', [counter]},
@@ -50,6 +51,7 @@ rows() ->
         {"c3", class_side, "class method on an open class", 100000, 'classOpen:', []},
         {"c5", class_side, "class method, class in a variable", 100000, 'classInVariable:c:', [open_math]},
         {"x1", class_side, "class-side self-send in an open class: self double:", 100000, 'classSelfSendOpen:c:', [open_math]},
+        {"x2", super_send, "class side: a class method that does super double:", 100000, 'superClassSide:', []},
         {"f1", ffi, "FFI, integer result: erlang:phash2", 100000, 'ffiInt:a:', [int]},
         {"f2", ffi, "FFI, binary result: integer_to_binary", 100000, 'ffiBinary:a:', [int]},
         {"f3", ffi, "FFI, binary argument: iolist_size", 100000, 'ffiIolistSize:s:', [string]},
@@ -75,6 +77,7 @@ rows() ->
 
 fixture(point) -> ?BT:class_point(vd());
 fixture(open_point) -> ?BT:class_openPoint(vd());
+fixture(super_point) -> ?BT:class_superPoint(vd());
 fixture(counter) -> ?BT:class_counter(vd());
 fixture(fresh_counter) -> ?BT:class_counter(vd());
 fixture(tuple) -> ?BT:class_tuple(vd());

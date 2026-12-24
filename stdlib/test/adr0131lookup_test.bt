@@ -115,22 +115,28 @@ TestCase subclass: Adr0131LookupTest
 
   // A receiver that is a map but not a Dictionary (a value-type instance
   // with its own `at:ifAbsent:`), and any other receiver, cannot run the
-  // handler inline: the guard raises a structured `type_error` before the
-  // write could be dropped.
+  // handler inline: the guard raises before the write could be dropped,
+  // `stateful_block_dispatch` if the receiver has the method (BT-6741).
   testValueTypeReceiverRaises =>
-    self should: [Adr0131LookupClass lookupIn: (Adr0131LookupBag new)] raise: #type_error
-    self should: [(Adr0131LookupValue new) lookupIn: (Adr0131LookupBag new)] raise: #type_error
-    self should: [(Adr0131LookupActor spawn) lookupIn: (Adr0131LookupBag new)] raise: #type_error
+    self
+      should: [Adr0131LookupClass lookupIn: (Adr0131LookupBag new)]
+      raise: #stateful_block_dispatch
+    self
+      should: [(Adr0131LookupValue new) lookupIn: (Adr0131LookupBag new)]
+      raise: #stateful_block_dispatch
+    self
+      should: [(Adr0131LookupActor spawn) lookupIn: (Adr0131LookupBag new)]
+      raise: #stateful_block_dispatch
 
   testListReceiverRaises =>
-    self should: [Adr0131LookupClass lookupIn: #(1, 2)] raise: #type_error
-    self should: [(Adr0131LookupValue new) lookupIn: #(1, 2)] raise: #type_error
-    self should: [(Adr0131LookupActor spawn) lookupIn: #(1, 2)] raise: #type_error
+    self should: [Adr0131LookupClass lookupIn: #(1, 2)] raise: #does_not_understand
+    self should: [(Adr0131LookupValue new) lookupIn: #(1, 2)] raise: #does_not_understand
+    self should: [(Adr0131LookupActor spawn) lookupIn: #(1, 2)] raise: #does_not_understand
 
   testIntegerReceiverRaises =>
-    self should: [Adr0131LookupClass lookupIn: 3] raise: #type_error
-    self should: [(Adr0131LookupValue new) lookupIn: 3] raise: #type_error
-    self should: [(Adr0131LookupActor spawn) lookupIn: 3] raise: #type_error
+    self should: [Adr0131LookupClass lookupIn: 3] raise: #does_not_understand
+    self should: [(Adr0131LookupValue new) lookupIn: 3] raise: #does_not_understand
+    self should: [(Adr0131LookupActor spawn) lookupIn: 3] raise: #does_not_understand
 
   // BT-3824: `at:ifPresent:` and `at:ifPresent:ifAbsent:` are Dictionary
   // selectors and producers like `at:ifAbsent:`; the present handler runs
@@ -178,12 +184,24 @@ TestCase subclass: Adr0131LookupTest
     self assert: ((Adr0131LookupActor spawn) ifPresentIn: #{}) equals: #[0, -1]
 
   testIfPresentNonDictionaryReceiverRaises =>
-    self should: [Adr0131LookupClass ifPresentIn: (Adr0131LookupBag new)] raise: #type_error
-    self should: [(Adr0131LookupValue new) ifPresentIn: (Adr0131LookupBag new)] raise: #type_error
-    self should: [(Adr0131LookupActor spawn) ifPresentIn: (Adr0131LookupBag new)] raise: #type_error
-    self should: [Adr0131LookupClass ifPresentIn: 3] raise: #type_error
-    self should: [(Adr0131LookupValue new) ifPresentIn: 3] raise: #type_error
-    self should: [(Adr0131LookupActor spawn) ifPresentIn: 3] raise: #type_error
+    self
+      should: [Adr0131LookupClass ifPresentIn: (Adr0131LookupBag new)]
+      raise: #does_not_understand
+    self
+      should: [(Adr0131LookupValue new) ifPresentIn: (Adr0131LookupBag new)]
+      raise: #does_not_understand
+    self
+      should: [(Adr0131LookupActor spawn) ifPresentIn: (Adr0131LookupBag new)]
+      raise: #does_not_understand
+    self
+      should: [Adr0131LookupClass ifPresentIn: 3]
+      raise: #does_not_understand
+    self
+      should: [(Adr0131LookupValue new) ifPresentIn: 3]
+      raise: #does_not_understand
+    self
+      should: [(Adr0131LookupActor spawn) ifPresentIn: 3]
+      raise: #does_not_understand
 
   testIfPresentFieldReadActor =>
     self assert: (Adr0131LookupActor spawn) ifPresentFieldRead equals: #[1, 4, 3]

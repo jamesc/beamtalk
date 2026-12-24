@@ -25,9 +25,6 @@
 //!   plus `dispatch/3,4`, `has_method/1` and `has_method_local/1`, so instance
 //!   dispatch on a supervisor handle reaches them before the stdlib base class
 
-use std::cell::RefCell;
-use std::collections::HashSet;
-
 use super::dispatch_spec::{self, DispatchSpec, SuperclassDelegation};
 use super::util::ClassIdentity;
 use super::{CodeGenContext, CodeGenError, CoreErlangGenerator, Result, spec_codegen};
@@ -104,7 +101,7 @@ impl CoreErlangGenerator {
         // reference, so `generate_alias_type_attrs` only emits `-type`
         // declarations for those (plus transitive deps) instead of every
         // pre-loaded alias in the compilation unit.
-        let referenced_aliases: RefCell<HashSet<_>> = RefCell::new(HashSet::new());
+        let referenced_aliases = spec_codegen::AliasUses::default();
         let spec_attrs = spec_codegen::generate_class_specs(
             class,
             true,
@@ -119,7 +116,7 @@ impl CoreErlangGenerator {
         // for a module with no `type_aliases`, so this is a no-op change for
         // the common case.
         let alias_type_attrs =
-            spec_codegen::generate_alias_type_attrs(&self.alias_registry, &referenced_aliases);
+            spec_codegen::generate_alias_type_attrs(&self.alias_registry, &referenced_aliases)?;
         let alias_type_suffix: Document<'static> =
             spec_codegen::format_alias_type_attributes(&alias_type_attrs)
                 .map_or(Document::Nil, |s| docvec![",\n     ", s]);

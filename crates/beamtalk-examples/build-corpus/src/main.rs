@@ -8,6 +8,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use beamtalk_core::ast::{ClassDefinition, Module};
+use beamtalk_core::build_layout::write_if_changed;
 use beamtalk_core::source_analysis::{lex_with_eof, parse};
 use beamtalk_examples::{Corpus, CorpusEntry, bundled_corpus_path};
 use pulldown_cmark::{CodeBlockKind, Event, Tag, TagEnd};
@@ -51,7 +52,8 @@ fn main() {
     // in place; `class_corpus_is_up_to_date` fails if it is stale (BT-6177).
     let class_corpus = classes::generate_class_corpus(&root);
     let class_path = root.join(classes::CLASS_CORPUS_RELPATH);
-    fs::write(&class_path, classes::render(&class_corpus))
+    // Unchanged content keeps the file's time, or every crate above the library recompiles.
+    write_if_changed(&class_path, &classes::render(&class_corpus))
         .expect("failed to write class_corpus.json");
     eprintln!(
         "Wrote {} classes to {}",

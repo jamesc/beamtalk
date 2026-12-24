@@ -424,7 +424,7 @@ compute_package_module_name(Path) ->
         {ok, #{package_name := PackageName, project_path := ProjectPath}} when
             is_binary(PackageName), is_binary(ProjectPath)
         ->
-            AbsPath = filename:absname(Path),
+            AbsPath = beamtalk_repl_paths:project_file(Path),
             {RootKind, RelPath} = module_root_and_relative_path(
                 AbsPath, beamtalk_native_text:to_native(ProjectPath)
             ),

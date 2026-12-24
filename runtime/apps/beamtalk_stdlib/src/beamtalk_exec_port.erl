@@ -35,11 +35,12 @@ told by the `exit_status`; `write_stdin/3` raises `badarg`.
 Commands (BEAM → binary) — ETF maps:
 ```
 #{command => spawn,       child_id => N, executable => Bin, args => [Bin],
-                          env => #{Bin => Bin}, dir => Bin}
+                          env => #{Bin => Bin | nil}, dir => Bin}
+                                            %% nil removes an inherited variable
 #{command => spawn_clean, ...}              %% as spawn, but env is the whole
                                             %% environment (nothing inherited)
 #{command => start,       child_id => N, executable => Bin, args => [Bin],
-                          env => #{Bin => Bin}, clean_env => boolean(), dir => Bin}
+                          env => #{Bin => Bin | nil}, clean_env => boolean(), dir => Bin}
 #{command => kill,        child_id => N}
 #{command => write_stdin, child_id => N, data => Bin}
 #{command => close_stdin, child_id => N}   %% accepted by the binary; no Erlang caller
@@ -234,7 +235,8 @@ does not say whether the program started: a failure shows as an `error` event
 and `{exit, ChildId, -1}`. Use `start_child/5` to be told.
 
 `Options` may contain:
-  `env => #{binary() => binary()}` — extra environment variables
+  `env => #{binary() => binary() | nil}` — variables to add, or with `nil`
+                                      to remove from the inherited ones
   `dir => binary()`                — working directory
 """.
 -spec spawn_child(port(), non_neg_integer(), binary(), [binary()], map()) -> ok.
