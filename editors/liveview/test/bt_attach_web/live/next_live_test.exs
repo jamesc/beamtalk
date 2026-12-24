@@ -1363,7 +1363,7 @@ defmodule BtAttachWeb.NextLiveTest do
       send(worker, gate)
       render_async(view)
       view |> form("#print-form", code: "b\nc\nd") |> render_submit()
-      assert_receive {:evaluating, "b", _worker}
+      assert_receive {:evaluating, "b", worker}
 
       # The new screen can be there before the old one has ended.
       again = open(conn, "/next")
@@ -1371,6 +1371,20 @@ defmodule BtAttachWeb.NextLiveTest do
       assert has_element?(again, ".entry:nth-child(2) .bad", "The connection was lost")
       assert has_element?(again, ".entry:nth-child(2)", "The 2 statements after it did not run.")
       assert has_element?(again, "#work-run")
+
+      # The old one does not run what the new one says did not run.
+      send(worker, gate)
+      render_async(view)
+      refute_receive {:evaluating, "c", _}, 50
+      assert has_element?(view, ".entry:last-child .bad", "went on in another page")
+
+      # But both can be alive, when a tab is duplicated: it runs what is written there.
+      view |> form("#print-form", code: "e\nf") |> render_submit()
+      assert_receive {:evaluating, "e", worker}
+      send(worker, gate)
+      assert_receive {:evaluating, "f", worker}
+      send(worker, gate)
+      render_async(view)
 
       again |> element("button[aria-label='Clear the list']") |> render_click()
       refute has_element?(open(conn, "/next"), ".entry")

@@ -228,9 +228,10 @@ defmodule BtAttach.SessionRegistry do
 
   Called at every change, not in `terminate/2`: after a dropped connection the
   new LiveView can be there before the old one ends. Only the LiveView that owns
-  the session is heard, so the old one cannot overwrite what the new one lists.
+  the session is heard, so the old one cannot overwrite what the new one lists; to
+  any other the answer is `:taken`.
   """
-  @spec stash_work(GenServer.server(), term(), term()) :: :ok
+  @spec stash_work(GenServer.server(), term(), term()) :: :ok | :taken
   def stash_work(server \\ __MODULE__, token, work)
   def stash_work(_server, token, _work) when not is_binary(token), do: :ok
   def stash_work(server, token, work), do: GenServer.call(server, {:stash_work, token, work})
@@ -386,6 +387,9 @@ defmodule BtAttach.SessionRegistry do
     case state.entries do
       %{^token => %Entry{owner_pid: ^caller} = entry} ->
         {:reply, :ok, put_entry(state, token, %Entry{entry | work_stash: work})}
+
+      %{^token => _} ->
+        {:reply, :taken, state}
 
       _ ->
         {:reply, :ok, state}

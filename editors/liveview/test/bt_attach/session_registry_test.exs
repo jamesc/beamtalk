@@ -126,7 +126,8 @@ defmodule BtAttach.SessionRegistryTest do
     assert SessionRegistry.work_stash(reg, "tab-work") == [1]
 
     # A screen that no longer owns the session is not heard.
-    Task.await(Task.async(fn -> SessionRegistry.stash_work(reg, "tab-work", [2]) end))
+    other = Task.async(fn -> SessionRegistry.stash_work(reg, "tab-work", [2]) end)
+    assert Task.await(other) == :taken
     assert SessionRegistry.work_stash(reg, "tab-work") == [1]
 
     assert :ok = SessionRegistry.stash_work(reg, nil, [3])

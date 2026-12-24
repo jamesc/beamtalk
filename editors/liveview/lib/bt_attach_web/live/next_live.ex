@@ -476,12 +476,12 @@ defmodule BtAttachWeb.NextLive do
       socket
     else
       ctx = RequestContext.build(socket)
-      socket = assign(socket, running: kind, work_stopped: false)
+      socket = assign(socket, :running, kind)
 
       if kind == :print,
         do:
           socket
-          |> Work.pending(code, [])
+          |> Work.start(code)
           |> start_async(:run, fn -> {:statements, statements(pid, code, ctx)} end),
         else: start_async(socket, :run, fn -> evaluate(pid, kind, code, ctx) end)
     end
@@ -491,12 +491,17 @@ defmodule BtAttachWeb.NextLive do
 
   # The next of the statements that were typed together.
   defp run_next(%{assigns: %{session_pid: pid}} = socket, [code | rest]) do
+    socket = Work.pending(socket, code, rest)
     ctx = RequestContext.build(socket)
 
-    socket
-    |> Work.pending(code, rest)
-    |> start_async(:run, fn -> evaluate(pid, :print, code, ctx) end)
+    if Work.taken?(socket),
+      do: not_run(socket, "Did not run: the session went on in another page."),
+      else: start_async(socket, :run, fn -> evaluate(pid, :print, code, ctx) end)
   end
+
+  # End the row of statements before the pending one.
+  defp not_run(%{assigns: %{pending: code, pending_rest: rest}} = socket, why),
+    do: socket |> Work.add(%{code: code, error: why}, rest) |> ran()
 
   # A workspace that cannot tell runs the text as one piece.
   defp statements(pid, code, ctx) do

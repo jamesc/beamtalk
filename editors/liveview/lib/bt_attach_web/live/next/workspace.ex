@@ -35,7 +35,10 @@ defmodule BtAttachWeb.Live.Next.Workspace do
       pending_rest: [],
       work_open: true,
       # The row of statements ends with the one that runs now.
-      work_stopped: false
+      work_stopped: false,
+      # The session has gone to another page, and had not when the row began.
+      work_taken: false,
+      row_kept: false
     }
 
   @doc """
@@ -54,6 +57,20 @@ defmodule BtAttachWeb.Live.Next.Workspace do
     |> update(:entries_dropped, &(&1 + dropped))
     |> keep()
   end
+
+  @doc "List `code` as what runs now, the start of a new row of statements."
+  def start(socket, code) do
+    socket = pending(socket, code, [])
+    assign(socket, row_kept: not socket.assigns.work_taken, work_stopped: false)
+  end
+
+  @doc """
+  Whether another page has taken the session up since this row of statements began.
+  That page lists the rest of the row as not run, so it must not run.
+
+  A row that began later goes on: both pages are alive when a tab was duplicated.
+  """
+  def taken?(%{assigns: %{work_taken: taken, row_kept: kept}}), do: taken and kept
 
   @doc "List `code` as what runs now, with `rest` to run after it."
   def pending(socket, code, rest),
@@ -83,10 +100,12 @@ defmodule BtAttachWeb.Live.Next.Workspace do
   def resume(socket), do: keep(socket)
 
   defp keep(%{assigns: assigns} = socket) do
-    if connected?(socket),
-      do: SessionRegistry.stash_work(assigns.token, Map.take(assigns, @listed))
-
-    socket
+    if connected?(socket) do
+      kept = SessionRegistry.stash_work(assigns.token, Map.take(assigns, @listed))
+      assign(socket, :work_taken, kept == :taken)
+    else
+      socket
+    end
   end
 
   @doc "The address of the object a run answered, when it answered a running actor."
