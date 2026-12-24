@@ -169,6 +169,35 @@ run_non_ascii_command_is_sent_as_utf8_test() ->
     end.
 
 %%% ============================================================================
+%%% BT-7118 — all of the output, whenever the exit is reported
+%%% ============================================================================
+
+%% `exit_status` on Windows is reported before the output has been read.
+end_option_is_the_end_of_the_output_test() ->
+    ?assertEqual(eof, beamtalk_os:end_option({win32, nt})),
+    ?assertEqual(exit_status, beamtalk_os:end_option({unix, linux})).
+
+%% The Windows way of collecting, which works on Unix too.
+collect_ends_at_the_end_of_the_output_test_() ->
+    case os:type() of
+        {unix, _} ->
+            fun() ->
+                Port = open_port(
+                    {spawn_executable, "/bin/sh"},
+                    [{args, ["-c", "echo a; echo b"]}, beamtalk_os:end_option({win32, nt}), binary]
+                ),
+                Timer = erlang:start_timer(3000, self(), os_run_timeout),
+                ?assertEqual(
+                    {beamtalk_string, <<"a\nb">>}, beamtalk_os:collect(Port, <<>>, Timer, 'run:')
+                ),
+                ?assertEqual(undefined, erlang:port_info(Port)),
+                ?assertEqual(false, erlang:read_timer(Timer))
+            end;
+        _ ->
+            []
+    end.
+
+%%% ============================================================================
 %%% BT-6771 — the whole command line runs in a shell
 %%% ============================================================================
 
