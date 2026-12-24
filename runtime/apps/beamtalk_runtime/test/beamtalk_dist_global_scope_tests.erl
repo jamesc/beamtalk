@@ -113,7 +113,7 @@ round_trip_from_either_node(PeerNode) ->
         ?assertEqual(9, beamtalk_actor:sync_send(Ref, getValue, [])),
 
         %% isAlive/isRegistered/registeredName answer correctly for the
-        %% `{global, Name}` shape too (async_send/4's matching clauses).
+        %% `{global, Name}` shape too.
         ?assertEqual(true, beamtalk_actor:sync_send(Ref, isAlive, [])),
         ?assertEqual(true, beamtalk_actor:sync_send(Ref, isRegistered, [])),
         ?assertEqual(Name, beamtalk_actor:sync_send(Ref, registeredName, []))

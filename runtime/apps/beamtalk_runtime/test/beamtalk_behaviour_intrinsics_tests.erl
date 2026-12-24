@@ -2612,7 +2612,7 @@ is_kind_of_named_verdicts_test_() ->
                 )
             end),
             ?_test(begin
-                %% Not answered by name: a class-object receiver, a future, a
+                %% Not answered by name: a class-object receiver, a
                 %% proxy that does not inherit Object, a class not in the table.
                 {Grand, _} = register_class('BT4769Grand', #{}, #{}),
                 {_, _} = register_class_with_super('BT4769Proxy', 'ProtoObject', #{}, #{}),
@@ -2620,12 +2620,6 @@ is_kind_of_named_verdicts_test_() ->
                 Unknown = #{'$beamtalk_class' => 'BT4769NoSuchClass'},
                 ?assertEqual(
                     undecided, beamtalk_behaviour_intrinsics:isKindOfNamed(Grand, 'BT4769Grand')
-                ),
-                ?assertEqual(
-                    undecided,
-                    beamtalk_behaviour_intrinsics:isKindOfNamed(
-                        {beamtalk_future, make_ref()}, 'BT4769Grand'
-                    )
                 ),
                 ?assertEqual(
                     undecided, beamtalk_behaviour_intrinsics:isKindOfNamed(Proxy, 'BT4769Grand')
@@ -2686,8 +2680,7 @@ value_is_kind_of_class_test_() ->
                     <<"b">>,
                     {beamtalk_string, <<"s">>},
                     [1],
-                    #{a => 1},
-                    {beamtalk_future, make_ref()}
+                    #{a => 1}
                 ]
             )
         end)

@@ -248,8 +248,7 @@ pub(in crate::core_erlang) enum NoBuiltinRoute {
     /// The row has no representation test or no single target module.
     NoSingleRoute,
     /// The send's selector is one of the row's `special_selectors`, which
-    /// the dynamic path answers without the target module (BT-4390): the
-    /// `Pid` row's future protocol (`beamtalk_future`), or the `String`
+    /// the dynamic path answers without the target module (BT-4390): the `String`
     /// row's byte-level selectors shared with `Binary`, which go to
     /// `bt@stdlib@binary`.
     SpecialSelector(&'static str),
@@ -262,8 +261,7 @@ pub(in crate::core_erlang) enum NoBuiltinRoute {
 ///
 /// Selector-aware (BT-4390): a row with `special_selectors` routes every
 /// *other* selector to its `target_module`, because the dynamic path only
-/// diverts the listed ones (`beamtalk_primitive:send_pid/3`'s future
-/// clauses, `module_for_value/2`'s `String`/`Binary` shared-selector fast
+/// diverts the listed ones (`module_for_value/2`'s `String`/`Binary` shared-selector fast
 /// path) and sends the rest to `target_module:dispatch/3`.
 ///
 /// Every non-special `String` selector reaches `bt@stdlib@string:dispatch/3`.

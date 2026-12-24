@@ -40,7 +40,6 @@ class_travel_test_() ->
     {foreach, fun setup/0, fun cleanup/1, [
         {"bare-pid sends need no instance registry module", fun no_instance_registry/0},
         {"bare-pid send reports the marker class", fun bare_pid_reports_marker_class/0},
-        {"async_send_known reports the caller's class", fun async_known_reports_hint/0},
         {"remote and non-actor pids resolve to unknown", fun unknown_pids/0},
         {"TimeoutProxy bare pid keeps an infinite call timeout", fun timeout_proxy_infinity/0},
         {"other bare pids keep the default call timeout", fun other_class_default_timeout/0}
@@ -52,9 +51,6 @@ no_instance_registry() ->
     try
         0 = beamtalk_actor:sync_send(Pid, getValue, []),
         ok = beamtalk_actor:cast_send(Pid, increment, []),
-        F = beamtalk_future:new(),
-        ok = beamtalk_actor:async_send(Pid, increment, [], F),
-        _ = beamtalk_future:await(F),
         %% `kill` goes through kill_and_wait/1, which also read the class.
         ok = beamtalk_actor:sync_send(Pid, kill, []),
         ok
@@ -74,19 +70,6 @@ bare_pid_reports_marker_class() ->
         Stats = beamtalk_trace_store:get_stats(),
         ?assert(maps:is_key(?CLASS_STATS_KEY(<<"Counter">>), Stats)),
         ?assertNot(maps:is_key(?CLASS_STATS_KEY(<<"unknown">>), Stats))
-    after
-        gen_server:stop(Pid)
-    end.
-
-async_known_reports_hint() ->
-    {ok, Pid} = test_counter:start_link(0),
-    try
-        F = beamtalk_future:new(),
-        ok = beamtalk_actor:async_send_known(Pid, 'Hinted', increment, [], F),
-        _ = beamtalk_future:await(F),
-        ok = beamtalk_test_wait:sync(Pid),
-        Stats = beamtalk_trace_store:get_stats(),
-        ?assert(maps:is_key(?CLASS_STATS_KEY(<<"Hinted">>), Stats))
     after
         gen_server:stop(Pid)
     end.

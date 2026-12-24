@@ -251,21 +251,14 @@ reserved_tuples_are_not_tuples() ->
             Tag = binary_to_atom(TagBin, utf8),
             Sample = reserved_sample(Tag, Size),
             ?assertEqual(Size, tuple_size(Sample)),
-            %% BT-5909: a future handle is an FFI-only value with no class; the
-            %% runtime no longer awaits it to find one, so `class_of/1` sees a
-            %% plain 2-tuple. The tag stays reserved so the compiler's guards
-            %% and `isKindOf:` still keep it out of the lowered Tuple tests.
-            case Tag of
-                beamtalk_future -> ok;
-                _ -> ?assertNotEqual('Tuple', beamtalk_primitive:class_of(Sample), TagBin)
-            end
+            ?assertNotEqual('Tuple', beamtalk_primitive:class_of(Sample), TagBin)
         end,
         Tags
     ).
 
 %% BT-4473: `beamtalk_behaviour_intrinsics:isKindOfBuiltin/3` answers the
 %% compiler's representation test only for a plain value; every other reserved
-%% shape (an actor or class object, a supervisor handle, a future) must send,
+%% shape (an actor or class object, a supervisor handle) must send,
 %% and so must a tagged map. A new reserved tag in the fixture fails here until
 %% `plain_value/1` decides it.
 reserved_tuples_are_not_plain_values() ->
@@ -363,11 +356,9 @@ guard_disagreements(Rows) ->
 %% Every routed sample, plus values the fixture has no row for: empty
 %% containers, every reserved tuple head, a class object.
 agreement_samples() ->
-    %% A future handle is FFI-only (BT-5909) and `plain_value/1` keeps it out of
-    %% the lowered test, so it is no sample here.
     Reserved = [
         reserved_sample(binary_to_atom(T, utf8))
-     || #{<<"tag">> := T} <- reserved_tuples(), T =/= <<"beamtalk_future">>
+     || #{<<"tag">> := T} <- reserved_tuples()
     ],
     [S || {_Row, S, _Target} <- routed_samples()] ++
         Reserved ++
@@ -422,10 +413,6 @@ reserved_sample(Tag, _Size) ->
 
 reserved_sample(beamtalk_string) ->
     {beamtalk_string, <<"s">>};
-reserved_sample(beamtalk_future) ->
-    Future = beamtalk_future:new(),
-    beamtalk_future:resolve(Future, 42),
-    Future;
 reserved_sample(beamtalk_object) ->
     %% An actor instance: a live process, so the probe sends it answers.
     ok = beamtalk_test_class:ensure_counter_loaded(),
@@ -546,8 +533,7 @@ string_special_selectors_bypass_target() ->
         special_selectors(Row)
     ).
 
-%% BT-5909: a bare pid answers no Future protocol, so `Pid` has no selector
-%% that bypasses `bt@stdlib@pid`.
+%% `Pid` has no selector that bypasses `bt@stdlib@pid`.
 pid_has_no_special_selectors() ->
     ?assertEqual([], special_selectors(row(<<"Pid">>))).
 

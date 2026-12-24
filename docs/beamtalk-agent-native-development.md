@@ -560,7 +560,7 @@ The difference is significant — potentially **an order of magnitude** for lang
 | **Structured errors** | `#beamtalk_error{kind, hint}` — machine-readable failure | ✅ Implemented |
 | **`CompiledMethod` introspection** | Agent inspects method source at runtime | ✅ Implemented |
 | **Actor isolation** | Experiments can't break the system | ✅ Core BEAM |
-| **Futures / async messaging** | Parallel experiments, await results | ✅ Implemented |
+| **`Parallel` and casts** | Parallel experiments that wait for all results | ✅ Implemented |
 | **`///` doc comments** | Structured documentation in AST | ✅ Implemented |
 | **Runtime-queryable docs** | `Beamtalk help:` returns formatted documentation for any class/method | ✅ Implemented |
 | **Supervision trees** | Automatic recovery from failures | ✅ Core OTP |

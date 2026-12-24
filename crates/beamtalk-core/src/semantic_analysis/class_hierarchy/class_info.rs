@@ -401,8 +401,7 @@ pub struct ClassInfo {
     /// runtime funs, run in the caller unless the selector is process-bound,
     /// ADR 0153 §5 — set by the live-image decode in
     /// `beamtalk-compiler-port`, comparing the meta map's `module` to the
-    /// class name), for synthetic hierarchy entries, and for runtime-only
-    /// `Future` (native-backed, no `.bt` module). A module-less class
+    /// class name) and for synthetic hierarchy entries. A module-less class
     /// registers its own class name as its module, so its instances dispatch
     /// through `runtime_instance_method`, never through a
     /// `Module:dispatch/3` — any consumer resolving a static dispatch target

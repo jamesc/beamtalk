@@ -249,12 +249,7 @@ impl CoreErlangGenerator {
             // the enclosing send's line itself.
             display_string_call,
             " in ",
-            // Convert to binary string via display_string, which
-            // recursively awaits futures. This handles both direct
-            // futures (actor displayString returns future) and
-            // double-futures (Object.displayString delegates to self
-            // printString which is itself async for actors, returning a
-            // nested future).
+            // Convert to a binary string.
             "let ",
             leaf::var(str_var.clone()),
             " = call 'beamtalk_primitive':'display_string'(",

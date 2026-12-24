@@ -3,7 +3,7 @@
 
 //! Tests for message dispatch Core Erlang code generation.
 //!
-//! Covers unary/keyword message sends, futures and await, actor spawn,
+//! Covers unary/keyword message sends, actor spawn,
 //! cascade messages, Erlang interop, cross-file dispatch, block value
 //! messages, cast sends, and module-existence warning diagnostics.
 
@@ -93,11 +93,6 @@ fn test_generate_binary_op_is_synchronous() {
     let output = doc.to_pretty_string();
     // Binary ops use erlang's built-in operators - synchronous
     assert_has("Should use erlang:'+'", &output, &["erlang':'+'("]);
-    assert_lacks(
-        "Binary ops should NOT create futures",
-        &output,
-        &["beamtalk_future':'new'"],
-    );
 }
 
 #[test]
@@ -181,12 +176,6 @@ fn test_generate_spawn_with_message_send() {
         &output,
         &["call 'bt@my_pkg@counter':'spawn'(42)"],
     );
-    // Should NOT create a future (spawn is synchronous)
-    assert_lacks(
-        "spawnWith: should NOT create futures",
-        &output,
-        &["beamtalk_future"],
-    );
 }
 
 #[test]
@@ -228,7 +217,7 @@ fn test_generate_spawn_monitored_message_send() {
     assert_lacks(
         "spawnMonitoredWith: must be a direct call",
         &output,
-        &["beamtalk_future", "class_send"],
+        &["class_send"],
     );
 }
 
@@ -304,7 +293,7 @@ fn test_generate_spawn_monitored_async_message_send() {
     assert_lacks(
         "spawnMonitoredAsyncWith: must be a direct call",
         &output,
-        &["beamtalk_future", "class_send"],
+        &["class_send"],
     );
 }
 
@@ -706,12 +695,6 @@ fn test_block_value_message_no_args() {
         "Should generate let binding with apply",
         &output,
         &["let _Fun@1 = fun () -> 42 in apply _Fun@1 ()"],
-    );
-    // Should NOT use async protocol
-    assert_lacks(
-        "value message should NOT create futures",
-        &output,
-        &["beamtalk_future"],
     );
 }
 
@@ -2445,7 +2428,7 @@ sealed Object subclass: Bar
     );
 }
 
-// --- intrinsic async_send → sync_send migration ---
+// --- intrinsics that send to an actor ---
 
 use super::codegen as codegen_source;
 
@@ -2473,8 +2456,6 @@ fn has_message_dispatch_send_for_selector(code: &str, selector: &str) -> bool {
 enum Expect {
     /// `code` contains the text.
     Has(&'static str),
-    /// `code` does not contain the text.
-    Lacks(&'static str),
     /// A `beamtalk_message_dispatch:send/3` call carries the selector atom.
     Dispatches(&'static str),
     /// No `beamtalk_actor:sync_send` call carries the selector atom.
@@ -2498,11 +2479,10 @@ struct FieldCase {
 #[test]
 #[allow(clippy::too_many_lines)] // a data table: one entry per former test
 fn test_field_operation_codegen_table() {
-    use Expect::{Dispatches, Has, Lacks, NoSyncSend};
+    use Expect::{Dispatches, Has, NoSyncSend};
     let cases = [
         // fieldNames on a non-self receiver must go through
-        // beamtalk_message_dispatch:send/3, which sync_sends actors (never
-        // async_send + future), class_sends class objects, and answers primitive
+        // beamtalk_message_dispatch:send/3, which sync_sends actors, class_sends class objects, and answers primitive
         // values in-process. It must never pull `element(4, R)` from a receiver
         // it merely assumed to be an actor (BT-4264: badarg on Integer, Binary,
         // Bitstring, List, ...).
@@ -2514,12 +2494,7 @@ fn test_field_operation_codegen_table() {
                 "  run: other =>\n",
                 "    other fieldNames\n",
             ),
-            expect: &[
-                Dispatches("'fieldNames'"),
-                NoSyncSend("'fieldNames'"),
-                Lacks("'async_send'"),
-                Lacks("'beamtalk_future':'new'"),
-            ],
+            expect: &[Dispatches("'fieldNames'"), NoSyncSend("'fieldNames'")],
         },
         // BT-4148: a `#beamtalk_object{}` receiver of `fieldAt:` may be an actor
         // instance OR a class object; only `beamtalk_message_dispatch:send/3`
@@ -2537,8 +2512,6 @@ fn test_field_operation_codegen_table() {
             expect: &[
                 Dispatches("'fieldAt:'"),
                 NoSyncSend("'fieldAt:'"),
-                Lacks("'async_send'"),
-                Lacks("'beamtalk_future':'new'"),
                 Has("'immutable_value'"),
             ],
         },
@@ -2554,8 +2527,6 @@ fn test_field_operation_codegen_table() {
             expect: &[
                 Dispatches("'fieldAt:put:'"),
                 NoSyncSend("'fieldAt:put:'"),
-                Lacks("'async_send'"),
-                Lacks("'beamtalk_future':'new'"),
                 Has("'immutable_value'"),
             ],
         },
@@ -2642,7 +2613,6 @@ fn test_field_operation_codegen_table() {
             expect: &[
                 Has("'beamtalk_message_dispatch':'send'"),
                 Has("'clearField:'"),
-                Lacks("'async_send'"),
             ],
         },
         // `self clearField: name` inside an actor must NOT route through
@@ -2716,7 +2686,6 @@ fn test_field_operation_codegen_table() {
         for expect in case.expect {
             match expect {
                 Has(text) => assert_has(case.label, &code, &[text]),
-                Lacks(text) => assert_lacks(case.label, &code, &[text]),
                 Dispatches(selector) => assert!(
                     has_message_dispatch_send_for_selector(&code, selector),
                     "[{}] expected beamtalk_message_dispatch:send for {selector}. Got:\n{code}",

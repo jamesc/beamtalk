@@ -9,12 +9,8 @@
 //     lowered), and
 //   - the `x :: C` type pattern, which renders the same strategy,
 // over a matrix of every representation: Strings and bare binaries, numbers,
-// lists, atoms, nil/true/false, actors, Values, tagged maps and futures, and
+// lists, atoms, nil/true/false, actors, Values and tagged maps, and
 // classes and a TestCase instance.
-//
-// A future is the one value a type pattern and `isKindOf:` treat differently
-// by design (the pattern answers `false` without awaiting; `isKindOf:` awaits
-// its receiver), so futures are compared against the send only.
 //
 // `stdlib/test/is_kind_of_inline_matrix_test.bt` must name every class the
 // lowering handles:
@@ -32,7 +28,6 @@ TestCase subclass: IsKindOfInlineMatrixTest
   kind: value :: Object of: aClass :: Behaviour -> Boolean =>
     value isKindOf: aClass
 
-  // Everything but futures.
   samples -> List(Object) =>
     #(
       42,
@@ -66,13 +61,6 @@ TestCase subclass: IsKindOfInlineMatrixTest
   unaligned =>
     (Binary fromBytes: #(234)) match: [<<_:3, rest/bitstring>> -> rest]
 
-  future => (Erlang beamtalk_future) new
-
-  resolvedFuture =>
-    f := self future
-    (Erlang beamtalk_future) resolve: f with: 7
-    f
-
   testIntegerAgrees =>
     self samples do: [:v |
       self
@@ -86,9 +74,6 @@ TestCase subclass: IsKindOfInlineMatrixTest
         ]
         )
     ]
-    self
-      assert: (self resolvedFuture isKindOf: Integer)
-      equals: (self kind: self resolvedFuture of: Integer)
 
   testFloatAgrees =>
     self samples do: [:v |
@@ -103,9 +88,6 @@ TestCase subclass: IsKindOfInlineMatrixTest
         ]
         )
     ]
-    self
-      assert: (self resolvedFuture isKindOf: Float)
-      equals: (self kind: self resolvedFuture of: Float)
 
   testStringAgrees =>
     self samples do: [:v |
@@ -120,9 +102,6 @@ TestCase subclass: IsKindOfInlineMatrixTest
         ]
         )
     ]
-    self
-      assert: (self resolvedFuture isKindOf: String)
-      equals: (self kind: self resolvedFuture of: String)
 
   testBinaryAgrees =>
     self samples do: [:v |
@@ -137,9 +116,6 @@ TestCase subclass: IsKindOfInlineMatrixTest
         ]
         )
     ]
-    self
-      assert: (self resolvedFuture isKindOf: Binary)
-      equals: (self kind: self resolvedFuture of: Binary)
 
   testBitstringAgrees =>
     self samples do: [:v |
@@ -154,9 +130,6 @@ TestCase subclass: IsKindOfInlineMatrixTest
         ]
         )
     ]
-    self
-      assert: (self resolvedFuture isKindOf: Bitstring)
-      equals: (self kind: self resolvedFuture of: Bitstring)
 
   testSymbolAgrees =>
     self samples do: [:v |
@@ -171,9 +144,6 @@ TestCase subclass: IsKindOfInlineMatrixTest
         ]
         )
     ]
-    self
-      assert: (self resolvedFuture isKindOf: Symbol)
-      equals: (self kind: self resolvedFuture of: Symbol)
 
   testTrueAgrees =>
     self samples do: [:v |
@@ -188,9 +158,6 @@ TestCase subclass: IsKindOfInlineMatrixTest
         ]
         )
     ]
-    self
-      assert: (self resolvedFuture isKindOf: True)
-      equals: (self kind: self resolvedFuture of: True)
 
   testFalseAgrees =>
     self samples do: [:v |
@@ -205,9 +172,6 @@ TestCase subclass: IsKindOfInlineMatrixTest
         ]
         )
     ]
-    self
-      assert: (self resolvedFuture isKindOf: False)
-      equals: (self kind: self resolvedFuture of: False)
 
   testBooleanAgrees =>
     self samples do: [:v |
@@ -222,9 +186,6 @@ TestCase subclass: IsKindOfInlineMatrixTest
         ]
         )
     ]
-    self
-      assert: (self resolvedFuture isKindOf: Boolean)
-      equals: (self kind: self resolvedFuture of: Boolean)
 
   testUndefinedObjectAgrees =>
     self samples do: [:v |
@@ -239,9 +200,6 @@ TestCase subclass: IsKindOfInlineMatrixTest
         ]
         )
     ]
-    self
-      assert: (self resolvedFuture isKindOf: UndefinedObject)
-      equals: (self kind: self resolvedFuture of: UndefinedObject)
 
   testBlockAgrees =>
     self samples do: [:v |
@@ -256,9 +214,6 @@ TestCase subclass: IsKindOfInlineMatrixTest
         ]
         )
     ]
-    self
-      assert: (self resolvedFuture isKindOf: Block)
-      equals: (self kind: self resolvedFuture of: Block)
 
   testTupleAgrees =>
     self samples do: [:v |
@@ -273,9 +228,6 @@ TestCase subclass: IsKindOfInlineMatrixTest
         ]
         )
     ]
-    self
-      assert: (self resolvedFuture isKindOf: Tuple)
-      equals: (self kind: self resolvedFuture of: Tuple)
 
   testListAgrees =>
     self samples do: [:v |
@@ -290,9 +242,6 @@ TestCase subclass: IsKindOfInlineMatrixTest
         ]
         )
     ]
-    self
-      assert: (self resolvedFuture isKindOf: List)
-      equals: (self kind: self resolvedFuture of: List)
 
   testPidAgrees =>
     self samples do: [:v |
@@ -307,9 +256,6 @@ TestCase subclass: IsKindOfInlineMatrixTest
         ]
         )
     ]
-    self
-      assert: (self resolvedFuture isKindOf: Pid)
-      equals: (self kind: self resolvedFuture of: Pid)
 
   testPortAgrees =>
     self samples do: [:v |
@@ -324,9 +270,6 @@ TestCase subclass: IsKindOfInlineMatrixTest
         ]
         )
     ]
-    self
-      assert: (self resolvedFuture isKindOf: Port)
-      equals: (self kind: self resolvedFuture of: Port)
 
   testReferenceAgrees =>
     self samples do: [:v |
@@ -341,9 +284,6 @@ TestCase subclass: IsKindOfInlineMatrixTest
         ]
         )
     ]
-    self
-      assert: (self resolvedFuture isKindOf: Reference)
-      equals: (self kind: self resolvedFuture of: Reference)
 
   testDictionaryAgrees =>
     self samples do: [:v |
@@ -358,6 +298,3 @@ TestCase subclass: IsKindOfInlineMatrixTest
         ]
         )
     ]
-    self
-      assert: (self resolvedFuture isKindOf: Dictionary)
-      equals: (self kind: self resolvedFuture of: Dictionary)
