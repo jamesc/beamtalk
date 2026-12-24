@@ -911,6 +911,8 @@ impl CoreErlangGenerator {
         // epilogue reads the predicate variable the statements bound.
         if let Some(pv) = &pred_var {
             let cx = EpilogueCx {
+                // `groupBy:` binds a key here, which is no condition.
+                selector: kind.condition_selector().unwrap_or_default(),
                 pv,
                 plan,
                 has_mutations: flags.has_mutations,

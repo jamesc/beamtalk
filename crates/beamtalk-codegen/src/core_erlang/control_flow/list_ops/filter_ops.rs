@@ -6,6 +6,7 @@
 use super::super::super::intrinsics::validate_block_arity_exact;
 use super::super::super::{CoreErlangGenerator, Result};
 use super::fold_driver::FoldOp;
+use super::list_condition_call;
 use crate::core_erlang::carrier::{Lowered, ThreadedCarrier};
 use beamtalk_cerl_doc::docvec;
 use beamtalk_cerl_doc::leaf;
@@ -34,7 +35,7 @@ impl CoreErlangGenerator {
                 .map(Lowered::Carrier);
         }
 
-        // Simple case: no mutations, use standard lists:filter
+        // Simple case: no mutations, run `beamtalk_condition:filter/4`
         self.generate_simple_list_op(receiver, body, "filter")
             .map(Lowered::Value)
     }
@@ -60,13 +61,11 @@ impl CoreErlangGenerator {
                 .map(Lowered::Carrier);
         }
 
-        // list reject: is opposite of filter - we need to negate the predicate
         // Add runtime is_list guard for non-list receivers
         let list_var = self.fresh_temp_var("temp");
         let recv_code = self.expression_doc(receiver)?;
         let body_var = self.fresh_temp_var("temp");
         let body_code = self.list_op_callable_doc(body, Construct::Reject.selector(), 1)?;
-        let wrapper_var = self.fresh_temp_var("temp");
         let checked = Self::extract_block_literal(body).is_none();
 
         Ok(Lowered::Value(docvec![
@@ -85,23 +84,7 @@ impl CoreErlangGenerator {
                 Construct::Reject.selector(),
                 &body_var,
                 checked,
-                docvec![
-                    "let ",
-                    leaf::var(wrapper_var.clone()),
-                    " = fun (X) -> call 'erlang':'not'(",
-                    // BT-4366: nested in the wrapper fun, so the apply carries the
-                    // send's line itself.
-                    self.annotate_current_send_call(docvec![
-                        "apply ",
-                        leaf::var(body_var.clone()),
-                        " (X)"
-                    ]),
-                    ") in call 'lists':'filter'(",
-                    leaf::var(wrapper_var),
-                    ", ",
-                    leaf::var(list_var.clone()),
-                    ")"
-                ]
+                list_condition_call("reject", Construct::Reject.selector(), &body_var, &list_var),
             ),
             " <'false'> when 'true' -> ",
             // BT-4366: the fallback send is nested in the list-type `case`, so the

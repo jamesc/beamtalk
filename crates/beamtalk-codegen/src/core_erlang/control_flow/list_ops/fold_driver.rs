@@ -283,6 +283,7 @@ impl FoldOp<'_> {
             },
             Self::Detect | Self::DetectIfNone { .. } => BodyKind::FoldlDetect {
                 item_var: item_var(),
+                if_none: matches!(self, Self::DetectIfNone { .. }),
             },
             Self::Inject { .. } => BodyKind::FoldlInject,
         }
@@ -760,7 +761,7 @@ impl CoreErlangGenerator {
         op: FoldOp<'_>,
     ) -> Result<ThreadedCarrier> {
         let label = op.label();
-        let (plan, _) = self.begin_fold_plan(
+        let (mut plan, _) = self.begin_fold_plan(
             body,
             op.list_kind(),
             op.handler(),
@@ -768,6 +769,7 @@ impl CoreErlangGenerator {
             false,
         )?;
         let list_var = self.fresh_temp_var("temp");
+        plan.fold_receiver = Some(list_var.clone());
         let recv_code = self.fold_receiver_value(receiver, recv_value)?;
         let safe_list_var = self.fresh_temp_var("temp");
         // `inject:into:` binds its initial value ahead of the lambda.
