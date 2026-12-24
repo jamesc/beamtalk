@@ -113,8 +113,11 @@ def eunit(modules):
     if j.IS_WINDOWS:  # the escript does not run there
         return j.run(["rebar3", "eunit", "--cover=false", "--module=" + names], cwd=j.RUNTIME)
     os.chdir(j.RUNTIME)
+    # `build` has made the binary. Without this the pre-hook runs `cargo build`, which waits
+    # for the lock that `rust_tests_compiling` holds until all of it is compiled.
+    env = {**os.environ, "BEAMTALK_RUN_ONLY": "1"}
     try:
-        return j.eunit_node_groups(dict(os.environ), "--only", names)
+        return j.eunit_node_groups(env, "--only", names)
     finally:
         os.chdir(j.ROOT)
 

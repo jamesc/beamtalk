@@ -279,6 +279,8 @@ jobs:
 
       # Here and not in notify-uat: another run's publish may start as soon as this job
       # ends, and the payload would list that commit's assets under this one (BT-7043).
+      # If this step fails, re-run this job; when a newer build is published by then, that
+      # one's dispatch is the one uat needs.
       - name: Build uat dispatch payload
         id: uat
         if: github.ref == 'refs/heads/main'

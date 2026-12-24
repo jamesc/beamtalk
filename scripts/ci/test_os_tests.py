@@ -176,6 +176,15 @@ class Main(unittest.TestCase):
             self.assertEqual(os_tests.main(["--epmd-port=1"]), 0)
 
 
+class Eunit(unittest.TestCase):
+    @unittest.skipIf(j.IS_WINDOWS, "one node there, and nothing compiles beside it")
+    def test_does_not_wait_for_cargo(self):
+        with mock.patch.object(j, "eunit_node_groups", return_value=0) as groups:
+            self.assertEqual(os_tests.eunit(["a_tests", "b_tests"]), 0)
+        env, *args = groups.call_args.args
+        self.assertEqual((env["BEAMTALK_RUN_ONLY"], args), ("1", ["--only", "a_tests,b_tests"]))
+
+
 class Bunit(unittest.TestCase):
     def test_runs_copies_with_their_own_fixtures_and_removes_them(self):
         with tempfile.TemporaryDirectory() as tmp:
