@@ -10,6 +10,8 @@ Beamtalk has a package namespace and dependency system ([ADR 0070](ADR/0070-pack
 
 Registry dependencies pin an exact `major.minor.patch` version; version ranges are not supported (use a `git` dependency for a moving target).
 
+`json@Late subclass: X` is accepted although `Late` is not a class of `json`, when `Late` was defined at the prompt or in a file outside a package: the compiler does not know which package such a class is from. In an expression, `json@Late` is refused when it runs.
+
 **References:** [ADR 0070](ADR/0070-package-namespaces-and-dependencies.md) (package namespaces + dependencies), [ADR 0031](ADR/0031-flat-namespace-for-v01.md) (superseded — the original v0.1 flat-namespace decision), [Package Management guide](beamtalk-packages.md)
 
 ### No `try`/`catch` Keywords
