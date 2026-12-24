@@ -214,7 +214,6 @@ const GUARD_AGREEMENT_TERMS: &[&str] = &[
     "#{}",
     "{}",
     "{beamtalk_object, a, b, self()}",
-    "{beamtalk_future, x}",
     "{beamtalk_supervisor, a, b, c}",
     "{a, b}",
     "{a, b, c, d}",

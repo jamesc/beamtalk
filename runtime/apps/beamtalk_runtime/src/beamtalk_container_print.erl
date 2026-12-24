@@ -95,7 +95,7 @@ takes_limit(#beamtalk_object{}) ->
 takes_limit({Tag, _, _, _}) when Tag =:= beamtalk_supervisor ->
     false;
 takes_limit(Value) when is_tuple(Value) ->
-    not lists:member(tuple_tag(Value), [beamtalk_string, beamtalk_future]) andalso
+    tuple_tag(Value) =/= beamtalk_string andalso
         not (?IS_CLASS_OBJECT(Value) orelse ?IS_METACLASS_OBJECT(Value));
 takes_limit(Value) when is_map(Value) ->
     case beamtalk_tagged_map:class_of(Value) of

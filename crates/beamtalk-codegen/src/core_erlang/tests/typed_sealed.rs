@@ -956,28 +956,6 @@ fn value_to_a_typed_non_block_receiver_is_a_typed_send_not_block_evaluation() {
     super::assert_compiles_through_erlc("test", &code);
 }
 
-#[test]
-fn future_typed_param_stays_dynamic() {
-    // `Future` is the runtime-only builtin: no compiled module, so no
-    // `dispatch/3` to direct-call (its dynamic sends route via
-    // `beamtalk_future`, not a class module at all).
-    let code = codegen(concat!(
-        "Object subclass: Caller\n",
-        "  useIt: f :: Future -> Object =>\n",
-        "    f frobnicate\n",
-    ));
-    assert_lacks(
-        "runtime-only receiver must stay dynamic.",
-        &code,
-        &["'dispatch'('frobnicate'"],
-    );
-    assert_has(
-        "runtime-only receiver send should still exist as a dynamic send.",
-        &code,
-        &["beamtalk_message_dispatch':'send'("],
-    );
-}
-
 /// A sealed `Object`-kind class arriving via the ambient (live-image)
 /// hierarchy — the shape a REPL inline class definition sees for a
 /// `ClassBuilder` class after a live edit. `module_less` selects the
@@ -1428,10 +1406,10 @@ fn all_builtins_are_classified_for_static_dispatch() {
         }
         if info.is_module_less {
             // Separately gated (dispatch condition 5, with its own negative
-            // tests): only runtime-only `Future` and synthetic protocol roots
+            // tests): only synthetic protocol roots
             // may be module-less here.
             assert!(
-                name == "Future" || hierarchy.is_protocol_class(name),
+                hierarchy.is_protocol_class(name),
                 "{name} is newly module-less — confirm the dispatch gates exclude it"
             );
             continue;

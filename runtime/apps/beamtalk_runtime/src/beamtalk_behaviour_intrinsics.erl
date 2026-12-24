@@ -866,7 +866,7 @@ registry builds for its name — the answer is `inherits_from/2` on names
 
 Anything else — an argument that is not a canonical class or metaclass object
 (a protocol, a class object whose name no class holds, a non-class value), a receiver whose class is not
-registered, a future — takes the original route,
+registered — takes the original route,
 `includesBehaviour:` sent to `class_of_object(Receiver)`, so its answer
 (or error) is unchanged.
 
@@ -875,8 +875,7 @@ class-side send; only the `includesBehaviour:`/`inheritsFrom:`/
 `allSuperclasses` sends this used to make are gone.
 
 **Instance fast path (BT-4221).** For a receiver that is an ordinary instance
-(a primitive, a Value, an actor — anything but a class object, a metaclass or
-a future), deciding the table above costs four cache lookups per call. The decision for an instance of class
+(a primitive, a Value, an actor — anything but a class object or a metaclass), deciding the table above costs four cache lookups per call. The decision for an instance of class
 `C` against a given behaviour object is a function of `(C, Behaviour)` and the
 class table alone, so it is memoised in `beamtalk_class_derived_cache` under
 `{is_kind_of, C, Behaviour}` — one lookup per call. Only decided answers
@@ -924,16 +923,8 @@ Answers `Value isKindOf: Class` for an instance of any representation, from the
 class table (`beamtalk_class_derived_cache:inherits_from/2`), without sending a
 message: a match arm must not run user code. An
 unregistered class name answers `false`.
-
-A future handle (FFI-only, BT-5909) answers `false`: it has no class and is
-never awaited, so a pending or rejected future never blocks or raises inside an
-arm test (the same as an exact-class arm). `isKindOfNamed/2` answers
-`undecided` for it instead, so `isKindOf:` may differ from a match arm for this
-FFI-only value.
 """.
 -spec valueIsKindOfClass(term(), atom()) -> boolean().
-valueIsKindOfClass({beamtalk_future, _}, Class) when is_atom(Class) ->
-    false;
 valueIsKindOfClass(Value, Class) when is_atom(Class) ->
     beamtalk_class_derived_cache:inherits_from(beamtalk_primitive:class_of(Value), Class).
 
@@ -988,12 +979,6 @@ class is never cached.
 An actor whose process is dead answers `undecided` too, and the send raises (BT-4768).
 """.
 -spec isKindOfNamed(term(), atom()) -> boolean() | undecided.
-isKindOfNamed({beamtalk_future, _}, _Name) ->
-    %% An FFI-only future handle (BT-5909) is `undecided` here, so `isKindOf:`
-    %% falls back to a real send, which sees a `Future` (BT-6887). A match arm
-    %% (`valueIsKindOfClass/2`) answers `false` for it. The two paths differ
-    %% only for this FFI-only value.
-    undecided;
 isKindOfNamed(Receiver, _Name) when ?IS_CLASS_OBJECT(Receiver); ?IS_METACLASS_OBJECT(Receiver) ->
     %% A class or metaclass receiver's class is a metaclass: decided by a send.
     undecided;
@@ -1038,7 +1023,6 @@ plain_value(Tuple) when is_tuple(Tuple), tuple_size(Tuple) >= 1 ->
     not lists:member(element(1, Tuple), [
         beamtalk_object,
         beamtalk_supervisor,
-        beamtalk_future,
         ?BT_CLASS_OBJECT_TAG,
         ?BT_METACLASS_OBJECT_TAG
     ]);
@@ -1096,8 +1080,6 @@ is_kind_of_by_send(Receiver, Behaviour) ->
 %% canonical metaclass of a live registered class; `other` otherwise (a
 %% future, a class object whose name no class holds).
 -spec receiver_class_side(term()) -> {instance | meta, atom()} | other.
-receiver_class_side({beamtalk_future, _}) ->
-    other;
 receiver_class_side(Receiver) when ?IS_CLASS_OBJECT(Receiver); ?IS_METACLASS_OBJECT(Receiver) ->
     %% A class object's class is the metaclass of that name, and class_of_object/1 of a
     %% metaclass is the metaclass itself.

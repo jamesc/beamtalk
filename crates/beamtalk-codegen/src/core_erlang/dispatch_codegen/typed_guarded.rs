@@ -35,11 +35,9 @@ use beamtalk_core::semantic_analysis::class_hierarchy::{ClassHierarchy, ClassInf
 // (BT-4200, BT-4292): see `routing::is_non_tagged_map_class` and
 // `routing::EXCEPTION_ROOT_CLASS`. The `EUnit`
 // `beamtalk_tagged_map_routing_conformance_tests` checks the runtime routes
-// each fixture row as the fixture says. `Future` is deliberately not a row
-// (runtime-only, no compiled module — ruled out by the builtin/generated
-// check in [`CoreErlangGenerator::typed_tagged_target`]), and neither
-// is the rest of the `Exception` family (ruled out by a superclass-chain walk
-// there, so future exception subclasses are covered without listing them).
+// each fixture row as the fixture says. The rest of the `Exception` family is
+// deliberately not a row (ruled out by a superclass-chain walk in
+// [`CoreErlangGenerator::typed_tagged_target`], so future exception subclasses are covered without listing them).
 // The fixture's supervisor-family rows are not non-tagged-map exclusions
 // either: their subclasses share the `beamtalk_supervisor` tuple, so they are
 // ruled out by a superclass-chain walk too ([`supervisor_family_root`]).
@@ -88,8 +86,6 @@ pub(in crate::core_erlang) enum StaysDynamic {
     /// and that has no guarded direct route, with the fixture's reason
     /// (BT-4294).
     RepresentationRouted(routing::NoBuiltinRoute),
-    /// A runtime-only built-in with no compiled module (`Future`).
-    RuntimeOnlyBuiltin,
     /// The class is not in the hierarchy this unit sees.
     UnknownClass,
     /// An `abstract` class: it has no instances of its own, so no value
@@ -412,8 +408,7 @@ impl CoreErlangGenerator {
     ///    often the guard hits, never what the send means.
     /// 3. Its instances really are tagged maps of its own name: not in the
     ///    routing table ([`routing::is_non_tagged_map_class`], decided by
-    ///    [`Self::typed_send_target`] before this runs), not a
-    ///    runtime-only builtin without a compiled module (`Future`), not
+    ///    [`Self::typed_send_target`] before this runs), not
     ///    `abstract` (no instance carries an abstract class's tag:
     ///    `Collection`, `Number`, `Boolean`, …), not an ancestor of a
     ///    representation-routed built-in ([`is_representation_ancestor`]:
@@ -482,11 +477,6 @@ impl CoreErlangGenerator {
             .class_hierarchy
             .as_ref()
             .ok_or(StaysDynamic::UnknownClass)?;
-        if ClassHierarchy::is_builtin_class(class_name)
-            && !ClassHierarchy::is_generated_builtin_class(class_name)
-        {
-            return Err(StaysDynamic::RuntimeOnlyBuiltin);
-        }
         let info = hierarchy
             .get_class(class_name)
             .ok_or(StaysDynamic::UnknownClass)?;
@@ -587,8 +577,7 @@ impl CoreErlangGenerator {
     /// takes to reach `target_module:dispatch/3`, which the runtime half of
     /// the routing fixture checks; a value outside it (a lying annotation, a
     /// reserved tuple, `nil` typed as `Symbol`) misses and takes the dynamic
-    /// send. A selector the row's dynamic path answers elsewhere (`Pid`'s
-    /// future protocol, `String`'s shared byte-level selectors — the
+    /// send. A selector the row's dynamic path answers elsewhere (`String`'s shared byte-level selectors — the
     /// fixture's `special_selectors`, BT-4390) stays dynamic; every other
     /// selector on those rows is routed. A row whose test spans two routes
     /// (`Binary`: a bare binary or the `String` tag) gets both, guarded one
@@ -1211,7 +1200,7 @@ impl CoreErlangGenerator {
     /// (`resolve_class_object/1`): `{'$beamtalk_class', Name}` (ADR 0158
     /// D2, ADR 0167 §2). The name is looked up live on every evaluation: a removed
     /// class and every guard miss take the dynamic call, so a lying
-    /// annotation, a subclass instance or a future changes nothing.
+    /// annotation or a subclass instance changes nothing.
     pub(in crate::core_erlang) fn generate_typed_class_of(
         &mut self,
         receiver: &Expression,

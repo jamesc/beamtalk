@@ -138,15 +138,12 @@ kind_to_class(selector_not_found) -> 'RuntimeError';
 kind_to_class(dispatch_error) -> 'RuntimeError';
 kind_to_class(callback_failed) -> 'RuntimeError';
 kind_to_class(actor_dead) -> 'RuntimeError';
-%% BT-5020: the future's process exited or hit its orphan cap.
-kind_to_class(future_expired) -> 'RuntimeError';
 %% BT-3968: `continueWith:` outside the actor's own dispatching callback.
 kind_to_class(invalid_continuation) -> 'RuntimeError';
 kind_to_class(invalid_defer) -> 'RuntimeError';
 %% ADR 0168: a PendingCall made to its own sender, used by another process, or
 %% answered by a `^` whose method has returned.
 kind_to_class(invalid_pending_call) -> 'RuntimeError';
-kind_to_class(future_not_awaited) -> 'RuntimeError';
 kind_to_class(internal_error) -> 'RuntimeError';
 %% Classified raw-error kinds (bucket A user-input, bucket C resource/env).
 %% No dedicated stdlib class exists for these yet, so they live under RuntimeError
@@ -478,7 +475,7 @@ wrap_raw({?BT_ORDERING_TYPE_ERROR_TAG, Left, Op, Right} = Reason, _Context) ->
     %% raises the raw term (a frame-free `erlang:error/1` arm); the receiver
     %% and operator it carries locate the error.
     LeftClass = beamtalk_primitive:class_of(Left),
-    RightClass = ordering_operand_class(Right),
+    RightClass = beamtalk_primitive:class_of(Right),
     Core = beamtalk_error:chars_to_binary(
         io_lib:format("cannot order a ~ts against ~ts", [LeftClass, RightClass])
     ),
@@ -613,14 +610,6 @@ wrap_classified(Kind, Class, Selector, Message, Hint, Details) ->
 -spec breadcrumb(map()) -> {atom() | undefined, atom() | undefined}.
 breadcrumb(Context) ->
     {maps:get(selector, Context, undefined), maps:get(class, Context, undefined)}.
-
-%% The class an ordering type_error names for its wrong-kind operand
-%% (BT-5213). An unresolved future is named as such: `class_of/1` would await
-%% it, blocking the error path and naming the resolved value's class, which a
-%% comparison never compared against.
--spec ordering_operand_class(term()) -> atom().
-ordering_operand_class({beamtalk_future, _}) -> 'Future';
-ordering_operand_class(Value) -> beamtalk_primitive:class_of(Value).
 
 %% Prefix a core error message with its location (class/selector) when known.
 -spec located(atom() | undefined, atom() | undefined, binary()) -> binary().
@@ -996,38 +985,18 @@ ensure_wrapped(exit, Reason, Stacktrace) ->
     Wrapped = wrap(Error),
     Wrapped#{raw_stacktrace => capture_stacktrace(Stacktrace), erlang_class => exit};
 ensure_wrapped(throw, Reason, Stacktrace) ->
-    %% Unwrap future_rejected errors (thrown from beamtalk_future:await/*)
-    %% Future rejects with {future_rejected, ActualError} where ActualError may be:
-    %%   - #beamtalk_error{}           (old hand-written gen_servers via beamtalk_future:reject/2)
-    %%   - #{error := #beamtalk_error{}} (already-wrapped map, e.g. from compiled actors)
-    %%   - {error, #{error := #beamtalk_error{}}} (compiled actor safe_dispatch catches {error, Wrapped})
-    %% We need to unwrap it so the actual error can be caught properly
-    case Reason of
-        {future_rejected, #beamtalk_error{} = InnerError} ->
-            Wrapped = wrap(InnerError),
-            CaughtType = error;
-        {future_rejected, #{error := #beamtalk_error{}} = AlreadyWrapped} ->
-            Wrapped = AlreadyWrapped,
-            CaughtType = error;
-        {future_rejected, {error, #{error := #beamtalk_error{}} = AlreadyWrapped}} ->
-            Wrapped = AlreadyWrapped,
-            CaughtType = error;
-        _ ->
-            CaughtType = throw,
-            Error = #beamtalk_error{
-                kind = erlang_throw,
-                class = undefined,
-                selector = undefined,
-                message = beamtalk_primitive:string_from_binary(
-                    beamtalk_error:term_text(Reason)
-                ),
-                hint = undefined,
-                details = #{reason => Reason}
-            },
-            Wrapped = wrap(Error)
-    end,
-    %% A rejected future carries the callee's raise-site stack; keep it (BT-4837).
-    (keep_innermost_stacktrace(Wrapped, Stacktrace))#{erlang_class => CaughtType};
+    Error = #beamtalk_error{
+        kind = erlang_throw,
+        class = undefined,
+        selector = undefined,
+        message = beamtalk_primitive:string_from_binary(
+            beamtalk_error:term_text(Reason)
+        ),
+        hint = undefined,
+        details = #{reason => Reason}
+    },
+    Wrapped = wrap(Error),
+    Wrapped#{raw_stacktrace => capture_stacktrace(Stacktrace), erlang_class => throw};
 ensure_wrapped(_Type, Other, Stacktrace) ->
     Wrapped = wrap_with_stacktrace(Other, Stacktrace),
     Wrapped#{raw_stacktrace => capture_stacktrace(Stacktrace), erlang_class => error}.
