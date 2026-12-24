@@ -422,7 +422,7 @@ run({rename, OldName, NewName}) ->
     case {class_exists(OldName), class_exists(NewName)} of
         {false, _} -> {error, class_not_found};
         {true, true} -> {error, {already_registered, NewName}};
-        {true, false} -> rename_class(OldName, NewName)
+        {true, false} -> rename_checked(OldName, NewName)
     end;
 run({remove_class_method, Name, Selector}) ->
     case beamtalk_class_metadata:lookup_class_method_fun(Name, Selector) of
@@ -453,11 +453,19 @@ class_exists(Name) ->
 %%--------------------------------------------------------------------
 
 %% When a step fails there is no class, as before the request.
--spec create_class(facts()) -> {ok, class_name()}.
-create_class(#{name := Name, meta := Meta, uses := Uses} = Facts) ->
+-spec create_class(facts()) -> {ok, class_name()} | {error, #beamtalk_error{}}.
+create_class(Facts) ->
+    Given = beamtalk_class_facts:view(Facts),
+    View = with_current_superclass(Given),
+    case check_no_cycle(Given, View) of
+        ok -> create_class(Facts, View);
+        {error, _} = Refused -> Refused
+    end.
+
+-spec create_class(facts(), view()) -> {ok, class_name()}.
+create_class(#{name := Name, meta := Meta, uses := Uses} = Facts, View) ->
     {MethodXref, StateVarXref} = XrefInputs = maps:get(xref_inputs, Facts),
     try
-        View = with_current_superclass(beamtalk_class_facts:view(Facts)),
         ok = beamtalk_class_publish:publish_class(
             create,
             View,
@@ -530,6 +538,43 @@ with_current_superclass(#{superclass := Superclass} = View) ->
         not_found -> View
     end.
 
+%% BT-7131: every row's superclass passes here, so no chain of superclasses is ever a circle. In one,
+%% `init/1` of an actor calls that of its superclass without end, until the node is out of
+%% memory. The chain is followed by name, so it also ends at a class that is not there yet:
+%% `A` below a missing `B` keeps `B` from being defined below `A`.
+-spec check_no_cycle(view(), view()) -> ok | {error, #beamtalk_error{}}.
+check_no_cycle(#{superclass := none}, _View) ->
+    ok;
+check_no_cycle(#{superclass := Given}, #{name := Name, module := Module, superclass := Current}) ->
+    case beamtalk_class_registry:inherits_from(Current, Name) of
+        false ->
+            ok;
+        true ->
+            Error = superclass_cycle_error(Name, Given, Current),
+            %% For the loaders: inside `-on_load` the code server reports only that it failed.
+            Module =:= Name orelse beamtalk_class_registry:record_pending_load_error(Name, Error),
+            {error, Error}
+    end.
+
+-spec superclass_cycle_error(class_name(), class_name(), class_name()) -> #beamtalk_error{}.
+superclass_cycle_error(Name, Given, Current) ->
+    Error = beamtalk_error:with_message(
+        beamtalk_error:new(type_error, Name, 'superclass:'),
+        beamtalk_error:format_text(
+            "~tp can't be the superclass of ~tp: it is the class itself or below it. "
+            "Nothing was changed",
+            [Given, Name]
+        )
+    ),
+    case Given of
+        Current ->
+            Error;
+        _ ->
+            beamtalk_error:with_hint(
+                Error, beamtalk_error:format_text("~tp was renamed to ~tp", [Given, Current])
+            )
+    end.
+
 %%--------------------------------------------------------------------
 %% Redefinition and edits
 %%--------------------------------------------------------------------
@@ -541,9 +586,13 @@ update_class(#{name := Name, module := Module} = Facts) ->
         {error, _} = Refused ->
             Refused;
         ok ->
-            New = with_current_superclass(beamtalk_class_facts:view(Facts, Old)),
-            replace(Facts, Old, New),
-            {ok, maps:get(fields, New)}
+            Given = beamtalk_class_facts:view(Facts, Old),
+            New = with_current_superclass(Given),
+            maybe
+                ok ?= check_no_cycle(Given, New),
+                replace(Facts, Old, New),
+                {ok, maps:get(fields, New)}
+            end
     end.
 
 %% ADR 0082: a reload reconciles memory with the definition, and the definition wins: one
@@ -616,6 +665,16 @@ drop_class_method(Name, Selector) ->
 %%--------------------------------------------------------------------
 %% Rename
 %%--------------------------------------------------------------------
+
+%% A class below the renamed one can name a missing superclass `NewName`.
+-spec rename_checked(class_name(), class_name()) -> {ok, class_name()} | {error, term()}.
+rename_checked(OldName, NewName) ->
+    {ok, View} = beamtalk_class_facts:current_view(OldName),
+    Moved = moved_view(View, OldName, NewName),
+    case check_no_cycle(Moved, Moved) of
+        ok -> rename_class(OldName, NewName);
+        {error, _} = Refused -> Refused
+    end.
 
 -spec rename_class(class_name(), class_name()) -> {ok, class_name()}.
 rename_class(OldName, NewName) ->

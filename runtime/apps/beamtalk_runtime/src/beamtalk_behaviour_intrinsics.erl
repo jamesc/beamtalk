@@ -654,7 +654,7 @@ still absent after the chain) from "declared with a default" (falls back to
 """.
 -spec classAllFieldHasDefaultByName(atom()) -> #{atom() => boolean()}.
 classAllFieldHasDefaultByName(ClassName) ->
-    flattened_meta_map(ClassName, field_has_default, fun(_CN) -> #{} end).
+    flattened_meta_map(ClassName, field_has_default, fun builder_fields_have_defaults/1).
 
 -doc """
 Return the field name -> kind (`'eager'` | `'late'`) map declared in this
@@ -2107,6 +2107,11 @@ collect_meta_map(Key, Fallback) ->
             end,
         {cont, maps:merge(Own, Acc)}
     end.
+
+%% BT-7132: ClassBuilder takes each field with its default.
+-spec builder_fields_have_defaults(atom()) -> #{atom() => true}.
+builder_fields_have_defaults(ClassName) ->
+    maps:from_keys(row_fact(fields, ClassName), true).
 
 %% ClassBuilder has no `late` slots: a level with no meta reports every field eager.
 -spec eager_field_kinds(atom()) -> #{atom() => eager}.

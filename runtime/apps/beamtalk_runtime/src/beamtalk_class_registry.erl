@@ -609,9 +609,8 @@ Return sorted list of all subclass names recursively.
 Walks the hierarchy tree depth-first, collecting all transitive
 subclasses. Returns sorted atom list for deterministic output.
 
-Each class is visited once, so a superclass cycle in the metadata (nothing
-stops a reload from re-parenting a class under its own descendant)
-terminates instead of looping forever. That matters because the walk also
+Each class is visited once, so a superclass cycle in the metadata, which the registrar
+refuses to make (BT-7131), would end the walk and not loop. That matters because it also
 runs inside the registrar, from the reload-time stale-verdict warning
 (BT-4126).
 """.

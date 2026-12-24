@@ -55,7 +55,8 @@ each of them while `scan_actors/0` lists the pid once per class.
     one_per_pid/1,
     scan_class/1,
     scan_classes/1,
-    scan_marked_classes/1
+    scan_marked_classes/1,
+    is_running/1
 ]).
 
 -export_type([entry/0]).
@@ -140,6 +141,24 @@ scan_classes(Classes, Mode) ->
         Wanted,
         Mode
     ).
+
+-doc "Whether a live actor runs `Module`, the module of a class.".
+-spec is_running(module()) -> boolean().
+is_running(Module) ->
+    is_running(Module, erlang:processes_iterator()).
+
+is_running(Module, Iter0) ->
+    case erlang:processes_next(Iter0) of
+        none ->
+            false;
+        {Pid, Iter} ->
+            case erlang:process_info(Pid, ?INFO_ITEMS) of
+                [{_, Class}, _, {_, {Module, init, 1}}] when is_atom(Class), Class =/= undefined ->
+                    true;
+                _ ->
+                    is_running(Module, Iter)
+            end
+    end.
 
 -doc """
 The entries of one local pid, without a scan: `process_info/2` on the pid plus

@@ -501,14 +501,14 @@ publish(Name, Mode, Facts) ->
     %% Before the row can be seen: compiled code answers `isKindOf:` in line unless this is noted.
     ok = beamtalk_class_outside_object:note_publish(Name, maps:get(superclass, Facts)),
     ok = beamtalk_superclass_chain:note_publish(Name, maps:get(superclass, Facts)),
+    %% The same for a class that moves to another module: until the row lands, the note only makes
+    %% compiled code ask the runtime. A later load can't tell that it is missing.
+    ok = beamtalk_superclass_module:note_publish(Name, OldModule, maps:get(module, Facts)),
     publish_with(
         Name,
         Facts,
         fun(HasFuns) -> publish_row(Base, Facts, HasFuns) end,
         fun(Row) ->
-            ok = beamtalk_superclass_module:note_publish(
-                Name, OldModule, Row#class_metadata.module
-            ),
             sync_backing_module(Name, maps:get(backing_module, Facts)),
             sync_subclass_index(Name, OldSuperclass, Row#class_metadata.superclass)
         end
@@ -848,13 +848,14 @@ delete(Name) ->
     ok = beamtalk_class_exists_flag:clear(Name),
     %% The same for its chain, and its subclasses lose a superclass.
     ok = beamtalk_superclass_chain:clear(Name),
+    %% Also when a removal that was cut short is finished, and the row is gone already.
+    ok = beamtalk_superclass_module:note_gone(Name, removed),
     Existed =
         try
             ets:take(?TABLE, Name) =/= []
         catch
             error:badarg -> false
         end,
-    _ = Existed andalso beamtalk_superclass_module:note_gone(Name, removed),
     ok = drop_dependents(Name),
     ok = finish_removal(Name, OldSuperclass),
     ok = drop_xref_inputs(Name),

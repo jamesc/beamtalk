@@ -1704,12 +1704,13 @@ meta_fast_path_reflection_test_() ->
             ClassInfo = #{
                 name => ClassName,
                 module => test_class,
-                %% Superclass points back at itself — an artificial cycle.
-                superclass => ClassName,
+                superclass => none,
                 instance_methods => #{},
                 class_methods => #{}
             },
             Class = beamtalk_test_class:start(ClassName, ClassInfo),
+            %% Superclass points back at itself: no definition can make that (BT-7131).
+            ok = beamtalk_test_class_row:put_facts(ClassName, #{superclass => ClassName}),
             ClassObj = {?BT_CLASS_OBJECT_TAG, 'BTCycleSelf'},
             beamtalk_test_class:with_class(Class, fun() ->
                 %% Must terminate (depth guard) and return a bounded,

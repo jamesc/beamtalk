@@ -8065,8 +8065,13 @@ after a flush and after a restart. Two things made before the rename still go by
 
 - a value (an instance of a `Value` class) holds the name of its class: what it answers is not
   defined until there is a new `Counter`, and then it is one;
-- an actor goes on running, belongs to the renamed class and is removed and updated with it,
+- an actor goes on running, belongs to the renamed class and is removed and updated with it
+  (also when the class is loaded again, from any file),
   but a reference to it from before the rename answers the old name to `class`.
+
+**No class is its own superclass.** A definition or a rename that would put a class below itself
+is refused with an error, and nothing changes. This counts the old name of a renamed class: after
+`Counter renameTo: #Tally`, `Counter subclass: Tally` names `Tally` itself.
 
 **A class that its file no longer defines stays.** When you change `Counter` to `Tally` in
 `counter.bt` and load the file, `Tally` is new and `Counter` is still there, unchanged. The load
