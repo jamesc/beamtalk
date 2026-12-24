@@ -363,7 +363,7 @@ that shape itself (`spawn/1` and `handle_new_generic/2` raise `type_error`;
 A `BaseState` that is not a map means the class's own `new` answers a value
 with no fields to set (`Reference`), so `new:` raises `instantiation_error`.
 """.
--spec check_init_args(class_name(), atom(), map(), term(), [atom()]) -> term().
+-spec check_init_args(class_name(), atom(), term(), term(), [atom()]) -> term().
 check_init_args(Class, Selector, BaseState, InitArgs, ExtraAllowed) when
     is_map(BaseState), is_map(InitArgs)
 ->

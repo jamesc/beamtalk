@@ -25,6 +25,7 @@ use crate::ast::{
 };
 use crate::ast_walker::{for_each_child, later_cascade_sends, walk_expression, walk_module};
 use crate::semantic_analysis::ClassHierarchy;
+use crate::semantic_analysis::class_hierarchy::DeclaredType;
 use crate::semantic_analysis::string_utils::edit_distance;
 use crate::semantic_analysis::type_checker::well_known::WellKnownClass;
 use crate::source_analysis::{Diagnostic, DiagnosticCategory, MethodSide, Span};
@@ -294,7 +295,8 @@ const OBJECT_KIND_NEW_HINT: &str = "Object subclasses are not instantiable. For 
 /// Creates a diagnostic for using `new`/`new:` on an Object-kind class.
 ///
 /// A class with a `new` of its own (`Reference`) is instantiable, only not with
-/// `new:`, so the hint names the constructor it has.
+/// `new:`, so the hint names the constructor it has. Not for a `new` declared
+/// `-> Never` (`SystemAnnouncer`), which only raises.
 fn object_kind_new_error(
     class_name: &str,
     selector: &str,
@@ -303,7 +305,10 @@ fn object_kind_new_error(
 ) -> Diagnostic {
     let has_new = selector == "new:"
         && (hierarchy.has_own_class_method(class_name, "new")
-            || hierarchy.chain_has_user_new0(class_name));
+            || hierarchy.chain_has_user_new0(class_name))
+        && hierarchy
+            .find_class_method(class_name, "new")
+            .is_none_or(|m| m.return_type != Some(DeclaredType::simple("Never")));
     let hint = if has_new {
         format!("Use `{class_name} new` to make one; it takes no initial values")
     } else {

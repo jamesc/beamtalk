@@ -582,3 +582,19 @@ Value subclass: Caller
         Some("Use `Token new` to make one; it takes no initial values")
     );
 }
+
+#[test]
+fn test_new_with_args_does_not_name_a_new_that_only_raises() {
+    let errors = uninstantiable_new_errors(
+        "
+Object subclass: Closed
+  class new -> Never => self error: \"use current\"
+
+Value subclass: Caller
+  test => Closed new: #{}
+",
+    );
+    assert_eq!(errors.len(), 1, "{errors:?}");
+    let hint = errors[0].hint.as_deref().unwrap_or_default();
+    assert!(!hint.contains("Closed new"), "{hint}");
+}
