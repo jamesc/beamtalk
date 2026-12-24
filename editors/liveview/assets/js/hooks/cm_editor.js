@@ -37,7 +37,8 @@
 // the surrounding <form>'s KeyboardShortcuts hook and a keydown inside the editor
 // bubbles up to it, so the same chords work whether or not focus is in the editor.
 
-import { EditorState } from "@codemirror/state"
+import { closeCompletion } from "@codemirror/autocomplete"
+import { EditorState, Prec } from "@codemirror/state"
 import {
   EditorView,
   keymap,
@@ -49,7 +50,7 @@ import { defaultKeymap, history, historyKeymap, indentWithTab } from "@codemirro
 import { indentUnit } from "@codemirror/language"
 import { beamtalkHighlighting } from "./bt_highlight"
 import { inlineResultsField, addInlineResult } from "./inline_results"
-import { backendCompletion, completionQuery } from "./cm_autocomplete"
+import { backendCompletion, completionQuery, takeCompletion } from "./cm_autocomplete"
 import { backendHover, hoverQuery } from "./cm_hover"
 import { backendLint, lintQuery, refreshLint } from "./cm_lint"
 import { gotoDefinition, gotoQuery } from "./cm_goto"
@@ -136,11 +137,30 @@ export const CmEditor = {
       extensions.push(EditorView.contentAttributes.of({ "aria-label": this.el.dataset.label }))
     }
     if (this.inlineResults) extensions.push(inlineResultsField)
-    // The Workspace panel of /next (BT-7041): ⌘/Ctrl-Enter runs. Bound here and
-    // ahead of the default keymap, which would put a blank line in instead.
+    // The Workspace panel of /next: Enter and ⌘/Ctrl-Enter run, and the default
+    // keymap makes a new line on Shift-Enter. Ahead of the completion list's own
+    // Enter, which `takeCompletion` stands in for.
     if (this.el.dataset.run === "true") {
-      const run = () => (this.el.closest("form").requestSubmit(), true)
-      extensions.unshift(keymap.of([{ key: "Mod-Enter", run }]))
+      const run = (view) => {
+        const form = this.el.closest("form")
+        // A key held down would run the text again before the server has cleared it.
+        if (!form.classList.contains("phx-submit-loading")) form.requestSubmit()
+        closeCompletion(view)
+        return true
+      }
+      const enter = (view) => {
+        // A touch keyboard has no Shift-Enter: there Enter is the new line.
+        if (window.matchMedia("(pointer: coarse)").matches) return false
+        return takeCompletion(view) || run(view)
+      }
+      extensions.push(
+        Prec.highest(
+          keymap.of([
+            { key: "Enter", run: enter },
+            { key: "Mod-Enter", run },
+          ]),
+        ),
+      )
       // What is not run yet is still there after the page is loaded again.
       this.unsent = `unsent:${this.el.id}`
       this.field.value = readUnsent(this.unsent) || this.field.value

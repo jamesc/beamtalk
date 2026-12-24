@@ -36,8 +36,12 @@ runs:
         erlang-cache-infix: -otp${{ inputs.otp }}
         from-build: ${{ inputs.from-build }}
 
-    - name: Cache Dialyzer PLT
-      uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v5
+    # Restored here and saved below, not with the combined action: that one saves when the job
+    # ends and only if all of it passed, so in ci.yml's test-beam a red BEAM suite would
+    # throw away a PLT that Dialyzer has just built.
+    - name: Restore the Dialyzer PLT
+      id: plt
+      uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v5
       with:
         path: |
           runtime/_build/default/*_plt
@@ -55,6 +59,14 @@ runs:
     - name: Dialyzer type checking (Erlang runtime)
       shell: bash
       run: just dialyzer
+
+    - name: Save the Dialyzer PLT
+      if: steps.plt.outputs.cache-hit != 'true'
+      uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v5
+      with:
+        path: |
+          runtime/_build/default/*_plt
+        key: ${{ steps.plt.outputs.cache-primary-key }}
 
     - name: Dialyzer spec validation (generated -spec attributes)
       if: github.event_name != 'pull_request' && inputs.from-build != 'true'

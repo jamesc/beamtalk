@@ -85,7 +85,7 @@ of every node it started:
 examples/cluster/scripts/e2e.sh
 ```
 
-CI runs that script (`just test-cluster`) on a push to `main`, nightly, and on a PR that carries `ci:uat` (`full-env.yml`).
+CI runs that script (`just test-cluster`) on a push to `main` and nightly (`full-env.yml`), not on a PR.
 
 ### Single-node tests
 
