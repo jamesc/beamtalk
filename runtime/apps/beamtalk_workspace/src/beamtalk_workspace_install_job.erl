@@ -97,8 +97,9 @@ caller. A job started while the supervisor is restarting runs unsupervised.
 -define(IN_JOB_KEY, '$beamtalk_install_job').
 -define(CALLER_KEY, '$beamtalk_install_job_caller').
 -define(WRAPPER_KEY, '$beamtalk_install_job_wrapper').
-%% In a job that an outer edit waits for: the callers of the edits around it.
--define(OUTER_CALLERS_KEY, '$beamtalk_install_job_outer_callers').
+%% In a job that an outer edit waits for: the rows (`?COMMITS`) of the edits around it, as
+%% `{Caller, Job}`.
+-define(OUTER_ROWS_KEY, '$beamtalk_install_job_outer_rows').
 %% Set in a process that runs an edit's body itself, outside a job: a class
 %% process the edit executor has granted its slot, or the wrapper finishing a
 %% dead job's install.
@@ -128,7 +129,10 @@ caller. A job started while the supervisor is restarting runs unsupervised.
     %% The edit that waits for this one (`waiting_edit/0`).
     outer := outer_edit() | none
 }.
--type outer_edit() :: #{pid := pid(), callers := [pid()]}.
+-type outer_edit() :: #{pid := pid(), rows := [commit_row()]}.
+%% The row of one job in `?COMMITS`. The caller alone does not name it: once that job is over,
+%% the row under the caller is that of its next edit.
+-type commit_row() :: {Caller :: pid(), Job :: pid()}.
 
 %%% Public API
 
@@ -155,8 +159,8 @@ in_edit() ->
 -doc """
 The edit that waits for the calling process, or `none` (BT-6714). A constructor owner that runs
 a constructor for an edit is such a process, also through another class's constructor. `pid` is
-the process the edit executor knows that edit by, and `callers` are those whose interrupt
-cancels it (`interrupt/1`).
+the process the edit executor knows that edit by, and `rows` are those an interrupt of it
+cancels (`interrupt/1`).
 """.
 -spec waiting_edit() -> outer_edit() | none.
 waiting_edit() ->
@@ -164,25 +168,23 @@ waiting_edit() ->
 
 -spec waiting_edit(pid() | undefined) -> outer_edit() | none.
 waiting_edit(Pid) when is_pid(Pid), node(Pid) =:= node() ->
-    case {held(Pid, ?IN_JOB_KEY), held(Pid, ?EDIT_KEY)} of
-        {true, _} ->
-            Callers = [held(Pid, ?CALLER_KEY) | held(Pid, ?OUTER_CALLERS_KEY)],
-            #{pid => held(Pid, ?WRAPPER_KEY), callers => Callers};
-        {_, true} ->
-            #{pid => Pid, callers => []};
-        _ ->
-            waiting_edit(beamtalk_class_session:dispatch_caller_pid(Pid))
+    %% One read: the process can die at any time.
+    Keys = [?IN_JOB_KEY, ?EDIT_KEY, ?CALLER_KEY, ?WRAPPER_KEY, ?OUTER_ROWS_KEY],
+    case erlang:process_info(Pid, [{dictionary, Key} || Key <- Keys]) of
+        undefined ->
+            none;
+        Held ->
+            case [Value || {_, Value} <- Held] of
+                [true, _, Caller, Wrapper, OuterRows] ->
+                    #{pid => Wrapper, rows => [{Caller, Pid} | OuterRows]};
+                [_, true | _] ->
+                    #{pid => Pid, rows => []};
+                _ ->
+                    waiting_edit(beamtalk_class_session:dispatch_caller_pid(Pid))
+            end
     end;
 waiting_edit(_) ->
     none.
-
-%% What the process `Pid` has under `Key` in its dictionary.
--spec held(pid(), atom()) -> term().
-held(Pid, Key) ->
-    case erlang:process_info(Pid, {dictionary, Key}) of
-        {_, Value} -> Value;
-        undefined -> undefined
-    end.
 
 -doc "Mark the calling process as running an edit's body (see `in_edit/0`).".
 -spec mark_edit() -> ok.
@@ -212,19 +214,20 @@ claim_commit() ->
         true ->
             lists:foreach(
                 fun claim_commit/1,
-                lists:reverse([erlang:get(?CALLER_KEY) | erlang:get(?OUTER_CALLERS_KEY)])
+                lists:reverse([{erlang:get(?CALLER_KEY), self()} | erlang:get(?OUTER_ROWS_KEY)])
             )
     end.
 
--spec claim_commit(pid()) -> ok.
-claim_commit(Caller) ->
-    Spec = [{{Caller, '$2', pending}, [], [{{{const, Caller}, '$2', committed}}]}],
+%% Only the row of that job: its caller may have gone on to another edit.
+-spec claim_commit(commit_row()) -> ok.
+claim_commit({Caller, Job}) ->
+    Spec = [{{Caller, Job, pending}, [], [{{{const, Caller}, {const, Job}, committed}}]}],
     case ets:select_replace(?COMMITS, Spec) of
         1 ->
             ok;
         0 ->
             case ets:lookup(?COMMITS, Caller) of
-                [{Caller, _, cancelled}] -> erlang:error(install_interrupted);
+                [{Caller, Job, cancelled}] -> erlang:error(install_interrupted);
                 _ -> ok
             end
     end.
@@ -383,7 +386,7 @@ job_main(
     %% only if the caller is collecting.
     ok = beamtalk_refactor_support:begin_changelog_warnings(),
     erlang:put(?CALLER_KEY, Caller),
-    erlang:put(?OUTER_CALLERS_KEY, outer_callers(Outer)),
+    erlang:put(?OUTER_ROWS_KEY, outer_rows(Outer)),
     track(Caller),
     Result =
         case beamtalk_late_spawn:attempt(fun() -> start_watchdog(Deadline) end) of
@@ -523,9 +526,9 @@ new_job(Subject, Fun) ->
         outer => waiting_edit()
     }.
 
--spec outer_callers(outer_edit() | none) -> [pid()].
-outer_callers(#{callers := Callers}) -> Callers;
-outer_callers(none) -> [].
+-spec outer_rows(outer_edit() | none) -> [commit_row()].
+outer_rows(#{rows := Rows}) -> Rows;
+outer_rows(none) -> [].
 
 -doc """
 Start the unlinked wrapper that runs `Job` and recovers it if it dies. Its exit

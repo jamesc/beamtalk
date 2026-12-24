@@ -2195,9 +2195,8 @@ present_or_gone(ClassName, Gen, {ok, _} = Row) ->
     end.
 
 %% `held_fact/2` by name, for a caller that answers for a gone class itself: `[]` when there is no
-%% row (`compiled_includes_selector/2`, BT-6468). A class that is down raises the restart-limit
-%% error (BT-6490), deliberately: an edit of a selector of a down class must refuse, not
-%% see `[]`. The held class-object readers raise for a missing row too.
+%% row (`compiled_includes_selector/2`, BT-6468). The held class-object readers raise for a
+%% missing row.
 -spec named_fact_or_empty(instance_selectors | class_selectors, atom()) -> [atom()].
 named_fact_or_empty(Kind, ClassName) ->
     beamtalk_object_class_read:named_selectors(Kind, ClassName).

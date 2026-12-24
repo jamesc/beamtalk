@@ -77,7 +77,10 @@ class_info() ->
 %% Start `Name`, take it off the monitor and kill it: the class is down, its
 %% metadata row survives, and nobody will restart it but the code under test.
 crashed_class(Name) ->
-    {ok, Pid} = beamtalk_object_class:start(Name, class_info()),
+    crashed_class(Name, 'Object').
+
+crashed_class(Name, Superclass) ->
+    {ok, Pid} = beamtalk_object_class:start(Name, (class_info())#{superclass := Superclass}),
     ok = beamtalk_class_monitor:unwatch(Name),
     beamtalk_test_proc:kill_and_wait(Pid),
     ?assertEqual(undefined, beamtalk_class_registry:whereis_class(Name)),
@@ -105,14 +108,22 @@ recovery_test_() ->
             ?assertNotEqual(Old, Pid),
             ?assertEqual(Pid, beamtalk_class_registry:whereis_class(Name))
         end},
-        {"(a) resolve_class_object answers a live class object", fun() ->
-            Name = ?NAME('Resolve'),
-            _ = crashed_class(Name),
+        {"a class whose process cannot be restarted is still resolved by name", fun() ->
+            Parent = ?NAME('Parent'),
+            {ok, _} = beamtalk_class_builder:register(#{
+                className => Parent,
+                superclassRef => 'Object',
+                classMethods => #{new => fun(ClassSelf) -> {made_by_parent, ClassSelf} end}
+            }),
+            Name = spent_limit_class('Resolve', Parent),
+            Object = beamtalk_class_object:new(Name),
+            ?assertEqual(Object, beamtalk_class_registry:resolve_class_object(Name)),
+            ?assertEqual(?MOD, beamtalk_class_registry:backing_module(Name)),
+            %% `self new` in a class method runs the inherited constructor, not the built-in one.
             ?assertEqual(
-                beamtalk_class_object:new(Name),
-                beamtalk_class_registry:resolve_class_object(Name)
+                {ok, {made_by_parent, Object}}, beamtalk_class_dispatch:inherited_class_new(Name)
             ),
-            ?assert(is_process_alive(beamtalk_class_registry:whereis_class(Name)))
+            ?assertEqual(undefined, beamtalk_class_registry:whereis_class(Name))
         end},
         {"(c) reflection reaches the class and answers its facts", fun() ->
             Name = ?NAME('Reflect'),
@@ -224,11 +235,14 @@ mock_init_always_crashes() ->
 
 %% A crashed class whose restart limit (1 per 10 min) is spent by one failed restart.
 spent_limit_class(Suffix) ->
+    spent_limit_class(Suffix, 'Object').
+
+spent_limit_class(Suffix, Superclass) ->
     ok = application:set_env(
         beamtalk_runtime, class_restart_limit, #{max => 1, window_ms => 600000}
     ),
     Name = ?NAME(Suffix),
-    _ = crashed_class(Name),
+    _ = crashed_class(Name, Superclass),
     mock_init_always_crashes(),
     ?assertMatch({error, {init_crashed, _}}, beamtalk_class_registry:restart_class(Name)),
     ?assertMatch({error, {restart_limit, _, _, _}}, beamtalk_class_registry:recover_class(Name)),

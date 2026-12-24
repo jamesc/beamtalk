@@ -259,9 +259,8 @@ method_step(ClassName, Selector) ->
     end.
 
 -doc """
-`ClassName`'s immediate superclass, or `none` if there is no superclass or it is
-not registered. A superclass that is down is unavailable, not absent (BT-6490):
-it raises.
+`ClassName`'s immediate superclass, or `none` if there is no superclass or no
+class has its name.
 """.
 -spec available_superclass(atom()) -> atom() | none.
 available_superclass(ClassName) ->

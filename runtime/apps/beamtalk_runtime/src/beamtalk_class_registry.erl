@@ -530,11 +530,11 @@ Resolve a class name atom to a class object, or
 
 Promoted from `beamtalk_behaviour_intrinsics:atom_to_class_object/1`'s body
 (ADR 0126 Phase 0.5 finding (e), Amendment section — this module already owns
-both `whereis_class/1` and `class_object_tag/1`, the more DDD-appropriate
+both `class_exists/1` and `class_object_tag/1`, the more DDD-appropriate
 home than exporting an intrinsics-module internal). `atom_to_class_object/1`
 is now a thin wrapper over this, converting `undefined` to the Beamtalk `nil`
 sentinel it has always returned; this function stays in this module's own
-`undefined`-for-absent convention (matching `whereis_class/1`).
+`undefined`-for-absent convention.
 
 Also `beamtalk_wire:decode/1`'s resolve step for a `{'\$beamtalk_class_ref',
 ClassName}` (ADR 0126 §5.1/§5.5): a class object rewritten to a by-name
@@ -543,25 +543,20 @@ of the same name here, never a reference into the sending node.
 """.
 -spec resolve_class_object(class_name()) -> beamtalk_class_object:class_object() | undefined.
 resolve_class_object(ClassName) when is_atom(ClassName) ->
-    case ensure_class(ClassName) of
-        undefined ->
-            undefined;
-        _ClassPid ->
-            beamtalk_class_object:new(ClassName)
+    case class_exists(ClassName) of
+        true -> beamtalk_class_object:new(ClassName);
+        false -> undefined
     end.
 
 -doc """
 The backing Erlang module of a loaded class, or `undefined` when the class is
-unknown or its process is gone. Never raises. The one place that turns a class
-name into the module a `#beamtalk_object{}` for an actor needs.
+unknown. Never raises. The one place that turns a class name into the module a `#beamtalk_object{}` for an actor needs.
 """.
 -spec backing_module(class_name()) -> module() | undefined.
 backing_module(ClassName) ->
-    try ensure_class(ClassName) of
-        undefined -> undefined;
-        _Pid -> beamtalk_object_class_read:named_module(ClassName)
-    catch
-        _:_ -> undefined
+    case beamtalk_class_metadata:lookup_module(ClassName) of
+        {ok, Module} -> Module;
+        not_found -> undefined
     end.
 
 %% What a class process's registered name starts with, before the class name.

@@ -39,6 +39,7 @@ executor_test_() ->
         fun a_constructors_edit_is_recovered/1,
         fun a_constructors_killed_wrapper_is_answered_for_at_once/1,
         fun an_interrupt_of_the_outer_edit_reaches_the_constructors_edit/1,
+        fun a_constructors_edit_leaves_the_outer_callers_next_edit_alone/1,
         fun a_restarted_executor_starts_a_constructors_edit/1,
         fun a_class_process_takes_the_slot_and_refuses_its_own_class/1,
         fun a_class_process_excludes_other_edits_while_it_runs/1,
@@ -433,6 +434,37 @@ an_interrupt_of_the_outer_edit_reaches_the_constructors_edit(_) ->
             end
          || Order <- [interrupt_first, claim_first]
         ]
+    end.
+
+%% The outer edit is over (its wait for the constructor ran out) and its caller waits for a next
+%% edit. The constructor's edit does not claim that one, and is not cancelled with it.
+a_constructors_edit_leaves_the_outer_callers_next_edit_alone(_) ->
+    fun() ->
+        Test = self(),
+        Caller = spawn(fun() ->
+            submit(Test, blocker(Test, outer)),
+            submit(Test, marker(Test, next))
+        end),
+        OuterJob = await_started(outer),
+        Inner = submit_from_constructor(Test, OuterJob, fun() ->
+            Claim = blocker(Test, inner),
+            inner = Claim(),
+            ok = beamtalk_workspace_install_job:claim_commit(),
+            Again = blocker(Test, claimed),
+            claimed = Again(),
+            beamtalk_workspace_install_job:claim_commit()
+        end),
+        InnerJob = await_started(inner),
+        OuterJob ! release,
+        ?assertEqual({ok, outer}, await_result(Caller)),
+        ok = wait_queued(1),
+        InnerJob ! release,
+        InnerJob = await_started(claimed),
+        ?assertEqual(cancelled, beamtalk_workspace_install_job:interrupt(Caller)),
+        %% The next edit is cancelled now; a second claim is not its business either.
+        InnerJob ! release,
+        ?assertEqual({ok, ok}, await_result(Inner)),
+        _ = await_result(Caller)
     end.
 
 %% The new executor waits for the outer edit's job, which waits for the constructor.

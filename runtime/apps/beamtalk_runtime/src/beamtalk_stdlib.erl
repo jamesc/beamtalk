@@ -273,8 +273,6 @@ dispatch(allClasses, [], _Receiver) ->
     ];
 dispatch('classNamed:', [ClassName], _Receiver) when is_atom(ClassName) ->
     %% Look up a class by name, return wrapped class object or nil.
-    %% A class whose process crashed is restarted (BT-6250: one recovering
-    %% resolver, under the shared restart limit).
     case beamtalk_class_registry:class_exists(ClassName) of
         false -> nil;
         true -> beamtalk_class_object:new(ClassName)
