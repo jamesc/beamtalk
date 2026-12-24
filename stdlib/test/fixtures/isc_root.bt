@@ -1,0 +1,11 @@
+// Copyright 2026 James Casey
+// SPDX-License-Identifier: Apache-2.0
+
+// BT-6690: defines the class methods its subclasses inherit. See
+// inherited_static_call_test.bt.
+
+Object subclass: IscRoot
+
+  class answer -> Symbol => #root
+
+  class me => self

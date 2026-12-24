@@ -13,7 +13,8 @@ compiling it took several times the 512 MB an install job may use, so the reload
 was refused and the class kept its old code.
 
 The source is mostly comments: they cost what code does as embedded text, and
-nothing after that, so the test is quick.
+nothing after that. One load and one changed reload are enough: each is an
+install job of its own, with its own limit.
 """.
 
 -include_lib("eunit/include/eunit.hrl").
@@ -49,7 +50,8 @@ a_large_class_reloads() ->
         beamtalk_test_fs:base_dir(), ["large_reload_", beamtalk_test_unique:id(), ".bt"]
     ),
     try
-        lists:foreach(fun(Rev) -> reload(Path, Rev) end, lists:seq(1, 10))
+        reload(Path, 1),
+        reload(Path, 2)
     after
         file:delete(Path)
     end.

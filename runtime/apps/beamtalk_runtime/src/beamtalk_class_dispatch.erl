@@ -99,6 +99,12 @@ dispatch falls through to 'Class' instance methods via beamtalk_dispatch:lookup/
 ).
 %% The owner memo's key is the improper list `[ClassName | Selector]` (`class_method_owner/2`).
 -dialyzer({no_improper_lists, class_method_owner/2}).
+%% The selectors a supervisor class answers by starting a tree, never by its method body
+%% (`class_object_send/4`, `in_caller_owner/2`).
+-define(IS_SUPERVISOR_START(Selector),
+    (Selector =:= supervise orelse Selector =:= spawn orelse Selector =:= 'spawnWith:' orelse
+        Selector =:= 'spawnAs:' orelse Selector =:= 'spawnWith:as:')
+).
 %% ADR 0142 §2 (BT-4300): a class method the caller may run itself: the
 %% receiving class, its metaclass tag and module, the defining class and
 %% module, and the compiled function name (`class_method_owner/2`).
@@ -186,13 +192,7 @@ class_object_send(HeldName, 'liveName', [], _Timeout) ->
 %% ADR 0135 §1: `supervise` and the spawn family on a Supervisor or
 %% DynamicSupervisor class start the tree in the caller, through
 %% `beamtalk_supervisor:class_start/4`.
-class_object_send(ClassName, Selector, Args, Timeout) when
-    Selector =:= supervise;
-    Selector =:= spawn;
-    Selector =:= 'spawnWith:';
-    Selector =:= 'spawnAs:';
-    Selector =:= 'spawnWith:as:'
-->
+class_object_send(ClassName, Selector, Args, Timeout) when ?IS_SUPERVISOR_START(Selector) ->
     case supervisor_start_target(ClassName) of
         {ok, Module} ->
             beamtalk_supervisor:class_start(ClassName, Module, Selector, Args);
@@ -365,7 +365,8 @@ DefiningModule, FunName}` when all of these hold, else `decline` (take
 - `class_method_owner/2` (memoised) resolves the defining class: the
   selector is not process-bound (the generated list, ADR 0153 §5) and a class
   method answers it;
-- the runtime is ready (`beamtalk_class_shadow_flags:is_ready/0`).
+- the runtime is ready (`beamtalk_class_shadow_flags:is_ready/0`);
+- it is not the start of a supervisor, which `class_object_send/4` answers.
 
 An ADR 0084 runtime fun does not decline (ADR 0153 §5, BT-5161):
 `in_caller_or/6` applies it from the fun store, for the receiving class's
@@ -385,7 +386,17 @@ which installs a static call key only while this answer names the call
 site's own class, module and function and nothing shadows that function.
 """.
 -spec in_caller_owner(class_name(), selector()) -> owner() | decline.
+in_caller_owner(ClassName, Selector) when ?IS_SUPERVISOR_START(Selector) ->
+    %% The dynamic send starts a supervisor before it asks the memo (BT-6690).
+    case supervisor_start_target(ClassName) of
+        {ok, _Module} -> decline;
+        error -> in_caller_memo_owner(ClassName, Selector)
+    end;
 in_caller_owner(ClassName, Selector) ->
+    in_caller_memo_owner(ClassName, Selector).
+
+-spec in_caller_memo_owner(class_name(), selector()) -> owner() | decline.
+in_caller_memo_owner(ClassName, Selector) ->
     %% Readiness only, never the derived flag (BT-5267): this runs under a tag
     %% lock in `static_call_ref/4`, and must take no lock itself.
     case class_method_owner(ClassName, Selector) of

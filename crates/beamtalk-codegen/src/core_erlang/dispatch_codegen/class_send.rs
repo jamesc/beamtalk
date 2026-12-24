@@ -144,13 +144,12 @@ impl CoreErlangGenerator {
 
     /// Generates a class-level method call to a literal class receiver.
     ///
-    /// ADR 0142 §2 (BT-4301): when the class itself defines the selector and
-    /// may run it in the caller ([`Self::direct_call_eligible_module`], the
-    /// one `ClassHierarchy::is_direct_call_eligible` rule), the send compiles
-    /// to the guarded direct call of [`Self::guarded_class_direct_call_doc`].
-    /// Everything else, an inherited class method included, takes the dynamic
-    /// path ([`Self::class_send_call_doc`]), which itself runs a stateless
-    /// class method in the caller (BT-4300). A send that resolves to one of
+    /// ADR 0142 §2 (BT-4301): when the class defines or inherits (BT-6690) the
+    /// selector and may run it in the caller
+    /// ([`Self::direct_call_eligible_module`]), the send compiles to the guarded
+    /// direct call of [`Self::guarded_class_direct_call_doc`]. Everything else
+    /// takes the dynamic path ([`Self::class_send_call_doc`]), which itself runs
+    /// a class method in the caller (BT-4300). A send that resolves to one of
     /// `Exception`'s caller-safe signal primitives, own or inherited
     /// (`Error signal: m`), raises in the caller behind its own key instead
     /// ([`Self::guarded_caller_safe_raise_doc`], BT-4115, BT-4270).
@@ -221,8 +220,9 @@ impl CoreErlangGenerator {
     }
 
     /// ADR 0142 §2 (BT-4301, BT-4316): the guarded direct call of a static
-    /// send of `raw_selector`, which `class_name` itself defines, to the
-    /// literal class `class_name` compiled to `module_name`. `args_doc` must
+    /// send of `raw_selector` to the literal class `class_name`. `module_name`
+    /// is the module of the class that defines it: `class_name` or an ancestor
+    /// (BT-6690), whose method gets `class_name`'s reference. `args_doc` must
     /// be variables or literals: it is spliced into both arms.
     ///
     /// ```erlang
@@ -689,12 +689,30 @@ impl CoreErlangGenerator {
 
     /// Shared `direct_call_eligible` gate — returns the target module name
     /// when a send of `raw_selector` to the class reference `class_name`
-    /// compiles to the guarded direct call (ADR 0142 §2: the class defines the
-    /// method, not process-bound; name not shadowed).
+    /// compiles to the guarded direct call (ADR 0142 §2): the module of the
+    /// class itself when it defines the method, else of the ancestor it
+    /// inherits it from (BT-6690,
+    /// `ClassHierarchy::inherited_direct_call_definer`). Neither name may be
+    /// shadowed.
     /// Used by every class-reference direct-call gate check
     /// (`generate_repl_bound_class_send`, `generate_class_method_call`)
     /// instead of each repeating the same lookup.
     fn direct_call_eligible_module(&self, class_name: &str, raw_selector: &str) -> Option<String> {
+        self.defined_direct_call_module(class_name, raw_selector)
+            .or_else(|| {
+                if self.is_shadowed_class(class_name) {
+                    return None;
+                }
+                let definer = self
+                    .pattern_class_hierarchy()?
+                    .inherited_direct_call_definer(class_name, raw_selector)?;
+                self.defined_direct_call_module(definer, raw_selector)
+            })
+    }
+
+    /// The module of `class_name` when it defines `raw_selector` itself and a
+    /// static send may call it directly.
+    fn defined_direct_call_module(&self, class_name: &str, raw_selector: &str) -> Option<String> {
         self.class_reference_direct_call_info(class_name)
             .and_then(|info| {
                 info.selectors

@@ -1,0 +1,41 @@
+// Copyright 2026 James Casey
+// SPDX-License-Identifier: Apache-2.0
+
+// BT-6690: a send of an inherited class method to a class literal calls the
+// defining class's compiled method directly, behind the receiving class's
+// static call key (see guarded_static_call_test.bt for a method the class
+// defines). Each test warms the key, then gives a class a runtime method and
+// takes it away again. Reloads need a workspace: see
+// tests/repl-protocol/cases/inherited_static_call_key.btscript.
+//
+// Fixtures: fixtures/isc_root.bt, fixtures/isc_mid.bt, fixtures/isc_leaf.bt.
+
+TestCase subclass: InheritedStaticCallTest
+
+  // The fixtures are shared and one class at a time is changed.
+  class serial -> Boolean => true
+
+  // The class held as a Dynamic value: sends to it compile to `class_send`.
+  leaf -> Dynamic => Beamtalk classNamed: #IscLeaf
+
+  checkRuntimeMethodOn: name :: Symbol =>
+    self assert: IscLeaf answer equals: #root
+    RuntimeFunShadow install: name selector: #answer fun: [:classSelf | name]
+    [
+      self assert: IscLeaf answer equals: name
+      self assert: self leaf answer equals: name
+    ] ensure: [(Beamtalk classNamed: name) class removeSelector: #answer]
+    self assert: IscLeaf answer equals: #root
+    self assert: self leaf answer equals: #root
+
+  // The inherited method runs with the receiving class as `self`.
+  testCalleeGetsTheReceivingClass =>
+    self assert: IscLeaf me equals: IscLeaf
+    self assert: IscMid me equals: IscMid
+    self assert: IscRoot me equals: IscRoot
+
+  testRuntimeMethodOfTheDefiner => self checkRuntimeMethodOn: #IscRoot
+
+  testRuntimeMethodOfAClassBetween => self checkRuntimeMethodOn: #IscMid
+
+  testRuntimeMethodOfTheReceiver => self checkRuntimeMethodOn: #IscLeaf
