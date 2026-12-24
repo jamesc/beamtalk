@@ -35,8 +35,7 @@ fn ffi_arg_runtime_guard(args: &[(String, ArgPass)], stock: bool) -> Document<'s
             let kinds = match pass {
                 ArgPass::Proved(kinds) => *kinds,
                 ArgPass::Untyped if stock && spike() == Spike::Proposal => {
-                    let is_tuple =
-                        form::call("erlang", "is_tuple", [leaf::var(name.clone())]);
+                    let is_tuple = form::call("erlang", "is_tuple", [leaf::var(name.clone())]);
                     return form::call("erlang", "not", [is_tuple]);
                 }
                 ArgPass::Untyped => return Document::Str("'true'"),
@@ -129,7 +128,10 @@ fn spike_shape(
         .iter()
         .all(|t| t.as_ref().is_some_and(ffi_arg_passes_unchanged));
     if std::env::var_os("BT4986_LOG").is_some() {
-        eprintln!("BT4986 {what} result_proved={} args_proved={args_ok}", proof.is_some());
+        eprintln!(
+            "BT4986 {what} result_proved={} args_proved={args_ok}",
+            proof.is_some()
+        );
     }
     let shape = proof.map(|inline| {
         if inline {
@@ -158,7 +160,13 @@ fn unwrap_string_doc(arg: Document<'static>, b: String, o: String) -> Document<'
         arg,
         [
             form::clause(
-                [docvec!["{", leaf::atom("beamtalk_string"), ", ", leaf::var(b.clone()), "}"]],
+                [docvec![
+                    "{",
+                    leaf::atom("beamtalk_string"),
+                    ", ",
+                    leaf::var(b.clone()),
+                    "}"
+                ]],
                 None,
                 leaf::var(b),
                 Layout::Flat,
@@ -472,13 +480,7 @@ impl CoreErlangGenerator {
         }
         Ok(Some(docvec![
             Document::Vec(bindings),
-            self.guarded_direct_ffi_doc(
-                module_name,
-                function_name,
-                &arg_names,
-                None,
-                shape
-            ),
+            self.guarded_direct_ffi_doc(module_name, function_name, &arg_names, None, shape),
         ]))
     }
 
@@ -567,7 +569,9 @@ impl CoreErlangGenerator {
             context_doc.as_ref(),
             shape,
         );
-        if args.is_empty() || (spike() == Spike::All && args.iter().any(|a| a.1 == ArgPass::Untyped)) {
+        if args.is_empty()
+            || (spike() == Spike::All && args.iter().any(|a| a.1 == ArgPass::Untyped))
+        {
             return direct;
         }
         // Static types are not enforced at run time: check each argument with
@@ -620,7 +624,7 @@ impl CoreErlangGenerator {
     /// the remote call, and on any exception the hand-off to
     /// `beamtalk_erlang_proxy:ffi_call_raised/8` (`/9` with a delegate's
     /// context) with the built stacktrace and the call site's frame.
-    #[allow(clippy::too_many_arguments)] // the call's atoms and arguments plus its optional shapes
+    #[allow(clippy::too_many_arguments, clippy::too_many_lines)] // the atoms, arguments and shapes (BT-4986 spike)
     fn ffi_try_direct_doc(
         &mut self,
         module_atom: &Document<'static>,
