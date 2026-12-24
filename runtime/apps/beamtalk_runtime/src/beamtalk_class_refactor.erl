@@ -790,8 +790,8 @@ reason_text(Reason) ->
     {map() | undefined, [map()]}.
 discover_rename_sites(OldName, OldNameBin, NewNameBin, Classification) ->
     DefinitionSite = definition_rewrite_site(OldNameBin, NewNameBin, Classification),
-    ok = refuse_compiled_without_definition(OldName, DefinitionSite),
     ReferenceSites = use_sites('renameTo:', OldNameBin, NewNameBin),
+    ok = refuse_compiled_without_definition(OldName, DefinitionSite),
     %% Last: a source that does not parse is refused above, naming the method.
     ok = refuse_uses_outside_classes('renameTo:', OldNameBin),
     {DefinitionSite, ReferenceSites}.

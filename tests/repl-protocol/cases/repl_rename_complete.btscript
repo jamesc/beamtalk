@@ -33,15 +33,6 @@ WholeUser tag
 WholeSub tag
 // => #WholeB
 
-WholeB class >> more => WholeB name
-// => _
-
-WholeB more
-// => #WholeB
-
-WholeB class removeSelector: #more
-// => _
-
 _rename := (Workspace changes select: [:e | (e className =:= #WholeB) and: [e kind =:= #'rename-class']]) last
 // => _
 
@@ -56,6 +47,13 @@ WholeUser tag
 
 WholeSub superclass
 // => WholeA
+
+// It has a source, so a method can still be added.
+WholeA class >> more => WholeA name
+// => _
+
+WholeA more
+// => #WholeA
 
 // === Redefined with ClassBuilder: the redefinition is what is renamed ===
 
