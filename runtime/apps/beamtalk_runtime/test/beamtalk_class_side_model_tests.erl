@@ -36,8 +36,8 @@ send only has to end as a send can end: with an answer of some method of the poo
 understood. The check at the end of the case, when nothing runs, finds a key that a race left.
 
 The classes are modules that register from `-on_load`, as compiled classes do, with the call
-sites of `class_reference.rs` and `class_send.rs` written out here. `site/3` and `kind_site/2`
-have to follow the compiler.
+sites of `class_reference.rs` and `class_send.rs` written out here. `compile_variant/3`,
+`site/3` and `kind_site/2` have to follow the compiler.
 
 `beamtalk_class_registry_model_tests` is the model of the registry itself: rows, held class
 objects, constructors, a killed registrar. Not modelled here either: `new` (the key

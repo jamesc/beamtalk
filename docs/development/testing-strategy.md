@@ -1001,8 +1001,9 @@ loads, reloads, builds, renames and removes three related classes in any order, 
 class-side funs, and requires that no shortcut gives another answer than a walk over the class rows.
 Its call sites are written out in Erlang, so a change to the guard that `class_send.rs`,
 `class_reference.rs` or `intrinsics/object.rs` emits needs the same change in `site/3`,
-`compile_variant/3` or `kind_site/2`. The emitted guards are pinned by the codegen tests
-`tests/shadowed_class_direct_calls.rs` and `tests/dispatch.rs`, so such a change fails there first.
+`compile_variant/3` or `kind_site/2`. Tests of the generated code pin those guards
+(`crates/beamtalk-codegen/src/core_erlang/tests/`: `dispatch.rs`, `constant_class_methods.rs`, `residual_dynamic_sends.rs`),
+so such a change fails there first.
 
 **The serialization points.** The runtime is atomic in three places only: the class registrar's
 mailbox (a `gen_server` handles one call at a time), one `ets:insert/2` of a row and atomic name
