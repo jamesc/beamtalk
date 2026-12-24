@@ -135,6 +135,10 @@ A condition kept in a variable does not see what the loop body assigns. Write it
 - "type alias `My_type` maps to the same Erlang type name …": rename one of the two aliases.
 - "body returns Number" for `3 + n`: the type of arithmetic now comes from both operands. Declare `n :: Integer`, or the result `-> Number`.
 
+### "expected end of statement, found …"
+
+A method body has something left on a line after a complete statement, such as `a => 1 2`. In the last method of a class this was accepted before, and what was left over was not part of the method. Remove what is left over, or put `.` or a new line between two statements.
+
 ### "This project needs a newer Beamtalk than the one running"
 
 `min-beamtalk` in a `beamtalk.toml` is now checked, for dependencies too. The message names the package that asks for it. Update Beamtalk, or use an older version of that package.
