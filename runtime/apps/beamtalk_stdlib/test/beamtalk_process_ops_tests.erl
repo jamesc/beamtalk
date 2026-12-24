@@ -95,7 +95,10 @@ registration_is_established_on_return_test_() ->
             end
         end}
     ],
-    [{Name, fun() -> ?assertEqual([], wrong_reasons(Register, 200)) end} || {Name, Register} <- Ways].
+    [
+        {Name, fun() -> ?assertEqual([], wrong_reasons(Register, 200)) end}
+     || {Name, Register} <- Ways
+    ].
 
 down_of(Ref) ->
     fun() ->
@@ -106,7 +109,10 @@ down_of(Ref) ->
 
 wrong_reasons(Register, Runs) ->
     Killer = spawn_link(fun killer/0),
-    Wrong = [Why || _ <- lists:seq(1, Runs), Why <- [exit_reason(Register, Killer)], Why =/= killed],
+    Wrong = [
+        Why
+     || _ <- lists:seq(1, Runs), Why <- [exit_reason(Register, Killer)], Why =/= killed
+    ],
     unlink(Killer),
     exit(Killer, kill),
     Wrong.
