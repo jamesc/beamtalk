@@ -458,9 +458,13 @@ fn test_class_method_call_generation() {
     // Test 3: ClassReference spawn in REPL uses generate_actor_spawn with registry
     let code3 = repl_expression_code("InitCounter spawn", "repl_eval3");
 
-    // Spawn on ClassReference calls Module:spawn() directly; the REPL no
+    // Spawn on ClassReference calls Module:spawn() directly, while the class
+    // is in that module; the REPL no
     // longer registers the pid anywhere (ADR 0150, BT-4951).
-    assert_has(&code3, "call 'bt@init_counter':'spawn'()");
+    assert_has(
+        &code3,
+        "<'bt@init_counter'> when 'true' -> 'bt@init_counter' <_>",
+    );
     assert_lacks(&code3, "register_spawned");
 }
 
@@ -624,8 +628,8 @@ fn test_repl_expression_spawn_uses_class_module_index() {
     let code = generate_repl_expressions_with_index(&expressions, "repl_test_mod", index)
         .expect("codegen should work");
 
-    assert_has(&code, "'bt@getting_started@counter':'spawn'");
-    assert_lacks(&code, "'bt@counter':'spawn'");
+    assert_has(&code, "<'bt@getting_started@counter'> when 'true' ->");
+    assert_lacks(&code, "'bt@counter'");
 }
 
 // ---- extracted from crates/beamtalk-core/src/codegen/core_erlang/tests/dispatch.rs:2487-2507 ----
@@ -644,7 +648,7 @@ fn test_repl_expression_spawn_without_index_uses_heuristic() {
     let code =
         generate_repl_expressions(&expressions, "repl_test_mod").expect("codegen should work");
 
-    assert_has(&code, "'bt@counter':'spawn'");
+    assert_has(&code, "<'bt@counter'> when 'true' ->");
 }
 
 // ---- extracted from crates/beamtalk-core/src/codegen/core_erlang/tests/dispatch.rs:2508-2538 ----
@@ -669,8 +673,8 @@ fn test_repl_expression_spawn_with_args_uses_class_module_index() {
     let code = generate_repl_expressions_with_index(&expressions, "repl_test_mod", index)
         .expect("codegen should work");
 
-    assert_has(&code, "'bt@getting_started@counter':'spawn'");
-    assert_lacks(&code, "'bt@counter':'spawn'");
+    assert_has(&code, "<'bt@getting_started@counter'> when 'true' ->");
+    assert_lacks(&code, "'bt@counter'");
 }
 
 // ---- extracted from crates/beamtalk-core/src/codegen/core_erlang/tests/dispatch.rs:3124-3164 ----

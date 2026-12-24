@@ -1042,31 +1042,30 @@ impl CoreErlangGenerator {
         arg_vars: &[String],
         args_list_doc: &Document<'static>,
     ) -> Document<'static> {
-        match self.own_dispatch_arm(&tagged.class_name, selector_atom, arg_vars.len()) {
-            Some(arm) => Self::own_arm_call_doc(selector_atom, arm, receiver_var, arg_vars),
-            None => {
-                let direct = Self::dispatch3_call_doc(
-                    tagged.module_name.clone(),
-                    selector_atom,
-                    args_list_doc,
-                    receiver_var,
-                );
-                if !self.is_guarded_class_module(&tagged.class_name, &tagged.module_name) {
-                    return direct;
-                }
-                unless_class_moved(
-                    &tagged.class_name,
-                    &tagged.module_name,
-                    direct,
-                    runtime_send_doc(
-                        leaf::var(receiver_var.to_string()),
-                        leaf::atom(selector_atom.to_string()),
-                        docvec!["[", args_list_doc.clone(), "]"],
-                        None,
-                    ),
-                )
-            }
+        if let Some(arm) = self.own_dispatch_arm(&tagged.class_name, selector_atom, arg_vars.len())
+        {
+            return Self::own_arm_call_doc(selector_atom, arm, receiver_var, arg_vars);
         }
+        let direct = Self::dispatch3_call_doc(
+            tagged.module_name.clone(),
+            selector_atom,
+            args_list_doc,
+            receiver_var,
+        );
+        if !self.is_guarded_class_module(&tagged.class_name, &tagged.module_name) {
+            return direct;
+        }
+        unless_class_moved(
+            &tagged.class_name,
+            &tagged.module_name,
+            direct,
+            runtime_send_doc(
+                leaf::var(receiver_var.to_string()),
+                leaf::atom(selector_atom.to_string()),
+                docvec!["[", args_list_doc.clone(), "]"],
+                None,
+            ),
+        )
     }
 
     /// `call 'Module':'dispatch'('sel', [Args], Recv)` — the remote
