@@ -79,7 +79,8 @@ helpers called by that generated code: `wrap/1` and `matches_class/2`.
     classify_kind/1,
     contains_calling_self/1,
     is_exception_class/1,
-    start_cause/1
+    start_cause/1,
+    bs_fail_value/1
 ]).
 -ifdef(TEST).
 -export([bs_fail_hide/2]).
@@ -710,7 +711,8 @@ strip_unknown_segment(General, Type) ->
         Rest -> [io_lib:format("'~ts' segment: ", [Type]), Rest]
     end.
 
-%% Render a failing segment's value for the message, bounded so a large
+%% Render a value for an error message (a failing segment's value, the text a
+%% `String` conversion cannot read), bounded so a large
 %% binary or collection cannot flood it. A scalar — an integer, float, atom
 %% (Symbol, `nil`, `true`, `false`), a String, or a bitstring capped to
 %% ?BS_FAIL_VALUE_BYTES bytes — renders as its Beamtalk `printString`, whose
@@ -728,6 +730,7 @@ strip_unknown_segment(General, Type) ->
 -define(BS_FAIL_VALUE_BYTES, 32).
 -define(BS_FAIL_VALUE_CHARS, 80).
 -define(BS_FAIL_VALUE_DEPTH, 20).
+-doc "The text of a value for an error message, cut to a bounded length.".
 -spec bs_fail_value(term()) -> unicode:chardata().
 bs_fail_value(Value) when is_bitstring(Value), byte_size(Value) > ?BS_FAIL_VALUE_BYTES ->
     <<Prefix:?BS_FAIL_VALUE_BYTES/binary, _/bitstring>> = Value,

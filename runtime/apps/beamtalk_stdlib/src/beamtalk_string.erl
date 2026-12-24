@@ -28,6 +28,10 @@ the same way.
 """.
 -type t() :: {beamtalk_string, binary()}.
 -define(NOT_STRING_HINT, <<"Expected a String">>).
+-define(INTEGER_HINT, <<"Expected decimal digits, optionally with a sign before them">>).
+-define(FLOAT_HINT,
+    <<"Expected decimal digits, optionally with a sign, a fraction and an exponent">>
+).
 
 -export_type([t/0]).
 -export([
@@ -65,7 +69,7 @@ the same way.
     from_code_points/1,
     from_iolist/1
 ]).
--export([parse_integer/2]).
+-export([parse_integer/2, as_integer/1, as_integer/2, as_float/1]).
 -ifdef(TEST).
 -export([byte_per_grapheme/1]).
 -endif.
@@ -601,25 +605,141 @@ bad digits answer `Result error:` with a `parse_error` carrying a hint
 parse_integer({beamtalk_string, Bin}, Base) when is_binary(Bin) ->
     parse_integer(Bin, Base);
 parse_integer(Bin, Base) when is_binary(Bin), is_integer(Base) ->
-    case Base >= 2 andalso Base =< 36 of
-        false ->
-            Error0 = beamtalk_error:new(
-                invalid_argument, 'Integer', 'parse:radix:', <<"Radix must be between 2 and 36">>
-            ),
-            beamtalk_error:raise(beamtalk_error:with_details(Error0, #{got => Base}));
-        true when byte_size(Bin) =:= 0 ->
+    check_radix(Base, 'Integer', 'parse:radix:'),
+    case read_integer(Bin, Base) of
+        {ok, _} = Ok ->
+            beamtalk_result:from_tagged_tuple(Ok);
+        error when Bin =:= <<>> ->
             parse_radix_error(<<"empty integer">>);
-        true ->
-            try binary_to_integer(Bin, Base) of
-                Int ->
-                    beamtalk_result:from_tagged_tuple({ok, Int})
+        error ->
+            parse_radix_error(<<"not a base-", (integer_to_binary(Base))/binary, " integer">>)
+    end.
+
+-doc "Raise an `invalid_argument` error for `Class>>Selector` unless `Base` is 2 to 36.".
+-spec check_radix(integer(), atom(), atom()) -> ok.
+check_radix(Base, _Class, _Selector) when Base >= 2, Base =< 36 ->
+    ok;
+check_radix(Base, Class, Selector) ->
+    Error0 = beamtalk_error:new(
+        invalid_argument, Class, Selector, <<"Radix must be between 2 and 36">>
+    ),
+    beamtalk_error:raise(beamtalk_error:with_details(Error0, #{got => Base})).
+
+-spec read_integer(binary(), 2..36) -> {ok, integer()} | error.
+read_integer(Bin, Base) ->
+    try
+        {ok, binary_to_integer(Bin, Base)}
+    catch
+        error:badarg -> error
+    end.
+
+-doc "`String>>asInteger`: raises a `parse_error` that names the text when it is no integer.".
+-spec as_integer(t()) -> integer().
+as_integer(Self) ->
+    Text = beamtalk_primitive:string_to_binary(Self),
+    case read_integer(Text, 10) of
+        {ok, Int} -> Int;
+        error -> raise_unreadable(Self, asInteger, "an Integer", ?INTEGER_HINT)
+    end.
+
+-doc """
+`String>>asIntegerRadix:`: raises like `as_integer/1`, and an `invalid_argument`
+error for a radix outside 2 to 36.
+""".
+-spec as_integer(t(), integer()) -> integer().
+as_integer(Self, Base) ->
+    Selector = 'asIntegerRadix:',
+    check_radix(Base, 'String', Selector),
+    case read_integer(beamtalk_primitive:string_to_binary(Self), Base) of
+        {ok, Int} ->
+            Int;
+        error ->
+            What = ["a base-", integer_to_binary(Base), " Integer"],
+            Hint = <<"Expected digits of that base, optionally with a sign before them">>,
+            raise_unreadable(Self, Selector, What, Hint)
+    end.
+
+-doc """
+`String>>asFloat`: digits with an optional sign, fraction and exponent, so the
+text of an integer (`123`) and `1e3` are read too. Any other text, and a number
+no Float can hold, raises a `parse_error` that names the text.
+""".
+-spec as_float(t()) -> float().
+as_float(Self) ->
+    case float_text(beamtalk_primitive:string_to_binary(Self)) of
+        {ok, Text} ->
+            try
+                binary_to_float(Text)
             catch
                 error:badarg ->
-                    parse_radix_error(
-                        <<"not a base-", (integer_to_binary(Base))/binary, " integer">>
+                    raise_unreadable(
+                        Self, asFloat, "a Float", <<"The number is outside the range of a Float">>
                     )
-            end
+            end;
+        error ->
+            raise_unreadable(Self, asFloat, "a Float", ?FLOAT_HINT)
     end.
+
+%% The text of a number in the form `binary_to_float/1` reads, which needs a
+%% fraction; `error` when `Text` is no number. The syntax is checked here
+%% because `binary_to_float/1` also accepts `1,5` and ignores what follows a NUL.
+-spec float_text(binary()) -> {ok, binary()} | error.
+float_text(Text) ->
+    WholeStart = skip_sign(Text, 0),
+    WholeEnd = skip_digits(Text, WholeStart),
+    {HasFraction, FractionEnd} =
+        case Text of
+            <<_:WholeEnd/binary, $., _/binary>> -> {true, skip_digits(Text, WholeEnd + 1)};
+            _ -> {false, WholeEnd}
+        end,
+    {HasExponent, ExponentStart} =
+        case Text of
+            <<_:FractionEnd/binary, E, _/binary>> when E =:= $e; E =:= $E ->
+                {true, skip_sign(Text, FractionEnd + 1)};
+            _ ->
+                {false, FractionEnd}
+        end,
+    End = skip_digits(Text, ExponentStart),
+    IsNumber =
+        WholeEnd > WholeStart andalso
+            (not HasFraction orelse FractionEnd > WholeEnd + 1) andalso
+            (not HasExponent orelse End > ExponentStart) andalso
+            End =:= byte_size(Text),
+    case IsNumber of
+        false ->
+            error;
+        true when HasFraction ->
+            {ok, Text};
+        true ->
+            <<Whole:WholeEnd/binary, Exponent/binary>> = Text,
+            {ok, <<Whole/binary, ".0", Exponent/binary>>}
+    end.
+
+%% The position after a sign at `Pos`, or `Pos` when there is none.
+-spec skip_sign(binary(), non_neg_integer()) -> non_neg_integer().
+skip_sign(Text, Pos) ->
+    case Text of
+        <<_:Pos/binary, C, _/binary>> when C =:= $+; C =:= $- -> Pos + 1;
+        _ -> Pos
+    end.
+
+%% The position after the decimal digits that start at `Pos`.
+-spec skip_digits(binary(), non_neg_integer()) -> non_neg_integer().
+skip_digits(Text, Pos) ->
+    case Text of
+        <<_:Pos/binary, C, _/binary>> when C >= $0, C =< $9 -> skip_digits(Text, Pos + 1);
+        _ -> Pos
+    end.
+
+-doc "Raise the `parse_error` of a `String` conversion whose text is not `What`.".
+-spec raise_unreadable(t(), atom(), iodata(), binary()) -> no_return().
+raise_unreadable(Self, Selector, What, Hint) ->
+    Error = beamtalk_error:new(parse_error, 'String', Selector, Hint),
+    beamtalk_error:raise(
+        beamtalk_error:with_message_fmt(
+            Error, "Cannot read ~ts as ~ts", [beamtalk_exception_handler:bs_fail_value(Self), What]
+        )
+    ).
 
 -doc "Wrap `Hint` in the `parse_error` `Result error:` `parse:radix:` answers.".
 -spec parse_radix_error(binary()) -> beamtalk_result:t().

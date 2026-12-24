@@ -1336,6 +1336,9 @@ pub(super) struct Parser {
     /// A `]` ends the innermost one, so an expression that is missing before it
     /// must not take it for itself (BT-7098).
     pub(super) open_bracket_groups: usize,
+    /// The index of the token that starts the map key being parsed. `Integer =>`
+    /// there is an entry of the map, not the header of the next method.
+    pub(super) map_key_at: Option<usize>,
     /// Whether the parser is currently inside a method body.
     pub(super) in_method_body: bool,
     /// The selector of the method whose body is currently being parsed.
@@ -1514,6 +1517,7 @@ impl Parser {
             diagnostics: Vec::new(),
             operand_at: None,
             open_bracket_groups: 0,
+            map_key_at: None,
             in_method_body: false,
             current_method_selector: None,
             in_class_body: false,

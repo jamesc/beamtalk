@@ -141,6 +141,7 @@ pub(crate) fn compile_native_sources(
     // silent runtime failures.
     if let Some(pkg) = pkg_manifest {
         validate_native_class_references(&build_env.project_root, &pkg.name, class_module_index)?;
+        warn_about_old_class_tuples(&build_env.project_root)?;
     }
 
     Ok(native_result)
@@ -163,6 +164,7 @@ pub(crate) fn compile_own_native_for_check(
     let result = (|| -> Result<()> {
         if build_env.pkg_manifest().is_some() {
             generate_class_header(&build_env.layout.native_include_dir(), class_module_index)?;
+            warn_about_old_class_tuples(&build_env.project_root)?;
         }
         compile_native_erlang_with_deps(
             &build_env.project_root,
@@ -328,6 +330,30 @@ pub(crate) fn validate_native_class_references(
         }
     }
 
+    Ok(())
+}
+
+/// Warn about class tuples of Beamtalk 0.9 in the package's `native/*.erl`: they
+/// still compile, but match no class any more (BT-7096).
+fn warn_about_old_class_tuples(project_root: &Utf8Path) -> Result<()> {
+    let native_dir = project_root.join("native");
+    if !native_dir.is_dir() {
+        return Ok(());
+    }
+    for erl_file in beamtalk_cli::path_util::erl_files_in(&native_dir)? {
+        let Ok(source) = fs::read_to_string(&erl_file) else {
+            continue;
+        };
+        for found in beamtalk_package::erlang_lint::old_class_tuples(&erl_file, &source) {
+            errln!(
+                "warning: {}:{}:{}: {}",
+                found.file,
+                found.line,
+                found.column,
+                found.message
+            );
+        }
+    }
     Ok(())
 }
 

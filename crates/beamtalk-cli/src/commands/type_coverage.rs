@@ -16,7 +16,7 @@ use crate::commands::build::collect_source_files_from_dir;
 use beamtalk_cli::env::Env;
 use beamtalk_core::semantic_analysis::CoverageReport;
 use beamtalk_language_service::{ByteOffset, Position};
-use beamtalk_package::lint_pipeline::{self, DependencyMetadata};
+use beamtalk_package::lint_pipeline::{self, DependencyMetadata, PackageTargets};
 use beamtalk_process::outln;
 use beamtalk_project::package;
 use camino::{Utf8Path, Utf8PathBuf};
@@ -40,61 +40,11 @@ pub fn run(
         miette::bail!("no .bt source files found in '{path}'");
     }
 
-    // Analyse through `beamtalk lint`'s pipeline (BT-4718), so coverage is
-    // measured against the context `build`/`lint` type-check with: the whole
-    // package's classes, protocols and aliases (not only the
-    // targets'), the dependencies' metadata, the FFI registry with
-    // dependency stubs, and the package's compiler options. A hand-built
-    // context here once missed all of those and reported every send to a
-    // dependency class as `Dynamic`.
-    let mut unreadable: Option<miette::Report> = None;
-    let sources =
-        lint_pipeline::parse_package_sources(&source_path, &source_files, |file, _, e| {
-            unreadable.get_or_insert_with(|| miette::miette!("Failed to read '{file}': {e}"));
-        });
-    if let Some(e) = unreadable {
-        return Err(e);
-    }
-    let (dependency_stubs, dependencies) = match sources.package_root.as_deref() {
-        Some(project_root) => super::lint::merge_dependency_infos(env, project_root),
-        None => (Vec::new(), DependencyMetadata::default()),
-    };
-    let resolved_registry = beamtalk_package::ffi_type_registry::lint_type_registry(
-        sources.package_root.as_deref(),
-        &source_files,
-        &dependency_stubs,
-    );
-    resolved_registry
-        .require_complete()
-        .map_err(|message| miette::miette!("{message}\nNothing was measured."))?;
-    let native_type_registry = resolved_registry.registry.map(std::sync::Arc::new);
-
     let mut report = CoverageReport::default();
-    // The pipeline reports package files by their canonical path; report
-    // them as the caller spelled them, as before.
-    let spelled: std::collections::HashMap<std::path::PathBuf, &Utf8PathBuf> = source_files
-        .iter()
-        .map(|f| (package::try_canonicalize(f.as_std_path()), f))
-        .collect();
     let mut file_sources: Vec<(Utf8PathBuf, String)> = Vec::new();
-    let _provision_diags = lint_pipeline::analyse_package(
-        sources,
-        dependencies,
-        native_type_registry.as_ref(),
-        |file| {
-            let path = spelled
-                .get(&package::try_canonicalize(file.path.as_std_path()))
-                .map_or_else(|| file.path.to_path_buf(), |f| (*f).clone());
-            report.merge(CoverageReport::from_module(
-                file.module,
-                file.type_map,
-                file.class_hierarchy,
-                path.as_str(),
-                detail,
-            ));
-            file_sources.push((path, file.source.to_string()));
-        },
-    );
+    for package in lint_pipeline::split_by_package(&source_path, source_files) {
+        measure_package(env, &package, detail, &mut report, &mut file_sources)?;
+    }
 
     // Apply --class filter.
     if let Some(class_name) = class_filter {
@@ -141,6 +91,76 @@ pub fn run(
         }
     }
 
+    Ok(())
+}
+
+/// Measure the coverage of one package's files into `report`, and keep their
+/// sources, for the positions of the report's entries, in `file_sources`.
+fn measure_package(
+    env: &Env,
+    package: &PackageTargets,
+    detail: bool,
+    report: &mut CoverageReport,
+    file_sources: &mut Vec<(Utf8PathBuf, String)>,
+) -> Result<()> {
+    // Analyse through `beamtalk lint`'s pipeline (BT-4718), so coverage is
+    // measured against the context `build`/`lint` type-check with: the whole
+    // package's classes, protocols and aliases (not only the
+    // targets'), the dependencies' metadata, the FFI registry with
+    // dependency stubs, and the package's compiler options. A hand-built
+    // context here once missed all of those and reported every send to a
+    // dependency class as `Dynamic`.
+    let mut unreadable: Option<miette::Report> = None;
+    let sources = lint_pipeline::parse_package_sources(
+        &package.lint_path,
+        &package.source_files,
+        |file, _, e| {
+            unreadable.get_or_insert_with(|| miette::miette!("Failed to read '{file}': {e}"));
+        },
+    );
+    if let Some(e) = unreadable {
+        return Err(e);
+    }
+    let (dependency_stubs, dependencies) = match sources.package_root.as_deref() {
+        Some(project_root) if package.nested => super::lint::dependency_infos_on_disk(project_root),
+        Some(project_root) => super::lint::merge_dependency_infos(env, project_root),
+        None => (Vec::new(), DependencyMetadata::default()),
+    };
+    let resolved_registry = beamtalk_package::ffi_type_registry::lint_type_registry(
+        sources.package_root.as_deref(),
+        &package.source_files,
+        &dependency_stubs,
+    );
+    resolved_registry
+        .require_complete()
+        .map_err(|message| miette::miette!("{message}\nNothing was measured."))?;
+    let native_type_registry = resolved_registry.registry.map(std::sync::Arc::new);
+
+    // The pipeline reports package files by their canonical path; report
+    // them as the caller spelled them, as before.
+    let spelled: std::collections::HashMap<std::path::PathBuf, &Utf8PathBuf> = package
+        .source_files
+        .iter()
+        .map(|f| (package::try_canonicalize(f.as_std_path()), f))
+        .collect();
+    let _provision_diags = lint_pipeline::analyse_package(
+        sources,
+        dependencies,
+        native_type_registry.as_ref(),
+        |file| {
+            let path = spelled
+                .get(&package::try_canonicalize(file.path.as_std_path()))
+                .map_or_else(|| file.path.to_path_buf(), |f| (*f).clone());
+            report.merge(CoverageReport::from_module(
+                file.module,
+                file.type_map,
+                file.class_hierarchy,
+                path.as_str(),
+                detail,
+            ));
+            file_sources.push((path, file.source.to_string()));
+        },
+    );
     Ok(())
 }
 
@@ -313,21 +333,25 @@ fn collect_coverage_files(source_path: &Utf8Path, path: &str) -> Result<Vec<Utf8
     // Exclude common non-project directories. `stubs/` (ADR 0075)
     // is type-only and never compiled — a `declare native:` block there
     // would otherwise be swept in and rejected as a hard error.
-    let excluded_prefixes: Vec<Utf8PathBuf> = [
+    // In `source_path` and in every package between it and the file.
+    let excluded_dirs = [
         "deps",
         "test",
         beamtalk_core::build_layout::BUILD_DIR_NAME,
         "stdlib",
         "bootstrap-test",
         "stubs",
-    ]
-    .iter()
-    .map(|d| source_path.join(d))
-    .collect();
+    ];
 
     let files: Vec<Utf8PathBuf> = all_files
         .into_iter()
-        .filter(|f| !excluded_prefixes.iter().any(|prefix| f.starts_with(prefix)))
+        .filter(|f| {
+            !f.ancestors()
+                .skip(1)
+                .take_while(|dir| dir.starts_with(source_path))
+                .filter(|dir| *dir == source_path || dir.join("beamtalk.toml").is_file())
+                .any(|root| excluded_dirs.iter().any(|d| f.starts_with(root.join(d))))
+        })
         .collect();
 
     Ok(files)
@@ -861,12 +885,12 @@ mod tests {
         )
         .unwrap();
 
-        let consumer_dir = temp.path().join("consumer");
+        let consumer_dir = temp.path().join("work").join("consumer");
         fs::create_dir_all(consumer_dir.join("src")).unwrap();
         fs::write(
             consumer_dir.join("beamtalk.toml"),
             "[package]\nname = \"consumer\"\nversion = \"0.1.0\"\n\n\
-             [dependencies]\nproducer = { path = \"../producer\" }\n",
+             [dependencies]\nproducer = { path = \"../../producer\" }\n",
         )
         .unwrap();
         fs::write(
@@ -888,18 +912,45 @@ mod tests {
             crate::commands::build_stamp::current_otp_version(),
         );
 
-        let src = consumer_root.join("src");
-        let result = run(
-            &Env::from_process(),
-            src.as_str(),
-            false,
-            OutputFormat::Text,
-            Some(100.0),
-            Some("Consumer"),
-        );
-        assert!(
-            result.is_ok(),
-            "a send to the dependency's Producer must be typed: {result:?}"
-        );
+        // Measured alone, and as a package below the measured directory (BT-7096).
+        for path in [
+            consumer_root.join("src").as_path(),
+            consumer_root.parent().unwrap(),
+        ] {
+            let result = run(
+                &Env::from_process(),
+                path.as_str(),
+                false,
+                OutputFormat::Text,
+                Some(100.0),
+                Some("Consumer"),
+            );
+            assert!(
+                result.is_ok(),
+                "{path}: a send to the dependency's Producer must be typed: {result:?}"
+            );
+        }
+    }
+
+    /// BT-7096: a package below the measured directory leaves out the same
+    /// directories as one that is measured itself.
+    #[test]
+    fn collect_leaves_out_the_tests_of_a_nested_package() {
+        let dir = TempDir::new().unwrap();
+        let root = Utf8PathBuf::from_path_buf(dir.path().to_owned()).unwrap();
+        let nested = root.join("bench").join("node");
+        for sub in ["src", "test", "stubs"] {
+            fs::create_dir_all(nested.join(sub)).unwrap();
+            fs::write(nested.join(sub).join("a.bt"), "// a").unwrap();
+        }
+        fs::write(nested.join("beamtalk.toml"), "[package]\nname = \"node\"\n").unwrap();
+        // A whole package in a directory that is left out, of either package.
+        for dep in [root.join("deps/dep"), nested.join("test/fixtures/dep")] {
+            fs::create_dir_all(dep.join("src")).unwrap();
+            fs::write(dep.join("src").join("a.bt"), "// a").unwrap();
+            fs::write(dep.join("beamtalk.toml"), "[package]\nname = \"dep\"\n").unwrap();
+        }
+        let files = collect_coverage_files(&root, root.as_str()).unwrap();
+        assert_eq!(files, [nested.join("src").join("a.bt")]);
     }
 }

@@ -87,6 +87,7 @@ impl Parser {
                 Expression::Error { message, span }
             } else {
                 // Parse key expression (unary only - stops at `=>`, `,`, `}`)
+                self.map_key_at = Some(self.current);
                 self.parse_unary_message()
             };
 

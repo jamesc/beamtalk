@@ -11,7 +11,7 @@ use std::io::{BufRead, BufReader, Read};
 use std::path::Path;
 use std::process::{Child, Stdio};
 use std::sync::mpsc::{Receiver, RecvTimeoutError};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use miette::{Context, IntoDiagnostic, Result, miette};
 use tracing::{debug, info, warn};
@@ -298,17 +298,19 @@ const NODE_START_TIMEOUT: Duration = Duration::from_mins(1);
 
 /// Read the port a BEAM node announces on its stdout, as `BEAMTALK_PORT:<port>`,
 /// once it has started. A node that ends first or is not ready in time is killed,
-/// and the error holds what it wrote to stderr (`beamtalk_boot_report:failed/3`).
+/// and the error holds its exit status and the end of what it wrote: its own report
+/// (`beamtalk_boot_report:failed/3`) goes to stderr, but some reasons of OTP's, such
+/// as an epmd that does not answer, only to stdout. `cookie`, the node's, is left out.
 ///
 /// Both outputs, if piped, are read until the node ends: with a full pipe, or
 /// a closed one, it could not go on. Everything after the port is REPL traffic
 /// over TCP.
-pub(crate) fn read_port_from_child(child: &mut Child) -> Result<u16> {
-    read_port_within(child, NODE_START_TIMEOUT)
+pub(crate) fn read_port_from_child(child: &mut Child, cookie: &str) -> Result<u16> {
+    read_port_within(child, cookie, NODE_START_TIMEOUT)
 }
 
 /// [`read_port_from_child`] with the time to wait.
-fn read_port_within(child: &mut Child, limit: Duration) -> Result<u16> {
+fn read_port_within(child: &mut Child, cookie: &str, limit: Duration) -> Result<u16> {
     let stdout = child
         .stdout
         .take()
@@ -316,10 +318,10 @@ fn read_port_within(child: &mut Child, limit: Duration) -> Result<u16> {
     let stdout = read_lines(stdout);
     let stderr = drain_child_stderr(child);
 
-    let deadline = std::time::Instant::now() + limit;
-    let what = loop {
-        let remaining = deadline.saturating_duration_since(std::time::Instant::now());
-        match stdout.recv_timeout(remaining) {
+    let deadline = Instant::now() + limit;
+    let mut said = LastLines::default();
+    let ended = loop {
+        match stdout.recv_timeout(deadline.saturating_duration_since(Instant::now())) {
             Ok(line) => {
                 if let Some(port_str) = line.strip_prefix("BEAMTALK_PORT:") {
                     let port = port_str
@@ -329,28 +331,71 @@ fn read_port_within(child: &mut Child, limit: Duration) -> Result<u16> {
                     info!("BEAM node bound to port {port}");
                     return Ok(port);
                 }
+                said.push(&line.replace(cookie, HIDDEN_COOKIE));
             }
-            Err(RecvTimeoutError::Timeout) => {
-                break format!("was not ready after {} seconds", limit.as_secs());
-            }
-            Err(RecvTimeoutError::Disconnected) => break "ended before it was ready".to_string(),
+            Err(RecvTimeoutError::Timeout) => break false,
+            Err(RecvTimeoutError::Disconnected) => break true,
         }
     };
 
-    let _ = child.kill();
+    if !ended {
+        let _ = child.kill();
+    }
     // A program the node had started can hold the pipe open and go on writing, so this
     // ends after a second.
-    let deadline = std::time::Instant::now() + Duration::from_secs(1);
-    let said: Vec<String> = stderr
-        .iter()
-        .flat_map(|lines| {
-            std::iter::from_fn(|| {
-                let left = deadline.checked_duration_since(std::time::Instant::now())?;
-                lines.recv_timeout(left).ok()
-            })
-        })
-        .collect();
+    let deadline = Instant::now() + Duration::from_secs(1);
+    let mut stderr_said = LastLines::default();
+    if let Some(lines) = &stderr {
+        while let Some(left) = deadline.checked_duration_since(Instant::now())
+            && let Ok(line) = lines.recv_timeout(left)
+        {
+            stderr_said.push(&line.replace(cookie, HIDDEN_COOKIE));
+        }
+    }
+    let what = if ended {
+        // Its outputs close just before its status can be read.
+        let status = loop {
+            match child.try_wait() {
+                Ok(None) if Instant::now() < deadline => {
+                    std::thread::sleep(Duration::from_millis(5));
+                }
+                status => break status.ok().flatten(),
+            }
+        };
+        let _ = child.kill();
+        let status = status.map_or_else(String::new, |status| format!(" ({status})"));
+        format!("ended before it was ready{status}")
+    } else {
+        format!("was not ready after {} seconds", limit.as_secs())
+    };
+    let said: Vec<String> = said.0.into_iter().chain(stderr_said.0).collect();
     Err(miette!("The BEAM node {what}.\n{}", said.join("\n")))
+}
+
+/// Stands for the cookie in an error message. Put in before a line is cut, so that no
+/// part of the cookie is left.
+const HIDDEN_COOKIE: &str = "<cookie>";
+
+/// The end of a program's output, short enough for an error message.
+#[derive(Default)]
+struct LastLines(std::collections::VecDeque<String>);
+
+impl LastLines {
+    const LINES: usize = 20;
+    const CHARS: usize = 300;
+
+    fn push(&mut self, line: &str) {
+        if line.trim().is_empty() {
+            return;
+        }
+        if self.0.len() == Self::LINES {
+            self.0.pop_front();
+        }
+        let cut = line.char_indices().nth(Self::CHARS);
+        self.0.push_back(
+            cut.map_or_else(|| line.to_string(), |(end, _)| format!("{}…", &line[..end])),
+        );
+    }
 }
 
 /// Read a child's stderr as [`read_lines`] does and log it (`tracing::debug`, so
@@ -475,7 +520,7 @@ mod tests {
             .expect("spawn failed");
 
         let started = std::time::Instant::now();
-        let err = read_port_within(&mut child, Duration::from_millis(500)).unwrap_err();
+        let err = read_port_within(&mut child, "c00kie", Duration::from_millis(500)).unwrap_err();
         assert!(started.elapsed() < Duration::from_secs(4), "it waited");
         assert!(err.to_string().contains("was not ready"), "got: {err}");
         assert!(err.to_string().contains("no compiler"), "got: {err}");
@@ -483,6 +528,45 @@ mod tests {
         assert_eq!(
             std::os::unix::process::ExitStatusExt::signal(&status),
             Some(libc::SIGKILL)
+        );
+    }
+
+    /// BT-7115: OTP writes some reasons to stdout only. The error names the exit
+    /// status and the end of the output, without the cookie and at a readable length.
+    #[cfg(unix)]
+    #[test]
+    fn a_node_that_ends_at_its_start_says_why_and_with_which_status() {
+        let error_of = |script: &str| {
+            let mut child = std::process::Command::new("sh")
+                .args(["-c", script])
+                .stdout(Stdio::piped())
+                .stderr(Stdio::piped())
+                .spawn()
+                .expect("spawn failed");
+            read_port_from_child(&mut child, "c00kie")
+                .unwrap_err()
+                .to_string()
+        };
+        assert_eq!(
+            error_of("echo 'register/listen error: econnrefused, c00kie'; exit 3"),
+            "The BEAM node ended before it was ready (exit status: 3).\n\
+             register/listen error: econnrefused, <cookie>"
+        );
+        assert!(error_of("kill -TERM $$").contains("signal: 15"));
+        // The cookie lies across the place where a long line is cut.
+        let cut = error_of("printf '%0297dc00kie' 0");
+        assert!(!cut.contains("c00"), "{cut}");
+
+        let long = error_of(
+            "i=0; while [ $i -lt 99 ]; do echo \"line $i\"; i=$((i+1)); done; printf '%0999d' 0 >&2",
+        );
+        assert!(
+            !long.contains("line 78\n") && long.contains("line 79\n"),
+            "{long}"
+        );
+        assert!(
+            long.contains("line 98\n0") && long.chars().count() < 600,
+            "{long}"
         );
     }
 
@@ -523,7 +607,7 @@ mod tests {
             .spawn()
             .expect("spawn failed");
 
-        let port = read_port_from_child(&mut child).expect("should parse port");
+        let port = read_port_from_child(&mut child, "c00kie").expect("should parse port");
         assert_eq!(port, 12345);
         let _ = child.wait();
     }
@@ -538,8 +622,8 @@ mod tests {
             .spawn()
             .expect("spawn failed");
 
-        let port =
-            read_port_from_child(&mut child).expect("should parse port after non-matching lines");
+        let port = read_port_from_child(&mut child, "c00kie")
+            .expect("should parse port after non-matching lines");
         assert_eq!(port, 8080);
         let _ = child.wait();
     }
@@ -554,7 +638,7 @@ mod tests {
             .spawn()
             .expect("spawn failed");
 
-        let result = read_port_from_child(&mut child);
+        let result = read_port_from_child(&mut child, "c00kie");
         let err = result.expect_err("expected error for non-numeric port");
         assert!(
             err.to_string()
@@ -574,7 +658,7 @@ mod tests {
             .spawn()
             .expect("spawn failed");
 
-        let result = read_port_from_child(&mut child);
+        let result = read_port_from_child(&mut child, "c00kie");
         let err = result.expect_err("expected error for out-of-range port");
         assert!(
             err.to_string()
@@ -592,7 +676,7 @@ mod tests {
             .spawn()
             .expect("spawn failed");
 
-        let result = read_port_from_child(&mut child);
+        let result = read_port_from_child(&mut child, "c00kie");
         let err = result.expect_err("expected error when stdout is not piped");
         assert!(err.to_string().contains("Cannot read stdout"), "got: {err}");
         let _ = child.wait();
@@ -696,7 +780,7 @@ mod tests {
             cookie,
             cookie_home: _cookie_home,
         } = start_beam_node(paths, env, None, &project, &[], &config).unwrap();
-        let port = read_port_from_child(&mut guard.child);
+        let port = read_port_from_child(&mut guard.child, "c00kie");
         let pid = guard.child.id();
         let checked = std::panic::catch_unwind(|| {
             beamtalk_workspace::test_argv::assert_not_in_argv(pid, &cookie);

@@ -23,6 +23,7 @@ use crate::semantic_analysis::ClassHierarchy;
 use crate::semantic_analysis::alias_registry::AliasRegistry;
 use crate::semantic_analysis::class_hierarchy::ClassInfo;
 use crate::semantic_analysis::protocol_registry::ProtocolRegistry;
+use crate::semantic_analysis::removed_names::{RemovedClass, removed_class};
 use crate::semantic_analysis::string_utils::edit_distance;
 use crate::semantic_analysis::type_checker::is_generic_type_param;
 use crate::semantic_analysis::type_checker::type_keyword_class;
@@ -187,10 +188,14 @@ fn visit_unresolved_class(
 /// spelled; every unresolved-class check builds it here.
 pub(super) fn unresolved_class_diagnostic(class_name: &str, span: Span) -> Diagnostic {
     Diagnostic::warning(format!("Unresolved class `{class_name}`"), span)
-        .with_hint(
-            "This class is not defined in the current compilation unit or standard library. \
-             Suppress with @expect unresolved_class if it exists at runtime.",
-        )
+        .with_hint(removed_class(class_name).map_or_else(
+            || {
+                "This class is not defined in the current compilation unit or standard library. \
+                 Suppress with @expect unresolved_class if it exists at runtime."
+                    .to_string()
+            },
+            RemovedClass::hint,
+        ))
         .with_category(DiagnosticCategory::UnresolvedClass)
         .with_subject(DiagnosticSubject::UnresolvedClass(class_name.into()))
 }
@@ -411,13 +416,18 @@ impl AnnotationChecker<'_> {
         {
             return;
         }
-        let suggestion = closest_name(
-            name,
-            self.hierarchy
-                .class_names()
-                .chain(self.protocol_registry.protocol_names())
-                .chain(self.alias_registry.alias_names()),
-        );
+        let suggestion = match name {
+            // What other languages call the gradual top.
+            "Any" => Some(WellKnownClass::Dynamic.as_str().into()),
+            _ if removed_class(name).is_some() => None,
+            _ => closest_name(
+                name,
+                self.hierarchy
+                    .class_names()
+                    .chain(self.protocol_registry.protocol_names())
+                    .chain(self.alias_registry.alias_names()),
+            ),
+        };
         self.diagnostics
             .push(unknown_type_diagnostic(name, suggestion.as_deref(), span));
     }
@@ -433,11 +443,15 @@ fn unknown_type_diagnostic(name: &str, suggestion: Option<&str>, span: Span) -> 
         None => format!("unknown type `{name}`"),
     };
     Diagnostic::warning(message, span)
-        .with_hint(
-            "No class, protocol, or type alias with this name is defined in the current \
-             compilation unit, its package or its dependencies. Suppress with \
-             @expect unresolved_class if it exists elsewhere.",
-        )
+        .with_hint(removed_class(name).map_or_else(
+            || {
+                "No class, protocol, or type alias with this name is defined in the current \
+                 compilation unit, its package or its dependencies. Suppress with \
+                 @expect unresolved_class if it exists elsewhere."
+                    .to_string()
+            },
+            RemovedClass::hint,
+        ))
         .with_category(DiagnosticCategory::UnresolvedClass)
         .with_subject(DiagnosticSubject::UnresolvedClass(name.into()))
 }
@@ -1011,6 +1025,38 @@ mod tests {
                 "unknown type `Integr` (did you mean `Integer`?)".to_string(),
             ]
         );
+    }
+
+    /// BT-7096: the name other languages use for it, too far away for the
+    /// edit distance.
+    #[test]
+    fn test_unknown_type_any_suggests_dynamic() {
+        assert_eq!(
+            unknown_type_messages("Object subclass: Bar\n  m: x :: Any -> Integer => 3\n"),
+            vec!["unknown type `Any` (did you mean `Dynamic`?)".to_string()]
+        );
+        assert_eq!(
+            unknown_type_messages(
+                "Value subclass: Any\nObject subclass: Bar\n  m: x :: Any -> Integer => 3\n"
+            ),
+            Vec::<String>::new()
+        );
+    }
+
+    /// BT-7096: the name of a removed class says what replaced it, in an
+    /// expression and in a type.
+    #[test]
+    fn test_removed_class_says_what_to_use() {
+        let hint = removed_class("Future").unwrap().hint();
+        let span = Span::new(0, 6);
+        for diag in [
+            unresolved_class_diagnostic("Future", span),
+            unknown_type_diagnostic("Future", None, span),
+        ] {
+            assert_eq!(diag.hint.as_deref(), Some(hint.as_str()));
+        }
+        let other = unresolved_class_diagnostic("Futur", span).hint.unwrap();
+        assert!(!other.contains("removed"), "{other}");
     }
 
     /// BT-6523: state, class-side, return and standalone-method positions.
