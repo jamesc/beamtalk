@@ -1479,6 +1479,11 @@ judged_readers_of_a_rename_test_() ->
                 found(e, 11, 12),
                 {{redefine, ['BT0162RegD', [beta]]}, ok, 13, 14},
                 found(d, 15, 16)
+            ]},
+            {"a patch, which its caller writes, between the two names", ok, [
+                found(e, 11, 12),
+                {{patch, ['BT0162RegA', alpha]}, ok, 13, 14},
+                found(d, 15, 16)
             ]}
         ]
     ].
@@ -1499,8 +1504,10 @@ judge_beside_rename({Rename, Answer}, Reads) ->
     judge_beside([{Rename, Answer, 10, 20}], Reads).
 
 judge_beside(Writes, Reads) ->
-    Defined = next_state(
-        initial_state(), ok, {call, ?MODULE, define, ['BT0162RegD', [alpha]]}
+    Defined = lists:foldl(
+        fun(Name, S) -> next_state(S, ok, {call, ?MODULE, define, [Name, [alpha]]}) end,
+        initial_state(),
+        ['BT0162RegA', 'BT0162RegD']
     ),
     Run = fun(First, Ops) ->
         [
@@ -2091,7 +2098,10 @@ next_state_up(S, _R, _Call) ->
     S.
 
 %% Between the two instants of a rename: the registrar makes one write at a time, so nothing
-%% that writes a class comes in between.
+%% that writes a class through it comes in between. `patch` writes from its caller (BT-6441), so
+%% it may.
+postcondition(S = #{renaming := {_, _}}, {call, _, patch, _} = Call, R) ->
+    postcondition(S#{renaming := none}, Call, R);
 postcondition(S = #{renaming := {_, _}}, Call, R) ->
     Both = S#{renaming := none},
     Written = fun(State) -> maps:with([classes, docs, patched, renames], State) end,
