@@ -498,6 +498,7 @@ publish(Name, Mode, Facts) ->
     OldSuperclass = field(Name, #class_metadata.superclass),
     %% Before the row can be seen: compiled code answers `isKindOf:` in line unless this is noted.
     ok = beamtalk_class_outside_object:note_publish(Name, maps:get(superclass, Facts)),
+    ok = beamtalk_superclass_chain:note_publish(Name, maps:get(superclass, Facts)),
     publish_with(
         Name,
         Facts,
@@ -506,7 +507,8 @@ publish(Name, Mode, Facts) ->
             sync_backing_module(Name, maps:get(backing_module, Facts)),
             sync_subclass_index(Name, OldSuperclass, Row#class_metadata.superclass)
         end
-    ).
+    ),
+    beamtalk_superclass_chain:set(Name).
 
 %% The one procedure behind `publish/3` and `publish_update/2`: the ordering that
 %% keeps a concurrent reader from seeing a row that names a record or fun that is
@@ -782,7 +784,7 @@ has_row(Name) ->
     end.
 
 -doc """
-Make the flags `is_published/1` reads agree with the rows. Called where they can differ: when the
+Make the flags `is_published/1` reads, and the chains of `beamtalk_superclass_chain`, agree with the rows. Called where they can differ: when the
 table is created (an earlier one took its rows with it) and when `beamtalk_class_registrar` starts
 (the one before it may have been killed between a row and its flag).
 """.
@@ -794,7 +796,8 @@ sync_exists_flags() ->
         catch
             error:badarg -> []
         end,
-    beamtalk_class_exists_flag:sync(Names).
+    beamtalk_class_exists_flag:sync(Names),
+    beamtalk_superclass_chain:sync(Names).
 
 -doc """
 Remove `Name`'s metadata row and what hangs off it: class-method funs, method records, the
@@ -809,6 +812,8 @@ delete(Name) ->
     OldSuperclass = field(Name, #class_metadata.superclass),
     %% Before the row goes: a set flag implies a row.
     ok = beamtalk_class_exists_flag:clear(Name),
+    %% The same for its chain, and its subclasses lose a superclass.
+    ok = beamtalk_superclass_chain:clear(Name),
     Existed =
         try
             ets:take(?TABLE, Name) =/= []
@@ -1277,24 +1282,28 @@ reparent(Name, OldSuper, NewSuper) ->
     Head = list_to_tuple([class_metadata | [Element(Pos, true) || Pos <- Positions]]),
     Body = list_to_tuple([class_metadata | [Element(Pos, false) || Pos <- Positions]]),
     ok = insert_subclass_edge(NewSuper, Name),
+    ok = beamtalk_superclass_chain:clear(Name),
     Replaced =
         try
             ets:select_replace(?TABLE, [{Head, [], [{Body}]}])
         catch
             error:badarg -> 0
         end,
-    case Replaced of
-        1 ->
-            ok = delete_subclass_edge(OldSuper, Name),
-            invalidate_derived({class, Name});
-        0 ->
-            %% Not re-pointed: drop the new edge again unless the row names `NewSuper`.
-            case field(Name, #class_metadata.superclass) of
-                NewSuper -> ok;
-                _ -> ok = delete_subclass_edge(NewSuper, Name)
-            end,
-            unchanged
-    end.
+    Answer =
+        case Replaced of
+            1 ->
+                ok = delete_subclass_edge(OldSuper, Name),
+                invalidate_derived({class, Name});
+            0 ->
+                %% Not re-pointed: drop the new edge again unless the row names `NewSuper`.
+                case field(Name, #class_metadata.superclass) of
+                    NewSuper -> ok;
+                    _ -> ok = delete_subclass_edge(NewSuper, Name)
+                end,
+                unchanged
+        end,
+    ok = beamtalk_superclass_chain:set(Name),
+    Answer.
 
 -doc """
 Return all class names whose direct superclass is `Name`.

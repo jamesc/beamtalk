@@ -1219,3 +1219,108 @@ publish_under(Name, Superclass) ->
     beamtalk_class_metadata:publish(Name, reload, (publish_facts(1))#{
         superclass => Superclass, backing_module => none
     }).
+
+%%====================================================================
+%% BT-7097: the superclasses compiled `match:` arms rely on (`beamtalk_superclass_chain`)
+%%====================================================================
+
+chain_follows_the_superclasses_test() ->
+    with_clean_tables(fun() ->
+        ok = publish_bases(),
+        ok = publish_under('Bt7097Mid', 'Object'),
+        ok = publish_under('Bt7097Low', 'Bt7097Mid'),
+        ?assertEqual('Object<ProtoObject', chain('Bt7097Mid')),
+        ?assertEqual('Bt7097Mid<Object<ProtoObject', chain('Bt7097Low')),
+        %% The same superclass again changes nothing.
+        ok = publish_under('Bt7097Mid', 'Object'),
+        ?assertEqual('Bt7097Mid<Object<ProtoObject', chain('Bt7097Low')),
+        %% Another superclass changes the class and what is below it.
+        ok = publish_under('Bt7097Other', 'Object'),
+        ok = publish_under('Bt7097Mid', 'Bt7097Other'),
+        ?assertEqual('Bt7097Other<Object<ProtoObject', chain('Bt7097Mid')),
+        ?assertEqual('Bt7097Mid<Bt7097Other<Object<ProtoObject', chain('Bt7097Low')),
+        ?assertEqual('Object<ProtoObject', chain('Bt7097Other'))
+    end).
+
+chain_is_unknown_while_a_superclass_is_missing_test() ->
+    with_clean_tables(fun() ->
+        ok = publish_bases(),
+        Names = ['Bt7097Top', 'Bt7097Mid', 'Bt7097Low'],
+        ok = publish_under('Bt7097Low', 'Bt7097Mid'),
+        ok = publish_under('Bt7097Mid', 'Bt7097Top'),
+        ?assertEqual([undefined, undefined, undefined], [chain(N) || N <- Names]),
+        %% The last of them arrives.
+        ok = publish_under('Bt7097Top', 'Object'),
+        ?assertEqual('Bt7097Mid<Bt7097Top<Object<ProtoObject', chain('Bt7097Low')),
+        %% And goes again.
+        true = beamtalk_class_metadata:delete('Bt7097Top'),
+        ?assertEqual([undefined, undefined, undefined], [chain(N) || N <- Names]),
+        ?assertEqual('ProtoObject', chain('Object'))
+    end).
+
+chain_follows_a_renamed_superclass_test() ->
+    with_clean_tables(fun() ->
+        ok = publish_bases(),
+        ok = publish_under('Bt7097Old', 'Object'),
+        ok = publish_under('Bt7097Mid', 'Bt7097Old'),
+        ok = publish_under('Bt7097Low', 'Bt7097Mid'),
+        ok = publish_under('Bt7097New', 'Object'),
+        ok = beamtalk_class_metadata:reparent('Bt7097Mid', 'Bt7097Old', 'Bt7097New'),
+        true = beamtalk_class_metadata:delete('Bt7097Old'),
+        ?assertEqual('Bt7097Mid<Bt7097New<Object<ProtoObject', chain('Bt7097Low')),
+        %% A row that names another superclass is left as it is, and so is its chain.
+        unchanged = beamtalk_class_metadata:reparent('Bt7097Mid', 'Bt7097Old', 'Object'),
+        ?assertEqual('Bt7097New<Object<ProtoObject', chain('Bt7097Mid'))
+    end).
+
+%% A chain that can be read is the chain of the rows, also while a class is written.
+chain_is_cleared_before_the_row_and_set_after_it_test() ->
+    Self = self(),
+    ok = meck:new(beamtalk_superclass_chain, [passthrough]),
+    try
+        with_clean_tables(fun() ->
+            ok = publish_bases(),
+            ok = publish_under('Bt7097Mid', 'Object'),
+            ok = publish_under('Bt7097Low', 'Bt7097Mid'),
+            Super = fun() -> beamtalk_class_metadata:lookup_superclass('Bt7097Mid') end,
+            Cleared = fun(Args) ->
+                ok = meck:passthrough(Args),
+                Self ! {cleared, hd(Args), Super(), chain('Bt7097Low')},
+                ok
+            end,
+            ok = meck:expect(beamtalk_superclass_chain, note_publish, fun(N, S) ->
+                Cleared([N, S])
+            end),
+            ok = meck:expect(beamtalk_superclass_chain, clear, fun(N) -> Cleared([N]) end),
+            ok = meck:expect(beamtalk_superclass_chain, set, fun(N) ->
+                Self ! {set, N, Super()},
+                meck:passthrough([N])
+            end),
+            ok = publish_under('Bt7097Mid', 'ProtoObject'),
+            ?awaitMessage({cleared, 'Bt7097Mid', {ok, 'Object'}, undefined}),
+            ?awaitMessage({set, 'Bt7097Mid', {ok, 'ProtoObject'}}),
+            true = beamtalk_class_metadata:delete('Bt7097Mid'),
+            ?awaitMessage({cleared, 'Bt7097Mid', {ok, 'ProtoObject'}, undefined})
+        end)
+    after
+        meck:unload(beamtalk_superclass_chain)
+    end.
+
+%% A registrar that was killed between the row and the chain: the next one sets it, and drops
+%% one that has no row.
+chains_are_made_to_agree_with_the_rows_test() ->
+    with_clean_tables(fun() ->
+        ok = publish_bases(),
+        ok = publish_under('Bt7097Mid', 'Object'),
+        ok = beamtalk_superclass_chain:clear('Bt7097Mid'),
+        ok = persistent_term:put(beamtalk_superclass_chain:key('Bt7097Gone'), 'Object<ProtoObject'),
+        ok = beamtalk_class_metadata:sync_exists_flags(),
+        ?assertEqual('Object<ProtoObject', chain('Bt7097Mid')),
+        ?assertEqual(undefined, chain('Bt7097Gone'))
+    end).
+
+publish_bases() ->
+    ok = publish_under('ProtoObject', none),
+    publish_under('Object', 'ProtoObject').
+
+chain(Name) -> beamtalk_superclass_chain:of_class(Name).

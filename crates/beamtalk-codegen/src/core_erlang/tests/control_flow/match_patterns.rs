@@ -318,6 +318,98 @@ fn test_match_type_pattern_leaf_class_keeps_exact_tag_fast_path_with_kind_of_fal
     assert_compiles_through_erlc("bar", &code);
 }
 
+/// A `match:` over `Bar` (this class) and the classes of `index`, compiled.
+fn codegen_class_arms(arms: &str, index: &[(&str, &str)]) -> String {
+    let src = format!("Value subclass: Bar\n  test: x =>\n    x match: [{arms}]\n");
+    let tokens = beamtalk_core::source_analysis::lex_with_eof(&src);
+    let (module, _diags) = beamtalk_core::source_analysis::parse(tokens);
+    let index = index
+        .iter()
+        .map(|(class, superclass)| ((*class).to_string(), (*superclass).to_string()))
+        .collect();
+    let code = generate_module(
+        &module,
+        CodegenOptions::new("bar").with_class_superclass_index(index),
+    )
+    .expect("codegen should succeed");
+    assert_compiles_through_erlc("bar", &code);
+    code
+}
+
+fn chain_read(class: &str, chain: &str) -> String {
+    format!(
+        "case call 'persistent_term':'get'({{'beamtalk_superclass_chain', '{class}'}}, 'undefined') of \
+         <'{chain}'> when 'true' -> '{class}'"
+    )
+}
+
+#[test]
+fn neighbouring_class_arms_decide_the_class_once() {
+    // BT-7097: the class of the value is read once, and trusted while the runtime has the
+    // superclasses the compiler saw. The first arm takes its class whatever they are.
+    let code = codegen_class_arms(
+        "_ :: Bar -> 1; _ :: Baz -> 2; _ :: Qux -> 3; _ -> 0",
+        &[("Baz", "Value"), ("Qux", "Baz")],
+    );
+    assert_eq!(
+        code.matches("'beamtalk_superclass_chain'").count(),
+        2,
+        "{code}"
+    );
+    assert_has(
+        "later arms check their superclasses",
+        &code,
+        &[
+            &chain_read("Baz", "Value<Object<ProtoObject"),
+            &chain_read("Qux", "Baz<Value<Object<ProtoObject"),
+            "<'Bar'> when 'true' -> 'Bar'",
+        ],
+    );
+    // `Qux` is a kind of `Baz`, so the arm for `Baz` takes it.
+    assert_has(
+        "an arm takes the classes below its own",
+        &code,
+        &["<'Baz'> when 'true' -> 'true' <'Qux'> when 'true' -> 'true' <'undecided'>"],
+    );
+    // Every arm keeps its own test for a value whose class is not decided.
+    assert_eq!(code.matches("'valueIsKindOfClass'(").count(), 3, "{code}");
+}
+
+#[test]
+fn a_guarded_first_class_arm_checks_its_superclasses_too() {
+    // The guard can send a `Bar` on to the later arms, which its superclasses decide.
+    let code = codegen_class_arms(
+        "_ :: Bar when: [1 > 0] -> 1; _ :: Baz -> 2; _ -> 0",
+        &[("Baz", "Value")],
+    );
+    assert_has(
+        "both classes are checked",
+        &code,
+        &[
+            &chain_read("Bar", "Value<Object<ProtoObject"),
+            &chain_read("Baz", "Value<Object<ProtoObject"),
+        ],
+    );
+}
+
+#[test]
+fn class_arms_that_share_no_decision() {
+    // One class arm gains nothing: its own tag test is the decision. `Integer` is a type test.
+    let code = codegen_class_arms("_ :: Integer -> 2; _ :: Bar -> 1; _ -> 0", &[]);
+    assert_lacks(
+        "a single class arm",
+        &code,
+        &["'beamtalk_superclass_chain'"],
+    );
+    // The compiler does not know the superclass of `Baz`: its arm tests for itself.
+    let code = codegen_class_arms("_ :: Bar -> 1; _ :: Baz -> 2; _ -> 0", &[("Baz", "Unseen")]);
+    assert_lacks(
+        "an unknown superclass",
+        &code,
+        &["'beamtalk_superclass_chain'"],
+    );
+}
+
 #[test]
 fn test_match_type_pattern_mixed_with_nil_and_native_arms_compiles() {
     // A `match:` mixing `nil`, a primitive `Type` arm, and a wildcard must

@@ -1,0 +1,22 @@
+// Copyright 2026 James Casey
+// SPDX-License-Identifier: Apache-2.0
+
+// BT-7097: compiled against the first version of each class, and never again.
+sealed Object subclass: Bt7097Picker
+
+  class pick: c -> Integer =>
+    c match: [
+      _ :: Bt7097Red -> 1;
+      _ :: Bt7097Green -> 2;
+      _ :: Bt7097Blue -> 3;
+      _ -> 0
+    ]
+
+  // The first arm can send its own class on to the next ones.
+  class pick: c unless: skip :: Boolean -> Integer =>
+    c match: [
+      _ :: Bt7097Green when: [skip =:= false] -> 1;
+      _ :: Bt7097Red -> 2;
+      _ :: Bt7097Green -> 3;
+      _ -> 0
+    ]
