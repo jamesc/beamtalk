@@ -1070,12 +1070,7 @@ capture_class_removal_snapshot(ClassNameBin) ->
 -spec is_protocol(binary()) -> boolean().
 is_protocol(NameBin) ->
     beamtalk_repl_loader_protocol:is_protocol_name(NameBin) orelse
-        case beamtalk_repl_errors:safe_to_existing_atom(NameBin) of
-            {ok, Name} ->
-                beamtalk_object_class:module_name_safe(Name) =:= beamtalk_protocol_object;
-            {error, _} ->
-                false
-        end.
+        class_module(NameBin) =:= {ok, beamtalk_protocol_object}.
 
 %% The class's current tracked source text (whole-file, per `set_class_source/2`),
 %% or `undefined` when nothing has been recorded for it (mirrors
