@@ -106,6 +106,7 @@ release nodes do not start a workspace, so this code is a no-op there.
     entries/0,
     active_entries/0,
     durable_pending/0,
+    is_durable_pending/1,
     flushable_pending/0,
     unflushable_pending/0,
     current_source/1,
@@ -335,7 +336,16 @@ is_active(#entry{prior_epoch = Prior, orphan = Orphan, flushed = Flushed}) ->
 -doc "The active entries that belong in a file, whether or not a flush can write them.".
 -spec durable_pending() -> [entry()].
 durable_pending() ->
-    [E || E <- active_entries(), E#entry.intent =:= durable].
+    [E || E <- entries(), is_durable_pending(E)].
+
+-doc """
+Whether an entry is an active one that belongs in a file. The command line reads
+the same from a log on disk (`unsaved_edits.rs`), for a node that it cannot ask;
+`tests/conformance/unsaved_edits_conformance.json` holds both to one rule.
+""".
+-spec is_durable_pending(entry()) -> boolean().
+is_durable_pending(#entry{intent = Intent} = E) ->
+    is_active(E) andalso Intent =:= durable.
 
 -doc """
 Return the entries that are candidates for `Workspace flush` (ADR 0082 Phase 2):
