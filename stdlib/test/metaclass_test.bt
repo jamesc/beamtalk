@@ -125,3 +125,11 @@ TestCase subclass: MetaclassTest
     self assert: (Random class) isMeta
     // Regex class isMeta returns true (BT-802 / ADR 0036)
     self assert: (Regex class) isMeta
+
+  // BT-7096: the help for a removed method is the class's own, not "Did you mean".
+  testRemovedClassMethodSaysWhatToUse =>
+    meta := Integer class
+    error := [meta perform: #classIncludesSelector: withArguments: #(#abs)]
+      on: RuntimeError
+      do: [:e | e printString]
+    self assert: (error includesSubstring: "Use 'includesSelector:' instead")
