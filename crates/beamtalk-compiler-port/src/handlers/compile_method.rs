@@ -14,13 +14,15 @@ use super::analysis_prelude::{
 };
 use crate::decode::merge_method;
 use crate::diagnostics::{
-    filter_error_diagnostics, partition_diagnostics, warnings_from_diag_infos,
+    DiagInfo, Warning, filter_error_diagnostics, near_miss_divider_warnings, partition_diagnostics,
 };
 use crate::respond::{
     compile_method_diagnostic_response, compile_method_ok_response, diagnostic_error_response,
-    error_response, format_codegen_error, method_signature_terms, with_verifier_warnings,
+    error_response, format_codegen_error, method_signature_terms, missing_header_response,
+    with_verifier_warnings,
 };
 
+use beamtalk_core::ast::{Comment, CommentAttachment, CommentKind, MethodDefinition};
 use beamtalk_core::semantic_analysis::ProtocolSourceMap;
 use beamtalk_core::source_analysis::{Diagnostic, Span, Token, TokenKind, is_binary_selector};
 
@@ -121,6 +123,62 @@ fn starts_with_header(source: &str, selector: &str) -> bool {
         })
 }
 
+/// The warnings of a save. The whole class is analysed, so those about other
+/// parts of it than the saved method (`saved`, its span in the merged source)
+/// say so (BT-7059).
+fn save_warnings(warnings: &[DiagInfo], class_name: &str, saved: Option<Span>) -> Vec<Warning> {
+    warnings
+        .iter()
+        .map(|diag| {
+            let mut warning = Warning::from(diag);
+            if saved.is_some_and(|m| diag.start < m.start() || diag.end > m.end()) {
+                warning.message = format!(
+                    "Elsewhere in `{class_name}`, not in the saved method: {}",
+                    warning.message
+                );
+            }
+            warning
+        })
+        .collect()
+}
+
+/// A warning for each comment above the header of a saved `method` that the
+/// save does not write: a method's span, the text a flush replaces, starts at
+/// its `///` block or header (ADR 0082), so only what already stands above it
+/// in the file (`standing`) stays there. Without the warning such a comment
+/// is lost silently (BT-7059).
+pub(super) fn unsaved_comment_warnings(
+    method: &MethodDefinition,
+    standing: &[Comment],
+) -> Vec<Warning> {
+    method
+        .comments
+        .leading
+        .iter()
+        .filter(|c| !standing.iter().any(|s| s.content == c.content))
+        .map(|comment| {
+            let marker = match comment.kind {
+                CommentKind::Doc => "///",
+                _ if comment.glued => "//",
+                CommentKind::Line => "// ",
+            };
+            Warning {
+                message: format!(
+                    "The comment `{marker}{}` above the header of `{}` is not part of \
+                     the method, so it is not saved",
+                    comment.content,
+                    method.selector.name()
+                ),
+                hint: Some(
+                    "Move it into the method body or its `///` doc comment, or add it \
+                     to the file by editing the file"
+                        .to_string(),
+                ),
+            }
+        })
+        .collect()
+}
+
 /// The error for a keyword or binary method sent without its header.
 fn missing_header_message(selector: &str) -> String {
     let header = if selector.ends_with(':') {
@@ -183,7 +241,7 @@ pub(crate) fn handle_complete_method_source(request: &Map) -> Term {
     let selector = map_get(request, "selector").and_then(term_to_string);
     let resolved = match resolve_method_source(source, selector.as_deref()) {
         Ok(resolved) => resolved,
-        Err(message) => return error_response(&[message]),
+        Err(message) => return missing_header_response(message),
     };
     Term::from(Map::from([
         (atom("status"), atom("ok")),
@@ -332,12 +390,25 @@ pub(crate) fn handle_compile_method(request: &Map) -> Term {
     let class_name = module.classes[target_idx].name.name.to_string();
 
     // 3. Merge the method into the target class (replace-or-add) via the shared path.
+    // What stands above the method in the file is not part of an edit of it, so
+    // it stays in the class source as it was; a new method has nothing there.
+    let unsaved_comments;
     {
         let class = &mut module.classes[target_idx];
         let methods = if is_class_method {
             &mut class.class_methods
         } else {
             &mut class.methods
+        };
+        let standing = methods
+            .iter()
+            .find(|m| m.selector.name() == selector)
+            .map(|m| m.comments.clone())
+            .unwrap_or_default();
+        unsaved_comments = unsaved_comment_warnings(&method, &standing.leading);
+        method.comments = CommentAttachment {
+            trailing: method.comments.trailing.take(),
+            ..standing
         };
         merge_method(methods, method);
     }
@@ -450,7 +521,9 @@ pub(crate) fn handle_compile_method(request: &Map) -> Term {
         Err(resp) => return resp,
     };
     let classes = class_name_pairs(&merged_module);
-    let warning_msgs = warnings_from_diag_infos(&warnings);
+    let mut warning_msgs = save_warnings(&warnings, &class_name, patched_method_span);
+    warning_msgs.extend(near_miss_divider_warnings(&recorded_method_source));
+    warning_msgs.extend(unsaved_comments);
 
     // Lower the analysed (prepared) tree at the driver boundary; codegen
     // compiles it as is.

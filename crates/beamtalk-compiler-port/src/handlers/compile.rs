@@ -11,7 +11,8 @@ use super::analysis_prelude::{
     extract_class_indexes, request_package,
 };
 use crate::diagnostics::{
-    filter_error_diagnostics, partition_diagnostics, warnings_from_diag_infos,
+    filter_error_diagnostics, near_miss_divider_warnings, partition_diagnostics,
+    warnings_from_diag_infos,
 };
 use crate::respond::{
     compile_ok_response, diagnostic_error_response, error_response, format_codegen_error,
@@ -154,7 +155,8 @@ pub(crate) fn handle_compile(request: &Map) -> Term {
     // one class exists and errors with "Value type module has no class" for
     // protocol-only files. Route through the protocol codegen instead.
     if !module.protocols.is_empty() && module.classes.is_empty() {
-        let warning_msgs = warnings_from_diag_infos(&warnings);
+        let mut warning_msgs = warnings_from_diag_infos(&warnings);
+        warning_msgs.extend(near_miss_divider_warnings(&source));
         // `referenced_aliases` was already computed above
         // for this file-compile path — thread it through so a protocol-only
         // file's alias-typed method signatures get the same
@@ -185,7 +187,8 @@ pub(crate) fn handle_compile(request: &Map) -> Term {
         .map(crate::project_context::embedded_source_path);
 
     // Generate Core Erlang
-    let warning_msgs = warnings_from_diag_infos(&warnings);
+    let mut warning_msgs = warnings_from_diag_infos(&warnings);
+    warning_msgs.extend(near_miss_divider_warnings(&source));
     let codegen_options = beamtalk_codegen::core_erlang::CodegenOptions::new(&module_name)
         .with_source(&source)
         .with_constructor_check(constructor_check_requested(request))

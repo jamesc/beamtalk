@@ -66,6 +66,15 @@ pub(crate) fn warnings_from_diag_infos(warnings: &[DiagInfo]) -> Vec<Warning> {
     warnings.iter().map(Warning::from).collect()
 }
 
+/// A warning for each near-miss section divider in `source`, the text being
+/// compiled (BT-7059). They are lint diagnostics, which
+/// [`partition_diagnostics`] leaves out.
+pub(crate) fn near_miss_divider_warnings(source: &str) -> Vec<Warning> {
+    let mut diagnostics = Vec::new();
+    beamtalk_core::near_miss_divider::check_near_miss_dividers(source, &mut diagnostics);
+    diagnostics.iter().map(Warning::from_diagnostic).collect()
+}
+
 /// Collect warning/hint/lint diagnostics as [`Warning`]s for response construction.
 ///
 /// Includes `Lint` severity so REPL users see effect-free statement hints.

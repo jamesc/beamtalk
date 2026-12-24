@@ -64,6 +64,7 @@ verification that BEAM can invoke the Rust compiler via a port.
 -ifdef(TEST).
 -export([
     handle_response/1,
+    handle_complete_method_response/1,
     find_compiler_binary/0,
     find_project_root/0,
     to_binary/1
@@ -1838,8 +1839,12 @@ handle_reindent_response(Other) ->
 
 -spec handle_complete_method_response(map()) ->
     {ok, binary()} | {error, missing_header | port_error, binary()}.
-handle_complete_method_response(#{status := error, diagnostics := [#{message := Message} | _]}) ->
+handle_complete_method_response(#{
+    status := error, reason := missing_header, diagnostics := [#{message := Message} | _]
+}) ->
     {error, missing_header, Message};
+handle_complete_method_response(#{status := error, diagnostics := [#{message := Message} | _]}) ->
+    {error, port_error, Message};
 handle_complete_method_response(Other) ->
     handle_reindent_response(Other).
 

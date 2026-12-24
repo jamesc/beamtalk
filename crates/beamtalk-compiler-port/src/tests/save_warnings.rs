@@ -1,0 +1,109 @@
+// Copyright 2026 James Casey
+// SPDX-License-Identifier: Apache-2.0
+
+//! BT-7059: what a saved method or a compiled class warns about.
+
+use super::*;
+
+/// The messages of the warnings of a successful `response`.
+fn messages(response: &Term) -> Vec<String> {
+    assert_eq!(
+        response_status(response).as_deref(),
+        Some("ok"),
+        "{response:?}"
+    );
+    response_warnings(response)
+        .into_iter()
+        .map(|w| w.message)
+        .collect()
+}
+
+/// The warnings of saving `method` into `class_source`.
+fn save(class_source: &str, method: &str) -> Vec<String> {
+    messages(&handle_request(&Term::from(Map::from([
+        (atom("command"), atom("compile_method")),
+        (atom("class_source"), binary(class_source)),
+        (atom("method_source"), binary(method)),
+        (atom("is_class_method"), atom("false")),
+    ]))))
+}
+
+const UNSAVED: &str = "above the header of `run`";
+
+#[test]
+fn a_comment_above_a_saved_header_is_named() {
+    for class in ["Object subclass: C\n", "Object subclass: C\n  run => 0\n"] {
+        let warnings = save(class, "// why\nrun => 1");
+        assert_eq!(warnings.len(), 1, "{class:?}: {warnings:?}");
+        assert!(warnings[0].contains("`// why`"), "{warnings:?}");
+        assert!(warnings[0].contains(UNSAVED), "{warnings:?}");
+    }
+}
+
+#[test]
+fn a_comment_standing_above_the_method_is_not_reported() {
+    let class = "Object subclass: C\n  // why\n  run => 0\n";
+    assert_eq!(save(class, "// why\nrun => 1"), Vec::<String>::new());
+}
+
+#[test]
+fn doc_comments_and_body_comments_are_not_reported() {
+    let method = "/// Runs.\nrun =>\n  // why\n  1\n  // done";
+    assert_eq!(save("Object subclass: C\n", method), Vec::<String>::new());
+}
+
+#[test]
+fn a_standalone_definition_names_the_comment_too() {
+    let response = handle_compile_expression(&compile_expression_request("// why\nC >> run => 1"));
+    let warnings = messages(&response);
+    assert!(warnings.iter().any(|w| w.contains(UNSAVED)), "{warnings:?}");
+}
+
+#[test]
+fn a_near_miss_divider_is_reported_by_every_compile_path() {
+    let class = "Object subclass: C\n  // == Running ==\n  run => 1\n";
+    for warnings in [
+        messages(&handle_compile(&compile_request(class))),
+        messages(&handle_compile_expression(&compile_expression_request(
+            class,
+        ))),
+        save("Object subclass: C\n", "run =>\n  // == Running ==\n  1"),
+    ] {
+        let near_misses = warnings
+            .iter()
+            .filter(|w| w.contains("section divider"))
+            .count();
+        assert_eq!(near_misses, 1, "{warnings:?}");
+    }
+}
+
+#[test]
+fn a_save_marks_the_warnings_of_the_other_methods() {
+    let class = "Object subclass: C\n  old => \"abc\" zzqxwv\n";
+    let warnings = save(class, "run => \"abc\" qqjkvw");
+    let about = |selector: &str| {
+        warnings
+            .iter()
+            .find(|w| w.contains(selector))
+            .unwrap_or_else(|| panic!("no warning about {selector}: {warnings:?}"))
+    };
+    assert!(
+        about("zzqxwv").starts_with("Elsewhere in `C`, not in the saved method: "),
+        "{warnings:?}"
+    );
+    assert!(!about("qqjkvw").contains("Elsewhere"), "{warnings:?}");
+}
+
+/// `C >> run => ...` is compiled here and then installed by `compile_method`,
+/// which reports the dividers of the method: not twice.
+#[test]
+fn a_standalone_definition_leaves_its_dividers_to_the_install() {
+    let response = handle_compile_expression(&compile_expression_request(
+        "C >> run =>\n  // == Running ==\n  1",
+    ));
+    let warnings = messages(&response);
+    assert!(
+        !warnings.iter().any(|w| w.contains("section divider")),
+        "{warnings:?}"
+    );
+}

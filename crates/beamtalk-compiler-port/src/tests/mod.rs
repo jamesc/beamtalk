@@ -181,6 +181,7 @@ mod protocol_sources_wire;
 mod reply_atoms;
 mod reserved_protocol_names;
 mod same_file_extension_fold;
+mod save_warnings;
 mod source_queries;
 mod span_resolution;
 mod type_alias_declarations;

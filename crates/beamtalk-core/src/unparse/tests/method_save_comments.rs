@@ -1,0 +1,48 @@
+// Copyright 2026 James Casey
+// SPDX-License-Identifier: Apache-2.0
+
+//! BT-7059: saving one method keeps the comments of its header and those after
+//! its last statement.
+
+use super::super::{format_source, unparse_method};
+use crate::source_analysis::{lex_with_eof, parse_method};
+
+/// Saving `source` unchanged writes it back.
+fn assert_unchanged(source: &str) {
+    let (method, diagnostics) = parse_method(lex_with_eof(source));
+    assert_eq!(diagnostics, [], "{source}");
+    let method = method.expect("a method");
+    assert_eq!(unparse_method(&method), source);
+}
+
+#[test]
+fn comments_after_the_last_statement_are_saved() {
+    assert_unchanged("run =>\n  self go\n  // done");
+    assert_unchanged("run =>\n  self go\n\n  // done\n  // and dusted");
+    assert_unchanged("run =>\n  // nothing to do");
+    // A method saved on its own has no sibling to give a shallow comment to.
+    let (method, _) = parse_method(lex_with_eof("run => 1\n// done"));
+    assert_eq!(
+        unparse_method(&method.expect("a method")),
+        "run =>\n  1\n  // done"
+    );
+}
+
+#[test]
+fn comments_in_a_header_are_saved() {
+    assert_unchanged("at: key  // where\n    put: value =>\n  key -> value");
+    assert_unchanged("at: key\n    // what\n    put: value =>\n  key -> value");
+    assert_unchanged("run  // why\n    =>\n  1");
+    assert_unchanged("run\n    // why\n    =>\n  1");
+}
+
+#[test]
+fn formatting_leaves_a_comment_with_the_method_it_is_indented_under() {
+    for source in [
+        "Object subclass: C\n\n  a =>\n    1\n    // about a\n\n  b => 2\n",
+        "Object subclass: C\n\n  a => 1\n\n  // about b\n  b => 2\n",
+        "Object subclass: C\n\n  a =>\n    1\n    // about a\n",
+    ] {
+        assert_eq!(format_source(source).as_deref(), Ok(source));
+    }
+}

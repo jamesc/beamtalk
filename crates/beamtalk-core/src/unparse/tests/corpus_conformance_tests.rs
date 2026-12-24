@@ -420,9 +420,8 @@ fn corpus_receiver_span_walk_matches_syntactic_send_walk() {
 /// is the method's span again (BT-7059).
 ///
 /// Adds a comment to every line of every method in the corpus, on a line of its
-/// own below it (between statements, inside them, and after the last one) and
-/// then at its end, runs the
-/// save pipeline, splices the result over the method, and requires the comment
+/// own below it (in the header, between statements, inside them and after the
+/// last one) and then at its end, runs the save pipeline, splices the result over the method, and requires the comment
 /// to be in the file and the re-resolved span to be exactly what was saved.
 #[test]
 fn corpus_saves_keep_a_comment_added_on_any_line() {
@@ -453,7 +452,7 @@ fn corpus_saves_keep_a_comment_added_on_any_line() {
             for (after, own_line) in (header..lines.len()).flat_map(|i| [(i, true), (i, false)]) {
                 let mut edited: Vec<String> = lines.iter().map(|&l| l.to_string()).collect();
                 if own_line {
-                    // Indented as a body line, deeper than the header.
+                    // Indented as the next line, and deeper than the header.
                     let next = lines.get(after + 1).copied().unwrap_or(lines[after]);
                     let indent = base_indent(next).len().max(base.len() + 2);
                     edited.insert(after + 1, format!("{}// added here", " ".repeat(indent)));
@@ -487,12 +486,8 @@ fn corpus_saves_keep_a_comment_added_on_any_line() {
                 } else {
                     continue;
                 };
-                let in_header = !lines[..=after].iter().any(|l| {
-                    !l.trim_start().starts_with("//")
-                        && (l.trim_end().ends_with("=>") || l.contains(" => "))
-                });
                 failures.push(format!(
-                    "{}: {}.{} line {after} {own_line} header={in_header} ({problem}):\n{edited}\n--- saved ---\n{saved}",
+                    "{}: {}.{} line {after}, own line {own_line}, ({problem}):\n{edited}\n--- saved ---\n{saved}",
                     path.display(),
                     target.class,
                     target.selector,
@@ -503,19 +498,9 @@ fn corpus_saves_keep_a_comment_added_on_any_line() {
 
     assert!(
         failures.is_empty(),
-        "{} of {checked} saves lost or misplaced a comment ({} in bodies):\n{}",
+        "{} of {checked} saves lost or misplaced a comment:\n{}",
         failures.len(),
-        failures
-            .iter()
-            .filter(|f| !f.contains("header=true"))
-            .count(),
-        failures
-            .iter()
-            .filter(|f| !f.contains("header=true"))
-            .take(8)
-            .cloned()
-            .collect::<Vec<_>>()
-            .join("\n\n")
+        failures[..failures.len().min(8)].join("\n\n")
     );
     assert!(checked > 500, "expected >500 saves, ran {checked}");
 }

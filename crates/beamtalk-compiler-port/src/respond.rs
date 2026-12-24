@@ -549,14 +549,30 @@ fn subject_term(subject: &beamtalk_core::source_analysis::DiagnosticSubject) -> 
 
 /// Build a response map for a simple string error (protocol-level errors, not diagnostics).
 pub(crate) fn error_response(diagnostics: &[String]) -> Term {
+    Term::from(Map::from(error_fields(diagnostics)))
+}
+
+/// The `complete_method_source` answer for a source that has no complete
+/// definition: an [`error_response`] whose `reason` sets it apart from the
+/// port's other errors.
+pub(crate) fn missing_header_response(diagnostic: String) -> Term {
+    let [status, diagnostics] = error_fields(&[diagnostic]);
+    Term::from(Map::from([
+        status,
+        diagnostics,
+        (atom("reason"), atom("missing_header")),
+    ]))
+}
+
+fn error_fields(diagnostics: &[String]) -> [(Term, Term); 2] {
     let diag_terms: Vec<Term> = diagnostics
         .iter()
         .map(|d| Term::from(Map::from([(atom("message"), binary(d))])))
         .collect();
-    Term::from(Map::from([
+    [
         (atom("status"), atom("error")),
         (atom("diagnostics"), Term::from(List::from(diag_terms))),
-    ]))
+    ]
 }
 
 /// Compute 1-based column number for a byte offset in source text.
