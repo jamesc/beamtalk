@@ -1,0 +1,119 @@
+// Copyright 2026 James Casey
+// SPDX-License-Identifier: Apache-2.0
+
+// `renameTo:` renames all of a class or refuses and changes nothing (BT-7105),
+// for a class typed at the prompt, one made with ClassBuilder, and one that was
+// the first and became the second. The undo does the same. Every check that the
+// class is whole sends `new class`: a class whose row moved while its code kept
+// the old name answers the old name there.
+
+Workspace changes clear
+// => _
+
+// === A class typed at the prompt, which has a source and no file ===
+
+Value subclass: WholeA  class tag => WholeA name
+// => _
+
+WholeA subclass: WholeSub  class tag => super tag
+// => _
+
+Object subclass: WholeUser  class tag => WholeA tag
+// => _
+
+WholeA renameTo: #WholeB
+// => WholeB
+
+WholeB new class
+// => WholeB
+
+WholeUser tag
+// => #WholeB
+
+WholeSub tag
+// => #WholeB
+
+WholeB class >> more => WholeB name
+// => _
+
+WholeB more
+// => #WholeB
+
+WholeB class removeSelector: #more
+// => _
+
+_rename := (Workspace changes select: [:e | (e className =:= #WholeB) and: [e kind =:= #'rename-class']]) last
+// => _
+
+Workspace changes revert: _rename
+// => WholeA
+
+WholeA new class
+// => WholeA
+
+WholeUser tag
+// => #WholeA
+
+WholeSub superclass
+// => WholeA
+
+// === Redefined with ClassBuilder: the redefinition is what is renamed ===
+
+Object classBuilder name: #WholeA; superclass: Value; classMethods: #{#tag => [:_s | #built]}; register
+// => WholeA
+
+
+WholeA renameTo: #WholeC
+// => WholeC
+
+WholeC new class
+// => WholeC
+
+WholeC tag
+// => #built
+
+WholeUser tag
+// => #built
+
+// === A ClassBuilder subclass of a class that is compiled again ===
+
+Value subclass: WholeD  class tag => #d
+// => _
+
+Object classBuilder name: #WholeE; superclass: WholeD; classMethods: #{#own => [:_s | #e]}; register
+// => WholeE
+
+WholeD renameTo: #WholeF
+// => WholeF
+
+WholeE superclass
+// => WholeF
+
+WholeE tag
+// => #d
+
+WholeE own
+// => #e
+
+// === An undo that would lose a redefinition is refused ===
+
+Object classBuilder name: #WholeF; superclass: Value; classMethods: #{#tag => [:_s | #f]}; register
+// => WholeF
+
+_renameF := (Workspace changes select: [:e | e className =:= #WholeF]) last
+// => _
+
+[Workspace changes revert: _renameF] on: Error do: [:e | "refused"]
+// => "refused"
+
+WholeF tag
+// => #f
+
+(Beamtalk classNamed: #WholeD) isNil
+// => true
+
+#(WholeSub, WholeUser, WholeC, WholeE, WholeF) do: [:c | c removeFromSystem]
+// => _
+
+Workspace changes clear
+// => _

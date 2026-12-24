@@ -801,13 +801,14 @@ discover_rename_sites(OldName, OldNameBin, NewNameBin, Classification) ->
 %% has the header too, whose names are left to the declarations (BT-7105).
 -spec use_sites(renaming(), binary(), binary()) -> [map()].
 use_sites(Renaming, OldNameBin, NewNameBin) ->
+    %% First: when a source does not parse, the refusal names the method.
+    InMethods = reference_rewrite_sites(Renaming, binary_to_atom(OldNameBin, utf8), NewNameBin),
     InDeclarations = declaration_rewrite_sites(Renaming, OldNameBin, NewNameBin),
     InHeaders =
         case own_header(OldNameBin) of
             {ok, _Start, Own} -> [{OldNameBin, Own}];
             not_found -> []
         end ++ [{Class, Span} || #{class := Class, span := Span} <- InDeclarations],
-    InMethods = reference_rewrite_sites(Renaming, binary_to_atom(OldNameBin, utf8), NewNameBin),
     [
         Site
      || #{class := Class, span := Span} = Site <- InMethods,

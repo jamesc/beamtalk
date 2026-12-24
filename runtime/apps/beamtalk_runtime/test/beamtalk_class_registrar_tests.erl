@@ -46,6 +46,10 @@ registrar_test_() ->
         {"a change of a class that is not there changes nothing", fun update_absent/0},
         {"a definition that names a renamed superclass gets the renamed class",
             fun renamed_superclass/0},
+        {"a class without a module still has none under its new name",
+            fun module_less_rename/0},
+        {"subclasses that have only a row follow a class that was compiled again",
+            fun reparented_subclasses/0},
         {"an in-place rename keeps the class's facts and its explicit constructible",
             fun rename_keeps_facts/0},
         {"a class redefined by its module's own reload takes the new module's metadata",
@@ -217,6 +221,31 @@ update_absent() ->
     ?assertEqual(gone, beamtalk_class_registrar:remove(Name)),
     ?assertNot(beamtalk_class_registry:class_exists(Name)).
 
+module_less_rename() ->
+    Old = beamtalk_test_unique:atom("BT7105Built"),
+    New = beamtalk_test_unique:atom("BT7105BuiltNow"),
+    {ok, _} = beamtalk_class_registrar:register(Old, info()),
+    ?assert(beamtalk_class_metadata:is_module_less(Old)),
+    {ok, _} = beamtalk_class_registrar:rename(Old, New),
+    ?assert(beamtalk_class_metadata:is_module_less(New)),
+    stop([New]).
+
+reparented_subclasses() ->
+    Old = beamtalk_test_unique:atom("BT7105Super"),
+    New = beamtalk_test_unique:atom("BT7105SuperNow"),
+    Other = beamtalk_test_unique:atom("BT7105Other"),
+    Sub = beamtalk_test_unique:atom("BT7105Sub"),
+    Apart = beamtalk_test_unique:atom("BT7105Apart"),
+    [{ok, _} = beamtalk_class_registrar:register(C, info()) || C <- [Old, New, Other]],
+    {ok, _} = beamtalk_class_registrar:register(Sub, (info())#{superclass => Old}),
+    {ok, _} = beamtalk_class_registrar:register(Apart, (info())#{superclass => Other}),
+    ?assertEqual(ok, beamtalk_class_registrar:reparent_subclasses_of(Old, New)),
+    ?assertEqual({ok, New}, beamtalk_class_metadata:lookup_superclass(Sub)),
+    ?assertEqual({ok, Other}, beamtalk_class_metadata:lookup_superclass(Apart)),
+    ?assertEqual([Sub], beamtalk_class_metadata:match_subclasses(New)),
+    ?assertEqual([], beamtalk_class_metadata:match_subclasses(Old)),
+    stop([Sub, Apart, Old, New, Other]).
+
 renamed_superclass() ->
     Old = beamtalk_test_unique:atom("BT5940Super"),
     New = beamtalk_test_unique:atom("BT5940SuperNow"),
@@ -253,8 +282,9 @@ rename_keeps_facts() ->
     ?assertEqual({ok, New}, beamtalk_class_registrar:rename(Old, New)),
     {ok, After} = beamtalk_class_facts:current_view(New),
     {ok, RowAfter} = beamtalk_class_metadata:snapshot(New),
-    ?assertEqual(Before#{name := New}, After),
-    ?assertEqual(maps:remove(name, RowBefore), maps:remove(name, RowAfter)),
+    %% A class without a module has its own name for one.
+    ?assertEqual(Before#{name := New, module := New}, After),
+    ?assertEqual(maps:without([name, module], RowBefore), maps:without([name, module], RowAfter)),
     ?assertEqual(not_found, beamtalk_class_facts:current_view(Old)),
     ?assertEqual(made, call_method(New)),
     stop([New]).
