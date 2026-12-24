@@ -626,9 +626,9 @@ impl CoreErlangGenerator {
     /// statement — it keeps the assembler's lowering, byte for byte.
     ///
     /// `mutated` is `repl_loop_mutated` after the compile: whether the value
-    /// is itself a `{Value, Bindings}` tuple (a construct that is the
-    /// statement or the whole value of an assignment, which is not a site),
-    /// exactly as `expression_doc_with_repl_mutation_tracking` reports it.
+    /// is itself a `{Value, Bindings}` tuple, exactly as
+    /// `expression_doc_with_repl_mutation_tracking` reports it: a construct that
+    /// is the statement or the whole value of an assignment is not a site.
     ///
     /// # Errors
     ///
@@ -662,6 +662,23 @@ impl CoreErlangGenerator {
         let tv = self.threaded_expression(target, FrameId::ROOT)?;
         let mutated = self.repl_loop_mutated();
         self.set_repl_loop_mutated(false);
+        // BT-7135: the assembler takes a `mutated` value for a `{Value,
+        // Bindings}` tuple and unpacks it. Only a construct that is the whole
+        // value can be one, and not once the prelude has unpacked it.
+        let whole = match target.unwrap_parens() {
+            Expression::Assignment { value, .. } | Expression::Return { value, .. } => value,
+            other => other,
+        };
+        if mutated
+            && (matches!(tv.value, ValueRef::CarrierValue(_))
+                || self.repl_producer_locals(whole.unwrap_parens()).is_none())
+        {
+            self.report_threaded_ir_verify_errors(
+                &[threaded_ir::VerifyError::ConstructCarrierInPlace { at: target.span() }],
+                "REPL input whose value is marked as a construct tuple and is not one",
+                target.span(),
+            );
+        }
         let prelude = self.verified_repl_root_prelude_doc(tv.prelude, target.span());
         let value = self.threaded_value_doc(&tv.value);
         Ok(Some(ReplProducerDoc {
@@ -669,6 +686,19 @@ impl CoreErlangGenerator {
             value,
             mutated,
         }))
+    }
+
+    /// BT-7135: the producer site the value of a value-position assignment is at
+    /// the prompt (`#[(n := xs count: [:e | s := e. true]), s]`), when it is a
+    /// construct that writes a binding. It is not one of the
+    /// `repl_operand_sites`; its tuple is unpacked before the assignment, so the
+    /// binding holds the value and not the tuple.
+    pub(super) fn repl_assigned_construct_site(&self, value: &Expression) -> Option<Span> {
+        if !self.is_repl_mode() || fault!(ReplAssignedConstructNotASite) {
+            return None;
+        }
+        let inner = value.unwrap_parens();
+        self.repl_producer_locals(inner).map(|_| inner.span())
     }
 
     /// Whether any `repl_operand_sites` site of `stmt` is a REPL producer.

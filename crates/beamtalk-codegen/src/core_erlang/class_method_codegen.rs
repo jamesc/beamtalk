@@ -627,6 +627,12 @@ impl CoreErlangGenerator {
     /// Tier 2 block body and the arm and loop frames apply to their own
     /// statements.
     ///
+    /// The same holds for a loop or fold that is the statement itself
+    /// (BT-7135): with a producer in one of its operands (`(w := xs) do: [:e |
+    /// t := t + e]`) the statement is lowered here and not by its open-chain
+    /// builder, so its own construct is a site too
+    /// ([`Self::construct_statement_site`]).
+    ///
     /// [`VerifyError::ProducerSiteNotThreaded`]: threaded_ir::VerifyError::ProducerSiteNotThreaded
     pub(in crate::core_erlang) fn lower_root_statement_with_producer(
         &mut self,
@@ -647,7 +653,7 @@ impl CoreErlangGenerator {
     ) -> Result<Option<threaded_ir::ValueRef>> {
         // Read before the statement is lowered, by the one rule every frame
         // reads (`producer_site_locals`).
-        let sites: Vec<(beamtalk_core::source_analysis::Span, Vec<String>)> = self
+        let mut sites: Vec<(beamtalk_core::source_analysis::Span, Vec<String>)> = self
             .root_producer_site_exprs(expr)
             .into_iter()
             .filter_map(|site| {
@@ -655,8 +661,14 @@ impl CoreErlangGenerator {
                     .map(|locals| (site.span(), locals))
             })
             .collect();
+        let own_site = self.construct_statement_site(expr);
         let start = stmts.len();
         let result = self.lower_root_statement_with_producer_in_place(expr, stmts, frame)?;
+        // The statement took the producer path, so its own construct has no
+        // open chain left to hand its writes back.
+        if result.is_some() {
+            sites.extend(own_site);
+        }
         // Checked whether or not the statement took the producer path: a
         // statement whose sites hold a producer but which the gate above sends
         // to the opaque lowering (`None`, nothing pushed) is the same trapped
@@ -708,7 +720,12 @@ impl CoreErlangGenerator {
             return Ok(None);
         }
         let Some((var_name, value)) = assign else {
-            let tv = self.threaded_expression(expr, frame)?;
+            let own_site = self
+                .construct_statement_site(expr)
+                .map(|(span, _)| span)
+                .filter(|_| !fault!(StatementConstructNotASite));
+            let tv = self
+                .with_added_producer_site(own_site, |this| this.threaded_expression(expr, frame))?;
             stmts.extend(tv.prelude);
             // A pure value is the caller's to read or to drop (BT-6666).
             if tv.value.is_pure() {

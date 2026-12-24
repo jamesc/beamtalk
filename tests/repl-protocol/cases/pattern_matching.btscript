@@ -17,3 +17,77 @@ val := 42
 
 val match: [42 -> "found"; _ -> "not found"]
 // => "found"
+
+// ===========================================================================
+// GUARD THAT READS A SESSION VARIABLE (BT-7135)
+// ===========================================================================
+
+limit := 10
+// => 10
+
+12 match: [v when: [v > limit] -> "over"; _ -> "within"]
+// => "over"
+
+7 match: [v when: [v > limit] -> "over"; _ -> "within"]
+// => "within"
+
+// In parentheses, in arithmetic, and beside a pattern variable of an earlier arm
+{12, 1} match: [{v, 0} -> v; {v, w} when: [(v + w) > (limit + 2)] -> "over"; _ -> "within"]
+// => "over"
+
+// A type arm, an array arm and a binary arm lower their guards elsewhere
+12 match: [v :: Integer when: [v > limit] -> "over"; _ -> "within"]
+// => "over"
+
+#[12] match: [#[v] when: [v > limit] -> "over"; _ -> "within"]
+// => "over"
+
+"abc" match: [<<b:8, _/binary>> when: [b > limit] -> "over"; _ -> "within"]
+// => "over"
+
+// A pattern variable of the same name is the arm's own
+3 match: [limit when: [limit > 5] -> "over"; _ -> "within"]
+// => "within"
+
+// The guard reads what the scrutinee wrote; a write in an arm is kept
+(limit := 20) match: [v when: [v > limit] -> 1; v when: [v =:= limit] -> limit := 30; _ -> 0]
+// => 30
+
+limit
+// => 30
+
+// In a block, for each element
+#(29, 31) collect: [:e | e match: [v when: [v > limit] -> "over"; _ -> "within"]]
+// => #("within", "over")
+
+5 match: [v when: [v > noSuchLimit] -> 1; _ -> 0]
+// => ERROR: Undefined variable
+
+// ===========================================================================
+// CONSTRUCT WITH AN ASSIGNMENT IN AN OPERAND, OR ASSIGNED IN VALUE POSITION
+// (BT-7135): its value and its writes both arrive
+// ===========================================================================
+
+hit := 5
+// => 5
+
+(found := nil) ifNil: [hit := 1]
+// => 1
+
+#[found, hit]
+// => #[nil, 1]
+
+answer := (found := 3) ifNotNil: [:e | hit := e. {e, 4}]
+// => {3, 4}
+
+#[found, hit]
+// => #[3, 3]
+
+#[(n := #(1, 2) count: [:e | hit := e. true]), hit]
+// => #[2, 2]
+
+(n := #(1, 2, 3) inject: 0 into: [:a :e | hit := e. a + e]) + hit
+// => 9
+
+n
+// => 6

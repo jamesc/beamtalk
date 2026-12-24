@@ -310,6 +310,45 @@ impl CoreErlangGenerator {
         sites
     }
 
+    /// BT-7135: the producer site a method-body statement is when it is a loop
+    /// or fold itself (`(w := xs) do: [:e | t := t + e]`), with the locals it
+    /// threads; `None` for any other statement.
+    ///
+    /// Such a statement is lowered by its open-chain builder
+    /// (`generate_vt_foldl_list_op_open` and the like) unless one of its
+    /// operands holds a producer of its own. Then it goes through
+    /// [`Self::threaded_expression`], where a construct that isn't a registered
+    /// site is a closed expression and drops the locals it writes. So
+    /// `lower_root_statement_with_producer` registers this site for the
+    /// statement ([`Self::with_added_producer_site`]) and checks it.
+    pub(super) fn construct_statement_site(
+        &self,
+        stmt: &Expression,
+    ) -> Option<(Span, Vec<String>)> {
+        if self.is_repl_mode() {
+            return None;
+        }
+        let inner = stmt.unwrap_parens();
+        beamtalk_core::semantic_analysis::block_facts::producer_body_block(inner)?;
+        self.producer_locals_at_site(inner)
+            .map(|locals| (inner.span(), locals))
+    }
+
+    /// Runs `f` with `site` added to [`Self::local_producer_sites`], and takes
+    /// it out again if it was not there before.
+    pub(super) fn with_added_producer_site<T>(
+        &mut self,
+        site: Option<Span>,
+        f: impl FnOnce(&mut Self) -> Result<T>,
+    ) -> Result<T> {
+        let added = site.filter(|span| self.local_producer_sites.insert(*span));
+        let result = f(self);
+        if let Some(span) = added {
+            self.local_producer_sites.remove(&span);
+        }
+        result
+    }
+
     /// BT-3912 (ADR 0133 Phase 3, BT-3947 cell 2): runs `f` (the lowering of a
     /// plain, Tier 1 closure's body, `body` its statements) with the body as a
     /// frame of its own: a fresh [`FrameId`] registered as a `MethodBody`-kind
@@ -544,7 +583,7 @@ impl CoreErlangGenerator {
     /// reads too (`beamtalk_core`'s `repl_producer_writes`): none, since every
     /// family adopts the bindings map whole (`lower_repl_construct_tuple`)
     /// and threads no local of its own; `None` when it is not one.
-    fn repl_producer_locals(&self, expr: &Expression) -> Option<Vec<String>> {
+    pub(super) fn repl_producer_locals(&self, expr: &Expression) -> Option<Vec<String>> {
         beamtalk_core::semantic_analysis::block_facts::repl_producer_writes(expr, &|name| {
             self.binds_threadable_local(name)
         })?;

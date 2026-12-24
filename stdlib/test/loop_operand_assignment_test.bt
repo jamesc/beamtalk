@@ -1,0 +1,69 @@
+// Copyright 2026 James Casey
+// SPDX-License-Identifier: Apache-2.0
+
+// BT-7135: a loop or fold statement with an assignment in its receiver or an
+// argument keeps what its block writes to a local. In a class or value method
+// (a TestCase's own methods are such methods too) the write was dropped: `t`
+// kept its value from before the loop.
+
+TestCase subclass: LoopOperandAssignmentTest
+  field: total = 0
+
+  class keep: x => x
+
+  // One case per loop, each with the assignment as the operand itself or deeper
+  // in it.
+  class answers =>
+    t := 0
+    w := nil
+    (w := #(1, 2)) do: [:e | t := t + e]
+    a := t
+    1 to: (w := 3) do: [:i | t := t + i]
+    b := t
+    (w := 2) timesRepeat: [t := t + 1]
+    c := t
+    #(1, 2) inject: (w := 3) into: [:acc :e |
+      t := t + e
+      acc + e
+    ]
+    d := t
+    (#(1) ++ (w := #(2))) do: [:e | t := t + e]
+    e := t
+    (self keep: (w := #(1, 2))) eachWithIndex: [:x :i | t := t + x + i]
+    f := t
+    (w := #(1, 2)) detect: [:x |
+      t := t + x
+      false
+    ] ifNone: [0]
+    g := t
+    (w := #(1, 2)) do: [:x | t := t + x] separatedBy: [t := t + 10]
+    #[a, b, c, d, e, f, g, t, w]
+
+  testClassMethod =>
+    self
+      assert: LoopOperandAssignmentTest answers
+      equals: #[3, 9, 11, 14, 17, 23, 26, 39, #(1, 2)]
+
+  testInstanceMethod =>
+    t := 0
+    w := nil
+    (w := #(1, 2)) do: [:e | t := t + e]
+    self assert: t equals: 3
+    1 to: (w := 3) do: [:i | t := t + i]
+    self assert: t equals: 9
+    (#(1) ++ (w := #(2))) count: [:e |
+      t := t + e
+      true
+    ]
+    self assert: t equals: 12
+    self assert: w equals: #(2)
+
+  testFieldAndLocalWrittenInTheLoop =>
+    t := 0
+    w := nil
+    (w := #(1, 2)) do: [:e |
+      self.total := self.total + e
+      t := t + 1
+    ]
+    self assert: t equals: 2
+    self assert: self.total equals: 3

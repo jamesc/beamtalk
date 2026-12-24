@@ -570,7 +570,9 @@ impl CoreErlangGenerator {
             ));
         };
         let local = id.name.to_string();
-        let inner_value = self.threaded_expression(value, frame)?;
+        let construct = self.repl_assigned_construct_site(value);
+        let inner_value = self
+            .with_added_producer_site(construct, |this| this.threaded_expression(value, frame))?;
         let mut prelude = inner_value.prelude;
         let value_doc = self.threaded_value_doc(&inner_value.value);
         // In a REPL input the frame's map is the bindings map: the assigned

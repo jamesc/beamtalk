@@ -16,7 +16,7 @@ use beamtalk_cerl_doc::form::{self, Layout};
 use beamtalk_cerl_doc::leaf;
 use beamtalk_core::ast::{
     BinarySegment, BinarySegmentType, Expression, Identifier, Literal, MatchArm, Pattern,
-    binary_size_vars, first_invalid_pattern_size_expr,
+    first_invalid_pattern_size_expr, guard_expression_vars,
 };
 use beamtalk_core::source_analysis::Span;
 use std::collections::HashSet;
@@ -485,7 +485,7 @@ impl CoreErlangGenerator {
                 parts.push(Document::Str(","));
             }
             if let Some(size) = &seg.size
-                && let Some(name) = binary_size_vars(size)
+                && let Some(name) = guard_expression_vars(size)
                     .into_iter()
                     .map(|id| id.name.as_str())
                     .find(|v| bound_here.contains(v))
@@ -544,7 +544,7 @@ impl CoreErlangGenerator {
                 span: Some(bad.span()),
             });
         }
-        for id in binary_size_vars(size) {
+        for id in guard_expression_vars(size) {
             let name = id.name.as_str();
             if self.lookup_var(name).is_none() {
                 return Err(CodeGenError::UnsupportedFeature {
@@ -654,7 +654,7 @@ pub(in crate::core_erlang) fn plan_binary_split(
     let mut bound_in_chunk: HashSet<&str> = HashSet::new();
     for (i, seg) in segments.iter().enumerate() {
         if let Some(size) = &seg.size {
-            if binary_size_vars(size)
+            if guard_expression_vars(size)
                 .iter()
                 .any(|id| bound_in_chunk.contains(id.name.as_str()))
             {

@@ -234,6 +234,10 @@ pub struct CoreErlangGenerator {
     /// The bindings of the large literals in the `when:` guards of the `match:`
     /// being lowered ([`Self::with_hoisted_guard_literals`]); `None` outside one.
     pub(in crate::core_erlang) hoisted_guard_literals: Option<Vec<Document<'static>>>,
+    /// The Core variables holding the session variables that the `when:` guards
+    /// of the `match:` being lowered read (`hoist_guard_session_reads`).
+    /// Empty outside the REPL.
+    pub(in crate::core_erlang) guard_session_reads: std::collections::HashMap<String, String>,
     /// Whether the module being generated has a cell-mode self-send, so needs the
     /// function its error path calls ([`Self::take_self_send_failed_function`]).
     pub(in crate::core_erlang) uses_self_send_failed: bool,
@@ -714,6 +718,7 @@ impl CoreErlangGenerator {
             current_class_field_types: std::collections::HashMap::new(),
             precompiled_subexprs: std::collections::HashMap::new(),
             hoisted_guard_literals: None,
+            guard_session_reads: std::collections::HashMap::new(),
             uses_self_send_failed: false,
             current_send_span: None,
             local_producer_sites: std::collections::HashSet::new(),
