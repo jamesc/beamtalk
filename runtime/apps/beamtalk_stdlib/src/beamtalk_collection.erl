@@ -532,6 +532,9 @@ Called from compiler-generated Core Erlang for `do:`, `collect:`,
 `select:`, `reject:`, and `inject:into:` when the receiver is not
 already an Erlang list.
 
+A Queue, Interval, Set and Bag are walked natively, in the order of their
+`do:`. The rest of this comment is about the general path, `Self do:`.
+
 The accumulator is the *caller's mailbox*, not its process dictionary.
 A `Collection` subclass may implement `do:` by delegating to a class-side method,
 and class-method dispatch runs the callee in the class gen_server process
@@ -589,8 +592,46 @@ to_list(#{?BT_CLASS_TAG_KEY := 'Interval', from := From, to := To, step := Step}
         false -> beamtalk_interval:from(From, To, Step);
         true -> to_list_by_do(Self)
     end;
+to_list(#{?BT_CLASS_TAG_KEY := 'Set'} = Self) ->
+    %% BT-6656: as for an Interval, in place of `Set>>do:`.
+    case beamtalk_inlined_method:is_replaced(set_walk) of
+        false -> beamtalk_set:as_list(Self);
+        true -> to_list_by_do(Self)
+    end;
+to_list(#{?BT_CLASS_TAG_KEY := 'Bag', counts := Counts} = Self) when is_map(Counts) ->
+    %% BT-6656: as for an Interval, in place of `Bag>>do:`.
+    case
+        beamtalk_primitive:is_object(Counts) orelse
+            beamtalk_inlined_method:is_replaced(bag_walk)
+    of
+        false -> bag_elements(maps:next(maps:iterator(Counts)), Self);
+        true -> to_list_by_do(Self)
+    end;
 to_list(Self) ->
     to_list_by_do(Self).
+
+%% Each element of `Bag` once per occurrence, in the order of `Bag>>do:`: that of
+%% `maps:foreach/2` (`beamtalk_map:do_with_key/2`). A count that is no Integer is
+%% left to `Bag>>do:`, which raises for it.
+-spec bag_elements(none | {term(), term(), maps:iterator()}, map()) -> list().
+bag_elements(Next, Bag) ->
+    case bag_elements_reversed(Next, []) of
+        bad_count -> to_list_by_do(Bag);
+        Reversed -> lists:reverse(Reversed)
+    end.
+
+-spec bag_elements_reversed(none | {term(), term(), maps:iterator()}, list()) ->
+    list() | bad_count.
+bag_elements_reversed(none, Acc) ->
+    Acc;
+bag_elements_reversed({Elem, Count, Iterator}, Acc) when is_integer(Count) ->
+    bag_elements_reversed(maps:next(Iterator), add_times(Count, Elem, Acc));
+bag_elements_reversed(_Next, _Acc) ->
+    bad_count.
+
+-spec add_times(integer(), term(), list()) -> list().
+add_times(Count, Elem, Acc) when Count > 0 -> add_times(Count - 1, Elem, [Elem | Acc]);
+add_times(_Count, _Elem, Acc) -> Acc.
 
 %% The elements `Self do:` passes, in order.
 -spec to_list_by_do(term()) -> list().

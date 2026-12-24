@@ -120,3 +120,82 @@ fn discarded_conditional_arms_end_in_nil() {
         "taken arm should end 'nil':\n{code}"
     );
 }
+
+/// BT-6666: in an actor, a value type and a class method, a construct whose
+/// value or whose rebound local nobody reads leaves no dead `element/2` or
+/// `maps:get/2` for erlc to report. Each statement runs in every kind of
+/// method, so the rule is not tied to one lowering.
+#[test]
+fn unread_folds_and_rebinds_raise_no_erlc_warning() {
+    let writes_field = [
+        "#(1, 2, 3) do: [:x | self.k := self.k + x]",
+        "#(1, 2, 3) do: [:x | self.k := self.k + x. total := total + x]",
+        "3 timesRepeat: [self.k := self.k + 1]",
+        "n > 0 ifTrue: [self.k := n]",
+    ];
+    // A value type refuses these: it has no `Self` to thread there.
+    let writes_field_nested = [
+        "#(1, 2, 3) do: [:x | #(1) do: [:y | self.k := self.k + y]]",
+        "n > 0 ifTrue: [#(1) do: [:y | self.k := self.k + y]. self.k := n]",
+        "[#(1) do: [:y | self.k := self.k + y]. 1] on: Error do: [:e | self.k := 0]",
+        "[self.k < 5] whileTrue: [3 timesRepeat: [self.k := self.k + 1]]",
+    ];
+    let writes_local = [
+        "1 to: 3 do: [:i | total := total + i]",
+        "#(1, 2, 3) do: [:x | total := total + x]",
+        "#(1, 2, 3) do: [:x | total := total + x. other := x]",
+        "#(1, 2, 3) do: [:x | #(4) do: [:y | total := total + y]. other := x]",
+        "#(1, 2, 3) inject: 0 into: [:a :x | total := total + x. a + x]",
+        "#(1, 2, 3) collect: [:x | total := total + x. x]",
+        "#(1, 2, 3) detect: [:x | total := total + x. x > 1] ifNone: [nil]",
+        "[total < 5] whileTrue: [total := total + 1. other := total]",
+        "3 timesRepeat: [total := total + 1]",
+        "#{#a => 1} doWithKey: [:key :v | total := total + v]",
+        "n > 0 ifTrue: [total := 1]",
+        "n > 0 ifTrue: [1 to: 3 do: [:i | total := total + i]. other := 1]",
+        "[total := 1] on: Error do: [:e | total := 2]",
+        "[total := 1] ensure: [other := 2]",
+    ];
+    let method = |statement: &str| {
+        format!("run: n :: Integer =>\n    total := 0\n    other := 0\n    {statement}\n    n\n")
+    };
+    let mut modules: Vec<(String, String)> = Vec::new();
+    let mut add = |src: &str| {
+        let module = format!("bt6666_m{}", modules.len());
+        let code = core_of(src, &module);
+        modules.push((module, code));
+    };
+    let everywhere = || writes_field.iter().chain(&writes_local);
+    for statement in everywhere().chain(&writes_field_nested) {
+        let method = method(statement);
+        add(&format!(
+            "Actor subclass: Looper\n  state: k :: Integer = 0\n  {method}"
+        ));
+    }
+    for statement in everywhere() {
+        let method = method(statement);
+        add(&format!(
+            "Value subclass: Looper\n  field: k :: Integer = 0\n  {method}"
+        ));
+    }
+    for statement in writes_local {
+        let method = method(statement);
+        add(&format!("Object subclass: Looper\n  class {method}"));
+    }
+    let warnings = erlc_warnings_in_temp_dir("bt6666", &modules)
+        .unwrap_or_else(|e| panic!("erlc rejected a generated module:\n{e}"));
+    if let Some(w) = warnings {
+        assert!(w.trim().is_empty(), "erlc warned:\n{w}");
+    }
+}
+
+/// BT-6666: a discarded construct value is not emitted at all.
+#[test]
+fn a_discarded_construct_value_is_dropped() {
+    let src = "Value subclass: Looper\n  field: k :: Integer = 0\n  run =>\n    #(1, 2, 3) do: [:x | self.k := self.k + x]\n    self.k\n";
+    let code = core_of(src, "bt6666_dropped");
+    assert!(
+        !code.contains("let _FoldResult"),
+        "nothing reads the fold's own accumulator:\n{code}"
+    );
+}

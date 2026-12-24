@@ -12,8 +12,7 @@ use super::threaded_ir::{
 };
 use super::{CodeGenContext, CoreErlangGenerator, Result};
 use crate::core_erlang::carrier::Lowered;
-use beamtalk_cerl_doc::Document;
-use beamtalk_cerl_doc::docvec;
+use beamtalk_cerl_doc::{Document, docvec, form, leaf};
 use beamtalk_core::ast::{
     BinarySegment, CascadeMessage, Expression, MessageSelector, StringSegment,
 };
@@ -649,13 +648,7 @@ impl CoreErlangGenerator {
             self.finish_precompiled_scope(scope)?;
             let result_var = self.fresh_temp_var("Effect");
             prelude.push(ThreadedStmt::Statement(
-                docvec![
-                    "let ",
-                    beamtalk_cerl_doc::leaf::var(result_var.clone()),
-                    " = ",
-                    doc,
-                    " in "
-                ],
+                docvec!["let ", leaf::var(result_var.clone()), " = ", doc, " in "],
                 expr.span(),
             ));
             return Ok(Some(ThreadedValue {
@@ -1147,12 +1140,7 @@ impl CoreErlangGenerator {
             if must_bind {
                 let (binding, var) = self.bind_subexpr_to_temp("Tmp", value_doc);
                 prelude.push(ThreadedStmt::Statement(binding, span));
-                self.register_precompiled_subexpr(
-                    &mut scope,
-                    child,
-                    beamtalk_cerl_doc::leaf::var(var),
-                    false,
-                )?;
+                self.register_precompiled_subexpr(&mut scope, child, leaf::var(var), false)?;
             } else {
                 self.register_precompiled_subexpr(&mut scope, child, value_doc, is_producer)?;
             }
@@ -1211,6 +1199,17 @@ impl CoreErlangGenerator {
         render_value(value, &ctx)
     }
 
+    /// `let _seqN = <value> in `, for a statement whose value nobody reads. A
+    /// pure value ([`ValueRef::is_pure`]) needs no evaluation, so nothing is
+    /// emitted for it (BT-6666).
+    pub(super) fn discarded_value_doc(&mut self, value: &ValueRef) -> Document<'static> {
+        if value.is_pure() {
+            return Document::Nil;
+        }
+        let tmp = self.fresh_temp_var("seq");
+        form::let_prefix(leaf::var(tmp), self.threaded_value_doc(value))
+    }
+
     /// The prelude counterpart of [`Self::threaded_value_doc`]: renders a
     /// [`ThreadedValue`]'s `prelude` — a `Vec<ThreadedStmt>` from a
     /// consumer that has not (yet, or ever) spliced it into a real
@@ -1258,12 +1257,44 @@ impl CoreErlangGenerator {
         if !self.subexpr_needs_prelude(expr) {
             return Ok(scope);
         }
-        let is_producer = self.is_prelude_producer(expr.unwrap_parens());
         let tv = self.threaded_expression(expr, frame)?;
         stmts.extend(tv.prelude);
-        let doc = self.threaded_value_doc(&tv.value);
-        self.register_precompiled_subexpr(&mut scope, expr, doc, is_producer)?;
+        self.register_ahead(&mut scope, expr, &tv.value)?;
         Ok(scope)
+    }
+
+    /// [`Self::thread_ahead`] for a statement whose value nobody reads. `None`:
+    /// what is left of `expr` after its prelude is a pure value, so the caller
+    /// emits nothing more for it (BT-6666).
+    pub(super) fn thread_ahead_discarded(
+        &mut self,
+        expr: &Expression,
+        stmts: &mut Vec<ThreadedStmt>,
+        frame: FrameId,
+    ) -> Result<Option<PrecompiledScope>> {
+        let mut scope = PrecompiledScope::new();
+        if !self.subexpr_needs_prelude(expr) {
+            return Ok(Some(scope));
+        }
+        let tv = self.threaded_expression(expr, frame)?;
+        stmts.extend(tv.prelude);
+        if tv.value.is_pure() {
+            return Ok(None);
+        }
+        self.register_ahead(&mut scope, expr, &tv.value)?;
+        Ok(Some(scope))
+    }
+
+    /// Registers `value` as what `expr`'s own compile answers.
+    fn register_ahead(
+        &mut self,
+        scope: &mut PrecompiledScope,
+        expr: &Expression,
+        value: &ValueRef,
+    ) -> Result<()> {
+        let is_producer = self.is_prelude_producer(expr.unwrap_parens());
+        let doc = self.threaded_value_doc(value);
+        self.register_precompiled_subexpr(scope, expr, doc, is_producer)
     }
 
     /// ADR 0118 phase 5b: the self-contained-`Document` replacement for the
@@ -1277,7 +1308,7 @@ impl CoreErlangGenerator {
         &mut self,
         expr: &Expression,
         frame: FrameId,
-    ) -> Result<beamtalk_cerl_doc::Document<'static>> {
+    ) -> Result<Document<'static>> {
         let tv = self.threaded_expression(expr, frame)?;
         Ok(self.close_threaded_value_doc(tv))
     }
@@ -1301,10 +1332,7 @@ impl CoreErlangGenerator {
     // (see `ThreadedValue`'s doc comment) wants "closed" to mean consumed,
     // not merely read.
     #[allow(clippy::needless_pass_by_value)]
-    pub(super) fn close_threaded_value_doc(
-        &mut self,
-        tv: ThreadedValue,
-    ) -> beamtalk_cerl_doc::Document<'static> {
+    pub(super) fn close_threaded_value_doc(&mut self, tv: ThreadedValue) -> Document<'static> {
         if tv.prelude.is_empty() {
             return self.threaded_value_doc(&tv.value);
         }

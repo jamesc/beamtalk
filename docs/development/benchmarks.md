@@ -2106,4 +2106,21 @@ A writing block over an Interval (`(1 to: 100) do: [:i | sum := sum + i]`) is an
 
 - **The entry test.** One `persistent_term` read (`beamtalk_inlined_method`: has `Integer>>to:`, `Integer>>to:by:`, `Interval>>do:` or a method under them been hot-loaded with other source?) and an `is_integer` test per bound that is not a literal. When it fails, the `to:` send runs as written and a second loop walks `to_list/1` of its answer.
 - **Two loops, not one.** A single loop whose counter is either an integer or the rest of a list measured 1212 ns: the BEAM compiler cannot prove the element is an integer, so every `+` keeps its `try`. The body is therefore emitted twice. An interval nested in the second loop has only the second form, so *n* nested intervals emit the innermost body *n* + 1 times.
-- **Not covered.** A block that writes nothing still goes through the `Interval` (as `to:do:` still sends), and so does an Interval held in a variable. A value-type body that writes a field stays a fold.
+- **Not covered.** A block that writes nothing still goes through the `Interval` (as `to:do:` still sends; the next section makes that cheaper), and so does an Interval held in a variable. A value-type body that writes a field stays a fold.
+
+## A non-writing `(1 to: n) do:`, and folds over Set and Bag (BT-6656)
+
+Two loops that still sent a message per element. Full tables: [`benchmarks/vs-elixir/results/bench-bt6656.md`](../../benchmarks/vs-elixir/results/bench-bt6656.md).
+
+| Row | Operation | before ns | after ns | before red | after red | before words | after words |
+|---|---|--:|--:|--:|--:|--:|--:|
+| 6i | a writing `do:` over a Set of 100 | 11456 | **891** | 868 | **314** | 1027 | **204** |
+| 6j | a writing `do:` over a Bag of 100 (50 distinct) | 15111 | **2552** | 1643 | **881** | 1536 | **608** |
+| 11s | `(1 to: 100) do:`, the block writes nothing | 7267 | **2265** | 992 | **596** | 685 | **103** |
+| 6b | a writing `do:` over a List of 100 (control) | 657 | 739 | 302 | 302 | 0.00 | 0.00 |
+| 6c | a non-writing `do:` over a List of 100 (control) | 818 | 902 | 303 | 303 | 0.00 | 0.00 |
+| 11q | `(1 to: 100) do:` summing (control) | 355 | 404 | 103 | 103 | 7.00 | 7.00 |
+
+- **`Interval>>do:`.** `Number>>runToBy:step:do:` was a recursion, so each element cost a dispatched send and a check of both signs of the step. It is a `whileTrue:` loop per sign now: a comparison and an addition without a send while the values are built-in numbers, and a call of the block. `to:do:` and `to:by:do:` with a block that is not a literal use it too.
+- **A writing `do:` over a Set or a Bag.** The inlined fold lists its receiver with `beamtalk_collection:to_list/1`, which had no clause for either, so `do:` posted every element through the caller's mailbox. A Set answers its stored elements (`beamtalk_set:as_list/1`) and a Bag walks its counts.
+- **Hot code loading.** The two walks stand in for `Set>>do:`, and for `Bag>>do:` with the `Dictionary>>doWithKey:` and `Integer>>timesRepeat:` it uses. Once one of these is replaced with other source, the general path runs the new method (`beamtalk_inlined_method`).

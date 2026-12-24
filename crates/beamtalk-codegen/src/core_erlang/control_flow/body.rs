@@ -661,9 +661,13 @@ impl CoreErlangGenerator {
     ) -> Result<()> {
         let span = expr.span();
         let mut prelude_stmts: Vec<ThreadedStmt> = Vec::new();
-        let thread_scope = self.thread_ahead(expr, &mut prelude_stmts, frame)?;
+        // Every arm below discards the value of an `expr` that threads ahead.
+        let thread_scope = self.thread_ahead_discarded(expr, &mut prelude_stmts, frame)?;
         let hoisted_anything = !prelude_stmts.is_empty();
         stmts.extend(prelude_stmts);
+        let Some(thread_scope) = thread_scope else {
+            return Ok(());
+        };
 
         if self.loop_mode.in_direct_params_loop {
             // A nested list op's own open let-chain (a mutation-threaded
@@ -1599,13 +1603,23 @@ impl CoreErlangGenerator {
         // same accumulator after this call returns).
         let frame = self.current_frame();
         let mut prelude_stmts: Vec<ThreadedStmt> = Vec::new();
-        let thread_scope = self.thread_ahead(expr, &mut prelude_stmts, frame)?;
+        // A `do:` body's last value is dropped as well once its prelude makes
+        // the body advance something (`threads_here` below).
+        let thread_scope = if !is_last || matches!(kind, BodyKind::FoldlDo) {
+            self.thread_ahead_discarded(expr, &mut prelude_stmts, frame)?
+        } else {
+            Some(self.thread_ahead(expr, &mut prelude_stmts, frame)?)
+        };
         let hoisted_anything = !prelude_stmts.is_empty();
         if hoisted_anything {
             stmts.extend(prelude_stmts);
             *has_mutations = true;
         }
         let has_mutations = *has_mutations;
+        let nothing_left = thread_scope.is_none();
+        if nothing_left && !is_last {
+            return Ok(());
+        }
 
         match kind {
             BodyKind::FoldlDo => {
@@ -1622,8 +1636,10 @@ impl CoreErlangGenerator {
                     // numeric), so the raw value must not become the accumulator.
                     let threads_here = has_mutations || has_plain_lets;
                     if threads_here {
-                        let doc = self.bind_closed_expr_doc(expr, "_")?;
-                        stmts.push(ThreadedStmt::Statement(doc, span));
+                        if !nothing_left {
+                            let doc = self.bind_closed_expr_doc(expr, "_")?;
+                            stmts.push(ThreadedStmt::Statement(doc, span));
+                        }
                     } else {
                         // BT-3863: the body's value is the accumulator, which
                         // carries nothing. Only a fold that threads nothing
@@ -1769,7 +1785,9 @@ impl CoreErlangGenerator {
                 }
             }
         }
-        self.finish_precompiled_scope(thread_scope)?;
+        if let Some(scope) = thread_scope {
+            self.finish_precompiled_scope(scope)?;
+        }
         Ok(())
     }
 }

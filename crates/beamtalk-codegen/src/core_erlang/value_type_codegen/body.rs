@@ -229,12 +229,8 @@ impl CoreErlangGenerator {
                 if is_last {
                     value = tv.value;
                 } else {
-                    let tmp = self.fresh_temp_var("seq");
-                    let doc = self.threaded_value_doc(&tv.value);
-                    prelude.push(ThreadedStmt::Statement(
-                        docvec!["let ", leaf::var(tmp), " = ", doc, " in "],
-                        stmt.span(),
-                    ));
+                    let doc = self.discarded_value_doc(&tv.value);
+                    prelude.push(ThreadedStmt::Statement(doc, stmt.span()));
                 }
             }
         }
@@ -513,16 +509,14 @@ impl CoreErlangGenerator {
             let statement_form = !is_last && self.is_vt_field_conditional_producer(expr);
             if !matches!(kind, VtBodyExprKind::EarlyReturn) && !statement_form {
                 let mut stmts = Vec::new();
-                if let Some(result_var) =
-                    self.lower_root_statement_with_producer(expr, &mut stmts)?
-                {
+                if let Some(value) = self.lower_root_statement_with_producer(expr, &mut stmts)? {
                     let doc = self.verified_root_prelude_doc(&stmts, expr.span());
                     body_parts.push(docvec!["    ", doc, "\n"]);
                     if is_last && matches!(kind, VtBodyExprKind::FieldAssignment) {
                         body_parts.push(self.vt_updated_self_tail());
                     } else if is_last {
                         body_parts.push(Self::threading_result_tail(
-                            &result_var,
+                            self.threaded_value_doc(&value),
                             super::super::threaded_expr::ThreadingBoundary::ValueType,
                         ));
                     }
@@ -569,7 +563,7 @@ impl CoreErlangGenerator {
                             " in\n",
                         ]);
                         body_parts.push(Self::threading_result_tail(
-                            &result_var,
+                            leaf::var(result_var),
                             super::super::threaded_expr::ThreadingBoundary::ValueType,
                         ));
                         break;
