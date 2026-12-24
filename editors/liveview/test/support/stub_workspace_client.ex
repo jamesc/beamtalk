@@ -48,6 +48,8 @@ defmodule BtAttachWeb.StubWorkspaceClient do
               changes_truncated: false,
               # BT-5206: warnings the next `save_method/4` replies with (nil = none).
               save_warnings: nil,
+              # What a saved method reads as afterwards (nil = as it was sent).
+              saved_source: nil,
               # BT-5206: the summary the next `flush/1` answers (nil = the canned
               # clean one), so a test can drive the conflicts path.
               flush_summary: nil,
@@ -469,9 +471,8 @@ defmodule BtAttachWeb.StubWorkspaceClient do
 
     # BT-2566: remember the compiled body so a later `browse_method_source/3`
     # returns the image body (as production does) rather than the on-disk stub.
-    update(:compiled_sources, fn sources ->
-      Map.put(sources, {class, selector}, source)
-    end)
+    saved = get(:saved_source) || source
+    update(:compiled_sources, &Map.put(&1, {class, selector}, saved))
 
     case get(:save_warnings) do
       [_ | _] = warnings -> {:ok, class, warnings}
@@ -481,10 +482,13 @@ defmodule BtAttachWeb.StubWorkspaceClient do
 
   @doc """
   Test helper (BT-5206): the next `save_method/4` replies `{:ok, class, warnings}`,
-  as the workspace does when the method is live but its ChangeLog entry could not
-  be recorded.
+  as the workspace does when the compiler warns, or the method is live but its
+  ChangeLog entry could not be recorded.
   """
   def put_save_warnings(warnings) when is_list(warnings), do: put(:save_warnings, warnings)
+
+  @doc "Test helper: a method saved later reads as `source`, as the workspace formats it."
+  def put_saved_source(source), do: put(:saved_source, source)
 
   @doc """
   Test helper (BT-3321): drop every recorded `:changes` entry WITHOUT the

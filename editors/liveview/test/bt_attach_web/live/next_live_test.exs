@@ -740,11 +740,12 @@ defmodule BtAttachWeb.NextLiveTest do
     end
 
     test "the compiler's warnings stay with the method they are about", %{conn: conn} do
-      Stub.put_save_warnings(["Unused variable x."])
+      Stub.put_save_warnings(["Unused variable x.\nHint: Remove it."])
       view = open(conn, @increment)
       view |> element("#open-method button", "Edit") |> render_click()
       view |> form("#open-method form.edit") |> render_submit(%{source: "increment => 1"})
-      assert has_element?(view, "#open-method .amber", "Unused variable x.")
+      note = view |> element("#open-method .amber") |> render()
+      assert note =~ "Accepted.\nWarning: Unused variable x.\nHint: Remove it."
 
       view |> element(".sel", "value") |> render_click()
       assert has_element?(view, "#open-method")
@@ -1125,12 +1126,10 @@ defmodule BtAttachWeb.NextLiveTest do
       assert has_element?(view, ".run .outcome .bad")
     end
 
-    test "processes show their pid as a pid", %{conn: conn} do
-      wrapped = ~S({beamtalk_string,<<"#Pid<0.77.0>">>})
-
+    test "a process without a name or class is shown by its pid", %{conn: conn} do
       Stub.put_tree("default", [
         %{
-          "pid" => wrapped,
+          "pid" => "<0.77.0>",
           "parentPid" => nil,
           "registeredName" => nil,
           "class" => nil,
@@ -1140,7 +1139,6 @@ defmodule BtAttachWeb.NextLiveTest do
 
       html = conn |> open("/next/processes") |> element(".proc") |> render()
       assert html =~ "&lt;0.77.0&gt;"
-      refute html =~ "beamtalk_string"
     end
 
     test "the transcript comes in as it is written", %{conn: conn} do

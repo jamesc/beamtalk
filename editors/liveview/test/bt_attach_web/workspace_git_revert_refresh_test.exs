@@ -354,6 +354,40 @@ defmodule BtAttachWeb.WorkspaceGitRevertRefreshTest do
       assert eventually(fn -> render(view) =~ "unflushed" end)
     end
 
+    test "a save's own push keeps its message and warnings, though the text comes back formatted",
+         %{conn: conn} do
+      {:ok, view, _html} = live(owner_conn(conn), "/")
+      open_increment_tab(view)
+
+      StubWorkspaceClient.put_save_warnings(["Unused variable `n`"])
+      # No period at the end of a statement, and two spaces instead of four.
+      StubWorkspaceClient.put_saved_source("increment =>\n  n := 1\n  self.value")
+
+      save = fn ->
+        render_hook(view, "save_method", %{
+          "tab" => "method:Counter:instance:increment",
+          "class" => "Counter",
+          "selector" => "increment",
+          "source" => "increment =>\n    n := 1.\n    self.value"
+        })
+      end
+
+      save.()
+      send(view.pid, :do_source_refresh)
+      html = render(view)
+      assert html =~ "Saved increment on Counter"
+      assert html =~ "Warning: Unused variable `n`"
+
+      # Someone else's change came in with it, here one that only adds a space.
+      save.()
+      other = "increment =>\n  n :=  1\n  self.value"
+      StubWorkspaceClient.update_compiled_source("Counter", "increment", other)
+      send(view.pid, :do_source_refresh)
+      html = render(view)
+      refute html =~ "Saved increment on Counter"
+      refute html =~ "Unused variable"
+    end
+
     test "a ClassRemoved push is handled without crashing the LiveView", %{conn: conn} do
       {:ok, view, _html} = live(owner_conn(conn), "/")
 
