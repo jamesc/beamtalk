@@ -145,6 +145,12 @@ defmodule BtAttachWeb.Live.Next.Objects do
   def running(actors, {:beamtalk_object, _, _, pid}), do: Enum.find(actors, &(&1.pid == pid))
   def running(_actors, _term), do: nil
 
+  @doc "Why the page shows what the object held before: it is busy, or an actor on the way to it."
+  def from_before(%{busy: true}), do: "It is busy. This is what it held before."
+
+  def from_before(%{busy: actor, name: name}),
+    do: "#{actor} is busy. This is what #{name} held before."
+
   @doc "The name of the running actor `term`, when it has one."
   def name_of(actors, term), do: with(%{name: name} <- running(actors, term), do: name)
 

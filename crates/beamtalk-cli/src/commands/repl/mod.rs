@@ -1058,6 +1058,19 @@ mod tests {
         assert!(is_input_complete(&buffer.join("\n")));
     }
 
+    /// A comment and an `@expect` typed above a method are sent with it (BT-7103).
+    #[test]
+    fn a_comment_and_an_expect_are_entered_with_their_method() {
+        let mut buffer = Vec::new();
+        for line in ["/// Doc.", "@expect unused"] {
+            add_entry_line(&mut buffer, line);
+            assert!(!is_input_complete(&buffer.join("\n")), "{buffer:?}");
+            assert!(needs_blank_line_to_complete(&buffer.join("\n")));
+        }
+        add_entry_line(&mut buffer, "Cart >> one => 1");
+        assert!(is_input_complete(&buffer.join("\n")));
+    }
+
     #[test]
     fn prompt_shows_an_open_string() {
         let lines = |ls: &[&str]| ls.iter().map(ToString::to_string).collect::<Vec<_>>();

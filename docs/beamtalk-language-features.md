@@ -1856,6 +1856,15 @@ point := Object classBuilder name: #P; superclass: Object; fields: #{ #x => 0, #
 point new: #{ #x => 3, #y => 4 }     // => P  // fields seeded from the map
 ```
 
+**Redefining a class.** `register` with the name of an existing class replaces it, also for
+code that is compiled already: its subclasses, and callers that name the class or have a parameter
+of its type, run the new methods from then on. `superclass:` can name another superclass than the
+class had; its subclasses then inherit from there. A superclass that is missing, or that is the class
+itself or below it, is refused and nothing changes. Loading the class from source takes it back.
+
+**Actors.** A `ClassBuilder` class below `Actor` or `Supervisor` can't be started, since it has no
+code to run a process: `spawn` raises an error. Define a class in source below it and spawn that one.
+
 **Metadata parity.** Optional setters bring a builder-defined class to `:help`
 parity with a file-defined one — `methodSignatures:` / `classMethodSignatures:`,
 `methodDocs:` / `classMethodDocs:`, `methodReturnTypes:` / `classMethodReturnTypes:`,
@@ -8052,8 +8061,13 @@ after a flush and after a restart. Two things made before the rename still go by
 
 - a value (an instance of a `Value` class) holds the name of its class: what it answers is not
   defined until there is a new `Counter`, and then it is one;
-- an actor goes on running, belongs to the renamed class and is removed and updated with it,
+- an actor goes on running, belongs to the renamed class and is removed and updated with it
+  (also when the class is loaded again, from any file),
   but a reference to it from before the rename answers the old name to `class`.
+
+**No class is its own superclass.** A definition or a rename that would put a class below itself
+is refused with an error, and nothing changes. This counts the old name of a renamed class: after
+`Counter renameTo: #Tally`, `Counter subclass: Tally` names `Tally` itself.
 
 **A class that its file no longer defines stays.** When you change `Counter` to `Tally` in
 `counter.bt` and load the file, `Tally` is new and `Counter` is still there, unchanged. The load

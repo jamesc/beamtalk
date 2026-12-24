@@ -144,17 +144,14 @@ register_under(BuilderState, SuperclassName, StartedAt) ->
                         ClassName, SuperclassName, FieldSpecs, MethodSpecs, Modifiers, BuilderState
                     ),
                     Register = fun() ->
-                        case check_sealed_methods(ClassInfo, BuilderState) of
-                            ok ->
-                                maybe
-                                    {ok, _} ?= do_register(ClassName, ClassInfo),
-                                    %% Still under the lock: a patch or a load that waits for
-                                    %% it finds the source gone, or puts its own.
-                                    ok = forget_source(ClassInfo, BuilderState),
-                                    {ok, ClassName}
-                                end;
-                            {error, _} = SealedErr ->
-                                SealedErr
+                        maybe
+                            ok ?= check_superclass(ClassInfo, BuilderState),
+                            ok ?= check_sealed_methods(ClassInfo, BuilderState),
+                            {ok, _} ?= do_register(ClassName, ClassInfo),
+                            %% Still under the lock: a patch or a load that waits for
+                            %% it finds the source gone, or puts its own.
+                            ok = forget_source(ClassInfo, BuilderState),
+                            {ok, ClassName}
                         end
                     end,
                     case
@@ -192,6 +189,33 @@ forget_source(#{name := ClassName} = ClassInfo, _BuilderState) ->
             _ -> old_source
         end,
     beamtalk_class_lifecycle:class_source_replaced(ClassName, CompilerKnows).
+
+%% The check that the compiler makes for a class with a source (BT-7100): a class that is there
+%% already is not moved below a missing one. (A new class may name a superclass that comes
+%% later.) Run under the lock of the registration. A superclass that is the class or below it is
+%% refused where the row is written (`beamtalk_class_registrar`).
+-spec check_superclass(map(), map()) -> ok | {error, #beamtalk_error{}}.
+check_superclass(_ClassInfo, #{moduleName := _}) ->
+    ok;
+check_superclass(#{superclass := ClassName, name := ClassName}, _State) ->
+    ok;
+check_superclass(#{name := ClassName, superclass := Superclass}, _State) ->
+    %% The registration takes the class that a renamed one is now.
+    case beamtalk_class_registry:current_name(Superclass) of
+        {ok, _Current} ->
+            ok;
+        not_found ->
+            case beamtalk_class_metadata:lookup_superclass(ClassName) of
+                {ok, Other} when Other =/= Superclass ->
+                    {error,
+                        beamtalk_error:with_hint(
+                            beamtalk_error:new(class_not_found, Superclass, 'superclass:'),
+                            <<"Nothing was changed. Define the superclass first">>
+                        )};
+                _ ->
+                    ok
+            end
+    end.
 
 %% Runs with the registration, under its lock, so that a reload which seals a method
 %% runs before the check or after the class is in place, where the reload warns about
@@ -369,6 +393,8 @@ do_register(ClassName, ClassInfo) ->
             %% ADR 0130 `module_abi` gate (registration or hot reload):
             %% already structured (it names the module and says to recompile);
             %% do not bury it in an internal_error.
+            {error, Refused};
+        {error, #beamtalk_error{kind = type_error} = Refused} ->
             {error, Refused};
         {error, #beamtalk_error{kind = restart_required} = Refused} ->
             %% A stdlib method that compiled code stands in for (BT-7071): names it.

@@ -517,12 +517,7 @@
             <span :if={@object.about.supervisor} class="mute">{@object.about.supervisor}</span>
           </p>
           <p :if={@object.busy && @object.rows != []} class="mute small">
-            {if @object.busy == true, do: "It", else: @object.busy} is busy. This is what {if @object.busy ==
-                                                                                                true,
-                                                                                              do:
-                                                                                                "it",
-                                                                                              else:
-                                                                                                @object.name} held before.
+            {Objects.from_before(@object)}
           </p>
           <p :if={@object.printed} class="printed mono">{@object.printed}</p>
           <div :if={@object.rows != []} class="rows">

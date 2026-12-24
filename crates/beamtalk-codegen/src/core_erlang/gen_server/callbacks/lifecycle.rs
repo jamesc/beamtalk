@@ -54,14 +54,13 @@ impl CoreErlangGenerator {
         let own_slots = atom_list(&secrets.state);
         let own_selectors = atom_list(&secrets.selectors);
 
-        let secrets_body = match current_class.filter(|c| Self::has_parent_actor_module(c)) {
-            Some(class) => form::let_values(
+        let parent = current_class
+            .filter(|c| Self::has_parent_actor_module(c))
+            .and_then(|c| self.superclass_module(c));
+        let secrets_body = match parent {
+            Some(parent) => form::let_values(
                 [leaf::var("ParentSecrets")],
-                form::call(
-                    self.compiled_module_name(class.superclass_name()),
-                    "__beamtalk_secrets",
-                    [],
-                ),
+                parent.secrets_call(),
                 form::call(
                     "beamtalk_actor_redaction",
                     "merge_secrets",
@@ -108,6 +107,8 @@ impl CoreErlangGenerator {
     /// '__beamtalk_hibernate_after'/0 = fun () ->
     ///     call 'beamtalk_actor':'hibernate_after'('bt@base')
     /// ```
+    ///
+    /// The last call is guarded for a superclass that left its module (`superclass_module.rs`).
     pub(in crate::core_erlang) fn generate_hibernate_after(
         &self,
         module: &Module,
@@ -120,16 +121,12 @@ impl CoreErlangGenerator {
         let declared = current_class
             .map(|c| declared_hibernate_after(module, c))
             .unwrap_or_default();
-        let parent = current_class.filter(|c| Self::has_parent_actor_module(c));
+        let parent = current_class
+            .filter(|c| Self::has_parent_actor_module(c))
+            .and_then(|c| self.superclass_module(c));
         let body = match (declared, parent) {
             (HibernateAfter::Milliseconds(ms), _) => leaf::int_lit(i64::from(ms)),
-            (HibernateAfter::Undeclared, Some(class)) => form::call(
-                "beamtalk_actor",
-                "hibernate_after",
-                [leaf::atom(
-                    self.compiled_module_name(class.superclass_name()),
-                )],
-            ),
+            (HibernateAfter::Undeclared, Some(parent)) => parent.hibernate_after_call(),
             // `Invalid` is a compile error, so its module is never loaded.
             (HibernateAfter::Undeclared, None)
             | (HibernateAfter::Infinity | HibernateAfter::Invalid(_), _) => leaf::atom("infinity"),

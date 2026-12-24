@@ -804,7 +804,7 @@ fn logging_counter(core: &Core) {
         init,
         &[
             "let _ParentArgs = call 'maps':'put'('__skip_initialize__', 'true', InitArgs)",
-            "case call 'bt@counter':'init'(_ParentArgs) of",
+            "call 'bt@counter':'init'(_ParentArgs)",
             "let ChildFields = ~{",
             "call 'maps':'merge'(ParentState, ChildFields)",
             "{'ok', AckState}",
@@ -830,7 +830,7 @@ fn logging_init_counter(core: &Core) {
     assert_in_order(
         init,
         &[
-            "case call 'bt@counter':'init'(_ParentArgs) of",
+            "call 'bt@counter':'init'(_ParentArgs)",
             "call 'maps':'merge'(ParentState, ChildFields)",
             "{'ok', AckState, {'continue', 'initialize'}}",
             "{'error', Reason}",

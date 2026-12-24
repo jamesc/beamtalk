@@ -1418,7 +1418,7 @@ defmodule BtAttachWeb.NextLiveTest do
       Stub.put_actors([outer_row, busy])
       before = asked.()
       send(view.pid, :next_object)
-      assert has_element?(view, "p", "It is busy. This is what")
+      assert has_element?(view, "p", "It is busy. This is what it held before.")
       assert asked.() == before
 
       # Now the outer one is: the page names it, and does not call this one busy.
@@ -1428,7 +1428,7 @@ defmodule BtAttachWeb.NextLiveTest do
       ])
 
       send(view.pid, :next_actors)
-      assert has_element?(view, "p", ~r/b is busy. This is what\s+worker held before/)
+      assert has_element?(view, "p", "b is busy. This is what worker held before.")
       assert has_element?(view, ".does", "Idle")
     end
 

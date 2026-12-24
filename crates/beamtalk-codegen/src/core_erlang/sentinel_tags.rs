@@ -53,6 +53,10 @@ pub const SKIP_INITIALIZE: &str = "__skip_initialize__";
 /// strips it, so it announces only the assignments that ran. `$`-prefixed so
 /// no Beamtalk identifier (a user variable) can spell it.
 pub const REPL_RETURN_TAKEN: &str = "$bt_repl_return_taken";
+/// Start of the `persistent_term` key of a class that left the module its
+/// subclasses were compiled against (`beamtalk_superclass_module`, BT-7099);
+/// the class name follows.
+pub const SUPERCLASS_MODULE_PREFIX: &str = "$bt_superclass_module:";
 
 /// Content of `beamtalk_sentinel_tags.hrl`, generated from the constants above.
 #[must_use]
@@ -111,6 +115,10 @@ pub fn erlang_header() -> String {
          %% ended the eval in (BT-5852).\n\
          -define(BT_REPL_RETURN_TAKEN_KEY, '{REPL_RETURN_TAKEN}').\n\
          \n\
+         %% Start of the `persistent_term` key of a class that left the module its\n\
+         %% subclasses were compiled against (BT-7099).\n\
+         -define(BT_SUPERCLASS_MODULE_PREFIX, '{SUPERCLASS_MODULE_PREFIX}').\n\
+         \n\
          -endif.\n"
     )
 }
@@ -136,6 +144,7 @@ mod tests {
             ("BT_CLASS_MOD_KEY", CLASS_MOD),
             ("BT_SKIP_INITIALIZE_KEY", SKIP_INITIALIZE),
             ("BT_REPL_RETURN_TAKEN_KEY", REPL_RETURN_TAKEN),
+            ("BT_SUPERCLASS_MODULE_PREFIX", SUPERCLASS_MODULE_PREFIX),
         ] {
             assert!(
                 h.contains(&format!("-define({macro_name}, '{atom}').")),

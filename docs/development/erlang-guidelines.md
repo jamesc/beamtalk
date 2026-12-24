@@ -1123,6 +1123,18 @@ init([]) ->
     {ok, #state{table = Table}}.
 ```
 
+### 11. A Port's Output on Windows
+
+**Problem:** on Windows, a port opened with `exit_status` reports the exit when the process ends, not
+when its output has been read, and drops what was not read yet. Adding `eof` does not help: that `eof`
+is sent at the exit too. On Unix both come after the output, so no test there sees the difference (BT-7118).
+
+| You need | Use |
+|---------|---------|
+| The output only | `open_port/2` with `eof` and without `exit_status`; close the port at `{Port, eof}` |
+| The output and the exit status | `beamtalk_exec_port:run/3` |
+| The exit status only | `open_port/2` with `exit_status` |
+
 ### Summary Checklist
 
 Before generating Erlang code, verify:

@@ -623,6 +623,13 @@ impl ProcessManager {
                     beamtalk_cli::compiler_port::CLI_BIN_ENV,
                     env!("CARGO_BIN_EXE_beamtalk"),
                 )
+                // It runs that binary through the helper beside it, which every node the
+                // CLI starts is told about (BT-7118).
+                .env(
+                    beamtalk_process::erl::EXEC_PORT_BIN_ENV,
+                    std::path::Path::new(env!("CARGO_BIN_EXE_beamtalk"))
+                        .with_file_name(format!("beamtalk-exec{}", std::env::consts::EXE_SUFFIX)),
+                )
                 .env("BEAMTALK_WORKSPACE", "e2e-library-project")
                 .env("BEAMTALK_NO_FILE_LOG", "1")
                 .env("BEAMTALK_NO_FOREGROUND_PRUNE", "1")
