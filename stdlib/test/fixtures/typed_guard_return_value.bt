@@ -1,0 +1,121 @@
+// Copyright 2026 James Casey
+// SPDX-License-Identifier: Apache-2.0
+
+// BT-7107 fixture: guards whose condition is typed `Boolean` by the checker
+// (see `typed_guard_return_test.bt`).
+
+Value subclass: TypedGuardReturnValue
+  field: n :: Integer = 0
+
+  class countDown: n :: Integer =>
+    m := n - 1
+    m >= 0 ifTrue: [^self countDown: m]
+    #done
+
+  class positive: n :: Integer -> Boolean => n > 0
+
+  class tag: label => label
+
+  class sumTo: n :: Integer from: acc :: Integer =>
+    (self positive: n) ifTrue: [^self sumTo: n - 1 from: acc + n]
+    acc
+
+  class unlessPositive: n :: Integer =>
+    ok := self positive: n
+    ok ifFalse: [^self tag: #tagged]
+    #positive
+
+  class add: a to: b => a + b
+
+  class splitBefore: n :: Integer =>
+    {a, b} := {n, 10}
+    n > 0 ifTrue: [^self add: a to: b]
+    b
+
+  class splitAfter: n :: Integer =>
+    n > 0 ifTrue: [^self tag: #tagged]
+    {a, b} := {n, 10}
+    a + b
+
+  class splitLast: n :: Integer =>
+    n > 0 ifTrue: [^self tag: #tagged]
+    #[_a, _b] := #[n, 10]
+
+  class splitWrong: n :: Integer =>
+    n > 0 ifTrue: [^self tag: #tagged]
+    {a, b} := n
+    a + b
+
+  /// Claims `-> Boolean` and answers whatever it is given.
+  class claim: x -> Boolean => x
+
+  class whenClaimed: x =>
+    (self claim: x) ifTrue: [^self tag: #tagged]
+    #late
+
+  countDown: n :: Integer =>
+    m := n - 1
+    m >= 0 ifTrue: [^self countDown: m]
+    #done
+
+  positive: n :: Integer -> Boolean => n > 0
+
+  tag: label => label
+
+  sumTo: n :: Integer from: acc :: Integer =>
+    (self positive: n) ifTrue: [^self sumTo: n - 1 from: acc + n]
+    acc
+
+  unlessPositive: n :: Integer =>
+    ok := self positive: n
+    ok ifFalse: [^self tag: #tagged]
+    #positive
+
+  add: a to: b => a + b
+
+  splitBefore: n :: Integer =>
+    {a, b} := {n, 10}
+    n > 0 ifTrue: [^self add: a to: b]
+    b
+
+  splitAfter: n :: Integer =>
+    n > 0 ifTrue: [^self tag: #tagged]
+    {a, b} := {n, 10}
+    a + b
+
+  splitLast: n :: Integer =>
+    n > 0 ifTrue: [^self tag: #tagged]
+    #[_a, _b] := #[n, 10]
+
+  splitWrong: n :: Integer =>
+    n > 0 ifTrue: [^self tag: #tagged]
+    {a, b} := n
+    a + b
+
+  /// Claims `-> Boolean` and answers whatever it is given.
+  claim: x -> Boolean => x
+
+  whenClaimed: x =>
+    (self claim: x) ifTrue: [^self tag: #tagged]
+    #late
+
+  // Conditions the checker cannot prove to be Booleans.
+  whenUnion: b :: Boolean | Nil =>
+    b ifTrue: [^self tag: #tagged]
+    #late
+
+  whenNarrowed: x :: Dynamic =>
+    (x isKindOf: Boolean) ifFalse: [^self tag: #notBoolean]
+    x ifTrue: [^self tag: #tagged]
+    #late
+
+  /// unchecked(x): the tests pass values that are not Booleans.
+  whenUnchecked: x :: Boolean @unchecked(x) =>
+    x ifTrue: [^self tag: #tagged]
+    #late
+
+  /// Erlang answers whatever `x` is, and the annotation is not checked.
+  whenFromErlang: x =>
+    ok :: Boolean := Erlang erlang hd: #(x)
+    ok ifTrue: [^self tag: #tagged]
+    #late

@@ -1,0 +1,153 @@
+// Copyright 2026 James Casey
+// SPDX-License-Identifier: Apache-2.0
+
+// After `renameTo:` the old name is free. A new class under it shares nothing
+// with the renamed class: neither code, actors, callers nor unsaved edits. The
+// renamed class stays in the module it had, which is the one the new class's
+// name gives, so the new class is compiled into another one
+// (`beamtalk_repl_module_owner`).
+
+Workspace changes clear
+// => _
+
+_projectPath := (Erlang maps get: #project_path with: ((Erlang beamtalk_workspace_meta) get_metadata) unwrap) asStringUnchecked
+// => _
+
+_dir := _projectPath ++ "/bt_e2e_old_name_again_" ++ (Erlang erlang) unique_integer asString
+// => _
+
+(Erlang filelib) ensure_dir: (_dir ++ "/new/.keep")
+// => Result ok: nil
+
+_nl := "\n"
+// => _
+
+// `initialize` is a send to the class's own module, `make` a spawn through it.
+_body := "  state: n = 0" ++ _nl ++ "  initialize => self.n := START" ++ _nl ++ "  class make => OldNameA spawn" ++ _nl ++ "  n => self.n" ++ _nl
+// => _
+
+File writeAll: (_dir ++ "/OldNameA.bt") contents: "Actor subclass: OldNameA" ++ _nl ++ (_body replaceAll: "START" with: "1")
+// => Result ok: nil
+
+File writeAll: (_dir ++ "/new/OldNameA.bt") contents: "Actor subclass: OldNameA" ++ _nl ++ (_body replaceAll: "START" with: "2")
+// => Result ok: nil
+
+File writeAll: (_dir ++ "/OldNameUser.bt") contents: "Object subclass: OldNameUser" ++ _nl ++ "  class make => OldNameA spawn" ++ _nl
+// => Result ok: nil
+
+Workspace load: (_dir ++ "/OldNameA.bt")
+// => _
+
+Workspace load: (_dir ++ "/OldNameUser.bt")
+// => _
+
+_running := OldNameA spawn
+// => _
+
+// ===========================================================================
+// A RENAMED ACTOR CLASS WITH AN initialize CAN STILL BE SPAWNED
+// ===========================================================================
+
+OldNameA renameTo: #OldNameB
+// => OldNameB
+
+OldNameB spawn n
+// => 1
+
+OldNameB make n
+// => 1
+
+// ===========================================================================
+// A NEW CLASS UNDER THE OLD NAME LEAVES THE RENAMED ONE ALONE
+// ===========================================================================
+
+Workspace load: (_dir ++ "/new/OldNameA.bt")
+// => _
+
+OldNameA make n
+// => 2
+
+OldNameB make n
+// => 1
+
+OldNameUser make n
+// => 1
+
+_running n
+// => 1
+
+// An edit of one is not an edit of the other.
+OldNameA class >> tag => #a
+// => _
+
+OldNameB class >> tag => #b
+// => _
+
+OldNameA tag
+// => #a
+
+OldNameB tag
+// => #b
+
+// The rename cannot be undone while the old name is taken, and nothing changes.
+_rename := (Workspace changes select: [:e | e className =:= #OldNameB]) first
+// => _
+
+[Workspace changes revert: _rename] on: Error do: [:e | "refused"]
+// => "refused"
+
+OldNameA make n
+// => 2
+
+// Removing the new class stops its actors, not those of the renamed one.
+OldNameA removeFromSystem
+// => nil
+
+_running n
+// => 1
+
+OldNameB make n
+// => 1
+
+// ===========================================================================
+// A CLASS THAT ITS FILE NO LONGER DEFINES STAYS
+// ===========================================================================
+
+File writeAll: (_dir ++ "/OldNameC.bt") contents: "Object subclass: OldNameC" ++ _nl ++ "  class tag => #c" ++ _nl
+// => Result ok: nil
+
+Workspace load: (_dir ++ "/OldNameC.bt")
+// => _
+
+OldNameC tag
+// => #c
+
+File writeAll: (_dir ++ "/OldNameC.bt") contents: "Object subclass: OldNameD" ++ _nl ++ "  class tag => #d" ++ _nl
+// => Result ok: nil
+
+Workspace load: (_dir ++ "/OldNameC.bt")
+// => _
+
+OldNameC tag
+// => #c
+
+OldNameD tag
+// => #d
+
+OldNameD removeFromSystem
+// => nil
+
+OldNameB removeFromSystem
+// => nil
+
+OldNameUser removeFromSystem
+// => nil
+
+OldNameC removeFromSystem
+// => nil
+
+Workspace changes clear
+// => _
+
+(Erlang file) del_dir_r: _dir
+// => _

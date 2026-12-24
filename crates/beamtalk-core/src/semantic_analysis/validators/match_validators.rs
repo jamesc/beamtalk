@@ -674,7 +674,7 @@ fn validate_type_pattern_class(
 
     // BT-4319 (ADR 0107 Phase B): a class with subclasses is accepted. The
     // arm compiles to a runtime `isKindOf:`-equivalent test
-    // (`generate_type_pattern`'s `wrap_kind_of_test`), so subclass instances
+    // (`generate_type_pattern`'s `kind_of_call`), so subclass instances
     // match and the answer tracks the live hierarchy (open world, hot reload).
     // This also covers abstract bases such as `Supervisor` and an abstract
     // `HTTPError`: their subclasses' instances match.

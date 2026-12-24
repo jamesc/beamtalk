@@ -235,32 +235,16 @@ fn test_generate_value_type_module_never_emits_shape_version_key() {
 /// `ClassHierarchy::with_builtins()` — every real built-in class name
 /// registered there (via `generated_builtins.rs::is_generated_builtin_class`,
 /// the `beamtalk build-stdlib`-generated table of *actual* parsed
-/// classes) must be recognised as a known stdlib type, with the one
-/// expected exception, `'Future'`: a runtime-only built-in with no
-/// `stdlib/src/Future.bt` source (see `builtins.rs::is_builtin_class`'s
-/// doc) that compiles to the hand-written `beamtalk_future` native module
-/// (ADR 0056), not `bt@stdlib@future`.
-///
-/// This used to be a superset check against `STDLIB_CLASS_NAMES` (a
-/// `build.rs` file-stem directory scan that also matched protocol-only
-/// files declaring no class, e.g. `printable.bt`). Now that
-/// `is_known_stdlib_type` delegates directly to
-/// `is_generated_builtin_class`, the two can never disagree except for
-/// the documented `Future` exception — so this is a strict equality
-/// check, not a superset one.
+/// classes) must be recognised as a known stdlib type.
 #[test]
 fn test_is_known_stdlib_type_matches_builtin_classes() {
     use beamtalk_core::semantic_analysis::class_hierarchy::ClassHierarchy;
 
     let hierarchy = ClassHierarchy::with_builtins();
     for name in hierarchy.class_names() {
-        let expected = name != "Future";
-        assert_eq!(
+        assert!(
             CoreErlangGenerator::is_known_stdlib_type(name),
-            expected,
-            "is_known_stdlib_type('{name}') should be {expected} — every \
-             real generated_builtins.rs class is a known stdlib type \
-             except the runtime-only 'Future' built-in"
+            "'{name}' should be a known stdlib type"
         );
     }
 }

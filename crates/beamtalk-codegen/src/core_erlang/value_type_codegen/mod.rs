@@ -1030,7 +1030,7 @@ impl CoreErlangGenerator {
     /// metadata) — replacing the deleted `STDLIB_CLASS_NAMES` (`build.rs`'s
     /// file-stem directory scan), which included protocol-only files
     /// declaring no class and trusted file stems over parsed names.
-    fn is_known_stdlib_type(class_name: &str) -> bool {
+    pub(in crate::core_erlang) fn is_known_stdlib_type(class_name: &str) -> bool {
         beamtalk_core::semantic_analysis::class_hierarchy::ClassHierarchy::is_generated_builtin_class(
             class_name,
         )

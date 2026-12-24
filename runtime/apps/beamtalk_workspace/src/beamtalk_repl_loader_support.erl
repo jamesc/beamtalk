@@ -140,7 +140,11 @@ load_class_binary(ModuleName, LoadPath, Binary, Classes, Journal) ->
     load_path => string(),
     %% The error for a load that failed with a reason nothing parked in the
     %% pending-load-error table. Default: `{load_error, Reason}`.
-    on_load_error => fun((term()) -> term())
+    on_load_error => fun((term()) -> term()),
+    %% The classes this load replaces besides those it defines, for
+    %% `beamtalk_repl_module_owner:check/3`: the old name of a renamed class. `any` for a
+    %% module whose name the build fixed.
+    replaces => [binary()] | any
 }.
 
 -doc """
@@ -162,7 +166,26 @@ module's `on_load` parked for these classes, else `on_load_error`'s answer
 """.
 -spec install_step(beamtalk_workspace_install_journal:step(), install_opts()) ->
     {ok, [binary()]} | {error, term()}.
-install_step(#{module := Module, classes := Classes, binary := Binary} = Step, Opts) ->
+install_step(#{module := Module, classes := Classes} = Step, Opts) ->
+    Owned =
+        case Opts of
+            #{load := scoped} ->
+                ok;
+            #{replaces := any} ->
+                ok;
+            _ ->
+                beamtalk_repl_module_owner:check(
+                    Module, class_keys(Classes), maps:get(replaces, Opts, [])
+                )
+        end,
+    case Owned of
+        ok -> install_owned_step(Step, Opts);
+        {error, _} = Error -> Error
+    end.
+
+-spec install_owned_step(beamtalk_workspace_install_journal:step(), install_opts()) ->
+    {ok, [binary()]} | {error, term()}.
+install_owned_step(#{module := Module, classes := Classes, binary := Binary} = Step, Opts) ->
     LoadPath = maps:get(
         load_path, Opts, source_path_or_empty(maps:get(source_path, Step, undefined))
     ),
@@ -810,7 +833,12 @@ patch_module_target(ClassNameBin) ->
                 Path when is_binary(Path) ->
                     {atom_to_binary(Module, utf8), beamtalk_native_text:to_native(Path)};
                 _ ->
-                    {undefined, undefined}
+                    %% Typed at the prompt. A renamed class, or one beside it, has another
+                    %% module than its name gives. A `ClassBuilder` class has none.
+                    case beamtalk_module_name:is_class_module(Module) of
+                        true -> {atom_to_binary(Module, utf8), undefined};
+                        false -> {undefined, undefined}
+                    end
             end;
         error ->
             {undefined, undefined}

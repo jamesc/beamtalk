@@ -146,10 +146,7 @@ perf_test_() ->
 
 all_benchmarks() ->
     bench_raw_message_roundtrip(),
-    bench_future_create_resolve_await(),
     bench_actor_sync_call(),
-    bench_actor_async_call(),
-    bench_gen_server_call_vs_cast_future(),
     bench_throughput(),
     bench_concurrent_callers(),
     bench_overhead_comparison(),
@@ -199,21 +196,7 @@ bench_raw_message_roundtrip() ->
     %% Sanity: raw message roundtrip should be under 100us
     ?assert(maps:get(median, S) < 100).
 
-%% --- 2. Future creation + resolve + await ---
-
-bench_future_create_resolve_await() ->
-    Timings = run_benchmark(fun() ->
-        Future = beamtalk_future:new(),
-        beamtalk_future:resolve(Future, 42),
-        42 = beamtalk_future:await(Future),
-        ok
-    end, ?ITERATIONS, ?WARMUP),
-    S = stats(Timings),
-    report("future_create_resolve_await", S, ?ITERATIONS),
-    %% Sanity: future lifecycle should be under 500us
-    ?assert(maps:get(median, S) < 500).
-
-%% --- 3. Full actor method call (sync via gen_server:call) ---
+%% --- 2. Full actor method call (sync via gen_server:call) ---
 
 bench_actor_sync_call() ->
     {ok, Counter} = test_counter:start_link(0),
@@ -229,59 +212,7 @@ bench_actor_sync_call() ->
         gen_server:stop(Counter)
     end.
 
-%% --- 4. Full actor method call (async via cast + future + await) ---
-
-bench_actor_async_call() ->
-    {ok, Counter} = test_counter:start_link(0),
-    try
-        Timings = run_benchmark(fun() ->
-            Future = beamtalk_future:new(),
-            gen_server:cast(Counter, {increment, [], Future}),
-            beamtalk_future:await(Future)
-        end, ?ITERATIONS, ?WARMUP),
-        S = stats(Timings),
-        report("actor_async_call", S, ?ITERATIONS),
-        %% Sanity: async call should be under 500us
-        ?assert(maps:get(median, S) < 500)
-    after
-        gen_server:stop(Counter)
-    end.
-
-%% --- 5. gen_server:call vs cast+future comparison ---
-
-bench_gen_server_call_vs_cast_future() ->
-    {ok, Counter} = test_counter:start_link(0),
-    try
-        %% Measure sync (gen_server:call)
-        SyncTimings = run_benchmark(fun() ->
-            gen_server:call(Counter, {getValue, []})
-        end, ?ITERATIONS, ?WARMUP),
-
-        %% Measure async (cast + future) using same selector for fair comparison
-        AsyncTimings = run_benchmark(fun() ->
-            Future = beamtalk_future:new(),
-            gen_server:cast(Counter, {getValue, [], Future}),
-            beamtalk_future:await(Future)
-        end, ?ITERATIONS, ?WARMUP),
-
-        SyncStats = stats(SyncTimings),
-        AsyncStats = stats(AsyncTimings),
-        report("comparison_sync_call", SyncStats, ?ITERATIONS),
-        report("comparison_async_cast_future", AsyncStats, ?ITERATIONS),
-
-        %% Report the overhead ratio
-        SyncMedian = maps:get(median, SyncStats),
-        AsyncMedian = maps:get(median, AsyncStats),
-        Ratio = case SyncMedian of
-            0 -> 0.0;
-            _ -> AsyncMedian / SyncMedian
-        end,
-        io:format(standard_error, "PERF: future_overhead_ratio ~.2fx~n", [Ratio])
-    after
-        gen_server:stop(Counter)
-    end.
-
-%% --- 6. Throughput test (calls/sec under load) ---
+%% --- 3. Throughput test (calls/sec under load) ---
 
 bench_throughput() ->
     {ok, Counter} = test_counter:start_link(0),

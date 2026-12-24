@@ -1646,9 +1646,9 @@ defmodule BtAttach.Workspace do
   @typedoc """
   The single classification a live workspace term falls into (BT-2635).
 
-    * `{:ref, ref_kind}` — a live, drillable handle (object, supervisor, future,
+    * `{:ref, ref_kind}` — a live, drillable handle (object, supervisor,
       or bare pid). `ref_kind` is the concrete tag (`:object | :supervisor |
-      :future | :pid`) so a caller that must route by target keeps the
+      :pid`) so a caller that must route by target keeps the
       distinction; every ref is `inspectable?` and chips as `"ref"`.
     * `{:scalar, scalar_kind}` — a genuine scalar / container value. `scalar_kind`
       is `:integer | :float | :string | :boolean | :list | :map | :atom`, enough
@@ -1657,7 +1657,7 @@ defmodule BtAttach.Workspace do
       tuple we do not model). NOT a live handle and NOT a known scalar.
   """
   @type term_class ::
-          {:ref, :object | :supervisor | :future | :pid}
+          {:ref, :object | :supervisor | :pid}
           | {:scalar, :integer | :float | :string | :boolean | :list | :map | :atom}
           | :value
 
@@ -1679,9 +1679,6 @@ defmodule BtAttach.Workspace do
       ref (falls through to `:value`, preserving its non-drillable status).
     * `{:beamtalk_supervisor, class, module, pid}` (`beamtalk_supervisor.erl`) —
       a pid-backed supervisor; drillable into its supervision children (BT-2634).
-    * `{:beamtalk_future, pid}` (`beamtalk_repl_json.erl`, BT-840) — a tagged
-      future. Recognised as a live ref here; deep future *content* (await /
-      resolve) is a follow-up (see `inspect_value/1`).
     * a bare `pid` (`is_pid/1`) — a raw process handle. Recognised as a live ref;
       deep pid *content* is a follow-up (see `inspect_value/1`).
 
@@ -1695,7 +1692,6 @@ defmodule BtAttach.Workspace do
   def term_class({:beamtalk_supervisor, _class, _module, pid}) when is_pid(pid),
     do: {:ref, :supervisor}
 
-  def term_class({:beamtalk_future, pid}) when is_pid(pid), do: {:ref, :future}
   def term_class(pid) when is_pid(pid), do: {:ref, :pid}
   def term_class(term) when is_integer(term), do: {:scalar, :integer}
   def term_class(term) when is_float(term), do: {:scalar, :float}
@@ -1714,9 +1710,8 @@ defmodule BtAttach.Workspace do
   Over distribution a `#beamtalk_object{}` arrives as `{:beamtalk_object, class,
   module, pid_or_ref}` (see `beamtalk.hrl`); only pid-backed objects are
   drillable, so a name-resolving proxy (`{:registered, name}`, ADR 0079) is not
-  inspectable. Supervisor handles (`{:beamtalk_supervisor, …, pid}`), tagged
-  futures (`{:beamtalk_future, pid}`, BT-840), and bare pids are pid-backed live
-  refs too, so they are inspectable.
+  inspectable. Supervisor handles (`{:beamtalk_supervisor, …, pid}`) and
+  bare pids are pid-backed live refs too, so they are inspectable.
   """
   def inspectable?(term) do
     case term_class(term) do
@@ -1747,15 +1742,13 @@ defmodule BtAttach.Workspace do
 
   Dispatch is driven by `term_class/1` (BT-2635): the tag-recognition lives in
   ONE place, while each concrete ref target keeps its own content behaviour —
-  objects read instance fields, supervisors list children (BT-2634), and futures
-  / bare pids return a graceful minimal result (their deep content is a
-  follow-up).
+  objects read instance fields, supervisors list children (BT-2634), and bare
+  pids return a graceful minimal result (their deep content is a follow-up).
   """
   def inspect_value(term) do
     case term_class(term) do
       {:ref, :object} -> inspect_object(object_pid(term))
       {:ref, :supervisor} -> inspect_supervisor(object_pid(term))
-      {:ref, :future} -> inspect_future(future_pid(term))
       {:ref, :pid} -> inspect_pid(term)
       _ -> {:error, :not_inspectable}
     end
@@ -1763,8 +1756,6 @@ defmodule BtAttach.Workspace do
 
   # The pid slot of a `{:beamtalk_object | :beamtalk_supervisor, _, _, pid}` handle.
   defp object_pid({_tag, _class, _module, pid}) when is_pid(pid), do: pid
-  # The pid of a `{:beamtalk_future, pid}` handle.
-  defp future_pid({:beamtalk_future, pid}) when is_pid(pid), do: pid
 
   # Inspect a live actor handle through the read-surface `inspect` op (ADR 0085).
   #
@@ -1793,22 +1784,13 @@ defmodule BtAttach.Workspace do
     end
   end
 
-  # A tagged future `{:beamtalk_future, pid}` is recognised as a live ref so it
-  # no longer regresses to a non-drillable `"value"` (BT-2635), but deep future
-  # *content* (await / resolve semantics, the realised value) is intentionally
-  # OUT OF SCOPE here — this issue centralises classification, not future
-  # inspection. So degrade gracefully to a minimal process-info snapshot of the
-  # backing future process, falling back to an empty field set if it is dead /
-  # unreachable. Following up the future's value is a separate task.
-  defp inspect_future(pid) when is_pid(pid), do: inspect_process_info(pid)
-
   # A bare pid is recognised as a live ref (BT-2635) rather than a `"value"`, but
-  # like futures its deep content (e.g. `sys:get_state`) is a follow-up: there is
+  # its deep content (e.g. `sys:get_state`) is a follow-up: there is
   # no actor/object contract guaranteeing a pid is a gen_server, so probing state
   # could hang or crash. Return the same graceful minimal process-info snapshot.
   defp inspect_pid(pid) when is_pid(pid), do: inspect_process_info(pid)
 
-  # Cheap, crash-free minimal inspection shared by the future / bare-pid paths:
+  # Cheap, crash-free minimal inspection of a bare pid:
   # read a few `process_info` chips ON the workspace node (where the pid is
   # local) and return them as a binary-keyed field map. A dead or unreachable
   # process degrades to `{:ok, %{}}` (a clean empty state, consistent with how

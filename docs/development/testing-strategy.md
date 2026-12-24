@@ -643,7 +643,6 @@ EUnit tests for the Erlang runtime modules.
 | Test File | Tests |
 |-----------|-------|
 | `beamtalk_actor_tests.erl` | Actor lifecycle, message dispatch, doesNotUnderstand |
-| `beamtalk_future_tests.erl` | Future creation, resolution, rejection, await |
 | `beamtalk_hot_reload_tests.erl` | Hot code reload, state migration |
 | `beamtalk_codegen_simulation_tests.erl` | Codegen round-trip via EUnit simulation |
 
@@ -698,12 +697,12 @@ reached as a companion, fail the config load. An entry is a known-red suite
 waiting on a fix (its reason names the failing tests); delete the entry in the
 PR that fixes it.
 
-**Example** (`beamtalk_future_tests.erl`):
+**Example** (`beamtalk_actor_tests.erl`):
 ```erlang
-resolve_sets_value_test() ->
-    {ok, Future} = beamtalk_future:new(),
-    ok = beamtalk_future:resolve(Future, 42),
-    ?assertEqual(42, beamtalk_future:await(Future)).
+sync_message_with_reply_test() ->
+    {ok, Counter} = test_counter:start_link(10),
+    ?assertEqual(10, gen_server:call(Counter, {getValue, []})),
+    gen_server:stop(Counter).
 ```
 
 **Test fixtures:** `test_counter.erl`, `test_throwing_actor.erl`, etc.
@@ -732,6 +731,12 @@ failures, time) and exits non-zero on any failure:
 the two nodes (the runtime, workspace, compiler and test_support suites, or the
 stdlib suites), and `--skip-prepare` reuses the existing `_build/test` (debugging
 only). `--shard I/N` runs the modules `erlang:phash2(Module, N)` puts in shard I.
+
+`reverse`, `random` and `forward` stop a node when no module finishes for 5 minutes
+(`--module-limit SECONDS`). The report names that module and the last test it started, and lists
+the modules after it as not reached. There is no limit for the whole node, only the job's 45
+minutes: one of 900 s cut the suite off when it had grown past it (BT-7091). A node in
+the other modes has a limit as a whole (15 minutes, for node groups 12 to 30). The limit of a single test is EUnit's (§ Test timeouts).
 
 The check runs nightly only (owner decision 2026-12-23), through the composite action
 `.github/actions/beam-suite-order`:
@@ -885,8 +890,8 @@ exception in `architecture-principles.md` rests on that. A model module exports 
 - **Pull request: `beamtalk_test_model:check(sequential, ?MODULE)`.** Case `i` is generated from its
   own fixed seed with `proper_gen:pick/3`, so a change to one case shifts no other. A failing case is
   written to disk before shrinking starts, then shrunk with a small `max_shrinks`. It skips, and says
-  so, unless the model exports `pull_request_enabled/0` returning `true`; the class registry model
-  does (BT-6426). An optional `reset/0` runs before every case.
+  so, unless the model exports `pull_request_enabled/0` returning `true`; both class models
+  do (BT-6426, BT-6614). An optional `reset/0` runs before every case.
 - **Nightly: `beamtalk_test_model:soak(?MODULE, Setup, Teardown)`.** Empty unless `BT_MODEL_CASES` is
   set. Then it prints a random seed (`BT_MODEL_SEED=A,B,C` pins one) and runs the sequential and the
   parallel property. `just test-models-soak` runs every `*_model_tests` module, one per fresh node
@@ -939,7 +944,7 @@ answer is not one the model allows.
 
 | Property | Runs | What it costs |
 |---|---|---|
-| Sequential (`check(sequential, ?MODULE)`, 100 cases) | Every EUnit job: the pull request's `test-runtime`, the three nightly isolation orders, the OTP window, Windows and cover | The class registry model measured 0.48 s without cover and 0.69 s with it (BT-6426); under the 1 s gate. No ADR 0159 budget and no `eunit-timeout-allowlist.txt` line cover it |
+| Sequential (`check(sequential, ?MODULE)`, 100 cases) | Every EUnit job: the pull request's `test-runtime`, the three nightly isolation orders, the OTP window, Windows and cover | The class registry model measured 0.48 s without cover and 0.69 s with it (BT-6426); under the 1 s gate. The class-side model runs 65 cases, 0.6 s without cover (BT-6614). No ADR 0159 budget and no `eunit-timeout-allowlist.txt` line cover it |
 | Parallel (two branches after a sequential prefix) | Nightly only, through `soak/3`, one model per fresh node. Never on a pull request (ADR 0162, decision 4) | `BT_MODEL_CASES` cases, 20000 by default |
 
 A sequential case fails every time or is not a counterexample. A parallel one fails with a
@@ -994,6 +999,16 @@ follows a rename and goes with the class. The registry model
 (`beamtalk_class_registry_model_tests`) checks the operations against each other;
 `beamtalk_class_registrar_tests` and `beamtalk_constructor_owner_tests` kill the two processes at
 the exact moments that matter.
+
+**The class-side shortcuts.** Compiled code answers many class-side sends and `isKindOf:` without a
+look-up, from keys that an earlier look-up left (ADR 0166). `beamtalk_class_side_model_tests` (BT-6614)
+loads, reloads, builds, renames and removes three related classes in any order, installs and removes
+class-side funs, and requires that no shortcut gives another answer than a walk over the class rows.
+Its call sites are written out in Erlang, so a change to the guard that `class_send.rs`,
+`class_reference.rs` or `intrinsics/object.rs` emits needs the same change in `site/3`,
+`compile_variant/3` or `kind_site/2`. Tests of the generated code pin those guards
+(`crates/beamtalk-codegen/src/core_erlang/tests/`: `dispatch.rs`, `constant_class_methods.rs`, `residual_dynamic_sends.rs`),
+so such a change fails there first.
 
 **The serialization points.** The runtime is atomic in three places only: the class registrar's
 mailbox (a `gen_server` handles one call at a time), one `ets:insert/2` of a row and atomic name
@@ -1290,7 +1305,7 @@ find tests/repl-protocol/cases -name '*.btscript' | wc -l
 **What they test:**
 - Workspace bindings (`Workspace bind:as:` / `Workspace bindings`) and the class-side facades that need a live workspace (`Workspace`, `Transcript recent`/`clear`)
 - REPL commands (`:sync`, variable persistence)
-- Actor auto-await behavior
+- Sends to actors
 - `ERROR:` assertion patterns
 - Integration between the compiler port and runtime
 
@@ -1447,8 +1462,8 @@ doc-comment rendering regresses, check those three suites in that order.
 `just test-learn` runs every ` ```beamtalk ` block of the learning guide
 (`docs/learning/`) and of the published reference pages: `docs/beamtalk-language-features.md`,
 `beamtalk-tooling.md`, `beamtalk-agent-native-development.md`, `beamtalk-native-erlang.md`,
-`beamtalk-syntax-rationale.md`, `known-limitations.md`, `beamtalk-packages.md` and the
-repository `README.md` (BT-6175). It is `beamtalk test-docs` over those pages, and CI's
+`beamtalk-syntax-rationale.md`, `known-limitations.md`, `beamtalk-packages.md`, `beamtalk-upgrading.md`
+and the repository `README.md` (BT-6175). It is `beamtalk test-docs` over those pages, and CI's
 `test-integration-b` runs it as `just run-test-learn` when the `learn` path gate matches: a change
 to one of those pages, `docs/learning/`, the compiler crates, the runtime or `stdlib/`.
 
@@ -1770,9 +1785,8 @@ even if an earlier one failed, and dumps epmd state and workspace startup logs o
 | `test-integration-b` | MCP (`just run-test-mcp`), workspace integration (`just run-test-integration`), parity (`just run-test-parity`), learning guide and reference pages (`just run-test-learn`) and the stdlib `///` examples (`just run-test-stdlib-docs`), these two only when the `learn` path gate is true (see Documentation Examples); on a pull request also the generated -spec attributes (`just run-dialyzer-specs`) |
 
 Both are `needs` of `ci-ok` and carry the `changes.outputs.code` gate of the
-single job they replaced; `scripts/ci/ci_tool/tests/test_ci_ok.py` checks both. The grouping is by measured suite time (REPL protocol 294 s, MCP 130 s,
-parity 151 s, workspace integration 93 s, learning guide 24 s; each job also
-spent about 5 min on its build before BT-6090), not the ADR's first draft. Locally,
+single job they replaced; `scripts/ci/ci_tool/tests/test_ci_ok.py` checks both. The grouping is by
+measured time: 5.2 and 4.9 minutes a job (median of 13 pull request runs, 2026-12-24). Locally,
 `just ci` still runs every suite. Timings: see ADR 0159 decision 9.
 
 ### Build once, run only (BT-6089, ADR 0159 step B)
@@ -2675,7 +2689,7 @@ TestCase subclass: MyFeatureTest
 2. Add expressions with `// => expected_result` annotations
 3. Run `just test-repl-protocol`
 
-**Use this for:** Workspace bindings, REPL commands, variable persistence, auto-await, `ERROR:` patterns.
+**Use this for:** Workspace bindings, REPL commands, variable persistence, `ERROR:` patterns.
 
 Example test file:
 ```smalltalk

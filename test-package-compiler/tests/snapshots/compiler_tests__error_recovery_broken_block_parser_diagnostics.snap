@@ -1,0 +1,8 @@
+---
+source: test-package-compiler/tests/compiler_tests.rs
+expression: output
+---
+Error 389..405: The union type of a block parameter must be in parentheses
+Error 542..543: Expected ']' to close block
+Error 638..639: Expected ']' to close block
+Error 750..751: Unexpected token: expected expression, found ]

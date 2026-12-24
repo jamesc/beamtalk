@@ -795,7 +795,7 @@ mod tests {
         let home = crate::commands::test_support::TestHome::new();
         let paths = home.paths();
         // Takes a lockfile under the workspaces dir: keep it off the real home.
-        let result = stop_workspace(env, paths, Some("nonexistent_stop_test_ws"), false);
+        let result = stop_workspace(env, paths, Some("nonexistent_stop_test_ws"), false, None);
         assert!(result.is_err());
     }
 
@@ -813,7 +813,7 @@ mod tests {
         };
         save_workspace_metadata(paths, &metadata).unwrap();
 
-        let result = stop_workspace(env, paths, Some(&ws.id), false);
+        let result = stop_workspace(env, paths, Some(&ws.id), false, None);
         assert!(result.is_err());
         let err = result.unwrap_err().to_string();
         assert!(err.contains("is not running"), "Error: {err}");
@@ -1411,7 +1411,7 @@ mod tests {
             "node must write its port file under $BEAMTALK_HOME/workspaces/<id>"
         );
 
-        stop_workspace(env, paths, Some(&id), true).expect("force stop should succeed");
+        stop_workspace(env, paths, Some(&id), true, None).expect("force stop should succeed");
         assert_node_stopped(paths, &info, "node should not be running after stop");
     }
 
@@ -1614,7 +1614,8 @@ mod tests {
         let cookie_before_restart = read_workspace_cookie(paths, &tw.id).unwrap();
 
         // Step 3: Graceful stop via TCP shutdown
-        stop_workspace(env, paths, Some(&tw.id), false).expect("graceful stop should succeed");
+        stop_workspace(env, paths, Some(&tw.id), false, None)
+            .expect("graceful stop should succeed");
         assert_node_stopped(
             paths,
             &info1,
@@ -1658,7 +1659,7 @@ mod tests {
         );
 
         // Step 5: Force stop (SIGKILL via stop_workspace API)
-        stop_workspace(env, paths, Some(&tw.id), true).expect("force stop should succeed");
+        stop_workspace(env, paths, Some(&tw.id), true, None).expect("force stop should succeed");
         assert_node_stopped(paths, &info3, "node should not be running after force stop");
     }
 
@@ -1959,7 +1960,8 @@ mod tests {
             WorkspaceStatus::Stale
         );
 
-        let report = prune_workspaces(env, paths, false, Some(&tw.id), false).expect("prune");
+        let report =
+            prune_workspaces(env, paths, false, Some(&tw.id), false, false).expect("prune");
         assert_eq!(
             report.removed,
             vec![tw.id.clone()],
@@ -2001,7 +2003,7 @@ mod tests {
         );
         let _first_guard = NodeGuard::new(&first);
 
-        stop_workspace(env, paths, Some(&tw.id), false).expect("graceful stop");
+        stop_workspace(env, paths, Some(&tw.id), false, None).expect("graceful stop");
         assert!(
             !(beamtalk_workspace::pid_liveness::is_process_alive(first.pid)
                 && beamtalk_workspace::pid_liveness::still_same_process(
@@ -2185,7 +2187,7 @@ mod tests {
                 names.contains(&format!("name {short} ")),
                 "node must register with the epmd on ERL_EPMD_PORT={port}; it lists: {names}"
             );
-            stop_workspace(env, paths, Some(&tw.id), false).expect("graceful stop");
+            stop_workspace(env, paths, Some(&tw.id), false, None).expect("graceful stop");
         });
     }
 
@@ -2256,7 +2258,7 @@ mod tests {
         let _ = create_workspace(env, paths, &project_path, Some(&tw.id)).unwrap();
 
         // Workspace exists but no node is running
-        let result = stop_workspace(env, paths, Some(&tw.id), false);
+        let result = stop_workspace(env, paths, Some(&tw.id), false, None);
         assert!(
             result.is_err(),
             "Stopping non-running workspace should fail"

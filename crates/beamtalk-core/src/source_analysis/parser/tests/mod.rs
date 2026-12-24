@@ -19,6 +19,7 @@ fn parse_err(source: &str) -> Vec<Diagnostic> {
 }
 
 mod binary_construction_tests;
+mod block_recovery_tests;
 mod class_tests;
 mod expression_tests;
 mod lexer_recovery_tests;

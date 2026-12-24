@@ -255,9 +255,8 @@ impl CoreErlangGenerator {
     /// 0134, BT-3958) through the error arms shared with `handle_info/2` —
     /// there is no caller to hand it to.
     ///
-    /// ADR 0069 Phase 2b: Matches 4-tuple messages with `PropCtx`
-    /// for both fire-and-forget casts and async sends. Falls back to 3-tuple
-    /// for backward compatibility.
+    /// ADR 0069 Phase 2b: Matches 4-tuple messages with `PropCtx`. Falls back
+    /// to 3-tuple for backward compatibility.
     ///
     /// ADR 0126 §5.1 (BT-3613): a leading clause recognises a
     /// `'$beamtalk_wire'`-tagged remote fire-and-forget cast by shape
@@ -268,9 +267,7 @@ impl CoreErlangGenerator {
     /// implementations"). A decoded envelope re-dispatches, by a recursive
     /// self-call, through the `{'cast', ...}` clause below exactly as if it
     /// had arrived locally; a decode/version failure has already been
-    /// logged and dropped by the shared helper. There is no `async`-kind
-    /// wire shape: remote async sends are unsupported and raise at the
-    /// sender (ADR 0126 Amendment BT-4989).
+    /// logged and dropped by the shared helper.
     pub(in crate::core_erlang) fn generate_handle_cast(
         &mut self,
         module: &Module,

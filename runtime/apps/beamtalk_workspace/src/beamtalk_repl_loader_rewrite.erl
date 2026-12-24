@@ -544,15 +544,17 @@ validate_and_group_sites(DefinitionSite, ReferenceSites) ->
 -spec compile_rewrite_group(#rewrite_class_group{}) ->
     {ok, protocol_definition, map()} | {ok, compiled, binary(), [map()], atom()} | {error, term()}.
 compile_rewrite_group(#rewrite_class_group{
+    class = Class,
     module_name_override = ModuleNameOverride,
     source_path = SourcePath,
     new_source = NewSourceBin
 }) ->
     LoadPath = beamtalk_repl_loader_support:source_path_or_empty(SourcePath),
     NewSourceStr = unicode:characters_to_list(NewSourceBin),
-    PrebuiltIndexes = beamtalk_repl_compiler:build_class_indexes(),
+    Indexes = beamtalk_repl_compiler:build_class_indexes(),
+    %% A rename compiles the class under its new name into the module it has.
     beamtalk_repl_loader_reload:compile_reload_source(
-        NewSourceStr, LoadPath, ModuleNameOverride, undefined, PrebuiltIndexes
+        NewSourceStr, LoadPath, ModuleNameOverride, undefined, Indexes#{replaces => [Class]}
     ).
 
 %% Is `Group`'s class's CURRENT `beamtalk_workspace_meta` source
@@ -638,7 +640,7 @@ install_rewrite_group(Group, Compiled, Rest, DefinitionSite, InstalledRev) ->
     NewSourceStr = unicode:characters_to_list(NewSource),
     case
         beamtalk_repl_loader_reload:install_reload_result(
-            {with_source, NewSourceStr, Compiled}, LoadPath
+            {with_source, NewSourceStr, Compiled, #{replaces => [Class]}}, LoadPath
         )
     of
         {ok, ClassNames} ->

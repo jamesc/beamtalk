@@ -54,12 +54,6 @@ TestCase subclass: PerformClassConformanceTest
     self checkResponds: (Erlang erlang self) known: #isAlive unknown: #size
     self checkResponds: (Erlang erlang make_ref) known: #printString unknown: #size
 
-  // A future is a 2-tuple at run time, but it is not a `Tuple`.
-  testFutureRespondsTo =>
-    f := (Erlang beamtalk_future) new
-    self checkResponds: f known: #printString unknown: #size
-    self checkKind: f expected: Future
-
   testObjectsRespondTo =>
     self checkResponds: (Bt6023RootAssignValue new) known: #printString unknown: #size
     a := Bt6023RootAssignActor spawn
@@ -122,7 +116,6 @@ TestCase subclass: PerformClassConformanceTest
   testProcessTerms =>
     self check: (Erlang erlang self) expected: Pid
     self check: (Erlang erlang make_ref) expected: Reference
-    self check: ((Erlang beamtalk_future) new) expected: Future
 
   testObjects =>
     self check: (Bt6023RootAssignValue new) expected: Bt6023RootAssignValue

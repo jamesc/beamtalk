@@ -327,7 +327,7 @@ impl CoreErlangGenerator {
     ///
     /// - a **hit** is `'true'` outright when [`Self::kind_test_hit_proves_plain`]
     ///   holds for the strategy (the value passing the test cannot be an actor,
-    ///   supervisor, future or tagged map); otherwise the hit takes
+    ///   supervisor or tagged map); otherwise the hit takes
     ///   `isKindOfBuiltin(R, K, 'true')`, which still runs `plain_value/1`;
     /// - a **miss** is `'false'` outright for any receiver that is neither a
     ///   tuple nor a map; a tuple or map takes `isKindOfBuiltin(R, K, 'false')`,

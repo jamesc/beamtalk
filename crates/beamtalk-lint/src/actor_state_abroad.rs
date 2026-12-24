@@ -71,8 +71,7 @@
 //! Called module-locally ([`crate::run_lint_passes`]), those classes resolve
 //! non-actor and are skipped.
 //!
-//! Shapes the lint does not see: a block handed to a `Future` (runtime-only, no
-//! hierarchy entry); `parallelCollect:` (an instance send on an unknown
+//! Shapes the lint does not see: `parallelCollect:` (an instance send on an unknown
 //! receiver — the lint judges sends by receiver, except `Timer`/`Parallel`
 //! via the hierarchy's `spawns_block` mark); a `super` send in the block
 //! (away-`super` runs the superclass method against the capture and needs its

@@ -13,10 +13,10 @@
 //! (`compute_direct_call_eligible`, `is_actor_class`) live here too.
 
 use crate::core_erlang::generator::CoreErlangGenerator;
-use crate::core_erlang::guard_returns;
 use crate::core_erlang::{
     CodeGenError, CodegenOptions, DirectCallClassInfo, DirectCallTable, GeneratedModule, Result,
 };
+use crate::core_erlang::{guard_returns, guard_types};
 use beamtalk_cerl_doc::Document;
 use beamtalk_core::ast::{Module, normalize};
 use beamtalk_core::semantic_analysis::flattened_hierarchy::{FlattenSpec, flattened_hierarchy_of};
@@ -300,9 +300,14 @@ fn generate_prepared(
     // changed, so the facts derived from it are recomputed over the clone;
     // reflected method source keeps the bodies as written.
     let guard_rewritten_storage;
-    let module: &Module = if guard_returns::has_guard_returns(module) {
+    let guard_types = guard_types::GuardTypes {
+        type_map: &generator.type_map,
+        hierarchy: &hierarchy,
+        inferred_returns: &generator.method_return_types_written_back,
+    };
+    let module: &Module = if guard_returns::has_guard_returns(module, guard_types) {
         let mut owned = module.clone();
-        generator.guard_rewrite = guard_returns::rewrite_guard_returns(&mut owned);
+        generator.guard_rewrite = guard_returns::rewrite_guard_returns(&mut owned, guard_types);
         generator.semantic_facts = beamtalk_core::semantic_analysis::compute_semantic_facts(&owned);
         guard_rewritten_storage = owned;
         &guard_rewritten_storage
@@ -924,16 +929,6 @@ impl CoreErlangGenerator {
         class_name: &str,
     ) -> Option<DirectCallClassInfo> {
         let class_info = hierarchy.get_class(class_name)?;
-        // Runtime-only builtins without `.bt` source (e.g. `Future` — see
-        // `class_hierarchy/builtins.rs`) have empty `class_methods` and no
-        // constructor anchor, so the insert condition below keeps them from
-        // reaching `compiled_module_name` (which would emit a reference to a
-        // nonexistent `bt@...` module). If `Future` (or another no-`.bt`-source
-        // builtin) ever gains real class methods or constructors, its module
-        // resolution needs a real registry answer (`ClassModuleRegistry`'s
-        // `ModuleName::Native` variant exists for exactly this) — not
-        // implemented speculatively now, since no current call site resolves
-        // such a module at all.
         let mut selectors = std::collections::HashSet::new();
         // Skip the method scan (but not the constructor rule below) for
         // method-less classes: a method-less Value still gets a direct `new/0`.

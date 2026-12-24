@@ -235,7 +235,7 @@ fn symbol_argument_test(subject: &Document<'static>) -> Document<'static> {
 
 /// The guard form of `x :: Tuple` ([`Guard::UnreservedTuple`], BT-5853):
 /// `is_tuple(V)` and, for every reserved tag, `not is_record(V, Tag, Size)`.
-/// A reserved tagged tuple (an actor reference, a `String`, a future, a
+/// A reserved tagged tuple (an actor reference, a `String`, a
 /// supervisor handle) is structurally a plain tuple, so a tuple pattern of
 /// its size must not match it. `tests::string_symbol_comparison_right_operand::
 /// boolean_guard_tests_agree_with_the_case_renderers` runs it against
@@ -551,6 +551,17 @@ impl CoreErlangGenerator {
     }
 }
 
+/// The representation of an instance of a user class.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum InstanceShape {
+    /// A map with the class at `'$beamtalk_class'`.
+    TaggedMap,
+    /// `{'beamtalk_object', Class, Module, Pid}`.
+    ActorReference,
+    /// `{'beamtalk_supervisor', Class, Module, Pid}`.
+    SupervisorReference,
+}
+
 impl CoreErlangGenerator {
     /// Compiles a single `Pattern::Type` match arm (`binding :: ClassName ->
     /// body`) — ADR 0107 Phase A.
@@ -601,7 +612,7 @@ impl CoreErlangGenerator {
     ///   actor and supervisor tuple shapes do the same on a different class
     ///   at `element(2)`. Every other mismatch falls through to `rest`.
     /// - **Classes with subclasses** (BT-4319, ADR 0107 Phase B):
-    ///   [`Self::wrap_kind_of_test`] — a runtime `isKindOf:`-equivalent
+    ///   [`Self::kind_of_call`] — a runtime `isKindOf:`-equivalent
     ///   class-table lookup, so subclass instances match.
     /// - **`Block`**: `is_function` — a Beamtalk block compiles to a plain
     ///   Erlang `fun`, never a map, so it needs its own guard-safe BIF
@@ -637,6 +648,9 @@ impl CoreErlangGenerator {
         rest_arms: &[MatchArm],
         threading: Option<&MatchThreading<'_>>,
     ) -> Result<Document<'static>> {
+        // BT-7097: this arm and the later ones ask for the class only once.
+        let known_class = self.open_known_class(match_var, arm, rest_arms);
+
         // Bind `binding` to the whole matched value and generate guard/body
         // FIRST (before rest_arms) so state_version/temp-var counters are
         // not advanced by later arms before this arm's own codegen — same
@@ -683,7 +697,11 @@ impl CoreErlangGenerator {
 
         let test_doc =
             self.dispatch_type_pattern_strategy(match_var, &class.name, bound_success, &rest_doc);
-        Ok(shared.bind_around(test_doc))
+        let arms_doc = shared.bind_around(test_doc);
+        Ok(match known_class {
+            Some(class_doc) => self.close_known_class(match_var, class_doc, arms_doc),
+            None => arms_doc,
+        })
     }
 
     /// Picks (and applies) one of `generate_type_pattern`'s per-class
@@ -708,7 +726,14 @@ impl CoreErlangGenerator {
         if let Some(test) = routing::type_test(class_name) {
             return self.render_type_test(test, match_var, bound_success, rest_doc);
         }
+        let own_test = self.class_arm_test(match_var, class_name);
+        let test = self.known_class_test(match_var, class_name, own_test);
+        Self::branch_on_test(test, bound_success, rest_doc)
+    }
 
+    /// Whether the value in `match_var` is an instance of the user class `class_name`
+    /// or of a class below it, as a `'true'`/`'false'`: the test of one arm on its own.
+    fn class_arm_test(&mut self, match_var: &str, class_name: &str) -> Document<'static> {
         // An actor reference is a 4-tuple (`{'beamtalk_object',
         // ClassAtom, ModuleAtom, Pid}`), not a map — the tagged-class
         // `is_map` check would never match a live actor instance, silently
@@ -722,16 +747,12 @@ impl CoreErlangGenerator {
         // `hierarchy_queries.rs` and the
         // `..._resolves_through_cross_file_stub_chain` codegen tests in
         // `tests/control_flow.rs`.
-        let is_actor = self
-            .pattern_class_hierarchy()
-            .is_some_and(|h| h.is_actor_subclass(class_name));
+        //
         // A Supervisor/DynamicSupervisor subclass reference is a
         // *different* 4-tuple, tagged `'beamtalk_supervisor'` rather than
         // `'beamtalk_object'` — same reasoning as the actor case above, just
         // a different reserved tag.
-        let is_supervisor = self.pattern_class_hierarchy().is_some_and(|h| {
-            h.is_supervisor_subclass(class_name) || h.is_dynamic_supervisor_subclass(class_name)
-        });
+        let shape = self.instance_shape(class_name);
         // BT-4319 (ADR 0107 Phase B): a class with subclasses matches its
         // subclasses' instances too (`isKindOf:` semantics), so an exact tag
         // test is wrong. The class table is consulted at run time, which
@@ -741,7 +762,7 @@ impl CoreErlangGenerator {
             .pattern_class_hierarchy()
             .is_some_and(|h| !h.direct_subclasses(class_name).is_empty());
         if is_non_leaf {
-            return Self::wrap_kind_of_test(match_var, class_name, bound_success, rest_doc);
+            return Self::kind_of_call(match_var, class_name);
         }
         // A class with no *visible* subclass keeps a constant-time exact-tag
         // fast path, but an instance of a different user class falls back to
@@ -751,49 +772,52 @@ impl CoreErlangGenerator {
         // whatever the compiling unit could see (BT-4319). The two shapes
         // compute one `'true'`/`'false'` so `bound_success` is emitted once.
         let kind_of = Self::kind_of_call(match_var, class_name);
-        let exact_or_kind_of = if is_actor {
-            self.wrap_actor_class_tag_test(
+        match shape {
+            InstanceShape::ActorReference => self.wrap_actor_class_tag_test(
                 match_var,
                 class_name,
                 true_doc(),
                 &false_doc(),
                 &kind_of,
-            )
-        } else if is_supervisor {
-            self.wrap_supervisor_class_tag_test(
+            ),
+            InstanceShape::SupervisorReference => self.wrap_supervisor_class_tag_test(
                 match_var,
                 class_name,
                 true_doc(),
                 &false_doc(),
                 &kind_of,
-            )
-        } else {
-            self.wrap_class_tag_test(
+            ),
+            InstanceShape::TaggedMap => self.wrap_class_tag_test(
                 match_var,
                 leaf::atom(class_name.to_string()),
                 true_doc(),
                 &false_doc(),
                 &kind_of,
-            )
-        };
-        Self::branch_on_test(exact_or_kind_of, bound_success, rest_doc)
+            ),
+        }
     }
 
-    /// Subclass-aware test for a class that has subclasses (BT-4319):
-    /// `case call 'beamtalk_behaviour_intrinsics':'valueIsKindOfClass'(X,
-    /// 'Class') of <'true'> -> success <'false'> -> rest end`. The runtime
+    /// How an instance of the user class `class_name` is represented.
+    pub(super) fn instance_shape(&self, class_name: &str) -> InstanceShape {
+        let Some(hierarchy) = self.pattern_class_hierarchy() else {
+            return InstanceShape::TaggedMap;
+        };
+        if hierarchy.is_actor_subclass(class_name) {
+            InstanceShape::ActorReference
+        } else if hierarchy.is_supervisor_subclass(class_name)
+            || hierarchy.is_dynamic_supervisor_subclass(class_name)
+        {
+            InstanceShape::SupervisorReference
+        } else {
+            InstanceShape::TaggedMap
+        }
+    }
+
+    /// Subclass-aware test for a class that has subclasses (BT-4319). The runtime
     /// answers `class_of(X)` inherits from `Class`, agreeing with
     /// `X isKindOf: Class` for any value regardless of its representation
     /// (tagged map, actor or supervisor tuple, primitive).
-    fn wrap_kind_of_test(
-        match_var: &str,
-        class_name: &str,
-        success: Document<'static>,
-        rest: &Document<'static>,
-    ) -> Document<'static> {
-        Self::branch_on_test(Self::kind_of_call(match_var, class_name), success, rest)
-    }
-
+    ///
     /// `call 'beamtalk_behaviour_intrinsics':'valueIsKindOfClass'(X, 'Class')`,
     /// evaluating to `'true'`/`'false'`.
     fn kind_of_call(match_var: &str, class_name: &str) -> Document<'static> {
@@ -1265,7 +1289,6 @@ impl CoreErlangGenerator {
     /// runtime gives another meaning: a tuple of a reserved tag's size whose
     /// first element is that tag ([`routing::reserved_tuple_tags`], from the
     /// shared routing fixture — `{'beamtalk_string', _}` is a `String`,
-    /// `{'beamtalk_future', _}` an FFI-only future handle (BT-5909),
     /// `{'beamtalk_object', _, _, _}` an actor or class object and
     /// `{'beamtalk_supervisor', _, _, _}` a supervisor handle). Without these
     /// exclusions each is *also* a plain Erlang tuple structurally, so

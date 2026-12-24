@@ -165,9 +165,6 @@ class_of(X) when ?IS_METACLASS_OBJECT(X) ->
 class_of(X) when is_tuple(X), tuple_size(X) =:= 4, element(1, X) =:= beamtalk_supervisor ->
     % Extract class name from {beamtalk_supervisor, ClassName, Module, Pid}
     element(2, X);
-class_of({beamtalk_future, Pid}) when is_pid(Pid) ->
-    %% An FFI future handle (BT-5909) is its own class, not a 2-Tuple (BT-5973).
-    'Future';
 class_of(X) when is_tuple(X) -> 'Tuple';
 class_of(X) when is_pid(X) -> 'Pid';
 class_of(X) when is_port(X) -> 'Port';
@@ -542,9 +539,6 @@ print_string({beamtalk_supervisor, _, _, _} = Sup, _Max) ->
     %% dispatch on the supervisor itself is handled separately, in
     %% beamtalk_dispatch:invoke_runtime_fun/5).
     process_label(Sup);
-print_string({beamtalk_future, Pid}, _Max) when is_pid(Pid) ->
-    %% BT-5973: an FFI future handle prints as a Future, not a raw tuple.
-    <<"#Future<", (identity_inner(Pid))/binary, ">">>;
 print_string(X, _Max) when is_function(X) ->
     %% Without this clause, a Block nested inside a collection (whose
     %% elements are printed via direct recursion, not message dispatch — see
@@ -721,9 +715,6 @@ display_string_1(X) when is_map(X) ->
 display_string_1({beamtalk_supervisor, _, _, _} = Sup) ->
     %% See the matching print_string/1 clause.
     process_label(Sup);
-display_string_1({beamtalk_future, Pid} = Future) when is_pid(Pid) ->
-    %% See the matching print_string/1 clause (BT-6887).
-    print_string(Future);
 display_string_1(X) when is_function(X) ->
     %% See the matching print_string/1 clause.
     block_label(X);
@@ -829,8 +820,7 @@ block_label(Fun) when is_function(Fun) ->
 
 -doc """
 Liveness-probed label for a bare pid: `#Actor<X.Y.Z>` for a live process,
-`#Dead<X.Y.Z>` for a dead/unreachable one, or the matching `#Future<...>`
-tag when the pid is (or was) executing `beamtalk_future` code.
+`#Dead<X.Y.Z>` for a dead/unreachable one.
 
 This is the single canonical algorithm shared by the REPL wire encoder
 (`beamtalk_repl_json:term_to_json/1`, via the `beamtalk_runtime_api` facade)
@@ -848,19 +838,7 @@ underlying pid, not a replacement for it.
 pid_label(Pid) ->
     case is_pid_alive_safe(Pid) of
         true ->
-            case process_info(Pid, current_function) of
-                {current_function, {beamtalk_future, pending, _}} ->
-                    <<"#Future<pending>">>;
-                {current_function, {beamtalk_future, resolved, _}} ->
-                    <<"#Future<resolved>">>;
-                {current_function, {beamtalk_future, rejected, _}} ->
-                    <<"#Future<rejected>">>;
-                undefined ->
-                    %% Race: died between the liveness check above and here.
-                    dead_pid_label(Pid);
-                _ ->
-                    iolist_to_binary([<<"#Actor<">>, identity_inner(Pid), <<">">>])
-            end;
+            iolist_to_binary([<<"#Actor<">>, identity_inner(Pid), <<">">>]);
         false ->
             dead_pid_label(Pid)
     end.
@@ -1052,8 +1030,6 @@ responds_to(#beamtalk_object{class = ClassName}, Selector) ->
 responds_to({beamtalk_supervisor, ClassName, _, _}, Selector) ->
     %% BT-6887: as in send/3, a handle is answered by its class, not its shape.
     beamtalk_dispatch:responds_to(Selector, ClassName);
-responds_to({beamtalk_future, Pid}, Selector) when is_pid(Pid) ->
-    beamtalk_dispatch:responds_to(Selector, 'Future');
 responds_to(X, Selector) when is_tuple(X) ->
     %% Handle tuples that might be beamtalk_objects not matching the record pattern
     case tuple_size(X) >= 4 andalso element(1, X) =:= beamtalk_object of
@@ -1146,7 +1122,6 @@ reflected_perform(Self, Module, Selector, Args) ->
 -spec reflects_by_send(term()) -> boolean().
 reflects_by_send(X) when ?IS_CLASS_OBJECT(X); ?IS_METACLASS_OBJECT(X) -> true;
 reflects_by_send({beamtalk_supervisor, _, _, _}) -> true;
-reflects_by_send({beamtalk_future, Pid}) -> is_pid(Pid);
 reflects_by_send(_) -> false.
 
 -doc "Dispatch a value using its mapped stdlib module.".
@@ -1282,10 +1257,6 @@ module_for_value(nil) ->
     'bt@stdlib@undefined_object';
 module_for_value(X) when is_atom(X) -> 'bt@stdlib@symbol';
 module_for_value(X) when is_function(X) -> 'bt@stdlib@block';
-module_for_value({beamtalk_future, Pid}) when is_pid(Pid) ->
-    %% BT-6887: a future handle (FFI-only, BT-5909) is a `Future`, not a
-    %% 2-tuple.
-    beamtalk_future_class_bt;
 module_for_value(X) when is_tuple(X) -> 'bt@stdlib@tuple';
 module_for_value(X) when is_float(X) -> 'bt@stdlib@float';
 module_for_value(X) when is_list(X) -> 'bt@stdlib@list';
@@ -1740,17 +1711,18 @@ Convert a CamelCase class name atom to a module name atom (ADR 0016).
 Resolves, in order (BT-4053 — this runs on every dynamic send to a Value
 instance, so the common case must not touch `code_server`):
 
-1. The static naming convention (`bt@{snake_case}`), if that module is
-   already loaded — `erlang:module_loaded/1`, a BIF.
-2. The class's registered module from `beamtalk_class_metadata` — one ETS
-   read. This is how package-qualified (`bt@{package}@{snake_case}`) and
-   stdlib (`bt@stdlib@{snake_case}`) classes resolve. The row is maintained
-   by `beamtalk_class_registrar` (written at registration, replaced on
-   hot reload or redefinition, deleted with the class), so there is no separate cache to invalidate.
-3. Cold path, for a class with no metadata row: `code:ensure_loaded/1` on
-   the static name, then the class registry, then the static name as a
-   last resort (the caller's `function_exported/3` checks then fail and it
-   falls through to the Object protocol / `does_not_understand`).
+1. The class's registered module from `beamtalk_class_metadata` — one ETS
+   read. It comes before the name: after `Foo renameTo: #Bar` the module
+   `bt@foo` is `Bar`'s, and a new `Foo` has another one. This is also how
+   package-qualified (`bt@{package}@{snake_case}`) and stdlib
+   (`bt@stdlib@{snake_case}`) classes resolve. The row is maintained by
+   `beamtalk_class_registrar` (written at registration, replaced on hot reload
+   or redefinition, deleted with the class), so there is no separate cache to
+   invalidate.
+2. For a class with no metadata row, the static naming convention
+   (`bt@{snake_case}`), loaded if there is such a module. If there is none, the
+   caller's `function_exported/3` checks fail and it falls through to the
+   Object protocol / `does_not_understand`.
 
 The returned module is loaded if it is loadable at all, so callers need no
 `code:ensure_loaded/1` of their own. A module-less (builder-built) class
@@ -1760,19 +1732,14 @@ attempt.
 """.
 -spec class_name_to_module(atom()) -> atom().
 class_name_to_module(Class) when is_atom(Class) ->
-    StaticModule = static_class_module_name(Class),
-    case erlang:module_loaded(StaticModule) of
-        true ->
-            StaticModule;
-        false ->
-            case beamtalk_class_metadata:lookup_module(Class) of
-                {ok, Module} ->
-                    ensure_registered_module_loaded(Class, Module);
-                not_found ->
-                    %% No row: the module the name gives, loaded when there is one.
-                    _ = code:ensure_loaded(StaticModule),
-                    StaticModule
-            end
+    case beamtalk_class_metadata:lookup_module(Class) of
+        {ok, Module} ->
+            ensure_registered_module_loaded(Class, Module);
+        not_found ->
+            %% No row: the module the name gives, loaded when there is one.
+            StaticModule = static_class_module_name(Class),
+            _ = ensure_class_module_loaded(Class, StaticModule),
+            StaticModule
     end.
 
 -doc """
