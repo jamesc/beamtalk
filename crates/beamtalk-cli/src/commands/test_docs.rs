@@ -560,13 +560,7 @@ pub fn run_tests(
         .wrap_err("Failed to create staging directory")?;
 
     let (pages, bunit_fixtures) = plan_pages(&md_files, &stage_dir, source, &doc_fixtures)?;
-    let mut pages: Vec<Page> = pages
-        .into_iter()
-        .filter(|p| p.plan.run_blocks + p.plan.not_run.len() + p.plan.unasserted > 0)
-        .collect();
-    if source == doc_blocks::Source::DocComments {
-        build_page_packages(env, &mut pages)?;
-    }
+    let pages = pages_with_blocks(env, pages, source)?;
 
     let mut problems: Vec<String> = Vec::new();
     let mut failed_units = 0usize;
@@ -685,6 +679,18 @@ fn find_doc_fixtures(dir: &Utf8Path) -> Result<Vec<Utf8PathBuf>> {
                 .wrap_err_with(|| format!("Failed to canonicalise fixture '{f}'"))
         })
         .collect()
+}
+
+/// The pages with a block to report on, and for doc comments their packages built.
+fn pages_with_blocks(env: &Env, pages: Vec<Page>, source: doc_blocks::Source) -> Result<Vec<Page>> {
+    let mut pages: Vec<Page> = pages
+        .into_iter()
+        .filter(|p| p.plan.run_blocks + p.plan.not_run.len() + p.plan.unasserted > 0)
+        .collect();
+    if source == doc_blocks::Source::DocComments {
+        build_page_packages(env, &mut pages)?;
+    }
+    Ok(pages)
 }
 
 /// Compile the package (and dependencies) of every page that has an example to
