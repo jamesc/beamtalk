@@ -64,6 +64,10 @@ A constructor whose constructor owner is killed while it runs raises `class_unav
 
 A send to a class is answered from the class's table row. A send that overlaps a rename of its class can raise `class_not_found` for the old name.
 
+### `isKindOf:` While a Superclass Is Not Loaded
+
+A class can be loaded while its superclass is not (both were removed and only the subclass was loaded again). Compiled code then answers `true` for `x isKindOf: TheSubclass`, although such an instance does not understand `isKindOf:` when it is sent dynamically. Load the superclass, and both agree.
+
 ## Concurrency
 
 ### Supervision Trees Are Declared by Subclassing

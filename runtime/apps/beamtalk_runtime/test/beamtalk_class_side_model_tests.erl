@@ -41,7 +41,12 @@ and `kind_site/2` have to follow the compiler.
 
 `beamtalk_class_registry_model_tests` is the model of the registry itself: rows, held class
 objects, constructors, a killed registrar. Not modelled here either: `new` (the key
-`{Module, new, Tag}`), `super` sends, and signals raised in the caller.
+`{Module, new, Tag}`), `super` sends, signals raised in the caller, and the rename of a compiled
+class, which the workspace does by compiling its source again.
+
+One disagreement is accepted (`right_kind/4`): compiled `x isKindOf: C` answers `true` for an
+instance of exactly `C` while a superclass of `C` is not loaded, and the send is not understood
+(`docs/known-limitations.md`).
 
 ## What it catches
 
@@ -267,14 +272,8 @@ around_case(Fun) ->
 load(Name, Number, Super) ->
     [{_, {Module, Beam, Meta}}] = ets:lookup(?LOADS, {Name, Number}),
     changed(fun() ->
-        %% The workspace loads one module at a time, and the code server refuses a load of a
-        %% module that another load is replacing (`not_purged`).
-        beamtalk_fifo_lock:with_lock_or_raise(
-            {?MODULE, Module}, infinity, {?MODULE, load}, fun() ->
-                true = ets:insert(?LOADS, {Name, Module, Super, Meta}),
-                beamtalk_test_module:load_binary(Module, Beam)
-            end
-        )
+        true = ets:insert(?LOADS, {Name, Module, Super, Meta}),
+        beamtalk_test_module:load_binary(Module, Beam)
     end).
 
 %% `register_class/0` of a compiled module.
@@ -319,9 +318,14 @@ rename(Old, New) ->
 class_fun(Name, Sel, N) ->
     fun(Self) -> {Name, Sel, {'fun', N}, beamtalk_class_object:name(Self)} end.
 
+%% One change at a time, as the workspace's single writer makes them (ADR 0157); sends and
+%% `isKindOf:` race them. `install_class_fun/3` writes the row in two steps outside the
+%% registrar, and the code server refuses two loads of one module at once (`not_purged`).
 %% While another branch runs, its change may be the one that is not finished.
 changed(Change) ->
-    Answer = Change(),
+    Answer = beamtalk_fifo_lock:with_lock_or_raise(
+        {?MODULE, change}, infinity, {?MODULE, change}, Change
+    ),
     case beamtalk_test_model:concurrent() of
         true -> raced;
         false -> {Answer, stale_keys()}
@@ -355,6 +359,7 @@ answers(Answers) ->
 dynamic(Name, Sel) ->
     outcome(fun() -> beamtalk_object_class:class_send(Name, Sel, []) end).
 
+%% BT-4900: kept hand-written, as the error kind is an answer to compare, not an assertion.
 outcome(Send) ->
     try
         Send()
