@@ -1,0 +1,10 @@
+# Copyright 2026 James Casey
+# SPDX-License-Identifier: Apache-2.0
+
+[package]
+name = "parity_lint_verdict_nested_node"
+version = "0.1.0"
+description = "The nested package of the lint_verdict_nested parity fixture"
+
+[dependencies]
+parity_lint_verdict_nested_dep = { path = "../dep" }

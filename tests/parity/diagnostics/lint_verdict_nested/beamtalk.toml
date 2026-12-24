@@ -1,0 +1,10 @@
+# Copyright 2026 James Casey
+# SPDX-License-Identifier: Apache-2.0
+
+# Lint-verdict parity fixture (BT-7096): `bench/node` is a package of its own,
+# with a dependency this package does not have.
+
+[package]
+name = "parity_lint_verdict_nested"
+version = "0.1.0"
+description = "CLI/MCP lint parity fixture: nested package (BT-7096)"

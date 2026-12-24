@@ -622,6 +622,8 @@ install_beamtalk() {
             ;;
     esac
 
+    # Again: the download can take minutes, in which a workspace can start.
+    check_running_workspaces
     swap_into_prefix
 
     write_build_marker

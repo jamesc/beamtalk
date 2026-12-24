@@ -53,6 +53,7 @@ pub mod primitive_validator;
 pub mod protocol_registry;
 pub mod protocol_source;
 pub mod receiver_knowledge;
+pub mod removed_names;
 pub mod return_type_writeback;
 pub(crate) mod scope;
 pub mod stdlib_protocols;

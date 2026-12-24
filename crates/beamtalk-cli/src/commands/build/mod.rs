@@ -209,6 +209,10 @@ fn build_in(
     if !options.suppress_warnings && !passes.diagnostic_summary.is_empty() {
         errln!();
         errln!("{}", passes.diagnostic_summary);
+        // Counted, but not printed above: `lint` reports them.
+        if passes.diagnostic_summary.totals_by_severity().lint > 0 {
+            errln!("  `beamtalk lint` shows the lints.");
+        }
     }
 
     post_process_package_artifacts(&build_env, &dep_ctx, &passes)?;
@@ -760,6 +764,19 @@ impl<'a> Pass2Files<'a, '_> {
         Ok(sink.out)
     }
 
+    /// The error that stops the build at a file, with where to see those of the
+    /// other files (BT-7096). An error with a cause has more to say than that a
+    /// file has errors, and stays as it is.
+    fn stopped_at(&self, error: miette::Report) -> miette::Report {
+        if self.pairs.len() < 2 || error.help().is_some() || error.chain().len() > 1 {
+            return error;
+        }
+        miette::miette!(
+            help = "The build stops at the first file with errors. `beamtalk check` lists those of all files.",
+            "{error}"
+        )
+    }
+
     /// Show, judge and report an unchanged file's cached diagnostics as if it
     /// had just been compiled.
     fn replay_cached_diagnostics(
@@ -830,7 +847,8 @@ impl<'a> UnitSink<'a> for BuildSink<'_, 'a, '_> {
                 self.files.replay_cached_diagnostics(file, cached_diags),
                 self.files.compile_ctx,
                 self.files.options,
-            )?;
+            )
+            .map_err(|e| self.files.stopped_at(e))?;
             self.out.files_with_known_diagnostics += 1;
             self.out
                 .all_build_diags
@@ -856,7 +874,8 @@ impl<'a> UnitSink<'a> for BuildSink<'_, 'a, '_> {
     fn finished(&mut self, unit: &'a SourceUnit, outcome: Result<UnitCompiled>) -> Result<()> {
         let (file, _, core_file) = unit;
         let compiled =
-            flush_provision_on_error(outcome, self.files.compile_ctx, self.files.options)?;
+            flush_provision_on_error(outcome, self.files.compile_ctx, self.files.options)
+                .map_err(|e| self.files.stopped_at(e))?;
         if let Some(surface) = &compiled.surface {
             changes::record_compiled_surface(self.source_hashes, self.files.edges, file, surface);
         }
