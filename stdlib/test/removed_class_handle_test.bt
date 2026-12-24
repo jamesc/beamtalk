@@ -62,9 +62,7 @@ TestCase subclass: RemovedClassHandleTest
     self assertRemoved: filter named: "Bt7069LateError"
     self assertRemoved: kind named: "Bt7069LateError"
     #(1, 2) do: [:_round |
-      late := Error classBuilder name: #Bt7069LateError;
-        superclass: Error;
-        register
+      late := Error classBuilder name: #Bt7069LateError; superclass: Error; register
       self.probes := self.probes add: late
       self assert: (self errorFrom: filter) message equals: "passes"
       self assert: kind value equals: false

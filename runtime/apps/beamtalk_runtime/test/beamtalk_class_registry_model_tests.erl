@@ -36,8 +36,7 @@ without) and three selectors. Collisions are where the bugs are.
 | `row/1` | reads of the class's row, 50 in a row (`beamtalk_class_metadata:snapshot/1`): `{row, Sels, Doc}`, or `torn` when its columns do not come from one write |
 | `set_doc/1` | `beamtalk_class_registrar:set_doc/2`, an edit of the row that is not a definition |
 | `kill_registrar/0` | kills the registrar, whatever it is doing; its supervisor starts the next one |
-| `define_interrupted/3`, `rename_interrupted/3` | the write, with the registrar killed right before the new row is there, right after it, or right before the flag of the class is set, the last step (`beamtalk_class_exists_flag`) |
-| `remove_interrupted/2` | the removal, with the registrar killed right before or right after the flag is cleared, which is before the row goes: the class is still there, and the removal is made again (BT-7069) |
+| `define_interrupted/3`, `rename_interrupted/3` | the write, with the registrar killed right before or right after the new row is there |
 | `construct/1`, then `read_made/1` | a constructor that makes an ETS table, sent by the normal dispatch path, so it runs in the class's constructor owner; then a read of that table |
 | `kill_owner/1` | kills the constructor owner of the class |
 
@@ -74,6 +73,15 @@ only the parallel property accepts (`constructor_during_a_removal_finds_no_class
 A registrar killed after the row of a define or a removal leaves the compiler server,
 the xref index and the `ClassAdded` / `ClassRemoved` announcement untold until the write is made
 again (the module doc of `beamtalk_class_registrar`).
+
+No point kills the registrar between the row and the last step of the same publish
+(`beamtalk_class_metadata:publish/3`): a redefinition cut short there leaves the records of methods
+the class no longer has, and `method_at/2` finds one (BT-7070).
+
+A kill at the writes of the flag that says a class exists (BT-7069) is in
+`beamtalk_class_registrar_tests`. A mock of `beamtalk_class_exists_flag` here slows each write of the
+registrar, and with it the moment a rename holds a class under both names, until the parallel
+property sees it in most runs.
 
 ## A held class object is sent to (ADR 0167 §2, BT-6712)
 
@@ -189,7 +197,6 @@ contract change: it must fail `held_object_follows_name_test_/0` and the postcon
     kill_registrar/0,
     define_interrupted/3,
     rename_interrupted/3,
-    remove_interrupted/2,
     construct/1,
     kill_owner/1,
     read_made/1
@@ -1380,9 +1387,7 @@ rename_with_a_killed_registrar_is_whole_or_nothing_test_() ->
             end)
         }
      || {Point, Expected, Again} <- [
-            {before_row, [true, false], ok},
-            {before_flag, [false, true], not_renamed},
-            {after_row, [false, true], not_renamed}
+            {before_row, [true, false], ok}, {after_row, [false, true], not_renamed}
         ]
     ].
 
@@ -1396,15 +1401,6 @@ constructor_during_a_removal_finds_no_class_test_() ->
         ?assert(lookup('BT0162RegA')),
         ok = beamtalk_class_removal:unmark('BT0162RegA'),
         ?assert(is_made(construct('BT0162RegA')))
-    end).
-
-%% A redefinition whose registrar is killed before it sets the flag is whole. Shrunk from the
-%% sequential soak, seed `11,22,33`, case 10020.
-redefinition_killed_before_its_flag_is_whole_test_() ->
-    a_case(fun() ->
-        ok = define('BT0162RegC', [alpha, beta, gamma]),
-        ?assertEqual(registrar_down, define_interrupted('BT0162RegC', [], before_flag)),
-        ?assertEqual({ok, false}, method_at('BT0162RegC', alpha))
     end).
 
 %% A define ends the rename away from its name for good, also when the new class is removed at
@@ -1493,27 +1489,13 @@ setup() ->
         ok = take_park(publish_class, maps:get(name, View)),
         Write = write_of(View),
         ok = take_registrar_kill(Write, before_row),
-        Name = maps:get(name, View),
-        true = ets:insert(?EFFECTS, {{publishing, Name}, Write}),
         ok = meck:passthrough([Mode, View, Meta, C, X]),
-        true = ets:delete(?EFFECTS, {publishing, Name}),
         ok = note_effect(Write),
         take_registrar_kill(Write, after_row)
     end),
     ok = meck:expect(beamtalk_class_publish, publish_reflection, fun(View) ->
         ok = meck:passthrough([View]),
         note_effect({doc, maps:get(doc, View)})
-    end),
-    %% The flag that says a class exists (BT-7069): set after the row, cleared before it goes.
-    ok = meck:new(beamtalk_class_exists_flag, [passthrough, no_history]),
-    ok = meck:expect(beamtalk_class_exists_flag, set, fun(N) ->
-        ok = take_kill_before_flag(N),
-        meck:passthrough([N])
-    end),
-    ok = meck:expect(beamtalk_class_exists_flag, clear, fun(N) ->
-        ok = take_registrar_kill({remove, N}, before_clear),
-        ok = meck:passthrough([N]),
-        take_registrar_kill({remove, N}, after_clear)
     end),
     %% A static send installs a call target only once the runtime is ready (BT-3676); a node
     %% that has not started the runtime is not, so the fixture marks it and puts it back.
@@ -1609,7 +1591,6 @@ teardown(#{registrar := Registrar, ready := Ready, stop_owners := StopOwners}) -
         false -> _ = persistent_term:erase(beamtalk_class_shadow_ready)
     end,
     ok = meck:unload(beamtalk_class_publish),
-    ok = meck:unload(beamtalk_class_exists_flag),
     maps:foreach(fun(_, Mod) -> beamtalk_test_module:unload(Mod) end, ?MODS),
     ok = release_registrar(Registrar),
     ok = StopOwners(),
@@ -1761,10 +1742,6 @@ command(S = #{handles := Handles, made := Made}) ->
             {2, ?M:call(?MODULE, define_interrupted, [name(), sels(), point()])},
             {2, ?M:call(?MODULE, redefine, [There, sels()])},
             {2, ?M:call(?MODULE, remove, [There])},
-            {1,
-                ?M:call(?MODULE, remove_interrupted, [
-                    There, ?M:elements([before_clear, after_clear])
-                ])},
             {1, ?M:call(?MODULE, set_doc, [There])},
             {1, ?M:call(?MODULE, kill_registrar, [])},
             {3, ?M:call(?MODULE, construct, [There])},
@@ -1779,9 +1756,8 @@ there(#{classes := C}) ->
         Names -> ?M:frequency([{2, ?M:elements(Names)}, {1, name()}])
     end.
 
-%% Where the registrar is killed: right before the write of the row, right after it, or right
-%% before the flag that follows the row.
-point() -> ?M:elements([before_row, before_flag, after_row]).
+%% Where the registrar is killed: right before the write of the row, or right after it.
+point() -> ?M:elements([before_row, after_row]).
 
 precondition(S, {call, M, rename_interrupted, [O, N, _Point]}) ->
     precondition(S, {call, M, rename, [O, N]});
@@ -1810,12 +1786,10 @@ next_state(S, R, Call) ->
 %% the next registrar finishes the rename.
 effect_of(_S, {call, M, _Interrupted, [_, _, before_row]}) ->
     {call, M, no_effect, []};
-effect_of(_S, {call, M, define_interrupted, [N, Sels, _ThereIsARow]}) ->
+effect_of(_S, {call, M, define_interrupted, [N, Sels, after_row]}) ->
     {call, M, define, [N, Sels]};
-effect_of(_S, {call, M, rename_interrupted, [O, N, _ThereIsARow]}) ->
+effect_of(_S, {call, M, rename_interrupted, [O, N, after_row]}) ->
     {call, M, rename, [O, N]};
-effect_of(_S, {call, M, remove_interrupted, [N, _]}) ->
-    {call, M, remove, [N]};
 effect_of(_S, Call) ->
     Call.
 
@@ -2019,8 +1993,6 @@ postcondition(#{made := Made}, {call, _, read_made, [T]}, R) ->
         {_, gone} -> R =:= gone orelse (R =:= kept andalso ?M:concurrent());
         {_, _Class} -> R =:= kept
     end;
-postcondition(S, {call, M, remove_interrupted, [N, _Point]}, R) ->
-    postcondition(S, {call, M, remove, [N]}, R);
 postcondition(_S, {call, _, remove, _}, R) ->
     R =:= ok;
 postcondition(#{classes := C}, {call, _, lookup, [N]}, R) ->
@@ -2455,22 +2427,6 @@ take_registrar_kill(Write, Point) ->
         [_] -> exit(self(), kill)
     end.
 
-%% Runs in the registrar, when a class is published but for its flag. The write has
-%% taken effect.
-take_kill_before_flag(Name) ->
-    case ets:lookup(?EFFECTS, {publishing, Name}) of
-        [{_, Write}] ->
-            case ets:member(?EFFECTS, {kill, Write, before_flag}) of
-                true ->
-                    ok = note_effect(Write),
-                    take_registrar_kill(Write, before_flag);
-                false ->
-                    ok
-            end;
-        [] ->
-            ok
-    end.
-
 %% The registrar answers again. Its supervisor is asked first: it has then handled the death.
 await_registrar() ->
     case beamtalk_class_registrar:sync(1000) of
@@ -2627,16 +2583,6 @@ remove_class(Name) ->
         beamtalk_class_removal:row_dropped(Name)
     after
         beamtalk_class_removal:unmark(Name)
-    end.
-
-%% A removal whose registrar is killed right before, or right after, it clears the flag of the
-%% class: the row is there still, so the class is, and the removal is made again.
-remove_interrupted(Name, Point) ->
-    ok = arm_registrar_kill({remove, Name}, Point),
-    try
-        remove(Name)
-    after
-        disarm_registrar_kill({remove, Name}, Point)
     end.
 
 drop_class(Name) ->
