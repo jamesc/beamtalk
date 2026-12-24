@@ -166,15 +166,14 @@ sealed typed Value subclass: ChangeLog
   /// Only re-installing a method's prior body emits a new ChangeEntry. The
   /// original entry stays in `allEntries`, so the audit history is intact.
   ///
-  /// Raises a structured error when the target has no active entry (a flushed
-  /// change is undone with git), when the prior source cannot be recovered or no
-  /// longer compiles, when a removed or renamed class's source has changed since,
-  /// when methods edited after a class was replaced would be lost (it names
-  /// them; undo those first), when a method undone after a class was replaced
-  /// would come back, when a later rename changed the edited method (undo the
-  /// rename first), when the edit was made while the class had no file and its
-  /// file was loaded or another whole text replaced it since, when the name can mean another class now because the class
-  /// was renamed, removed or loaded from another file, and in a release.
+  /// Raises a structured error when the target has no active entry (a flushed change is undone with
+  /// git), when the prior source cannot be recovered or no longer compiles, when a removed or
+  /// renamed class's source has changed since, when methods edited after a class was replaced would
+  /// be lost (it names them; undo those first), when a method undone after a class was replaced
+  /// would come back, when a later rename changed the edited method (undo the rename first), when
+  /// the edit was made while the class had no file and its file was loaded or another whole text
+  /// replaced it since, when the name can mean another class now because the class was renamed,
+  /// removed or loaded from another file, and in a release.
   ///
   /// Returns the class object, or `nil` when undoing a `#'new-class'` creation.
   ///

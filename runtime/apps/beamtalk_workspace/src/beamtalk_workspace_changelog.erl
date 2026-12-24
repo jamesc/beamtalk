@@ -147,6 +147,7 @@ release nodes do not start a workspace, so this code is a no-op there.
     entry_class/1,
     entry_selector/1,
     entry_kind/1,
+    entry_intent/1,
     known_entry_kinds/0,
     entry_side/1,
     entry_author_kind/1,
@@ -201,7 +202,6 @@ release nodes do not start a workspace, so this code is a no-op there.
     rotation_stuck/0,
     size/0,
     epoch/0,
-    entry_intent/1,
     entry_author/1,
     entry_is_orphan/1,
     entry_source_ref/1,
@@ -1325,10 +1325,8 @@ entry_side(#entry{kind = instance}) -> instance;
 entry_side(#entry{kind = class}) -> class;
 entry_side(#entry{}) -> undefined.
 
--ifdef(TEST).
 -spec entry_intent(entry()) -> intent().
 entry_intent(#entry{intent = V}) -> V.
--endif.
 
 -spec entry_flushable(entry()) -> boolean().
 entry_flushable(#entry{flushable = V}) -> V.
