@@ -23,6 +23,7 @@
 //! `value_type_codegen::generate_primitive_has_method`/
 //! `generate_minimal_has_method` render through.
 
+use super::superclass_module::SuperclassModule;
 use super::value_accessors::AutoSlotMethods;
 use beamtalk_cerl_doc::docvec;
 use beamtalk_cerl_doc::form;
@@ -57,8 +58,8 @@ use beamtalk_core::ast::{ClassDefinition, Expression};
 /// this module exists to eliminate, just reintroduced via hot reload
 /// instead of a missing superclass check.
 pub(in crate::core_erlang) enum SuperclassDelegation<'a> {
-    /// A compiled module name (e.g. `bt@stdlib@actor`).
-    Static(&'a str),
+    /// The module the superclass is compiled into, while the superclass is in it.
+    Static(&'a SuperclassModule),
     /// A class name (e.g. `Bt3467Base`), looked up in the live class
     /// registry at call time.
     Dynamic(&'a str),
@@ -268,7 +269,7 @@ pub(in crate::core_erlang) enum DefaultArmFlavour<'a> {
     /// verdict, since the unchanged route is cheaper than the lookup.
     Value {
         one_hop: &'a [String],
-        super_module: &'a str,
+        superclass: &'a SuperclassModule,
     },
 }
 
@@ -286,8 +287,8 @@ pub(in crate::core_erlang) fn inherited_default_arm(
         } => actor_default_arm(class_name, slow_route, outcome),
         DefaultArmFlavour::Value {
             one_hop,
-            super_module,
-        } => value_default_arm(class_name, one_hop, super_module),
+            superclass,
+        } => value_default_arm(class_name, one_hop, superclass),
     }
 }
 
@@ -345,14 +346,14 @@ fn actor_default_arm(
 fn value_default_arm(
     class_name: &str,
     one_hop: &[String],
-    super_module: &str,
+    superclass: &SuperclassModule,
 ) -> Document<'static> {
     // A `{'value', Owner, Module}` verdict calls the owner directly. Every
     // other verdict calls the superclass's `dispatch/3`, as do the one-hop
     // selectors, which skip the verdict lookup altogether.
     let super_call = docvec![
         "call ",
-        leaf::atom(super_module.to_string()),
+        leaf::atom(superclass.module.clone()),
         ":'dispatch'(Selector, Args, Self)\n",
     ];
     let verdict = docvec![
@@ -368,7 +369,11 @@ fn value_default_arm(
         "            end\n",
     ];
     if one_hop.is_empty() {
-        return docvec!["        <_Other> when 'true' ->\n", verdict];
+        return docvec![
+            "        <_Other> when 'true' ->\n            ",
+            superclass.inherited_send(docvec!["\n", verdict]),
+            "\n",
+        ];
     }
     let one_hop_arms: Vec<Document<'static>> = one_hop
         .iter()
@@ -383,12 +388,15 @@ fn value_default_arm(
         })
         .collect();
     docvec![
-        "        <_Other> when 'true' ->\n",
-        "            case Selector of\n",
-        Document::Vec(one_hop_arms),
-        "                <_> when 'true' ->\n",
-        verdict,
-        "            end\n",
+        "        <_Other> when 'true' ->\n            ",
+        superclass.inherited_send(docvec![
+            "case Selector of\n",
+            Document::Vec(one_hop_arms),
+            "                <_> when 'true' ->\n",
+            verdict,
+            "            end",
+        ]),
+        "\n",
     ]
 }
 
@@ -447,10 +455,10 @@ pub(in crate::core_erlang) fn generate_has_method_from_spec(
     }
 
     let false_branch: Document<'static> = match spec.superclass {
-        Some(SuperclassDelegation::Static(super_mod)) => docvec![
-            "<'false'> when 'true' -> call ",
-            leaf::atom(super_mod.to_string()),
-            ":'has_method'(Selector)\n",
+        Some(SuperclassDelegation::Static(superclass)) => docvec![
+            "<'false'> when 'true' -> ",
+            superclass.has_method_call(),
+            "\n",
         ],
         Some(SuperclassDelegation::Dynamic(super_class)) => docvec![
             "<'false'> when 'true' -> call 'beamtalk_dispatch':'responds_to'(Selector, ",

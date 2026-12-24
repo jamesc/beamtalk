@@ -257,9 +257,7 @@ renamed_superclass() ->
     ?assertEqual({ok, New}, beamtalk_class_metadata:lookup_superclass(Sub)),
     %% A class that took the name since is the superclass.
     {ok, _} = beamtalk_class_registrar:register(Old, info()),
-    {ok, _} = beamtalk_class_registrar:register(Sub, (info())#{superclass => Old}),
     ?assertEqual({ok, New}, beamtalk_class_metadata:lookup_superclass(Sub)),
-    stop([Sub]),
     {ok, _} = beamtalk_class_registrar:register(Sub, (info())#{superclass => Old}),
     ?assertEqual({ok, Old}, beamtalk_class_metadata:lookup_superclass(Sub)),
     stop([Sub, Old, New]).

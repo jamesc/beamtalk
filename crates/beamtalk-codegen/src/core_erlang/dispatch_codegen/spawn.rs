@@ -10,6 +10,7 @@
 //! **DDD Context:** Compilation — Code Generation
 
 use crate::core_erlang::gen_server::SpawnVariant;
+use crate::core_erlang::superclass_module::unless_class_moved;
 use crate::core_erlang::{CoreErlangGenerator, Result};
 
 use super::ClassSendArgs;
@@ -450,6 +451,26 @@ impl CoreErlangGenerator {
         }
     }
 
+    /// The module of `package@class_name`, looked up when the send runs. The
+    /// runtime raises when the class of that name is another package's.
+    fn qualified_spawn_module_lookup_doc(
+        package: &str,
+        class_name: &str,
+        selector_atom: &str,
+        kind: SpawnTargetKind,
+    ) -> Document<'static> {
+        form::call(
+            "beamtalk_class_instantiation",
+            "resolve_qualified_spawn_module_or_raise",
+            [
+                leaf::binary_lit(package),
+                leaf::atom(class_name.to_string()),
+                leaf::atom(selector_atom.to_string()),
+                leaf::atom(kind.runtime_atom()),
+            ],
+        )
+    }
+
     /// See [`Self::spawn_module_resolved_at_runtime`] for when the module is
     /// looked up at call time rather than pinned.
     ///
@@ -462,15 +483,25 @@ impl CoreErlangGenerator {
         selector_atom: &str,
         kind: SpawnTargetKind,
     ) -> Document<'static> {
-        if self.spawn_module_resolved_at_runtime(class_name, package) {
-            Self::class_module_lookup_doc(
+        let lookup = match package {
+            Some(package) => {
+                Self::qualified_spawn_module_lookup_doc(package, class_name, selector_atom, kind)
+            }
+            None => Self::class_module_lookup_doc(
                 leaf::atom(class_name.to_string()),
                 selector_atom,
                 Some(kind),
-            )
-        } else {
-            leaf::atom(self.compiled_module_name_qualified(class_name, package))
+            ),
+        };
+        if self.spawn_module_resolved_at_runtime(class_name, package) {
+            return lookup;
         }
+        // BT-7099: the class may be in another module, or in none, by the time the send runs.
+        let module = self.compiled_module_name_qualified(class_name, package);
+        if !self.is_guarded_class_module(class_name, &module) {
+            return leaf::atom(module);
+        }
+        unless_class_moved(class_name, &module, leaf::atom(module.clone()), lookup)
     }
 
     /// Lowers a spawn-family send on a supervisor class (ADR 0135 §1) to the
@@ -565,9 +596,15 @@ impl CoreErlangGenerator {
             selector_atom,
             SpawnTargetKind::Actor,
         );
-        // An atom is used as-is; a runtime lookup is bound to a temporary.
+        // The module of a stdlib class is an atom, used as-is; anything else is bound to a
+        // temporary.
         let (module_binding, module_doc): (Option<(String, Document<'static>)>, Document<'static>) =
-            if self.spawn_module_resolved_at_runtime(class_name, package) {
+            if self.spawn_module_resolved_at_runtime(class_name, package)
+                || self.is_guarded_class_module(
+                    class_name,
+                    &self.compiled_module_name_qualified(class_name, package),
+                )
+            {
                 let var = self.fresh_temp_var("SpawnMod");
                 (Some((var.clone(), module_expr)), leaf::var(var))
             } else {

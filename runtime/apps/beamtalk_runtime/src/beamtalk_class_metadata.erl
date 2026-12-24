@@ -497,6 +497,7 @@ publish(Name, Mode, Facts) ->
         Name, maps:get(method_xref, Facts, []), maps:get(state_var_xref, Facts, [])
     }),
     OldSuperclass = field(Name, #class_metadata.superclass),
+    OldModule = field(Name, #class_metadata.module),
     %% Before the row can be seen: compiled code answers `isKindOf:` in line unless this is noted.
     ok = beamtalk_class_outside_object:note_publish(Name, maps:get(superclass, Facts)),
     ok = beamtalk_superclass_chain:note_publish(Name, maps:get(superclass, Facts)),
@@ -505,6 +506,9 @@ publish(Name, Mode, Facts) ->
         Facts,
         fun(HasFuns) -> publish_row(Base, Facts, HasFuns) end,
         fun(Row) ->
+            ok = beamtalk_superclass_module:note_publish(
+                Name, OldModule, Row#class_metadata.module
+            ),
             sync_backing_module(Name, maps:get(backing_module, Facts)),
             sync_subclass_index(Name, OldSuperclass, Row#class_metadata.superclass)
         end
@@ -850,6 +854,7 @@ delete(Name) ->
         catch
             error:badarg -> false
         end,
+    _ = Existed andalso beamtalk_superclass_module:note_gone(Name, removed),
     ok = drop_dependents(Name),
     ok = finish_removal(Name, OldSuperclass),
     ok = drop_xref_inputs(Name),
@@ -1323,6 +1328,7 @@ reparent(Name, OldSuper, NewSuper) ->
         case Replaced of
             1 ->
                 ok = delete_subclass_edge(OldSuper, Name),
+                ok = beamtalk_superclass_module:note_gone(OldSuper, renamed),
                 invalidate_derived({class, Name});
             0 ->
                 %% Not re-pointed: drop the new edge again unless the row names `NewSuper`.
