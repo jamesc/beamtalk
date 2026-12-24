@@ -10,6 +10,7 @@ said nothing about why. A hang is a failure here, not a reason to try again.
 Usage: dump_if_hung.py SECONDS COMMAND [ARG ...]
 """
 import os
+import shutil
 import signal
 import subprocess
 import sys
@@ -39,13 +40,12 @@ def read(path):
         return f"({error.strerror})"
 
 
-def kernel_stack(task):
-    """Only root may read it; the CI runner's user has sudo without a password."""
-    command = ["cat", str(task / "stack")]
+def as_root(*command):
+    """The output of `command`; the CI runner's user has sudo without a password."""
     if os.geteuid() != 0:
-        command = ["sudo", "-n", *command]
+        command = ("sudo", "-n", *command)
     try:
-        done = subprocess.run(command, capture_output=True, text=True, timeout=10)
+        done = subprocess.run(command, capture_output=True, text=True, errors="replace", timeout=30)
     except (OSError, subprocess.TimeoutExpired) as error:
         return f"({error})"
     return (done.stdout or done.stderr).strip()
@@ -58,12 +58,14 @@ def describe(pid):
               if line.startswith(("State:", "PPid:", "VmRSS:", "SigBlk:", "SigIgn:", "ShdPnd:"))]
     for task in sorted(proc.glob("task/*")):
         lines.append(f"  thread {task.name} ({read(task / 'comm')}): wchan {read(task / 'wchan')}, syscall {read(task / 'syscall')}")
-        lines += [f"    {line}" for line in kernel_stack(task).splitlines()]
+        lines += [f"    {line}" for line in as_root("cat", str(task / "stack")).splitlines()]
     for fd in sorted(proc.glob("fd/*")):
         try:
             lines.append(f"  fd {fd.name} -> {os.readlink(fd)}")
         except OSError:
             pass
+    if shutil.which("gdb"):  # not installed for this: the kernel stacks above need nothing
+        lines.append(as_root("gdb", "-p", str(pid), "-batch", "-ex", "thread apply all backtrace"))
     return "\n".join(lines)
 
 

@@ -103,7 +103,7 @@ def evaluate(expr, **contexts):
     body = re.sub(r"!(?!=)", " not ", body)
     env = {k: _Ctx(v) if isinstance(v, dict) else v for k, v in contexts.items()}
     env.update(true=True, false=False, null=None, always=lambda: True, hashFiles=lambda *_: "", fromJSON=json.loads,
-               contains=lambda hay, needle: needle in hay)
+               contains=lambda hay, needle: needle in hay, format=lambda text, *args: text.format(*args))
     return eval(body, {"__builtins__": {}}, env)  # our own workflow text, not input
 
 
@@ -203,11 +203,7 @@ class NewestMergeOnMain(unittest.TestCase):
                                "run_attempt": attempt,
                                "event": {"action": "", "label": {"name": ""}}}}
 
-        edge = yaml.safe_load((WORKFLOWS / "edge.yml").read_text())["concurrency"]
-        self.assertIn("github.ref == 'refs/heads/main' && 'edge'", edge["group"])
-        self.assertIs(edge["cancel-in-progress"], False)
-        # Not edge.yml: its publishes stay in one queue, re-runs too (testing-strategy.md, What `main` tests).
-        for name in sorted(set(self.TESTED) - {"edge.yml"}):
+        for name in self.TESTED:
             conc = yaml.safe_load((WORKFLOWS / name).read_text())["concurrency"]
             first, second = ctx("push", "refs/heads/main", "s1"), ctx("push", "refs/heads/main", "s2")
             with self.subTest(name):
@@ -226,6 +222,18 @@ class NewestMergeOnMain(unittest.TestCase):
                     # A dispatch tests a replaced commit: no push may replace it.
                     dispatch = ctx("workflow_dispatch", "refs/heads/main", "s1")
                     self.assertNotEqual(render(conc["group"], first), render(conc["group"], dispatch))
+
+
+    def test_edge_publishes_wait_in_one_queue_that_drops_none(self):
+        job = yaml.safe_load((WORKFLOWS / "edge.yml").read_text())["jobs"]["edge"]
+        conc = job["concurrency"]
+        self.assertEqual((conc["queue"], conc["cancel-in-progress"]), ("max", False))
+        runs = [{"github": {"ref": "refs/heads/main", "sha": sha, "run_attempt": n}} for sha, n in (("s1", 1), ("s2", 2))]
+        self.assertEqual(*(render(conc["group"], run) for run in runs))
+        branch = {"github": {"ref": "refs/heads/b", "sha": "s1", "run_attempt": 1}}
+        self.assertNotEqual(render(conc["group"], runs[0]), render(conc["group"], branch))
+        script = next(s["run"] for s in job["steps"] if s.get("name") == "Publish rolling edge release")
+        self.assertLess(script.index("rolling-not-older"), script.index("publish-rolling-release.sh edge"))
 
 
 class CorpusGate(unittest.TestCase):

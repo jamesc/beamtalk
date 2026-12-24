@@ -37,7 +37,7 @@
 #     macOS asset is removed rather than kept, so `install.sh --edge` on macOS
 #     fails with a download error instead of installing an older commit. The
 #     run is still red, because the macOS leg failed.
-#   * Runs are serialized (concurrency group `edge`), so two publishes never
+#   * Publishes are serialized (the `edge` job's concurrency group), so two never
 #     interleave their uploads. While one publish is renaming (a few API
 #     calls per target, BT-6849), a client can still see the new archive of one
 #     target next to the old archive of the other, or get a 404 for a name
@@ -70,11 +70,10 @@ concurrency:
   # main within one extra build. main keeps the group `edge`; a branch run
   # (workflow_dispatch, never publishes) gets its own group, so it can neither
   # delay main's publish nor replace a pending one.
-  # Known limit: a re-run of an old main run joins `edge` too. It can replace the newest
-  # pending run, and a re-run that includes the publish job puts the older build back. A
-  # group of its own (ci.yml keys a re-run on its SHA) would let two publishes interleave,
-  # so don't re-run an old run: dispatch this workflow on main instead.
-  group: ${{ github.ref == 'refs/heads/main' && 'edge' || format('edge-{0}', github.ref) }}
+  # A re-run of a main run gets a group of its own too (BT-7043): in `edge` it would replace
+  # the newest pending run. Its publish still waits in the one queue of the `edge` job below,
+  # which refuses a commit older than the published one.
+  group: ${{ github.ref == 'refs/heads/main' && (github.run_attempt == 1 && 'edge' || format('edge-rerun-{0}', github.sha)) || format('edge-{0}', github.ref) }}
   cancel-in-progress: false
 
 # Read-only by default: only the `edge` job writes the release.
@@ -150,6 +149,12 @@ jobs:
     # The job decides from the artifacts present, since `needs.build.result` is
     # one result for the whole matrix.
     if: ${{ !cancelled() }}
+    # One publish at a time, whichever run it belongs to. `queue: max` keeps every waiting
+    # publish; without it a second one waiting would replace the first (BT-7043).
+    concurrency:
+      group: ${{ github.ref == 'refs/heads/main' && 'edge-publish' || format('edge-publish-{0}', github.ref) }}
+      queue: max
+      cancel-in-progress: false
     # Pinned, not floating: ADR 0154 § 3.
     runs-on: ubuntu-24.04
     timeout-minutes: 20
@@ -234,6 +239,9 @@ jobs:
           PLATFORMS: ${{ steps.assets.outputs.platforms }}
         run: |
           set -euo pipefail
+          # Asked here, when this job has the queue to itself: a re-run of an old run
+          # must not put its older build back (BT-7043).
+          python3 scripts/ci/bt-ci rolling-not-older --repo "${GITHUB_REPOSITORY}" --tag edge --sha "${GITHUB_SHA}"
           SHORT_SHA="$(git rev-parse --short HEAD)"
           DATE="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
 
