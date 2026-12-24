@@ -227,6 +227,117 @@ fn the_body_goes_on_after_a_broken_line() {
     assert_eq!(module.classes[0].methods[0].body.len(), 3);
 }
 
+/// Expressions with a space around every token. Each has something between its
+/// brackets that looks like a member of a class or a definition when it starts
+/// a line.
+const VALID_BODIES: &[&str] = &[
+    "#{ Integer => 1 , String => 2 }",
+    "#{ Integer class => 1 , nil size => 2 , #a => Integer }",
+    "#{ Integer => #{ String => #{ List => n } } }",
+    "#( #{ Integer => 1 } , #{ String => 2 } )",
+    "{ #{ Integer => 1 } , Integer }",
+    "#[ #{ Integer => 1 } ]",
+    "( #{ Integer => 1 } ) size",
+    "[ #{ Integer => 1 } ] value",
+    "[ :c :: ( Integer | String ) | x := #{ Integer => c } . Integer foo: x ] value: 1",
+    "n match: [ 1 -> #{ Integer => 1 } ; _ -> Integer foo: #{ String => 2 } ]",
+    "self at: #{ Integer => 1 } put: ( Integer foo: #{ String => 2 } bar: String )",
+    "( Object subclass: Foo )",
+    "#( Object subclass: Foo , typed subclass: n , Protocol define: Foo )",
+    "#{ Integer => Object subclass: Foo , String => 2 }",
+    "[ Object subclass: Foo . late state: 1 . declare native: n ] value",
+    "[ Object subclass: ( Actor subclass: Foo ) . Protocol define: Foo ] value",
+    "( n foo: ( n >> Foo ) ) + ( Foo class >> n )",
+    "[ type := 1 . x := type . type foo ] value",
+];
+
+/// Between brackets, a line may start with any token but a selector and have
+/// any indentation: what helps with a broken method must not reject a valid one.
+#[test]
+fn a_line_break_between_brackets_never_ends_a_valid_method() {
+    const UNARY: &[&str] = &["class", "size", "foo"];
+    let errors = |source: &str| {
+        let (module, mut diagnostics) = parse(lex_with_eof(source));
+        diagnostics.retain(|d| d.severity == Severity::Error);
+        let methods = module
+            .classes
+            .iter()
+            .map(|c| c.methods.len() + c.class_methods.len());
+        (
+            diagnostics,
+            methods.sum::<usize>() + module.method_definitions.len(),
+        )
+    };
+    for body in VALID_BODIES {
+        let tokens: Vec<&str> = body.split(' ').collect();
+        let mut depth = 0;
+        for at in 1..tokens.len() {
+            match tokens[at - 1] {
+                "#{" | "#(" | "#[" | "(" | "[" | "{" => depth += 1,
+                "}" | ")" | "]" => depth -= 1,
+                _ => {}
+            }
+            let next = tokens[at];
+            let is_keyword = next.ends_with(':') && next.len() > 1;
+            if depth == 0 || is_keyword || UNARY.contains(&next) {
+                continue;
+            }
+            let (before, after) = (tokens[..at].join(" "), tokens[at..].join(" "));
+            for (head, tail) in [
+                ("Object subclass: U\n  a: n => ", "\n\n  b => 3\n"),
+                ("Object subclass: U\n  b => 3\n\n  a: n => ", "\n"),
+                (
+                    "Object subclass: U\n  class a: n => ",
+                    "\n\n  class b => 3\n",
+                ),
+                ("U >> a: n => ", "\n\nU >> b => 3\n"),
+            ] {
+                let with = |indent: &str| format!("{head}{before}\n{indent}{after}{tail}");
+                for indent in ["", "  ", "        "] {
+                    let source = with(indent);
+                    let (diagnostics, methods) = errors(&source);
+                    assert!(diagnostics.is_empty(), "{source}\n{diagnostics:?}");
+                    assert_eq!(methods, 2, "{source}");
+                }
+            }
+        }
+        let (diagnostics, _) = errors(&format!("U >> a: n => {body}\n"));
+        assert!(diagnostics.is_empty(), "{body}: {diagnostics:?}");
+    }
+}
+
+#[test]
+fn a_map_entry_after_a_send_of_subclass_is_not_the_body_of_a_class() {
+    for source in [
+        "U >> a => #{ #a =>\n  Object subclass: Foo\n  , String => 2 }\n",
+        "U >> a => #{ #a =>\n  Object subclass: Foo ,\n  String => 2 }\n",
+    ] {
+        let (_, diagnostics) = parse(lex_with_eof(source));
+        assert!(diagnostics.is_empty(), "{source}: {diagnostics:?}");
+    }
+}
+
+#[test]
+fn a_lost_bracket_ends_at_the_next_class_with_a_body() {
+    for class in [
+        "Object subclass: W\n  b => 3\n",
+        "typed Object subclass: W\n  state: x :: Integer = 0\n",
+        "Object subclass: W(T)\n  field: x = 0\n",
+        "Object subclass: W\n",
+    ] {
+        let source = format!("Object subclass: U\n  a => [1\n\n{class}");
+        let (module, diagnostics) = parse(lex_with_eof(&source));
+        assert_eq!(diagnostics.len(), 1, "{source}: {diagnostics:?}");
+        assert_eq!(module.classes.len(), 2, "{source}");
+    }
+}
+
+#[test]
+fn a_cast_after_what_is_left_on_a_line_is_not_a_second_error() {
+    let (_, diagnostics) = parse(lex_with_eof("U >> a => 1 2!\n"));
+    assert_eq!(diagnostics.len(), 1, "{diagnostics:?}");
+}
+
 #[test]
 fn a_line_at_column_0_is_not_part_of_a_broken_standalone_method() {
     for broken in ["1 2", ")", "x := [1 ))", "[1] ] foo"] {

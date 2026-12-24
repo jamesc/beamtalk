@@ -10,7 +10,9 @@ use crate::ast::{
 };
 use crate::source_analysis::{Span, TokenKind, Trivia};
 
-use super::declarations::{SelectorContext, is_state_like_declaration_keyword, is_uses_keyword};
+use super::declarations::{
+    SelectorContext, is_comma, is_state_like_declaration_keyword, is_uses_keyword,
+};
 use super::{Diagnostic, DiagnosticCategory, Parser, ParserInput, comment_from_trivia};
 use crate::source_analysis::Token;
 
@@ -481,18 +483,65 @@ impl Parser {
     }
 
     /// Whether the current token starts a line that is the next member of the
-    /// class (or the next definition of the file) while a method body is parsed.
-    /// No expression goes on there, so a block or `match:` that is still open
-    /// has lost its `]` (BT-7098). The guards are those of
-    /// [`Self::parse_method_body`]: a line indented deeper than the method's
+    /// class (or the next definition of the file) while an expression of a
+    /// method body is parsed. No expression goes on there, so a block or
+    /// `match:` that is still open has lost its `]` (BT-7098). As in
+    /// [`Self::parse_method_body`], a line indented deeper than the method's
     /// own header is part of the body.
+    ///
+    /// Unlike [`Self::is_at_member_boundary`] this answers `true` only for what
+    /// cannot be an expression, because a valid one may have line breaks and
+    /// any indentation between its brackets: `Object subclass: Foo`, `late
+    /// state: 1` and `declare native: x` are sends as well. The caller rules
+    /// out a map key, where `Integer =>` is valid.
     pub(super) fn is_at_next_member_line(&self) -> bool {
         self.in_method_body
             && self
                 .current_token()
                 .indentation_after_newline()
                 .is_some_and(|col| col <= self.current_method_header_indent.unwrap_or(2))
-            && self.is_at_member_boundary()
+            && (self.is_at_type_alias_boundary()
+                || self.is_at_method_definition()
+                || self.is_at_standalone_method_definition()
+                || is_state_like_declaration_keyword(self.current_kind())
+                || is_uses_keyword(self.current_kind())
+                || self.is_at_class_definition_with_body())
+    }
+
+    /// Whether a class definition starts here whose header is followed by a
+    /// method, by a `state:` or `field:` with a type or a default, or by the
+    /// end of the file. None of them can follow the send `Object subclass: Foo`.
+    fn is_at_class_definition_with_body(&self) -> bool {
+        if !self.is_at_class_definition() {
+            return false;
+        }
+        let Some(keyword) = self.tokens[self.current..]
+            .iter()
+            .position(|token| matches!(token.kind(), TokenKind::Keyword(_)))
+        else {
+            return false;
+        };
+        if !matches!(self.peek_at(keyword + 1), Some(TokenKind::Identifier(_))) {
+            return false;
+        }
+        let mut body = keyword + 2;
+        if matches!(self.peek_at(body), Some(TokenKind::LeftParen)) {
+            body = self.skip_paren_type_params(body).unwrap_or(body);
+        }
+        match self.peek_token_at(body) {
+            None => true,
+            Some(token) if matches!(token.kind(), TokenKind::Eof) => true,
+            Some(token) if !token.has_leading_newline() => false,
+            Some(token) if is_state_like_declaration_keyword(token.kind()) => {
+                match self.peek_at(body + 2) {
+                    Some(TokenKind::DoubleColon) => true,
+                    Some(TokenKind::BinarySelector(op)) => op == "=",
+                    _ => false,
+                }
+            }
+            // In a map, `, String =>` starts the entry after the send.
+            Some(token) => !is_comma(token.kind()) && self.is_method_definition_at(body),
+        }
     }
 
     /// Whether the current token starts a line without indentation, which is
@@ -724,7 +773,9 @@ impl Parser {
                 // an expression (BT-7098).
                 let reported = self.has_error_since(errors_mark);
                 self.skip_rest_of_statement(reported);
-                self.match_token(&TokenKind::Period);
+                if !self.match_token(&TokenKind::Period) {
+                    self.match_token(&TokenKind::Bang);
+                }
                 if self.is_at_column_0() {
                     break;
                 }
