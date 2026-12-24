@@ -12,14 +12,14 @@
 use crate::core_erlang::control_flow::analysis::ThreadedFamilies;
 use crate::core_erlang::generator::CoreErlangGenerator;
 use crate::core_erlang::{CodeGenContext, CodeGenError, Result, block_analysis};
-use beamtalk_core::ast::{Block, Expression, MessageSelector};
-use beamtalk_core::construct_descriptors::{Construct, is_while_loop_selector};
+use beamtalk_core::ast::{Block, Expression};
+use beamtalk_core::construct_descriptors::Construct;
 use beamtalk_core::semantic_analysis::block_facts::{
     LocalThreadingConstruct, LocalThreadingFamily, OuterLocalWrite, RootMethodKind,
-    expression_threaded_writes, local_threading_construct, lookup_arm_blocks, producer_body_block,
-    producer_packed_blocks, threaded_block_writes, threaded_today_block_writes,
+    expression_threaded_writes, local_threading_construct, producer_body_block,
+    producer_packed_blocks, threaded_block_writes, threaded_construct_blocks,
+    threaded_today_block_writes,
 };
-use beamtalk_core::state_threading_selectors::state_threaded_block_arg_indices;
 
 /// Which construct a [`ThreadedLocals`] set belongs to.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -601,7 +601,7 @@ impl CoreErlangGenerator {
     /// [`threaded_block_writes`], [`threaded_today_block_writes`], which read
     /// only the AST and the
     /// `bound_outside` scope predicate) and `state_threading_selectors`
-    /// (through them, plus `state_threaded_block_arg_indices` for
+    /// (through them; [`threaded_construct_blocks`] for
     /// [`ThreadedLocals::lowered`]). The scope predicate is
     /// [`Self::lookup_var`]. The same two core functions drive the Phase 0
     /// allow-set check in `beamtalk-core`'s
@@ -852,66 +852,34 @@ impl CoreErlangGenerator {
     }
 
     /// The blocks of `construct` (recognized from `expr`) whose writes
-    /// today's tuple builders pack into `__local__` keys. Empty for a
-    /// construct whose result is not unpacked that way yet: the unary loops,
-    /// `value` sent to a block literal (threaded by the inline-block path,
-    /// `get_inline_block_captured_mutations`), the lookup selectors that are
-    /// not `Dictionary`-inline (BT-3798), and `eachWithIndex:`/
-    /// `do:separatedBy:` outside an actor's own fold
-    /// ([`Self::enumeration_threads_actor_state`]).
+    /// today's tuple builders pack into `__local__` keys: core's
+    /// [`threaded_construct_blocks`], except for `value` sent to a block
+    /// literal, which the inline-block path threads
+    /// (`get_inline_block_captured_mutations`). In an actor's own fold
+    /// ([`Self::enumeration_threads_actor_state`]), `eachWithIndex:` and
+    /// `do:separatedBy:` pack every literal block, also when the body is not
+    /// one.
     fn lowered_construct_blocks<'a>(
         &self,
         construct: &LocalThreadingConstruct<'a>,
         expr: &'a Expression,
     ) -> Vec<&'a Block> {
-        let Expression::MessageSend {
-            selector: MessageSelector::Keyword(_),
-            arguments,
-            ..
-        } = expr
-        else {
+        if construct.family == LocalThreadingFamily::BlockValue {
             return Vec::new();
-        };
-        let literal = |e: Option<&'a Expression>| match e {
-            Some(Expression::Block(b)) => Some(b),
-            _ => None,
-        };
-        let sel = construct.selector.as_str();
-        // `eachWithIndex:` / `do:separatedBy:` thread only inside an actor's own fold.
-        let enumeration = Construct::from_selector(sel)
-            .filter(|c| matches!(c, Construct::EachWithIndex | Construct::DoSeparatedBy));
-        match construct.family {
-            LocalThreadingFamily::Conditional
-            | LocalThreadingFamily::Exception
-            | LocalThreadingFamily::TryDo => construct.blocks.clone(),
-            LocalThreadingFamily::Loop | LocalThreadingFamily::Fold => match sel {
-                // A loop or fold producer packs the blocks core's one rule
-                // names (`producer_packed_blocks`): the body, `whileTrue:`'s
-                // condition and `detect:ifNone:`'s handler. The body is
-                // packed whether or not the condition is a literal block
-                // (`aBlock whileTrue: [...]`), exactly as the while
-                // generators' `loop_threaded_locals(body, condition)`.
-                _ if producer_body_block(expr).is_some() => producer_packed_blocks(expr),
-                _ if is_while_loop_selector(sel) => Vec::new(),
-                _ if enumeration.is_some() => {
-                    let arity_matches =
-                        enumeration.is_some_and(|c| arguments.len() == c.descriptor().arity);
-                    if arity_matches && self.enumeration_threads_actor_state() {
-                        construct.blocks.clone()
-                    } else {
-                        Vec::new()
-                    }
-                }
-                _ => state_threaded_block_arg_indices(sel)
-                    .iter()
-                    .filter_map(|&i| literal(arguments.get(i)))
-                    .collect(),
-            },
-            // ADR 0131 Phase 2d (BT-3798): a `Dictionary`-inline lookup packs
-            // its handler, the one block core's `lookup_arm_blocks` names.
-            LocalThreadingFamily::Lookup => lookup_arm_blocks(expr).unwrap_or_default(),
-            LocalThreadingFamily::BlockValue => Vec::new(),
         }
+        let is_enumeration = Construct::from_selector(&construct.selector)
+            .filter(|c| matches!(c, Construct::EachWithIndex | Construct::DoSeparatedBy))
+            .is_some_and(|c| {
+                matches!(expr, Expression::MessageSend { arguments, .. }
+                    if arguments.len() == c.descriptor().arity)
+            });
+        if is_enumeration
+            && producer_body_block(expr).is_none()
+            && self.enumeration_threads_actor_state()
+        {
+            return construct.blocks.clone();
+        }
+        threaded_construct_blocks(expr)
     }
 
     /// The sorted, deduplicated names of `writes`.

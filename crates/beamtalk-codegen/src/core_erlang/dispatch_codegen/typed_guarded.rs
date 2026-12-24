@@ -20,6 +20,7 @@ use crate::core_erlang::{CodeGenError, CoreErlangGenerator, Result};
 use super::{runtime_send_doc, send_arg_list_doc};
 use beamtalk_cerl_doc::Document;
 use beamtalk_cerl_doc::docvec;
+use beamtalk_cerl_doc::form;
 use beamtalk_cerl_doc::leaf;
 use beamtalk_core::ast::{ClassKind, Expression, MessageSelector, WellKnownSelector};
 use beamtalk_core::semantic_analysis::TypeProvenance;
@@ -779,32 +780,22 @@ impl CoreErlangGenerator {
     /// [`TypedSendTarget`]. A built-in route's guard is its representation
     /// test, rendered by the type-pattern renderer of its fixture kind
     /// (`render_send_guard`), with the dynamic send in every miss arm. A
-    /// [`TypedTaggedTarget`]'s guard is an `is_map` + `maps:get/3`-default case nest
-    /// (the `match_lowering` idiom — `maps:get/3` never raises, so no guard
-    /// position is needed) selecting between the direct `Module:dispatch/3`
-    /// call and a dynamic-send fallback in each mismatch arm:
+    /// [`TypedTaggedTarget`]'s guard is a map pattern on the class tag, selecting
+    /// between the direct `Module:dispatch/3` call and the dynamic send:
     ///
     /// ```erlang
-    /// case call 'erlang':'is_map'(R) of
-    ///     <'true'> when 'true' ->
-    ///         case call 'maps':'get'('$beamtalk_class', R, 'undefined') of
-    ///             <'SealedWidget'> when 'true' ->
-    ///                 call 'bt@test@sealed_widget':'dispatch'('x', [], R)
-    ///             <NoMatch> when 'true' ->
-    ///                 call 'beamtalk_message_dispatch':'send'(R, 'x', [])
-    ///         end
-    ///     <'false'> when 'true' ->
+    /// case R of
+    ///     <~{'$beamtalk_class' := 'SealedWidget'}~> when 'true' ->
+    ///         call 'bt@test@sealed_widget':'dispatch'('x', [], R)
+    ///     <_> when 'true' ->
     ///         call 'beamtalk_message_dispatch':'send'(R, 'x', [])
-    ///     <NoMatch> when 'true' -> call 'erlang':'error'({'case_clause', NoMatch})
     /// end
     /// ```
     ///
     /// Receiver and arguments are sequenced once in evaluation order, then
     /// bound to fresh temporaries (mirroring `guarded_op_doc`): each operand
-    /// is referenced up to four times below, so unlike the single-use dynamic
-    /// send they cannot stay inline. The outer boolean case carries an
-    /// explicit `case_clause_fallback` like `guarded_op_doc`'s guards; the
-    /// inner case is statically exhaustive via its wildcard arm.
+    /// is referenced several times below, so unlike the single-use dynamic
+    /// send they cannot stay inline.
     pub(super) fn generate_typed_guarded_send(
         &mut self,
         receiver: &Expression,
@@ -920,7 +911,7 @@ impl CoreErlangGenerator {
                         )
                     })
                     .collect();
-                self.class_tags_guarded_doc(receiver_var, arms, fallback_doc)
+                Self::class_tags_guarded_doc(receiver_var, arms, fallback_doc)
             }
             TypedSendTarget::Tagged(tagged) => {
                 let call = self.tagged_direct_call(
@@ -933,7 +924,7 @@ impl CoreErlangGenerator {
                 // BT-4366: both calls sit inside the type-test `case`, so each
                 // carries the send's line itself.
                 let direct_doc = self.annotate_current_send_call(call);
-                self.class_tag_guarded_doc(
+                Self::class_tag_guarded_doc(
                     receiver_var,
                     &tagged.class_name,
                     direct_doc,
@@ -1018,7 +1009,7 @@ impl CoreErlangGenerator {
                     (t.class_name.clone(), self.annotate_current_send_call(call))
                 })
                 .collect();
-            chain = self.class_tags_guarded_doc(receiver_var, arms, chain);
+            chain = Self::class_tags_guarded_doc(receiver_var, arms, chain);
         }
         for member in others.into_iter().rev() {
             chain = self.guard_around(
@@ -1145,13 +1136,12 @@ impl CoreErlangGenerator {
     /// `direct_doc` when `receiver_var` is a map tagged exactly `class_name`,
     /// `fallback_doc` otherwise.
     fn class_tag_guarded_doc(
-        &mut self,
         receiver_var: &str,
         class_name: &str,
         direct_doc: Document<'static>,
         fallback_doc: Document<'static>,
     ) -> Document<'static> {
-        self.class_tags_guarded_doc(
+        Self::class_tags_guarded_doc(
             receiver_var,
             vec![(class_name.to_string(), direct_doc)],
             fallback_doc,
@@ -1159,49 +1149,30 @@ impl CoreErlangGenerator {
     }
 
     /// BT-4486: [`Self::class_tag_guarded_doc`] over several classes — one
-    /// atom clause per `(class, direct_doc)` arm in the inner `case` (a
-    /// `select_val`), `fallback_doc` for any other tag or a non-map.
+    /// map-pattern clause per `(class, direct_doc)` arm (the BEAM compiler joins
+    /// them into one key read and a `select_val`), `fallback_doc` for any other
+    /// tag or a value that is no map.
     fn class_tags_guarded_doc(
-        &mut self,
         receiver_var: &str,
         arms: Vec<(String, Document<'static>)>,
         fallback_doc: Document<'static>,
     ) -> Document<'static> {
-        let no_match_inner = self.fresh_temp_var("TTaggedNoMatch");
-        let arm_docs: Vec<Document<'static>> = arms
+        let layout = form::Layout::Flat;
+        let mut clauses: Vec<Document<'static>> = arms
             .into_iter()
             .map(|(class_name, direct_doc)| {
-                docvec![
-                    "<",
+                let tagged = docvec![
+                    "~{",
+                    leaf::atom(sentinel_tags::CLASS_TAG),
+                    " := ",
                     leaf::atom(class_name),
-                    "> when 'true' -> ",
-                    direct_doc,
-                    " "
-                ]
+                    "}~"
+                ];
+                form::clause([tagged], None, direct_doc, layout)
             })
             .collect();
-        let tag_case = docvec![
-            "case call 'maps':'get'(",
-            leaf::atom(sentinel_tags::CLASS_TAG),
-            ", ",
-            leaf::var(receiver_var.to_string()),
-            ", 'undefined') of ",
-            Document::Vec(arm_docs),
-            "<",
-            leaf::var(no_match_inner),
-            "> when 'true' -> ",
-            fallback_doc.clone(),
-            " end",
-        ];
-        Self::type_test_case(
-            docvec![
-                "call 'erlang':'is_map'(",
-                leaf::var(receiver_var.to_string()),
-                ")",
-            ],
-            tag_case,
-            fallback_doc,
-        )
+        clauses.push(form::clause([leaf::var("_")], None, fallback_doc, layout));
+        form::case_of(leaf::var(receiver_var.to_string()), clauses, layout)
     }
 
     /// `call 'beamtalk_primitive':'class_of_object'(Receiver)`: the dynamic
@@ -1224,20 +1195,15 @@ impl CoreErlangGenerator {
     ///
     /// ```erlang
     /// let R = <receiver> in
-    /// case call 'erlang':'is_map'(R) of
-    ///     <'true'> when 'true' ->
-    ///         case call 'maps':'get'('$beamtalk_class', R, 'undefined') of
-    ///             <'Pt'> when 'true' ->
-    ///                 case call 'erlang':'whereis'('beamtalk_class_Pt') of
-    ///                     <'undefined'> when 'true' ->
-    ///                         call 'beamtalk_primitive':'class_of_object'(R)
-    ///                     <Pid> when 'true' ->
-    ///                         {'$beamtalk_class', 'Pt'}
-    ///                 end
-    ///             <NoMatch> when 'true' -> call 'beamtalk_primitive':'class_of_object'(R)
+    /// case R of
+    ///     <~{'$beamtalk_class' := 'Pt'}~> when 'true' ->
+    ///         case call 'erlang':'whereis'('beamtalk_class_Pt') of
+    ///             <'undefined'> when 'true' ->
+    ///                 call 'beamtalk_primitive':'class_of_object'(R)
+    ///             <Pid> when 'true' ->
+    ///                 {'$beamtalk_class', 'Pt'}
     ///         end
-    ///     <'false'> when 'true' -> call 'beamtalk_primitive':'class_of_object'(R)
-    ///     ...
+    ///     <_> when 'true' -> call 'beamtalk_primitive':'class_of_object'(R)
     /// end
     /// ```
     ///
@@ -1268,7 +1234,7 @@ impl CoreErlangGenerator {
             Self::class_object_tuple_doc(&target.class_name),
             " end",
         ];
-        let case_doc = self.class_tag_guarded_doc(
+        let case_doc = Self::class_tag_guarded_doc(
             &receiver_var,
             &target.class_name,
             class_object_doc,

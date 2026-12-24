@@ -2499,6 +2499,14 @@ test-stdlib-docs: build-stdlib build-bins run-test-stdlib-docs
 run-test-stdlib-docs:
     @{{py}} -I scripts/ci/just_recipes.py run-lang stdlib-docs
 
+# Run the `///` examples of every package under examples/ (BT-7040), each with its own classes
+# loaded. Nightly only (nightly.yml, job eunit-one-node).
+test-example-docs: build-stdlib build-bins run-test-example-docs
+
+# Run-only form of `test-example-docs`: the plain `beamtalk` from `bins`, no cargo.
+run-test-example-docs:
+    @{{py}} -I scripts/ci/just_recipes.py run-example-docs
+
 # Run the metamorphic testing harness (BT-3117): apply semantics-preserving
 # AST transforms (block-wrap, rename-locals, redundant-temp) to every
 # bootstrap-test `// =>` expression and assert the transformed variant still

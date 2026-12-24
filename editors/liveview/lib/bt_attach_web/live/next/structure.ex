@@ -24,6 +24,7 @@ defmodule BtAttachWeb.Live.Next.Structure do
   alias BtAttachWeb.Live.Next.Code
   alias BtAttachWeb.Live.Next.Paths
   alias BtAttachWeb.Live.RequestContext
+  alias BtAttachWeb.Live.Warnings
 
   def init_assigns, do: %{form: nil, structure_error: nil}
 
@@ -141,8 +142,8 @@ defmodule BtAttachWeb.Live.Next.Structure do
          ) do
       {:ok, warnings} ->
         socket = Code.rename_drafts(socket, class, name)
-        text = ["#{class} is now #{name}.", typed_in(socket, class) | warnings]
-        done(socket, {name, nil, nil}, text)
+        text = ["#{class} is now #{name}.", typed_in(socket, class)]
+        done(socket, {name, nil, nil}, text, warnings)
 
       other ->
         refused(socket, Code.error_text(other))
@@ -167,10 +168,10 @@ defmodule BtAttachWeb.Live.Next.Structure do
         text = [
           "#{selector} is now #{name}.",
           left_behind(socket, selector),
-          typed_before(socket, form) | warnings
+          typed_before(socket, form)
         ]
 
-        done(socket, {class, side, name}, text)
+        done(socket, {class, side, name}, text, warnings)
 
       other ->
         refused(socket, Code.error_text(other))
@@ -204,14 +205,14 @@ defmodule BtAttachWeb.Live.Next.Structure do
   question was about; when the page shows another by now, nothing is removed.
   """
   def remove(
-        %{assigns: %{page: %{name: class, sections: _}}} = socket,
+        %{assigns: %{page: %{name: class, sections: _} = page}} = socket,
         %{"what" => "class", "class" => class}
       ) do
     case Facade.dispatch(:remove_class, %{class: class}, RequestContext.build(socket)) do
       {:ok, warnings} ->
-        text =
-          sentence(["#{class} is removed. Its file stays until you delete it here." | warnings])
-
+        # What to do about a protocol's file is the workspace's to say, in a warning.
+        stays = if page.protocol?, do: nil, else: " Its file stays until you delete it here."
+        text = Warnings.below("#{class} is removed.#{stays}", warnings)
         {:ok, Paths.changes(), socket |> reload() |> Changes.say(text)}
 
       other ->
@@ -229,8 +230,8 @@ defmodule BtAttachWeb.Live.Next.Structure do
            RequestContext.build(socket)
          ) do
       {:ok, warnings} ->
-        text = ["#{selector} is removed. You can undo that under Changes." | warnings]
-        done(socket, {class, nil, nil}, text)
+        text = ["#{selector} is removed. You can undo that under Changes."]
+        done(socket, {class, nil, nil}, text, warnings)
 
       other ->
         refused(socket, :method, Code.error_text(other))
@@ -241,16 +242,22 @@ defmodule BtAttachWeb.Live.Next.Structure do
     do: refused(socket, :class, "Nothing was removed: the page has changed since you clicked.")
 
   defp created(socket, name, path, warnings),
-    do: done(socket, {name, nil, nil}, ["Created. It goes in #{path} when you save." | warnings])
+    do: done(socket, {name, nil, nil}, ["Created. It goes in #{path} when you save."], warnings)
 
-  defp done(socket, {class, side, selector} = key, text) do
+  @doc """
+  What the question before a class is removed says about its file. A protocol is edited in
+  its file for now, so its removal is no change to save (BT-7011).
+  """
+  def file_stays(%{protocol?: true}), do: "Its file stays, and brings it back when it is loaded."
+  def file_stays(_page), do: "Its file stays until you delete it under Changes."
+
+  defp done(socket, {class, side, selector} = key, text, warnings) do
     to = if selector, do: Paths.method(class, side, selector), else: Paths.class(class)
-    {:ok, to, socket |> reload() |> assign(:edit_note, %{key: key, text: sentence(text)})}
+    text = text |> Enum.reject(&is_nil/1) |> Enum.join(" ") |> Warnings.below(warnings)
+    {:ok, to, socket |> reload() |> assign(:edit_note, %{key: key, text: text})}
   end
 
   defp reload(socket), do: socket |> close() |> Code.load_rows() |> Changes.load()
-
-  defp sentence(parts), do: parts |> Enum.reject(&is_nil/1) |> Enum.join(" ")
 
   defp refused(socket, at \\ :form, why),
     do: {:refused, assign(socket, :structure_error, {at, why})}

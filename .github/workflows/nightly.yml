@@ -588,6 +588,12 @@ jobs:
             echo "No node group finished." >> "$GITHUB_STEP_SUMMARY"
           fi
 
+      # BT-7040: the `///` examples of the packages under examples/. Nightly only;
+      # here for the toolchain and build this job already has.
+      - name: Doc-comment examples of the example packages
+        if: ${{ !cancelled() }}
+        run: just test-example-docs
+
       - name: Upload the nodes' logs and files
         if: failure()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7

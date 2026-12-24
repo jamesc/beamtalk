@@ -34,6 +34,14 @@ a_child_that_reads_gets_all_of_it_test() ->
         ?assertEqual({queue_size, 0}, erlang:port_info(Port, queue_size))
     end).
 
+%% The node's own halt would wait for that output for ever.
+a_child_with_new_output_after_the_wait_is_stuck_test() ->
+    with_child("head -c 1000001 >/dev/null; exec sleep 60", fun(Port) ->
+        Pending = beamtalk_node_halt:pending(),
+        true = port_command(Port, ?OUTPUT),
+        ?assertEqual(stuck, beamtalk_node_halt:await_children(Pending, 4000))
+    end).
+
 %% Whichever port comes first, a child that reads gets all of it.
 a_slow_child_beside_a_stuck_one_gets_all_of_it_test_() ->
     Stuck = "read line; exec sleep 60",
