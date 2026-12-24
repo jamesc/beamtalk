@@ -33,9 +33,7 @@
 //! - a block literal assigned straight to an instance field, which the block
 //!   analyzer's BT-2809 error reports outside these categories;
 //! - a block statement whose value is discarded (an arm statement that is not
-//!   the arm's value);
-//! - a literal block next to a body that is not one, which makes the whole send
-//!   an ordinary call (`list do: aBlock separatedBy: [x := 1]`).
+//!   the arm's value).
 //!
 //! ```text
 //! // Fine — do: threads the write back
@@ -996,10 +994,12 @@ sealed typed Value subclass: Foo
             ("#(1, 2) do: [:e | x := x + e]; size", CompileError),
             ("#(1, 2) size; do: [:e | x := x + e]", CompileError),
             ("[x := 1] value: 1", Neither),
+            // BT-7062: a block value next to a writing block.
             (
                 "b := [:e | e]\n    #(1, 2) do: b separatedBy: [x := 1]",
-                Lint,
+                Neither,
             ),
+            ("b := [1]\n    i > 0 ifTrue: [x := 1] ifFalse: b", Neither),
         ];
         // The same, as the method's last statement (no trailing `x`): a value
         // there is returned (BT-3806), through a local assignment or the arms

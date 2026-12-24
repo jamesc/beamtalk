@@ -383,6 +383,8 @@ impl CoreErlangGenerator {
     /// conditional never pays for the clone. The one place that switch lives:
     /// `generate_message_send` and the Character-typed handler (which runs
     /// before the conditional lowering and walks the table itself) both call it.
+    /// The fallback also gets a block value that normalisation wrapped in a
+    /// literal block as itself (BT-7062).
     pub(in crate::core_erlang) fn dispatch_send_through_handlers(
         &mut self,
         receiver: &Expression,
@@ -423,16 +425,40 @@ impl CoreErlangGenerator {
             past_conditional_lowering |= *name == CONDITIONAL_LOWERING_HANDLER;
         }
 
-        let as_written = written
-            .get_or_insert_with(|| {
-                beamtalk_core::ast::normalize::as_written_if_false_if_true(selector, arguments)
-            })
-            .as_ref();
-        match as_written {
-            Some((selector, arguments)) => fallback(self, receiver, selector, arguments),
+        // BT-7062: no handler inlined it, so its blocks go as closures.
+        self.refuse_dropped_pair_writes(selector, arguments)?;
+        match beamtalk_core::ast::normalize::send_as_written(selector, arguments) {
+            Some(written) => fallback(self, receiver, &written.selector, &written.arguments),
             None => fallback(self, receiver, selector, arguments),
         }
         .map(Lowered::Value)
+    }
+
+    /// An error when a block argument of a two-block send
+    /// ([`blocks_inline_as_a_pair`](beamtalk_core::ast::normalize::blocks_inline_as_a_pair))
+    /// that is about to be compiled to closures assigns a local of the method:
+    /// the closure would keep the write to itself (BT-7062). Normalisation makes
+    /// both blocks literals and the escaping-block check refuses the rest, so no
+    /// program gets here.
+    pub(in crate::core_erlang) fn refuse_dropped_pair_writes(
+        &self,
+        selector: &MessageSelector,
+        arguments: &[Expression],
+    ) -> Result<()> {
+        if !beamtalk_core::ast::normalize::blocks_inline_as_a_pair(selector) {
+            return Ok(());
+        }
+        for argument in arguments {
+            if let Expression::Block(block) = argument
+                && self.conditional_arms_write_outer_locals(&[block])
+            {
+                return Err(CodeGenError::WriteNotThreaded {
+                    construct: format!("`{}`", selector.name()),
+                    span: Some(block.span),
+                });
+            }
+        }
+        Ok(())
     }
 
     /// Generates a cast (fire-and-forget) message send.

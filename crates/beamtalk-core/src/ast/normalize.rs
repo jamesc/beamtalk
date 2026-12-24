@@ -114,14 +114,50 @@
 //! source order, never carries the mark. The arguments are literal blocks, so
 //! swapping them changes no evaluation order; any other argument keeps the
 //! plain send, which `Boolean` answers.
+//!
+//! # A block value next to a writing block (BT-7062)
+//!
+//! `c ifTrue: [x := 1] ifFalse: b` must thread the write of `x`, and the
+//! lowering that threads it inlines both blocks of the send or neither
+//! ([`blocks_inline_as_a_pair`]), so it needs both as literals.
+//! [`desugar_block_value_arms`] makes `b` one, only where the other block is a
+//! literal that assigns a variable. The literal it adds runs the ordinary send
+//! again, with the receiver that arm is for:
+//!
+//! ```text
+//! c ifTrue: [x := 1] ifFalse: [false ifTrue: [nil] ifFalse: b]
+//! s ifNil: [x := 1] ifNotNil: [:v | v ifNil: [nil] ifNotNil: b]
+//! ```
+//!
+//! so `b` is run, checked and refused exactly as if nothing had been inlined:
+//! a value that is no block, or a block of another arity, raises the same error.
+//!
+//! The send evaluates its receiver and then its arguments, once, before any
+//! block runs. Reading a variable or a field when the arm runs is the same;
+//! for anything else, and for every `do:separatedBy:` (its blocks run more than
+//! once, and may assign the variable), the operands are the arguments of an
+//! evaluated block literal, which is their hidden temporary:
+//!
+//! ```text
+//! [:r :t | r ifTrue: [x := 1] ifFalse: [false ifTrue: [nil] ifFalse: t]]
+//!   value: c value: (self handler)
+//! [:r :t | #() do: t separatedBy: [nil]. r do: [:e | t value: e] separatedBy: [x := 1]]
+//!   value: xs value: b
+//! ```
+//!
+//! (The send to the empty list checks `t` before the loop, as the method does.)
+//! The added blocks are zero-width, which no parsed block is, and hold sends no
+//! one writes, so [`send_as_written`] recognises them: the restore, the
+//! type checker and codegen's send to a non-Boolean receiver all see the send
+//! as it was written.
 
 use std::borrow::Cow;
 use std::collections::hash_map::Entry;
 use std::collections::{HashMap, HashSet};
 
 use super::{
-    Block, Expression, ExpressionStatement, Identifier, KeywordPart, MessageSelector,
-    MethodDefinition, Module,
+    Block, BlockParameter, Expression, ExpressionStatement, Identifier, KeywordPart,
+    MessageSelector, MethodDefinition, Module,
 };
 use crate::ast_walker::{walk_expression, walk_expression_mut};
 use crate::construct_descriptors::Construct;
@@ -372,6 +408,8 @@ fn peel_in_scope(expr: &mut Expression, scope: PeelScope, record: &mut PeeledPar
     visit_operands_mut(expr, &mut |operand| peel_operand(operand, scope, record));
     // After the peel, so `([c]) whileTrue` has its literal receiver.
     desugar_unary_loops(expr);
+    // Before the swap, which takes two literal blocks.
+    desugar_block_value_arms(expr);
     desugar_if_false_if_true(expr);
 }
 
@@ -493,6 +531,420 @@ fn is_literal_if_false_if_true(node: &Expression) -> bool {
         && receiver_takes_inline_conditional(receiver)
 }
 
+/// The number of values a send of `selector` passes to each of its two blocks,
+/// for the sends whose lowering inlines both blocks or neither
+/// ([`blocks_inline_as_a_pair`]). `None` for any other selector.
+fn block_pair_arities(selector: &MessageSelector) -> Option<[usize; 2]> {
+    let selector = selector.name();
+    if selector == IF_FALSE_IF_TRUE {
+        return Some([0, 0]);
+    }
+    match Construct::from_selector(&selector)? {
+        Construct::IfTrueIfFalse => Some([0, 0]),
+        Construct::IfNilIfNotNil => Some([0, 1]),
+        Construct::IfNotNilIfNil | Construct::DoSeparatedBy => Some([1, 0]),
+        _ => None,
+    }
+}
+
+/// Whether a send of `selector` has two blocks that the lowering inlines
+/// together or not at all: the two-armed conditionals and `do:separatedBy:`
+/// (BT-7062). With one of them not a literal, the other is a closure, whose
+/// writes nothing threads back.
+///
+/// `on:do:` and `ensure:` have a rule of their own
+/// (`block_facts::exception_send_inlined`): one of their blocks is the
+/// receiver, and an `on:do:` handler takes one argument or none, so no one
+/// literal stands for a block value there.
+#[must_use]
+pub fn blocks_inline_as_a_pair(selector: &MessageSelector) -> bool {
+    block_pair_arities(selector).is_some()
+}
+
+fn is_do_separated_by(selector: &MessageSelector) -> bool {
+    Construct::from_selector(&selector.name()) == Some(Construct::DoSeparatedBy)
+}
+
+/// Whether `block` assigns a variable, at any depth.
+fn assigns_a_variable(block: &Block) -> bool {
+    let mut found = false;
+    for stmt in &block.body {
+        walk_expression(&stmt.expression, &mut |node| {
+            found |= match node {
+                Expression::Assignment { target, .. } => {
+                    matches!(target.as_ref(), Expression::Identifier(_))
+                }
+                Expression::DestructureAssignment { .. } => true,
+                _ => false,
+            };
+        });
+    }
+    found
+}
+
+/// The parameter names of the blocks [`desugar_block_value_arms`] adds. `at`, a
+/// position in the send, keeps those of nested sends apart, and apart from any
+/// name a person would write there.
+fn added_name(role: &str, at: Span) -> String {
+    format!("bt{role}At{}", at.start())
+}
+
+/// Whether `name` is the hidden temporary that holds a block value.
+fn is_block_value_name(name: &str) -> bool {
+    name.strip_prefix("btBlockAt")
+        .is_some_and(|at| !at.is_empty() && at.bytes().all(|b| b.is_ascii_digit()))
+}
+
+/// The index of the argument of `node` that [`desugar_block_value_arms`] writes
+/// as a literal block (a cascade's first message aside, which the caller
+/// excludes): one that is not a literal the lowering can inline, next to a
+/// literal that assigns a variable.
+fn block_value_arm(node: &Expression) -> Option<usize> {
+    let Expression::MessageSend {
+        receiver,
+        selector,
+        arguments,
+        is_cast: false,
+        ..
+    } = node
+    else {
+        return None;
+    };
+    let arities = block_pair_arities(selector)?;
+    // `super` is no value that a hidden temporary could hold.
+    if selector.is_ordinary_send() || matches!(receiver.unwrap_parens(), Expression::Super(_)) {
+        return None;
+    }
+    let [first, second] = arguments.as_slice() else {
+        return None;
+    };
+    // An `ifNotNil:` block may ignore the value, and one with more than one
+    // parameter is a compile error of its own (`BlockArityMismatch`).
+    let nil_test = !is_do_separated_by(selector);
+    let inlines = |argument: &Expression, arity: usize| {
+        matches!(argument, Expression::Block(b)
+            if b.parameters.len() == arity || (arity == 1 && nil_test))
+    };
+    let writes =
+        |argument: &Expression| matches!(argument, Expression::Block(b) if assigns_a_variable(b));
+    match (inlines(first, arities[0]), inlines(second, arities[1])) {
+        (true, false) if writes(first) => Some(1),
+        (false, true) if writes(second) => Some(0),
+        _ => None,
+    }
+}
+
+/// Rewrites a two-block send with one block that is not a literal, next to one
+/// that assigns a variable (see the module documentation's "A block value next
+/// to a writing block"). Idempotent.
+pub fn desugar_block_value_arms(expr: &mut Expression) {
+    let cascade_firsts = cascade_first_sends(expr);
+    walk_expression_mut(expr, &mut |node| {
+        if cascade_firsts.contains(&node.span()) {
+            return;
+        }
+        if let Some(index) = block_value_arm(node) {
+            inline_block_value(node, index);
+        }
+    });
+}
+
+/// [`desugar_block_value_arms`] for one send, whose argument `index` is the
+/// block value.
+fn inline_block_value(node: &mut Expression, index: usize) {
+    let Expression::MessageSend {
+        receiver,
+        selector: MessageSelector::Keyword(parts),
+        arguments,
+        span,
+        ..
+    } = node
+    else {
+        return;
+    };
+    let selector = MessageSelector::Keyword(parts.clone());
+    // Each added block has a span of its own (facts are keyed by it): no width,
+    // at an end of one of the send's two keywords.
+    let own = parts[index].span;
+    let other = parts[1 - index].span;
+    let at = |offset: u32| Span::new(offset, offset);
+    let (arm_span, dead_span, hidden_span) = (at(own.end()), at(own.start()), at(other.start()));
+
+    let separated = is_do_separated_by(&selector);
+    let read_in_place = !separated
+        && match &arguments[index] {
+            Expression::Identifier(_) | Expression::Block(_) => true,
+            Expression::FieldAccess { receiver, .. } => receiver.is_self(),
+            _ => false,
+        };
+    let name = |text: &str| Expression::Identifier(Identifier::new(text, hidden_span));
+    if read_in_place {
+        let value = std::mem::replace(&mut arguments[index], placeholder());
+        arguments[index] = ordinary_send_arm(&selector, index, value, arm_span, dead_span);
+        return;
+    }
+
+    // The hidden temporaries, bound in evaluation order.
+    let value_name = added_name("Block", hidden_span);
+    let receiver_name = added_name("Receiver", hidden_span);
+    let mut parameters = Vec::new();
+    let mut operands = Vec::new();
+    // `self` is the same object later, and a send to it must stay one: an actor
+    // cannot call itself through a variable.
+    if !receiver.is_self() {
+        let written = std::mem::replace(&mut **receiver, name(&receiver_name));
+        parameters.push(BlockParameter::new(receiver_name.as_str(), hidden_span));
+        operands.push(written);
+    }
+    operands.push(std::mem::replace(&mut arguments[index], placeholder()));
+    parameters.push(BlockParameter::new(value_name.as_str(), hidden_span));
+
+    let mut body = Vec::new();
+    if separated {
+        let element = added_name("Element", hidden_span);
+        let (arm_parameters, call) = if index == 0 {
+            let call = send(
+                name(&value_name),
+                &["value:"],
+                vec![name(&element)],
+                arm_span,
+            );
+            (vec![BlockParameter::new(element.as_str(), arm_span)], call)
+        } else {
+            let value = Expression::MessageSend {
+                receiver: Box::new(name(&value_name)),
+                selector: MessageSelector::Unary("value".into()),
+                arguments: Vec::new(),
+                is_cast: false,
+                span: arm_span,
+            };
+            (Vec::new(), value)
+        };
+        arguments[index] = added_block(arm_parameters, call, arm_span);
+        let mut checked = vec![dead_block(dead_span), dead_block(dead_span)];
+        checked[index] = name(&value_name);
+        body.push(ExpressionStatement::bare(send(
+            Expression::ListLiteral {
+                elements: Vec::new(),
+                tail: None,
+                span: hidden_span,
+            },
+            &["do:", "separatedBy:"],
+            checked,
+            hidden_span,
+        )));
+    } else {
+        arguments[index] =
+            ordinary_send_arm(&selector, index, name(&value_name), arm_span, dead_span);
+    }
+    let keywords = vec!["value:"; operands.len()];
+    let outer_span = *span;
+    let mut inner = std::mem::replace(node, placeholder());
+    // Its message, so that the blocks it holds are inside its span.
+    if let Expression::MessageSend { span, .. } = &mut inner {
+        *span = Span::new(own.start().min(other.start()), outer_span.end());
+    }
+    body.push(ExpressionStatement::bare(inner));
+    let block = Expression::Block(Block::new(parameters, body, hidden_span));
+    *node = send(block, &keywords, operands, outer_span);
+}
+
+/// A keyword send the pass adds.
+fn send(
+    receiver: Expression,
+    keywords: &[&str],
+    arguments: Vec<Expression>,
+    span: Span,
+) -> Expression {
+    Expression::MessageSend {
+        receiver: Box::new(receiver),
+        selector: MessageSelector::Keyword(
+            keywords
+                .iter()
+                .map(|k| KeywordPart::new(*k, span))
+                .collect(),
+        ),
+        arguments,
+        is_cast: false,
+        span,
+    }
+}
+
+/// A block the pass adds, holding one expression.
+fn added_block(parameters: Vec<BlockParameter>, body: Expression, span: Span) -> Expression {
+    Expression::Block(Block::new(
+        parameters,
+        vec![ExpressionStatement::bare(body)],
+        span,
+    ))
+}
+
+/// The `[nil]` in the place of the block an added send never runs.
+fn dead_block(span: Span) -> Expression {
+    added_block(
+        Vec::new(),
+        Expression::Identifier(Identifier::new("nil", span)),
+        span,
+    )
+}
+
+/// The literal arm that runs `value` as argument `index` of a two-armed
+/// conditional `selector`: the same send to the receiver that takes this arm
+/// (`false`, `true`, `nil`, or the value the arm is passed), its other block
+/// dead.
+fn ordinary_send_arm(
+    selector: &MessageSelector,
+    index: usize,
+    value: Expression,
+    arm_span: Span,
+    dead_span: Span,
+) -> Expression {
+    let name = |text: &str| Expression::Identifier(Identifier::new(text, arm_span));
+    let mut parameters = Vec::new();
+    let mut keywords: Vec<String> = Vec::new();
+    if let MessageSelector::Keyword(parts) = selector {
+        keywords.extend(parts.iter().map(|part| part.keyword.to_string()));
+    }
+    let keyword = keywords.get(index).map_or("", String::as_str);
+    let receiver = if keyword == Construct::IfTrue.selector() {
+        name("true")
+    } else if keyword == Construct::IfFalse.selector() {
+        name("false")
+    } else if keyword == Construct::IfNil.selector() {
+        name("nil")
+    } else {
+        let passed = added_name("Passed", arm_span);
+        parameters.push(BlockParameter::new(passed.as_str(), arm_span));
+        name(&passed)
+    };
+    let mut arguments = vec![dead_block(dead_span), dead_block(dead_span)];
+    arguments[index] = value;
+    let keywords: Vec<&str> = keywords.iter().map(String::as_str).collect();
+    added_block(
+        parameters,
+        send(receiver, &keywords, arguments, arm_span),
+        arm_span,
+    )
+}
+
+/// Whether `expr` is a [`dead_block`].
+fn is_dead_block(expr: &Expression) -> bool {
+    matches!(expr, Expression::Block(b) if b.span.is_empty()
+        && matches!(b.body.as_slice(), [stmt]
+            if matches!(&stmt.expression, Expression::Identifier(id)
+                if id.name == "nil" && id.span == b.span)))
+}
+
+/// Whether `expr` is the send in a block [`desugar_block_value_arms`] added to a
+/// two-armed conditional: zero-width, with a [`dead_block`].
+#[must_use]
+pub fn is_added_conditional(expr: &Expression) -> bool {
+    matches!(expr, Expression::MessageSend { arguments, span, .. }
+        if span.is_empty() && arguments.iter().any(is_dead_block))
+}
+
+/// The block value that `block` was written as, when
+/// [`desugar_block_value_arms`] added it: a zero-width block that holds one
+/// zero-width send, with a dead block as its other argument, or of `value` to a
+/// hidden temporary.
+#[must_use]
+pub fn written_block_value(block: &Block) -> Option<&Expression> {
+    if !block.span.is_empty() {
+        return None;
+    }
+    let [stmt] = block.body.as_slice() else {
+        return None;
+    };
+    let Expression::MessageSend {
+        receiver,
+        arguments,
+        span,
+        ..
+    } = &stmt.expression
+    else {
+        return None;
+    };
+    if *span != block.span {
+        return None;
+    }
+    match arguments.as_slice() {
+        [value, dead] | [dead, value] if is_dead_block(dead) => Some(value),
+        // `[t value]`, `[:e | t value: e]`: `t` is a name the pass made up.
+        [] | [_] => match receiver.as_ref() {
+            Expression::Identifier(id) if is_block_value_name(&id.name) => Some(receiver),
+            _ => None,
+        },
+        _ => None,
+    }
+}
+
+/// Puts back, in the arguments of one send, the block values
+/// [`desugar_block_value_arms`] wrapped.
+fn restore_block_values(arguments: &mut [Expression]) {
+    for argument in arguments {
+        let written = match argument {
+            Expression::Block(block) => written_block_value(block).cloned(),
+            _ => None,
+        };
+        if let Some(value) = written {
+            *argument = value;
+        }
+    }
+}
+
+/// A send as the source has it, for a send this pass wrote another way.
+#[derive(Debug, Clone)]
+pub struct WrittenSend {
+    /// The receiver, when the pass moved it into a hidden temporary; `None`
+    /// when it is still the receiver of the send.
+    pub receiver: Option<Expression>,
+    /// The selector.
+    pub selector: MessageSelector,
+    /// The arguments.
+    pub arguments: Vec<Expression>,
+}
+
+/// The two-block send that a send of `selector` to `receiver` holds with its
+/// operands in hidden temporaries ([`desugar_block_value_arms`]), as written.
+/// `None` for any other send.
+#[must_use]
+pub fn written_block_pair_send(
+    receiver: &Expression,
+    operands: &[Expression],
+) -> Option<WrittenSend> {
+    let Expression::Block(hidden) = receiver else {
+        return None;
+    };
+    let value_name = &hidden.parameters.last()?.name;
+    if !hidden.span.is_empty() || !is_block_value_name(value_name) {
+        return None;
+    }
+    let Expression::MessageSend {
+        receiver: inner,
+        selector,
+        arguments,
+        ..
+    } = &hidden.body.last()?.expression
+    else {
+        return None;
+    };
+    let mut written = send_as_written(selector, arguments).unwrap_or_else(|| WrittenSend {
+        receiver: None,
+        selector: selector.clone(),
+        arguments: arguments.clone(),
+    });
+    for argument in &mut written.arguments {
+        if matches!(argument, Expression::Identifier(id) if &id.name == value_name) {
+            *argument = operands.last()?.clone();
+        }
+    }
+    written.receiver = Some(match operands {
+        [receiver, _] => receiver.clone(),
+        _ => (**inner).clone(),
+    });
+    Some(written)
+}
+
 /// The spans of the folded first sends of the cascades in `expr`'s tree
 /// (`Cascade::receiver`, which the parser makes of a cascade's first message).
 /// Cascade codegen sends each of its messages by its own selector, never
@@ -591,10 +1043,46 @@ pub fn as_written_if_false_if_true(
     ))
 }
 
-/// The inverse of [`desugar_if_false_if_true`] on `expr`'s tree.
-fn restore_if_false_if_true(expr: &mut Expression) {
+/// The message that `selector` and `arguments` were written as, when a rewrite
+/// of this pass that keeps the receiver changed it: the arms of an
+/// `ifFalse:ifTrue:` swapped back ([`as_written_if_false_if_true`]) and a block
+/// value in place of the block added for it ([`written_block_value`]). `None`
+/// for any other send. For the readers that send or resolve the message itself,
+/// which must not see the rewrite: codegen's dispatch and the type checker for
+/// a receiver that is not a Boolean.
+#[must_use]
+pub fn send_as_written(
+    selector: &MessageSelector,
+    arguments: &[Expression],
+) -> Option<WrittenSend> {
+    let swapped = as_written_if_false_if_true(selector, arguments);
+    if swapped.is_none() && !has_added_block(arguments) {
+        return None;
+    }
+    let (selector, mut arguments) =
+        swapped.unwrap_or_else(|| (selector.clone(), arguments.to_vec()));
+    restore_block_values(&mut arguments);
+    Some(WrittenSend {
+        receiver: None,
+        selector,
+        arguments,
+    })
+}
+
+/// Whether one of `arguments` is a block [`desugar_block_value_arms`] added.
+#[must_use]
+pub fn has_added_block(arguments: &[Expression]) -> bool {
+    arguments
+        .iter()
+        .any(|a| matches!(a, Expression::Block(b) if written_block_value(b).is_some()))
+}
+
+/// The inverse of [`desugar_if_false_if_true`] and [`desugar_block_value_arms`]
+/// on `expr`'s tree.
+fn restore_block_arms(expr: &mut Expression) {
     walk_expression_mut(expr, &mut |node| {
         let Expression::MessageSend {
+            receiver,
             selector,
             arguments,
             ..
@@ -602,11 +1090,14 @@ fn restore_if_false_if_true(expr: &mut Expression) {
         else {
             return;
         };
-        if let Some((written_selector, written_arguments)) =
-            as_written_if_false_if_true(selector, arguments)
+        if let Some(written) = written_block_pair_send(receiver, arguments)
+            .or_else(|| send_as_written(selector, arguments))
         {
-            *selector = written_selector;
-            *arguments = written_arguments;
+            if let Some(written_receiver) = written.receiver {
+                **receiver = written_receiver;
+            }
+            *selector = written.selector;
+            *arguments = written.arguments;
         }
     });
 }
@@ -769,8 +1260,8 @@ pub fn written_unary_loop(
 }
 
 /// Whether `method`'s body holds a loop [`desugar_unary_loops`] produced
-/// ([`written_unary_loop`]) or an `ifFalse:ifTrue:` [`desugar_if_false_if_true`]
-/// swapped ([`written_if_false_if_true`]): the cheap scan that lets a reflection caller
+/// ([`written_unary_loop`]) or a send whose blocks it rewrote
+/// ([`send_as_written`]): the scan that lets a reflection caller
 /// with nothing peeled skip the restoring clone.
 #[must_use]
 pub fn method_has_desugared_send(method: &MethodDefinition) -> bool {
@@ -793,7 +1284,8 @@ pub fn method_has_desugared_send(method: &MethodDefinition) -> bool {
                 found = found
                     || written_unary_loop(selector, arguments).is_some()
                     || written_repeat(receiver, selector, arguments)
-                    || written_if_false_if_true(selector, arguments);
+                    || written_block_pair_send(receiver, arguments).is_some()
+                    || send_as_written(selector, arguments).is_some();
             }
         });
     }
@@ -805,7 +1297,7 @@ pub fn method_has_desugared_send(method: &MethodDefinition) -> bool {
 /// becomes the unary send again, and a `whileTrue:` whose condition the pass
 /// added ([`written_repeat`]) becomes `<body> repeat`.
 fn restore_unary_loops(expr: &mut Expression) {
-    restore_if_false_if_true(expr);
+    restore_block_arms(expr);
     walk_expression_mut(expr, &mut |node| {
         let Expression::MessageSend {
             receiver,
@@ -837,14 +1329,16 @@ pub fn restore_unary_loops_in_module(module: &mut Module) {
     for_each_root_mut(module, &mut |_, root| restore_unary_loops(root));
 }
 
-/// The span of the first send in `expr`'s tree that [`desugar_unary_loops`] or
-/// [`desugar_if_false_if_true`] would rewrite, or `None`.
+/// The span of the first send in `expr`'s tree that [`desugar_unary_loops`],
+/// [`desugar_block_value_arms`] or [`desugar_if_false_if_true`] would
+/// rewrite, or `None`.
 fn expr_first_uncanonical_send(expr: &Expression) -> Option<Span> {
     let cascade_firsts = cascade_first_sends(expr);
     let mut found = None;
     walk_expression(expr, &mut |node| {
         let uncanonical = is_uncanonicalised_loop(node)
-            || (is_literal_if_false_if_true(node) && !cascade_firsts.contains(&node.span()));
+            || ((is_literal_if_false_if_true(node) || block_value_arm(node).is_some())
+                && !cascade_firsts.contains(&node.span()));
         if found.is_none() && uncanonical {
             found = Some(node.span());
         }
@@ -853,8 +1347,8 @@ fn expr_first_uncanonical_send(expr: &Expression) -> Option<Span> {
 }
 
 /// `true` if the canonicalising pass ([`peel_operand_parens`]) would change
-/// `module`: a parenthesised send operand, a unary loop or a literal
-/// `ifFalse:ifTrue:`. The cheap scan a caller holding a shared reference runs
+/// `module`: a parenthesised send operand, a unary loop, a literal
+/// `ifFalse:ifTrue:` or a block value next to a writing block. The cheap scan a caller holding a shared reference runs
 /// before cloning.
 #[must_use]
 pub fn needs_normalising(module: &Module) -> bool {
@@ -1924,6 +2418,149 @@ Protocol define: P
         }
         for name in ["nonLiteral:and:", "mixed:", "canonical"] {
             assert!(!has(&peeled, name), "{name}");
+        }
+    }
+
+    // === a block value next to a writing block (BT-7062) ===
+
+    const BLOCK_VALUE_SOURCE: &str = "Object subclass: A
+  variable: b => c ifTrue: [x := 1] ifFalse: b
+  first: b => c ifTrue: b ifFalse: [x := 1]
+  reversed: b => c ifFalse: b ifTrue: [x := 1]
+  nilTest: b => c ifNil: [x := 1] ifNotNil: b
+  notNilTest: b => c ifNotNil: [:v | x := v] ifNil: b
+  field => c ifTrue: [x := 1] ifFalse: self.b
+  separator: b => xs do: [:e | x := e] separatedBy: b
+  each: b => self do: b separatedBy: [x := 1]
+  sent: b => c foo ifTrue: [x := 1] ifFalse: (self same: b)
+  sentReversed: b => c foo ifFalse: (self same: b) ifTrue: [x := 1]
+  arity => c ifTrue: [x := 1] ifFalse: [:p | p]
+  nested: b => c ifTrue: [x := 1. c ifTrue: [y := 1] ifFalse: (a foo)] ifFalse: (b foo)
+  receiver: b => (c ifTrue: [x := 1] ifFalse: (a foo)) ifNil: [y := 1] ifNotNil: (b foo)
+  destructured: b => c ifTrue: [{x, y} := c] ifFalse: b
+";
+
+    #[test]
+    fn a_block_value_next_to_a_writing_block_becomes_a_literal() {
+        for (written, normalised) in [
+            (
+                "c ifTrue: [x := 1] ifFalse: b",
+                "c ifTrue: [x := 1] ifFalse: [false ifTrue: [nil] ifFalse: b]",
+            ),
+            (
+                "c ifFalse: b ifTrue: [x := 1]",
+                "c ifTrue: [x := 1] ifFalse: [false ifFalse: b ifTrue: [nil]]",
+            ),
+            (
+                "c ifNil: b ifNotNil: [x := 1]",
+                "c ifNil: [nil ifNil: b ifNotNil: [nil]] ifNotNil: [x := 1]",
+            ),
+        ] {
+            let module = peeled(written);
+            assert_eq!(unparse_module(&module).trim(), normalised, "{written}");
+            assert!(needs_normalising(&parse_bt(written)), "{written}");
+            assert!(!needs_normalising(&module), "{written}");
+        }
+    }
+
+    /// Operands that must be evaluated before the blocks run go through an
+    /// evaluated block literal, receiver first.
+    #[test]
+    fn an_evaluated_block_value_is_held_by_a_hidden_temporary() {
+        let module = peeled("(c foo) ifTrue: [x := 1] ifFalse: (a bar)");
+        let Expression::MessageSend {
+            receiver,
+            selector,
+            arguments,
+            ..
+        } = first_expr(&module)
+        else {
+            panic!("expected a send");
+        };
+        assert_eq!(selector.name(), "value:value:");
+        assert!(matches!(receiver.as_ref(), Expression::Block(b) if b.parameters.len() == 2));
+        let selectors: Vec<_> = arguments
+            .iter()
+            .map(|a| match a {
+                Expression::MessageSend { selector, .. } => selector.name(),
+                other => panic!("expected a send, got {other:?}"),
+            })
+            .collect();
+        assert_eq!(selectors, ["foo", "bar"]);
+    }
+
+    #[test]
+    fn a_two_block_send_that_needs_no_literal_is_left_alone() {
+        for src in [
+            // Neither block assigns a variable.
+            "c ifTrue: [1] ifFalse: b",
+            "xs do: [:e | e foo] separatedBy: b",
+            // No literal block at all, or two of them.
+            "c ifTrue: a ifFalse: b",
+            "c ifTrue: [x := 1] ifFalse: [2]",
+            // A cascade's first message, and other two-block sends.
+            "c ifTrue: [x := 1] ifFalse: b; foo",
+            "c detect: b ifNone: [x := 1]",
+        ] {
+            let module = parse_bt(src);
+            assert!(!needs_normalising(&module), "{src}");
+            assert_eq!(peeled(src), module, "{src}");
+        }
+    }
+
+    #[test]
+    fn restore_gives_back_a_block_value_as_written() {
+        let pairs = restored_and_raw(BLOCK_VALUE_SOURCE);
+        assert_eq!(pairs.len(), 14);
+        for (restored, raw) in pairs {
+            assert_eq!(restored, raw);
+        }
+    }
+
+    #[test]
+    fn method_scan_sees_an_inlined_block_value() {
+        for (module, expected) in [
+            (parse_bt(BLOCK_VALUE_SOURCE), false),
+            (peeled(BLOCK_VALUE_SOURCE), true),
+        ] {
+            for method in &module.classes[0].methods {
+                assert_eq!(
+                    method_has_desugared_send(method),
+                    expected,
+                    "{}",
+                    method.selector.name()
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn block_value_rewrite_is_idempotent() {
+        let once = peeled(BLOCK_VALUE_SOURCE);
+        let mut twice = once.clone();
+        peel_operand_parens(&mut twice);
+        assert_eq!(once, twice);
+        assert!(!needs_normalising(&once));
+    }
+
+    /// Facts are keyed by span, so no two added blocks may share one.
+    #[test]
+    fn added_blocks_have_spans_of_their_own() {
+        let module = peeled(BLOCK_VALUE_SOURCE);
+        for method in &module.classes[0].methods {
+            let mut spans = HashSet::new();
+            for stmt in &method.body {
+                walk_expression(&stmt.expression, &mut |node| {
+                    if let Expression::Block(block) = node {
+                        assert!(
+                            spans.insert(block.span),
+                            "{}: two blocks at {:?}",
+                            method.selector.name(),
+                            block.span
+                        );
+                    }
+                });
+            }
         }
     }
 }
