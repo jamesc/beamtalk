@@ -142,7 +142,6 @@ pub fn extract_stdlib_type_specs() -> ExtractedTypeSpecs {
     registry.merge(runtime_registry);
     tracing::info!(
         modules = registry.module_count(),
-        functions = registry.function_count(),
         "Extracted FFI type specs for stdlib build"
     );
     ExtractedTypeSpecs {
