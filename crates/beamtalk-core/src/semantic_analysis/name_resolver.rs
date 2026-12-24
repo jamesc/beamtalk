@@ -231,15 +231,7 @@ impl NameResolver {
     /// protocol (ADR 0127), so what is found in one is attributed to it: its
     /// spans lie in the protocol's file.
     pub fn attribute_provisions(&mut self, hierarchy: &ClassHierarchy, module: &Module) {
-        for class in &module.classes {
-            for method in &class.methods {
-                let selector = method.selector.name();
-                if let Some(protocol) = hierarchy.provision_of(&class.name.name, &selector) {
-                    self.provisions
-                        .insert((class.name.name.clone(), selector), protocol);
-                }
-            }
-        }
+        self.provisions = super::provided_methods(hierarchy, module);
     }
 
     /// Pre-defines known variables (for REPL context).

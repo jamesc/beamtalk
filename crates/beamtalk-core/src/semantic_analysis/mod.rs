@@ -752,7 +752,7 @@ pub fn analyse_full(module: &Module, ctx: AnalysisContext<'_>) -> AnalysedModule
     );
 
     let module: &Module = &prepared_module;
-    attribute_validator_findings(module, &mut result, |module, result| {
+    attribute_pass_findings(module, &mut result, |module, result| {
         run_validators(
             module,
             result,
@@ -1605,14 +1605,20 @@ fn type_check_module(
 
     // Lint redundant local-variable type annotations using the
     // populated TypeMap. Must run before the Analyser consumes `type_map`.
-    validators::check_redundant_local_type_annotation(module, &type_map, &mut result.diagnostics);
-    // BT-4719: opt-in (dropped by the `[diagnostics]` policy unless enabled).
-    validators::check_narrowing_local_type_annotation(
-        module,
-        &type_map,
-        &result.class_hierarchy,
-        &mut result.diagnostics,
-    );
+    attribute_pass_findings(module, result, |module, result| {
+        validators::check_redundant_local_type_annotation(
+            module,
+            &type_map,
+            &mut result.diagnostics,
+        );
+        // BT-4719: opt-in (dropped by the `[diagnostics]` policy unless enabled).
+        validators::check_narrowing_local_type_annotation(
+            module,
+            &type_map,
+            &result.class_hierarchy,
+            &mut result.diagnostics,
+        );
+    });
 
     (type_map, known_remote_spans)
 }
@@ -1629,20 +1635,23 @@ fn analyse_block_contexts(
     // Receive scope from NameResolver and TypeMap from TypeChecker
     let mut analyser = Analyser::with_scope(scope, type_map);
 
+    analyser.attribute_provisions(&result.class_hierarchy, module);
     analyser.analyse_module(module);
     // ADR 0103 Phase 2: block-capture sendability. Runs here where
     // both the type_map (owned by the analyser) and the computed block captures
     // are live.
-    let sendability_aliases = validators::check_block_capture_sendability(
-        module,
-        &result.class_hierarchy,
-        analyser.type_map(),
-        &analyser.result.block_info,
-        Some(&result.alias_registry),
-        known_remote_spans,
-        &mut result.diagnostics,
-    );
-    result.merge_referenced_aliases(sendability_aliases);
+    attribute_pass_findings(module, result, |module, result| {
+        let sendability_aliases = validators::check_block_capture_sendability(
+            module,
+            &result.class_hierarchy,
+            analyser.type_map(),
+            &analyser.result.block_info,
+            Some(&result.alias_registry),
+            known_remote_spans,
+            &mut result.diagnostics,
+        );
+        result.merge_referenced_aliases(sendability_aliases);
+    });
     // ADR 0115 Phase 2: recover the `TypeMap` by destructuring
     // `analyser` here — a consuming accessor mid-pass isn't viable since
     // `analyser.result` is still read/moved-from below (`diagnostics`, then
@@ -1703,12 +1712,13 @@ fn run_validators(
     run_visibility_validators(module, result, cx);
 }
 
-/// Runs `validate` on `module` and attributes to its protocol whatever it finds
+/// Runs `validate`, a pass that only reports on `module`, and attributes to its protocol whatever it finds
 /// in a method flattened in from one (ADR 0127): the span of such a finding is in
 /// the protocol's file. A finding is in the provisions of one `uses:` of one class
-/// when a run without them does not report it, which holds for every validator
-/// without each having to know about provisions.
-fn attribute_validator_findings(
+/// when a run without them does not report it, so a pass needs to know nothing
+/// about provisions. The passes that build something as they go (name resolution,
+/// type checking, block analysis) attribute by the method they are in instead.
+fn attribute_pass_findings(
     module: &Module,
     result: &mut AnalysisResult,
     validate: impl Fn(&Module, &mut AnalysisResult),
@@ -1731,7 +1741,7 @@ fn attribute_validator_findings(
 
     let before = result.diagnostics.len();
     validate(module, result);
-    if provisions.is_empty() {
+    if provisions.is_empty() || result.diagnostics.len() == before {
         return;
     }
     let mut found = result.diagnostics.split_off(before);
@@ -1753,6 +1763,8 @@ fn attribute_validator_findings(
             {
                 remaining.swap_remove(index);
             } else if diagnostic.provision.is_none()
+                // A finding about a class is at its name, in the module's file.
+                && !module.classes.iter().any(|c| c.name.span == diagnostic.span)
                 && methods.iter().any(|(_, span)| {
                     span.start() <= diagnostic.span.start() && diagnostic.span.end() <= span.end()
                 })
@@ -1764,6 +1776,24 @@ fn attribute_validator_findings(
 
     result.diagnostics = earlier;
     result.diagnostics.append(&mut found);
+}
+
+/// `(class, selector)` to protocol, for the instance methods of `module` that are
+/// flattened provisions.
+fn provided_methods(
+    hierarchy: &ClassHierarchy,
+    module: &Module,
+) -> HashMap<(EcoString, EcoString), EcoString> {
+    let methods = module.classes.iter().flat_map(|class| {
+        let name = &class.name.name;
+        class.methods.iter().map(move |m| (name, m.selector.name()))
+    });
+    methods
+        .filter_map(|(class, selector)| {
+            let protocol = hierarchy.provision_of(class, &selector)?;
+            Some(((class.clone(), selector), protocol))
+        })
+        .collect()
 }
 
 /// Phase 5: class-aware diagnostics.

@@ -532,3 +532,36 @@ fn a_validator_finding_in_a_provision_is_tagged() {
     assert!(tags.contains(&Some("Broken")), "{diagnostics:?}");
     assert!(tags.contains(&None), "{diagnostics:?}");
 }
+
+/// The passes outside the validators attribute what they find too: the sealed
+/// override check, the annotation lints and block analysis.
+#[test]
+fn findings_of_other_passes_in_a_provision_are_tagged() {
+    for (provision, needle) in [
+        ("greet => 2", "sealed"),
+        ("shout =>\n    x :: Integer := 3\n    x", "annotation"),
+        (
+            "shout =>\n    n := 0\n    #(1) do: [:e | n := n + e]\n    b := [n := 1]\n    b",
+            "is assigned in a block",
+        ),
+    ] {
+        let defs = protocol_defs(&format!("Protocol define: Broken\n  {provision}\n"));
+        let user = if needle == "sealed" {
+            "Object subclass: Base\n  sealed greet => 1\n\nBase subclass: Alpha\n  \
+             uses: Broken overriding: #(#greet)\n"
+        } else {
+            "Object subclass: Alpha\n  uses: Broken\n"
+        };
+        let diagnostics = analyse_user(user, &defs);
+        let found = diagnostics
+            .iter()
+            .find(|d| d.message.contains(needle))
+            .unwrap_or_else(|| panic!("no `{needle}` in {diagnostics:?}"));
+        let origin = found.provision.as_ref();
+        assert_eq!(
+            origin.map(|origin| origin.protocol.as_str()),
+            Some("Broken"),
+            "{found:?}"
+        );
+    }
+}
