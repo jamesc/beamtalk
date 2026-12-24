@@ -71,7 +71,7 @@ with_class(Name, Superclass, Fun) ->
     try
         Fun(Name)
     after
-        beamtalk_test_class:stop_graceful(Name)
+        beamtalk_test_class:stop(Name)
     end.
 
 in_caller_test_() ->
@@ -97,7 +97,7 @@ in_caller_test_() ->
                 )
             end)
         end},
-        {"class-variable defaults no longer keep the class process (ADR 0153)", fun() ->
+        {"class-variable defaults do not take a method out of the caller (ADR 0153)", fun() ->
             with_class('Bt5158Stateful', none, fun(Receiver) ->
                 ?assertEqual(self(), send(Receiver, testSelf, [])),
                 ?assertMatch({owner, 'Bt5158Stateful', _, _, _, _, _}, memo(Receiver, testSelf))
@@ -111,7 +111,7 @@ in_caller_test_() ->
                 try
                     ?assertEqual(self(), send(Child, testSelf, []))
                 after
-                    beamtalk_test_class:stop_graceful(Child)
+                    beamtalk_test_class:stop(Child)
                 end
             end)
         end},
@@ -126,7 +126,7 @@ in_caller_test_() ->
                         send(Leaf, testClassSelf, [])
                     )
                 after
-                    beamtalk_test_class:stop_graceful(Leaf)
+                    beamtalk_test_class:stop(Leaf)
                 end
             end)
         end},
@@ -252,7 +252,7 @@ runtime_fun_test_() ->
                 Module = beamtalk_class_instantiation:resolve_module_or_raise(ClassName, 'new'),
                 {self(), beamtalk_class_instantiation:class_self_new(ClassName, Module, [])}
             end,
-            {ok, Pid} = beamtalk_class_builder:register(#{
+            {ok, _} = beamtalk_class_builder:register(#{
                 className => 'Bt5161SelfNew',
                 superclassRef => 'Object',
                 fieldSpecs => #{a => 7},
@@ -261,26 +261,17 @@ runtime_fun_test_() ->
             }),
             try
                 Me = self(),
-                %% Warm the owner memo, then suspend the class process: the
-                %% in-caller `self new` must not need it (the defaults come
-                %% from the metadata row, not a call that a busy class would
-                %% time out into an instance without them).
-                {Me, _} = send('Bt5161SelfNew', make, []),
-                ok = sys:suspend(Pid),
-                try
-                    {Me, Instance} = send('Bt5161SelfNew', make, []),
-                    ?assertEqual(7, maps:get(a, Instance))
-                after
-                    sys:resume(Pid)
-                end
+                {Me, Instance} = send('Bt5161SelfNew', make, []),
+                ?assertEqual(7, maps:get(a, Instance)),
+                %% And from the owner memo.
+                {Me, Instance} = send('Bt5161SelfNew', make, [])
             after
                 beamtalk_test_class:stop('Bt5161SelfNew')
             end
         end},
-        {"self new inherits a busy ClassBuilder ancestor's field defaults", fun() ->
+        {"self new inherits a ClassBuilder ancestor's field defaults", fun() ->
             %% Inherited module-less defaults come from the ancestor's row
-            %% too: suspending the ancestor neither stalls the send nor drops
-            %% its defaults.
+            %% too.
             Make = fun({?BT_CLASS_OBJECT_TAG, ClassName}) ->
                 Module = beamtalk_class_instantiation:resolve_module_or_raise(ClassName, 'new'),
                 beamtalk_class_instantiation:class_self_new(ClassName, Module, [])
@@ -298,23 +289,15 @@ runtime_fun_test_() ->
                     #{c => 20, shared => 2},
                     #{make => Make},
                     fun(Child) ->
-                        ok = sys:suspend(Parent),
-                        ChildPid = beamtalk_class_registry:whereis_class(Child),
-                        ok = sys:suspend(ChildPid),
-                        try
-                            Instance = send(Child, make, []),
-                            ?assertEqual(
-                                {10, 20, 2},
-                                {
-                                    maps:get(p, Instance),
-                                    maps:get(c, Instance),
-                                    maps:get(shared, Instance)
-                                }
-                            )
-                        after
-                            sys:resume(ChildPid),
-                            sys:resume(Parent)
-                        end
+                        Instance = send(Child, make, []),
+                        ?assertEqual(
+                            {10, 20, 2},
+                            {
+                                maps:get(p, Instance),
+                                maps:get(c, Instance),
+                                maps:get(shared, Instance)
+                            }
+                        )
                     end
                 )
             after
@@ -371,7 +354,7 @@ runtime_fun_test_() ->
                     end
                 )
             after
-                beamtalk_test_class:stop_graceful(Root)
+                beamtalk_test_class:stop(Root)
             end
         end},
         {"re-registering a ClassBuilder class never hides a fun it keeps", fun() ->
@@ -540,7 +523,7 @@ static_guard_test_() ->
                         beamtalk_class_shadow_flags:direct_call_ok(tag('Bt4301Leaf'), 'Bt4301Leaf')
                     )
                 after
-                    beamtalk_test_class:stop_graceful(Leaf)
+                    beamtalk_test_class:stop(Leaf)
                 end
             end),
             with_class('Bt4301StatefulRoot', none, fun(_Root) ->
@@ -554,7 +537,7 @@ static_guard_test_() ->
                         )
                     )
                 after
-                    beamtalk_test_class:stop_graceful(Leaf)
+                    beamtalk_test_class:stop(Leaf)
                 end
             end)
         end},
@@ -583,7 +566,7 @@ static_guard_test_() ->
                         ),
                         ?assertEqual(self(), send(Leaf, testSelf, []))
                     after
-                        beamtalk_test_class:stop_graceful(Leaf)
+                        beamtalk_test_class:stop(Leaf)
                     end
                 end)
             end)
@@ -624,7 +607,7 @@ static_guard_test_() ->
                     {?BT_CLASS_OBJECT_TAG, 'Bt4301Legacy'}, send(Receiver, testClassSelf, [])
                 )
             after
-                beamtalk_test_class:stop_graceful(Receiver)
+                beamtalk_test_class:stop(Receiver)
             end
         end}
     ]}.
@@ -765,12 +748,6 @@ class_in_variable_test_() ->
                 Leaf = beamtalk_test_class:start(
                     'Bt5267ReadsLeaf', class_info('Bt5267ReadsRoot', #{})
                 ),
-                %% By pid: a send by name looks the class up as well, until BT-6714 removes
-                %% the class process.
-                [RootPid, LeafPid] = [
-                    beamtalk_class_registry:whereis_class(C)
-                 || C <- [Root, Leaf]
-                ],
                 try
                     %% BT-6629: the memo generation, one key (the retired counter was
                     %% a second read, then `atomics:get/2`).
@@ -778,12 +755,12 @@ class_in_variable_test_() ->
                     %% Own method: the receiving class is the definer.
                     ?assertEqual(
                         [Generation, tag('Bt5267ReadsRoot')],
-                        persistent_term_reads(fun() -> send(RootPid, testSelf, []) end)
+                        persistent_term_reads(fun() -> send(Root, testSelf, []) end)
                     ),
                     %% Inherited method: the definer's flag, not the receiver's.
                     ?assertEqual(
                         [Generation, tag('Bt5267ReadsRoot')],
-                        persistent_term_reads(fun() -> send(LeafPid, testSelf, []) end)
+                        persistent_term_reads(fun() -> send(Leaf, testSelf, []) end)
                     ),
                     %% A shadowed definer: the derived flag misses, readiness and
                     %% the raw flag are read once each, then the fun store.
@@ -797,10 +774,10 @@ class_in_variable_test_() ->
                             beamtalk_class_shadow_ready,
                             {beamtalk_class_shadow, runtime_fun, 'Bt5267ReadsRoot'}
                         ],
-                        persistent_term_reads(fun() -> from_fun = send(LeafPid, testSelf, []) end)
+                        persistent_term_reads(fun() -> from_fun = send(Leaf, testSelf, []) end)
                     )
                 after
-                    beamtalk_test_class:stop_graceful(Leaf)
+                    beamtalk_test_class:stop(Leaf)
                 end
             end)
         end},
@@ -822,7 +799,7 @@ class_in_variable_test_() ->
                     ?assertEqual({from_fun, self()}, send(Leaf, testSelf, [])),
                     ?assertEqual({from_fun, self()}, send(Root, testSelf, []))
                 after
-                    beamtalk_test_class:stop_graceful(Leaf)
+                    beamtalk_test_class:stop(Leaf)
                 end
             end)
         end},
@@ -838,14 +815,14 @@ class_in_variable_test_() ->
                     ?assertEqual({from_fun, self()}, send(Leaf, testSelf, [])),
                     %% `BtRoot class removeSelector: #testSelf`.
                     Metaclass = beamtalk_class_object:new_meta(
-                        beamtalk_object_class_read:class_name_safe(Root)
+                        Root
                     ),
                     _ = beamtalk_class_refactor:classRemoveSelector(Metaclass, testSelf),
                     %% The compiled method is back, on the derived-flag route.
                     ?assertEqual(self(), send(Leaf, testSelf, [])),
                     ?assertEqual(self(), send(Root, testSelf, []))
                 after
-                    beamtalk_test_class:stop_graceful(Leaf)
+                    beamtalk_test_class:stop(Leaf)
                 end
             end)
         end},
@@ -876,10 +853,10 @@ class_in_variable_test_() ->
                         ?assertEqual(v2, send(Leaf, testSelf, [])),
                         ?assertEqual(v2, send(Root, testSelf, []))
                     after
-                        beamtalk_test_class:stop_graceful(Leaf)
+                        beamtalk_test_class:stop(Leaf)
                     end
                 after
-                    beamtalk_test_class:stop_graceful(Root)
+                    beamtalk_test_class:stop(Root)
                 end
             after
                 _ = code:purge(Module),

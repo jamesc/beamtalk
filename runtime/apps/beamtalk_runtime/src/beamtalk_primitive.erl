@@ -1140,7 +1140,7 @@ reflected_perform(Self, Module, Selector, Args) ->
         false -> Module:dispatch(Selector, Args, Self)
     end.
 
-%% A receiver dispatched by a hierarchy walk or by its class process: the arms it
+%% A receiver dispatched by a hierarchy walk or as a class: the arms it
 %% reaches belong to an inherited class (`Object`, `Class`, `Metaclass`), whose
 %% module does not know the receiver's own methods.
 -spec reflects_by_send(term()) -> boolean().
@@ -1552,7 +1552,7 @@ value_type_send(Self, Class, Module, Selector, Args) ->
                     erlang:apply(Module, Selector, [Self | Args]);
                 false ->
                     %% Module-less (builder-built) class — dispatch
-                    %% fun-backed instance methods stored in the class gen_server.
+                    %% fun-backed instance methods stored in the class's row.
                     %% These follow the value-type calling convention
                     %% `fun(Self, Arg1..ArgN) -> Result`, identical to the
                     %% compiled `Module:Selector(Self, Args)` form above, so
@@ -1794,17 +1794,12 @@ so there is no `.beam` to find and `code:ensure_loaded/1` would be a
 guaranteed `code_server` miss. Loaded modules never reach `code_server`
 either. Shared by dispatch, instantiation and method lookup (BT-4056).
 
-`Class` may be a thunk so hot-path callers that only hold a class pid pay for
-the class-name lookup only when the module is not loaded (see
-`beamtalk_object_class_read:class_name_or_undefined/1`, a non-raising ETS read).
 """.
--spec ensure_class_module_loaded(atom() | fun(() -> atom()), atom()) -> boolean().
+-spec ensure_class_module_loaded(atom(), atom()) -> boolean().
 ensure_class_module_loaded(Class, Module) ->
     case erlang:module_loaded(Module) of
         true ->
             true;
-        false when is_function(Class, 0) ->
-            ensure_class_module_loaded(Class(), Module);
         false when Module =:= Class ->
             false;
         false ->

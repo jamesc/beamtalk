@@ -428,7 +428,7 @@ impl CoreErlangGenerator {
     /// 4. Its ancestry is fully known (`has_cross_file_parent` fails closed —
     ///    a missing link could hide an `Exception` ancestor).
     /// 5. It has a compiled module (`is_module_less` fails closed — a live
-    ///    `ClassBuilder` class dispatches through funs in its class process,
+    ///    `ClassBuilder` class dispatches through funs in the class tables,
     ///    so a direct `Module:dispatch/3` would `undef`).
     /// 6. Its name is declared by only one package in scope (BT-4151). Two
     ///    packages' same-named classes are legal under qualified references
@@ -504,7 +504,7 @@ impl CoreErlangGenerator {
         }
         // BT-4200: one consistent source for the module-less gate. The live
         // class-module index (REPL: `build_class_module_index/0`, read from
-        // the running class processes) is fresher than `info.is_module_less`,
+        // the class table) is fresher than `info.is_module_less`,
         // which comes from compiler-server metadata that a `ClassBuilder`
         // re-registration over an existing compiled class never refreshes
         // (`update_class` finds no `__beamtalk_meta/0` to re-notify with).
@@ -1197,10 +1197,10 @@ impl CoreErlangGenerator {
     /// let R = <receiver> in
     /// case R of
     ///     <~{'$beamtalk_class' := 'Pt'}~> when 'true' ->
-    ///         case call 'erlang':'whereis'('beamtalk_class_Pt') of
-    ///             <'undefined'> when 'true' ->
+    ///         case call 'beamtalk_class_registry':'class_exists'('Pt') of
+    ///             <'false'> when 'true' ->
     ///                 call 'beamtalk_primitive':'class_of_object'(R)
-    ///             <Pid> when 'true' ->
+    ///             <_> when 'true' ->
     ///                 {'$beamtalk_class', 'Pt'}
     ///         end
     ///     <_> when 'true' -> call 'beamtalk_primitive':'class_of_object'(R)
@@ -1210,8 +1210,7 @@ impl CoreErlangGenerator {
     /// On a tag match this is the tuple `class_of_object_by_name/1` derives
     /// (`resolve_class_object/1`): `{'$beamtalk_class', Name}` (ADR 0158
     /// D2, ADR 0167 §2). The name is looked up live on every evaluation: a removed
-    /// class (`whereis` answers
-    /// `'undefined'`) and every guard miss take the dynamic call, so a lying
+    /// class and every guard miss take the dynamic call, so a lying
     /// annotation, a subclass instance or a future changes nothing.
     pub(in crate::core_erlang) fn generate_typed_class_of(
         &mut self,
@@ -1221,16 +1220,13 @@ impl CoreErlangGenerator {
         let mut seq = self.sequence_call(&[receiver], "Obj")?;
         let receiver_doc = seq.next();
         let receiver_var = self.fresh_temp_var("TClassRecv");
-        let pid_var = self.fresh_temp_var("TClassPid");
         let fallback_doc = Self::class_of_object_call_doc(leaf::var(receiver_var.clone()));
         let class_object_doc = docvec![
             "case ",
-            Self::registered_class_pid_doc(&target.class_name),
-            " of <'undefined'> when 'true' -> ",
+            Self::class_exists_doc(&target.class_name),
+            " of <'false'> when 'true' -> ",
             fallback_doc.clone(),
-            " <",
-            leaf::var(pid_var),
-            "> when 'true' -> ",
+            " <_> when 'true' -> ",
             Self::class_object_tuple_doc(&target.class_name),
             " end",
         ];

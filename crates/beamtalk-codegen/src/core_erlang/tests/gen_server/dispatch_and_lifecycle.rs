@@ -474,8 +474,7 @@ fn test_script_module_keyword_method_dispatch_destructures_args() {
     //   2. Matches Args as a list of named variables (Args destructuring)
     //   3. Falls back to 'bad_arity' on arg count mismatch
     //
-    // This exercises generate_legacy_method_clause with non-empty param_vars
-    // (line 329) and build_dispatch_clause's Args-case branch.
+    // This exercises `generate_block_method` with parameters.
     let src = "add := [:a :b | a + b]";
     let code = codegen(src);
 
@@ -519,43 +518,58 @@ fn test_method_table_with_script_methods_includes_arity() {
     );
 }
 
-// ── '__beamtalk_method_lines'/0 (BT-4817) ───────────────────────────────────
+// ── One function per method (BT-7056) ───────────────────────────────────────
 
+/// A stack frame names a method by its function, and its place by the line and
+/// file the function carries; `beamtalk_stack_frame` drops the prefix.
 #[test]
-fn test_method_lines_table_pins_renderer_contract() {
-    // The Erlang renderer (`beamtalk_stack_frame:lookup_method_line/2`) reads a
-    // tuple of `{StartLine, Selector}` sorted by line, from an exported
-    // function returning a literal. This pins the generator side of that
-    // contract; `beamtalk_stack_frame_tests` pins the reader.
+fn each_method_is_a_function_with_its_line() {
     let src = "Actor subclass: Ticker\n  state: n = 0\n\n  tick: by :: Integer =>\n    self.n := self.n + by\n\n  reset => self.n := 0\n";
-    let tokens = beamtalk_core::source_analysis::lex_with_eof(src);
-    let (module, _) = beamtalk_core::source_analysis::parse(tokens);
-    let code = generate_module(
-        &module,
-        CodegenOptions::new("bt@ticker")
-            .with_source(src)
-            .with_source_path_opt(Some("ticker.bt")),
-    )
-    .expect("codegen should succeed");
+    for (src, prefix) in [
+        (src.to_string(), "__method_"),
+        (format!("sealed {src}"), "__sealed_"),
+    ] {
+        let tokens = beamtalk_core::source_analysis::lex_with_eof(&src);
+        let (module, _) = beamtalk_core::source_analysis::parse(tokens);
+        let code = generate_module(
+            &module,
+            CodegenOptions::new("bt@ticker")
+                .with_source(&src)
+                .with_source_path_opt(Some("ticker.bt")),
+        )
+        .expect("codegen should succeed");
+        for (selector, arity, line) in [("tick:", 3, 4), ("reset", 2, 7)] {
+            let header = format!("\n'{prefix}{selector}'/{arity} = ");
+            assert_eq!(code.matches(&header).count(), 1, "Got:\n{code}");
+            let function = code.split(&header).nth(1).unwrap();
+            let function = function.split("\n\n").next().unwrap();
+            assert!(
+                function.ends_with(&format!("-| [{line}, {{'file', \"ticker.bt\"}}] )")),
+                "Got:\n{function}"
+            );
+        }
+        // Only a sealed class's methods are called from outside `dispatch/4`.
+        let exports = code.split("attributes").next().unwrap();
+        assert_eq!(
+            exports.contains("'__sealed_reset'/2"),
+            prefix == "__sealed_",
+            "Got:\n{exports}"
+        );
+        assert!(!exports.contains("__method_"), "Got:\n{exports}");
+    }
+}
 
-    assert!(
-        code.contains("'__beamtalk_method_lines'/0"),
-        "must be exported. Got:\n{code}"
-    );
-    let body = extract_core_fn(&code, "'__beamtalk_method_lines'/0 = fun")
-        .expect("should have __beamtalk_method_lines/0");
-    // One `{File, Rows}` entry: the file as the annotations' path (a binary
-    // literal, "ticker.bt"), then the rows sorted by line.
-    let flat = body.split_whitespace().collect::<Vec<_>>().join(" ");
-    assert!(
-        flat.starts_with("() -> [{#{") && flat.ends_with("}#, {{4, 'tick:'}, {7, 'reset'}}}]"),
-        "Got:\n{body}"
-    );
+/// A selector defined twice (`name := [...]` bindings of a script) is one
+/// function: the arm that matches first.
+#[test]
+fn a_selector_defined_twice_is_one_function() {
+    let code = codegen("go := [1].\ngo := [2].\n");
     assert_eq!(
-        flat.matches("#<").count(),
-        "ticker.bt".len(),
-        "Got:\n{body}"
+        code.matches("'__method_go'/2 = ").count(),
+        1,
+        "Got:\n{code}"
     );
+    assert_eq!(code.matches("<'go'> when").count(), 1, "Got:\n{code}");
 }
 
 // ── format_status / '__beamtalk_secrets' (BT-4567) ──────────────────────────

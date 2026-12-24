@@ -1158,15 +1158,11 @@ coerce_arg(Arg) when is_binary(Arg) ->
         _ -> Arg
     end;
 coerce_arg(Arg) when ?IS_CLASS_OBJECT(Arg); ?IS_METACLASS_OBJECT(Arg) ->
-    %% A class or metaclass object is handed to Erlang as its class process,
-    %% as it was when it was an actor-shaped record. With no class of that name the call
-    %% raises `class_not_found`, also after a rename (ADR 0167 §2). A class that is there but
-    %% whose process is down goes as the object.
-    {ClassName, _Module} = beamtalk_refactor_support:argument_class(Arg),
-    case beamtalk_class_registry:whereis_class(ClassName) of
-        undefined -> Arg;
-        ClassPid -> ClassPid
-    end;
+    %% A class or metaclass object is handed to Erlang as it is: a value that carries the name
+    %% (ADR 0167 §2). With no class of that name the call raises `class_not_found`, also after a
+    %% rename.
+    {_ClassName, _Module} = beamtalk_refactor_support:argument_class(Arg),
+    Arg;
 coerce_arg(#beamtalk_object{pid = Pid}) when is_pid(Pid) ->
     %% Auto-coerce Actor proxy objects to raw PIDs for Erlang FFI.
     %% This enables `Erlang erlang monitor: #process arg: actor` without badarg.

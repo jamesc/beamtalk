@@ -104,8 +104,7 @@ TestCase subclass: ClassBuilderClassMethodTest
     self assert: self.cls answer equals: 99
 
   // ADR 0153 §5 (BT-5161): a builder class method is a runtime fun, and runs
-  // in the caller's process like any other class method, not in the class
-  // process. A block passed into it runs there too.
+  // in the caller's process like any other class method. A block passed into it runs there too.
   testClassMethodRunsInTheCaller =>
     Object classBuilder name: #BT5161InCaller;
       superclass: Object;
@@ -117,12 +116,10 @@ TestCase subclass: ClassBuilderClassMethodTest
       register
     self.cls := Beamtalk classNamed: #BT5161InCaller
     here := (Erlang erlang) self
-    classPid := (Erlang beamtalk_class_registry) whereis_class: #BT5161InCaller
     self assert: self.cls whereAmI equals: here
     self assert: (self.cls run: [(Erlang erlang) self]) equals: here
     // `startLink:` is a constructor: its fun, and the block passed in, run in the
     // class's constructor owner (ADR 0167 §4).
     owner := self.cls startLink: [(Erlang erlang) self]
     self assert: (self.cls startLink: [(Erlang erlang) self]) equals: owner
-    self deny: owner =:= classPid
     self deny: owner =:= here

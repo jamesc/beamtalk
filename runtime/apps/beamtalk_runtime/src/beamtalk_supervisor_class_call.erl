@@ -6,8 +6,7 @@
 %%% **DDD Context:** Runtime Context
 
 -moduledoc """
-Calling a class method in the supervisor's init or a child start without a
-round trip to the class process, and the structured error for an actor child
+Calling a class method in the supervisor's init or a child start, and the structured error for an actor child
 that failed to start.
 
 Split out of `beamtalk_supervisor` (BT-5047); the entry points generated code and
@@ -44,8 +43,7 @@ make_init_class_self(ClassName, _Module) ->
     beamtalk_class_object:new(ClassName).
 
 -doc """
-Call a class method directly by invoking the module function, bypassing the
-class gen_server, with extra user-facing arguments. Tries the subclass module
+Call a class method directly by invoking the module function, with extra user-facing arguments. Tries the subclass module
 first, then walks the class hierarchy via ETS until the method is found in an
 ancestor's module.
 The compiled convention is `class_<sel>(ClassSelf, Args...)` returning the bare
@@ -77,12 +75,6 @@ call_inherited_class_method_direct(ClassName, FunName, ClassSelf, ExtraArgs, Dep
         not_found ->
             error({supervisor_init_method_not_found, FunName});
         {ok, SuperclassName} ->
-            %% Look up the ancestor module via ETS instead of gen_server:call.
-            %% If the ancestor is itself a Supervisor subclass currently being initialised,
-            %% its class gen_server is blocked inside startLink/1 waiting for OTP
-            %% supervisor:start_link to return.  A gen_server:call to it would deadlock.
-            %% beamtalk_class_metadata stores module names written during class init
-            %% and is safe to read from any process without coordination.
             case beamtalk_class_metadata:lookup_module(SuperclassName) of
                 not_found ->
                     %% Class not yet registered or module not yet recorded — skip upward.

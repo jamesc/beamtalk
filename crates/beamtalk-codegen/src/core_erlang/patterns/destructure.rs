@@ -408,7 +408,11 @@ impl CoreErlangGenerator {
                                     [
                                         super::map_pattern_key_doc(&pair.key),
                                         leaf::var(rhs_var.to_string()),
-                                        super::map_pattern_default_doc(pair),
+                                        // BT-7064: nothing may read the name, and
+                                        // erlc reports the default it then drops.
+                                        leaf::compiler_generated(super::map_pattern_default_doc(
+                                            pair,
+                                        )),
                                     ],
                                 )
                             } else {

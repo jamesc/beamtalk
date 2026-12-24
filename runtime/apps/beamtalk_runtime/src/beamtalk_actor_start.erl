@@ -347,8 +347,7 @@ detect the child's exit and restart it; removing it would silently break
 supervised named-actor restart (see `beamtalk_supervisor_tests:supervisor_restart_re_registers_name_test/0`).
 
 The risk this shares — a class method's `self spawnAs:` /
-`self spawnWith:as:` running inside the class gen_server and linking the
-new actor to it — is fixed at that specific call site instead: see
+`self spawnWith:as:` linking the new actor to the method's caller — is fixed at that specific call site instead: see
 `beamtalk_class_instantiation:do_class_self_named_spawn/6`, which unlinks
 immediately after a successful spawn *unless* it detects the
 `withClassMethod:`-supervisor context via

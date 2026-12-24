@@ -416,8 +416,7 @@ edit, where nothing else can change them, and the edit runs as `Fun(Payload)`.
 Every class and selector rename, and the revert of each, finds its rewrite
 sites so (BT-5798, BT-5824): a class that gains a reference while a rename
 waits in the queue is rewritten too, and an edit that lands while a revert
-waits is seen by its drift check. An edit of the caller's own class process is
-refused before `Fun` runs.
+waits is seen by its drift check.
 """.
 -spec edit_discovered_module_classes(
     fun(() -> {[binary() | atom()], P}), fun((P) -> T), fun((#beamtalk_error{}) -> T)
@@ -426,10 +425,7 @@ edit_discovered_module_classes(Discover, Fun, OnBusy) ->
     run_edit(
         [],
         fun() ->
-            {ClassNames, Payload} = Discover(),
-            ok = beamtalk_workspace_install_job:refuse_own_class(
-                lists:usort(lists:flatmap(fun module_class_keys/1, ClassNames))
-            ),
+            {_ClassNames, Payload} = Discover(),
             Fun(Payload)
         end,
         OnBusy

@@ -4,7 +4,7 @@
 // BT-2268 / ADR 0084 Phase 3: explicit ClassBuilder metadata setters bring a
 // programmatically built class to metadata parity with a file-defined one.
 // Each setter forwards a BuilderState key that `beamtalk_class_builder:register/1`
-// passes through to the class gen_server, where the same query surfaces that
+// passes through to the class's row, where the same query surfaces that
 // serve file-defined classes read it back:
 //
 //   * method / class-method display signatures + doc comments → `:help`
@@ -114,14 +114,7 @@ TestCase subclass: ClassBuilderMetadataParityTest
       isConstructible: false;
       register
     self.cls := Beamtalk classNamed: #BT2268NotConstructible
-    // `whereis_class/1` is spec'd `pid() | undefined` since a class may not be
-    // registered. It was registered just above, so prove that at runtime with
-    // a guard-and-return (BT-2825) rather than merely declaring it — fails
-    // loudly here instead of a confusing DNU below if that ever stops holding.
-    pid := (Erlang beamtalk_class_registry) whereis_class: #BT2268NotConstructible
-    (pid isKindOf: Pid)
-      ifFalse: [^self fail: "expected {#BT2268NotConstructible} to be a registered class"]
-    self deny: ((Erlang beamtalk_object_class) is_constructible: pid)
+    self deny: ((Erlang beamtalk_object_class) is_constructible: #BT2268NotConstructible)
 
   // AC3 (true): `isConstructible: true` is honoured — the explicit flag is
   // returned directly rather than lazily recomputed.
@@ -131,11 +124,7 @@ TestCase subclass: ClassBuilderMetadataParityTest
       isConstructible: true;
       register
     self.cls := Beamtalk classNamed: #BT2268Constructible
-    // See `whereis_class/1` note on the false-case test above.
-    pid := (Erlang beamtalk_class_registry) whereis_class: #BT2268Constructible
-    (pid isKindOf: Pid)
-      ifFalse: [^self fail: "expected {#BT2268Constructible} to be a registered class"]
-    self assert: ((Erlang beamtalk_object_class) is_constructible: pid)
+    self assert: ((Erlang beamtalk_object_class) is_constructible: #BT2268Constructible)
 
   // The `meta:` channel is settable; supplying a meta map does not break
   // registration and the class remains live and dispatchable.

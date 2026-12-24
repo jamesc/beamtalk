@@ -611,30 +611,15 @@ live_setup() ->
     ok.
 
 live_teardown(_) ->
-    %% Inverse of live_setup/0: stop the synthetic class gen_servers (their
-    %% terminate/2 leaves the pg group and clears the registry ETS tables) and
+    %% Inverse of live_setup/0: remove the synthetic classes and
     %% unload the synthetic module, so fixture state doesn't leak into later
     %% EUnit modules sharing this VM and make find_test_classes/0 + run_all/*
     %% order-dependent across the suite.
-    stop_synth_class(?SYNTH_CLASS),
-    stop_synth_class('BtTestRunnerSynthTest2'),
-    stop_synth_class('BtTestRunnerSynthTest3'),
+    beamtalk_test_class:stop(?SYNTH_CLASS),
+    beamtalk_test_class:stop('BtTestRunnerSynthTest2'),
+    beamtalk_test_class:stop('BtTestRunnerSynthTest3'),
     beamtalk_test_module:unload(?SYNTH_MODULE),
     ok.
-
-%% Stop a synthetic class gen_server if still registered. Its terminate/2
-%% removes the class from pg + the registry tables.
-stop_synth_class(Name) ->
-    case whereis(beamtalk_class_registry:registry_name(Name)) of
-        undefined ->
-            ok;
-        Pid ->
-            try
-                gen_server:stop(Pid)
-            catch
-                _:_ -> ok
-            end
-    end.
 
 %% Compile and load a tiny Erlang module that backs the synthetic TestCase.
 load_synth_module() ->
@@ -676,7 +661,7 @@ register_synth_class() ->
         },
         instance_variables => []
     },
-    case beamtalk_object_class:start_link(?SYNTH_CLASS, Info) of
+    case beamtalk_object_class:start(?SYNTH_CLASS, Info) of
         {ok, _Pid} -> ok;
         {error, {already_started, _Pid}} -> ok
     end.
@@ -697,7 +682,7 @@ register_extra_class(Name) ->
         },
         instance_variables => []
     },
-    case beamtalk_object_class:start_link(Name, Info) of
+    case beamtalk_object_class:start(Name, Info) of
         {ok, _Pid} -> ok;
         {error, {already_started, _Pid}} -> ok
     end.
@@ -845,8 +830,8 @@ inherited_setup() ->
     ok.
 
 inherited_teardown(_) ->
-    stop_synth_class(?INH_CONCRETE),
-    stop_synth_class(?INH_ABSTRACT),
+    beamtalk_test_class:stop(?INH_CONCRETE),
+    beamtalk_test_class:stop(?INH_ABSTRACT),
     beamtalk_test_module:unload(?INH_MODULE),
     ok.
 
@@ -859,7 +844,7 @@ start_inh_class(Name, Superclass, IsAbstract, Methods) ->
         instance_methods => Methods,
         instance_variables => []
     },
-    case beamtalk_object_class:start_link(Name, Info) of
+    case beamtalk_object_class:start(Name, Info) of
         {ok, _Pid} -> ok;
         {error, {already_started, _Pid}} -> ok
     end.
@@ -971,5 +956,5 @@ killed_runner_kills_workers() ->
         end
     after
         unregister(bt_test_runner_hang_probe),
-        stop_synth_class(Hang)
+        beamtalk_test_class:stop(Hang)
     end.

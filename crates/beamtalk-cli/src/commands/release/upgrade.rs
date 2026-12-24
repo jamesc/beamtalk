@@ -525,6 +525,10 @@ fn render_report(
                 f.severity.label()
             );
         }
+        out.push_str(
+            "    A running node refuses a module of another ABI: deploy this release by \
+             restarting the node.\n",
+        );
     }
 
     if !removed_findings.is_empty() {
@@ -713,6 +717,7 @@ mod tests {
         let report = render_report("orders", "1.3.0", "1.4.0", &prev, &new, None, None);
         assert!(report.text.contains("Module ABI changed"));
         assert!(report.text.contains("module_abi 1 → 2   warning"));
+        assert!(report.text.contains("restarting the node"));
         assert!(report.text.contains("0 errors, 1 warning."));
         assert!(!report.has_error);
     }

@@ -14,14 +14,11 @@ help:` / `Beamtalk help:selector:` reflection API) and `beamtalk_workspace`'s
 identical set of helpers for walking the superclass chain to resolve
 documentation — literally byte-identical apart from which lookup mechanism
 (direct `gen_server:call` vs the `beamtalk_runtime_api` facade) each used to
-reach the same class-registry/gen_server state.
+reach the same class-registry state.
 
 Every per-level read here is a message-free read of the state each class
 publishes to ETS (`beamtalk_object_class_read:instance_methods_safe/1`,
-`superclass_safe/1`, ...), never a `gen_server:call` into the class process
-(BT-3832): these run inside a class handler whenever user code calls
-`Beamtalk help:` from a class method, and a blocking call into another class
-process there deadlocks two busy classes until the 5s timeout.
+`superclass_safe/1`, ...).
 
 Both apps depend on `beamtalk_runtime` (see the `applications` list in each
 app's `.app.src`: `beamtalk_stdlib` depends on `beamtalk_runtime`, and
@@ -54,8 +51,6 @@ that is renamed during the walk is followed, and one that is removed ends it. Th
     metaclass_method_doc/1
 ]).
 
--type class_ref() :: beamtalk_object_class_read:class_ref().
-
 %%% ============================================================================
 %%% Public API
 %%% ============================================================================
@@ -68,7 +63,7 @@ If Selector is not found anywhere in the chain, or the walk exhausts
 `?MAX_HIERARCHY_DEPTH` (a hierarchy cycle), returns `Class`'s own name
 and — in the cycle case only — logs a `?LOG_WARNING`.
 """.
--spec find_defining_class(class_ref(), atom()) -> atom().
+-spec find_defining_class(atom(), atom()) -> atom().
 find_defining_class(Class, Selector) ->
     find_defining(
         Class,
@@ -83,7 +78,7 @@ a class-side method. Same walk as `find_defining_class/2` (shared
 `find_defining/4`) for the class side — probes the published local
 class-method selectors at each level instead of the instance method table.
 """.
--spec find_defining_class_method(class_ref(), atom()) -> atom().
+-spec find_defining_class_method(atom(), atom()) -> atom().
 find_defining_class_method(Class, Selector) ->
     find_defining(
         Class,
@@ -98,9 +93,8 @@ find_defining_class_method(Class, Selector) ->
 %% the cycle warning. A level that does not define it advances to its
 %% superclass, and the chain's end (no superclass, or an unregistered one)
 %% answers the last level reached. A cycle answers the receiver's own class.
--spec find_defining(class_ref(), atom(), atom(), fun((atom()) -> [atom()])) -> atom().
-find_defining(Class, Selector, Label, SelectorsFun) ->
-    ClassName = beamtalk_object_class_read:class_name_safe(Class),
+-spec find_defining(atom(), atom(), atom(), fun((atom()) -> [atom()])) -> atom().
+find_defining(ClassName, Selector, Label, SelectorsFun) ->
     Level = fun(Current) ->
         case lists:member(Selector, SelectorsFun(Current)) of
             true ->

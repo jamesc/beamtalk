@@ -9,18 +9,15 @@
 
 TestCase subclass: ConstructorProcessTest
 
-  // Suspends class processes that other tests may need, `AtomicCounter`'s for one.
-  class serial -> Boolean => true
+  // Evaluates `block`, which must not start a constructor owner for `className`: that
+  // process exists only once a constructor of the class ran in it.
+  withoutConstructorOwner: className :: Symbol do: block :: Block =>
+    block value
+    self assert: (Erlang beamtalk_constructor_owner owners: className) equals: #()
 
-  // Evaluates `block` while the class process of `className` answers nothing.
-  withoutClassProcess: className :: Symbol do: block :: Block =>
-    pid := (Erlang beamtalk_class_registry) whereis_class: className
-    (Erlang sys) suspend: pid
-    [block value] ensure: [(Erlang sys) resume: pid]
-
-  testProvenConstructorsDoNotNeedTheClassProcess =>
+  testProvenConstructorsRunInTheCaller =>
     self
-      withoutClassProcess: #ProvenConstructorProbe
+      withoutConstructorOwner: #ProvenConstructorProbe
       do: [
         cls := ProvenConstructorProbe
         self assert: (ProvenConstructorProbe new: #(1, 2)) equals: #(2, 1)
@@ -31,27 +28,27 @@ TestCase subclass: ConstructorProcessTest
         self assert: (cls perform: #startLink: withArguments: #(#(1, 2))) equals: #(2, 1)
       ]
 
-  testClassMethodsSentToTheMetaclassDoNotNeedTheClassProcess =>
+  testClassMethodsSentToTheMetaclassRunInTheCaller =>
     self
-      withoutClassProcess: #ProvenConstructorProbe
+      withoutConstructorOwner: #ProvenConstructorProbe
       do: [
         cls := ProvenConstructorProbe
         self assert: (cls class perform: #wrap: withArguments: #(#(1, 2))) equals: #(2, 1)
         self assert: cls class name equals: #'ProvenConstructorProbe class'
       ]
 
-  testForwardToALongSelectorDoesNotNeedTheClassProcess =>
+  testForwardToALongSelectorRunsInTheCaller =>
     self
-      withoutClassProcess: #LongForwardConstructorProbe
+      withoutConstructorOwner: #LongForwardConstructorProbe
       do: [
         cls := LongForwardConstructorProbe
         self assert: (LongForwardConstructorProbe new: #(1, 2)) equals: #(2, 1)
         self assert: (cls new: #(1, 2)) equals: #(2, 1)
       ]
 
-  testCounterCreationDoesNotNeedTheClassProcess =>
+  testCounterCreationRunsInTheCaller =>
     self
-      withoutClassProcess: #AtomicCounter
+      withoutConstructorOwner: #AtomicCounter
       do: [
         counter := AtomicCounter new: #constructorProcessTest
         [self assert: counter increment equals: 1] ensure: [counter delete]
@@ -60,15 +57,9 @@ TestCase subclass: ConstructorProcessTest
   testUnprovenConstructorsRunInTheConstructorOwner =>
     owner := UnprovenConstructorProbe new: #()
     self deny: owner =:= (Erlang erlang) self
-    classPid := (Erlang beamtalk_class_registry) whereis_class: #UnprovenConstructorProbe
-    self deny: owner =:= classPid
-    self
-      withoutClassProcess: #UnprovenConstructorProbe
-      do: [
-        cls := UnprovenConstructorProbe
-        self assert: (UnprovenConstructorProbe new: #()) equals: owner
-        self assert: (cls new: #()) equals: owner
-        self assert: (UnprovenConstructorProbe startLink: #()) equals: owner
-        self assert: (cls startLink: #()) equals: owner
-        self assert: (cls class perform: #new: withArguments: #(#())) equals: owner
-      ]
+    cls := UnprovenConstructorProbe
+    self assert: (UnprovenConstructorProbe new: #()) equals: owner
+    self assert: (cls new: #()) equals: owner
+    self assert: (UnprovenConstructorProbe startLink: #()) equals: owner
+    self assert: (cls startLink: #()) equals: owner
+    self assert: (cls class perform: #new: withArguments: #(#())) equals: owner

@@ -143,7 +143,7 @@ erlang:apply receives [ClassSelf, Arg1, Arg2] → function/4.
 -doc """
 Zero-argument class method that reports where its output would go.
 
-Returns the class gen_server's group leader *as seen from inside the
+Returns the group leader *as seen from inside the
 method body* together with the `beamtalk_entry_group_leader` key it was seeded
 with. `Console` writes resolve `standard_io` to the group leader, so the first
 element is exactly the sink a `Console printLine:` in this method would reach;

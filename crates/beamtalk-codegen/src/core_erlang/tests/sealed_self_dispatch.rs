@@ -175,11 +175,7 @@ fn cell_sealed_self_send_binds_arguments_before_taking_the_cell() {
         "  record: n => self.value := self.value + n\n\n",
         "  go => self record: self bump\n",
     ));
-    let go = code
-        .split("'__sealed_go'/2")
-        .nth(2)
-        .and_then(|rest| rest.split("'class_supervisionSpec'").next())
-        .expect("the sealed go function");
+    let go = super::actor_method_fn(&code, "go");
     let bind = go.find("_CellSealedArg").expect("the argument is bound");
     let take = go
         .find("call 'beamtalk_actor_state':'take'()")

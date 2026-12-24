@@ -9,7 +9,7 @@
 Shared dispatch module for protocol class objects (ADR 0068).
 
 When a protocol is registered via `beamtalk_protocol_registry:register_protocol/1`,
-a class process is created (sealed abstract subclass of Protocol) using this module
+a class is defined (sealed abstract subclass of Protocol) with this module
 for method dispatch. All protocol class objects share this single module.
 
 Protocol class objects respond to class-side messages:

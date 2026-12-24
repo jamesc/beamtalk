@@ -6,29 +6,15 @@
 %%% **DDD Context:** Runtime Context (test support)
 
 -moduledoc """
-Shared EUnit fixture: minimal mock class processes registered in the class
-registry, answering just the calls the REPL completion / chain-resolution
-code makes (BT-4900; extracted from `beamtalk_repl_server_tests`).
+Shared EUnit fixture: minimal classes that have just the facts the REPL completion and
+chain-resolution code reads (BT-4900; extracted from `beamtalk_repl_server_tests`).
 """.
 
--export([spawn/3, spawn_with_return_types/3, cleanup/2]).
+-export([define/3, define_with_return_types/3, cleanup/1]).
 
-%% Helper: spawn a mock class gen_server process and register it in the class registry.
-spawn(Name, ClassMethods, InstanceMethods) ->
-    RegName = beamtalk_class_registry:registry_name(Name),
-    Self = self(),
-    Pid = spawn(fun() ->
-        erlang:register(RegName, self()),
-        Self ! registered,
-        mock_class_loop()
-    end),
-    receive
-        registered -> ok
-    after 1000 ->
-        error({mock_class_register_timeout, Name})
-    end,
-    %% The class row is the only store readers consult (BT-6240): publish the
-    %% mock's selectors there, and record the pid so a reader holding it finds the row.
+-doc "Define `Name` with the selectors of these methods.".
+-spec define(atom(), map(), [atom()]) -> atom().
+define(Name, ClassMethods, InstanceMethods) ->
     ok = beamtalk_test_class_row:merge_identity(
         Name, ?MODULE, maps:keys(ClassMethods), none, undefined
     ),
@@ -38,47 +24,18 @@ spawn(Name, ClassMethods, InstanceMethods) ->
         method_return_types => #{},
         class_method_return_types => #{}
     }),
-    beamtalk_class_registry:record_class_pid(Pid, Name),
-    Pid.
+    Name.
 
-mock_class_loop() ->
-    receive
-        stop ->
-            ok;
-        _ ->
-            mock_class_loop()
-    end.
+-spec cleanup(atom()) -> ok.
+cleanup(Name) ->
+    beamtalk_test_class_row:delete(Name).
 
-cleanup(Name, Pid) ->
-    beamtalk_test_class_row:delete(Name),
-    beamtalk_class_registry:forget_class_pids(Pid, Name),
-    RegName = beamtalk_class_registry:registry_name(Name),
-    (try
-        erlang:unregister(RegName)
-    catch
-        _:_ -> ok
-    end),
-    Pid ! stop.
-
-%% Helper: spawn a mock class that supports return-type lookups for chain resolution.
-%% InstanceReturnTypes: #{selector() => atom()} — instance-side return types
-%% ClassReturnTypes:    #{selector() => atom()} — class-side return types
-spawn_with_return_types(Name, InstanceReturnTypes, ClassReturnTypes) ->
-    RegName = beamtalk_class_registry:registry_name(Name),
-    Self = self(),
-    Pid = spawn(fun() ->
-        erlang:register(RegName, self()),
-        Self ! registered,
-        mock_class_with_return_types_loop()
-    end),
-    receive
-        registered -> ok
-    after 1000 ->
-        error({mock_class_register_timeout, Name})
-    end,
-    %% BT-3826: return types are read from the class's published metadata row
-    %% (never by messaging the class process), so publish the mock's.
-    %% A test may have pre-seeded the row's superclass edge; keep it.
+-doc """
+Define `Name` for return-type lookups: each argument maps a selector to its return type. A
+superclass that the test gave the row before is kept.
+""".
+-spec define_with_return_types(atom(), #{atom() => atom()}, #{atom() => atom()}) -> atom().
+define_with_return_types(Name, InstanceReturnTypes, ClassReturnTypes) ->
     Super =
         case beamtalk_class_metadata:lookup_superclass(Name) of
             {ok, S} -> S;
@@ -91,13 +48,4 @@ spawn_with_return_types(Name, InstanceReturnTypes, ClassReturnTypes) ->
         method_return_types => InstanceReturnTypes,
         class_method_return_types => ClassReturnTypes
     }),
-    beamtalk_class_registry:record_class_pid(Pid, Name),
-    Pid.
-
-mock_class_with_return_types_loop() ->
-    receive
-        stop ->
-            ok;
-        _ ->
-            mock_class_with_return_types_loop()
-    end.
+    Name.

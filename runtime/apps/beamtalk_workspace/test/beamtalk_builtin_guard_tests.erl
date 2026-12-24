@@ -93,11 +93,9 @@ builtin_list(Builtin) ->
 
 %% `Refused` asserts for one name that the operation is refused.
 refused_by(Builtin, Refused) ->
-    Kept = [{Name, beamtalk_class_registry:whereis_class(Name)} || Name <- Builtin],
+    Kept = [beamtalk_class_metadata:snapshot(Name) || Name <- Builtin],
     [Refused(Name) || Name <- Builtin],
-    ?assertEqual(
-        Kept, [{Name, beamtalk_class_registry:whereis_class(Name)} || Name <- Builtin]
-    ).
+    ?assertEqual(Kept, [beamtalk_class_metadata:snapshot(Name) || Name <- Builtin]).
 
 answers_refusal(Operation) ->
     fun(Name) -> assert_refusal(Operation(Name), "stdlib") end.
@@ -166,7 +164,7 @@ remove_unregistered_protocol() ->
     #{module := Module} = beamtalk_protocol_registry:protocol_info('Bt6993Left'),
     ok = beamtalk_protocol_registry:unregister_protocol(Module),
     ?assertEqual({ok, nil}, eval("Bt6993Left removeFromSystem")),
-    ?assertEqual(undefined, beamtalk_class_registry:whereis_class('Bt6993Left')),
+    ?assertNot(beamtalk_class_registry:class_exists('Bt6993Left')),
     ?assert(erlang:module_loaded(beamtalk_protocol_object)),
     ?assertMatch({ok, [_ | _]}, eval("Printable requiredMethods")).
 

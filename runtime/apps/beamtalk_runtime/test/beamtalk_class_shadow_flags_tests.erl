@@ -155,9 +155,12 @@ shadow_flag_test_() ->
                 }),
                 ok = beamtalk_test_class_row:set_runtime_class_methods(Name, [foo]),
                 ?assertNot(direct(Tag, Name, foo)),
-                %% A full-row overwrite resets the gate, so it must reset the flag.
+                %% A full-row overwrite drops the fun, so it must reset the flag.
                 ok = beamtalk_test_class_row:insert(Name, undefined, [], 'Object', false),
                 ?assert(direct(Tag, Name, foo)),
+                ok = beamtalk_class_metadata:put_class_method_fun(Name, foo, #{
+                    block => fun(_, CV) -> CV end, arity => 2
+                }),
                 ok = beamtalk_test_class_row:set_runtime_class_methods(Name, [foo]),
                 ?assertNot(direct(Tag, Name, foo)),
                 ok = beamtalk_test_class_row:delete(Name),
@@ -185,7 +188,7 @@ shadow_flag_test_() ->
 -define(STATIC_META, #{process_bound_class_selectors => [new, spawn]}).
 
 %% A watched class (the registrar has the class monitor watch its process).
-%% A compiled class's module is loaded before its class process exists (it
+%% A compiled class's module is loaded before its class exists (it
 %% registers from `on_load`); load the helper the same way, since
 %% `function_exported/3` is false for a module not loaded yet.
 start_static_class(Name, Superclass) ->
@@ -198,7 +201,7 @@ start_static_class(Name, Superclass) ->
     }).
 
 stop_static_class(Name) ->
-    beamtalk_test_class:stop_graceful(Name).
+    beamtalk_test_class:stop(Name).
 
 %% A class whose class methods (`testSelf`) live in `Module`.
 start_class_on(Name, Superclass, Module) ->
@@ -574,7 +577,7 @@ static_call_target_test_() ->
                 ?assertNot(key_value(Key))
             end)
         end},
-        {"declines when the class process is gone", fun() ->
+        {"declines when the class is gone", fun() ->
             Class = start_static_class('Bt4316Dead', none),
             stop_static_class(Class),
             ?assertNot(target('Bt4316Dead', static_key('Bt4316Dead', class_testSelf), testSelf)),
@@ -964,44 +967,21 @@ static_call_target_test_() ->
                 stop_static_class(RootName)
             end
         end},
-        {"the class monitor's 'DOWN' erases the class's static call keys", fun() ->
+        {"a removal erases the class's static call keys", fun() ->
             Class = start_static_class('Bt4316Down', none),
             _ = warm('Bt4316Down'),
             stop_static_class(Class),
-            beamtalk_test_wait:until(fun() -> key_gone('Bt4316Down') end, 500)
+            ?assert(key_gone('Bt4316Down'))
         end},
-        {"a (re)starting class monitor erases every class's static call keys", fun() ->
-            %% A class killed while no monitor ran sent no 'DOWN', so only the
-            %% fresh monitor's init/1 can erase its dead-pid keys.
-            with_static_class('Bt4316MonitorInit', fun(_Class) ->
-                _ = warm('Bt4316MonitorInit'),
-                {ok, _State} = beamtalk_class_monitor:init([]),
-                ?assert(key_gone('Bt4316MonitorInit')),
-                %% The next send re-installs from the live class.
-                _ = warm('Bt4316MonitorInit')
+        {"a starting registrar erases every class's static call keys", fun() ->
+            %% One killed between a class's row and its keys left them behind.
+            with_static_class('Bt4316RegistrarInit', fun(_Class) ->
+                _ = warm('Bt4316RegistrarInit'),
+                {ok, _State} = beamtalk_class_registrar:init([]),
+                ?assert(key_gone('Bt4316RegistrarInit')),
+                %% The next send re-installs from the class.
+                _ = warm('Bt4316RegistrarInit')
             end)
-        end},
-        {"restart_class/1 erases a dead class's keys even when no 'DOWN' was seen", fun() ->
-            %% A missed 'DOWN' (no monitor watching when the class died) must
-            %% not let a restart keep serving the dead pid as ClassSelf: the
-            %% restart recreates the row via insert/5, which invalidates.
-            Name = 'Bt4316Restart',
-            _ = start_static_class(Name, none),
-            Pid = beamtalk_class_registry:whereis_class(Name),
-            OldRef = warm(Name),
-            ok = beamtalk_class_monitor:unwatch(Name),
-            MRef = erlang:monitor(process, Pid),
-            exit(Pid, kill),
-            ?awaitMessage({'DOWN', MRef, process, Pid, _}),
-            ?assertEqual(OldRef, key_value(static_key(Name, class_testSelf))),
-            {ok, _} = beamtalk_class_registry:restart_class(Name),
-            %% (Rebuilt from the helper module's meta, the restarted class has
-            %% no class-method table, so this test checks only the erase.)
-            try
-                ?assert(key_gone(Name))
-            after
-                stop_static_class(Name)
-            end
         end},
         {"an install racing a shadow raise never survives it", fun() ->
             Name = 'Bt4316Race',

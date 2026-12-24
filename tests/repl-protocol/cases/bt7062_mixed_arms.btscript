@@ -1,0 +1,68 @@
+// Copyright 2026 James Casey
+// SPDX-License-Identifier: Apache-2.0
+
+// BT-7062: at the prompt, one literal block that assigns a binding next to a
+// block that is not a literal, in the sends that take two blocks. The binding
+// keeps the assignment, and the block value runs like in an ordinary send.
+
+x := 0
+// => 0
+
+b := [3]
+// => _
+
+one := [:v | v]
+// => _
+
+true ifTrue: [x := 1] ifFalse: b
+// => 1
+
+x
+// => 1
+
+false ifTrue: [x := 2] ifFalse: b
+// => 3
+
+x
+// => 1
+
+true ifFalse: b ifTrue: [x := 2]. x
+// => 2
+
+nil ifNil: [x := 3] ifNotNil: one. x
+// => 3
+
+5 ifNil: [x := 4] ifNotNil: one
+// => 5
+
+5 ifNotNil: [:v | x := v] ifNil: b. x
+// => 5
+
+#(1, 2, 3) do: [:e | x := x + e] separatedBy: b. x
+// => 11
+
+#(1, 2, 3) do: one separatedBy: [x := x + 1]. x
+// => 13
+
+// Any expression in the place of the block value.
+true ifTrue: [x := 20] ifFalse: (one value: b)
+// => 20
+
+false ifTrue: [x := 21] ifFalse: (one value: b)
+// => 3
+
+x
+// => 20
+
+r := true ifTrue: [x := 22] ifFalse: b
+// => 22
+
+x
+// => 22
+
+// What is no block raises what the ordinary send raises.
+false ifTrue: [x := 23] ifFalse: 3
+// => ERROR: Argument 2 of 'ifTrue:ifFalse:' on False expects Block, got Integer
+
+x
+// => 22

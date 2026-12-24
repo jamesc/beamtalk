@@ -109,36 +109,6 @@ live_registry_test_() ->
             {"classNamed unknown metaclass tag returns nil", fun() ->
                 ?assertEqual(nil, beamtalk_interface:classNamed('ZzzNope class'))
             end},
-            %% BT-6289 / BT-6299 (step 0 and step R4 of the SystemNavigation
-            %% wrappers design): a class still inside `init/1` holds its
-            %% registered name but has no reverse-index row yet. `SystemNavigation
-            %% classesNamed:` is a loop over `Beamtalk classNamed:`, so it answers
-            %% what `classNamed/1` answers for such a class: nil, after the call to
-            %% the class process times out (owner-approved; it used to be skipped
-            %% at once).
-            %% The wait is the 5 s `gen_server:call` default in `await_name/1`, the
-            %% same wait every `classNamed:` caller has; the raise covers it.
-            {"classNamed answers nil for a class still inside init/1 (BT-6289 pin)",
-                {timeout, 15, fun() ->
-                    Name = 'BT6289MidInitProbe',
-                    RegName = beamtalk_class_registry:registry_name(Name),
-                    Holder = spawn(fun() ->
-                        receive
-                            stop -> ok
-                        end
-                    end),
-                    true = register(RegName, Holder),
-                    try
-                        ?assertEqual(Holder, beamtalk_class_registry:whereis_class(Name)),
-                        ?assertEqual(not_found, beamtalk_class_registry:class_name_for_pid(Holder)),
-                        ?assertEqual(nil, beamtalk_interface:classNamed(Name))
-                    after
-                        Holder ! stop,
-                        ok = beamtalk_test_wait:until(fun() ->
-                            beamtalk_class_registry:whereis_class(Name) =:= undefined
-                        end)
-                    end
-                end}},
             {"classNamed integer arg raises type_error", fun() ->
                 ?assertBtError(type_error, beamtalk_interface:classNamed(42))
             end},

@@ -536,16 +536,15 @@ A Queue, Interval, Set and Bag are walked natively, in the order of their
 `do:`. The rest of this comment is about the general path, `Self do:`.
 
 The accumulator is the *caller's mailbox*, not its process dictionary.
-A `Collection` subclass may implement `do:` by delegating to a class-side method,
-and class-method dispatch runs the callee in the class gen_server process
-(`beamtalk_class_dispatch:class_send/3`). The iteration block is a plain fun, so
-it is copied across that boundary and invoked there — a `put/2` inside it would
-land in the *class* process's dictionary, and this function would read back its
-own untouched accumulator and answer `#()`. Posting each element back to the
-process that started the iteration is boundary-agnostic: it works whether the
-block runs here, in a class process, or in an actor.
+A `Collection` subclass may implement `do:` by delegating to another process: an
+actor, or a constructor that runs in its class's constructor owner. The iteration
+block is a plain fun, so it is copied across that boundary and invoked there — a
+`put/2` inside it would land in *that* process's dictionary, and this function
+would read back its own untouched accumulator and answer `#()`. Posting each
+element back to the process that started the iteration works wherever the block
+runs.
 
-Ordering is preserved by BEAM's pairwise signal-ordering guarantee: the class
+Ordering is preserved by BEAM's pairwise signal-ordering guarantee: the other
 process posts every element and then sends its `gen_server:call` reply over the
 same sender/receiver pair, so all the elements are already queued ahead of the
 reply that releases us.

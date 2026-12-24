@@ -26,7 +26,7 @@ reconcile step alone. That is intentional (ADR 0123 § Runtime contract) —
 this module works standalone, ahead of the language surface that will
 populate those keys.
 
-**Migrations run in the calling process**, not the class's gen_server:
+**Migrations run in the calling process**:
 `invoke_hook/3` resolves the class's registered class object and calls
 `beamtalk_object_class:local_call/3`, proven safe mid-reload by BT-3535's
 napkin spike. A raised exception, a `does_not_understand` (stale/mismatched migrations table), or a

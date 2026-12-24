@@ -496,9 +496,8 @@ pinned_class_modules_are_live_class_modules() ->
     ?assertNotEqual([], Rows),
     lists:foreach(
         fun({Class, Target}) ->
-            Pid = beamtalk_class_registry:whereis_class(Class),
-            ?assert(is_pid(Pid), Class),
-            ?assertEqual(Target, beamtalk_object_class:module_name_safe(Pid), Class)
+            ?assert(beamtalk_class_registry:class_exists(Class), Class),
+            ?assertEqual(Target, beamtalk_object_class:module_name_safe(Class), Class)
         end,
         Rows
     ).

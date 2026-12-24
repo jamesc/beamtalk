@@ -5,17 +5,11 @@
 -module(beamtalk_class_object_read_tests).
 
 -moduledoc """
-What a class object answers once the process it holds is gone (BT-6432).
+What a class object answers once its class is gone, redefined or renamed (BT-6432).
 
-A class object stands for its class name, not for one process. `classMethods/1`,
-`classLocalMethods/1` and `classIncludesSelector/2` resolve the name with
-`beamtalk_class_registry:ensure_class/1` and answer for whichever class holds the
-name now (`class_not_found` when none does, BT-6466). They never exit `noproc`, whether the
-process crashed or was removed on purpose, and whether or not the monitor has purged
-the pid's reverse-index entry yet.
-
-Each state is made deterministic by waiting until the dead pid is out of the reverse
-index, the state that used to exit `noproc`.
+A class object stands for its class name. `classMethods/1`, `classLocalMethods/1` and
+`classIncludesSelector/2` answer for whichever class holds the name now (`class_not_found`
+when none does, BT-6466).
 """.
 
 -include("beamtalk.hrl").
@@ -29,21 +23,16 @@ index, the state that used to exit `noproc`.
 
 class_object_read_test_() ->
     {setup, fun setup/0, fun teardown/1, [
-        {"crashed and removed raises class_not_found", fun crashed_and_removed/0},
-        {"crashed and redefined answers the new class", fun crashed_and_redefined/0},
-        {"deliberately removed raises class_not_found", fun deliberately_removed/0},
+        {"removed raises class_not_found", fun removed/0},
         {"removed and redefined answers the new class", fun removed_and_redefined/0},
         {"a removed ancestor ends the walk", fun ancestor_removed/0},
         {"a live class answers its own selectors", fun live/0},
-        {"a row is answered while ensure_class cannot reach the class", fun unregistered_alive/0},
-        {"compiled_includes_selector survives a crash", fun compiled_includes_after_crash/0},
-        {"classAllSuperclasses survives a crash", fun supers_after_crash/0},
-        {"classAllSubclasses survives a crash", fun subs_after_crash/0},
+        {"compiled_includes_selector after a removal", fun compiled_includes_after_removal/0},
+        {"classAllSuperclasses after a removal", fun supers_after_removal/0},
+        {"classAllSubclasses after a removal", fun subs_after_removal/0},
         {"name and superclass read by name", fun name_and_superclass/0},
         {"a metaclass object answers by name too", fun metaclass_removed/0},
-        {"edits on a crashed-and-removed class raise class_not_found",
-            fun edit_crashed_and_removed/0},
-        {"edits on a deliberately removed class raise class_not_found", fun edit_removed/0},
+        {"edits on a removed class raise class_not_found", fun edit_removed/0},
         {"edits on a removed-and-redefined class act on the new class", fun edit_redefined/0},
         {"a held object follows a rename: reads", fun renamed_reads/0},
         {"a held object follows a rename: edits", fun renamed_edits/0},
@@ -52,25 +41,18 @@ class_object_read_test_() ->
         {"a class removed after the rename is gone", fun renamed_then_removed/0},
         {"a rename back lands on the held name", fun renamed_back/0},
         {"a metaclass object follows a rename", fun renamed_metaclass/0},
-        {"the rename record resolves across processes", fun rename_record_across_processes/0},
+        {"the rename record resolves to a class defined on its own", fun rename_record_by_hand/0},
         {"a removed rename target is not resurrected by a later class",
             fun renamed_removed_reused/0},
-        {"a chain survives the removal of its middle", fun renamed_chain_middle_removed/0},
-        {"a late teardown keeps the records to a live holder",
-            fun late_teardown_keeps_live_holder/0}
+        {"a chain survives the removal of its middle", fun renamed_chain_middle_removed/0}
     ]}.
 
 setup() ->
     beamtalk_test_boot:registry(),
-    Sup = beamtalk_test_boot:ensure_server(beamtalk_class_sup),
-    Mon = beamtalk_test_boot:ensure_server(beamtalk_class_monitor),
-    #{sup => Sup, mon => Mon}.
-
-teardown(#{sup := Sup, mon := Mon}) ->
-    clear(),
-    beamtalk_test_boot:stop_server(Mon),
-    beamtalk_test_boot:stop_server(Sup),
     ok.
+
+teardown(_) ->
+    clear().
 
 live() ->
     Obj = fresh([alpha, beta]),
@@ -80,20 +62,7 @@ live() ->
     ?assertNot(beamtalk_behaviour_intrinsics:classIncludesSelector(Obj, gamma)),
     clear().
 
-crashed_and_removed() ->
-    Obj = fresh([alpha, beta]),
-    crash_until_gone(Obj),
-    assert_empty(Obj),
-    clear().
-
-crashed_and_redefined() ->
-    Obj = fresh([alpha, beta]),
-    crash_until_gone(Obj),
-    define([gamma]),
-    assert_selectors(Obj, [gamma]),
-    clear().
-
-deliberately_removed() ->
+removed() ->
     Obj = fresh([alpha, beta]),
     remove(),
     assert_empty(Obj),
@@ -129,31 +98,10 @@ ancestor_removed() ->
     ?assertEqual([beta], lists:usort(beamtalk_behaviour_intrinsics:classMethods(Obj))),
     clear().
 
-%% BT-6468: `ensure_class/1` answers `undefined` for a live class that holds no registered
-%% name (a rename or reload in flight, `unregistered_alive`), yet its row is there: the
-%% read answers the row, not `[]` / `false`.
-unregistered_alive() ->
-    Obj = fresh([alpha, beta]),
-    Pid = beamtalk_class_registry:whereis_class(?NAME),
-    RegName = beamtalk_class_registry:registry_name(?NAME),
-    true = erlang:unregister(RegName),
-    try
-        ?assertEqual(undefined, beamtalk_class_registry:ensure_class(?NAME)),
-        assert_selectors_alpha_beta(Obj)
-    after
-        true = erlang:register(RegName, Pid)
-    end,
-    clear().
-
-assert_selectors_alpha_beta(Obj) ->
-    ?assertEqual([alpha, beta], lists:usort(beamtalk_behaviour_intrinsics:classLocalMethods(Obj))),
-    ?assert(beamtalk_behaviour_intrinsics:classIncludesSelector(Obj, alpha)),
-    ?assert(beamtalk_behaviour_intrinsics:compiled_includes_selector(Obj, alpha)).
-
-compiled_includes_after_crash() ->
+compiled_includes_after_removal() ->
     Obj = fresh([alpha]),
     ?assert(beamtalk_behaviour_intrinsics:compiled_includes_selector(Obj, alpha)),
-    crash_until_gone(Obj),
+    remove(),
     ?assertNot(beamtalk_behaviour_intrinsics:compiled_includes_selector(Obj, alpha)),
     define([alpha]),
     ?assert(beamtalk_behaviour_intrinsics:compiled_includes_selector(Obj, alpha)),
@@ -162,7 +110,7 @@ compiled_includes_after_crash() ->
     ?assertNot(beamtalk_behaviour_intrinsics:compiled_includes_selector(Meta, alpha)),
     clear().
 
-supers_after_crash() ->
+supers_after_removal() ->
     clear(),
     ok = define(?PARENT, none, [alpha]),
     ok = define(?NAME, ?PARENT, [beta]),
@@ -170,7 +118,7 @@ supers_after_crash() ->
     Meta = beamtalk_class_object:to_meta(Obj),
     Names = fun(L) -> [beamtalk_class_object:name(O) || O <- L] end,
     ?assertMatch([?PARENT | _], Names(beamtalk_behaviour_intrinsics:classAllSuperclasses(Obj))),
-    crash_until_gone(Obj),
+    remove(),
     ?assertEqual([], Names(beamtalk_behaviour_intrinsics:classAllSuperclasses(Obj))),
     %% The metaclass chain is grounded in the `Class` tower when that is loaded, so it
     %% need not be empty: the parallel metaclass part of a gone chain is empty, so every
@@ -182,7 +130,7 @@ supers_after_crash() ->
     ?assertMatch([?PARENT | _], Names(beamtalk_behaviour_intrinsics:classAllSuperclasses(Obj))),
     clear().
 
-subs_after_crash() ->
+subs_after_removal() ->
     clear(),
     ok = define(?PARENT, none, [alpha]),
     ok = define(?NAME, ?PARENT, [beta]),
@@ -190,20 +138,11 @@ subs_after_crash() ->
     Child = beamtalk_class_object:new(?NAME),
     Names = fun(L) -> [beamtalk_class_object:name(O) || O <- L] end,
     ?assertEqual([?NAME], Names(beamtalk_behaviour_intrinsics:classAllSubclasses(Parent))),
-    crash_until_gone(Child),
+    remove(),
     %% A held object of a class that is gone reads its (empty) subclass set.
     ?assertEqual([], Names(beamtalk_behaviour_intrinsics:classAllSubclasses(Child))),
     ?assertEqual([], Names(beamtalk_behaviour_intrinsics:classSubclasses(Child))),
     ?assertEqual([], Names(beamtalk_behaviour_intrinsics:classAllSubclasses(Parent))),
-    clear().
-
-%% BT-6443: `removeSelector:` and `renameSelector:to:` are edits. With no class holding the
-%% name they raise a structured `class_not_found` naming it, not `noproc`.
-edit_crashed_and_removed() ->
-    Obj = fresh([alpha]),
-    crash_until_gone(Obj),
-    assert_edits_raise_class_not_found(Obj),
-    assert_edits_raise_class_not_found(beamtalk_class_object:to_meta(Obj)),
     clear().
 
 edit_removed() ->
@@ -243,7 +182,7 @@ assert_edits_raise_class_not_found(Obj) ->
     ),
     %% BT-6468: the ifAbsent: variants, compile:source: / tryCompile:source: and
     %% renameTo: also resolve the name, so a gone class is `class_not_found`, not
-    %% `noproc` and not the absent block.
+    %% the absent block.
     Absent = fun() -> absent_block_ran end,
     ?assertBtError(
         class_not_found,
@@ -389,15 +328,6 @@ renamed_chain_middle_removed() ->
     ?assertEqual(?RENAMED2, beamtalk_behaviour_intrinsics:className(Obj)),
     clear().
 
-%% A caller-side teardown of a dead class can run after another class took the name: the
-%% records that lead to the live holder stay.
-late_teardown_keeps_live_holder() ->
-    Obj = fresh([alpha]),
-    rename(?NAME, ?RENAMED),
-    ok = beamtalk_class_registry:forget_dead_incarnations(?RENAMED),
-    ?assertEqual(?RENAMED, beamtalk_behaviour_intrinsics:className(Obj)),
-    clear().
-
 renamed_back() ->
     Obj = fresh([alpha]),
     rename(?NAME, ?RENAMED),
@@ -417,10 +347,9 @@ renamed_metaclass() ->
     ),
     clear().
 
-%% `renameTo:` of an ordinary class installs the class under the new name with a new process
-%% and stops the old one. This covers the resolution over such a pair, with the record written
-%% by hand; the write in `install_class_rename/3` is covered by the workspace rename tests.
-rename_record_across_processes() ->
+%% The resolution alone, over two classes and a record written by hand; the write in
+%% `install_class_rename/3` is covered by the workspace rename tests.
+rename_record_by_hand() ->
     Obj = fresh([alpha]),
     ok = define(?RENAMED, none, [alpha]),
     remove(),
@@ -451,7 +380,6 @@ assert_selectors(Obj, Sels) ->
     [?assert(beamtalk_behaviour_intrinsics:classIncludesSelector(Obj, S)) || S <- Sels],
     ?assertNot(beamtalk_behaviour_intrinsics:classIncludesSelector(Obj, alpha)).
 
-%% A class with no backing module, so the monitor removes it when it crashes (BT-4646).
 define(Sels) ->
     define(?NAME, none, Sels).
 
@@ -469,41 +397,11 @@ fresh(Sels) ->
     ok = define(Sels),
     beamtalk_class_object:new(?NAME).
 
-%% Kill the class process, then wait until the monitor has removed the class and the
-%% dead pid is out of the reverse index: the state that exited `noproc`.
-crash_until_gone(Obj) ->
-    Pid = beamtalk_class_registry:whereis_class(beamtalk_class_object:name(Obj)),
-    ok = beamtalk_test_proc:kill_and_wait(Pid),
-    beamtalk_test_wait:until(fun() ->
-        beamtalk_class_registry:whereis_class(?NAME) =:= undefined andalso
-            beamtalk_class_registry:class_name_for_pid(Pid) =:= not_found andalso
-            beamtalk_class_metadata:lookup_owner(?NAME) =:= not_found
-    end).
-
 remove() ->
     remove(?NAME).
 
 remove(Name) ->
-    ok = beamtalk_class_removal:mark(Name),
-    try
-        ok = beamtalk_class_monitor:unwatch(Name),
-        case beamtalk_class_registry:whereis_class(Name) of
-            Pid when is_pid(Pid) -> beamtalk_behaviour_intrinsics:stop_class_gen_server(Name, Pid);
-            undefined -> ok
-        end
-    after
-        beamtalk_class_removal:unmark(Name)
-    end.
+    ok = beamtalk_class_registrar:remove(Name).
 
 clear() ->
-    [
-        begin
-            case beamtalk_class_registry:whereis_class(Name) of
-                Pid when is_pid(Pid) -> remove(Name);
-                undefined -> ok
-            end,
-            beamtalk_class_restart_limit:forget(Name)
-        end
-     || Name <- [?NAME, ?PARENT, ?RENAMED, ?RENAMED2]
-    ],
-    ok.
+    lists:foreach(fun beamtalk_test_class:stop/1, [?NAME, ?PARENT, ?RENAMED, ?RENAMED2]).

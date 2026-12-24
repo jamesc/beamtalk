@@ -526,9 +526,7 @@ linked_load(Dirs, Link, U) ->
                     {ok, _} = beamtalk_repl_loader_reload:reload_class_file(
                         filename:join([Dir || Dir =/= ""] ++ [File])
                     ),
-                    beamtalk_object_class:module_name_safe(
-                        beamtalk_class_registry:whereis_class(list_to_existing_atom(Class))
-                    )
+                    beamtalk_object_class:module_name_safe(list_to_existing_atom(Class))
                 end
              || Dir <- Dirs
             ]
@@ -554,7 +552,7 @@ linked_case(Label, Dir, Link, U) ->
         ok = file:set_cwd(Cwd)
     end,
     Module = beamtalk_object_class:module_name_safe(
-        beamtalk_class_registry:whereis_class(list_to_existing_atom(Class))
+        list_to_existing_atom(Class)
     ),
     save(compile_source, Class, instance, "one", "2"),
     save(compile_source, Class, class, "two", "3"),
@@ -861,12 +859,12 @@ reload(Path) ->
 
 %% The class's own methods on each side with the answers of the unary ones.
 methods(Class) ->
-    Pid = beamtalk_runtime_api:whereis_class(list_to_atom(Class)),
+    ClassName = list_to_atom(Class),
     #{
         instance => answers(
-            Class ++ " new ", beamtalk_runtime_api:local_instance_methods(Pid)
+            Class ++ " new ", beamtalk_runtime_api:local_instance_methods(ClassName)
         ),
-        class => answers(Class ++ " ", beamtalk_runtime_api:local_class_methods(Pid))
+        class => answers(Class ++ " ", beamtalk_runtime_api:local_class_methods(ClassName))
     }.
 
 answers(Receiver, Selectors) ->

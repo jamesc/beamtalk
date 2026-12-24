@@ -26,7 +26,7 @@ The scope runs as a `temporary` child of kernel's `kernel_safe_sup`, the
 supervisor kernel keeps for children that must not take the node down.
 That owner outlives every caller and every start and stop of the
 `beamtalk_runtime` application, so the scope never dies with the process that
-first needed it (a class gen_server, a REPL shell, a test fixture), and it is
+first needed it (a REPL shell, a test fixture), and it is
 the same owner whether or not the application is running. As a `temporary`
 child it is never restarted by the supervisor, so a scope that keeps crashing
 cannot exhaust `kernel_safe_sup`'s restart intensity; the next

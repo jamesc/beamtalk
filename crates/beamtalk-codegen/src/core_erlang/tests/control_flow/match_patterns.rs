@@ -1107,9 +1107,9 @@ fn test_destructure_optional_map_key_uses_maps_get_and_required_is_matched() {
             "<~{'host' := ",
             "call 'beamtalk_value_shape':'pattern_key'('host', ",
             "call 'maps':'get'({'beamtalk_string'",
-            ", 80)",
+            ", ( 80 -| ['compiler_generated'] ))",
             "call 'maps':'get'('path', ",
-            ", 'nil')",
+            ", ( 'nil' -| ['compiler_generated'] ))",
             "'raise_pattern_mismatch'('destructure',",
         ],
     );

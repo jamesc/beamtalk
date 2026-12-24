@@ -37,16 +37,7 @@ setup() ->
 teardown(_) ->
     lists:foreach(
         fun(Name) ->
-            case beamtalk_class_registry:whereis_class(Name) of
-                undefined ->
-                    ok;
-                Pid ->
-                    try
-                        gen_server:stop(Pid, normal, 5000)
-                    catch
-                        _:_ -> ok
-                    end
-            end
+            beamtalk_test_class:stop(Name)
         end,
         ['BT3773StaleAbi']
     ),

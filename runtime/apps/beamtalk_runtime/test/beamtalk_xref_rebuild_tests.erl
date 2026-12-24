@@ -40,9 +40,7 @@ setup() ->
     _ = application:stop(beamtalk_runtime),
     ok = beamtalk_test_boot:boot_real_stdlib('Integer'),
     Class = beamtalk_test_class:start_or_get(?USER_CLASS, user_class_info()),
-    ok = beamtalk_test_wait:until(fun() ->
-        lists:member(?USER_CLASS, [C || {C, _} <- beamtalk_class_registry:loaded_class_entries()])
-    end),
+    ?assert(beamtalk_class_registry:class_exists(?USER_CLASS)),
     Class.
 
 %% The tests kill `beamtalk_xref` four times, which spends most of the runtime

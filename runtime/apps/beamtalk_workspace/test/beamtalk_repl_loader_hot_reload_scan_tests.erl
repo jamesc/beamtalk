@@ -117,7 +117,7 @@ init(_) ->
 %% Idempotent, so it is safe in both the test body and the `after` cleanup.
 %% White-box: reads the fake processes' dictionaries for `'$initial_call'` to pick out the fake natives to kill; no public reader.
 drop_fake_natives() ->
-    ets:match_delete(beamtalk_backing_module_index, {?MODULE, '_', '_'}),
+    ets:match_delete(beamtalk_backing_module_index, {?MODULE, '_'}),
     Fakes = [
         P
      || P <- erlang:processes(),
@@ -169,7 +169,7 @@ hot_reload_scan_test_() ->
                                 %% Instances before the reload: plain, named, and a descendant.
                                 P1 = spawn_instance("HotScanParent"),
                                 ParentMod = beamtalk_runtime_api:module_name(
-                                    beamtalk_runtime_api:whereis_class('HotScanParent')
+                                    'HotScanParent'
                                 ),
                                 {ok, Named} = beamtalk_actor_registry:'spawnAs'(
                                     hot_scan_named, ParentMod, #{}

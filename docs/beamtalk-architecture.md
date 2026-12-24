@@ -348,7 +348,7 @@ Each actor holds its state in a map, installed in the actor's state cell (a proc
 }~
 ```
 
-There is no per-instance method table in the state: methods are clauses of the module's `dispatch/4`, and `method_table/0` is a module function.
+There is no per-instance method table in the state: methods are functions of the module, called by the clauses of its `dispatch/4`, and `method_table/0` is a module function.
 
 ### gen_server Callbacks
 
@@ -386,7 +386,8 @@ counter increment!     // cast: returns immediately
 Generated code never creates a future ([ADR 0043](ADR/0043-sync-by-default-actor-messaging.md)); see [Future/Promise Implementation](#futurepromise-implementation).
 
 Every compiled actor class generates its own `dispatch/4`: a `case` on the
-selector, one clause per method the class defines, and a final clause for any
+selector, one clause per method the class defines, which calls the method's own
+function (`'__method_<selector>'`), and a final clause for any
 other selector. That final clause tries, in order, the memoised inherited
 compiled method, the superclass walk (`beamtalk_dispatch:super`), and the
 class's own `doesNotUnderstand:args:` method if it defines one. If none applies it returns a
@@ -461,7 +462,7 @@ module 'bt@counter' ['start_link'/1, 'init'/1, 'handle_cast'/2, 'handle_call'/3,
     end
 ```
 
-Methods are clauses of `dispatch/4`, reached from `handle_call/3` and `handle_cast/2` through `safe_dispatch`; there are no per-method `handle_increment/2` functions.
+Methods are functions called by the clauses of `dispatch/4`, reached from `handle_call/3` and `handle_cast/2` through `safe_dispatch`; there are no per-method `gen_server` callbacks.
 
 ### Block Compilation
 

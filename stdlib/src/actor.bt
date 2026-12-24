@@ -71,9 +71,9 @@ Object subclass: Actor
   /// **The monitor belongs to the process that runs the spawn.** A static
   /// `Worker spawnMonitored` in an actor or Server method monitors from that
   /// actor, so the `#DOWN` reaches its `handleInfo:`. A dynamic send
-  /// (`cls spawnMonitored`, `perform:`) or one inside a class method runs in
-  /// the class's process instead: that process owns the monitor and the
-  /// sender never sees the `#DOWN`. Supervisor classes do not support it.
+  /// (`cls spawnMonitored`, `perform:`) or one inside a class method does the
+  /// same. Only a constructor that runs in its class's constructor owner
+  /// (`startLink`, ...) leaves the monitor with the owner. Supervisor classes do not support it.
   ///
   /// ## Examples
   /// ```beamtalk

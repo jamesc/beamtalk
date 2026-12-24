@@ -46,7 +46,7 @@
 %% `just test-perf-smoke` runs it once with tiny counts (BT-5059), so a codegen
 %% change that moves the generated shape aborts there instead of silently.
 %%
-%% The hand-lowering anchors on the `'foo'` / `'__sealed_foo'` callee markers and on
+%% The hand-lowering anchors on the `'__method_foo'` / `'__sealed_foo'` callee markers and on
 %% the two `beamtalk_actor_state` calls of its bracket, and requires the
 %% `self_dispatch_cell` self-send in the caller; a missing anchor aborts with
 %% `hand_lowering_shape_changed`, a wrong match count with `hand_lowering_edit_count`.
@@ -196,8 +196,8 @@ os_tmp() ->
 %% `hand_lowering_shape_changed`, naming what the generated code no longer has.
 hand_lower_open(Core) ->
     S0 = binary_to_list(Core),
-    {Pre, FooOn} = split_at(S0, "<'foo'> when 'true' ->"),
-    {Foo0, Rest} = split_at(FooOn, "<'top:'> when 'true' ->"),
+    {Pre, FooOn} = split_at(S0, "'__method_foo'/2 ="),
+    {Foo0, Rest} = split_at(FooOn, "'__method_top:'/3 ="),
     require_marker(Rest, "call 'beamtalk_actor_send':'self_dispatch_cell'(Self, 'foo', [])", "open top:/arm: self-send"),
     {Foo, FooEdits} = lower_callee(Foo0),
     {list_to_binary(Pre ++ Foo ++ Rest), FooEdits}.
@@ -207,8 +207,8 @@ hand_lower_open(Core) ->
 %% `self_dispatch_cell/3` and not a static `__sealed_foo` call; the same callee edits.
 hand_lower_sealed(Core) ->
     S0 = binary_to_list(Core),
-    {Pre, FooOn} = split_at(S0, "'__sealed_foo'/2  ="),
-    {Foo0, Rest} = split_at(FooOn, "'__sealed_top:'/3  ="),
+    {Pre, FooOn} = split_at(S0, "'__sealed_foo'/2 ="),
+    {Foo0, Rest} = split_at(FooOn, "'__sealed_top:'/3 ="),
     require_marker(Rest, "call 'beamtalk_actor_send':'self_dispatch_cell'(Self, 'foo', [])", "sealed top: self-send"),
     {Foo, FooEdits} = lower_callee(Foo0),
     {list_to_binary(Pre ++ Foo ++ Rest), FooEdits}.

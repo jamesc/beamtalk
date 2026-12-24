@@ -211,7 +211,7 @@ impl CoreErlangGenerator {
     ///
     /// ADR 0109 amendment: ClassName/Module/IsAbstract are derived from
     /// `ClassSelf` (closure-captured) rather than read from the process
-    /// dictionary, so a block invoked from a *different* class's process still
+    /// dictionary, so a block invoked from *another* process still
     /// resolves against the block's own lexical class — preserving that intent
     /// rather than overriding it (`ClassSelf` already carries the same value the
     /// process dictionary did in every non-block case).
@@ -271,7 +271,7 @@ impl CoreErlangGenerator {
             }
             // BT-4104: `spawnMonitored`/`spawnMonitoredWith:` lower the same
             // way to `class_self_spawn_monitored` — the monitor belongs to the
-            // process running the class method (the class process).
+            // process running the class method (its caller).
             "spawn"
             | "spawnWith:"
             | "spawnMonitored"

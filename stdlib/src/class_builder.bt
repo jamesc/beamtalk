@@ -343,7 +343,6 @@ typed Actor subclass: ClassBuilder
   /// single-use and should not be retained.
   ///
   /// Called from compiled module init, wires the BEAM module's pre-compiled
-  /// methods into the class gen_server. If the class already exists (hot
-  /// reload), updates the existing gen_server state via `update_class/2`
-  /// rather than failing.
+  /// methods into the class. If the class already exists (hot reload), it is
+  /// redefined rather than refused.
   register -> Class => @intrinsic classBuilderRegister

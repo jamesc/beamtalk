@@ -17,7 +17,7 @@
 TestCase subclass: NlrOpenScopeSelfSendTest
 
   // The bug's actual trigger: `^self foo` as a block's last statement, where
-  // the block executes in a foreign class's process (ADR 0109) — so `^`
+  // the block executes in another process (ADR 0109) — so `^`
   // compiles via the NLR throw/catch path, not the plain-return path.
   testReturnOfInheritedSelfSendInsideForeignBlockCompilesAndRuns =>
     self assert: (BT3051Parent returnFooThrough: BT3047DriverPlain over: #(1)) equals: #FromAncestor
