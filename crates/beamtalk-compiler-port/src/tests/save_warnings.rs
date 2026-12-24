@@ -120,3 +120,35 @@ fn a_standalone_definition_leaves_its_dividers_to_the_install() {
         "{warnings:?}"
     );
 }
+
+/// The comments that open a bare body are written in the body, so they are
+/// saved there, under the `///` block that documents the method.
+#[test]
+fn a_comment_opening_a_bare_body_is_saved_in_it() {
+    for (body, saved) in [
+        ("// why\nself run", "run =>\n  // why\n  self run"),
+        (
+            "  // why\n\n  // how\n  1",
+            "run =>\n  // why\n\n  // how\n  1",
+        ),
+        ("/// Runs.\n// why\n1", "/// Runs.\nrun =>\n  // why\n  1"),
+    ] {
+        let response = handle_request(&Term::from(Map::from([
+            (atom("command"), atom("compile_method")),
+            (atom("class_source"), binary("Object subclass: C\n")),
+            (atom("method_source"), binary(body)),
+            (atom("selector"), binary("run")),
+            (atom("is_class_method"), atom("false")),
+        ])));
+        assert_eq!(
+            response_field_str(&response, "method_source").as_deref(),
+            Some(saved),
+            "{body:?}"
+        );
+        let warnings = messages(&response);
+        assert!(
+            !warnings.iter().any(|w| w.contains("is not saved")),
+            "{warnings:?}"
+        );
+    }
+}

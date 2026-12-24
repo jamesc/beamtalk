@@ -288,8 +288,28 @@ pub(crate) fn handle_complete_method_source(request: &Map) -> Term {
     ]))
 }
 
+/// Where the `//` comments that open a bare body start in `prefix`, the trivia
+/// ahead of its first token: the first such line after any `///` line, or the
+/// end of `prefix` when there is none.
+fn opening_comments_start(prefix: &str) -> usize {
+    let mut start = prefix.len();
+    let mut offset = 0;
+    for line in prefix.split_inclusive('\n') {
+        let text = line.trim_start();
+        if text.starts_with("///") {
+            start = prefix.len();
+        } else if text.starts_with("//") {
+            start = start.min(offset);
+        }
+        offset += line.len();
+    }
+    start
+}
+
 /// Insert `selector => ` before the first real token of `source`, keeping any
-/// leading whitespace and `//` / `///` comments in front of it.
+/// leading whitespace and `///` doc block in front of it. The `//` comments that
+/// open the body go after the `=>`, where they are part of the method and so are
+/// saved (BT-7059).
 fn with_synthesised_header(source: &str, selector: &str) -> String {
     let tokens = beamtalk_core::source_analysis::lex_with_eof(source);
     let body_start = tokens
@@ -298,8 +318,13 @@ fn with_synthesised_header(source: &str, selector: &str) -> String {
         .next()
         .map_or(source.len(), |start| start.min(source.len()));
     let (prefix, body) = source.split_at(body_start);
-    // A comment-only source ending mid-comment (no trailing newline) would
-    // swallow the header onto the comment line: start it on a fresh line.
+    let (prefix, comments) = prefix.split_at(opening_comments_start(prefix));
+    if !comments.is_empty() {
+        let comments = comments.trim_start();
+        return format!("{prefix}{selector} =>\n  {comments}{body}");
+    }
+    // A doc-only source ending mid-comment (no trailing newline) would swallow
+    // the header onto the comment line: start it on a fresh line.
     let separator = match prefix.chars().last() {
         Some(c) if !c.is_whitespace() => "\n",
         _ => "",
