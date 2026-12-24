@@ -18,6 +18,8 @@ bt@
 # (`Hpack>>class_encode:`) or as a function (`mod:'class_encode:'/2`).
 >>class_[a-z]
 :'?class_[a-z][A-Za-z0-9_:]*'?/[0-9]
+# An actor method's function (`__method_increment`, `__sealed_increment`).
+__(method|sealed)_
 # The actor dispatch plumbing.
 dispatch/4
 safe_dispatch

@@ -151,8 +151,10 @@ leave no frame, and that is the VM's tail-call rule, not a rendering choice:
   always raises turns the call into a tail call.
 - **A frame can have a file but no line** when the failing operation is a
   BIF (`n / 0`) rather than a send; see BT-4836.
-- **Actor methods** are clauses of `dispatch/4`, so a frame names its
-  selector through the module's line-to-selector table
+- **Actor methods** are functions `'__method_<selector>'` (`'__sealed_<selector>'`
+  in a sealed class), and a frame shows the selector without the prefix. In a
+  module compiled before BT-7056 they are clauses of `dispatch/4`: a frame names
+  its selector through the module's line-to-selector table
   (`'__beamtalk_method_lines'/0`, BT-4817) and falls back to
   `Counter>>dispatch` when it has no line. An error that crosses the process
   boundary carries the caller's frames, not the actor's (BT-4837).
@@ -163,7 +165,7 @@ leave no frame, and that is the VM's tail-call rule, not a rendering choice:
 
 `just lint-compiler-made-names` (part of `just lint` and the standard CI lane)
 fails when user-facing output contains a compiler-made name: `bt@`, a
-`class_`-prefixed function name, `dispatch/4`, `safe_dispatch` or `-fun-N-`
+`class_`-, `__method_`- or `__sealed_`-prefixed function name, `dispatch/4`, `safe_dispatch` or `-fun-N-`
 (ADR 0139 decision 8). It scans golden files (`*.snap` except the Core Erlang
 `*codegen*` ones), the `// =>` expectations in `stdlib/test`,
 `stdlib/bootstrap-test`, `tests` and `examples`, and the prose string literals

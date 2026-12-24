@@ -13,72 +13,42 @@ use super::super::dispatch_spec::{self, DispatchSpec, SuperclassDelegation};
 use super::super::errors::{BeamtalkErrorChain, ErrorBinding};
 use super::super::value_accessors;
 use super::super::{CoreErlangGenerator, Result};
+use super::methods::ActorMethodDoc;
 use crate::core_erlang::sentinel_tags;
 use beamtalk_cerl_doc::docvec;
 use beamtalk_cerl_doc::{Document, INDENT, leaf, line, nest};
 use beamtalk_core::ast::{Block, Expression, Module};
-use beamtalk_core::source_analysis::Span;
+use ecow::EcoString;
 
-/// A dispatchable method of a module: its selector, arity and source span, and
-/// whether it is a class-definition method (a script `name := [block]` method
-/// is not).
-struct DispatchMethod {
-    name: String,
-    arity: usize,
-    span: Span,
-    in_class: bool,
-}
-
-/// Collects all dispatchable methods from a module.
-///
-/// Walks two sources in order:
-/// 1. Expression-based script/workspace methods — top-level `name := [block]`
-///    assignments compiled as the module's methods (LIVE compilation mode,
-///    exercised by the test-package-compiler snapshot cases). Not dead code:
-///    removing this strips methods from every compiled script.
-/// 2. Class definition methods — entries from
-///    every class in the module.
-///
-/// `generate_method_table`, `generate_has_method` and
-/// `generate_method_lines` share this traversal, so they cannot disagree
-/// about which methods exist.
-fn collect_dispatch_methods(module: &Module) -> Vec<DispatchMethod> {
-    let mut methods: Vec<DispatchMethod> = module
-        .expressions
-        .iter()
-        .filter_map(|stmt| {
-            if let Expression::Assignment { target, value, .. } = &stmt.expression
-                && let (Expression::Identifier(id), Expression::Block(block)) =
-                    (target.as_ref(), value.as_ref())
-            {
-                return Some(DispatchMethod {
-                    name: id.name.to_string(),
-                    arity: block.arity(),
-                    span: stmt.expression.span(),
-                    in_class: false,
-                });
-            }
+/// The `name := [block]` methods of a module: top-level assignments of an
+/// expression-based script/workspace module, compiled as the module's methods
+/// (LIVE compilation mode, exercised by the test-package-compiler snapshot
+/// cases). Not dead code: removing this strips methods from every compiled
+/// script.
+fn block_methods(module: &Module) -> impl Iterator<Item = (&EcoString, &Block)> {
+    module.expressions.iter().filter_map(|stmt| {
+        if let Expression::Assignment { target, value, .. } = &stmt.expression
+            && let (Expression::Identifier(id), Expression::Block(block)) =
+                (target.as_ref(), value.as_ref())
+        {
+            Some((&id.name, block))
+        } else {
             None
-        })
-        .collect();
-    for class in &module.classes {
-        for method in &class.methods {
-            methods.push(DispatchMethod {
-                name: method.selector.name().to_string(),
-                arity: method.selector.arity(),
-                span: method.span,
-                in_class: true,
-            });
         }
-    }
-    methods
+    })
 }
 
-/// Dispatchable method names and arities of a module (see [`collect_dispatch_methods`]).
+/// Names and arities of all dispatchable methods of a module: its
+/// [`block_methods`], then the methods of every class in it.
 fn collect_dispatch_method_names_and_arities(module: &Module) -> Vec<(String, usize)> {
-    collect_dispatch_methods(module)
-        .into_iter()
-        .map(|m| (m.name, m.arity))
+    block_methods(module)
+        .map(|(name, block)| (name.to_string(), block.arity()))
+        .chain(module.classes.iter().flat_map(|class| {
+            class
+                .methods
+                .iter()
+                .map(|m| (m.selector.name().to_string(), m.selector.arity()))
+        }))
         .collect()
 }
 
@@ -125,105 +95,6 @@ impl CoreErlangGenerator {
         ];
 
         doc
-    }
-
-    /// Generates `__beamtalk_method_lines/0`: the per-file `{StartLine, Selector}`
-    /// tables the stack-frame renderer uses to name the method behind a
-    /// `dispatch/4` frame (ADR 0139 amendment, decision 1).
-    ///
-    /// Every method of an actor-style module is a clause of the one
-    /// `dispatch/4` function, so a frame's MFA cannot name it. The table is
-    /// built from the same method spans `dispatch/4` is generated from (no
-    /// second source of line data). Its shape is a list of
-    /// `{File, Rows}`: `File` is the exact path string the method's line
-    /// annotations carry and `Rows` is a tuple of `{StartLine, Selector}`
-    /// sorted by line, so the runtime selects the frame's file and
-    /// binary-searches the tuple with `element/2` without copying it. A
-    /// `uses:`-flattened method's span is an offset into its protocol's file,
-    /// so it gets a row under the protocol's path, from the protocol's text;
-    /// lines of different files are never compared. A method whose file or
-    /// line cannot be resolved is omitted. It is a function returning a
-    /// literal, not a module attribute, because attributes are copied on
-    /// every read.
-    ///
-    /// # Generated Code
-    ///
-    /// ```erlang
-    /// '__beamtalk_method_lines'/0 = fun () ->
-    ///     [{#{#63,#2e,#62,#74}#, {{3, 'increment'}, {7, 'at:put:'}}}]
-    /// ```
-    pub(in crate::core_erlang) fn generate_method_lines(
-        &self,
-        module: &Module,
-    ) -> Document<'static> {
-        // (file, rows) in first-seen order; own file first when it has rows.
-        let mut files: Vec<(String, Vec<(u32, String)>)> = Vec::new();
-        let mut push = |file: &str, line: u32, selector: String| {
-            if let Some((_, rows)) = files.iter_mut().find(|(f, _)| f == file) {
-                rows.push((line, selector));
-            } else {
-                files.push((file.to_string(), vec![(line, selector)]));
-            }
-        };
-        let own_path = self.source_path.as_deref();
-        for method in collect_dispatch_methods(module) {
-            let selector = method.name;
-            let flattened = method
-                .in_class
-                .then(|| self.flattened_method_source(&selector, false))
-                .flatten();
-            if let Some(protocol) = flattened {
-                // Spans are offsets into the protocol's file.
-                if let Some(path) = protocol.path.as_deref()
-                    && (method.span.start() as usize) <= protocol.text.len()
-                {
-                    push(path, method.span.line_number(&protocol.text), selector);
-                }
-            } else if method.in_class && self.flattened_method_lacks_source(&selector) {
-                // A flattened provision whose protocol source is not
-                // available: its span is an offset into a file we do not
-                // have, so mapping it through the user's text would put a
-                // made-up line under the user's file.
-            } else if let Some(path) = own_path
-                && let Some(line) = self.span_to_line(method.span)
-            {
-                push(path, line, selector);
-            }
-        }
-
-        let mut file_docs: Vec<Document<'static>> = Vec::with_capacity(files.len() * 2);
-        for (i, (file, mut rows)) in files.into_iter().enumerate() {
-            rows.sort_by_key(|(line, _)| *line);
-            if i > 0 {
-                file_docs.push(Document::Str(", "));
-            }
-            let mut row_docs: Vec<Document<'static>> = Vec::with_capacity(rows.len() * 2);
-            for (j, (line, selector)) in rows.into_iter().enumerate() {
-                if j > 0 {
-                    row_docs.push(Document::Str(", "));
-                }
-                row_docs.push(docvec![
-                    "{",
-                    leaf::int_lit(i64::from(line)),
-                    ", ",
-                    leaf::atom(selector),
-                    "}",
-                ]);
-            }
-            file_docs.push(docvec![
-                "{",
-                leaf::binary_lit(&file),
-                ", {",
-                Document::Vec(row_docs),
-                "}}",
-            ]);
-        }
-
-        docvec![
-            "'__beamtalk_method_lines'/0 = fun () ->",
-            nest(INDENT, docvec![line(), "[", Document::Vec(file_docs), "]"]),
-            "\n\n",
-        ]
     }
 
     /// Generates the `has_method/1` function for runtime reflection.
@@ -556,74 +427,55 @@ impl CoreErlangGenerator {
         &mut self,
         module: &Module,
     ) -> Result<Document<'static>> {
-        let mut docs: Vec<Document<'static>> = Vec::new();
-
-        // Write function header
-        let header_doc = docvec![
-            "'dispatch'/4 = fun (Selector, Args, Self, State) ->",
-            nest(INDENT, docvec![line(), "case Selector of",]),
-            "\n",
-        ];
-        docs.push(header_doc);
-
-        // Case clauses are at indent level 2 (inside function + inside case)
-        let case_clause_indent: isize = 2;
-
-        // Generate case clause for each method in the module (legacy expression-based)
-        for stmt in &module.expressions {
-            let Expression::Assignment { target, value, .. } = &stmt.expression else {
-                continue;
-            };
-            let (Expression::Identifier(id), Expression::Block(block)) =
-                (target.as_ref(), value.as_ref())
-            else {
-                continue;
-            };
-
-            let clause_doc =
-                self.generate_legacy_method_clause(&id.name, block, case_clause_indent)?;
-            docs.push(clause_doc);
+        // (selector, method) in source order. A selector defined twice has one
+        // arm that can match, the first, and so one function.
+        let mut seen = std::collections::HashSet::new();
+        let mut methods = Vec::new();
+        for (name, block) in block_methods(module) {
+            if seen.insert(name.to_string()) {
+                methods.push(self.generate_block_method(name, block)?);
+            }
+        }
+        for class in &module.classes {
+            for method in &class.methods {
+                if seen.insert(method.selector.name().to_string()) {
+                    methods.push(self.generate_actor_method(class, method)?);
+                }
+            }
         }
 
-        // Generate case clauses for methods in class definitions
-        for class in &module.classes {
-            let doc = self.generate_class_method_dispatches(class, case_clause_indent)?;
-            docs.push(doc);
+        let mut arms = Vec::with_capacity(methods.len());
+        let mut functions = Vec::with_capacity(methods.len());
+        for ActorMethodDoc { arm, function } in methods {
+            arms.push(docvec![line(), arm]);
+            functions.push(function);
         }
 
         // ADR 0006 Phase 1b: Reflection methods (class, respondsTo:, fieldNames,
-        // fieldAt:, fieldAt:put:) are now inherited from Object via hierarchy
-        // walking, no longer generated per-class.
-
-        // Default case: hierarchy walk, then DNU fallback
+        // fieldAt:, fieldAt:put:) are inherited from Object via hierarchy
+        // walking. Default case: hierarchy walk, then DNU fallback.
         let default_body = self.generate_dispatch_default_case();
-        let indent_spaces = case_clause_indent * INDENT;
-        #[allow(clippy::cast_sign_loss)] // indent_spaces is always non-negative
-        let indent_width = indent_spaces as usize;
-        docs.push(docvec![
-            leaf::whitespace(indent_width),
-            nest(indent_spaces, default_body),
-        ]);
-
-        // Close case and function
-        let footer_doc = docvec![nest(INDENT, docvec![line(), "end",]), "\n\n",];
-        docs.push(footer_doc);
-
-        Ok(Document::Vec(docs))
+        Ok(docvec![
+            "'dispatch'/4 = fun (Selector, Args, Self, State) ->",
+            nest(
+                INDENT,
+                docvec![
+                    line(),
+                    "case Selector of",
+                    nest(INDENT, docvec![Document::Vec(arms), line(), default_body]),
+                    line(),
+                    "end",
+                ]
+            ),
+            "\n\n",
+            Document::Vec(functions),
+        ])
     }
 
-    /// Generates a dispatch case clause for an expression-based method — a
+    /// Generates the arm and the function of an expression-based method — a
     /// top-level `name := [block]` binding in a script/workspace module. This is
     /// a live compilation mode (not dead/legacy); see `generate_method_table`.
-    ///
-    /// Handles scope setup, NLR detection, body generation, and the Args
-    /// destructuring case when the method has parameters.
-    fn generate_legacy_method_clause(
-        &mut self,
-        name: &str,
-        block: &Block,
-        case_clause_indent: isize,
-    ) -> Result<Document<'static>> {
+    fn generate_block_method(&mut self, name: &str, block: &Block) -> Result<ActorMethodDoc> {
         // Reset state version at the start of each method
         self.reset_state_version();
         self.push_scope();
@@ -657,69 +509,17 @@ impl CoreErlangGenerator {
         };
 
         // ADR 0111 Addendum 4/6: prepend a real `NlrCatch` stmt and
-        // verify+render once, instead of rendering the body then wrapping the
-        // `Document`. The body sits inside a `case` arm, so it
-        // still needs the letrec function frame when NLR is present.
+        // verify+render once.
         let span = block
             .body
             .first()
             .map_or_else(|| block.span, |s| s.expression.span());
-        let body_doc =
-            self.prepend_nlr_catch_and_render(stmts, nlr_token_var.as_deref(), span, true);
-
-        let clause_doc = Self::build_dispatch_clause(name, &param_vars, body_doc);
-
-        let indent_spaces = case_clause_indent * INDENT;
-        #[allow(clippy::cast_sign_loss)] // indent_spaces is always non-negative
-        let indent_width = indent_spaces as usize;
-        let result = docvec![
-            leaf::whitespace(indent_width),
-            nest(indent_spaces, clause_doc)
-        ];
+        let body = self.prepend_nlr_catch_and_render(stmts, nlr_token_var.as_deref(), span);
+        let line = self.span_to_line(block.span);
+        let doc = self.actor_method_doc(name, &param_vars, body, line);
 
         self.pop_scope();
-        Ok(result)
-    }
-
-    /// Builds a dispatch case clause Document for a method with optional parameters.
-    fn build_dispatch_clause(
-        name: &str,
-        param_vars: &[String],
-        body_doc: Document<'static>,
-    ) -> Document<'static> {
-        let header = docvec!["<", leaf::atom(name.to_string()), "> when 'true' ->",];
-
-        if param_vars.is_empty() {
-            return docvec![header, nest(INDENT, docvec![line(), body_doc,]), "\n",];
-        }
-
-        let mut param_docs: Vec<Document<'static>> = Vec::new();
-        for (i, v) in param_vars.iter().enumerate() {
-            if i > 0 {
-                param_docs.push(Document::Str(", "));
-            }
-            param_docs.push(leaf::var(v.clone()));
-        }
-        let params_doc = Document::Vec(param_docs);
-        let args_case = docvec![
-            "case Args of",
-            nest(
-                INDENT,
-                docvec![
-                    line(),
-                    "<[",
-                    params_doc,
-                    "]> when 'true' ->",
-                    nest(INDENT, docvec![line(), body_doc,]),
-                    line(),
-                    "<_> when 'true' -> {'reply', {'error', 'bad_arity'}, State}",
-                ]
-            ),
-            line(),
-            "end",
-        ];
-
-        docvec![header, nest(INDENT, docvec![line(), args_case,]), "\n",]
+        Ok(doc)
     }
 
     /// Generates the default case arm for `dispatch/4`.

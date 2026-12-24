@@ -427,7 +427,7 @@ pub(in crate::core_erlang) enum ThreadingMode {
 /// AFTER the body had already rendered). ADR 0111 Addendum 4 §Gap 3 found
 /// that inverted relative to production's real mint order (the token
 /// consumes the module-wide `fresh_temp_var` counter slot BEFORE the body's
-/// own temps — `gen_server/methods.rs`'s `generate_method_dispatch_in` /
+/// own temps — `gen_server/methods.rs`'s `generate_actor_method` /
 /// `generate_class_method_functions` both mint `NlrToken` before generating
 /// the body), a silent byte-identity hazard the moment a real, temp-minting
 /// body sits next to an `NlrCatch`. Now carries the literal Core Erlang name

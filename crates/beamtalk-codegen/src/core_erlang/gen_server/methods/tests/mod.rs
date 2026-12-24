@@ -6,8 +6,8 @@
 //! Tests are organized into domain-focused sub-modules:
 //! - [`source_extraction`] — `extract_method_source` return-type annotation
 //!   stripping
-//! - [`dispatch_generation`] — `generate_method_dispatch_in`/
-//!   `generate_class_method_dispatches`/`generate_class_method_functions`
+//! - [`dispatch_generation`] — `generate_actor_method`/
+//!   `generate_class_method_functions`
 //!
 //! `project_recv_type` (formerly `recv_type_projection`), `__beamtalk_meta`
 //! map construction (formerly `meta_map`/`meta_type_repr`), synthetic

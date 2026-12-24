@@ -1216,8 +1216,8 @@ snapshot's own copy (it changes no codegen):
   path. The quoted-string form is rewritten by a `sed` in the recipe.
 - The same absolute source path is embedded as a **binary literal** — one
   `#<N>(8,1,'integer',['unsigned'|['big']])` segment per byte — in
-  `'__beamtalk_method_lines'/0` and in the test fixtures' source-path
-  literals (BT-4939). `sed` cannot see through that encoding, so
+  the test fixtures' source-path literals (BT-4939). `sed` cannot see through
+  that encoding, so
   `scripts/ci/core_diff_normalise.py` decodes each literal and, when it is an
   absolute path with a `/stdlib/` component, rewrites it to `stdlib/...` in
   the same encoding. Only that prefix changes: a different relative path or
