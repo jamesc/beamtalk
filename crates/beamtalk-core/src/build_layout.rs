@@ -26,6 +26,23 @@ pub const TYPE_CACHE_DIR_NAME: &str = "type_cache";
 /// `.beamtalk-stamp.json` — the build provenance stamp's file name (ADR 0098).
 pub const STAMP_FILE_NAME: &str = ".beamtalk-stamp.json";
 
+/// Writes a generated file, unless `path` already holds exactly `content`.
+/// Returns whether it wrote.
+///
+/// Rewriting the same bytes changes the file's time, and Cargo then recompiles
+/// every crate that includes the file.
+///
+/// # Errors
+///
+/// Returns the error of the write.
+pub fn write_if_changed(path: &Path, content: &str) -> std::io::Result<bool> {
+    if std::fs::read(path).is_ok_and(|existing| existing == content.as_bytes()) {
+        return Ok(false);
+    }
+    std::fs::write(path, content)?;
+    Ok(true)
+}
+
 /// The provenance stamp (ADR 0098) of the build scope rooted at `dir`.
 /// [`BuildLayout::stamp_path`] and [`BuildLayout::dep_stamp_path`] place it
 /// for a package and a dependency; a manifest-less build, whose scope is its
@@ -256,6 +273,16 @@ impl BuildLayout {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn write_if_changed_writes_only_new_content() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("generated.json");
+        assert!(write_if_changed(&path, "one").unwrap());
+        assert!(!write_if_changed(&path, "one").unwrap());
+        assert!(write_if_changed(&path, "two").unwrap());
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), "two");
+    }
 
     #[test]
     fn project_root_of_dep_checkout_inverts_dep_checkout_dir() {

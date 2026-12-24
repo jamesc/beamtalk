@@ -700,6 +700,26 @@ unknown_field_message_test() ->
         {beamtalk_string, <<"'new:': unknown field for Conf">>}, Error2#beamtalk_error.message
     ).
 
+%% BT-6936: a named or a remote spawn answers its own refusal and the actor's stop reason both
+%% as `{error, _}`.
+tag_start_failure_test() ->
+    Error = beamtalk_error:new(argument_error, 'Counter'),
+    Rejection = beamtalk_error:as_config_rejection(Error),
+    ?assertEqual(
+        {error, {start_failed, Error}}, beamtalk_error:tag_start_failure({error, Error})
+    ),
+    lists:foreach(
+        fun(Result) -> ?assertEqual(Result, beamtalk_error:tag_start_failure(Result)) end,
+        [{error, Rejection}, {error, {Error, []}}, {error, noproc}, {ok, self()}]
+    ),
+    #beamtalk_error{kind = Kind, hint = Hint} =
+        beamtalk_actor_ffi:generic_spawn_error('Counter', spawnAs, {start_failed, Error}),
+    ?assertEqual(instantiation_error, Kind),
+    ?assertEqual(
+        <<"spawn failed: ", (beamtalk_error:format_safe(Error))/binary>>,
+        beamtalk_primitive:string_to_binary(Hint)
+    ).
+
 %%% Test: is_unknown_field/1 predicate (BT-4030)
 is_unknown_field_test() ->
     ?assert(beamtalk_error:is_unknown_field(beamtalk_error:new(unknown_field, 'Conf'))),
@@ -913,6 +933,29 @@ raise_subclass_responsibility_class_side_test() ->
             <<"`withAll:` is abstract in Collection class: MyBag class must define it">>},
         Error#beamtalk_error.message
     ).
+
+%% Marking the receiver's class abstract is suggested only when it is not the
+%% class that declares the method.
+raise_subclass_responsibility_hint_for_a_subclass_test() ->
+    MyBag = {?BT_CLASS_OBJECT_TAG, 'MyBag'},
+    Error = raised_subclass_responsibility(MyBag, 'Collection', true, 'withAll:'),
+    ?assertEqual(
+        {beamtalk_string,
+            <<"Define the method in the receiver's class, or mark that class `abstract`">>},
+        Error#beamtalk_error.hint
+    ).
+
+raise_subclass_responsibility_hint_for_the_declaring_class_test() ->
+    Collection = {?BT_CLASS_OBJECT_TAG, 'Collection'},
+    ClassSide = raised_subclass_responsibility(Collection, 'Collection', true, 'withAll:'),
+    InstanceSide = raised_subclass_responsibility(42, 'Integer', false, '+'),
+    [
+        ?assertEqual(
+            {beamtalk_string, <<"Define the method in the receiver's class">>},
+            Error#beamtalk_error.hint
+        )
+     || Error <- [ClassSide, InstanceSide]
+    ].
 
 %%% BT-6835: with_start_cause/2
 

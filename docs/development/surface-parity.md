@@ -1170,8 +1170,8 @@ reports the same message at the same span. No operation is surface-specific.
   local, a permanent §6 `Tier2BlockNoReturnChannel` error: `Ets` and any class
   that defines the selector run their own method with a closure that cannot
   return the write. An unknown receiver compiles and is guarded at run time
-  (`beamtalk_map:pairs_for_threading/2` raises a structured `type_error` for a
-  tagged map or a non-map). The REPL display is unchanged.
+  (`beamtalk_map:pairs_for_threading/2` raises `stateful_block_dispatch`, or
+  `does_not_understand`, for a tagged map or a non-map). The REPL display is unchanged.
 - **`anySatisfy:` / `allSatisfy:` as producers (ADR 0131, BT-3841 PR 3).**
   The satisfy tests joined the producer table, so one whose block writes an
   outer local is accepted, and keeps its writes, as a statement, as an operand

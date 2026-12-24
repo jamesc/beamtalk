@@ -8,69 +8,58 @@
 //
 // Fixtures: stdlib/test/fixtures/failing_cast_actor.bt
 //           stdlib/test/fixtures/failing_cast_sup.bt
+//           stdlib/test/fixtures/exit_watch.bt
 
 TestCase subclass: ActorCastErrorTest
 
   testRaisingCastCrashesActor =>
-    table := Ets new: #castErrorCrash type: #set
     actor := FailingCastActor spawn
-    actor onExit: [:reason | table at: #exitReason put: reason]
+    watch := ExitWatch on: actor
     actor explode!
-    50 timesRepeat: [(table at: #exitReason) isNil ifTrue: [Timer sleep: 10]]
+    exitReason := watch reason
     self deny: actor isAlive
     // gen_server exits with {Error, Stacktrace}; the error is the one raised.
-    exitReason := table at: #exitReason
     self assert: (exitReason at: 1) message equals: "deliberate cast error"
-    table delete
 
   // A raw Erlang error or throw reaches onExit: as the same kind of reason
   // as a Beamtalk signal: a wrapped Exception carrying the raw term.
   testRawErlangErrorInCastCrashesWithWrappedException =>
-    table := Ets new: #castRawError type: #set
     actor := FailingCastActor spawn
-    actor onExit: [:reason | table at: #exitReason put: reason]
+    watch := ExitWatch on: actor
     actor rawError!
-    50 timesRepeat: [(table at: #exitReason) isNil ifTrue: [Timer sleep: 10]]
+    exitReason := watch reason
     self deny: actor isAlive
-    self assert: ((table at: #exitReason) at: 1) reason equals: #raw_boom
-    table delete
+    self assert: (exitReason at: 1) reason equals: #raw_boom
 
   testRawErlangThrowInCastCrashesWithWrappedException =>
     // gen_server would take a throw escaping the callback as its return
     // value; it is raised as an error instead, so the actor crashes.
-    table := Ets new: #castRawThrow type: #set
     actor := FailingCastActor spawn
-    actor onExit: [:reason | table at: #exitReason put: reason]
+    watch := ExitWatch on: actor
     actor rawThrow!
-    50 timesRepeat: [(table at: #exitReason) isNil ifTrue: [Timer sleep: 10]]
+    exitReason := watch reason
     self deny: actor isAlive
-    exception := (table at: #exitReason) at: 1
+    exception := exitReason at: 1
     self assert: (exception isKindOf: ThrowError)
     self assert: exception reason equals: #raw_oops
-    table delete
 
   testErrorAfterStopRequestWinsInCast =>
-    table := Ets new: #castStopThenRaise type: #set
     actor := FailingCastActor spawn
-    actor onExit: [:reason | table at: #exitReason put: reason]
+    watch := ExitWatch on: actor
     actor stopThenExplode!
-    50 timesRepeat: [(table at: #exitReason) isNil ifTrue: [Timer sleep: 10]]
+    exitReason := watch reason
     self deny: actor isAlive
-    exitReason := table at: #exitReason
     self assert: (exitReason at: 1) message equals: "deliberate cast error after stop"
-    table delete
 
   // BT-4057: an exit passed on from a cast handler keeps its raw reason, so
   // exit(normal) stops the actor normally (no {Exception, Stack} tuple).
   testPassedExitNormalInCastStopsActorNormally =>
-    table := Ets new: #castPassNormal type: #set
     actor := FailingCastActor spawn
-    actor onExit: [:reason | table at: #exitReason put: reason]
+    watch := ExitWatch on: actor
     actor exitNormalPass!
-    50 timesRepeat: [(table at: #exitReason) isNil ifTrue: [Timer sleep: 10]]
+    exitReason := watch reason
     self deny: actor isAlive
-    self assert: (table at: #exitReason) equals: #normal
-    table delete
+    self assert: exitReason equals: #normal
 
   testSupervisedActorRestartsAfterRaisingCast =>
     sup := (FailingCastSup supervise) unwrap

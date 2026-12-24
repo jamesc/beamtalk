@@ -6,6 +6,7 @@
 //! **DDD Context:** Compilation — Code Generation
 
 use crate::core_erlang::CoreErlangGenerator;
+use crate::core_erlang::exception_forms::captured_trace_doc;
 use crate::core_erlang::sentinel_tags;
 use beamtalk_cerl_doc::docvec;
 use beamtalk_cerl_doc::form::{self, Layout};
@@ -115,6 +116,7 @@ impl CoreErlangGenerator {
                 let err_state_var2 = format!("_InitErrState{idx}b");
                 let err_triple_type = format!("_InitType{idx}");
                 let err_triple_reason = format!("_InitReason{idx}");
+                let err_triple_raw_stack = format!("_InitRawStack{idx}");
                 let err_triple_stack = format!("_InitStack{idx}");
                 let err_plain = format!("_InitError{idx}");
                 let err_msg = format!("_InitErrMsg{idx}");
@@ -141,42 +143,47 @@ impl CoreErlangGenerator {
                     ])],
                     inner,
                 );
-                // Destructure error triple to capture stacktrace
+                // Destructure the error triple. Its third element is the raw trace
+                // that `safe_dispatch`'s catch clause binds: build the frames, so the
+                // log, the stop reason and the spawner's error have them (BT-6936).
                 let triple_arm = arm(
                     [form::tuple([
                         leaf::atom("error"),
                         form::tuple([
                             leaf::var(err_triple_type.clone()),
                             leaf::var(err_triple_reason.clone()),
-                            leaf::var(err_triple_stack.clone()),
+                            leaf::var(err_triple_raw_stack.clone()),
                         ]),
                         leaf::var(err_state_var.clone()),
                     ])],
-                    log_and_stop_arm(LogAndStop {
-                        msg_var: err_msg,
-                        class_name_var: err_class_name_var,
-                        module_name: &class.module_name,
-                        format_safe_args: docvec![
-                            form::tuple([
+                    bind(
+                        leaf::var(err_triple_stack.clone()),
+                        captured_trace_doc(leaf::var(err_triple_raw_stack)),
+                        log_and_stop_arm(LogAndStop {
+                            msg_var: err_msg,
+                            class_name_var: err_class_name_var,
+                            module_name: &class.module_name,
+                            format_safe_args: docvec![
+                                form::tuple([
+                                    leaf::var(err_triple_type.clone()),
+                                    leaf::var(err_triple_reason.clone()),
+                                ]),
+                                ", ",
+                                leaf::var(err_triple_stack.clone()),
+                            ],
+                            reason: form::tuple([
                                 leaf::var(err_triple_type.clone()),
                                 leaf::var(err_triple_reason.clone()),
                             ]),
-                            ", ",
-                            leaf::var(err_triple_stack.clone()),
-                        ],
-                        formatted_var: None,
-                        reason: form::tuple([
-                            leaf::var(err_triple_type.clone()),
-                            leaf::var(err_triple_reason.clone()),
-                        ]),
-                        stacktrace: Some(leaf::var(err_triple_stack.clone())),
-                        stop_reason: form::tuple([
-                            leaf::var(err_triple_type),
-                            leaf::var(err_triple_reason),
-                            leaf::var(err_triple_stack),
-                        ]),
-                        stop_state: leaf::var(err_state_var),
-                    }),
+                            stacktrace: Some(leaf::var(err_triple_stack.clone())),
+                            stop_reason: form::tuple([
+                                leaf::var(err_triple_type),
+                                leaf::var(err_triple_reason),
+                                leaf::var(err_triple_stack),
+                            ]),
+                            stop_state: leaf::var(err_state_var),
+                        }),
+                    ),
                 );
                 // Fallback: plain {error, Error, State} from dispatch (DNU, #beamtalk_error{}, etc.)
                 let plain_arm = arm(
@@ -190,7 +197,6 @@ impl CoreErlangGenerator {
                         class_name_var: err_class_name_var2,
                         module_name: &class.module_name,
                         format_safe_args: leaf::var(err_plain.clone()),
-                        formatted_var: None,
                         reason: leaf::var(err_plain.clone()),
                         stacktrace: None,
                         stop_reason: leaf::var(err_plain),

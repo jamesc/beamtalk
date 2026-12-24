@@ -94,6 +94,22 @@ Json generate: #(1, 2, 3)  // => "[1,2,3]"
 Json generate: #()         // => "[]"
 ```
 
+Every other collection except a Dictionary becomes an array of its elements too.
+A Set and a Bag have no promised order:
+
+```beamtalk
+Json generate: #[1, #[2, 3]]                  // => "[1,[2,3]]"
+Json generate: (1 to: 3)                      // => "[1,2,3]"
+Json generate: (Bag withAll: #("a", "a"))     // => "[""a"",""a""]"
+```
+
+All elements are written out, so a large Interval or Bag gives a long array.
+Write the short form yourself where you want it:
+
+```beamtalk
+Json generate: (Bag withAll: #("a", "a")) counts  // => "\{""a"":2}"
+```
+
 ## Custom classes: `asJson` and `JsonMappable`
 
 `Json generate:` converts your own classes by sending them `asJson`. Write it

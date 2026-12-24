@@ -159,7 +159,7 @@ register_happy_path_test_() ->
                 instance_methods => #{},
                 is_sealed => true
             },
-            {ok, SealedPid} = beamtalk_object_class:start('BT835SealedClass', SealedClassInfo),
+            SealedClass = beamtalk_test_class:start('BT835SealedClass', SealedClassInfo),
 
             %% Subclassing a sealed class fails for user code (no stdlibMode)
             State = #{
@@ -179,7 +179,7 @@ register_happy_path_test_() ->
 
             %% Cleanup
             gen_server:stop(SubPid, normal, 5000),
-            gen_server:stop(SealedPid, normal, 5000)
+            beamtalk_test_class:stop_graceful(SealedClass)
         end),
         ?_test(begin
             State = #{

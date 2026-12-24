@@ -63,6 +63,7 @@ Called by `beamtalk_object_class` gen_server handle_call clauses.
     resolve_module_or_raise/2,
     resolve_spawn_module_or_raise/3,
     check_init_args/5,
+    check_spawn_args/5,
     %% ADR 0123 §3: shared with beamtalk_shape_migration's reconcile step —
     %% a Value class has no init/1, so its declared-field defaults are
     %% derived from new/0 instead (AGENTS.md: no duplicate implementations).
@@ -353,8 +354,8 @@ literal dicts. Elixir `struct!/2` parity.
 
 Single validation home for all three instantiation paths (no duplicate
 implementations): generated value-type `new/1`, generated actor `init/1`
-(leaf call only — parent-helper calls carry the leaf's keys and skip),
-and `build_generic_instance/3`.
+(through `check_spawn_args/5`; leaf call only — parent-helper calls carry the
+leaf's keys and skip), and `build_generic_instance/3`.
 
 Non-map `InitArgs` passes through untouched — each caller already handles
 that shape itself (`spawn/1` and `handle_new_generic/2` raise `type_error`;
@@ -407,6 +408,25 @@ check_init_args(Class, Selector, BaseState, InitArgs, ExtraAllowed) when
     end;
 check_init_args(_Class, _Selector, _BaseState, InitArgs, _ExtraAllowed) ->
     InitArgs.
+
+-doc """
+`check_init_args/5` for a generated actor's `init/1`: an undeclared key ends the
+start with the `#unknown_field` error as its reason, marked by
+`beamtalk_error:as_config_rejection/1`. The spawner raises that error as itself, since
+the caller passed the key; an `#unknown_field` raised by the class's own code arrives
+with a stacktrace and without the mark, and is a failed start (BT-6936).
+
+An `exit`, because its reason is then the start's `{error, Reason}` unchanged, for
+`gen_server` and for `beamtalk_actor_start:async_init_and_loop/2` alike.
+""".
+-spec check_spawn_args(class_name(), atom(), map(), term(), [atom()]) -> term().
+check_spawn_args(Class, Selector, BaseState, InitArgs, ExtraAllowed) ->
+    try
+        check_init_args(Class, Selector, BaseState, InitArgs, ExtraAllowed)
+    catch
+        error:#{error := #beamtalk_error{kind = unknown_field} = Error} ->
+            exit(beamtalk_error:as_config_rejection(Error))
+    end.
 
 -doc """
 Full declared field set for `Class`: own, inherited, and `late` names.
