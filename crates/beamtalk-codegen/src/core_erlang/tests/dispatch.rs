@@ -2456,8 +2456,6 @@ fn has_message_dispatch_send_for_selector(code: &str, selector: &str) -> bool {
 enum Expect {
     /// `code` contains the text.
     Has(&'static str),
-    /// `code` does not contain the text.
-    Lacks(&'static str),
     /// A `beamtalk_message_dispatch:send/3` call carries the selector atom.
     Dispatches(&'static str),
     /// No `beamtalk_actor:sync_send` call carries the selector atom.
@@ -2481,7 +2479,7 @@ struct FieldCase {
 #[test]
 #[allow(clippy::too_many_lines)] // a data table: one entry per former test
 fn test_field_operation_codegen_table() {
-    use Expect::{Dispatches, Has, Lacks, NoSyncSend};
+    use Expect::{Dispatches, Has, NoSyncSend};
     let cases = [
         // fieldNames on a non-self receiver must go through
         // beamtalk_message_dispatch:send/3, which sync_sends actors, class_sends class objects, and answers primitive
@@ -2688,7 +2686,6 @@ fn test_field_operation_codegen_table() {
         for expect in case.expect {
             match expect {
                 Has(text) => assert_has(case.label, &code, &[text]),
-                Lacks(text) => assert_lacks(case.label, &code, &[text]),
                 Dispatches(selector) => assert!(
                     has_message_dispatch_send_for_selector(&code, selector),
                     "[{}] expected beamtalk_message_dispatch:send for {selector}. Got:\n{code}",
