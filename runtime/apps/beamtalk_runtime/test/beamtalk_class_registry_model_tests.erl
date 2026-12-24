@@ -1350,6 +1350,33 @@ held_class_side_and_instance_side_agree_during_a_removal_test_() ->
         ?assertEqual(lists:duplicate(5, class_not_found), Reads())
     end).
 
+%% A rename whose registrar is killed took effect as a whole or not at all: killed before the row
+%% of the new name is there, it has changed nothing and can be made again; killed after it, the
+%% next registrar has finished it. The model expected the second answer for both. Shrunk from the
+%% sequential soak, seed `11,22,33`, case 1051, and the parallel one, case 74.
+rename_with_a_killed_registrar_is_whole_or_nothing_test_() ->
+    [
+        {
+            atom_to_list(Point),
+            a_case(fun() ->
+                ok = define('BT0162RegD', [alpha]),
+                ?assertEqual(
+                    registrar_down, rename_interrupted('BT0162RegD', 'BT0162RegE', Point)
+                ),
+                There = [lookup(Name) || Name <- ?FREE],
+                ?assertEqual(Expected, There),
+                [Holder] = [Name || {Name, true} <- lists:zip(?FREE, There)],
+                ?assert(responds(Holder, alpha)),
+                ?assertEqual(ok, redefine(Holder, [beta])),
+                ?assertEqual(Again, rename('BT0162RegD', 'BT0162RegE')),
+                ?assert(responds('BT0162RegE', beta))
+            end)
+        }
+     || {Point, Expected, Again} <- [
+            {before_row, [true, false], ok}, {after_row, [false, true], not_renamed}
+        ]
+    ].
+
 %% A define ends the rename away from its name for good, also when the new class is removed at
 %% once: a class object held under the name does not go back to the renamed class.
 held_object_does_not_follow_a_rename_past_a_define_test_() ->
@@ -1728,13 +1755,13 @@ next_state(S, R, Call) ->
 
 %% What an interrupted write does. The row is one insert, so a definition whose registrar is
 %% killed before it has done nothing, and one whose registrar is killed after it is a
-%% definition. A rename that has begun is finished by the next registrar.
-effect_of(_S, {call, M, define_interrupted, [N, Sels, Point]}) ->
-    case Point of
-        after_row -> {call, M, define, [N, Sels]};
-        before_row -> {call, M, no_effect, []}
-    end;
-effect_of(_S, {call, M, rename_interrupted, [O, N, _Point]}) ->
+%% definition. The same holds for a rename and the row of the new name: with that row there,
+%% the next registrar finishes the rename.
+effect_of(_S, {call, M, _Interrupted, [_, _, before_row]}) ->
+    {call, M, no_effect, []};
+effect_of(_S, {call, M, define_interrupted, [N, Sels, after_row]}) ->
+    {call, M, define, [N, Sels]};
+effect_of(_S, {call, M, rename_interrupted, [O, N, after_row]}) ->
     {call, M, rename, [O, N]};
 effect_of(_S, Call) ->
     Call.
