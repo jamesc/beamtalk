@@ -283,6 +283,7 @@ impl FoldOp<'_> {
             },
             Self::Detect | Self::DetectIfNone { .. } => BodyKind::FoldlDetect {
                 item_var: item_var(),
+                if_none: matches!(self, Self::DetectIfNone { .. }),
             },
             Self::Inject { .. } => BodyKind::FoldlInject,
         }

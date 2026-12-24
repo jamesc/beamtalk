@@ -24,6 +24,7 @@ use super::super::ThreadingPlan;
 use super::BodyKind;
 use beamtalk_cerl_doc::form::{self, Layout};
 use beamtalk_cerl_doc::{Document, docvec, leaf};
+use beamtalk_core::construct_descriptors::Construct;
 use beamtalk_core::source_analysis::Span;
 
 /// What every fold epilogue reads beyond its own `BodyKind` fields: the
@@ -35,6 +36,9 @@ pub(in crate::core_erlang::control_flow) struct EpilogueCx<'a> {
     pub(in crate::core_erlang::control_flow) plan: &'a ThreadingPlan,
     pub(in crate::core_erlang::control_flow) has_mutations: bool,
     pub(in crate::core_erlang::control_flow) span: Span,
+    /// The message whose condition the fold tests, for the error of an answer
+    /// that is no Boolean (BT-7072).
+    pub(in crate::core_erlang::control_flow) selector: &'static str,
 }
 
 impl BodyKind {
@@ -55,6 +59,27 @@ impl BodyKind {
             | Self::FoldlPartition { .. }
             | Self::FoldlGroupBy { .. } => true,
         }
+    }
+
+    /// The message whose condition the kind's accumulator tests; `None` for a
+    /// kind whose block answers no condition.
+    pub(in crate::core_erlang::control_flow) fn condition_selector(&self) -> Option<&'static str> {
+        let construct = match self {
+            Self::FoldlFilter { negate: false, .. } => Construct::Select,
+            Self::FoldlFilter { negate: true, .. } => Construct::Reject,
+            Self::FoldlBoolPredicate { is_all: false } => Construct::AnySatisfy,
+            Self::FoldlBoolPredicate { is_all: true } => Construct::AllSatisfy,
+            Self::FoldlDetect { if_none: false, .. } => Construct::Detect,
+            Self::FoldlDetect { if_none: true, .. } => Construct::DetectIfNone,
+            Self::FoldlCount => Construct::Count,
+            Self::FoldlTakeWhile { .. } => Construct::TakeWhile,
+            Self::FoldlDropWhile { .. } => Construct::DropWhile,
+            Self::FoldlPartition { .. } => Construct::Partition,
+            Self::FoldlDo | Self::FoldlCollect | Self::FoldlInject | Self::FoldlGroupBy { .. } => {
+                return None;
+            }
+        };
+        Some(construct.selector())
     }
 
     /// BT-5097: the result list this kind's accumulator extends, for a kind
@@ -112,7 +137,7 @@ impl BodyKind {
             Self::FoldlBoolPredicate { is_all } => {
                 generator.lower_foldl_epilogue_bool_predicate(*is_all, cx, stmts);
             }
-            Self::FoldlDetect { item_var } => {
+            Self::FoldlDetect { item_var, .. } => {
                 generator.lower_foldl_epilogue_detect(item_var, cx, stmts);
             }
             Self::FoldlCount => generator.lower_foldl_epilogue_count(cx, stmts),
@@ -157,17 +182,17 @@ impl CoreErlangGenerator {
         }
     }
 
-    /// `case scrutinee of <'a'> when 'true' -> … <'b'> when 'true' -> …
-    /// <V> when 'true' -> error({'case_clause', V}) end` — the
+    /// `case Pred of <'a'> when 'true' -> … <'b'> when 'true' -> …
+    /// <V> when 'true' -> error(not_boolean(…, V)) end` — the
     /// two-boolean-arm `case` every predicate epilogue is built from, arms
     /// in the order given (the generated text depends on it).
     fn bool_case(
         &mut self,
-        scrutinee: Document<'static>,
+        cx: EpilogueCx<'_>,
         arms: [(bool, Document<'static>); 2],
     ) -> Document<'static> {
-        let var = self.fresh_temp_var("_PredBad");
-        render_bool_case(scrutinee, arms, Self::case_clause_fallback_clause(var))
+        let fallback = self.non_boolean_condition_clause("_PredBad", "List", cx.selector);
+        render_bool_case(leaf::var(cx.pv.to_string()), arms, fallback)
     }
 
     // FoldlFilter: append the predicate case expression after all statements.
@@ -179,13 +204,17 @@ impl CoreErlangGenerator {
         stmts: &mut Vec<ThreadedStmt>,
     ) {
         let condition_doc: Document<'static> = if negate {
-            form::call("erlang", "not", [leaf::var(cx.pv.to_string())])
+            // `erlang:not/1` would raise `badarg` for an answer that is no
+            // Boolean, before the `case` below sees it.
+            self.bool_case(
+                cx,
+                [(true, leaf::atom("false")), (false, leaf::atom("true"))],
+            )
         } else {
             leaf::var(cx.pv.to_string())
         };
         let (carry, tail) = self.epilogue_tail(cx);
-        let var = self.fresh_temp_var("_PredBad");
-        let fallback = Self::case_clause_fallback_clause(var);
+        let fallback = self.non_boolean_condition_clause("_PredBad", "List", cx.selector);
         // BT-5117: typed, so the verifier counts the conses into `AccList`.
         // Test-only faults (BT-5117, BT-5190): the included item is consed
         // twice / not at all / in both arms / in the other arm, or the wrong
@@ -260,7 +289,7 @@ impl CoreErlangGenerator {
             ),
             (!decided, acc_tuple([Document::Str("BoolAcc")], &tail)),
         ];
-        let value = self.bool_case(leaf::var(cx.pv.to_string()), arms);
+        let value = self.bool_case(cx, arms);
         stmts.push(Self::fold_accumulator(
             carry,
             FoldAccValue::opaque(value),
@@ -280,7 +309,7 @@ impl CoreErlangGenerator {
     ) {
         let (carry, tail) = self.epilogue_tail(cx);
         let value = self.bool_case(
-            leaf::var(cx.pv.to_string()),
+            cx,
             [
                 (
                     true,
@@ -310,7 +339,7 @@ impl CoreErlangGenerator {
     fn lower_foldl_epilogue_count(&mut self, cx: EpilogueCx<'_>, stmts: &mut Vec<ThreadedStmt>) {
         let (carry, tail) = self.epilogue_tail(cx);
         let value = self.bool_case(
-            leaf::var(cx.pv.to_string()),
+            cx,
             [
                 (
                     true,
@@ -347,7 +376,7 @@ impl CoreErlangGenerator {
             acc_tuple([Document::Str("AccList"), Document::Str("'false'")], t)
         };
         let inner = self.bool_case(
-            leaf::var(cx.pv.to_string()),
+            cx,
             [
                 (
                     true,
@@ -382,7 +411,7 @@ impl CoreErlangGenerator {
             acc_tuple([cons(item_var, "AccList"), Document::Str("'false'")], t)
         };
         let inner = self.bool_case(
-            leaf::var(cx.pv.to_string()),
+            cx,
             [
                 (
                     true,
@@ -413,7 +442,7 @@ impl CoreErlangGenerator {
     ) {
         let (carry, tail) = self.epilogue_tail(cx);
         let value = self.bool_case(
-            leaf::var(cx.pv.to_string()),
+            cx,
             [
                 (
                     true,

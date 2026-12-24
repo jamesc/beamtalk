@@ -172,7 +172,7 @@ on(_) ->
 'select'(
     #{?BT_CLASS_TAG_KEY := 'Stream', generator := Gen, description := Desc} = Stream, Pred
 ) when is_function(Pred, 1) ->
-    NewGen = make_filter_gen(Gen, Pred),
+    NewGen = make_filter_gen(Gen, Pred, 'select:'),
     NewDesc = iolist_to_binary([Desc, <<" | select: [...]">>]),
     propagate_finalizer(Stream, make_stream(NewGen, NewDesc));
 'select'(_, _) ->
@@ -194,7 +194,7 @@ on(_) ->
 'reject'(
     #{?BT_CLASS_TAG_KEY := 'Stream', generator := Gen, description := Desc} = Stream, Pred
 ) when is_function(Pred, 1) ->
-    NewGen = make_filter_gen(Gen, fun(X) -> not Pred(X) end),
+    NewGen = make_filter_gen(Gen, negated(Pred), 'reject:'),
     NewDesc = iolist_to_binary([Desc, <<" | reject: [...]">>]),
     propagate_finalizer(Stream, make_stream(NewGen, NewDesc));
 'reject'(_, _) ->
@@ -253,7 +253,7 @@ detect(#{?BT_CLASS_TAG_KEY := 'Stream', generator := Gen} = Stream, Pred) when
     is_function(Pred, 1)
 ->
     Result =
-        with_finalizer(Stream, fun() -> detect_loop(Gen, Pred) end),
+        with_finalizer(Stream, fun() -> detect_loop(Gen, Pred, 'detect:') end),
     case Result of
         not_found ->
             beamtalk_collection:raiseDetectNotFound('Stream');
@@ -275,7 +275,7 @@ detect(#{?BT_CLASS_TAG_KEY := 'Stream', generator := Gen} = Stream, Pred, Defaul
     is_function(Pred, 1)
 ->
     Result =
-        with_finalizer(Stream, fun() -> detect_loop(Gen, Pred) end),
+        with_finalizer(Stream, fun() -> detect_loop(Gen, Pred, 'detect:ifNone:') end),
     case Result of
         not_found when is_function(Default, 0) -> Default();
         not_found -> Default;
@@ -296,7 +296,7 @@ asList(#{?BT_CLASS_TAG_KEY := 'Stream', generator := Gen} = Stream) ->
 anySatisfy(#{?BT_CLASS_TAG_KEY := 'Stream', generator := Gen} = Stream, Pred) when
     is_function(Pred, 1)
 ->
-    with_finalizer(Stream, fun() -> any_satisfy_loop(Gen, Pred) end);
+    with_finalizer(Stream, fun() -> any_satisfy_loop(Gen, Pred, 'anySatisfy:') end);
 anySatisfy(_, _) ->
     beamtalk_error:raise_type_error(
         'Stream', 'anySatisfy:', <<"Expected a Block with 1 argument">>
@@ -318,7 +318,7 @@ allSatisfy(_, _) ->
 noneSatisfy(#{?BT_CLASS_TAG_KEY := 'Stream', generator := Gen} = Stream, Pred) when
     is_function(Pred, 1)
 ->
-    not with_finalizer(Stream, fun() -> any_satisfy_loop(Gen, Pred) end);
+    not with_finalizer(Stream, fun() -> any_satisfy_loop(Gen, Pred, 'noneSatisfy:') end);
 noneSatisfy(_, _) ->
     beamtalk_error:raise_type_error(
         'Stream', 'noneSatisfy:', <<"Expected a Block with 1 argument">>
@@ -401,17 +401,28 @@ make_peekable_gen(Key, Gen) ->
     end.
 
 %% Filter generator: skip elements not matching predicate.
-make_filter_gen(Gen, Pred) ->
-    fun() -> filter_next(Gen, Pred) end.
+make_filter_gen(Gen, Pred, Selector) ->
+    fun() -> filter_next(Gen, Pred, Selector) end.
 
-filter_next(Gen, Pred) ->
+%% An answer that is no Boolean goes through, for `filter_next/3` to refuse.
+negated(Pred) ->
+    fun(X) ->
+        case Pred(X) of
+            true -> false;
+            false -> true;
+            Other -> Other
+        end
+    end.
+
+filter_next(Gen, Pred, Selector) ->
     case Gen() of
         done ->
             done;
         {Elem, NextGen} ->
             case Pred(Elem) of
-                true -> {Elem, make_filter_gen(NextGen, Pred)};
-                false -> filter_next(NextGen, Pred)
+                true -> {Elem, make_filter_gen(NextGen, Pred, Selector)};
+                false -> filter_next(NextGen, Pred, Selector);
+                Other -> error(beamtalk_condition:not_boolean('Stream', Selector, Other))
             end
     end.
 
@@ -464,14 +475,15 @@ inject_loop(Gen, Acc, Block) ->
 
 %% Answers `{ok, Elem}` / `not_found` rather than the element itself, so a
 %% stream that legitimately contains `nil` is not mistaken for a no-match.
-detect_loop(Gen, Pred) ->
+detect_loop(Gen, Pred, Selector) ->
     case Gen() of
         done ->
             not_found;
         {Elem, NextGen} ->
             case Pred(Elem) of
                 true -> {ok, Elem};
-                false -> detect_loop(NextGen, Pred)
+                false -> detect_loop(NextGen, Pred, Selector);
+                Other -> error(beamtalk_condition:not_boolean('Stream', Selector, Other))
             end
     end.
 
@@ -482,7 +494,8 @@ count_loop(Gen, Pred, N) ->
         {Elem, NextGen} ->
             case Pred(Elem) of
                 true -> count_loop(NextGen, Pred, N + 1);
-                false -> count_loop(NextGen, Pred, N)
+                false -> count_loop(NextGen, Pred, N);
+                Other -> error(beamtalk_condition:not_boolean('Stream', 'count:', Other))
             end
     end.
 
@@ -492,14 +505,15 @@ as_list_loop(Gen, Acc) ->
         {Elem, NextGen} -> as_list_loop(NextGen, [Elem | Acc])
     end.
 
-any_satisfy_loop(Gen, Pred) ->
+any_satisfy_loop(Gen, Pred, Selector) ->
     case Gen() of
         done ->
             false;
         {Elem, NextGen} ->
             case Pred(Elem) of
                 true -> true;
-                false -> any_satisfy_loop(NextGen, Pred)
+                false -> any_satisfy_loop(NextGen, Pred, Selector);
+                Other -> error(beamtalk_condition:not_boolean('Stream', Selector, Other))
             end
     end.
 
@@ -510,7 +524,8 @@ all_satisfy_loop(Gen, Pred) ->
         {Elem, NextGen} ->
             case Pred(Elem) of
                 false -> false;
-                true -> all_satisfy_loop(NextGen, Pred)
+                true -> all_satisfy_loop(NextGen, Pred);
+                Other -> error(beamtalk_condition:not_boolean('Stream', 'allSatisfy:', Other))
             end
     end.
 

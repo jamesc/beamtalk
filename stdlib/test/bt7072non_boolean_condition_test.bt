@@ -1,0 +1,219 @@
+// Copyright 2026 James Casey
+// SPDX-License-Identifier: Apache-2.0
+
+/// A condition that answers something other than `true` or `false` raises a
+/// `type_error` that names the message and the value (BT-7072): in a loop and
+/// in every collection method that tests its block's answer, whether the
+/// compiler lowers the message in place or it is sent through `perform:`.
+TestCase subclass: Bt7072NonBooleanConditionTest
+
+  /// `value`, of no type the compiler can use to warn or to optimise.
+  opaque: value => value
+
+  /// `aBlock` raises the error of a condition of `selector` that answered 1.
+  condition: selector raises: aBlock =>
+    self condition: selector answering: "1 (Integer)" raises: aBlock
+
+  condition: selector answering: text raises: aBlock =>
+    e := [
+      aBlock value
+      nil
+    ] on: Error do: [:x | x]
+    self
+      assert: e kind
+      equals: #type_error
+    self
+      assert: e message
+      equals: "The condition of '{selector asString}' must answer true or false, got {text}"
+
+  /// The in-place form is `aBlock`; this adds the send through `perform:`.
+  condition: selector on: receiver raises: aBlock =>
+    self
+      condition: selector
+      raises: aBlock
+    self
+      condition: selector
+      raises: [receiver perform: selector withArguments: #([:e | self opaque: 1])]
+
+  testLoops =>
+    self condition: #whileTrue: raises: [[self opaque: 1] whileTrue: [nil]]
+    self condition: #whileFalse: raises: [[self opaque: 1] whileFalse: [nil]]
+    self condition: #whileTrue raises: [[self opaque: 1] whileTrue]
+    self condition: #whileFalse raises: [[self opaque: 1] whileFalse]
+
+  testLoopsWithABlockFromElsewhere =>
+    block := self opaque: [self opaque: 1]
+    self condition: #whileTrue: raises: [block whileTrue: [nil]]
+    self condition: #whileFalse: raises: [block whileFalse: [nil]]
+    self condition: #whileTrue raises: [block whileTrue]
+    self condition: #whileFalse raises: [block whileFalse]
+    self condition: #whileTrue: raises: [block perform: #whileTrue: withArguments: #([nil])]
+    self condition: #whileFalse: raises: [block perform: #whileFalse: withArguments: #([nil])]
+    self condition: #whileTrue raises: [block perform: #whileTrue]
+    self condition: #whileFalse raises: [block perform: #whileFalse]
+
+  whileTrueAssigning =>
+    n := 0
+    [self opaque: 1] whileTrue: [n := n + 1]
+    n
+
+  whileFalseAssigning =>
+    n := 0
+    [
+      n := n + 1
+      self opaque: 1
+    ] whileFalse: [n := n + 1]
+    n
+
+  testLoopsThatAssign =>
+    self condition: #whileTrue: raises: [self whileTrueAssigning]
+    self condition: #whileFalse: raises: [self whileFalseAssigning]
+
+  testTheValue =>
+    self
+      condition: #whileTrue:
+      answering: "nil (UndefinedObject)"
+      raises: [[self opaque: nil] whileTrue: [nil]]
+    self
+      condition: #whileTrue:
+      answering: "#yes (Symbol)"
+      raises: [[self opaque: #yes] whileTrue: [nil]]
+    self
+      condition: #select:
+      answering: "String"
+      raises: [#(1) select: [:e | self opaque: "true"]]
+
+  testList =>
+    l := #(1, 2)
+    self condition: #select: on: l raises: [l select: [:e | self opaque: e]]
+    self condition: #reject: on: l raises: [l reject: [:e | self opaque: e]]
+    self condition: #detect: on: l raises: [l detect: [:e | self opaque: e]]
+    self condition: #count: on: l raises: [l count: [:e | self opaque: e]]
+    self condition: #anySatisfy: on: l raises: [l anySatisfy: [:e | self opaque: e]]
+    self condition: #allSatisfy: on: l raises: [l allSatisfy: [:e | self opaque: e]]
+    self condition: #takeWhile: on: l raises: [l takeWhile: [:e | self opaque: e]]
+    self condition: #dropWhile: on: l raises: [l dropWhile: [:e | self opaque: e]]
+    self condition: #partition: on: l raises: [l partition: [:e | self opaque: e]]
+    self condition: #detect:ifNone: raises: [l detect: [:e | self opaque: e] ifNone: [0]]
+    self condition: #sort: raises: [l sort: [:a :b | self opaque: a]]
+    self condition: #sort: raises: [#(1, 2, 3, 4) sort: [:a :b | self opaque: 1]]
+
+  selectAssigning =>
+    n := 0
+    #(1, 2) select: [:e |
+      n := n + 1
+      self opaque: e
+    ]
+
+  rejectAssigning =>
+    n := 0
+    #(1, 2) reject: [:e |
+      n := n + 1
+      self opaque: e
+    ]
+
+  detectAssigning =>
+    n := 0
+    #(1, 2) detect: [:e |
+      n := n + 1
+      self opaque: e
+    ]
+
+  detectIfNoneAssigning =>
+    n := 0
+    #(1, 2)
+      detect: [:e |
+        n := n + 1
+        self opaque: e
+      ]
+      ifNone: [0]
+
+  countAssigning =>
+    n := 0
+    #(1, 2) count: [:e |
+      n := n + 1
+      self opaque: e
+    ]
+
+  anySatisfyAssigning =>
+    n := 0
+    #(1, 2) anySatisfy: [:e |
+      n := n + 1
+      self opaque: e
+    ]
+
+  allSatisfyAssigning =>
+    n := 0
+    #(1, 2) allSatisfy: [:e |
+      n := n + 1
+      self opaque: e
+    ]
+
+  takeWhileAssigning =>
+    n := 0
+    #(1, 2) takeWhile: [:e |
+      n := n + 1
+      self opaque: e
+    ]
+
+  dropWhileAssigning =>
+    n := 0
+    #(1, 2) dropWhile: [:e |
+      n := n + 1
+      self opaque: e
+    ]
+
+  partitionAssigning =>
+    n := 0
+    #(1, 2) partition: [:e |
+      n := n + 1
+      self opaque: e
+    ]
+
+  testListWithABlockThatAssigns =>
+    self condition: #select: raises: [self selectAssigning]
+    self condition: #reject: raises: [self rejectAssigning]
+    self condition: #detect: raises: [self detectAssigning]
+    self condition: #detect:ifNone: raises: [self detectIfNoneAssigning]
+    self condition: #count: raises: [self countAssigning]
+    self condition: #anySatisfy: raises: [self anySatisfyAssigning]
+    self condition: #allSatisfy: raises: [self allSatisfyAssigning]
+    self condition: #takeWhile: raises: [self takeWhileAssigning]
+    self condition: #dropWhile: raises: [self dropWhileAssigning]
+    self condition: #partition: raises: [self partitionAssigning]
+
+  testArrayAndString =>
+    a := Array withAll: #(1, 2)
+    self condition: #select: on: a raises: [a select: [:e | self opaque: e]]
+    self condition: #select: on: "ab" raises: ["ab" select: [:e | self opaque: 1]]
+    self condition: #reject: on: "ab" raises: ["ab" reject: [:e | self opaque: 1]]
+
+  testStream =>
+    s := Stream on: #(1, 2)
+    self condition: #detect: on: s raises: [s detect: [:e | self opaque: e]]
+    self condition: #count: on: s raises: [s count: [:e | self opaque: e]]
+    self condition: #anySatisfy: on: s raises: [s anySatisfy: [:e | self opaque: e]]
+    self condition: #allSatisfy: on: s raises: [s allSatisfy: [:e | self opaque: e]]
+    self condition: #noneSatisfy: on: s raises: [s noneSatisfy: [:e | self opaque: e]]
+    self condition: #detect:ifNone: raises: [s detect: [:e | self opaque: e] ifNone: [0]]
+    self condition: #select: raises: [(s select: [:e | self opaque: e]) asList]
+    self condition: #reject: raises: [(s reject: [:e | self opaque: e]) asList]
+
+  // `and:` and `or:` answer their block's value; the message it is then sent
+  // to reports it, as it does for any other receiver.
+  testAndOrAnswerTheBlocksValue =>
+    self assert: (true and: [self opaque: 1]) equals: 1
+    self assert: (false or: [self opaque: 1]) equals: 1
+
+  testBooleanConditionsStillWork =>
+    l := #(1, 2, 3, 4)
+    self assert: (l select: [:e | e > 2]) equals: #(3, 4)
+    self assert: (l reject: [:e | e > 2]) equals: #(1, 2)
+    self assert: (l count: [:e | e > 2]) equals: 2
+    self assert: (l detect: [:e | e > 2]) equals: 3
+    self assert: (l takeWhile: [:e | e < 3]) equals: #(1, 2)
+    self assert: (l dropWhile: [:e | e < 3]) equals: #(3, 4)
+    self assert: (l sort: [:a :b | a >= b]) equals: #(4, 3, 2, 1)
+    self assert: (l anySatisfy: [:e | e > 3])
+    self deny: (l allSatisfy: [:e | e > 3])
+    self assert: ((l partition: [:e | e > 3]) at: "matching") equals: #(4)

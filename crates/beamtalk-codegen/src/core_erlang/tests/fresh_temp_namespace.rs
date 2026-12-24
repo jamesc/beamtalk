@@ -464,7 +464,6 @@ const HAND_WRITTEN_CAPITALIZED: &[&str] = &[
     "TypeErr",
     "WireMsg",
     "WireReplyVal",
-    "X",
 ];
 
 /// `name` with a trailing counter dropped (`State3` → `State`,

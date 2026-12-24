@@ -53,6 +53,28 @@ fn list_op_selector(operation: &str) -> &str {
     }
 }
 
+/// `call 'beamtalk_condition':function(Block, List, 'List', selector)`: a list
+/// message that tests its block's answer, with no write to thread. The
+/// functions are those of `lists`, except that an answer that is no Boolean
+/// raises an error naming the message (BT-7072).
+pub(super) fn list_condition_call(
+    function: &str,
+    selector: &str,
+    body_var: &str,
+    list_var: &str,
+) -> Document<'static> {
+    form::call(
+        "beamtalk_condition",
+        function,
+        [
+            leaf::var(body_var.to_string()),
+            leaf::var(list_var.to_string()),
+            leaf::atom("List"),
+            leaf::atom(selector.to_string()),
+        ],
+    )
+}
+
 // ─── BodyKind ─────────────────────────────────────────────────────────────────
 
 /// Controls how `generate_threaded_loop_body` handles the final expression.
@@ -97,6 +119,8 @@ pub(in crate::core_erlang) enum BodyKind {
     FoldlDetect {
         /// The item variable (element being iterated).
         item_var: String,
+        /// Whether it is a `detect:ifNone:`.
+        if_none: bool,
     },
 
     /// Foldl `count:` body: last expression becomes a predicate;
@@ -463,15 +487,15 @@ impl CoreErlangGenerator {
     ) -> Document<'static> {
         let selector = list_op_selector(operation);
 
-        let list_call = docvec![
-            "call 'lists':",
-            leaf::atom(operation.to_string()),
-            "(",
-            leaf::var(body_var.clone()),
-            ", ",
-            leaf::var(list_var.clone()),
-            ")",
-        ];
+        let list_call = if operation == "filter" {
+            list_condition_call(operation, selector, &body_var, &list_var)
+        } else {
+            form::call(
+                "lists",
+                operation,
+                [leaf::var(body_var.clone()), leaf::var(list_var.clone())],
+            )
+        };
         // BT-4619: `lists:foreach/2` answers `ok`, but `do:` is declared
         // `-> Nil` (and the runtime primitive answers `nil`), so the inlined
         // `do:` sequences the call and answers `'nil'`.

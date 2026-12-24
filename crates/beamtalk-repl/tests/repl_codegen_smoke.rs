@@ -468,20 +468,15 @@ fn test_class_method_call_generation() {
 
 #[test]
 fn test_generate_repl_list_reject() {
-    // reject: must generate valid Core Erlang with properly bound wrapper fun
-    // The wrapper fun must be bound via `let` — not inlined in the call args,
-    // because Core Erlang lambdas don't use `end` and can't be inlined in calls.
+    // The block must be bound via `let`, not inlined in the call args, because
+    // Core Erlang lambdas don't use `end` and can't be inlined in calls.
     let src = "#(1, 2, 3, 4, 5) reject: [:x | x > 2]";
     let module = parse_ok(src);
     let expr = &module.expressions[0].expression;
     let code = generate_repl_expression(expr, "test_reject_repl").expect("codegen should work");
 
-    // Wrapper fun must be bound to a variable, not inlined in filter call
-    assert_has(&code, "call 'lists':'filter'(");
-    assert_has(&code, "call 'erlang':'not'(");
-    // Verify the fun is let-bound (not inlined) — the filter call arg must be a temp var
-    // e.g. "call 'lists':'filter'(_temp4," not "call 'lists':'filter'(fun (X)"
-    assert_lacks(&code, "'filter'(fun");
+    assert_has(&code, "call 'beamtalk_condition':'reject'(");
+    assert_lacks(&code, "'reject'(fun");
 }
 
 // ---- extracted from crates/beamtalk-core/src/codegen/core_erlang/tests/gen_server.rs:4662-4806 ----

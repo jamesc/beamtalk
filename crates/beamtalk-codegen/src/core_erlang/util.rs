@@ -380,6 +380,36 @@ impl CoreErlangGenerator {
         )
     }
 
+    /// The fallback clause of a `case` over the condition of `selector`, a
+    /// message of `class` (BT-7072): an answer that is neither `true` nor
+    /// `false` raises the `type_error` that `beamtalk_condition` builds, which
+    /// names the message and the value. The `case` needs the clause anyway
+    /// ([`Self::case_clause_fallback`]), and a Boolean never reaches it.
+    pub(super) fn non_boolean_condition_clause(
+        &mut self,
+        var_prefix: &str,
+        class: &'static str,
+        selector: &str,
+    ) -> beamtalk_cerl_doc::Document<'static> {
+        use beamtalk_cerl_doc::{form, leaf};
+        let var = self.fresh_temp_var(var_prefix);
+        let exception = form::call(
+            "beamtalk_condition",
+            "not_boolean",
+            [
+                leaf::atom(class),
+                leaf::atom(selector.to_string()),
+                leaf::var(var.clone()),
+            ],
+        );
+        form::clause(
+            [leaf::var(var)],
+            None,
+            form::call("erlang", "error", [exception]),
+            form::Layout::Flat,
+        )
+    }
+
     /// `case Test of <'true'> -> OnTrue <_> -> Otherwise end` for a `Test`
     /// that is a type-test BIF (`is_map/1`, `is_number/1`, `is_record/3`, …)
     /// or an `and`/`or` of them — a boolean the Core Erlang compiler knows.
