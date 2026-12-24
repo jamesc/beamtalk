@@ -2019,18 +2019,66 @@ require_class_of_package_test_() ->
             ?assertEqual(ok, require(<<"stdlib">>, 'Integer', undefined))
         end},
         {"another package's class is not found", fun() ->
+            ?assertBtErrorMessage(
+                class_not_found,
+                'Integer',
+                foo,
+                {beamtalk_string, <<"Class 'json@Integer' not found (while resolving 'foo')">>},
+                require(<<"json">>, 'Integer', foo)
+            ),
             ?assertBtErrorHint(
                 class_not_found,
-                'json@Integer',
+                'Integer',
                 foo,
-                <<"The loaded class Integer is not from package 'json'">>,
+                {beamtalk_string, <<"The loaded class Integer is not from package 'json'">>},
                 require(<<"json">>, 'Integer', foo)
             )
+        end},
+        {"a reference that sends nothing names no selector", fun() ->
+            ?assertBtErrorMessage(
+                class_not_found,
+                'Integer',
+                undefined,
+                {beamtalk_string, <<"Class 'json@Integer' not found">>},
+                require(<<"json">>, 'Integer', undefined)
+            )
+        end},
+        {"a class typed at the prompt is the root package's", fun() ->
+            with_class_of_no_package(fun(Class) ->
+                beamtalk_test_boot:with_app_env(
+                    beamtalk_runtime, root_package, <<"bt7121_app">>, fun() ->
+                        ?assertEqual(ok, require(<<"bt7121_app">>, Class, foo)),
+                        ?assertBtError(
+                            class_not_found, Class, foo, require(<<"bt7121_json">>, Class, foo)
+                        )
+                    end
+                )
+            end)
+        end},
+        {"a redefined class of a dependency stays the dependency's", fun() ->
+            with_class_of_no_package(fun(Class) ->
+                Entry = #{name => Class, package => bt7121_json},
+                App = {application, bt7121_json, [{vsn, "0.1.0"}, {env, [{classes, [Entry]}]}]},
+                ok = application:load(App),
+                try
+                    ?assertEqual(ok, require(<<"bt7121_json">>, Class, foo)),
+                    ?assertBtError(
+                        class_not_found, Class, foo, require(<<"bt7121_other">>, Class, foo)
+                    )
+                after
+                    ok = application:unload(bt7121_json)
+                end
+            end)
         end},
         {"a name no class has is left to the send that follows", fun() ->
             ?assertEqual(ok, require(<<"json">>, 'BT7121NoSuchClass', foo))
         end}
     ]}.
+
+%% A class whose module, this one, names no package.
+with_class_of_no_package(Fun) ->
+    Class = 'BT7121Redefined',
+    beamtalk_test_class:with_known([Class], ?MODULE, fun() -> Fun(Class) end).
 
 require(Package, Name, Selector) ->
     beamtalk_class_dispatch:require_class_of_package(Package, Name, Selector).

@@ -1207,31 +1207,52 @@ raise_undefined_class(Name) ->
 Raises `class_not_found` for `Package@Name` when the loaded class `Name` is not `Package`'s
 (BT-7121). A node has one class per name, so a send to the bare name would reach the other
 package's class.
-
-A name no class has is left to the send or reference that follows, which reports it.
 """.
 -spec require_class_of_package(binary(), atom(), atom()) -> ok.
 require_class_of_package(Package, Name, Selector) ->
-    case
-        beamtalk_class_metadata:is_published(Name) andalso
-            beamtalk_module_name:package_of(beamtalk_object_class_read:named_module(Name)) =/=
-                Package
-    of
-        false ->
-            ok;
+    case is_class_of_package(Name, Package) of
         true ->
-            % elp:fixme W0023 intentional atom creation, one per name written in code
-            Qualified = binary_to_atom(
-                beamtalk_error:format_text("~ts@~ts", [Package, Name]), utf8
-            ),
+            ok;
+        false ->
+            NotFound = beamtalk_error:format_text("Class '~ts@~ts' not found", [Package, Name]),
+            Message =
+                case Selector of
+                    undefined ->
+                        NotFound;
+                    _ ->
+                        beamtalk_error:format_text(
+                            "~ts (while resolving '~ts')", [NotFound, Selector]
+                        )
+                end,
             Hint = beamtalk_error:format_text(
                 "The loaded class ~ts is not from package '~ts'", [Name, Package]
             ),
-            beamtalk_error:raise(
-                beamtalk_error:with_hint(
-                    beamtalk_error:new(class_not_found, Qualified, Selector), Hint
-                )
-            )
+            Error = beamtalk_error:with_message(
+                beamtalk_error:new(class_not_found, Name, Selector), Message
+            ),
+            beamtalk_error:raise(beamtalk_error:with_hint(Error, Hint))
+    end.
+
+-doc """
+Whether the class `Name` is `Package`'s.
+
+A class whose module names no package was typed at the prompt or redefined with `ClassBuilder`: it
+is the root package's, or that of the package whose class it replaced. A name no class has is
+left to the send or reference that follows, which reports it.
+""".
+-spec is_class_of_package(atom(), binary()) -> boolean().
+is_class_of_package(Name, Package) ->
+    case beamtalk_class_metadata:lookup_module(Name) of
+        {ok, Module} ->
+            case beamtalk_module_name:package_of(Module) of
+                undefined ->
+                    beamtalk_package:root_package_name() =:= Package orelse
+                        lists:member(Name, beamtalk_package:classes(Package));
+                Owner ->
+                    Owner =:= Package
+            end;
+        not_found ->
+            true
     end.
 
 -doc """
