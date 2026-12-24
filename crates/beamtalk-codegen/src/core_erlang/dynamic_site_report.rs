@@ -290,9 +290,6 @@ impl CoreErlangGenerator {
                 "perform — the dynamic path does not dispatch this selector as sent".to_string()
             }
             StaysDynamic::RepresentationRouted(why) => describe_routed(class, *why),
-            StaysDynamic::RuntimeOnlyBuiltin => {
-                format!("runtime-only — {class} has no compiled module")
-            }
             StaysDynamic::UnknownClass => format!("unknown-class — {class} is not in scope"),
             StaysDynamic::Abstract => format!("abstract — {class} has no instances of its own"),
             StaysDynamic::RepresentationAncestor => format!(

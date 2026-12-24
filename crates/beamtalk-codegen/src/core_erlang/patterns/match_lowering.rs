@@ -890,7 +890,7 @@ impl CoreErlangGenerator {
     /// The `when` guard of a native arm over `match_var`: the arm's own
     /// `when:` guard, `and`ed with the unreserved-tuple guard when its whole
     /// pattern is a tuple (BT-5853: a tuple pattern must not match an actor
-    /// reference, `String`, future or supervisor handle of its size), and with
+    /// reference, `String` or supervisor handle of its size), and with
     /// the guards of its nested tuple patterns (BT-5855,
     /// `nested_tuple_guards`, from `generate_pattern_guarded`). Call with the
     /// arm's pattern variables in scope.
@@ -965,7 +965,7 @@ impl CoreErlangGenerator {
 
     /// Generates a Core Erlang pattern, aliasing every *nested* tuple pattern
     /// that could match a reserved tagged tuple (an actor reference, a
-    /// `String`, a future, a supervisor handle) to a fresh variable and
+    /// `String`, a supervisor handle) to a fresh variable and
     /// pushing its `not is_record(V, Tag, N)` guard onto `guards` (BT-5855).
     /// The caller `and`s `guards` into the clause guard (see
     /// `type_tests::pattern_tuple_guard`); the whole-pattern tuple guard

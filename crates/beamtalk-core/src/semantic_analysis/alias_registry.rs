@@ -55,7 +55,7 @@
 use std::collections::HashMap;
 use std::sync::Arc;
 
-use ecow::EcoString;
+use ecow::{EcoString, eco_format};
 
 use crate::ast::{Identifier, Module, TypeAliasDefinition, TypeAnnotation, to_module_name};
 use crate::ast_walker::for_each_type_child;
@@ -71,6 +71,7 @@ use crate::semantic_analysis::protocol_registry::ProtocolRegistry;
 use crate::semantic_analysis::type_checker::{
     AliasDeps, InferredType, ResolutionContext, resolve_bare_declared_name, resolve_type_annotation,
 };
+use crate::semantic_analysis::walk_steps;
 use crate::source_analysis::{Diagnostic, DiagnosticCategory, DiagnosticSubject, Span};
 
 /// A diagnostic from seeding pre-loaded aliases, with the alias it is about
@@ -1333,7 +1334,9 @@ impl AliasRegistry {
     /// that are type variables of the signature being read, never looked up
     /// as aliases (the resolver substitutes type parameters before it
     /// consults the alias table). `on_expand` sees each alias expanded. Any
-    /// other node (`\`, `&`, a shape) is left as written. A reference to a
+    /// other node (`\`, `&`, a shape) is left as written. A union keeps a
+    /// repeated member once, and an alias reached along many paths is expanded
+    /// once per depth, so the work does not double with every alias of a chain. A reference to a
     /// recursive alias (ADR 0164 §4) is not expanded: it stays as written, and
     /// the resolver reads it as the alias's lazy reference. The depth bound is
     /// a backstop only.
@@ -1347,7 +1350,7 @@ impl AliasRegistry {
         is_type_var: &dyn Fn(&str) -> bool,
         on_expand: &mut dyn FnMut(&EcoString),
     ) -> DeclaredType {
-        self.expand_structural_bounded(ty, is_type_var, on_expand, 16)
+        self.expand_structural_bounded(ty, is_type_var, on_expand, 16, &mut HashMap::new())
     }
 
     fn expand_structural_bounded(
@@ -1356,6 +1359,7 @@ impl AliasRegistry {
         is_type_var: &dyn Fn(&str) -> bool,
         on_expand: &mut dyn FnMut(&EcoString),
         depth: u8,
+        seen: &mut HashMap<(EcoString, u8), DeclaredType>,
     ) -> DeclaredType {
         if depth == 0 {
             return ty.clone();
@@ -1370,16 +1374,34 @@ impl AliasRegistry {
             if self.is_recursive(&info.name) {
                 return ty.clone();
             }
-            return self.expand_structural_bounded(&body, is_type_var, on_expand, depth - 1);
+            let key = (eco_format!("{ty}"), depth);
+            if let Some(expanded) = seen.get(&key) {
+                return expanded.clone();
+            }
+            walk_steps::step();
+            let expanded =
+                self.expand_structural_bounded(&body, is_type_var, on_expand, depth - 1, seen);
+            seen.insert(key, expanded.clone());
+            return expanded;
         }
         match ty {
             DeclaredType::Union(members) => {
                 let mut flat = Vec::with_capacity(members.len());
                 for member in members {
-                    match self.expand_structural_bounded(member, is_type_var, on_expand, depth - 1)
-                    {
-                        DeclaredType::Union(inner) => flat.extend(inner),
-                        other => flat.push(other),
+                    let parts = match self.expand_structural_bounded(
+                        member,
+                        is_type_var,
+                        on_expand,
+                        depth - 1,
+                        seen,
+                    ) {
+                        DeclaredType::Union(inner) => inner,
+                        other => vec![other],
+                    };
+                    for part in parts {
+                        if !flat.contains(&part) {
+                            flat.push(part);
+                        }
                     }
                 }
                 DeclaredType::Union(flat)
@@ -1388,7 +1410,9 @@ impl AliasRegistry {
                 base: base.clone(),
                 parameters: parameters
                     .iter()
-                    .map(|p| self.expand_structural_bounded(p, is_type_var, on_expand, depth - 1))
+                    .map(|p| {
+                        self.expand_structural_bounded(p, is_type_var, on_expand, depth - 1, seen)
+                    })
                     .collect(),
             },
             _ => ty.clone(),

@@ -1311,8 +1311,7 @@ fn module_shape(core: &Core, fields: &[&str], methods: &str) {
 }
 
 /// A send in an actor method is the ordinary `beamtalk_message_dispatch:send`
-/// on the receiver read from the actor state cell: no future wrapper, no
-/// special lowering for `await`.
+/// on the receiver read from the actor state cell.
 fn send_in_actor_method(core: &Core, (selector, field, send): (&str, &str, &str)) {
     let clause = core.actor_method(selector);
     assert_in_order(
@@ -1325,11 +1324,6 @@ fn send_in_actor_method(core: &Core, (selector, field, send): (&str, &str, &str)
             "{'reply', _CellReply, call 'beamtalk_actor_state':'take'()}",
         ],
         "a send reads its receiver from the state cell and replies with the result",
-    );
-    assert_lacks(
-        clause,
-        "'beamtalk_future'",
-        "no future wrapper around the send",
     );
 }
 

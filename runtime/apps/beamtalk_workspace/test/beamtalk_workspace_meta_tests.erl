@@ -2,6 +2,7 @@
 %% SPDX-License-Identifier: Apache-2.0
 
 -module(beamtalk_workspace_meta_tests).
+-beamtalk_path_sensitive(true).
 
 -moduledoc """
 Unit tests for beamtalk_workspace_meta module
@@ -427,7 +428,10 @@ persist_and_restore_modules_test() ->
     {ok, Modules} = beamtalk_workspace_meta:loaded_modules(),
     ?assert(lists:keymember(lists, 1, Modules)),
     %% Source path should survive the persist/restore round-trip
-    ?assertEqual({maps, "/bt_test/src/maps_test.bt"}, lists:keyfind(maps, 1, Modules)),
+    %% (by its whole name: on Windows with the drive).
+    ?assertEqual(
+        {maps, filename:absname("/bt_test/src/maps_test.bt")}, lists:keyfind(maps, 1, Modules)
+    ),
     %% Module registered without source should have undefined
     ?assertEqual({lists, undefined}, lists:keyfind(lists, 1, Modules)),
 

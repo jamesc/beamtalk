@@ -38,8 +38,6 @@ three nodes. Run `examples/cluster/scripts/e2e.sh`, or follow the README.
   fix the runtime or file an issue and say so in the README.
 - A check is one `report check: "…" is: …` line in `Demo`. `scripts/e2e.sh`
   asserts the key lines by their exact text; change both together.
-- Remote async sends are unsupported (ADR 0126 amendment BT-4989). The
-  example checks that they fail loudly; it must not start relying on them.
 - Do not use cross-file `>>` extension methods (ADR 0152).
 - The e2e script must leave no node process and no epmd registration behind.
 

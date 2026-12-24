@@ -537,13 +537,11 @@ They are intentionally replaced during stdlib initialization.
 is_bootstrap_stub_module(beamtalk_class_bt) -> true;
 is_bootstrap_stub_module(beamtalk_metaclass_bt) -> true;
 is_bootstrap_stub_module(beamtalk_class_builder_bt) -> true;
-is_bootstrap_stub_module(beamtalk_future_class_bt) -> true;
 is_bootstrap_stub_module(_) -> false.
 
 -doc """
 Whether `Module` is that of a class that comes with Beamtalk: a stdlib module, or a
-bootstrap stub. A stub's module is not named like a stdlib module, and `Future`
-stays one: no compiled module replaces it (BT-6975).
+bootstrap stub, whose module is not named like a stdlib module.
 """.
 -spec is_builtin_module(atom()) -> boolean().
 is_builtin_module(Module) ->

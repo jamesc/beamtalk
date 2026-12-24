@@ -1180,39 +1180,45 @@ new_table_keeps_no_flag_test() ->
 %% The names are new per test: a flag is never cleared.
 publish_notes_a_class_that_leaves_object_test() ->
     with_clean_tables(fun() ->
+        [Top, Mid, Low, Other, New] = [
+            beamtalk_test_unique:atom("BT6998")
+         || _ <- lists:seq(1, 5)
+        ],
         Outside = fun beamtalk_class_outside_object:is_set/1,
         [ok = publish_under(C, S) || {C, S} <- [{'ProtoObject', none}, {'Object', 'ProtoObject'}]],
-        ok = publish_under('Bt6998Top', 'Object'),
-        ok = publish_under('Bt6998Mid', 'Bt6998Top'),
-        ok = publish_under('Bt6998Low', 'Bt6998Mid'),
-        ok = publish_under('Bt6998Other', 'Object'),
-        Names = ['Bt6998Top', 'Bt6998Mid', 'Bt6998Low', 'Bt6998Other', 'Object'],
+        ok = publish_under(Top, 'Object'),
+        ok = publish_under(Mid, Top),
+        ok = publish_under(Low, Mid),
+        ok = publish_under(Other, 'Object'),
+        Names = [Top, Mid, Low, Other, 'Object'],
         ?assertEqual([], lists:filter(Outside, Names)),
-        ok = publish_under('Bt6998Mid', 'ProtoObject'),
-        ?assertEqual(['Bt6998Mid', 'Bt6998Low'], lists:filter(Outside, Names)),
+        ok = publish_under(Mid, 'ProtoObject'),
+        ?assertEqual([Mid, Low], lists:filter(Outside, Names)),
         %% `ProtoObject` published again: what is below `Object` stays inside.
         ok = publish_under('ProtoObject', none),
-        ?assertEqual(['Bt6998Mid', 'Bt6998Low'], lists:filter(Outside, Names)),
+        ?assertEqual([Mid, Low], lists:filter(Outside, Names)),
         %% A rename publishes the row under the new name.
         ok = beamtalk_class_metadata:publish(
-            'Bt6998New', create, (publish_facts(1))#{
-                superclass => 'Bt6998Mid', backing_module => none
+            New, create, (publish_facts(1))#{
+                superclass => Mid, backing_module => none
             }
         ),
-        ?assert(Outside('Bt6998New')),
+        ?assert(Outside(New)),
         %% Back under `Object`: the flag stays, and the call site asks the object.
-        ok = publish_under('Bt6998Mid', 'Object'),
-        ?assert(Outside('Bt6998Mid'))
+        ok = publish_under(Mid, 'Object'),
+        ?assert(Outside(Mid))
     end).
 
 %% A class published before its superclass is noted when the superclass arrives.
 publish_notes_a_class_below_a_late_superclass_test() ->
     with_clean_tables(fun() ->
+        Early = beamtalk_test_unique:atom("BT6998Early"),
+        Late = beamtalk_test_unique:atom("BT6998Late"),
         ok = publish_under('ProtoObject', none),
-        ok = publish_under('Bt6998Early', 'Bt6998Late'),
-        ?assertNot(beamtalk_class_outside_object:is_set('Bt6998Early')),
-        ok = publish_under('Bt6998Late', 'ProtoObject'),
-        ?assert(beamtalk_class_outside_object:is_set('Bt6998Early'))
+        ok = publish_under(Early, Late),
+        ?assertNot(beamtalk_class_outside_object:is_set(Early)),
+        ok = publish_under(Late, 'ProtoObject'),
+        ?assert(beamtalk_class_outside_object:is_set(Early))
     end).
 
 publish_under(Name, Superclass) ->

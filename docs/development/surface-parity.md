@@ -839,7 +839,7 @@ and the LSP never see it. No operation is surface-specific.
   `Sub spawn` is an actor receiver, and a standalone definition for an
   out-of-file actor is checked.
 - Known gaps (false negatives; the lint is a hint, not a guarantee): a block
-  handed to a `Future` or `parallelCollect:`; a `super` send inside the
+  handed to `parallelCollect:`; a `super` send inside the
   block; reflective `fieldAt:`/`fieldAt:put:`/`clearField:` access through a
   local bound to `self` (warns only as a self-send); a block nested in a
   `spawnWith:` argument map; and a send to an actor held in a field or

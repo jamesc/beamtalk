@@ -38,8 +38,6 @@ visible peer (`connected/1`), with this node as the other end of its connection.
     subscription/0,
     delivery_restart/0,
     announce_and_wait/0,
-    async_send/0,
-    future_callback/0,
     name_conflict/0,
     owned_handles/0,
     hot_reload/0,
@@ -47,7 +45,6 @@ visible peer (`connected/1`), with this node as the other end of its connection.
     connect_checks/1,
     peer_reload/1,
     monitor_restart/1,
-    off_sender/1,
     remote_actor/0,
     keep_full/0,
     class_version_1/0,
@@ -120,8 +117,6 @@ alone() ->
         {"a subscription is refused and the bus lives on", subscription},
         {"a subscription's process is started again when there is room", delivery_restart},
         {"announceAndWait goes on without a handler that cannot start", announce_and_wait},
-        {"an async send that cannot be watched is not sent", async_send},
-        {"a settled future runs a late callback when there is room", future_callback},
         {"the loser of a global name conflict is stopped", name_conflict},
         {"a dead owner's file handles are closed when there is room", owned_handles},
         {"a reload without room for its workers leaves no actor suspended", hot_reload}
@@ -133,8 +128,7 @@ connected() ->
         {"a class load's reload check is made up for", class_load},
         {"a new connection's checks are made up for", connect_checks},
         {"the check of a peer's reload is made up for", peer_reload},
-        {"a monitor that restarts subscribes when there is room", monitor_restart},
-        {"a remote stop that cannot be waited for settles its future", off_sender}
+        {"a monitor that restarts subscribes when there is room", monitor_restart}
     ].
 
 promotion() ->
@@ -389,43 +383,6 @@ announce_and_wait() ->
     after 0 -> error(not_waited_for)
     end.
 
-%% The future is told that nothing was sent, and that is true.
-async_send() ->
-    {ok, Actor} = test_counter:start(0),
-    Send = fun(Future) -> beamtalk_actor:async_send(Actor, increment, [], Future) end,
-    {Future, ok} = at_limit(0, fun beamtalk_future:new/0, Send),
-    ?assertThrow(
-        {future_rejected, #beamtalk_error{
-            kind = resource_error, selector = increment, details = #{reason := system_limit}
-        }},
-        beamtalk_future:await(Future)
-    ),
-    ?assertEqual(0, beamtalk_actor:sync_send(Actor, getValue, [])),
-    Next = beamtalk_future:new(),
-    ok = Send(Next),
-    _ = beamtalk_future:await(Next),
-    ?assertEqual(1, beamtalk_actor:sync_send(Actor, getValue, [])),
-    ok = gen_server:stop(Actor).
-
-future_callback() ->
-    Self = self(),
-    Setup = fun() ->
-        [Resolved, Rejected] = Futures = [beamtalk_future:new(), beamtalk_future:new()],
-        ok = beamtalk_future:resolve(Resolved, value),
-        ok = beamtalk_future:reject(Rejected, reason),
-        Futures
-    end,
-    Add = fun([Resolved, Rejected]) ->
-        _ = beamtalk_future:when_resolved(Resolved, fun(V) -> Self ! {resolved, Resolved, V} end),
-        _ = beamtalk_future:when_rejected(Rejected, fun(R) -> Self ! {rejected, Rejected, R} end),
-        %% The future has handled the callback once it answers this.
-        value = beamtalk_future:await(Resolved)
-    end,
-    {[Resolved, Rejected], value} = at_limit(0, Setup, Add),
-    ?awaitMessage({resolved, Resolved, value}),
-    ?awaitMessage({rejected, Rejected, reason}),
-    ok.
-
 name_conflict() ->
     Setup = fun() ->
         {ok, A} = test_counter:start(0),
@@ -554,21 +511,6 @@ monitor_restart(Other) ->
     ok = cart_version(2),
     beamtalk_announcements:system_announce('ClassLoaded', #{className => ?CART}),
     await_skew(Other, 1).
-
-off_sender(Other) ->
-    Actor = erpc:call(Other, ?MODULE, remote_actor, []),
-    Setup = fun beamtalk_future:new/0,
-    {Future, _} = at_limit(0, Setup, fun(Future) ->
-        beamtalk_actor:async_send(Actor, stop, [], Future)
-    end),
-    ?assertThrow(
-        {future_rejected, #beamtalk_error{
-            kind = resource_error, details = #{reason := system_limit}
-        }},
-        beamtalk_future:await(Future)
-    ),
-    true = exit(Actor, kill),
-    ok.
 
 %% BT-6962. These run on this node, and it is the peer that is full. The tests above leave
 %% the peer with version 2 of the cart; this node has version 1.

@@ -3,6 +3,12 @@
 ## Status
 Implemented (2026-02-26)
 
+> **Note (2026-12-24, BT-6994).** `Future`, `beamtalk_future` and
+> `beamtalk_actor:async_send/4` are deleted. After this ADR no generated code
+> used them, and a compiled actor never answered an async send. Use `Parallel`
+> to run work side by side. The `await` and `Future` passages below describe
+> the state when the ADR was written.
+
 ## Context
 
 ### The Async Tax
