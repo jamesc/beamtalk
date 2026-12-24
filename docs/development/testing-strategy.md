@@ -1564,9 +1564,8 @@ The [CI workflow](../../.github/workflows/ci.yml) runs on every PR:
   move to four shards waits for the merge queue, which is not on.
 - **More jobs than the table's rows.** `docs-checks`, the desktop, macOS and release checks and
   `core-diff-modes` have rows in `ci-table.toml` too.
-- **Five budgets are still provisional.** BT-6158 re-derived the per-job budgets that build-once left provisional
-  from 20 runs; `test-runtime`, in node groups since BT-6084, `test-beam` and `core-diff-modes`, which took in other
-  jobs on 2026-12-24, and the two integration jobs, which exchanged two steps that day, are estimates until they have a sample (see
+- **Two budgets are still provisional.** BT-6158 re-derived the per-job budgets that build-once left provisional
+  from 20 runs; those of the two integration jobs, which exchanged two steps on 2026-12-24, are estimates until they have a sample (see
   Pull-request time below).
 
 ### Few entries in the list of checks
@@ -2036,12 +2035,12 @@ is the source of truth.
 | Job | Budget | `timeout-minutes` | Basis |
 |---|---|---|---|
 | `test-rust` (per shard) | 7 | 14 | p90 5.5, 80 legs; was 10 / 20 (BT-6090, provisional) and 16 / 32 with a build per shard (p90 12.8) |
-| `test-runtime` | 10 | 20 | provisional (BT-6084: EUnit in node groups, an estimate); was 15 / 30 in one node |
-| `test-beam` | 8 | 35 (`generous`: steps of 12 and, for a cold PLT, 20) | provisional: p90 3.5 for the suites and 2.6 for Dialyzer, two jobs until 2026-12-24 |
+| `test-runtime` | 10 | 20 | p90 7.5, 13 runs (BT-6084: EUnit in node groups); was 15 / 30 in one node |
+| `test-beam` | 8 | 35 (`generous`: steps of 12 and, for a cold PLT, 20) | p90 5.8 with Dialyzer, 13 runs; two jobs until 2026-12-24 |
 | `test-integration-a` | 10 | 20 | p90 9.6 until 2026-12-24; provisional: an estimated 7.4 without the learning guide and stdlib examples, which moved to `-b` (BT-6158) |
 | `test-integration-b` | 8 | 16 | provisional: an estimated p90 of 5.7 with them; 3.5 without |
 | `test-desktop` | 5 | 30, kept (`generous`: a cold Tauri build) | p90 4.3 |
-| `core-diff-modes` | 13 | 30, kept (`generous`: a cold build) | provisional: an estimate, four jobs until 2026-12-24 |
+| `core-diff-modes` | 13 | 30, kept (`generous`: a cold build) | p90 9.7, 3 runs; four jobs until 2026-12-24 |
 | `test-corpus` | 15 | 30 | not measured (a PR runs it only with `ci:corpus`): half the timeout |
 | `build` | 12 | 40 (`generous`) | ADR estimate 7 to 10 min warm |
 

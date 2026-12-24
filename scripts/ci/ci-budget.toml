@@ -48,15 +48,11 @@ tolerance_pct = 10
 budget = 7
 timeout = "2x"
 
-# PROVISIONAL (BT-6084): EUnit in node groups. An estimate: set-up 0.5, test-profile compile 1.2, the
-# slowest group 5.7 (the nightly shadow run of 2026-12-23) and noise. Re-measure it after ten runs.
-[jobs.test-runtime]
+[jobs.test-runtime]       # p90 7.5, 13 runs of 2026-12-24: EUnit in node groups (BT-6084)
 budget = 10
 timeout = "2x"
 
-# With Dialyzer, a job of its own until 2026-12-24. The suites took p90 3.5 and Dialyzer 2.6 over the last 25
-# runs of 2026-12-24. PROVISIONAL until ten runs of the combined job.
-[jobs.test-beam]
+[jobs.test-beam]          # p90 5.8, 13 runs of 2026-12-24, with Dialyzer (a job of its own until that day)
 budget = 8
 timeout = "generous"  # 35
 reason = "its two steps keep the limits they had as jobs, 12 minutes for the suites and 20 for Dialyzer (a cold PLT after an OTP bump)"
@@ -92,7 +88,7 @@ timeout = "generous"
 reason = "builds cold on a Cargo.toml change (a Rust cache miss); every test job waits for it"
 
 # One job again (it was three snapshot jobs and a comparison, BT-6272): p90 3.7, 6.9 and 4.1 minutes, each
-# with its own set-up and build. PROVISIONAL (an estimate): re-measure it with `just ci-budget`.
+# with its own set-up and build. As one job: p90 9.7 (3 runs of 2026-12-24).
 [jobs.core-diff-modes]
 budget = 13
 timeout = "generous"  # kept at 30
