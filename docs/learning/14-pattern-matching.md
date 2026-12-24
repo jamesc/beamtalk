@@ -188,8 +188,9 @@ TestCase subclass: Ch14MatchPatterns
 
 Add a `when:` guard to constrain when an arm matches. The guard is a
 block that must evaluate to `true` for the arm to fire. It may hold only
-literals, variables, comparisons and arithmetic (`x > 0`, `x + 1 =:= y`); a
-guard that sends any other message, such as `x isEven`, is a compile error:
+literals, variables, parentheses and the operators `>`, `<`, `>=`, `<=`, `=:=`,
+`/=`, `=/=`, `+`, `-`, `*` and `/` (not `==` or `%`). A guard that sends any
+other message, such as `x isEven`, is a compile error:
 
 <!-- btskip: illustrative BUnit test class: it uses classes the page does not define -->
 ```beamtalk
