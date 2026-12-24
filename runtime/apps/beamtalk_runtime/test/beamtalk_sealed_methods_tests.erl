@@ -32,6 +32,11 @@ sealed_methods_test_() ->
         {"builder: instance method", fun builder_refuses_an_instance_override/0},
         {"builder: class method", fun builder_refuses_a_class_side_override/0},
         {"builder: Value new", fun builder_refuses_new_on_a_value/0},
+        {"the seal on every route: ClassBuilder", fun builder_refuses_both_constructors/0},
+        {"the seal on every route: a module with `new` from before the seal",
+            fun an_old_new_is_refused/0},
+        {"the seal on every route: a module with `new:` from before the seal",
+            fun an_old_new_with_is_refused/0},
         {"builder: isKindOf:", fun builder_refuses_is_kind_of/0},
         {"builder: hash", fun builder_refuses_hash/0},
         {"builder: what the compiler answers", fun builder_refuses_what_the_compiler_answers/0},
@@ -113,6 +118,129 @@ builder_refuses_a_class_side_override() ->
 
 builder_refuses_new_on_a_value() ->
     assert_refused(new, 'Value', builder('Value', #{}, #{new => fun(_ClassSelf) -> 2 end})).
+
+%% "The seal on every route" (ADR 0170 §1). The compiler's refusals, of a subclass and of an
+%% extension, are in tests/repl-protocol/cases/sealed_across_files.btscript.
+builder_refuses_both_constructors() ->
+    with_old_module(new, fun(_) ->
+        [
+            assert_refused(Selector, 'Value', builder(Super, #{}, #{Selector => Fun}))
+         || Super <- ['Value', 'BT7083Old', 'BT7083Child'],
+            {Selector, Fun} <- [
+                {new, fun(_ClassSelf) -> 2 end}, {'new:', fun(_ClassSelf, _Arg) -> 2 end}
+            ]
+        ]
+    end).
+
+%% Without the error each of these sends runs for ever, until EUnit's limit stops the test.
+an_old_new_is_refused() ->
+    with_old_module(new, fun(Sends) ->
+        [assert_old('BT7083Old', new, Send('BT7083Old', new, [])) || Send <- Sends],
+        %% The child's instance starts with its parent's.
+        [assert_old('BT7083Old', new, Send('BT7083Child', new, [])) || Send <- Sends],
+        assert_old('BT7083Old', new, fun bt7083_old:new/0),
+        assert_old('BT7083Old', new, fun bt7083_child:new/0)
+    end).
+
+an_old_new_with_is_refused() ->
+    with_old_module('new:', fun(Sends) ->
+        [assert_old('BT7083Old', 'new:', Send('BT7083Old', 'new:', [#{x => 5}])) || Send <- Sends],
+        %% The child has a `new/1`, so the inherited method's `super new:` is answered.
+        [
+            ?assertEqual(
+                #{'$beamtalk_class' => 'BT7083Child', x => 5, y => 1},
+                (Send('BT7083Child', 'new:', [#{x => 5}]))()
+            )
+         || Send <- Sends
+        ]
+    end).
+
+assert_old(Class, Selector, Send) ->
+    Hint = <<"Compile BT7083Old again, and give its constructor another name">>,
+    ?assertError(
+        #{
+            error := #beamtalk_error{
+                kind = instantiation_error,
+                class = Class,
+                selector = Selector,
+                hint = {beamtalk_string, Hint}
+            }
+        },
+        Send()
+    ).
+
+%% The ways a send reaches a constructor: by the class's name, by its object, and as `self new`.
+old_sends() ->
+    [
+        fun(Class, Selector, Args) ->
+            fun() -> beamtalk_object_class:class_send(Class, Selector, Args) end
+        end,
+        fun(Class, Selector, Args) ->
+            fun() ->
+                beamtalk_message_dispatch:send(beamtalk_class_object:new(Class), Selector, Args)
+            end
+        end,
+        fun(Class, _Selector, Args) ->
+            fun() ->
+                {ok, Module} = beamtalk_class_metadata:lookup_module(Class),
+                beamtalk_class_instantiation:class_self_new(Class, Module, Args)
+            end
+        end
+    ].
+
+%% `BT7083Old`, a `Value` whose own `Selector` calls `super Selector`, and a child without one,
+%% as the compiler wrote them before `Value` sealed the constructors.
+with_old_module(Selector, Fun) ->
+    beamtalk_test_module:with_module(bt7083_old, old_source(Selector), fun() ->
+        beamtalk_test_module:with_module(bt7083_child, child_source(), fun() ->
+            Old = beamtalk_test_class:start('BT7083Old', old_info(Selector)),
+            Child = beamtalk_test_class:start(
+                'BT7083Child', constructor_info('BT7083Old', bt7083_child, #{}, #{})
+            ),
+            beamtalk_test_class:with_class([Child, Old], fun() -> Fun(old_sends()) end)
+        end)
+    end).
+
+old_info(new) ->
+    constructor_info('Value', bt7083_old, #{new => #{arity => 0}}, #{
+        defines_user_class_new0 => true
+    });
+old_info('new:') ->
+    constructor_info('Value', bt7083_old, #{'new:' => #{arity => 1}}, #{
+        defines_user_class_new1 => true
+    }).
+
+constructor_info(Super, Module, ClassMethods, Facts) ->
+    Meta = #{
+        superclass => Super,
+        method_info => #{},
+        class_method_info => ClassMethods,
+        field_info => #{},
+        defines_user_class_new0 => false,
+        defines_user_class_new1 => false,
+        direct_constructors => []
+    },
+    #{superclass => Super, module => Module, meta => maps:merge(Meta, Facts)}.
+
+old_source(new) ->
+    "-module(bt7083_old).\n"
+    "-export([new/0, new/1, class_new/1]).\n"
+    "new() -> class_new({'$beamtalk_class', 'BT7083Old'}).\n"
+    "new(Init) -> maps:merge(new(), Init).\n"
+    "class_new(Self) ->\n"
+    "    beamtalk_class_dispatch:class_super_dispatch('BT7083Old', new, [], Self).\n";
+old_source('new:') ->
+    "-module(bt7083_old).\n"
+    "-export([new/0, 'class_new:'/2]).\n"
+    "new() -> #{'$beamtalk_class' => 'BT7083Old', x => 0}.\n"
+    "'class_new:'(Self, Init) ->\n"
+    "    beamtalk_class_dispatch:class_super_dispatch('BT7083Old', 'new:', [Init], Self).\n".
+
+child_source() ->
+    "-module(bt7083_child).\n"
+    "-export([new/0, new/1]).\n"
+    "new() -> (bt7083_old:new())#{'$beamtalk_class' => 'BT7083Child', y => 1}.\n"
+    "new(Init) -> maps:merge(new(), Init).\n".
 
 %% No class may define `hash`, whether or not an ancestor seals one: a
 %% `ProtoObject` chain never reaches `Object`, and an ancestor may not be loaded.

@@ -1076,14 +1076,42 @@ new_or_raise(Args, ClassName, Module) ->
 What `Value`'s own `new` (`Args` is `[]`) and `new:` do: build the instance of the class with
 its generated constructor (ADR 0170 §1). No look-up is made: this is where the look-up of the
 receiving class, or a `super new`, has ended.
+
+`Value` seals both, so a class that has one of its own (as it publishes) was compiled before the
+seal. Its generated constructor calls that method, whose `super new` ends here again, and it has
+no `new/1` when it has a `new:`: it is refused instead.
 """.
 -spec basic_new(class_name(), list()) -> term().
 basic_new(ClassName, Args) ->
-    Module = resolve_module_or_raise(ClassName, selector_of(Args)),
-    case plain_new(Module, Args) of
+    Selector = selector_of(Args),
+    Module = resolve_module_or_raise(ClassName, Selector),
+    Overridden =
+        case Selector of
+            new -> beamtalk_class_metadata:lookup_defines_user_class_new0(ClassName);
+            'new:' -> beamtalk_class_metadata:lookup_defines_user_class_new1(ClassName)
+        end,
+    case Overridden =/= true andalso plain_new(Module, Args) of
+        false -> beamtalk_error:raise(sealed_constructor_error(ClassName, Selector));
         {ok, Instance} -> Instance;
         slow -> new_or_raise(Args, ClassName, Module)
     end.
+
+-spec sealed_constructor_error(class_name(), new | 'new:') -> #beamtalk_error{}.
+sealed_constructor_error(Class, Selector) ->
+    Error = beamtalk_error:with_message(
+        beamtalk_error:new(instantiation_error, Class, Selector),
+        beamtalk_error:format_text(
+            "~ts cannot be instantiated: it was compiled with a class method `~ts` of its own, "
+            "which `Value` seals",
+            [Class, Selector]
+        )
+    ),
+    beamtalk_error:with_hint(
+        Error,
+        beamtalk_error:format_text(
+            "Compile ~ts again, and give its constructor another name", [Class]
+        )
+    ).
 
 -doc """
 Spawn an actor from within a class method (bypasses gen_server).
