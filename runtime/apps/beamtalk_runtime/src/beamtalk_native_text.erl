@@ -23,7 +23,7 @@ Every Beamtalk launcher boots a Unicode VM (`+fnu`, BT-6926), so the Latin-1
 branch is for a node somebody else starts.
 """.
 
--export([to_native/1, from_native/1, from_native/2, argument/1]).
+-export([to_native/1, to_path/1, shown_path/1, from_native/1, from_native/2, argument/1]).
 
 -doc "Convert a UTF-8 binary to a string in the VM's native name encoding.".
 -spec to_native(binary()) -> string().
@@ -37,6 +37,38 @@ to_native(Bin) ->
             end;
         latin1 ->
             binary_to_list(Bin)
+    end.
+
+-doc """
+The bytes `Bin` of a file name as a name to open the file with: `to_native/1`, unless
+that string names another file. On a UTF-8 node the characters of a name that is not
+UTF-8 are encoded again, so such a name stays the raw bytes (BT-6796, BT-6867). For text
+that is only shown, and for a name that is known to be UTF-8, `to_native/1` is enough.
+""".
+-spec to_path(binary()) -> file:filename_all().
+to_path(Bin) ->
+    Native = to_native(Bin),
+    case from_native(Native) of
+        Bin -> Native;
+        _ -> Bin
+    end.
+
+-doc """
+A file name as text to show: each byte that is not UTF-8 is written `\xE9`, so that
+the name can be read and found (BT-6867).
+""".
+-spec shown_path(file:filename_all()) -> binary().
+shown_path(Path) ->
+    shown_bytes(from_native(Path)).
+
+-spec shown_bytes(binary()) -> binary().
+shown_bytes(Bytes) ->
+    case unicode:characters_to_binary(Bytes) of
+        Text when is_binary(Text) ->
+            Text;
+        {_, Text, Rest} ->
+            <<Byte, More/binary>> = iolist_to_binary(Rest),
+            <<Text/binary, "\\x", (binary:encode_hex(<<Byte>>))/binary, (shown_bytes(More))/binary>>
     end.
 
 -doc "`from_native/2` under this node's file name encoding.".

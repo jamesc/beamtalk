@@ -619,9 +619,16 @@ dynamic_class_rename_revert_checks_sites_under_lock(#{class_obj := ClassObj}) ->
         end
     ),
     [
-        %% Refused by the drift check, not for some other reason.
+        %% Refused by the drift check, not for some other reason; the error says what to do.
         ?_assertMatch(
             {error, #beamtalk_error{
+                message =
+                    {beamtalk_string,
+                        <<"revert: could not undo change for Bt3278DynRenamed: the source of ",
+                            "Bt3278DynUser was changed or renamed since. Nothing was changed.">>},
+                hint =
+                    {beamtalk_string,
+                        <<"Undo the later changes and renames of Bt3278DynUser first, then this one.">>},
                 details = #{reason := {revert_site_drifted, <<"Bt3278DynUser">>, _}}
             }},
             Outcome

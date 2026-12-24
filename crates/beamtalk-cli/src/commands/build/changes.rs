@@ -572,7 +572,7 @@ fn prune_build_dir(
         // Clean stale .app files from package renames
         if ext == Some("app") && current_app_file.is_some_and(|keep| name != keep) {
             let utf8 = Utf8PathBuf::from_path_buf(path.clone())
-                .map_err(|_| miette::miette!("Non-UTF-8 path in build dir"))?;
+                .map_err(|p| miette::miette!(beamtalk_process::utf8_path::not_utf8(&p)))?;
             debug!(file = %utf8, "Removing stale .app artifact");
             fs::remove_file(&utf8).into_diagnostic()?;
             continue;
@@ -586,7 +586,7 @@ fn prune_build_dir(
         match ext {
             Some("beam") => {
                 let utf8 = Utf8PathBuf::from_path_buf(path.clone())
-                    .map_err(|_| miette::miette!("Non-UTF-8 path in build dir"))?;
+                    .map_err(|p| miette::miette!(beamtalk_process::utf8_path::not_utf8(&p)))?;
                 if !produced.contains(utf8.as_path()) {
                     debug!(file = %utf8, "Removing stale .beam artifact");
                     fs::remove_file(&utf8).into_diagnostic()?;
@@ -604,7 +604,7 @@ fn prune_build_dir(
                 let beam_path = path.with_extension("beam");
                 if !beam_path.exists() {
                     let utf8 = Utf8PathBuf::from_path_buf(path.clone())
-                        .map_err(|_| miette::miette!("Non-UTF-8 path in build dir"))?;
+                        .map_err(|p| miette::miette!(beamtalk_process::utf8_path::not_utf8(&p)))?;
                     match fs::remove_file(&utf8) {
                         Ok(()) => debug!(file = %utf8, "Removing orphaned .core artifact"),
                         Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}

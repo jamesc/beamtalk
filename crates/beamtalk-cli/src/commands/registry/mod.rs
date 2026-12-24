@@ -59,7 +59,7 @@ pub fn run_site(env: &Env, index: &str, output_dir: &str) -> Result<()> {
         .into_diagnostic()
         .wrap_err("Failed to determine the current directory")?;
     let cwd = Utf8PathBuf::from_path_buf(cwd)
-        .map_err(|p| miette::miette!("Current directory is not valid UTF-8: {}", p.display()))?;
+        .map_err(|p| miette::miette!(beamtalk_process::utf8_path::not_utf8(&p)))?;
 
     let location = registry::classify_location(&cwd, index);
     let index_root = registry::ensure_index(env, &location, &cwd, false)?;

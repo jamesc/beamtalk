@@ -27,7 +27,8 @@ removal) forward there.
     compile_method/7,
     precheck_method/4,
     remove_method/4,
-    emit_remove_change_entry/5,
+    method_text_before/3,
+    emit_remove_change_entry/6,
     rewrite_sites/2,
     validate_sites/2,
     emit_rewrite_change_entry/2,
@@ -101,11 +102,15 @@ structured_error(Other) ->
 remove_method(ClassNameBin, Selector, Side, StdlibPolicy) ->
     beamtalk_repl_eval:remove_method(ClassNameBin, Selector, Side, StdlibPolicy).
 
+-spec method_text_before(binary(), atom() | binary(), instance | class) -> map().
+method_text_before(ClassNameBin, Selector, Side) ->
+    ?ENTRIES:method_text_before(ClassNameBin, Selector, Side).
+
 -spec emit_remove_change_entry(
-    binary(), atom() | binary(), instance | class, binary(), human | agent
+    binary(), atom() | binary(), instance | class, map(), binary(), human | agent
 ) -> beamtalk_workspace_callback:emit_result().
-emit_remove_change_entry(ClassNameBin, Selector, Side, Author, AuthorKind) ->
-    ?ENTRIES:emit_remove_change_entry(ClassNameBin, Selector, Side, Author, AuthorKind).
+emit_remove_change_entry(ClassNameBin, Selector, Side, Before, Author, AuthorKind) ->
+    ?ENTRIES:emit_remove_change_entry(ClassNameBin, Selector, Side, Before, Author, AuthorKind).
 
 -spec rewrite_sites(
     beamtalk_repl_loader_rewrite:rewrite_site() | undefined,

@@ -616,8 +616,8 @@ fn discover_deps(
             DependencySource::Path { path } => {
                 let relative_utf8 = Utf8Path::from_path(path).ok_or_else(|| {
                     miette::miette!(
-                        "Dependency '{dep_name}' has a non-UTF-8 path: {}",
-                        path.display()
+                        "Dependency '{dep_name}': {}",
+                        beamtalk_process::utf8_path::not_utf8(path)
                     )
                 })?;
                 let dep_root = canonicalize_dep_path(parent_root, relative_utf8);

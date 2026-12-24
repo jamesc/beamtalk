@@ -744,7 +744,7 @@ edits_of(ClassNameBin) ->
         E
      || E <- ?LOG:entries(),
         not ?LOG:entry_is_prior_epoch(E),
-        ?LOG:entry_class(E) =:= ClassNameBin orelse ?REVERT:rewrote(E, ClassNameBin, Files)
+        ?LOG:entry_class(E) =:= ClassNameBin orelse ?LOG:rewrote(E, ClassNameBin, Files)
     ].
 
 -spec retire(binary(), [entry()]) -> ok.

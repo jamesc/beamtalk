@@ -169,7 +169,11 @@ pub(crate) fn auto_compile_package(
 ) -> Vec<PathBuf> {
     // Parse manifest to get package name for summary message
     let Some(project_root_utf8) = camino::Utf8Path::from_path(project_root) else {
-        errln!("Warning: project path is not valid UTF-8, skipping auto-compile");
+        errln!(
+            "Warning: {}",
+            beamtalk_process::utf8_path::not_utf8(project_root)
+        );
+        errln!("Starting REPL without package classes.");
         return Vec::new();
     };
 

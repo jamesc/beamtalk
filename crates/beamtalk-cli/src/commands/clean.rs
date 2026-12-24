@@ -111,7 +111,7 @@ fn clean_all_holding(
     {
         let entry = entry.into_diagnostic()?;
         let path = Utf8PathBuf::from_path_buf(entry.path())
-            .map_err(|p| miette::miette!("non-UTF-8 path in _build: {}", p.display()))?;
+            .map_err(|p| miette::miette!(beamtalk_process::utf8_path::not_utf8(&p)))?;
         if path == keep {
             continue;
         }

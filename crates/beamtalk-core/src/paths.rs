@@ -188,7 +188,7 @@ pub fn canonicalize_utf8(path: impl AsRef<Utf8Path>) -> std::io::Result<Utf8Path
     Utf8PathBuf::from_path_buf(canonical).map_err(|p| {
         std::io::Error::new(
             std::io::ErrorKind::InvalidData,
-            format!("canonical path is not valid UTF-8: {}", p.display()),
+            beamtalk_process::utf8_path::not_utf8(&p),
         )
     })
 }

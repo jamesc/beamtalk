@@ -778,6 +778,8 @@ src/main.bt       → bt@my_app@main
 src/util/math.bt  → bt@my_app@util@math
 ```
 
+File and folder names must be valid UTF-8, including the folders above the package. `beamtalk` refuses other names with an error that shows the bytes (`caf\xE9`), and `Workspace sync` names each source file it left out.
+
 Subdirectories within `src/` are namespacing only — they do not create subpackages. The entire `src/` tree belongs to one flat package.
 
 A package without a `src/` directory keeps its sources in the package root: every `.bt` file there and in its subdirectories is source, except in `test/` (only `beamtalk test` compiles it), `stubs/` (type declarations for Erlang modules), `_build/`, `target/` and `node_modules/`. Use `src/` for anything but a very small package.

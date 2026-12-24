@@ -29,7 +29,8 @@ wrapper fails the test.
     compile_method/7,
     precheck_method/4,
     remove_method/4,
-    emit_remove_change_entry/5,
+    method_text_before/3,
+    emit_remove_change_entry/6,
     rewrite_sites/2,
     validate_sites/2,
     emit_rewrite_change_entry/2,
@@ -46,7 +47,9 @@ eval_with_self(S, Src) -> {echo, eval_with_self, [S, Src]}.
 compile_method(A, B, C, D, E, F, G) -> {echo, compile_method, [A, B, C, D, E, F, G]}.
 precheck_method(A, B, C, D) -> {echo, precheck_method, [A, B, C, D]}.
 remove_method(A, B, C, D) -> {echo, remove_method, [A, B, C, D]}.
-emit_remove_change_entry(A, B, C, D, E) -> {echo, emit_remove_change_entry, [A, B, C, D, E]}.
+method_text_before(A, B, C) -> {echo, method_text_before, [A, B, C]}.
+emit_remove_change_entry(A, B, C, D, E, F) ->
+    {echo, emit_remove_change_entry, [A, B, C, D, E, F]}.
 rewrite_sites(A, B) -> {echo, rewrite_sites, [A, B]}.
 validate_sites(A, B) -> {echo, validate_sites, [A, B]}.
 emit_rewrite_change_entry(A, B) -> {echo, emit_rewrite_change_entry, [A, B]}.
@@ -70,7 +73,8 @@ calls() ->
         {compile_method, [<<"Foo">>, bar, <<"src">>, durable, <<"a">>, human, class]},
         {precheck_method, [<<"Foo">>, bar, <<"src">>, instance]},
         {remove_method, [<<"Foo">>, bar, class, allow_stdlib]},
-        {emit_remove_change_entry, [<<"Foo">>, bar, instance, <<"a">>, agent]},
+        {method_text_before, [<<"Foo">>, bar, instance]},
+        {emit_remove_change_entry, [<<"Foo">>, bar, instance, #{}, <<"a">>, agent]},
         {rewrite_sites, [undefined, [#{}]]},
         {validate_sites, [undefined, [#{}]]},
         {emit_rewrite_change_entry, [#{k => v}, #{r => s}]},

@@ -621,27 +621,15 @@ defmodule BtAttachWeb.WorkspaceLiveTest do
       )
       |> render_click()
 
-    # The point under test is the end-to-end UI binding: the button dispatches the
-    # owner-gated `:revert` op, the workspace's `revert_method/2` runs, and the
-    # LiveView renders the **structured** result inline (never a raw error tuple)
-    # while staying live.
-    #
-    # This e2e patches an *eval-defined* class, which has no prior-body snapshot in
-    # the workspace's `changes/sources/` dir, so `revert_method/2` deterministically
-    # returns the structured ChangeLog explanation (message prefixed `revert:`)
-    # rather than restoring a body — we assert that exact outcome rather than an
-    # `or` over both branches, which would silently pass on the never-taken success
-    # arm. The body-restore success path is covered at the domain layer by the
-    # changelog suite (`find_revert_target_returns_prev_body`); the LiveView success
-    # branch of `revert_change/3` is the same `assign(save_result: …) |>
-    # assign_changes()` shape as the (covered) `save_method` success path.
-    assert revert_html =~ "revert:"
+    # The button dispatches the owner-gated `:revert` op. The class is eval-defined (no
+    # file), so the entry itself has the text from before the edit (BT-6989).
     refute revert_html =~ "beamtalk_error"
     refute revert_html =~ "{:error"
 
-    # The LiveView is still live and interactive after the revert (no crash /
-    # disconnect): a follow-up eval still round-trips.
-    assert submit_and_settle(view, "#eval-form", %{expr: "6 * 7"}) =~ "42"
+    # The method has its first body again, and the LiveView is still live.
+    back = "rmb_#{suffix}"
+    submit_and_settle(view, "#eval-form", %{expr: "#{back} := #{class} spawn"})
+    assert submit_and_settle(view, "#eval-form", %{expr: "#{back} greeting"}) =~ "ORIG"
   end
 
   # ── Remove Method (ADR 0112 Phase 4, BT-3189) ───────────────────────────────
@@ -1225,33 +1213,16 @@ defmodule BtAttachWeb.WorkspaceLiveTest do
       )
       |> render_click()
 
-    # This class is eval-defined (no on-disk `sources/` file), exactly like
-    # the plain modify-revert e2e above — `revert_method/3` cannot reconstruct
-    # the removed method's prior body from disk, so it returns a structured
-    # "prior body could not be recovered" explanation rather than silently
-    # restoring or crashing. (BT-3208/ADR 0113 generalized this message's
-    # wording — it used to say "no recorded prior body" / "method body"
-    # specifically; `do_revert/3`'s `no_prev_source` arm now shares one
-    # message across a method-modify revert AND a `'remove-class'` revert,
-    # so the wording had to stop naming "method body" specifically. See
-    # `beamtalk_workspace_interface_primitives:do_revert/3`'s `{error,
-    # no_prev_source}` clause.) The point under test is the UI binding
-    # BT-3194 fixes: the `remove-method` row's revert button now exists and
-    # its click reaches `revert_method/3` end-to-end — proven by getting back
-    # this specific, expected domain response — rather than the button being
-    # silently absent (the bug) or the LiveView echoing a raw error
-    # tuple/crashing. Body restoration itself is covered at the domain layer
-    # by `revert_remove_method_entry_restores_removed_instance_method` and
-    # `revert_method_selects_correct_side_entry_when_both_sides_have_entries`
-    # (`beamtalk_workspace_revert_tests.erl`), which use an on-disk project
-    # class so a prior body is actually recorded to restore.
-    assert revert_html =~ "revert:" and revert_html =~ "prior body could not be recovered"
+    # This class is eval-defined (no file), so the entry itself has the text of the
+    # removed method (BT-6989) and the undo brings it back.
+    refute revert_html =~ "prior body could not be recovered"
     refute revert_html =~ "beamtalk_error"
     refute revert_html =~ "{:error"
 
-    # The LiveView is still live and interactive after the revert attempt (no
-    # crash/disconnect): a follow-up eval still round-trips.
-    assert submit_and_settle(view, "#eval-form", %{expr: "6 * 7"}) =~ "42"
+    # The method is back: a fresh instance answers it.
+    back = "rrb_#{suffix}"
+    submit_and_settle(view, "#eval-form", %{expr: "#{back} := #{class} spawn"})
+    assert submit_and_settle(view, "#eval-form", %{expr: "#{back} greeting"}) =~ "ORIG"
   end
 
   test "the New Class toggle opens a modal with name + superclass fields (BT-2645)", %{conn: conn} do
