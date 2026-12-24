@@ -55,6 +55,44 @@ All three run the same release and read the same configuration (below). The rest
 of this guide configures the IDE for **non-localhost** access; it applies
 identically however you installed it.
 
+## The new screen at `/next` (preview)
+
+The IDE has a second screen. It is a preview: the screen at `/` stays the default,
+and both work on the same workspace.
+
+**Open it** by adding `/next` to the address of your IDE, for example
+`http://localhost:4000/next`. Sign-in and roles are the same as for `/`. *Old screen*
+at the top goes back.
+
+**What you can do there:**
+
+- **Code:** browse classes and methods, with links on class names and sent messages;
+  see who has and who sends a message; edit methods; create, rename and remove
+  classes and methods. *Go to anything* (Ctrl-K or ⌘K) finds a class or a method.
+- **Objects:** look inside named objects and running actors, send them messages, stop
+  an actor, and see the processes and the transcript.
+- **Changes:** see what runs but is not on disk yet, save or undo it, see what changed
+  in each file and commit it, and run all tests.
+- **The Workspace panel** beside every page runs code the way a chat does. Enter runs,
+  Shift-Enter makes a new line, and each statement shows its own result. ↑ and ↓ bring
+  back what you ran. On a touch keyboard Enter makes a new line; use the Run button.
+
+Every page has its own address, so back, reload and a copied link work.
+
+**What only the screen at `/` has:**
+
+- viewing and editing native Erlang source, and the list of type aliases;
+- editing a class's definition (its header and fields) in place: `/next` shows it, and
+  you can evaluate a changed one in the Workspace panel;
+- adding and renaming the sections of a class;
+- running a single test class;
+- the Reload Checks, the processes of connected nodes, the appearance settings and
+  *Log out*.
+
+**Tell us what you think:** open an issue at
+[github.com/jamesc/beamtalk/issues](https://github.com/jamesc/beamtalk/issues) and say
+that it is about `/next`.
+
 ## The shape
 
 ```text

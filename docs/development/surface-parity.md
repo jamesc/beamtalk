@@ -59,7 +59,8 @@ The app has two screens over that one facade: the original at `/`, and `/next`
 (Phase 1 of ADR 0169: Code, Objects and Changes, no agent), which is to replace
 it. `/next` adds no op and no access rule; it dispatches a subset of the same
 `@ops`, so nothing below differs between the two. What only `/` offers so far
-includes new classes, native Erlang source and undoing a change.
+includes native Erlang source, type aliases and running one test class; the full list
+is in [the IDE guide](../deployment/remote-liveview-ide.md#the-new-screen-at-next-preview).
 
 The **MCP server** adds one access control that does not change op output
 (BT-5070): the path arguments of `lint`, `diagnostic_summary`, `load_file`,

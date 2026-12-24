@@ -63,6 +63,7 @@ live method editing, and a workspace eval pane (the *[LiveView IDE](#liveview-id
 - **The compiler finds more mistakes.** An undeclared `self.field`, an override of a `sealed` method in another file, a method that the compiler answers itself, and a block with the wrong number of parameters in a conditional are errors; an unknown type name warns.
 - **Collections.** `Json generate:` writes every collection as an array, a large `Set` is much faster and promises no order, and a condition must answer `true` or `false`.
 - **Live edits are kept.** Many cases in which `Workspace flush`, a rename or an undo lost an edit are fixed.
+- **Preview: a new screen in the LiveView IDE, at `/next`.** Browse and edit code, try things out, and review and commit your changes; the screen at `/` stays the default. [How to open it](docs/deployment/remote-liveview-ide.md#the-new-screen-at-next-preview).
 - **Also new:** property tests (`forAll:check:`), recursive and parametric `type` aliases, `PendingCall`, secret fields of a `Value`, and `ssh://` workspaces.
 
 See [CHANGELOG.md](CHANGELOG.md) for the full list and the migration notes for each breaking change.
