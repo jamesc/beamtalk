@@ -136,11 +136,21 @@ impl PendingDeclarationExpect {
         comments: &mut CommentAttachment,
     ) {
         let had_expect = self.expect.is_some();
+        let expect_span = self.expect.as_ref().map_or_else(Span::default, |e| e.2);
         if had_expect {
             *expect = self.expect;
         }
-        if doc_comment.is_none() {
-            *doc_comment = self.doc_comment;
+        let mut pending_comments = self.comments;
+        match (doc_comment.is_none(), self.doc_comment) {
+            (true, pending) => *doc_comment = pending,
+            // The declaration has its own, below the `@expect`: the block above
+            // it documents nothing, and stays as a comment (BT-7123).
+            (false, Some(orphan)) => {
+                pending_comments
+                    .leading
+                    .extend(orphan.lines().map(|line| Comment::doc(line, expect_span)));
+            }
+            (false, None) => {}
         }
         // Decide `leading_blank_line` explicitly, independently of
         // what is in `leading` below. When an `@expect` was
@@ -158,11 +168,11 @@ impl PendingDeclarationExpect {
         // yet (state/method — only top-level class/protocol/
         // type-alias declarations), but the correct merge is captured now
         // so it doesn't need rediscovering once that changes.
-        let expect_leading_blank_line = self.comments.leading_blank_line;
+        let expect_leading_blank_line = pending_comments.leading_blank_line;
         if comments.is_empty() {
-            *comments = self.comments;
+            *comments = pending_comments;
         } else {
-            comments.leading.splice(0..0, self.comments.leading);
+            comments.leading.splice(0..0, pending_comments.leading);
         }
         if had_expect {
             comments.leading_blank_line = expect_leading_blank_line;
@@ -729,7 +739,13 @@ impl Parser {
         // comment that successfully attaches here is not *also* re-added as
         // a fallback plain comment by `collect_comment_attachment`'s own
         // `unattached_doc_comment_indices` check.
-        let doc_comment = self.collect_doc_comment();
+        // A `uses:` line takes no doc comment: left uncollected, the `///` stays
+        // among the comments, as it does without an `@expect`.
+        let doc_comment = if self.is_at_expect_above_uses_line() {
+            None
+        } else {
+            self.collect_doc_comment()
+        };
         let mut comments = self.collect_comment_attachment();
         let expect = Some(self.parse_declaration_expect());
         // A comment at the end of the `@expect` line has no place of its own. A `///`
@@ -745,6 +761,19 @@ impl Parser {
             doc_comment,
             comments,
         }
+    }
+
+    /// Whether the `@expect` at the current token is above a `uses:` line.
+    fn is_at_expect_above_uses_line(&self) -> bool {
+        let mut offset = 1;
+        while matches!(
+            self.peek_at(offset),
+            Some(TokenKind::Identifier(_) | TokenKind::String(_))
+        ) || self.peek_at(offset).is_some_and(is_comma)
+        {
+            offset += 1;
+        }
+        self.peek_at(offset).is_some_and(is_uses_keyword)
     }
 
     /// Parses the body of a class (`uses:` lines, state declarations, and
@@ -869,7 +898,8 @@ impl Parser {
             else if is_uses_keyword(self.current_kind()) {
                 let has_prior_member =
                     !state.is_empty() || !methods.is_empty() || !class_methods.is_empty();
-                let use_line = self.parse_protocol_use_line();
+                let mut use_line = self.parse_protocol_use_line();
+                pending.apply_to(&mut use_line.expect, &mut None, &mut use_line.comments);
                 if has_prior_member {
                     self.diagnostics.push(Diagnostic::error(
                         "'uses:' lines must come before state and method declarations",
@@ -1066,6 +1096,7 @@ impl Parser {
             type_args,
             excluding,
             overriding,
+            expect: None,
             span: start.merge(end),
             comments,
         }
