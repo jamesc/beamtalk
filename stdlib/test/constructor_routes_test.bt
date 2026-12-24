@@ -166,6 +166,18 @@ TestCase subclass: ConstructorRoutesTest
         do: [:arg | self assert: (self sendsOfNew: cls with: arg) raise: #instantiation_error]
     ]
 
+  // === `new` sent to the metaclass is the class's own class method, or no constructor ===
+  testNewSentToTheMetaclass =>
+    #(CtorRouteBase, CtorRouteChild, CtorRouteValueChild) do: [:cls |
+      self assert: cls class new equals: cls new
+      self assert: (cls class new: #{#x => 4}) equals: (cls new: #{#x => 4})
+    ]
+    // An abstract class refuses, and a class without the method leaves it to its metaclass.
+    self assert: (self metaclassNew: CtorRouteAbstractOwn) equals: #instantiation_error
+    self assert: (self metaclassNew: Object) equals: #does_not_understand
+
+  metaclassNew: cls :: Dynamic => [cls class new] on: Error do: [:e | e kind]
+
   // === classes whose instances are no maps ===
   testNewWithAMapOnNativeValues =>
     self assert: (self sendsOfNew: Queue with: #{}) raise: #instantiation_error

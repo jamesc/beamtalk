@@ -39,7 +39,7 @@ Each ADR follows the structure in [TEMPLATE.md](TEMPLATE.md). Key sections:
 | [0010](0010-global-objects-and-singleton-dispatch.md) | Global Objects and Singleton Dispatch | Implemented (amended by 0142, 2026-10-30) | 2026-02-15 |
 | [0011](0011-robustness-testing-layered-fuzzing.md) | Robustness Testing — Layered Fuzzing and Error Quality | Implemented | 2026-02-15 |
 | [0012](0012-list-literal-syntax.md) | Collection Literal Syntax and the `#` Data Literal System | Implemented | 2026-02-15 |
-| [0013](0013-class-variables-class-methods-instantiation.md) | Class Variables, Class-Side Methods, and Instantiation Protocol | Implemented (amended by 0142, 2026-10-30) | 2026-02-15 |
+| [0013](0013-class-variables-class-methods-instantiation.md) | Class Variables, Class-Side Methods, and Instantiation Protocol | Implemented (amended by 0142, 2026-10-30, and 0170, 2026-12-24) | 2026-02-15 |
 | [0014](0014-beamtalk-test-framework.md) | Beamtalk Test Framework — Native Unit Tests and CLI Integration Tests | Implemented | 2026-02-15 |
 | [0015](0015-repl-error-objects-and-exception-hierarchy.md) | Signal-Time Exception Objects and Error Class Hierarchy | Implemented | 2026-02-15 |
 | [0016](0016-unified-stdlib-module-naming.md) | Unified Stdlib Packaging and Module Naming | Implemented | 2026-02-10 |
@@ -193,10 +193,10 @@ Each ADR follows the structure in [TEMPLATE.md](TEMPLATE.md). Key sections:
 | [0164](0164-recursive-and-parametric-type-aliases.md) | Recursive and Parametric Type Aliases | Accepted (2026-12-20) | 2026-12-20 |
 | [0165](0165-ssh-transport-for-remote-workspaces.md) | SSH Transport for Remote Workspaces ([evidence](0165-ssh-wire-check-evidence.md)) | Accepted (2026-12-20) | 2026-12-20 |
 | [0166](0166-type-guided-guarded-sends.md) | Type-Guided Guarded Sends: Widen Coverage, Keep the Shape, Collapse the Class-Side Guard ([evidence](0166-guarded-sends-evidence.md)) | Accepted (2026-12-21) | 2026-12-21 |
-| [0167](0167-remove-the-per-class-process.md) | Remove the Per-Class Process (reopens ADR 0158 D3-D5) | Accepted (2026-12-21) | 2026-12-21 |
+| [0167](0167-remove-the-per-class-process.md) | Remove the Per-Class Process (reopens ADR 0158 D3-D5) | Accepted (2026-12-21; amended by 0170, 2026-12-24) | 2026-12-21 |
 | [0168](0168-pending-calls.md) | Pending Calls: a Send Whose Answer Arrives as a Message | Implemented (2026-12-22) | 2026-12-22 |
 | [0169](0169-agent-centred-ide.md) | An Agent-Centred LiveView IDE That Hosts the User's Own Agent ([evidence](0169-agent-trial-evidence.md)) | Accepted (2026-12-23, parts provisional) | 2026-12-22 |
-| [0170](0170-constructors-by-ordinary-look-up.md) | Constructors Found by the Ordinary Look-up, and One Spawn Function | Accepted (2026-12-24) | 2026-12-23 |
+| [0170](0170-constructors-by-ordinary-look-up.md) | Constructors Found by the Ordinary Look-up, and One Spawn Function | Accepted (2026-12-24); part (a) implemented (BT-7079) | 2026-12-23 |
 
 > ADR 0086 was originally numbered 0069 (a collision with *Actor Observability and Tracing*) and was renumbered on 2026-05-25.
 

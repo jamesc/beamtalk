@@ -628,17 +628,16 @@ impl ClassHierarchy {
     ///   `new` of its own whose ancestor defines a user class-side `new`
     ///   (`Announcer subclass: MyAnnouncer`) must run that constructor, not
     ///   its synthesized `new/0`, so the verdict is off while any ancestor
-    ///   [`Self::defines_user_class_new0`]. The run-time half is
-    ///   `beamtalk_class_metadata:chain_has_user_new0/1`.
-    /// - `new:` dispatches through the chain at runtime
-    ///   (`has_class_new_in_chain`), so any user `new:` in the class or its
-    ///   ancestors disables the fast path — except `Value`'s own, which is
-    ///   the `@intrinsic basicNewWith` router that just forwards to the
-    ///   receiver's `new/1` (pinned by a test parsing `value.bt`). The
-    ///   ancestors' part is checked again at run time, from the facts the
-    ///   ancestors publish (`defines_user_class_new1`, BT-4409), so an
-    ///   ancestor that gains a user `new:` after this class was compiled is
-    ///   honoured; this compile-time walk can only keep the verdict off.
+    ///   [`Self::defines_user_class_new0`].
+    /// - any user `new:` in the class or its ancestors disables the fast path
+    ///   for `new:` — except `Value`'s own, which is the `@intrinsic
+    ///   basicNewWith` router that just forwards to the receiver's `new/1`
+    ///   (pinned by a test parsing `value.bt`).
+    ///
+    ///   Both are decided again at run time, by the ordinary look-up
+    ///   (`beamtalk_class_dispatch:constructor_answer/2`, ADR 0170), so an
+    ///   ancestor that gains a constructor after this class was compiled is
+    ///   honoured; the walk here can only keep the verdict off.
     /// - keyword constructors ignore `ClassSelf` and resolve own-first, so
     ///   only the class's own synthesis record matters.
     ///
@@ -901,13 +900,11 @@ impl ClassHierarchy {
     /// each ancestor).
     ///
     /// The compile-time half of the `new:` chain rule: it only ever keeps the
-    /// baked `direct_constructors` verdict off. The run-time half,
-    /// `beamtalk_class_metadata:chain_has_user_new1/1`, walks the same
-    /// per-class fact as each ancestor publishes it (BT-4409), so an ancestor
-    /// reloaded with a user `new:` turns a descendant's fast path off without
-    /// recompiling the descendant.
-    /// Mirrors the runtime's `has_class_new_in_chain` depth cap (50);
-    /// anything unknown fails closed so the `new:` fast path stays off.
+    /// baked `direct_constructors` verdict off. At run time the ordinary
+    /// look-up decides (`beamtalk_class_dispatch:constructor_answer/2`), so an
+    /// ancestor reloaded with a user `new:` turns a descendant's fast path off
+    /// without recompiling the descendant.
+    /// Anything unknown fails closed so the `new:` fast path stays off.
     fn chain_has_user_new_init(&self, class_name: &str) -> bool {
         self.ancestor_chain_has(class_name, true, |name| self.defines_user_class_new1(name))
     }
@@ -916,8 +913,8 @@ impl ClassHierarchy {
     /// fails closed) and [`Self::chain_has_user_new0`] (`new`, fails open):
     /// whether `holds` is true of any ancestor of `class_name`, nearest first.
     /// `unfinished` is the answer when the walk cannot finish: an unknown
-    /// ancestor, a cycle, or a chain deeper than the runtime's cap (50,
-    /// mirroring `has_class_new_in_chain`). A single copy keeps the cap and
+    /// ancestor, a cycle, or a chain deeper than the runtime's cap
+    /// (50). A single copy keeps the cap and
     /// the superclass step from drifting between the two rules.
     fn ancestor_chain_has(
         &self,
@@ -951,7 +948,7 @@ impl ClassHierarchy {
     /// real user code: the one per-class rule behind both the compile-time
     /// chain walk ([`Self::chain_has_user_new_init`]) and the fact baked into
     /// each class's `__beamtalk_meta/0` as `defines_user_class_new1`, which
-    /// the runtime's `new:` chain check walks (BT-4409).
+    /// the runtime's look-up of `new:` reads (BT-4409, ADR 0170).
     ///
     /// `Value` answers `false`: its `new:` is the `@intrinsic basicNewWith`
     /// router, not an override (skipping by name is sound: `Value` is a
@@ -979,13 +976,11 @@ impl ClassHierarchy {
     /// each ancestor) (BT-4479).
     ///
     /// The compile-time half of the `new` chain rule: it only ever keeps the
-    /// baked `direct_constructors` verdict off. The run-time half,
-    /// `beamtalk_class_metadata:chain_has_user_new0/1`, walks the same
-    /// per-class fact as each ancestor publishes it. Unlike the `new:` walk,
-    /// anything unknown (an unknown ancestor, a cycle, a chain deeper than
-    /// the runtime's cap) answers `false`: the absence of the fact means
-    /// "behave as before", so a class whose chain this compile cannot see
-    /// keeps its synthesized constructor.
+    /// baked `direct_constructors` verdict off; at run time the ordinary
+    /// look-up decides (`beamtalk_class_dispatch:constructor_answer/2`).
+    /// Unlike the `new:` walk, anything unknown (an unknown ancestor, a cycle,
+    /// a chain deeper than the cap) answers `false`, so the class keeps its
+    /// synthesized constructor.
     #[must_use]
     pub fn chain_has_user_new0(&self, class_name: &str) -> bool {
         self.ancestor_chain_has(class_name, false, |name| self.defines_user_class_new0(name))

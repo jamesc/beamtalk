@@ -9,23 +9,17 @@
 What a class-side constructor send (`new`, `new:`, `startLink`, `startLink:`) runs, and
 whether that needs the class's constructor owner (ADR 0167 §4).
 
-`needs_owner/3` decides the process and `run/4` runs the constructor in the calling process,
+`needs_owner/2` decides the process and `run/3` runs the constructor in the calling process,
 whichever that is: the owner (`beamtalk_constructor_owner`), or the caller for a send that
 runs no unproven user code. The caller side of the send is
-`beamtalk_class_dispatch_caller:construct/5`.
+`beamtalk_class_dispatch_caller:construct/4`.
 """.
 
 -include("beamtalk.hrl").
 
--export([is_constructor/1, needs_owner/3, run/4]).
+-export([is_constructor/1, needs_owner/2, run/3]).
 
 -type class_name() :: atom().
-%% `instantiate`: `new` and `new:` sent to the class, which fall back to the constructor
-%% the compiler generates, or to the generic instance of a `ClassBuilder` class.
-%% `class_method`: the class method of that name and nothing else (`startLink`,
-%% `startLink:`, and any of the four sent to the metaclass).
--type kind() :: instantiate | class_method.
--export_type([kind/0]).
 
 -doc "Whether `Selector` is one of the four constructor selectors.".
 -spec is_constructor(atom()) -> boolean().
@@ -38,23 +32,23 @@ is_constructor(_Selector) -> false.
 -doc """
 Whether the send runs a user-written constructor that is not proven to create nothing tied
 to the process that runs it. A doubt (a fact the class never published) answers `true`,
-which costs a hop and never loses a resource. The proven ones answer `false` for a
-`class_method` only: `beamtalk_class_dispatch` has already run a proven `instantiate` in the
-caller. A class method that is no constructor never needs the owner (ADR 0153 §5).
+which costs a hop and never loses a resource. A class method that is no constructor never
+needs the owner (ADR 0153 §5), nor does the refusal of an abstract class (`run/3`).
 """.
--spec needs_owner(kind(), class_name(), atom()) -> boolean().
-needs_owner(class_method, ClassName, Selector) ->
+-spec needs_owner(class_name(), atom()) -> boolean().
+needs_owner(ClassName, Selector) when Selector =:= new; Selector =:= 'new:' ->
+    beamtalk_class_metadata:lookup_is_abstract(ClassName) =/= {ok, true} andalso
+        case beamtalk_class_dispatch:constructor_answer(ClassName, Selector) of
+            allocator -> false;
+            own -> not is_proven(ClassName, new);
+            user -> true
+        end;
+needs_owner(ClassName, Selector) ->
     is_constructor(Selector) andalso
         case beamtalk_class_dispatch:find_class_side_method_from_class(Selector, ClassName) of
             not_found -> false;
             {method, _, _} -> not is_proven(ClassName, Selector)
-        end;
-needs_owner(instantiate, ClassName, Selector) ->
-    case beamtalk_class_dispatch:constructor_answer(ClassName, Selector) of
-        allocator -> false;
-        own -> not is_proven(ClassName, new);
-        user -> true
-    end.
+        end.
 
 %% The compiler's verdict. `new` is always on the published process-bound list; its verdict
 %% is the `new` entry of `direct_constructors`.
@@ -71,21 +65,19 @@ is_proven(ClassName, Selector) ->
 Run the constructor in the calling process and answer `{ok, Result}` or `{error, _}`, which
 `beamtalk_class_dispatch` turns into the send's result. Nothing is raised: a non-local return
 and a script exit are answered as errors, which the caller throws again
-(`beamtalk_class_dispatch:class_reply/1`). `no_method`: a `class_method` that the class does
-not have, so nothing ran; an `{error, _}` always comes from something that ran. The class is read from its row now, so a constructor that waited for
-a reload runs the new code.
+(`beamtalk_class_dispatch:class_reply/1`). The class is read from its row now, so a constructor
+that waited for a reload runs the new code.
 
-`gone`: nothing ran, because no class has the name `ClassName` any more: it was removed or
-renamed since the send found it.
+An abstract class refuses `new` and `new:`. Where the look-up of either ends at no method of
+the user's, the constructor the compiler generated runs, or the generic instance of a
+`ClassBuilder` class is made (ADR 0170 §1).
+
+`no_method`: the class does not have the class method `Selector`, so nothing ran; an
+`{error, _}` always comes from something that ran. `gone`: nothing ran, because no class has
+the name `ClassName` any more: it was removed or renamed since the send found it.
 """.
--spec run(kind(), atom(), list(), class_name()) ->
-    {ok, term()} | {error, term()} | no_method | gone.
-run(class_method, Selector, Args, ClassName) ->
-    case beamtalk_class_dispatch:run_class_method(Selector, Args, ClassName) of
-        no_method -> unless_gone(ClassName, fun() -> no_method end);
-        Reply -> Reply
-    end;
-run(instantiate, Selector, Args, ClassName) ->
+-spec run(atom(), list(), class_name()) -> {ok, term()} | {error, term()} | no_method | gone.
+run(Selector, Args, ClassName) when Selector =:= new; Selector =:= 'new:' ->
     case beamtalk_class_metadata:lookup_is_abstract(ClassName) of
         {ok, true} ->
             {error, beamtalk_class_instantiation:abstract_class_error(ClassName, Selector)};
@@ -104,6 +96,11 @@ run(instantiate, Selector, Args, ClassName) ->
                 _ ->
                     Generated()
             end
+    end;
+run(Selector, Args, ClassName) ->
+    case beamtalk_class_dispatch:run_class_method(Selector, Args, ClassName) of
+        no_method -> unless_gone(ClassName, fun() -> no_method end);
+        Reply -> Reply
     end.
 
 %% The class can have moved to a module that is still loading since the send was made. This

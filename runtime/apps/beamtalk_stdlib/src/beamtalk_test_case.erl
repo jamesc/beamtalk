@@ -1457,7 +1457,7 @@ timeout_message(ClassName, MethodName, LimitMs) ->
 -spec run_test_method_body(atom(), atom(), map(), term()) -> test_outcome().
 run_test_method_body(Module, MethodName, FlatMethods, SuiteFixture) ->
     try
-        Instance = Module:new(),
+        Instance = beamtalk_class_instantiation:default_instance(Module),
         {HasSetUp, HasTearDown} = check_lifecycle_methods(Module, FlatMethods),
         %% Value objects are immutable maps — setUp returns a new instance
         %% with fields set. We must use that return value, not the original Instance.
@@ -1666,7 +1666,7 @@ run_suite_lifecycle(_ClassName, Module, FlatMethods, TestMethods, TestFun) ->
                 Fixture =
                     case HasSetUpOnce of
                         true ->
-                            TempInstance = Module:new(),
+                            TempInstance = beamtalk_class_instantiation:default_instance(Module),
                             Module:dispatch(setUpOnce, [], TempInstance);
                         false ->
                             nil
@@ -1694,7 +1694,7 @@ check_suite_lifecycle_methods(_Module, FlatMethods) when is_map(FlatMethods) ->
 -spec run_teardown_once(atom(), term(), boolean()) -> ok.
 run_teardown_once(Module, Fixture, true) ->
     try
-        Instance = Module:new(),
+        Instance = beamtalk_class_instantiation:default_instance(Module),
         WithFixture = inject_suite_fixture(Instance, Fixture),
         Module:dispatch(tearDownOnce, [], WithFixture)
     catch

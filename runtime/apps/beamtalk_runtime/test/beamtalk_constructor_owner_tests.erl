@@ -542,7 +542,7 @@ moved_while_loading(Class, Owner) ->
     Sender = run(fun() -> send(Class, 'new:', [tag]) end),
     InOwner = run(fun() ->
         beamtalk_constructor_owner:construct(
-            Owner, instantiate, {'new:', [tag]}, 4000
+            Owner, {'new:', [tag]}, 4000
         )
     end),
     [

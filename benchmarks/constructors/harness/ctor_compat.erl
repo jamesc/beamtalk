@@ -12,27 +12,31 @@
 -define(POINT, 'bt@constructors@cb_point').
 -define(POINT3, 'bt@constructors@cb_point3').
 -define(COUNTER, 'bt@constructors@cb_counter').
+-define(MIXES, 'bt@constructors@cb_mixes').
 -define(P3(X, Y, Z), #{'$beamtalk_class' := 'CbPoint3', x := X, y := Y, z := Z}).
+-define(SQUARE(Side), #{'$beamtalk_class' := 'CbSquare', edge := 4, side := Side}).
+-define(CLASS(Name), {'$beamtalk_class', Name}).
 -define(P(X, Y), #{'$beamtalk_class' := 'CbPoint', x := X, y := Y}).
 
 run([Today, After]) ->
     ctor_bench:boot(),
-    Both = [{caller, Today}, {point, Today}, {point3, Today}, {counter, Today}],
+    Parts = [caller, point, point3, counter, parents, subclasses],
+    Both = [{Part, Today} || Part <- Parts],
     [scenario(Name, lists:foldl(fun({K, V}, A) -> lists:keystore(K, 1, A, {K, V}) end, Both, Change))
      || {Name, Change} <- [
             {"all today", []},
-            {"classes reloaded after the change, caller compiled before", [{point, After}, {point3, After}, {counter, After}]},
-            {"only the parent class after the change", [{point, After}]},
-            {"only the subclass after the change", [{point3, After}]},
+            {"classes reloaded after the change, caller compiled before", [{Part, After} || Part <- Parts, Part =/= caller]},
+            {"only the parent class after the change", [{point, After}, {parents, After}]},
+            {"only the subclass after the change", [{point3, After}, {subclasses, After}]},
             {"new call sites, classes from before the change", [{caller, After}]},
-            {"everything after the change", [{caller, After}, {point, After}, {point3, After}, {counter, After}]}
+            {"everything after the change", [{Part, After} || Part <- Parts]}
         ]],
     entry_cost(Today, After),
     ok.
 
 scenario(Name, Modules) ->
     io:format("### ~s~n~n", [Name]),
-    [load(M, proplists:get_value(K, Modules)) || {K, M} <- [{caller, ?BENCH}, {point, ?POINT}, {point3, ?POINT3}, {counter, ?COUNTER}]],
+    [load(M, proplists:get_value(K, Modules)) || {K, M} <- modules()],
     Self = beamtalk_class_registry:resolve_class_object('CbBench'),
     Point = beamtalk_class_registry:resolve_class_object('CbPoint'),
     Counter = beamtalk_class_registry:resolve_class_object('CbCounter'),
@@ -44,6 +48,28 @@ scenario(Name, Modules) ->
     check("subclass: CbPoint3 new", fun() -> ?BENCH:'class_newSubLiteral:'(Self, 3) end, fun(?P3(0, 0, 0)) -> true end),
     check("subclass: c new", fun() -> ?BENCH:'class_newVariable:c:'(Self, 3, Point3) end, fun(?P3(0, 0, 0)) -> true end),
     check("subclass: c new: #{..}", fun() -> ?BENCH:'class_newWithVariable:c:'(Self, 3, Point3) end, fun(?P3(1, 2, 0)) -> true end),
+    %% Inherited and own constructors: every route twice, so the second send is a warm one.
+    Send = fun(Selector, Args) -> apply(?MIXES, Selector, [beamtalk_class_registry:resolve_class_object('CbMixes') | Args]) end,
+    Class = fun beamtalk_class_registry:resolve_class_object/1,
+    [
+        check(Label, fun() -> _ = catch Fun(), Fun() end, Ok)
+     || {Label, Fun, Ok} <- [
+            {"abstract parent: CbSquare new", fun() -> Send(class_square, []) end, fun(?SQUARE(1)) -> true end},
+            {"abstract parent: CbSquare new: #{..}", fun() -> Send(class_squareWith, []) end, fun(?SQUARE(2)) -> true end},
+            {"abstract parent: c new", fun() -> Send('class_variable:', [Class('CbSquare')]) end, fun(?SQUARE(1)) -> true end},
+            {"abstract parent: c new: #{..}", fun() -> Send('class_variable:with:', [Class('CbSquare'), #{side => 2}]) end, fun(?SQUARE(2)) -> true end},
+            {"abstract class refused: c new", fun() -> refused(fun() -> Send('class_variable:', [Class('CbShape')]) end) end, fun(instantiation_error) -> true end},
+            {"abstract class refused: c new: #{..}", fun() -> refused(fun() -> Send('class_variable:with:', [Class('CbShape'), #{}]) end) end, fun(instantiation_error) -> true end},
+            {"stdlib parent: CbAnnouncer new", fun() -> class_of(Send(class_announcer, [])) end, fun('CbAnnouncer') -> true end},
+            {"stdlib parent: c new", fun() -> class_of(Send('class_variable:', [Class('CbAnnouncer')])) end, fun('CbAnnouncer') -> true end},
+            {"keyword constructor", fun() -> Send(class_keyword, []) end, fun(?P(1, 2)) -> true end},
+            {"own class new: CbOwn new", fun() -> Send(class_own, []) end, fun([own, ?CLASS('CbOwn')]) -> true end},
+            {"own class new: c new", fun() -> Send('class_variable:', [Class('CbOwn')]) end, fun([own, ?CLASS('CbOwn')]) -> true end},
+            {"inherited class new: CbOwnSub new", fun() -> Send(class_ownSub, []) end, fun([own, ?CLASS('CbOwnSub')]) -> true end},
+            {"inherited class new: c new", fun() -> Send('class_variable:', [Class('CbOwnSub')]) end, fun([own, ?CLASS('CbOwnSub')]) -> true end},
+            {"Queue new: #{}", fun() -> class_of(Send(class_queueWith, [])) end, fun('Queue') -> true end}
+        ]
+    ],
     check("CbCounter spawn stop", fun() -> ?BENCH:'class_spawnLiteral:'(Self, 3) end, fun(nil) -> true end),
     check("c spawn stop", fun() -> ?BENCH:'class_spawnVariable:c:'(Self, 3, Counter) end, fun(nil) -> true end),
     check("Erlang point:new()", fun() -> ?POINT:new() end, fun(?P(0, 0)) -> true end),
@@ -55,6 +81,23 @@ scenario(Name, Modules) ->
      || F <- [spawn_monitored, spawn_monitored_async], A <- [[], [#{count => 1}]]
     ],
     io:format("~n").
+
+%% `caller`, `parents` and `subclasses` are more than one module.
+modules() ->
+    [{caller, ?BENCH}, {caller, ?MIXES}, {point, ?POINT}, {point3, ?POINT3}, {counter, ?COUNTER}] ++
+        [{parents, 'bt@constructors@cb_shape'}, {parents, 'bt@constructors@cb_own'}] ++
+        [{subclasses, 'bt@constructors@cb_square'}, {subclasses, 'bt@constructors@cb_own_sub'}] ++
+        [{subclasses, 'bt@constructors@cb_announcer'}].
+
+class_of(Value) -> beamtalk_primitive:class_of(Value).
+
+%% The kind of the error that the send raises.
+refused(Send) ->
+    try Send() of
+        Value -> {answered, Value}
+    catch
+        error:#{error := Error} -> element(2, Error)
+    end.
 
 stop({Object, Ref}) when is_reference(Ref) ->
     erlang:demonitor(Ref, [flush]),

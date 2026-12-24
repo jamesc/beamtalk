@@ -147,7 +147,7 @@ name (a class literal in compiled code, `class_object_send/4`).
 The method runs in the caller (ADR 0142, ADR 0167 §3), so a class that is removed
 while it runs does not end it. A constructor (`new`, `new:`, `startLink`, `startLink:`) that is
 not proven to need no process of its own runs in the class's constructor owner
-(`beamtalk_class_dispatch_caller:construct/5`).
+(`beamtalk_class_dispatch_caller:construct/4`).
 
 A class whose code is loading is waited for, and a name that no class has raises
 `class_not_found`. Nothing of the send has run before that, so it is never made twice.
@@ -270,7 +270,7 @@ class_send_plain(ClassName, Selector, Args, Timeout) ->
 -spec instantiate(class_name(), selector(), list(), call_timeout()) -> term().
 instantiate(ClassName, Selector, Args, Timeout) ->
     class_reply(
-        beamtalk_class_dispatch_caller:construct(ClassName, instantiate, Selector, Args, Timeout)
+        beamtalk_class_dispatch_caller:construct(ClassName, Selector, Args, Timeout)
     ).
 
 %% The one in-caller rule of a class send (ADR 0142 §2-§3, ADR 0153 §5): the
@@ -1027,7 +1027,7 @@ Dispatch a class method call (the main logic for the catch-all clause).
 - `{class_chain, ClassName}` (BT-4073): no local or inherited class method and no
   runtime-installed class-method fun has the selector, so the `Class`/`Behaviour` method runs;
 - `{test_run, _}` runs the tests and `{named_spawn, _}` starts the actor (ADR 0167 §3);
-- anything else settles nothing yet: a constructor goes to `construct/5`, and any other
+- anything else settles nothing yet: a constructor goes to `construct/4`, and any other
   selector to `settled_send/4`.
 """.
 -spec class_send_dispatch(class_name(), selector(), list(), call_timeout(), verdict()) -> term().
@@ -1048,7 +1048,7 @@ class_send_dispatch(ClassName, Selector, Args, Timeout, _Verdict) ->
                 Selector,
                 Args,
                 beamtalk_class_dispatch_caller:construct(
-                    ClassName, class_method, Selector, Args, Timeout
+                    ClassName, Selector, Args, Timeout
                 )
             );
         false ->
@@ -1334,12 +1334,18 @@ metaclass_object_send(HeldName, 'liveName', []) ->
     beamtalk_class_object:live_name(beamtalk_class_object:new_meta(HeldName));
 metaclass_object_send(ClassName, Selector, Args) ->
     case beamtalk_class_constructor:is_constructor(Selector) of
-        true ->
+        true when Selector =:= new; Selector =:= 'new:' ->
+            %% A class with no such class method has only the generated constructor, which is
+            %% not the metaclass's.
             case
-                beamtalk_class_dispatch_caller:construct(
-                    ClassName, class_method, Selector, Args, default
-                )
+                find_class_side_method_from_class(Selector, ClassName) =:= not_found andalso
+                    beamtalk_class_registry:class_exists(ClassName)
             of
+                true -> metaclass_chain_send(ClassName, Selector, Args);
+                false -> instantiate(ClassName, Selector, Args, default)
+            end;
+        true ->
+            case beamtalk_class_dispatch_caller:construct(ClassName, Selector, Args, default) of
                 no_method -> metaclass_chain_send(ClassName, Selector, Args);
                 Reply -> class_reply(Reply)
             end;

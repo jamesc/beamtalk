@@ -75,7 +75,7 @@ all_groups_test_() ->
             fun class_facts_group/0,
             fun bt1982_new_on_abstract_class_errors_group/0,
             fun bt1982_update_class_unknown_group/0,
-            fun has_class_new_in_chain_group/0,
+            fun own_class_new_group/0,
             fun method_xref_forwarded_on_class_creation_group/0
         ]
     ]}.
@@ -1405,10 +1405,10 @@ bt1982_update_class_unknown_group() ->
         beamtalk_object_class:update_class('BT1982NoSuchUpdate', #{})
     ).
 
-has_class_new_in_chain_group() ->
+own_class_new_group() ->
     {foreach, fun setup/0, fun teardown/1, [
-        %% has_class_new_in_chain/3 returns true when the class's own module exports
-        %% class_new:/2. Uses a dynamically-compiled module exporting class_new:/2.
+        %% The class's own compiled `new:` is run. Uses a dynamically-compiled module
+        %% exporting class_new:/2.
         ?_test(begin
             %% Compile a tiny module that exports class_new:/2 (ADR 0130: ClassSelf, Arg).
             Forms = [
@@ -1431,13 +1431,11 @@ has_class_new_in_chain_group() ->
                 }
             },
             _ = beamtalk_test_class:start('BT1982HasClassNew', ClassInfo),
-            %% Calling new/2 with non-empty args triggers the
-            %% has_class_new_in_chain/3 branch and dispatches through the
-            %% compiled class_new:/2.
+            %% Calling new/2 with non-empty args dispatches through the compiled class_new:/2.
             Result = beamtalk_object_class:new('BT1982HasClassNew', [anything]),
             %% The compiled class_new:/2 returns its raw {reply, ...}
             %% tuple which the send passes back — we just
-            %% need to confirm the has_class_new_in_chain branch executed
+            %% need to confirm that it ran
             %% (not the generic field-init path, which would try to treat
             %% `anything` as a map and fail differently).
             ?assertMatch({ok, {reply, ok, _}}, Result)

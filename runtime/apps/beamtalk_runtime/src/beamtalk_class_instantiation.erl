@@ -74,7 +74,8 @@ Called by `beamtalk_object_class` gen_server handle_call clauses.
     %% ADR 0123 §3: shared with beamtalk_shape_migration's reconcile step —
     %% a Value class has no init/1, so its declared-field defaults are
     %% derived from new/0 instead (AGENTS.md: no duplicate implementations).
-    ancestor_compiled_defaults/1
+    ancestor_compiled_defaults/1,
+    default_instance/1
 ]).
 
 -type class_name() :: atom().
@@ -755,6 +756,16 @@ collect_ancestor_level(Name, Super, Acc) ->
         {ok, Next} -> {next, {Next, NextAcc}};
         not_found -> {found, NextAcc}
     end.
+
+-doc """
+What the generated `new/0` of `Module` answers, with no look-up of `new`: for code that has the
+module of a class whose constructor is known to be the generated one, as `Value` seals `new`.
+Runtime code calls and probes a module's `new` in this module only
+(`scripts/ci/lint-banned-patterns.sh`, ADR 0170).
+""".
+-spec default_instance(module()) -> term().
+default_instance(Module) ->
+    Module:new().
 
 -doc "Read a compiled ancestor's default field values from its `new/0` map.".
 -spec ancestor_compiled_defaults(atom()) -> map().

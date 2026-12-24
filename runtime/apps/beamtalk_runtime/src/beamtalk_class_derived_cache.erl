@@ -41,7 +41,6 @@ Keys are caller-chosen terms; namespace them with a leading tag
 collides with no tagged key; every class send held in a variable builds and
 copies it, and a tagged tuple would cost two heap words more per send, BT-5267),
 `{inherited_target, Class, Selector}`, `{super_owner, Class, Selector}`, `{class_super, Class, Selector}`, `{declared_fields, Class}`, `{declared_fast, Class, Keys}` (BT-6058),
-`{chain_has_user_new1, Class}`, `{chain_has_user_new0, Class}`,
 `module_to_class_map` (a bare atom: the whole module -> class-name map),
 `{module_class, Module}` (one module's `{ok, Class} | not_found` answer behind
 `beamtalk_class_registry:class_name_for_module/1`, derived from the map;
@@ -55,8 +54,6 @@ next class write),
 `{direct_constructor, ClassName, Selector}`, `{plain_constructor, Class, Selector}`,
 `{json_mapping, Class}` (a `JsonMappable` class's validated `JsonMapping`,
 `beamtalk_json_mapping:cached/2`, BT-5191)).
-`chain_has_user_new1` is whether an ancestor of `Class` defines a user
-class-side `new:` (`beamtalk_class_metadata:chain_has_user_new1/1`, BT-4409);
 `direct_constructor` is the verdict for a direct call of `new`/`new:`
 (`beamtalk_class_dispatch:lookup_direct_constructor/3`): the class, its tag
 and the module whose `new/0`/`new/1` may build in the caller, or `error`,

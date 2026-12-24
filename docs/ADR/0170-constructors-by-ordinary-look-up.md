@@ -1,9 +1,9 @@
 # ADR 0170: Constructors Found by the Ordinary Look-up, and One Spawn Function
 
 ## Status
-Accepted (2026-12-24), BT-7018. Not built yet: part (a) comes after 0.10.0, part (b) with the next change that raises `module_abi`. The owner's answers are under [Decided questions](#decided-questions).
+Accepted (2026-12-24), BT-7018. Part (a), §1 and §2, is implemented (BT-7080 to BT-7084); part (b), §3, comes with the next change that raises `module_abi`. The owner's answers are under [Decided questions](#decided-questions).
 
-Amends ADR 0013 §3 (how `new` is dispatched) and ADR 0167 §4 (the special case for `new` / `new:`), once part (a) is built.
+Amends ADR 0013 §3 (how `new` is dispatched) and ADR 0167 §4 (the special case for `new` / `new:`).
 
 ## Context
 
@@ -361,7 +361,7 @@ For part (b):
 ## Implementation Tracking
 
 **Epic:** BT-7079
-**Status:** Planned (2026-12-24), after 0.10.0
+**Status:** Part (a) implemented (2026-12-24); part (b) planned
 
 | Issue | Part | What | Step above | Blocked by |
 |---|---|---|---|---|

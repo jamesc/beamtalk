@@ -158,12 +158,9 @@ a table deleted between an existence check and the op (teardown/shutdown).
     lookup_direct_constructor/2,
     %% BT-4409: the per-class `new:` fact and its run-time chain walk.
     lookup_defines_user_class_new1/1,
-    chain_has_user_new1/1,
     %% BT-4479: the unary counterpart.
     lookup_is_constructible/1,
     lookup_defines_user_class_new0/1,
-    chain_has_user_new0/1,
-    inherits_user_class_new/1,
     %% ADR 0125 §2.2/§3.4, BT-3574: the `field_types`/`field_kinds` ->
     %% `beamtalk_shape_diff:shape()`-shaped normalisation shared by the live
     %% (`beamtalk_workspace_shape_store`) and build-time
@@ -269,15 +266,14 @@ a table deleted between an existence check and the op (teardown/shutdown).
     %% `basicNewWith` router is not). Written only by
     %% `publish/3`; `undefined` (unknown) for dynamic
     %% classes and modules compiled before the key existed.
-    %% `chain_has_user_new1/1` walks it over a class's ancestors.
     defines_user_class_new1 :: boolean() | undefined,
     %% BT-4479: `defines_user_class_new0` from the compiled module's
     %% `__beamtalk_meta/0`: whether this class itself defines a class-side
     %% `new` that is user code (Rust's `defines_user_class_new0`; `Value`'s
     %% and `Actor`'s root definitions are not). Written only by
     %% `publish/3`; `undefined` (unknown) for dynamic
-    %% classes and modules compiled before the key existed, which
-    %% `chain_has_user_new0/1` reads as "no user `new`" (today's behaviour).
+    %% classes and modules compiled before the key existed. Both say whose constructor the
+    %% ordinary look-up has found (`beamtalk_class_dispatch:constructor_answer/2`, ADR 0170).
     defines_user_class_new0 :: boolean() | undefined,
     %% The explicit `ClassBuilder isConstructible:` value, `undefined` when the
     %% builder set none (BT-6237). Written by `publish/3` with the rest of the row
@@ -1542,60 +1538,6 @@ lookup_defines_user_class_new1(Name) ->
         _ -> unknown
     end.
 
--doc """
-Does any ancestor of `Name` define a class-side `new:` that is user code
-(BT-4409)? The run-time half of the `new:` chain rule: a dynamic `new:` may
-build in the caller through the class's own synthesized `new/1` only while
-this is `false` (`beamtalk_class_dispatch:lookup_direct_constructor/3`).
-
-Walks the ancestors' published `defines_user_class_new1` facts
-(`lookup_defines_user_class_new1/1`), not `Name`'s own: the class's own `new:`
-is already in its baked `direct_constructors` (and an own ADR 0084 runtime fun
-already turns the class's direct paths off). An ancestor's runtime-installed
-`new:` fun (a ClassBuilder `classMethods:` fun) counts as a user `new:` too: the send
-runs it (`beamtalk_class_dispatch:run_class_method/3` finds it in the chain). Fails
-closed (`true`) on any
-doubt: a missing row, a missing superclass link, an unpublished fact (an older
-module or a dynamic ancestor) or a hierarchy cycle. `Value`'s fact is `false`
-(its `new:` is the `basicNewWith` router), so `has_class_new_in_chain/2`'s
-"some module in the chain exports `class_new:`", which every Value meets, is
-not this question.
-
-Memoised as `{chain_has_user_new1, Name}` in `beamtalk_class_derived_cache`,
-whose generation counter every class-metadata write bumps (each `publish/3` and `publish_update/2`), so an answer derived before an ancestor's write is
-never served after it.
-""".
--spec chain_has_user_new1(class_name()) -> boolean().
-chain_has_user_new1(Name) ->
-    beamtalk_class_derived_cache:fetch({chain_has_user_new1, Name}, fun() ->
-        case lookup_superclass(Name) of
-            {ok, Super} -> {cache, ancestors_have_user_new1(Super)};
-            not_found -> {nocache, true}
-        end
-    end).
-
--spec ancestors_have_user_new1(superclass()) -> boolean().
-ancestors_have_user_new1(Start) ->
-    StepFun = fun(Class, _Depth) ->
-        case
-            lookup_class_method_fun(Class, 'new:') =:= error andalso
-                lookup_defines_user_class_new1(Class) =:= false
-        of
-            true ->
-                case lookup_superclass(Class) of
-                    {ok, Super} -> {next, Super};
-                    not_found -> {found, true}
-                end;
-            _ ->
-                {found, true}
-        end
-    end,
-    %% `not_found`: every ancestor up to the root published `false`. A cycle
-    %% counts as `true` (the conservative answer, same as above) and is
-    %% deliberately not logged: this is a per-send gate and nothing caches the
-    %% cycle answer, so a warning would repeat on every send.
-    beamtalk_hierarchy:walk_ancestors(Start, StepFun, ?MAX_HIERARCHY_DEPTH) =/= not_found.
-
 -doc "The explicit `isConstructible:` value in `Name`'s row, or `unknown` when none was set.".
 -spec lookup_is_constructible(class_name()) -> {ok, boolean()} | unknown.
 lookup_is_constructible(Name) ->
@@ -1614,70 +1556,6 @@ lookup_defines_user_class_new0(Name) ->
         B when is_boolean(B) -> B;
         _ -> unknown
     end.
-
--doc """
-Does any ancestor of `Name` define a class-side `new` that is user code
-(BT-4479)? A class with no `new` of its own must run that ancestor's
-constructor, not its synthesized `new/0` (`Announcer subclass: MyAnnouncer`,
-then `MyAnnouncer new`): `beamtalk_class_constructor` routes `new` through class
-dispatch and the direct constructor path declines
-(`beamtalk_class_dispatch:lookup_direct_constructor/3`) while this is `true`.
-
-Walks the ancestors' published `defines_user_class_new0` facts, not `Name`'s
-own (a class's own `new` is already what its `new/0` delegates to). An ancestor's
-runtime `new` fun (ADR 0084) counts too (BT-6859): it can be there without the fact, which
-is the compiler's. Unlike `chain_has_user_new1/1` this fails *open*: an unpublished fact (an older
-module or a dynamic ancestor), a missing row, a missing superclass link or a
-cycle stop the walk with `false`, which is the behaviour before the fact
-existed. `Value` and `Actor` publish `false` (their root `new` definitions
-are the standard constructor and the `Use spawn` error).
-
-Memoised as `{chain_has_user_new0, Name}` in `beamtalk_class_derived_cache`,
-flushed by every class-metadata write, so an ancestor reloaded with or without
-a user `new` is re-read by its descendants.
-""".
--spec chain_has_user_new0(class_name()) -> boolean().
-chain_has_user_new0(Name) ->
-    beamtalk_class_derived_cache:fetch({chain_has_user_new0, Name}, fun() ->
-        case lookup_superclass(Name) of
-            {ok, Super} -> {cache, ancestors_have_user_new0(Super)};
-            not_found -> {nocache, false}
-        end
-    end).
-
--doc """
-Whether `Name` has no `new` of its own and inherits a user class-side `new`
-(BT-4479): the one rule both the owner path
-(`beamtalk_class_constructor`) and the direct constructor verdict
-(`beamtalk_class_dispatch:lookup_direct_constructor/3`) apply, so the two
-paths run the same `new`. A class whose own `defines_user_class_new0` is
-`true` has its own `class new`, which dispatch finds first, so the chain is
-not consulted for it.
-""".
--spec inherits_user_class_new(class_name()) -> boolean().
-inherits_user_class_new(Name) ->
-    lookup_defines_user_class_new0(Name) =/= true andalso chain_has_user_new0(Name).
-
--spec ancestors_have_user_new0(superclass()) -> boolean().
-ancestors_have_user_new0(Start) ->
-    StepFun = fun(Class, _Depth) ->
-        case
-            lookup_class_method_fun(Class, new) =/= error orelse
-                lookup_defines_user_class_new0(Class) =:= true
-        of
-            true ->
-                {found, true};
-            false ->
-                case lookup_superclass(Class) of
-                    {ok, Super} -> {next, Super};
-                    not_found -> not_found
-                end
-        end
-    end,
-    %% `not_found` (top of the chain) and `{max_depth_exceeded, _}` (a cycle)
-    %% both fail open. The cycle is deliberately not logged: this runs per
-    %% send and nothing caches the answer, so a warning would repeat each time.
-    beamtalk_hierarchy:walk_ancestors(Start, StepFun, ?MAX_HIERARCHY_DEPTH) =:= {found, true}.
 
 -doc "Read a class's whole direct-construction eligibility set (`[]` when none or unknown).".
 -spec lookup_direct_constructors(class_name()) -> [selector()].

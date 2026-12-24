@@ -3,7 +3,7 @@
 ## Status
 Accepted (2026-12-21)
 
-> **To be amended by [ADR 0170](0170-constructors-by-ordinary-look-up.md) (Accepted 2026-12-24, not built yet), §4.** The special case for `new` / `new:` (the `instantiate` kind) goes: they will need the owner by the same rule as `startLink`, when the constructor found is not proven safe. The owner, the proof and stage 3 are unchanged.
+> **Amended by [ADR 0170](0170-constructors-by-ordinary-look-up.md) (2026-12-24), §4.** The special case for `new` / `new:` (the `instantiate` kind) is gone: they need the owner by the same rule as `startLink`, when the constructor found is not proven safe. The owner, the proof and stage 3 are unchanged.
 
 Reopens [ADR 0158](0158-class-row-as-single-store-for-class-facts.md) D3, D4 and D5, which deferred removing the per-class process, a pid-free class identity and moving `new` / `new:` out of the class process. The owner reopened them on 2026-12-21: removing the process helps a lot of performance work, and we lose almost nothing. This ADR supersedes those three decisions; D1 (atomic row writes) and D2 (tagged class tuples) stand.
 

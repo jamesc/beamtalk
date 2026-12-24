@@ -125,7 +125,7 @@ new(Class) ->
 
 -doc """
 Create a new instance with initialization arguments, in the class's constructor owner or in
-the calling process (`beamtalk_class_dispatch_caller:construct/5`), and answer the reply.
+the calling process (`beamtalk_class_dispatch_caller:construct/4`), and answer the reply.
 """.
 -spec new(class_name(), list()) -> {ok, term()} | {error, term()}.
 new(Class, Args) ->
@@ -134,7 +134,7 @@ new(Class, Args) ->
             [] -> 'new';
             _ -> 'new:'
         end,
-    beamtalk_class_dispatch_caller:construct(Class, instantiate, Selector, Args, default).
+    beamtalk_class_dispatch_caller:construct(Class, Selector, Args, default).
 
 -doc "Get the class's own instance-method selectors, from its row (BT-6240).".
 -spec methods(class_name()) -> [selector()].
