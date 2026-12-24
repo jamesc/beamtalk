@@ -7570,7 +7570,7 @@
       {
         "selector": "arguments",
         "signature": "arguments",
-        "doc": "Return the function arity (number of arguments).\n\n## Examples\n```beamtalk\nframe arguments   // => 4\n```"
+        "doc": "Return the function arity (number of arguments).\n\n## Examples\n```beamtalk\nframe arguments   // => 2\n```"
       },
       {
         "selector": "sourceLocation",
@@ -7605,7 +7605,7 @@
       {
         "selector": "printString",
         "signature": "printString",
-        "doc": "Return a human-readable string representation.\n\n## Examples\n```beamtalk\nframe printString   // => \"Counter>>dispatch (counter.bt:42)\"\n```"
+        "doc": "Return a human-readable string representation.\n\n## Examples\n```beamtalk\nframe printString   // => \"Counter>>increment (counter.bt:42)\"\n```"
       }
     ],
     "is_sealed": false,

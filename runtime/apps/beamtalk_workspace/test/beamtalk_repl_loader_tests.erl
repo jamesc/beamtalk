@@ -1399,9 +1399,7 @@ load_renames_a_running_method(Name, Modifier) ->
     After = Source(["  labour:", Wait, "  part => 2\n"]),
     Path = write_bt_under(live_project_dir(), "src", Name ++ ".bt", Before),
     {ok, _} = beamtalk_repl_loader_reload:reload_class_file(Path),
-    Actor = beamtalk_object_class:class_send(
-        beamtalk_class_registry:whereis_class(Class), spawn, []
-    ),
+    Actor = beamtalk_object_class:class_send(Class, spawn, []),
     ActorPid = Actor#beamtalk_object.pid,
     {ok, compiled, Binary, _Classes, Module} =
         beamtalk_repl_loader_reload:compile_reload_source_by_path(

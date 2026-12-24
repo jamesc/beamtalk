@@ -46,7 +46,7 @@ typed Value subclass: StackFrame
   /// ## Examples
   /// <!-- btskip: illustrative: `frame` is a placeholder receiver, not bound in the example -->
   /// ```beamtalk
-  /// frame arguments   // => 4
+  /// frame arguments   // => 2
   /// ```
   arguments -> Integer => @primitive
 
@@ -117,6 +117,6 @@ typed Value subclass: StackFrame
   /// ## Examples
   /// <!-- btskip: illustrative: `frame` is a placeholder receiver, not bound in the example -->
   /// ```beamtalk
-  /// frame printString   // => "Counter>>dispatch (counter.bt:42)"
+  /// frame printString   // => "Counter>>increment (counter.bt:42)"
   /// ```
   printString -> String => @primitive

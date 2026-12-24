@@ -129,9 +129,14 @@ fn exception_kind_type() -> BTreeSet<String> {
         .collect()
 }
 
+/// The Rust files under `dir`, without the test modules `tests/` and
+/// `tests.rs`. (`patterns/type_tests.rs` is not a test.)
 fn rust_files(dir: &Path, out: &mut Vec<PathBuf>) {
     for entry in fs::read_dir(dir).expect("read_dir") {
         let path = entry.expect("entry").path();
+        if path.file_stem().is_some_and(|stem| stem == "tests") {
+            continue;
+        }
         if path.is_dir() {
             rust_files(&path, out);
         } else if path.extension().is_some_and(|e| e == "rs") {
@@ -205,17 +210,26 @@ fn non_test_source(src: &str) -> &str {
     &src[..cut]
 }
 
-/// The kind each `raise_*` function of `beamtalk_error.erl` that `codegen` (a
-/// non-test source text) calls gives its error: the first argument of the
-/// function's `new(kind, ..)` / `new_fmt(kind, ..)`.
-fn runtime_raise_kinds(codegen: &str, runtime: &str) -> BTreeSet<String> {
+/// The kind each `raise_*` runtime function that `codegen` (a non-test source
+/// text) calls gives its error: the first argument of the function's
+/// `new(kind, ..)` / `new_fmt(kind, ..)`. `runtime` answers the source of a
+/// runtime module, which the call names right before the function.
+fn runtime_raise_kinds(codegen: &str, runtime: impl Fn(&str) -> String) -> BTreeSet<String> {
     let mut kinds = BTreeSet::new();
     for (idx, _) in codegen.match_indices("\"raise_") {
         let Some((function, _)) = codegen[idx + 1..].split_once('"') else {
             continue;
         };
-        let Some((_, body)) = runtime.split_once(&format!("\n{function}(")) else {
-            panic!("codegen calls `{function}`, which `beamtalk_error.erl` does not define");
+        let Some((_, module)) = codegen[..idx]
+            .trim_end()
+            .strip_suffix("\",")
+            .and_then(|before| before.rsplit_once('"'))
+        else {
+            panic!("no module literal right before `{function}`");
+        };
+        let source = runtime(module);
+        let Some((_, body)) = source.split_once(&format!("\n{function}(")) else {
+            panic!("codegen calls `{function}`, which `{module}.erl` does not define");
         };
         let body = body.split("\n-").next().unwrap_or(body);
         kinds.extend(
@@ -234,12 +248,12 @@ fn runtime_raise_kinds(codegen: &str, runtime: &str) -> BTreeSet<String> {
 fn emitted_kinds() -> BTreeSet<String> {
     let mut files = Vec::new();
     rust_files(&repo_root().join("crates/beamtalk-codegen/src"), &mut files);
-    let runtime = read("runtime/apps/beamtalk_runtime/src/beamtalk_error.erl");
+    let runtime = |module: &str| read(&format!("runtime/apps/beamtalk_runtime/src/{module}.erl"));
     let mut kinds = BTreeSet::new();
     for file in files {
         let src = fs::read_to_string(&file).expect("read source");
         let src = non_test_source(&src);
-        kinds.extend(runtime_raise_kinds(src, &runtime));
+        kinds.extend(runtime_raise_kinds(src, runtime));
         // `BeamtalkErrorChain::new(kind, ..)` (errors.rs) takes the kind first.
         for (idx, _) in src.match_indices("BeamtalkErrorChain::new(") {
             let open = idx + "BeamtalkErrorChain::new".len();

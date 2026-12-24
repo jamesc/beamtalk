@@ -95,7 +95,7 @@ Report issues by section:
 ## Generated code review: <module-name>
 
 ✅ Exports: complete (actor module)
-✅ NLR: correctly structured with letrec in dispatch arms
+✅ NLR: correctly structured, the whole body of the method's function
 ❌ State threading: State0 not updated after send in method 'foo/1'
    Line ~45: `call 'bar':'baz'(State0)` — result discarded, should bind to State1
 ⚠️  Missing: `register_class/0` export — class registration won't run on_load
