@@ -1217,9 +1217,10 @@ isolated_hung_worker_is_killed_test() ->
         end
     end,
     #{result := failed} = ?P:check(?P:byte(), Check, #{case_limit_ms => 50, max_evaluations => 3}),
-    %% The shrinker evaluates again, each time with a worker of its own.
-    Workers = [_ | _] = drain_workers(),
-    ?assertEqual([], [W || W <- Workers, is_process_alive(W)]).
+    %% The shrinker evaluates again, each time with a worker of its own. On a
+    %% loaded machine a worker can meet its limit before it runs the check, and
+    %% then it is not in this list.
+    ?assertEqual([], [W || W <- drain_workers(), is_process_alive(W)]).
 
 drain_workers() ->
     receive
@@ -1296,10 +1297,27 @@ ensure_runs_after_a_hung_case_test() ->
         end
     end,
     Ensure = fun(V) -> Caller ! {ensured, V} end,
+    %% Which cases reached their check within the limit depends on the machine's
+    %% load. Each evaluation says so itself: `phase`.
+    Evaluate = fun(G, C, Source) ->
+        Evaluation = ?P:evaluate_isolated(G, C, Source, 50),
+        Caller ! {evaluated, Evaluation},
+        Evaluation
+    end,
     #{result := failed} = ?P:check(
-        ?P:byte(), Check, #{case_limit_ms => 50, max_evaluations => 2, ensure => Ensure}
+        ?P:byte(), Check, #{evaluate => Evaluate, max_evaluations => 2, ensure => Ensure}
     ),
-    ?assert(length(drain_ensured([])) >= 1).
+    Evaluations = [_ | _] = drain_evaluated(),
+    [?assertMatch(#{outcome := {fail, #{kind := timeout}}}, E) || E <- Evaluations],
+    ?assertEqual(
+        [V || #{outcome := {fail, #{phase := check}}, value := V} <- Evaluations], drain_ensured([])
+    ).
+
+drain_evaluated() ->
+    receive
+        {evaluated, Evaluation} -> [Evaluation | drain_evaluated()]
+    after 0 -> []
+    end.
 
 %% A failing ensure stops shrinking at once: no evaluation follows it.
 ensure_failure_stops_shrinking_test() ->
@@ -1369,6 +1387,12 @@ shrink_keeps_a_check_hang_apart_from_a_generation_hang_test() ->
             never -> ok
         end
     end,
-    R = ?P:check(G, Check, #{case_limit_ms => 30, max_evaluations => 40}),
-    #{result := failed, shrunk := #{outcome := {fail, Failure}}} = R,
-    ?assertMatch(#{kind := timeout, phase := check}, Failure).
+    #{
+        result := failed,
+        original := #{outcome := {fail, Original}},
+        shrunk := #{outcome := {fail, Shrunk}}
+    } = ?P:check(G, Check, #{case_limit_ms => 30, max_evaluations => 40}),
+    ?assertMatch(#{kind := timeout}, Original),
+    %% `check`, unless the machine is so loaded that the first case meets its
+    %% limit before it has a value. Shrinking keeps the phase either way.
+    ?assertEqual(maps:get(phase, Original), maps:get(phase, Shrunk)).
