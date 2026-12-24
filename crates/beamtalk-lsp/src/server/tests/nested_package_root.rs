@@ -229,7 +229,7 @@ fn set_preload_budget(backend: &Backend, budget: usize) {
 }
 
 fn set_type_cache_outcome(backend: &Backend, outcome: Option<bool>) {
-    *backend.type_cache_outcome.lock_recover() = outcome;
+    *backend.type_cache_outcome.lock_recover() = outcome.map(extracted_type_specs);
 }
 
 fn type_cache_extractions(backend: &Backend) -> Vec<PathBuf> {

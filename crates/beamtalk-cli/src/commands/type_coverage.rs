@@ -59,13 +59,15 @@ pub fn run(
         Some(project_root) => super::lint::merge_dependency_infos(env, project_root),
         None => (Vec::new(), DependencyMetadata::default()),
     };
-    let native_type_registry = beamtalk_package::ffi_type_registry::lint_type_registry(
+    let resolved_registry = beamtalk_package::ffi_type_registry::lint_type_registry(
         sources.package_root.as_deref(),
         &source_files,
         &dependency_stubs,
-    )
-    .registry
-    .map(std::sync::Arc::new);
+    );
+    resolved_registry
+        .require_complete()
+        .map_err(|message| miette::miette!("{message}\nNothing was measured."))?;
+    let native_type_registry = resolved_registry.registry.map(std::sync::Arc::new);
 
     let mut report = CoverageReport::default();
     // The pipeline reports package files by their canonical path; report

@@ -518,12 +518,7 @@ pub fn run_tests(env: &Env, path: &str, opts: &TestRunOptions) -> Result<()> {
     // only ever runs against `stdlib/bootstrap-test`, so this mirrors
     // `beamtalk lint`'s BT-3606 stdlib fallback directly rather than
     // `beamtalk test`'s fuller per-package resolution chain.
-    let native_type_registry = test_files
-        .iter()
-        .any(|f| beamtalk_project::package::is_under_stdlib_dir(f.as_std_path()))
-        .then(beamtalk_package::native_type_specs::extract_stdlib_type_specs)
-        .flatten()
-        .map(std::sync::Arc::new);
+    let native_type_registry = super::test::stdlib_target_native_registry(&test_files);
 
     // Phase 1: Compile all test files (Core Erlang + EUnit wrappers)
     let mut compiled_files = Vec::new();
