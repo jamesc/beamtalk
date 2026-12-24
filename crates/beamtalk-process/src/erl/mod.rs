@@ -47,7 +47,10 @@ pub use epmd_pin::{
     loopback_dist_for, loopback_interface_for, parse_epmd_port, pin_epmd_loopback,
     resolve_epmd_address,
 };
-pub use program::{erl_program, find_on_path, spawn_failure, spawn_failure_message, which};
+pub use program::{
+    erl_behind_shim, erl_program, find_on_path, small_script, spawn_failure, spawn_failure_message,
+    which,
+};
 pub use stdin::{
     END_NULL_STDIN_FRAGMENT, PROBE_STDIN_CMD, STDIN_REDIRECTED_ENV, mark_redirected_stdin,
     null_stdin,
