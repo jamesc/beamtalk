@@ -572,10 +572,11 @@ impl CoreErlangGenerator {
     /// so typing the name of a class that is not there raises
     /// `class_not_found` at the prompt.
     ///
-    /// A package-qualified reference (`pkg@Foo`, ADR 0070) compiles exactly
-    /// like `Foo`: the class object carries the bare name, so it compares equal
-    /// to every other class object for the same class (BT-4074). Package-aware
-    /// registry disambiguation is a future phase.
+    /// A package-qualified reference (`pkg@Foo`, ADR 0070) has the same value
+    /// as `Foo`: the class object carries the bare name, so it compares equal
+    /// to every other class object for the same class (BT-4074). The caller
+    /// puts the check that `Foo` is `pkg`'s in front of it
+    /// ([`Self::package_check_doc`]).
     pub(in crate::core_erlang) fn generate_class_reference(
         &mut self,
         class_name: &str,
@@ -658,8 +659,9 @@ impl CoreErlangGenerator {
     /// `class_not_found` when the `on:do:` is reached, not only when an
     /// exception has to be matched against it. Returns `None` for a REPL
     /// top-level expression, where a session binding may shadow the name
-    /// (ADR 0129 §7; [`Self::generate_class_reference`]). A package-qualified reference resolves by its bare name
-    /// like any other (BT-4074).
+    /// (ADR 0129 §7; [`Self::generate_class_reference`]). A package-qualified
+    /// reference resolves by its bare name (BT-4074), after the check that the
+    /// class is that package's ([`Self::package_check_doc`]).
     pub(in crate::core_erlang) fn class_name_only_reference(
         &mut self,
         expr: &Expression,
