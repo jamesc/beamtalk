@@ -83,6 +83,26 @@ const READINESS_PROBE_DELAY_MS: u64 = 200;
 /// BEAM VM startup can take 30+ seconds.
 const READINESS_PROBE_MAX_RETRIES: usize = 300;
 
+/// How long a start may take until the node answers on its port.
+const START_LIMIT: Duration = Duration::from_millis(
+    PORT_DISCOVERY_BUDGET_SECS * 1000
+        + READINESS_PROBE_MAX_RETRIES as u64 * READINESS_PROBE_DELAY_MS,
+);
+
+/// Whether a start of the workspace is under way: it began less than [`START_LIMIT`]
+/// ago and has not succeeded.
+pub(super) fn is_starting(paths: &BeamtalkPaths, workspace_id: &str) -> bool {
+    workspace_dir(paths, workspace_id)
+        .ok()
+        .and_then(|dir| {
+            std::fs::metadata(dir.join("starting"))
+                .ok()?
+                .modified()
+                .ok()
+        })
+        .is_some_and(|began| began.elapsed().is_ok_and(|age| age < START_LIMIT))
+}
+
 /// TCP connect timeout for the cheap Phase 1 TCP-only probe in milliseconds.
 ///
 /// On loopback ECONNREFUSED is instant; this cap prevents indefinite hangs on
@@ -943,6 +963,8 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn a_node_whose_start_was_cut_off_is_found_by_its_pid_file() {
+        use super::super::lifecycle::WorkspaceStatus;
+
         let env = &Env::from_process();
         let home = crate::commands::test_support::TestHome::new();
         let paths = home.paths();
@@ -970,6 +992,27 @@ mod tests {
 
         pid_file.set_modified(std::time::SystemTime::now()).unwrap();
         assert_eq!(found().map(|info| (info.pid, info.port)), Some((pid, 0)));
+        let status = || {
+            super::super::lifecycle::workspace_status(paths, Some(&fixture.id))
+                .unwrap()
+                .status
+        };
+        let refusal = || {
+            super::super::unresponsive_node_error(paths, &fixture.id, &found().unwrap())
+                .unwrap()
+                .to_string()
+        };
+        assert_eq!(status(), WorkspaceStatus::Starting);
+        assert!(refusal().contains(&format!("(PID {pid}) that is still starting")));
+        assert!(refusal().contains("--force"));
+        // The start began longer ago than it may take.
+        let began = std::fs::File::options()
+            .write(true)
+            .open(dir.join("starting"))
+            .unwrap();
+        began.set_modified(earlier).unwrap();
+        assert_eq!(status(), WorkspaceStatus::Unresponsive);
+        assert!(refusal().contains("does not answer"));
         super::super::stop_workspace(env, paths, Some(&fixture.id), true)
             .expect("stop --force finds the node");
         assert!(!is_process_alive(pid), "the node was ended");

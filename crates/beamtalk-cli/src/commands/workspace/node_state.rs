@@ -133,8 +133,20 @@ pub(super) fn recorded_process_alive(info: &NodeInfo) -> bool {
 /// gone or cannot be identified. Such a node is neither "not running" nor
 /// stale, so no command may say so or delete its `node.info`, which is all
 /// that `stop --force` knows it by (BT-6894).
-pub fn unresponsive_node_error(workspace_id: &str, info: &NodeInfo) -> Option<miette::Report> {
+pub fn unresponsive_node_error(
+    paths: &BeamtalkPaths,
+    workspace_id: &str,
+    info: &NodeInfo,
+) -> Option<miette::Report> {
     recorded_process_alive(info).then(|| {
+        if super::process::is_starting(paths, workspace_id) {
+            return miette::miette!(
+                "Workspace '{workspace_id}' has a node (PID {}) that is still starting. Try \
+                 again in a moment, or run `beamtalk workspace stop {workspace_id} --force` to \
+                 end it.",
+                info.pid
+            );
+        }
         miette::miette!(
             "Workspace '{workspace_id}' has a node (PID {}) that is still running but does not \
              answer. Run `beamtalk workspace stop {workspace_id} --force` to end it, then try \
