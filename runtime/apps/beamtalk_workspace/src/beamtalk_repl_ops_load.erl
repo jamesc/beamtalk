@@ -202,7 +202,27 @@ save_native_source(ModuleBin, Source) when is_binary(ModuleBin), is_binary(Sourc
                 {error, not_editable} ->
                     {error, native_not_editable_error(ModuleBin)};
                 {ok, ErlPath} ->
-                    compile_and_write_native(Module, ModuleBin, ErlPath, Source)
+                    case beamtalk_native_function:file_bytes(Source) of
+                        {ok, Bytes} ->
+                            compile_and_write_native(Module, ModuleBin, ErlPath, Bytes);
+                        error ->
+                            SourceFile = beamtalk_native_text:from_native(ErlPath),
+                            {value, #{
+                                <<"module">> => ModuleBin,
+                                <<"source_file">> => SourceFile,
+                                <<"errors">> => [
+                                    #{
+                                        <<"path">> => SourceFile,
+                                        <<"kind">> => <<"write_error">>,
+                                        <<"message">> => <<
+                                            "The file says that it is in Latin-1, and the text has a "
+                                            "character that Latin-1 does not have. Remove the "
+                                            "`coding:` comment to save it as UTF-8."
+                                        >>
+                                    }
+                                ]
+                            }}
+                    end
             end
     end.
 

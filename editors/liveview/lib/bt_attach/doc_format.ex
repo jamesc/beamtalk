@@ -111,10 +111,10 @@ defmodule BtAttach.DocFormat do
 
   # Consecutive `- ` / `* ` lines form one list.
   defp take_list_items([line | rest], acc) do
-    if list_item?(line) do
-      take_list_items(rest, [strip_list_marker(line) | acc])
-    else
-      {Enum.reverse(acc), [line | rest]}
+    cond do
+      list_item?(line) -> take_list_items(rest, [strip_list_marker(line) | acc])
+      comment?(line) -> take_list_items(rest, acc)
+      true -> {Enum.reverse(acc), [line | rest]}
     end
   end
 
@@ -125,11 +125,16 @@ defmodule BtAttach.DocFormat do
   # only recognised at block-start (after a blank line / doc start), so a wrapped
   # paragraph line that happens to be indented stays part of the paragraph.
   defp take_paragraph([line | rest], acc) do
-    if blank?(line) or comment?(line) or fence?(line) or heading_level(line) > 0 or
-         list_item?(line) do
-      {Enum.reverse(acc), [line | rest]}
-    else
-      take_paragraph(rest, [line | acc])
+    cond do
+      # Dropped here: left behind, an indented one would start a code block.
+      comment?(line) ->
+        {Enum.reverse(acc), rest}
+
+      blank?(line) or fence?(line) or heading_level(line) > 0 or list_item?(line) ->
+        {Enum.reverse(acc), [line | rest]}
+
+      true ->
+        take_paragraph(rest, [line | acc])
     end
   end
 

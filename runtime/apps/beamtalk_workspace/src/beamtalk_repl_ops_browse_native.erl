@@ -344,7 +344,7 @@ backing_source(Backing) ->
             PathBin =
                 beamtalk_native_text:from_native(Path),
             case file:read_file(Path) of
-                {ok, Bin} -> {PathBin, Bin};
+                {ok, Bytes} -> {PathBin, beamtalk_native_function:read_text(Bytes)};
                 {error, _} -> {PathBin, null}
             end
     end.

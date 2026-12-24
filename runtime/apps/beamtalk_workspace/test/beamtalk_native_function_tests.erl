@@ -69,6 +69,18 @@ clause_test_() ->
         ]
     ].
 
+text_and_bytes_test() ->
+    Latin1 = <<"%% coding: latin-1\n%% caf", 16#E9, "\n">>,
+    Text = <<"%% coding: latin-1\n%% café\n"/utf8>>,
+    ?assertEqual(Text, beamtalk_native_function:read_text(Latin1)),
+    ?assertEqual({ok, Latin1}, beamtalk_native_function:file_bytes(Text)),
+    ?assertEqual(error, beamtalk_native_function:file_bytes(<<Text/binary, "%% ∞\n"/utf8>>)),
+    Utf8 = <<"%% café ∞\n"/utf8>>,
+    ?assertEqual(Utf8, beamtalk_native_function:read_text(Utf8)),
+    ?assertEqual({ok, Utf8}, beamtalk_native_function:file_bytes(Utf8)),
+    %% It is not the UTF-8 that it should be: shown all the same.
+    ?assertEqual(<<"%% é"/utf8>>, beamtalk_native_function:read_text(<<"%% ", 16#E9>>)).
+
 place(_Name, _Arity, none) ->
     none;
 place(Name, Arity, {From, To}) ->

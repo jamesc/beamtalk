@@ -16,15 +16,47 @@ function named by the selector (`function/3`).
 The text is read with `erl_scan`, not matched line by line, so a head over several
 lines, a comment or a string that looks like code cannot mislead it. It is not
 parsed: a file uses macros that only its own includes define.
+
+A file is UTF-8, or Latin-1 when its first lines say so. Everything outside the file
+is UTF-8: `read_text/1` and `file_bytes/1` are the way in and out.
 """.
 
--export([clause/2, function/3]).
+-export([clause/2, function/3, read_text/1, file_bytes/1]).
 
 -export_type([place/0]).
 
 -type place() :: #{
     name := binary(), arity := arity(), line := pos_integer(), end_line := pos_integer()
 }.
+
+-doc """
+The bytes of an Erlang file as UTF-8 text. Bytes that are not in the encoding that the
+file has are read as Latin-1, so that they can be shown.
+""".
+-spec read_text(binary()) -> binary().
+read_text(Bytes) ->
+    case
+        epp:read_encoding_from_binary(Bytes) =/= latin1 andalso unicode:characters_to_binary(Bytes)
+    of
+        Text when is_binary(Text) -> Text;
+        _ -> unicode:characters_to_binary(Bytes, latin1)
+    end.
+
+-doc """
+UTF-8 `Text` as the bytes of an Erlang file, in the encoding that its first lines name.
+`error` when that is Latin-1 and the text has a character that Latin-1 does not have.
+""".
+-spec file_bytes(binary()) -> {ok, binary()} | error.
+file_bytes(Text) ->
+    case epp:read_encoding_from_binary(Text) of
+        latin1 ->
+            case unicode:characters_to_binary(Text, utf8, latin1) of
+                Bytes when is_binary(Bytes) -> {ok, Bytes};
+                _ -> error
+            end;
+        _ ->
+            {ok, Text}
+    end.
 
 -doc "The function `Name/Arity` in `Text`, all its clauses.".
 -spec function(binary(), binary(), arity()) -> place() | none.

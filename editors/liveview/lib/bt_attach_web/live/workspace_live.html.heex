@@ -177,7 +177,17 @@
       <% else %>
         <div class="attach"><span class="att-sess">connecting…</span></div>
       <% end %>
-      <a class="panel-toggle" href={~p"/next"} title="A preview of the new screen">New screen</a>
+      <a
+        class="panel-toggle"
+        href={~p"/next"}
+        title="A preview of the new screen"
+        data-confirm={
+          Enum.any?(assigns[:tabs] || [], & &1.dirty) &&
+            "What you changed here and did not compile is lost. Go to the new screen?"
+        }
+      >
+        New screen
+      </a>
       <.logout current_user={assigns[:current_user]} class="panel-toggle" />
     </div>
 
