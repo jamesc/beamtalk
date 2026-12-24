@@ -550,7 +550,7 @@ removal_was_written_error(Entry) ->
     Error = revert_state_error(
         iolist_to_binary([
             <<"revert: cannot undo the change of ">>,
-            edit_name(Entry),
+            beamtalk_workspace_changelog:entry_name(Entry),
             <<": since then ">>,
             beamtalk_workspace_changelog:entry_class(Entry),
             <<" was removed, and its file is deleted">>
@@ -579,7 +579,7 @@ name_was_taken_error(Entry) ->
     revert_state_error(
         iolist_to_binary([
             <<"revert: cannot undo the change of ">>,
-            edit_name(Entry),
+            beamtalk_workspace_changelog:entry_name(Entry),
             <<": since then ">>,
             ClassNameBin,
             <<
@@ -605,7 +605,7 @@ refuse_edit_with_later_rename(Entry) ->
                 revert_state_error(
                     iolist_to_binary([
                         <<"revert: cannot undo the change of ">>,
-                        edit_name(Entry),
+                        beamtalk_workspace_changelog:entry_name(Entry),
                         <<" after a later rename changed ">>,
                         case beamtalk_workspace_changelog:entry_selector(Entry) of
                             undefined -> <<"its definition">>;
@@ -665,7 +665,7 @@ defined_since_error(Entry) ->
 
 -spec edit_change(beamtalk_workspace_changelog:entry()) -> iodata().
 edit_change(Entry) ->
-    [<<"the change of ">>, edit_name(Entry)].
+    [<<"the change of ">>, beamtalk_workspace_changelog:entry_name(Entry)].
 
 %% The new name that a rename gave.
 -spec rename_target(beamtalk_workspace_changelog:entry()) -> binary().
@@ -1458,7 +1458,7 @@ refuse_half_written_rename(Rename) ->
 refuse_rename_with_later_edits(_Rename, []) ->
     ok;
 refuse_rename_with_later_edits(Rename, Edits) ->
-    Names = lists:usort([edit_name(E) || E <- Edits]),
+    Names = lists:usort([beamtalk_workspace_changelog:entry_name(E) || E <- Edits]),
     beamtalk_error:raise(
         revert_state_error(
             iolist_to_binary([
@@ -1469,14 +1469,6 @@ refuse_rename_with_later_edits(Rename, Edits) ->
             ])
         )
     ).
-
--spec edit_name(beamtalk_workspace_changelog:entry()) -> binary().
-edit_name(Entry) ->
-    Class = beamtalk_workspace_changelog:entry_class(Entry),
-    case beamtalk_workspace_changelog:entry_selector(Entry) of
-        undefined -> Class;
-        Selector -> <<Class/binary, ">>", Selector/binary>>
-    end.
 
 -spec retire_reverted_rename_entry(
     binary(), beamtalk_workspace_changelog:entry(), [beamtalk_workspace_changelog:entry()]

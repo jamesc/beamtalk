@@ -7147,6 +7147,12 @@ unified diff (lines prefixed `  ` / `- ` / `+ `). So `Workspace changes` answers
 "what differs from disk", not "everything I touched this session"; the audit
 trail of every entry stays in `allEntries` / `select:`.
 
+An edit of a class whose file is outside the project, such as a dependency's, has no
+file to be written to. Loading that file replaces the edit, so it drops out of
+`Workspace changes` too, and the load says which edits it replaced. They stay in
+`allEntries`. An edit that a flush can still write to a file of the project is kept, and
+so is a rename.
+
 The ChangeLog persists across workspace restart. On restart, the workspace
 assigns a fresh `epoch` and excludes prior-epoch entries from the active view
 (their memory state is gone). The underlying audit log keeps them; reach them

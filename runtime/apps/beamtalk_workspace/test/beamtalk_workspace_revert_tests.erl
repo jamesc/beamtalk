@@ -240,7 +240,10 @@ revert_e2e_test_() ->
             fun a_written_removal_after_a_class_rename/1,
             fun the_rest_of_a_rename_is_undone_or_known_as_written/1,
             fun undoing_a_creation_leaves_the_removed_class_before_it/1,
-            fun undoing_a_set_after_the_file_was_loaded_between_two_definitions/1
+            fun undoing_a_set_after_the_file_was_loaded_between_two_definitions/1,
+            fun loading_a_file_of_no_flush_retires_the_edits_it_replaces/1,
+            fun loading_a_file_keeps_the_edits_that_a_flush_can_write/1,
+            fun loading_a_protocol_keeps_the_edits_of_its_users/1
         ]}}.
 
 %% Start the heavy, node-global apps once for the whole suite (the compiler port
@@ -886,6 +889,127 @@ revert_of_a_definition_after_its_superclass_was_renamed_is_refused(Ctx) ->
             ?_assertEqual([], pending_kinds(Name))
         ]
     end).
+
+%% BT-7089: a flush never writes a file outside the project, or one below its `_build`, so
+%% nothing else says that an edit is over once the file was loaded.
+loading_a_file_of_no_flush_retires_the_edits_it_replaces(#{tmp := Tmp, unique := U}) ->
+    [
+        begin
+            Name = <<"RevLoadOutside", Tag/binary, (list_to_binary(U))/binary>>,
+            Path = dependency_class(Tmp, Name, <<"  f => 1\n  g => 1\n  class k => 1\n">>),
+            ok = trial_edit(Name, instance, f, 9, durable),
+            ok = trial_edit(Name, instance, g, 9, ephemeral),
+            ok = trial_edit(Name, class, k, 9, durable),
+            ok = trial_edit(Name, instance, added, 9, durable),
+            ok = write_class(Path, Name, <<"  f => 5\n  g => 5\n  class k => 5\n">>),
+            Warnings = load_warnings(Load, Path),
+            Pending = pending_kinds(Name),
+            Logged = length([
+                E
+             || E <- beamtalk_workspace_changelog:entries(),
+                beamtalk_workspace_changelog:entry_class(E) =:= Name
+            ]),
+            Undone = [
+                begin
+                    ok = trial_edit(Name, Side, Selector, 3, ephemeral),
+                    {ok, _} = undo_one(Name, Selector, Side),
+                    method_now(tracked_source(Name), Name, Selector, Side)
+                end
+             || {Side, Selector} <- [{instance, f}, {instance, g}, {class, k}]
+            ],
+            Again = load_warnings(Load, Path),
+            [
+                ?_assertEqual({Tag, []}, {Tag, Pending}),
+                ?_assertEqual({Tag, 4}, {Tag, Logged}),
+                ?_assertEqual(
+                    {Tag, [<<"f => 5">>, <<"g => 5">>, <<"class k => 5">>]}, {Tag, Undone}
+                ),
+                ?_assertMatch({Tag, [_]}, {Tag, Warnings}),
+                [
+                    ?_assertMatch({_, _}, binary:match(hd(Warnings), Text))
+                 || Text <- [
+                        iolist_to_binary(
+                            lists:join(<<", ">>, [
+                                <<Name/binary, ">>", M/binary>>
+                             || M <- [<<"added">>, <<"f">>, <<"g">>, <<"k">>]
+                            ])
+                        ),
+                        filename:basename(list_to_binary(Path))
+                    ]
+                ],
+                %% Nothing is left to retire.
+                ?_assertEqual({Tag, []}, {Tag, Again})
+            ]
+        end
+     || {Tag, Load} <- [{<<"Reload">>, fun reload/1}, {<<"Session">>, fun load_in_session/1}]
+    ].
+
+loading_a_file_keeps_the_edits_that_a_flush_can_write(#{tmp := Tmp, unique := U}) ->
+    Own = list_to_binary("RevLoadOwn" ++ U),
+    {ok, _} = define_project_class(Tmp, Own, <<"  f => 1\n">>),
+    OwnPath = binary_to_list(project_class_path(Tmp, Own)),
+    ok = trial_edit(Own, instance, f, 9, durable),
+    OwnWarnings = load_warnings(fun reload/1, OwnPath),
+    OwnPending = pending_kinds(Own),
+    %% The file of a dependency now defines the class; the edit still belongs in the project.
+    _ = dependency_class(Tmp, Own, <<"  f => 5\n">>),
+    Elsewhere = pending_kinds(Own),
+    [
+        ?_assertEqual([], OwnWarnings),
+        ?_assertEqual([instance], OwnPending),
+        ?_assertEqual([instance], Elsewhere)
+    ].
+
+loading_a_protocol_keeps_the_edits_of_its_users(#{tmp := Tmp, unique := U}) ->
+    Protocol = list_to_binary("RevLoadProtocol" ++ U),
+    User = list_to_binary("RevLoadUser" ++ U),
+    Path = dependency_path(Tmp, Protocol),
+    ok = file:write_file(Path, <<"Protocol define: ", Protocol/binary, "\n  p => 1\n">>),
+    {ok, _} = reload(Path),
+    UserPath = dependency_path(Tmp, User),
+    ok = file:write_file(
+        UserPath,
+        <<"Value subclass: ", User/binary, " uses: ", Protocol/binary, "\n  f => 1\n">>
+    ),
+    {ok, _} = reload(UserPath),
+    ok = trial_edit(User, instance, f, 9, durable),
+    ok = file:write_file(Path, <<"Protocol define: ", Protocol/binary, "\n  p => 5\n">>),
+    Warnings = load_warnings(fun reload/1, Path),
+    [
+        ?_assertEqual([], Warnings),
+        ?_assertEqual([instance], pending_kinds(User)),
+        ?_assertEqual(<<"f => 9">>, method_now(tracked_source(User), User, f, instance))
+    ].
+
+%% A class whose file is a dependency's, loaded from it.
+dependency_class(Tmp, Name, Methods) ->
+    Path = dependency_path(Tmp, Name),
+    ok = write_class(Path, Name, Methods),
+    {ok, _} = reload(Path),
+    Path.
+
+dependency_path(Tmp, Name) ->
+    Path = filename:join([Tmp, "_build", "deps", binary_to_list(Name) ++ ".bt"]),
+    ok = filelib:ensure_dir(Path),
+    Path.
+
+write_class(Path, Name, Methods) ->
+    file:write_file(Path, <<"Value subclass: ", Name/binary, "\n", Methods/binary>>).
+
+reload(Path) ->
+    beamtalk_repl_loader_reload:reload_class_file(Path).
+
+load_in_session(Path) ->
+    {ok, Classes, _} = beamtalk_repl_loader:handle_load(
+        Path, beamtalk_repl_state:new(), beamtalk_repl_compiler:build_class_indexes()
+    ),
+    {ok, Classes}.
+
+load_warnings(Load, Path) ->
+    {{ok, _}, Warnings} = beamtalk_refactor_support:collect_changelog_warnings(fun() ->
+        Load(Path)
+    end),
+    Warnings.
 
 move_class(Tmp, Name) ->
     Target = filename:join(Tmp, "moved_" ++ binary_to_list(Name) ++ ".bt"),
