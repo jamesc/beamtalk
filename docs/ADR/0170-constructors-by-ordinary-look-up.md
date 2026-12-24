@@ -63,7 +63,7 @@ So the confusion was in the look-up, not in the name. `new/0` keeps its name and
 
 **Abstract classes keep refusing `new` and `new:`**, also when they define or inherit a `class new`. The compiler already refuses a literal `Shape new`, and the language reference says that an abstract class cannot be instantiated directly. The alternative is that a user's method which is found runs, and only the allocator refuses. That is closer to "an ordinary method", and it would allow an abstract class to pick a subclass in its `class new`. But an abstract subclass of `Announcer` would then answer instances of itself through the inherited constructor. Opening this later breaks nobody; closing it later would. It is [open question 4](#open-questions-for-the-owner).
 
-**When the seal was not there at compile time.** The compiler refuses a `new` below `Value` in a subclass, and an extension or a `ClassBuilder` that adds one is refused too. But the runtime does not refuse a compiled module, so an override that was compiled before the seal would keep running. Its `super new` would reach `Value`'s method, which calls the class's `new/0`, which calls the override again. Such a module, made by hand, never came to an end, on main as well as on the prototype. So `Value`'s own method will first read the published fact `defines_user_class_new0`. When it is true, it raises an `instantiation_error` that names the class and says to compile it again. No new fact is needed.
+**When the seal was not there at compile time.** The compiler refuses a `new` below `Value` in a subclass, and an extension or a `ClassBuilder` that adds one is refused too. But the runtime does not refuse a compiled module, so an override that was compiled before the seal would keep running. Its `super new` would reach `Value`'s method, which calls the class's `new/0`, which calls the override again. Such a module, made by hand, never came to an end, on main as well as on the prototype. An override of `new:` alone has a smaller fault: such a module has no `new/1`, so `super new:` has nothing right to call, and today's fallback to `new/0` drops the argument. So `Value`'s own `new` first reads the published fact `defines_user_class_new0`, and its `new:` reads `defines_user_class_new1`. When the fact is true, the method raises an `instantiation_error` that names the class and says to compile it again. Modules publish both facts today.
 
 ```
 > Point new: #{#x => 5}
@@ -147,7 +147,7 @@ So the change is built in two independent parts:
 Part (a) in both directions, run with the prototype:
 
 - **Older module, new runtime.** Works at the same speed. Call sites, keys, `new/0` and `new/1` are the same as today. The deciding code is in the runtime, so such classes use the one look-up without being compiled again.
-- **Newer module, older runtime.** A literal `new:` asks `beamtalk_class_shadow_flags:static_call_target/4` for the key `{Module, 'new:', Tag}`. The function is there. It does not know the key and answers `false`, and the call site sends the message as today. The answer is right, and the send is slower until the runtime is the new one: about 600 ns in place of 340.
+- **Newer module, older runtime.** A literal `new:` asks `beamtalk_class_shadow_flags:static_call_target/4` for the key `{Module, 'new:', Tag}`. The function is there. It does not know the key and answers `false`, and the call site sends the message as today. The answer is right, and the send is slower until the runtime is the new one: about 610 ns in place of 310.
 
 **Recommendation: (a) alone, in one release; (b) as its own issue, together with the next change that has to raise `module_abi` anyway.** The bugs were all in the part that (a) replaces. A range of accepted versions was the first idea; it is [an alternative](#accept-a-range-of-module_abi) now.
 
@@ -335,8 +335,8 @@ Sizes are S, M, L as used for issues. Every step passes the full test suites by 
 **Part (a), one release, `module_abi` unchanged**
 1. (M) All look-ups of `new` and `new:` through the one rule. Places that read or probe a module's constructor today and have to change or be checked, all in `runtime/apps/beamtalk_runtime/src` unless noted: `beamtalk_class_dispatch`, `beamtalk_class_shadow_flags:static_call_ref/4`, `beamtalk_class_constructor`, `beamtalk_class_instantiation` (among them `compute_is_constructible`, which knows actors by an exported `spawn/0`), `beamtalk_class_dispatch_caller:module_gone/2`, `beamtalk_value_shape`, `beamtalk_shape_migration`, and `runtime/apps/beamtalk_stdlib/src/beamtalk_test_case.erl`. A line in `just lint-banned-patterns` then keeps direct calls and probes of a module's `new` to one runtime module.
 2. (S) The compiler: the guard for literal `new:` (`dispatch_codegen/class_send.rs`).
-3. (S) `Value`'s own method raises for a class that publishes its own `class new` (§1).
-4. (S) Delete the rules that nothing reads any more: `inherits_user_class_new`, `chain_has_user_new1`, `has_class_new_in_chain`, the `instantiate` kind of `beamtalk_class_constructor`. `direct_constructors`, `defines_user_class_new0` and the compiler's chain query stay.
+3. (S) `Value`'s own `new` raises for a class that publishes its own `class new`, and its `new:` for one that publishes its own `class new:` (§1).
+4. (S) Delete the rules that nothing reads any more: `inherits_user_class_new`, `chain_has_user_new1`, `has_class_new_in_chain`, the `instantiate` kind of `beamtalk_class_constructor`. `direct_constructors`, `defines_user_class_new0`, `defines_user_class_new1` and the compiler's chain query stay.
 
 **Part (b), its own issue, with the next change that raises `module_abi`**
 
@@ -358,7 +358,7 @@ For part (b):
 
 ## Migration Path
 
-No source has to change, and every send answers what it does today. One exception: an override of `Value new` that was compiled before the seal raises an error, where it could loop for ever.
+No source has to change, and every send answers what it does today. One exception: an override of `Value new` or `new:` that was compiled before the seal raises an error when it calls `super`, where it could loop for ever or lose its argument.
 
 Erlang code can stay as it is; `beamtalk_native_api:send/3` is still the better call, because it sees inherited constructors.
 
