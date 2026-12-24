@@ -48,12 +48,7 @@ REVIEW_CHECK = "Claude BeamTalk Review"
 # forever, so none of these can be required. claude-review.yml IS required:
 # its merge_group counterpart is claude-review-queue.yml (see ReviewWorkflow).
 NOT_REQUIRED = {
-    "ci-platforms.yml": "label-gated (`ci:all-platforms`) and path-filtered; stays PR-only",
-    "core-diff.yml": "label-gated (`ci:core-diff`); compares against the PR base",
-    "corpus.yml": "label-gated (`ci:corpus`) early run on PRs; the queue runs the tier as ci.yml's test-corpus (BT-5915)",
-    "full-env.yml": "label-gated (`ci:uat`) on PRs; runs test-install, test-cluster and the slow CLI tier on main and nightly (BT-6049)",
-    "windows-bundle-ctrl-c.yml": "label-gated (`ci:all-platforms`); Ctrl-C on the extracted Windows release bundle (BT-5971)",
-    "uat-pr.yml": "label-gated (`ci:uat`); informational beamtalk-uat edge-fast run, PR-only",
+    "label-checks.yml": "label-gated (by-label.yml: the corpus tier, core-diff, `ci:uat` and the platform checks); the queue runs the corpus tier as ci.yml's test-corpus (BT-5915)",
     "liveview-docker.yml": "path-filtered to the LiveView Dockerfile",
     "liveview-e2e.yml": "path-filtered to editors/liveview and the workspace app",
     "liveview.yml": "path-filtered to editors/liveview",
@@ -215,9 +210,10 @@ class NewestMergeOnMain(unittest.TestCase):
                 # A re-run of an old push must not take the place of the newest waiting merge.
                 rerun = ctx("push", "refs/heads/main", "s1", attempt=2)
                 self.assertNotEqual(render(conc["group"], first), render(conc["group"], rerun))
-                # A re-run of a pull request's run still gives way to a new push to it.
-                self.assertEqual(render(conc["group"], pr),
-                                 render(conc["group"], ctx("pull_request", "refs/pull/1/merge", "s2", attempt=2)))
+                if name != "ci-platforms.yml":  # by-label.yml calls platform-checks.yml itself
+                    # A re-run of a pull request's run still gives way to a new push to it.
+                    self.assertEqual(render(conc["group"], pr),
+                                     render(conc["group"], ctx("pull_request", "refs/pull/1/merge", "s2", attempt=2)))
                 if name in ("ci.yml", "corpus.yml", "full-env.yml"):
                     # A dispatch tests a replaced commit: no push may replace it.
                     dispatch = ctx("workflow_dispatch", "refs/heads/main", "s1")
@@ -554,6 +550,53 @@ class Inventory(unittest.TestCase):
             self.assertIn("pull_request", triggers(load(path)), name)
 
 
+class LabelChecks(unittest.TestCase):
+    """label-checks.yml starts what by-label.yml lists, and a label starts only its own checks."""
+
+    LABELS = ["ci:corpus", "ci:core-diff", "core-diff:enforce", "ci:uat", "ci:all-platforms"]
+
+    def setUp(self):
+        self.outer = load(WORKFLOWS / "label-checks.yml")["jobs"]["by-label"]
+        self.inner = load(WORKFLOWS / "by-label.yml")["jobs"]
+
+    def started(self, action, labels, added=""):
+        event = {"action": action, "label": {"name": added}, "pull_request": {"labels": labels}}
+
+        def holds(job):
+            text = job["if"].replace("github.event.pull_request.labels.*.name", "github.event.pull_request.labels")
+            return bool(evaluate(text, github={"event": event}))
+
+        inner = sorted(name for name, job in self.inner.items() if holds(job))
+        self.assertEqual(holds(self.outer), bool(inner), "label-checks.yml and by-label.yml disagree")
+        return inner
+
+    def test_each_label_starts_its_own_checks_only(self):
+        wanted = dict(zip(self.LABELS, (["corpus"], ["core-diff"], ["core-diff"], ["full-env", "uat"],
+                                        ["platforms", "windows-ctrl-c"])))
+        for label, jobs in wanted.items():
+            with self.subTest(label):
+                self.assertEqual(self.started("synchronize", [label, "bug"]), jobs)
+                self.assertEqual(self.started("labeled", self.LABELS, added=label), jobs)
+        self.assertEqual(sorted(self.inner), sorted({j for jobs in wanted.values() for j in jobs}))
+
+    def test_a_push_starts_every_label_and_another_label_nothing(self):
+        self.assertEqual(self.started("synchronize", self.LABELS), sorted(self.inner))
+        self.assertEqual(self.started("labeled", [*self.LABELS, "bug"], added="bug"), [])
+        self.assertEqual(self.started("opened", []), [])
+
+    def test_the_called_workflows_cancel_their_own_superseded_run_and_no_other(self):
+        github = {"event_name": "pull_request", "ref": "refs/pull/1/merge", "sha": "s1", "run_id": "r1",
+                  "workflow": "Label checks", "run_attempt": 1}
+        groups = {}
+        for name, job in self.inner.items():
+            conc = job.get("concurrency") or load(WORKFLOWS / Path(job["uses"]).name)["concurrency"]
+            cancel = conc["cancel-in-progress"]
+            self.assertTrue(cancel if isinstance(cancel, bool) else evaluate(cancel, github=github), name)
+            groups[name] = render(conc["group"], {"github": github})
+            self.assertEqual(groups[name], render(conc["group"], {"github": {**github, "sha": "s2", "run_id": "r2"}}))
+        self.assertEqual(len(set(groups.values())), len(self.inner), groups)
+
+
 class UatPrWorkflow(unittest.TestCase):
     def setUp(self):
         self.gate = load(WORKFLOWS / "uat-pr.yml")["jobs"]["gate"]
@@ -568,7 +611,7 @@ class UatPrWorkflow(unittest.TestCase):
         self.assertNotIn("secrets", self.gate)
 
     def test_never_uses_pull_request_target(self):
-        self.assertNotIn("pull_request_target", triggers(load(WORKFLOWS / "uat-pr.yml")))
+        self.assertNotIn("pull_request_target", triggers(load(WORKFLOWS / "label-checks.yml")))
 
 
 if __name__ == "__main__":

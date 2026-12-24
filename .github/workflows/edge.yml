@@ -244,7 +244,8 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          python3 scripts/ci/bt-ci hold-workflow-files --repo "${GITHUB_REPOSITORY}" --tag edge --sha "${GITHUB_SHA}"
+          python3 scripts/ci/bt-ci hold-workflow-files --repo "${GITHUB_REPOSITORY}" --tag edge --sha "${GITHUB_SHA}" ||
+            echo "::warning::rolling-edge was not moved; tag-can-move decides"
           python3 scripts/ci/bt-ci tag-can-move --repo "${GITHUB_REPOSITORY}" --tag edge --sha "${GITHUB_SHA}" --superseded-ok
 
       - name: Publish rolling edge release

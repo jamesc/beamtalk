@@ -11,8 +11,8 @@ name: UAT PR gate
 # not run on every PR (see scripts/ci/test_merge_queue.py NOT_REQUIRED).
 # Adding the label starts a run, and later pushes to a labelled PR re-run it.
 #
-# SECURITY: the trigger is `pull_request`, NOT `pull_request_target`, on
-# purpose. This workflow builds and executes the PR's own code, and the
+# SECURITY: by-label.yml calls this, and its trigger is `pull_request`, NOT
+# `pull_request_target`, on purpose. This workflow builds and executes the PR's own code, and the
 # beamtalk-uat gate then runs that bundle. `pull_request_target` would give
 # that code a write token and secrets, which a fork PR must never get.
 # `pull_request` gives a fork PR a read-only token and no secrets, and a
@@ -22,14 +22,10 @@ name: UAT PR gate
 # tag or branch cannot change what runs. Keep the SHA in `uses:` and in
 # `uat_ref` identical.
 on:
-  pull_request:
-    branches: [main]
-    types: [labeled, synchronize, opened, reopened]
+  workflow_call: # by-label.yml
 
-# A label event for any other label must not cancel a real run, so it gets its
-# own group (and the jobs' `if:` skips it).
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}${{ github.event.action == 'labeled' && github.event.label.name != 'ci:uat' && '-label-noop' || '' }}
+  group: uat-pr-${{ github.ref }}
   cancel-in-progress: true
 
 permissions:
@@ -42,9 +38,6 @@ env:
 jobs:
   bundle:
     name: Build the linux-x86_64 bundle
-    if: >-
-      contains(github.event.pull_request.labels.*.name, 'ci:uat') &&
-      (github.event.action != 'labeled' || github.event.label.name == 'ci:uat')
     # Pinned, not floating: uat tests each target on the image that built it (ADR 0154 § 3).
     runs-on: ubuntu-24.04
     timeout-minutes: 30

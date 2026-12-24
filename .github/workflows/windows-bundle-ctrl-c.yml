@@ -9,12 +9,10 @@
 name: Windows bundle Ctrl-C
 
 on:
-  pull_request:
-    branches: [main]
-    types: [labeled, synchronize, opened, reopened]
+  workflow_call: # by-label.yml
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}${{ github.event.action == 'labeled' && github.event.label.name != 'ci:all-platforms' && '-label-noop' || '' }}
+  group: windows-bundle-ctrl-c-${{ github.ref }}
   cancel-in-progress: true
 
 permissions:
@@ -27,9 +25,6 @@ env:
 jobs:
   bundle-ctrl-c:
     name: Ctrl-C on the Windows release bundle
-    if: >-
-      contains(github.event.pull_request.labels.*.name, 'ci:all-platforms') &&
-      (github.event.action != 'labeled' || github.event.label.name == 'ci:all-platforms')
     runs-on: windows-2022
     timeout-minutes: 90
     permissions:

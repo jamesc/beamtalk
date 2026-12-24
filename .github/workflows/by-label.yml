@@ -1,0 +1,53 @@
+# Copyright 2026 James Casey
+# SPDX-License-Identifier: Apache-2.0
+
+# Which label starts which check: label-checks.yml calls this for a pull request that carries one
+# of the labels below. On `labeled` only the added label's checks run, on any other event those of every
+# label. A new label goes into both files (scripts/ci/test_merge_queue.py compares them).
+name: By label
+
+on:
+  workflow_call:
+
+permissions:
+  contents: read
+
+jobs:
+  corpus:
+    if: >-
+      github.event.action == 'labeled' && github.event.label.name == 'ci:corpus' ||
+      github.event.action != 'labeled' && contains(github.event.pull_request.labels.*.name, 'ci:corpus')
+    uses: ./.github/workflows/corpus.yml
+
+  core-diff:
+    if: >-
+      github.event.action == 'labeled' && (github.event.label.name == 'ci:core-diff' || github.event.label.name == 'core-diff:enforce') ||
+      github.event.action != 'labeled' && (contains(github.event.pull_request.labels.*.name, 'ci:core-diff') || contains(github.event.pull_request.labels.*.name, 'core-diff:enforce'))
+    uses: ./.github/workflows/core-diff.yml
+
+  full-env:
+    if: >-
+      github.event.action == 'labeled' && github.event.label.name == 'ci:uat' ||
+      github.event.action != 'labeled' && contains(github.event.pull_request.labels.*.name, 'ci:uat')
+    uses: ./.github/workflows/full-env.yml
+
+  uat:
+    if: >-
+      github.event.action == 'labeled' && github.event.label.name == 'ci:uat' ||
+      github.event.action != 'labeled' && contains(github.event.pull_request.labels.*.name, 'ci:uat')
+    uses: ./.github/workflows/uat-pr.yml
+
+  platforms:
+    if: >-
+      github.event.action == 'labeled' && github.event.label.name == 'ci:all-platforms' ||
+      github.event.action != 'labeled' && contains(github.event.pull_request.labels.*.name, 'ci:all-platforms')
+    uses: ./.github/workflows/platform-checks.yml
+    concurrency: # platform-checks.yml has none of its own
+      group: platform-checks-${{ github.ref }}
+      cancel-in-progress: true
+
+  windows-ctrl-c:
+    if: >-
+      github.event.action == 'labeled' && github.event.label.name == 'ci:all-platforms' ||
+      github.event.action != 'labeled' && contains(github.event.pull_request.labels.*.name, 'ci:all-platforms')
+    uses: ./.github/workflows/windows-bundle-ctrl-c.yml
