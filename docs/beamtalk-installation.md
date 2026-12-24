@@ -107,7 +107,9 @@ Beamtalk only when it first needs them, so replacing the install under it breaks
 it, and then it can no longer save its edits. In each project folder:
 
 1. Save the edits you made in the REPL or an IDE: start `beamtalk repl` and run
-   `Workspace flush`. `Workspace changes` then lists what is left, if anything.
+   `Workspace flush`, or `Workspace flushIncludingDestructive` if you renamed or
+   removed a class or method. `Workspace changes` then lists what is left, if
+   anything.
 2. Run `beamtalk workspace stop`.
 
 The installer checks this. If workspaces are running from the install that it
@@ -132,6 +134,10 @@ stays on disk, in `~/.beamtalk/workspaces/<id>/changes/sources/`
 - `~/.beamtalk/workspaces/<id>/changes/changes.jsonl` has a line for each edit
   that names its `class`, its `selector` and the file with its text
   (`source_ref`). `"flushed":false` marks an edit that was not saved.
+- After more than 1000 edits, older ones move to `changes/archive/`: the lines to
+  `changes-*.jsonl.gz`, the texts to `sources-*.tar.gz`.
+
+A rename or a removal has no text to copy; make it again.
 
 Copy the texts you want to keep into your source files. `beamtalk workspace prune`
 keeps a workspace with such edits; `--discard-edits` deletes it and the texts.

@@ -270,6 +270,7 @@ check_running_workspaces() {
         echo "Changing it now would break them, and their unsaved edits could be lost."
         echo "Nothing has been changed. For each of them, in its project folder:"
         echo "  1. save the edits: run \`beamtalk repl\`, then \`Workspace flush\`"
+        echo "     (\`Workspace flushIncludingDestructive\` if you renamed or removed something)"
         echo "  2. stop it: \`beamtalk workspace stop\`"
         echo "Then try again. To go on regardless: --ignore-running, or BEAMTALK_IGNORE_RUNNING=1."
     } >&2

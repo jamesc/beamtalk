@@ -15,6 +15,7 @@
 //! `tests/conformance/unsaved_edits_conformance.json`.
 
 use std::fmt::Write as _;
+use std::io::Read as _;
 use std::path::{Path, PathBuf};
 use std::{fs, io};
 
@@ -26,10 +27,11 @@ const MAX_LISTED: usize = 10;
 /// One edit that is not in a file yet.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct UnsavedEdit {
-    /// What was edited: `Cart >> total`, `Cart class >> new`, `Cart`.
+    /// What was edited or done: `Cart >> total`, `Cart class >> new removed`,
+    /// `Cart >> size renamed to itemCount`.
     pub target: String,
     /// The file name of the edit's text in [`UnsavedEdits::sources`]; `None`
-    /// for an edit without a text, such as a removed method.
+    /// for an edit without a text, such as a rename.
     pub source: Option<String>,
 }
 
@@ -56,8 +58,10 @@ impl UnsavedEdits {
             if count == 1 { "edit" } else { "edits" }
         );
         for edit in self.edits.iter().take(MAX_LISTED) {
-            let source = edit.source.as_deref().unwrap_or("no text");
-            let _ = writeln!(text, "  {}  ({source})", edit.target);
+            let _ = match &edit.source {
+                Some(source) => writeln!(text, "  {}  ({source})", edit.target),
+                None => writeln!(text, "  {}", edit.target),
+            };
         }
         if count > MAX_LISTED {
             let _ = writeln!(text, "  and {} more", count - MAX_LISTED);
@@ -65,9 +69,15 @@ impl UnsavedEdits {
         let _ = write!(
             text,
             "Once it stops, `Workspace changes` no longer lists them and `Workspace flush` no \
-             longer writes them to your files. Their text stays in {}",
-            self.sources.display()
+             longer writes them to your files.",
         );
+        if self.edits.iter().any(|e| e.source.is_some()) {
+            let _ = write!(
+                text,
+                " The text of the edits with a file name stays in {}",
+                self.sources.display()
+            );
+        }
         Some(text)
     }
 }
@@ -103,35 +113,71 @@ pub fn unsaved_edits_in(workspace_dir: &Path) -> io::Result<UnsavedEdits> {
     Ok(unsaved_among(&entries, workspace_dir))
 }
 
-/// The unsaved edits of every run of the workspace in `workspace_dir` that its
-/// log still has: what is lost when the directory is deleted.
+/// The unsaved edits of every run of the workspace in `workspace_dir`: what is
+/// lost when the directory is deleted. That includes those the node has moved
+/// from a full log to `archive/`; the texts of these are in there too, so
+/// [`UnsavedEdits::sources`] is the directory above both.
 ///
 /// # Errors
 ///
-/// The change log exists but cannot be read.
+/// The change log or an archived part of it exists but cannot be read.
 pub fn unsaved_edits_of_every_run_in(workspace_dir: &Path) -> io::Result<UnsavedEdits> {
-    Ok(unsaved_among(&read_log(workspace_dir)?, workspace_dir))
+    let mut entries = read_archive(workspace_dir)?;
+    entries.extend(read_log(workspace_dir)?);
+    Ok(UnsavedEdits {
+        sources: changes_dir(workspace_dir),
+        ..unsaved_among(&entries, workspace_dir)
+    })
 }
 
 /// The entries of the change log, oldest first; none without a log.
 fn read_log(workspace_dir: &Path) -> io::Result<Vec<Value>> {
-    let log_path = log_path(workspace_dir);
-    let log = match fs::read(&log_path) {
-        Ok(log) => log,
-        Err(e) if e.kind() == io::ErrorKind::NotFound => Vec::new(),
-        Err(e) => {
-            return Err(io::Error::new(
-                e.kind(),
-                format!("{}: {e}", log_path.display()),
-            ));
-        }
+    let path = log_path(workspace_dir);
+    match fs::read(&path) {
+        Ok(log) => Ok(entries_in(&log)),
+        Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(Vec::new()),
+        Err(e) => Err(at_path(&path, &e)),
+    }
+}
+
+/// The entries of every archived part of the log (`changes-*.jsonl.gz`).
+fn read_archive(workspace_dir: &Path) -> io::Result<Vec<Value>> {
+    let dir = changes_dir(workspace_dir).join("archive");
+    let listing = match fs::read_dir(&dir) {
+        Ok(listing) => listing,
+        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(Vec::new()),
+        Err(e) => return Err(at_path(&dir, &e)),
     };
-    // The node skips a line it cannot decode, and so does this. The last one
-    // may be half written.
-    Ok(log
-        .split(|b| *b == b'\n')
+    let mut parts = Vec::new();
+    for file in listing {
+        let path = file.map_err(|e| at_path(&dir, &e))?.path();
+        let name = path.file_name().unwrap_or_default().to_string_lossy();
+        if name.starts_with("changes-") && name.ends_with(".jsonl.gz") {
+            parts.push(path);
+        }
+    }
+    parts.sort();
+    let mut entries = Vec::new();
+    for path in parts {
+        let mut part = Vec::new();
+        fs::File::open(&path)
+            .and_then(|file| flate2::read::GzDecoder::new(file).read_to_end(&mut part))
+            .map_err(|e| at_path(&path, &e))?;
+        entries.extend(entries_in(&part));
+    }
+    Ok(entries)
+}
+
+/// The entries of `log`, one per line. The node skips a line it cannot decode,
+/// and so does this. The last one may be half written.
+fn entries_in(log: &[u8]) -> Vec<Value> {
+    log.split(|b| *b == b'\n')
         .filter_map(|line| serde_json::from_slice(line).ok())
-        .collect())
+        .collect()
+}
+
+fn at_path(path: &Path, e: &io::Error) -> io::Error {
+    io::Error::new(e.kind(), format!("{}: {e}", path.display()))
 }
 
 fn unsaved_among(entries: &[Value], workspace_dir: &Path) -> UnsavedEdits {
@@ -187,13 +233,31 @@ fn is_durable_pending(entry: &Value) -> bool {
         && entry.get("flushed").and_then(Value::as_bool) != Some(true)
 }
 
+/// What `entry` edited, and what was done to it when that is not a new text.
 fn target_of(entry: &Value) -> String {
     let class = text_of(entry, "class").unwrap_or("?");
-    let class_side = [text_of(entry, "kind"), text_of(entry, "side")].contains(&Some("class"));
-    match text_of(entry, "selector") {
+    let kind = text_of(entry, "kind").unwrap_or_default();
+    let class_side = [kind, text_of(entry, "side").unwrap_or_default()].contains(&"class");
+    let named = |class: &str, selector: Option<&str>| match selector {
         Some(selector) if class_side => format!("{class} class >> {selector}"),
         Some(selector) => format!("{class} >> {selector}"),
         None => class.to_string(),
+    };
+    let selector = text_of(entry, "selector");
+    // A rename has the new name in `class` or `selector`.
+    match (
+        kind,
+        text_of(entry, "old_class"),
+        text_of(entry, "old_selector"),
+    ) {
+        ("rename-class", Some(old), _) => format!("{old} renamed to {class}"),
+        ("rename-method", _, Some(old)) => format!(
+            "{} renamed to {}",
+            named(class, Some(old)),
+            selector.unwrap_or("?")
+        ),
+        ("remove-class" | "remove-method", ..) => format!("{} removed", named(class, selector)),
+        _ => named(class, selector),
     }
 }
 
@@ -269,6 +333,64 @@ mod tests {
         assert_eq!(unsaved_edits_in(dir.path()).unwrap().edits, []);
         set_modified(&pid, logged - Duration::from_secs(1));
         assert_eq!(unsaved_edits_in(dir.path()).unwrap().edits.len(), 2);
+    }
+
+    /// A 0.9.0 entry with `fields` in place of its own.
+    fn entry(fields: Value) -> Value {
+        let mut entry: Value = serde_json::from_str(V0_9_0.lines().nth(1).unwrap()).unwrap();
+        for (key, value) in fields.as_object().unwrap() {
+            entry[key] = value.clone();
+        }
+        entry
+    }
+
+    #[test]
+    fn a_rename_and_a_removal_say_what_was_done() {
+        use serde_json::json;
+        let of = |fields| target_of(&entry(fields));
+        assert_eq!(
+            of(json!({"kind": "rename-method", "old_selector": "size", "selector": "count"})),
+            "Cart >> size renamed to count"
+        );
+        assert_eq!(
+            of(json!({"kind": "rename-class", "old_class": "Basket", "selector": null})),
+            "Basket renamed to Cart"
+        );
+        assert_eq!(
+            of(json!({"kind": "remove-method", "side": "class", "selector": "count"})),
+            "Cart class >> count removed"
+        );
+        assert_eq!(
+            of(json!({"kind": "remove-class", "selector": null})),
+            "Cart removed"
+        );
+
+        // Without a text there is none to point at.
+        let removal = entry(json!({"kind": "remove-method", "source_ref": null}));
+        let dir = workspace(&format!("{removal}\n"));
+        let notice = unsaved_edits_notice(dir.path()).unwrap();
+        assert!(notice.contains("  Cart >> extra removed\n"), "{notice}");
+        assert!(!notice.contains("sources"), "{notice}");
+    }
+
+    #[test]
+    fn edits_moved_to_the_archive_are_among_those_of_every_run() {
+        use std::io::Write as _;
+        let dir = workspace("");
+        let archive = dir.path().join("changes/archive");
+        fs::create_dir(&archive).unwrap();
+        fs::write(archive.join("sources-1-1.tar.gz"), "not a log").unwrap();
+        let part = fs::File::create(archive.join("changes-1-1.jsonl.gz")).unwrap();
+        let mut gz = flate2::write::GzEncoder::new(part, flate2::Compression::fast());
+        gz.write_all(V0_9_0.as_bytes()).unwrap();
+        gz.finish().unwrap();
+        let all = unsaved_edits_of_every_run_in(dir.path()).unwrap();
+        assert_eq!(all.edits.len(), 2);
+        assert_eq!(all.sources, dir.path().join("changes"));
+        assert_eq!(unsaved_edits_in(dir.path()).unwrap().edits, []);
+
+        fs::write(archive.join("changes-2-1.jsonl.gz"), "cut off").unwrap();
+        assert!(unsaved_edits_of_every_run_in(dir.path()).is_err());
     }
 
     /// A directory in the log's place fails to read for any user, root too.

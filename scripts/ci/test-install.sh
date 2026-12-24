@@ -587,7 +587,7 @@ echo mine > "$P/lib/beamtalk/lib/new.beam"
 : > "$T/curl.log"
 run_install "$P"; rc=$?
 [ $rc -ne 0 ] && grep -q "/home/me/my shop  (workspace abc123, pid $NODE)" "$T/out" &&
-    grep -q 'Workspace flush' "$T/out" && grep -q 'beamtalk workspace stop' "$T/out" &&
+    grep -q 'Workspace flushIncludingDestructive' "$T/out" && grep -q 'beamtalk workspace stop' "$T/out" &&
     [ "$(cat "$P/lib/beamtalk/lib/new.beam")" = mine ] && [ ! -s "$T/curl.log" ]
 check "a running workspace stops the install before a download or a change, and is named" $?
 
