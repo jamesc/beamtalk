@@ -783,9 +783,8 @@ reason_text(Reason) ->
 %% methods that `referencesTo:` names, and the uses in class declarations
 %% (`declaration_rewrite_sites/3`). `referencesTo:` only says WHICH method mentions
 %% `OldName` (owner, side, selector), without a byte span, so each hit is resolved to
-%% an exact span via `beamtalk_compiler:resolve_method_span/4` (ADR 0082). A dynamic
-%% class (no `source_file` in `Classification`) has no declaration to rewrite, matching
-%% the ChangeLog schema's `sites[0] = null` case.
+%% an exact span via `beamtalk_compiler:resolve_method_span/4` (ADR 0082). A class made
+%% with ClassBuilder has no declaration to rewrite, matching the ChangeLog schema's `sites[0] = null` case.
 -spec discover_rename_sites(atom(), binary(), binary(), map()) ->
     {map() | undefined, [map()]}.
 discover_rename_sites(OldName, OldNameBin, NewNameBin, Classification) ->
@@ -812,13 +811,9 @@ use_sites(Renaming, OldNameBin, NewNameBin) ->
         end ++ [{Class, Span} || #{class := Class, span := Span} <- InDeclarations],
     [
         Site
-     || #{class := Class, span := Span} = Site <- lists:uniq(fun site_place/1, InMethods),
+     || #{class := Class, span := Span} = Site <- beamtalk_refactor_support:unique_sites(InMethods),
         not lists:member({Class, Span}, InHeaders)
     ] ++ InDeclarations.
-
--spec site_place(map()) -> {binary(), map()}.
-site_place(#{class := Class, span := Span}) ->
-    {Class, Span}.
 
 %% Where the class's name is in its own header, in its tracked source.
 -spec own_header(binary()) -> {ok, non_neg_integer(), map()} | not_found.

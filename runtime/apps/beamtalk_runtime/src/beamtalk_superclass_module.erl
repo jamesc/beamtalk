@@ -6,23 +6,25 @@
 %%% **DDD Context:** Object System Context
 
 -moduledoc """
-One `persistent_term` per class that is not, or may not be, in the module its subclasses were
+One `persistent_term` per class that is not, or may not be, in the module that other code was
 compiled against (BT-7099).
 
-A compiled class calls its superclass's module for what it inherits: `new/0`, `init/1`, an
-inherited method. The name of that module is fixed when the subclass is compiled. It is wrong for a
-superclass made with `ClassBuilder`, which has no module, and for one that was redefined with
-`ClassBuilder` or loaded into another module since, whose old module still answers with the old
-code. So the compiled code first reads the key of the superclass (`key/1`) in line and compares the
-value with the module it was compiled against. The key is not there for a class that never moved,
-which is every class of an ordinary program. When the two differ, the compiled code asks the runtime,
-which reads the class table (`beamtalk_dispatch:inherited_value/4` and `inherits_method/2`,
-`beamtalk_class_instantiation:parent_new/1` and `parent_init/2`).
+Compiled code calls the module of a class directly in three places: a class calls its superclass's
+for what it inherits (`new/0`, `init/1`, an inherited method), a send whose receiver has a known
+class calls that class's, and so does a `spawn`. The name of that module is fixed when the caller is
+compiled. It is wrong for a class made with `ClassBuilder`, which has no module, and for one that was
+redefined with `ClassBuilder` or loaded into another module since, whose old module still answers
+with the old code. So the compiled code first reads the key of the class (`key/1`) in line and
+compares the value with the module it was compiled against. The key is not there for a class that
+never moved, which is every class of an ordinary program. When the two differ, the compiled code asks
+the runtime, which reads the class table (`beamtalk_dispatch:inherited_value/4` and
+`inherits_method/2`, `beamtalk_class_instantiation:parent_new/1`, `parent_init/2` and
+`resolve_spawn_module_or_raise/3`, `beamtalk_message_dispatch:send/3`).
 
 The value is the module the class is in, or an atom that is no class's module: `module_less`,
 `renamed` or `removed`. A class that is loaded into its old module again is called directly again.
 
-A class of the standard library can't be redefined, so its subclasses read no key.
+A class of the standard library can't be redefined, so its key is never read.
 
 **Cost of a write.** The value is an atom, so replacing one makes no process look for the old term.
 A key is never erased.
@@ -54,7 +56,7 @@ key(Name) ->
 note_publish(Name, _OldModule, Module) when Module =:= Name; Module =:= undefined ->
     put_value(Name, module_less);
 note_publish(Name, OldModule, Module) when OldModule =:= undefined; OldModule =:= Module ->
-    %% The first module of a class that never moved is what its subclasses are compiled against.
+    %% The first module of a class that never moved is what other code is compiled against.
     case persistent_term:get(key(Name), undefined) of
         undefined -> ok;
         _ -> put_value(Name, Module)
@@ -62,7 +64,7 @@ note_publish(Name, OldModule, Module) when OldModule =:= undefined; OldModule =:
 note_publish(Name, _OldModule, Module) ->
     put_value(Name, Module).
 
--doc "`Name`, which has subclasses, has no row any more.".
+-doc "`Name` has no row any more.".
 -spec note_gone(atom(), renamed | removed) -> ok.
 note_gone(Name, Why) ->
     put_value(Name, Why).

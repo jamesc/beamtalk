@@ -15,6 +15,7 @@ use crate::core_erlang::carrier::Lowered;
 use crate::core_erlang::expr_shape::is_character_typed_receiver;
 use crate::core_erlang::routing;
 use crate::core_erlang::sentinel_tags;
+use crate::core_erlang::superclass_module::unless_class_moved;
 use crate::core_erlang::{CodeGenError, CoreErlangGenerator, Result};
 
 use super::{runtime_send_doc, send_arg_list_doc};
@@ -1026,7 +1027,10 @@ impl CoreErlangGenerator {
 
     /// BT-4473: the direct call for a receiver known to be tagged `tagged`:
     /// the own-class method arm when this unit's own class answers the
-    /// selector, else the class module's `dispatch/3`.
+    /// selector, else the class module's `dispatch/3`. For another class than
+    /// this unit's, that is guarded by the note that the runtime keeps for a
+    /// class that left its module (BT-7099): its old module would still answer,
+    /// with the old code.
     fn tagged_direct_call(
         &self,
         tagged: &TypedTaggedTarget,
@@ -1037,12 +1041,28 @@ impl CoreErlangGenerator {
     ) -> Document<'static> {
         match self.own_dispatch_arm(&tagged.class_name, selector_atom, arg_vars.len()) {
             Some(arm) => Self::own_arm_call_doc(selector_atom, arm, receiver_var, arg_vars),
-            None => Self::dispatch3_call_doc(
-                tagged.module_name.clone(),
-                selector_atom,
-                args_list_doc,
-                receiver_var,
-            ),
+            None => {
+                let direct = Self::dispatch3_call_doc(
+                    tagged.module_name.clone(),
+                    selector_atom,
+                    args_list_doc,
+                    receiver_var,
+                );
+                if self.own_class_module(&tagged.class_name).is_some() {
+                    return direct;
+                }
+                unless_class_moved(
+                    &tagged.class_name,
+                    &tagged.module_name,
+                    direct,
+                    runtime_send_doc(
+                        leaf::var(receiver_var.to_string()),
+                        leaf::atom(selector_atom.to_string()),
+                        docvec!["[", args_list_doc.clone(), "]"],
+                        None,
+                    ),
+                )
+            }
         }
     }
 

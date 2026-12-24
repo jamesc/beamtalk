@@ -1,18 +1,19 @@
 // Copyright 2026 James Casey
 // SPDX-License-Identifier: Apache-2.0
 
-//! Calls from a compiled class to the module of its superclass (BT-7099).
+//! Calls from compiled code to the module of a class that can move (BT-7099).
 //!
 //! **DDD Context:** Compilation — Code Generation
 //!
 //! A class asks its superclass's module for what it inherits: `new/0`,
-//! `init/1`, `has_method/1` and the rest of a `dispatch/3`. The module's name is
-//! fixed when the class is compiled, and it can be wrong later: a class made
-//! with `ClassBuilder` has no module, and one that is redefined with
-//! `ClassBuilder` or loaded into another module leaves its old code behind. So
-//! each such call is guarded by the note that the runtime keeps for a class
-//! that moved (`beamtalk_superclass_module`), and asks the runtime instead when
-//! the note names another module.
+//! `init/1`, `has_method/1` and the rest of a `dispatch/3`. A send whose
+//! receiver has a known class calls that class's module, and so does a `spawn`.
+//! The module's name is fixed when the caller is compiled, and it can be wrong
+//! later: a class made with `ClassBuilder` has no module, and one that is
+//! redefined with `ClassBuilder` or loaded into another module leaves its old
+//! code behind. So each such call is guarded by the note that the runtime keeps
+//! for a class that moved (`beamtalk_superclass_module`), and asks the runtime
+//! instead when the note names another module.
 
 use beamtalk_core::ast::ClassDefinition;
 
@@ -22,6 +23,46 @@ use beamtalk_cerl_doc::{Document, form, leaf};
 
 /// Erlang's limit on the characters of an atom.
 const MAX_ATOM_CHARS: usize = 255;
+
+/// Whether the class in `module` stays in it: a class of the standard library can't be redefined.
+pub(in crate::core_erlang) fn is_fixed_module(module: &str) -> bool {
+    module.starts_with("bt@stdlib@")
+}
+
+/// `direct` while `class` is in `module`, else `moved`. See [`SuperclassModule::unless_moved`].
+pub(in crate::core_erlang) fn unless_class_moved(
+    class: &str,
+    module: &str,
+    direct: Document<'static>,
+    moved: Document<'static>,
+) -> Document<'static> {
+    if is_fixed_module(module) {
+        return direct;
+    }
+    let mut key = String::from(SUPERCLASS_MODULE_PREFIX);
+    key.push_str(class);
+    if key.chars().count() > MAX_ATOM_CHARS {
+        // The runtime keeps no note for such a name (`beamtalk_superclass_module:key/1`).
+        return moved;
+    }
+    form::case_of(
+        form::call(
+            "persistent_term",
+            "get",
+            [leaf::atom(key), leaf::atom(module.to_string())],
+        ),
+        [
+            form::clause(
+                [leaf::atom(module.to_string())],
+                None,
+                direct,
+                form::Layout::Flat,
+            ),
+            form::clause([leaf::var("_")], None, moved, form::Layout::Flat),
+        ],
+        form::Layout::Flat,
+    )
+}
 
 /// The superclass of a class, as the class is compiled against it.
 pub(in crate::core_erlang) struct SuperclassModule {
@@ -49,32 +90,7 @@ impl SuperclassModule {
         direct: Document<'static>,
         moved: Document<'static>,
     ) -> Document<'static> {
-        if self.module.starts_with("bt@stdlib@") {
-            return direct;
-        }
-        let mut key = String::from(SUPERCLASS_MODULE_PREFIX);
-        key.push_str(&self.superclass);
-        if key.chars().count() > MAX_ATOM_CHARS {
-            // The runtime keeps no note for such a name (`beamtalk_superclass_module:key/1`).
-            return moved;
-        }
-        form::case_of(
-            form::call(
-                "persistent_term",
-                "get",
-                [leaf::atom(key), leaf::atom(self.module.clone())],
-            ),
-            [
-                form::clause(
-                    [leaf::atom(self.module.clone())],
-                    None,
-                    direct,
-                    form::Layout::Flat,
-                ),
-                form::clause([leaf::var("_")], None, moved, form::Layout::Flat),
-            ],
-            form::Layout::Flat,
-        )
+        unless_class_moved(&self.superclass, &self.module, direct, moved)
     }
 
     /// The instance that the superclass's `new/0` answers.

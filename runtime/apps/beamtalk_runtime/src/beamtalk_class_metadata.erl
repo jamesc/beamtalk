@@ -827,11 +827,7 @@ delete(Name) ->
         catch
             error:badarg -> false
         end,
-    ok =
-        case match_subclasses(Name) of
-            [] -> ok;
-            _ -> beamtalk_superclass_module:note_gone(Name, removed)
-        end,
+    _ = Existed andalso beamtalk_superclass_module:note_gone(Name, removed),
     ok = drop_dependents(Name),
     ok = finish_removal(Name, OldSuperclass),
     ok = drop_xref_inputs(Name),

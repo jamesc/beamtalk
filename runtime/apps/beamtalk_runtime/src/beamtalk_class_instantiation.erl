@@ -155,7 +155,12 @@ do_handle_spawn(Variant, Args, ClassName, Module, IsAbstract) ->
         none ->
             {error, not_spawnable_error(ClassName, spawn_selector(Variant, Args))};
         _ ->
-            do_handle_spawn_checked(Variant, Args, ClassName, Module, IsAbstract)
+            case beamtalk_class_metadata:is_module_less(ClassName) of
+                true ->
+                    {error, module_less_spawn_error(ClassName, spawn_selector(Variant, Args))};
+                false ->
+                    do_handle_spawn_checked(Variant, Args, ClassName, Module, IsAbstract)
+            end
     end.
 
 -spec do_handle_spawn_checked(spawn_variant(), list(), class_name(), atom(), boolean()) ->
@@ -1360,7 +1365,10 @@ resolve_spawn_module_or_raise(ClassName, Selector, Kind) ->
         {ok, Module} ->
             case beamtalk_supervisor:spawn_kind(ClassName) of
                 Kind ->
-                    Module;
+                    case beamtalk_class_metadata:is_module_less(ClassName) of
+                        true -> raise_wrapped(module_less_spawn_error(ClassName, Selector));
+                        false -> Module
+                    end;
                 unknown ->
                     %% An incomplete ancestor chain (an ancestor row removed,
                     %% renamed or not loaded yet) decides nothing: keep the
@@ -1435,6 +1443,26 @@ not_spawnable_error(ClassName, Selector) ->
     beamtalk_error:with_hint(
         beamtalk_error:new(does_not_understand, ClassName, Selector),
         <<"Only Actor and Supervisor classes can be spawned">>
+    ).
+
+%% An actor or a supervisor is a process that runs the class's module, and a class made with
+%% ClassBuilder has none.
+-spec module_less_spawn_error(class_name(), atom()) -> #beamtalk_error{}.
+module_less_spawn_error(ClassName, Selector) ->
+    beamtalk_error:with_hint(
+        beamtalk_error:with_message(
+            beamtalk_error:new(instantiation_error, ClassName, Selector),
+            beamtalk_error:format_text(
+                "~ts can't be started: an actor or supervisor class made with ClassBuilder "
+                "has no code to run a process",
+                [ClassName]
+            )
+        ),
+        beamtalk_error:format_text(
+            "Define it in source instead: `Actor subclass: ~ts`. A class in source can have a "
+            "ClassBuilder class as its superclass",
+            [ClassName]
+        )
     ).
 
 -spec spawn_kind_mismatch_error(
