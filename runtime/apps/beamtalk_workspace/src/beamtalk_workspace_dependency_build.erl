@@ -21,7 +21,8 @@ them under the project's build lock, as `beamtalk build` does.
 -doc """
 Build the dependencies of the project at `ProjectPath` with the command `Cli`.
 `{error, Output}` has the end of what the command printed, its stderr last, or why it
-has no answer. A build that takes too long is stopped.
+has no answer. A build that takes too long is killed; without `beamtalk-exec` only its
+port is closed, and it ends when it next writes.
 """.
 -spec run(file:filename(), file:filename()) -> ok | {error, binary()}.
 run(Cli, ProjectPath) ->

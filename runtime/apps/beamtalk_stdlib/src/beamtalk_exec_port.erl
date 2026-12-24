@@ -190,6 +190,10 @@ guard_init(Owner, BinaryPath) ->
     process_flag(trap_exit, true),
     OwnerMRef = erlang:monitor(process, Owner),
     try
+        %% No `hide`: without it OTP starts the helper on Windows with
+        %% `DETACHED_PROCESS`, so it has no console and opens no window. With it
+        %% the helper would share the node's console, and a Ctrl-C there would
+        %% end it and every child it holds.
         open_port({spawn_executable, BinaryPath}, [
             {packet, 4},
             binary,
