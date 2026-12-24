@@ -854,11 +854,9 @@ impl CoreErlangGenerator {
             // were probed), so they are an internal error rather than a copy of the
             // value-type lowering that could silently drift.
             VtBodyExprKind::ConditionalWithLocalThreading
-            | VtBodyExprKind::ExceptionConstructWithThreading => Err(CodeGenError::Internal(
-                "class method statement is a local-threading conditional or \
-                     exception construct that the producer gate did not lower"
-                    .to_string(),
-            )),
+            | VtBodyExprKind::ExceptionConstructWithThreading => {
+                Err(CodeGenError::write_not_threaded(expr))
+            }
             VtBodyExprKind::EarlyReturn
             | VtBodyExprKind::FieldAssignment
             | VtBodyExprKind::ConditionalWithSelfFieldThreading

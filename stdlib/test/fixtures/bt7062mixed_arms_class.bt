@@ -1,0 +1,71 @@
+// Copyright 2026 James Casey
+// SPDX-License-Identifier: Apache-2.0
+
+// BT-7062: test fixture, a two-block send with one literal block that assigns a
+// local and one block value, in class methods.
+
+Object subclass: Bt7062MixedArmsClass
+
+  class ifTrueWrites: cond other: b =>
+    x := 0
+    cond ifTrue: [x := 7] ifFalse: b
+    x
+
+  class ifFalseWrites: cond other: b =>
+    x := 0
+    cond ifTrue: b ifFalse: [x := 7]
+    x
+
+  class reversed: cond other: b =>
+    x := 0
+    cond ifFalse: b ifTrue: [x := 7]
+    x
+
+  class nilWrites: value other: b =>
+    x := 0
+    value ifNil: [x := 7] ifNotNil: b
+    x
+
+  class notNilWrites: value other: b =>
+    x := 0
+    value ifNotNil: [:v | x := v] ifNil: b
+    x
+
+  class eachWrites: items separator: b =>
+    x := 0
+    items do: [:e | x := x + e] separatedBy: b
+    x
+
+  class separatorWrites: items each: b =>
+    x := 0
+    items do: b separatedBy: [x := x + 1]
+    x
+
+  // The other block is the answer of a send.
+  class sent: cond other: b =>
+    x := 0
+    cond ifTrue: [x := 7] ifFalse: (self same: b)
+    x
+
+  // The conditional's own value, and the write.
+  class value: cond other: b =>
+    x := 0
+    r := cond ifTrue: [x := 7] ifFalse: b
+    #(r, x)
+
+  class inArm: cond other: b =>
+    x := 0
+    cond ifTrue: [cond ifTrue: [x := 7] ifFalse: b]
+    x
+
+  class inLoop: items other: b =>
+    x := 0
+    items do: [:e | e > 1 ifTrue: [x := x + e] ifFalse: b]
+    x
+
+  class inEvaluatedBlock: cond other: b =>
+    x := 0
+    [cond ifTrue: [x := 7] ifFalse: b] value
+    x
+
+  class same: b => b

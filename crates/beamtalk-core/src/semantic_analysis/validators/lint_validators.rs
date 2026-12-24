@@ -269,6 +269,11 @@ fn dead_branch_hint(is_true: bool, selector: WellKnownSelector) -> &'static str 
 /// Called by [`walk_module`] via [`check_literal_boolean_condition`]; the walker
 /// handles recursive traversal, so this function only inspects the current node.
 fn check_literal_boolean_condition_at(expr: &Expression, diagnostics: &mut Vec<Diagnostic>) {
+    // BT-7062: the send in a block normalisation added has a literal receiver
+    // that no one wrote.
+    if crate::ast::normalize::is_added_conditional(expr) {
+        return;
+    }
     if let Expression::MessageSend {
         receiver,
         selector,

@@ -58,6 +58,14 @@ pub(super) enum Escape {
     /// is not a block literal: the compiler runs its literal block as a closure
     /// (BT-4430, `block_facts::exception_send_inlined`).
     ExceptionNotInlined(EcoString),
+    /// A block of this two-block send (`ifTrue:ifFalse:`, `ifNil:ifNotNil:`,
+    /// `do:separatedBy:`) whose other block is not a literal: the compiler runs
+    /// both as closures (BT-7062, `block_facts::block_pair_not_inlined`).
+    PairNotInlined(EcoString),
+    /// A block of this two-block send, one of whose literal blocks takes another
+    /// number of arguments than the send passes it
+    /// (`ast::normalize::writes_next_to_another_arity`).
+    PairArity(EcoString),
     /// The condition of a `whileTrue:`/`whileFalse:` whose body is not a block
     /// literal: the loop runs its condition as a closure in every context
     /// (BT-4062, `block_facts::while_body_block`).
@@ -112,6 +120,14 @@ impl Escape {
                 "used as the comparator of `{selector}`, which may not assign a captured \
                  variable: the sort decides the order and number of comparisons, so the \
                  result would depend on an unspecified call order"
+            ),
+            Self::PairNotInlined(selector) => format!(
+                "passed to `{selector}` whose other block is not written in place, so the \
+                 compiler runs it as a closure and does not thread it through"
+            ),
+            Self::PairArity(selector) => format!(
+                "passed to `{selector}` with a block that takes the wrong number of arguments, so \
+                 the compiler does not thread it through"
             ),
             Self::ExceptionNotInlined(selector) => format!(
                 "of an `{selector}` whose blocks are not all written in place, which the compiler \
@@ -170,6 +186,13 @@ impl Escape {
                  the sort (`items {selector} [:a :b | a < b]`, then `{name} := ...`), or fold with \
                  `inject:into:` or a loop"
             ),
+            Self::PairNotInlined(selector) => format!(
+                "write both blocks of the `{selector}` directly, or return the new value from \
+                 the block and assign `{name}` where it is called"
+            ),
+            Self::PairArity(selector) => {
+                format!("give each block of the `{selector}` the parameters it is called with")
+            }
             Self::ExceptionNotInlined(selector) => format!(
                 "write both blocks of the `{selector}` directly, wrapping a block value in a \
                  literal (`[b value] {selector} [...]`, `[...] {selector} [c value]`), or return \
