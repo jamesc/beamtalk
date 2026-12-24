@@ -143,7 +143,7 @@ instantiate(Selector, Args, ClassName) ->
 has_class_side(new, ClassName, _Module) ->
     is_shadowed(ClassName, new) orelse beamtalk_class_metadata:inherits_user_class_new(ClassName);
 has_class_side('new:', ClassName, Module) ->
-    is_shadowed(ClassName, 'new:') orelse has_class_new_in_chain(ClassName, Module).
+    has_class_new_in_chain(ClassName, Module).
 
 %% The `new/0` or `new/1` the compiler generated, or the generic instance of a class with no
 %% module. `handle_new/3` answers an `error`; the rest is caught here.
@@ -159,7 +159,8 @@ generated(Args, ClassName, Module) ->
 Whether an ADR 0084 runtime class-method fun of `ClassName` answers the constructor
 `Selector` (BT-4409). The raw shadow flag (`beamtalk_class_shadow_flags:is_shadowed/1`, one
 `persistent_term` read) pre-screens the common unshadowed class. Only the class's own funs
-count: an ancestor's `new:` fun is found by `beamtalk_class_metadata:chain_has_user_new1/1`.
+count: the walks up the chain ask it for each class (`has_class_new_in_chain/2`,
+`beamtalk_class_metadata:chain_has_user_new0/1` and `chain_has_user_new1/1`).
 """.
 -spec is_shadowed(class_name(), atom()) -> boolean().
 is_shadowed(ClassName, Selector) ->
@@ -167,10 +168,11 @@ is_shadowed(ClassName, Selector) ->
         beamtalk_class_metadata:lookup_class_method_fun(ClassName, Selector) =/= error.
 
 -doc """
-Check whether `class_new:/2` is exported anywhere in the superclass chain.
+Whether a class-side `new:` is defined anywhere in the superclass chain: a module that
+exports `class_new:/2`, or a runtime fun (ADR 0084), which a class can get after its
+subclasses were compiled (BT-6859).
 
-Walks the ETS hierarchy table from `ClassName` upward.  Returns `true` as soon as
-a module exporting `class_new:'/2` is found, `false` if none is found in the chain.
+Walks the ETS hierarchy table from `ClassName` upward and stops at the first one.
 This correctly supports inherited `class new:` constructors: a subclass that does
 not override `class new:` will still route through the parent's implementation.
 
@@ -196,7 +198,7 @@ has_class_new_in_chain(ClassName, Module) ->
 
 -spec step_class_new(atom(), class_name()) -> beamtalk_hierarchy:step_result(true).
 step_class_new(Module, Name) ->
-    case erlang:function_exported(Module, 'class_new:', 2) of
+    case is_shadowed(Name, 'new:') orelse erlang:function_exported(Module, 'class_new:', 2) of
         true ->
             {found, true};
         false ->

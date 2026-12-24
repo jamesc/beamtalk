@@ -1547,8 +1547,9 @@ dispatch and the direct constructor path declines
 (`beamtalk_class_dispatch:lookup_direct_constructor/3`) while this is `true`.
 
 Walks the ancestors' published `defines_user_class_new0` facts, not `Name`'s
-own (a class's own `new` is already what its `new/0` delegates to). Unlike
-`chain_has_user_new1/1` this fails *open*: an unpublished fact (an older
+own (a class's own `new` is already what its `new/0` delegates to). An ancestor's
+runtime `new` fun (ADR 0084) counts too (BT-6859): it can be there without the fact, which
+is the compiler's. Unlike `chain_has_user_new1/1` this fails *open*: an unpublished fact (an older
 module or a dynamic ancestor), a missing row, a missing superclass link or a
 cycle stop the walk with `false`, which is the behaviour before the fact
 existed. `Value` and `Actor` publish `false` (their root `new` definitions
@@ -1583,10 +1584,13 @@ inherits_user_class_new(Name) ->
 -spec ancestors_have_user_new0(superclass()) -> boolean().
 ancestors_have_user_new0(Start) ->
     StepFun = fun(Class, _Depth) ->
-        case lookup_defines_user_class_new0(Class) of
+        case
+            lookup_class_method_fun(Class, new) =/= error orelse
+                lookup_defines_user_class_new0(Class) =:= true
+        of
             true ->
                 {found, true};
-            _ ->
+            false ->
                 case lookup_superclass(Class) of
                     {ok, Super} -> {next, Super};
                     not_found -> not_found
