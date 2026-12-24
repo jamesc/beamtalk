@@ -1444,7 +1444,12 @@ remove_class(ClassName, RunsIn, Author) ->
     try
         stop_class_actors(ActorPids),
         %% Before the code is unloaded: what a constructor linked may run it.
-        ok = beamtalk_constructor_owner:stop_all(ClassName),
+        case beamtalk_constructor_owner:stop_all(ClassName) of
+            ok ->
+                ok;
+            {error, timeout} ->
+                beamtalk_refactor_support:raise_constructor_running(ClassName, removeFromSystem)
+        end,
         case beamtalk_class_registrar:remove(ClassName) of
             {error, Reason} ->
                 %% Nothing is unloaded, and the user can remove the class again.
