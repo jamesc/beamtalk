@@ -439,11 +439,9 @@
             <div class="rows" id="running">
               <.link :for={actor <- actors} patch={Objects.path(actor)} class="slot three">
                 <span class={actor.name && "mono"}>{actor.name || actor.class}</span>
-                <span class="mute"><%= if actor.name do %>
-                  {actor.class}
-                <% else %>
-                  <span class="mono">{actor.root}</span>
-                <% end %></span>
+                <span class={["mute", !actor.name && "mono"]}>{if actor.name,
+                  do: actor.class,
+                  else: actor.root}</span>
                 <.actor_state actor={actor} />
               </.link>
             </div>

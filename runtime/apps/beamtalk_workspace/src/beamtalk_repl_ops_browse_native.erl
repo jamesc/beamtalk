@@ -100,6 +100,13 @@ native_source_value(ClassName, ModName, Backing, {ClassSide, Selector}) ->
     %% though its build-time path is known, so it must not advertise `editable`.
     SourceOrigin = beamtalk_repl_ops_browse_origin:source_origin_of(ModName, BackingFile),
     Clauses = handle_call_clause_lines(Content),
+    %% Only an actor's method runs a `handle_call` clause. Another class's module
+    %% can be a server too, with a clause of the same name for a message of its own.
+    Clause =
+        case Selector =/= undefined andalso actor_delegate(ModName, ClassSide, Selector) of
+            true -> selected_clause(Clauses, Selector);
+            false -> null
+        end,
     Function = selected_function(ClassName, ModName, ClassSide, Selector, Content),
     {value, #{
         <<"class">> => atom_to_binary(ClassName, utf8),
@@ -109,7 +116,7 @@ native_source_value(ClassName, ModName, Backing, {ClassSide, Selector}) ->
         <<"editable">> => SourceOrigin =:= <<"project">> andalso Content =/= null,
         <<"content">> => Content,
         <<"clauses">> => Clauses,
-        <<"selected_clause">> => selected_clause(Clauses, Selector),
+        <<"selected_clause">> => Clause,
         <<"selected_function">> => Function
     }}.
 

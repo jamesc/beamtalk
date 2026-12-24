@@ -242,6 +242,10 @@ defmodule BtAttachWeb.NextLiveTest do
       refute has_element?(view, "#marked-line")
     end
 
+    test "a file in Latin-1 is readable too", %{conn: conn} do
+      assert has_element?(open(conn, "/next/erlang/Latin"), ".erl .ln", "café")
+    end
+
     test "a module without its source, and a class without Erlang, say so", %{conn: conn} do
       view = open(conn, "/next/erlang/Headless")
       assert has_element?(view, "h1", "beamtalk_headless")

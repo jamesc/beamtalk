@@ -86,7 +86,7 @@ defmodule BtAttach.DocFormat do
         {code_lines, after_code} = take_indented_code([line | rest], [])
         blocks(after_code, [code_block(strip_indent(code_lines)) | acc])
 
-      blank?(line) ->
+      blank?(line) or comment?(line) ->
         # A paragraph separator on its own — nothing to emit.
         blocks(rest, acc)
 
@@ -125,7 +125,8 @@ defmodule BtAttach.DocFormat do
   # only recognised at block-start (after a blank line / doc start), so a wrapped
   # paragraph line that happens to be indented stays part of the paragraph.
   defp take_paragraph([line | rest], acc) do
-    if blank?(line) or fence?(line) or heading_level(line) > 0 or list_item?(line) do
+    if blank?(line) or comment?(line) or fence?(line) or heading_level(line) > 0 or
+         list_item?(line) do
       {Enum.reverse(acc), [line | rest]}
     else
       take_paragraph(rest, [line | acc])
@@ -243,9 +244,11 @@ defmodule BtAttach.DocFormat do
     |> String.replace("\r", "\n")
   end
 
+  defp blank?(line), do: String.trim(line) == ""
+
   # A line that is an HTML comment (`<!-- btskip: … -->`, a note to the doc-example
   # runner) is not shown, as in any Markdown.
-  defp blank?(line), do: String.trim(line) == "" or line =~ ~r/^\s*<!--.*-->\s*$/
+  defp comment?(line), do: line =~ ~r/^\s*<!--.*-->\s*$/
 
   defp fence?(line), do: String.starts_with?(String.trim_leading(line), "```")
 
