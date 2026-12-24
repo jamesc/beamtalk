@@ -1218,7 +1218,7 @@ impl<'d> Walker<'d> {
                 &sel, receiver, arguments,
             );
         // BT-7062: nor is a two-armed conditional or a `do:separatedBy:` with a
-        // block that is not a literal.
+        // block that is not a literal, or that takes another number of arguments.
         let pair_not_inlined = construct_send
             && crate::semantic_analysis::block_facts::block_pair_not_inlined(selector, arguments);
         let construct_send = construct_send && !exception_not_inlined && !pair_not_inlined;
@@ -1292,7 +1292,11 @@ impl<'d> Walker<'d> {
         let escape = if exception_not_inlined {
             Escape::ExceptionNotInlined(sel.clone())
         } else if pair_not_inlined {
-            Escape::PairNotInlined(sel.clone())
+            if crate::ast::normalize::writes_next_to_another_arity(selector, arguments) {
+                Escape::PairArity(sel.clone())
+            } else {
+                Escape::PairNotInlined(sel.clone())
+            }
         } else if dispatched {
             let word = if matches!(receiver.unwrap_parens(), Expression::Super(_)) {
                 "super"

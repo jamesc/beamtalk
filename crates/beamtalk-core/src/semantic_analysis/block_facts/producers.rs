@@ -81,7 +81,8 @@ pub struct LocalThreadingConstruct<'a> {
     /// literal (`b ensure: [w := 9]`, `[w := 9] ensure: c`), and for a
     /// two-armed conditional or `do:separatedBy:` with one block that is not
     /// (BT-7062: `ast::normalize` writes a block value there as a literal, so
-    /// only a send it leaves alone is one, to `super` or first in a cascade): codegen compiles
+    /// only a send it leaves alone is one, to `super` or first in a cascade, or with
+    /// a writing block of another arity): codegen compiles
     /// such a send's literal block as a closure (BT-4430), so the block still
     /// runs during the send ([`Self::runs_in_place`]) but its outer-local
     /// writes are not threaded back ([`Self::is_threaded_today`]).
@@ -272,14 +273,17 @@ pub fn local_threading_construct(expr: &Expression) -> Option<LocalThreadingCons
 /// BT-7062: whether a send of `selector` with `arguments` has two blocks that
 /// codegen inlines together or not at all
 /// ([`blocks_inline_as_a_pair`](crate::ast::normalize::blocks_inline_as_a_pair))
-/// and one of them is no block literal, so the other compiles to a closure. The
+/// and one of them is no block literal, or takes another number of arguments
+/// next to a write ([`writes_next_to_another_arity`](crate::ast::normalize::writes_next_to_another_arity)),
+/// so both are closures. The
 /// rule behind [`LocalThreadingConstruct::inlined`] and the ADR 0133 escape
 /// check for these sends, as [`exception_send_inlined`] is for
 /// `on:do:`/`ensure:`.
 #[must_use]
 pub fn block_pair_not_inlined(selector: &MessageSelector, arguments: &[Expression]) -> bool {
     crate::ast::normalize::blocks_inline_as_a_pair(selector)
-        && !arguments.iter().all(|a| matches!(a, Expression::Block(_)))
+        && (!arguments.iter().all(|a| matches!(a, Expression::Block(_)))
+            || crate::ast::normalize::writes_next_to_another_arity(selector, arguments))
 }
 
 /// BT-4430: whether codegen inlines the `on:do:`/`ensure:` send of `selector`

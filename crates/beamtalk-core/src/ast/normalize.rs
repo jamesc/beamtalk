@@ -131,6 +131,9 @@
 //!
 //! so `b` is run, checked and refused exactly as if nothing had been inlined:
 //! a value that is no block, or a block of another arity, raises the same error.
+//! A literal of another arity that itself assigns a variable is left as it is:
+//! it can't be inlined, nor its write threaded, so it is an escaping block
+//! ([`writes_next_to_another_arity`]).
 //!
 //! The send evaluates its receiver and then its arguments, once, before any
 //! block runs. Reading a variable or a field when the arm runs is the same;
@@ -561,6 +564,37 @@ pub fn blocks_inline_as_a_pair(selector: &MessageSelector) -> bool {
     block_pair_arities(selector).is_some()
 }
 
+/// Whether `argument` is a literal that the lowering of a two-block send can
+/// inline in a position whose block gets `arity` values. An `ifNotNil:` block
+/// may ignore the value, and one with more than one parameter is a compile
+/// error of its own (`BlockArityMismatch`).
+fn inlines_with_arity(selector: &MessageSelector, argument: &Expression, arity: usize) -> bool {
+    matches!(argument, Expression::Block(b)
+        if b.parameters.len() == arity || (arity == 1 && !is_do_separated_by(selector)))
+}
+
+/// Whether `argument` is a literal block that assigns a variable.
+fn is_writing_literal(argument: &Expression) -> bool {
+    matches!(argument, Expression::Block(b) if assigns_a_variable(b))
+}
+
+/// Whether a two-block send ([`blocks_inline_as_a_pair`]) has two literal
+/// blocks of which one assigns a variable and one takes another number of
+/// arguments than the send passes it. Running that one raises `arity_mismatch`,
+/// so the send can't be inlined, and the write can't be threaded.
+#[must_use]
+pub fn writes_next_to_another_arity(selector: &MessageSelector, arguments: &[Expression]) -> bool {
+    let Some(arities) = block_pair_arities(selector) else {
+        return false;
+    };
+    arguments.iter().all(|a| matches!(a, Expression::Block(_)))
+        && arguments.iter().any(is_writing_literal)
+        && !arguments
+            .iter()
+            .zip(arities)
+            .all(|(argument, arity)| inlines_with_arity(selector, argument, arity))
+}
+
 fn is_do_separated_by(selector: &MessageSelector) -> bool {
     Construct::from_selector(&selector.name()) == Some(Construct::DoSeparatedBy)
 }
@@ -598,7 +632,8 @@ fn is_block_value_name(name: &str) -> bool {
 /// The index of the argument of `node` that [`desugar_block_value_arms`] writes
 /// as a literal block (a cascade's first message aside, which the caller
 /// excludes): one that is not a literal the lowering can inline, next to a
-/// literal that assigns a variable.
+/// literal that assigns a variable. Not a literal that assigns one itself:
+/// [`writes_next_to_another_arity`].
 fn block_value_arm(node: &Expression) -> Option<usize> {
     let Expression::MessageSend {
         receiver,
@@ -618,18 +653,13 @@ fn block_value_arm(node: &Expression) -> Option<usize> {
     let [first, second] = arguments.as_slice() else {
         return None;
     };
-    // An `ifNotNil:` block may ignore the value, and one with more than one
-    // parameter is a compile error of its own (`BlockArityMismatch`).
-    let nil_test = !is_do_separated_by(selector);
-    let inlines = |argument: &Expression, arity: usize| {
-        matches!(argument, Expression::Block(b)
-            if b.parameters.len() == arity || (arity == 1 && nil_test))
-    };
-    let writes =
-        |argument: &Expression| matches!(argument, Expression::Block(b) if assigns_a_variable(b));
-    match (inlines(first, arities[0]), inlines(second, arities[1])) {
-        (true, false) if writes(first) => Some(1),
-        (false, true) if writes(second) => Some(0),
+    let writes = (is_writing_literal(first), is_writing_literal(second));
+    match (
+        inlines_with_arity(selector, first, arities[0]),
+        inlines_with_arity(selector, second, arities[1]),
+    ) {
+        (true, false) if writes == (true, false) => Some(1),
+        (false, true) if writes == (false, true) => Some(0),
         _ => None,
     }
 }
@@ -1212,8 +1242,9 @@ pub fn is_constant_condition_block(node: &Expression, name: &str) -> bool {
 
 /// The selector a send of `selector` to `receiver` with `arguments` was
 /// written as: `repeat` for a loop [`written_repeat`] reads, the unary loop
-/// for one [`written_unary_loop`] reads, else `selector` itself. The one
-/// helper diagnostics use to name a canonicalised loop as written.
+/// for one [`written_unary_loop`] reads, the two-block send for one
+/// [`written_block_pair_send`] reads, else `selector` itself. The one helper
+/// diagnostics use to name a canonicalised send as written.
 #[must_use]
 pub fn selector_as_written(
     receiver: &Expression,
@@ -1222,6 +1253,9 @@ pub fn selector_as_written(
 ) -> ecow::EcoString {
     if written_repeat(receiver, selector, arguments) {
         return "repeat".into();
+    }
+    if let Some(written) = written_block_pair_send(receiver, arguments) {
+        return written.selector.name();
     }
     if written_if_false_if_true(selector, arguments) {
         return IF_FALSE_IF_TRUE.into();
