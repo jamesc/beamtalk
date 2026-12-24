@@ -581,11 +581,11 @@ rename_and_rewrite(
     NewName,
     DefinitionSite,
     ReferenceSites,
-    #{not_flushable_reason := <<"dynamic">>} = Classification
-) ->
+    Classification
+) when DefinitionSite =:= undefined ->
     case validate_class_sites(OldName, DefinitionSite, ReferenceSites, Classification) of
         ok ->
-            ok = install_class_rename(OldName, NewName, Classification),
+            ok = install_class_rename(OldName, NewName, row),
             case
                 rewrite_after_identity_move(
                     OldName, DefinitionSite, ReferenceSites, Classification
@@ -602,7 +602,7 @@ rename_and_rewrite(
 rename_and_rewrite(OldName, NewName, DefinitionSite, ReferenceSites, Classification) ->
     case rewrite_class_sites(OldName, DefinitionSite, ReferenceSites, Classification) of
         {ok, RewriteResult} ->
-            ok = install_class_rename(OldName, NewName, Classification),
+            ok = install_class_rename(OldName, NewName, recompiled),
             RewriteResult;
         {error, Reason} ->
             beamtalk_error:raise(rename_rewrite_failed_error(OldName, Reason))
@@ -790,37 +790,94 @@ reason_text(Reason) ->
     {map() | undefined, [map()]}.
 discover_rename_sites(OldName, OldNameBin, NewNameBin, Classification) ->
     DefinitionSite = definition_rewrite_site(OldNameBin, NewNameBin, Classification),
-    ReferenceSites =
-        reference_rewrite_sites('renameTo:', OldName, NewNameBin) ++
-            declaration_rewrite_sites('renameTo:', OldNameBin, NewNameBin),
+    ReferenceSites = use_sites('renameTo:', OldNameBin, NewNameBin),
+    ok = refuse_compiled_without_definition(OldName, DefinitionSite),
     %% Last: a source that does not parse is refused above, naming the method.
     ok = refuse_uses_outside_classes('renameTo:', OldNameBin),
     {DefinitionSite, ReferenceSites}.
 
+%% The sites of every use of the class but its own header: those in methods, then those in
+%% class declarations. A method's span is of whole lines, so it can have the header and other
+%% methods in it. Each use is one site: the header's are left to the declarations, and one that
+%% two methods have is the first one's (BT-7105).
+-spec use_sites(renaming(), binary(), binary()) -> [map()].
+use_sites(Renaming, OldNameBin, NewNameBin) ->
+    %% First: when a source does not parse, the refusal names the method.
+    InMethods = reference_rewrite_sites(Renaming, binary_to_atom(OldNameBin, utf8), NewNameBin),
+    InDeclarations = declaration_rewrite_sites(Renaming, OldNameBin, NewNameBin),
+    InHeaders =
+        case own_header(OldNameBin) of
+            {ok, _Start, Own} -> [{OldNameBin, Own}];
+            not_found -> []
+        end ++ [{Class, Span} || #{class := Class, span := Span} <- InDeclarations],
+    [
+        Site
+     || #{class := Class, span := Span} = Site <- lists:uniq(fun site_place/1, InMethods),
+        not lists:member({Class, Span}, InHeaders)
+    ] ++ InDeclarations.
+
+-spec site_place(map()) -> {binary(), map()}.
+site_place(#{class := Class, span := Span}) ->
+    {Class, Span}.
+
+%% Where the class's name is in its own header, in its tracked source.
+-spec own_header(binary()) -> {ok, non_neg_integer(), map()} | not_found.
+own_header(ClassNameBin) ->
+    case current_class_source(ClassNameBin) of
+        undefined ->
+            not_found;
+        Source ->
+            Pattern = <<"subclass:\\s*(", ClassNameBin/binary, ")\\b">>,
+            header_token_span(Source, ClassNameBin, Pattern)
+    end.
+
+%% The class's own header, in its tracked source. `undefined` when there is none: for a class
+%% made with ClassBuilder, and for a compiled class whose source is not known, which
+%% `refuse_compiled_without_definition/2` refuses. The source decides, not the file: a class
+%% typed at the prompt, or loaded and then redefined and patched, has a source and no file
+%% (BT-7105).
 -spec definition_rewrite_site(binary(), binary(), map()) ->
     map() | undefined.
-definition_rewrite_site(OldNameBin, NewNameBin, #{source_file := SourceFile}) ->
-    case current_class_source(OldNameBin) of
-        undefined ->
-            undefined;
-        Source ->
-            Pattern = <<"subclass:\\s*(", OldNameBin/binary, ")\\b">>,
-            case header_token_span(Source, OldNameBin, Pattern) of
-                {ok, Start, Span} ->
-                    #{
-                        class => OldNameBin,
-                        source_file => SourceFile,
-                        span => Span,
-                        new_text => NewNameBin,
-                        method => header_site(OldNameBin, Start)
-                    };
-                not_found ->
-                    undefined
-            end
+definition_rewrite_site(OldNameBin, NewNameBin, Classification) ->
+    maybe
+        false ?= beamtalk_class_metadata:is_module_less(binary_to_existing_atom(OldNameBin, utf8)),
+        {ok, Start, Span} ?= own_header(OldNameBin),
+        #{
+            class => OldNameBin,
+            source_file => maps:get(source_file, Classification, undefined),
+            span => Span,
+            new_text => NewNameBin,
+            method => header_site(OldNameBin, Start)
+        }
+    else
+        _ -> undefined
+    end.
+
+%% A compiled class takes a new name by being compiled again: its code has the name in it.
+%% Without its source only the row could move, and its instances would keep the old name
+%% (BT-7105).
+-spec refuse_compiled_without_definition(atom(), map() | undefined) -> ok.
+refuse_compiled_without_definition(OldName, undefined) ->
+    case beamtalk_class_metadata:is_module_less(OldName) of
+        true -> ok;
+        false -> beamtalk_error:raise(rename_without_source_error(OldName))
     end;
-definition_rewrite_site(_OldNameBin, _NewNameBin, _Classification) ->
-    %% Dynamic class: no backing source (ChangeLog schema's sites[0] = null).
-    undefined.
+refuse_compiled_without_definition(_OldName, _DefinitionSite) ->
+    ok.
+
+-spec rename_without_source_error(atom()) -> #beamtalk_error{}.
+rename_without_source_error(ClassName) ->
+    beamtalk_error:with_hint(
+        beamtalk_error:with_message(
+            beamtalk_error:new(runtime_error, ClassName, 'renameTo:'),
+            iolist_to_binary([
+                <<"Cannot rename '">>,
+                atom_to_binary(ClassName, utf8),
+                <<"': it has to be compiled again under the new name, and its source is not available. Nothing was changed">>
+            ])
+        ),
+        <<"Load or define the class from its source, then rename it">>
+    ).
 
 -doc """
 Each use of the class `ClassNameBin` in the loaded classes that a rename of it would
@@ -834,8 +891,7 @@ class_uses(Renaming, ClassNameBin) ->
     [
         {Owner, Selector, Side}
      || #{method := #{class := Owner, selector := Selector, side := Side}} <-
-            reference_rewrite_sites(Renaming, binary_to_atom(ClassNameBin), ClassNameBin) ++
-                declaration_rewrite_sites(Renaming, ClassNameBin, ClassNameBin)
+            use_sites(Renaming, ClassNameBin, ClassNameBin)
     ].
 
 %% What takes the name of a class away: a rename, or the undo of one.
@@ -1350,8 +1406,11 @@ Dynamic (`ClassBuilder`) class: nothing above ever ran (no source, no
 `rewrite_sites/2` recompile) — `beamtalk_object_class:rename/2` moves the
 class itself to the new name.
 """.
--spec install_class_rename(atom(), atom(), map()) -> ok.
-install_class_rename(OldName, NewName, #{not_flushable_reason := <<"dynamic">>}) ->
+-spec install_class_rename(atom(), atom(), row | recompiled) -> ok.
+install_class_rename(OldName, NewName, row) ->
+    %% A class made with ClassBuilder can have been loaded from source since the rename that
+    %% is now undone.
+    ok = refuse_compiled_without_definition(OldName, undefined),
     case beamtalk_object_class:rename(OldName, NewName) of
         {ok, NewName} ->
             ok;
@@ -1365,7 +1424,7 @@ install_class_rename(OldName, NewName, #{not_flushable_reason := <<"dynamic">>})
             ),
             beamtalk_error:raise(beamtalk_error:with_message(Error0, Msg))
     end;
-install_class_rename(OldName, NewName, _Classification) ->
+install_class_rename(OldName, NewName, recompiled) ->
     %% Defensive backstop (review feedback on PR #3523): a successful
     %% `rewrite_sites/2` call for an ordinary class is expected to have
     %% already installed `NewName` via the normal compile/activate pipeline
@@ -1378,7 +1437,7 @@ install_class_rename(OldName, NewName, _Classification) ->
         true ->
             %% BT-6479: a class object that holds `OldName` follows the rename by name.
             beamtalk_class_registry:record_rename(OldName, NewName),
-            case beamtalk_class_registrar:remove(OldName) of
+            case retire_old_name(OldName, NewName) of
                 {error, Reason} ->
                     beamtalk_error:raise(
                         beamtalk_class_registrar:request_error(OldName, Reason)
@@ -1386,6 +1445,14 @@ install_class_rename(OldName, NewName, _Classification) ->
                 _ ->
                     beamtalk_class_lifecycle:purge_class_registries(OldName)
             end
+    end.
+
+%% A ClassBuilder subclass has only its row, which still names the old superclass.
+-spec retire_old_name(atom(), atom()) -> ok | gone | {error, term()}.
+retire_old_name(OldName, NewName) ->
+    maybe
+        ok ?= beamtalk_class_registrar:reparent_subclasses_of(OldName, NewName),
+        beamtalk_class_registrar:remove(OldName)
     end.
 
 -spec rename_install_incomplete_error(atom(), atom()) -> #beamtalk_error{}.

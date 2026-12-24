@@ -145,8 +145,16 @@ register_under(BuilderState, SuperclassName, StartedAt) ->
                     ),
                     Register = fun() ->
                         case check_sealed_methods(ClassInfo, BuilderState) of
-                            ok -> do_register(ClassName, ClassInfo);
-                            {error, _} = SealedErr -> SealedErr
+                            ok ->
+                                maybe
+                                    {ok, _} ?= do_register(ClassName, ClassInfo),
+                                    %% Still under the lock: a patch or a load that waits for
+                                    %% it finds the source gone, or puts its own.
+                                    ok = forget_source(ClassInfo, BuilderState),
+                                    {ok, ClassName}
+                                end;
+                            {error, _} = SealedErr ->
+                                SealedErr
                         end
                     end,
                     case
@@ -168,6 +176,22 @@ register_under(BuilderState, SuperclassName, StartedAt) ->
 %%% ============================================================================
 %%% Internal functions
 %%% ============================================================================
+
+%% A class made here has no source. When it replaces a compiled class, the source that the
+%% workspace and the compiler still have is of the class that is gone: a patch of one method,
+%% or a rename of a class the source mentions, would compile that source again and undo the
+%% redefinition without a word (BT-7105). What the compiler has stays when the registration
+%% brought a `meta` map: the registrar has just given it that one.
+-spec forget_source(map(), map()) -> ok.
+forget_source(_ClassInfo, #{moduleName := _}) ->
+    ok;
+forget_source(#{name := ClassName} = ClassInfo, _BuilderState) ->
+    CompilerKnows =
+        case ClassInfo of
+            #{meta := Meta} when is_map(Meta), map_size(Meta) > 0 -> new_definition;
+            _ -> old_source
+        end,
+    beamtalk_class_lifecycle:class_source_replaced(ClassName, CompilerKnows).
 
 %% Runs with the registration, under its lock, so that a reload which seals a method
 %% runs before the check or after the class is in place, where the reload warns about

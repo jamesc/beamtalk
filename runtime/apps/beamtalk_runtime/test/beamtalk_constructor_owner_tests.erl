@@ -343,7 +343,7 @@ change_test_() ->
             renamed(Class, fun(New) ->
                 %% What the recompile of the renamed file does.
                 ok = define(New, methods()),
-                _ = beamtalk_class_refactor:install_class_rename(Class, New, #{})
+                _ = beamtalk_class_refactor:install_class_rename(Class, New, recompiled)
             end)
         end},
         {"a class is renamed to a name that has an owner", fun(Class) ->
@@ -467,7 +467,7 @@ renamed_onto_owner(Class) ->
     {OldOwner, Table} = new(Class, fun() -> {self(), ets:new(bt6709, [public])} end),
     ok = define(New, methods()),
     NewOwner = new(New, fun self/0),
-    _ = beamtalk_class_refactor:install_class_rename(Class, New, #{}),
+    _ = beamtalk_class_refactor:install_class_rename(Class, New, recompiled),
     ?assertEqual({ok, NewOwner}, beamtalk_constructor_owner:lookup(New)),
     ?assertEqual(
         lists:sort([OldOwner, NewOwner]), lists:sort(beamtalk_constructor_owner:owners(New))
@@ -516,7 +516,7 @@ one_of_two_owners(Class) ->
     {First, Table} = new(Class, fun() -> {self(), ets:new(bt6711, [public])} end),
     ok = define(New, methods()),
     Second = new(New, fun self/0),
-    _ = beamtalk_class_refactor:install_class_rename(Class, New, #{}),
+    _ = beamtalk_class_refactor:install_class_rename(Class, New, recompiled),
     ok = sys:suspend(Second),
     ok = beamtalk_class_registrar:remove(New),
     ok = beamtalk_test_wait:dead(First),
