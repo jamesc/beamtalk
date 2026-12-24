@@ -1377,7 +1377,9 @@ fn at_the_typed_name(
     seeded: alias_registry::SeededDiagnostic,
 ) -> Diagnostic {
     let mut diagnostic = seeded.diagnostic;
-    let (true, Some(alias)) = (package.alias_problems_left_to_the_build(), seeded.alias) else {
+    // An alias without a file has no span any caller can place.
+    let relocate = package.alias_problems_left_to_the_build() || seeded.file.is_none();
+    let (true, Some(alias)) = (relocate, seeded.alias) else {
         return diagnostic;
     };
     let typed = (module.classes.iter().map(|c| &c.name))
