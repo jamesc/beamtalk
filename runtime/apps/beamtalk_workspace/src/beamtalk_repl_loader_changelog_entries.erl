@@ -36,6 +36,7 @@ fails. Each entry kind passes its own span resolver as a fun.
     emit_change_entry/1,
     emit_remove_change_entry/6,
     method_text_before/3,
+    has_project_file/1,
     method_text_before/4,
     capture_class_removal_snapshot/1,
     emit_remove_class_change_entry/4,
@@ -367,6 +368,7 @@ method_text_before(ClassNameBin, Selector, Side, ClassSource) ->
         #{class => ClassNameBin, selector => SelectorBin}
     ).
 
+-doc "Whether a project file, which a flush can write, holds the class now.".
 -spec has_project_file(binary()) -> boolean().
 has_project_file(ClassNameBin) ->
     case class_source_file(ClassNameBin) of
@@ -1034,7 +1036,11 @@ emit_remove_change_entry(ClassNameBin, Selector, Side, Before, Author, AuthorKin
             case Before of
                 #{prev_absent := true} ->
                     %% Only an unsaved edit of a class without a file had added it.
-                    Base#{flushable => false, not_flushable_reason => <<"not_on_disk">>};
+                    Base#{
+                        flushable => false,
+                        not_flushable_reason => <<"not_on_disk">>,
+                        prev_absent => true
+                    };
                 _ ->
                     add_removal_flushability(
                         maps:merge(Base, Before), ClassNameBin, SelectorBin, Side

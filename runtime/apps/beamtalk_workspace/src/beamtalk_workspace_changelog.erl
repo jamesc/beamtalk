@@ -117,6 +117,7 @@ release nodes do not start a workspace, so this code is a no-op there.
     retire_new_class_or_append/2,
     retire_added_method_or_append/1,
     pending_target_seqs/1,
+    pending_seqs_since_defined/1,
     edit_bodies/1,
     without_undone/1,
     clear/0,
@@ -536,6 +537,23 @@ pending_target_seqs(Target) ->
      || E <- active_entries(),
         shadow_key(E) =:= Target
     ].
+
+-doc """
+`pending_target_seqs/1` without the edits from before the class was replaced as a whole.
+Taking back an added method of a class without a file leaves those pending: they belong
+to the definition that undoing the replacement brings back. Once the class was loaded
+from its file again they have nothing to go back to, and a flush would write them, so all
+of `pending_target_seqs/1` go then.
+""".
+-spec pending_seqs_since_defined(shadow_key()) -> [non_neg_integer()].
+pending_seqs_since_defined(Target) ->
+    {Class, Selector, Side} =
+        case Target of
+            {C, Sel, Sd} -> {C, Sel, Sd};
+            {C, Sel, Sd, {after_rename, _}} -> {C, Sel, Sd}
+        end,
+    Since = [E#entry.seq || E <- edits_since_defined(Class, Selector, Side)],
+    [Seq || Seq <- pending_target_seqs(Target), lists:member(Seq, Since)].
 
 %% The caller's wait for a ChangeLog call that can queue behind a rotation.
 -spec call_timeout() -> timeout().
@@ -1602,7 +1620,13 @@ handle_call({retire_new_class_or_append, ClassNameBin, Input}, _From, State) ->
 handle_call({retire_added_method_or_append, Input}, _From, State) ->
     #{class := Class, selector := Selector, side := Side} = Input,
     Target = method_shadow_key(Class, Selector, Side, maps:get(after_rename, Input, undefined)),
-    retire_or_append(pending_target_seqs(Target), Input, State);
+    Seqs =
+        case Input of
+            %% Only the removal from a class without a file says so.
+            #{prev_absent := true} -> pending_seqs_since_defined(Target);
+            _ -> pending_target_seqs(Target)
+        end,
+    retire_or_append(Seqs, Input, State);
 handle_call(epoch, _From, State) ->
     {reply, State#state.epoch, State};
 handle_call({mark_flushed, Seqs, Written}, _From, State) ->

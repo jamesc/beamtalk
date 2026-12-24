@@ -1421,21 +1421,18 @@ remove_reverted_method(ClassNameBin, SelectorAtom, Side, Entry) ->
             beamtalk_error:raise(ensure_revert_error(Reason, ClassNameBin, SelectorAtom))
     end.
 
-%% The entries that undoing the add `Entry` takes back. An edit from before the class was
-%% replaced as a whole is not one: undoing the replacement brings it back.
+%% The entries that undoing the add `Entry` takes back.
 -spec undone_with(beamtalk_workspace_changelog:entry()) -> [non_neg_integer()].
 undone_with(Entry) ->
-    Pending = beamtalk_workspace_changelog:pending_target_seqs(
-        beamtalk_workspace_changelog:shadow_key(Entry)
+    Target = beamtalk_workspace_changelog:shadow_key(Entry),
+    HasFile = beamtalk_repl_loader_changelog_entries:has_project_file(
+        beamtalk_workspace_changelog:entry_class(Entry)
     ),
-    Since = beamtalk_workspace_changelog:edits_since_defined(
-        beamtalk_workspace_changelog:entry_class(Entry),
-        beamtalk_workspace_changelog:entry_selector(Entry),
-        beamtalk_workspace_changelog:entry_side(Entry)
-    ),
-    case [beamtalk_workspace_changelog:entry_seq(E) || E <- Since] of
-        [] -> Pending;
-        Seqs -> [Seq || Seq <- Pending, lists:member(Seq, Seqs)]
+    case HasFile orelse beamtalk_workspace_changelog:pending_seqs_since_defined(Target) of
+        true -> beamtalk_workspace_changelog:pending_target_seqs(Target);
+        %% `Entry` itself is from before the replacement.
+        [] -> beamtalk_workspace_changelog:pending_target_seqs(Target);
+        Seqs -> Seqs
     end.
 
 -spec retire_undone_add(binary(), atom(), [non_neg_integer()]) ->

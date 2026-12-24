@@ -228,7 +228,8 @@ revert_e2e_test_() ->
             fun undoing_an_edit_without_a_file/1,
             fun undoing_a_trial_without_a_file/1,
             fun undoing_an_edit_and_then_the_replacement/1,
-            fun undoing_an_edit_leaves_one_from_before_the_replacement/1
+            fun undoing_an_edit_leaves_one_from_before_the_replacement/1,
+            fun taking_back_an_edit_after_the_file_was_loaded_again/1
         ]}}.
 
 %% Start the heavy, node-global apps once for the whole suite (the compiler port
@@ -3140,23 +3141,54 @@ undoing_an_edit_and_then_the_replacement(#{tmp := Tmp, unique := U}) ->
         ]
     ].
 
-%% The first edit is part of the class that undoing the replacement brings back.
+%% The first edit is part of the class that undoing the replacement brings back, whether
+%% the second one is undone or the method is removed.
 undoing_an_edit_leaves_one_from_before_the_replacement(#{tmp := Tmp, unique := U}) ->
-    {Name, Path, _Source} = saved_class(Tmp, "EditedReplaced" ++ U),
-    ok = edit(Name, <<"g">>, <<"g => 2">>),
+    [
+        {
+            lists:flatten(io_lib:format("~p ~p", [Side, How])),
+            fun() -> edit_from_before_the_replacement_stays(Tmp, U, Side, How) end
+        }
+     || Side <- [instance, class], How <- [undo, remove]
+    ].
+
+edit_from_before_the_replacement_stays(Tmp, U, Side, How) ->
+    beamtalk_workspace_changelog:clear(),
+    Tag = lists:concat(["EditedReplaced", U, Side, How]),
+    {Name, Path, _Source} = saved_class(Tmp, Tag),
+    ok = trial_step(Tmp, Name, Side, {save, g, 2}),
     Edited = tracked_source(Name),
     ok = redefine(Name, <<"  state: a = 1\n">>),
-    ok = edit(Name, <<"g">>, <<"g => 3">>),
-    ok = trial_step(Tmp, Name, instance, {undo, g}),
-    Between = live_methods(Name),
+    ok = trial_step(Tmp, Name, Side, {save, g, 3}),
+    ok = trial_step(Tmp, Name, Side, {How, g}),
+    ?assertEqual(nomatch, binary:match(tracked_source(Name), <<"g =>">>)),
     _ = revert_row(Name, 'class-def'),
-    Back = tracked_source(Name),
+    ?assertEqual(Edited, tracked_source(Name)),
     {ok, _} = beamtalk_workspace_flush:flush(),
     {ok, Written} = file:read_file(Path),
+    ?assertEqual(code_of(Edited), code_of(Written)),
+    ?assertEqual([], beamtalk_workspace_changelog:active_entries()).
+
+%% Loaded from its file again, the class has neither edit: a method that was added since
+%% and taken back must not come from the older edit at the flush.
+taking_back_an_edit_after_the_file_was_loaded_again(#{tmp := Tmp, unique := U}) ->
     [
-        ?_assertNot(lists:member(g, Between)),
-        ?_assertEqual(Edited, Back),
-        ?_assertEqual(code_of(Edited), code_of(Written))
+        {
+            lists:flatten(io_lib:format("~p ~p", [Side, How])),
+            fun() ->
+                beamtalk_workspace_changelog:clear(),
+                Tag = lists:concat(["EditedReloaded", U, Side, How]),
+                {Name, Path, Source} = saved_class(Tmp, Tag),
+                ok = trial_step(Tmp, Name, Side, {save, g, 2}),
+                ok = redefine(Name, <<"  state: a = 1\n">>),
+                {ok, _} = beamtalk_repl_eval:reload_file(Path),
+                ok = trial_step(Tmp, Name, Side, {save, g, 3}),
+                ok = trial_step(Tmp, Name, Side, {How, g}),
+                {ok, _} = beamtalk_workspace_flush:flush(),
+                ?assertEqual({ok, Source}, file:read_file(Path))
+            end
+        }
+     || Side <- [instance, class], How <- [undo, remove]
     ].
 
 %% A class as evaluating its definition leaves it: without a file.
