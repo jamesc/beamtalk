@@ -243,11 +243,23 @@ class NewestMergeOnMain(unittest.TestCase):
         steps = jobs["edge"]["steps"]
         at, = (i for i, s in enumerate(steps) if s.get("id") == "tag")
         self.assertIn(check % "edge" + " --superseded-ok", steps[at]["run"])
+        self.assertLess(steps[at]["run"].index("hold-workflow-files"), steps[at]["run"].index("tag-can-move"))
         # What a superseded run skips: the publish, the payload and with it the dispatch.
         after = steps[at + 1:]
         self.assertEqual([s["if"] for s in after], ["steps.tag.outputs.can-move == 'true'"] * 2)
         self.assertIn("publish-rolling-release.sh", after[0]["run"])
         self.assertIn("needs.edge.outputs.payload != ''", jobs["notify-uat"]["if"])
+
+    def test_the_nightly_holds_its_workflow_files_from_the_start(self):
+        jobs = yaml.safe_load((WORKFLOWS / "nightly.yml").read_text())["jobs"]
+        last = jobs["check-activity"]["steps"][-1]
+        self.assertIn('hold-workflow-files --repo "${GITHUB_REPOSITORY}" --tag nightly --sha "${GITHUB_SHA}"', last["run"])
+        self.assertIn("github.ref == 'refs/heads/main'", last["if"])
+        self.assertIs(last["continue-on-error"], True)
+        self.assertNotIn("needs", jobs["check-activity"])
+        # Who may write to the repository, and nobody else.
+        writers = {name for name, job in jobs.items() if (job.get("permissions") or {}).get("contents") == "write"}
+        self.assertEqual(writers, {"check-activity", "publish-nightly", "liveview-ide"})
 
     def test_a_nightly_on_main_runs_to_its_end_and_adds_only_to_its_own_release(self):
         nightly = yaml.safe_load((WORKFLOWS / "nightly.yml").read_text())

@@ -77,6 +77,9 @@ jobs:
     # Pinned, not floating: uat tests each target on the image that built it (ADR 0154 § 3).
     runs-on: ubuntu-24.04
     timeout-minutes: 10
+    # To move the branch `rolling-nightly`, in the last step only (BT-5742).
+    permissions:
+      contents: write
     outputs:
       has_commits: ${{ steps.check.outputs.has_commits }}
       nightly_date: ${{ steps.meta.outputs.date }}
@@ -107,6 +110,16 @@ jobs:
         run: |
           echo "short_sha=$(git rev-parse --short HEAD)" >> "$GITHUB_OUTPUT"
           echo "date=$(date -u +%Y-%m-%d)" >> "$GITHUB_OUTPUT"
+
+      # Two hours from now main may have other workflow files, and GitHub would refuse to
+      # move the `nightly` tag to this commit unless a branch still has its own (BT-5742).
+      # If this fails the nightly still runs; publish-nightly asks `tag-can-move`.
+      - name: Keep this commit's workflow files on the branch rolling-nightly
+        if: github.ref == 'refs/heads/main' && steps.check.outputs.has_commits == 'true'
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 scripts/ci/bt-ci hold-workflow-files --repo "${GITHUB_REPOSITORY}" --tag nightly --sha "${GITHUB_SHA}"
 
   # ─── VERSION is ahead of the latest release (BT-5767) ───────────────
   # Nightly builds report `<VERSION>-nightly+<sha>`, a pre-release of VERSION.
