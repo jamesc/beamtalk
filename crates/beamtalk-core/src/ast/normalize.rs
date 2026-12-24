@@ -133,7 +133,7 @@
 //! a value that is no block, or a block of another arity, raises the same error.
 //! A literal of another arity that itself assigns a variable is left as it is:
 //! it can't be inlined, nor its write threaded, so it is an escaping block
-//! ([`writes_with_another_arity`]).
+//! ([`has_literal_of_another_arity`]).
 //!
 //! The send evaluates its receiver and then its arguments, once, before any
 //! block runs. Reading a variable or a field when the arm runs is the same;
@@ -545,7 +545,12 @@ fn passed_block_arities(selector: &MessageSelector) -> Option<&'static [usize]> 
     if selector == IF_FALSE_IF_TRUE {
         return Some(&[0, 0]);
     }
-    match Construct::from_selector(&selector)? {
+    construct_block_arities(Construct::from_selector(&selector)?)
+}
+
+/// [`passed_block_arities`] of the send `construct` names.
+fn construct_block_arities(construct: Construct) -> Option<&'static [usize]> {
+    match construct {
         Construct::And
         | Construct::Or
         | Construct::IfTrue
@@ -574,12 +579,17 @@ pub fn blocks_inline_as_a_pair(selector: &MessageSelector) -> bool {
 }
 
 /// Whether `argument` is a literal that the lowering of `selector` can inline
-/// in a position whose block gets `arity` values. An `ifNotNil:` block may
-/// ignore the value.
+/// in a position whose block gets `arity` values.
 fn inlines_with_arity(selector: &MessageSelector, argument: &Expression, arity: usize) -> bool {
     matches!(argument, Expression::Block(b)
-        if b.parameters.len() == arity
-            || (arity == 1 && b.parameters.is_empty() && !is_do_separated_by(selector)))
+        if block_inlines_with_arity(b, arity, is_do_separated_by(selector)))
+}
+
+/// Whether `block` can be inlined where a send passes it `arity` values. An
+/// `ifNotNil:` block may ignore the value, a `do:separatedBy:` (`separated`)
+/// one may not.
+fn block_inlines_with_arity(block: &Block, arity: usize, separated: bool) -> bool {
+    block.parameters.len() == arity || (arity == 1 && block.parameters.is_empty() && !separated)
 }
 
 /// Whether `argument` is a literal block that assigns a variable.
@@ -588,21 +598,35 @@ fn is_writing_literal(argument: &Expression) -> bool {
 }
 
 /// Whether a conditional or a `do:separatedBy:` ([`passed_block_arities`]) has
-/// only literal blocks, of which one assigns a variable and one (the same, or
-/// the other) takes another number of arguments than the send passes it.
-/// Running that one raises `arity_mismatch`, so the send can't be inlined, and
-/// the write can't be threaded.
+/// only literal blocks, of which one takes another number of arguments than the
+/// send passes it. Running that one raises `arity_mismatch`, so the send can't
+/// be inlined: its blocks are closures, and no write in them can be threaded.
+///
+/// Codegen's side of the rule is [`conditional_has_block_of_another_arity`].
 #[must_use]
-pub fn writes_with_another_arity(selector: &MessageSelector, arguments: &[Expression]) -> bool {
+pub fn has_literal_of_another_arity(selector: &MessageSelector, arguments: &[Expression]) -> bool {
     let Some(arities) = passed_block_arities(selector) else {
         return false;
     };
     arguments.iter().all(|a| matches!(a, Expression::Block(_)))
-        && arguments.iter().any(is_writing_literal)
         && !arguments
             .iter()
             .zip(arities)
             .all(|(argument, &arity)| inlines_with_arity(selector, argument, arity))
+}
+
+/// [`has_literal_of_another_arity`] for the literal `blocks` of the conditional
+/// `construct`, in the order of its keywords: the gate that decides whether
+/// codegen may inline them.
+#[must_use]
+pub fn conditional_has_block_of_another_arity(construct: Construct, blocks: &[&Block]) -> bool {
+    let separated = construct == Construct::DoSeparatedBy;
+    construct_block_arities(construct).is_some_and(|arities| {
+        !blocks
+            .iter()
+            .zip(arities)
+            .all(|(block, &arity)| block_inlines_with_arity(block, arity, separated))
+    })
 }
 
 fn is_do_separated_by(selector: &MessageSelector) -> bool {
@@ -643,7 +667,7 @@ fn is_block_value_name(name: &str) -> bool {
 /// as a literal block (a cascade's first message aside, which the caller
 /// excludes): one that is not a literal the lowering can inline, next to a
 /// literal that assigns a variable. Not a literal that assigns one itself:
-/// [`writes_with_another_arity`].
+/// [`has_literal_of_another_arity`].
 fn block_value_arm(node: &Expression) -> Option<usize> {
     let Expression::MessageSend {
         receiver,

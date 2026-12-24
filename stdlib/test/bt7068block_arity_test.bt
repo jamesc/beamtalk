@@ -109,6 +109,7 @@ TestCase subclass: Bt7068BlockArityTest
     self arityError: [(Array withAll: #(1)) collect: none] expects: 0 given: 1
     self arityError: ["ab" do: none] expects: 0 given: 1
     self arityError: ["ab" select: none] expects: 0 given: 1
+    self arityError: [(Binary fromBytes: #(7, 8)) do: none] expects: 0 given: 1
 
   // These loop, or run a handler, in the block's own method, which `perform:`
   // reaches.
@@ -144,6 +145,24 @@ TestCase subclass: Bt7068BlockArityTest
       arityError: [[false] perform: #whileFalse: withArguments: #(three)]
       expects: 3
       given: 0
+
+  // A block literal that takes a parameter it isn't given doesn't run, also where
+  // the compiler runs the other blocks in place: in a loop that assigns an outer
+  // variable, and in an actor's method that changes its state.
+  testALiteralInAConditionalDoesNotRun =>
+    ran := Bt7068Conditionals spawn
+    // With one parameter too many, a block may also be one that captures mutable
+    // state, and the error names both.
+    #(#ifTrue, #ifFalse, #and, #or, #ifTrueIfFalse, #ifFalseIfTrue, #selfSendReceiver)
+      do: [:each | self should: [ran perform: each] raise: #stateful_block_dispatch]
+    self should: [ran ifNil] raise: #arity_mismatch
+    self should: [ran ifNilIfNotNil] raise: #arity_mismatch
+    self assert: ran runs equals: 0
+
+  testTheOtherBlockOfAConditionalStillRuns =>
+    ran := Bt7068Conditionals spawn
+    self assert: ran otherBlock equals: 5
+    self assert: ran runs equals: 5
 
   // A class with its own method of the name gets the block as it was written.
   testAnOwnMethodTakesItsOwnBlock =>

@@ -1293,7 +1293,7 @@ impl<'d> Walker<'d> {
         let escape = if exception_not_inlined {
             Escape::ExceptionNotInlined(sel.clone())
         } else if blocks_not_inlined {
-            if crate::ast::normalize::writes_with_another_arity(selector, arguments) {
+            if crate::ast::normalize::has_literal_of_another_arity(selector, arguments) {
                 Escape::BlockArity(sel.clone())
             } else {
                 Escape::PairNotInlined(sel.clone())

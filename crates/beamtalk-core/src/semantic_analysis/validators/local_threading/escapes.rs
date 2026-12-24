@@ -64,7 +64,7 @@ pub(super) enum Escape {
     PairNotInlined(EcoString),
     /// A block of this conditional or `do:separatedBy:`, one of whose literal
     /// blocks takes another number of arguments than the send passes it
-    /// (BT-7068, `ast::normalize::writes_with_another_arity`).
+    /// (BT-7068, `ast::normalize::has_literal_of_another_arity`).
     BlockArity(EcoString),
     /// The condition of a `whileTrue:`/`whileFalse:` whose body is not a block
     /// literal: the loop runs its condition as a closure in every context
