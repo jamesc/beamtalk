@@ -308,7 +308,10 @@ jobs:
   #
   # Rust cache policy (BT-4609): every job that runs the dev-profile
   # `just build` shares one rust-cache entry (`shared-key: linux-test`), which the
-  # `build` job alone saves (the rule is in setup-beamtalk's action.yml, BT-6862), and
+  # `build-rust-tests` job alone saves (the rule is in setup-beamtalk's action.yml, BT-6862). It holds
+  # the dependencies as the test targets need them; the plain binaries need about 15 crates with
+  # other features, so a full `just build` compiles those itself (about 15 s). `build`, which
+  # every test job waits for, has them in an entry of its own (`linux-plain`, BT-6158). And
   # every rust-cache in this workflow saves only from main. A cache saved
   # from a PR is scoped to that PR's ref, so per-job keys saved per PR
   # multiplied into dozens of near-identical entries that pushed the repo
