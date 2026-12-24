@@ -727,6 +727,46 @@ static_call_target_test_() ->
                 stop_static_class(Root)
             end
         end},
+        {"a supervisor's start is never certified; the same method elsewhere is", fun() ->
+            %% BT-6690: the dynamic send starts the tree and does not run the
+            %% method body, so no key may name it.
+            Start = fun(Name, Superclass) ->
+                beamtalk_test_class:start(Name, #{
+                    superclass => Superclass,
+                    module => ?HELPER,
+                    class_methods =>
+                        #{
+                            S => #{arity => 0}
+                         || S <- [supervise, 'spawnAs:', 'spawnWith:as:', testSelf]
+                        },
+                    meta => ?STATIC_META
+                })
+            end,
+            Sup = Start('Bt6690Sup', 'Supervisor'),
+            Plain = Start('Bt6690Plain', none),
+            try
+                [
+                    begin
+                        ?assertEqual(
+                            {S, decline},
+                            {S, beamtalk_class_dispatch:in_caller_owner('Bt6690Sup', S)}
+                        ),
+                        ?assertMatch(
+                            {owner, 'Bt6690Plain', _, _, _, _, _},
+                            beamtalk_class_dispatch:in_caller_owner('Bt6690Plain', S)
+                        )
+                    end
+                 || S <- [supervise, 'spawnAs:', 'spawnWith:as:']
+                ],
+                ?assertMatch(
+                    {owner, 'Bt6690Sup', _, _, _, _, _},
+                    beamtalk_class_dispatch:in_caller_owner('Bt6690Sup', testSelf)
+                )
+            after
+                stop_static_class(Plain),
+                stop_static_class(Sup)
+            end
+        end},
         {"an inherited owner's runtime fun erases the key and declines it", fun() ->
             %% BT-4270: the in-caller path applies the defining class's ADR
             %% 0084 runtime fun instead of its compiled function, so no key

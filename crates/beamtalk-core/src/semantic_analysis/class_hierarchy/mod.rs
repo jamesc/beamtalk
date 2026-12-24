@@ -73,9 +73,10 @@ thread_local! {
 /// subclass is sent them, without running the body: an actor's or a
 /// supervisor's start, and a test run (`beamtalk_class_dispatch`'s
 /// `class_object_send/4` and the `test_run` and `named_spawn` verdicts of its
-/// owner memo). A direct call would run the body, so a class method inherited
-/// from one of them keeps the dynamic send
-/// ([`ClassHierarchy::inherited_direct_call_definer`]).
+/// owner memo). A class method inherited from one of them keeps the dynamic
+/// send ([`ClassHierarchy::inherited_direct_call_definer`]): the run-time guard
+/// declines a direct call of such a selector on every send
+/// (`beamtalk_class_dispatch:in_caller_owner/2`), so it would only cost time.
 const RUNTIME_ANSWERED_CLASSES: &[&str] = &["Actor", "Supervisor", "DynamicSupervisor", "TestCase"];
 
 /// Static class hierarchy built during semantic analysis.
@@ -510,8 +511,9 @@ impl ClassHierarchy {
     /// (`actor-state-abroad`, `class-method-process-resource`) and the
     /// local-threading escape analysis read this (for a class *reference*
     /// receiver, through [`Self::class_reference_send_runs_in_caller`], which
-    /// adds shadowing); codegen reads [`Self::is_direct_call_eligible`], which
-    /// adds only the own-method condition. Like every compile-time verdict it
+    /// adds shadowing); codegen reads [`Self::is_direct_call_eligible`] and
+    /// [`Self::inherited_direct_call_definer`], which add who defines the
+    /// method. Like every compile-time verdict it
     /// describes the classes as compiled: an ADR 0084 runtime fun installed
     /// later replaces the compiled method at run time, which the guard of
     /// every static direct call re-checks (it turns the static call off). The
