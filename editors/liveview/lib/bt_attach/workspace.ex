@@ -1934,8 +1934,9 @@ defmodule BtAttach.Workspace do
 
     * success → `{:ok, path}` — the path the new class is bound to (the created
       class objects are not surfaced; the path is the actionable identity); or
-      `{:ok, path, warnings}` when the class is live but its ChangeLog entry could
-      not be recorded, so `flush` will not write the file
+      `{:ok, path, warnings}` when the class is live and the compiler warns about
+      it, or its ChangeLog entry could not be recorded, so `flush` will not write
+      the file
     * error   → `{:error, reason_term}` — a structured `#beamtalk_error{}` for a
       bad path / name clash / compile failure, or `{:unreachable, _}` if the
       workspace is gone

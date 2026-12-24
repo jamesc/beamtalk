@@ -17,6 +17,7 @@ defmodule BtAttachWeb.Live.Next.Changes do
   alias BtAttachWeb.Live.Next.SourceLines
   alias BtAttachWeb.Live.RequestContext
   alias BtAttachWeb.Live.UnifiedDiff
+  alias BtAttachWeb.Live.Warnings
 
   @objects_keep "Objects keep what is in them."
 
@@ -337,7 +338,7 @@ defmodule BtAttachWeb.Live.Next.Changes do
 
     # A class that moved and could not be loaded as its file now says.
     warnings = List.wrap(summary["warnings"] || summary[:warnings])
-    Enum.join([written | Enum.map(warnings, &"Warning: #{&1}")], " ")
+    Warnings.below(written, warnings)
   end
 
   def count(1, word), do: "1 #{word}"
