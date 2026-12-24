@@ -1178,9 +1178,7 @@ impl ClassHierarchy {
     /// Missing metadata for a known field (an older cross-file
     /// `__beamtalk_meta/0` predating `state_has_default`) degrades to `true`
     /// — conservative, so stale metadata never produces a false
-    /// definite-assignment diagnostic — mirroring
-    /// `beamtalk-codegen`'s `inherited_typed_no_default_fields` cross-file
-    /// arm (ADR 0124 §6, §7). An unknown class/field also degrades to `true`
+    /// definite-assignment diagnostic (ADR 0124 §6, §7). An unknown class/field also degrades to `true`
     /// for the same reason.
     #[must_use]
     pub fn state_field_has_default(&self, class_name: &str, field_name: &str) -> bool {
@@ -1224,9 +1222,7 @@ impl ClassHierarchy {
     /// Composed "`initialize` definitely assigns" summary for a class,
     /// flattened parent-first over the ADR 0078 chain (ADR 0124 A2a) —
     /// unions each chain link's own [`ClassInfo::initialize_assigns`], the
-    /// same walk [`Self::superclass_chain`]-based accessors already use and
-    /// the same composition `inherited_typed_no_default_fields`
-    /// (`beamtalk-codegen`) already performs for `state_has_default`.
+    /// same walk [`Self::superclass_chain`]-based accessors already use.
     ///
     /// Union, not intersection: each class's own summary only covers what
     /// *its own* `initialize` assigns, but ADR 0078 auto-chains every

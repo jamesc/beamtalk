@@ -1,11 +1,9 @@
 // Copyright 2026 James Casey
 // SPDX-License-Identifier: Apache-2.0
 
-//! Actor `gen_server` callbacks: `init/1` and its post-initialize checks (split from `callbacks`, BT-5041).
+//! Actor `gen_server` callbacks: `init/1` (split from `callbacks`, BT-5041).
 //!
 //! **DDD Context:** Compilation — Code Generation
-
-use crate::core_erlang::errors::{BeamtalkErrorChain, ErrorBinding};
 
 use crate::core_erlang::sentinel_tags;
 use crate::core_erlang::{CoreErlangGenerator, Result};
@@ -15,10 +13,12 @@ use beamtalk_cerl_doc::{Document, INDENT, leaf, line, nest};
 use beamtalk_core::ast::{ClassDefinition, Expression, Module, SlotKind};
 
 use super::{
-    CommittedStateKeys, INTERNAL_STATE_KEYS, InheritedTypedField, InternalStateKey, LogAndStop,
-    arm, arm_inline, bind, case_block, clean_state_let, log_and_stop_arm, noreply,
+    CommittedStateKeys, INTERNAL_STATE_KEYS, InternalStateKey, arm, arm_inline, bind, case_block,
     skip_initialize_case,
 };
+
+/// The variable of `init/1` that holds `beamtalk_actor_chain:enter/1`'s answer.
+const CHAIN_VAR: &str = "_ChainFacts";
 
 impl CoreErlangGenerator {
     /// Generates the `init/1` callback for `gen_server`.
@@ -83,27 +83,6 @@ impl CoreErlangGenerator {
         // When true, we'll call the parent's init to inherit state fields
         let has_parent_init = current_class.is_some_and(Self::has_parent_actor_module);
 
-        // Fields that `handle_continue/2` checks after the `initialize` chain:
-        // they need that step even when no class defines `initialize`.
-        let has_field_check = current_class.is_some_and(|c| {
-            !self
-                .inherited_typed_no_default_fields(module, &c.name.name)
-                .is_empty()
-        });
-
-        // BT-3596: trap exits only for classes whose effective `terminate:`
-        // is overridden somewhere in the hierarchy — see
-        // `class_or_ancestor_overrides_terminate` doc comment. Actors that
-        // never override `terminate:` keep today's plain-link semantics and
-        // this leaves their `init/1` byte-identical.
-        // BT-4052: a Server that overrides `onLinkedExit:reason:` also traps
-        // (the hook alone suffices — no dummy `terminate:` needed).
-        let traps_exit = current_class.is_some_and(|c| {
-            self.class_or_ancestor_overrides_terminate(module, &c.name.name)
-                || (self.is_server_subclass
-                    && self.class_or_ancestor_defines_linked_exit_hook(module, &c.name.name))
-        });
-
         let module_name = self.module_name.clone();
 
         // ADR 0123 §1: `'__shape_version__'` is the leaf class's own
@@ -119,7 +98,7 @@ impl CoreErlangGenerator {
         // report class names via lookup_class/1.
         let class_name = current_class.map_or_else(|| module_name.clone(), |c| c.name.name.clone());
 
-        let init_return = Self::init_return_doc(&class_name, has_field_check);
+        let init_return = Self::init_return_doc(&class_name);
 
         if has_parent_init {
             // Call parent's init to get inherited state, then merge with our state
@@ -146,7 +125,6 @@ impl CoreErlangGenerator {
                     // the leaf class's marker.
                     Self::beamtalk_actor_marker_doc(
                         &class_name,
-                        traps_exit,
                         docvec![
                             "%% Call parent init to get inherited state fields",
                             line(),
@@ -268,7 +246,6 @@ impl CoreErlangGenerator {
                     // the leaf class's marker.
                     Self::beamtalk_actor_marker_doc(
                         &class_name,
-                        traps_exit,
                         docvec![
                             initial_prelude,
                             // The `in let` chain keeps `in` at the start of each
@@ -428,68 +405,25 @@ impl CoreErlangGenerator {
     /// the subclass's marker — the leaf class name is what downstream lookups
     /// need.
     ///
-    /// BT-4937: the same branch also writes `'$beamtalk_actor_started_at'`
-    /// (`erlang:system_time(microsecond)`), the start time actor listings
-    /// show; `resolve_global_conflict/3` checks only that it is there
-    /// (BT-5729). It is the writer for compiled actors.
-    ///
-    /// BT-3596: when `traps_exit` is true (this class or an ancestor
-    /// overrides `terminate:`, see `class_or_ancestor_overrides_terminate`),
-    /// also sets `trap_exit` on this actor's own `gen_server` process — in the
-    /// same `__skip_initialize__`-guarded, non-helper branch, so it fires
-    /// exactly once per spawned process and not on every parent-helper
-    /// recursion. Without this, a supervisor's `exit(Pid, shutdown)` (used by
-    /// both `terminate_child/2` and `rest_for_one`/`one_for_all` cascades)
-    /// kills the process immediately and `terminate/2` never runs. When
-    /// `traps_exit` is false, this is byte-identical to the pre-BT-3596
-    /// output — actors that never override `terminate:` keep today's plain
-    /// link semantics.
-    fn beamtalk_actor_marker_doc(
-        class_name: &str,
-        traps_exit: bool,
-        body: Document<'static>,
-    ) -> Document<'static> {
-        let put_marker = form::call(
-            "erlang",
-            "put",
-            [
-                leaf::atom("$beamtalk_actor"),
-                leaf::atom(class_name.to_owned()),
-            ],
-        );
-        // BT-4937 / ADR 0126 §4: the start-time marker
-        // `beamtalk_actor_registry:resolve_global_conflict/3` reads (via
-        // `actor_started_at/1`, possibly from another node) for its presence
-        // only: wall clocks are never compared across hosts (BT-5729).
-        // Written once per spawned process, in the same
-        // `__skip_initialize__`-guarded branch as the class marker.
-        let put_started_at = form::call(
-            "erlang",
-            "put",
-            [
-                leaf::atom("$beamtalk_actor_started_at"),
-                form::call("erlang", "system_time", [leaf::atom("microsecond")]),
-            ],
-        );
-        let put_markers = bind(leaf::var("_ClassMarker"), put_marker, put_started_at);
-        let false_arm_body = if traps_exit {
-            bind(
-                leaf::var("_TrapExit"),
-                form::call(
-                    "erlang",
-                    "process_flag",
-                    [leaf::atom("trap_exit"), leaf::atom("true")],
-                ),
-                put_markers,
-            )
-        } else {
-            put_markers
-        };
+    /// `beamtalk_actor_chain:enter/1` writes the marker and the start time, and
+    /// lets the process trap exits when its superclass chain has a `terminate:`
+    /// or `onLinkedExit:reason:` to run (BT-3596, BT-4052). It answers what else
+    /// the chain decides, for the end of `init/1` ([`Self::init_return_doc`]).
+    /// The class table is asked at each start; nothing about the classes above
+    /// this one is written into the code (BT-7119).
+    fn beamtalk_actor_marker_doc(class_name: &str, body: Document<'static>) -> Document<'static> {
         bind(
-            leaf::var("_Marker"),
+            leaf::var(CHAIN_VAR),
             skip_initialize_case(
                 arm_inline([leaf::atom("true")], leaf::atom("skipped")),
-                arm([leaf::atom("false")], false_arm_body),
+                arm(
+                    [leaf::atom("false")],
+                    form::call(
+                        "beamtalk_actor_chain",
+                        "enter",
+                        [leaf::atom(class_name.to_owned())],
+                    ),
+                ),
             ),
             body,
         )
@@ -525,11 +459,10 @@ impl CoreErlangGenerator {
     ///
     /// Called as the state helper of a subclass (`__skip_initialize__`), it
     /// answers the state alone. As the actor's own `init/1` it answers
-    /// `beamtalk_actor_initialize:init_result/3`, which announces the start and,
+    /// `beamtalk_actor_chain:init_result/3`, which announces the start and,
     /// when there is an `initialize` to run or a field to check, defers to
-    /// `handle_continue/2`. Which classes define `initialize` is read there at
-    /// each start, never fixed here (BT-7119).
-    fn init_return_doc(class_name: &str, has_field_check: bool) -> Document<'static> {
+    /// `handle_continue/2`.
+    fn init_return_doc(class_name: &str) -> Document<'static> {
         docvec![
             "in ",
             skip_initialize_case(
@@ -552,266 +485,16 @@ impl CoreErlangGenerator {
                 arm(
                     [leaf::atom("false")],
                     form::call(
-                        "beamtalk_actor_initialize",
+                        "beamtalk_actor_chain",
                         "init_result",
                         [
                             leaf::atom(class_name.to_owned()),
                             leaf::var("FinalState"),
-                            leaf::atom(if has_field_check { "true" } else { "false" }),
+                            leaf::var(CHAIN_VAR),
                         ],
                     ),
                 ),
             ),
         ]
-    }
-
-    /// Generates the success body for `handle_continue` after
-    /// the auto-chained initialize sequence.
-    ///
-    /// Collects typed-no-default state fields from the full inheritance chain
-    /// (ADR 0078). For each such field that is still `nil` after the chain
-    /// completes, raises `UninitializedStateError` with the owning class name,
-    /// field name, and expected type. If no such fields exist, returns a plain
-    /// `{'noreply', InitNewState}`.
-    #[allow(clippy::too_many_lines)]
-    pub(super) fn generate_post_initialize_check(
-        &self,
-        current_class: Option<&ClassDefinition>,
-        module: &Module,
-        state_keys: Option<&CommittedStateKeys>,
-        // Reserved for future log-metadata enrichment that names the leaf
-        // spawning class in addition to the field's owning class.
-        _leaf_class_name: &ecow::EcoString,
-    ) -> Document<'static> {
-        // Collect typed-no-default fields from the full inheritance
-        // chain (leaf + ancestors), not just the current class.
-        //
-        // Ancestors defined outside this module fall back to
-        // `ClassInfo` metadata so cross-file typed-no-default fields are
-        // validated too.
-        let typed_no_default: Vec<InheritedTypedField> = current_class
-            .map(|c| self.inherited_typed_no_default_fields(module, &c.name.name))
-            .unwrap_or_default();
-
-        if typed_no_default.is_empty() {
-            // strip codegen-internal `__local__` threading temps from the
-            // post-initialize committed state, the same outermost-boundary clean-up
-            // handle_call/handle_cast apply — an `initialize` that threads an outer
-            // local must not persist the temporary into the actor's first state.
-            return clean_state_let(
-                "InitCleanState",
-                "InitNewState",
-                state_keys,
-                noreply(leaf::var("InitCleanState")),
-            );
-        }
-
-        // Build nested checks: each field gets a case that either stops or continues.
-        // We build from the inside out — the innermost is the cleaned {'noreply', …}
-        // (__local__ threading temps stripped from the committed state).
-        let mut body: Document<'static> = noreply(leaf::var("InitCleanState"));
-
-        for (i, field) in typed_no_default.iter().enumerate().rev() {
-            let field_name = field.field_name.clone();
-            let type_name = field.type_name.clone();
-            // Use the owning class name (which may be an ancestor)
-            // in the diagnostic, while keeping the leaf class in logger metadata
-            // so operators see which actor failed to start.
-            let owning_class = field.owning_class.as_str();
-            let idx = i.to_string();
-            let check_var = format!("_ChkVal{idx}");
-            let err_var0 = format!("_UErr{idx}a");
-            let err_var1 = format!("_UErr{idx}b");
-            let err_msg_var = format!("_UErrMsg{idx}");
-            let class_name_var = format!("_UErrClass{idx}");
-            let hint_msg = format!(
-                "{owning_class} field '{field_name}' (:: {type_name}) was not initialized",
-            );
-
-            body = bind(
-                leaf::var(check_var.clone()),
-                form::call(
-                    "maps",
-                    "get",
-                    [leaf::atom(field_name), leaf::var("InitNewState")],
-                ),
-                case_block(
-                    leaf::var(check_var),
-                    [
-                        arm(
-                            [leaf::atom("nil")],
-                            docvec![
-                                BeamtalkErrorChain::new(
-                                    "uninitialized_state_error",
-                                    leaf::atom(owning_class.to_string())
-                                )
-                                .hint(leaf::binary_lit(&hint_msg))
-                                .build(
-                                    vec![
-                                        ErrorBinding::plain(err_var0),
-                                        ErrorBinding::plain(err_var1.clone()),
-                                    ],
-                                    line(),
-                                ),
-                                // terminating path — the state flows to
-                                // terminate/2, not persistence, so no clean-up contract
-                                // applies; use the cleaned binding for consistency with
-                                // the success arm.
-                                log_and_stop_arm(LogAndStop {
-                                    msg_var: err_msg_var,
-                                    class_name_var,
-                                    module_name: &self.module_name,
-                                    format_safe_args: leaf::var(err_var1.clone()),
-                                    reason: leaf::var(err_var1.clone()),
-                                    // The exception object: Beamtalk code reads this
-                                    // reason in `onExit:` and `#DOWN`.
-                                    stop_reason: form::call(
-                                        "beamtalk_exception_handler",
-                                        "wrap",
-                                        [leaf::var(err_var1)],
-                                    ),
-                                    stop_state: Document::Str("InitCleanState"),
-                                }),
-                            ],
-                        ),
-                        arm([leaf::var("_")], body),
-                    ],
-                ),
-            );
-        }
-
-        // clean the committed state once before the field checks; the
-        // checks read user fields (never `__local__`) so they are unaffected.
-        clean_state_let(
-            "InitCleanState",
-            "InitNewState",
-            state_keys,
-            docvec![
-                "%% BT-1949/BT-1951: Verify typed-no-default fields (including inherited) were initialized",
-                line(),
-                body,
-            ],
-        )
-    }
-
-    /// BT-3596: Returns true when `leaf_class`, or an ancestor other than
-    /// `Actor`/`Object`/`ProtoObject`, defines its own `terminate:` method —
-    /// i.e. overrides `Actor`'s no-op default `terminate:`.
-    ///
-    /// Drives the `trap_exit` gating in `generate_init_function`: an actor
-    /// whose effective `terminate:` is never overridden keeps today's plain
-    /// link semantics (killed immediately by a linked exit, `terminate/2`
-    /// never runs), while one that does override it traps exits so OTP
-    /// delivers a supervisor's `exit(Pid, shutdown)` — used by both
-    /// `terminate_child/2` and `rest_for_one`/`one_for_all` cascades — as a
-    /// message instead of killing the process outright, letting the normal
-    /// parent-EXIT path in the generated `gen_server` loop call
-    /// `terminate/2` before exiting.
-    ///
-    /// When the
-    /// compile-time `ClassHierarchy` snapshot is unavailable, falls back to
-    /// the leaf class's own AST methods so single-class compilation (e.g.
-    /// the REPL, or a generator built without `generate_module_with_warnings`)
-    /// still detects an override — it just can't see ancestors defined in
-    /// other files.
-    pub(in crate::core_erlang) fn class_or_ancestor_overrides_terminate(
-        &self,
-        module: &Module,
-        leaf_class: &str,
-    ) -> bool {
-        self.class_or_ancestor_defines_method(
-            module,
-            leaf_class,
-            "terminate:",
-            &["Actor", "Object", "ProtoObject"],
-        )
-    }
-
-    /// BT-4052: Returns true when `leaf_class`, or an ancestor other than
-    /// `Server`/`Actor`/`Object`/`ProtoObject`, defines its own
-    /// `onLinkedExit:reason:` method — i.e. overrides `Server`'s no-op default.
-    ///
-    /// Drives both the `trap_exit` gating in `generate_init_function` (for
-    /// Server subclasses) and the baked flag passed to
-    /// `beamtalk_actor:handle_linked_exit/3` in `generate_handle_info`. Same
-    /// AST-only no-hierarchy fallback as `class_or_ancestor_overrides_terminate`.
-    pub(in crate::core_erlang) fn class_or_ancestor_defines_linked_exit_hook(
-        &self,
-        module: &Module,
-        leaf_class: &str,
-    ) -> bool {
-        self.class_or_ancestor_defines_method(
-            module,
-            leaf_class,
-            "onLinkedExit:reason:",
-            &["Server", "Actor", "Object", "ProtoObject"],
-        )
-    }
-
-    /// Shared walk for the override predicates above: does `leaf_class` or an
-    /// ancestor not in `excluded_defaults` define `selector`?
-    fn class_or_ancestor_defines_method(
-        &self,
-        module: &Module,
-        leaf_class: &str,
-        selector: &str,
-        excluded_defaults: &[&str],
-    ) -> bool {
-        let Some(hierarchy) = self.class_hierarchy.as_ref() else {
-            return module
-                .classes
-                .iter()
-                .find(|c| c.name.name == leaf_class)
-                .is_some_and(|c| c.methods.iter().any(|m| m.selector.name() == selector));
-        };
-
-        let mut ordered: Vec<ecow::EcoString> = hierarchy
-            .superclass_chain(leaf_class)
-            .into_iter()
-            .rev()
-            .collect();
-        ordered.push(ecow::EcoString::from(leaf_class));
-
-        ordered.iter().any(|name| {
-            if excluded_defaults.contains(&name.as_str()) {
-                return false;
-            }
-            hierarchy
-                .get_class(name.as_str())
-                .is_some_and(|info| info.methods.iter().any(|m| m.selector == selector))
-        })
-    }
-
-    /// ADR 0078: Collect typed-no-default state fields across the
-    /// inheritance chain for post-initialize validation.
-    ///
-    /// Returns fields in parent-first order (ancestors first, then the leaf's
-    /// own fields), annotated with the owning class name so diagnostics can
-    /// point at the class that declared the field.
-    ///
-    /// When an ancestor's AST is not present in the current `Module`
-    /// (cross-file parent), the function falls back to `ClassInfo` metadata
-    /// loaded from that ancestor's `__beamtalk_meta/0` (see `state_types` /
-    /// `state_has_default`). This closes the cross-file inherited-field
-    /// validation gap.
-    pub(in crate::core_erlang) fn inherited_typed_no_default_fields(
-        &self,
-        module: &Module,
-        leaf_class: &str,
-    ) -> Vec<InheritedTypedField> {
-        beamtalk_core::semantic_analysis::typed_no_default_fields(
-            module,
-            self.class_hierarchy.as_ref(),
-            leaf_class,
-            &self.alias_registry,
-            &mut Vec::new(),
-        )
-        .into_iter()
-        .map(|f| InheritedTypedField {
-            owning_class: f.owning_class,
-            field_name: f.field_name,
-            type_name: f.type_name,
-        })
-        .collect()
     }
 }

@@ -118,7 +118,7 @@ fn test_handle_continue_runs_queued_continuation_like_a_cast() {
 }
 
 /// BT-3992: startup ends when `initialize` returns. `init/1` ends in
-/// `beamtalk_actor_initialize:init_result/3`, which takes the starter's ack
+/// `beamtalk_actor_chain:init_result/3`, which takes the starter's ack
 /// target, and `handle_continue/2` passes its final result — after the pending
 /// actions were applied, so a `self stopWith:` in `initialize` still fails the
 /// start — through `ack_initialized/2`.

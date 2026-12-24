@@ -12,16 +12,16 @@ use beamtalk_cerl_doc::form::{self, Layout};
 use beamtalk_cerl_doc::{Document, INDENT, leaf, line, nest};
 use beamtalk_core::ast::Module;
 
-use super::{arm, arm_inline, bind, case_block, noreply};
+use super::{arm, arm_inline, bind, case_block, clean_state_let, noreply};
 
 impl CoreErlangGenerator {
     /// Generates the `handle_continue/2` callback.
     ///
     /// ADR 0078: the `initialize` step runs the `initialize` of every class in
-    /// the hierarchy, parent-first, through `beamtalk_actor_initialize:run/2`,
-    /// which reads the chain from the class table (BT-7119). Afterwards the
-    /// post-initialize check validates that every typed-no-default field (from
-    /// any class in the chain) was set.
+    /// the hierarchy, parent-first, through `beamtalk_actor_chain:run_initialize/2`,
+    /// which reads the chain from the class table (BT-7119). It also
+    /// checks that every typed field without a default (from any class in the
+    /// chain) was set.
     ///
     /// This runs after `init/1` returns, so the `gen_server` message loop is
     /// active and self-sends do not deadlock. OTP guarantees no other messages
@@ -33,9 +33,9 @@ impl CoreErlangGenerator {
     /// 'handle_continue'/2 = fun (Continue, State) ->
     ///     case Continue of
     ///         <'initialize'> when 'true' ->
-    ///             case call 'beamtalk_actor_initialize':'run'('Counter', State) of
+    ///             case call 'beamtalk_actor_chain':'run_initialize'('Counter', State) of
     ///                 <{'ok', InitNewState}> when 'true' ->
-    ///                     <post-init check on InitNewState>
+    ///                     <InitNewState without local temporaries>
     ///                 <InitStop> when 'true' -> InitStop
     ///             end
     ///         <{'$bt_continue', [{CastSelector, CastArgs}|ContRest]}> when 'true' -> ...
@@ -48,32 +48,28 @@ impl CoreErlangGenerator {
     ) -> Document<'static> {
         let module_name = self.module_name.clone();
 
-        // Find typed-no-default fields (leaf + ancestors) for
-        // post-initialize validation.
-        let current_class = self.current_class(module);
-        let leaf_class_name =
-            current_class.map_or_else(|| module_name.clone(), |c| c.name.name.clone());
         let state_keys_owned = self.committed_state_keys(module);
         let state_keys = state_keys_owned.as_ref();
-        let success_body = self.generate_post_initialize_check(
-            current_class,
-            module,
-            state_keys,
-            &leaf_class_name,
-        );
 
         // The chain is read from the class table at each start (BT-7119), so a
         // class above this one can gain or lose its `initialize` in a reload.
         let inner = case_block(
             form::call(
-                "beamtalk_actor_initialize",
-                "run",
+                "beamtalk_actor_chain",
+                "run_initialize",
                 [leaf::atom(self.class_name()), leaf::var("State")],
             ),
             [
                 arm(
                     [form::tuple([leaf::atom("ok"), leaf::var("InitNewState")])],
-                    success_body,
+                    // An `initialize` that threads an outer local must not leave
+                    // its `__local__` temporary in the actor's first state.
+                    clean_state_let(
+                        "InitCleanState",
+                        "InitNewState",
+                        state_keys,
+                        noreply(leaf::var("InitCleanState")),
+                    ),
                 ),
                 // `{'stop', Reason, State}`, already logged.
                 arm_inline([leaf::var("InitStop")], leaf::var("InitStop")),

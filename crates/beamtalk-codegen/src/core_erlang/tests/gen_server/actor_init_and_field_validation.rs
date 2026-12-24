@@ -11,7 +11,7 @@ use super::*;
 
 /// `init/1` never calls `initialize` inline. As a subclass's state helper
 /// (`__skip_initialize__`) it answers the state alone, else
-/// `beamtalk_actor_initialize:init_result/3`, which defers the chain to
+/// `beamtalk_actor_chain:init_result/3`, which defers the chain to
 /// `handle_continue/2`, so that a send to `self` in `initialize` cannot deadlock.
 #[test]
 fn test_actor_init_defers_initialize_to_the_runtime() {
@@ -31,7 +31,7 @@ fn test_actor_init_defers_initialize_to_the_runtime() {
         &[
             "'__skip_initialize__', FinalState",
             "{'ok', CleanState}",
-            "call 'beamtalk_actor_initialize':'init_result'('Counter', FinalState, 'false')",
+            "call 'beamtalk_actor_chain':'init_result'('Counter', FinalState, _ChainFacts)",
         ],
     );
     assert_has(
@@ -40,25 +40,63 @@ fn test_actor_init_defers_initialize_to_the_runtime() {
         &[
             "'handle_continue'/2 = fun (Continue, State) ->",
             "<'initialize'> when 'true' ->",
-            "call 'beamtalk_actor_initialize':'run'('Counter', State)",
+            "call 'beamtalk_actor_chain':'run_initialize'('Counter', State)",
             "{'noreply', InitCleanState}",
         ],
     );
 }
 
-/// BT-7119: which classes define `initialize` is read when the actor starts. So the
-/// generated callbacks are the same with and without one.
+/// BT-7119: what the superclass chain decides about a start is read when the actor
+/// starts. So the generated callbacks are the same whatever `initialize`,
+/// `terminate:`, `onLinkedExit:reason:` and fields without a default there are.
 #[test]
-fn test_initialize_chain_is_not_fixed_in_the_generated_code() {
-    let callbacks = |src: &str| {
-        let code = codegen_named(src, "leaf");
-        ["'init'/1 = fun", "'handle_continue'/2 = fun"]
-            .map(|start| extract_core_fn(&code, start).expect(start).to_string())
+fn test_actor_chain_is_not_fixed_in_the_generated_code() {
+    use beamtalk_core::semantic_analysis::class_hierarchy::{ClassInfo, DeclaredType};
+    let callbacks = |src: &str, mid: ClassInfo| {
+        let tokens = beamtalk_core::source_analysis::lex_with_eof(src);
+        let (module, _) = beamtalk_core::source_analysis::parse(tokens);
+        let code = generate_module(
+            &module,
+            CodegenOptions::new("leaf").with_class_hierarchy(vec![mid]),
+        )
+        .expect("codegen should succeed");
+        [
+            "'init'/1 = fun",
+            "'handle_continue'/2 = fun",
+            "'handle_info'/2 = fun",
+        ]
+        .map(|start| {
+            let body = extract_core_fn(&code, start).expect(start);
+            // The committed-state guard (BT-4113) names the fields, and is checked
+            // at run time.
+            body.lines()
+                .filter(|l| !l.contains("'__class_mod__' := _Key0"))
+                .collect::<Vec<_>>()
+                .join("\n")
+        })
     };
+    let plain = ClassInfo {
+        state: vec!["need".into()],
+        ..ClassInfo::test("Mid", Some("Server"))
+    };
+    let mut with_field = plain.clone();
+    with_field
+        .state_types
+        .insert("need".into(), DeclaredType::parse("Integer"));
+    with_field.state_has_default.insert("need".into(), false);
+    let expected = callbacks("Mid subclass: Leaf\n  other => nil\n", plain.clone());
     assert_eq!(
-        callbacks("Mid subclass: Leaf\n  initialize => nil\n"),
-        callbacks("Mid subclass: Leaf\n  other => nil\n")
+        callbacks("Mid subclass: Leaf\n  other => nil\n", with_field),
+        expected
     );
+    for method in [
+        "initialize => nil",
+        "terminate: _reason => nil",
+        "onLinkedExit: _pid reason: _reason => nil",
+    ] {
+        let src = format!("Mid subclass: Leaf\n  {method}\n");
+        assert_eq!(callbacks(&src, plain.clone()), expected, "{method}");
+    }
 }
 
 /// When a class inherits from a user-defined Actor (not directly
@@ -186,23 +224,7 @@ fn test_init_actor_with_declared_shape_version_writes_real_value() {
     );
 }
 
-// ── Type-annotation codegen coverage ─────────────────────────────────────────
-//
-// Target: gen_server/callbacks.rs — the shared
-// `beamtalk_core::semantic_analysis::requires_definite_assignment`'s Union
-// nilability (ADR 0124 §7 A1), type_annotation_display
-// Singleton/Generic/SelfType/SelfClass/ClassOf variants,
-// and the inherited_typed_no_default_fields fallback when class_hierarchy is None.
-// (Function names rather than line numbers so these references don't drift as
-// callbacks.rs evolves.)
-//
-// Strategy:
-// - Tests 1-6: generate_module with actor having one typed-no-default field per
-//   TypeAnnotation variant; coverage comes from the hierarchy path in
-//   inherited_typed_no_default_fields that calls
-//   requires_definite_assignment and type_annotation_display.
-// - Tests 7-15: direct CoreErlangGenerator unit tests (class_hierarchy = None)
-//   to exercise the no-hierarchy fallback path.
+// ── Fields that need a value ─────────────────────────────────────────────────
 
 /// Shared helper: a single-class Actor Module with one typed-no-default state field.
 fn make_actor_typed_no_default(field_name: &str, ty: TypeAnnotation) -> Module {
@@ -224,317 +246,80 @@ fn make_actor_typed_no_default(field_name: &str, ty: TypeAnnotation) -> Module {
     }
 }
 
-#[test]
-fn test_actor_typed_union_nil_field_is_nilable() {
-    // requires_definite_assignment Union branch: Union([Integer, Nil]) is nilable.
-    // The field is excluded from typed-no-default so init/1 announces no field check.
-    let s = Span::new(0, 0);
-    let union_nil = TypeAnnotation::union(
-        vec![
-            TypeAnnotation::simple("Integer", s),
-            TypeAnnotation::simple("Nil", s),
-        ],
-        s,
-    );
-    let module = make_actor_typed_no_default("optValue", union_nil);
-    let result = generate_module(&module, CodegenOptions::new("bt@test_actor"));
-    assert!(result.is_ok(), "Codegen should succeed: {result:?}");
-    let code = result.unwrap();
-    assert_has(
-        "Nil-union field is nilable so there is no field to check after initialize",
-        &code,
-        &["'init_result'('TestActor', FinalState, 'false')"],
-    );
-    // Positive guard (symmetric with test 2): a nilable field must NOT emit the
-    // typed-no-default validation. Without this, the negative assertion above
-    // would pass trivially if init generation broke for any unrelated reason.
-    assert_lacks(
-        "Nilable Union field should not trigger typed-no-default validation",
-        &code,
-        &["'uninitialized_state_error'"],
-    );
-    assert_has(
-        "init/1 callback should still be generated for the actor",
-        &code,
-        &["'init'"],
-    );
+/// The `init_required_fields` entry of the metadata of an actor with one field
+/// `slot` of type `ty` without a default: what `beamtalk_actor_chain` checks after
+/// `initialize`, with the type as the error shows it.
+fn init_required_fields(ty: TypeAnnotation) -> Option<String> {
+    let module = make_actor_typed_no_default("slot", ty);
+    let code = generate_module(&module, CodegenOptions::new("bt@test_actor"))
+        .expect("codegen should succeed");
+    code.lines()
+        .find_map(|l| l.trim().strip_prefix("'init_required_fields' => "))
+        .map(|l| l.trim_end_matches(',').to_string())
 }
 
 #[test]
-fn test_actor_typed_union_non_nil_field_triggers_validation() {
-    // requires_definite_assignment Union branch: Union([Integer, String]) is not nilable → included.
-    // type_annotation_display Union branch also exercised.
+fn test_meta_lists_the_fields_an_actor_start_checks() {
     let s = Span::new(0, 0);
-    let union_no_nil = TypeAnnotation::union(
-        vec![
-            TypeAnnotation::simple("Integer", s),
-            TypeAnnotation::simple("String", s),
-        ],
-        s,
-    );
-    let module = make_actor_typed_no_default("combo", union_no_nil);
-    let result = generate_module(&module, CodegenOptions::new("bt@test_actor"));
-    assert!(result.is_ok(), "Codegen should succeed: {result:?}");
-    let code = result.unwrap();
-    assert_has(
-        "Non-nil Union field should trigger typed-no-default validation",
-        &code,
-        &["'uninitialized_state_error'"],
-    );
-    // the typed-no-default field-check path must also strip __local__
-    // threading temps from the committed post-initialize state — the `let
-    // InitCleanState = …` binding is emitted before the nested field-check case,
-    // and the success arm replies with it.
-    assert!(
-        code.contains("let InitCleanState = ")
-            && code.contains("call 'beamtalk_actor':'strip_local_temps'(InitNewState)"),
-        "typed-no-default post-init path must strip __local__ temps. Got:\n{code}"
-    );
-    assert_has(
-        "typed-no-default post-init success arm must reply with the cleaned state",
-        &code,
-        &["{'noreply', InitCleanState}"],
-    );
+    let simple = |name: &'static str| TypeAnnotation::simple(name, s);
+    let cases = [
+        (simple("Integer"), "Integer"),
+        (
+            TypeAnnotation::Singleton {
+                name: "ok".into(),
+                span: s,
+            },
+            "#ok",
+        ),
+        (TypeAnnotation::SelfType { span: s }, "Self"),
+        (TypeAnnotation::SelfClass { span: s }, "Self class"),
+        (
+            TypeAnnotation::generic(Identifier::new("Collection", s), vec![simple("Integer")], s),
+            "Collection(Integer)",
+        ),
+        (
+            TypeAnnotation::ClassOf {
+                class_name: Identifier::new("Actor", s),
+                span: s,
+            },
+            "Actor class",
+        ),
+        (
+            TypeAnnotation::union(vec![simple("Integer"), simple("False")], s),
+            "Integer | False",
+        ),
+    ];
+    for (ty, text) in cases {
+        let expected = docvec!["[{'slot', ", leaf::binary_lit(text), "}]"].to_pretty_string();
+        assert_eq!(init_required_fields(ty), Some(expected), "{text}");
+    }
 }
 
+/// A field whose type admits `nil` (ADR 0124 §7) needs no value.
 #[test]
-fn test_actor_typed_singleton_field_triggers_validation() {
-    // type_annotation_display Singleton branch.
+fn test_meta_leaves_out_fields_that_admit_nil() {
     let s = Span::new(0, 0);
-    let singleton = TypeAnnotation::Singleton {
-        name: "ok".into(),
-        span: s,
-    };
-    let module = make_actor_typed_no_default("status", singleton);
-    let result = generate_module(&module, CodegenOptions::new("bt@test_actor"));
-    assert!(result.is_ok(), "Codegen should succeed: {result:?}");
-    let code = result.unwrap();
-    assert_has(
-        "Singleton-typed field should trigger typed-no-default validation",
-        &code,
-        &["'uninitialized_state_error'"],
-    );
+    let simple = |name: &'static str| TypeAnnotation::simple(name, s);
+    for ty in [
+        simple("Nil"),
+        TypeAnnotation::union(vec![simple("Integer"), simple("Nil")], s),
+        TypeAnnotation::union(vec![simple("String"), simple("UndefinedObject")], s),
+    ] {
+        assert_eq!(init_required_fields(ty.clone()), None, "{ty:?}");
+    }
 }
 
+/// Neither does one with a default, without a type, or declared `late`; and a
+/// `Value`, which has no `initialize`, has another list.
 #[test]
-fn test_actor_typed_generic_field_triggers_validation() {
-    // type_annotation_display Generic branch.
-    let s = Span::new(0, 0);
-    let generic = TypeAnnotation::generic(
-        Identifier::new("Collection", s),
-        vec![TypeAnnotation::simple("Integer", s)],
-        s,
+fn test_meta_leaves_out_fields_that_need_no_value() {
+    let code = codegen_named(
+        "Actor subclass: Plain\n  state: a :: Integer = 0\n  state: b\n  late state: c :: Integer\n",
+        "plain",
     );
-    let module = make_actor_typed_no_default("items", generic);
-    let result = generate_module(&module, CodegenOptions::new("bt@test_actor"));
-    assert!(result.is_ok(), "Codegen should succeed: {result:?}");
-    let code = result.unwrap();
-    assert_has(
-        "Generic-typed field should trigger typed-no-default validation",
-        &code,
-        &["'uninitialized_state_error'"],
-    );
-}
-
-#[test]
-fn test_actor_typed_integer_or_false_field_triggers_validation() {
-    // type_annotation_display Union branch (`Integer | False`).
-    let s = Span::new(0, 0);
-    let false_or = TypeAnnotation::union(
-        vec![
-            TypeAnnotation::simple("Integer", s),
-            TypeAnnotation::simple("False", s),
-        ],
-        s,
-    );
-    let module = make_actor_typed_no_default("result", false_or);
-    let result = generate_module(&module, CodegenOptions::new("bt@test_actor"));
-    assert!(result.is_ok(), "Codegen should succeed: {result:?}");
-    let code = result.unwrap();
-    assert_has(
-        "`Integer | False` field should trigger typed-no-default validation",
-        &code,
-        &["'uninitialized_state_error'"],
-    );
-}
-
-#[test]
-fn test_actor_typed_class_of_field_triggers_validation() {
-    // type_annotation_display ClassOf branch.
-    let s = Span::new(0, 0);
-    let class_of = TypeAnnotation::ClassOf {
-        class_name: Identifier::new("Actor", s),
-        span: s,
-    };
-    let module = make_actor_typed_no_default("actorClass", class_of);
-    let result = generate_module(&module, CodegenOptions::new("bt@test_actor"));
-    assert!(result.is_ok(), "Codegen should succeed: {result:?}");
-    let code = result.unwrap();
-    assert_has(
-        "ClassOf-typed field should trigger typed-no-default validation",
-        &code,
-        &["'uninitialized_state_error'"],
-    );
-}
-
-#[test]
-fn test_inherited_typed_no_default_fallback_union_nil_excluded() {
-    // inherited_typed_no_default_fields fallback: Union([Integer, Nil])
-    // is nilable → field excluded from the typed-no-default list.
-    let s = Span::new(0, 0);
-    let union_nil = TypeAnnotation::union(
-        vec![
-            TypeAnnotation::simple("Integer", s),
-            TypeAnnotation::simple("Nil", s),
-        ],
-        s,
-    );
-    let module = make_actor_typed_no_default("optValue", union_nil);
-    let generator = crate::core_erlang::CoreErlangGenerator::new("bt@test_actor");
-    let fields = generator.inherited_typed_no_default_fields(&module, "TestActor");
-    assert!(
-        fields.is_empty(),
-        "Nil-union field is nilable so it should be excluded from typed-no-default"
-    );
-}
-
-#[test]
-fn test_inherited_typed_no_default_fallback_singleton_type_display() {
-    // inherited_typed_no_default_fields fallback: Singleton type annotation →
-    // type_annotation_display returns "#ok" → field included with the correct
-    // display name.
-    let s = Span::new(0, 0);
-    let singleton = TypeAnnotation::Singleton {
-        name: "ok".into(),
-        span: s,
-    };
-    let module = make_actor_typed_no_default("status", singleton);
-    let generator = crate::core_erlang::CoreErlangGenerator::new("bt@test_actor");
-    let fields = generator.inherited_typed_no_default_fields(&module, "TestActor");
-    assert_eq!(
-        fields.len(),
-        1,
-        "Singleton field should appear in typed-no-default"
-    );
-    assert_eq!(fields[0].field_name, "status");
-    assert_eq!(
-        fields[0].type_name, "#ok",
-        "Singleton display should be '#ok'"
-    );
-}
-
-#[test]
-fn test_inherited_typed_no_default_fallback_self_type_display() {
-    // type_annotation_display SelfType branch.
-    let s = Span::new(0, 0);
-    let self_type = TypeAnnotation::SelfType { span: s };
-    let module = make_actor_typed_no_default("selfRef", self_type);
-    let generator = crate::core_erlang::CoreErlangGenerator::new("bt@test_actor");
-    let fields = generator.inherited_typed_no_default_fields(&module, "TestActor");
-    assert_eq!(
-        fields.len(),
-        1,
-        "SelfType field should appear in typed-no-default"
-    );
-    assert_eq!(
-        fields[0].type_name, "Self",
-        "SelfType display should be 'Self'"
-    );
-}
-
-#[test]
-fn test_inherited_typed_no_default_fallback_self_class_display() {
-    // type_annotation_display SelfClass branch.
-    let s = Span::new(0, 0);
-    let self_class = TypeAnnotation::SelfClass { span: s };
-    let module = make_actor_typed_no_default("classRef", self_class);
-    let generator = crate::core_erlang::CoreErlangGenerator::new("bt@test_actor");
-    let fields = generator.inherited_typed_no_default_fields(&module, "TestActor");
-    assert_eq!(
-        fields.len(),
-        1,
-        "SelfClass field should appear in typed-no-default"
-    );
-    assert_eq!(
-        fields[0].type_name, "Self class",
-        "SelfClass display should be 'Self class'"
-    );
-}
-
-#[test]
-fn test_inherited_typed_no_default_fallback_generic_type_display() {
-    // type_annotation_display Generic branch: directly assert the fallback
-    // display string (the generate_module test only checks it indirectly via
-    // emitted Core Erlang).
-    let s = Span::new(0, 0);
-    let generic = TypeAnnotation::generic(
-        Identifier::new("Collection", s),
-        vec![TypeAnnotation::simple("Integer", s)],
-        s,
-    );
-    let module = make_actor_typed_no_default("items", generic);
-    let generator = crate::core_erlang::CoreErlangGenerator::new("bt@test_actor");
-    let fields = generator.inherited_typed_no_default_fields(&module, "TestActor");
-    assert_eq!(
-        fields.len(),
-        1,
-        "Generic field should appear in typed-no-default"
-    );
-    assert_eq!(
-        fields[0].type_name, "Collection(Integer)",
-        "Generic display should be 'Collection(Integer)'"
-    );
-}
-
-#[test]
-fn test_inherited_typed_no_default_fallback_class_of_type_display() {
-    // type_annotation_display ClassOf branch: directly assert the fallback
-    // display string (the generate_module test only checks it indirectly via
-    // emitted Core Erlang).
-    let s = Span::new(0, 0);
-    let class_of = TypeAnnotation::ClassOf {
-        class_name: Identifier::new("Actor", s),
-        span: s,
-    };
-    let module = make_actor_typed_no_default("actorClass", class_of);
-    let generator = crate::core_erlang::CoreErlangGenerator::new("bt@test_actor");
-    let fields = generator.inherited_typed_no_default_fields(&module, "TestActor");
-    assert_eq!(
-        fields.len(),
-        1,
-        "ClassOf field should appear in typed-no-default"
-    );
-    assert_eq!(
-        fields[0].type_name, "Actor class",
-        "ClassOf display should be 'Actor class'"
-    );
-}
-
-#[test]
-fn test_inherited_typed_no_default_fallback_integer_or_false_type_display() {
-    // type_annotation_display Union branch: directly assert the fallback
-    // display string (the generate_module test only checks it indirectly via
-    // emitted Core Erlang).
-    let s = Span::new(0, 0);
-    let false_or = TypeAnnotation::union(
-        vec![
-            TypeAnnotation::simple("Integer", s),
-            TypeAnnotation::simple("False", s),
-        ],
-        s,
-    );
-    let module = make_actor_typed_no_default("result", false_or);
-    let generator = crate::core_erlang::CoreErlangGenerator::new("bt@test_actor");
-    let fields = generator.inherited_typed_no_default_fields(&module, "TestActor");
-    assert_eq!(
-        fields.len(),
-        1,
-        "`Integer | False` field should appear in typed-no-default"
-    );
-    assert_eq!(
-        fields[0].type_name, "Integer | False",
-        "`Integer | False` display should be 'Integer | False'"
-    );
+    assert_lacks("an actor", &code, &["init_required_fields"]);
+    let code = codegen_named("Value subclass: Point\n  field: x :: Integer\n", "point");
+    assert_lacks("a value", &code, &["init_required_fields"]);
 }
 
 #[test]
@@ -641,7 +426,7 @@ fn test_actor_with_parent_init_and_initialize_defers_to_handle_continue() {
     assert_has(
         "init/1 must defer initialize to the runtime",
         &code,
-        &["'init_result'('LoggingInitCounter', FinalState, 'false')"],
+        &["'init_result'('LoggingInitCounter', FinalState, _ChainFacts)"],
     );
 
     // handle_continue must exist and dispatch initialize.
@@ -653,231 +438,6 @@ fn test_actor_with_parent_init_and_initialize_defers_to_handle_continue() {
     assert_has(
         "handle_continue must run the initialize chain",
         &code,
-        &["call 'beamtalk_actor_initialize':'run'('LoggingInitCounter', State)"],
-    );
-}
-
-// ── Cross-file ancestor ClassInfo path ───────────────────────────────────────
-//
-// Target: gen_server/callbacks.rs — the ClassInfo branch of
-// `inherited_typed_no_default_fields` (the `else if let Some(info) =
-// hierarchy.get_class(&name)` arm), which now delegates nilability to
-// `beamtalk_core::semantic_analysis::typed_no_default_fields` (ADR 0124 §7 A1).
-// Reached only when an ancestor class is absent from the current module's
-// AST but present in the pre-loaded ClassHierarchy (BEAM metadata /
-// cross-file compilation).
-
-/// Exercises the shared nilability predicate (`typed_no_default_fields`) via the
-/// `ClassInfo` path in `inherited_typed_no_default_fields()`.
-///
-/// A cross-file ancestor is injected via `CodegenOptions::with_class_hierarchy`.
-/// Its typed-no-default fields exercise several nilability shapes:
-///
-/// - `nilField :: Nil`                        → excluded (bare `Nil`)
-/// - `nilUnionField :: Integer | Nil`          → excluded (union member)
-/// - `undefinedObjectField :: String | UndefinedObject` → excluded (ADR 0124
-///   §7: the canonical nil class, not just the `Nil` spelling — the bug the
-///   old codegen-local `is_nilable_type_name` had)
-/// - `reqField :: Integer`                     → included → validation fires
-///
-/// The validation output for `reqField` confirms the `ClassInfo` loop ran.
-/// The absence of the nilable fields in the output confirms the nilability
-/// guards work correctly.
-#[test]
-#[allow(clippy::too_many_lines)] // data-literal-heavy fixture setup, not logic
-fn test_cross_file_ancestor_nil_typed_fields_excluded_from_validation() {
-    use beamtalk_core::semantic_analysis::class_hierarchy::ClassInfo;
-    use std::collections::HashMap;
-
-    let ancestor = ClassInfo {
-        state: vec![
-            ecow::EcoString::from("nilField"),
-            ecow::EcoString::from("nilUnionField"),
-            ecow::EcoString::from("undefinedObjectField"),
-            ecow::EcoString::from("reqField"),
-        ],
-        state_types: {
-            let mut m = HashMap::new();
-            m.insert(
-                ecow::EcoString::from("nilField"),
-                beamtalk_core::semantic_analysis::class_hierarchy::DeclaredType::parse("Nil"),
-            );
-            m.insert(
-                ecow::EcoString::from("nilUnionField"),
-                beamtalk_core::semantic_analysis::class_hierarchy::DeclaredType::parse(
-                    "Integer | Nil",
-                ),
-            );
-            m.insert(
-                ecow::EcoString::from("undefinedObjectField"),
-                beamtalk_core::semantic_analysis::class_hierarchy::DeclaredType::parse(
-                    "String | UndefinedObject",
-                ),
-            );
-            m.insert(
-                ecow::EcoString::from("reqField"),
-                beamtalk_core::semantic_analysis::class_hierarchy::DeclaredType::parse("Integer"),
-            );
-            m
-        },
-        state_has_default: {
-            let mut m = HashMap::new();
-            m.insert(ecow::EcoString::from("nilField"), false);
-            m.insert(ecow::EcoString::from("nilUnionField"), false);
-            m.insert(ecow::EcoString::from("undefinedObjectField"), false);
-            m.insert(ecow::EcoString::from("reqField"), false);
-            m
-        },
-        ..ClassInfo::test("BaseActor", Some("Actor"))
-    };
-
-    // LogChild extends cross-file BaseActor; only LogChild's AST is present.
-    let src = "BaseActor subclass: LogChild\n  logCount = 0\n";
-    let tokens = beamtalk_core::source_analysis::lex_with_eof(src);
-    let (module, _) = beamtalk_core::source_analysis::parse(tokens);
-
-    let result = generate_module(
-        &module,
-        CodegenOptions::new("bt@log_child").with_class_hierarchy(vec![ancestor]),
-    );
-    assert!(result.is_ok(), "Codegen should succeed: {result:?}");
-    let code = result.unwrap();
-
-    // reqField :: Integer is not nilable → typed-no-default validation must fire.
-    assert_has(
-        "Non-nilable cross-file ancestor field must trigger typed-no-default validation",
-        &code,
-        &["'uninitialized_state_error'"],
-    );
-    assert_has(
-        "Non-nilable field 'reqField' must appear in the validation error hint",
-        &code,
-        &["'reqField'"],
-    );
-
-    // The committed-state guard (BT-4113) names every declared field, so
-    // look for the nilable fields outside it only.
-    let code: String = code
-        .lines()
-        .filter(|l| !l.contains("'__class_mod__' := _Key0"))
-        .collect::<Vec<_>>()
-        .join("\n");
-
-    // nilField :: Nil — excluded by typed_no_default_fields.
-    assert_lacks(
-        "Nil-typed field must be excluded by typed_no_default_fields",
-        &code,
-        &["'nilField'"],
-    );
-
-    // nilUnionField :: Integer | Nil — excluded (union member is nilable).
-    assert_lacks(
-        "Integer|Nil union field must be excluded by typed_no_default_fields",
-        &code,
-        &["'nilUnionField'"],
-    );
-
-    // undefinedObjectField :: String | UndefinedObject — excluded (ADR 0124
-    // §7: UndefinedObject is the canonical nil class, not just `Nil`).
-    assert_lacks(
-        "String|UndefinedObject union field must be excluded by typed_no_default_fields",
-        &code,
-        &["'undefinedObjectField'"],
-    );
-
-    // Because BaseActor ≠ Actor/Object (has_parent_init=true) AND reqField is a
-    // typed-no-default field, init/1 must call the parent and always defer to
-    // handle_continue.
-    assert_has(
-        "init/1 must call parent bt@base_actor:init/1 for has_parent_init path",
-        &code,
-        &["'bt@base_actor':'init'("],
-    );
-    assert_has(
-        "init/1 must ask for the post-initialize check",
-        &code,
-        &["FinalState, 'true')"],
-    );
-}
-
-/// BT-3548 (ADR 0124 §2/B2): a cross-file ancestor's `late`-declared,
-/// defaultless, non-nilable field must be excluded from the post-initialize
-/// definite-assignment check exactly like `reqField` would be excluded if it
-/// were nilable — but here via `SlotKind::Late` in `ClassInfo::state_kinds`,
-/// not nilability. Companion to
-/// `test_cross_file_ancestor_nil_typed_fields_excluded_from_validation`
-/// above, which covers the nilability exclusions; this covers the `late`
-/// exclusion the same `inherited_typed_no_default_fields` `ClassInfo` branch
-/// must also honor now that `state_kinds` carries slot-kind metadata
-/// (BT-3547).
-#[test]
-fn test_cross_file_ancestor_late_field_excluded_from_validation() {
-    use beamtalk_core::ast::SlotKind;
-    use beamtalk_core::semantic_analysis::class_hierarchy::{ClassInfo, DeclaredType};
-    use std::collections::HashMap;
-
-    let ancestor = ClassInfo {
-        state: vec![
-            ecow::EcoString::from("lateField"),
-            ecow::EcoString::from("reqField"),
-        ],
-        state_types: {
-            let mut m = HashMap::new();
-            m.insert(
-                ecow::EcoString::from("lateField"),
-                DeclaredType::parse("Integer"),
-            );
-            m.insert(
-                ecow::EcoString::from("reqField"),
-                DeclaredType::parse("Integer"),
-            );
-            m
-        },
-        state_has_default: {
-            let mut m = HashMap::new();
-            m.insert(ecow::EcoString::from("lateField"), false);
-            m.insert(ecow::EcoString::from("reqField"), false);
-            m
-        },
-        state_kinds: {
-            let mut m = HashMap::new();
-            m.insert(ecow::EcoString::from("lateField"), SlotKind::Late);
-            m.insert(ecow::EcoString::from("reqField"), SlotKind::Eager);
-            m
-        },
-        ..ClassInfo::test("BaseActor", Some("Actor"))
-    };
-
-    // LogChild extends cross-file BaseActor; only LogChild's AST is present.
-    let src = "BaseActor subclass: LogChild\n  logCount = 0\n";
-    let tokens = beamtalk_core::source_analysis::lex_with_eof(src);
-    let (module, _) = beamtalk_core::source_analysis::parse(tokens);
-
-    let result = generate_module(
-        &module,
-        CodegenOptions::new("bt@log_child").with_class_hierarchy(vec![ancestor]),
-    );
-    assert!(result.is_ok(), "Codegen should succeed: {result:?}");
-    let code = result.unwrap();
-
-    // reqField :: Integer, eager, no default → validation must fire.
-    assert_has(
-        "Eager non-nilable cross-file ancestor field must trigger typed-no-default validation",
-        &code,
-        &["'uninitialized_state_error'"],
-    );
-    assert_has(
-        "Non-nilable field 'reqField' must appear in the validation error hint",
-        &code,
-        &["'reqField'"],
-    );
-
-    // lateField :: Integer, `late`, no default — excluded despite being
-    // non-nilable: `late` short-circuits before nilability is even
-    // considered (mirroring `requires_definite_assignment`'s AST-path rule).
-    assert_lacks(
-        "`late` cross-file ancestor field must be excluded from the post-initialize check regardless of nilability",
-        &code,
-        &["'lateField'"],
+        &["call 'beamtalk_actor_chain':'run_initialize'('LoggingInitCounter', State)"],
     );
 }

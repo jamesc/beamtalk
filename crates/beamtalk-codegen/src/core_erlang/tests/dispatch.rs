@@ -461,7 +461,7 @@ fn test_generate_spawn_function() {
         &[
             "call 'beamtalk_class_instantiation':'check_spawn_args'",
             "call 'maps':'merge'(DefaultState, CheckedArgs)",
-            "call 'beamtalk_actor_initialize':'init_result'('Counter', FinalState, 'false')",
+            "call 'beamtalk_actor_chain':'init_result'('Counter', FinalState, _ChainFacts)",
         ],
     );
 }

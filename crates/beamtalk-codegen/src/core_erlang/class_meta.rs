@@ -22,7 +22,7 @@ use super::selector_mangler::safe_atom_name;
 use super::value_accessors::{AutoSlotMethods, compute_auto_slot_methods};
 use beamtalk_cerl_doc::docvec;
 use beamtalk_cerl_doc::form;
-use beamtalk_cerl_doc::{Document, leaf};
+use beamtalk_cerl_doc::{Document, join, leaf};
 use beamtalk_core::ast::{
     ClassDefinition, ClassKind, MethodDefinition, Module, SlotKind, StateDeclaration,
     TypeParamDecl, declared_shape_migrations,
@@ -355,8 +355,7 @@ impl CoreErlangGenerator {
         // definitely-assigned slot summary — a must-analysis
         // (`beamtalk-core`'s `analyze_initialize_assigns`), not the flattened
         // chain (that composition happens on read, via `ClassHierarchy::
-        // all_initialize_assigns`, exactly as `state_has_default`'s flattened
-        // read happens in `inherited_typed_no_default_fields`). Empty when
+        // all_initialize_assigns`). Empty when
         // the class declares no `initialize`.
         let initialize_assigns_doc = Self::meta_initialize_assigns_list(class);
 
@@ -517,6 +516,7 @@ impl CoreErlangGenerator {
             shape_version_doc,
             shape_migrations_doc,
             Self::meta_required_fields_entry(class, provenance.aliases),
+            Self::meta_init_required_fields_entry(class, provenance.aliases),
             Self::meta_secret_fields_entry(class, module),
             // ADR 0098 Phase 3: producing-toolchain identity (omitted when unknown).
             Self::meta_provenance_entries(provenance),
@@ -581,6 +581,43 @@ impl CoreErlangGenerator {
         docvec![
             ",\n      'required_fields' => ",
             Self::meta_atom_list(&required)
+        ]
+    }
+
+    /// BT-7119: `'init_required_fields' => [{'x', #{"Integer"}#}, ...]`, including
+    /// its leading separator: the class's own fields that must have a value once
+    /// `initialize` has run (ADR 0124 §6), each with its type as text for the
+    /// error. `beamtalk_actor_chain` reads it, with those of the superclasses,
+    /// when an actor starts. A `Value` has no `initialize`; its counterpart is
+    /// [`Self::meta_required_fields_entry`]. Omitted when empty.
+    fn meta_init_required_fields_entry(
+        class: &ClassDefinition,
+        aliases: Option<&AliasRegistry>,
+    ) -> Document<'static> {
+        let Some(aliases) = aliases.filter(|_| class.class_kind != ClassKind::Value) else {
+            return Document::Nil;
+        };
+        let required: Vec<Document<'static>> = class
+            .state
+            .iter()
+            .filter(|decl| {
+                beamtalk_core::semantic_analysis::requires_definite_assignment(decl, aliases)
+            })
+            .filter_map(|decl| {
+                let type_text = decl.type_annotation.as_ref()?.type_name();
+                Some(form::tuple([
+                    leaf::atom(decl.name.name.to_string()),
+                    leaf::binary_lit(&type_text),
+                ]))
+            })
+            .collect();
+        if required.is_empty() {
+            return Document::Nil;
+        }
+        docvec![
+            ",\n      'init_required_fields' => [",
+            join(required, &Document::Str(", ")),
+            "]"
         ]
     }
 
@@ -829,8 +866,7 @@ impl CoreErlangGenerator {
     ///
     /// This is the class's *own* summary, not the flattened ADR 0078 chain —
     /// cross-file consumers compose it parent-first via
-    /// `ClassHierarchy::all_initialize_assigns` the same way `state_has_default`
-    /// is composed by `inherited_typed_no_default_fields`.
+    /// `ClassHierarchy::all_initialize_assigns`.
     ///
     /// Example: an `initialize` that unconditionally assigns `socket` →
     /// `['socket']`. A class with no `initialize` → `[]`.
