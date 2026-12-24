@@ -1,9 +1,10 @@
 // Copyright 2026 James Casey
 // SPDX-License-Identifier: Apache-2.0
 
-// Every class's current `initialize` runs once, from the top down, whatever happened to the
-// classes above since the actor's class was compiled (BT-7119). `IcLow` is compiled once and
-// stays as it is while the classes above it change.
+// What the classes above an actor's class decide about it follows a change of those classes,
+// while the actor's class stays as it was compiled (BT-7119): which `initialize` methods run
+// (each class's current one, once, from the top down), which fields need a value, whether
+// `terminate:` runs at a shutdown, and whether a `Server` is told about linked exits.
 
 Workspace changes clear
 // => _
@@ -59,6 +60,12 @@ IcLow spawn log
 // => ["#top","#mid4","#low"]
 
 // === The class at the top, and two at once ===
+
+IcTop >> initialize => self add: #top1
+// => _
+
+IcLow spawn log
+// => ["#top1","#mid4","#low"]
 
 IcTop removeSelector: #initialize
 // => _
@@ -201,8 +208,101 @@ IcLowSup spawn stop
 _notes unwrap log
 // => ["#sup","#sup2"]
 
+// === A field that needs a value: gained, given, assigned, lost ===
+
+Actor subclass: IcField  state: x = 1. x => self.x
+// => _
+
+IcField subclass: IcLowField  other => 1
+// => _
+
+IcLowField spawn x
+// => 1
+
+Actor subclass: IcField  state: x = 1. state: need :: Integer. x => self.need
+// => _
+
+IcLowField spawn
+// => ERROR: IcField field 'need' (:: Integer) was not initialized
+
+(IcLowField spawnWith: #{#need => 2}) x
+// => 2
+
+IcField >> initialize => self.need := 3
+// => _
+
+IcLowField spawn x
+// => 3
+
+Actor subclass: IcField  state: x = 1. x => self.x
+// => _
+
+IcLowField spawn x
+// => 1
+
+// === `terminate:`: a supervisor's shutdown runs it for an actor started after the change ===
+
+Actor subclass: IcTerm  state: x = 1. x => self.x
+// => _
+
+IcTerm subclass: IcLowTerm  other => 1
+// => _
+
+Supervisor subclass: IcTermSup  childSpecs => #(IcLowTerm)
+// => _
+
+_running := IcLowTerm spawn
+// => _
+
+IcTerm >> terminate: _reason => (Actor named: #icNotes) unwrap add: #terminated
+// => _
+
+((Erlang erlang) process_info: _running pid with: #trap_exit) at: 2
+// => false
+
+((Erlang erlang) process_info: IcLowTerm spawn pid with: #trap_exit) at: 2
+// => true
+
+IcTermSup spawn stop
+// => _
+
+_notes unwrap log
+// => ["#sup","#sup2","#terminated"]
+
+IcTerm removeSelector: #terminate:
+// => _
+
+((Erlang erlang) process_info: IcLowTerm spawn pid with: #trap_exit) at: 2
+// => false
+
 _notes unwrap stop
 // => _
+
+// === `onLinkedExit:reason:` of a Server ===
+
+_exit := Tuple withAll: #(#EXIT, ((Erlang erlang) whereis: #init), #normal)
+// => _
+
+IcServer >> onLinkedExit: _pid reason: reason => self add: reason
+// => _
+
+_server := IcLowServer spawn
+// => _
+
+(Erlang erlang) send: _server pid msg: _exit
+// => _
+
+_server log
+// => ["#server","#low","#normal"]
+
+IcServer removeSelector: #onLinkedExit:reason:
+// => _
+
+(Erlang erlang) send: _server pid msg: _exit
+// => _
+
+_server log
+// => ["#server","#low","#normal"]
 
 Workspace changes clear
 // => _
