@@ -865,7 +865,11 @@ fn test_match_optional_map_key_lowers_to_maps_get_after_dictionary_check() {
     assert_has(
         "required key native, optional key read with its default",
         &code,
-        &["~{ 'id' := Id@ }~", "call 'maps':'get'('port', ", ", 80)"],
+        &[
+            "~{ 'id' := Id@ }~",
+            "call 'maps':'get'('port', ",
+            ", ( 80 -| ['compiler_generated'] ))",
+        ],
     );
     assert_lacks(
         "the optional key is not in the native pattern",
@@ -894,7 +898,7 @@ fn test_match_optional_map_key_with_type_test_uses_maps_find() {
         &[
             "call 'maps':'find'(",
             "'erlang':'is_integer'",
-            "<'error'> when 'true' -> <'true', 3>",
+            "<'error'> when 'true' -> <'true', ( 3 -| ['compiler_generated'] )>",
         ],
     );
     assert_lacks(

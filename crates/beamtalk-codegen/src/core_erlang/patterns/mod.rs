@@ -60,14 +60,17 @@ fn map_pattern_key_doc(key: &MapPatternKey) -> Document<'static> {
 /// The Core Erlang constant an optional map-pattern key binds when it is
 /// absent (ADR 0155): its default, or `'nil'` when it has none. Shared by
 /// the `match:` arm and destructure lowerings.
+///
+/// Marked `compiler_generated`: when nothing reads the name, erlc drops the
+/// lookup and would report the constant as never used (BT-7064).
 fn map_pattern_default_doc(pair: &MapPatternPair) -> Document<'static> {
-    match pair.default.as_ref().map(|(d, _)| d) {
+    leaf::compiler_generated(match pair.default.as_ref().map(|(d, _)| d) {
         None | Some(MapPatternDefault::Nil) => leaf::atom("nil"),
         Some(MapPatternDefault::True) => leaf::atom("true"),
         Some(MapPatternDefault::False) => leaf::atom("false"),
         Some(MapPatternDefault::EmptyMap) => Document::Str("~{}~"),
         Some(MapPatternDefault::Literal(lit)) => super::CoreErlangGenerator::literal_doc(lit),
-    }
+    })
 }
 
 #[cfg(test)]

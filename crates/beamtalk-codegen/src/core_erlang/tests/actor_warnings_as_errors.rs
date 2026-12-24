@@ -215,6 +215,8 @@ fn unused_destructured_names_raise_no_erlc_warning() {
         "#{?#a => _a = 2, ?#b => _b} := self dict",
         "#{?#a => _a = \"two\", ?\"c\" => _c = -1.5} := self dict",
         "#{?#a => _a = 2} := #{#a => 1}",
+        "self dict match: [#{?#a => _a = 2} -> self pair]",
+        "self dict match: [#{?#a => _a = \"two\" :: String, ?#b => _b} -> self pair]",
     ];
     for (i, statement) in statements.iter().enumerate() {
         for (kind, parent) in ["Actor", "Object"].iter().enumerate() {
