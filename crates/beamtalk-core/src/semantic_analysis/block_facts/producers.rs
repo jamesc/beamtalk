@@ -573,7 +573,7 @@ pub fn producer_packed_blocks(expr: &Expression) -> Vec<&Block> {
 
 /// The block literals of the send `expr` whose outer-local writes codegen
 /// threads back to the caller, in source order. Empty for any other expression,
-/// and for a construct that does not thread in this shape (a loop whose body is
+/// and for a construct whose shape is not threaded (a loop whose body is
 /// not a literal, a lookup that is not
 /// [`dictionary_inline`](crate::state_threading_selectors::LookupShape::dictionary_inline)).
 ///
