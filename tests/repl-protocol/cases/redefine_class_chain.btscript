@@ -164,7 +164,7 @@ RdcVSub subclass: RdcVLow  field: k = 3. low => self.k. b => #b
 Object classBuilder name: #RdcW; superclass: Value; fields: #{#n => 5}; register
 // => RdcW
 
-RdcVLow removeSelector: #b
+RdcVLow >> b => super a
 // => _
 
 RdcVLow new low
