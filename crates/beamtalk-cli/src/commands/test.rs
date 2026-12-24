@@ -746,7 +746,7 @@ struct TestPipeline {
     snapshot_only: bool,
     /// Whether to treat warnings as errors.
     warnings_as_errors: bool,
-    /// Whether `--optimize` asked for full BEAM optimisation of package builds.
+    /// Whether `--optimize` asked for code without development checks.
     optimize_beam: bool,
     /// Whether to suppress warning diagnostics (`--no-warnings`).
     suppress_warnings: bool,
