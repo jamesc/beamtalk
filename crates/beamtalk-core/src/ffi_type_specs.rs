@@ -705,7 +705,6 @@ fn extract_beam_specs_with_cache(
     if cache_misses.is_empty() {
         info!(
             modules = registry.module_count(),
-            functions = registry.function_count(),
             "Type specs loaded from cache (zero .beam files read)"
         );
         return Ok(registry);
@@ -746,7 +745,6 @@ fn extract_beam_specs_with_cache(
 
     info!(
         modules = registry.module_count(),
-        functions = registry.function_count(),
         cache_hits = cache_hit_count,
         extracted = new_lines.len(),
         "Type spec extraction complete"
@@ -1879,7 +1877,6 @@ pub fn extract_type_specs(
     registry.merge(dep_registry);
     info!(
         modules = registry.module_count(),
-        functions = registry.function_count(),
         "Extracted Erlang FFI type specs"
     );
 

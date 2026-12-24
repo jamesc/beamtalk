@@ -37,7 +37,8 @@ use crate::semantic_analysis::string_utils::split_top_level_maps;
 use crate::semantic_analysis::validators::{erlang_arity, erlang_function_name};
 use crate::source_analysis::Diagnostic;
 use ecow::EcoString;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
+use std::sync::OnceLock;
 
 /// Prefix for spec module lines in the build worker protocol.
 const SPECS_MODULE_PREFIX: &str = "beamtalk-specs-module:";
@@ -187,7 +188,73 @@ fn native_declaration_signature_to_function(
     })
 }
 
+/// The types of one module as `beamtalk_spec_reader.erl` printed them, read when
+/// something first asks for them.
+#[derive(Debug)]
+pub(super) struct SpecTable {
+    term: String,
+    read: OnceLock<SpecTableContents>,
+}
+
+#[derive(Debug)]
+struct SpecTableContents {
+    signatures: Vec<FunctionSignature>,
+    exports_without_signature: HashSet<(String, u8)>,
+}
+
+impl SpecTable {
+    fn new(term: &str) -> Self {
+        Self {
+            term: term.to_string(),
+            read: OnceLock::new(),
+        }
+    }
+
+    fn read(&self) -> &SpecTableContents {
+        self.read.get_or_init(|| {
+            let (signatures, exports) = parse_erlang_spec_term(&self.term);
+            SpecTableContents {
+                signatures,
+                exports_without_signature: exports.into_iter().collect(),
+            }
+        })
+    }
+
+    #[cfg(test)]
+    pub(super) fn is_read(&self) -> bool {
+        self.read.get().is_some()
+    }
+
+    pub(super) fn signatures(&self) -> &[FunctionSignature] {
+        &self.read().signatures
+    }
+
+    pub(super) fn exports_without_signature(&self) -> &HashSet<(String, u8)> {
+        &self.read().exports_without_signature
+    }
+
+    /// Appends the printed types to `out`, each `line => N` of a function without
+    /// its number. No type can hold that text: the reader prints an integer literal
+    /// as `Integer`, and a map key as `#line`.
+    pub(super) fn write_without_line_numbers(&self, out: &mut String) {
+        const LINE: &str = "line => ";
+        out.reserve(self.term.len());
+        let mut is_key = false;
+        for part in self.term.split_inclusive(LINE) {
+            out.push_str(if is_key {
+                part.trim_start_matches(|c: char| c.is_ascii_digit())
+            } else {
+                part
+            });
+            is_key = part
+                .strip_suffix(LINE)
+                .is_some_and(|before| before.ends_with([',', '{']));
+        }
+    }
+}
+
 /// Parses a `beamtalk-specs-module:` line and registers the specs in the registry.
+/// The types themselves are read on the first use of the module.
 ///
 /// Returns the module name on success, or `None` if the line is not a specs
 /// module line or cannot be parsed.
@@ -218,9 +285,7 @@ pub fn parse_specs_line(line: &str, registry: &mut NativeTypeRegistry) -> Option
         return None;
     }
 
-    let (functions, exports) = parse_erlang_spec_term(term_str);
-    registry.register_module(module_name, functions);
-    registry.register_module_exports(module_name, exports);
+    registry.register_table(module_name, SpecTable::new(term_str));
 
     Some(module_name.to_string())
 }
@@ -787,6 +852,89 @@ mod tests {
     // -----------------------------------------------------------------------
     // parse_specs_line integration tests
     // -----------------------------------------------------------------------
+
+    fn registry_of(line: &str) -> NativeTypeRegistry {
+        let mut registry = NativeTypeRegistry::new();
+        parse_specs_line(line, &mut registry).expect("a specs line");
+        registry
+    }
+
+    /// Nothing a build with nothing to compile asks for reads a module's types.
+    #[test]
+    fn types_are_read_when_their_module_is_first_asked_for() {
+        let mut registry = registry_of(
+            r#"beamtalk-specs-module:a:[#{arity => 0,name => <<"f">>,params => [],return_type => <<"Integer">>}]"#,
+        );
+        parse_specs_line(
+            r#"beamtalk-specs-module:b:[#{arity => 0,name => <<"g">>,params => [],return_type => <<"String">>}]"#,
+            &mut registry,
+        );
+        let mut all = NativeTypeRegistry::new();
+        all.merge(registry);
+        all.trust_all_modules();
+        assert!(all.has_module("a") && all.has_module("b"));
+        assert_eq!(all.module_count(), 2);
+        assert!(!all.fingerprint().is_empty());
+        assert_eq!(all.modules_read(), Vec::<&str>::new());
+
+        let copy = all.clone();
+        assert!(copy.proves_no_result_coercion("a", "f", 0));
+        assert_eq!(all.modules_read(), ["a"], "clones share what one has read");
+    }
+
+    /// A stub changes one function of an extracted module; its other functions, its
+    /// exports without a `-spec` and its trust stay.
+    #[test]
+    fn a_stub_over_an_extracted_module_keeps_the_rest_of_it() {
+        let mut registry = registry_of(
+            r#"beamtalk-specs-module:m:[#{arity => 0,name => <<"f">>,params => [],return_type => <<"Integer">>},#{arity => 0,name => <<"g">>,params => [],return_type => <<"Integer">>},#{arity => 2,export_only => true,name => <<"bare">>}]"#,
+        );
+        registry.trust_all_modules();
+        let extracted = registry.fingerprint();
+        let mut stub = registry.lookup("m", "g", 0).unwrap().clone();
+        stub.return_type = InferredType::known("String");
+        registry.upsert_functions("m", vec![stub]);
+
+        let returns = |name: &str| registry.lookup("m", name, 0).unwrap().return_type.clone();
+        assert_eq!(returns("f"), map_type_name("Integer"));
+        assert_eq!(returns("g"), InferredType::known("String"));
+        assert_eq!(registry.function_count(), 2);
+        assert!(registry.exports_function("m", "bare", 2));
+        assert!(registry.is_result_trusted("m"));
+        assert_ne!(registry.fingerprint(), extracted);
+    }
+
+    /// The fingerprint changes with a type, an export and a parameter's name, and not
+    /// when a function moves inside its file, wherever `line` stands in the entry. A
+    /// map key named `line` is part of a type.
+    #[test]
+    fn the_fingerprint_of_extracted_types_leaves_out_line_numbers_only() {
+        let of =
+            |entry: &str| registry_of(&format!("beamtalk-specs-module:m:[{entry}]")).fingerprint();
+        let entry = |line: &str, name: &str, returns: &str| {
+            of(&format!(
+                r#"#{{arity => 1,line => {line},name => <<"f">>,params => [#{{name => <<"{name}">>,type => <<"List">>}}],return_type => <<"{returns}">>}}"#
+            ))
+        };
+        let base = entry("7", "xs", "Integer");
+        assert_eq!(base, entry("4711", "xs", "Integer"));
+        assert_ne!(base, entry("7", "ys", "Integer"));
+        assert_ne!(base, entry("7", "xs", "String"));
+        assert_ne!(
+            entry("7", "xs", "#{#line => Integer}"),
+            entry("7", "xs", "#{#line => String}")
+        );
+        let first = |line: &str| {
+            of(&format!(
+                r#"#{{line => {line},arity => 0,name => <<"f">>,params => [],return_type => <<"List">>}}"#
+            ))
+        };
+        assert_eq!(first("7"), first("4711"));
+        assert_ne!(
+            of(r#"#{arity => 1,export_only => true,name => <<"f">>}"#),
+            of(r#"#{arity => 2,export_only => true,name => <<"f">>}"#)
+        );
+    }
 
     #[test]
     fn parse_specs_line_single_function() {
