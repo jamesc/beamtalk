@@ -965,8 +965,7 @@ impl ThreadingPlan {
         // rebuild from, so the exit map is a fresh one, built in one map
         // expression (`~{Key => Param, ...}~`) rather than a `maps:new()`
         // and `maps:put` chain: the chain is a remote call per local on
-        // every loop exit when `erlc` skips the SSA optimiser (the default
-        // package build, BT-5993).
+        // every loop exit unless `erlc`'s SSA optimiser folds it.
         if starts_from_fresh_map {
             let entries =
                 self.threaded_locals

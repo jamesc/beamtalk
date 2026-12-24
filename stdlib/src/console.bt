@@ -148,6 +148,29 @@ sealed typed Object subclass: Console native: beamtalk_console
   /// ```
   class readLine: prompt :: String -> String | Nil => self delegate
 
+  /// Run `block` with each line left on stdin, its line ending stripped.
+  /// Returns nil.
+  ///
+  /// The lines are those a `readLine` loop answers. On a pipe or a terminal
+  /// `block` runs with each line as soon as it arrives, so it suits
+  /// `tail -f log | program`. When stdin is redirected from a file
+  /// (`program < file`), it is read several times faster than by a `readLine`
+  /// loop (not on Windows), a megabyte at a time and never as a whole.
+  ///
+  /// A `block` that leaves early (`^`, an exception) or reads for itself loses
+  /// no input: the next `readLine`, `readAll` or `linesDo:` in the same process
+  /// goes on with the following line. Another process does not see what was
+  /// read ahead. A closed stdin (e.g. under the REPL) has no lines.
+  /// Raises a `#beamtalk_error` on a genuine mid-stream read failure.
+  ///
+  /// ## Examples
+  /// ```beamtalk
+  /// // Under `beamtalk run`; stdin has no lines when it is closed.
+  /// Console linesDo: [:line | Console printLine: line size]
+  /// // => nil
+  /// ```
+  class linesDo: block :: Block(String, Object) -> Nil => self delegate
+
   /// Read everything left on stdin as one `String`.
   ///
   /// Use it for a program that consumes piped input as a whole (a filter, a

@@ -196,7 +196,7 @@ load_class(Tag) ->
         "loop() -> receive stop_normal -> ok after infinity -> " ++ M ++ ":loop() end."
     ]),
     ok = beamtalk_test_module:load(Mod, Forms),
-    {ok, _} = beamtalk_object_class:start(Class, #{
+    _ = beamtalk_test_class:start(Class, #{
         name => Class,
         module => Mod,
         superclass => 'Actor',

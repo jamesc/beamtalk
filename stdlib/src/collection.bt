@@ -532,6 +532,25 @@ abstract typed Value subclass: Collection(E)
   /// ```
   asBag -> Bag(E) => Bag withAll: self asList
 
+  /// What `Json generate:` writes for this collection: the array of its elements, in
+  /// the order of `asList`.
+  ///
+  /// Every element is written out, so a large `Interval`, or a `Bag` that counts one
+  /// element very often, gives a long array. Write `aBag counts`, or a Dictionary with
+  /// `from` and `to`, where the short form is wanted. A `Dictionary` is written as an
+  /// object. A subclass overrides `asJson` to choose another form.
+  ///
+  /// It reads all elements, so for a collection that never ends it does not finish, as
+  /// with `asList`.
+  ///
+  /// ## Examples
+  /// ```beamtalk
+  /// (1 to: 3) asJson                               // => #(1, 2, 3)
+  /// Json generate: #[1, #[2, 3]]                   // => "[1,[2,3]]"
+  /// Json generate: (Bag withAll: #("a", "a"))      // => "[""a"",""a""]"
+  /// ```
+  asJson -> Object => self asList
+
   /// Return a string representation.
   asString -> String => self printString
 

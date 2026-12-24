@@ -369,6 +369,32 @@ defmodule BtAttachWeb.WorkspaceEvalAsyncTest do
       refute refresh_now(view) =~ "Compiled Counter"
     end
 
+    test "the banner stays on a method tab opened during the compile", %{conn: conn} do
+      view = mount_cockpit(conn)
+      tab = "method:Counter:instance:increment"
+      view |> element(~s(div[phx-value-class="Counter"])) |> render_click()
+      view |> element(~s(div[phx-value-selector="increment"])) |> render_click()
+
+      # The method was saved earlier, and someone else has changed it since.
+      render_hook(view, "save_method", %{
+        "tab" => tab,
+        "class" => "Counter",
+        "selector" => "increment",
+        "source" => "increment => 1"
+      })
+
+      StubWorkspaceClient.update_compiled_source("Counter", "increment", "increment => 2")
+      refresh_now(view)
+
+      render_click(view, "browser_open_definition", %{"class" => "Counter"})
+      eval_task = submit_definition(view)
+      assert render_click(view, "tab_select", %{"id" => tab}) =~ "increment =&gt; 2"
+
+      assert finish_compile(view, eval_task) =~ "Compiled Counter"
+      push_class_loaded(view, :Counter)
+      assert await_source_refresh(view) =~ "Compiled Counter"
+    end
+
     test "a failed compile leaves nothing behind for the next save", %{conn: conn} do
       {view, eval_task} = save_definition(conn)
       push_class_loaded(view, :Counter)

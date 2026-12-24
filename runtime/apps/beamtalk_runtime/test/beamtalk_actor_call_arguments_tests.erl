@@ -152,22 +152,25 @@ pid_of(#beamtalk_object{pid = Pid}) -> Pid.
 %% Run `Send` in a process that does not catch its failure, and look for the
 %% planted argument in everything the failure leaves behind.
 assert_clean(Kind, Send) ->
-    {Reason, Logged} = beamtalk_test_log:with_capture(fun() ->
+    {Caller, Reason, Logged} = beamtalk_test_log:with_capture(fun() ->
         {Pid, MRef} = proc_lib:spawn_opt(Send, [monitor]),
         receive
-            {'DOWN', MRef, process, Pid, Why} -> {Why, beamtalk_test_log:drain()}
+            {'DOWN', MRef, process, Pid, Why} -> {Pid, Why, beamtalk_test_log:drain()}
         after 10000 -> error(caller_did_not_exit)
         end
     end),
     ?assertMatch({#{error := #beamtalk_error{kind = Kind}}, _Stack}, Reason),
-    %% The caller's crash report is there, so an empty log cannot pass.
-    ?assert(lists:any(fun is_crash_report/1, Logged)),
+    %% The caller's crash report is there, so an empty log cannot pass, nor one that
+    %% holds only the crash of another process.
+    ?assert(lists:any(fun(Event) -> is_crash_report_of(Caller, Event) end, Logged)),
     assert_not_planted(Reason),
     assert_not_planted(Logged),
     assert_not_planted(telemetry_events()).
 
-is_crash_report(#{msg := {report, #{label := {proc_lib, crash}}}}) -> true;
-is_crash_report(_) -> false.
+is_crash_report_of(Pid, #{msg := {report, #{label := {proc_lib, crash}}}, meta := #{pid := Pid}}) ->
+    true;
+is_crash_report_of(_Pid, _Event) ->
+    false.
 
 assert_not_planted(Term) ->
     Text = lists:flatten(io_lib:format("~p", [Term])),

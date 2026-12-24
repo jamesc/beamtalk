@@ -84,7 +84,8 @@ Compiled code runs the handler inline, in the caller's activation, so the
 write can be threaded back. That is only valid when the primitive itself would
 have run it: a `Dictionary` (an untagged map). Any other receiver would have
 dispatched to its own method of that name with a closure, which cannot return the
-write, so it raises a structured `type_error` instead of dropping it.
+write, so it raises `stateful_block_dispatch`, or `does_not_understand` if it has no
+such method, instead of dropping the write (`beamtalk_collection:refuse_writing_keyed/2`).
 
 A value-type instance is also a map, but tagged with `'$beamtalk_class'`; it is
 not a `Dictionary` and takes the error branch. `Selector` is the lookup
@@ -96,10 +97,10 @@ lookup_for_threading(Receiver, Selector, Key) when is_map(Receiver) ->
         false ->
             maps:find(Key, Receiver);
         true ->
-            unsupported_receiver(Receiver, Selector)
+            beamtalk_collection:refuse_writing_keyed(Receiver, Selector)
     end;
 lookup_for_threading(Receiver, Selector, _Key) ->
-    unsupported_receiver(Receiver, Selector).
+    beamtalk_collection:refuse_writing_keyed(Receiver, Selector).
 
 -doc """
 The receiver guard of an inlined `keysAndValuesDo:` / `doWithKey:` whose block
@@ -110,30 +111,18 @@ caller's activation.
 Any other receiver would have run its own method of that name with a closure
 that cannot return the write (`Ets keysAndValuesDo:`, a user class's
 `doWithKey:`), and iterating its tagged map would walk the wrong entries, so
-a tagged map (an `Ets` handle, a value-type instance) or a non-map raises the
-structured `type_error` that `lookup_for_threading/3` raises. `Selector` is
+a tagged map (an `Ets` handle, a value-type instance) or a non-map raises what
+`lookup_for_threading/3` raises for it. `Selector` is
 the iteration selector, for the error only.
 """.
 -spec pairs_for_threading(term(), atom()) -> [{term(), term()}].
 pairs_for_threading(Receiver, Selector) when is_map(Receiver) ->
     case beamtalk_primitive:is_object(Receiver) of
         false -> maps:to_list(Receiver);
-        true -> unsupported_receiver(Receiver, Selector)
+        true -> beamtalk_collection:refuse_writing_keyed(Receiver, Selector)
     end;
 pairs_for_threading(Receiver, Selector) ->
-    unsupported_receiver(Receiver, Selector).
-
--spec unsupported_receiver(term(), atom()) -> no_return().
-unsupported_receiver(Receiver, Selector) ->
-    beamtalk_error:raise_type_error(
-        beamtalk_primitive:class_of(Receiver),
-        Selector,
-        <<
-            "The block touches state of the enclosing method (a local, a field or a self-send), and "
-            "only a Dictionary receiver can run it inline; compute the new value "
-            "without writing it from the block"
-        >>
-    ).
+    beamtalk_collection:refuse_writing_keyed(Receiver, Selector).
 
 -doc "Iterate over all values in the dictionary.".
 -spec do(map(), fun((term()) -> term())) -> 'nil'.

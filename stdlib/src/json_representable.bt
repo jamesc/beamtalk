@@ -7,7 +7,8 @@
 ///
 /// `Json generate:` and `Json prettyPrint:` (see `Json`) dispatch to `asJson`
 /// for any value that is not one of the natively JSON-representable types
-/// (Dictionary, List, String, Integer, Float, Boolean, nil). The returned
+/// (Dictionary, List, String, Integer, Float, Boolean, nil). A collection has an
+/// `asJson` that answers its elements as a List (`Collection>>asJson`). The returned
 /// value is converted recursively, so it may itself contain further
 /// JsonRepresentable objects, and is typically a Dictionary with explicit
 /// wire-format keys (BT-2818).

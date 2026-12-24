@@ -1720,8 +1720,14 @@ fn run_class_aware_validators(
     // lowers straight to Erlang BIFs (`=:=`, `=/=`, `==`, `/=`, ADR 0002) —
     // they never dispatch, so such a method is silently dead code.
     validators::check_non_overridable_operator_methods(module, &mut result.diagnostics);
-    // BT-6774: `hash` is inlined too, so a class's own would never be used.
-    validators::check_hash_methods(module, &result.class_hierarchy, &mut result.diagnostics);
+    // BT-6774, BT-6845: `hash`, `isNil`, `class` and the others that the
+    // compiler answers itself, so a class's own would never be used.
+    validators::check_compiler_answered_methods(
+        module,
+        &result.class_hierarchy,
+        cx.stdlib_mode,
+        &mut result.diagnostics,
+    );
     validators::check_empty_method_bodies(module, &mut result.diagnostics);
     // ADR 0153: a class has no slots, so class-side `self.x` is an error.
     validators::check_class_side_self_field_access(module, &mut result.diagnostics);
@@ -1790,6 +1796,12 @@ fn run_class_aware_validators(
     );
     // BT-6635: a concrete class must define the abstract methods it inherits
     validators::check_inherited_abstract_methods(
+        module,
+        &result.class_hierarchy,
+        &mut result.diagnostics,
+    );
+    // BT-7030: a generic class that says nothing about its generic superclass
+    validators::check_generic_superclass_arguments(
         module,
         &result.class_hierarchy,
         &mut result.diagnostics,

@@ -251,11 +251,14 @@ thread_local! {
 /// which the resolution rule needs for a qualifier naming it. `used_keys`
 /// repeats a key once per file that uses it; each distinct key is hashed once.
 #[must_use]
-pub(crate) fn protocol_hashes<'a>(
-    defs: &[beamtalk_core::ast::ProtocolDefinition],
+pub(crate) fn protocol_hashes<'a, D>(
+    defs: &[D],
     used_keys: impl IntoIterator<Item = &'a ecow::EcoString>,
     current_package: Option<&str>,
-) -> std::collections::HashMap<ecow::EcoString, String> {
+) -> std::collections::HashMap<ecow::EcoString, String>
+where
+    D: Clone + Into<std::sync::Arc<beamtalk_core::ast::ProtocolDefinition>>,
+{
     use beamtalk_core::semantic_analysis::trait_expansion::{
         first_wins_protocol_map, resolve_protocol_key,
     };

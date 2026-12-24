@@ -16,9 +16,7 @@
 ///
 /// ## Examples
 /// ```beamtalk
-/// env := SchemeEval defaultEnv
-/// lam := SchemeEval eval: (SchemeReader read: "(lambda (x) (* x x))") in: env
-/// lam deref params   // => #("x")
+/// lam := SchemeEval eval: (SchemeReader read: "(lambda (x) (* x x))") in: SchemeEval defaultEnv. lam deref params   // => #("x")
 /// ```
 typed Value subclass: SchemeLambda
   field: params :: List(String)

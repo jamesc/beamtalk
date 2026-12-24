@@ -112,7 +112,7 @@ do_remote_spawn_target(ClassName, NameOrUndefined) ->
         {ok, Module} ->
             case NameOrUndefined of
                 undefined ->
-                    beamtalk_actor:safe_spawn(Module, #{});
+                    beamtalk_error:tag_start_failure(beamtalk_actor:safe_spawn(Module, #{}));
                 Name when is_atom(Name) ->
                     %% BT-3992: unlinked inside the start.
                     beamtalk_actor_registry:spawn_named_unlinked(Name, Module, #{})
@@ -190,7 +190,9 @@ do_remote_spawn_with_target(ClassName, NameOrUndefined, WireInitArgs) ->
                 {ok, Module} ->
                     case NameOrUndefined of
                         undefined ->
-                            beamtalk_actor:safe_spawn(Module, InitArgs);
+                            beamtalk_error:tag_start_failure(
+                                beamtalk_actor:safe_spawn(Module, InitArgs)
+                            );
                         Name when is_atom(Name) ->
                             %% BT-3992: unlinked inside the start.
                             beamtalk_actor_registry:spawn_named_unlinked(Name, Module, InitArgs)

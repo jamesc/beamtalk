@@ -66,9 +66,10 @@ pub(crate) use class_validators::stdlib_protocol_reservation_diagnostic;
 pub(crate) use class_validators::{
     check_abstract_instantiation, check_actor_new_usage, check_cast_on_value_type,
     check_class_side_self_field_access, check_data_keyword_class_kind,
-    check_handle_scope_on_object, check_inherited_abstract_methods, check_new_field_names,
-    check_object_new_usage, check_shape_version_and_migrations, check_undeclared_self_fields,
-    check_value_nil_return, check_value_slot_assignment, check_value_slot_case_collision,
+    check_generic_superclass_arguments, check_handle_scope_on_object,
+    check_inherited_abstract_methods, check_new_field_names, check_object_new_usage,
+    check_shape_version_and_migrations, check_undeclared_self_fields, check_value_nil_return,
+    check_value_slot_assignment, check_value_slot_case_collision,
 };
 pub use class_validators::{check_stdlib_name_shadowing, check_stdlib_protocol_reservation};
 pub(crate) use handleinfo_catch_all_validators::check_handle_info_catch_all;
@@ -99,7 +100,9 @@ pub(crate) use native_validators::{
     check_native_delegate_return_type, check_native_state_fields,
     check_native_subclass_declares_native,
 };
-pub(crate) use operator_validators::{check_hash_methods, check_non_overridable_operator_methods};
+pub(crate) use operator_validators::{
+    check_compiler_answered_methods, check_non_overridable_operator_methods,
+};
 pub(crate) use package_validators::check_package_qualifiers;
 pub(crate) use pending_call_validators::check_pending_call_receiver;
 pub use reserved_name_validators::MODULE_INFO_FUNCTION;

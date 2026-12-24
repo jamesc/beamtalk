@@ -42,6 +42,13 @@ pub(crate) fn sweep(project_root: &Utf8Path) {
     if is_real_dir(&layout.profile_dir()) {
         sweep_dir(&layout.profile_dir());
         sweep_dir(&layout.ebin_dir());
+        // The stamp of the fixtures' ebin is kept beside it.
+        if let Some(test_fixtures) = layout.test_fixtures_ebin_dir().parent()
+            && is_real_dir(test_fixtures)
+        {
+            sweep_dir(test_fixtures);
+            sweep_dir(&layout.test_fixtures_ebin_dir());
+        }
         if is_real_dir(&layout.native_dir()) {
             sweep_dir(&layout.native_dir());
             sweep_dir(&layout.native_include_dir());
@@ -158,6 +165,12 @@ mod tests {
             layout
                 .native_test_ebin_dir()
                 .with_file_name(format!(".beamtalk-cache.{pid}.6.tmp")),
+            layout
+                .test_fixtures_ebin_dir()
+                .join(format!("bt@fixture.beam.tmp-{pid}")),
+            layout
+                .test_fixtures_ebin_dir()
+                .with_file_name(format!(".beamtalk-stamp.{pid}.7.tmp")),
             layout
                 .deps_dir()
                 .join(format!(".beamtalk-dep-graph.{pid}.2.tmp")),

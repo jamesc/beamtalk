@@ -573,6 +573,49 @@ pub const ERLANG_BUILTIN_TYPE_NAMES: &[&str] = &[
     "tuple",
 ];
 
+/// What to do about two aliases with one Erlang `-type`, for the hint of every
+/// diagnostic that reports it.
+pub const ERLANG_TYPE_COLLISION_HINT: &str = "Rename one of the two aliases: an alias's Erlang type is \
+     its name in snake_case, so names that differ only in capitals and underscores become one type";
+
+/// The error for `alias`, declared at `span`, having the Erlang `-type` of
+/// `other`.
+fn erlang_type_collision(alias: &AliasInfo, other: &AliasInfo, span: Span) -> Diagnostic {
+    Diagnostic::error(
+        format!(
+            "type alias `{}` maps to the same Erlang type name `{}()` as {}; rename one",
+            alias.name,
+            alias_erlang_type_name(&alias.name),
+            other.name_and_file(),
+        ),
+        span,
+    )
+    .with_hint(ERLANG_TYPE_COLLISION_HINT)
+    .with_category(DiagnosticCategory::Type)
+}
+
+impl AliasInfo {
+    /// Whether this alias and `other` generate one Erlang `-type`
+    /// (`MyType`/`My_type`, `BT__Timeout`/`Timeout`), which a module may not
+    /// define twice. Erlang tells types apart by name and arity, so aliases
+    /// with different numbers of parameters never collide.
+    #[must_use]
+    pub fn same_erlang_type(&self, other: &Self) -> bool {
+        self.params.len() == other.params.len()
+            && alias_erlang_type_name(&self.name) == alias_erlang_type_name(&other.name)
+    }
+
+    /// The alias's name in backquotes, with the file that declares it when that
+    /// is known.
+    #[must_use]
+    pub fn name_and_file(&self) -> String {
+        match &self.file {
+            Some(file) => format!("`{}` ({file})", self.name),
+            None => format!("`{}`", self.name),
+        }
+    }
+}
+
 impl AliasRegistry {
     /// Creates an empty alias registry.
     #[must_use]
@@ -595,6 +638,10 @@ impl AliasRegistry {
     ///   protocol name — ADR 0108 Semantics: aliases share the single
     ///   class/protocol namespace)
     /// - Duplicate alias definitions
+    /// - Two aliases of this module with one generated Erlang `-type`
+    ///   ([`AliasInfo::same_erlang_type`]). A collision with an alias of
+    ///   another file is not reported here: it matters only to a module that
+    ///   uses both, so codegen reports it there.
     /// - Unbound single-letter type variables on the RHS (ADR 0108: a bare
     ///   unbound single letter on an alias RHS, e.g. `type Timeout = Integer
     ///   | T`, is a declaration error rather than a phantom class named `T`
@@ -654,25 +701,15 @@ impl AliasRegistry {
                 continue;
             }
 
-            // Two aliases of this module whose generated Erlang `-type` names
-            // are equal (`MyType`/`My_type`, `BT__Timeout`/`Timeout`) would
-            // emit the same `-type` twice: report it, never rename silently.
-            let erl_name = alias_erlang_type_name(name);
+            // Two aliases of this module with one Erlang `-type` would emit it
+            // twice: report it, never rename silently.
+            let info = AliasInfo::from_definition(alias_def);
             if let Some(first) = registered
                 .iter()
-                .find(|r| alias_erlang_type_name(&r.name.name) == erl_name)
+                .filter_map(|r| self.aliases.get(&r.name.name))
+                .find(|first| first.same_erlang_type(&info))
             {
-                diagnostics.push(
-                    Diagnostic::error(
-                        format!(
-                            "type alias `{name}` maps to the same Erlang type name \
-                             `{erl_name}()` as `{}`; rename one",
-                            first.name.name
-                        ),
-                        alias_def.name.span,
-                    )
-                    .with_category(DiagnosticCategory::Type),
-                );
+                diagnostics.push(erlang_type_collision(&info, first, alias_def.name.span));
                 continue;
             }
 
@@ -681,10 +718,7 @@ impl AliasRegistry {
             // alongside (not as a byproduct of) `resolve_type_annotation`.
             check_unbound_type_vars(alias_def, hierarchy, &mut diagnostics);
 
-            self.aliases.insert(
-                name.clone(),
-                Arc::new(AliasInfo::from_definition(alias_def)),
-            );
+            self.aliases.insert(name.clone(), Arc::new(info));
             self.recursion.clear();
             registered.push(alias_def);
         }
@@ -748,7 +782,8 @@ impl AliasRegistry {
     ///
     /// Unlike [`register_module`](Self::register_module), redefining an
     /// existing name is the whole point here (no "duplicate" check), but
-    /// every declaration-time check — namespace collision, unbound
+    /// every declaration-time check — namespace collision, a collision of
+    /// Erlang `-type` names with a loaded alias, unbound
     /// type-variable, the parameter checks (ADR 0164 §5), and (package-wide)
     /// cycle detection — re-runs against a *trial* copy of the alias table
     /// that includes the candidate redefinition. If that trial has no error,
@@ -779,13 +814,13 @@ impl AliasRegistry {
             diagnostics.push(diag);
         }
 
+        let info = AliasInfo::from_definition(alias_def);
+        diagnostics.extend(self.loaded_erlang_type_collision(&info, alias_def.name.span));
+
         check_unbound_type_vars(alias_def, hierarchy, &mut diagnostics);
 
         let mut candidate = self.aliases.clone();
-        candidate.insert(
-            name.clone(),
-            Arc::new(AliasInfo::from_definition(alias_def)),
-        );
+        candidate.insert(name.clone(), Arc::new(info));
         check_alias_params(
             alias_def,
             hierarchy,
@@ -829,6 +864,21 @@ impl AliasRegistry {
         }
 
         diagnostics
+    }
+
+    /// The error for declaring `info` live (at `span`) next to an alias of this
+    /// registry with another name and the same Erlang `-type`, if there is one.
+    ///
+    /// A live session has no later point that sees the whole program, so a
+    /// declaration is checked against every loaded alias. A file's is not (see
+    /// [`register_module`](Self::register_module)).
+    #[must_use]
+    pub fn loaded_erlang_type_collision(&self, info: &AliasInfo, span: Span) -> Option<Diagnostic> {
+        self.aliases
+            .values()
+            .filter(|loaded| loaded.name != info.name && loaded.same_erlang_type(info))
+            .min_by(|a, b| a.name.cmp(&b.name))
+            .map(|loaded| erlang_type_collision(info, loaded, span))
     }
 
     /// Builds an alias registry directly from a module's parsed type-alias
