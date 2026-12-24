@@ -126,9 +126,9 @@ defmodule BtAttach.DocFormat do
   # paragraph line that happens to be indented stays part of the paragraph.
   defp take_paragraph([line | rest], acc) do
     cond do
-      # Dropped here: left behind, an indented one would start a code block.
+      # Skipped: at the end of the paragraph, an indented next line would start a code block.
       comment?(line) ->
-        {Enum.reverse(acc), rest}
+        take_paragraph(rest, acc)
 
       blank?(line) or fence?(line) or heading_level(line) > 0 or list_item?(line) ->
         {Enum.reverse(acc), [line | rest]}
