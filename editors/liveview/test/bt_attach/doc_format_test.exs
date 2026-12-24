@@ -28,6 +28,9 @@ defmodule BtAttach.DocFormatTest do
     refute shown =~ "btskip"
     assert shown =~ "agent run"
     assert shown =~ "kept"
+    assert html("Text:\n\n    <p>\n    <!-- indented -->\n    </p>") =~ "indented"
+    assert html("Text that\n    <!-- note -->\n    goes on") =~ ">Text that goes on</p>"
+    refute html("- item\n    <!-- note -->\n- more") =~ "note"
   end
 
   describe "empty input" do

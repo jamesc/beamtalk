@@ -399,7 +399,7 @@ defmodule BtAttach.FacadeParityTest do
       # `subscribe_*` and `unsubscribe_*` ride the subscription facade, not an op.
       subscriptions = for op <- unchecked, String.contains?(to_string(op), "subscribe"), do: op
 
-      assert unchecked -- subscriptions == [:bindings],
+      assert Enum.sort(unchecked -- subscriptions) == [:bindings, :name_term],
              "a new op skips the table check; give it a wire operation if it has one"
     end
 

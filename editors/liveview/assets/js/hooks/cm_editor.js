@@ -207,6 +207,11 @@ export const CmEditor = {
         this.view.focus()
       })
     }
+    // A message picked from the list beside the box of an object.
+    this.el.addEventListener("bt:write", ({ detail }) => {
+      this.setText(detail.text, detail.at)
+      this.view.focus()
+    })
     // Backend-driven autocomplete (BT-2544): candidates come from the live image
     // via the `complete` LiveView event. Read-only editors never complete.
     if (autocomplete && !readOnly) {
@@ -287,10 +292,10 @@ export const CmEditor = {
     }
   },
 
-  setText(text) {
+  setText(text, at = text.length) {
     this.view.dispatch({
       changes: { from: 0, to: this.view.state.doc.length, insert: text },
-      selection: { anchor: text.length },
+      selection: { anchor: at },
       scrollIntoView: true,
     })
   },

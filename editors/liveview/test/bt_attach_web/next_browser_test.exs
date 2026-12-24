@@ -114,6 +114,13 @@ defmodule BtAttachWeb.NextBrowserTest do
     |> assert_has(".phx-connected .send .cm-content")
     |> type(".send .cm-content", "factoria")
     |> assert_has(".send .cm-tooltip-autocomplete", text: "factorial")
+    # A message picked from its list is written into the box, ready for its argument.
+    |> click(".messages .sel", "bitOr:")
+    |> type(".send .cm-content", "1")
+    |> assert_has(".send .cm-line", text: "bitOr: 1")
+    |> press(".send .cm-content", "Enter")
+    |> click("#new-value button", "Keep as a")
+    |> assert_has(".printed", text: "21")
   end
 
   test "Enter takes the chosen completion, and runs once the name is complete", %{conn: conn} do

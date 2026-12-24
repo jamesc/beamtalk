@@ -69,6 +69,18 @@ clause_test_() ->
         ]
     ].
 
+text_and_bytes_test() ->
+    Latin1 = <<"%% coding: latin-1\n%% caf", 16#E9, "\n">>,
+    Text = <<"%% coding: latin-1\n%% café\n"/utf8>>,
+    ?assertEqual(Text, beamtalk_native_function:read_text(Latin1)),
+    ?assertEqual({ok, Latin1}, beamtalk_native_function:file_bytes(Text)),
+    ?assertEqual(error, beamtalk_native_function:file_bytes(<<Text/binary, "%% ∞\n"/utf8>>)),
+    Utf8 = <<"%% café ∞\n"/utf8>>,
+    ?assertEqual(Utf8, beamtalk_native_function:read_text(Utf8)),
+    ?assertEqual({ok, Utf8}, beamtalk_native_function:file_bytes(Utf8)),
+    %% It is not the UTF-8 that it should be: shown all the same.
+    ?assertEqual(<<"%% é"/utf8>>, beamtalk_native_function:read_text(<<"%% ", 16#E9>>)).
+
 place(_Name, _Arity, none) ->
     none;
 place(Name, Arity, {From, To}) ->
@@ -85,6 +97,7 @@ stdlib_test_() ->
         {"every native method of the standard library has its Erlang", fun every_native_method/0},
         {"the side counts", fun side/0},
         {"a method written in Beamtalk is not one", fun ordinary/0},
+        {"only an actor's method has a clause", fun clause_of_an_actor/0},
         {"a native class names its Erlang module", fun the_class_names_its_module/0},
         {"a wrong side is refused", fun wrong_side/0}
     ]}.
@@ -142,6 +155,14 @@ ordinary() ->
     ?assertNot(delegates('Integer', <<"instance">>, isInteger)),
     ?assert(delegates('AtomicCounter', <<"instance">>, increment)),
     ?assert(delegates('Subprocess', <<"instance">>, readLine)).
+
+%% The module of `XrefIndex` is a server, but the class is no actor: its methods call
+%% functions, whatever messages the server takes.
+clause_of_an_actor() ->
+    #{<<"clauses">> := Clauses, <<"selected_clause">> := Clause} =
+        native_source('XrefIndex', <<"instance">>, register_class),
+    ?assert(lists:any(fun(#{<<"selector">> := S}) -> S =:= <<"register_class">> end, Clauses)),
+    ?assertEqual(null, Clause).
 
 %% An actor's module is the one its process runs; another class's is one it calls.
 the_class_names_its_module() ->

@@ -231,13 +231,22 @@ defmodule BtAttachWeb.SessionLifecycleTest do
                )
     end
 
-    test "the workspace page offers a logout control only when auth is active", %{conn: conn} do
-      refute html_response(get(conn, ~p"/"), 200) =~ ~s(id="logout-form")
+    test "both screens offer a logout control only when auth is active", %{conn: conn} do
+      for path <- [~p"/", ~p"/next"],
+          do: refute(html_response(get(conn, path), 200) =~ ~s(id="logout-form"))
 
       enable_oidc()
-      html = conn |> authed_conn(0) |> get(~p"/") |> html_response(200)
-      assert html =~ ~s(id="logout-form")
-      assert html =~ ~r/name="_method"[^>]*value="delete"/
+
+      for path <- [~p"/", ~p"/next"] do
+        html = conn |> authed_conn(0) |> get(path) |> html_response(200)
+        assert html =~ ~s(id="logout-form")
+        assert html =~ ~r/name="_method"[^>]*value="delete"/
+      end
+    end
+
+    test "each screen leads to the other one", %{conn: conn} do
+      assert html_response(get(conn, ~p"/"), 200) =~ ~r/<a [^>]*href="\/next"/
+      assert html_response(get(conn, ~p"/next"), 200) =~ ~r/<a [^>]*href="\/"/
     end
 
     test "GET /logout is not a route (logout needs the CSRF-protected DELETE)", %{conn: conn} do
