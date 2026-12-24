@@ -98,7 +98,8 @@ message_names_the_condition_and_the_value_test() ->
     #{error := Error} = beamtalk_condition:not_boolean('List', 'select:', 5),
     ?assertMatch(#beamtalk_error{kind = type_error, class = 'List', selector = 'select:'}, Error),
     ?assertEqual(
-        {beamtalk_string, <<"The condition of 'select:' must answer true or false, got 5 (Integer)">>},
+        {beamtalk_string,
+            <<"The condition of 'select:' must answer true or false, got 5 (Integer)">>},
         Error#beamtalk_error.message
     ),
     %% A value whose text can be long or hold a secret is named by its class.
