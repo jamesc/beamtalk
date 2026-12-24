@@ -6,7 +6,7 @@
 //! **DDD Context:** Compilation — Code Generation
 //!
 //! Contains BIF generators for BEAM process and concurrency types:
-//! `Pid`, `Port`, `Reference`, `Future`, `FileHandle`.
+//! `Pid`, `Port`, `Reference`, `FileHandle`.
 
 use super::{param, wrap_string_result};
 use beamtalk_cerl_doc::Document;

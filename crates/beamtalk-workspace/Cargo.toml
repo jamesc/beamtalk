@@ -23,6 +23,8 @@ path = "src/lib.rs"
 beamtalk-env.workspace = true
 # why: BT-5195 — the shared terminate-then-kill escalation in kill_process
 beamtalk-process.workspace = true
+# why: the archived parts of a workspace's change log are gzip files (unsaved_edits)
+flate2.workspace = true
 miette.workspace = true
 # why: the `workspace start --format json` document (WorkspaceStart) and its conformance fixture test
 serde_json.workspace = true

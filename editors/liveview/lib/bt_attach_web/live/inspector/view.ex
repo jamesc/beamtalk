@@ -160,7 +160,7 @@ defmodule BtAttachWeb.Live.Inspector.View do
   # Map a live term to the spike Inspector's value-kind class (inspector.jsx
   # `valueClass`), driving the type-chip / value colour. Derives from the
   # single classifier `Workspace.term_class/1` (BT-2635): any live ref
-  # (object, supervisor, future, pid) chips as the drillable `ref`; scalars
+  # (object, supervisor, pid) chips as the drillable `ref`; scalars
   # map to their CSS class. Booleans classify as `{:scalar, :boolean}`
   # (matched before the atom guard inside `term_class/1`), so they chip as
   # "bool", not "symbol". Lists/maps and any unrecognised term fall through

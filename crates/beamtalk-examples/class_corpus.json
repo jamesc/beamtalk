@@ -124,7 +124,7 @@
       {
         "selector": "stop",
         "signature": "stop",
-        "doc": "Gracefully stop this actor (gen_server:stop).\n\nEquivalent to `stopWith: #normal`. Idempotent: stopping an\nalready-stopped actor succeeds silently. Raises `timeout` if the actor\nhas not finished stopping within 5 seconds, and `node_down` if it is on\nanother node that cannot be reached (the actor may still be running).\nSent asynchronously to an actor on another node, the wait happens off\nthe sender, and the future carries the same answer or error; the stop\nrequest is then made after the send returns, so a later message from\nthe same process may be handled before it.\nSent to `self` from inside one of the actor's own methods, the stop\ntakes effect after the current message has been handled.\n\n## Examples\n```beamtalk\ncounter stop   // => ok\n```"
+        "doc": "Gracefully stop this actor (gen_server:stop).\n\nEquivalent to `stopWith: #normal`. Idempotent: stopping an\nalready-stopped actor succeeds silently. Raises `timeout` if the actor\nhas not finished stopping within 5 seconds, and `node_down` if it is on\nanother node that cannot be reached (the actor may still be running).\nSent to `self` from inside one of the actor's own methods, the stop\ntakes effect after the current message has been handled.\n\n## Examples\n```beamtalk\ncounter stop   // => ok\n```"
       },
       {
         "selector": "stopWith:",
@@ -164,7 +164,7 @@
       {
         "selector": "kill",
         "signature": "kill",
-        "doc": "Forcefully kill this actor (exit(Pid, kill)).\n\nUnlike `stop`, kill cannot be trapped by the actor process. Answers\nonce the actor is gone. For an actor on another node that cannot be\nreached, the kill signal is lost and the actor may still be running, so\nthis raises `node_down` rather than answering `#ok`; if the node does\nnot confirm the kill within 5 seconds (it may be partitioned or\noverloaded) it raises `timeout`. Sent asynchronously, the wait happens\noff the sender, and the future carries the same answer or error. To a\nremote pid the kill signal still leaves before the send returns, so the\nsender's next message arrives after it; to an actor found with\n`named:on:` the name is looked up first, off the sender, so a later\nmessage from the same process may be handled before the kill.\n\n## Examples\n```beamtalk\ncounter kill   // => ok\n```"
+        "doc": "Forcefully kill this actor (exit(Pid, kill)).\n\nUnlike `stop`, kill cannot be trapped by the actor process. Answers\nonce the actor is gone. For an actor on another node that cannot be\nreached, the kill signal is lost and the actor may still be running, so\nthis raises `node_down` rather than answering `#ok`; if the node does\nnot confirm the kill within 5 seconds (it may be partitioned or\noverloaded) it raises `timeout`.\n\n## Examples\n```beamtalk\ncounter kill   // => ok\n```"
       },
       {
         "selector": "isAlive",

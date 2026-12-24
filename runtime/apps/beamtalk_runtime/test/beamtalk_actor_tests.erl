@@ -9,7 +9,7 @@
 EUnit tests for beamtalk_actor module
 
 Tests all actor behaviors:
-- Basic message dispatch (sync and async)
+- Basic message dispatch (calls and casts)
 - doesNotUnderstand fallback
 - Multiple actors communicating
 - Code hot reload (code_change)
@@ -117,57 +117,7 @@ malformed_call_message_test() ->
     ?assertMatch({error, #beamtalk_error{kind = does_not_understand}}, Result),
     gen_server:stop(Counter).
 
-%%% Async message dispatch tests
-
-async_message_with_future_test() ->
-    {ok, Counter} = test_counter:start_link(0),
-
-    %% Send async increment message
-    Future = beamtalk_future:new(),
-    gen_server:cast(Counter, {increment, [], Future}),
-
-    %% Wait for future to resolve
-    ?assertEqual(nil, beamtalk_future:await(Future)),
-
-    %% Check that state was updated
-    Result = gen_server:call(Counter, {getValue, []}),
-    ?assertEqual(1, Result),
-
-    gen_server:stop(Counter).
-
-async_multiple_messages_test() ->
-    {ok, Counter} = test_counter:start_link(0),
-
-    %% Send 5 increment messages
-    Futures = [
-        begin
-            F = beamtalk_future:new(),
-            gen_server:cast(Counter, {increment, [], F}),
-            F
-        end
-     || _ <- lists:seq(1, 5)
-    ],
-
-    %% Wait for all to complete
-    [beamtalk_future:await(F) || F <- Futures],
-
-    %% Check final value
-    Result = gen_server:call(Counter, {getValue, []}),
-    ?assertEqual(5, Result),
-
-    gen_server:stop(Counter).
-
-async_message_with_reply_test() ->
-    {ok, Counter} = test_counter:start_link(42),
-
-    %% Async call to getValue should resolve with the value
-    Future = beamtalk_future:new(),
-    gen_server:cast(Counter, {getValue, [], Future}),
-
-    Result = beamtalk_future:await(Future),
-    ?assertEqual(42, Result),
-
-    gen_server:stop(Counter).
+%%% Cast message dispatch tests
 
 malformed_cast_message_test() ->
     {ok, Counter} = test_counter:start_link(0),
@@ -300,27 +250,6 @@ method_throws_beamtalk_error_preserves_kind_test() ->
 
     %% Verify actor still works after exception
     NormalResult = gen_server:call(Actor, {normalMethod, []}),
-    ?assertEqual(ok, NormalResult),
-
-    gen_server:stop(Actor).
-
-method_throws_exception_async_test() ->
-    {ok, Actor} = test_throwing_actor:start_link(),
-
-    %% Send async message to method that throws
-    Future = beamtalk_future:new(),
-    gen_server:cast(Actor, {throwError, [], Future}),
-
-    %% Future should be rejected with the error
-    ?assertThrow(
-        {future_rejected, #beamtalk_error{kind = runtime_error, selector = throwError}},
-        beamtalk_future:await(Future, 1000)
-    ),
-
-    %% Verify actor still works after exception
-    NormalFuture = beamtalk_future:new(),
-    gen_server:cast(Actor, {normalMethod, [], NormalFuture}),
-    NormalResult = beamtalk_future:await(NormalFuture, 1000),
     ?assertEqual(ok, NormalResult),
 
     gen_server:stop(Actor).
@@ -483,22 +412,10 @@ message_queue_overflow_test() ->
     %% Test actor behavior when message queue grows large
     {ok, Counter} = test_counter:start_link(0),
 
-    %% Send many async messages rapidly
-    Futures = [
-        begin
-            F = beamtalk_future:new(),
-            gen_server:cast(Counter, {increment, [], F}),
-            F
-        end
-     || _ <- lists:seq(1, 1000)
-    ],
+    [ok = gen_server:cast(Counter, {cast, increment, []}) || _ <- lists:seq(1, 1000)],
 
-    %% Wait for all to complete
-    [beamtalk_future:await(F, 5000) || F <- Futures],
-
-    %% Verify all messages were processed
-    Result = gen_server:call(Counter, {getValue, []}),
-    ?assertEqual(1000, Result),
+    %% The call is queued behind every cast, so it sees all of them processed.
+    ?assertEqual(1000, gen_server:call(Counter, {getValue, []})),
 
     %% Verify actor is still responsive
     ?assert(is_process_alive(Counter)),
@@ -738,22 +655,6 @@ dispatch4_dnu_with_self_test() ->
 
     gen_server:stop(Actor).
 
-dispatch4_async_with_self_test() ->
-    %% Test async messages work with new-style methods (Fun/4)
-    {ok, Actor} = test_self_aware_actor:start_link(0),
-
-    %% Send async message to getSelf method
-    Future = beamtalk_future:new(),
-    gen_server:cast(Actor, {getSelf, [], Future}),
-
-    %% Wait for result
-    Result = beamtalk_future:await(Future),
-
-    %% Should return Self
-    ?assertMatch({beamtalk_object, 'SelfAwareActor', 'test_self_aware_actor', _}, Result),
-
-    gen_server:stop(Actor).
-
 %%% Object reflection API tests
 %%% Reflection methods now delegate to hierarchy walk, which requires bootstrap
 
@@ -913,26 +814,6 @@ object_delegation_nonzero_state_test_() ->
 
 %%% Actor lifecycle tests
 
-isAlive_returns_true_for_running_actor_test() ->
-    {ok, Counter} = test_counter:start_link(0),
-
-    %% isAlive via async_send should resolve to true
-    Future = beamtalk_future:new(),
-    beamtalk_actor:async_send(Counter, isAlive, [], Future),
-    ?assertEqual(true, beamtalk_future:await(Future)),
-
-    gen_server:stop(Counter).
-
-isAlive_returns_false_after_actor_stops_test() ->
-    {ok, Counter} = test_counter:start_link(0),
-    gen_server:stop(Counter, normal, 1000),
-    beamtalk_test_wait:dead(Counter),
-
-    %% isAlive via async_send should resolve to false
-    Future = beamtalk_future:new(),
-    beamtalk_actor:async_send(Counter, isAlive, [], Future),
-    ?assertEqual(false, beamtalk_future:await(Future)).
-
 isAlive_sync_returns_true_for_running_actor_test() ->
     {ok, Counter} = test_counter:start_link(0),
 
@@ -947,18 +828,6 @@ isAlive_sync_returns_false_after_actor_stops_test() ->
 
     ?assertEqual(false, beamtalk_actor:sync_send(Counter, isAlive, [])).
 
-monitor_returns_reference_test() ->
-    {ok, Counter} = test_counter:start_link(0),
-
-    Future = beamtalk_future:new(),
-    beamtalk_actor:async_send(Counter, monitor, [], Future),
-    Ref = beamtalk_future:await(Future),
-    ?assert(is_reference(Ref)),
-
-    %% Clean up the monitor
-    erlang:demonitor(Ref, [flush]),
-    gen_server:stop(Counter).
-
 monitor_sync_returns_reference_test() ->
     {ok, Counter} = test_counter:start_link(0),
 
@@ -971,9 +840,7 @@ monitor_sync_returns_reference_test() ->
 monitor_delivers_down_on_actor_death_test() ->
     {ok, Counter} = test_counter:start_link(0),
 
-    Future = beamtalk_future:new(),
-    beamtalk_actor:async_send(Counter, monitor, [], Future),
-    Ref = beamtalk_future:await(Future),
+    Ref = beamtalk_actor:sync_send(Counter, monitor, []),
     ?assert(is_reference(Ref)),
 
     %% Kill the actor and verify we get a DOWN message
@@ -981,15 +848,6 @@ monitor_delivers_down_on_actor_death_test() ->
     ?awaitMessage({'DOWN', Ref, process, Counter, normal}, 1000).
 
 %%% pid tests
-
-pid_async_returns_pid_test() ->
-    {ok, Counter} = test_counter:start_link(0),
-    Future = beamtalk_future:new(),
-    beamtalk_actor:async_send(Counter, pid, [], Future),
-    Result = beamtalk_future:await(Future),
-    ?assert(is_pid(Result)),
-    ?assertEqual(Counter, Result),
-    gen_server:stop(Counter).
 
 pid_sync_returns_pid_test() ->
     {ok, Counter} = test_counter:start_link(0),
@@ -1008,30 +866,6 @@ on_exit_sync_calls_block_on_death_test() ->
     gen_server:stop(Counter, normal, 1000),
     ?awaitMessage({exit_reason, normal}, 2000).
 
-on_exit_async_calls_block_on_death_test() ->
-    {ok, Counter} = test_counter:start_link(0),
-    Self = self(),
-    Block = fun(Reason) -> Self ! {exit_reason_async, Reason} end,
-    Future = beamtalk_future:new(),
-    beamtalk_actor:async_send(Counter, 'onExit:', [Block], Future),
-    ?assertEqual(ok, beamtalk_future:await(Future)),
-    gen_server:stop(Counter, normal, 1000),
-    ?awaitMessage({exit_reason_async, normal}, 2000).
-
-async_message_to_dead_actor_rejects_future_test() ->
-    {ok, Counter} = test_counter:start_link(0),
-    gen_server:stop(Counter, normal, 1000),
-    beamtalk_test_wait:dead(Counter),
-
-    %% Sending to dead actor should reject the future
-    Future = beamtalk_future:new(),
-    beamtalk_actor:async_send(Counter, increment, [], Future),
-
-    ?assertThrow(
-        {future_rejected, #beamtalk_error{kind = actor_dead, selector = increment}},
-        beamtalk_future:await(Future, 1000)
-    ).
-
 sync_message_to_dead_actor_returns_error_test() ->
     %% sync_send to a dead actor now raises an actor_dead exception (not returns error tuple).
     {ok, Counter} = test_counter:start_link(0),
@@ -1041,24 +875,19 @@ sync_message_to_dead_actor_returns_error_test() ->
     ?assertBtError(actor_dead, _, getValue, beamtalk_actor:sync_send(Counter, getValue, [])).
 
 %%% ============================================================================
-%%% Actor Lifecycle Tests (async_send/sync_send wrappers)
+%%% Actor Lifecycle Tests (sync_send)
 %%% ============================================================================
 
 lifecycle_test_() ->
-    %% BT-4679: the former async_send_{is_alive,stop,kill}_{live,dead}_actor tests.
-    %% BT-4806: the former sync_send_{is_alive,stop,stop_dead_actor,kill_live_actor,kill_dead_actor}
-    %% tests are the same rows over sync_send/3, so each row runs in both modes.
+    %% One row per lifecycle selector over sync_send/3.
     %% {Label, Start, Liveness, Selector, Expected, After}: `Start` is start_link, or
     %% start so a kill does not propagate to the test process; `After` is `stop` (clean up
     %% the live actor), `dead` (wait for the actor to exit, then it must be gone: stop can
     %% resolve before exit completes), `dead_now` (it must already be gone, no wait: kill
     %% returns ok only once the process is confirmed dead) or `none`.
     [
-        {lists:flatten(io_lib:format("~s: ~s", [Mode, Label])), fun() ->
-            lifecycle_case(Mode, Start, Liveness, Selector, Expected, After)
-        end}
-     || Mode <- [async_send, sync_send],
-        {Label, Start, Liveness, Selector, Expected, After} <- [
+        {Label, fun() -> lifecycle_case(Start, Liveness, Selector, Expected, After) end}
+     || {Label, Start, Liveness, Selector, Expected, After} <- [
             {"isAlive on a live actor", start_link, live, isAlive, true, stop},
             {"isAlive on a dead actor", start_link, dead, isAlive, false, none},
             {"stop on a live actor", start_link, live, stop, ok, dead},
@@ -1071,7 +900,7 @@ lifecycle_test_() ->
         ]
     ].
 
-lifecycle_case(Mode, Start, Liveness, Selector, Expected, After) ->
+lifecycle_case(Start, Liveness, Selector, Expected, After) ->
     {ok, Counter} = test_counter:Start(0),
     case Liveness of
         live ->
@@ -1080,16 +909,7 @@ lifecycle_case(Mode, Start, Liveness, Selector, Expected, After) ->
             gen_server:stop(Counter),
             beamtalk_test_wait:dead(Counter)
     end,
-    Result =
-        case Mode of
-            async_send ->
-                Future = beamtalk_future:new(),
-                beamtalk_actor:async_send(Counter, Selector, [], Future),
-                beamtalk_future:await(Future);
-            sync_send ->
-                beamtalk_actor:sync_send(Counter, Selector, [])
-        end,
-    ?assertEqual(Expected, Result),
+    ?assertEqual(Expected, beamtalk_actor:sync_send(Counter, Selector, [])),
     case After of
         stop ->
             gen_server:stop(Counter);
@@ -1101,15 +921,6 @@ lifecycle_case(Mode, Start, Liveness, Selector, Expected, After) ->
         none ->
             ok
     end.
-
-async_send_to_dead_actor_rejects_future_test() ->
-    {ok, Counter} = test_counter:start_link(0),
-    gen_server:stop(Counter),
-    beamtalk_test_wait:dead(Counter),
-    Future = beamtalk_future:new(),
-    beamtalk_actor:async_send(Counter, increment, [], Future),
-    %% Future should be rejected with actor_dead error
-    ?assertThrow({future_rejected, _}, beamtalk_future:await(Future, 500)).
 
 %%% ============================================================================
 %%% terminate/2 Tests
@@ -1253,15 +1064,6 @@ handle_cast_fire_and_forget_result_discarded_test() ->
     ?assertEqual(42, gen_server:call(Counter, {getValue, []})),
     gen_server:stop(Counter).
 
-handle_cast_backward_compat_with_future_test() ->
-    %% Old {Selector, Args, FuturePid} format still works
-    {ok, Counter} = test_counter:start_link(0),
-    Future = beamtalk_future:new(),
-    gen_server:cast(Counter, {increment, [], Future}),
-    ?assertEqual(nil, beamtalk_future:await(Future)),
-    ?assertEqual(1, gen_server:call(Counter, {getValue, []})),
-    gen_server:stop(Counter).
-
 handle_cast_fire_and_forget_unknown_selector_crashes_actor_test() ->
     %% BT-3958 (ADR 0134): an unknown selector in fire-and-forget is a
     %% doesNotUnderstand with no caller to report to, so the actor crashes
@@ -1284,22 +1086,6 @@ handle_cast_fire_and_forget_unknown_selector_crashes_actor_test() ->
         },
         Reason
     ).
-
-%%% Regression tests for kill semantics (race-condition fix)
-%%% These guard against the bug where exit(Pid, kill) + immediate ok
-%%% meant is_process_alive could still return true on the next call.
-
-async_send_kill_isAlive_false_immediately_after_test() ->
-    %% This is the exact sequence that was flaky before the fix.
-    %% kill must guarantee is_process_alive is false by the time it resolves.
-    {ok, Counter} = test_counter:start(0),
-    KillFuture = beamtalk_future:new(),
-    beamtalk_actor:async_send(Counter, kill, [], KillFuture),
-    ok = beamtalk_future:await(KillFuture),
-    %% No sleep — process must be dead synchronously after kill resolves
-    AliveFuture = beamtalk_future:new(),
-    beamtalk_actor:async_send(Counter, isAlive, [], AliveFuture),
-    ?assertEqual(false, beamtalk_future:await(AliveFuture)).
 
 %%% await_initialize / safe_spawn tests
 
@@ -2247,20 +2033,6 @@ sync_send_delegate_raises_signal_error_test() ->
     end.
 
 %%% ============================================================================
-%%% async_send delegate rejects future
-%%% ============================================================================
-
-async_send_delegate_rejects_future_test() ->
-    {ok, Counter} = test_counter:start_link(0),
-    Future = beamtalk_future:new(),
-    beamtalk_actor:async_send(Counter, delegate, [], Future),
-    ?assertThrow(
-        {future_rejected, #beamtalk_error{kind = signal}},
-        beamtalk_future:await(Future, 1000)
-    ),
-    gen_server:stop(Counter).
-
-%%% ============================================================================
 %%% start_link/3 named registration test
 %%% ============================================================================
 
@@ -2306,16 +2078,6 @@ handle_call_with_propagated_context_test() ->
     Result = gen_server:call(Counter, {getValue, [], PropCtx}),
     %% The call should succeed normally (PropCtx is consumed by restore_propagated_ctx)
     ?assertEqual(42, Result),
-    gen_server:stop(Counter).
-
-handle_cast_with_propagated_context_future_test() ->
-    %% Test the {Selector, Args, FuturePid, PropCtx} wire format for async casts
-    {ok, Counter} = test_counter:start_link(0),
-    Future = beamtalk_future:new(),
-    PropCtx = #{otel => undefined, trace_ctx => #{}},
-    gen_server:cast(Counter, {increment, [], Future, PropCtx}),
-    ?assertEqual(nil, beamtalk_future:await(Future)),
-    ?assertEqual(1, gen_server:call(Counter, {getValue, []})),
     gen_server:stop(Counter).
 
 handle_cast_fire_and_forget_with_propagated_context_test() ->
@@ -2375,23 +2137,6 @@ make_self_without_class_mod_test() ->
     Self = beamtalk_actor:make_self(State),
     ?assertEqual('MyClass', Self#beamtalk_object.class),
     ?assertEqual(undefined, Self#beamtalk_object.class_mod).
-
-%%% ============================================================================
-%%% Concurrent async error + future watcher tests
-%%% ============================================================================
-
-async_error_in_method_rejects_future_test() ->
-    %% Async cast to a method that throws should reject the future
-    {ok, Actor} = test_throwing_actor:start_link(),
-    Future = beamtalk_future:new(),
-    gen_server:cast(Actor, {throwError, [], Future}),
-    ?assertThrow(
-        {future_rejected, #beamtalk_error{kind = runtime_error}},
-        beamtalk_future:await(Future, 1000)
-    ),
-    %% Actor should survive after the error
-    ?assert(is_process_alive(Actor)),
-    gen_server:stop(Actor).
 
 %%% ============================================================================
 %%% handle_call with unknown message format
@@ -2468,19 +2213,17 @@ sync_send_pid_returns_raw_pid_test() ->
     gen_server:stop(Counter).
 
 %%% ============================================================================
-%%% async_send onExit: with actor that's already dead
+%%% onExit: with an actor that's already dead
 %%% ============================================================================
 
-async_send_onExit_already_dead_actor_test() ->
+sync_send_onExit_already_dead_actor_test() ->
     {ok, Counter} = test_counter:start_link(0),
     gen_server:stop(Counter, normal, 1000),
     beamtalk_test_wait:dead(Counter),
     Self = self(),
     Block = fun(Reason) -> Self ! {exit_reason_already_dead, Reason} end,
-    Future = beamtalk_future:new(),
-    beamtalk_actor:async_send(Counter, 'onExit:', [Block], Future),
     %% The watcher should get a DOWN immediately and call the block
-    ?assertEqual(ok, beamtalk_future:await(Future, 2000)),
+    ?assertEqual(ok, beamtalk_actor:sync_send(Counter, 'onExit:', [Block])),
     ?awaitMessage({exit_reason_already_dead, _Reason}, 2000).
 
 %%% ============================================================================
@@ -3052,74 +2795,6 @@ sync_send_timeout_raises_timeout_error_test() ->
         end
     end.
 
-%%% spawn_future_watcher: watcher completes when future resolves first
-
-async_send_watcher_cleans_up_on_normal_completion_test() ->
-    %% Exercise the branch in spawn_future_watcher where the Future process
-    %% exits (DOWN on FutureRef) before the actor — the normal happy path.
-    {ok, Counter} = test_counter:start_link(11),
-    Future = beamtalk_future:new(),
-    FuturePid = beamtalk_future:pid(Future),
-    beamtalk_actor:async_send(Counter, getValue, [], FuturePid),
-    %% Await and let the future settle — the watcher should demonitor quietly.
-    ?assertEqual(11, beamtalk_future:await(Future, 2000)),
-    %% Actor should still be alive
-    ?assert(is_process_alive(Counter)),
-    gen_server:stop(Counter).
-
-%% BT-5020: the watcher exits as soon as the future settles, instead of
-%% lingering until the (5 min idle) future process exits.
-async_send_watcher_exits_when_future_settles_test() ->
-    {ok, Counter} = test_counter:start_link(3),
-    Future = beamtalk_future:new(),
-    beamtalk_actor:async_send(Counter, getValue, [], beamtalk_future:pid(Future)),
-    ?assertEqual(3, beamtalk_future:await(Future, 2000)),
-    ok = beamtalk_test_wait:until(fun() ->
-        {monitored_by, Mons} = process_info(Counter, monitored_by),
-        [M || M <- Mons, is_pid(M)] =:= []
-    end),
-    gen_server:stop(Counter).
-
-%% BT-5084: an actor that stays alive and never settles a future must not pin the
-%% watcher (and, through its producer registration, the future) forever.
-async_send_watcher_cap_rejects_unsettled_future_test() ->
-    ok = application:set_env(beamtalk_runtime, future_watcher_cap_ms, 100),
-    Silent = spawn(fun() ->
-        receive
-            stop -> ok
-        end
-    end),
-    try
-        Future = beamtalk_future:new(),
-        FuturePid = beamtalk_future:pid(Future),
-        Watcher = beamtalk_actor_send:spawn_future_watcher(Silent, FuturePid, noReply),
-        WatcherMon = erlang:monitor(process, Watcher),
-        ?assertThrow(
-            {future_rejected, #beamtalk_error{kind = future_expired, selector = noReply}},
-            beamtalk_future:await(Future, 5000)
-        ),
-        receive
-            {'DOWN', WatcherMon, process, Watcher, _} -> ok
-        after 2000 -> ?assert(false)
-        end,
-        ?assert(is_process_alive(Silent))
-    after
-        application:unset_env(beamtalk_runtime, future_watcher_cap_ms),
-        Silent ! stop
-    end.
-
-%% BT-5020: the watcher has no time cutoff, so an actor that dies while busy
-%% (however long) still rejects every in-flight future with actor_dead.
-async_send_future_rejected_when_busy_actor_killed_test() ->
-    {ok, Counter} = test_counter:start_link(1),
-    Parent = self(),
-    Future = beamtalk_future:new(),
-    beamtalk_future:when_rejected(Future, fun(E) -> Parent ! {rejected, E} end),
-    beamtalk_actor:async_send(Counter, 'slowGet:', [60000], beamtalk_future:pid(Future)),
-    unlink(Counter),
-    exit(Counter, kill),
-    ?awaitMessage({rejected, #beamtalk_error{kind = actor_dead}}).
-
 %%% unwrap_dispatch_result error branches (exercised via self_dispatch through
 %%% sync_send self-send fast path)
 
@@ -3302,30 +2977,6 @@ sync_send_4_with_infinity_timeout_succeeds_test() ->
         gen_server:stop(Counter)
     end.
 
-async_send_to_live_actor_resolves_future_test() ->
-    %% Covers the is_process_alive=true branch in async_send/4 (the normal
-    %% cast path through gen_server:cast + spawn_future_watcher).
-    {ok, Counter} = test_counter:start_link(3),
-    Future = beamtalk_future:new(),
-    %% Pass the raw pid (same shape as what beamtalk_future expects internally
-    %% — the public API's tagged tuple is unwrapped at the send site).
-    FuturePid = beamtalk_future:pid(Future),
-    beamtalk_actor:async_send(Counter, getValue, [], FuturePid),
-    ?assertEqual(3, beamtalk_future:await(Future, 2000)),
-    gen_server:stop(Counter).
-
-async_send_updates_state_on_live_actor_test() ->
-    %% Covers the is_process_alive=true branch for a state-mutating method.
-    {ok, Counter} = test_counter:start_link(0),
-    F1 = beamtalk_future:new(),
-    beamtalk_actor:async_send(Counter, increment, [], beamtalk_future:pid(F1)),
-    %% increment returns nil (noreply); await should succeed with nil
-    ?assertEqual(nil, beamtalk_future:await(F1, 2000)),
-    F2 = beamtalk_future:new(),
-    beamtalk_actor:async_send(Counter, getValue, [], beamtalk_future:pid(F2)),
-    ?assertEqual(1, beamtalk_future:await(F2, 2000)),
-    gen_server:stop(Counter).
-
 %%% sync_send(stop) is idempotent against an already-dead process
 
 sync_send_stop_on_dead_process_is_idempotent_test() ->
@@ -3360,28 +3011,11 @@ sync_send_onExit_callback_block_raises_test() ->
     %% handles that error.
     ?awaitMessage(onexit_block_ran, 2000).
 
-async_send_onExit_callback_block_raises_test() ->
-    %% Same as above but through async_send/4
-    {ok, Counter} = test_counter:start(0),
-    Self = self(),
-    Block = fun(_Reason) ->
-        Self ! onexit_block_ran,
-        error(async_callback_boom)
-    end,
-    Future = beamtalk_future:new(),
-    beamtalk_actor:async_send(Counter, 'onExit:', [Block], beamtalk_future:pid(Future)),
-    ?assertEqual(ok, beamtalk_future:await(Future, 2000)),
-    exit(Counter, kill),
-    beamtalk_test_wait:dead(Counter),
-    %% BT-4679: assert the block ran (was `?assert(true)`); the error it then raises is not
-    %% observed here.
-    ?awaitMessage(onexit_block_ran, 2000).
-
 %%% ============================================================================
 %%% ADR 0079 Phase 3: name-resolving proxy dispatch
 %%%
 %%% These tests exercise the `{registered, Name}` identity slot through the
-%%% send-site (`sync_send/3,4`, `async_send/4`, `cast_send/3`) and through the
+%%% send-site (`sync_send/3,4`, `cast_send/3`) and through the
 %%% lifecycle FFI shims (`registeredName/1`, `isRegistered/1`, `unregister/1`).
 %%% The supervisor restart-survival end-to-end test lives in
 %%% `beamtalk_supervisor_tests.erl` because it needs an OTP supervisor and a
@@ -3494,38 +3128,6 @@ bt1990_proxy_registeredName_returns_the_name_test() ->
         cleanup_name(Name)
     end.
 
-bt1990_async_send_through_proxy_resolves_future_test() ->
-    Name = bt1990_proxy_async,
-    {Pid, _Proxy} = bt1990_setup_named_counter(Name, 11),
-    try
-        Future = beamtalk_future:new(),
-        FuturePid = beamtalk_future:pid(Future),
-        beamtalk_actor:async_send({registered, Name}, getValue, [], FuturePid),
-        ?assertEqual(11, beamtalk_future:await(Future, 2000))
-    after
-        gen_server:stop(Pid),
-        cleanup_name(Name)
-    end.
-
-bt1990_async_send_through_proxy_to_vanished_name_rejects_future_test() ->
-    Name = bt1990_proxy_async_vanish,
-    {Pid, _Proxy} = bt1990_setup_named_counter(Name, 0),
-    gen_server:stop(Pid),
-    bt1990_wait_until_unregistered(Name, 1000),
-    Future = beamtalk_future:new(),
-    FuturePid = beamtalk_future:pid(Future),
-    try
-        beamtalk_actor:async_send({registered, Name}, getValue, [], FuturePid),
-        %% Future is rejected with a structured no_such_process error;
-        %% beamtalk_future:await throws `{future_rejected, Reason}`.
-        ?assertThrow(
-            {future_rejected, #beamtalk_error{kind = no_such_process}},
-            beamtalk_future:await(Future, 2000)
-        )
-    after
-        cleanup_name(Name)
-    end.
-
 bt1990_cast_send_through_proxy_delivers_test() ->
     Name = bt1990_proxy_cast,
     {Pid, _Proxy} = bt1990_setup_named_counter(Name, 0),
@@ -3552,7 +3154,7 @@ bt1990_cast_send_through_proxy_to_vanished_name_is_silent_test() ->
     end.
 
 bt4676_cast_send_proxy_name_only_selectors_are_forwarded_test() ->
-    %% Intended drift (BT-4676): unlike async_send/sync_send, cast_send does
+    %% Intended drift (BT-4676): unlike sync_send, cast_send does
     %% not answer isAlive/isRegistered/registeredName from the proxy — a
     %% cast has no reply channel. It forwards them (and never raises), for
     %% live and vanished names alike.
@@ -4342,15 +3944,6 @@ bt3968_request_for_another_process_raises_test() ->
         ?assertEqual({noreply, #{}}, beamtalk_actor:apply_pending_actions({noreply, #{}}))
     end).
 
-bt3968_async_request_for_another_process_rejects_future_test() ->
-    Other = spawn(fun() -> ok end),
-    Future = beamtalk_future:new(),
-    ok = beamtalk_actor:async_send(Other, 'continueWith:', [x], Future),
-    ?assertThrow(
-        {future_rejected, #beamtalk_error{kind = invalid_continuation}},
-        beamtalk_future:await(Future, 1000)
-    ).
-
 bt3968_request_validates_selector_and_arity_test() ->
     in_dispatch(fun() ->
         ?assertBtError(
@@ -4429,12 +4022,6 @@ bt3968_raw_continue_with_message_is_rejected_at_mailbox_test() ->
         gen_server:call(Counter, {'continueWith:withArguments:', [increment, []]})
     ),
     ok = gen_server:cast(Counter, {cast, 'continueWith:', [increment]}),
-    Future = beamtalk_future:new(),
-    ok = gen_server:cast(Counter, {'continueWith:', [increment], Future}),
-    ?assertThrow(
-        {future_rejected, #beamtalk_error{kind = invalid_continuation}},
-        beamtalk_future:await(Future, 1000)
-    ),
     ?assertEqual(0, beamtalk_actor:sync_send(Counter, getValue, [])),
     gen_server:stop(Counter).
 
@@ -4756,19 +4343,6 @@ bt5192_local_stop_failure_is_actor_dead_test() ->
     ?assertMatch(
         #beamtalk_error{kind = timeout},
         beamtalk_actor_send:lifecycle_exit_error(Local, stop, timeout)
-    ).
-
-%% Async `isAlive` on a node-qualified proxy whose node cannot be reached
-%% rejects its future with `node_down` (asked off the sender).
-bt5192_async_proxy_is_alive_on_unreachable_node_rejects_node_down_test() ->
-    Node = node(beamtalk_dist_test_helper:unreachable_pid(bt5192_ghost)),
-    Future = beamtalk_future:new(),
-    ok = beamtalk_actor:async_send({registered, bt5192_some_name, Node}, isAlive, [], Future),
-    ?assertThrow(
-        {future_rejected, #beamtalk_error{
-            kind = node_down, selector = isAlive, details = #{node := Node}
-        }},
-        beamtalk_future:await(Future, 10000)
     ).
 
 %% BT-5729: a name registered to a port names no actor. A proxy send through

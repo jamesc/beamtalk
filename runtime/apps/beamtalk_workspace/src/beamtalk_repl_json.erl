@@ -252,13 +252,10 @@ render_term(Value) when is_list(Value) ->
     %% An improper list has no JSON array form, so it travels as its printed
     %% text, `#(1 | 2)` (BT-6740).
     print_composite(Value, <<"List">>);
-render_term({beamtalk_future, Pid}) when is_pid(Pid) ->
-    %% Tagged future — display based on the underlying process state.
-    term_to_json_future_pid(Pid);
 render_term(Value) when is_pid(Value) ->
     %% beamtalk_primitive:pid_label/1 is the single canonical
     %% liveness-probed pid renderer, shared with format_result/1 — this used
-    %% to carry its own separate copy of the same Actor/Dead/Future logic.
+    %% to carry its own separate copy of the same Actor/Dead logic.
     beamtalk_runtime_api:pid_label(Value);
 render_term(Value) when is_function(Value) ->
     %% beamtalk_primitive:block_label/1 is the single canonical
@@ -306,16 +303,6 @@ render_term(Value) when is_tuple(Value) ->
             %% timeout/error/dead-process. The REPL never hangs on a wedged
             %% actor.
             actor_label_with_fallback(Obj, Class);
-        {future_timeout, {beamtalk_future, Pid}} when is_pid(Pid) ->
-            PidStr = pid_to_list(Pid),
-            Inner = lists:sublist(PidStr, 2, length(PidStr) - 2),
-            iolist_to_binary([<<"#Future<timeout,">>, Inner, <<">">>]);
-        {future_timeout, Pid} when is_pid(Pid) ->
-            PidStr = pid_to_list(Pid),
-            Inner = lists:sublist(PidStr, 2, length(PidStr) - 2),
-            iolist_to_binary([<<"#Future<timeout,">>, Inner, <<">">>]);
-        {future_rejected, Reason} ->
-            iolist_to_binary([<<"#Future<rejected: ">>, format_rejection_reason(Reason), <<">">>]);
         _ ->
             %% Each element prints through its own printString (BT-5906: bounded,
             %% so a looping value object in a tuple cannot wedge the caller).
@@ -335,7 +322,7 @@ its text (a user `printString` answering `3.14` is an `object`, not a
 
 The tag names the kind of the *value*, not the text `term_to_json/1` produced:
 `string`, `integer`, `float`, `boolean`, `nil`, `symbol`, `character`, `list`,
-`block`, `actor`, `future`, `class`, `error`, `object` (a tagged value
+`block`, `actor`, `class`, `error`, `object` (a tagged value
 object). Shapes with no useful tag (plain Dictionary, tuple, bitstring) answer
 `undefined` and the field is omitted. The set is open: a
 client treats an unknown tag as absent and falls back to its heuristic.
@@ -362,16 +349,7 @@ value_type({beamtalk_character, _}) ->
 value_type(Value) when is_list(Value), length(Value) >= 0 ->
     <<"list">>;
 value_type(Value) when is_function(Value) -> <<"block">>;
-value_type({beamtalk_future, Pid}) when is_pid(Pid) -> <<"future">>;
-value_type({future_timeout, _}) ->
-    <<"future">>;
-value_type({future_rejected, _}) ->
-    <<"future">>;
-value_type(Value) when is_pid(Value) ->
-    case beamtalk_runtime_api:pid_label(Value) of
-        <<"#Future", _/binary>> -> <<"future">>;
-        _ -> <<"actor">>
-    end;
+value_type(Value) when is_pid(Value) -> <<"actor">>;
 value_type(#beamtalk_error{}) ->
     <<"error">>;
 value_type(Value) when ?IS_CLASS_OBJECT(Value); ?IS_METACLASS_OBJECT(Value) ->
@@ -417,25 +395,6 @@ element_to_json(Value) when is_atom(Value), not is_boolean(Value), Value =/= nil
     beamtalk_runtime_api:print_string(Value);
 element_to_json(Value) ->
     term_to_json(Value).
-
--doc "Format a tagged future's underlying pid for display.".
--spec term_to_json_future_pid(pid()) -> binary().
-term_to_json_future_pid(Pid) ->
-    case is_process_alive(Pid) of
-        true ->
-            case process_info(Pid, current_function) of
-                {current_function, {beamtalk_future, pending, _}} ->
-                    iolist_to_binary(<<"#Future<pending>">>);
-                {current_function, {beamtalk_future, resolved, _}} ->
-                    iolist_to_binary(<<"#Future<resolved>">>);
-                {current_function, {beamtalk_future, rejected, _}} ->
-                    iolist_to_binary(<<"#Future<rejected>">>);
-                _ ->
-                    iolist_to_binary(<<"#Future<unknown>">>)
-            end;
-        false ->
-            iolist_to_binary(<<"#Future<completed>">>)
-    end.
 
 -doc """
 Render a live actor instance for REPL display (ADR 0094, Critical Risk #3).
@@ -664,12 +623,3 @@ format_error_message({eval_error, _Class, #{?BT_CLASS_TAG_KEY := ExClass, error 
 format_error_message(Reason) ->
     Error = beamtalk_repl_errors:ensure_structured_error(Reason),
     beamtalk_error:format(Error).
-
-%%% Internal Helpers
-
--doc "Format a rejection reason for display in #Future<rejected: ...>.".
--spec format_rejection_reason(term()) -> binary().
-format_rejection_reason(#beamtalk_error{} = Error) ->
-    beamtalk_error:format(Error);
-format_rejection_reason(Reason) ->
-    beamtalk_error:term_text(Reason).

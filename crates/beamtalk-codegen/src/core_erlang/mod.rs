@@ -37,13 +37,12 @@
 //!     }~
 //!     in {'ok', InitialState}
 //!
-//! 'handle_cast'/2 = fun (Msg, State) ->
+//! 'handle_call'/3 = fun (Msg, _From, State) ->
 //!     case Msg of
-//!       <{Selector, Args, FuturePid}> when 'true' ->
+//!       <{Selector, Args}> when 'true' ->
 //!         case call 'counter':'dispatch'(Selector, Args, State) of
 //!           <{'reply', Result, NewState}> when 'true' ->
-//!             let _ = call 'erlang':'!'(FuturePid, {'resolve', Result})
-//!             in {'noreply', NewState}
+//!             {'reply', {'ok', Result}, NewState}
 //!         end
 //!     end
 //! ```

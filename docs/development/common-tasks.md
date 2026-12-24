@@ -279,7 +279,6 @@ Example: `runtime/apps/beamtalk_runtime/test/beamtalk_actor_tests.erl` has compr
 - doesNotUnderstand with proxies
 - Concurrent message sends
 - State mutations
-- Future awaiting
 
 **Summary:** Add `// =>` assertions for every deterministic result. For actor state tests, use runtime EUnit tests where you have full control.
 

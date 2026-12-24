@@ -7,7 +7,7 @@
 # instead of extracting over it, and --uninstall removes it. BT-5307: --edge
 # installs on every target edge.yml builds, and only on those. BT-5761: the
 # latest release is resolved from the github.com redirect, not the rate-limited
-# GitHub API.
+# GitHub API. BT-7095: an install that running workspaces use is left alone.
 #
 # install.sh downloads with `curl --proto '=https'`, so the tests put a fake
 # `curl` first on PATH that serves a local fixture directory. The --edge tests
@@ -565,5 +565,79 @@ run_flaky "$P" tar.gz missing 0 --edge; rc=$?
 [ $rc -eq 0 ] && grep -q '^--connect-timeout ' "$T/flaky.args" \
     && grep -q '^--speed-limit ' "$T/flaky.args" && grep -q '^--speed-time ' "$T/flaky.args"
 check "downloads pass a connect timeout and a stall (min speed) abort to curl" $?
+
+
+# ── BT-7095: an install that running workspaces use is not touched ──
+# A stand-in for a node: a shell with a node's arguments, which waits on a
+# named pipe. It says when it runs, so the check cannot come too early.
+mkfifo "$T/node-up" "$T/node-hold"
+start_node() { # prefix, project path
+    sh -c 'echo up > "$1"; read -r _ < "$2"' node "$T/node-up" "$T/node-hold" \
+        -pa "$1/lib/beamtalk/lib/beamtalk_runtime/ebin" \
+        -eval "{ok, _} = beamtalk_workspace_sup:start_link(#{mode => workspace, workspace_id => <<\"abc123\">>, project_path => <<\"$2\"/utf8>>})" &
+    NODE=$!
+    read -r _ < "$T/node-up"
+}
+stop_node() { kill "$NODE" 2>/dev/null; wait "$NODE" 2>/dev/null; }
+
+P="$T/p running"
+run_install "$P"
+start_node "$P" "/home/me/my shop"
+echo mine > "$P/lib/beamtalk/lib/new.beam"
+: > "$T/curl.log"
+run_install "$P"; rc=$?
+[ $rc -ne 0 ] && grep -q "/home/me/my shop  (workspace abc123, pid $NODE)" "$T/out" &&
+    grep -q 'Workspace flushIncludingDestructive' "$T/out" && grep -q 'beamtalk workspace stop' "$T/out" &&
+    [ "$(cat "$P/lib/beamtalk/lib/new.beam")" = mine ] && [ ! -s "$T/curl.log" ]
+check "a running workspace stops the install before a download or a change, and is named" $?
+
+HOME="$T/another-home" run_install "$P"; rc=$?
+[ $rc -ne 0 ] && grep -q "/home/me/my shop" "$T/out"
+check "a running workspace is found under another HOME" $?
+
+BEAMTALK_PREFIX="$P" sh "$SCRIPT" --uninstall >"$T/out" 2>&1; rc=$?
+[ $rc -ne 0 ] && [ -e "$P/bin/beamtalk" ] && grep -q "/home/me/my shop" "$T/out"
+check "a running workspace stops --uninstall" $?
+
+run_install "$T/p-other"; rc=$?
+[ $rc -eq 0 ] && [ -e "$T/p-other/bin/beamtalk" ]
+check "a workspace of another install does not stop the install" $?
+
+run_install "$P" --ignore-running; rc=$?
+[ $rc -eq 0 ] && [ "$(cat "$P/lib/beamtalk/lib/new.beam")" = new ]
+check "--ignore-running installs under a running workspace" $?
+stop_node
+run_install "$P"; rc=$?
+[ $rc -eq 0 ]
+check "with the workspace stopped the install goes on" $?
+
+# The Windows way of asking, with a stand-in for Git Bash's tools.
+mkdir -p "$T/winbin"
+printf '#!/bin/sh\necho MINGW64_NT-10.0\n' > "$T/winbin/uname"
+cat > "$T/winbin/cygpath" <<'FAKE'
+#!/bin/sh
+case "$1" in -m) echo "C:/Users/Me/.beamtalk" ;; *) echo 'C:\Users\Me\.beamtalk' ;; esac
+FAKE
+cat > "$T/winbin/powershell.exe" <<'FAKE'
+#!/bin/sh
+printf '%s\r\n' \
+  '41 "C:\Erl\bin\erl.exe" -pa "c:\users\me\.beamtalk\lib\beamtalk\lib\beamtalk_runtime\ebin" -eval "beamtalk_workspace_sup:start_link(#{workspace_id => <<\"abc123\">>, project_path => <<\"C:\\Users\\Me\\shop\"/utf8>>})"' \
+  '42 "C:\Erl\bin\erl.exe" -pa "D:\beamtalk\lib\beamtalk\lib\beamtalk_runtime\ebin" -eval "beamtalk_workspace_sup:start_link(#{project_path => <<\"C:\\other\"/utf8>>})"'
+FAKE
+chmod +x "$T/winbin/"*
+PATH="$T/winbin:$PATH" sh "$SCRIPT" --check-running --prefix "$P" >"$T/out" 2>&1; rc=$?
+[ $rc -ne 0 ] && grep -q 'C:/Users/Me/shop  (workspace abc123, pid 41)' "$T/out" && ! grep -q 'pid 42' "$T/out"
+check "a running workspace is found on Windows" $?
+
+# A query that fails is said, not taken for "none".
+printf '#!/bin/sh\nexit 1\n' > "$T/winbin/powershell.exe"
+PATH="$T/winbin:$PATH" sh "$SCRIPT" --check-running --prefix "$P" >"$T/out" 2>&1; rc=$?
+[ $rc -eq 0 ] && grep -q 'could not check whether workspaces are running' "$T/out"
+check "a failed query for running workspaces is a warning on Windows" $?
+printf '#!/bin/sh\necho Darwin\n' > "$T/winbin/uname"
+printf '#!/bin/sh\nexit 1\n' > "$T/winbin/ps"; chmod +x "$T/winbin/ps"
+PATH="$T/winbin:$PATH" sh "$SCRIPT" --check-running --prefix "$P" >"$T/out" 2>&1; rc=$?
+[ $rc -eq 0 ] && grep -q 'could not check whether workspaces are running' "$T/out"
+check "a failed query for running workspaces is a warning on macOS" $?
 
 exit $FAILED

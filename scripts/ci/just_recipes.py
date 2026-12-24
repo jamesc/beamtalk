@@ -874,6 +874,7 @@ DOC_PAGES = [
     "docs/beamtalk-syntax-rationale.md",
     "docs/known-limitations.md",
     "docs/beamtalk-packages.md",
+    "docs/beamtalk-upgrading.md",
     "README.md",
 ]
 
@@ -1360,6 +1361,10 @@ def install_layout(prefix):
 
 
 def cmd_install(args):
+    # The installer's own check: running workspaces of this install would break (BT-7095).
+    rc = run(bash_script("scripts/install.sh", "--check-running", "--prefix", args.prefix), cwd=ROOT)
+    if rc != 0:
+        return rc
     out(f"📦 Installing beamtalk to {args.prefix}...")
     rc = install_layout(args.prefix)
     if rc != 0:

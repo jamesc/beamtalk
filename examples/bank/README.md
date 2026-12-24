@@ -109,8 +109,8 @@ The withdrawal is rejected — the balance remains unchanged:
 ## How It Works
 
 Each `Account` is a separate BEAM process (actor). When you call
-`alice deposit: 1000`, you're sending an asynchronous message to Alice's
-process. The REPL auto-awaits the result so you see it immediately.
+`alice deposit: 1000`, you send a message to Alice's process and wait for its
+answer.
 
 The `TransferAgent` coordinates two actors by sending messages:
 
@@ -119,15 +119,14 @@ The `TransferAgent` coordinates two actors by sending messages:
 
 Each account is a separate BEAM process that serialises its own messages.
 The `Account` enforces its own overdraft protection independently.
-Note that actor messaging is asynchronous — the `TransferAgent` fires off
-both operations without awaiting their results. The REPL auto-awaits the
-`transfer:from:to:` call, so by the time the prompt returns both messages
-have been delivered and processed in order.
+A send to an actor is synchronous: the `TransferAgent` waits for the answer to
+`withdraw:` before it sends `deposit:`, so by the time the prompt returns both
+messages have been processed in order.
 
 ## Key Takeaways
 
 - **Actors are processes** — each account runs independently
-- **Messages are async** — the REPL auto-awaits for convenience
+- **Sends wait for the answer** — a message to an actor returns its result
 - **Errors are self-contained** — each actor enforces its own invariants
 - **Coordination is explicit** — the `TransferAgent` orchestrates the protocol
 - **Value types are data** — `Transaction` is an immutable record, not a process

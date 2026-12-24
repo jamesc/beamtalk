@@ -38,6 +38,7 @@ use super::alias_graph::{AliasGraph, AliasTable};
 use super::alias_registry::{AliasInfo, substitute_params};
 use super::class_hierarchy::{ClassInfo, DeclaredShapeField, DeclaredType, MethodInfo};
 use super::protocol_registry::ProtocolInfo;
+use super::walk_steps;
 use crate::ast::{Expression, MethodDefinition, ProtocolDefinition, TypeAnnotation};
 use crate::ast_walker::walk_expression_mut;
 
@@ -57,6 +58,16 @@ pub struct InternalAliasExpander {
 struct InternalAlias {
     params: Vec<EcoString>,
     body: DeclaredType,
+}
+
+/// The state of one expansion.
+#[derive(Default)]
+struct Expansion<'a> {
+    /// The aliases being expanded.
+    active: Vec<&'a EcoString>,
+    /// The expanded body, parameters unbound, of each alias expanded before,
+    /// so an alias reached along many paths is expanded once.
+    bodies: HashMap<&'a EcoString, DeclaredType>,
 }
 
 impl InternalAliasExpander {
@@ -114,27 +125,27 @@ impl InternalAliasExpander {
     /// shadowed — an alias body still means what it meant at module scope.
     #[must_use]
     pub fn expand_shadowing(&self, ty: &DeclaredType, shadowed: &[EcoString]) -> DeclaredType {
-        self.expand_inner(ty, &mut Vec::new(), shadowed)
+        self.expand_inner(ty, &mut Expansion::default(), shadowed)
     }
 
     fn expand_inner<'a>(
         &'a self,
         ty: &DeclaredType,
-        active: &mut Vec<&'a EcoString>,
+        walk: &mut Expansion<'a>,
         shadowed: &[EcoString],
     ) -> DeclaredType {
         match ty {
             DeclaredType::Simple(name) => {
-                if active.is_empty() && shadowed.contains(name) {
+                if walk.active.is_empty() && shadowed.contains(name) {
                     return ty.clone();
                 }
-                self.expand_instance(name, &[], active, shadowed)
+                self.expand_instance(name, &[], walk, shadowed)
                     .unwrap_or_else(|| ty.clone())
             }
             DeclaredType::Union(members) => {
                 let mut out = Vec::with_capacity(members.len());
                 for member in members {
-                    let expanded = match self.expand_inner(member, active, shadowed) {
+                    let expanded = match self.expand_inner(member, walk, shadowed) {
                         DeclaredType::Union(inner) => inner,
                         other => vec![other],
                     };
@@ -151,7 +162,7 @@ impl InternalAliasExpander {
             DeclaredType::Generic { base, parameters } => {
                 let parameters: Vec<DeclaredType> = parameters
                     .iter()
-                    .map(|p| self.expand_inner(p, active, shadowed))
+                    .map(|p| self.expand_inner(p, walk, shadowed))
                     .collect();
                 // ADR 0164 §5: a parametric internal alias given arguments is
                 // instantiated; any other generic keeps its base.
@@ -159,8 +170,7 @@ impl InternalAliasExpander {
                     .aliases
                     .get(base)
                     .is_some_and(|alias| !alias.params.is_empty())
-                    && let Some(expanded) =
-                        self.expand_instance(base, &parameters, active, shadowed)
+                    && let Some(expanded) = self.expand_instance(base, &parameters, walk, shadowed)
                 {
                     return expanded;
                 }
@@ -174,24 +184,24 @@ impl InternalAliasExpander {
                     .iter()
                     .map(|f| DeclaredShapeField {
                         key: f.key.clone(),
-                        value: self.expand_inner(&f.value, active, shadowed),
+                        value: self.expand_inner(&f.value, walk, shadowed),
                         optional: f.optional,
                     })
                     .collect(),
                 open: *open,
             },
             DeclaredType::Difference { base, excluded } => DeclaredType::Difference {
-                base: Box::new(self.expand_inner(base, active, shadowed)),
-                excluded: Box::new(self.expand_inner(excluded, active, shadowed)),
+                base: Box::new(self.expand_inner(base, walk, shadowed)),
+                excluded: Box::new(self.expand_inner(excluded, walk, shadowed)),
             },
             DeclaredType::Intersection { left, right } => DeclaredType::Intersection {
-                left: Box::new(self.expand_inner(left, active, shadowed)),
-                right: Box::new(self.expand_inner(right, active, shadowed)),
+                left: Box::new(self.expand_inner(left, walk, shadowed)),
+                right: Box::new(self.expand_inner(right, walk, shadowed)),
             },
             DeclaredType::SelfApplied(arguments) => DeclaredType::SelfApplied(
                 arguments
                     .iter()
-                    .map(|a| self.expand_inner(a, active, shadowed))
+                    .map(|a| self.expand_inner(a, walk, shadowed))
                     .collect(),
             ),
             DeclaredType::Singleton(_)
@@ -211,16 +221,23 @@ impl InternalAliasExpander {
         &'a self,
         name: &EcoString,
         args: &[DeclaredType],
-        active: &mut Vec<&'a EcoString>,
+        walk: &mut Expansion<'a>,
         shadowed: &[EcoString],
     ) -> Option<DeclaredType> {
         let (key, alias) = self.aliases.get_key_value(name)?;
-        if active.contains(&key) || self.recursive.contains(key) {
+        if walk.active.contains(&key) || self.recursive.contains(key) {
             return None;
         }
-        active.push(key);
-        let body = self.expand_inner(&alias.body, active, shadowed);
-        active.pop();
+        let body = if let Some(body) = walk.bodies.get(key) {
+            body.clone()
+        } else {
+            walk_steps::step();
+            walk.active.push(key);
+            let body = self.expand_inner(&alias.body, walk, shadowed);
+            walk.active.pop();
+            walk.bodies.insert(key, body.clone());
+            body
+        };
         Some(substitute_params(&body, &alias.params, args))
     }
 
@@ -458,6 +475,27 @@ mod tests {
             e.expand(&DeclaredType::parse("Opt | Nil")).to_string(),
             "Integer | Nil"
         );
+    }
+
+    /// Each level names the two aliases below it: expanded once per path,
+    /// forty levels would take some 2^40 expansions.
+    #[test]
+    fn a_doubling_chain_expands_each_alias_once() {
+        let names: Vec<(String, String)> = (0..40)
+            .map(|i| (format!("A{i}"), format!("B{i}")))
+            .collect();
+        let mut pairs = vec![
+            ("A0", DeclaredType::parse("Integer | String")),
+            ("B0", DeclaredType::parse("String | Symbol")),
+        ];
+        for (below, (a, b)) in names.iter().zip(&names[1..]) {
+            let body = DeclaredType::parse(&format!("{} | {}", below.0, below.1));
+            pairs.push((a, body.clone()));
+            pairs.push((b, body));
+        }
+        let e = expander(&pairs);
+        let expanded = walk_steps::within(80, || e.expand(&DeclaredType::parse("List(A39)")));
+        assert_eq!(expanded.to_string(), "List(Integer | String | Symbol)");
     }
 
     #[test]

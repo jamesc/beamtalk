@@ -16,6 +16,7 @@ instead of a fixture (see `docs/development/architecture-principles.md`).
 | `property_object_conformance.json` | The `property` object of a failed property test (ADR 0163 decision 3) | Erlang `beamtalk_test_runner:result_to_json/1` (CLI `--format json`) and `beamtalk_repl_protocol:encode_test_results/2` (the `test` op), in `beamtalk_repl_protocol_tests.erl`; Rust MCP `TestOutcome` (`beamtalk-mcp` `outputs.rs`) |
 | `ssh_address_conformance.json` | `ssh://[user@]host[:port]/<path>` workspace addresses (ADR 0165): parsing and rejection, the `ssh` argument vector by mode with `BEAMTALK_SSH_COMMAND` and `--remote-command`/`BEAMTALK_REMOTE_COMMAND`, and the exit-status 127/255 hints | Rust `beamtalk_process::ssh` (`ssh.rs`); a TypeScript consumer later |
 | `port_file_conformance.json` | Workspace `port` file, `PORT` then optional `NONCE`; strict, digits only 1-65535 on the first line | Rust `beamtalk_workspace::parse_port_file`, TypeScript `parsePortFileContent` (`editors/vscode/src/__tests__/portFile.test.ts`) |
+| `unsaved_edits_conformance.json` | Which entries of a workspace's change log (`changes/changes.jsonl`) are edits that are in no file yet | Erlang `beamtalk_workspace_changelog:is_durable_pending/1` (`beamtalk_workspace_changelog_tests.erl`), Rust `beamtalk_workspace::unsaved_edits`, which reads the log of a node it cannot ask |
 
 Other conformance fixtures live next to the code they pin:
 `runtime/apps/*/test/fixtures/*_conformance.json` (for example

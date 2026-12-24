@@ -40,7 +40,7 @@ This document presents a domain-driven design (DDD) analysis of the Beamtalk com
 Beamtalk is a live, interactive Smalltalk-like language for the BEAM VM that brings Smalltalk's legendary live programming experience to Erlang's battle-tested runtime. While inspired by Smalltalk's syntax and philosophy, Beamtalk makes pragmatic choices for BEAM compatibility (see [Syntax Rationale](beamtalk-syntax-rationale.md)). The system comprises two major subsystems:
 
 1. **Compiler** (Rust) - Compiles `.bt` source to BEAM bytecode via Core Erlang
-2. **Runtime** (Erlang) - Provides actor execution, futures, class registry, and REPL
+2. **Runtime** (Erlang) - Provides actor execution, class registry, and REPL
 
 The DDD model helps us understand the distinct problem spaces, maintain clear boundaries, and establish a common vocabulary across the team.
 
@@ -73,7 +73,7 @@ The DDD model helps us understand the distinct problem spaces, maintain clear bo
 **Subdomains:**
 - Actor lifecycle management
 - Sync-by-default message dispatch (ADR 0043), `!` casts
-- Future library (FFI-only, `beamtalk_future`)
+- Fan-out and join (`Parallel`)
 - Fault isolation and supervision
 
 #### 3. Language Compilation Domain (Supporting - Complex but not differentiating)
@@ -151,7 +151,7 @@ A bounded context is an explicit boundary within which a domain model is defined
 │                              │ uses                                 │
 │  ┌───────────────────────────┴───────────────────────────────────┐  │
 │  │              CONCURRENCY CONTEXT (Erlang)                      │ │
-│  │  - Future/Promise: FFI-only future library                     │ │
+│  │  - Parallel: fan-out and join of blocks                        │ │
 │  │  - Process Monitors: Lifecycle tracking                        │ │
 │  │  - Supervision: Restart strategies                             │ │
 │  └───────────────────────────────────────────────────────────────┘  │
@@ -252,12 +252,6 @@ A shared vocabulary used consistently across team, code, and documentation. Term
 | **Self** | Actor's own reference (#beamtalk_object record) | ACTOR SYSTEM |
 | **Method** | Function implementing message handler | ACTOR SYSTEM |
 | **doesNotUnderstand** | Catch-all handler for unknown messages | ACTOR SYSTEM |
-| **Future** | Async result handle (BEAM process) | CONCURRENCY |
-| **Promise** | (Synonym for Future) | CONCURRENCY |
-| **Await** | Blocking wait for future result | CONCURRENCY |
-| **Resolve** | Complete future with success value | CONCURRENCY |
-| **Reject** | Complete future with error reason | CONCURRENCY |
-| **Callback** | Function executed on future completion | CONCURRENCY |
 | **Class** | Template defining actor behavior | OBJECT SYSTEM |
 | **Instance** | Running actor (gen_server process) | OBJECT SYSTEM |
 | **Superclass** | Parent class in inheritance hierarchy | OBJECT SYSTEM |
@@ -665,81 +659,7 @@ dispatch(Selector, Args, Self, State) ->
 
 ### Concurrency Context
 
-**Purpose:** The future library (`beamtalk_future`): FFI-only, since message sends are synchronous (ADR 0043)
-
-**Aggregates:**
-
-#### 1. Future (Aggregate Root)
-
-**Invariants:**
-- Can only transition pending → resolved OR pending → rejected (one-way)
-- Once resolved/rejected, value is immutable
-- Waiters list only exists in pending state
-- Resolved future terminates after 5 minutes of inactivity
-
-**State Machine:**
-```
-    ┌─────────┐  resolve(Value)   ┌──────────┐
-    │ pending │──────────────────→ │ resolved │─→ terminates
-    └─────────┘                    └──────────┘   (5 min idle)
-         │
-         │ reject(Reason)
-         ▼
-    ┌──────────┐
-    │ rejected │─→ terminates
-    └──────────┘   (5 min idle)
-```
-
-**Entities:**
-- `FutureProcess`: Process holding future state
-
-**Value Objects:**
-- `FuturePid`: Process ID of future (lightweight ~2KB)
-- `FutureResult`: Value or reason
-- `Waiter`: {await, Pid, Timeout} or {callback, Kind, Fun}
-
-**Repositories:**
-- (None - futures are ephemeral processes)
-
-**Domain Services:**
-- `FutureFactory`: Creates new pending futures
-- `CallbackExecutor`: Runs callbacks on resolution/rejection
-- `WaiterNotifier`: Sends messages to awaiting processes
-
-**Key Patterns:**
-- **Process-per-Future:** Each future is a lightweight process
-- **Mailbox as State:** Future state = message handling behavior
-- **Callback Registration:** Store callbacks as waiters
-- **Timeout Handling:** Send timeout messages to waiters
-- **Idle Timeout:** a settled future exits after 5 minutes without a message; a pending future nobody settles is rejected after 1 hour
-
-**Example Domain Logic:**
-
-```erlang
-%% Future state machine
-pending(Waiters) ->
-    receive
-        {resolve, Value} ->
-            notify_waiters(Waiters, resolved, Value),
-            resolved(Value);
-        {await, Pid} ->
-            pending([{await, Pid, infinity} | Waiters]);
-        {add_callback, resolved, Callback} ->
-            pending([{callback, resolved, Callback} | Waiters])
-    end.
-
-resolved(Value) ->
-    receive
-        {await, Pid} ->
-            Pid ! {future_resolved, self(), Value},
-            resolved(Value);
-        {add_callback, resolved, Callback} ->
-            Callback(Value),
-            resolved(Value)
-    after 300000 -> % 5 minutes
-        ok  % Terminate to prevent leaks
-    end.
-```
+**Purpose:** Run blocks side by side and wait for them (`Parallel`, `beamtalk_parallel`). Message sends are synchronous (ADR 0043), so there is no future: each block runs in a process of its own, linked and monitored, and the caller gets plain `Result` values.
 
 ### Object System Context
 
@@ -1073,7 +993,7 @@ These concerns span multiple bounded contexts:
 | COMPILER | Result types (`Result<T, E>`) | Rust idiomatic, explicit error handling |
 | LANGUAGE SERVICE | Diagnostic collection | IDE needs all errors, not just first |
 | ACTOR SYSTEM | Error isolation | Synchronous sends return errors to the caller and the actor lives; an error in a `!` cast terminates the actor |
-| FUTURE | Rejection state | FFI futures reject with the error reason |
+| CONCURRENCY | `Result` per block | A block that raises is an error `Result`; the caller lives |
 
 **Domain Service:** `ErrorFormatter` - consistent error messages across contexts
 
@@ -1100,7 +1020,6 @@ These concerns span multiple bounded contexts:
 **Metrics:**
 - Parse time per file size (COMPILER)
 - Actor spawn rate (ACTOR SYSTEM)
-- Future completion rate (CONCURRENCY)
 
 ### 4. Testing Strategy
 
@@ -1112,7 +1031,7 @@ These concerns span multiple bounded contexts:
 | SEMANTIC ANALYSIS | Example tests | Name resolution, type checking |
 | CODE GENERATION | Snapshot tests | Core Erlang output stability |
 | ACTOR SYSTEM | Unit tests (EUnit) | Message dispatch, error isolation |
-| CONCURRENCY | EUnit | Future state machine invariants |
+| CONCURRENCY | EUnit | Fan-out, timeouts, cleanup of workers |
 | HOT RELOAD | Integration tests | State migration correctness |
 
 **Snapshot Testing:** `test-package-compiler/` contains parser and semantic snapshots and targeted assertions on individual generated functions (no whole-file Core Erlang snapshots, BT-6050)
@@ -1139,8 +1058,6 @@ Domain events represent significant occurrences in the system. They enable loose
 | `ActorSpawned` | Class, Pid | Actor created | INSTANCE TRACKING |
 | `ActorTerminated` | Class, Pid, Reason | Actor dies | INSTANCE TRACKING |
 | `MessageDispatched` | Selector, Result | Message handled | (Tracing/debugging) |
-| `FutureResolved` | FuturePid, Value | Future completes | Waiters |
-| `FutureRejected` | FuturePid, Reason | Future fails | Waiters |
 | `CodeUpgradeStarted` | Module, Version | Hot reload begins | Actor instances |
 | `CodeUpgradeCompleted` | Module, Stats | Hot reload succeeds | Monitoring |
 | `StateMigrationFailed` | Pid, Reason | code_change/3 fails | Supervision |
@@ -1174,7 +1091,7 @@ Domain events represent significant occurrences in the system. They enable loose
 
 **Decision:** 
 - Compiler in Rust (lexer, parser, codegen, LSP)
-- Runtime in Erlang (actors, futures, class registry, REPL)
+- Runtime in Erlang (actors, class registry, REPL)
 
 **Rationale:**
 - Rust excels at compiler workloads (fast parsing, low memory)
@@ -1196,21 +1113,11 @@ Domain events represent significant occurrences in the system. They enable loose
 
 ### ADR-3: Process-per-Future
 
-**Context:** Need a result handle for the FFI future library (message sends themselves are synchronous, ADR 0043)
+**Original decision:** each future is a lightweight BEAM process.
 
-**Decision:** Each future is a lightweight BEAM process (~2KB)
+**Current state:** futures are gone (BT-6994). Sends are synchronous (ADR 0043), and `Parallel` covers fan-out.
 
-**Alternatives Considered:**
-- Ref + registry: Complex tracking, no isolation
-- ETS-based: Fast lookup but manual cleanup
-
-**Rationale:**
-- BEAM processes are cheap enough (millions possible)
-- Idle timeout ends a future (a settled future exits after 5 minutes without a message)
-- Isolation (future crash doesn't affect actors)
-- Simple implementation (state machine via receive loop)
-
-**Status:** Accepted
+**Status:** Superseded
 
 ### ADR-4: Error Isolation in Actors (Flavors Pattern)
 
@@ -1295,7 +1202,7 @@ This DDD model provides:
 
 - **Live Programming** is the core differentiator (not just compilation)
 - **Actor System** bridges Smalltalk objects and BEAM processes elegantly
-- **Futures/Concurrency** are an FFI-only library; message sends are synchronous by default
+- **Concurrency** is actors plus `Parallel`; message sends are synchronous by default
 - **Object System** provides Smalltalk semantics on BEAM primitives
 - **Hot Reload** leverages BEAM's native code upgrade capabilities
 - **Two subsystems** (Rust compiler + Erlang runtime) with clear boundaries

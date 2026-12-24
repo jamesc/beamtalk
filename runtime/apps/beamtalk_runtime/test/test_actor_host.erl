@@ -13,8 +13,7 @@ interpretive path inside `beamtalk_actor` that no production actor used. That
 path was deleted in BT-4871; this
 module is the small stand-in the fixtures call instead. It
 speaks the same wire protocol a compiled actor's generated callbacks speak
-(`{Selector, Args}` calls, `{cast, Selector, Args}` and `{Selector, Args,
-FuturePid}` casts, propagated context, `'\$beamtalk_wire'` envelopes) and
+(`{Selector, Args}` calls, `{cast, Selector, Args}` casts, propagated context, `'\$beamtalk_wire'` envelopes) and
 reuses the helpers `beamtalk_actor` keeps for generated code (`decode_wire_call/1`,
 `decode_wire_cast/1`, `encode_reply_for/3`, `apply_pending_actions/1`,
 `take_init_ack/2`, `mailbox_continuation_check/2`, ...).
@@ -27,7 +26,7 @@ Object's methods are reachable exactly as they are for a compiled actor.
 
 It is deliberately not a model of generated dispatch: behaviour of compiled
 actors is tested against real compiled fixtures (`test_fixtures/*.bt`). This
-module only gives the plumbing tests (spawn, sync/async send, lifecycle,
+module only gives the plumbing tests (spawn, sends and casts, lifecycle,
 registration) a process to talk to.
 """.
 
@@ -162,17 +161,6 @@ do_cast({cast, Selector, Args}, State) when is_atom(Selector), is_list(Args) ->
         ok -> run_cast(Selector, Args, State);
         {error, _} -> {noreply, State}
     end;
-do_cast({Selector, Args, FuturePid, PropCtx}, State) when is_map(PropCtx) ->
-    beamtalk_actor:restore_propagated_ctx(PropCtx),
-    do_cast({Selector, Args, FuturePid}, State);
-do_cast({Selector, Args, FuturePid}, State) ->
-    case beamtalk_actor:mailbox_continuation_check(Selector, Args) of
-        ok ->
-            run_async(Selector, Args, FuturePid, State);
-        {error, Error} ->
-            reject(FuturePid, Error),
-            {noreply, State}
-    end;
 do_cast(Msg, State) ->
     ?LOG_WARNING("Unknown cast message", #{message => Msg, domain => [beamtalk, runtime]}),
     {noreply, State}.
@@ -192,42 +180,6 @@ run_cast(Selector, Args, State) ->
             {error, Reason, _} -> beamtalk_exception_handler:reraise(Reason)
         end
     end).
-
-run_async(Selector, Args, FuturePid, State) ->
-    in_dispatch(State, fun() ->
-        case with_state(dispatch(Selector, Args, State)) of
-            {reply, Result, NewState} ->
-                resolve(FuturePid, Result),
-                {noreply, NewState};
-            {noreply, NewState} ->
-                resolve(FuturePid, nil),
-                {noreply, NewState};
-            {error, Reason, NewState} ->
-                ok = beamtalk_actor:discard_pending_continuations(),
-                reject(FuturePid, Reason),
-                {noreply, NewState}
-        end
-    end).
-
-resolve(FuturePid, Value) when is_pid(FuturePid), node(FuturePid) =/= node() ->
-    case beamtalk_wire:encode(Value) of
-        {ok, Enc} ->
-            beamtalk_future:resolve(FuturePid, {'$beamtalk_wire_reply', ?BT_WIRE_VERSION, Enc});
-        {error, EncErr} ->
-            beamtalk_future:reject(FuturePid, EncErr)
-    end;
-resolve(FuturePid, Value) ->
-    beamtalk_future:resolve(FuturePid, Value).
-
-reject(FuturePid, Reason) when is_pid(FuturePid), node(FuturePid) =/= node() ->
-    case beamtalk_wire:encode(Reason) of
-        {ok, Enc} ->
-            beamtalk_future:reject(FuturePid, {'$beamtalk_wire_reply', ?BT_WIRE_VERSION, Enc});
-        {error, EncErr} ->
-            beamtalk_future:reject(FuturePid, EncErr)
-    end;
-reject(FuturePid, Reason) ->
-    beamtalk_future:reject(FuturePid, Reason).
 
 %%====================================================================
 %% Dispatch

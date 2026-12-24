@@ -8,25 +8,19 @@
 -moduledoc """
 The body of the actor send paths, split out of `beamtalk_actor` (BT-5047).
 
-Owns what sits behind the `beamtalk_actor:async_send/4`, `sync_send/3,4`,
+Owns what sits behind the `beamtalk_actor:sync_send/3,4`,
 `cast_send/3` and `*_known` entry points: lifecycle selectors answered
 locally, the pid clauses, the `gen_server:call` wrapper (`sync_call/5`),
 self-send dispatch, name-resolving proxy refs (ADR 0079), remote-node errors
-(ADR 0126) and the future watcher. The entry points themselves stay in
+(ADR 0126). The entry points themselves stay in
 `beamtalk_actor`, where generated code and `beamtalk_message_dispatch` call
 them, so the send path costs the same number of calls as before the split.
-
-`async_send_impl/5` and the future watcher are FFI-only (BT-5909): nothing in
-the compiler, the dispatchers or this repo's Erlang calls `async_send/4`, so
-only Beamtalk or Erlang code that creates a `beamtalk_future` through FFI
-reaches them (`examples/cluster/src/demo.bt` does, to probe ADR 0126).
 """.
 
 -include("beamtalk.hrl").
 -include_lib("kernel/include/logger.hrl").
 -export([
     actor_dead_error_record/1,
-    async_send_impl/5,
     lifecycle_exit_error/3,
     cast_send_pid/4,
     get_otel_ctx/0,
@@ -50,7 +44,6 @@ reaches them (`examples/cluster/src/demo.bt` does, to probe ADR 0126).
 -ifdef(TEST).
 -export([
     unwrap_dispatch_result/2,
-    spawn_future_watcher/3,
     cast_needs_resolved_pid/1
 ]).
 -endif.
@@ -74,29 +67,14 @@ reaches them (`examples/cluster/src/demo.bt` does, to probe ADR 0126).
     ]}
 ).
 
-%% Longest a future watcher outlives an unsettled send (BT-5084). `future_watcher_cap_ms`
-%% (application env) overrides it.
--define(FUTURE_WATCHER_CAP_MS, 3600000).
-
-%% Lifecycle selectors answered locally with a plain value or error, shared by
-%% async_send_impl/5 and sync_send_pid/4. Each selector is matched with its
+%% Lifecycle selectors answered locally with a plain value or error by
+%% sync_send_pid/4. Each selector is matched with its
 %% exact arity so a wrong-arity send falls through to normal dispatch.
 -define(IS_LOCAL_LIFECYCLE(S, A),
     ((A =:= [] andalso
         (S =:= isAlive orelse S =:= kill orelse S =:= delegate orelse S =:= pid orelse
             S =:= monitor)) orelse
         (S =:= 'onExit:' andalso length(A) =:= 1))
-).
-
-%% BT-5729: the lifecycle selectors an async send to an actor on another node
-%% settles from a helper process (`settle_off_sender/5`), because each one
-%% waits on that node: `isAlive` for its answer, `kill` for the `'DOWN'`, and
-%% the stops for the actor to finish stopping. Matched with exact arity, as
-%% in `IS_LOCAL_LIFECYCLE`.
--define(IS_REMOTE_WAITING_LIFECYCLE(S, A),
-    ((A =:= [] andalso (S =:= isAlive orelse S =:= kill orelse S =:= stop)) orelse
-        (S =:= 'stopWith:' andalso length(A) =:= 1) orelse
-        (S =:= 'stopWith:timeout:' andalso length(A) =:= 2))
 ).
 
 -spec local_lifecycle(pid(), atom(), list()) -> {value, term()} | {error, #beamtalk_error{}}.
@@ -176,247 +154,10 @@ start_exit_watcher(ActorPid, Block) ->
         timeout
     end.
 
--spec async_send_impl(
-    pid() | {registered, atom()} | {registered, atom(), node()} | {global, atom()},
-    atom(),
-    list(),
-    pid(),
-    atom() | undefined
-) -> ok.
-
-%% ADR 0079 / ADR 0126: name-resolving proxy fan-out. Name-only selectors
-%% answer from the proxy itself; other selectors resolve the name to the
-%% currently-registered pid and re-enter the pid-based clauses below.
-async_send_impl({registered, _Name, Node} = Ref, Selector, Args, FuturePid, ClassHint) when
-    Node =/= node(), ?IS_REMOTE_WAITING_LIFECYCLE(Selector, Args)
-->
-    %% A node-qualified ref resolves the name on `Node`, and the selector then
-    %% waits on that node: both off the sender, as for a remote pid (BT-5192,
-    %% BT-5729). The name is resolved in the helper, so a kill or stop
-    %% through such a ref is sent from there, after this send returns.
-    settle_off_sender(FuturePid, class_label(ClassHint), Selector, Node, fun() ->
-        case proxy_route(Ref, Selector, Args) of
-            {answer, Value} -> {ok, Value};
-            {pid, Pid} -> remote_lifecycle(Pid, Selector, Args, ClassHint);
-            {error, _} = Error -> Error
-        end
-    end);
-async_send_impl(Ref, Selector, Args, FuturePid, ClassHint) when ?IS_PROXY_REF(Ref) ->
-    case proxy_route(Ref, Selector, Args) of
-        {answer, Value} ->
-            beamtalk_future:resolve(FuturePid, Value),
-            ok;
-        {pid, Pid} ->
-            async_send_impl(Pid, Selector, Args, FuturePid, ClassHint);
-        {error, Error} ->
-            beamtalk_future:reject(FuturePid, Error),
-            ok
-    end;
-async_send_impl(ActorPid, Selector, Args, FuturePid, ClassHint) when
-    is_pid(ActorPid), node(ActorPid) =/= node(), ?IS_REMOTE_WAITING_LIFECYCLE(Selector, Args)
-->
-    %% BT-5192 / BT-5729: a remote isAlive asks the actor's node, a remote kill
-    %% waits for its 'DOWN' and a remote stop for the actor to stop (each up to
-    %% its timeout, `infinity` for `stopWith:timeout:`), so each is settled off
-    %% the sender; see settle_off_sender/5. A local actor's kill and stop stay
-    %% in the caller: a local stop of `self` must be deferred from the
-    %% caller's own dispatch (`beamtalk_actor:stop_actor/3`).
-    %% A kill signal is sent here, before the send returns, so a later send
-    %% from this process cannot overtake it; only the wait for its 'DOWN' is
-    %% off the sender. (A stop is a request the helper makes, so a later send
-    %% from this process may be handled before it.)
-    Run =
-        case Selector of
-            kill ->
-                send_kill(ActorPid),
-                fun() -> remote_kill_outcome(ActorPid) end;
-            _ ->
-                fun() -> remote_lifecycle(ActorPid, Selector, Args, ClassHint) end
-        end,
-    settle_off_sender(FuturePid, class_label(ClassHint), Selector, node(ActorPid), Run);
-async_send_impl(ActorPid, Selector, Args, FuturePid, _ClassHint) when
-    ?IS_LOCAL_LIFECYCLE(Selector, Args)
-->
-    %% Local lifecycle selectors share one table with sync_send_pid/4.
-    case local_lifecycle(ActorPid, Selector, Args) of
-        {value, Value} -> beamtalk_future:resolve(FuturePid, Value);
-        {error, Error} -> beamtalk_future:reject(FuturePid, Error)
-    end,
-    ok;
-async_send_impl(ActorPid, isRemote, [], FuturePid, _ClassHint) ->
-    %% isRemote must compare against the *caller's* node, so it cannot run
-    %% in the actor — see is_remote/2.
-    try beamtalk_actor:sync_send(ActorPid, isRemote, []) of
-        Result -> beamtalk_future:resolve(FuturePid, Result)
-    catch
-        error:#beamtalk_error{} = Error ->
-            beamtalk_future:reject(FuturePid, Error);
-        error:#{error := #beamtalk_error{} = Error} ->
-            beamtalk_future:reject(FuturePid, Error);
-        Class:Reason ->
-            Error = beamtalk_error:with_details(
-                beamtalk_error:new(runtime_error, unknown, isRemote),
-                #{original_class => Class, original_reason => Reason}
-            ),
-            beamtalk_future:reject(FuturePid, Error)
-    end,
-    ok;
-async_send_impl(ActorPid, stop, [], FuturePid, _ClassHint) ->
-    %% stop is handled locally - gracefully stops the actor process
-    %% No send-site telemetry for stop — terminate/2 handles it
-    %% to avoid double-counting (request + termination).
-    beamtalk_actor:async_stop(ActorPid, normal, ?STOP_TIMEOUT, stop, FuturePid);
-async_send_impl(ActorPid, 'stopWith:', [Reason], FuturePid, _ClassHint) ->
-    %% BT-3967: stop with a caller-chosen exit reason.
-    beamtalk_actor:async_stop(ActorPid, Reason, ?STOP_TIMEOUT, 'stopWith:', FuturePid);
-async_send_impl(ActorPid, 'stopWith:timeout:', [Reason, Timeout], FuturePid, _ClassHint) ->
-    case beamtalk_actor:is_stop_timeout(Timeout) of
-        true ->
-            beamtalk_actor:async_stop(ActorPid, Reason, Timeout, 'stopWith:timeout:', FuturePid);
-        false ->
-            beamtalk_future:reject(
-                FuturePid, beamtalk_actor:stop_timeout_type_error('stopWith:timeout:')
-            ),
-            ok
-    end;
-async_send_impl(ActorPid, 'continueWith:' = Selector, [ContSelector], FuturePid, _ClassHint) ->
-    %% BT-3968: only meaningful on `self`; raises in the caller otherwise.
-    beamtalk_actor:async_request_continuation(ActorPid, Selector, ContSelector, none, FuturePid);
-async_send_impl(
-    ActorPid,
-    'continueWith:withArguments:' = Selector,
-    [ContSelector, ContArgs],
-    FuturePid,
-    _ClassHint
-) ->
-    beamtalk_actor:async_request_continuation(
-        ActorPid, Selector, ContSelector, {args, ContArgs}, FuturePid
-    );
-async_send_impl(ActorPid, Selector, _Args, FuturePid, ClassHint) when
-    node(ActorPid) =/= node()
-->
-    %% ADR 0126 (Amendment BT-4989): a remote async send is not supported. No
-    %% compiled actor decodes an async wire envelope, so the future would
-    %% never resolve. Settle the future and fail at once, before anything is
-    %% sent, so no process is left waiting on it.
-    Error = remote_async_unsupported_error(Selector, ClassHint),
-    beamtalk_future:reject(FuturePid, Error),
-    beamtalk_error:raise(Error);
-async_send_impl(ActorPid, Selector, Args, FuturePid, ClassHint) ->
-    %% Instrumented dispatch span (ADR 0069 Phase 2a; BT-4113: events opt-in).
-    %% Measures dispatch-to-mailbox time for async sends.
-    Class = resolve_class(ActorPid, ClassHint),
-    %% Check liveness before sending, and spawn a watcher to detect
-    %% actor death during message processing. The watcher monitors both the
-    %% actor and future processes: if the actor dies before the future is
-    %% resolved, the watcher rejects the future with a structured error.
-    %% The watcher starts before the message goes out (BT-6917): when the node
-    %% has no room for it, the future is rejected and nothing was sent, so the
-    %% sender is never told of a failure for a message the actor then handles.
-    beamtalk_telemetry:dispatch_span(ActorPid, Class, Selector, async, fun() ->
-        case beamtalk_pid:is_alive(ActorPid) of
-            true ->
-                Watch = fun() -> spawn_future_watcher(ActorPid, FuturePid, Selector) end,
-                case beamtalk_late_spawn:attempt(Watch) of
-                    {ok, _Watcher} ->
-                        PropCtx = get_propagated_ctx(),
-                        gen_server:cast(ActorPid, {Selector, Args, FuturePid, PropCtx}),
-                        {ok, ok};
-                    system_limit ->
-                        beamtalk_future:reject(
-                            FuturePid, beamtalk_late_spawn:no_room_error(Class, Selector)
-                        ),
-                        {ok, error}
-                end;
-            false ->
-                beamtalk_future:reject(FuturePid, actor_dead_error_record(Selector)),
-                {ok, error}
-        end
-    end),
-    ok.
-
-%% Settle `FuturePid` with `Run()`'s `{ok, Value}` / `{error, Error}` from a
-%% separate process, so an async lifecycle send that waits on another node
-%% (`IS_REMOTE_WAITING_LIFECYCLE`) hands back its future at once instead of
-%% blocking the sender (BT-5192, BT-5729). The future is settled on every
-%% path, including a raise, and when the node has no room for the process
-%% (BT-6917); a kill signal has then gone out, but its outcome is not known.
--spec settle_off_sender(
-    pid(), atom(), atom(), node(), fun(() -> {ok, term()} | {error, #beamtalk_error{}})
-) -> ok.
-settle_off_sender(FuturePid, Class, Selector, Node, Run) ->
-    Settle = fun() ->
-        logger:set_process_metadata(#{domain => [beamtalk, runtime]}),
-        try Run() of
-            {ok, Value} -> beamtalk_future:resolve(FuturePid, Value);
-            {error, Error} -> beamtalk_future:reject(FuturePid, Error)
-        catch
-            ErrClass:Reason ->
-                beamtalk_future:reject(
-                    FuturePid,
-                    beamtalk_pid:unexpected_answer_error(Class, Selector, Node, {ErrClass, Reason})
-                )
-        end
-    end,
-    case beamtalk_late_spawn:attempt(fun() -> spawn(Settle) end) of
-        {ok, _Pid} ->
-            ok;
-        system_limit ->
-            beamtalk_future:reject(FuturePid, beamtalk_late_spawn:no_room_error(Class, Selector))
-    end.
-
-%% The outcome of a kill whose signal the sender already sent: monitor the
-%% actor from the helper and wait for its 'DOWN'.
--spec remote_kill_outcome(pid()) -> {ok, ok} | {error, #beamtalk_error{}}.
-remote_kill_outcome(ActorPid) ->
-    case await_kill(ActorPid, erlang:monitor(process, ActorPid)) of
-        ok -> {ok, ok};
-        {error, _} = Error -> Error
-    end.
-
-%% The outcome of a lifecycle selector that waits on a remote actor's node
-%% (`IS_REMOTE_WAITING_LIFECYCLE`), run by `settle_off_sender/5`. Each answer
-%% is the one the sync path gives for the same send.
--spec remote_lifecycle(pid(), atom(), list(), atom() | undefined) ->
-    {ok, term()} | {error, #beamtalk_error{}}.
-remote_lifecycle(ActorPid, isAlive, [], ClassHint) ->
-    beamtalk_pid:ask_alive(ActorPid, class_label(ClassHint), isAlive);
-remote_lifecycle(ActorPid, kill, [], _ClassHint) ->
-    case kill_and_wait(ActorPid) of
-        ok -> {ok, ok};
-        {error, _} = Error -> Error
-    end;
-remote_lifecycle(ActorPid, stop, [], _ClassHint) ->
-    beamtalk_actor:stop_outcome(ActorPid, normal, ?STOP_TIMEOUT, stop);
-remote_lifecycle(ActorPid, 'stopWith:', [Reason], _ClassHint) ->
-    beamtalk_actor:stop_outcome(ActorPid, Reason, ?STOP_TIMEOUT, 'stopWith:');
-remote_lifecycle(ActorPid, 'stopWith:timeout:', [Reason, Timeout], _ClassHint) ->
-    case beamtalk_actor:is_stop_timeout(Timeout) of
-        true ->
-            beamtalk_actor:stop_outcome(ActorPid, Reason, Timeout, 'stopWith:timeout:');
-        false ->
-            {error, beamtalk_actor:stop_timeout_type_error('stopWith:timeout:')}
-    end.
-
 %% The class an error names for a send whose class hint may be absent.
 -spec class_label(atom() | undefined) -> atom().
 class_label(undefined) -> unknown;
 class_label(Class) -> Class.
-
--spec remote_async_unsupported_error(atom(), atom() | undefined) -> #beamtalk_error{}.
-
-remote_async_unsupported_error(Selector, ClassHint) ->
-    Class =
-        case ClassHint of
-            undefined -> unknown;
-            _ -> ClassHint
-        end,
-    beamtalk_error:new(
-        unsupported_operation,
-        Class,
-        Selector,
-        <<"Async sends to an actor on another node are not supported (ADR 0126); use a sync send (.) or a cast (!)">>
-    ).
 
 -spec cast_send_pid(pid(), atom(), list(), atom() | undefined) -> ok.
 
@@ -485,7 +226,7 @@ caller's class, or `undefined` to look it up (see `resolve_class/2`).
 """.
 -spec sync_send_pid(pid(), atom(), list(), atom() | undefined) -> term().
 sync_send_pid(ActorPid, isAlive, [], Class) ->
-    %% The class labels a remote isAlive error, as on the async path.
+    %% The class labels a remote isAlive error.
     case beamtalk_pid:ask_alive(ActorPid, class_label(Class), isAlive) of
         {ok, Alive} -> Alive;
         {error, Error} -> beamtalk_exception_handler:reraise(Error)
@@ -1082,8 +823,7 @@ actor_dead_error_record(Selector) ->
 Raise a structured node_down error as an Erlang exception (ADR 0126 §7.1).
 
 Used by sync_call/5 (sync_send/3,4) when gen_server:call exits with
-`{nodedown, Node}` (partitioned or never-connected node), and by
-spawn_future_watcher/3 for the equivalent monitor DOWN reason. Distinct
+`{nodedown, Node}` (partitioned or never-connected node). Distinct
 from actor_dead: the node is unreachable, but the actor may be alive and
 well on the far side once the partition heals — retry logic needs to be
 able to tell the two apart.
@@ -1095,7 +835,7 @@ raise_node_down(Node, Selector) ->
 -doc """
 Answer an actor's `isRemote` (ADR 0126 §2) from the `Node` its `node` send
 returned: `true` iff that node is not the *caller's*. This is why `isRemote`
-is intercepted in `sync_send/3,4` / `async_send/4` rather than dispatched to
+is intercepted in `sync_send/3,4` rather than dispatched to
 the actor — inside the actor, `node()` is always the actor's own node. Going
 through the `node` send (not `node(ActorPid)`) lets a `TimeoutProxy` report
 its target's node (§6).
@@ -1216,7 +956,7 @@ BT-4676: the one resolver for name-resolving proxy refs (ADR 0079, 0126).
 Answers the live pid, `undefined` when the name is not registered, or
 `{unreachable, Node, Failure}` when a node-qualified ref cannot be resolved
 because `Node` did not answer (`Failure` as `beamtalk_call_failure:erpc/5`
-classified it; `remote_lookup_error/3` builds its error). Used by every send path (`async_send/4`, `cast_send/3`,
+classified it; `remote_lookup_error/3` builds its error). Used by every send path (`cast_send/3`,
 `sync_send/3,4`) so the three ref shapes are handled in exactly one place.
 """.
 -spec resolve_proxy(proxy_ref()) ->
@@ -1249,8 +989,7 @@ remote_lookup_error(Node, Failure, Selector) ->
 -doc """
 BT-4676: route a send through a proxy ref. Name-only selectors (`isAlive`,
 `isRegistered`, `registeredName`) are answered by the proxy itself; every
-other selector resolves to a pid or a structured error. The caller decides
-how to deliver the outcome (resolve/reject a future, or raise).
+other selector resolves to a pid or a structured error.
 """.
 -spec proxy_route(proxy_ref(), atom(), list()) ->
     {answer, term()} | {pid, pid()} | {error, #beamtalk_error{}}.
@@ -1483,21 +1222,13 @@ earlier exit, `noproc` for an already-dead actor) means the actor is gone.
 Returns `ok` on success, or `{error, Error}` if the node was unreachable or
 the `'DOWN'` message is not received within 5 000 ms.  The error is a structured `#beamtalk_error{}` with
 kind `timeout` and the message `"Actor kill timed out: did not receive DOWN
-within 5000ms"`.  Building it here keeps the message in one place: callers
-pass the error directly to `beamtalk_future:reject/2` (async path) or wrap it
-with `beamtalk_exception_handler:ensure_wrapped/1` before raising (sync path).
+within 5000ms"`.
 
-Called by both `async_send/4` and `sync_send/3` for the `kill` selector.
+Called by `sync_send/3` for the `kill` selector.
 """.
 -spec kill_and_wait(pid()) -> ok | {error, #beamtalk_error{}}.
 kill_and_wait(ActorPid) ->
     Ref = erlang:monitor(process, ActorPid),
-    send_kill(ActorPid),
-    await_kill(ActorPid, Ref).
-
-%% Emit the kill's lifecycle telemetry event and send the kill signal.
--spec send_kill(pid()) -> ok.
-send_kill(ActorPid) ->
     Class = beamtalk_actor:lookup_class(ActorPid),
     beamtalk_telemetry:emit(
         [beamtalk, actor, lifecycle, kill],
@@ -1505,13 +1236,6 @@ send_kill(ActorPid) ->
         #{pid => ActorPid, class => Class}
     ),
     exit(ActorPid, kill),
-    ok.
-
-%% Wait (up to 5 s) for the `'DOWN'` of monitor `Ref` on a killed actor; see
-%% kill_and_wait/1 for what each reason means. A monitor set after the kill
-%% landed answers `noproc`, which is gone too.
--spec await_kill(pid(), reference()) -> ok | {error, #beamtalk_error{}}.
-await_kill(ActorPid, Ref) ->
     receive
         {'DOWN', Ref, process, ActorPid, Reason} ->
             %% Only a remote actor's kill signal can be lost; a local actor
@@ -1606,81 +1330,3 @@ get_otel_ctx() ->
         true -> erlang:apply(otel_ctx, get_current, []);
         false -> undefined
     end.
-
--doc """
-Spawn a lightweight watcher that monitors both the actor and future.
-Closes the TOCTOU race in async_send — if the actor dies during
-message processing (or before the cast, but not after the future is resolved),
-the watcher rejects the future with a structured error. ADR 0126 §7.1:
-a `noconnection` DOWN reason (the actor's node partitioned or was never
-connected — verified empirically, see erlang:monitor/2 docs) rejects with
-`node_down` instead of `actor_dead`, matching the sync/timeout paths'
-exit mapping. The watcher also monitors the future process so it can
-clean up promptly when the future completes normally. There is no short
-time cutoff (BT-5020): the watcher ends when either process dies or the future
-tells it it settled, and only a hard safety cap (below) bounds it. A pending
-future with no producer is itself capped by beamtalk_future (?PENDING_CAP_MS),
-unless a watcher registers as its producer. This watcher does so, lifting
-that cap while it lives, so it carries its own cap (?FUTURE_WATCHER_CAP_MS,
-BT-5084): an actor that stays alive without settling the future has the
-future rejected and the watcher ended, with an ERROR log. The cap defaults to
-one hour, so an async send that really takes longer than that has its future
-rejected with `future_expired` (a deliberate bound; raise it with the
-`future_watcher_cap_ms` application env).
-""".
--spec spawn_future_watcher(pid(), pid(), atom()) -> pid().
-spawn_future_watcher(ActorPid, FuturePid, Selector) ->
-    spawn(fun() ->
-        ActorRef = erlang:monitor(process, ActorPid),
-        FutureRef = erlang:monitor(process, FuturePid),
-        %% Tell the future a live producer exists: lifts its orphan cap.
-        FuturePid ! {producer, self()},
-        %% BT-5084: a producer lifts the future's own cap, so an actor that stays
-        %% alive and never settles would pin this watcher and the future forever.
-        %% Read in the watcher, not the sender, so a send pays nothing for it.
-        WatcherCap = application:get_env(
-            beamtalk_runtime, future_watcher_cap_ms, ?FUTURE_WATCHER_CAP_MS
-        ),
-        receive
-            {'DOWN', ActorRef, process, ActorPid, Reason} ->
-                %% Actor died (or its node went away) — reject future
-                %% (no-op if already resolved).
-                Error =
-                    case Reason of
-                        noconnection -> node_down_error_record(node(ActorPid), Selector);
-                        _ -> actor_dead_error_record(Selector)
-                    end,
-                beamtalk_future:reject(FuturePid, Error),
-                erlang:demonitor(FutureRef, [flush]);
-            {'DOWN', FutureRef, process, FuturePid, _Reason} ->
-                %% Future completed and its process ended — clean up
-                erlang:demonitor(ActorRef, [flush]);
-            {future_settled, FuturePid} ->
-                %% Future settled (resolved/rejected): nothing left to watch
-                erlang:demonitor(ActorRef, [flush]),
-                erlang:demonitor(FutureRef, [flush])
-        after WatcherCap ->
-            ?LOG_ERROR(
-                "Async send still unsettled at the future watcher cap; rejecting its future",
-                #{
-                    actor => ActorPid,
-                    future => FuturePid,
-                    selector => Selector,
-                    cap_ms => WatcherCap,
-                    domain => [beamtalk, runtime]
-                }
-            ),
-            beamtalk_future:reject(FuturePid, future_watcher_expired_error(Selector)),
-            erlang:demonitor(ActorRef, [flush]),
-            erlang:demonitor(FutureRef, [flush])
-        end
-    end).
-
--doc "Error for a future its actor never settled within the watcher cap (BT-5084).".
--spec future_watcher_expired_error(atom()) -> #beamtalk_error{}.
-future_watcher_expired_error(Selector) ->
-    Err0 = beamtalk_error:new(future_expired, 'Future', Selector),
-    beamtalk_error:with_message(
-        Err0,
-        <<"The actor did not settle this future within the watcher cap; it was rejected">>
-    ).
