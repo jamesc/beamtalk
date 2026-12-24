@@ -26,7 +26,7 @@ name: Nightly
 
 on:
   schedule:
-    # 6am UTC daily (10pm PT, 7am CET)
+    # 6am UTC daily (10pm PT, 7am CET); GitHub often starts it hours later
     - cron: '0 6 * * *'
   workflow_dispatch:
     inputs:
