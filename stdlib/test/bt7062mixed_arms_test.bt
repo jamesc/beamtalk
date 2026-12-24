@@ -1,0 +1,190 @@
+// Copyright 2026 James Casey
+// SPDX-License-Identifier: Apache-2.0
+
+// BT-7062: `cond ifTrue: [x := 7] ifFalse: b`, one literal block that assigns a
+// local next to a block that is not a literal. The write (in a value method the
+// whole statement) used to be lost without a message. The same for
+// `ifNil:ifNotNil:`, `ifNotNil:ifNil:` and `do:separatedBy:`, and for any
+// expression in the place of `b`.
+
+TestCase subclass: Bt7062MixedArmsTest
+
+  // The block value answers a list, so that its run shows.
+  checkAll: subject =>
+    b := [3]
+    one := [:v | v]
+    self assert: (subject ifTrueWrites: true other: b) equals: 7
+    self assert: (subject ifTrueWrites: false other: b) equals: 0
+    self assert: (subject ifFalseWrites: false other: b) equals: 7
+    self assert: (subject ifFalseWrites: true other: b) equals: 0
+    self assert: (subject reversed: true other: b) equals: 7
+    self assert: (subject reversed: false other: b) equals: 0
+    self assert: (subject nilWrites: nil other: one) equals: 7
+    self assert: (subject nilWrites: 5 other: one) equals: 0
+    self assert: (subject notNilWrites: 5 other: b) equals: 5
+    self assert: (subject notNilWrites: nil other: b) equals: 0
+    self assert: (subject eachWrites: #(1, 2, 3) separator: b) equals: 6
+    self assert: (subject separatorWrites: #(1, 2, 3) each: one) equals: 2
+    self assert: (subject sent: true other: b) equals: 7
+    self assert: (subject sent: false other: b) equals: 0
+    self assert: (subject value: true other: b) equals: #(7, 7)
+    self assert: (subject value: false other: b) equals: #(3, 0)
+    self assert: (subject inArm: true other: b) equals: 7
+    self assert: (subject inLoop: #(1, 2, 3) other: b) equals: 5
+    self assert: (subject inEvaluatedBlock: true other: b) equals: 7
+
+  // The block value runs exactly when its arm is taken.
+  checkRuns: subject =>
+    boom := [self error: "ran"]
+    boomOne := [:_v | self error: "ran"]
+    self should: [subject ifTrueWrites: false other: boom] raise: #user_error
+    self should: [subject ifFalseWrites: true other: boom] raise: #user_error
+    self should: [subject reversed: false other: boom] raise: #user_error
+    self should: [subject nilWrites: 5 other: boomOne] raise: #user_error
+    self should: [subject notNilWrites: nil other: boom] raise: #user_error
+    self should: [subject eachWrites: #(1, 2) separator: boom] raise: #user_error
+    self should: [subject separatorWrites: #(1) each: boomOne] raise: #user_error
+    self should: [subject sent: false other: boom] raise: #user_error
+    self assert: (subject ifTrueWrites: true other: boom) equals: 7
+    self assert: (subject eachWrites: #(1) separator: boom) equals: 1
+    self assert: (subject separatorWrites: #() each: boomOne) equals: 0
+
+  // What is no block, or takes another number of arguments, raises what the
+  // ordinary send raises.
+  checkErrors: subject =>
+    self should: [subject ifTrueWrites: false other: 3] raise: #type_error
+    self should: [subject nilWrites: 5 other: nil] raise: #type_error
+    self should: [subject notNilWrites: nil other: #foo] raise: #type_error
+    self should: [subject eachWrites: #() separator: 3] raise: #type_error
+    self should: [subject separatorWrites: #() each: 3] raise: #type_error
+    self should: [subject nilWrites: 5 other: [3]] raise: #arity_mismatch
+    self assert: (subject ifTrueWrites: true other: 3) equals: 7
+
+  testValueMethod =>
+    self checkAll: Bt7062MixedArmsValue new
+    self checkRuns: Bt7062MixedArmsValue new
+    self checkErrors: Bt7062MixedArmsValue new
+
+  testActorMethod =>
+    self checkAll: Bt7062MixedArmsActor spawn
+    self checkRuns: Bt7062MixedArmsActor spawn
+    self checkErrors: Bt7062MixedArmsActor spawn
+
+  testClassMethod =>
+    self checkAll: Bt7062MixedArmsClass
+    self checkRuns: Bt7062MixedArmsClass
+    self checkErrors: Bt7062MixedArmsClass
+
+  testActorFieldAndLocal =>
+    a := Bt7062MixedArmsActor spawn
+    self assert: (a fieldAndLocal: true other: [3]) equals: #(7, 1)
+    self assert: (a fieldAndLocal: false other: [3]) equals: #(0, 1)
+    self assert: (a fieldAndLocal: true other: [3]) equals: #(7, 2)
+
+  testActorFieldOnly =>
+    one := [:v | v]
+    a := Bt7062MixedArmsActor spawn
+    self assert: (a fieldOnly: true with: nil other: [3] one: one) equals: 10111
+    b := Bt7062MixedArmsActor spawn
+    self assert: (b fieldOnly: false with: 5 other: [3] one: one) equals: 11000
+
+  // Receiver, then argument, each once, before a block runs.
+  testEvaluationOrder =>
+    log := #()
+    x := 0
+    (log := log add: #receiver) isEmpty
+      ifFalse: [
+        log := log add: #arm
+        x := 7
+      ]
+      ifTrue: ([:_log | [0]] value: (log := log add: #argument))
+    self assert: log equals: #(#receiver, #argument, #arm)
+    self assert: x equals: 7
+
+  // `do:separatedBy:` reads the variable once, though its other block assigns it.
+  testVariableIsReadOnce =>
+    seen := 0
+    b := [seen]
+    #(1, 2, 3)
+      do: [:e |
+        seen := seen + e
+        b := e
+      ]
+      separatedBy: b
+    self assert: seen equals: 6
+    self assert: b equals: 3
+
+  returnsFrom: cond =>
+    x := 0
+    early := [^#early]
+    cond ifTrue: [x := 7] ifFalse: early
+    x
+
+  returnsFromArgument: cond =>
+    x := 0
+    cond ifTrue: [x := 7] ifFalse: (cond ifTrue: [[1]] ifFalse: [^#argument])
+    x
+
+  returnsFromLiteral: value other: b =>
+    x := 0
+    value > 0
+      ifTrue: [
+        x := 7
+        value > 1 ifTrue: [^#(#literal, x)]
+      ]
+      ifFalse: b
+    x
+
+  // `^` in the literal block, after the write.
+  testReturnInTheLiteralBlock =>
+    self assert: (self returnsFromLiteral: 2 other: [3]) equals: #(#literal, 7)
+    self assert: (self returnsFromLiteral: 1 other: [3]) equals: 7
+    self assert: (self returnsFromLiteral: 0 other: [3]) equals: 0
+
+  // `^` in the block value leaves the method that wrote the block.
+  testReturnInTheBlockValue =>
+    self assert: (self returnsFrom: true) equals: 7
+    self assert: (self returnsFrom: false) equals: #early
+    self assert: (self returnsFromArgument: true) equals: 7
+    self assert: (self returnsFromArgument: false) equals: #argument
+
+  nested: a with: c other: b =>
+    x := 0
+    y := 0
+    a
+      ifTrue: [
+        x := 1
+        c ifTrue: [y := 2] ifFalse: (self same: b)
+      ]
+      ifFalse: (self same: b)
+    #(x, y)
+
+  same: b => b
+
+  testNested =>
+    self assert: (self nested: true with: true other: [3]) equals: #(1, 2)
+    self assert: (self nested: true with: false other: [3]) equals: #(1, 0)
+    self assert: (self nested: false with: true other: [3]) equals: #(0, 0)
+
+  wrongArity: cond =>
+    x := 0
+    cond ifTrue: [x := 7] ifFalse: [:p :_q | p]
+    x
+
+  // A literal that takes the wrong number of arguments is one more block value.
+  testLiteralOfAnotherArity =>
+    self assert: (self wrongArity: true) equals: 7
+    self should: [self wrongArity: false] raise: #arity_mismatch
+
+  own: receiver other: b => receiver ifTrue: [1] ifFalse: b
+
+  // A receiver with a conditional of its own is sent the message.
+  testReceiverThatIsNoBoolean =>
+    x := 0
+    r := Bt7062OwnConditional new ifTrue: [x := 7] ifFalse: [3]
+    self assert: r equals: #(#own, 3)
+    self assert: (self own: Bt7062OwnConditional new other: [3]) equals: #(#own, 3)
+    b := [4]
+    q := Bt7062OwnConditional new ifTrue: [x := 7] ifFalse: b
+    self assert: q equals: #(#own, 4)
+    self assert: x equals: 0

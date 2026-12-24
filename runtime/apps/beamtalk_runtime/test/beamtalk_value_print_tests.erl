@@ -53,7 +53,7 @@ value_print_test_() ->
                     end)
                 ]
         end,
-        fun(Pids) -> [beamtalk_test_class:stop(Pid) || Pid <- Pids] end, [
+        fun(Classes) -> [beamtalk_test_class:stop(Class) || Class <- Classes] end, [
             {"an override's text is used in a field and in a collection",
                 ?_assertEqual(
                     <<"#(BtVpHolder(item: text), text)">>,

@@ -8,7 +8,7 @@
 -moduledoc """
 EUnit tests for `beamtalk_class_dispatch_self`: how the outcome of a class-self
 send is unwrapped into raw values and structured raises, and the DNU paths of
-the class-object protocol fallthrough that need no live class process.
+the class-object protocol fallthrough that need no live class.
 """.
 
 -include_lib("eunit/include/eunit.hrl").

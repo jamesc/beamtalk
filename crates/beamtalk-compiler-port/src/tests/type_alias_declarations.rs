@@ -519,10 +519,30 @@ fn a_typed_class_cannot_take_an_alias_name_in_a_project() {
                 )),
             ),
         ]);
-        let messages = messages(&handle_diagnostics(&request));
+        let response = handle_diagnostics(&request);
+        let messages = messages(&response);
         assert!(
             messages.iter().any(|m| m.contains("collides with")),
             "{name}: {messages:?}"
         );
+        // The mark is on the typed name, not at the alias's offset in its file.
+        let starts: Vec<Option<Term>> = response_diagnostics(&response)
+            .expect("a diagnostics list")
+            .elements
+            .iter()
+            .filter_map(|diagnostic| match diagnostic {
+                Term::Map(m) => Some(map_get(m, "start").cloned()),
+                _ => None,
+            })
+            .collect();
+        let typed_name = i64::try_from("Object subclass: ".len()).unwrap();
+        if name == "Num" {
+            assert!(
+                starts.contains(&Some(Term::from(eetf::FixInteger::from(
+                    i32::try_from(typed_name).unwrap()
+                )))),
+                "{starts:?}"
+            );
+        }
     }
 }

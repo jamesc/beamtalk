@@ -313,8 +313,7 @@ encode_classified_instance(Class, Map, Path, _Depth) ->
 encode_class_object(Class) when ?IS_CLASS_OBJECT(Class) ->
     %% Class object: rewritten to a by-name reference, resolved on the receiving
     %% node's own class registry on decode (ADR 0126 §5.1/§5.5): a class object
-    %% that crosses a node is that node's class of the same name, never a remote
-    %% class process.
+    %% that crosses a node is that node's class of the same name.
     {ok, {?BT_CLASS_REF_TAG, beamtalk_class_object:name(Class)}};
 encode_class_object(Meta) when ?IS_METACLASS_OBJECT(Meta) ->
     %% Metaclass object: the same, as a metaclass reference (ADR 0158 D2).

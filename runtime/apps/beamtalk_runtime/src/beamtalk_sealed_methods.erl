@@ -137,7 +137,7 @@ refusal(Side, Hint, Details) ->
     beamtalk_error:with_details(Error, Details).
 
 %% The nearest class from `Start` up that declares `Selector` sealed. Reads the
-%% published method records only: no call into a class process.
+%% published method records only.
 -spec sealed_owner(class_name(), side(), selector()) -> {ok, class_name()} | not_found.
 sealed_owner(Start, Side, Selector) ->
     StepFun = fun(Class, _Depth) ->

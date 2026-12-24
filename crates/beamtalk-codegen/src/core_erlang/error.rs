@@ -102,6 +102,22 @@ pub enum CodeGenError {
         span: Option<Span>,
     },
 
+    /// A construct whose writes must reach the code after it got to a lowering
+    /// that cannot carry them there (BT-7062). A compiler bug, never a user
+    /// error: the escaping-block check refuses what is not lowered. Reported
+    /// with its position, so that a write is never lost in silence.
+    #[error(
+        "internal compiler error: {construct} assigns a variable, and the compiler has no code \
+         for it that keeps the assignment{}. This is a bug in Beamtalk, please report it",
+        DisplayOptionalSpan(.span)
+    )]
+    WriteNotThreaded {
+        /// The construct, as the message names it (a selector or a description).
+        construct: String,
+        /// The construct's position.
+        span: Option<Span>,
+    },
+
     /// Internal code generation error.
     #[error("code generation error: {0}")]
     Internal(String),
@@ -268,6 +284,22 @@ pub enum CodeGenError {
 }
 
 impl CodeGenError {
+    /// [`Self::WriteNotThreaded`] for the construct `expr`.
+    pub(in crate::core_erlang) fn write_not_threaded(
+        expr: &beamtalk_core::ast::Expression,
+    ) -> Self {
+        let construct = match expr {
+            beamtalk_core::ast::Expression::MessageSend { selector, .. } => {
+                format!("`{}`", selector.name())
+            }
+            _ => "this expression".to_string(),
+        };
+        Self::WriteNotThreaded {
+            construct,
+            span: Some(expr.span()),
+        }
+    }
+
     /// BT-3488: builds a [`CodeGenError::FieldAssignmentInUnsupportedBlock`]
     /// from just the field name and location, deriving `field_capitalized`
     /// (the `addTo{Field}:` method suggestion in the message) here.
@@ -300,7 +332,8 @@ impl CodeGenError {
         match self {
             CodeGenError::UnsupportedFeature { span, .. }
             | CodeGenError::UnmappedPrimitive { span, .. }
-            | CodeGenError::AliasTypeNameCollision { span, .. } => *span,
+            | CodeGenError::AliasTypeNameCollision { span, .. }
+            | CodeGenError::WriteNotThreaded { span, .. } => *span,
             _ => None,
         }
     }

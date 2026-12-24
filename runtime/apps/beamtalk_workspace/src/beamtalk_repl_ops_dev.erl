@@ -480,11 +480,11 @@ handle_list_classes(Params) ->
                     ])
                 )};
         Filter ->
-            try beamtalk_runtime_api:all_classes() of
-                ClassPids ->
+            try beamtalk_runtime_api:all_class_names() of
+                Names ->
                     Loaded = beamtalk_repl_modules:loaded(),
                     Rows = lists:filtermap(
-                        fun(Pid) -> list_classes_row(Pid, Loaded, Filter) end, ClassPids
+                        fun(Name) -> list_classes_row(Name, Loaded, Filter) end, Names
                     ),
                     {class_list,
                         lists:sort(
@@ -511,15 +511,14 @@ handle_list_classes(Params) ->
 %% protocol. `source_origin` and the filter take the module that defines the class,
 %% as the browser does: every protocol has the same raw module (BT-6975). Falls back to an
 %% empty `Loaded` tracker via `beamtalk_repl_modules:get_actor_count/2`.
--spec list_classes_row(pid(), term(), term()) -> {true, map()} | false.
-list_classes_row(Pid, Loaded, Filter) ->
-    case beamtalk_repl_ops_browse:class_row(Pid, sets:new()) of
+-spec list_classes_row(atom(), term(), term()) -> {true, map()} | false.
+list_classes_row(Name, Loaded, Filter) ->
+    case beamtalk_repl_ops_browse:class_row(Name, sets:new()) of
         false ->
             false;
         {true, Row} ->
             try
-                Name = binary_to_existing_atom(maps:get(<<"name">>, Row), utf8),
-                ModName = beamtalk_runtime_api:module_name(Pid),
+                ModName = beamtalk_runtime_api:module_name(Name),
                 DefinedIn = beamtalk_repl_ops_browse_origin:origin_module(Name, ModName),
                 case should_include_class(Name, none, DefinedIn, Filter) of
                     false ->
@@ -548,14 +547,13 @@ list_classes_row(Pid, Loaded, Filter) ->
                         }}
                 end
             catch
-                exit:{noproc, _} ->
-                    false;
-                exit:{timeout, _} ->
+                %% Removed since the names were read.
+                error:#{error := #beamtalk_error{kind = class_not_found}} ->
                     false;
                 Class:Reason ->
                     ?LOG_WARNING(
                         "list-classes: skipping class ~p: ~p:~p",
-                        [Pid, Class, Reason],
+                        [Name, Class, Reason],
                         #{domain => [beamtalk, runtime]}
                     ),
                     false
@@ -752,10 +750,10 @@ show_codegen_class_method(ClassBin, SelectorBin) ->
         {error, badarg} ->
             {error, beamtalk_repl_errors:class_not_found(ClassBin, repl)};
         {ok, ClassAtom} ->
-            case beamtalk_runtime_api:ensure_class(ClassAtom) of
-                undefined ->
+            case beamtalk_runtime_api:class_exists(ClassAtom) of
+                false ->
                     {error, beamtalk_repl_errors:class_not_found(ClassBin, repl)};
-                _Registered ->
+                true ->
                     try
                         case
                             validate_selector_if_present(
@@ -1194,10 +1192,10 @@ list_class_methods_for_ws(ClassBin) when is_binary(ClassBin) ->
         {error, badarg} ->
             [];
         {ok, ClassName} ->
-            case beamtalk_runtime_api:ensure_class(ClassName) of
-                undefined ->
+            case beamtalk_runtime_api:class_exists(ClassName) of
+                false ->
                     [];
-                _Registered ->
+                true ->
                     InstanceSelectors = lists:sort(
                         beamtalk_runtime_api:local_instance_methods(ClassName)
                     ),
@@ -1237,10 +1235,10 @@ list_inherited_methods_for_ws(ClassBin) when is_binary(ClassBin) ->
         {error, badarg} ->
             [];
         {ok, ClassName} ->
-            case beamtalk_runtime_api:ensure_class(ClassName) of
-                undefined ->
+            case beamtalk_runtime_api:class_exists(ClassName) of
+                false ->
                     [];
-                _Registered ->
+                true ->
                     FlatInstance = beamtalk_hierarchy_docs:collect_flattened_methods(ClassName),
                     FlatClass = beamtalk_hierarchy_docs:collect_flattened_class_methods(ClassName),
                     InstanceEntries = inherited_ws_entries(ClassName, false, FlatInstance),
@@ -1269,10 +1267,10 @@ inherited_ws_entries(ClassName, ClassSide, Flattened) ->
                 ClassName ->
                     Acc;
                 _ ->
-                    case beamtalk_runtime_api:ensure_class(DefiningClass) of
-                        undefined ->
+                    case beamtalk_runtime_api:class_exists(DefiningClass) of
+                        false ->
                             Acc;
-                        _Registered ->
+                        true ->
                             Entry = method_ws_entry(DefiningClass, ClassSide, Selector),
                             [
                                 Entry#{
@@ -1307,16 +1305,19 @@ row (a `Value subclass:`'s compiler-generated field accessor) as visibly
 distinct, the same honest fact the LiveView IDE method list already badges,
 instead of a second `source_status`-shaping implementation.
 `signature`/`doc` are resolved for `synthetic` rows only via the shared
-`row_doc_signature/4` helper — a value accessor's sidebar hover
+`row_doc_signature/5` helper — a value accessor's sidebar hover
 shows its generated signature instead of a blank tooltip.
 """.
 -spec method_ws_entry(atom(), boolean(), atom()) -> map().
 method_ws_entry(ClassName, ClassSide, Selector) ->
     Info = beamtalk_xref:method_info(ClassName, ClassSide, Selector),
     {Line, SourceStatus, _Provenance} = beamtalk_repl_ops_browse:info_fields(Info),
-    %% `row_doc_signature/4` still takes the class's pid.
     {Doc, Signature} = beamtalk_repl_ops_browse:row_doc_signature(
-        beamtalk_runtime_api:whereis_class(ClassName), ClassSide, Selector, SourceStatus
+        beamtalk_runtime_api:class_exists(ClassName),
+        ClassName,
+        ClassSide,
+        Selector,
+        SourceStatus
     ),
     #{
         <<"name">> => atom_to_binary(Selector, utf8),
@@ -1334,10 +1335,10 @@ list_state_vars_for_ws(ClassBin) when is_binary(ClassBin) ->
         {error, badarg} ->
             [];
         {ok, ClassName} ->
-            case beamtalk_runtime_api:ensure_class(ClassName) of
-                undefined ->
+            case beamtalk_runtime_api:class_exists(ClassName) of
+                false ->
                     [];
-                _Registered ->
+                true ->
                     IVars = lists:sort(beamtalk_runtime_api:instance_variables(ClassName)),
                     [
                         #{

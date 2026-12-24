@@ -173,14 +173,18 @@ impl TypeChecker {
         // `ifFalse:ifTrue:` as written (codegen's fallback does), so resolve
         // it under that selector: its DNU names what was written, and its
         // return type comes from the method that runs. A Boolean-only
-        // receiver keeps the canonical form (and its narrowing).
-        let written = if has_non_boolean_member(&receiver_ty) {
-            crate::ast::normalize::as_written_if_false_if_true(selector, arguments)
+        // receiver keeps the canonical form (and its narrowing). A block value
+        // normalisation wrapped in a literal is always judged as written
+        // (BT-7062): the added block holds a send no one wrote.
+        let written = if has_non_boolean_member(&receiver_ty)
+            || crate::ast::normalize::has_added_block(arguments)
+        {
+            crate::ast::normalize::send_as_written(selector, arguments)
         } else {
             None
         };
         let (selector, arguments) = match &written {
-            Some((selector, arguments)) => (selector, arguments.as_slice()),
+            Some(written) => (&written.selector, written.arguments.as_slice()),
             None => (selector, arguments),
         };
         let ty = self.infer_message_send_with_receiver_ty_inner(

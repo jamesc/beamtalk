@@ -233,6 +233,22 @@ class NewestMergeOnMain(unittest.TestCase):
                 self.assertEqual((text.count(check), text.count(publish)), (1, 1))
                 self.assertLess(text.index(check), text.index(publish))
 
+    def test_a_rolling_publish_first_checks_that_the_tag_can_move(self):
+        check = 'tag-can-move --repo "${GITHUB_REPOSITORY}" --tag %s --sha "${GITHUB_SHA}"'
+        nightly = (WORKFLOWS / "nightly.yml").read_text()
+        # Red, not a notice: no other run publishes that night.
+        self.assertLess(nightly.index(check % "nightly" + "\n"), nightly.index("publish-rolling-release.sh nightly"))
+
+        jobs = yaml.safe_load((WORKFLOWS / "edge.yml").read_text())["jobs"]
+        steps = jobs["edge"]["steps"]
+        at, = (i for i, s in enumerate(steps) if s.get("id") == "tag")
+        self.assertIn(check % "edge" + " --superseded-ok", steps[at]["run"])
+        # What a superseded run skips: the publish, the payload and with it the dispatch.
+        after = steps[at + 1:]
+        self.assertEqual([s["if"] for s in after], ["steps.tag.outputs.can-move == 'true'"] * 2)
+        self.assertIn("publish-rolling-release.sh", after[0]["run"])
+        self.assertIn("needs.edge.outputs.payload != ''", jobs["notify-uat"]["if"])
+
     def test_a_nightly_on_main_runs_to_its_end_and_adds_only_to_its_own_release(self):
         nightly = yaml.safe_load((WORKFLOWS / "nightly.yml").read_text())
         conc = nightly["concurrency"]

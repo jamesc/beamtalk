@@ -41,23 +41,17 @@ tests(Tests) ->
 
 routing_test_() ->
     tests([
-        {"every constructor runs in the one owner, without the class process", fun(Class) ->
-            ClassPid = beamtalk_class_registry:whereis_class(Class),
-            ok = sys:suspend(ClassPid),
-            try
-                Owner = new(Class, fun self/0),
-                ?assertEqual({ok, Owner}, beamtalk_constructor_owner:lookup(Class)),
-                ?assertNot(lists:member(Owner, [self(), ClassPid])),
-                ?assertEqual(Owner, send(Class, new, [])),
-                ?assertEqual(Owner, send(Class, 'startLink:', [fun self/0])),
-                ?assertEqual({ok, Owner}, beamtalk_object_class:new(ClassPid, [fun self/0])),
-                ?assertEqual(
-                    Owner,
-                    beamtalk_class_dispatch:metaclass_object_send(Class, 'new:', [fun self/0])
-                )
-            after
-                ok = sys:resume(ClassPid)
-            end
+        {"every constructor runs in the one owner", fun(Class) ->
+            Owner = new(Class, fun self/0),
+            ?assertEqual({ok, Owner}, beamtalk_constructor_owner:lookup(Class)),
+            ?assertNotEqual(self(), Owner),
+            ?assertEqual(Owner, send(Class, new, [])),
+            ?assertEqual(Owner, send(Class, 'startLink:', [fun self/0])),
+            ?assertEqual({ok, Owner}, beamtalk_object_class:new(Class, [fun self/0])),
+            ?assertEqual(
+                Owner,
+                beamtalk_class_dispatch:metaclass_object_send(Class, 'new:', [fun self/0])
+            )
         end},
         {"the constructor's self is the class object", fun(Class) ->
             ok = define(Class, #{'new:' => fun(Self, _) -> Self end}),
@@ -271,14 +265,16 @@ error_test_() ->
             ?assertEqual({value, started}, answer(Sender))
         end},
         {"a constructor that outlasts the timeout", fun(Class) ->
-            Pid = beamtalk_class_registry:whereis_class(Class),
             Test = self(),
             Slow = fun() ->
                 Test ! {running, self()},
                 hold()
             end,
             ?assertBtError(
-                timeout, Class, 'new:', beamtalk_class_dispatch:class_send(Pid, 'new:', [Slow], 50)
+                timeout,
+                Class,
+                'new:',
+                beamtalk_class_dispatch:class_send(Class, 'new:', [Slow], 50)
             ),
             Owner = running(),
             Owner ! stop,
@@ -374,7 +370,7 @@ change_test_() ->
             ?assertBtError(
                 dispatch_error, Class, removeFromSystem, new(Class, fun() -> remove(Class) end)
             ),
-            ?assert(is_pid(beamtalk_class_registry:whereis_class(Class)))
+            ?assert(beamtalk_class_registry:class_exists(Class))
         end},
         {"a removal that the constructor waits for is refused", fun(Class) ->
             beamtalk_test_boot:with_app_env(
@@ -400,17 +396,9 @@ change_test_() ->
                 beamtalk_constructor_owner:ensure(beamtalk_test_unique:atom("Bt6709NoClass"))
             )
         end},
-        {"a class that goes because its process died takes its owner", fun(Class) ->
-            {Owner, Table} = new(Class, fun() -> {self(), ets:new(bt6709, [public])} end),
-            %% A ClassBuilder class has no module to be restarted from.
-            beamtalk_test_proc:kill_and_wait(beamtalk_class_registry:whereis_class(Class)),
-            ok = beamtalk_test_wait:dead(Owner),
-            ?assertEqual(undefined, ets:info(Table)),
-            ?assertEqual(not_found, beamtalk_constructor_owner:lookup(Class))
-        end},
         {"an owner that is told to stop takes its tables with it, also when it is not the last",
             fun one_of_two_owners/1},
-        {"the removal of a crashed class does not wait for the ETS heir", fun busy_heir/1},
+        {"a removal does not wait for the ETS heir", fun busy_heir/1},
         {"a constructor that ran and threw not_found is not run again after a rename",
             fun threw_not_found/1}
     ]).
@@ -436,16 +424,6 @@ compiled_class_test_() ->
             with_compiled(fun(Class, _Module, _Load) ->
                 {1, Owner} = send(Class, 'new:', [tag]),
                 moved_while_loading(Class, Owner)
-            end)
-        end},
-        {"its class process dies and is restarted: the owner stays", fun() ->
-            with_compiled(fun(Class, _Module, _Load) ->
-                {1, Owner, Linked} = send(Class, new, []),
-                Pid = beamtalk_class_registry:whereis_class(Class),
-                beamtalk_test_proc:kill_and_wait(Pid),
-                ?assertEqual({1, Owner}, beamtalk_class_dispatch:class_send(Pid, 'new:', [tag])),
-                ?assertNotEqual(Pid, beamtalk_class_registry:whereis_class(Class)),
-                ?assert(is_process_alive(Linked))
             end)
         end}
     ]}.
@@ -495,12 +473,10 @@ busy_heir(Class) ->
     Heir = whereis(beamtalk_ets_heir),
     ok = beamtalk_test_proc:kill_and_wait(Owner),
     ok = beamtalk_test_wait:until(fun() -> ets:info(Table, owner) =:= Heir end),
-    ok = beamtalk_class_monitor:unwatch(Class),
-    ok = beamtalk_test_proc:kill_and_wait(beamtalk_class_registry:whereis_class(Class)),
     ok = sys:suspend(Heir),
     try
         ?assertEqual(
-            {value, ok}, answer(run(fun() -> beamtalk_class_registrar:remove_dead(Class) end))
+            {value, ok}, answer(run(fun() -> beamtalk_class_registrar:remove(Class) end))
         )
     after
         ok = sys:resume(Heir)
@@ -519,7 +495,7 @@ threw_not_found(Class) ->
             throw(not_found)
         end)
     ),
-    ?assert(is_pid(beamtalk_class_registry:whereis_class(New))),
+    ?assert(beamtalk_class_registry:class_exists(New)),
     ?assertEqual(1, counters:get(Runs, 1)),
     ok = remove(New).
 
@@ -532,8 +508,7 @@ one_of_two_owners(Class) ->
     Second = new(New, fun self/0),
     _ = beamtalk_class_refactor:install_class_rename(Class, New, #{}),
     ok = sys:suspend(Second),
-    %% A ClassBuilder class has no module to be restarted from, so it is gone.
-    ok = beamtalk_test_proc:kill_and_wait(beamtalk_class_registry:whereis_class(New)),
+    ok = beamtalk_class_registrar:remove(New),
     ok = beamtalk_test_wait:dead(First),
     ?assertEqual(undefined, ets:info(Table)),
     ok = sys:resume(Second),
@@ -718,7 +693,7 @@ killed_test_() ->
             ok = beamtalk_test_proc:kill_and_wait(Owner),
             ?assertEqual({value, ok}, answer(Remover)),
             ?assertMatch({raised, _}, answer(Sender)),
-            ?assertEqual(undefined, beamtalk_class_registry:whereis_class(Class)),
+            ?assertNot(beamtalk_class_registry:class_exists(Class)),
             ?assertEqual(undefined, ets:info(bt6711))
         end},
         {"the constructor it ran raises, and is not run again", fun(Class) ->
@@ -819,7 +794,7 @@ new(Class, Do) -> send(Class, 'new:', [Do]).
 
 send(Class, Selector, Args) ->
     beamtalk_class_dispatch:class_send(
-        beamtalk_class_registry:whereis_class(Class), Selector, Args
+        Class, Selector, Args
     ).
 
 hold() ->

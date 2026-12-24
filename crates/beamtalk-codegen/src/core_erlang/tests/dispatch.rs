@@ -1612,7 +1612,7 @@ fn test_bt4075_self_error_in_class_method_guards_class_side_send() {
         &["'beamtalk_class_dispatch':'class_object_understands'("],
     );
     assert_has(
-        "class-method `self error:` must self-send, not go through the class process",
+        "class-method `self error:` must self-send, not be a class send",
         body,
         &["'beamtalk_class_dispatch':'class_self_send'("],
     );
@@ -3431,7 +3431,7 @@ fn test_qualified_class_name_only_reference_uses_bare_name() {
     assert_has(
         "qualified filter must resolve to the bare class name",
         &output,
-        &["'beamtalk_class_ParseError'", "-> 'ParseError'"],
+        &["'class_exists'('ParseError')", "-> 'ParseError'"],
     );
     assert_lacks(
         "no package-qualified atom may be emitted.",
@@ -3871,8 +3871,7 @@ fn test_class_method_explicit_class_reference_binds_the_named_class() {
 
 /// BT-4317: a class literal always denotes that class. `Base who` inside a
 /// class method of `Base` cases on the running receiver's tag: the own-class
-/// direct path when it is `Base` (no `gen_server:call` into the running
-/// class process), the ordinary literal class send to `Base` otherwise (an
+/// direct path when it is `Base` (no class send), the ordinary literal class send to `Base` otherwise (an
 /// inherited method running for a subclass), so `who` runs with
 /// `self == Base` either way. The argument is bound once ahead of the `case`
 /// and both arms read the same variable.
@@ -3903,7 +3902,7 @@ fn test_explicit_own_class_send_cases_on_the_receiver_tag() {
         ],
     );
     assert_lacks(
-        "the Base arm never sends to its own class process.",
+        "the Base arm never makes a class send.",
         own_arm,
         &["'class_send'"],
     );
@@ -4089,7 +4088,7 @@ fn test_testcase_class_self_send_keeps_the_guard_call() {
 #[test]
 fn class_self_send_read_key_matches_derived_key_fixture() {
     let path = crate::core_erlang::tests::repo_root()
-        .join("runtime/apps/beamtalk_runtime/test/fixtures/class_registered_name_conformance.json");
+        .join("runtime/apps/beamtalk_runtime/test/fixtures/class_object_conformance.json");
     let raw = std::fs::read_to_string(&path)
         .unwrap_or_else(|e| panic!("read fixture {}: {e}", path.display()));
     let cases: Vec<serde_json::Value> =
@@ -4603,7 +4602,7 @@ fn test_direct_constructor_codegen_table() {
             selector: MessageSelector::Unary("new".into()),
             arguments: vec![],
             has: &["call 'beamtalk_object_class':'class_send'('Pt', 'new', [])"],
-            lacks: &[":'new'()", "whereis"],
+            lacks: &[":'new'()", "class_exists"],
             counts: &[],
         },
         // `Pt x: 1 y: 2` on an eligible Value uses the generic guarded direct-call shape
@@ -4613,7 +4612,7 @@ fn test_direct_constructor_codegen_table() {
         // class reference; a miss asks the runtime, which installs it only while the guard
         // holds. The direct call is the case's last arm, in tail position, passed the
         // key's value as `ClassSelf`; no `try` wraps it. The hit path calls nothing else:
-        // no flag read, no `function_exported/3`, no `whereis`.
+        // no flag read, no `function_exported/3`, no `class_exists/1`.
         DirectCtorCase {
             label: "eligible keyword constructor calls class_x:y:/3 behind a static call key",
             keyword: Some("x:y:"),
@@ -4639,7 +4638,7 @@ fn test_direct_constructor_codegen_table() {
                 "direct_call_ok",
                 "function_exported",
                 "try ",
-                "whereis",
+                "class_exists",
             ],
             counts: &[("call 'bt@test@pt':'class_x:y:'(", 1)],
         },
@@ -4813,7 +4812,7 @@ fn test_explicit_ffi_class_new_bakes_direct_new() {
     super::assert_compiles_through_erlc("test", &code);
 
     // The verdict is sound only because `new/0` is the `class_new` delegate
-    // the class process's `{new, []}` handler would call: pin that shape for
+    // a dynamic `new` would call: pin that shape for
     // both accepted bodies, so a change to `generate_delegating_new` cannot
     // leave the verdict stale silently.
     let native = codegen_source(
@@ -4837,7 +4836,7 @@ fn test_explicit_ffi_class_new_bakes_direct_new() {
         );
     }
 
-    // A body that sends to `self` keeps the class process.
+    // A body that sends to `self` is not called directly.
     let basic = codegen_source("Object subclass: Tag\n\n  class new => self basicNew\n");
     assert_lacks(
         "`self basicNew` must not bake a direct `new` verdict.",
@@ -4902,7 +4901,7 @@ fn test_unproven_constructors_stay_process_bound() {
             "Object subclass: Tag\n\n  class new: x => (Erlang my_native) open: x\n\n  class startLink => (Erlang my_native) start_link\n\n  class startLink: x => (Erlang my_native) start_link: x\n",
         ),
         ["new:", "startLink", "startLink:"],
-        "a call nobody has looked at keeps the class process"
+        "a call nobody has looked at goes to the constructor owner"
     );
 }
 

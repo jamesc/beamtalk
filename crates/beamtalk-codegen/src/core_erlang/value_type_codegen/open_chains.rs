@@ -5,6 +5,7 @@
 //!
 //! **DDD Context:** Compilation — Code Generation
 
+use crate::core_erlang::CodeGenError;
 use crate::core_erlang::carrier::CarrierRef;
 use crate::core_erlang::carrier::ThreadedCarrier;
 use crate::core_erlang::control_flow::analysis::ThreadedFamilies;
@@ -389,14 +390,11 @@ impl CoreErlangGenerator {
                 receiver,
                 arguments,
                 ..
-            } if matches!(arguments.first(), Some(Expression::Block(_))) => {
-                let block_arg = arguments.first().expect("checked above");
-                let Some(Expression::Block(b)) = arguments.first() else {
-                    return Ok(Document::Nil);
-                };
-                (receiver.as_ref(), block_arg, b)
-            }
-            _ => return Ok(Document::Nil),
+            } => match arguments.first() {
+                Some(block_arg @ Expression::Block(b)) => (receiver.as_ref(), block_arg, b),
+                _ => return Err(CodeGenError::write_not_threaded(expr)),
+            },
+            _ => return Err(CodeGenError::write_not_threaded(expr)),
         };
 
         // Validate that the block has exactly 1 parameter,

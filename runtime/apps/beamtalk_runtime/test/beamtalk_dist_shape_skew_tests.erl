@@ -227,8 +227,6 @@ shape_skew_test_() ->
                     {timeout, 60, fun() ->
                         removed_event_out_of_order_keeps_skew(Peer, PeerNode)
                     end}},
-                {"a class whose process is briefly unregistered is not cleared",
-                    {timeout, 60, fun() -> briefly_unregistered_class_kept(Peer, PeerNode) end}},
                 {"a class the peer cannot read does not fail the rest of the round",
                     {timeout, 60, fun() -> peer_read_failure_isolated_per_class(Peer, PeerNode) end}},
                 {"removing a skewed class on this node clears both tallies",
@@ -237,8 +235,6 @@ shape_skew_test_() ->
                     {timeout, 60, fun() -> class_removed_on_peer_clears_both(Peer, PeerNode) end}},
                 {"a reload check that finds the peer no longer has the class clears it",
                     {timeout, 60, fun() -> reload_finds_class_gone_on_peer(Peer, PeerNode) end}},
-                {"a class removed part-way through a reload round is still cleared",
-                    {timeout, 60, fun() -> removal_seen_mid_teardown_cleared(Peer, PeerNode) end}},
                 {"a class that cannot be read here does not fail the rest of the round",
                     {timeout, 60, fun() ->
                         local_read_failure_isolated_per_class(Peer, PeerNode)
@@ -873,12 +869,6 @@ reloads_pending() ->
         maps:values(skew_map())
     ).
 
-%% Whether no reload round is running or about to start against `Node`:
-%% nothing pending and no worker (a class waiting for a retry may remain).
-round_idle(Node) ->
-    #{pending := Pending, reload_worker := Worker} = existing_entry(Node),
-    Pending =:= #{} andalso Worker =:= undefined.
-
 -doc """
 Make `ClassName` run on the `StubBasename` stub reporting `ShapeVersion`:
 register the `Basename` fixture first if the class is not registered, and
@@ -1120,27 +1110,6 @@ removed_event_out_of_order_keeps_skew(Peer, PeerNode) ->
     ?assertEqual({skewed, 2, 1}, peer_call(Peer, class_result_or_none, [node(), Class])).
 
 -doc """
-A class whose process is momentarily not registered (as while it
-restarts) still has its registry row, so it is not taken as removed: the
-skew stays on both nodes (BT-5729 review).
-""".
-briefly_unregistered_class_kept(Peer, PeerNode) ->
-    Class = 'ShapeSkewCart',
-    skewed_on_connect(Peer, PeerNode, shape_skew_cart, Class, shape_skew_cart_v2_stub),
-    Name = beamtalk_class_registry:registry_name(Class),
-    Pid = whereis(Name),
-    true = unregister(Name),
-    try
-        beamtalk_node_monitor ! {'$beamtalk_class_loaded', Class},
-        await_local_checks_done()
-    after
-        true = register(Name, Pid)
-    end,
-    await_connect_checks_done(Peer),
-    ?assertEqual({skewed, 1, 2}, class_result(PeerNode, Class)),
-    ?assertEqual({skewed, 2, 1}, peer_call(Peer, class_result_or_none, [node(), Class])).
-
--doc """
 One class whose shape entry raises on the peer does not lose the other
 classes of the same reload round (BT-5729 review): the reloaded class's
 new skew is still found.
@@ -1179,34 +1148,6 @@ shape_version_pair(PeerNode, ClassName) ->
         {skewed, Local, Remote} -> {Local, Remote};
         _ -> {maps:get(version, beamtalk_release:project_class_shape_entry(ClassName)), same}
     end.
-
--doc """
-`removeFromSystem` announces `ClassRemoved` before it drops the class's
-registry row, and the process unregisters last, so a round can read the
-class in between: no registry row, process still registered (BT-5729
-review). That round must not be the last word. The test holds the class
-in that state for the first round, then completes the removal without a
-second event; only a re-read of the removed class can clear it.
-""".
-removal_seen_mid_teardown_cleared(Peer, PeerNode) ->
-    Class = 'ShapeSkewLateRemovedCart',
-    skewed_on_connect(
-        Peer, PeerNode, shape_skew_late_removed_cart, Class, shape_skew_late_removed_cart_v2_stub
-    ),
-    Name = beamtalk_class_registry:registry_name(Class),
-    Pid = whereis(Name),
-    ok = sys:suspend(beamtalk_node_monitor),
-    beamtalk_node_monitor ! {'$beamtalk_class_removed', Class},
-    ok = beamtalk_test_class_row:delete(Class),
-    ok = sys:resume(beamtalk_node_monitor),
-    ok = beamtalk_test_wait:sync(beamtalk_node_monitor),
-    beamtalk_test_wait:until(fun() -> round_idle(PeerNode) end, 10000),
-    %% The process goes last, with no further event, as at the end of a
-    %% real teardown. Killed, not stopped: a stop would announce again.
-    true = unregister(Name),
-    exit(Pid, kill),
-    await_local_checks_done(),
-    await_skew_cleared(Peer, PeerNode, Class).
 
 -doc """
 One class whose local read raises does not lose the other classes of the
@@ -1429,7 +1370,7 @@ load_fixture_settled(Basename, ClassName) ->
     try
         %% `ensure_fixture_loaded` is idempotent: only a first registration
         %% announces `ClassLoaded`, so only then is there an event to wait for.
-        Fresh = beamtalk_class_registry:whereis_class(ClassName) =:= undefined,
+        Fresh = not beamtalk_class_registry:class_exists(ClassName),
         ok = load_fixture(Basename, ClassName),
         case Fresh of
             true ->

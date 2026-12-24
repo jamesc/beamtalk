@@ -1,0 +1,7 @@
+[
+  {"class": "Point", "tag": "Point class", "class_object": ["$beamtalk_class", "Point"], "metaclass_object": ["$beamtalk_metaclass", "Point"]},
+  {"class": "Result", "tag": "Result class", "class_object": ["$beamtalk_class", "Result"], "metaclass_object": ["$beamtalk_metaclass", "Result"]},
+  {"class": "HTTPRouter", "tag": "HTTPRouter class", "class_object": ["$beamtalk_class", "HTTPRouter"], "metaclass_object": ["$beamtalk_metaclass", "HTTPRouter"]},
+  {"class": "json@Parser", "tag": "json@Parser class", "class_object": ["$beamtalk_class", "json@Parser"], "metaclass_object": ["$beamtalk_metaclass", "json@Parser"]},
+  {"class": "Café", "tag": "Café class", "class_object": ["$beamtalk_class", "Café"], "metaclass_object": ["$beamtalk_metaclass", "Café"]}
+]

@@ -439,7 +439,7 @@ complete), while a dynamic (`ClassBuilder`) class is allowed with
    (BT-5798, BT-5824).
 5. Mutate: for an ordinary (project) class, `rewrite_sites/2` (the shared
    mechanism) installs every site transactionally and that same
-   install is what publishes the new pid, so `install_class_rename/3` only
+   install is what publishes the new name, so `install_class_rename/3` only
    retires the old registry identity afterward. For a dynamic class, the
    two mutations are unrelated calls into different subsystems with no
    shared rollback, so `do_rename_and_rewrite/5` validates the rewrite
@@ -536,7 +536,7 @@ renamable_class(OldName) ->
 %% different situation for the caller: the class HAS been renamed at that
 %% point. For an ordinary (project) class, the definition site's own
 %% recompile (part of the SAME `rewrite_sites/2` transaction as the
-%% reference sites) is what installs the new pid — there is no separate
+%% reference sites) is what installs the new name — there is no separate
 %% identity-move step to reorder, so the original
 %% site-rewrite-then-retire-old-identity order stands.
 %%
@@ -553,16 +553,15 @@ do_rename_and_rewrite(OldName, OldNameBin, NewName, NewNameBin, Author) ->
         locked_rename_sites(OldName, OldNameBin, NewNameBin),
         fun({Classification, DefinitionSite, ReferenceSites}) ->
             ok = ensure_rename_collision_free(OldName, NewName),
-            {NewPid, RewriteResult} =
-                rename_and_rewrite(
-                    OldName, NewName, DefinitionSite, ReferenceSites, Classification
-                ),
+            RewriteResult = rename_and_rewrite(
+                OldName, NewName, DefinitionSite, ReferenceSites, Classification
+            ),
             log_class_rename(OldNameBin, NewNameBin, Classification, RewriteResult, Author),
-            beamtalk_class_registry:class_object_from_pid(NewPid)
+            beamtalk_class_object:new(NewName)
         end
     ).
 
--spec rename_and_rewrite(atom(), atom(), map() | undefined, [map()], map()) -> {pid(), map()}.
+-spec rename_and_rewrite(atom(), atom(), map() | undefined, [map()], map()) -> map().
 rename_and_rewrite(
     OldName,
     NewName,
@@ -572,14 +571,14 @@ rename_and_rewrite(
 ) ->
     case validate_class_sites(OldName, DefinitionSite, ReferenceSites, Classification) of
         ok ->
-            NewPid = install_class_rename(OldName, NewName, Classification),
+            ok = install_class_rename(OldName, NewName, Classification),
             case
                 rewrite_after_identity_move(
                     OldName, DefinitionSite, ReferenceSites, Classification
                 )
             of
                 {ok, RewriteResult} ->
-                    {NewPid, RewriteResult};
+                    RewriteResult;
                 {error, Reason} ->
                     beamtalk_error:raise(rename_partial_failure_error(OldName, NewName, Reason))
             end;
@@ -589,7 +588,8 @@ rename_and_rewrite(
 rename_and_rewrite(OldName, NewName, DefinitionSite, ReferenceSites, Classification) ->
     case rewrite_class_sites(OldName, DefinitionSite, ReferenceSites, Classification) of
         {ok, RewriteResult} ->
-            {install_class_rename(OldName, NewName, Classification), RewriteResult};
+            ok = install_class_rename(OldName, NewName, Classification),
+            RewriteResult;
         {error, Reason} ->
             beamtalk_error:raise(rename_rewrite_failed_error(OldName, Reason))
     end.
@@ -830,7 +830,7 @@ refuse_uses_outside_classes(OldNameBin) ->
 sources_outside_classes(OldNameBin) ->
     OfClasses = [
         {<<"the file of ", Owner/binary>>, Source}
-     || {Class, _Pid} <- beamtalk_class_registry:loaded_class_entries(),
+     || Class <- beamtalk_class_registry:all_class_names(),
         Owner <- [atom_to_binary(Class)],
         Source <- [current_class_source(Owner)],
         Source =/= undefined
@@ -921,7 +921,7 @@ declaration_uses(Name, Kind) ->
     [Text | _] = binary:split(Name, <<":">>),
     [
         {Owner, Found}
-     || {Class, _Pid} <- lists:sort(beamtalk_class_registry:loaded_class_entries()),
+     || Class <- lists:sort(beamtalk_class_registry:all_class_names()),
         Owner <- [atom_to_binary(Class)],
         Source <- [current_class_source(Owner)],
         Source =/= undefined,
@@ -1284,13 +1284,13 @@ module atom still backs the renamed class, in-memory-only, no disk flush).
 
 Dynamic (`ClassBuilder`) class: nothing above ever ran (no source, no
 `rewrite_sites/2` recompile) — `beamtalk_object_class:rename/2` moves the
-SAME live process to the new registered name in place.
+class itself to the new name.
 """.
--spec install_class_rename(atom(), atom(), map()) -> pid().
+-spec install_class_rename(atom(), atom(), map()) -> ok.
 install_class_rename(OldName, NewName, #{not_flushable_reason := <<"dynamic">>}) ->
     case beamtalk_object_class:rename(OldName, NewName) of
-        {ok, Pid} ->
-            Pid;
+        {ok, NewName} ->
+            ok;
         {error, Reason} ->
             Error0 = beamtalk_error:new(runtime_error, OldName),
             Msg = beamtalk_error:format_text(
@@ -1307,38 +1307,21 @@ install_class_rename(OldName, NewName, _Classification) ->
     %% already installed `NewName` via the normal compile/activate pipeline
     %% (see this function's own doc) — checked here BEFORE touching
     %% `OldName` so an unexpected miss raises cleanly with the old class
-    %% left intact, rather than retiring `OldName` first and crashing on a
-    %% `pid()`-typed caller (`class_object_from_pid/1`) handed `undefined`.
-    case beamtalk_class_registry:whereis_class(NewName) of
-        undefined ->
+    %% left intact.
+    case beamtalk_class_registry:class_exists(NewName) of
+        false ->
             beamtalk_error:raise(rename_install_incomplete_error(OldName, NewName));
-        NewPid ->
+        true ->
             %% BT-6479: a class object that holds `OldName` follows the rename by name.
             beamtalk_class_registry:record_rename(OldName, NewName),
-            ok = retire_class(OldName),
-            ok = beamtalk_class_lifecycle:purge_class_registries(OldName),
-            NewPid
-    end.
-
-%% Take the renamed class's old name out of the class table. A class whose process is dead still
-%% has its row (BT-6714), and nothing else would drop it.
--spec retire_class(atom()) -> ok.
-retire_class(OldName) ->
-    case beamtalk_class_registry:whereis_class(OldName) of
-        undefined ->
-            case beamtalk_class_registrar:remove_dead(OldName) of
-                ok ->
-                    beamtalk_class_publish:announce_class_lifecycle('ClassRemoved', OldName);
-                gone ->
-                    ok;
-                {alive, _Pid} ->
-                    retire_class(OldName);
+            case beamtalk_class_registrar:remove(OldName) of
                 {error, Reason} ->
-                    beamtalk_error:raise(beamtalk_class_registrar:request_error(OldName, Reason))
-            end;
-        OldPid ->
-            beamtalk_class_monitor:unwatch(OldName),
-            gen_server:stop(OldPid)
+                    beamtalk_error:raise(
+                        beamtalk_class_registrar:request_error(OldName, Reason)
+                    );
+                _ ->
+                    beamtalk_class_lifecycle:purge_class_registries(OldName)
+            end
     end.
 
 -spec rename_install_incomplete_error(atom(), atom()) -> #beamtalk_error{}.

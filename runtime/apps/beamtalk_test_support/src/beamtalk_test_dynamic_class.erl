@@ -25,12 +25,9 @@ no-duplicate-implementations rule).
 
 -doc """
 Registers `ClassName` as a freestanding dynamic subclass of `Object` (no
-fields, no methods) and returns `{ClassObj, Pid}` — `ClassObj` the
-class-object tuple a primitive like `classRenameTo/2` takes
-as `Self`, `Pid` the class gen_server's pid directly, for callers that also
-want to assert on/stop it.
+fields, no methods) and returns its class object.
 """.
--spec register(atom()) -> {beamtalk_class_object:class_object(), pid()}.
+-spec register(atom()) -> beamtalk_class_object:class_object().
 register(ClassName) ->
     State = #{
         className => ClassName,
@@ -38,6 +35,5 @@ register(ClassName) ->
         fieldSpecs => #{},
         methodSpecs => #{}
     },
-    {ok, Pid} = beamtalk_class_builder:register(State),
-    ClassObj = beamtalk_class_object:new(ClassName),
-    {ClassObj, Pid}.
+    {ok, ClassName} = beamtalk_class_builder:register(State),
+    beamtalk_class_object:new(ClassName).

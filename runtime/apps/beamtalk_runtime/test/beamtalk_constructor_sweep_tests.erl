@@ -31,7 +31,7 @@ sweep_forced(Class, Module, ClassMethods, Meta) ->
     try
         beamtalk_constructor_sweep:sweep([Class])
     after
-        beamtalk_test_class:stop_graceful(ClassName)
+        beamtalk_test_class:stop(ClassName)
     end.
 
 sweep_test_() ->

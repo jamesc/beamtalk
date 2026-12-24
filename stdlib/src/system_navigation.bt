@@ -65,8 +65,7 @@ sealed typed Object subclass: SystemNavigation
   /// if it was removed while `aBlock` ran, the error is dropped and the walk
   /// continues with the next class; otherwise the error is re-raised, so
   /// genuine failures are not hidden. Extend the accumulator only after your
-  /// sends, so a skipped class leaves nothing partial behind. The removal
-  /// check reads the registry's metadata, never the class process.
+  /// sends, so a skipped class leaves nothing partial behind.
   ///
   /// ## Examples
   /// ```beamtalk
@@ -439,7 +438,7 @@ sealed typed Object subclass: SystemNavigation
   ///
   /// BT-6293: the class-side hit is `(Beamtalk classNamed: owner) class` after a
   /// `nil` check. `class` on a class object is a pure metaclass rewrite that
-  /// sends no message to the class process, so a class removed between the
+  /// sends no message, so a class removed between the
   /// lookup and `class` cannot make the mapping raise (BT-4095).
   class senderClassFor: ownerTag :: Symbol classSide: isClassSide :: Boolean -> Object =>
     owner := Beamtalk classNamed: ownerTag

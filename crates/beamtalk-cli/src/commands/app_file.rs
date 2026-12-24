@@ -51,7 +51,7 @@ pub struct ClassMetadata {
 /// [`build_class_metadata`](super::build::build_class_metadata), which drops
 /// internal classes from the `.app` file entirely) — a class's `internal`
 /// visibility is still enforced live, since `browse-classes` reflects on
-/// loaded class processes regardless of what the `.app` file says. An alias
+/// loaded classes regardless of what the `.app` file says. An alias
 /// has no such live fallback, so *every* declared alias (internal or not)
 /// must round-trip through the `.app` file for the current package's own
 /// browse listing to be complete; the seeding-boundary exclusion for a

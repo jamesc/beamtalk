@@ -50,11 +50,9 @@ pub(crate) fn generate_exception_bif(
 }
 
 /// The class-side `Exception` primitives that are *caller-safe*: they read
-/// nothing from the receiving class but its name, touch no class state, and
-/// need no class process. A send of one of these to a class literal
-/// (`Error signal: m`) raises at the call site, in the caller, instead of
-/// making a `gen_server:call` into the class process only to raise there and
-/// relay the error back (BT-4115), but only behind its run-time key (BT-4270,
+/// nothing from the receiving class but its name, and touch no class state. A send of one of these to a class literal
+/// (`Error signal: m`) raises at the call site, without a
+/// class send (BT-4115), but only behind its run-time key (BT-4270,
 /// `caller_safe_signal_target` in `dispatch_codegen`): while the send still
 /// resolves to the defining class's compiled primitive, which that class's
 /// `'caller_safe_class_primitives'` meta entry (`class_meta.rs`) certifies.

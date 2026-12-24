@@ -184,13 +184,6 @@ revert_e2e_test_() ->
             fun undoing_a_set_with_a_saved_entry_undoes_nothing/1,
             fun undoing_a_set_twice_has_nothing_left_to_undo/1,
             fun undoing_a_set_takes_a_list_of_change_entries/1,
-            %% BT-5942: an edit issued from inside a class process.
-            fun class_process_removing_its_own_class_fails_at_once/1,
-            fun class_process_removing_another_class_completes/1,
-            fun class_process_renaming_its_own_class_fails_at_once/1,
-            fun class_process_renaming_its_own_selector_fails_at_once/1,
-            fun class_process_saving_its_own_method_fails_at_once/1,
-            fun class_process_registering_over_its_own_class_fails_at_once/1,
             fun remove_method_default_still_refuses_stdlib/1,
             fun remove_method_allow_stdlib_removes_from_a_stdlib_class/1,
             fun remove_method_unknown_policy_fails_closed/1,
@@ -205,7 +198,6 @@ revert_e2e_test_() ->
             %% resolution required fix.
             fun remove_selector_instance_side_logs_remove_method_changelog_entry/1,
             fun remove_selector_class_side_logs_remove_method_changelog_entry/1,
-            fun an_edit_of_a_class_whose_process_is_down_keeps_its_file/1,
             %% ADR 0113 Phase 1: "remove-class" ChangeLog entries
             %% for `removeFromSystem`.
             fun remove_from_system_logs_remove_class_changelog_entry/1,
@@ -306,17 +298,17 @@ case_teardown(#{clog_pid := ClogPid, meta_pid := MetaPid, tmp := Tmp, old_home :
 
 revert_added_instance_method_removes_it(#{tmp := Tmp, unique := U}) ->
     ClassName = list_to_binary("RevAddInst" ++ U),
-    {ok, Pid} = define_project_class(
+    {ok, Class} = define_project_class(
         Tmp, ClassName, ["  base => 1\n"]
     ),
     %% Add a brand-new instance method live.
     {ok, _} = beamtalk_repl_eval:compile_method(
         ClassName, <<"added">>, <<"^ 42">>, durable, <<"sess">>, human
     ),
-    AfterAdd = beamtalk_runtime_api:local_instance_methods(Pid),
+    AfterAdd = beamtalk_runtime_api:local_instance_methods(Class),
     %% Revert the add → the method must be gone.
     RevertResult = beamtalk_workspace_interface_primitives:revert_method(ClassName, <<"added">>),
-    AfterRevert = beamtalk_runtime_api:local_instance_methods(Pid),
+    AfterRevert = beamtalk_runtime_api:local_instance_methods(Class),
     [
         ?_assert(lists:member(added, AfterAdd)),
         ?_assertMatch({ok, _}, RevertResult),
@@ -331,7 +323,7 @@ revert_added_instance_method_removes_it(#{tmp := Tmp, unique := U}) ->
 
 revert_modified_instance_method_restores_prior_body(#{tmp := Tmp, unique := U}) ->
     ClassName = list_to_binary("RevModInst" ++ U),
-    {ok, Pid} = define_project_class(
+    {ok, Class} = define_project_class(
         Tmp, ClassName, ["  value => 1\n"]
     ),
     %% Modify the existing instance method.
@@ -341,7 +333,7 @@ revert_modified_instance_method_restores_prior_body(#{tmp := Tmp, unique := U}) 
     %% Revert the modify → the method still exists (the prior body is re-installed,
     %% not removed).
     RevertResult = beamtalk_workspace_interface_primitives:revert_method(ClassName, <<"value">>),
-    AfterRevert = beamtalk_runtime_api:local_instance_methods(Pid),
+    AfterRevert = beamtalk_runtime_api:local_instance_methods(Class),
     [
         ?_assertMatch({ok, _}, RevertResult),
         ?_assert(lists:member(value, AfterRevert))
@@ -372,17 +364,17 @@ revert_on_an_mcp_session_is_recorded_as_an_agents(#{tmp := Tmp, unique := U}) ->
 
 revert_added_class_side_method_removes_it(#{tmp := Tmp, unique := U}) ->
     ClassName = list_to_binary("RevAddCls" ++ U),
-    {ok, Pid} = define_project_class(
+    {ok, Class} = define_project_class(
         Tmp, ClassName, ["  base => 1\n"]
     ),
     %% Add a brand-new class-side method live (side = class).
     {ok, _} = beamtalk_repl_eval:compile_method(
         ClassName, <<"make">>, <<"^ self new">>, durable, <<"sess">>, human, class
     ),
-    AfterAdd = beamtalk_runtime_api:local_class_methods(Pid),
+    AfterAdd = beamtalk_runtime_api:local_class_methods(Class),
     %% Revert the class-side add → the class-side method must be gone.
     RevertResult = beamtalk_workspace_interface_primitives:revert_method(ClassName, <<"make">>),
-    AfterRevert = beamtalk_runtime_api:local_class_methods(Pid),
+    AfterRevert = beamtalk_runtime_api:local_class_methods(Class),
     [
         ?_assert(lists:member(make, AfterAdd)),
         ?_assertMatch({ok, _}, RevertResult),
@@ -414,7 +406,7 @@ revert_added_then_patched_class_side_method_retires_every_entry(Ctx) ->
 %% the log as cancelled (never as flushed), and a flush leaves the file alone.
 assert_undone_add_is_not_flushed(#{tmp := Tmp, unique := U}, Prefix, Side, Bodies) ->
     ClassName = list_to_binary(Prefix ++ U),
-    {ok, Pid} = define_project_class(Tmp, ClassName, ["  base => 1\n"]),
+    {ok, Class} = define_project_class(Tmp, ClassName, ["  base => 1\n"]),
     Path = project_class_path(Tmp, ClassName),
     {ok, DiskBefore} = file:read_file(Path),
     [patch_method(ClassName, <<"added">>, Body, Side) || Body <- Bodies],
@@ -422,7 +414,7 @@ assert_undone_add_is_not_flushed(#{tmp := Tmp, unique := U}, Prefix, Side, Bodie
     RevertResult = beamtalk_workspace_interface_primitives:revert_method(
         ClassName, <<"added">>, Side
     ),
-    MethodsAfter = local_methods(Pid, Side),
+    MethodsAfter = local_methods(Class, Side),
     ActiveAfter = active_entries_for(ClassName),
     Logged = [
         E
@@ -458,7 +450,7 @@ assert_undone_add_is_not_flushed(#{tmp := Tmp, unique := U}, Prefix, Side, Bodie
 %% and are flushed.
 revert_added_method_keeps_other_pending_entries(#{tmp := Tmp, unique := U}) ->
     ClassName = list_to_binary("RevRetOther" ++ U),
-    {ok, _Pid} = define_project_class(Tmp, ClassName, ["  base => 1\n"]),
+    {ok, _} = define_project_class(Tmp, ClassName, ["  base => 1\n"]),
     patch_method(ClassName, <<"added">>, <<"^ #undoneAdd">>, instance),
     patch_method(ClassName, <<"added">>, <<"^ #keptAdd">>, class),
     patch_method(ClassName, <<"base">>, <<"^ 2">>, instance),
@@ -487,7 +479,7 @@ revert_added_method_keeps_other_pending_entries(#{tmp := Tmp, unique := U}) ->
 revert_patch_of_a_renamed_selector_keeps_the_rename_entry(#{tmp := Tmp, unique := U}) ->
     with_edit_servers(fun() ->
         ClassName = list_to_binary("RevRetRename" ++ U),
-        {ok, _Pid} = define_project_class(Tmp, ClassName, ["  base => 1\n", "  greet => 2\n"]),
+        {ok, _} = define_project_class(Tmp, ClassName, ["  base => 1\n", "  greet => 2\n"]),
         _ = beamtalk_selector_refactor:classRenameSelector(
             instance_self(ClassName), greet, renamedGreet
         ),
@@ -520,7 +512,7 @@ revert_patch_made_before_a_rename_is_refused_until_that_is_undone(Ctx) ->
     #{tmp := Tmp, unique := U} = Ctx,
     with_edit_servers(fun() ->
         ClassName = list_to_binary("RevRetEdited" ++ U),
-        {ok, _Pid} = define_project_class(Tmp, ClassName, ["  greet => 2\n"]),
+        {ok, _} = define_project_class(Tmp, ClassName, ["  greet => 2\n"]),
         patch_method(ClassName, <<"greet">>, <<"3">>, instance),
         patch_method(ClassName, <<"added">>, <<"4">>, instance),
         [
@@ -895,7 +887,7 @@ load_another_class(Tmp, Name, Body) ->
 %% entry is still pending. Undoing again must finish the job.
 revert_added_method_that_is_already_gone_retires_its_entry(#{tmp := Tmp, unique := U}) ->
     ClassName = list_to_binary("RevRetGone" ++ U),
-    {ok, _Pid} = define_project_class(Tmp, ClassName, ["  base => 1\n"]),
+    {ok, _} = define_project_class(Tmp, ClassName, ["  base => 1\n"]),
     Path = project_class_path(Tmp, ClassName),
     {ok, DiskBefore} = file:read_file(Path),
     [
@@ -1106,8 +1098,8 @@ patch_method(ClassName, Selector, Body, Side, Intent) ->
         ClassName, Selector, Body, Intent, <<"sess">>, human, Side
     ).
 
-local_methods(Pid, instance) -> beamtalk_runtime_api:local_instance_methods(Pid);
-local_methods(Pid, class) -> beamtalk_runtime_api:local_class_methods(Pid).
+local_methods(Class, instance) -> beamtalk_runtime_api:local_instance_methods(Class);
+local_methods(Class, class) -> beamtalk_runtime_api:local_class_methods(Class).
 
 active_entries_for(ClassName) ->
     [
@@ -1124,7 +1116,7 @@ revert_modified_class_side_method_restores_prior_body(#{tmp := Tmp, unique := U}
     ClassName = list_to_binary("RevModCls" ++ U),
     %% Define the class WITH a class-side method on disk so the modify has a
     %% recoverable prior class-side body.
-    {ok, Pid} = define_project_class(
+    {ok, Class} = define_project_class(
         Tmp, ClassName, ["  class build => 1\n"]
     ),
     %% Modify the existing class-side method.
@@ -1134,7 +1126,7 @@ revert_modified_class_side_method_restores_prior_body(#{tmp := Tmp, unique := U}
     %% Revert the class-side modify → the class-side method still exists (prior
     %% class-side body re-installed, not removed).
     RevertResult = beamtalk_workspace_interface_primitives:revert_method(ClassName, <<"build">>),
-    AfterRevert = beamtalk_runtime_api:local_class_methods(Pid),
+    AfterRevert = beamtalk_runtime_api:local_class_methods(Class),
     [
         ?_assertMatch({ok, _}, RevertResult),
         ?_assert(lists:member(build, AfterRevert))
@@ -1151,7 +1143,7 @@ revert_new_class_removes_the_class(#{tmp := Tmp, unique := U}) ->
         <<"Actor subclass: ">>, ClassName, <<"\n  v => 1\n">>
     ]),
     {ok, _Objs} = beamtalk_repl_loader_newclass:new_class(Source, list_to_binary(TargetPath)),
-    LoadedBefore = beamtalk_runtime_api:whereis_class(binary_to_atom(ClassName, utf8)),
+    LoadedBefore = beamtalk_class_registry:class_exists(binary_to_atom(ClassName, utf8)),
     %% Revert the new-class entry via the FFI surface (new-class rows carry
     %% selector = nil, mapped to the `new-class` placeholder).
     Entry = #{
@@ -1161,10 +1153,10 @@ revert_new_class_removes_the_class(#{tmp := Tmp, unique := U}) ->
         kind => 'new-class'
     },
     _ = beamtalk_workspace_interface_primitives:changeLogRevert(Entry),
-    LoadedAfter = beamtalk_runtime_api:whereis_class(binary_to_atom(ClassName, utf8)),
+    LoadedAfter = beamtalk_class_registry:class_exists(binary_to_atom(ClassName, utf8)),
     [
-        ?_assert(is_pid(LoadedBefore)),
-        ?_assertEqual(undefined, LoadedAfter)
+        ?_assert(LoadedBefore),
+        ?_assertNot(LoadedAfter)
     ].
 
 %%====================================================================
@@ -1219,7 +1211,7 @@ flush_leaves_out_a_method_added_and_removed_again(#{tmp := Tmp, unique := U}) ->
 %% The same for a class with a file, and with more than one edit in between.
 flush_does_not_write_a_method_removed_before_it_was_saved(#{tmp := Tmp, unique := U}) ->
     Name = list_to_binary("SavedUndoAdd" ++ U),
-    {ok, _Pid} = define_project_class(Tmp, Name, <<"  f => 1\n">>),
+    {ok, _} = define_project_class(Tmp, Name, <<"  f => 1\n">>),
     Path = project_class_path(Tmp, Name),
     Before = file:read_file(Path),
     ok = edit(Name, <<"added">>, <<"added => 4">>),
@@ -1308,8 +1300,8 @@ undoing_a_method_added_to_a_new_class_removes_it(#{tmp := Tmp, unique := U}) ->
     {Name, Path} = new_class(Tmp, "FreshUndoNew" ++ U, <<"  f => 1\n">>),
     ok = edit(Name, <<"added">>, <<"added => 4">>),
     Undone = beamtalk_workspace_interface_primitives:revert_method(Name, <<"added">>),
-    Pid = beamtalk_runtime_api:whereis_class(binary_to_atom(Name, utf8)),
-    Live = beamtalk_runtime_api:local_instance_methods(Pid),
+    ClassName = binary_to_atom(Name, utf8),
+    Live = beamtalk_runtime_api:local_instance_methods(ClassName),
     {ok, _} = beamtalk_workspace_flush:flush(),
     [
         ?_assertMatch({ok, _}, Undone),
@@ -1321,7 +1313,7 @@ undoing_a_method_added_to_a_new_class_removes_it(#{tmp := Tmp, unique := U}) ->
 
 flush_reports_an_edit_it_cannot_write(#{tmp := Tmp, unique := U}) ->
     Name = list_to_binary("NoWay" ++ U),
-    {ok, _Pid} = define_project_class(Tmp, Name, <<"  f => 1\n">>),
+    {ok, _} = define_project_class(Tmp, Name, <<"  f => 1\n">>),
     ok = file:delete(project_class_path(Tmp, Name)),
     ok = edit(Name, <<"f">>, <<"f => 2">>),
     ok = edit(Name, <<"f">>, <<"f => 3">>),
@@ -1522,9 +1514,7 @@ undoing_the_creation_of_a_redefined_class_removes_it(#{tmp := Tmp, unique := U})
     ok = redefine(Name, <<"  g => 2\n">>),
     _ = revert_row(Name, 'new-class'),
     [
-        ?_assertEqual(
-            undefined, beamtalk_runtime_api:whereis_class(binary_to_atom(Name, utf8))
-        ),
+        ?_assertNot(beamtalk_runtime_api:class_exists(binary_to_atom(Name, utf8))),
         ?_assertEqual([], beamtalk_workspace_changelog:active_entries())
     ].
 
@@ -1753,11 +1743,11 @@ undoing_a_new_class_leaves_the_removal_before_it(#{tmp := Tmp, unique := U}) ->
     with_edit_servers(fun() ->
         Name = replaced_class(Tmp, "ReplacedBack" ++ U),
         _ = revert_row(Name, 'new-class'),
-        Gone = beamtalk_runtime_api:whereis_class(binary_to_atom(Name, utf8)),
+        Gone = beamtalk_class_registry:class_exists(binary_to_atom(Name, utf8)),
         Pending = pending_kinds(Name),
         _ = revert_row(Name, 'remove-class'),
         [
-            ?_assertEqual(undefined, Gone),
+            ?_assertNot(Gone),
             ?_assertEqual(['remove-class'], Pending),
             ?_assertEqual([older], live_methods(Name)),
             ?_assertEqual([], pending_kinds(Name))
@@ -1882,9 +1872,7 @@ undoing_a_set_removes_the_classes_it_created(#{tmp := Tmp, unique := U}) ->
     Result = revert_agent_edits(),
     [
         ?_assertEqual({ok, #{reverted => 2, left => []}}, Result),
-        ?_assertEqual(
-            undefined, beamtalk_runtime_api:whereis_class(binary_to_atom(Name, utf8))
-        ),
+        ?_assertNot(beamtalk_runtime_api:class_exists(binary_to_atom(Name, utf8))),
         ?_assertEqual([], beamtalk_workspace_changelog:active_entries())
     ].
 
@@ -1968,9 +1956,7 @@ undoing_a_set_leaves_a_removed_class_whose_file_was_edited(#{tmp := Tmp, unique 
     Result = revert_agent_edits(),
     [
         ?_assertMatch({ok, #{reverted := 0, left := [_, _]}}, Result),
-        ?_assertEqual(
-            undefined, beamtalk_runtime_api:whereis_class(binary_to_atom(Name, utf8))
-        ),
+        ?_assertNot(beamtalk_runtime_api:class_exists(binary_to_atom(Name, utf8))),
         ?_assertEqual(2, length(beamtalk_workspace_changelog:active_entries()))
     ].
 
@@ -1983,9 +1969,7 @@ undoing_a_set_removes_a_superclass_it_extracted(#{tmp := Tmp, unique := U}) ->
     Result = revert_agent_edits(),
     [
         ?_assertEqual({ok, #{reverted => 3, left => []}}, Result),
-        ?_assertEqual(
-            undefined, beamtalk_runtime_api:whereis_class(binary_to_atom(Base, utf8))
-        ),
+        ?_assertNot(beamtalk_runtime_api:class_exists(binary_to_atom(Base, utf8))),
         ?_assertEqual(method_in(Source, Name, <<"f">>), live_text(Name, <<"f">>)),
         ?_assertEqual([], beamtalk_workspace_changelog:active_entries())
     ].
@@ -2356,7 +2340,7 @@ with_unwritable_log(WorkspaceId, Fun) ->
 
 saved_class(Tmp, NameStr) ->
     Name = list_to_binary(NameStr),
-    {ok, _Pid} = define_project_class(Tmp, Name, <<"  f => 1\n">>),
+    {ok, _} = define_project_class(Tmp, Name, <<"  f => 1\n">>),
     Path = binary_to_list(project_class_path(Tmp, Name)),
     {ok, Source} = file:read_file(Path),
     {Name, Path, Source}.
@@ -2390,8 +2374,8 @@ tracked_source(Name) ->
     unicode:characters_to_binary(beamtalk_workspace_meta:get_class_source(Name)).
 
 live_methods(Name) ->
-    Pid = beamtalk_runtime_api:whereis_class(binary_to_atom(Name, utf8)),
-    beamtalk_runtime_api:local_instance_methods(Pid).
+    ClassName = binary_to_atom(Name, utf8),
+    beamtalk_runtime_api:local_instance_methods(ClassName).
 
 new_class(Tmp, NameStr, Methods) ->
     Name = list_to_binary(NameStr),
@@ -2423,7 +2407,7 @@ remove(ClassName, Selector) ->
 %% loaded stdlib class (ErlangModule) is used directly since this path never
 %% reaches the recompile step, so nothing about the live class is mutated.
 remove_method_default_still_refuses_stdlib(_) ->
-    ?assert(beamtalk_runtime_api:whereis_class('ErlangModule') =/= undefined),
+    ?assert(beamtalk_runtime_api:class_exists('ErlangModule')),
     Result3 = beamtalk_repl_eval:remove_method(
         <<"ErlangModule">>, <<"doesNotUnderstand:args:">>, instance
     ),
@@ -2444,12 +2428,12 @@ remove_method_default_still_refuses_stdlib(_) ->
 %% never touches a real production stdlib class.
 remove_method_allow_stdlib_removes_from_a_stdlib_class(#{tmp := Tmp, unique := U}) ->
     ClassName = list_to_binary("Bt3184StdlibProbe" ++ U),
-    {ok, Pid} = define_stdlib_class(
+    {ok, Class} = define_stdlib_class(
         Tmp, ClassName, ["  class keep => 1\n", "  class probe => 2\n"]
     ),
-    AfterAdd = beamtalk_runtime_api:local_class_methods(Pid),
+    AfterAdd = beamtalk_runtime_api:local_class_methods(Class),
     Result = beamtalk_repl_eval:remove_method(ClassName, <<"probe">>, class, allow_stdlib),
-    AfterRemove = beamtalk_runtime_api:local_class_methods(Pid),
+    AfterRemove = beamtalk_runtime_api:local_class_methods(Class),
     [
         ?_assert(lists:member(probe, AfterAdd)),
         ?_assertMatch({ok, _}, Result),
@@ -2463,7 +2447,7 @@ remove_method_allow_stdlib_removes_from_a_stdlib_class(#{tmp := Tmp, unique := U
 %% `allow_stdlib` path — guards against a future caller's typo reaching a real
 %% stdlib class unintentionally.
 remove_method_unknown_policy_fails_closed(_) ->
-    ?assert(beamtalk_runtime_api:whereis_class('ErlangModule') =/= undefined),
+    ?assert(beamtalk_runtime_api:class_exists('ErlangModule')),
     [
         ?_assertError(
             {case_clause, _},
@@ -2486,13 +2470,13 @@ remove_method_unknown_policy_fails_closed(_) ->
 %% revert_added_instance_method_removes_it/1 above already makes.
 remove_selector_instance_side_removes_local_method(#{tmp := Tmp, unique := U}) ->
     ClassName = list_to_binary("Bt3186Inst" ++ U),
-    {ok, Pid} = define_project_class(
+    {ok, Class} = define_project_class(
         Tmp, ClassName, ["  base => 1\n", "  greet => 2\n"]
     ),
     Self = instance_self(ClassName),
-    BeforeRemove = beamtalk_runtime_api:local_instance_methods(Pid),
+    BeforeRemove = beamtalk_runtime_api:local_instance_methods(Class),
     Result = beamtalk_class_refactor:classRemoveSelector(Self, greet),
-    AfterRemove = beamtalk_runtime_api:local_instance_methods(Pid),
+    AfterRemove = beamtalk_runtime_api:local_instance_methods(Class),
     [
         ?_assert(lists:member(greet, BeforeRemove)),
         ?_assertEqual(Self, Result),
@@ -2504,13 +2488,13 @@ remove_selector_instance_side_removes_local_method(#{tmp := Tmp, unique := U}) -
 %% touches class_methods, not instance_methods.
 remove_selector_class_side_removes_local_method(#{tmp := Tmp, unique := U}) ->
     ClassName = list_to_binary("Bt3186Cls" ++ U),
-    {ok, Pid} = define_project_class(
+    {ok, Class} = define_project_class(
         Tmp, ClassName, ["  class keep => 1\n", "  class build => 2\n"]
     ),
-    Self = metaclass_self(Pid),
-    BeforeRemove = beamtalk_runtime_api:local_class_methods(Pid),
+    Self = metaclass_self(Class),
+    BeforeRemove = beamtalk_runtime_api:local_class_methods(Class),
     Result = beamtalk_class_refactor:classRemoveSelector(Self, build),
-    AfterRemove = beamtalk_runtime_api:local_class_methods(Pid),
+    AfterRemove = beamtalk_runtime_api:local_class_methods(Class),
     [
         ?_assert(lists:member(build, BeforeRemove)),
         ?_assertEqual(Self, Result),
@@ -2523,7 +2507,7 @@ remove_selector_class_side_removes_local_method(#{tmp := Tmp, unique := U}) ->
 %% 0112 § Error behaviour on absent selector).
 remove_selector_absent_raises_selector_not_found(#{tmp := Tmp, unique := U}) ->
     ClassName = list_to_binary("Bt3186Absent" ++ U),
-    {ok, _Pid} = define_project_class(Tmp, ClassName, ["  base => 1\n"]),
+    {ok, _} = define_project_class(Tmp, ClassName, ["  base => 1\n"]),
     Self = instance_self(ClassName),
     [
         ?_test(
@@ -2537,7 +2521,7 @@ remove_selector_absent_raises_selector_not_found(#{tmp := Tmp, unique := U}) ->
 %% raising when the selector is absent.
 remove_selector_if_absent_returns_block_value_on_absence(#{tmp := Tmp, unique := U}) ->
     ClassName = list_to_binary("Bt3186IfAbsMiss" ++ U),
-    {ok, _Pid} = define_project_class(Tmp, ClassName, ["  base => 1\n"]),
+    {ok, _} = define_project_class(Tmp, ClassName, ["  base => 1\n"]),
     Self = instance_self(ClassName),
     Result = beamtalk_class_refactor:classRemoveSelectorIfAbsent(
         Self, bogus, fun() -> not_found_marker end
@@ -2548,12 +2532,12 @@ remove_selector_if_absent_returns_block_value_on_absence(#{tmp := Tmp, unique :=
 %% success — the block never runs.
 remove_selector_if_absent_returns_receiver_on_success(#{tmp := Tmp, unique := U}) ->
     ClassName = list_to_binary("Bt3186IfAbsHit" ++ U),
-    {ok, Pid} = define_project_class(Tmp, ClassName, ["  gone => 1\n"]),
+    {ok, Class} = define_project_class(Tmp, ClassName, ["  gone => 1\n"]),
     Self = instance_self(ClassName),
     Result = beamtalk_class_refactor:classRemoveSelectorIfAbsent(
         Self, gone, fun() -> error(block_must_not_run) end
     ),
-    AfterRemove = beamtalk_runtime_api:local_instance_methods(Pid),
+    AfterRemove = beamtalk_runtime_api:local_instance_methods(Class),
     [
         ?_assertEqual(Self, Result),
         ?_assertNot(lists:member(gone, AfterRemove))
@@ -2567,13 +2551,13 @@ remove_selector_if_absent_returns_receiver_on_success(#{tmp := Tmp, unique := U}
 %% directly), against the same throwaway `stdlib/src/`-pathed class.
 remove_selector_allow_stdlib_removes_from_a_stdlib_class(#{tmp := Tmp, unique := U}) ->
     ClassName = list_to_binary("Bt3186Stdlib" ++ U),
-    {ok, Pid} = define_stdlib_class(
+    {ok, Class} = define_stdlib_class(
         Tmp, ClassName, ["  class keep => 1\n", "  class probe => 2\n"]
     ),
-    Self = metaclass_self(Pid),
-    BeforeRemove = beamtalk_runtime_api:local_class_methods(Pid),
+    Self = metaclass_self(Class),
+    BeforeRemove = beamtalk_runtime_api:local_class_methods(Class),
     Result = beamtalk_class_refactor:classRemoveSelector(Self, probe),
-    AfterRemove = beamtalk_runtime_api:local_class_methods(Pid),
+    AfterRemove = beamtalk_runtime_api:local_class_methods(Class),
     [
         ?_assert(lists:member(probe, BeforeRemove)),
         ?_assertEqual(Self, Result),
@@ -2592,7 +2576,7 @@ remove_selector_allow_stdlib_removes_from_a_stdlib_class(#{tmp := Tmp, unique :=
 %% sourceFile pointing at the class's own .bt file.
 remove_selector_instance_side_logs_remove_method_changelog_entry(#{tmp := Tmp, unique := U}) ->
     ClassName = list_to_binary("Bt3187LogInst" ++ U),
-    {ok, _Pid} = define_project_class(
+    {ok, _} = define_project_class(
         Tmp, ClassName, ["  base => 1\n", "  greet => 2\n"]
     ),
     Self = instance_self(ClassName),
@@ -2608,32 +2592,14 @@ remove_selector_instance_side_logs_remove_method_changelog_entry(#{tmp := Tmp, u
         )
     ].
 
-%% BT-6714: a class whose process is dead, and that its restart limit keeps dead, is edited like
-%% any other: its file is known from its row, so the edit is flushed there.
-an_edit_of_a_class_whose_process_is_down_keeps_its_file(#{tmp := Tmp, unique := U}) ->
-    ClassName = list_to_binary("Bt6714Down" ++ U),
-    {ok, Pid} = define_project_class(Tmp, ClassName, ["  base => 1\n", "  greet => 2\n"]),
-    ok = beamtalk_test_class:take_down(binary_to_atom(ClassName), Pid),
-    File = beamtalk_repl_loader_changelog_entries:class_source_file(ClassName),
-    _ = beamtalk_class_refactor:classRemoveSelector(instance_self(ClassName), greet),
-    Entry = only_remove_method_entry(ClassName, <<"greet">>),
-    [
-        ?_assertEqual(project_class_path(Tmp, ClassName), File),
-        ?_assert(beamtalk_workspace_changelog:entry_flushable(Entry)),
-        ?_assertEqual(
-            project_class_path(Tmp, ClassName),
-            beamtalk_workspace_changelog:entry_source_file(Entry)
-        )
-    ].
-
 %% Same as above for the class side: `Counter class removeSelector: #foo`
 %% logs side = class.
 remove_selector_class_side_logs_remove_method_changelog_entry(#{tmp := Tmp, unique := U}) ->
     ClassName = list_to_binary("Bt3187LogCls" ++ U),
-    {ok, Pid} = define_project_class(
+    {ok, Class} = define_project_class(
         Tmp, ClassName, ["  class keep => 1\n", "  class build => 2\n"]
     ),
-    Self = metaclass_self(Pid),
+    Self = metaclass_self(Class),
     _ = beamtalk_class_refactor:classRemoveSelector(Self, build),
     Entry = only_remove_method_entry(ClassName, <<"build">>),
     [
@@ -2646,169 +2612,10 @@ remove_selector_class_side_logs_remove_method_changelog_entry(#{tmp := Tmp, uniq
         )
     ].
 
-%%====================================================================
-%% BT-5942 — an edit issued from inside a class process
-%%====================================================================
-
-%% Code running in a class gen_server (a process-bound selector body) that
-%% edits its own class used to block until the harness timeout: the install job
-%% that holds the class lock called back into the class process, which was
-%% waiting for the job. It must complete, or fail at once with a structured
-%% #beamtalk_error{}. `sys:replace_state/3` runs the fun inside the class
-%% process, the context a process-bound selector body runs in. Each case starts
-%% the lock server and job supervisor, as the workspace does.
--define(CLASS_PROCESS_LIMIT_MS, 10000).
-
-class_process_removing_its_own_class_fails_at_once(#{tmp := Tmp, unique := U}) ->
-    with_edit_servers(fun() ->
-        ClassName = list_to_binary("Bt5942RmSelf" ++ U),
-        {ok, Pid} = define_project_class(Tmp, ClassName, ["  base => 1\n"]),
-        ClassAtom = binary_to_atom(ClassName, utf8),
-        Result = in_class_process(Pid, fun() ->
-            beamtalk_behaviour_intrinsics:classRemoveFromSystemByName(ClassAtom)
-        end),
-        [
-            ?_assertMatch({raised, #{error := #beamtalk_error{kind = load_error}}}, Result),
-            ?_assert(is_process_alive(Pid)),
-            ?_assertEqual(Pid, beamtalk_class_registry:whereis_class(ClassAtom))
-        ]
-    end).
-
-class_process_removing_another_class_completes(#{tmp := Tmp, unique := U}) ->
-    with_edit_servers(fun() ->
-        Editor = list_to_binary("Bt5942RmEditor" ++ U),
-        Victim = list_to_binary("Bt5942RmVictim" ++ U),
-        {ok, EditorPid} = define_project_class(Tmp, Editor, ["  base => 1\n"]),
-        {ok, _} = define_project_class(Tmp, Victim, ["  base => 1\n"]),
-        VictimAtom = binary_to_atom(Victim, utf8),
-        Result = in_class_process(EditorPid, fun() ->
-            beamtalk_behaviour_intrinsics:classRemoveFromSystemByName(VictimAtom)
-        end),
-        [
-            ?_assertEqual({returned, nil}, Result),
-            ?_assertEqual(undefined, beamtalk_class_registry:whereis_class(VictimAtom)),
-            ?_assert(is_process_alive(EditorPid))
-        ]
-    end).
-
-class_process_renaming_its_own_class_fails_at_once(#{tmp := Tmp, unique := U}) ->
-    with_edit_servers(fun() ->
-        ClassName = list_to_binary("Bt5942RenSelf" ++ U),
-        {ok, Pid} = define_project_class(Tmp, ClassName, ["  base => 1\n"]),
-        NewName = list_to_atom("Bt5942Renamed" ++ U),
-        Self = instance_self(ClassName),
-        Result = in_class_process(Pid, fun() ->
-            beamtalk_class_refactor:classRenameTo(Self, NewName)
-        end),
-        [
-            ?_assertMatch({raised, #{error := #beamtalk_error{}}}, Result),
-            ?_assert(is_process_alive(Pid))
-        ]
-    end).
-
-class_process_renaming_its_own_selector_fails_at_once(#{tmp := Tmp, unique := U}) ->
-    with_edit_servers(fun() ->
-        ClassName = list_to_binary("Bt5942RenSel" ++ U),
-        {ok, Pid} = define_project_class(Tmp, ClassName, ["  base => 1\n"]),
-        Self = instance_self(ClassName),
-        Result = in_class_process(Pid, fun() ->
-            beamtalk_selector_refactor:classRenameSelector(Self, base, renamedBase)
-        end),
-        [
-            ?_assertMatch({raised, #{error := #beamtalk_error{}}}, Result),
-            ?_assert(is_process_alive(Pid))
-        ]
-    end).
-
-class_process_saving_its_own_method_fails_at_once(#{tmp := Tmp, unique := U}) ->
-    with_edit_servers(fun() ->
-        ClassName = list_to_binary("Bt5942Save" ++ U),
-        {ok, Pid} = define_project_class(Tmp, ClassName, ["  base => 1\n"]),
-        Result = in_class_process(Pid, fun() ->
-            beamtalk_repl_eval:compile_method(
-                ClassName, <<"added">>, <<"^ 42">>, durable, <<"sess">>, human
-            )
-        end),
-        [
-            ?_assertMatch({raised, #{error := #beamtalk_error{kind = load_error}}}, Result),
-            ?_assert(is_process_alive(Pid)),
-            ?_assertNot(lists:member(added, beamtalk_runtime_api:local_instance_methods(Pid)))
-        ]
-    end).
-
-%% A `ClassBuilder` registration (`with_free_class_edit_lock/3`) is an edit of
-%% the executor (BT-5956), so the class-process rule applies: a class process
-%% registering over its own class is refused at once with the structured
-%% `load_error`, as its own method save is. Before BT-5956 it ran the fun and
-%% returned (registration was a bare lock take); the real registration would
-%% then have called back into the class process it runs in.
-class_process_registering_over_its_own_class_fails_at_once(#{tmp := Tmp, unique := U}) ->
-    with_edit_servers(fun() ->
-        ClassName = list_to_binary("Bt5942Reg" ++ U),
-        {ok, Pid} = define_project_class(Tmp, ClassName, ["  base => 1\n"]),
-        ClassAtom = binary_to_atom(ClassName, utf8),
-        Result = in_class_process(Pid, fun() ->
-            beamtalk_workspace_callback:with_free_class_edit_lock([ClassAtom], fun() -> ok end)
-        end),
-        [
-            ?_assertMatch({raised, #{error := #beamtalk_error{kind = load_error}}}, Result),
-            ?_assert(is_process_alive(Pid))
-        ]
-    end).
-
-%% Run `Fun` inside the class process `Pid`. `{returned, V}`, `{raised, Reason}`
-%% (the `#beamtalk_error{}` or other term it raised) or `timeout`: a call that
-%% blocks is a failure here, not a hung suite.
-in_class_process(Pid, Fun) ->
-    Self = self(),
-    Ref = make_ref(),
-    {Caller, Mon} = spawn_monitor(fun() ->
-        Reply =
-            try
-                %% White-box on purpose: `replace_state` runs the fun inside the class process, which is the only way to reach behaviour that depends on running there.
-                sys:replace_state(
-                    Pid,
-                    fun(State) ->
-                        Outcome =
-                            try
-                                {returned, Fun()}
-                            catch
-                                error:Reason -> {raised, Reason};
-                                exit:Reason -> {exited, Reason}
-                            end,
-                        Self ! {Ref, Outcome},
-                        State
-                    end,
-                    ?CLASS_PROCESS_LIMIT_MS
-                )
-            catch
-                exit:Why -> {sys_failed, Why}
-            end,
-        Self ! {Ref, {done, Reply}}
-    end),
-    Result =
-        receive
-            {Ref, {done, {sys_failed, Why}}} ->
-                {timeout, Why};
-            {Ref, {done, _}} ->
-                receive
-                    {Ref, Outcome} -> Outcome
-                after 0 -> no_outcome
-                end;
-            {Ref, Outcome} ->
-                Outcome
-        after ?CLASS_PROCESS_LIMIT_MS + 5000 -> timeout
-        end,
-    erlang:demonitor(Mon, [flush]),
-    exit(Caller, kill),
-    Result.
-
 with_edit_servers(Body) ->
     beamtalk_test_proc:stop_registered(beamtalk_workspace_edit_executor),
     beamtalk_test_proc:stop_registered(beamtalk_workspace_install_job_sup),
     {ok, Sup} = beamtalk_workspace_install_job_sup:start_link(),
-    %% BT-5955: the BT-5942 cases run the entry points through the single-writer
-    %% edit executor, with its class-process submitter rule.
     {ok, Executor} = beamtalk_workspace_edit_executor:start_link(),
     try
         Body()
@@ -2829,7 +2636,7 @@ with_edit_servers(Body) ->
 %% removal (captured before class_removed/2's teardown purged it).
 remove_from_system_logs_remove_class_changelog_entry(#{tmp := Tmp, unique := U}) ->
     ClassName = list_to_binary("Bt3206RmClass" ++ U),
-    {ok, _Pid} = define_project_class(Tmp, ClassName, ["  base => 1\n"]),
+    {ok, _} = define_project_class(Tmp, ClassName, ["  base => 1\n"]),
     {ok, ExpectedSource} = file:read_file(project_class_path(Tmp, ClassName)),
     ClassAtom = binary_to_atom(ClassName, utf8),
     _ = beamtalk_behaviour_intrinsics:classRemoveFromSystemByName(ClassAtom),
@@ -2847,7 +2654,7 @@ remove_from_system_logs_remove_class_changelog_entry(#{tmp := Tmp, unique := U})
         ),
         ?_assertEqual({ok, ExpectedSource}, PrevBody),
         %% The class is really gone — not just logged.
-        ?_assertEqual(undefined, beamtalk_class_registry:whereis_class(ClassAtom))
+        ?_assertNot(beamtalk_class_registry:class_exists(ClassAtom))
     ].
 
 %% A dynamically-created class (no backing `.bt` file — same shape
@@ -2880,13 +2687,13 @@ remove_from_system_dynamic_class_logs_not_flushable_dynamic(_Ctx) ->
 %% which would have collapsed them to one.
 remove_selector_and_instance_patch_do_not_shadow_across_sides(#{tmp := Tmp, unique := U}) ->
     ClassName = list_to_binary("Bt3187Shadow" ++ U),
-    {ok, Pid} = define_project_class(
+    {ok, Class} = define_project_class(
         Tmp, ClassName, ["  foo => 1\n", "  class foo => 2\n"]
     ),
     {ok, _} = beamtalk_repl_eval:compile_method(
         ClassName, <<"foo">>, <<"^ 99">>, durable, <<"sess">>, human, instance
     ),
-    Self = metaclass_self(Pid),
+    Self = metaclass_self(Class),
     _ = beamtalk_class_refactor:classRemoveSelector(Self, foo),
     Targeted = [
         E
@@ -2909,14 +2716,14 @@ remove_selector_and_instance_patch_do_not_shadow_across_sides(#{tmp := Tmp, uniq
 %% already cover.
 revert_remove_method_entry_restores_removed_instance_method(#{tmp := Tmp, unique := U}) ->
     ClassName = list_to_binary("Bt3187RevertInst" ++ U),
-    {ok, Pid} = define_project_class(
+    {ok, Class} = define_project_class(
         Tmp, ClassName, ["  base => 1\n", "  greet => 2\n"]
     ),
     Self = instance_self(ClassName),
     _ = beamtalk_class_refactor:classRemoveSelector(Self, greet),
-    AfterRemove = beamtalk_runtime_api:local_instance_methods(Pid),
+    AfterRemove = beamtalk_runtime_api:local_instance_methods(Class),
     RevertResult = beamtalk_workspace_interface_primitives:revert_method(ClassName, <<"greet">>),
-    AfterRevert = beamtalk_runtime_api:local_instance_methods(Pid),
+    AfterRevert = beamtalk_runtime_api:local_instance_methods(Class),
     [
         ?_assertNot(lists:member(greet, AfterRemove)),
         ?_assertMatch({ok, _}, RevertResult),
@@ -2927,14 +2734,14 @@ revert_remove_method_entry_restores_removed_instance_method(#{tmp := Tmp, unique
 %% method, not accidentally re-installed instance-side.
 revert_remove_method_entry_restores_removed_class_side_method(#{tmp := Tmp, unique := U}) ->
     ClassName = list_to_binary("Bt3187RevertCls" ++ U),
-    {ok, Pid} = define_project_class(
+    {ok, Class} = define_project_class(
         Tmp, ClassName, ["  class keep => 1\n", "  class build => 2\n"]
     ),
-    Self = metaclass_self(Pid),
+    Self = metaclass_self(Class),
     _ = beamtalk_class_refactor:classRemoveSelector(Self, build),
-    AfterRemove = beamtalk_runtime_api:local_class_methods(Pid),
+    AfterRemove = beamtalk_runtime_api:local_class_methods(Class),
     RevertResult = beamtalk_workspace_interface_primitives:revert_method(ClassName, <<"build">>),
-    AfterRevert = beamtalk_runtime_api:local_class_methods(Pid),
+    AfterRevert = beamtalk_runtime_api:local_class_methods(Class),
     [
         ?_assertNot(lists:member(build, AfterRemove)),
         ?_assertMatch({ok, _}, RevertResult),
@@ -2953,7 +2760,7 @@ revert_remove_method_entry_restores_removed_class_side_method(#{tmp := Tmp, uniq
 %% NOT touch the (unrelated, still-live) class-side removal.
 revert_selects_correct_side_entry_when_both_sides_have_entries(#{tmp := Tmp, unique := U}) ->
     ClassName = list_to_binary("Bt3187RevertPickSide" ++ U),
-    {ok, Pid} = define_project_class(
+    {ok, Class} = define_project_class(
         Tmp, ClassName, ["  foo => 1\n", "  class foo => 2\n"]
     ),
     %% P1: instance-side durable patch to #foo.
@@ -2961,10 +2768,10 @@ revert_selects_correct_side_entry_when_both_sides_have_entries(#{tmp := Tmp, uni
         ClassName, <<"foo">>, <<"^ 99">>, durable, <<"sess">>, human, instance
     ),
     %% R1: class-side removal of #foo, logged after P1 (higher seq).
-    ClassSelf = metaclass_self(Pid),
+    ClassSelf = metaclass_self(Class),
     _ = beamtalk_class_refactor:classRemoveSelector(ClassSelf, foo),
-    BeforeRevertClassMethods = beamtalk_runtime_api:local_class_methods(Pid),
-    BeforeRevertInstanceMethods = beamtalk_runtime_api:local_instance_methods(Pid),
+    BeforeRevertClassMethods = beamtalk_runtime_api:local_class_methods(Class),
+    BeforeRevertInstanceMethods = beamtalk_runtime_api:local_instance_methods(Class),
     %% Revert P1 via the ChangeEntry-based surface (`Workspace changes revert:
     %% p1Entry`), passing the instance side explicitly — exactly the map shape
     %% `entry_to_value/2` builds for a ChangeEntry row.
@@ -2976,8 +2783,8 @@ revert_selects_correct_side_entry_when_both_sides_have_entries(#{tmp := Tmp, uni
         side => instance
     },
     _ = beamtalk_workspace_interface_primitives:changeLogRevert(P1Entry),
-    AfterRevertClassMethods = beamtalk_runtime_api:local_class_methods(Pid),
-    AfterRevertInstanceMethods = beamtalk_runtime_api:local_instance_methods(Pid),
+    AfterRevertClassMethods = beamtalk_runtime_api:local_class_methods(Class),
+    AfterRevertInstanceMethods = beamtalk_runtime_api:local_instance_methods(Class),
     [
         %% Sanity on the fixture: class-side foo is gone, instance-side foo is
         %% still there (patched to 99) before the revert.
@@ -3004,7 +2811,7 @@ revert_selects_correct_side_entry_when_both_sides_have_entries(#{tmp := Tmp, uni
 %% map) — exactly the LiveView row → RPC path.
 revert_method_selects_correct_side_entry_when_both_sides_have_entries(#{tmp := Tmp, unique := U}) ->
     ClassName = list_to_binary("Bt3187RevertMethodPickSide" ++ U),
-    {ok, Pid} = define_project_class(
+    {ok, Class} = define_project_class(
         Tmp, ClassName, ["  foo => 1\n", "  class foo => 2\n"]
     ),
     %% P1: instance-side durable patch to #foo.
@@ -3012,18 +2819,18 @@ revert_method_selects_correct_side_entry_when_both_sides_have_entries(#{tmp := T
         ClassName, <<"foo">>, <<"^ 99">>, durable, <<"sess">>, human, instance
     ),
     %% R1: class-side removal of #foo, logged after P1 (higher seq).
-    ClassSelf = metaclass_self(Pid),
+    ClassSelf = metaclass_self(Class),
     _ = beamtalk_class_refactor:classRemoveSelector(ClassSelf, foo),
-    BeforeRevertClassMethods = beamtalk_runtime_api:local_class_methods(Pid),
-    BeforeRevertInstanceMethods = beamtalk_runtime_api:local_instance_methods(Pid),
+    BeforeRevertClassMethods = beamtalk_runtime_api:local_class_methods(Class),
+    BeforeRevertInstanceMethods = beamtalk_runtime_api:local_instance_methods(Class),
     %% Revert P1 via `revert_method/3` with `<<"instance">>` — the (class,
     %% selector, side) triple the LiveView row's revert button now sends,
     %% instead of the old side-blind `revert_method/2`.
     RevertResult = beamtalk_workspace_interface_primitives:revert_method(
         ClassName, <<"foo">>, <<"instance">>
     ),
-    AfterRevertClassMethods = beamtalk_runtime_api:local_class_methods(Pid),
-    AfterRevertInstanceMethods = beamtalk_runtime_api:local_instance_methods(Pid),
+    AfterRevertClassMethods = beamtalk_runtime_api:local_class_methods(Class),
+    AfterRevertInstanceMethods = beamtalk_runtime_api:local_instance_methods(Class),
     [
         %% Sanity on the fixture: class-side foo is gone, instance-side foo is
         %% still there (patched to 99) before the revert.
@@ -3050,7 +2857,7 @@ revert_method_selects_correct_side_entry_when_both_sides_have_entries(#{tmp := T
 %% side-agnostic contract so a future change doesn't silently alter it.
 revert_method_side_agnostic_fallback_still_picks_highest_seq(#{tmp := Tmp, unique := U}) ->
     ClassName = list_to_binary("Bt3187RevertMethodNoSide" ++ U),
-    {ok, Pid} = define_project_class(
+    {ok, Class} = define_project_class(
         Tmp, ClassName, ["  foo => 1\n", "  class foo => 2\n"]
     ),
     %% P1: instance-side durable patch to #foo.
@@ -3058,10 +2865,10 @@ revert_method_side_agnostic_fallback_still_picks_highest_seq(#{tmp := Tmp, uniqu
         ClassName, <<"foo">>, <<"^ 99">>, durable, <<"sess">>, human, instance
     ),
     %% R1: class-side removal of #foo, logged after P1 (higher seq).
-    ClassSelf = metaclass_self(Pid),
+    ClassSelf = metaclass_self(Class),
     _ = beamtalk_class_refactor:classRemoveSelector(ClassSelf, foo),
     RevertResult = beamtalk_workspace_interface_primitives:revert_method(ClassName, <<"foo">>),
-    AfterRevertClassMethods = beamtalk_runtime_api:local_class_methods(Pid),
+    AfterRevertClassMethods = beamtalk_runtime_api:local_class_methods(Class),
     [
         ?_assertMatch({ok, _}, RevertResult),
         %% Side-agnostic fallback picked R1 (highest seq) — the class-side
@@ -3084,10 +2891,10 @@ recover_prev_from_disk_resolves_remove_method_entry_via_entry_side(#{
     tmp := Tmp, unique := U, workspace_id := WorkspaceId
 }) ->
     ClassName = list_to_binary("Bt3187RecoverDisk" ++ U),
-    {ok, Pid} = define_project_class(
+    {ok, Class} = define_project_class(
         Tmp, ClassName, ["  class keep => 1\n", "  class build => 2\n"]
     ),
-    Self = metaclass_self(Pid),
+    Self = metaclass_self(Class),
     _ = beamtalk_class_refactor:classRemoveSelector(Self, build),
     Entry = only_remove_method_entry(ClassName, <<"build">>),
     %% Sanity on the fixture: the entry recorded a real prior body (the normal
@@ -3106,7 +2913,7 @@ recover_prev_from_disk_resolves_remove_method_entry_via_entry_side(#{
     ok = file:delete(PrevBodyPath),
     Result = beamtalk_workspace_changelog:find_revert_target(ClassName, <<"build">>),
     RevertResult = beamtalk_workspace_interface_primitives:revert_method(ClassName, <<"build">>),
-    AfterRevert = beamtalk_runtime_api:local_class_methods(Pid),
+    AfterRevert = beamtalk_runtime_api:local_class_methods(Class),
     [
         %% Recovered from disk (the class-side kind resolved via entry_side/1),
         %% not the `{error, no_prev_source}` the raw-`kind` bug produced.
@@ -3129,26 +2936,26 @@ recover_prev_from_disk_resolves_remove_method_entry_via_entry_side(#{
 %% capable) again — not just present in the ChangeLog.
 revert_remove_class_entry_reinstalls_the_class(#{tmp := Tmp, unique := U}) ->
     ClassName = list_to_binary("Bt3208RevertClass" ++ U),
-    {ok, _Pid} = define_project_class(
+    {ok, _} = define_project_class(
         Tmp, ClassName, ["  base => 1\n", "  greet => 2\n"]
     ),
     ClassAtom = binary_to_atom(ClassName, utf8),
     _ = beamtalk_behaviour_intrinsics:classRemoveFromSystemByName(ClassAtom),
-    LoadedAfterRemove = beamtalk_class_registry:whereis_class(ClassAtom),
+    LoadedAfterRemove = beamtalk_class_registry:class_exists(ClassAtom),
     RevertResult = beamtalk_workspace_interface_primitives:revert_method(
         ClassName, <<"remove-class">>
     ),
-    LoadedAfterRevert = beamtalk_class_registry:whereis_class(ClassAtom),
+    LoadedAfterRevert = beamtalk_class_registry:class_exists(ClassAtom),
     AfterRevertMethods =
         case LoadedAfterRevert of
-            undefined -> [];
-            Pid -> beamtalk_runtime_api:local_instance_methods(Pid)
+            false -> [];
+            true -> beamtalk_runtime_api:local_instance_methods(ClassAtom)
         end,
     [
         %% Sanity on the fixture: the class is really gone before the revert.
-        ?_assertEqual(undefined, LoadedAfterRemove),
+        ?_assertNot(LoadedAfterRemove),
         ?_assertMatch({ok, _}, RevertResult),
-        ?_assert(is_pid(LoadedAfterRevert)),
+        ?_assert(LoadedAfterRevert),
         ?_assert(lists:member(base, AfterRevertMethods)),
         ?_assert(lists:member(greet, AfterRevertMethods))
     ].
@@ -3164,7 +2971,7 @@ revert_remove_class_entry_reinstalls_the_class(#{tmp := Tmp, unique := U}) ->
 %% an ordinary flush reports nothing pending/no conflicts.
 revert_remove_class_entry_leaves_no_phantom_pending_entry(#{tmp := Tmp, unique := U}) ->
     ClassName = list_to_binary("Bt3208RevertNoPhantom" ++ U),
-    {ok, _Pid} = define_project_class(Tmp, ClassName, ["  base => 1\n"]),
+    {ok, _} = define_project_class(Tmp, ClassName, ["  base => 1\n"]),
     ClassAtom = binary_to_atom(ClassName, utf8),
     _ = beamtalk_behaviour_intrinsics:classRemoveFromSystemByName(ClassAtom),
     RevertResult = beamtalk_workspace_interface_primitives:revert_method(
@@ -3265,7 +3072,7 @@ revert_remove_class_entry_recovers_prev_source_from_disk_when_changelog_copy_mis
     tmp := Tmp, unique := U, workspace_id := WorkspaceId
 }) ->
     ClassName = list_to_binary("Bt3208RecoverDisk" ++ U),
-    {ok, _Pid} = define_project_class(
+    {ok, _} = define_project_class(
         Tmp, ClassName, ["  base => 1\n", "  greet => 2\n"]
     ),
     ClassAtom = binary_to_atom(ClassName, utf8),
@@ -3288,13 +3095,13 @@ revert_remove_class_entry_recovers_prev_source_from_disk_when_changelog_copy_mis
     RevertResult = beamtalk_workspace_interface_primitives:revert_method(
         ClassName, <<"remove-class">>
     ),
-    LoadedAfterRevert = beamtalk_class_registry:whereis_class(ClassAtom),
+    LoadedAfterRevert = beamtalk_class_registry:class_exists(ClassAtom),
     [
         %% Recovered from disk, not the `{error, no_prev_source}` a missing
         %% fallback would have produced.
         ?_assertMatch({reinstall_class, _Body, _Entry}, Result),
         ?_assertMatch({ok, _}, RevertResult),
-        ?_assert(is_pid(LoadedAfterRevert))
+        ?_assert(LoadedAfterRevert)
     ].
 
 %%====================================================================
@@ -3313,20 +3120,20 @@ revert_remove_class_entry_recovers_prev_source_from_disk_when_changelog_copy_mis
 %% succeeds as before".
 revert_remove_class_entry_no_drift_reverts_as_before(#{tmp := Tmp, unique := U}) ->
     ClassName = list_to_binary("Bt3213NoDrift" ++ U),
-    {ok, _Pid} = define_project_class(
+    {ok, _} = define_project_class(
         Tmp, ClassName, ["  base => 1\n", "  greet => 2\n"]
     ),
     ClassAtom = binary_to_atom(ClassName, utf8),
     _ = beamtalk_behaviour_intrinsics:classRemoveFromSystemByName(ClassAtom),
-    LoadedAfterRemove = beamtalk_class_registry:whereis_class(ClassAtom),
+    LoadedAfterRemove = beamtalk_class_registry:class_exists(ClassAtom),
     RevertResult = beamtalk_workspace_interface_primitives:revert_method(
         ClassName, <<"remove-class">>
     ),
-    LoadedAfterRevert = beamtalk_class_registry:whereis_class(ClassAtom),
+    LoadedAfterRevert = beamtalk_class_registry:class_exists(ClassAtom),
     AfterRevertMethods =
         case LoadedAfterRevert of
-            undefined -> [];
-            Pid -> beamtalk_runtime_api:local_instance_methods(Pid)
+            false -> [];
+            true -> beamtalk_runtime_api:local_instance_methods(ClassAtom)
         end,
     ActiveForClass = [
         E
@@ -3334,9 +3141,9 @@ revert_remove_class_entry_no_drift_reverts_as_before(#{tmp := Tmp, unique := U})
         beamtalk_workspace_changelog:entry_class(E) =:= ClassName
     ],
     [
-        ?_assertEqual(undefined, LoadedAfterRemove),
+        ?_assertNot(LoadedAfterRemove),
         ?_assertMatch({ok, _}, RevertResult),
-        ?_assert(is_pid(LoadedAfterRevert)),
+        ?_assert(LoadedAfterRevert),
         ?_assert(lists:member(base, AfterRevertMethods)),
         ?_assert(lists:member(greet, AfterRevertMethods)),
         %% The original "remove-class" entry was retired, not left phantom.
@@ -3356,13 +3163,13 @@ revert_remove_class_entry_detects_external_drift_and_refuses_to_reinstall(#{
     tmp := Tmp, unique := U
 }) ->
     ClassName = list_to_binary("Bt3213Drift" ++ U),
-    {ok, _Pid} = define_project_class(
+    {ok, _} = define_project_class(
         Tmp, ClassName, ["  base => 1\n"]
     ),
     ClassAtom = binary_to_atom(ClassName, utf8),
     Path = project_class_path(Tmp, ClassName),
     _ = beamtalk_behaviour_intrinsics:classRemoveFromSystemByName(ClassAtom),
-    LoadedAfterRemove = beamtalk_class_registry:whereis_class(ClassAtom),
+    LoadedAfterRemove = beamtalk_class_registry:class_exists(ClassAtom),
     ExternalEdit = iolist_to_binary([
         <<"Actor subclass: ">>, ClassName, <<"\n  base => 999\n">>
     ]),
@@ -3370,7 +3177,7 @@ revert_remove_class_entry_detects_external_drift_and_refuses_to_reinstall(#{
     RevertResult = beamtalk_workspace_interface_primitives:revert_method(
         ClassName, <<"remove-class">>
     ),
-    LoadedAfterRevert = beamtalk_class_registry:whereis_class(ClassAtom),
+    LoadedAfterRevert = beamtalk_class_registry:class_exists(ClassAtom),
     OnDiskAfterRevert = file:read_file(Path),
     ActiveForClass = [
         E
@@ -3378,12 +3185,12 @@ revert_remove_class_entry_detects_external_drift_and_refuses_to_reinstall(#{
         beamtalk_workspace_changelog:entry_class(E) =:= ClassName
     ],
     [
-        ?_assertEqual(undefined, LoadedAfterRemove),
+        ?_assertNot(LoadedAfterRemove),
         %% The revert fails loudly instead of silently discarding the edit.
         ?_assertMatch({error, #beamtalk_error{}}, RevertResult),
         %% The class stays removed — the stale snapshot was NOT reinstalled
         %% over the external edit.
-        ?_assertEqual(undefined, LoadedAfterRevert),
+        ?_assertNot(LoadedAfterRevert),
         %% The external edit on disk is untouched — nothing was overwritten.
         ?_assertEqual({ok, ExternalEdit}, OnDiskAfterRevert),
         %% The original "remove-class" entry stays pending/active — revert
@@ -3410,7 +3217,7 @@ revert_remove_class_entry_detects_external_drift_and_refuses_to_reinstall(#{
 %% can be retried (e.g. after flushing the patch first).
 revert_remove_class_entry_detects_drift_from_unflushed_patch_too(#{tmp := Tmp, unique := U}) ->
     ClassName = list_to_binary("Bt3213UnflushedPatch" ++ U),
-    {ok, _Pid} = define_project_class(Tmp, ClassName, ["  base => 1\n"]),
+    {ok, _} = define_project_class(Tmp, ClassName, ["  base => 1\n"]),
     ?assertEqual(false, beamtalk_workspace_interface_primitives:autoflush()),
     %% Durable patch, autoflush off — memory now has `base => 2`, disk still
     %% has `base => 1`. No external edit occurred.
@@ -3422,7 +3229,7 @@ revert_remove_class_entry_detects_drift_from_unflushed_patch_too(#{tmp := Tmp, u
     RevertResult = beamtalk_workspace_interface_primitives:revert_method(
         ClassName, <<"remove-class">>
     ),
-    LoadedAfterRevert = beamtalk_class_registry:whereis_class(ClassAtom),
+    LoadedAfterRevert = beamtalk_class_registry:class_exists(ClassAtom),
     ActiveForClass = [
         E
      || E <- beamtalk_workspace_changelog:active_entries(),
@@ -3432,7 +3239,7 @@ revert_remove_class_entry_detects_drift_from_unflushed_patch_too(#{tmp := Tmp, u
         %% The revert fails loudly instead of silently picking one source.
         ?_assertMatch({error, #beamtalk_error{}}, RevertResult),
         %% The class stays removed — nothing was reinstalled.
-        ?_assertEqual(undefined, LoadedAfterRevert),
+        ?_assertNot(LoadedAfterRevert),
         %% Both the pending method-patch entry and the remove-class entry are
         %% still there, untouched — nothing was silently dropped.
         ?_assertEqual(2, length(ActiveForClass))
@@ -3446,29 +3253,29 @@ revert_remove_class_entry_detects_drift_from_unflushed_patch_too(#{tmp := Tmp, u
 %% with, just recreate it silently".
 revert_remove_class_entry_detects_file_deleted_externally(#{tmp := Tmp, unique := U}) ->
     ClassName = list_to_binary("Bt3213DeletedExternally" ++ U),
-    {ok, _Pid} = define_project_class(Tmp, ClassName, ["  base => 1\n"]),
+    {ok, _} = define_project_class(Tmp, ClassName, ["  base => 1\n"]),
     ClassAtom = binary_to_atom(ClassName, utf8),
     Path = project_class_path(Tmp, ClassName),
     _ = beamtalk_behaviour_intrinsics:classRemoveFromSystemByName(ClassAtom),
-    LoadedAfterRemove = beamtalk_class_registry:whereis_class(ClassAtom),
+    LoadedAfterRemove = beamtalk_class_registry:class_exists(ClassAtom),
     %% Simulate the file being deleted out-of-band (not via `flush`/
     %% `flushIncludingDestructive` — the removal never reached that step).
     ok = file:delete(Path),
     RevertResult = beamtalk_workspace_interface_primitives:revert_method(
         ClassName, <<"remove-class">>
     ),
-    LoadedAfterRevert = beamtalk_class_registry:whereis_class(ClassAtom),
+    LoadedAfterRevert = beamtalk_class_registry:class_exists(ClassAtom),
     ActiveForClass = [
         E
      || E <- beamtalk_workspace_changelog:active_entries(),
         beamtalk_workspace_changelog:entry_class(E) =:= ClassName
     ],
     [
-        ?_assertEqual(undefined, LoadedAfterRemove),
+        ?_assertNot(LoadedAfterRemove),
         %% The revert fails loudly instead of silently recreating the file
         %% from the stale snapshot with no trace anything was amiss.
         ?_assertMatch({error, #beamtalk_error{}}, RevertResult),
-        ?_assertEqual(undefined, LoadedAfterRevert),
+        ?_assertNot(LoadedAfterRevert),
         %% The original "remove-class" entry stays pending — revert did not
         %% succeed, so it must not be retired.
         ?_assertEqual(1, length(ActiveForClass))
@@ -3482,7 +3289,7 @@ revert_remove_class_entry_detects_file_deleted_externally(#{tmp := Tmp, unique :
 %% semantics only" contract.
 revert_remove_method_entry_after_flush_is_unsupported(#{tmp := Tmp, unique := U}) ->
     ClassName = list_to_binary("Bt3208FlushedMethod" ++ U),
-    {ok, _Pid} = define_project_class(
+    {ok, _} = define_project_class(
         Tmp, ClassName, ["  base => 1\n", "  greet => 2\n"]
     ),
     Self = instance_self(ClassName),
@@ -3499,7 +3306,7 @@ revert_remove_method_entry_after_flush_is_unsupported(#{tmp := Tmp, unique := U}
 %% operation from the archived `prev_source_ref`), not a revert responsibility.
 revert_remove_class_entry_after_flush_is_unsupported(#{tmp := Tmp, unique := U}) ->
     ClassName = list_to_binary("Bt3208FlushedClass" ++ U),
-    {ok, _Pid} = define_project_class(Tmp, ClassName, ["  base => 1\n"]),
+    {ok, _} = define_project_class(Tmp, ClassName, ["  base => 1\n"]),
     ClassAtom = binary_to_atom(ClassName, utf8),
     _ = beamtalk_behaviour_intrinsics:classRemoveFromSystemByName(ClassAtom),
     {ok, _Summary} = beamtalk_workspace_flush:flush_including_destructive(),
@@ -3517,7 +3324,7 @@ revert_remove_class_entry_after_flush_is_unsupported(#{tmp := Tmp, unique := U})
 %% Define a class backed by a real in-project `.bt` file and load it into the
 %% live image so its source is recorded (flushable + revertable) and its method
 %% spans resolve against disk. `Methods` is a list of method-line iolists (each
-%% already indented). Returns `{ok, ClassPid}`.
+%% already indented). Returns `{ok, ClassAtom}`.
 define_project_class(Tmp, ClassNameBin, Methods) ->
     Path = filename:join(Tmp, binary_to_list(ClassNameBin) ++ ".bt"),
     Source = iolist_to_binary([
@@ -3529,8 +3336,8 @@ define_project_class(Tmp, ClassNameBin, Methods) ->
     %% span (the stateful REPL load path does this; the stateless reload does not).
     ok = beamtalk_workspace_meta:set_class_source(ClassNameBin, binary_to_list(Source)),
     ClassAtom = binary_to_atom(ClassNameBin, utf8),
-    Pid = wait_for_class(ClassAtom, 50),
-    {ok, Pid}.
+    ok = wait_for_class(ClassAtom, 50),
+    {ok, ClassAtom}.
 
 %% A dynamically-created class with no backing `.bt` file — a
 %% freshly-compiled, freshly-loaded module registered directly via
@@ -3578,10 +3385,8 @@ instance_self(ClassNameBin) ->
 %% define_project_class/3 / define_stdlib_class/3 — the receiver shape
 %% `classRemoveSelector/2` expects for `Counter class removeSelector: #foo`.
 %% Mirrors `beamtalk_behaviour_intrinsics:classClass/1`'s construction.
-metaclass_self(Pid) ->
-    beamtalk_class_object:new_meta(
-        element(2, beamtalk_class_registry:class_name_for_pid(Pid))
-    ).
+metaclass_self(Class) ->
+    beamtalk_class_object:new_meta(Class).
 
 %% The absolute `.bt` path `define_project_class/3` wrote
 %% `ClassNameBin` to, as the binary a ChangeEntry's `entry_source_file/1`
@@ -3632,8 +3437,8 @@ define_stdlib_class(Tmp, ClassNameBin, Methods) ->
     {ok, _ClassNames} = beamtalk_repl_loader_reload:reload_class_file(Path),
     ok = beamtalk_workspace_meta:set_class_source(ClassNameBin, binary_to_list(Source)),
     ClassAtom = binary_to_atom(ClassNameBin, utf8),
-    Pid = wait_for_class(ClassAtom, 50),
-    {ok, Pid}.
+    ok = wait_for_class(ClassAtom, 50),
+    {ok, ClassAtom}.
 
 %% Poll for the class registration (reload is synchronous, but registration can
 %% lag a few ms behind module load).
@@ -3642,8 +3447,7 @@ wait_for_class(ClassAtom, N) ->
         ok = beamtalk_test_wait:class(ClassAtom, N * 20)
     catch
         error:{class_not_registered, _} -> error(class_not_registered)
-    end,
-    beamtalk_runtime_api:whereis_class(ClassAtom).
+    end.
 
 stop_existing(Name) ->
     case whereis(Name) of

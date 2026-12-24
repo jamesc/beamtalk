@@ -236,8 +236,7 @@ infra_deny_list_contents_test() ->
     ?assert(sets:is_element(beamtalk_xref, DenyList)),
     ?assert(sets:is_element(beamtalk_workspace_changelog, DenyList)),
     ?assert(sets:is_element(beamtalk_runtime_sup, DenyList)),
-    ?assert(sets:is_element(beamtalk_class_sup, DenyList)),
-    ?assert(sets:is_element(beamtalk_class_monitor, DenyList)),
+    ?assert(sets:is_element(beamtalk_constructor_owner_sup, DenyList)),
     ?assertNot(sets:is_element(some_user_actor, DenyList)).
 
 is_infra_predicate_test() ->
@@ -307,9 +306,8 @@ deny_list_parity_test() ->
         beamtalk_stdlib,
         beamtalk_trace_store,
         beamtalk_reactive_subprocess_sup,
-        beamtalk_class_sup,
         beamtalk_constructor_owner_sup,
-        beamtalk_class_monitor
+        beamtalk_class_registrar
     ],
     lists:foreach(
         fun(Name) ->

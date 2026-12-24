@@ -59,7 +59,7 @@ pub(super) fn versioned_var(prefix: &str, version: usize) -> String {
 /// object is `{'$beamtalk_class', 'Foo'}` and its `element(2)` is the
 /// plain class name. Pinned to the runtime's
 /// `beamtalk_class_registry:class_object_tag/1` by the shared fixture
-/// `class_registered_name_conformance.json`.
+/// `class_object_conformance.json`.
 pub(super) fn metaclass_tag(class_name: &str) -> String {
     // " class" is 6 bytes.
     let mut s = String::with_capacity(class_name.len() + 6);
@@ -81,21 +81,6 @@ pub(super) fn metaclass_tag(class_name: &str) -> String {
 pub(super) fn static_calls_key(class_name: &str) -> String {
     let mut s = metaclass_tag(class_name);
     s.push_str(" static calls");
-    s
-}
-
-/// The name a class's process is registered under,
-/// `"beamtalk_class_{class_name}"` (`beamtalk_class_registry:registry_name/1`).
-/// Built at compile time so a static call site looks the class's pid up with
-/// one `erlang:whereis/1` instead of `whereis_class/1`'s per-call
-/// `binary_to_atom` (BT-4301). Pinned to the Erlang rule, and
-/// [`metaclass_tag`] to `class_object_tag/1`, by the shared fixture
-/// `class_registered_name_conformance.json`.
-pub(super) fn class_registered_name(class_name: &str) -> String {
-    const PREFIX: &str = "beamtalk_class_";
-    let mut s = String::with_capacity(PREFIX.len() + class_name.len());
-    s.push_str(PREFIX);
-    s.push_str(class_name);
     s
 }
 
@@ -519,17 +504,16 @@ pub(super) fn ffi_coercion_mode(module_name: &str) -> &'static str {
 
 #[cfg(test)]
 mod tests {
-    /// BT-4301: [`super::class_registered_name`] and [`super::metaclass_tag`]
-    /// agree with `beamtalk_class_registry:registry_name/1` and
-    /// `class_object_tag/1`; the Erlang side asserts the identical cases in
-    /// `beamtalk_class_registry_tests:class_registered_name_matches_shared_fixture_test/0`.
+    /// [`super::metaclass_tag`] and the class objects codegen writes agree with
+    /// `beamtalk_class_registry:class_object_tag/1` and `beamtalk_class_object`;
+    /// the Erlang side asserts the identical cases in
+    /// `beamtalk_class_registry_tests:class_names_match_shared_fixture_test/0`.
     #[test]
-    fn class_registered_name_matches_shared_fixture() {
+    fn class_names_match_shared_fixture() {
         use crate::core_erlang::CoreErlangGenerator as Gen;
         use beamtalk_cerl_doc::leaf;
-        let path = crate::core_erlang::tests::repo_root().join(
-            "runtime/apps/beamtalk_runtime/test/fixtures/class_registered_name_conformance.json",
-        );
+        let path = crate::core_erlang::tests::repo_root()
+            .join("runtime/apps/beamtalk_runtime/test/fixtures/class_object_conformance.json");
         let raw = std::fs::read_to_string(&path)
             .unwrap_or_else(|e| panic!("read fixture {}: {e}", path.display()));
         let cases: Vec<serde_json::Value> =
@@ -537,10 +521,6 @@ mod tests {
         assert!(!cases.is_empty(), "fixture must have cases");
         for case in &cases {
             let class = case["class"].as_str().expect("case.class");
-            assert_eq!(
-                super::class_registered_name(class),
-                case["registered"].as_str().expect("case.registered")
-            );
             assert_eq!(
                 super::metaclass_tag(class),
                 case["tag"].as_str().expect("case.tag")

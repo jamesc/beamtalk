@@ -193,11 +193,11 @@ A down class exists but is unavailable (BT-6490, superseding BT-6442's "answers 
 
 **Mutation check.** Resetting a class's restart count on every `record/1` makes `exhaust/1` fail with `not_down` in the sequential and the parallel property.
 
-**Superseded (2026-12-23, BT-6714):** a class exists exactly when it has a row. No read or send reaches a down class, waits for a restart or a rename, or raises the restart-limit error, so the model has no `down` state, no `recover/1` and no `exhaust/1`: a kill changes no answer, unless the class has no module to be restarted from and is removed.
+**Superseded (2026-12-23, BT-6714):** a class exists exactly when it has a row. No read or send reaches a down class, waits for a restart or a rename, or raises the restart-limit error, so the model has no `down` state, no `recover/1` and no `exhaust/1`. Since the class process is gone (2026-12-24), it has no `kill` of one either.
 
 ### 2b. Amendment: the registrar and the constructor owners (BT-6711)
 
-ADR 0167 made one process, `beamtalk_class_registrar`, the writer of every class, and moved constructors that may create something into a process per class (`beamtalk_constructor_owner`). The registry model covers both, as the safety net for the removal of the per-class process (ADR 0167 stage 2). Until that process is gone (BT-6714), its kills keep running too.
+ADR 0167 made one process, `beamtalk_class_registrar`, the writer of every class, and moved constructors that may create something into a process per class (`beamtalk_constructor_owner`). The registry model covers both, as the safety net for the removal of the per-class process (ADR 0167 stage 2). 
 
 | Command | Runtime call | Effect on the model | Postcondition |
 |---|---|---|---|
