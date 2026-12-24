@@ -1904,6 +1904,25 @@ The compiled method has no `make_ref` (the frame stays gone). A two-branch
 guard or a tail conditional on a declared comparison is not covered by the
 helper and keeps its frame again.
 
+### BT-7107: a guard on a condition typed `Boolean`
+
+A guard whose `^` value has effects kept its frame when the condition was a
+self-send (`(self test: n) ifTrue: [^self other: n]`) or a comparison on a
+local (`m := n - 1. m >= 0 ifTrue: [^self local: m]`), in every method kind.
+Each level of such a recursion left a `try` on the stack, and a throw costs more
+the deeper the stack is, so the whole was quadratic. The condition is now
+decided through `beamtalk_guard_return` when the type checker types it
+`Boolean`, and `^self local: m` is a tail call.
+
+`Loops new local: n` on a sealed `Value`, built with `--optimize`, median of 3,
+each in a fresh process:
+
+| n | before | after |
+|--:|--:|--:|
+| 10,000 | 133 ms | 0.020 ms |
+| 20,000 | 529 ms | 0.040 ms |
+| 40,000 | 2117 ms | 0.079 ms |
+
 ### BT-5210: the right operand of a numeric comparison is tested (ADR 0116 addendum)
 
 ADR 0116 § Addendum (BT-5176), Phase 2b: an inlined `<`, `<=`, `>`, `>=`

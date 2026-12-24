@@ -81,7 +81,11 @@
 //!   comparison on a *declared* parameter ([`Rewriter::is_declared_boolean`],
 //!   BT-4823): its kind guard answers a Boolean while the declaration holds,
 //!   and only a receiver that broke it can reach the helper, so any block
-//!   ending in `^` is accepted. A declared comparison is not a Boolean by
+//!   ending in `^` is accepted. Any other condition the type checker types
+//!   `Boolean` (`self isDone` with `-> Boolean`, `m >= 0` on a local inferred
+//!   `Integer`) is accepted on the same terms (BT-7107), so that a guard's
+//!   `^self again: x` is a tail call, unless the type rests on an undeclared
+//!   return type ([`guard_types`](super::guard_types)). A declared comparison is not a Boolean by
 //!   construction, so the other shapes keep their NLR frame, except a tail
 //!   two-branch conditional with plain values (see below). Its receiver is then recorded
 //!   in [`GuardRewrite::conditions`], and codegen
@@ -120,15 +124,18 @@ use beamtalk_core::ast::{
 };
 use beamtalk_core::ast_walker::walk_expression;
 use beamtalk_core::semantic_analysis::facts::body_has_block_nlr;
+use beamtalk_core::semantic_analysis::{TypeMap, extract_pattern_bindings};
 use beamtalk_core::source_analysis::Span;
 use beamtalk_core::state_threading_selectors::{
     StructuralBinary, is_inlined_conditional_send, structural_binary,
 };
 use ecow::EcoString;
 
+use crate::core_erlang::dispatch_codegen::typed_guarded::trusted_instance_class;
 use crate::core_erlang::expr_shape::is_atomic_operand;
 use crate::core_erlang::field_types::{ComparisonKinds, trusted_param_types};
 use crate::core_erlang::generator::CoreErlangGenerator;
+use crate::core_erlang::guard_types::GuardTypes;
 use crate::core_erlang::operators::{
     ProvenKind, comparison_is_bare, is_ordering_comparison, proven_comparison_kind,
 };
@@ -220,13 +227,16 @@ impl GuardRewrite {
 
 /// Rewrites, in place, every method of `module` whose guard-style `^`s are
 /// its only block NLRs (see the module doc).
-pub(in crate::core_erlang) fn rewrite_guard_returns(module: &mut Module) -> GuardRewrite {
+pub(in crate::core_erlang) fn rewrite_guard_returns(
+    module: &mut Module,
+    types: GuardTypes<'_>,
+) -> GuardRewrite {
     let mut rewrite = GuardRewrite::default();
     // The driver folds a same-file `X >> m` into X before this runs (BT-4721)
     // and rejects any other standalone method (ADR 0152), so the methods of
     // the module's classes are all there is to rewrite.
-    for method in methods_mut(module) {
-        let mut rw = Rewriter::of(method);
+    for (class, method) in methods_mut(module) {
+        let mut rw = Rewriter::of(method, types.of_method(class, method));
         if let Some(body) = rewritten_body(&method.body, &mut rw) {
             let original = std::mem::replace(&mut method.body, body);
             let key = MethodKey::of(method);
@@ -251,26 +261,55 @@ pub(in crate::core_erlang) fn rewrite_guard_returns(module: &mut Module) -> Guar
 
 /// Whether `module` has a method [`rewrite_guard_returns`] would change, so
 /// a caller can skip cloning the module when it has none.
-pub(in crate::core_erlang) fn has_guard_returns(module: &Module) -> bool {
-    module
-        .classes
-        .iter()
-        .flat_map(|class| class.methods.iter().chain(class.class_methods.iter()))
-        .any(|method| rewritten_body(&method.body, &mut Rewriter::of(method)).is_some())
+pub(in crate::core_erlang) fn has_guard_returns(module: &Module, types: GuardTypes<'_>) -> bool {
+    module.classes.iter().any(|class| {
+        class
+            .methods
+            .iter()
+            .chain(class.class_methods.iter())
+            .any(|method| {
+                let types = types.of_method(&class.name.name, method);
+                rewritten_body(&method.body, &mut Rewriter::of(method, types)).is_some()
+            })
+    })
 }
 
-fn methods_mut(module: &mut Module) -> impl Iterator<Item = &mut MethodDefinition> {
+/// Every method of `module` with the name of its class.
+fn methods_mut(module: &mut Module) -> impl Iterator<Item = (&str, &mut MethodDefinition)> {
     module.classes.iter_mut().flat_map(|class| {
+        let name = class.name.name.as_str();
         class
             .methods
             .iter_mut()
             .chain(class.class_methods.iter_mut())
+            .map(move |method| (name, method))
     })
+}
+
+/// Calls `f` with each local name `expr` itself binds: the target of an
+/// assignment, or every name a destructuring assignment binds.
+fn for_each_assigned_local(expr: &Expression, f: &mut dyn FnMut(&EcoString)) {
+    match expr {
+        Expression::Assignment { target, .. } => {
+            if let Expression::Identifier(id) = target.as_ref() {
+                f(&id.name);
+            }
+        }
+        Expression::DestructureAssignment { pattern, .. } => {
+            for id in extract_pattern_bindings(pattern).0 {
+                f(&id.name);
+            }
+        }
+        _ => {}
+    }
 }
 
 /// One method's rewrite: what it records, and what it needs to know about
 /// the method's locals.
-struct Rewriter {
+struct Rewriter<'t> {
+    /// The types of the method's expressions, when its spans can be trusted
+    /// ([`GuardTypes::of_method`]).
+    types: Option<&'t TypeMap>,
     /// The receiver spans of the method's helper-decided guards.
     conditions: HashMap<Span, GuardSense>,
     /// The left-operand spans of the typed comparisons the rewrite relied on
@@ -284,18 +323,17 @@ struct Rewriter {
     /// on one carries a kind guard that dispatches a wrong-kind receiver
     /// (BT-4823), so it is a Boolean only while the declaration holds.
     declared_params: HashMap<EcoString, ComparisonKinds>,
-    /// How many times the method assigns each local, nested blocks included.
+    /// How many times the method assigns each local, nested blocks and
+    /// destructuring assignments included.
     assignments: HashMap<EcoString, usize>,
     /// The method's and its blocks' parameter names.
     parameters: HashSet<EcoString>,
-    /// Whether the method has a destructuring assignment, whose bound names
-    /// [`Self::assignments`] does not count.
-    destructures: bool,
 }
 
-impl Rewriter {
-    fn of(method: &MethodDefinition) -> Self {
+impl<'t> Rewriter<'t> {
+    fn of(method: &MethodDefinition, types: Option<&'t TypeMap>) -> Self {
         let mut rw = Self {
+            types,
             conditions: HashMap::new(),
             boolean_comparisons: HashSet::new(),
             two_branch: HashSet::new(),
@@ -311,20 +349,16 @@ impl Rewriter {
                 .iter()
                 .map(|p| p.name.name.clone())
                 .collect(),
-            destructures: false,
         };
         for stmt in &method.body {
-            walk_expression(&stmt.expression, &mut |e| match e {
-                Expression::Assignment { target, .. } => {
-                    if let Expression::Identifier(id) = target.as_ref() {
-                        *rw.assignments.entry(id.name.clone()).or_default() += 1;
-                    }
+            walk_expression(&stmt.expression, &mut |e| {
+                if let Expression::Block(block) = e {
+                    rw.parameters
+                        .extend(block.parameters.iter().map(|p| p.name.clone()));
                 }
-                Expression::DestructureAssignment { .. } => rw.destructures = true,
-                Expression::Block(block) => rw
-                    .parameters
-                    .extend(block.parameters.iter().map(|p| p.name.clone())),
-                _ => {}
+                for_each_assigned_local(e, &mut |name| {
+                    *rw.assignments.entry(name.clone()).or_default() += 1;
+                });
             });
         }
         rw
@@ -344,6 +378,12 @@ impl Rewriter {
     /// holds; a receiver that breaks it is dispatched and may answer anything,
     /// which [`helper_guard_sense`] decides through `beamtalk_guard_return`.
     ///
+    /// An operand the type checker gives a builtin comparable class (a local
+    /// inferred `Integer`, a field, a send's result) counts as a declared one,
+    /// and any other expression the checker types `Boolean` as a declared
+    /// Boolean (BT-7107): `self isDone` with `-> Boolean` answers one unless
+    /// the method breaks its own return type.
+    ///
     /// A comparison on a proven receiver whose right operand is a declared
     /// parameter (`0 < x`, `x :: Integer`) is the same: a Boolean while the
     /// declaration holds; a non-number right operand broke it and is sent a
@@ -361,10 +401,21 @@ impl Rewriter {
         } = expr
             && is_ordering_comparison(op)
         {
-            let declared = |e: &Expression| match e {
-                Expression::Identifier(id) => self.declared_params.get(&id.name).copied(),
-                _ => None,
+            let declared = |e: &Expression| {
+                let param = match e {
+                    Expression::Identifier(id) => self.declared_params.get(&id.name).copied(),
+                    _ => None,
+                };
+                param.or_else(|| ComparisonKinds::of_type_name(self.typed_class(e)?))
             };
+            // A receiver of a class that is not a builtin comparable one is
+            // sent the operator, whose declared return type decides.
+            if proven_comparison_kind(receiver, None).is_none()
+                && declared(receiver).is_none()
+                && self.typed_class(receiver).is_some()
+            {
+                return self.is_typed_boolean(expr);
+            }
             // A receiver with a number kind (a number literal, or a declared
             // number or `Character`) tests its right operand and sends a
             // non-number its hook (ADR 0116 § Addendum, BT-5176). That hook
@@ -385,7 +436,22 @@ impl Rewriter {
             });
             return number_receiver && right_numeric;
         }
-        self.short_circuit_declared_operands(expr).is_some()
+        // `and:`/`or:` answers its block's value, so its own type says less
+        // than its operands' do.
+        if is_and_or(expr) {
+            return self.short_circuit_declared_operands(expr).is_some();
+        }
+        self.is_typed_boolean(expr)
+    }
+
+    /// The class the type checker gives `expr`, when it has a trusted one.
+    fn typed_class(&self, expr: &Expression) -> Option<&'t str> {
+        trusted_instance_class(self.types?, expr).map(EcoString::as_str)
+    }
+
+    /// Whether the type checker types `expr` as a `Boolean`.
+    fn is_typed_boolean(&self, expr: &Expression) -> bool {
+        self.typed_class(expr) == Some("Boolean")
     }
 
     /// The operands of `a and: [b]` / `a or: [b]` (literal one-statement
@@ -472,17 +538,12 @@ impl Rewriter {
     /// construct in `rest` then threads where the method as written does
     /// not, and the core recognizer (`block_facts`) would disagree.
     fn can_absorb(&self, rest: &[ExpressionStatement]) -> bool {
-        if self.destructures {
-            return false;
-        }
         let mut in_rest: HashMap<EcoString, usize> = HashMap::new();
         for stmt in rest {
             walk_expression(&stmt.expression, &mut |e| {
-                if let Expression::Assignment { target, .. } = e
-                    && let Expression::Identifier(id) = target.as_ref()
-                {
-                    *in_rest.entry(id.name.clone()).or_default() += 1;
-                }
+                for_each_assigned_local(e, &mut |name| {
+                    *in_rest.entry(name.clone()).or_default() += 1;
+                });
             });
         }
         in_rest.iter().all(|(name, n)| {
@@ -494,7 +555,7 @@ impl Rewriter {
 /// `body` rewritten, when it holds a block NLR and the rewrite leaves none.
 fn rewritten_body(
     body: &[ExpressionStatement],
-    rw: &mut Rewriter,
+    rw: &mut Rewriter<'_>,
 ) -> Option<Vec<ExpressionStatement>> {
     if !body_has_block_nlr(body) {
         return None;
@@ -507,7 +568,7 @@ fn rewritten_body(
 /// it, then rewrites the (new) last statement in tail position.
 fn rewrite_tail_body(
     mut body: Vec<ExpressionStatement>,
-    rw: &mut Rewriter,
+    rw: &mut Rewriter<'_>,
 ) -> Vec<ExpressionStatement> {
     let guard_at = body.iter().enumerate().position(|(i, stmt)| {
         i + 1 < body.len()
@@ -533,7 +594,7 @@ fn rewrite_tail_body(
 
 /// Rewrites `expr` in tail position: `^ v` is `v`, and an inlined
 /// conditional's branches (a `match:`'s arm bodies) are in tail position too.
-fn rewrite_tail_expression(expr: Expression, rw: &mut Rewriter) -> Expression {
+fn rewrite_tail_expression(expr: Expression, rw: &mut Rewriter<'_>) -> Expression {
     match expr {
         Expression::Return { value, .. } => *value,
         Expression::MessageSend {
@@ -654,7 +715,7 @@ fn is_plain_value(expr: &Expression) -> bool {
 
 /// The inlined conditional `expr` with each literal block's body rewritten
 /// as a tail body.
-fn rewrite_conditional_branches(expr: Expression, rw: &mut Rewriter) -> Expression {
+fn rewrite_conditional_branches(expr: Expression, rw: &mut Rewriter<'_>) -> Expression {
     let Expression::MessageSend {
         receiver,
         selector,
@@ -691,6 +752,16 @@ fn with_body(mut block: Block, body: Vec<ExpressionStatement>) -> Block {
 
 fn selector_of(parts: &[KeywordPart]) -> String {
     parts.iter().map(|p| p.keyword.as_str()).collect()
+}
+
+/// Whether `expr` is a send of `and:` or `or:`, whatever its argument.
+fn is_and_or(expr: &Expression) -> bool {
+    matches!(expr, Expression::MessageSend {
+        selector: MessageSelector::Keyword(parts), ..
+    } if matches!(
+        Construct::from_selector(&selector_of(parts)),
+        Some(Construct::And | Construct::Or)
+    ))
 }
 
 /// The receiver and block value of `expr` when it is `a and: [b]` /
@@ -786,7 +857,7 @@ struct GuardShape {
 
 /// `expr`'s [`GuardShape`] when it is a guard statement (see the module
 /// doc), else `None`.
-fn guard_shape(expr: &Expression, rw: &Rewriter) -> Option<GuardShape> {
+fn guard_shape(expr: &Expression, rw: &Rewriter<'_>) -> Option<GuardShape> {
     let Expression::MessageSend {
         receiver,
         selector: MessageSelector::Keyword(parts),
@@ -842,8 +913,8 @@ fn guard_shape(expr: &Expression, rw: &Rewriter) -> Option<GuardShape> {
 /// small, documented difference for a receiver that broke its declaration
 /// (see `beamtalk_guard_return`'s moduledoc).
 ///
-/// `declared` is a receiver that answers a Boolean while a parameter's
-/// declared type holds ([`Rewriter::is_declared_boolean`], BT-4823). Then the
+/// `declared` is a receiver that answers a Boolean while its static type
+/// holds ([`Rewriter::is_declared_boolean`], BT-4823, BT-7107). Then the
 /// helper only ever decides a receiver that broke its declaration, so the
 /// returning block may be any block that ends in `^`: a `v` with effects, or
 /// statements before the `^`, run after that receiver's own `ifTrue:` has
@@ -898,7 +969,11 @@ fn branch_slots<'a>(
 /// branch, as the two-branch conditional (`ifTrue:ifFalse:` /
 /// `ifNil:ifNotNil:`), recording its receiver in `conditions` when codegen
 /// decides it through `beamtalk_guard_return`.
-fn absorb_rest(expr: Expression, rest: Vec<ExpressionStatement>, rw: &mut Rewriter) -> Expression {
+fn absorb_rest(
+    expr: Expression,
+    rest: Vec<ExpressionStatement>,
+    rw: &mut Rewriter<'_>,
+) -> Expression {
     let shape = guard_shape(&expr, rw).expect("absorb_rest is only called on a guard");
     let Expression::MessageSend {
         receiver,
@@ -1078,6 +1153,7 @@ impl CoreErlangGenerator {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use beamtalk_core::semantic_analysis::ClassHierarchy;
     use beamtalk_core::unparse::unparse_method;
 
     fn parse(source: &str) -> Module {
@@ -1090,17 +1166,27 @@ mod tests {
         module
     }
 
+    /// `f` with no type information: the rules that need none. What a typed
+    /// condition adds is tested on generated code (`tests/guard_returns.rs`).
+    fn untyped<T>(f: impl FnOnce(GuardTypes<'_>) -> T) -> T {
+        f(GuardTypes {
+            type_map: &TypeMap::new(),
+            hierarchy: &ClassHierarchy::with_builtins(),
+            inferred_returns: &HashMap::new(),
+        })
+    }
+
     /// The first method of `class_source`'s class, rewritten and unparsed,
     /// with the number of helper-decided guards (`None` when the rewrite
     /// does not apply).
     fn rewritten_with_conditions(class_source: &str) -> Option<(String, usize)> {
         let mut module = parse(class_source);
         assert_eq!(
-            has_guard_returns(&module),
-            !rewrite_guard_returns(&mut module.clone()).is_empty(),
+            untyped(|types| has_guard_returns(&module, types)),
+            !untyped(|types| rewrite_guard_returns(&mut module.clone(), types)).is_empty(),
             "has_guard_returns agrees with rewrite_guard_returns"
         );
-        let rewrite = rewrite_guard_returns(&mut module);
+        let rewrite = untyped(|types| rewrite_guard_returns(&mut module, types));
         let method = &module.classes[0].methods[0];
         rewrite
             .bodies
@@ -1240,7 +1326,9 @@ mod tests {
     /// The typed comparisons the rewrite of `class_source` relied on.
     fn boolean_comparisons(class_source: &str) -> usize {
         let mut module = parse(class_source);
-        rewrite_guard_returns(&mut module).boolean_comparisons.len()
+        untyped(|types| rewrite_guard_returns(&mut module, types))
+            .boolean_comparisons
+            .len()
     }
 
     #[test]
