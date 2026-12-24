@@ -19,7 +19,7 @@
 stdlib_setup() ->
     %% Start the real runtime application (xref, ETS heir, bootstrap, pg, ...) the
     %% way a release does, instead of hand-starting bare pieces. The class
-    %% registry's shared ETS tables (`beamtalk_class_pids`, ...) are created
+    %% registry's shared ETS tables (`beamtalk_class_metadata`, ...) are created
     %% by whichever process registers a class first; without the supervised
     %% `beamtalk_ets_heir` they die with that short-lived owner, and every
     %% class then reads as unregistered (BT-4934). xref and bootstrap come up
@@ -32,14 +32,14 @@ stdlib_setup() ->
     %% their on_load `register_protocol/1` crashes on a missing ETS table.
     beamtalk_protocol_registry:init(),
     %% Cold-boot semantics: `boot_real_stdlib/1` reloads the stdlib modules when
-    %% an earlier suite left them loaded without their class processes or xref
+    %% an earlier suite left them loaded without their classes or xref
     %% rows, so the registration and xref-index assertions below see a real boot.
     %% A surviving class is not re-created by the reload, so its baked xref rows
     %% are not re-indexed after an earlier suite restarted the xref server.
     %% Stop the classes whose index rows `method_bearing_classes_indexed_test`
     %% asserts, so the reload registers them (and their rows) again.
     lists:foreach(
-        fun beamtalk_test_class:stop_graceful/1,
+        fun beamtalk_test_class:stop/1,
         ['Printable', 'TranscriptStream', 'Subprocess']
     ),
     ok = beamtalk_test_boot:reload_stdlib_modules(),
@@ -88,10 +88,7 @@ init_registers_all_classes_test() ->
     ok = beamtalk_stdlib:init(),
 
     %% After init, should have bootstrap + stdlib classes
-    ClassesAfter = [
-        beamtalk_object_class:class_name(Pid)
-     || Pid <- beamtalk_class_registry:all_classes()
-    ],
+    ClassesAfter = beamtalk_class_registry:all_class_names(),
     %% At least 15 expected (3 bootstrap + 10 primitives + 2 workspace-registered classes).
     %% May be more if test fixtures have registered additional classes via on_load.
     ?assert(length(ClassesAfter) >= 15),
@@ -117,59 +114,39 @@ init_idempotent_test() ->
     ok = beamtalk_stdlib:init(),
 
     %% Should still have same number of classes (no duplicates)
-    Classes = [
-        beamtalk_object_class:class_name(Pid)
-     || Pid <- beamtalk_class_registry:all_classes()
-    ],
-    ?assert(length(Classes) >= 15).
+    Classes = beamtalk_class_registry:all_class_names(),
+    ?assert(length(Classes) >= 15),
+    ?assertEqual(lists:usort(Classes), lists:sort(Classes)).
 
 integer_class_registered_test() ->
-    Pid = beamtalk_class_registry:whereis_class('Integer'),
-    ?assertNotEqual(undefined, Pid),
-    ?assertEqual('Integer', beamtalk_object_class:class_name(Pid)).
+    ?assert(beamtalk_class_registry:class_exists('Integer')).
 
 string_class_registered_test() ->
-    Pid = beamtalk_class_registry:whereis_class('String'),
-    ?assertNotEqual(undefined, Pid),
-    ?assertEqual('String', beamtalk_object_class:class_name(Pid)).
+    ?assert(beamtalk_class_registry:class_exists('String')).
 
 true_class_registered_test() ->
-    Pid = beamtalk_class_registry:whereis_class('True'),
-    ?assertNotEqual(undefined, Pid),
-    ?assertEqual('True', beamtalk_object_class:class_name(Pid)).
+    ?assert(beamtalk_class_registry:class_exists('True')).
 
 false_class_registered_test() ->
-    Pid = beamtalk_class_registry:whereis_class('False'),
-    ?assertNotEqual(undefined, Pid),
-    ?assertEqual('False', beamtalk_object_class:class_name(Pid)).
+    ?assert(beamtalk_class_registry:class_exists('False')).
 
 nil_class_registered_test() ->
-    Pid = beamtalk_class_registry:whereis_class('UndefinedObject'),
-    ?assertNotEqual(undefined, Pid),
-    ?assertEqual('UndefinedObject', beamtalk_object_class:class_name(Pid)).
+    ?assert(beamtalk_class_registry:class_exists('UndefinedObject')).
 
 block_class_registered_test() ->
-    Pid = beamtalk_class_registry:whereis_class('Block'),
-    ?assertNotEqual(undefined, Pid),
-    ?assertEqual('Block', beamtalk_object_class:class_name(Pid)).
+    ?assert(beamtalk_class_registry:class_exists('Block')).
 
 tuple_class_registered_test() ->
-    Pid = beamtalk_class_registry:whereis_class('Tuple'),
-    ?assertNotEqual(undefined, Pid),
-    ?assertEqual('Tuple', beamtalk_object_class:class_name(Pid)).
+    ?assert(beamtalk_class_registry:class_exists('Tuple')).
 
 system_dictionary_class_registered_test() ->
-    Pid = beamtalk_class_registry:whereis_class('Beamtalk'),
-    ?assertNotEqual(undefined, Pid),
-    ?assertEqual('Beamtalk', beamtalk_object_class:class_name(Pid)).
+    ?assert(beamtalk_class_registry:class_exists('Beamtalk')).
 
 transcript_stream_class_registered_test() ->
-    Pid = beamtalk_class_registry:whereis_class('TranscriptStream'),
-    ?assertNotEqual(undefined, Pid),
-    ?assertEqual('TranscriptStream', beamtalk_object_class:class_name(Pid)).
+    ?assert(beamtalk_class_registry:class_exists('TranscriptStream')).
 
 %% The backing-module reverse index (write side: beamtalk_class_metadata:publish/3,
-%% called from beamtalk_object_class:init/1) is populated from each class's
+%% called by beamtalk_class_registrar) is populated from each class's
 %% *real, compiled* `__beamtalk_meta/0` here —
 %% unlike the beamtalk_class_registry_tests.erl coverage, which passes a
 %% hand-built `meta` map directly in ClassInfo. `Subprocess` / `TranscriptStream`
@@ -216,15 +193,13 @@ method_bearing_classes_indexed_test() ->
     ?assert(Indexed('Subprocess')).
 
 integer_superclass_test() ->
-    Pid = beamtalk_class_registry:whereis_class('Integer'),
-    Superclass = beamtalk_object_class:superclass(Pid),
+    Superclass = beamtalk_object_class:superclass('Integer'),
     ?assertEqual('Number', Superclass).
 
 integer_methods_test() ->
-    Pid = beamtalk_class_registry:whereis_class('Integer'),
     %% ADR 0032 Phase 1: methods/1 returns local-only selectors.
     %% Inherited methods (e.g. 'class' from Object) are not included.
-    Methods = beamtalk_object_class:methods(Pid),
+    Methods = beamtalk_object_class:methods('Integer'),
 
     %% Check Integer-local expected methods
     ?assert(lists:member('+', Methods)),

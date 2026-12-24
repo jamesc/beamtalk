@@ -219,11 +219,8 @@ impl CoreErlangGenerator {
                                 ),
                                 terminator,
                             ]);
-                            let mismatch_raise = self.pattern_mismatch_raise_doc(
-                                rhs_var,
-                                "destructure",
-                                "value does not match the destructuring pattern",
-                            );
+                            let mismatch_raise =
+                                Self::pattern_mismatch_raise_doc(rhs_var, "destructure");
                             docs.push(docvec![
                                 indent,
                                 leaf::var(guard_ok_var),
@@ -309,14 +306,13 @@ impl CoreErlangGenerator {
                         Pattern::Variable(id) | Pattern::Type { binding: id, .. } => {
                             let core_var = Self::to_core_erlang_var(&id.name);
                             self.bind_var(&id.name, &core_var);
+                            // BT-7064: nothing may read the name.
+                            let element = form::slot(idx + 1, leaf::var(rhs_var.to_string()));
                             docs.push(docvec![
                                 indent,
                                 leaf::var(core_var.clone()),
-                                " = call 'erlang':'element'(",
-                                one_based,
-                                ", ",
-                                leaf::var(rhs_var.to_string()),
-                                ")",
+                                " = ",
+                                element,
                                 terminator,
                             ]);
                             bound_pairs.push((id.name.to_string(), core_var));
@@ -339,11 +335,8 @@ impl CoreErlangGenerator {
                                 ")",
                                 terminator,
                             ]);
-                            let mismatch_raise = self.pattern_mismatch_raise_doc(
-                                rhs_var,
-                                "destructure",
-                                "value does not match the destructuring pattern",
-                            );
+                            let mismatch_raise =
+                                Self::pattern_mismatch_raise_doc(rhs_var, "destructure");
                             docs.push(docvec![
                                 indent,
                                 leaf::var(guard_ok_var),
@@ -377,11 +370,7 @@ impl CoreErlangGenerator {
                     let ok_var = self.fresh_temp_var("DictOk");
                     let not_dict_var = self.fresh_temp_var("NotDict");
                     let is_dict = self.untagged_map_test_doc(rhs_var);
-                    let mismatch_raise = self.pattern_mismatch_raise_doc(
-                        rhs_var,
-                        "destructure",
-                        "value does not match the destructuring pattern",
-                    );
+                    let mismatch_raise = Self::pattern_mismatch_raise_doc(rhs_var, "destructure");
                     let check = form::case_of(
                         is_dict,
                         [
@@ -499,11 +488,7 @@ impl CoreErlangGenerator {
     ) -> Document<'static> {
         let ok_var = self.fresh_temp_var("SizeOk");
         let other_var = self.fresh_temp_var("BadShape");
-        let raise = self.pattern_mismatch_raise_doc(
-            rhs_var,
-            "destructure",
-            "value does not match the destructuring pattern",
-        );
+        let raise = Self::pattern_mismatch_raise_doc(rhs_var, "destructure");
         let check = form::case_of(
             scrutinee,
             [
@@ -558,11 +543,7 @@ impl CoreErlangGenerator {
             _ => (form::values(var_docs()), form::values(var_docs())),
         };
         let other = self.fresh_temp_var("Mismatch");
-        let raise = self.pattern_mismatch_raise_doc(
-            rhs_var,
-            "destructure",
-            "value does not match the destructuring pattern",
-        );
+        let raise = Self::pattern_mismatch_raise_doc(rhs_var, "destructure");
         let case_doc = form::case_of(
             leaf::var(rhs_var.to_string()),
             [

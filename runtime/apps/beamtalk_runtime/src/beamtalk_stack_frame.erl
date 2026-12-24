@@ -138,17 +138,9 @@ Convert an Erlang stacktrace (list of tuples) to a list of StackFrame objects.
 Resolves the module→class registry map once for the whole
 stacktrace rather than once per frame. `beamtalk_class_registry:module_to_class_map/0`
 is a plain ETS fold (`beamtalk_class_metadata:foldl_modules/2`, a
-`read_concurrency: true` table — no process round trips); paying that scan
+`read_concurrency: true` table); paying that scan
 once per exception instead of once per frame still keeps a deep stacktrace
 on a many-classes system from turning into O(frames × classes) ETS scans.
-
-Earlier versions of this function (and `module_to_class_map/0`) built this
-map via a live class-registry scan with a `gen_server:call` per registered
-class (`beamtalk_class_registry:live_class_entries/0`). Since `wrap/1` then ran
-on every Beamtalk exception via `beamtalk_exception_handler.erl`, a single
-momentarily-slow or call-cycle-blocked class process could stall or deadlock
-unrelated exception handling system-wide — fixed by moving to the ETS-backed
-fold, which needs no live process at all.
 
 Since BT-4115 a catch no longer calls this: `beamtalk_exception_handler`
 stores the raw stacktrace (arguments reduced to arities) and calls `wrap/1`
@@ -585,6 +577,11 @@ module_to_class(_) ->
 dispatch('class', [], _Frame) ->
     %% BT-6638: the class object, not the bare atom.
     beamtalk_primitive:class_of_object_by_name('StackFrame');
+dispatch('method', [], #{class_name := ClassName, function := Function}) when
+    ClassName =/= nil, is_atom(Function)
+->
+    %% The selector of an actor's method; `rawMfa` has the function's own name.
+    binary_to_atom(strip_actor_method(atom_to_binary(Function)));
 dispatch('method', [], #{function := Function}) ->
     Function;
 dispatch('receiverClass', [], #{class_name := ClassName}) ->
@@ -830,12 +827,18 @@ frame_parts(#{module := Module, function := Function} = Frame, Cwd) ->
             Base#{
                 class => class_part(Kind, Module, ClassName, maps:get(package, Frame, nil)),
                 selector =>
-                    case ClassSide orelse not (IsBlock orelse maps:get(arity, Frame, 0) =:= 4) of
-                        true ->
+                    case {ClassSide, IsBlock orelse maps:get(arity, Frame, 0) =:= 4} of
+                        {true, _} ->
                             Selector;
-                        false ->
+                        {false, false} ->
+                            strip_actor_method(Selector);
+                        {false, true} ->
                             actor_selector(
-                                Kind, Module, Selector, Line, maps:get(file, Frame, nil)
+                                Kind,
+                                Module,
+                                strip_actor_method(Selector),
+                                Line,
+                                maps:get(file, Frame, nil)
                             )
                     end,
                 class_side => ClassSide,
@@ -843,8 +846,16 @@ frame_parts(#{module := Module, function := Function} = Frame, Cwd) ->
             }
     end.
 
-%% Actor methods are clauses of one `dispatch/4`, so the MFA of a frame inside
-%% one reads `dispatch`. The compiler emits `__beamtalk_method_lines/0`, a list
+%% An actor's method is a function of its own, `__method_<selector>`, or
+%% `__sealed_<selector>` in a sealed class (BT-7056). The prefix is the
+%% compiler's.
+-spec strip_actor_method(binary()) -> binary().
+strip_actor_method(<<"__method_", Selector/binary>>) when Selector =/= <<>> -> Selector;
+strip_actor_method(<<"__sealed_", Selector/binary>>) when Selector =/= <<>> -> Selector;
+strip_actor_method(Name) -> Name.
+
+%% For modules compiled before BT-7056, whose actor methods are clauses of one
+%% `dispatch/4`: the MFA of a frame inside one reads `dispatch`. Such a module has `__beamtalk_method_lines/0`, a list
 %% of `{File, Rows}` where `Rows` is a tuple of `{StartLine, Selector}` sorted by
 %% line, one entry per source file the module's methods come from (a
 %% `uses:`-flattened method's lines are in its protocol's file). The method is

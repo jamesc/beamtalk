@@ -27,7 +27,7 @@ fn sealed_own_class_typed_send_calls_the_arm_locally() {
         "  sumWith: other :: Pt -> Integer => self x + other x\n",
     ));
     assert!(
-        code.contains("<'Pt'> when 'true' -> apply 'x'/1("),
+        code.contains("<~{'$beamtalk_class' := 'Pt'}~> when 'true' -> apply 'x'/1("),
         "an own-class typed send should call the getter arm locally. Got:\n{code}"
     );
     assert!(
@@ -49,7 +49,7 @@ fn open_own_class_self_send_calls_the_arm_locally() {
         "  twice -> Integer => self scaled: 2\n",
     ));
     assert!(
-        code.contains("<'Box'> when 'true' -> apply 'scaled:'/2("),
+        code.contains("<~{'$beamtalk_class' := 'Box'}~> when 'true' -> apply 'scaled:'/2("),
         "an open own-class self-send should call its arm locally. Got:\n{code}"
     );
     super::assert_compiles_through_erlc("test", &code);
@@ -193,21 +193,15 @@ fn is_kind_of_user_class_literal_is_name_only() {
     );
     assert!(code.contains("'Probe')"), "Got:\n{code}");
     assert!(!code.contains("'isKindOfBuiltin'("), "Got:\n{code}");
-    // BT-4768: the shared class-liveness probe guards the fast path; the one
-    // `isKindOf:` send sits in the dead-class branch only, after the probe
+    // BT-4768: the shared `class_exists/1` check guards the fast path; the one
+    // `isKindOf:` send sits in the missing-class branch only, after the probe
     // and after the fast call, so the live path makes no dynamic send.
     let probe = code
-        .find("call 'erlang':'is_pid'(_KindOfPid")
-        .unwrap_or_else(|| panic!("liveness probe missing. Got:\n{code}"));
-    // BT-4754: one `whereis` per call, bound once and shared with the runtime.
-    assert_eq!(
-        code.matches("call 'erlang':'whereis'('beamtalk_class_Probe')")
-            .count(),
-        1,
-        "Got:\n{code}"
-    );
+        .find("call 'beamtalk_class_registry':'class_exists'('Probe')")
+        .unwrap_or_else(|| panic!("class check missing. Got:\n{code}"));
+    assert_eq!(code.matches("'class_exists'(").count(), 1, "Got:\n{code}");
     let fast = code.find("'isKindOfNamed'(").expect("fast call");
-    let send = code.find("'isKindOf:', [").expect("dead-class send");
+    let send = code.find("'isKindOf:', [").expect("missing-class send");
     assert!(probe < fast && fast < send, "Got:\n{code}");
     assert_eq!(code.matches("'isKindOf:', [").count(), 1, "Got:\n{code}");
     super::assert_compiles_through_erlc("test", &code);
@@ -234,8 +228,8 @@ fn is_kind_of_user_class_literal_builds_the_class_reference_only_on_the_send_exi
         1,
         "class reference built once, on the send exit. Got:\n{code}"
     );
-    // Arity 3 is checked on the emitted call itself: its argument list, split
-    // at the top-level commas, is exactly the receiver, the name and the probe's pid.
+    // Arity 2 is checked on the emitted call itself: its argument list, split
+    // at the top-level commas, is exactly the receiver and the name.
     let call_at = code.find("'isKindOfNamed'(").expect("fast call");
     let args_start = call_at + "'isKindOfNamed'(".len();
     let (mut depth, mut commas, mut end) = (1usize, 0usize, None);
@@ -255,8 +249,8 @@ fn is_kind_of_user_class_literal_builds_the_class_reference_only_on_the_send_exi
     }
     let args = &code[args_start..end.expect("closed call")];
     assert!(
-        args.starts_with("_KindOfRecv") && commas == 2 && args.contains(", 'Probe', _KindOfPid"),
-        "isKindOfNamed/3 takes the receiver, the name and the probe's pid, got `{args}`. Got:\n{code}"
+        args.starts_with("_KindOfRecv") && commas == 1 && args.ends_with(", 'Probe'"),
+        "isKindOfNamed/2 takes the receiver and the name, got `{args}`. Got:\n{code}"
     );
     let reference = code
         .find("{'$beamtalk_class', 'Probe'}")
@@ -271,11 +265,11 @@ fn is_kind_of_user_class_literal_builds_the_class_reference_only_on_the_send_exi
 #[test]
 fn is_kind_of_fast_paths_share_one_guard() {
     // BT-4768 / BT-4769: the built-in lowering (BT-4764) and the name-only
-    // lowering (BT-4757) emit the same guard (class liveness probe, then the
+    // lowering (BT-4757) emit the same guard (does the class exist, then the
     // in-line override-flag read), from one helper.
-    let guard = |pid: &str| {
+    let guard = |class: &str| {
         format!(
-            "call 'erlang':'and'(call 'erlang':'is_pid'({pid}), call 'erlang':'not'(call 'persistent_term':'get'({{'beamtalk_default_method', 'overridden', 'isKindOf:'}}, 'false')))"
+            "call 'erlang':'and'(call 'beamtalk_class_registry':'class_exists'('{class}'), call 'erlang':'not'(call 'persistent_term':'get'({{'beamtalk_default_method', 'overridden', 'isKindOf:'}}, 'false')))"
         )
     };
     let builtin = codegen(concat!(
@@ -286,24 +280,8 @@ fn is_kind_of_fast_paths_share_one_guard() {
         "Object subclass: Probe\n",
         "  check: v :: Object -> Boolean => v isKindOf: Probe\n",
     ));
-    assert!(
-        builtin.contains(&guard("call 'erlang':'whereis'('beamtalk_class_String')")),
-        "Got:\n{builtin}"
-    );
-    // The name-only lowering binds the `whereis` once (BT-4754) and guards on it.
-    assert!(
-        named.contains("call 'erlang':'whereis'('beamtalk_class_Probe') in case "),
-        "Got:\n{named}"
-    );
-    let pid_var = named
-        .split("let ")
-        .find_map(|part| {
-            part.split_once(" = ")
-                .map(|(v, _)| v)
-                .filter(|v| v.starts_with("_KindOfPid"))
-        })
-        .unwrap_or_else(|| panic!("pid binding missing. Got:\n{named}"));
-    assert!(named.contains(&guard(pid_var)), "Got:\n{named}");
+    assert!(builtin.contains(&guard("String")), "Got:\n{builtin}");
+    assert!(named.contains(&guard("Probe")), "Got:\n{named}");
     assert!(
         !builtin.contains("'overridden_anywhere'"),
         "Got:\n{builtin}"
@@ -449,7 +427,7 @@ fn is_kind_of_builtin_fast_path_builds_no_class_reference_and_sends_nothing() {
         for forbidden in reserved.into_iter().chain([
             "beamtalk_message_dispatch",
             "persistent_term",
-            "whereis",
+            "class_exists",
             "class_ref",
             "beamtalk_behaviour_intrinsics",
         ]) {
@@ -458,18 +436,16 @@ fn is_kind_of_builtin_fast_path_builds_no_class_reference_and_sends_nothing() {
                 "{class}: fast path must not contain {forbidden}. Got:\n{fast}"
             );
         }
-        // The class process is probed once, before the override check, so a
-        // class that is gone takes the send below, which raises.
+        // Whether the class exists is asked once, before the override check, so
+        // a class that is gone takes the send below, which raises.
         let before_check = &code[..code.find("'overridden_anywhere'").unwrap()];
         assert!(
-            before_check.contains("call 'erlang':'is_pid'(call 'erlang':'whereis'"),
-            "{class}: Got:\n{code}"
+            before_check.contains(&format!(
+                "call 'beamtalk_class_registry':'class_exists'('{class}')"
+            )),
+            "{class}: class check missing. Got:\n{code}"
         );
-        assert!(
-            before_check.contains(&format!("'whereis'('beamtalk_class_{class}')")),
-            "{class}: liveness probe missing. Got:\n{code}"
-        );
-        // With no class process (the probe fails) the cold path sends, with the
+        // With no such class (the check fails) the cold path sends, with the
         // class literal as the argument.
         assert!(
             code.contains(&format!("= {{'$beamtalk_class', '{class}'}} in")),

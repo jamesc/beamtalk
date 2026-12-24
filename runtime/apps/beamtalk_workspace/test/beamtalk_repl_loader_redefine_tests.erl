@@ -520,7 +520,7 @@ set_with_a_superclass(#{name := N, tmp := Tmp} = Ctx) ->
     ?assertEqual({ok, #{reverted => length(Set), left => []}}, revert_set(Set)),
     ?assertEqual([], pending(N) ++ pending(Base)),
     ?assertEqual(read(Path), bin(beamtalk_workspace_meta:get_class_source(N))),
-    ?assertEqual(undefined, beamtalk_runtime_api:whereis_class(binary_to_atom(Base))).
+    ?assertNot(beamtalk_runtime_api:class_exists(binary_to_atom(Base))).
 
 %% The earlier `m' compiles only once the superclass has its field back, which comes after
 %% the first try, in which `k' is undone.

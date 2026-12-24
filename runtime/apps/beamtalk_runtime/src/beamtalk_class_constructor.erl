@@ -75,17 +75,18 @@ is_proven(ClassName, Selector) ->
 Run the constructor in the calling process and answer `{ok, Result}` or `{error, _}`, which
 `beamtalk_class_dispatch` turns into the send's result. Nothing is raised: a non-local return
 and a script exit are answered as errors, which the caller throws again
-(`beamtalk_class_dispatch:class_reply/1`). `{error, not_found}`: a `class_method` that
-the class does not have. The class is read from its row now, so a constructor that waited for
+(`beamtalk_class_dispatch:class_reply/1`). `no_method`: a `class_method` that the class does
+not have, so nothing ran; an `{error, _}` always comes from something that ran. The class is read from its row now, so a constructor that waited for
 a reload runs the new code.
 
 `gone`: nothing ran, because no class has the name `ClassName` any more: it was removed or
 renamed since the send found it.
 """.
--spec run(kind(), atom(), list(), class_name()) -> {ok, term()} | {error, term()} | gone.
+-spec run(kind(), atom(), list(), class_name()) ->
+    {ok, term()} | {error, term()} | no_method | gone.
 run(class_method, Selector, Args, ClassName) ->
     case beamtalk_class_dispatch:run_class_method(Selector, Args, ClassName) of
-        no_method -> unless_gone(ClassName, fun() -> {error, not_found} end);
+        no_method -> unless_gone(ClassName, fun() -> no_method end);
         Reply -> Reply
     end;
 run(instantiate, Selector, Args, ClassName) ->
@@ -146,13 +147,14 @@ has_class_side('new:', ClassName, Module) ->
     is_shadowed(ClassName, 'new:') orelse has_class_new_in_chain(ClassName, Module).
 
 %% The `new/0` or `new/1` the compiler generated, or the generic instance of a class with no
-%% module. `handle_new/3` answers an `error`; the rest is caught here.
+%% module. The class's own compiled `class new` runs in here too. `handle_new/3` answers an
+%% `error`; an exit or a throw is caught here and answered as any other class method's is.
 -spec generated(list(), class_name(), module() | undefined) -> {ok, term()} | {error, term()}.
 generated(Args, ClassName, Module) ->
     try
         beamtalk_class_instantiation:handle_new(Args, ClassName, Module)
     catch
-        _Class:Reason -> {error, Reason}
+        Class:Reason:ST -> beamtalk_class_dispatch:raised_reply(Class, Reason, ST)
     end.
 
 -doc """

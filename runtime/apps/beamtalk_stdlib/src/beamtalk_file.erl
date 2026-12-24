@@ -1104,8 +1104,7 @@ the handle is registered against a resolved *owner* — the REPL/workspace
 session if there is one, else the calling process — and
 `beamtalk_file_handle_registry` closes it when that owner dies. The descriptor
 itself lives exactly as long as the owner too (see `open_for_owner/3`), so the
-handle's lifetime is the same whether this runs as a direct call in the
-caller's process or through the File class gen_server. `File openHandles`
+handle's lifetime does not depend on the process this runs in. `File openHandles`
 lists every outstanding handle for diagnostics. Prefer `open:mode:do:`
 whenever a block scope will do.
 
@@ -1212,15 +1211,9 @@ handle itself is fine: closing is idempotent.
 
 The block normally runs in the *caller's* process: ADR 0109 lowers
 `File open:…do:` at the call site to a direct call on the `open/3` shim below,
-so it never reaches the File class process. Nothing here bounds what the block
+and a dynamic send (`perform:`) runs it there too (ADR 0142). Nothing here bounds what the block
 may do — it can message `File` again, it holds nothing else up, and there is
 no time limit.
-
-Reaching this function through dynamic dispatch (`perform:`) runs it in the
-caller too (ADR 0142, BT-4300: `File` declares no class variables), so the
-same holds there; it used to go through the File class gen_server, where the
-block could not message `File` dynamically and serialised every other `File`
-call behind it.
 
 Returns a Result ok map holding the block's value, or a Result error map if the
 file could not be opened.
@@ -1280,9 +1273,8 @@ do_open(Path, Mode, Selector, Open) ->
                         ok ->
                             %% Do NOT add `raw` to Options. A raw descriptor may
                             %% only be used by the process that opened it, and
-                            %% `open:mode:` may open in a holder process or the
-                            %% File class process — every handle it hands back
-                            %% would fail with not_on_controlling_process.
+                            %% `open:mode:` may open in a holder process —
+                            %% every handle it hands back would fail with not_on_controlling_process.
                             %% See mode_options/1.
                             case Open(Path, Options) of
                                 {ok, Fd} ->
@@ -1326,8 +1318,7 @@ Open a descriptor that lives exactly as long as `Owner`.
 A non-`raw` descriptor is a `file_io_server` that monitors the process that
 opened it and closes when that process dies. When `Owner` is the running
 process, opening here gives that for free. Otherwise the running process is
-not the owner — a per-statement REPL eval worker under a session owner, or
-the File class gen_server under a dispatched caller — so a holder process
+not the owner — a per-statement REPL eval worker under a session owner — so a holder process
 opens the descriptor and stays alive until either `Owner` or the descriptor
 goes down. Its exit closes the descriptor if it is still open.
 
@@ -1375,7 +1366,7 @@ Binary `file:open/2` options for each Beamtalk mode Symbol.
 
 Deliberately **not** `raw`: a raw descriptor may only be used by the process
 that opened it, and `open:mode:` may open in a holder process
-(`open_for_owner/3`) or the File class process rather than the caller's. The
+(`open_for_owner/3`) rather than the caller's. The
 handle it returns would be dead on arrival.
 Non-raw descriptors are BEAM processes, so a handle stays usable wherever it is
 held — the same property that lets `File lines:` streams outlive the open call.
@@ -1391,9 +1382,7 @@ mode_options(_) -> error.
 Refuse to open something that exists but is not a regular file.
 
 A FIFO or character device never reports end-of-file, so `readAll` on one loops
-forever — and via a dynamic `open:mode:` send, which still opens in the File
-class process, a wedged read takes every other `File` operation in the node
-with it. A directory
+forever. A directory
 is rejected here too, turning a bare `eisdir` into a message that says what was
 wrong.
 

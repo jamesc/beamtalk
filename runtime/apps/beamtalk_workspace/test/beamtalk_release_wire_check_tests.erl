@@ -183,9 +183,9 @@ build_fixture_app(Ebin) ->
         "-export([start_link/0, init/1, handle_call/3, handle_cast/2]).\n"
         "start_link() -> gen_server:start_link({local, wc_fixture_worker}, wc_fixture_worker, [], []).\n"
         "init([]) ->\n"
-        "    Registered = beamtalk_class_registry:whereis_class('" ++
+        "    Registered = beamtalk_class_registry:class_exists('" ++
             atom_to_list(?FIXTURE_CLASS) ++
-            "') =/= undefined,\n"
+            "'),\n"
             "    persistent_term:put(wc_fixture_class_registered_at_root_start, Registered),\n"
             "    {ok, #{}}.\n"
             "handle_call(_Msg, _From, State) -> {reply, ok, State}.\n"
@@ -374,10 +374,7 @@ assert_wire_check(PeerPid) ->
         peer:call(PeerPid, persistent_term, get, [wc_fixture_class_registered_at_root_start])
     ),
     %% ...and it is still registered now, as a sanity check on the above.
-    ?assertMatch(
-        Pid when is_pid(Pid),
-        peer:call(PeerPid, beamtalk_class_registry, whereis_class, [?FIXTURE_CLASS])
-    ),
+    ?assert(peer:call(PeerPid, beamtalk_class_registry, class_exists, [?FIXTURE_CLASS])),
     %% The workspace itself came up under beamtalk_workspace_app_sup.
     ?assertMatch(
         Pid when is_pid(Pid), peer:call(PeerPid, erlang, whereis, [beamtalk_workspace_sup])

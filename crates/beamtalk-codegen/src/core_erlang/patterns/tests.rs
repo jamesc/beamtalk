@@ -425,7 +425,8 @@ fn destructure_array_literal_element_emits_guard_check() {
         "should guard-check against the literal. Got: {out}"
     );
     assert!(
-        out.contains("'pattern_mismatch'") && !out.contains("'badmatch'"),
+        out.contains("'beamtalk_error':'raise_pattern_mismatch'('destructure',")
+            && !out.contains("'badmatch'"),
         "mismatch should raise pattern_mismatch. Got: {out}"
     );
 }
@@ -471,7 +472,7 @@ fn destructure_array_rest_checks_at_least_its_elements() {
         "should check at least two elements. Got: {out}"
     );
     assert!(
-        out.contains("'pattern_mismatch'"),
+        out.contains("'beamtalk_error':'raise_pattern_mismatch'('destructure',"),
         "a failed check raises pattern_mismatch. Got: {out}"
     );
 }
@@ -501,7 +502,8 @@ fn destructure_tuple_literal_element_emits_guard_check() {
         "should guard-check against the literal. Got: {out}"
     );
     assert!(
-        out.contains("'pattern_mismatch'") && !out.contains("'badmatch'"),
+        out.contains("'beamtalk_error':'raise_pattern_mismatch'('destructure',")
+            && !out.contains("'badmatch'"),
         "mismatch should raise pattern_mismatch. Got: {out}"
     );
 }

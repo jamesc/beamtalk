@@ -47,6 +47,11 @@ const CLASS_METHOD_PREFIX: &str = "class_";
 /// and its direct call sites must agree on this name.
 const SEALED_PREFIX: &str = "__sealed_";
 
+/// The prefix of the function of an actor's instance method, in a class that is
+/// not sealed (BT-7056). `beamtalk_stack_frame` drops it, and
+/// [`SEALED_PREFIX`], to name the method in a stack trace.
+const ACTOR_METHOD_PREFIX: &str = "__method_";
+
 /// The prefix used for `self delegate` dispatch function names in native
 /// facade modules.
 ///
@@ -102,6 +107,14 @@ pub fn sealed_fn_name(selector: &str) -> String {
     prefixed_fn_name(SEALED_PREFIX, selector)
 }
 
+/// Returns a safe function name atom for an instance method of an actor class
+/// that is not sealed: `"__method_" + selector`, with the same hash fallback
+/// as [`sealed_fn_name`].
+#[must_use]
+pub fn actor_method_fn_name(selector: &str) -> String {
+    prefixed_fn_name(ACTOR_METHOD_PREFIX, selector)
+}
+
 /// Returns a safe function name atom for a `self delegate` dispatch function
 /// in a native facade module.
 ///
@@ -123,7 +136,8 @@ pub fn dispatch_fn_name(selector: &str) -> String {
 /// atom limit, or `"{prefix}kw_{hash:016x}"` (a deterministic FNV-1a 64-bit
 /// hash fallback) when it does not.
 ///
-/// Used by [`safe_class_method_fn_name`], [`sealed_fn_name`] and [`dispatch_fn_name`], which share this
+/// Used by [`safe_class_method_fn_name`], [`sealed_fn_name`],
+/// [`actor_method_fn_name`] and [`dispatch_fn_name`], which share this
 /// length-capped prefix pattern. The hash fallback retains the prefix so that
 /// tools and runtime patterns that inspect the name by prefix still work for
 /// long selectors.

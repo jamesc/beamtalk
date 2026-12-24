@@ -43,9 +43,9 @@ fn cell_sealed_own_keyword_method_calls_standalone_fn_directly() {
         ],
     );
     assert_has(
-        "the error branch carries the selector/class breadcrumb",
+        "an error answer goes to the module's error path with the selector",
         &code,
-        &["~{'selector' => 'add:to:', 'class' => "],
+        &["apply '$self_send_failed'/2('add:to:', "],
     );
     assert_lacks(
         "a sealed self-send must not use self_dispatch_cell, safe_dispatch or the instance-class lookup",
@@ -79,9 +79,9 @@ fn cell_sealed_inherited_selector_calls_dispatch_directly() {
         ],
     );
     assert_has(
-        "the error branch carries the selector/class breadcrumb",
+        "an error answer goes to the module's error path with the selector",
         &code,
-        &["~{'selector' => 'inherited:', 'class' => "],
+        &["apply '$self_send_failed'/2('inherited:', "],
     );
     assert_lacks(
         "no standalone function and no self_dispatch_cell for an inherited selector",
@@ -175,11 +175,7 @@ fn cell_sealed_self_send_binds_arguments_before_taking_the_cell() {
         "  record: n => self.value := self.value + n\n\n",
         "  go => self record: self bump\n",
     ));
-    let go = code
-        .split("'__sealed_go'/2")
-        .nth(2)
-        .and_then(|rest| rest.split("'class_supervisionSpec'").next())
-        .expect("the sealed go function");
+    let go = super::actor_method_fn(&code, "go");
     let bind = go.find("_CellSealedArg").expect("the argument is bound");
     let take = go
         .find("call 'beamtalk_actor_state':'take'()")
@@ -239,7 +235,7 @@ fn cell_mode_self_sends_use_the_call_for_their_class_kind() {
         assert_has(
             label,
             &code,
-            &[call, &format!("~{{'selector' => '{selector}', 'class' => ")],
+            &[call, &format!("apply '$self_send_failed'/2('{selector}', ")],
         );
         assert_lacks(
             label,

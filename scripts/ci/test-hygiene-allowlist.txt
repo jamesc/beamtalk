@@ -3,10 +3,8 @@
 # shrinks: a new site fails the lint, and so does a count that is now too high (lower or delete the entry).
 # Classifying each site, and converting the ones that should use the public API, is BT-6066.
 ets-write	runtime/apps/beamtalk_runtime/test/beamtalk_announcements_tests.erl	9	white-box on purpose: plants orphaned / stale announcement rows and drops tables to test crash windows and heir recreation (BT-6066 batch 4)
-ets-write	runtime/apps/beamtalk_runtime/test/beamtalk_class_instantiation_tests.erl	1	white-box on purpose: removes only the parent row to pin that the memoised shape survives until invalidation (BT-6066 batch 5)
 ets-write	runtime/apps/beamtalk_runtime/test/beamtalk_class_metadata_tests.erl	4	white-box on purpose: drops the metadata, class-method-fun or subclass-index table to reach each table-absent branch (BT-6141)
-ets-write	runtime/apps/beamtalk_runtime/test/beamtalk_class_registry_model_tests.erl	1	white-box on purpose: drops the restart-history table under a caller to pin the recreate-and-retry path (BT-6516)
-ets-write	runtime/apps/beamtalk_runtime/test/beamtalk_class_registry_tests.erl	6	white-box on purpose: drops the pid / pending-errors / warnings tables for the heir and no-table branches, and one class row for the row-already-gone teardown (BT-6141)
+ets-write	runtime/apps/beamtalk_runtime/test/beamtalk_class_registry_tests.erl	2	white-box on purpose: drops the pid / pending-errors / warnings tables for the heir and no-table branches (BT-6141)
 ets-write	runtime/apps/beamtalk_runtime/test/beamtalk_debug_actor_watcher_tests.erl	2	white-box on purpose: plants a debug-target row before the watcher monitors it (BT-6066 batch 5)
 ets-write	runtime/apps/beamtalk_runtime/test/beamtalk_ets_heir_tests.erl	1	white-box on purpose: removes the runtime-owned warnings table so app start recreates it with the heir (BT-6066 batch 3)
 ets-write	runtime/apps/beamtalk_runtime/test/beamtalk_fifo_lock_tests.erl	1	white-box on purpose: drops the lock table under a waiter to pin the lost outcome (BT-6066 batch 5)
@@ -25,7 +23,7 @@ ets-write	runtime/apps/beamtalk_workspace/test/beamtalk_workspace_install_journa
 ets-write	runtime/apps/beamtalk_workspace/test/beamtalk_workspace_interface_primitives_load_tests.erl	3	white-box on purpose: bind:as: refuses a loaded-class name, so the direct row is the only way to test tier order (BT-6066 batch 5)
 ets-write	runtime/apps/beamtalk_workspace/test/beamtalk_ws_handler_tests.erl	1	white-box on purpose: drops the connection-cap table between tests (BT-6066 batch 5)
 ets-write	runtime/apps/beamtalk_test_support/src/beamtalk_test_boot.erl	1	restore plumbing: drop_init_gate_rows clears the init-gate rows a test armed or planted (BT-6141)
-ets-write	runtime/apps/beamtalk_test_support/src/beamtalk_test_class_row.erl	6	restore plumbing: restore_tables, restore_metadata_rows and restore_class_pids put back the class tables a test rewrote (BT-6141)
+ets-write	runtime/apps/beamtalk_test_support/src/beamtalk_test_class_row.erl	5	restore plumbing: restore_tables and restore_metadata_rows put back the class tables a test rewrote (BT-6141)
 replace-state	runtime/apps/beamtalk_runtime/test/beamtalk_actor_state_otp_tests.erl	1	white-box on purpose: the test is that the actor honours sys:replace_state (BT-6066 batch 3)
 replace-state	runtime/apps/beamtalk_runtime/test/beamtalk_actor_tests.erl	2	white-box on purpose: tests the OTP sys protocol and a raw extra state key (BT-6066 batch 2)
 replace-state	runtime/apps/beamtalk_runtime/test/beamtalk_announcements_tests.erl	1	white-box on purpose: resets the bus monitor and delivery maps; no public reset (BT-6066 batch 4)
@@ -35,6 +33,5 @@ replace-state	runtime/apps/beamtalk_runtime/test/beamtalk_supervisor_tests.erl	1
 replace-state	runtime/apps/beamtalk_runtime/test/beamtalk_trace_store_tests.erl	1	white-box on purpose: plants a sweep continuation for a deleted table in the store state; the continuation is private (BT-6141)
 replace-state	runtime/apps/beamtalk_runtime/test/beamtalk_xref_tests.erl	2	white-box: protected tables can only be cleared or dropped from inside the owner (BT-6066 batch 4)
 replace-state	runtime/apps/beamtalk_test_support/src/beamtalk_test_repl.erl	3	white-box on purpose: clear_xref, inject_shell_worker and backdate_workspace_activity pin the state they edit (BT-6066)
-replace-state	runtime/apps/beamtalk_workspace/test/beamtalk_workspace_revert_tests.erl	1	white-box on purpose: replace_state runs the fun inside the class process (BT-6066 batch 5)
 # `sleep` entries (BT-6081): none left; BT-6142 reviewed every one. A `timer:sleep/1` or a `receive ... after N -> ok` that is not a
 # bounded wait for a message needs a `%% sleep: <why>` note, or use beamtalk_test_wait; a new un-noted site fails the lint.

@@ -1,0 +1,37 @@
+# Copyright 2026 James Casey
+# SPDX-License-Identifier: Apache-2.0
+
+# The opt-in checks of a pull request (docs/development/testing-strategy.md § Opt-in CI checks).
+#
+# This one workflow starts them all, so a pull request without one of their labels lists one skipped
+# entry. A `paths:` filter couldn't do that: a label is no path. Which label starts what
+# is in by-label.yml. None of them is a required check, and ci.yml never re-runs for a label.
+#
+# Adding a label starts that label's checks only, and a push starts those of every label the
+# pull request carries. There is no `concurrency` here, because a second label would then cancel
+# the first one's checks: each called workflow has its own group.
+#
+# SECURITY: the trigger is `pull_request`, NOT `pull_request_target`, on purpose: the checks run
+# the pull request's own code (uat-pr.yml says more).
+name: Label checks
+
+on:
+  pull_request:
+    branches: [main]
+    types: [opened, synchronize, reopened, labeled]
+
+permissions:
+  contents: read
+
+jobs:
+  by-label:
+    if: >-
+      github.event.action == 'labeled' &&
+      contains(fromJSON('["ci:corpus", "ci:core-diff", "core-diff:enforce", "ci:uat", "ci:all-platforms"]'), github.event.label.name) ||
+      github.event.action != 'labeled' &&
+      (contains(github.event.pull_request.labels.*.name, 'ci:corpus') ||
+       contains(github.event.pull_request.labels.*.name, 'ci:core-diff') ||
+       contains(github.event.pull_request.labels.*.name, 'core-diff:enforce') ||
+       contains(github.event.pull_request.labels.*.name, 'ci:uat') ||
+       contains(github.event.pull_request.labels.*.name, 'ci:all-platforms'))
+    uses: ./.github/workflows/by-label.yml

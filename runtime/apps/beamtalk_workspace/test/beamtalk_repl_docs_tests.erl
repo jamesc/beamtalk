@@ -632,8 +632,7 @@ format_class_docs_doc_shapes_test_() ->
 
 %% Run `Fun` with `Class`'s published doc replaced, then put the original back.
 with_class_doc(Class, Doc, Fun) ->
-    Pid = beamtalk_runtime_api:ensure_class(Class),
-    Original = beamtalk_runtime_api:class_doc(Pid),
+    Original = beamtalk_runtime_api:class_doc(Class),
     beamtalk_test_class_row:put_class_doc(Class, Doc),
     try
         Fun()
@@ -691,9 +690,8 @@ format_method_doc_known_test_() ->
 method_doc_signature_resolved_test_() ->
     {setup, fun integration_setup/0, fun(_) -> ok end, [
         {"returns the real curated doc + signature for a documented class method", fun() ->
-            Pid = beamtalk_class_registry:whereis_class('System'),
             {Doc, Sig} = beamtalk_repl_docs:method_doc_signature_resolved(
-                Pid, true, 'getEnv:'
+                'System', true, 'getEnv:'
             ),
             ?assert(is_binary(Sig)),
             ?assert(is_binary(Doc)),
@@ -702,16 +700,14 @@ method_doc_signature_resolved_test_() ->
             ?assert(binary:match(Doc, <<"environment variable">>) =/= nomatch)
         end},
         {"resolves an instance method's signature (Integer +)", fun() ->
-            Pid = beamtalk_class_registry:whereis_class('Integer'),
-            {_Doc, Sig} = beamtalk_repl_docs:method_doc_signature_resolved(Pid, false, '+'),
+            {_Doc, Sig} = beamtalk_repl_docs:method_doc_signature_resolved('Integer', false, '+'),
             ?assert(is_binary(Sig))
         end},
         {"an unresolvable method yields {null, null}", fun() ->
-            Pid = beamtalk_class_registry:whereis_class('Integer'),
             ?assertEqual(
                 {null, null},
                 beamtalk_repl_docs:method_doc_signature_resolved(
-                    Pid, false, 'xyzzy_not_a_method'
+                    'Integer', false, 'xyzzy_not_a_method'
                 )
             )
         end}
@@ -775,10 +771,9 @@ value_synthetic_accessor_docs_test_() ->
     {setup, fun integration_setup/0, fun(_) -> ok end, [
         {"ChangeEntry withSeq: CompiledMethod carries synthetic __doc__/__signature__", fun() ->
             beamtalk_test_boot:wait_for_class('ChangeEntry', 50),
-            ClassPid = beamtalk_class_registry:whereis_class('ChangeEntry'),
-            ?assert(is_pid(ClassPid)),
+            ?assert(beamtalk_class_registry:class_exists('ChangeEntry')),
             Method = beamtalk_object_class_read:compiled_method_safe(
-                ClassPid, instance, 'withSeq:'
+                'ChangeEntry', instance, 'withSeq:'
             ),
             ?assert(is_map(Method)),
             Sig = maps:get('__signature__', Method, nil),
@@ -805,8 +800,9 @@ value_synthetic_accessor_docs_test_() ->
         end},
         {"auto getter (clean) carries a synthetic signature from its slot type", fun() ->
             beamtalk_test_boot:wait_for_class('ChangeEntry', 50),
-            ClassPid = beamtalk_class_registry:whereis_class('ChangeEntry'),
-            Method = beamtalk_object_class_read:compiled_method_safe(ClassPid, instance, clean),
+            Method = beamtalk_object_class_read:compiled_method_safe(
+                'ChangeEntry', instance, clean
+            ),
             ?assert(is_map(Method)),
             ?assertEqual(
                 <<"clean -> Boolean">>, maps:get('__signature__', Method, nil)
@@ -883,7 +879,7 @@ with_removal_before(Reader, Arity, Read) ->
     try
         ok = meck:expect(beamtalk_object_class_read, Reader, Mocked),
         Answer = Read(Pid),
-        ?assertEqual(undefined, beamtalk_class_registry:ensure_class(?GONE_CLASS)),
+        ?assertNot(beamtalk_class_registry:class_exists(?GONE_CLASS)),
         Answer
     after
         meck:unload(beamtalk_object_class_read),

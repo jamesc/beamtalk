@@ -211,12 +211,11 @@ fn compile_resolves_qualified_stdlib_use_beside_a_carried_namesake() {
     );
 }
 
-/// BT-4828: a protocol's path rides beside its text so the per-file `'__beamtalk_method_lines'/0` table covers an actor method that a
-/// protocol in *another* file provides, with the protocol's file and line.
-/// Without the path the flattened method has no row (REPL/workspace loads
-/// rendered it as `Class>>dispatch`).
+/// BT-4828: a protocol's path rides beside its text, so an actor method that a
+/// protocol in *another* file provides carries the protocol's file and line,
+/// not a bare line.
 #[test]
-fn compile_with_a_protocol_path_gives_cross_file_provision_a_method_lines_row() {
+fn compile_with_a_protocol_path_gives_cross_file_provision_its_file() {
     const PROTOCOL: &str = "// header\n\n\
          Protocol define: Describable\n\
          \x20 describe -> String => 1 printString\n";
@@ -241,53 +240,28 @@ fn compile_with_a_protocol_path_gives_cross_file_provision_a_method_lines_row() 
         response_field_str(&response, "core_erlang").expect("core_erlang")
     };
 
-    let table_of = |code: &str| -> String {
-        code.split("'__beamtalk_method_lines'/0 = fun")
+    let function_of = |code: &str, selector: &str| -> String {
+        code.split(&format!("\n'__method_{selector}'/2 = "))
             .nth(1)
-            .and_then(|rest| rest.split("'has_method'/1 = fun").next())
-            .unwrap_or_else(|| panic!("expected a method-lines table, got:\n{code}"))
+            .and_then(|rest| rest.split("\n\n").next())
+            .unwrap_or_else(|| panic!("no function for {selector}, got:\n{code}"))
             .to_string()
-    };
-
-    let without = compile(None);
-    let table = table_of(&without);
-    assert!(
-        table.contains("'bump'") && !table.contains("'describe'"),
-        "without a protocol path the provision has no row, got:\n{table}"
-    );
-
-    let with = compile(Some("b.bt"));
-    let table = table_of(&with);
-    assert!(
-        table.contains("'bump'") && table.contains("'describe'"),
-        "with the protocol path the provision has a row, got:\n{table}"
-    );
-    // Each row is `{<<file bytes>>, {Line, Selector}}`; the file is a binary
-    // literal, printed byte by byte.
-    let row_of = |selector: &str| -> String {
-        let marker = format!("{{4, '{selector}'}}");
-        let end = table
-            .find(&marker)
-            .unwrap_or_else(|| panic!("no row for {selector}: {table}"));
-        let start = table[..end].rfind("#{").expect("row start");
-        table[start..end].to_string()
-    };
-    let file_bytes = |file: &str| -> String {
-        file.bytes()
-            .map(|b| format!("#<{b}>(8,1,'integer',['unsigned'|['big']])"))
-            .collect::<Vec<_>>()
-            .join(",")
     };
     // `describe` is on line 4 of the protocol's file `b.bt`; `bump` is on
     // line 4 of the actor's own `a.bt`.
-    assert!(
-        row_of("describe").contains(&file_bytes("b.bt")),
-        "the provision's row is under the protocol's file and line, got:\n{table}"
-    );
-    assert!(
-        row_of("bump").contains(&file_bytes("a.bt")),
-        "the actor's own row stays under its own file, got:\n{table}"
-    );
+    for (path, describe) in [
+        (None, "-| [4] )"),
+        (Some("b.bt"), "-| [4, {'file', \"b.bt\"}] )"),
+    ] {
+        let code = compile(path);
+        let function = function_of(&code, "describe");
+        assert!(function.ends_with(describe), "{path:?}, got:\n{function}");
+        let function = function_of(&code, "bump");
+        assert!(
+            function.ends_with("-| [4, {'file', \"a.bt\"}] )"),
+            "{path:?}, got:\n{function}"
+        );
+    }
 }
 
 // ---------------------------------------------------------------------------

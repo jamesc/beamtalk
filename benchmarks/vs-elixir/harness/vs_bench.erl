@@ -655,7 +655,7 @@ compiles_to("1a") -> "tag-guarded direct VbPoint:dispatch/3 (BT-4069); mismatch 
 compiles_to("1b") -> "send(P, x, []) -> classify, tagged-map class lookup (ETS + cache), Mod:dispatch/3 (open receiver stays dynamic)";
 compiles_to("1c") -> "send(P, sum, []), same path as 1a";
 compiles_to("2a") -> "send(P, 'withX:', [3]), same path as 1a + maps:put";
-compiles_to("2b") -> "whereis_class + class_send: gen_server:call into the VbPoint class process";
+compiles_to("2b") -> "class_send by name: the constructor runs in the caller";
 compiles_to("2c") ->
     "class_send('new:') -> direct constructor: VbPoint:new/1 in the caller -> check_init_args/5, declared fields from one {declared_fields, C} derived-cache hit (BT-4281)";
 compiles_to("2d") ->
@@ -683,7 +683,7 @@ compiles_to("5a") -> "send(S, base, []): VbSub:dispatch/3 misses, extensions loo
 compiles_to("5b") -> "send(S, viaSelf, []), then `self base` is a second full send";
 compiles_to("5c") -> "send(S, 'hasField:', [v]) -> beamtalk_reflection:has_field/2";
 compiles_to("5d") -> "guarded direct call, then `super base` is beamtalk_dispatch:super_value/4 (hierarchy walk, owner memoised)";
-compiles_to("5e") -> "guarded direct call, then `super double:` is beamtalk_class_dispatch:class_super_dispatch/4 (walks the metaclass chain at run time)";
+compiles_to("5e") -> "guarded direct call, then `super double:` is beamtalk_class_dispatch:class_super_dispatch/4 (metaclass chain walk, owner memoised)";
 compiles_to("6a") -> "is_function(Blk, 1) guard, then apply Blk(41)";
 compiles_to("6b") -> "lists:foldl over a fun whose accumulator is the bare `sum` (BT-4116); + with coercion try";
 compiles_to("6c") -> "is_list guard, lists:foreach(fun)";
@@ -701,9 +701,9 @@ compiles_to("7d") -> "as 7a; in the actor `self hasField:` misses the module and
 compiles_to("7e") -> "as 7a; the subclass's dispatch/4 default arm takes the memoised inherited_target/2 verdict to the owner (BT-4280)";
 compiles_to("7f") -> "as 7a; the self-send is a static call inside the class module";
 compiles_to("7g") -> "as 7a; each `p x` is a tag + __is_slot/1-guarded maps:get with no cell bracket, the `+` a guarded BIF with none either (BT-4279)";
-compiles_to("8a") -> "`Error` class ref built per entry (whereis_class + module_name gen_server:call), class_vars snapshot, try";
+compiles_to("8a") -> "the filter asks class_exists for `Error`, then try";
 compiles_to("8b") -> "as 8a + `Error signal:` raised in the caller behind its caller-safe raise key (one persistent_term read, BT-4270), wrapped and class-matched; frames built only on read";
-compiles_to("9a") -> "class_send(Result, 'ok:') gen_server:call; `value` as a block-or-send case";
+compiles_to("9a") -> "class_send(Result, 'ok:') in the caller; `value` as a block-or-send case";
 compiles_to("9b") -> "tag-guarded direct Result:dispatch/3 (BT-4069); mismatch falls back to send/3";
 compiles_to("10a") -> "send(D, 'at:put:', ...) -> Dictionary:dispatch/3 -> maps:put";
 compiles_to("10b") -> "send(D, 'at:', ...) -> Dictionary:dispatch/3 -> maps:get";

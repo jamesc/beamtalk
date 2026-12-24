@@ -265,7 +265,7 @@ absence.
 
 `classAllFieldKindsByName/1` answers `#{}` for an unregistered class (a
 plain/forged tagged map, or a class the printer test suite constructs by
-hand with no live class process) — this degrades to `[]` in that case, same
+hand without defining it) — this degrades to `[]` in that case, same
 as today's "just the present keys" behaviour.
 """.
 -spec unassigned_late_fields(atom(), map()) -> [{atom(), term()}].

@@ -57,6 +57,15 @@ fail()  { echo -e "  ${RED}✗${NC} $1"; }
 
 have() { command -v "$1" &>/dev/null; }
 
+# Download URL $1 to file $2. --retry-all-errors: --retry alone repeats neither a
+# connection reset nor a failed TLS handshake. Always to a file, never to a pipe: a
+# repeat after a broken transfer would send the reader the start twice.
+# Installers run from it get < /dev/null: under `curl … | bash` stdin is this script.
+fetch() {
+  curl -fsSL --proto '=https' --tlsv1.2 --retry 5 --retry-all-errors --retry-delay 2 \
+    --connect-timeout 20 -o "$2" "$1"
+}
+
 # Repo root (the directory containing .tool-versions). Resolution order:
 #   1. CLAUDE_PROJECT_DIR if the harness exports it (the checkout the hook runs in)
 #   2. the script's own parent dir — only when run from a file on disk
@@ -109,13 +118,11 @@ TOOL_VERSIONS="${REPO_ROOT}/.tool-versions"
 if [ ! -f "${TOOL_VERSIONS}" ]; then
   _PINS_REF="${BEAMTALK_PINS_REF:-main}"
   _PINS_DIR="$(mktemp -d)"
-  if curl -fsSL --retry 5 --retry-connrefused --retry-delay 2 --connect-timeout 20 \
-       "https://raw.githubusercontent.com/jamesc/beamtalk/${_PINS_REF}/.tool-versions" \
-       -o "${_PINS_DIR}/.tool-versions" 2>/dev/null && [ -s "${_PINS_DIR}/.tool-versions" ]; then
+  if fetch "https://raw.githubusercontent.com/jamesc/beamtalk/${_PINS_REF}/.tool-versions" \
+       "${_PINS_DIR}/.tool-versions" 2>/dev/null && [ -s "${_PINS_DIR}/.tool-versions" ]; then
     # rust-toolchain.toml is optional — only the rustc pin assertion reads it.
-    curl -fsSL --retry 3 \
-      "https://raw.githubusercontent.com/jamesc/beamtalk/${_PINS_REF}/rust-toolchain.toml" \
-      -o "${_PINS_DIR}/rust-toolchain.toml" 2>/dev/null || true
+    fetch "https://raw.githubusercontent.com/jamesc/beamtalk/${_PINS_REF}/rust-toolchain.toml" \
+      "${_PINS_DIR}/rust-toolchain.toml" 2>/dev/null || true
     REPO_ROOT="${_PINS_DIR}"
     TOOL_VERSIONS="${REPO_ROOT}/.tool-versions"
     warn "No checkout found — using BEAM pins from origin/${_PINS_REF}"
@@ -207,8 +214,10 @@ else
     ok "mise already installed ($("${MISE_BIN}" --version 2>/dev/null | head -1))"
   else
     info "Installing mise ${MISE_VERSION}..."
-    curl -fsSL --retry 5 --retry-connrefused --retry-delay 2 --connect-timeout 20 https://mise.run \
-      | MISE_VERSION="${MISE_VERSION}" MISE_INSTALL_PATH=/usr/local/bin/mise sh
+    _MISE_TMP="$(mktemp)"
+    fetch https://mise.run "${_MISE_TMP}"
+    MISE_VERSION="${MISE_VERSION}" MISE_INSTALL_PATH=/usr/local/bin/mise sh "${_MISE_TMP}" < /dev/null
+    rm -f "${_MISE_TMP}"
     MISE_BIN=/usr/local/bin/mise
     ok "mise installed"
   fi
@@ -308,8 +317,7 @@ else
     info "Installing rebar3 ${REBAR3_PIN} (escript)..."
     require_sudo
     _REBAR3_TMP="$(mktemp)"
-    curl -fsSL --retry 5 --retry-connrefused --retry-delay 2 --connect-timeout 20 \
-      "https://github.com/erlang/rebar3/releases/download/${REBAR3_PIN}/rebar3" -o "${_REBAR3_TMP}"
+    fetch "https://github.com/erlang/rebar3/releases/download/${REBAR3_PIN}/rebar3" "${_REBAR3_TMP}"
     $SUDO install -m 755 "${_REBAR3_TMP}" /usr/local/bin/rebar3
     rm -f "${_REBAR3_TMP}"
     hash -r 2>/dev/null || true
@@ -418,9 +426,8 @@ else
   info "Installing Node.js LTS..."
   require_sudo
   _NODE_TMP="$(mktemp)"
-  curl -fsSL --retry 5 --retry-connrefused --retry-delay 2 --connect-timeout 20 \
-    https://deb.nodesource.com/setup_lts.x -o "${_NODE_TMP}"
-  $SUDO bash "${_NODE_TMP}"
+  fetch https://deb.nodesource.com/setup_lts.x "${_NODE_TMP}"
+  $SUDO bash "${_NODE_TMP}" < /dev/null
   rm -f "${_NODE_TMP}"
   $SUDO apt-get install -y -qq nodejs
   ok "Node.js $(node --version) installed"
@@ -433,10 +440,10 @@ if have gh; then
 else
   info "Installing GitHub CLI..."
   require_sudo
-  curl -fsSL --retry 5 --retry-connrefused --retry-delay 2 --connect-timeout 20 \
-    https://cli.github.com/packages/githubcli-archive-keyring.gpg \
-    | $SUDO dd of=/usr/share/keyrings/githubcli-archive-keyring.gpg 2>/dev/null
-  $SUDO chmod go+r /usr/share/keyrings/githubcli-archive-keyring.gpg
+  _GH_KEY_TMP="$(mktemp)"
+  fetch https://cli.github.com/packages/githubcli-archive-keyring.gpg "${_GH_KEY_TMP}"
+  $SUDO install -m 644 "${_GH_KEY_TMP}" /usr/share/keyrings/githubcli-archive-keyring.gpg
+  rm -f "${_GH_KEY_TMP}"
   echo "deb [arch=$(dpkg --print-architecture) signed-by=/usr/share/keyrings/githubcli-archive-keyring.gpg] https://cli.github.com/packages stable main" \
     | $SUDO tee /etc/apt/sources.list.d/github-cli.list > /dev/null
   $SUDO apt-get update -qq --allow-releaseinfo-change
@@ -450,9 +457,10 @@ if have rustc; then
   ok "Rust already installed ($(rustc --version))"
 else
   info "Installing Rust..."
-  curl --proto '=https' --tlsv1.2 -sSf \
-    --retry 5 --retry-connrefused --retry-delay 2 --connect-timeout 20 \
-    https://sh.rustup.rs | sh -s -- -y --default-toolchain stable
+  _RUSTUP_TMP="$(mktemp)"
+  fetch https://sh.rustup.rs "${_RUSTUP_TMP}"
+  sh "${_RUSTUP_TMP}" -y --default-toolchain stable < /dev/null
+  rm -f "${_RUSTUP_TMP}"
   # shellcheck disable=SC1091
   source "${CARGO_HOME:-$HOME/.cargo}/env"
   ok "Rust $(rustc --version) installed"
@@ -473,10 +481,11 @@ else
   # cargo-binstall for fast binary installs: the installer script is fetched
   # from the pinned tag and told which release to download.
   if ! have cargo-binstall; then
-    curl -L --proto '=https' --tlsv1.2 -sSf \
-      --retry 5 --retry-connrefused --retry-delay 2 --connect-timeout 20 \
-      "https://raw.githubusercontent.com/cargo-bins/cargo-binstall/v${BINSTALL_PIN}/install-from-binstall-release.sh" \
-      | BINSTALL_VERSION="${BINSTALL_PIN}" bash
+    _BINSTALL_TMP="$(mktemp)"
+    fetch "https://raw.githubusercontent.com/cargo-bins/cargo-binstall/v${BINSTALL_PIN}/install-from-binstall-release.sh" \
+      "${_BINSTALL_TMP}"
+    BINSTALL_VERSION="${BINSTALL_PIN}" bash "${_BINSTALL_TMP}" < /dev/null
+    rm -f "${_BINSTALL_TMP}"
     ok "cargo-binstall installed"
   else
     ok "cargo-binstall already installed"
@@ -493,8 +502,10 @@ else
     info "Installing cargo-nextest (prebuilt from get.nexte.st)..."
     _CARGO_BIN="${CARGO_HOME:-$HOME/.cargo}/bin"
     mkdir -p "${_CARGO_BIN}"
-    curl -fsSL --retry 5 --retry-connrefused --retry-delay 2 --connect-timeout 20 \
-      "https://get.nexte.st/${NEXTEST_PIN}/linux" | tar -xz -C "${_CARGO_BIN}" cargo-nextest
+    _NEXTEST_TMP="$(mktemp)"
+    fetch "https://get.nexte.st/${NEXTEST_PIN}/linux" "${_NEXTEST_TMP}"
+    tar -xz -C "${_CARGO_BIN}" -f "${_NEXTEST_TMP}" cargo-nextest
+    rm -f "${_NEXTEST_TMP}"
     ok "cargo-nextest installed"
   fi
 
@@ -573,10 +584,9 @@ else
   SKILLS_INIT_SHA256="${SKILLS_INIT_SHA256:-0dddee900399e08133092e1a957dc1787970677fff4adbeb262edeb030ce396b}"
   SKILLS_INIT_URL="https://raw.githubusercontent.com/jamesc/skills/${SKILLS_INIT_COMMIT}/scripts/init.sh"
   SKILLS_INIT_TMP="$(mktemp)"
-  if curl -fsSL --retry 5 --retry-connrefused --retry-delay 2 --connect-timeout 20 \
-      -o "${SKILLS_INIT_TMP}" "${SKILLS_INIT_URL}" \
+  if fetch "${SKILLS_INIT_URL}" "${SKILLS_INIT_TMP}" \
     && echo "${SKILLS_INIT_SHA256}  ${SKILLS_INIT_TMP}" | sha256sum -c --status - 2>/dev/null; then
-    if bash "${SKILLS_INIT_TMP}"; then
+    if bash "${SKILLS_INIT_TMP}" < /dev/null; then
       ok "Skills and agents linked"
     else
       warn "Skills installer failed; continuing without skills (re-run later, or SKIP_SKILLS=1)"

@@ -74,8 +74,10 @@ impl CoreErlangGenerator {
         // (`field_writing_arm_conditionals_in_non_root_frames_are_rejected_not_internal_errors`
         // pins the outcome per shape). Lowering it in another frame would need that frame's
         // `RebindFrame` registered (`rebind_frame_of`), which a class-method loop body does not.
+        // The classifier found a write in an arm, so a shape the lowering declines is an
+        // error: answering no code would drop the whole statement (BT-7062).
         let Some(lowered) = self.lower_vt_conditional(expr, FrameId::ROOT, false)? else {
-            return Ok(Document::Nil);
+            return Err(CodeGenError::write_not_threaded(expr));
         };
         // A method-root prelude like the producer's: verified (`ConstructFamilyDropped`
         // included) before it is flattened to text.
@@ -326,7 +328,7 @@ impl CoreErlangGenerator {
         }
         // BT-4244: a non-Boolean receiver sends the message (the shared
         // fallback), answering the locals and `Self` unchanged.
-        let provable = self.condition_is_provably_boolean(receiver);
+        let provable = self.case_condition_is_boolean(receiver);
         let fallback_pieces = if provable {
             None
         } else {

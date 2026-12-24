@@ -569,10 +569,10 @@ side_receiver(ClassName, class) -> {class, ClassName}.
 
 -spec superclass_name(atom()) -> {ok, atom()} | none.
 superclass_name(ClassName) ->
-    try beamtalk_runtime_api:ensure_class(ClassName) of
-        undefined ->
+    try beamtalk_runtime_api:class_exists(ClassName) of
+        false ->
             none;
-        _Registered ->
+        true ->
             case beamtalk_runtime_api:superclass(ClassName) of
                 none -> none;
                 Super when is_atom(Super) -> {ok, Super}
@@ -600,17 +600,11 @@ classify_receiver_token(<<H, _/binary>> = Receiver, Bindings) when H >= $A, H =<
     %% workspace actors, not class names.
     case beamtalk_repl_errors:safe_to_existing_atom(Receiver) of
         {ok, ClassName} ->
-            case
-                try
-                    beamtalk_runtime_api:ensure_class(ClassName)
-                catch
-                    _:_ -> undefined
-                end
-            of
-                undefined ->
+            case beamtalk_runtime_api:class_exists(ClassName) of
+                false ->
                     %% Not a class — check if it's a named binding (e.g. Transcript)
                     classify_by_binding(ClassName, Bindings);
-                _Pid ->
+                true ->
                     {class, ClassName}
             end;
         {error, _} ->
@@ -636,15 +630,9 @@ classify_receiver_token(Receiver, Bindings) ->
         _ ->
             case beamtalk_repl_errors:resolve_qualified_class_name(Receiver) of
                 {ok, ClassName} ->
-                    case
-                        try
-                            beamtalk_runtime_api:ensure_class(ClassName)
-                        catch
-                            _:_ -> undefined
-                        end
-                    of
-                        undefined -> undefined;
-                        _Pid -> {class, ClassName}
+                    case beamtalk_runtime_api:class_exists(ClassName) of
+                        false -> undefined;
+                        true -> {class, ClassName}
                     end;
                 {error, _} ->
                     undefined
@@ -671,15 +659,9 @@ classify_by_binding(VarAtom, Bindings) ->
 
 -spec maybe_class(atom()) -> atom() | undefined.
 maybe_class(ClassName) ->
-    case
-        try
-            beamtalk_runtime_api:ensure_class(ClassName)
-        catch
-            _:_ -> undefined
-        end
-    of
-        undefined -> undefined;
-        _Pid -> ClassName
+    case beamtalk_runtime_api:class_exists(ClassName) of
+        false -> undefined;
+        true -> ClassName
     end.
 
 -doc """
@@ -722,16 +704,10 @@ naming the ancestor where the cycle was detected.
 -spec collect_methods_with_fun(atom(), non_neg_integer(), fun((atom()) -> [atom()])) -> [atom()].
 collect_methods_with_fun(ClassName, _Depth, Fun) ->
     StepFun = fun({CurrentClassName, AccMap}, _WalkDepth) ->
-        case
-            try
-                beamtalk_runtime_api:ensure_class(CurrentClassName)
-            catch
-                _:_ -> undefined
-            end
-        of
-            undefined ->
+        case beamtalk_runtime_api:class_exists(CurrentClassName) of
+            false ->
                 {found, AccMap};
-            _Registered ->
+            true ->
                 LocalMethods =
                     try
                         Fun(CurrentClassName)
@@ -806,9 +782,6 @@ when the class belongs to a different package than the REPL.
 Walks the class hierarchy to also filter inherited internal methods from
 ancestor classes. Checks method_info for instance side and class_method_info
 for class side.
-
-Uses the class hierarchy table (ETS) for module lookup to avoid gen_server
-calls that can timeout on mock class processes in tests.
 """.
 -spec filter_internal_methods([atom()], atom()) -> [atom()].
 filter_internal_methods(Selectors, ClassName) ->

@@ -10,7 +10,6 @@
 //! and hot code reload support.
 
 use super::gen_server::SpawnVariant;
-use super::method_frame::{MethodBoundary, MethodFrame};
 use super::selector_mangler::{safe_class_method_fn_name, sealed_fn_name};
 use super::spec_codegen;
 use super::util::ClassIdentity;
@@ -18,7 +17,7 @@ use super::{CodeGenContext, CoreErlangGenerator, Result};
 use beamtalk_cerl_doc::docvec;
 use beamtalk_cerl_doc::leaf;
 use beamtalk_cerl_doc::leaf::{atom, fname};
-use beamtalk_cerl_doc::{Document, INDENT, join, line, nest};
+use beamtalk_cerl_doc::{Document, INDENT, line, nest};
 use beamtalk_core::ast::Module;
 
 impl CoreErlangGenerator {
@@ -144,7 +143,7 @@ impl CoreErlangGenerator {
              'dispatch'/4",
             dispatch_3_export,
             ", 'safe_dispatch'/3, 'safe_dispatch'/4, \
-             'method_table'/0, '__beamtalk_method_lines'/0, 'has_method'/1, 'class_name'/0, \
+             'method_table'/0, 'has_method'/1, 'class_name'/0, \
              'spawn'/0, 'spawn'/1, 'spawn_monitored'/0, 'spawn_monitored'/1, \
              'spawn_monitored_async'/0, 'spawn_monitored_async'/1, \
              'new'/0, 'new'/1, 'superclass'/0",
@@ -333,14 +332,8 @@ impl CoreErlangGenerator {
             push_fn(self.generate_primitive_dispatch_3_doc())?;
         }
         push_fn(self.generate_method_table(module))?;
-        push_fn(self.generate_method_lines(module))?;
         // has_method/1 — no trailing newline needed
         docs.push(self.generate_has_method(module));
-
-        // Generate sealed method standalone functions
-        if !self.sealed_method_selectors().is_empty() {
-            docs.push(self.generate_sealed_method_functions_doc(module)?);
-        }
 
         // Generate class-side method standalone functions (and the
         // undefined-function handler, which every class module has)
@@ -387,6 +380,8 @@ impl CoreErlangGenerator {
                 "\n",
             ]);
         }
+
+        docs.push(self.take_self_send_failed_function());
 
         Ok(super::module_shell::core_module(
             self.module_name.to_string(),
@@ -542,108 +537,6 @@ impl CoreErlangGenerator {
             ),
             "\n\n",
         ]
-    }
-
-    /// Generates standalone functions for sealed methods.
-    ///
-    /// Each sealed method gets a `'__sealed_{selector}'/N` function that
-    /// can be called directly from self-sends, bypassing both `safe_dispatch/3`
-    /// and the `dispatch/4` case selector matching.
-    fn generate_sealed_method_functions_doc(
-        &mut self,
-        module: &Module,
-    ) -> Result<Document<'static>> {
-        let Some(class) = module.classes.first() else {
-            return Ok(Document::Nil);
-        };
-
-        let mut docs: Vec<Document<'static>> = Vec::with_capacity(class.methods.len());
-
-        for method in &class.methods {
-            let selector_name = method.selector.name().to_string();
-            if !self.sealed_method_selectors().contains(&selector_name) {
-                continue;
-            }
-
-            let arity = method.selector.arity() + 2; // + Self + State
-
-            // Generate parameter list and populate current_method_params
-            // (needed for @primitive codegen which reads current_method_params).
-            let (mut frame, params) = MethodFrame::enter(self, method, MethodBoundary::Actor);
-
-            let guards = frame.argument_guards_for(class, method, &params, false);
-            // Parameters, then Self, then State
-            let mut all_params: Vec<String> = params;
-            all_params.push("Self".to_string());
-            all_params.push("State".to_string());
-
-            // Detect NLR in sealed method body
-            let needs_nlr = frame
-                .semantic_facts
-                .has_block_nlr_or_walk(&method.span, &method.body);
-
-            // Lower the method body (reuse existing codegen). Capture the
-            // result so `frame`'s `Drop` (pop scope, restore the selector)
-            // and the NLR token cleanup run before the `?` below propagates
-            // an error, same as on the success path.
-            let (lowered, nlr_token_var) = frame.with_nlr_scope(needs_nlr, |g| {
-                g.lower_method_definition_body_with_reply(method)
-            });
-
-            let stmts = lowered?;
-
-            // (ADR 0111 Addendum 4/6): prepend a real `NlrCatch` stmt
-            // and verify+render once, instead of rendering the body then
-            // wrapping the `Document`. Sealed methods are standalone
-            // functions (not inside case arms), so the try/catch can be
-            // placed directly at function level (no letrec needed).
-            let span = method
-                .body
-                .first()
-                .map_or_else(|| method.span, |s| s.expression.span());
-            let method_body_doc =
-                frame.prepend_nlr_catch_and_render(stmts, nlr_token_var.as_deref(), span, false);
-            // ADR 0160: the callee prologue, ahead of the NLR boundary and of
-            // any state access (the sealed function is a self-send target).
-            let method_body_doc = match guards {
-                Some(guards) => guards.wrap(method_body_doc),
-                None => method_body_doc,
-            };
-
-            // Annotate the `fun` expression (not just the body) with source line.
-            // Annotating the body would create invalid `( ( e -| [...] ) -| [...] )` when the
-            // body is itself a single annotated MessageSend expression.
-            let params_doc = join(
-                all_params.iter().cloned().map(leaf::var),
-                &Document::Str(", "),
-            );
-            let fun_doc = docvec![
-                "fun (",
-                params_doc,
-                ") ->",
-                "\n",
-                nest(INDENT, docvec![line(), method_body_doc,]),
-            ];
-            let fun_doc = if let Some(line_num) = frame.span_to_line(method.span) {
-                frame.annotate_with_line(fun_doc, line_num)
-            } else {
-                fun_doc
-            };
-
-            // Generate: '__sealed_{selector}'/N = fun (Arg1, ..., Self, State) ->
-            let method_entry = docvec![
-                "\n",
-                fname(sealed_fn_name(&selector_name), arity),
-                "  = ",
-                fun_doc,
-                "\n",
-            ];
-            docs.push(method_entry);
-
-            // `frame` drops here, popping the scope and restoring the selector.
-        }
-
-        Ok(Document::Vec(docs))
     }
 
     /// Returns true if this actor module needs a synthesized `class_supervisionSpec/1`.

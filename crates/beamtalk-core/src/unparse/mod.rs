@@ -40,9 +40,9 @@ mod round_trip;
 mod signature_text;
 mod types;
 
-pub use round_trip::FormatError;
 #[cfg(any(test, feature = "test"))]
 pub(crate) use round_trip::debug_without_layout;
+pub use round_trip::{FormatError, unwritten_comments};
 pub use signature_text::{
     SignatureParam, SignatureRenderOptions, SignatureSelector, render_signature_text,
 };
@@ -123,6 +123,18 @@ pub fn unparse_method(method: &MethodDefinition) -> String {
         method,
         class_prefix(method),
         EmitLeadingComments::No,
+    ))
+}
+
+/// [`unparse_method`] with the `//` comments above the header, which are not
+/// part of the method: the input of an install, which can tell the ones that
+/// already stand in the class from new ones (BT-7059).
+#[must_use]
+pub fn unparse_method_with_leading_comments(method: &MethodDefinition) -> String {
+    render(&unparse_method_definition_inner(
+        method,
+        class_prefix(method),
+        EmitLeadingComments::Yes,
     ))
 }
 

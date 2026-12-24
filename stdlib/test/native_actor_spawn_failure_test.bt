@@ -2,8 +2,8 @@
 // SPDX-License-Identifier: Apache-2.0
 
 // BT-6743: a failing `init/1` in a `native:` actor's backing gen_server raises
-// in the caller of `spawn`/`spawnWith:` instead of killing it through the start
-// link, whether or not the caller traps exits.
+// in the caller of `spawn`/`spawnWith:` instead of killing it through the backing
+// `start_link`'s link, whether or not the caller traps exits.
 //
 // Fixture: stdlib/test/fixtures/bt4577native_counter.bt (backed by the
 // runtime's beamtalk_test_native_counter, whose `initFailure` start arg fails
@@ -25,13 +25,6 @@ TestCase subclass: NativeActorSpawnFailureTest
 
   testIgnoringInitRaisesInTrappingCaller =>
     self whileTrappingExits: [self assertFailedStartIsClean: #ignore]
-
-  testSuccessfulStartStillLinks =>
-    c := Bt4577NativeCounter spawnWith: #{#initial => 3}
-    self assert: c getValue equals: 3
-    self assert: (self linkedPids includes: c pid)
-    (Erlang erlang) unlink: c pid
-    c stop
 
   // BT-6933: only what the backing marks as a rejection of the caller's options
   // is raised as itself.
@@ -111,8 +104,6 @@ TestCase subclass: NativeActorSpawnFailureTest
   trapsExits => (self processInfo: #trap_exit)
 
   mailbox => (self processInfo: #messages)
-
-  linkedPids => (self processInfo: #links)
 
   processInfo: item =>
     ((Erlang erlang) process_info: (Erlang erlang) self with: item) at: 2

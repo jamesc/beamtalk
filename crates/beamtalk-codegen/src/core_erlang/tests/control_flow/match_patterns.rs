@@ -806,7 +806,7 @@ fn test_cons_destructure_binds_all_variables_from_one_native_case() {
         &[
             "let <H@, T@> = case ",
             "<[H@ | T@]> when 'true' -> <H@, T@>",
-            "'pattern_mismatch'",
+            "'raise_pattern_mismatch'('destructure',",
         ],
     );
 }
@@ -832,7 +832,10 @@ fn test_empty_list_destructure_checks_emptiness() {
     assert_has(
         "an empty-list match",
         &code,
-        &["<[]> when 'true' -> 'ok'", "'pattern_mismatch'"],
+        &[
+            "<[]> when 'true' -> 'ok'",
+            "'raise_pattern_mismatch'('destructure',",
+        ],
     );
 }
 
@@ -862,7 +865,11 @@ fn test_match_optional_map_key_lowers_to_maps_get_after_dictionary_check() {
     assert_has(
         "required key native, optional key read with its default",
         &code,
-        &["~{ 'id' := Id@ }~", "call 'maps':'get'('port', ", ", 80)"],
+        &[
+            "~{ 'id' := Id@ }~",
+            "call 'maps':'get'('port', ",
+            ", ( 80 -| ['compiler_generated'] ))",
+        ],
     );
     assert_lacks(
         "the optional key is not in the native pattern",
@@ -891,7 +898,7 @@ fn test_match_optional_map_key_with_type_test_uses_maps_find() {
         &[
             "call 'maps':'find'(",
             "'erlang':'is_integer'",
-            "<'error'> when 'true' -> <'true', 3>",
+            "<'error'> when 'true' -> <'true', ( 3 -| ['compiler_generated'] )>",
         ],
     );
     assert_lacks(
@@ -1104,10 +1111,10 @@ fn test_destructure_optional_map_key_uses_maps_get_and_required_is_matched() {
             "<~{'host' := ",
             "call 'beamtalk_value_shape':'pattern_key'('host', ",
             "call 'maps':'get'({'beamtalk_string'",
-            ", 80)",
+            ", ( 80 -| ['compiler_generated'] ))",
             "call 'maps':'get'('path', ",
-            ", 'nil')",
-            "'pattern_mismatch'",
+            ", ( 'nil' -| ['compiler_generated'] ))",
+            "'raise_pattern_mismatch'('destructure',",
         ],
     );
 }

@@ -121,7 +121,7 @@ run_in_fresh_process(Class, Selector, Args) ->
 
 -spec construct(atom(), atom(), list()) -> ok | problem().
 construct(Class, Selector, Args) ->
-    try beamtalk_class_dispatch:class_send(class_pid(Class), Selector, Args) of
+    try beamtalk_class_dispatch:class_send(Class, Selector, Args) of
         Instance ->
             Problem = left_here(),
             ok = clean_up(Class, Instance),
@@ -157,12 +157,6 @@ left_here() ->
 owner_calls(Class) ->
     #{classes := Calls} = beamtalk_constructor_owner:stats(),
     maps:get(Class, Calls, 0).
-
--spec class_pid(atom()) -> pid().
-class_pid(Class) ->
-    Pid = beamtalk_class_registry:whereis_class(Class),
-    true = is_pid(Pid),
-    Pid.
 
 -doc """
 Sweep the classes of the built package whose ebin directory is given and stop the node:

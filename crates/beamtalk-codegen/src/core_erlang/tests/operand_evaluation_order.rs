@@ -119,22 +119,11 @@ const ACTOR_SRC: &str = "Actor subclass: ActorProbe
   blockFieldOf: blk => #(1) collect: [:_i | #[self.n, blk value]]
 ";
 
-/// The text of actor method `name`'s clause in the generated dispatch `case`.
-fn actor_method_body<'a>(code: &'a str, name: &str) -> &'a str {
-    let head = format!("<'{name}'> when 'true' ->");
-    let start = code
-        .find(&head)
-        .unwrap_or_else(|| panic!("no dispatch clause for {name} in:\n{code}"));
-    let rest = &code[start + head.len()..];
-    let end = rest.find("\n        <'").unwrap_or(rest.len());
-    &rest[..end]
-}
-
 #[test]
 fn bt4296_actor_closure_operands_bind_in_source_order() {
     let code = super::codegen_named(ACTOR_SRC, "actor_probe");
     // `super` inside a block: `bump` bound ahead of the argument list.
-    let body = actor_method_body(&code, "blockSuperOf:");
+    let body = super::actor_method_fn(&code, "blockSuperOf:");
     let at = body.find("'pair:with:', [").expect("super send");
     let (before, inside) = body.split_at(at);
     assert!(
@@ -142,7 +131,7 @@ fn bt4296_actor_closure_operands_bind_in_source_order() {
         "`bump` should be let-bound before the super argument list:\n{body}"
     );
     // A cell field read before `blk value`: bound ahead of the array.
-    let body = actor_method_body(&code, "blockFieldOf:");
+    let body = super::actor_method_fn(&code, "blockFieldOf:");
     let at = body.find("'from_list'([").expect("array literal");
     let inside = &body[at..];
     let elems = &inside[..inside.find("])").expect("array end")];

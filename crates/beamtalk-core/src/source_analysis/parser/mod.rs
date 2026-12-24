@@ -294,6 +294,7 @@ pub fn parse_method(tokens: Vec<Token>) -> (Option<crate::ast::MethodDefinition>
     // Looked for before parsing, which takes the tokens' kinds.
     let header_expect = expect_on_header_line(&tokens);
     let mut parser = Parser::new(tokens);
+    parser.input = ParserInput::Method;
     let method = parser.parse_method_definition();
 
     // The method is an edit unit of a class body, where an `@expect` on the
@@ -1243,6 +1244,16 @@ fn ends_operand(kind: &TokenKind) -> bool {
         )
 }
 
+/// What a [`Parser`]'s tokens hold.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum ParserInput {
+    /// Source file text.
+    Module,
+    /// One method definition ([`parse_method`]): no member follows it, so
+    /// every comment after its body is its own.
+    Method,
+}
+
 /// The parser state.
 pub(super) struct Parser {
     /// The tokens being parsed.
@@ -1266,6 +1277,8 @@ pub(super) struct Parser {
     /// Whether the parser is currently inside a class body.
     /// Used to detect trailing expressions via indentation.
     pub(super) in_class_body: bool,
+    /// What the whole input is.
+    input: ParserInput,
     /// Whether the parser is currently inside a `Protocol define:` body, where
     /// a declaration-level `@expect` (BT-3671) also ends the previous provided
     /// method's body. Distinct from `in_class_body`, which gates other
@@ -1433,6 +1446,7 @@ impl Parser {
             in_method_body: false,
             current_method_selector: None,
             in_class_body: false,
+            input: ParserInput::Module,
             in_protocol_body: false,
             current_method_header_indent: None,
             protocol_signature_indent: None,
@@ -1888,10 +1902,10 @@ impl Parser {
         self.diagnostics.push(Diagnostic::error(message, span));
     }
 
-    /// Gives `last`, the statement a just-consumed `!` ended, the end-of-line
-    /// comment written after the `!` (`w bar!  // c`). The statement's own
+    /// Gives `last`, the statement a just-consumed `.` or `!` ended, the
+    /// end-of-line comment written after the terminator (`w bar!  // c`). The statement's own
     /// trailing comment was read before the terminator, from the token before
-    /// it, so it holds no comment the `!` token carries (BT-6302).
+    /// it, so it holds no comment the terminator carries (BT-6302, BT-7059).
     pub(super) fn take_terminator_comment(&self, last: Option<&mut ExpressionStatement>) {
         if let Some(stmt) = last
             && stmt.comments.trailing.is_none()
@@ -2493,7 +2507,7 @@ impl Parser {
                 } else {
                     // Optional statement terminator: `.` or `!` (cast)
                     if self.match_token(&TokenKind::Period) {
-                        // period consumed — nothing else to do
+                        self.take_terminator_comment(expressions.last_mut());
                     } else if self.match_token(&TokenKind::Bang) {
                         // Cast terminator — annotate the last expression as a cast
                         self.apply_cast_terminator(

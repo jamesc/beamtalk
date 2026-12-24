@@ -283,9 +283,11 @@ pub(crate) fn method_definition_ok_response(
     selector: &str,
     is_class_method: bool,
     method_source: &str,
+    commented_method_source: &str,
     return_type: &str,
     param_types: &[String],
     warnings: &[Warning],
+    header_warnings: &[Warning],
 ) -> Term {
     Term::from(Map::from([
         (atom("status"), atom("ok")),
@@ -301,6 +303,14 @@ pub(crate) fn method_definition_ok_response(
             },
         ),
         (atom("method_source"), binary(method_source)),
+        (
+            atom("commented_method_source"),
+            binary(commented_method_source),
+        ),
+        (
+            atom("header_warnings"),
+            Term::from(List::from(build_warning_terms(header_warnings))),
+        ),
         // ADR 0105 Phase 1: the compiled method's declared signature,
         // carried so the workspace can capture it into the signature-generation
         // store before the patch installs (the pre-patch signature is otherwise
@@ -562,14 +572,30 @@ fn subject_term(subject: &beamtalk_core::source_analysis::DiagnosticSubject) -> 
 
 /// Build a response map for a simple string error (protocol-level errors, not diagnostics).
 pub(crate) fn error_response(diagnostics: &[String]) -> Term {
+    Term::from(Map::from(error_fields(diagnostics)))
+}
+
+/// The `complete_method_source` answer for a source that has no complete
+/// definition: an [`error_response`] whose `reason` sets it apart from the
+/// port's other errors.
+pub(crate) fn missing_header_response(diagnostic: String) -> Term {
+    let [status, diagnostics] = error_fields(&[diagnostic]);
+    Term::from(Map::from([
+        status,
+        diagnostics,
+        (atom("reason"), atom("missing_header")),
+    ]))
+}
+
+fn error_fields(diagnostics: &[String]) -> [(Term, Term); 2] {
     let diag_terms: Vec<Term> = diagnostics
         .iter()
         .map(|d| Term::from(Map::from([(atom("message"), binary(d))])))
         .collect();
-    Term::from(Map::from([
+    [
         (atom("status"), atom("error")),
         (atom("diagnostics"), Term::from(List::from(diag_terms))),
-    ]))
+    ]
 }
 
 /// Compute 1-based column number for a byte offset in source text.
@@ -613,6 +639,18 @@ pub(crate) fn format_codegen_error(
             format!(
                 "Code generation failed: unsupported feature: {feature} at line {line}, col {col}"
             )
+        }
+        CodeGenError::WriteNotThreaded {
+            construct,
+            span: Some(span),
+        } => {
+            let line = span.line_number(source);
+            let col = byte_offset_to_col(source, span.start());
+            let e = CodeGenError::WriteNotThreaded {
+                construct: construct.clone(),
+                span: None,
+            };
+            format!("Code generation failed at line {line}, col {col}: {e}")
         }
         _ => format!("Code generation failed: {e}"),
     }

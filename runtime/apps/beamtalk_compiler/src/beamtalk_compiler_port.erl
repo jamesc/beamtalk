@@ -66,6 +66,7 @@ verification that BEAM can invoke the Rust compiler via a port.
 -export([
     start/1,
     handle_response/1,
+    handle_complete_method_response/1,
     find_compiler_binary/0,
     find_project_root/0,
     to_binary/1
@@ -1696,6 +1697,7 @@ reply_atoms() ->
         allowed,
         ambiguous,
         announcement_class,
+        commented_method_source,
         assigned_var,
         categories,
         category,
@@ -1740,8 +1742,10 @@ reply_atoms() ->
         method_definition,
         method_parse_error,
         method_source,
+        header_warnings,
         methods,
         missing,
+        missing_header,
         module_name,
         name,
         names,
@@ -1911,8 +1915,12 @@ handle_reindent_response(Other) ->
 
 -spec handle_complete_method_response(map()) ->
     {ok, binary()} | {error, missing_header | port_error, binary()}.
-handle_complete_method_response(#{status := error, diagnostics := [#{message := Message} | _]}) ->
+handle_complete_method_response(#{
+    status := error, reason := missing_header, diagnostics := [#{message := Message} | _]
+}) ->
     {error, missing_header, Message};
+handle_complete_method_response(#{status := error, diagnostics := [#{message := Message} | _]}) ->
+    {error, port_error, Message};
 handle_complete_method_response(Other) ->
     handle_reindent_response(Other).
 
@@ -2020,6 +2028,8 @@ handle_response(
         selector => Selector,
         is_class_method => IsClassMethod,
         method_source => MethodSource,
+        commented_method_source => maps:get(commented_method_source, Response, MethodSource),
+        header_warnings => maps:get(header_warnings, Response, []),
         return_type => ReturnType,
         param_types => ParamTypes,
         warnings => Warnings

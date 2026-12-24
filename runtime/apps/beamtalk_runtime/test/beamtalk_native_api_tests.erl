@@ -59,7 +59,7 @@ with_class(Name, ProcessBound, Fun) ->
         Fun(Class, ClassName)
     after
         try
-            beamtalk_test_class:stop_graceful(ClassName)
+            beamtalk_test_class:stop(ClassName)
         catch
             _:_ -> ok
         end

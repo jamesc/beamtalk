@@ -16,7 +16,7 @@ themselves — no hand-written registrations remain.
 
 All class registrations are handled by compiled stdlib modules themselves.
 Each compiled module has an on_load function that calls register_class/0,
-which creates the class process with the correct method maps generated
+which defines the class with the correct method maps generated
 from the .bt source files.
 
 This eliminates the previous pattern of hand-written register_*_class()
@@ -24,11 +24,11 @@ functions which were a source of bugs (e.g., swapped maps, stale methods).
 
 ## Startup Order
 
-1. beamtalk_bootstrap starts pg (process group for class registry)
+1. beamtalk_bootstrap defines the classes the others need
 2. This module reads class metadata from beamtalk_stdlib.app env
 3. Topologically sorts by superclass dependency
 4. Loads ALL modules in order (including ProtoObject, Object, Actor)
-5. Each module's on_load → register_class/0 creates its class process
+5. Each module's on_load → register_class/0 defines its class
 
 ## Adding a New Stdlib Class
 
@@ -96,7 +96,7 @@ init(Parent) ->
 do_init() ->
     ?LOG_INFO("Loading compiled stdlib modules", #{domain => [beamtalk, stdlib]}),
     %% Load compiled stdlib modules in dependency order.
-    %% Each module's on_load → register_class/0 creates its class process
+    %% Each module's on_load → register_class/0 defines its class
     %% with correct method maps generated from the .bt source.
     load_compiled_stdlib_modules(),
     %% Load protocol-only modules (e.g. Printable) after class modules.
@@ -120,7 +120,7 @@ Load all compiled stdlib modules in dependency order.
 
 Reads class hierarchy from the beamtalk_stdlib app env (embedded in .app file
 by build-stdlib), then loads modules in topological order (superclass before
-subclass). Each module's on_load → register_class/0 creates its class process.
+subclass). Each module's on_load → register_class/0 defines its class.
 
 All classes are loaded from compiled stdlib, including ProtoObject,
 Object, and Actor. The bootstrap no longer registers these classes.
@@ -269,7 +269,7 @@ dispatch(allClasses, [], _Receiver) ->
     %% Return list of all registered classes as class objects
     [
         beamtalk_class_object:new(Name)
-     || {Name, _Mod, _Pid} <- beamtalk_class_registry:live_class_entries()
+     || {Name, _Mod} <- beamtalk_class_registry:live_class_entries()
     ];
 dispatch('classNamed:', [ClassName], _Receiver) when is_atom(ClassName) ->
     %% Look up a class by name, return wrapped class object or nil.

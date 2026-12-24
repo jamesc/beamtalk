@@ -63,7 +63,7 @@ Called via `(Erlang beamtalk_interface) allClasses`.
 allClasses() ->
     [
         beamtalk_class_object:new(Name)
-     || {Name, _Mod, _Pid} <- beamtalk_class_registry:live_class_entries()
+     || {Name, _Mod} <- beamtalk_class_registry:live_class_entries()
     ].
 
 -doc """
@@ -267,7 +267,7 @@ Resolve a metaclass display name (`'Foo class'`, as a user writes it to
 `classNamed:`) to the `Foo class` metaclass object, or nil when the
 name is not a metaclass name or names no live class.
 
-`whereis_class/1` has no entry for that name, so `classNamed:` would
+No class has that name, so `classNamed:` would
 otherwise return nil for it. The name is decoded by
 `beamtalk_class_registry:class_side_key_parse/1`, the one reader of the display
 convention, the base class is resolved, and its metaclass object is returned

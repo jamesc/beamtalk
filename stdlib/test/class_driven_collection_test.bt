@@ -75,7 +75,7 @@ TestCase subclass: ClassDrivenCollectionTest
     c := ClassDrivenCollection of: #(1, 2, 3, 4)
     self assert: (c reject: [:x | x isEven]) asList equals: #(1, 3)
 
-  // --- iteration started from inside another class process ----------------
+  // --- iteration started from inside another process ----------------
   testAsListFromInsideAClassMethod =>
     self assert: (CollectionProbe asListOf: #(1, 2, 3)) equals: #(1, 2, 3)
 

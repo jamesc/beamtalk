@@ -62,8 +62,9 @@ def minutes_between(start: str, end: str) -> float:
 
 
 def job_family(name: str) -> str:
-    """`test-rust (3)` and `test-rust (4)` share one budget: the name without its matrix suffix."""
-    return name.split(" (")[0]
+    """The job id a budget is listed under: `test-rust (3)` without its matrix suffix, and `by-path / test-desktop`,
+    a job of a called workflow, without its caller."""
+    return name.split(" (")[0].split(" / ")[-1]
 
 
 def median(values: Sequence[float]) -> float:

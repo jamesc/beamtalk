@@ -63,7 +63,7 @@ direct_constructor_test_() ->
             try
                 ?assertEqual(self(), beamtalk_class_dispatch:class_send(Class, new, []))
             after
-                beamtalk_test_class:stop_graceful(Class)
+                beamtalk_test_class:stop(Class)
             end
         end},
         {"eligible new: with a map builds in the caller's process", fun() ->
@@ -76,7 +76,7 @@ direct_constructor_test_() ->
                     beamtalk_class_dispatch:class_send(Class, 'new:', [#{a => 1}])
                 )
             after
-                beamtalk_test_class:stop_graceful(Class)
+                beamtalk_test_class:stop(Class)
             end
         end},
         {"new absent from the verdict runs in the class's owner", fun() ->
@@ -88,7 +88,7 @@ direct_constructor_test_() ->
                     owner('BT4099Gated'), beamtalk_class_dispatch:class_send(Class, new, [])
                 )
             after
-                beamtalk_test_class:stop_graceful(Class)
+                beamtalk_test_class:stop(Class)
             end
         end},
         {"meta without the key never constructs directly", fun() ->
@@ -102,7 +102,7 @@ direct_constructor_test_() ->
                     beamtalk_class_dispatch:class_send(Class, 'new:', [#{a => 1}])
                 )
             after
-                beamtalk_test_class:stop_graceful(Class)
+                beamtalk_test_class:stop(Class)
             end
         end},
         {"new: with a non-map argument is never eligible", fun() ->
@@ -117,7 +117,7 @@ direct_constructor_test_() ->
                     beamtalk_class_dispatch:lookup_direct_constructor('BT4099NonMap', 'new:', [1])
                 )
             after
-                beamtalk_test_class:stop_graceful(Class)
+                beamtalk_test_class:stop(Class)
             end
         end},
         {"missing new/1 export is not called directly", fun() ->
@@ -131,7 +131,7 @@ direct_constructor_test_() ->
                     beamtalk_class_dispatch:lookup_direct_constructor('BT4099NoNew1', 'new:', [#{}])
                 )
             after
-                beamtalk_test_class:stop_graceful(Class)
+                beamtalk_test_class:stop(Class)
             end
         end},
         {"missing new/0 export is not called directly", fun() ->
@@ -145,7 +145,7 @@ direct_constructor_test_() ->
                     beamtalk_class_dispatch:lookup_direct_constructor('BT4099NoNew0', new, [])
                 )
             after
-                beamtalk_test_class:stop_graceful(Class)
+                beamtalk_test_class:stop(Class)
             end
         end},
         {"reload with a changed verdict set updates construction", fun() ->
@@ -165,7 +165,7 @@ direct_constructor_test_() ->
                 }),
                 ?assertEqual(self(), beamtalk_class_dispatch:class_send(Class, new, []))
             after
-                beamtalk_test_class:stop_graceful(Class)
+                beamtalk_test_class:stop(Class)
             end
         end},
         {"runtime class-method funs disable the direct path", fun() ->
@@ -182,7 +182,7 @@ direct_constructor_test_() ->
                     beamtalk_class_metadata:lookup_direct_constructor('BT4099Funs', new)
                 )
             after
-                beamtalk_test_class:stop_graceful(Class)
+                beamtalk_test_class:stop(Class)
             end
         end},
         {"eligible keyword ctor builds in the caller's process", fun() ->
@@ -201,7 +201,7 @@ direct_constructor_test_() ->
                     beamtalk_class_dispatch:class_send(Class, 'x:y:', [1, 2])
                 )
             after
-                beamtalk_test_class:stop_graceful(Class)
+                beamtalk_test_class:stop(Class)
             end
         end},
         {"concurrent builders all construct correctly", fun() ->
@@ -249,7 +249,7 @@ direct_constructor_test_() ->
                     Results
                 )
             after
-                beamtalk_test_class:stop_graceful(Class)
+                beamtalk_test_class:stop(Class)
             end
         end}
     ]}.
@@ -305,7 +305,7 @@ stale_verdict_warning_test_() ->
                 ?assertEqual(['BT4126Child', 'BT4126Grandchild'], lists:sort(Stale))
             after
                 [
-                    beamtalk_test_class:stop_graceful(Name)
+                    beamtalk_test_class:stop(Name)
                  || Name <- [Grandchild, NewOnly, Child, Parent]
                 ]
             end
@@ -327,7 +327,7 @@ stale_verdict_warning_test_() ->
                     end)
                 )
             after
-                [beamtalk_test_class:stop_graceful(Name) || Name <- [Child, Parent]]
+                [beamtalk_test_class:stop(Name) || Name <- [Child, Parent]]
             end
         end},
         {"reload keeping an existing new: stays silent", fun() ->
@@ -347,7 +347,7 @@ stale_verdict_warning_test_() ->
                     end)
                 )
             after
-                [beamtalk_test_class:stop_graceful(Name) || Name <- [Child, Parent]]
+                [beamtalk_test_class:stop(Name) || Name <- [Child, Parent]]
             end
         end},
         {"reload gaining new: with no stale subclass stays silent", fun() ->
@@ -366,7 +366,7 @@ stale_verdict_warning_test_() ->
                     end)
                 )
             after
-                [beamtalk_test_class:stop_graceful(Name) || Name <- [Child, Parent]]
+                [beamtalk_test_class:stop(Name) || Name <- [Child, Parent]]
             end
         end},
         {"installing a class-side new: fun warns naming the stale subclass", fun() ->
@@ -401,7 +401,7 @@ stale_verdict_warning_test_() ->
                     end)
                 )
             after
-                [beamtalk_test_class:stop_graceful(Name) || Name <- [Child, Parent]]
+                [beamtalk_test_class:stop(Name) || Name <- [Child, Parent]]
             end
         end},
         {"class-method changes leave no stale static verdict to warn about", fun() ->
@@ -430,7 +430,7 @@ stale_verdict_warning_test_() ->
                     )
                 )
             after
-                beamtalk_test_class:stop_graceful(Class)
+                beamtalk_test_class:stop(Class)
             end
         end}
     ]}.
@@ -491,7 +491,7 @@ new1_chain_test_() ->
                     beamtalk_class_dispatch:class_send(Child, 'new:', [#{a => 1}])
                 )
             after
-                [beamtalk_test_class:stop_graceful(Name) || Name <- [Child, Parent]]
+                [beamtalk_test_class:stop(Name) || Name <- [Child, Parent]]
             end
         end},
         {"an ancestor's runtime new: fun turns a descendant's direct new: off", fun() ->
@@ -517,7 +517,7 @@ new1_chain_test_() ->
                     ])
                 )
             after
-                [beamtalk_test_class:stop_graceful(Name) || Name <- [Child, Parent]]
+                [beamtalk_test_class:stop(Name) || Name <- [Child, Parent]]
             end
         end},
         {"an ancestor that never published the fact keeps new: in the owner", fun() ->
@@ -534,7 +534,7 @@ new1_chain_test_() ->
                 ),
                 ?assertEqual(self(), beamtalk_class_dispatch:class_send(Child, new, []))
             after
-                [beamtalk_test_class:stop_graceful(Name) || Name <- [Child, Parent]]
+                [beamtalk_test_class:stop(Name) || Name <- [Child, Parent]]
             end
         end},
         {"chain_has_user_new1 walks only the ancestors and fails closed", fun() ->
@@ -674,11 +674,10 @@ new0_chain_test_() ->
                 ?assertEqual(false, ctor_key_value('BT4479Child')),
                 ?assertEqual(false, ctor_target('BT4479Child'))
             after
-                [beamtalk_test_class:stop_graceful(Name) || Name <- [Grand, Child, Parent]]
+                [beamtalk_test_class:stop(Name) || Name <- [Grand, Child, Parent]]
             end
         end},
         {"flipping an ancestor's fact alone erases a descendant's static new key", fun() ->
-            M = beamtalk_class_metadata,
             Parent = beamtalk_test_class:start(
                 'BT4479KeyParent', class_info(#{defines_user_class_new0 => false})
             ),
@@ -694,7 +693,7 @@ new0_chain_test_() ->
                 ?assertEqual(false, ctor_key_value('BT4479KeyChild')),
                 ?assertEqual(false, ctor_target('BT4479KeyChild'))
             after
-                [beamtalk_test_class:stop_graceful(Name) || Name <- [Child, Parent]]
+                [beamtalk_test_class:stop(Name) || Name <- [Child, Parent]]
             end
         end},
         {"a class with its own user new wins over the chain", fun() ->
@@ -712,7 +711,7 @@ new0_chain_test_() ->
                     beamtalk_class_dispatch:lookup_direct_constructor('BT4479OwnChild', new, [])
                 )
             after
-                [beamtalk_test_class:stop_graceful(Name) || Name <- [Child, Parent]]
+                [beamtalk_test_class:stop(Name) || Name <- [Child, Parent]]
             end
         end},
         {"chain_has_user_new0 walks only the ancestors and fails open", fun() ->
@@ -780,7 +779,7 @@ static_new_key_test_() ->
                 ?assertEqual(Ref, ctor_target(Name)),
                 ?assertEqual(Ref, ctor_key_value(Name))
             after
-                beamtalk_test_class:stop_graceful(Class)
+                beamtalk_test_class:stop(Class)
             end
         end},
         {"a runtime new fun erases the key and is honoured", fun() ->
@@ -793,7 +792,7 @@ static_new_key_test_() ->
                 ?assertEqual(false, ctor_target(Name)),
                 ?assertEqual(from_fun, beamtalk_class_dispatch:class_send(Class, new, []))
             after
-                beamtalk_test_class:stop_graceful(Class)
+                beamtalk_test_class:stop(Class)
             end
         end},
         {"a reload dropping new from the baked set erases the key", fun() ->
@@ -808,7 +807,7 @@ static_new_key_test_() ->
                     owner('BT4409ReloadNew'), beamtalk_class_dispatch:class_send(Class, new, [])
                 )
             after
-                beamtalk_test_class:stop_graceful(Class)
+                beamtalk_test_class:stop(Class)
             end
         end},
         {"a static new install racing a reload's key erase cannot survive it", fun() ->
@@ -834,7 +833,7 @@ static_new_key_test_() ->
                 )
             after
                 meck:unload(beamtalk_class_shadow_flags),
-                beamtalk_test_class:stop_graceful(Class)
+                beamtalk_test_class:stop(Class)
             end
         end},
         {"a key naming another module or an unregistered class is declined", fun() ->
@@ -855,7 +854,7 @@ static_new_key_test_() ->
                     )
                 )
             after
-                beamtalk_test_class:stop_graceful(Class)
+                beamtalk_test_class:stop(Class)
             end
         end}
     ]}.
@@ -910,7 +909,7 @@ indirect_value_subclass_test_() ->
                     %% `new/0` is its own override slot: Leaf's `new` stays direct.
                     ?assertEqual(self(), beamtalk_class_dispatch:class_send(Leaf, new, []))
                 after
-                    [beamtalk_test_class:stop_graceful(Name) || Name <- [Leaf, Mid]]
+                    [beamtalk_test_class:stop(Name) || Name <- [Leaf, Mid]]
                 end
             end},
         {"the compiled stdlib publishes the facts that let Bag's dynamic new: build in the caller",
@@ -952,12 +951,10 @@ indirect_value_subclass_test_() ->
 
 %% BT-4464: a stdlib class whose own explicit `class new` is a plain FFI
 %% forward (or `self delegate` on a `native:` class) bakes `new` into its
-%% `direct_constructors`, so `X new` builds in the caller and the class
-%% process sees no message at all. Over the real compiled stdlib, with the
-%% `sys:statistics` counter Buccaneer's `bench_profile` uses.
+%% `direct_constructors`, so `X new` builds in the caller. Over the real compiled stdlib.
 explicit_class_new_test_() ->
     {setup, fun setup/0, fun(_) -> ok end, [
-        {atom_to_list(Class) ++ " new makes no call into its class process", fun() ->
+        {atom_to_list(Class) ++ " new builds in the caller", fun() ->
             assert_new_in_caller(Class, Module, Check)
         end}
      || {Class, Module, Check} <- [
@@ -978,11 +975,11 @@ explicit_class_new_test_() ->
 %% BT-4475: a stdlib class whose own explicit `class new:` forwards to one of
 %% its own in-caller class methods (`self withAll: elements`) publishes no
 %% `new:` among its process-bound selectors, so `X new: aList` runs that
-%% class method in the caller and the class process sees no message at all.
+%% class method in the caller.
 explicit_class_new1_test_() ->
     {setup, fun setup/0, fun(_) -> ok end,
         [
-            {atom_to_list(Class) ++ " new: makes no call into its class process", fun() ->
+            {atom_to_list(Class) ++ " new: builds in the caller", fun() ->
                 assert_new1_in_caller(Class, Module, Check)
             end}
          || {Class, Module, Check} <- [
@@ -1031,8 +1028,7 @@ explicit_class_new1_test_() ->
 
 %% What a class-side send answers, or the class and kind of what it raises.
 outcome(Class, Selector, Args) ->
-    Pid = beamtalk_class_registry:whereis_class(Class),
-    try beamtalk_class_dispatch:class_send(Pid, Selector, Args) of
+    try beamtalk_class_dispatch:class_send(Class, Selector, Args) of
         V -> {returned, V}
     catch
         Kind:#{error := #beamtalk_error{kind = ErrKind}} -> {Kind, ErrKind};
@@ -1043,39 +1039,19 @@ assert_new1_in_caller(Class, Module, Check) ->
     {module, Module} = code:ensure_loaded(Module),
     {ok, Bound} = beamtalk_class_metadata:lookup_process_bound_selectors(Class),
     ?assertNot(lists:member('new:', Bound)),
-    Pid = beamtalk_class_registry:whereis_class(Class),
     ?assertMatch(
         {owner, Class, _, Module, Class, Module, 'class_new:'},
         beamtalk_class_dispatch:in_caller_owner(Class, 'new:')
     ),
-    ok = sys:statistics(Pid, true),
-    try
-        Before = messages_in(Pid),
-        Results = [
-            beamtalk_class_dispatch:class_send(Pid, 'new:', [[1, 2]])
-         || _ <- lists:seq(1, 100)
-        ],
-        ?assertEqual(Before, messages_in(Pid)),
-        ?assert(lists:all(Check, Results))
-    after
-        sys:statistics(Pid, false)
-    end.
+    Results = [
+        beamtalk_class_dispatch:class_send(Class, 'new:', [[1, 2]])
+     || _ <- lists:seq(1, 100)
+    ],
+    ?assert(lists:all(Check, Results)).
 
 assert_new_in_caller(Class, Module, Check) ->
     {module, Module} = code:ensure_loaded(Module),
     ?assertEqual([new], beamtalk_class_metadata:lookup_direct_constructors(Class)),
-    Pid = beamtalk_class_registry:whereis_class(Class),
     ?assertEqual({ok, Module}, beamtalk_class_dispatch:lookup_direct_constructor(Class, new, [])),
-    ok = sys:statistics(Pid, true),
-    try
-        Before = messages_in(Pid),
-        Results = [beamtalk_class_dispatch:class_send(Pid, new, []) || _ <- lists:seq(1, 100)],
-        ?assertEqual(Before, messages_in(Pid)),
-        ?assert(lists:all(Check, Results))
-    after
-        sys:statistics(Pid, false)
-    end.
-
-messages_in(Pid) ->
-    {ok, Stats} = sys:statistics(Pid, get),
-    proplists:get_value(messages_in, Stats).
+    Results = [beamtalk_class_dispatch:class_send(Class, new, []) || _ <- lists:seq(1, 100)],
+    ?assert(lists:all(Check, Results)).

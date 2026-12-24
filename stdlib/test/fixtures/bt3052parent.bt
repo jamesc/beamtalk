@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 // BT-3052: exercises `self new class` as a single expression inside a block
-// that executes in a foreign class's process (ADR 0109), as opposed to
+// that executes in another process (ADR 0109), as opposed to
 // `bt3047parent.bt`'s `makeSelfThrough:` which keeps `.class` outside the
 // block. This combination used to deadlock — see
 // stdlib/test/self_new_class_in_foreign_block_test.bt for the full story.

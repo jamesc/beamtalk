@@ -250,7 +250,7 @@ impl CoreErlangGenerator {
     /// `direct_call_ok/2` holds (nothing shadows the compiled method: no
     /// class-side extension, no ADR 0084 runtime fun), the dynamic path would run
     /// exactly this function in the caller, the function is exported and the
-    /// class process is alive, and erases it on every class-metadata write
+    /// class exists, and erases it on every class-metadata write
     /// that could change one of those answers. Otherwise the fallback is the
     /// dynamic `class_send`, byte for byte, so a removed method answers what a
     /// dynamic send answers instead of `undef`. The direct call stays in tail
@@ -263,10 +263,7 @@ impl CoreErlangGenerator {
     /// the same module (after `renameTo:`, or a removed class's module name
     /// reused): such a site misses, and its own miss path answers for the
     /// class it names (`class_not_found` once that class is gone). The callee gets the real class
-    /// reference (its tag, its own module and its registered pid, the value a
-    /// class literal evaluates to), never `nil` (BT-4037); the pid is never
-    /// baked: the key is erased when the class process goes down, so a
-    /// restarted class process is found.
+    /// reference (the value a class literal evaluates to), never `nil` (BT-4037).
     pub(in crate::core_erlang) fn guarded_class_direct_call_doc(
         &mut self,
         class_name: &str,

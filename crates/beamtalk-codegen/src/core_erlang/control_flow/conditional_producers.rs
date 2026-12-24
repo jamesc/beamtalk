@@ -141,7 +141,7 @@ impl CoreErlangGenerator {
         // BT-4244: a non-Boolean receiver sends the message, as the pure
         // path does; the clause also keeps the `case` statically exhaustive
         // (see `case_clause_fallback`'s doc comment).
-        let provable = self.condition_is_provably_boolean(receiver);
+        let provable = self.case_condition_is_boolean(receiver);
         let no_match_fallback = if provable {
             Document::Str("")
         } else {
@@ -375,7 +375,7 @@ impl CoreErlangGenerator {
         // BT-4244: a non-Boolean receiver sends the message, as the pure
         // path does; the clause also keeps the `case` statically exhaustive
         // (see `case_clause_fallback`'s doc comment).
-        let provable = self.condition_is_provably_boolean(receiver);
+        let provable = self.case_condition_is_boolean(receiver);
         let no_match_fallback = if provable {
             Document::Str("")
         } else {
@@ -627,7 +627,7 @@ impl CoreErlangGenerator {
             .all(|b| self.discarded_spans.contains(&b.span));
         let true_doc = self.pure_arm_doc(true_arm, &cond_var, discarded)?;
         let false_doc = self.pure_arm_doc(false_arm, &cond_var, discarded)?;
-        let provable = self.condition_is_provably_boolean(receiver);
+        let provable = self.case_condition_is_boolean(receiver);
         let no_match = if provable {
             Document::Str("")
         } else {
@@ -763,6 +763,10 @@ impl CoreErlangGenerator {
         block: &Block,
         selector_atom: &str,
     ) -> Result<Document<'static>> {
+        // BT-7062: a block value the normaliser wrapped goes as itself.
+        if let Some(value) = beamtalk_core::ast::normalize::written_block_value(block) {
+            return self.expression_doc(value);
+        }
         if self.fallback_passes_closure(block) {
             return self.generate_block(block);
         }
@@ -839,9 +843,9 @@ impl CoreErlangGenerator {
     /// BT-5590: whether a conditional's condition is `true` or `false`
     /// whatever it evaluates, so its inline `case` needs no non-Boolean
     /// dispatch clause (`sys_core_fold` proves such a clause unreachable and
-    /// warns on every compile). The one predicate every inline boolean
-    /// lowering reads, and [`Self::guard_condition_doc`] too, which leaves
-    /// such a condition unwrapped. A Boolean literal or structural comparison
+    /// warns on every compile). Every inline boolean lowering reads it
+    /// through [`Self::case_condition_is_boolean`], and
+    /// [`Self::guard_condition_doc`] leaves such a condition unwrapped. A Boolean literal or structural comparison
     /// ([`is_boolean_by_construction`]), an ordering comparison lowered to a
     /// bare BIF ([`comparison_is_bare`]), or the inlined nil test
     /// `isNil`/`notNil` (`try_generate_nil_protocol`; a `self` or `super`
@@ -891,8 +895,18 @@ impl CoreErlangGenerator {
         }
     }
 
-    /// BT-5590: the head of a boolean `case`'s second clause. A provably
-    /// Boolean condition ([`Self::condition_is_provably_boolean`]) has no
+    /// Whether the condition a boolean conditional's `case` reads is `true` or
+    /// `false`, so the `case` has no non-Boolean clause: `receiver` answers a
+    /// Boolean ([`Self::condition_is_provably_boolean`]), or it is a rewritten
+    /// guard's, which [`Self::guard_condition_doc`] has decided (BT-7056). The
+    /// second arm of such a guard is the rest of the method, so a clause that
+    /// cannot run would hold a second copy of it.
+    pub(in crate::core_erlang) fn case_condition_is_boolean(&self, receiver: &Expression) -> bool {
+        self.is_guard_condition(receiver) || self.condition_is_provably_boolean(receiver)
+    }
+
+    /// BT-5590: the head of a boolean `case`'s second clause. A Boolean
+    /// condition ([`Self::case_condition_is_boolean`]) has no
     /// third clause, so the second is the catch-all `<_>`: exhaustive to the
     /// Core Erlang compiler (see `case_clause_fallback`) and never shadowed.
     /// Otherwise it is `<'false'>`, followed by the non-Boolean clause.

@@ -57,7 +57,11 @@ use beamtalk_core::semantic_analysis::class_hierarchy::{ClassInfo, DeclaredType}
 /// and calls `beamtalk_class_shadow_flags:class_ref/1`, which is gone. The
 /// delegate form of `beamtalk_erlang_proxy:ffi_call_raised` lost a slot that
 /// only held `none` (BT-5770).
-pub(super) const MODULE_ABI: i64 = 6;
+///
+/// `7` is a class without a process (BT-6714). A module of ABI `6` asks
+/// `erlang:whereis/1` for one in its `on:do:` filters, `isKindOf:` tests and
+/// typed `class` sends, and would take every class for a missing one.
+pub(super) const MODULE_ABI: i64 = 7;
 
 /// ADR 0098 Phase 3: producing-toolchain identity baked into a module's
 /// `__beamtalk_meta/0` map so a *loaded* module is self-describing — consumers
@@ -84,7 +88,7 @@ pub(crate) struct MetaProvenance<'a> {
     /// this class's directly-callable constructors (`new` and/or
     /// `new:`), emitted as `'direct_constructors'` (omitted when empty).
     /// Dynamic `class_send` for these selectors builds in the caller via a
-    /// direct module call instead of routing through the class process.
+    /// direct module call instead of routing through the class's constructor owner.
     pub direct_constructors: &'a [String],
     /// BT-3916: the class defines, outside the stdlib, a collection message the
     /// stdlib's collection methods run through; emitted as

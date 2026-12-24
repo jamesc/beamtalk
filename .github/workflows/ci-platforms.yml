@@ -3,13 +3,11 @@
 
 # macOS / Windows / desktop CI, opt-in (BT-4209).
 #
-# ci.yml runs the Linux suite on every PR and push. The other platforms are off
-# there by default: they run here, on a daily schedule, on workflow_dispatch, on a
-# PR carrying the `ci:all-platforms` label, and (platform-check only, to warm the
-# Rust cache, BT-5273) on a push to main that changes the dependency set. This is a separate workflow so
-# that labelling a PR never re-triggers (or cancels) ci.yml, and so that none of
-# its job names can shadow a required check from ci.yml.
-# The checks themselves are platform-checks.yml (BT-6051), which nightly.yml also
+# ci.yml runs the Linux suite on every PR and push. The other platforms are off there by
+# default. This workflow runs them on workflow_dispatch and (platform-check only, to warm the
+# Rust cache, BT-5273) on a push to main that changes the dependency set. A PR that carries
+# `ci:all-platforms` gets the same checks from by-label.yml, and the nightly runs them daily.
+# The checks themselves are platform-checks.yml (BT-6051), which nightly.yml
 # calls every night: this workflow had its own daily schedule until then, which
 # ran the same job a second time. nightly.yml additionally runs the stdlib, BUnit,
 # runtime, integration, MCP and REPL-protocol suites on macOS/Windows and builds
@@ -32,24 +30,11 @@ on:
       - '.github/workflows/ci-platforms.yml'
       - '.github/workflows/platform-checks.yml'
       - '.github/actions/test-desktop/*'
-  pull_request:
-    branches: [main]
-    types: [opened, synchronize, reopened, labeled]
-    paths:
-      - '**'
-      - '!*.md'
-      - '!docs/**'
-      - 'docs/learning/**'
-      - '!LICENSE'
-      - '!SECURITY.md'
-      - '!.devcontainer/**'
 
-# One group per PR. A `labeled` event for any label but `ci:all-platforms`
-# (Linear/GitHub automation adds labels routinely) gets its own group, so it
-# cancels nothing; its jobs skip. None of these jobs are required checks.
+# One group per ref. None of these jobs are required checks.
 concurrency:
-  group: ${{ github.workflow }}-${{ (github.event_name == 'pull_request' || (github.event_name == 'push' && github.run_attempt == 1)) && github.ref || github.run_id }}${{ github.event.action == 'labeled' && github.event.label.name != 'ci:all-platforms' && '-label-noop' || '' }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+  group: ${{ github.workflow }}-${{ github.event_name == 'push' && github.run_attempt == 1 && github.ref || github.run_id }}
+  cancel-in-progress: false
 
 permissions:
   contents: read
@@ -61,7 +46,6 @@ env:
 
 jobs:
   platform-checks:
-    if: github.event_name != 'pull_request' || (contains(github.event.pull_request.labels.*.name, 'ci:all-platforms') && (github.event.action != 'labeled' || github.event.label.name == 'ci:all-platforms'))
     uses: ./.github/workflows/platform-checks.yml
     with:
       # A push to main only warms platform-check's Rust cache (BT-5273).

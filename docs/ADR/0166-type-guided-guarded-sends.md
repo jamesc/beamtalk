@@ -1,7 +1,7 @@
 # ADR 0166: Type-Guided Guarded Sends: Widen Coverage, Keep the Shape, Collapse the Class-Side Guard
 
 ## Status
-Accepted (2026-12-21). An independent `/review-adr` changed the lint's design (provenance in the type checker instead of codegen's reasons) and R2 (no new restriction, a warning at install time); the maintainer's decisions are recorded under [Maintainer decisions](#maintainer-decisions-2026-12-21). Decision 1 (guarded element sends) is already implemented and pinned by codegen tests (BT-6613, `typed_element_sends.rs`); the rest is not implemented. The numbers come from throwaway prototypes that are not in the repository; the method, the raw numbers and the prototype code are in the companion file, [ADR 0166 Evidence](0166-guarded-sends-evidence.md).
+Accepted (2026-12-21). An independent `/review-adr` changed the lint's design (provenance in the type checker instead of codegen's reasons) and R2 (no new restriction, a warning at install time); the survey that gated R2 has since kept R1 (2026-12-24, BT-6616, [Decision 5](#survey-result-r1-stays-2026-12-24-bt-6616)); the maintainer's decisions are recorded under [Maintainer decisions](#maintainer-decisions-2026-12-21). Decision 1 (guarded element sends) is already implemented and pinned by codegen tests (BT-6613, `typed_element_sends.rs`); the rest is not implemented. The numbers come from throwaway prototypes that are not in the repository; the method, the raw numbers and the prototype code are in the companion file, [ADR 0166 Evidence](0166-guarded-sends-evidence.md).
 
 ## Context
 
@@ -260,6 +260,21 @@ Since BT-6239 removed `put_class_method`, the only installer of a class-method f
 
 `derive/1` reads readiness and the `runtime_fun` flag only. A reload or a class-side `removeSelector:` erases the derived key and the next send re-derives `true`. So today's guard does not protect a stale call site against a reload either, and R2 changes nothing there.
 
+#### Survey result: R1 stays (2026-12-24, BT-6616)
+
+**R2 is not taken.** The maintainer's rule for the survey was that hot code loading and what a user can do at the prompt stay correct, so R2 is out if a user can install such a fun at all, whether or not a package does today. A user can, with one expression at the prompt or in any program:
+
+```text
+Object classBuilder name: #Greeter; superclass: Object; classMethods: #{#greet => [:_self | #runtimeFun]}; register
+```
+
+- **What happens today (R1).** `tests/repl-protocol/cases/runtime_fun_over_compiled.btscript` runs this from inside a compiled class method that sends `self greet` before and after it: the first send answers the compiled method, the second the fun. Every send agrees on the fun until the class is defined from source again.
+- **What R2 would do.** The second `self greet` would still run the compiled method while `Greeter greet` ran the fun: the pair would be `#(#compiled, #compiled)`.
+- **What the repository does.** No class in `stdlib/src` registers a class-method fun. Every `classMethods:` caller found in `stdlib/test` and `tests/repl-protocol` names a class that was itself made by a builder, except the case above. EUnit tests install one over a compiled selector on purpose (`beamtalk_class_builder_tests`, `beamtalk_class_dispatch_tests`).
+- **What was not surveyed.** The package repositories were not read. That does not change the result, which rests on what a user can do.
+
+The install-time warning (maintainer decision 12) stays, but its text and the language reference described R2: they said that compiled self-sends keep running the compiled method. Under R1 they run the fun, and both now say so. The paragraphs above on R2's divergence describe the option that was not taken.
+
 ### 6. Hot code loading: every case stays correct
 
 Hot loading a module (a dev reload, a `beamtalk` workspace edit, a relup in a release) must stay correct with no restart. Each case, for the two kinds of compiled send this ADR touches:
@@ -322,7 +337,7 @@ Each implementation issue reports, on its PR, the same numbers before and after:
 
 ### Maintainer decisions (2026-12-21)
 
-1. **Runtime-fun shadowing (Decision 5):** land R1 now. Take R2 only if a survey finds no package relying on a `ClassBuilder` fun that shadows a compiled class selector.
+1. **Runtime-fun shadowing (Decision 5):** land R1 now. Take R2 only if a survey finds no package relying on a `ClassBuilder` fun that shadows a compiled class selector. (Outcome: R1 stays, BT-6616.)
 2. **The lint (Decision 3a):** on by default in `beamtalk lint` at lint severity, never in `beamtalk build`.
 3. **The selector guess ([Alternatives](#guess-the-class-from-the-selector)):** deferred until a static count (the dynamic-site report extended to untyped sends whose selector has one implementor in scope, on the ports and Buccaneer) shows how often it would hit.
 4. **The dynamic path's generation read** (about 41 of 86 ns of every untyped Value send): filed as its own runtime issue, ahead of the selector-guess count.
@@ -436,7 +451,7 @@ In order of value for risk:
 4. **The `untyped-element-send` lint** (M; new bare-generic provenance in `beamtalk-core`'s type checker, a `beamtalk-lint` pass that reads it, the shared pipeline, the surface-parity row, and the Migration Path sweep in the same PR).
 5. **The class-side rule in the registry model** (M): extend the existing registry model (`beamtalk_class_registry_model_tests.erl`, BT-6425) with class-fun install, class-side `removeSelector:`, reload and a class-side send reader, and add Decision 7's property.
 6. **The install-time warning** (S; maintainer decision 12): installing a runtime class-method fun over a selector the class's current compiled module exports logs a warning and still installs the fun. Tested with an EUnit case that captures the log event (a `ClassBuilder` registration over a compiled class selector warns once and the fun is installed; one over a selector the module does not export does not warn), plus the `beamtalk-language-features.md` note. Independent of R2: it is useful under R1 too.
-7. **R2, gated on its survey:** survey of `ClassBuilder` class methods over compiled classes, read-free self-sends, and the R2 property (M). No structured error: R2 adds no restriction (maintainer decision 8).
+7. **R2, gated on its survey** (closed: the survey kept R1, see [Decision 5](#survey-result-r1-stays-2026-12-24-bt-6616)): survey of `ClassBuilder` class methods over compiled classes, read-free self-sends, and the R2 property (M). No structured error: R2 adds no restriction (maintainer decision 8).
 
 Separate issues, not part of this ADR's decision:
 

@@ -19,11 +19,11 @@
 %% ?SUBCLASS_INDEX, so it must be cleared/restored in lockstep with ?TABLE —
 %% otherwise edges from one test's classes (e.g. 'Object' -> 'Actor') leak
 %% into the next test's match_subclasses/1 assertions via the index table,
-%% which ets:delete_all_objects(?TABLE) alone does not touch.
+%% which dropping the rows alone does not touch.
 with_clean_table(Fun) ->
     beamtalk_class_metadata:new(),
     Saved = beamtalk_test_class_row:snapshot_tables(),
-    ets:delete_all_objects(?TABLE),
+    beamtalk_test_class_row:drop_rows(),
     ets:delete_all_objects(?SUBCLASS_INDEX),
     try
         Fun()
@@ -36,7 +36,7 @@ with_clean_table(Fun) ->
 with_clean_tables(Fun) ->
     beamtalk_class_metadata:new(),
     Saved = beamtalk_test_class_row:snapshot_tables(),
-    ets:delete_all_objects(?TABLE),
+    beamtalk_test_class_row:drop_rows(),
     ets:delete_all_objects(?FUN_TABLE),
     ets:delete_all_objects(?SUBCLASS_INDEX),
     try
@@ -204,7 +204,7 @@ match_subclasses_test() ->
 %% changed superclass), and removal.
 %%====================================================================
 
-%% insert/5 (row creation, the class gen_server's init/1 path) publishes a
+%% insert/5 (row creation) publishes a
 %% reverse edge immediately.
 match_subclasses_reflects_insert_test() ->
     with_clean_table(fun() ->
@@ -225,7 +225,7 @@ match_subclasses_many_under_hot_superclass_test() ->
         ?assertEqual(
             lists:sort(Names), lists:sort(beamtalk_class_metadata:match_subclasses('Hot'))
         ),
-        ?assertEqual(500, ets:select_count(?SUBCLASS_INDEX, [{{{'Hot', '_'}, '_'}, [], [true]}])),
+        ?assertEqual(500, ets:select_count(?SUBCLASS_INDEX, [{{{'Hot', '_'}}, [], [true]}])),
         ?assertEqual(['HotSibling'], beamtalk_class_metadata:match_subclasses('Hotter')),
         ok = beamtalk_test_class_row:insert('HotSub1', m, [], 'Hotter', undefined),
         ?assertEqual(
@@ -542,12 +542,12 @@ publish_update_when_row_absent_test() ->
 %% Removing a class whose funs table is gone (torn down mid-removal) still
 %% removes the row. Exercises the ets:info(?FUN_TABLE) =:= undefined branch of
 %% the teardown's fun drop.
-delete_if_owner_when_fun_table_absent_test() ->
+delete_when_fun_table_absent_test() ->
     with_clean_tables(fun() ->
         ok = beamtalk_test_class_row:insert('NoFunTable', m, [], 'Object', undefined),
         %% White-box: drops the class-method-fun table after setup to reach the table-absent branch.
         ets:delete(?FUN_TABLE),
-        ?assert(beamtalk_class_metadata:delete_if_owner('NoFunTable', self())),
+        ?assert(beamtalk_class_metadata:delete('NoFunTable')),
         ?assertEqual(not_found, beamtalk_class_metadata:snapshot('NoFunTable'))
     end).
 
@@ -566,7 +566,7 @@ publish_maintains_backing_module_index_test() ->
         ok = beamtalk_class_metadata:publish('Bt6238', reload, Facts#{backing_module => none}),
         ?assertEqual([], beamtalk_class_metadata:classes_backing_module(bm_new)),
         ok = beamtalk_class_metadata:publish('Bt6238', reload, Facts#{backing_module => bm_new}),
-        ?assert(beamtalk_class_metadata:delete_if_owner('Bt6238', self())),
+        ?assert(beamtalk_class_metadata:delete('Bt6238')),
         ?assertEqual([], beamtalk_class_metadata:classes_backing_module(bm_new))
     end).
 
@@ -646,6 +646,7 @@ with_no_main_table(Fun) ->
     Saved = beamtalk_test_class_row:snapshot_tables(),
     %% White-box: drops the metadata table to reach the table-absent branches.
     ets:delete(?TABLE),
+    beamtalk_class_metadata:sync_exists_flags(),
     ets:delete_all_objects(?SUBCLASS_INDEX),
     try
         Fun()
@@ -693,7 +694,7 @@ lookup_methods_when_table_absent_test() ->
 lookup_class_method_fun_when_fun_table_absent_test() ->
     beamtalk_class_metadata:new(),
     Saved = beamtalk_test_class_row:snapshot_tables(),
-    ets:delete_all_objects(?TABLE),
+    beamtalk_test_class_row:drop_rows(),
     ets:delete_all_objects(?FUN_TABLE),
     try
         %% Set up a class with the gate flag enabled while both tables exist.
@@ -894,7 +895,7 @@ read_meta_autoload_unavailable_test() ->
 %% BT-4831: class load must not scan the whole funs table
 %%====================================================================
 
-%% `insert/5`'s dead-owner cleanup matches `{Class, '_'}`; on a `set` that is a
+%% `publish/3` drops a class's stale funs with a `{Class, '_'}` match; on a `set` that is a
 %% full-table scan, on an `ordered_set` the bound class prefix limits the walk
 %% to that class's key range. The table type is the invariant that keeps class
 %% load proportional to the class, so pin it.
@@ -902,23 +903,18 @@ funs_table_is_ordered_set_test() ->
     beamtalk_class_metadata:new(),
     ?assertEqual(ordered_set, ets:info(?FUN_TABLE, type)).
 
-%% Funs left by an earlier (dead) owner go on insert/5; the new owner's funs
-%% and every other class's funs (including a class whose name merely shares a
-%% prefix) are untouched.
-insert_drops_only_dead_owner_funs_of_that_class_test() ->
+%% Funs that a definition does not name go; every other class's funs (including a class
+%% whose name merely shares a prefix) are untouched.
+insert_drops_only_the_funs_of_that_class_test() ->
     with_clean_tables(fun() ->
         Info = #{block => fun() -> ok end, arity => 0},
-        Dead = spawn(fun() ->
-            ok = beamtalk_class_metadata:put_class_method_fun('Bt4831', old, Info),
-            ok = beamtalk_class_metadata:put_class_method_fun('Bt4831Sub', keep, Info),
-            ok = beamtalk_class_metadata:put_class_method_fun('Bt4831', old2, Info)
-        end),
-        Ref = monitor(process, Dead),
-        ?awaitMessage({'DOWN', Ref, process, Dead, _}),
+        ok = beamtalk_class_metadata:put_class_method_fun('Bt4831', old, Info),
+        ok = beamtalk_class_metadata:put_class_method_fun('Bt4831Sub', keep, Info),
+        ok = beamtalk_class_metadata:put_class_method_fun('Bt4831', old2, Info),
         ok = beamtalk_class_metadata:put_class_method_fun('Other', keep, Info),
         ok = beamtalk_test_class_row:insert('Bt4831', mod, [], 'Object', false),
         ok = beamtalk_class_metadata:put_class_method_fun('Bt4831', fresh, Info),
-        Keys = lists:sort([K || {K, _, _} <- ets:tab2list(?FUN_TABLE)]),
+        Keys = lists:sort([K || {K, _} <- ets:tab2list(?FUN_TABLE)]),
         ?assertEqual(
             [{'Bt4831', fresh}, {'Bt4831Sub', keep}, {'Other', keep}],
             Keys
@@ -983,7 +979,6 @@ publish_create_writes_every_field_test() ->
         ?assertEqual(#{cm_1 => 1}, beamtalk_class_metadata:lookup_constant_class_methods('Bt5908')),
         ?assertEqual([new], beamtalk_class_metadata:lookup_direct_constructors('Bt5908')),
         ?assertEqual(#{iv_1 => 1}, beamtalk_class_metadata:lookup_field_defaults('Bt5908')),
-        ?assertEqual({ok, self()}, beamtalk_class_metadata:lookup_owner('Bt5908')),
         ?assertMatch(
             {ok, #{source := <<"s">>}},
             beamtalk_class_metadata:lookup_method_record('Bt5908', instance, im_1)
@@ -991,19 +986,10 @@ publish_create_writes_every_field_test() ->
         ?assertEqual(['Bt5908'], beamtalk_class_metadata:match_subclasses(super_1))
     end).
 
-publish_reload_replaces_every_field_and_keeps_the_owner_test() ->
+publish_reload_replaces_every_field_test() ->
     with_clean_tables(fun() ->
-        Parent = self(),
-        Owner = spawn_link(fun() ->
-            ok = beamtalk_class_metadata:publish('Bt5908', create, publish_facts(1)),
-            Parent ! created,
-            receive
-                stop -> ok
-            end
-        end),
-        ?awaitMessage(created),
+        ok = beamtalk_class_metadata:publish('Bt5908', create, publish_facts(1)),
         ok = beamtalk_class_metadata:publish('Bt5908', reload, publish_facts(2)),
-        ?assertEqual({ok, Owner}, beamtalk_class_metadata:lookup_owner('Bt5908')),
         ?assertEqual({ok, mod_2, [cm_2]}, beamtalk_class_metadata:lookup_methods('Bt5908')),
         ?assertEqual({ok, [im_2]}, beamtalk_class_metadata:lookup_instance_methods('Bt5908')),
         ?assertEqual({ok, <<"doc 2">>}, beamtalk_class_metadata:lookup_class_doc('Bt5908')),
@@ -1012,8 +998,7 @@ publish_reload_replaces_every_field_and_keeps_the_owner_test() ->
         ?assertEqual(['Bt5908'], beamtalk_class_metadata:match_subclasses(super_2)),
         ?assertEqual(
             not_found, beamtalk_class_metadata:lookup_method_record('Bt5908', instance, im_1)
-        ),
-        Owner ! stop
+        )
     end).
 
 publish_gate_follows_the_runtime_funs_test() ->
@@ -1038,8 +1023,8 @@ publish_reload_is_atomic_for_concurrent_readers_test_() ->
         with_clean_tables(fun() ->
             Name = 'Bt5908Atomic',
             Parent = self(),
-            %% The writer owns the row, as the class process does; the two
-            %% whole rows are snapshotted from it, owner included.
+            %% The two
+            %% whole rows are snapshotted from it.
             Writer = spawn_link(fun() ->
                 Snapshot = fun(Tag) ->
                     Mode =
@@ -1122,3 +1107,68 @@ reader_loop(Name, Allowed, N) ->
         true -> reader_loop(Name, Allowed, N - 1);
         false -> exit({torn_row, Row})
     end.
+
+%%====================================================================
+%% The flag `is_published/1` reads first (`beamtalk_class_exists_flag`, BT-7069)
+%%====================================================================
+
+published_flag_follows_the_row_test() ->
+    Name = beamtalk_test_unique:atom("BT7069Flag"),
+    ?assertNot(beamtalk_class_metadata:is_published(Name)),
+    lists:foreach(
+        fun(_) ->
+            ok = beamtalk_class_metadata:publish(Name, create, publish_facts(1)),
+            ?assert(beamtalk_class_exists_flag:is_set(Name)),
+            ?assert(beamtalk_class_metadata:is_published(Name)),
+            true = beamtalk_class_metadata:delete(Name),
+            ?assertNot(beamtalk_class_exists_flag:is_set(Name)),
+            ?assertNot(beamtalk_class_metadata:is_published(Name))
+        end,
+        [first, defined_again]
+    ).
+
+%% What a writer killed between the row and its flag leaves: the class exists.
+row_without_its_flag_is_published_test() ->
+    Name = beamtalk_test_unique:atom("BT7069Row"),
+    ok = beamtalk_class_metadata:publish(Name, create, publish_facts(1)),
+    ok = beamtalk_class_exists_flag:clear(Name),
+    ?assert(beamtalk_class_metadata:is_published(Name)),
+    ok = beamtalk_class_metadata:sync_exists_flags(),
+    ?assert(beamtalk_class_exists_flag:is_set(Name)),
+    true = beamtalk_class_metadata:delete(Name).
+
+%% The order of the two writes: a set flag implies a row at each point.
+flag_is_set_after_the_row_and_cleared_before_it_test() ->
+    Name = beamtalk_test_unique:atom("BT7069Order"),
+    Self = self(),
+    Seen = fun(Write, N) -> N =:= Name andalso (Self ! {Write, has_row(Name)}) end,
+    ok = meck:new(beamtalk_class_exists_flag, [passthrough]),
+    ok = meck:expect(beamtalk_class_exists_flag, set, fun(N) ->
+        Seen(set, N),
+        meck:passthrough([N])
+    end),
+    ok = meck:expect(beamtalk_class_exists_flag, clear, fun(N) ->
+        ok = meck:passthrough([N]),
+        Seen(cleared, N),
+        ok
+    end),
+    try
+        ok = beamtalk_class_metadata:publish(Name, create, publish_facts(1)),
+        ?awaitMessage({set, true}),
+        true = beamtalk_class_metadata:delete(Name),
+        ?awaitMessage({cleared, true}),
+        ?assertNot(beamtalk_class_metadata:is_published(Name))
+    after
+        meck:unload(beamtalk_class_exists_flag)
+    end.
+
+has_row(Name) -> beamtalk_class_metadata:lookup_module(Name) =/= not_found.
+
+%% A table that is created again has no rows, so no flag of the earlier one may stay.
+new_table_keeps_no_flag_test() ->
+    Name = beamtalk_test_unique:atom("BT7069Gone"),
+    with_no_main_table(fun() ->
+        ok = beamtalk_class_exists_flag:set(Name),
+        ok = beamtalk_class_metadata:new(),
+        ?assertNot(beamtalk_class_exists_flag:is_set(Name))
+    end).

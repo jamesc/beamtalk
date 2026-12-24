@@ -1238,6 +1238,8 @@ fn substitute_provision(
         expect: method.expect.clone(),
         comments: method.comments.clone(),
         doc_comment: method.doc_comment.clone(),
+        header_comments: method.header_comments.clone(),
+        end_comments: method.end_comments.clone(),
         // Body spans are unchanged, so the `|>` record still matches.
         pipeline_sends: method.pipeline_sends.clone(),
         literal_comments: method.literal_comments.clone(),

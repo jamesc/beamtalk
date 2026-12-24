@@ -10,14 +10,14 @@ branches that need a live compiler + a registered class to exercise — the
 
   - `load/1` / `handle_load/1`: the SUCCESS path (a real `.bt` file compiled
     and registered, its source recorded via `workspace_meta:set_class_source/2`,
-    `loaded_class_objects/1` resolving the live class pid), the semantic
+    `loaded_class_objects/1` resolving the class), the semantic
     compile-error path (`ensure_structured_error/1`), and the native `.erl`
     compilation-failure path (`maybe_recompile_native_deps/2` finding a
     referenced-but-broken native module before the `.bt` file is even
     compiled). Only the type-error and file-not-found arms had EUnit coverage
     before this module — see `beamtalk_workspace_interface_primitives_tests.erl`.
   - `moveClass/2`: the success path (dispatch routing, source-path update,
-    same class pid/name preserved) — previously untested at any layer
+    same class name preserved) — previously untested at any layer
     (`dispatch('moveClass:to:', ...)`, line 148, had zero EUnit coverage).
   - `newClass/2`: the success path (a brand-new class installed and returned)
     complementing the existing arg-type-error coverage.
@@ -143,7 +143,7 @@ load_success_returns_class_object(#{tmp := Tmp, unique := U}) ->
         ?_assertNotEqual(
             undefined, beamtalk_workspace_meta:get_class_source(ClassName)
         ),
-        ?_assert(is_pid(beamtalk_runtime_api:whereis_class(ClassAtom)))
+        ?_assert(beamtalk_runtime_api:class_exists(ClassAtom))
     ].
 
 %% BT-6752: the path reaches the OS as its UTF-8 bytes, not as one Latin-1
@@ -245,7 +245,7 @@ move_class_success_updates_source_path(#{tmp := Tmp, unique := U}) ->
         %% moveClass:to: returns the same class object unchanged.
         ?_assertEqual(ClassObj, Result),
         %% The class is still live under the same pid/name.
-        ?_assert(is_pid(beamtalk_runtime_api:whereis_class(ClassAtom))),
+        ?_assert(beamtalk_runtime_api:class_exists(ClassAtom)),
         ?_assertEqual(EntriesBefore + 1, length(EntriesAfter)),
         ?_assert(MoveEntry =/= undefined),
         %% Deferred write (ADR 0082 Phase 2 / ADR 0114 Phase 2): the old file
@@ -348,7 +348,7 @@ new_class_success_installs_and_returns_class(#{tmp := Tmp, unique := U}) ->
     ClassAtom = binary_to_atom(ClassName, utf8),
     [
         ?_assertMatch([{?BT_CLASS_OBJECT_TAG, _}], Result),
-        ?_assert(is_pid(beamtalk_runtime_api:whereis_class(ClassAtom))),
+        ?_assert(beamtalk_runtime_api:class_exists(ClassAtom)),
         %% newClass:at: installs in memory only — the disk write happens later,
         %% at `Workspace flush` (ADR 0082 Phase 2).
         ?_assertEqual(false, filelib:is_regular(binary_to_list(Path)))
@@ -615,7 +615,7 @@ define_project_class(Tmp, ClassNameBin) ->
     {ok, _ClassNames} = beamtalk_repl_loader_reload:reload_class_file(Path),
     ok = beamtalk_workspace_meta:set_class_source(ClassNameBin, binary_to_list(Source)),
     ClassAtom = binary_to_atom(ClassNameBin, utf8),
-    _ = wait_for_class(ClassAtom, 50),
+    ok = wait_for_class(ClassAtom, 50),
     {beamtalk_class_object:new(ClassAtom), Path}.
 
 %% Define a `Supervisor subclass:` with a real `Counter` child so
@@ -633,7 +633,7 @@ define_supervisor_class(Tmp, Unique) ->
         ])
     ),
     {ok, _} = beamtalk_repl_loader_reload:reload_class_file(CounterPath),
-    _ = wait_for_class(list_to_atom(CounterName), 50),
+    ok = wait_for_class(list_to_atom(CounterName), 50),
 
     SupName = "WiSup" ++ Unique,
     SupPath = filename:join(Tmp, SupName ++ ".bt"),
@@ -649,7 +649,7 @@ define_supervisor_class(Tmp, Unique) ->
     ),
     {ok, _} = beamtalk_repl_loader_reload:reload_class_file(SupPath),
     SupAtom = list_to_atom(SupName),
-    _ = wait_for_class(SupAtom, 50),
+    ok = wait_for_class(SupAtom, 50),
     {beamtalk_class_object:new(SupAtom), SupAtom}.
 
 %% Run `Fun/0` with a bare, locally-registered `beamtalk_workspace_sup`
@@ -680,8 +680,7 @@ wait_for_class(ClassAtom, N) ->
         ok = beamtalk_test_wait:class(ClassAtom, N * 20)
     catch
         error:{class_not_registered, _} -> error(class_not_registered)
-    end,
-    beamtalk_runtime_api:whereis_class(ClassAtom).
+    end.
 
 stop_existing(Name) ->
     case whereis(Name) of

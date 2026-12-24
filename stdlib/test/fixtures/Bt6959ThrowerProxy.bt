@@ -1,0 +1,9 @@
+// Copyright 2026 James Casey
+// SPDX-License-Identifier: Apache-2.0
+
+// BT-6959: `Bt6959Thrower` with an override that an unknown message goes to.
+Bt6959Thrower subclass: Bt6959ThrowerProxy
+
+  class doesNotUnderstand: selector args: _arguments => selector
+
+  doesNotUnderstand: selector args: _arguments => selector

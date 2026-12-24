@@ -115,31 +115,12 @@ const ASSIGNED_SRC: &str = "typed Actor subclass: LateAssigned
     r
 ";
 
-/// Source text of `selector`'s dispatch clause (up to the next selector's;
-/// nested `true`/`false` case clauses do not end it).
-fn function_text<'a>(code: &'a str, selector: &str) -> &'a str {
-    let start = code
-        .find(&format!("'{selector}'> when"))
-        .unwrap_or_else(|| panic!("no function for {selector}:\n{code}"));
-    let rest = &code[start..];
-    let mut from = selector.len() + 2;
-    while let Some(i) = rest[from..].find("'> when 'true' ->") {
-        let at = from + i;
-        let head = &rest[..at];
-        if !(head.ends_with("<'true") || head.ends_with("<'false")) {
-            return &rest[..at];
-        }
-        from = at + 1;
-    }
-    rest
-}
-
 /// Only `first` is assigned: its read is bare, `second` stays guarded and is
 /// the sole racing operand, so `first` is neither hoisted nor guarded.
 #[test]
 fn a_partially_assigned_pair_guards_only_the_unassigned_read() {
     let code = codegen_named(ASSIGNED_SRC, "late_assigned");
-    let f = function_text(&code, "onlyFirstAssigned");
+    let f = super::actor_method_fn(&code, "onlyFirstAssigned");
     assert!(f.contains("'maps':'get'('first'"), "{f}");
     assert!(f.contains("'maps':'find'('second'"), "{f}");
     assert!(!f.contains("'maps':'find'('first'"), "{f}");
@@ -157,7 +138,7 @@ fn maybe_assigned_and_unassigned_late_reads_keep_the_temp() {
         "clearedByOtherBinary",
         "clearedByInterpolation",
     ] {
-        let f = function_text(&code, sel);
+        let f = super::actor_method_fn(&code, sel);
         assert!(
             f.contains("_Tmp@") || f.contains("_ListLit@"),
             "{sel} must keep the temp:\n{f}"
@@ -178,10 +159,10 @@ fn unassignable_slots_and_escaped_blocks_keep_the_guard() {
         "clearedByOtherBinary",
         "clearedByInterpolation",
     ] {
-        let f = function_text(&code, sel);
+        let f = super::actor_method_fn(&code, sel);
         assert!(f.contains("'maps':'find'('first'"), "{sel}:\n{f}");
     }
-    let f = function_text(&code, "escapedBlock");
+    let f = super::actor_method_fn(&code, "escapedBlock");
     assert!(!f.contains("'maps':'get'('first'"), "escapedBlock:\n{f}");
 }
 
@@ -190,7 +171,7 @@ fn unassignable_slots_and_escaped_blocks_keep_the_guard() {
 #[test]
 fn atomic_operands_of_a_single_send_stay_stable() {
     let code = codegen_named(ASSIGNED_SRC, "late_assigned");
-    let f = function_text(&code, "operandsReadBeforeTheSend");
+    let f = super::actor_method_fn(&code, "operandsReadBeforeTheSend");
     assert!(!f.contains("'maps':'find'('first'"), "{f}");
 }
 
@@ -199,7 +180,7 @@ fn atomic_operands_of_a_single_send_stay_stable() {
 #[test]
 fn an_assignment_of_any_value_makes_the_slot_present() {
     let code = codegen_named(ASSIGNED_SRC, "late_assigned");
-    let f = function_text(&code, "assignedFromParam:");
+    let f = super::actor_method_fn(&code, "assignedFromParam:");
     assert!(
         !f.contains("'maps':'find'('first'"),
         "assignedFromParam:\n{f}"

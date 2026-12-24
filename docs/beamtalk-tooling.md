@@ -49,7 +49,7 @@ beamtalk generate native MyActor # Generate skeleton gen_server from a native: A
 
 For full details on `beamtalk.toml`, dependencies, lockfiles, qualified names, and collision detection, see the [Package Management](beamtalk-packages.md) guide.
 
-**`beamtalk build --escript`** packs the project, all of its dependencies (path, git, registry and native, transitive ones included) and the Beamtalk runtime into one executable file. The machine that runs it needs Erlang/OTP, not Beamtalk. Files in a package's `priv/` cannot be used from inside it: a native library (`.so`, `.dll`, `.dylib`) fails the build, and any other file is a warning that names the package and the file. A link in `priv/` to a directory outside its package fails the build too. Use `beamtalk release` for a program that needs them. `Subprocess` and `ReactiveSubprocess` start programs through the helper `beamtalk-exec`, which is not in the file: they need Beamtalk on the `PATH` of the machine that runs it, and answer an error `Result` that says so without it. The build warns and names each place that uses them, in the project and in its dependencies. Use `OS run:` in an escript: it needs no helper, but does less. It runs one shell command line and waits for its end (30 seconds, or the `timeout:` given), answers what the command wrote to standard output (UTF-8 text, at most 10 MB), and reports no exit status. It cannot write to the command's input, read its output line by line, or set its environment or directory, and text you do not control must not go into the command line.
+**`beamtalk build --escript`** packs the project, all of its dependencies (path, git, registry and native, transitive ones included) and the Beamtalk runtime into one executable file. The machine that runs it needs Erlang/OTP, not Beamtalk. The modules in it have no debug information or documentation chunks, to keep the file small: stack traces still show line numbers, but a program that reads the abstract code of its own modules does not find it. Files in a package's `priv/` cannot be used from inside it: a native library (`.so`, `.dll`, `.dylib`) fails the build, and any other file is a warning that names the package and the file. A link in `priv/` to a directory outside its package fails the build too. Use `beamtalk release` for a program that needs them. `Subprocess` and `ReactiveSubprocess` start programs through the helper `beamtalk-exec`, which is not in the file: they need Beamtalk on the `PATH` of the machine that runs it, and answer an error `Result` that says so without it. The build warns and names each place that uses them, in the project and in its dependencies. Use `OS run:` in an escript: it needs no helper, but does less. It runs one shell command line and waits for its end (30 seconds, or the `timeout:` given), answers what the command wrote to standard output (UTF-8 text, at most 10 MB), and reports no exit status. It cannot write to the command's input, read its output line by line, or set its environment or directory, and text you do not control must not go into the command line.
 
 ### Project Types
 
@@ -381,7 +381,7 @@ Module:'__beamtalk_meta'() ->
         },
         process_bound_class_selectors => [new, 'new:', startLink, 'startLink:', spawn %% ...],
         threads_actor_state   => true,
-        module_abi            => 6,
+        module_abi            => 7,
         beamtalk_version      => <<"0.9.0-dev+b057876">>,
         otp_release           => <<"28-16.4">>
         %% plus defines_user_class_new0 and defines_user_class_new1 (both false here)
@@ -391,13 +391,13 @@ Module:'__beamtalk_meta'() ->
 This metadata serves multiple purposes:
 - **Incremental builds**: The compiler server caches `__beamtalk_meta/0` output for all loaded classes, injecting it into each compilation request so the type checker can validate cross-class method calls on user-defined classes (see [ADR 0050](ADR/0050-incremental-compiler-class-hierarchy.md)).
 - **Crash recovery**: When the compiler port restarts, the server scans all loaded BEAM modules and repopulates its class cache from `__beamtalk_meta/0` — no persistent state files needed.
-- **Tooling**: Debuggers, documentation generators, and the reflection API (`Beamtalk allClasses`, `Beamtalk help:`) can query class structure without going through a class process.
+- **Tooling**: Debuggers, documentation generators, and the reflection API (`Beamtalk allClasses`, `Beamtalk help:`) can query class structure without sending a message.
 
 ### Hot-Patching
 
-When a `.bt` file is reloaded (via `Workspace load:`, `Counter reload`, `:sync`, or a VS Code file save), the compiler produces new BEAM bytecode and the runtime hot-loads it using standard OTP code loading (`code:load_binary/3`). The class gen_server process updates its live state to reflect the new methods — hot-patched methods take effect on the next message send without restarting the actor.
+When a `.bt` file is reloaded (via `Workspace load:`, `Counter reload`, `:sync`, or a VS Code file save), the compiler produces new BEAM bytecode and the runtime hot-loads it using standard OTP code loading (`code:load_binary/3`). The runtime replaces the class's row (its published facts) in one write — hot-patched methods take effect on the next message send without restarting the actor.
 
-The compiler server is also notified of the change so its class cache stays current. Since `__beamtalk_meta/0` is a compiled function baked into the module, it reflects the original compilation — not hot-patches. The gen_server's `class_state` record is the authoritative live view; the compiler server receives updates synthesised from `class_state`, not from the stale `__beamtalk_meta/0`.
+The compiler server is also notified of the change so its class cache stays current. Since `__beamtalk_meta/0` is a compiled function baked into the module, it reflects the original compilation — not hot-patches. The class's row is the authoritative live view; the compiler server receives updates synthesised from it, not from the stale `__beamtalk_meta/0`.
 
 ### Embedded Compiler Architecture
 
@@ -498,7 +498,9 @@ epmd (the Erlang port mapper) keeps running after `stop`, as it always does. On 
 `beamtalk release --upgrade-from <prev-release-dir-or-tarball>` compares the new release's `shapes.json` and `beamtalk-provenance.json` against a previous release and prints a compatibility report:
 
 - **Error** (non-zero exit): a `shapeVersion:` bump without a corresponding `migrateFromVN:` method
-- **Warning**: field changes without a version bump, or removed classes
+- **Warning**: field changes without a version bump, removed classes, or a changed `module_abi`
+
+An upgrade is a restart: stop the running release and start the new one. With a changed `module_abi` there is no other way, because a running node refuses a module of another ABI. The refusal changes nothing: the class keeps its code, and its actors keep running.
 
 Use this as a CI deploy gate to catch missing migration methods before production.
 

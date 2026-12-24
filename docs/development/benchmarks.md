@@ -55,9 +55,10 @@ arm (walk every loaded class, fetch each method's source, call
 (BT-6396); the "before" figures recorded below were measured while it existed.
 
 It also isolates the **loaded-class-set** computation the miss-policy partition
-depends on (BT-2384): the old `beamtalk_class_registry:live_class_entries/0`
-registry walk (one `gen_server:call` per loaded class) vs the new
-`loaded_class_entries/0` single ETS scan.
+depends on (BT-2384): `beamtalk_class_registry:all_class_names/0`, a single ETS
+scan. The figures below compare its predecessor `loaded_class_entries/0` with the
+registry walk before it (`live_class_entries/0`, one `gen_server:call` per loaded
+class); classes have had no process since ADR 0167.
 
 ### Workspace
 
@@ -1000,7 +1001,7 @@ profile supports, all taken:
 Not taken, with the reason:
 
 - *Merging the flag reads into one key.* The `extension` flag is written under a per-tag lock by arbitrary
-  processes and the `runtime_fun` flag by the class process; one combined key needs a common writer lock
+  processes and the `runtime_fun` flag by the single class writer (then the class process); one combined key needs a common writer lock
   (the `beamtalk_class_shadow_flags` moduledoc explains why they are separate). Readiness (BT-3676) is pinned
   by `beamtalk_class_shadow_flags_tests`. Floor with three reads: ~55 ns, about a quarter of what is left.
 - *Skipping the token or the pre-call read for a callee known not to write or read class variables.* In the

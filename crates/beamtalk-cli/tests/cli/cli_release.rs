@@ -455,7 +455,7 @@ fn release_builds_staged_tree_and_boot_artifacts() {
     let sys_config_noext = sys_config.with_extension("");
     let boot_eval = "timer:sleep(200), \
          Ok1 = is_pid(erlang:whereis(beamtalk_workspace_sup)), \
-         Ok2 = is_pid(beamtalk_class_registry:whereis_class('FixtureSup')), \
+         Ok2 = beamtalk_class_registry:class_exists('FixtureSup'), \
          Ok3 = erlang:whereis(beamtalk_idle_monitor) =:= undefined, \
          case Ok1 andalso Ok2 andalso Ok3 of \
              true -> halt(0); \

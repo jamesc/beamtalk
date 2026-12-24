@@ -68,10 +68,10 @@ the rename returns ok.
 unique per write, `<file>.bt-staging.<unique>.tmp` (`beamtalk_workspace_file:temp_path/1`,
 BT-4683), and for a file of the workspace's project it lives in the project's
 `_build/flush-staging/`, not next to the file, so the source tree never holds
-one (BT-5648, `beamtalk_workspace_staging`). Flush runs in its caller's process, so two flushes (an autoflush and
-a manual `Workspace flush`, say) can stage the same file at once; a shared
-fixed name would let one rename the other's half-written body into place. A
-crash between Phase A and Phase B can therefore leave a stray
+one (BT-5648, `beamtalk_workspace_staging`). A flush is one edit of the workspace's single
+writer (ADR 0157), so two flushes of a workspace never stage a file at once; with a unique
+name, nothing left by a flush that was killed, or staged by another workspace, is renamed
+into place. A crash between Phase A and Phase B can therefore leave a stray
 `<file>.bt-staging.<unique>.tmp` behind instead of one that the next attempt overwrites.
 It is never read back. While the workspace runs, every staging file is
 recorded by `beamtalk_workspace_staging` until it is renamed or deleted, and
@@ -92,7 +92,10 @@ Two-phase per flush operation (ADR 0082, *Multi-file atomicity*):
     abort: clean up every `<file>.tmp` written so far, leave the live log
     untouched, and return `{ok, Summary}` with the per-file failures reported
     in the `conflicts` field of the summary (so the REPL can render them
-    without an exception). Hard runtime errors (e.g. I/O write failure on
+    without an exception). One kind of failure doesn't stop the others: an edit
+    whose file can't be read (`source_file_unreadable`) is reported, and the other
+    files are written, unless the flush also removes a class or renames something
+    in that file. Hard runtime errors (e.g. I/O write failure on
     `<file>.tmp`) still come back as `{error, #beamtalk_error{}}`. **No rename
     happened.**
   - **Phase B**: rename each `<file>.tmp` → `<file>` in sequence. POSIX

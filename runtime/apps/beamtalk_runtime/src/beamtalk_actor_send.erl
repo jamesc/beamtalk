@@ -120,7 +120,7 @@ local_lifecycle(_ActorPid, delegate, []) ->
 local_lifecycle(ActorPid, pid, []) ->
     {value, ActorPid};
 local_lifecycle(ActorPid, monitor, []) ->
-    {value, erlang:monitor(process, ActorPid)};
+    {value, beamtalk_pid:monitor_established(ActorPid)};
 local_lifecycle(ActorPid, 'onExit:', [Block]) ->
     case start_exit_watcher(ActorPid, Block) of
         ok ->
@@ -136,7 +136,7 @@ local_lifecycle(ActorPid, 'onExit:', [Block]) ->
     end.
 
 %% Spawn a watcher that monitors ActorPid and runs Block(Reason) on exit.
-%% Waits (max 5 s) for the watcher's monitor to be installed before returning,
+%% Waits (max 5 s) for the watcher's monitor to be established before returning,
 %% correlated by a unique token so stale/parallel watchers cannot confuse it.
 -spec start_exit_watcher(pid(), fun((term()) -> term())) -> ok | timeout.
 
@@ -145,7 +145,7 @@ start_exit_watcher(ActorPid, Block) ->
     Token = make_ref(),
     WatcherPid = spawn(fun() ->
         logger:set_process_metadata(#{domain => [beamtalk, runtime]}),
-        Ref = erlang:monitor(process, ActorPid),
+        Ref = beamtalk_pid:monitor_established(ActorPid),
         Caller ! {onExit_ready, Token},
         receive
             {'DOWN', Ref, process, ActorPid, Reason} ->

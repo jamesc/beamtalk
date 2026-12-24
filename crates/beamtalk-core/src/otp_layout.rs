@@ -18,13 +18,18 @@
 //! The erl root is located from the first `erl` (or `erl.exe`) on `PATH`:
 //! a launcher script's `ROOTDIR=` line (upstream/Debian installs), else the
 //! parent of the binary's `bin/` directory (Windows `erl.exe`, symlinked
-//! installs). Every step is validated, and anything unexpected — a version
-//! manager shim (mise/asdf), several `releases/*` or `erts-*` directories, a
-//! missing app — returns `None` so the caller falls back to the `erl` probe.
+//! installs). An `erl` that is a version manager's shim (mise, asdf) names no
+//! root: the manager is asked which `erl` the shim would run here
+//! ([`erl_behind_shim`], as for starting a node).
+//! Every step is validated, and anything unexpected — several `releases/*` or
+//! `erts-*` directories, a missing app, a manager that fails — returns `None` so
+//! the caller falls back to the `erl` probe.
 
 use std::collections::HashSet;
 use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
+
+use beamtalk_process::erl::{erl_behind_shim, small_script};
 
 /// Apps whose ebins feed spec extraction. `erts` is included so `erlang.beam`
 /// (BIFs like `whereis/1`) is covered — its specs are on disk even though
@@ -50,15 +55,16 @@ pub(crate) fn locate_erl_root() -> Option<PathBuf> {
 }
 
 /// Locate the erl root of the first `erl` / `erl.exe` in `path_var`, or `None`
-/// when it cannot be determined with confidence (e.g. a version-manager shim).
+/// when it cannot be determined with confidence.
 pub(crate) fn locate_erl_root_in(path_var: Option<&OsStr>) -> Option<PathBuf> {
-    let erl = std::env::split_paths(path_var?).find_map(|dir| {
+    let path_var = path_var?;
+    let erl = std::env::split_paths(path_var).find_map(|dir| {
         ["erl", "erl.exe"]
             .iter()
             .map(|name| dir.join(name))
             .find(|p| p.is_file())
     })?;
-    root_from_erl_executable(&erl)
+    root_from_erl_executable(&erl).or_else(|| root_from_erl_executable(&erl_behind_shim(path_var)?))
 }
 
 fn root_from_erl_executable(erl: &Path) -> Option<PathBuf> {
@@ -69,20 +75,15 @@ fn root_from_erl_executable(erl: &Path) -> Option<PathBuf> {
         return Some(root);
     }
     // A real binary (Windows `erl.exe`) or a symlink into `<root>/bin`. A
-    // shim symlinks to the version manager itself, whose parent is not a root,
-    // so validation rejects it.
+    // mise shim links to mise itself, whose parent is not a root, so
+    // validation rejects it.
     let real = std::fs::canonicalize(erl).ok()?;
     let root = real.parent()?.parent()?.to_path_buf();
     is_valid_root(&root).then_some(root)
 }
 
 fn rootdir_from_script(erl: &Path) -> Option<PathBuf> {
-    // A launcher script is small; never slurp a native binary.
-    if std::fs::metadata(erl).ok()?.len() > 64 * 1024 {
-        return None;
-    }
-    let text = std::fs::read_to_string(erl).ok()?;
-    parse_rootdir(&text)
+    parse_rootdir(&small_script(erl)?)
 }
 
 /// The value of the first `ROOTDIR=` assignment in a launcher script.
@@ -337,6 +338,73 @@ mod tests {
         )
         .unwrap();
         assert_eq!(locate_erl_root_in(Some(shims.as_os_str())), None);
+    }
+
+    /// Behind a shim the root is that of the `erl` the version manager names, if it
+    /// is one.
+    #[cfg(unix)]
+    #[test]
+    fn locate_asks_the_version_manager_of_a_shim() {
+        use std::os::unix::fs::PermissionsExt as _;
+        let locate = |is_otp: bool| {
+            let tmp = tempfile::tempdir().unwrap();
+            let executable = |name: &str, body: &str| {
+                let path = tmp.path().join(name);
+                std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+                std::fs::write(&path, format!("#!/bin/sh\n{body}\n")).unwrap();
+                std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+                path
+            };
+            let root = tmp.path().join("otp");
+            if is_otp {
+                make_root(&root, "28", "16.4", STD_APPS).unwrap();
+            }
+            let erl = executable("otp/bin/erl", &format!("ROOTDIR=\"{}\"", root.display()));
+            let manager = executable("mise", &format!("echo '{}'", erl.display()));
+            let shims = tmp.path().join("shims");
+            std::fs::create_dir_all(&shims).unwrap();
+            std::os::unix::fs::symlink(manager, shims.join("erl")).unwrap();
+            (locate_erl_root_in(Some(shims.as_os_str())), root)
+        };
+        let (located, root) = locate(true);
+        assert_eq!(located, Some(root));
+        assert_eq!(
+            locate(false).0,
+            None,
+            "an `erl` that belongs to no OTP tree"
+        );
+    }
+
+    /// An `erl` that is no shim runs its own OTP, whatever a manager on `PATH` has.
+    #[cfg(unix)]
+    #[test]
+    fn locate_asks_no_manager_about_an_erl_that_is_no_shim() {
+        use std::os::unix::fs::PermissionsExt as _;
+        let tmp = tempfile::tempdir().unwrap();
+        let executable = |name: &str, body: &str| {
+            let path = tmp.path().join(name);
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(&path, format!("#!/bin/sh\n{body}\n")).unwrap();
+            std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+            path
+        };
+        let other_root = tmp.path().join("managed");
+        make_root(&other_root, "28", "16.4", STD_APPS).unwrap();
+        let managed_erl = executable(
+            "managed/bin/erl",
+            &format!("ROOTDIR=\"{}\"", other_root.display()),
+        );
+        let manager = executable("manager/mise", &format!("echo '{}'", managed_erl.display()));
+
+        // Upgraded in place, so its layout does not tell which version runs.
+        let own = tmp.path().join("own");
+        make_root(&own, "27", "15.0", STD_APPS).unwrap();
+        std::fs::create_dir_all(own.join("erts-15.1")).unwrap();
+        let own_erl = executable("own/bin/erl", &format!("ROOTDIR=\"{}\"", own.display()));
+
+        let path =
+            std::env::join_paths([own_erl.parent().unwrap(), manager.parent().unwrap()]).unwrap();
+        assert_eq!(locate_erl_root_in(Some(&path)), None);
     }
 
     #[test]

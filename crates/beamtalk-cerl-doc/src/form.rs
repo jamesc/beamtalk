@@ -135,6 +135,16 @@ pub fn call_atoms<'a>(
     ]
 }
 
+/// `apply 'f'/N(args…)`: a call of a function of the same module; `function` is
+/// its [`leaf::fname`].
+#[must_use]
+pub fn apply<'a>(
+    function: Document<'a>,
+    args: impl IntoIterator<Item = Document<'a>>,
+) -> Document<'a> {
+    docvec!["apply ", function, "(", comma_separated(args), ")"]
+}
+
 /// `primop 'name'(arg, …)`.
 #[must_use]
 pub fn primop<'a>(
@@ -420,7 +430,11 @@ mod tests {
     }
 
     #[test]
-    fn call_and_primop_are_single_line() {
+    fn calls_and_primops_are_single_line() {
+        assert_eq!(
+            apply(leaf::fname("$f", 2), [v("A"), v("B")]).to_pretty_string(),
+            "apply '$f'/2(A, B)"
+        );
         assert_eq!(
             call("m", "f", [v("A"), v("B")]).to_pretty_string(),
             "call 'm':'f'(A, B)"

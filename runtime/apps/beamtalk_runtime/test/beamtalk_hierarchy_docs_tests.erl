@@ -20,7 +20,7 @@ Covers all four public functions:
   superclass inheritance chain, and the `max_depth_exceeded` cycle path.
 
 The `metaclass_method_doc/1` tests run without any runtime process.
-The hierarchy-walking tests start minimal class processes via
+The hierarchy-walking tests start minimal classes via
 `beamtalk_object_class:start/2` in the EUnit fixture setup and stop them
 in teardown.
 """.
@@ -56,7 +56,7 @@ metaclass_method_doc_empty_binary_test() ->
     ?assertEqual(not_found, beamtalk_hierarchy_docs:metaclass_method_doc(<<"">>)).
 
 %%% ============================================================================
-%%% Hierarchy-walking tests — require a running class gen_server
+%%% Hierarchy-walking tests — require a registered class
 %%% ============================================================================
 
 %% Class names unique to this test module to avoid pg/registry collisions.
@@ -195,7 +195,7 @@ setup() ->
     {ClassA, ClassB, ClassC, ClassD, ClassE, ClassF, ClassG, ClassH, ClassX, ClassY}.
 
 teardown({ClassA, ClassB, ClassC, ClassD, ClassE, ClassF, ClassG, ClassH, ClassX, ClassY}) ->
-    lists:foreach(fun beamtalk_test_class:stop_graceful/1, [
+    lists:foreach(fun beamtalk_test_class:stop/1, [
         ClassA, ClassB, ClassC, ClassD, ClassE, ClassF, ClassG, ClassH, ClassX, ClassY
     ]).
 

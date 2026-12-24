@@ -385,10 +385,13 @@ enum Command {
         flags: commands::TestCommandFlags,
     },
 
-    /// Run doctests extracted from Markdown files (` ```beamtalk ` blocks with `// =>` assertions)
+    /// Run the examples of Markdown pages, or with `--doc-comments` of `///` comments
+    /// (` ```beamtalk ` blocks with `// =>` assertions)
     #[command(hide = true)]
     TestDocs {
-        /// Files or directories containing .md files
+        /// Markdown files or directories of them; with `--doc-comments`, `.bt`
+        /// files or directories, walked recursively, whose package is built
+        /// and loaded
         #[arg(default_value = ".")]
         paths: Vec<String>,
 

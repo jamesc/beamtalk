@@ -329,6 +329,10 @@ For ADR 0046 (VSCode sidebar): no migration — it consumes `workspace/applyEdit
 - Documentation: `docs/beamtalk-language-features.md`, `docs/development/surface-parity.md`
 - LSP spec: `workspace/applyEdit` with `CreateFile`/`DeleteFile` operations, <https://microsoft.github.io/language-server-protocol/specifications/lsp/3.17/specification/#workspace_applyEdit>
 
+## Amendment: protocols (BT-7011)
+
+Protocols and type aliases are edited in their source file for now. `removeFromSystem` on a protocol removes it from the running system, but records no `remove-class` entry, retires the protocol's unflushed edits, and answers a warning that names the file. A flush therefore never deletes a protocol's file. The next sync loads the file again, although it did not change, and says so.
+
 ## Implementation Tracking
 
 **Epic:** BT-3205

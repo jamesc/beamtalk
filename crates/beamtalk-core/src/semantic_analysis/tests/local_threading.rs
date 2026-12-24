@@ -3884,6 +3884,13 @@ fn canonicalised_loop_diagnostics_name_the_written_selector() {
             in_value("x := 0\n[x := x + 1. x >= 3] whileFalse; yourself\nx"),
             "(`whileFalse`)",
         ),
+        // BT-7062: a two-block send with its operands in hidden temporaries.
+        (
+            in_actor(
+                "x := 0\n#(1, 2) do: [:e | y := (e ifNil: [x := 1] ifNotNil: (self handler)) printString]\nx",
+            ),
+            "`ifNil:ifNotNil:` writes outer local `x`",
+        ),
     ];
     for (source, expected) in cases {
         let diags = adr0131_diagnostics(&source);
@@ -5279,6 +5286,82 @@ fn bt4312_in_place_returns_classify_every_return_position() {
 // ---------------------------------------------------------------------------
 // BT-4430: an `on:do:`/`ensure:` that codegen does not inline
 // ---------------------------------------------------------------------------
+
+/// BT-7062: a two-block send with one literal block that assigns a local and
+/// one block value is lowered in place, whatever expression the block value is;
+/// what normalisation leaves alone (a `super` receiver) is an escape, never a
+/// write that is lost.
+#[test]
+fn a_write_next_to_a_block_value_is_threaded_or_an_escape() {
+    for body in [
+        "b := [5]\nc ifTrue: [t := 9] ifFalse: b\nt",
+        "b := [5]\nc ifFalse: b ifTrue: [t := 9]\nt",
+        "c ifTrue: [t := 9] ifFalse: (c foo: [5])\nt",
+        "b := [:v | v]\nc ifNil: [t := 9] ifNotNil: b\nt",
+        "b := [5]\nc ifNotNil: [:v | t := v] ifNil: b\nt",
+        "b := [5]\n#(1, 2) do: [:e | t := e] separatedBy: b\nt",
+        "b := [:e | e]\n#(1, 2) do: b separatedBy: [t := 9]\nt",
+        "b := [5]\nr := c ifTrue: [t := 9] ifFalse: b\nt + r",
+    ] {
+        let body = format!("c := 1 > 2\n{body}");
+        for src in [in_class(&body), in_value(&body), in_actor(&body)] {
+            let diags = adr0131_diagnostics_with(&src, &[]);
+            assert!(diags.is_empty(), "{src}: {diags:?}");
+        }
+    }
+    for body in [
+        "b := [5]\nsuper ifTrue: [t := 9] ifFalse: b\nt",
+        "b := [5]\nsuper ifNil: b ifNotNil: [:v | t := v]\nt",
+    ] {
+        for src in [in_value(body), in_actor(body)] {
+            let diags = adr0131_diagnostics_with(&src, &[]);
+            let s6 = of_category(&diags, DiagnosticCategory::Tier2BlockNoReturnChannel);
+            assert_eq!(s6.len(), 1, "{src}: {diags:?}");
+            assert!(
+                s6[0]
+                    .message
+                    .contains("whose other block is not written in place"),
+                "{src}: {}",
+                s6[0].message
+            );
+        }
+    }
+}
+
+/// A literal block that takes another number of arguments than the two-block
+/// send passes it raises `arity_mismatch` when it runs. A write in it, or in a
+/// writing block next to it, can't be threaded, so it is an escape.
+#[test]
+fn a_write_in_a_block_of_another_arity_is_an_escape() {
+    for body in [
+        "#(1, 2) do: [t := 9] separatedBy: [nil]\nt",
+        "#(1, 2) do: [:e :k | t := e] separatedBy: [nil]\nt",
+        "#(1, 2) do: [:e | nil] separatedBy: [:s | t := s]\nt",
+        "c ifTrue: [:p | t := 9] ifFalse: [nil]\nt",
+        "c ifFalse: [:p | t := 9] ifTrue: [nil]\nt",
+        "c ifNil: [:p | t := 9] ifNotNil: [:v | nil]\nt",
+        "b := [5]\nc ifTrue: [:p | t := 9] ifFalse: b\nt",
+    ] {
+        let body = format!("c := 1 > 2\n{body}");
+        for src in [in_class(&body), in_value(&body), in_actor(&body)] {
+            let diags = adr0131_diagnostics_with(&src, &[]);
+            let s6 = of_category(&diags, DiagnosticCategory::Tier2BlockNoReturnChannel);
+            assert_eq!(s6.len(), 1, "{src}: {diags:?}");
+        }
+    }
+    // Both blocks write.
+    let src = in_value("c := 1 > 2\nc ifTrue: [t := 1] ifFalse: [:p | t := 2]\nt");
+    let diags = adr0131_diagnostics_with(&src, &[]);
+    let s6 = of_category(&diags, DiagnosticCategory::Tier2BlockNoReturnChannel);
+    assert!(!s6.is_empty(), "{diags:?}");
+    for d in s6 {
+        assert!(
+            d.message.contains("takes the wrong number of arguments"),
+            "{}",
+            d.message
+        );
+    }
+}
 
 /// An `on:do:`/`ensure:` whose protected body or handler is not a block
 /// literal compiles its literal block as a closure, which cannot write an

@@ -72,7 +72,7 @@ cleanup(Installed) ->
             false -> ok
         end,
     _ = logger:remove_handler(?HANDLER),
-    beamtalk_test_class:stop_graceful('Bt4820Crasher'),
+    beamtalk_test_class:stop('Bt4820Crasher'),
     beamtalk_test_module:unload(?MOD),
     %% Later suites run in this process too.
     process_flag(trap_exit, false).

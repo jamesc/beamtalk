@@ -52,12 +52,7 @@ teardown(ClassNames) ->
     %% Stop and unregister any classes created during the test
     lists:foreach(
         fun(ClassName) ->
-            case beamtalk_class_registry:whereis_class(ClassName) of
-                undefined ->
-                    ok;
-                Pid when is_pid(Pid) ->
-                    beamtalk_test_proc:stop(Pid)
-            end
+            beamtalk_test_class:stop(ClassName)
         end,
         ClassNames
     ).
@@ -76,16 +71,11 @@ register_happy_path_test_() ->
                 methodSpecs => #{}
             },
             Result = beamtalk_class_builder:register(State),
-            ?assertMatch({ok, _Pid}, Result),
-            {ok, Pid} = Result,
-            ?assert(is_pid(Pid)),
-            ?assert(is_process_alive(Pid)),
-            %% Verify class is registered
-            ?assertEqual(Pid, beamtalk_class_registry:whereis_class('BT835TestClassA')),
-            %% Verify superclass recorded
-            ?assertEqual('Object', beamtalk_object_class:superclass(Pid)),
+            ?assertEqual({ok, 'BT835TestClassA'}, Result),
+            ?assert(beamtalk_class_registry:class_exists('BT835TestClassA')),
+            ?assertEqual('Object', beamtalk_object_class:superclass('BT835TestClassA')),
             %% Cleanup
-            gen_server:stop(Pid, normal, 5000)
+            beamtalk_test_class:stop('BT835TestClassA')
         end),
         ?_test(begin
             MethodFun = fun(Self, _Args, State) ->
@@ -97,11 +87,10 @@ register_happy_path_test_() ->
                 fieldSpecs => #{val => 0},
                 methodSpecs => #{'getValue' => MethodFun}
             },
-            {ok, Pid} = beamtalk_class_builder:register(State),
-            ?assert(is_process_alive(Pid)),
+            {ok, Class} = beamtalk_class_builder:register(State),
             %% Verify method is registered
-            ?assert(beamtalk_object_class:has_method(Pid, 'getValue')),
-            gen_server:stop(Pid, normal, 5000)
+            ?assert(beamtalk_object_class:has_method(Class, 'getValue')),
+            beamtalk_test_class:stop(Class)
         end),
         %%====================================================================
         %% Hot Reload
@@ -113,8 +102,7 @@ register_happy_path_test_() ->
                 fieldSpecs => #{a => 0},
                 methodSpecs => #{}
             },
-            {ok, Pid1} = beamtalk_class_builder:register(State1),
-            ?assert(is_process_alive(Pid1)),
+            {ok, 'BT835HotReloadClass'} = beamtalk_class_builder:register(State1),
 
             %% Register again (hot reload): should update, not crash
             State2 = #{
@@ -124,14 +112,10 @@ register_happy_path_test_() ->
                 methodSpecs => #{}
             },
             Result2 = beamtalk_class_builder:register(State2),
-            ?assertMatch({ok, _}, Result2),
-
-            %% The class gen_server should still be alive (same or new pid)
-            CurrentPid = beamtalk_class_registry:whereis_class('BT835HotReloadClass'),
-            ?assert(is_pid(CurrentPid)),
-            ?assert(is_process_alive(CurrentPid)),
-
-            gen_server:stop(CurrentPid, normal, 5000)
+            ?assertEqual({ok, 'BT835HotReloadClass'}, Result2),
+            {ok, Fields} = beamtalk_class_metadata:lookup_instance_variables('BT835HotReloadClass'),
+            ?assertEqual([a, b], lists:sort(Fields)),
+            beamtalk_test_class:stop('BT835HotReloadClass')
         end),
         %%====================================================================
         %% Validation Errors
@@ -174,12 +158,12 @@ register_happy_path_test_() ->
             %% Subclassing succeeds when stdlibMode = true
             StdlibState = State#{stdlibMode => true},
             StdlibResult = beamtalk_class_builder:register(StdlibState),
-            ?assertMatch({ok, _Pid}, StdlibResult),
-            {ok, SubPid} = StdlibResult,
+            ?assertMatch({ok, _}, StdlibResult),
+            {ok, Sub} = StdlibResult,
 
             %% Cleanup
-            gen_server:stop(SubPid, normal, 5000),
-            beamtalk_test_class:stop_graceful(SealedClass)
+            beamtalk_test_class:stop(Sub),
+            beamtalk_test_class:stop(SealedClass)
         end),
         ?_test(begin
             State = #{
@@ -239,11 +223,10 @@ class_responds_to_classbuilder_test_() ->
         fun teardown/1, fun(_) ->
             [
                 ?_test(begin
-                    ClassPid = beamtalk_class_registry:whereis_class('Class'),
-                    ?assert(is_pid(ClassPid)),
+                    ?assert(beamtalk_class_registry:class_exists('Class')),
                     %% Post-bootstrap assertion: Class respondsTo: #classBuilder
                     %% (ADR 0038 Phase 1 acceptance criterion)
-                    ?assert(beamtalk_object_class:has_method(ClassPid, 'classBuilder'))
+                    ?assert(beamtalk_object_class:has_method('Class', 'classBuilder'))
                 end)
             ]
         end}.
@@ -265,11 +248,9 @@ classbuilder_registered_in_bootstrap_test_() ->
         fun teardown/1, fun(_) ->
             [
                 ?_test(begin
-                    ClassBuilderPid = beamtalk_class_registry:whereis_class('ClassBuilder'),
-                    ?assert(is_pid(ClassBuilderPid)),
-                    ?assert(is_process_alive(ClassBuilderPid)),
+                    ?assert(beamtalk_class_registry:class_exists('ClassBuilder')),
                     %% ClassBuilder has superclass 'Actor'
-                    ?assertEqual('Actor', beamtalk_object_class:superclass(ClassBuilderPid))
+                    ?assertEqual('Actor', beamtalk_object_class:superclass('ClassBuilder'))
                 end)
             ]
         end}.
@@ -346,13 +327,13 @@ register_missing_classname_key_test_() ->
                 methodSpecs => #{},
                 builderPid => BuilderPid
             },
-            {ok, ClassPid} = beamtalk_class_builder:register(State),
-            ?assert(is_process_alive(ClassPid)),
+            {ok, Class} = beamtalk_class_builder:register(State),
+            ?assert(beamtalk_class_registry:class_exists(Class)),
 
             beamtalk_test_wait:dead(BuilderPid),
             ?assertNot(is_process_alive(BuilderPid)),
 
-            gen_server:stop(ClassPid, normal, 5000)
+            beamtalk_test_class:stop(Class)
         end),
         %%====================================================================
         %% Builder pid = self skips stop (no deadlock)
@@ -368,10 +349,10 @@ register_missing_classname_key_test_() ->
                 methodSpecs => #{},
                 builderPid => self()
             },
-            {ok, ClassPid} = beamtalk_class_builder:register(State),
-            ?assert(is_process_alive(ClassPid)),
+            {ok, Class} = beamtalk_class_builder:register(State),
+            ?assert(beamtalk_class_registry:class_exists(Class)),
             ?assert(is_process_alive(self())),
-            gen_server:stop(ClassPid, normal, 5000)
+            beamtalk_test_class:stop(Class)
         end),
         %%====================================================================
         %% Compiled class metadata passthrough
@@ -387,16 +368,16 @@ register_missing_classname_key_test_() ->
                 classDoc => <<"A test class for metadata passthrough">>,
                 methodDocs => #{'x' => <<"accessor for x">>}
             },
-            {ok, ClassPid} = beamtalk_class_builder:register(State),
-            ?assert(is_process_alive(ClassPid)),
+            {ok, Class} = beamtalk_class_builder:register(State),
+            ?assert(beamtalk_class_registry:class_exists(Class)),
 
             %% Verify module name was passed through
             ?assertEqual(
                 'bt1967_compiled_meta_bt',
-                beamtalk_object_class:module_name(ClassPid)
+                beamtalk_object_class:module_name(Class)
             ),
 
-            gen_server:stop(ClassPid, normal, 5000)
+            beamtalk_test_class:stop(Class)
         end),
         %%====================================================================
         %% Method specs with compiled method info (map form)
@@ -412,11 +393,11 @@ register_missing_classname_key_test_() ->
                     'setValue:' => #{arity => 1}
                 }
             },
-            {ok, ClassPid} = beamtalk_class_builder:register(State),
-            ?assert(is_process_alive(ClassPid)),
-            ?assert(beamtalk_object_class:has_method(ClassPid, 'getValue')),
-            ?assert(beamtalk_object_class:has_method(ClassPid, 'setValue:')),
-            gen_server:stop(ClassPid, normal, 5000)
+            {ok, Class} = beamtalk_class_builder:register(State),
+            ?assert(beamtalk_class_registry:class_exists(Class)),
+            ?assert(beamtalk_object_class:has_method(Class, 'getValue')),
+            ?assert(beamtalk_object_class:has_method(Class, 'setValue:')),
+            beamtalk_test_class:stop(Class)
         end),
         %%====================================================================
         %% Sealed and abstract modifiers applied
@@ -429,10 +410,10 @@ register_missing_classname_key_test_() ->
                 methodSpecs => #{},
                 modifiers => [sealed]
             },
-            {ok, ClassPid} = beamtalk_class_builder:register(State),
-            ?assert(beamtalk_object_class:is_sealed(ClassPid)),
-            ?assertNot(beamtalk_object_class:is_abstract(ClassPid)),
-            gen_server:stop(ClassPid, normal, 5000)
+            {ok, Class} = beamtalk_class_builder:register(State),
+            ?assert(beamtalk_object_class:is_sealed(Class)),
+            ?assertNot(beamtalk_object_class:is_abstract(Class)),
+            beamtalk_test_class:stop(Class)
         end),
         ?_test(begin
             State = #{
@@ -442,10 +423,10 @@ register_missing_classname_key_test_() ->
                 methodSpecs => #{},
                 modifiers => [abstract]
             },
-            {ok, ClassPid} = beamtalk_class_builder:register(State),
-            ?assert(beamtalk_object_class:is_abstract(ClassPid)),
-            ?assertNot(beamtalk_object_class:is_sealed(ClassPid)),
-            gen_server:stop(ClassPid, normal, 5000)
+            {ok, Class} = beamtalk_class_builder:register(State),
+            ?assert(beamtalk_object_class:is_abstract(Class)),
+            ?assertNot(beamtalk_object_class:is_sealed(Class)),
+            beamtalk_test_class:stop(Class)
         end),
         %%====================================================================
         %% Hot reload updates methods
@@ -458,9 +439,8 @@ register_missing_classname_key_test_() ->
                 fieldSpecs => #{},
                 methodSpecs => #{'alpha' => #{arity => 0}}
             },
-            {ok, _Pid1} = beamtalk_class_builder:register(State1),
-            Pid = beamtalk_class_registry:whereis_class('BT1967HotReloadMethods'),
-            ?assert(beamtalk_object_class:has_method(Pid, 'alpha')),
+            {ok, _} = beamtalk_class_builder:register(State1),
+            ?assert(beamtalk_object_class:has_method('BT1967HotReloadMethods', 'alpha')),
 
             %% Hot reload with different method
             State2 = #{
@@ -469,11 +449,10 @@ register_missing_classname_key_test_() ->
                 fieldSpecs => #{},
                 methodSpecs => #{'beta' => #{arity => 0}}
             },
-            {ok, _Pid2} = beamtalk_class_builder:register(State2),
-            ReloadPid = beamtalk_class_registry:whereis_class('BT1967HotReloadMethods'),
-            ?assert(beamtalk_object_class:has_method(ReloadPid, 'beta')),
+            {ok, _} = beamtalk_class_builder:register(State2),
+            ?assert(beamtalk_object_class:has_method('BT1967HotReloadMethods', 'beta')),
 
-            gen_server:stop(ReloadPid, normal, 5000)
+            beamtalk_test_class:stop('BT1967HotReloadMethods')
         end),
         %%====================================================================
         %% Superclass resolution via pid reference
@@ -489,23 +468,23 @@ register_missing_classname_key_test_() ->
                 instance_methods => #{},
                 is_sealed => false
             },
-            {ok, ParentPid} = beamtalk_object_class:start('BT1967Parent', ParentInfo),
+            {ok, Parent} = beamtalk_object_class:start('BT1967Parent', ParentInfo),
 
             %% Register child using pid as superclass reference
             State = #{
                 className => 'BT1967Child',
-                superclassRef => ParentPid,
+                superclassRef => Parent,
                 fieldSpecs => #{},
                 methodSpecs => #{}
             },
-            {ok, ChildPid} = beamtalk_class_builder:register(State),
-            ?assert(is_process_alive(ChildPid)),
+            {ok, Child} = beamtalk_class_builder:register(State),
+            ?assert(beamtalk_class_registry:class_exists(Child)),
 
             %% Superclass should resolve to the parent's name
-            ?assertEqual('BT1967Parent', beamtalk_object_class:superclass(ChildPid)),
+            ?assertEqual('BT1967Parent', beamtalk_object_class:superclass(Child)),
 
-            gen_server:stop(ChildPid, normal, 5000),
-            gen_server:stop(ParentPid, normal, 5000)
+            beamtalk_test_class:stop(Child),
+            beamtalk_test_class:stop(Parent)
         end),
         %%====================================================================
         %% class_load_callback notification
@@ -526,8 +505,8 @@ register_missing_classname_key_test_() ->
                 methodSpecs => #{}
             },
             %% Registration should succeed even if callback module doesn't exist
-            {ok, ClassPid} = beamtalk_class_builder:register(State),
-            ?assert(is_process_alive(ClassPid)),
+            {ok, Class} = beamtalk_class_builder:register(State),
+            ?assert(beamtalk_class_registry:class_exists(Class)),
 
             %% Restore original env
             case OldVal of
@@ -535,7 +514,7 @@ register_missing_classname_key_test_() ->
                 {ok, V} -> application:set_env(beamtalk_runtime, class_load_callback, V)
             end,
 
-            gen_server:stop(ClassPid, normal, 5000)
+            beamtalk_test_class:stop(Class)
         end),
 
         %% Register passing a class object as superclassRef: it names its class
@@ -548,7 +527,7 @@ register_missing_classname_key_test_() ->
                 fieldSpecs => #{},
                 methodSpecs => #{}
             },
-            {ok, ParentPid} = beamtalk_class_builder:register(ParentState),
+            {ok, Parent} = beamtalk_class_builder:register(ParentState),
             ParentObj = {?BT_CLASS_OBJECT_TAG, 'BT1982ObjSuperParent'},
             ChildState = #{
                 className => 'BT1982ObjSuperChild',
@@ -556,12 +535,12 @@ register_missing_classname_key_test_() ->
                 fieldSpecs => #{},
                 methodSpecs => #{}
             },
-            {ok, ChildPid} = beamtalk_class_builder:register(ChildState),
+            {ok, Child} = beamtalk_class_builder:register(ChildState),
             ?assertEqual(
-                'BT1982ObjSuperParent', beamtalk_object_class:superclass(ChildPid)
+                'BT1982ObjSuperParent', beamtalk_object_class:superclass(Child)
             ),
-            gen_server:stop(ChildPid, normal, 5000),
-            gen_server:stop(ParentPid, normal, 5000)
+            beamtalk_test_class:stop(Child),
+            beamtalk_test_class:stop(Parent)
         end),
 
         %% The maybe_stop_builder/1 branch (class_builder lines
@@ -586,11 +565,11 @@ register_missing_classname_key_test_() ->
                     'bad' => weird_atom
                 }
             },
-            {ok, ClassPid} = beamtalk_class_builder:register(State),
-            Methods = beamtalk_object_class:methods(ClassPid),
+            {ok, Class} = beamtalk_class_builder:register(State),
+            Methods = beamtalk_object_class:methods(Class),
             ?assert(lists:member('good', Methods)),
             ?assertNot(lists:member('bad', Methods)),
-            gen_server:stop(ClassPid, normal, 5000)
+            beamtalk_test_class:stop(Class)
         end),
 
         %% Callback module that exists but raises a non-undef error
@@ -619,15 +598,15 @@ register_missing_classname_key_test_() ->
                 methodSpecs => #{}
             },
             %% Registration still succeeds — the generic catch-all eats the error.
-            {ok, ClassPid} = beamtalk_class_builder:register(State),
-            ?assert(is_process_alive(ClassPid)),
+            {ok, Class} = beamtalk_class_builder:register(State),
+            ?assert(beamtalk_class_registry:class_exists(Class)),
 
             %% Restore original env
             case OldVal of
                 undefined -> application:unset_env(beamtalk_runtime, class_load_callback);
                 {ok, V} -> application:set_env(beamtalk_runtime, class_load_callback, V)
             end,
-            gen_server:stop(ClassPid, normal, 5000)
+            beamtalk_test_class:stop(Class)
         end),
         %%====================================================================
         %% ADR 0084: callable builder class methods + reload precedence
@@ -643,15 +622,15 @@ register_missing_classname_key_test_() ->
                 methodSpecs => #{},
                 classMethods => #{factory => Factory}
             },
-            {ok, Pid} = beamtalk_class_builder:register(State),
+            {ok, Class} = beamtalk_class_builder:register(State),
             ?assert(
                 beamtalk_class_metadata:has_runtime_class_methods('BT2266BuilderFactory')
             ),
             ?assertEqual(
                 made_by_factory,
-                beamtalk_class_dispatch:class_send(Pid, factory, [])
+                beamtalk_class_dispatch:class_send(Class, factory, [])
             ),
-            gen_server:stop(Pid, normal, 5000)
+            beamtalk_test_class:stop(Class)
         end),
         %% `self new` inside a fun-backed class method of a module-less builder
         %% class returns a usable generic instance. ADR 0153 §5 (BT-5161): the
@@ -667,12 +646,12 @@ register_missing_classname_key_test_() ->
                 methodSpecs => #{},
                 classMethods => #{make => Make}
             },
-            {ok, Pid} = beamtalk_class_builder:register(State),
-            Instance = beamtalk_class_dispatch:class_send(Pid, make, []),
+            {ok, Class} = beamtalk_class_builder:register(State),
+            Instance = beamtalk_class_dispatch:class_send(Class, make, []),
             ?assert(is_map(Instance)),
             ?assertEqual('BT2275SelfNew', maps:get('$beamtalk_class', Instance)),
             ?assertEqual(1, maps:get(a, Instance)),
-            gen_server:stop(Pid, normal, 5000)
+            beamtalk_test_class:stop(Class)
         end),
 
         %% `self new: #{...}` self-instantiation merges the initialiser map.
@@ -685,10 +664,10 @@ register_missing_classname_key_test_() ->
                 methodSpecs => #{},
                 classMethods => #{makeWith => MakeWith}
             },
-            {ok, Pid} = beamtalk_class_builder:register(State),
-            Instance = beamtalk_class_dispatch:class_send(Pid, makeWith, []),
+            {ok, Class} = beamtalk_class_builder:register(State),
+            Instance = beamtalk_class_dispatch:class_send(Class, makeWith, []),
             ?assertEqual(42, maps:get(a, Instance)),
-            gen_server:stop(Pid, normal, 5000)
+            beamtalk_test_class:stop(Class)
         end),
 
         %% `self new` on an abstract module-less class raises
@@ -704,11 +683,11 @@ register_missing_classname_key_test_() ->
                 classMethods => #{make => MakeAbstract},
                 modifiers => [abstract]
             },
-            {ok, Pid} = beamtalk_class_builder:register(State),
+            {ok, Class} = beamtalk_class_builder:register(State),
             ?assertBtError(
-                instantiation_error, beamtalk_class_dispatch:class_send(Pid, make, [])
+                instantiation_error, beamtalk_class_dispatch:class_send(Class, make, [])
             ),
-            gen_server:stop(Pid, normal, 5000)
+            beamtalk_test_class:stop(Class)
         end),
         %% Reload precedence (ADR 0082): a hot reload with no class methods drops the
         %% memory-only runtime class-method fun — disk wins, mirroring instance-side
@@ -722,9 +701,9 @@ register_missing_classname_key_test_() ->
                 methodSpecs => #{},
                 classMethods => #{factory => Factory}
             },
-            {ok, Pid1} = beamtalk_class_builder:register(State1),
+            {ok, First} = beamtalk_class_builder:register(State1),
             ?assertEqual(
-                from_runtime, beamtalk_class_dispatch:class_send(Pid1, factory, [])
+                from_runtime, beamtalk_class_dispatch:class_send(First, factory, [])
             ),
             ?assert(
                 beamtalk_class_metadata:has_runtime_class_methods('BT2266ReloadDrop')
@@ -732,7 +711,7 @@ register_missing_classname_key_test_() ->
 
             %% Hot reload without the class method → runtime fun is dropped.
             State2 = State1#{classMethods => #{}},
-            {ok, Pid2} = beamtalk_class_builder:register(State2),
+            {ok, Second} = beamtalk_class_builder:register(State2),
             ?assertNot(
                 beamtalk_class_metadata:has_runtime_class_methods('BT2266ReloadDrop')
             ),
@@ -744,9 +723,9 @@ register_missing_classname_key_test_() ->
             ),
             %% The selector no longer dispatches.
             ?assertBtError(
-                does_not_understand, beamtalk_class_dispatch:class_send(Pid2, factory, [])
+                does_not_understand, beamtalk_class_dispatch:class_send(Second, factory, [])
             ),
-            gen_server:stop(Pid2, normal, 5000)
+            beamtalk_test_class:stop(Second)
         end)
     ]}.
 
@@ -919,7 +898,7 @@ classbuilder_sourceless_methods_indexed_test_() ->
                 methodSpecs => #{'bt6292A' => Fun, 'bt6292B' => Fun},
                 classMethods => #{'bt6292Cls' => fun(_ClassSelf) -> ok end}
             },
-            {ok, _Pid} = beamtalk_class_builder:register(State),
+            {ok, _} = beamtalk_class_builder:register(State),
             ?assertEqual(
                 [{'BT6292DynTwo', false}], beamtalk_xref:implementors_of('bt6292A')
             ),
@@ -955,7 +934,7 @@ classbuilder_sourceless_methods_indexed_test_() ->
                 ['bt6292Ok'],
                 [maps:get(selector, R) || R <- beamtalk_class_builder:builder_method_xref(State)]
             ),
-            {ok, _Pid} = beamtalk_class_builder:register(State),
+            {ok, _} = beamtalk_class_builder:register(State),
             ?assertEqual([], beamtalk_xref:implementors_of('bt6292Num'))
         end),
         %% Mixed: the sourced selector stays `indexed`, the sourceless one is added.
@@ -1024,8 +1003,7 @@ classbuilder_methods_appear_in_xref_test_() ->
                 methodSpecs => #{'greet' => MethodFun},
                 methodSource => #{'greet' => <<"greet => self count asString">>}
             },
-            {ok, Pid} = beamtalk_class_builder:register(State),
-            ?assert(is_process_alive(Pid)),
+            {ok, Class} = beamtalk_class_builder:register(State),
 
             %% The built `greet` method is an implementor in xref.
             ?assertEqual(
@@ -1053,7 +1031,7 @@ classbuilder_methods_appear_in_xref_test_() ->
                     )
             end,
 
-            gen_server:stop(Pid, normal, 5000)
+            beamtalk_test_class:stop(Class)
         end)
     ]}.
 
@@ -1075,10 +1053,7 @@ with_free_class_edit_lock(ClassNames, Fun, StartedAt) ->
         undefined ->
             ok;
         Name ->
-            case beamtalk_class_registry:whereis_class(Name) of
-                undefined -> ok;
-                Pid -> beamtalk_test_proc:stop(Pid)
-            end
+            beamtalk_test_class:stop(Name)
     end,
     Fun().
 
@@ -1105,7 +1080,7 @@ register_refused_when_superclass_removed_before_lock_test_() ->
             }),
             ?assertMatch({error, #beamtalk_error{kind = class_not_found}}, Result),
             %% Nothing was installed.
-            ?assertEqual(undefined, beamtalk_class_registry:whereis_class('BT5850Child'))
+            ?assertNot(beamtalk_class_registry:class_exists('BT5850Child'))
         end)}.
 
 %% The re-check must not refuse a superclass that is still registered.
@@ -1172,11 +1147,11 @@ register_answers_every_edit_refusal_as_error_test_() ->
                     builderPid => self()
                 })
             ),
-            ?assertEqual(undefined, beamtalk_class_registry:whereis_class('BT5956Child'))
+            ?assertNot(beamtalk_class_registry:class_exists('BT5956Child'))
         end)}.
 
 %%% Module-level fixture (BT-4962): loading a compiled `bt@stdlib@*` module starts
-%%% class processes; with no runtime app to own them they would outlive this suite.
+%%% classes; with no runtime app to own them they would outlive this suite.
 eunit_wrapper_(Tests) -> beamtalk_test_class_teardown:leak_free(Tests).
 
 %% What class-method codegen emits for `self new` / `self new:` (the

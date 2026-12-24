@@ -260,21 +260,14 @@ reaches, or `walk` when the send must take the full path (`super_walk/5`).
 Memoised in the derived cache under `{super_owner, CurrentClass, Selector}`. A
 hit is the owner `super_walk/5` would reach, without its per-send class lookup,
 superclass read and second cache fetch: the compute reads the same facts (the
-class has a row and a process, its superclass row, and
+class has a row, its superclass row, and
 `resolve_owner/2` from that superclass), every one of which the cache's
 invalidation covers (a metadata write: method change, reload, redefinition,
-rename, removal; a dropped class pid: `flush_derived/0`). Only an owner is
+rename, removal). Only an owner is
 cached, like `defining_method`; every other outcome walks, so a missing class,
-a missing superclass, a recovery and every error keep their exact path. A hit
+a missing superclass and every error keep their exact path. A hit
 re-checks the owner module's `dispatch/4` export, as `resolve_owner/2` does,
 for an out-of-band purge.
-
-A hit does not look the sending class up, so it does not restart a crashed
-one, as `super_walk/5`'s `ensure_class/1` does. The window is short: the
-class monitor's eager restart publishes (a metadata write) and a restart that
-does not happen flushes the cache (`flush_derived/0`), so the next send walks
-and recovers the class. Until then a hit runs the owner's compiled method,
-which needs no class process.
 """.
 -spec super_target(class_name(), selector()) ->
     {value | owner, class_name(), module()} | walk.

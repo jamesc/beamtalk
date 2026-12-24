@@ -31,8 +31,8 @@ teardown(_) ->
 resolver_test_() ->
     {setup, fun setup/0, fun teardown/1, fun(_) ->
         [
-            {"resolve with class pid returns method", fun test_resolve_with_pid/0},
-            {"resolve with class pid returns nil for missing method",
+            {"resolve with a class returns method", fun test_resolve_with_pid/0},
+            {"resolve with a class returns nil for missing method",
                 fun test_resolve_with_pid_missing/0},
             {"resolve with class name atom", fun test_resolve_with_atom/0},
             {"resolve with unknown class name raises error", fun test_resolve_unknown_class/0},
@@ -58,16 +58,14 @@ resolver_test_() ->
 %%====================================================================
 
 test_resolve_with_pid() ->
-    IntegerPid = beamtalk_class_registry:whereis_class('Integer'),
-    ?assertNotEqual(undefined, IntegerPid),
+    ?assert(beamtalk_class_registry:class_exists('Integer')),
     %% Integer has '+' method — CompiledMethod uses __selector__
-    Result = beamtalk_method_resolver:resolve(IntegerPid, '+'),
+    Result = beamtalk_method_resolver:resolve('Integer', '+'),
     ?assertMatch(#{'__selector__' := '+'}, Result).
 
 test_resolve_with_pid_missing() ->
-    IntegerPid = beamtalk_class_registry:whereis_class('Integer'),
-    ?assertNotEqual(undefined, IntegerPid),
-    Result = beamtalk_method_resolver:resolve(IntegerPid, 'totallyFakeMethod'),
+    ?assert(beamtalk_class_registry:class_exists('Integer')),
+    Result = beamtalk_method_resolver:resolve('Integer', 'totallyFakeMethod'),
     ?assertEqual(nil, Result).
 
 test_resolve_with_atom() ->
@@ -80,8 +78,7 @@ test_resolve_unknown_class() ->
 
 test_resolve_with_class_tuple() ->
     %% Class objects have 'ClassName class' as their tag
-    IntegerPid = beamtalk_class_registry:whereis_class('Integer'),
-    ?assertNotEqual(undefined, IntegerPid),
+    ?assert(beamtalk_class_registry:class_exists('Integer')),
     ClassObj = {?BT_CLASS_OBJECT_TAG, 'Integer'},
     Result = beamtalk_method_resolver:resolve(ClassObj, '+'),
     ?assertMatch(#{'__selector__' := '+'}, Result).
@@ -103,19 +100,17 @@ test_resolve_with_integer() ->
 %% map whose `__selector__` is `allClasses` — that selector is defined on the
 %% class side of SystemNavigation, not the instance side.
 test_resolve_with_metaclass() ->
-    NavPid = beamtalk_class_registry:whereis_class('SystemNavigation'),
-    ?assertNotEqual(undefined, NavPid),
+    ?assert(beamtalk_class_registry:class_exists('SystemNavigation')),
     MetaObj = beamtalk_class_object:new_meta(
-        beamtalk_object_class_read:class_name_safe(NavPid)
+        'SystemNavigation'
     ),
     Result = beamtalk_method_resolver:resolve(MetaObj, 'allClasses'),
     ?assertMatch(#{'__selector__' := 'allClasses'}, Result).
 
 test_resolve_with_metaclass_missing() ->
-    NavPid = beamtalk_class_registry:whereis_class('SystemNavigation'),
-    ?assertNotEqual(undefined, NavPid),
+    ?assert(beamtalk_class_registry:class_exists('SystemNavigation')),
     MetaObj = beamtalk_class_object:new_meta(
-        beamtalk_object_class_read:class_name_safe(NavPid)
+        'SystemNavigation'
     ),
     Result = beamtalk_method_resolver:resolve(
         MetaObj, 'classSideSelectorThatDoesNotExistXyzzy'
@@ -174,20 +169,18 @@ test_resolve_at_depth_boundary_found() ->
     Selector = resolverDepthBoundaryMethod,
     {BaseClassName, Classes} = start_superclass_chain(22, Selector),
     try
-        BasePid = beamtalk_class_registry:whereis_class(BaseClassName),
-        Result = beamtalk_method_resolver:resolve(BasePid, Selector),
+        Result = beamtalk_method_resolver:resolve(BaseClassName, Selector),
         ?assertMatch(#{'__selector__' := Selector}, Result)
     after
-        lists:foreach(fun beamtalk_test_class:stop_graceful/1, Classes)
+        lists:foreach(fun beamtalk_test_class:stop/1, Classes)
     end.
 
 test_resolve_beyond_depth_boundary_returns_nil() ->
     Selector = resolverBeyondDepthMethod,
     {BaseClassName, Classes} = start_superclass_chain(23, Selector),
     try
-        BasePid = beamtalk_class_registry:whereis_class(BaseClassName),
-        Result = beamtalk_method_resolver:resolve(BasePid, Selector),
+        Result = beamtalk_method_resolver:resolve(BaseClassName, Selector),
         ?assertEqual(nil, Result)
     after
-        lists:foreach(fun beamtalk_test_class:stop_graceful/1, Classes)
+        lists:foreach(fun beamtalk_test_class:stop/1, Classes)
     end.

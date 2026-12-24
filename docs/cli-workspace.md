@@ -46,10 +46,11 @@ Options:
           Increase logging verbosity (-v: debug, -vv+: trace)
 
       --status <STATUS>
-          Only show workspaces with this status (`running`, `stopped`, `stale` or `unresponsive`)
+          Only show workspaces with this status (`running`, `starting`, `stopped`, `stale` or `unresponsive`)
 
           Possible values:
           - running:      The workspace BEAM node is alive and reachable
+          - starting:     The node is starting: its application is not up yet
           - stopped:      The workspace has no running BEAM node
           - stale:        The node exited without `workspace stop` (killed or crashed); `prune` removes it
           - unresponsive: The node's process is alive but not answering; `stop --force` kills it

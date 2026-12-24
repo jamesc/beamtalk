@@ -67,8 +67,8 @@ fn wrap_body_with_nlr_catch_value_type_mints_token_and_answers_bare_value() {
     );
 }
 
-/// ADR 0146 (BT-4535): every actor-method NLR boundary (a dispatch clause and
-/// a sealed method's standalone function) commits the actor's cell, not the
+/// ADR 0146 (BT-4535): every actor-method NLR boundary (open and
+/// sealed class) commits the actor's cell, not the
 /// state the throw carries.
 const ACTOR_NLR_BOUNDARIES: &str = "Actor subclass: Bt4535Owner
   state: n = 0
@@ -86,7 +86,7 @@ const ACTOR_NLR_BOUNDARIES: &str = "Actor subclass: Bt4535Owner
 sealed Actor subclass: Bt4535Sealed
   state: n = 0
 
-  run: peer =>
+  runSealed: peer =>
     blk := [^1]
     self.n := 5
     peer call: blk

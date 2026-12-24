@@ -390,8 +390,8 @@ fn every_audited_lowering_annotates_its_dispatch_call() {
     );
 }
 
-/// The class send is the node the issue names: `class_send` sits inside the
-/// `whereis_class` `let`, and carries the send's own line.
+/// The class send is the node the issue names: `class_send` carries the send's
+/// own line.
 #[test]
 fn a_class_send_annotates_the_class_send_node() {
     let src = concat!(
@@ -587,7 +587,7 @@ fn the_scanner_finds_static_named_loop_entries_not_back_edges() {
 }
 
 /// BT-4850: an actor method's self-send puts its line on the `self_dispatch_cell`
-/// call and on the `reraise` call of its error clause, so the frame of
+/// call and on the `'$self_send_failed'` call of its error clause, so the frame of
 /// the sending method reads `Class>>selector (file.bt:N)`, not a line-less
 /// `dispatch`.
 #[test]
@@ -607,9 +607,5 @@ fn a_self_send_annotates_its_dispatch_and_error_calls_bt_4850() {
         "call 'beamtalk_actor_send':'self_dispatch_cell'(Self, 'setup'",
         8,
     );
-    assert_every_node_annotated(
-        &code,
-        "call 'beamtalk_exception_handler':'reraise'(_CellType",
-        8,
-    );
+    assert_every_node_annotated(&code, "apply '$self_send_failed'/2('setup'", 8);
 }

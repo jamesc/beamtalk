@@ -101,7 +101,7 @@ process_bound_selectors_test_() ->
             ?assertEqual(Generated, generated('bt@stdlib@supervisor')),
             ?assertEqual(Generated, generated('bt@stdlib@object'))
         end},
-        {"the class process publishes the generated list into its metadata row", fun() ->
+        {"a class's metadata row holds the generated list", fun() ->
             {ok, Module} = beamtalk_class_metadata:lookup_module('Object'),
             ?assertEqual(
                 {ok, generated(Module)},
@@ -133,7 +133,7 @@ process_bound_selectors_test_() ->
             ],
             ?assertEqual([], Named -- generated())
         end},
-        {"execution mode has one input: each generated selector keeps the class process",
+        {"execution mode has one input: each generated selector leaves the caller",
             fun execution_mode_has_one_input/0}
     ]}.
 
@@ -170,7 +170,7 @@ execution_mode_has_one_input() ->
          || S <- Generated
         ]
     after
-        beamtalk_test_class:stop_graceful(Class)
+        beamtalk_test_class:stop(Class)
     end.
 
 selector_arity(S) ->

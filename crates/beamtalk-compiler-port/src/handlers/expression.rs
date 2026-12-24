@@ -10,7 +10,10 @@ use super::analysis_prelude::{
     AmbientContext, SourceExtent, analyse_module, constructor_check_requested,
     extract_class_indexes, request_package,
 };
-use crate::diagnostics::{Warning, collect_warnings, filter_error_diagnostics};
+use super::compile_method::unsaved_comment_warnings;
+use crate::diagnostics::{
+    Warning, collect_warnings, filter_error_diagnostics, near_miss_divider_warnings,
+};
 use crate::project_context::RequestScope;
 use crate::respond::{
     diagnostic_error_response, error_response, expression_ok_response, format_codegen_error,
@@ -92,7 +95,8 @@ pub(crate) fn parse_and_check_expression(
         },
     );
     let error_diags = filter_error_diagnostics(&all_diagnostics);
-    let warnings = collect_warnings(&all_diagnostics);
+    let mut warnings = collect_warnings(&all_diagnostics);
+    warnings.extend(near_miss_divider_warnings(source));
 
     if !error_diags.is_empty() {
         return Err(diagnostic_error_response(
@@ -340,14 +344,34 @@ fn compile_expression_request(
         // `methodSource`, from codegen, keeps them too).
         let method_source = beamtalk_core::unparse::unparse_method(&method_def.method);
         let (return_type, param_types) = method_signature_terms(&method_def.method);
+        // `method_source` leaves out what stands above the header. The install
+        // that follows has the class's source, so it is given those comments
+        // and names the ones that do not stand in the file (BT-7059). A
+        // protocol's install does not judge them: `header_warnings` is for it.
+        let commented_source =
+            beamtalk_core::unparse::unparse_method_with_leading_comments(&method_def.method);
+        let mut warnings = warnings.clone();
+        // The install that follows reports the dividers of `method_source` only.
+        let installed = near_miss_divider_warnings(&method_source);
+        warnings.retain(|w| !installed.contains(w));
+        warnings.extend(unsaved_comment_warnings(
+            &selector,
+            &source,
+            &commented_source,
+            &[],
+        ));
+        let header_warnings =
+            unsaved_comment_warnings(&selector, &commented_source, &method_source, &[]);
         return method_definition_ok_response(
             &class_name,
             &selector,
             method_def.is_class_method,
             &method_source,
+            &commented_source,
             &return_type,
             &param_types,
             &warnings,
+            &header_warnings,
         );
     }
 

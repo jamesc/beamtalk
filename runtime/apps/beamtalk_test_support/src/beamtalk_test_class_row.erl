@@ -10,7 +10,7 @@ Shared EUnit fixture: change part of an existing class-metadata row through the
 whole-row writer (BT-5941, ADR 0158 D1).
 
 Tests used to seed a row fact by fact with per-field `ets:update_element/3`
-setters on `beamtalk_class_metadata`. Those setters are gone: the class process
+setters on `beamtalk_class_metadata`. Those setters are gone: `beamtalk_class_registrar`
 publishes every post-registration change with
 `beamtalk_class_metadata:publish_update/2` (one `ets:insert/2` of the whole
 row), so a test that needs a row in a given state does the same. Each function
@@ -35,8 +35,6 @@ through the whole-row writer the old `put_class_method` ended in).
 
 -export([
     insert/5,
-    as_class_process/1,
-    forget_class_process/1,
     merge_identity/5,
     delete/1,
     put_facts/2,
@@ -51,19 +49,19 @@ through the whole-row writer the old `put_class_method` ended in).
     install_class_fun/4,
     reload_class_fun/3,
     shadow_class_method/3,
+    drop_rows/0,
+    drop_row/1,
     snapshot_tables/0,
     restore_tables/1,
     save_metadata_rows/0,
     restore_metadata_rows/1,
-    save_class_pids/0,
-    restore_class_pids/1,
     awaits_registrar/1
 ]).
 
 -define(FUN_TABLE, beamtalk_class_method_funs).
 
 %% `insert/5` leaves facts unset (`undefined`) on purpose, which the production
-%% `publish_facts()` type does not allow: a class process always publishes them all.
+%% `publish_facts()` type does not allow: a definition always publishes them all.
 -dialyzer({nowarn_function, insert/5}).
 
 -doc """
@@ -168,7 +166,7 @@ put_facts(Name, Changes) ->
                 Row
             ),
             Backing =
-                case ets:match(beamtalk_backing_module_index, {'$1', Name, '_'}) of
+                case ets:match(beamtalk_backing_module_index, {'$1', Name}) of
                     [[Module] | _] -> Module;
                     _ -> none
                 end,
@@ -194,7 +192,7 @@ put_facts(Name, Changes) ->
 -doc """
 Index `Name` as delegating to the native `BackingModule` (ADR 0056), through the
 whole-row writer. The row is created first when `Name` has none, so a test can
-name a class that has no process.
+name a class that was never defined.
 """.
 -spec put_backing_module(atom(), atom() | none) -> ok.
 put_backing_module(Name, BackingModule) ->
@@ -205,55 +203,31 @@ put_backing_module(Name, BackingModule) ->
     put_facts(Name, #{backing_module => BackingModule}).
 
 -doc """
-Make the calling process the class process of `Name` as far as a reader can tell:
-record its pid in the reverse index, the way the registrar does. A class process's
-self-view (`beamtalk_object_class_read:own_class_name/0`) is read from there.
-Undo with `forget_class_process/1`.
-""".
--spec as_class_process(atom()) -> ok.
-as_class_process(Name) ->
-    beamtalk_class_registry:record_class_pid(self(), Name).
-
--doc "Undo `as_class_process/1` for the calling process.".
--spec forget_class_process(atom()) -> ok.
-forget_class_process(Name) ->
-    beamtalk_class_registry:forget_class_pids(self(), Name).
-
--doc """
-Remove `Name`'s row and everything hung off it, whoever wrote it: the row by its
-owner, then the funs, method records and subclass edge each other writer stamped
-(`beamtalk_class_metadata:delete_if_owner/2`, once per owner). Safe if the row,
-or the table, does not exist.
+Remove `Name`'s row and everything hung off it (`beamtalk_class_metadata:delete/1`). Safe if
+the row, or the table, does not exist.
 """.
 -spec delete(atom()) -> ok.
 delete(Name) ->
     beamtalk_class_metadata:new(),
-    RowOwners =
-        case beamtalk_class_metadata:lookup_owner(Name) of
-            {ok, Owner} -> [Owner];
-            not_found -> []
-        end,
-    %% The row's owner first: a row naming another owner is left alone.
-    Others =
-        lists:usort(
-            [
-                self()
-                | stamped_owners(?FUN_TABLE, {{Name, '_'}, '_', '$1'}) ++
-                    stamped_owners(beamtalk_class_method_records, {{Name, '_', '_'}, '_', '$1'}) ++
-                    stamped_owners(beamtalk_class_subclass_index, {{'_', Name}, '$1'})
-            ]
-        ),
-    lists:foreach(
-        fun(Owner) -> beamtalk_class_metadata:delete_if_owner(Name, Owner) end,
-        RowOwners ++ (Others -- RowOwners)
-    ).
+    _ = beamtalk_class_metadata:delete(Name),
+    ok.
 
-stamped_owners(Table, Pattern) ->
-    try
-        [Owner || [Owner] <- ets:match(Table, Pattern), is_pid(Owner)]
-    catch
-        error:badarg -> []
-    end.
+-doc """
+Drop every class row and nothing that hangs off it, for a test of the tables themselves. The flags
+`beamtalk_class_metadata:is_published/1` reads go with the rows.
+""".
+-spec drop_rows() -> ok.
+%% White-box: a raw wipe, which the metadata API does not offer.
+drop_rows() ->
+    ets:delete_all_objects(beamtalk_class_metadata),
+    beamtalk_class_metadata:sync_exists_flags().
+
+-doc "`drop_rows/0` for the row of `Name` alone: what hangs off it stays.".
+-spec drop_row(atom()) -> ok.
+%% White-box: a raw delete, which the metadata API does not offer.
+drop_row(Name) ->
+    ets:delete(beamtalk_class_metadata, Name),
+    beamtalk_class_metadata:sync_exists_flags().
 
 -doc """
 Save the class-metadata tables (rows, class-method funs, subclass index) so a
@@ -281,14 +255,11 @@ restore bypasses (BT-4064).
 %% White-box: restore plumbing: puts back the class tables a test rewrote (allowlisted under BT-6141).
 restore_tables({Meta, Funs, Index}) ->
     beamtalk_class_metadata:new(),
-    ets:delete_all_objects(beamtalk_class_metadata),
     ets:delete_all_objects(?FUN_TABLE),
     ets:delete_all_objects(beamtalk_class_subclass_index),
-    ets:insert(beamtalk_class_metadata, Meta),
     ets:insert(?FUN_TABLE, Funs),
     ets:insert(beamtalk_class_subclass_index, Index),
-    beamtalk_class_derived_cache:invalidate(),
-    ok.
+    restore_metadata_rows({exists, Meta}).
 
 -doc """
 Save the class-metadata rows without creating the table, for a test of
@@ -315,46 +286,13 @@ restore_metadata_rows({missing, _}) ->
         true -> ets:delete(beamtalk_class_metadata);
         false -> ok
     end,
-    ok;
+    beamtalk_class_metadata:sync_exists_flags();
 %% White-box: restore plumbing: puts back the metadata rows a test rewrote (allowlisted under BT-6141).
 restore_metadata_rows({exists, Saved}) ->
     ets:delete_all_objects(beamtalk_class_metadata),
     ets:insert(beamtalk_class_metadata, Saved),
+    beamtalk_class_metadata:sync_exists_flags(),
     beamtalk_class_derived_cache:invalidate(),
-    ok.
-
--doc """
-Save the class-pid rows, for a test that drops and recreates
-`beamtalk_class_pids`: `{missing, []}` if there is no table, `{owned, Rows}`
-if the calling process owns it (so it may drop it), `{foreign, Rows}` if a
-persistent process owns it (leave it alone).
-""".
--spec save_class_pids() -> {missing | owned | foreign, list()}.
-save_class_pids() ->
-    case ets:info(beamtalk_class_pids) of
-        undefined ->
-            {missing, []};
-        _ ->
-            Saved = ets:tab2list(beamtalk_class_pids),
-            case ets:info(beamtalk_class_pids, owner) =:= self() of
-                true -> {owned, Saved};
-                false -> {foreign, Saved}
-            end
-    end.
-
--doc """
-Put the class-pid rows back as `save_class_pids/0` saw them, recreating the
-table through the registry if the test dropped it.
-""".
--spec restore_class_pids({missing | owned | foreign, list()}) -> ok.
-restore_class_pids({missing, _}) ->
-    beamtalk_class_registry:ensure_pid_table();
-%% White-box: restore plumbing: puts back the class pid rows a test rewrote (allowlisted under BT-6141).
-restore_class_pids({owned, Saved}) ->
-    ok = beamtalk_class_registry:ensure_pid_table(),
-    ets:insert(beamtalk_class_pids, Saved),
-    ok;
-restore_class_pids({foreign, _}) ->
     ok.
 
 -doc "Replace the reflection facts (instance methods, ivars, return-type maps).".
@@ -396,16 +334,15 @@ The class is reloaded with its current method map plus the new entry, the path a
 so the whole row is published again. `Fun` takes the
 receiver then the arguments: `fun(Self, A1, ..., An)`.
 """.
--spec install_instance_fun(beamtalk_object_class_read:class_ref(), atom(), fun()) -> ok.
+-spec install_instance_fun(atom(), atom(), fun()) -> ok.
 install_instance_fun(Class, Selector, Fun) ->
     install_instance_fun(Class, Selector, Fun, <<"">>).
 
 -doc "As `install_instance_fun/3`, recording `Source` as the method's source text.".
--spec install_instance_fun(beamtalk_object_class_read:class_ref(), atom(), fun(), binary()) -> ok.
-install_instance_fun(Class, Selector, Fun, Source) ->
-    Name = beamtalk_object_class_read:class_name_safe(Class),
-    Methods = beamtalk_object_class_read:local_instance_method_infos_safe(Class),
-    reload_with(Class, #{
+-spec install_instance_fun(atom(), atom(), fun(), binary()) -> ok.
+install_instance_fun(Name, Selector, Fun, Source) ->
+    Methods = beamtalk_object_class_read:local_instance_method_infos_safe(Name),
+    reload_with(Name, #{
         instance_methods => Methods#{Selector => fun_info(Fun)},
         method_source => sources(Name, instance, Selector, Source),
         method_signatures => signatures(Name, instance, Selector),
@@ -417,12 +354,12 @@ Install `Fun` as a class-side runtime method `Selector` on the class `Class`,
 through the whole-row writer (`shadow_class_method/3`). `Fun` takes the class
 object then the arguments: `fun(ClassSelf, A1, ..., An)`. Works on any class.
 """.
--spec install_class_fun(beamtalk_object_class_read:class_ref(), atom(), fun()) -> ok.
+-spec install_class_fun(atom(), atom(), fun()) -> ok.
 install_class_fun(Class, Selector, Fun) ->
-    shadow_class_method(beamtalk_object_class_read:class_name_safe(Class), Selector, Fun).
+    shadow_class_method(Class, Selector, Fun).
 
 -doc "As `install_class_fun/3`; `Source` is accepted for call-site parity and not recorded.".
--spec install_class_fun(beamtalk_object_class_read:class_ref(), atom(), fun(), binary()) -> ok.
+-spec install_class_fun(atom(), atom(), fun(), binary()) -> ok.
 install_class_fun(Class, Selector, Fun, _Source) ->
     install_class_fun(Class, Selector, Fun).
 
@@ -433,14 +370,13 @@ a `ClassBuilder` re-registration does: the class is reloaded
 so a send runs the fun. Not for a class with
 a module, whose meta wins on reload; use `install_class_fun/3` there.
 """.
--spec reload_class_fun(beamtalk_object_class_read:class_ref(), atom(), fun()) -> ok.
-reload_class_fun(Class, Selector, Fun) ->
-    Name = beamtalk_object_class_read:class_name_safe(Class),
+-spec reload_class_fun(atom(), atom(), fun()) -> ok.
+reload_class_fun(Name, Selector, Fun) ->
     Methods = maps:map(
         fun(_Sel, #{info := Info}) -> Info end,
         beamtalk_class_metadata:lookup_method_records(Name, class)
     ),
-    reload_with(Class, #{
+    reload_with(Name, #{
         class_methods => Methods#{Selector => fun_info(Fun)},
         class_method_source => sources(Name, class, Selector, <<"">>),
         class_method_signatures => signatures(Name, class, Selector),
@@ -450,8 +386,7 @@ reload_class_fun(Class, Selector, Fun) ->
 -doc """
 Put a class-side runtime fun for `Selector` on the class named `Name` into the
 class-method funs table and republish the row, so the fun shadows whatever the
-class (or its module) holds for that selector. The class process does not own the fun: a later
-publish by the class process drops it, as `remove_class_method/2` does.
+class (or its module) holds for that selector. A later redefinition drops it, as `remove_class_method/2` does.
 """.
 -spec shadow_class_method(atom(), atom(), fun()) -> ok.
 shadow_class_method(Name, Selector, Fun) ->
@@ -498,9 +433,8 @@ fun_info(Fun) ->
 
 %% Reload the class with `Changes` over its current field defaults, keeping the
 %% rest of its state: a reload clears `field_defaults` unless the info names them.
-reload_with(Class, Changes) ->
-    Name = beamtalk_object_class_read:class_name_safe(Class),
-    Info = Changes#{field_defaults => beamtalk_object_class_read:field_defaults_safe(Class)},
+reload_with(Name, Changes) ->
+    Info = Changes#{field_defaults => beamtalk_object_class_read:field_defaults_safe(Name)},
     {ok, _} = beamtalk_object_class:update_class(Name, Info),
     ok.
 
@@ -541,7 +475,7 @@ update(Name, Changes) ->
 funs(Name) ->
     maps:from_list([
         {Sel, Info}
-     || [Sel, Info] <- ets:match(?FUN_TABLE, {{Name, '$1'}, '$2', '_'})
+     || [Sel, Info] <- ets:match(?FUN_TABLE, {{Name, '$1'}, '$2'})
     ]).
 
 -doc """

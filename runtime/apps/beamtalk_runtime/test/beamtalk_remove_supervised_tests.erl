@@ -62,7 +62,7 @@ refuses_static_permanent_child() ->
         %% Nothing killed, nothing removed.
         ?assert(is_process_alive(Child)),
         ?assert(is_process_alive(Sup)),
-        ?assertNotEqual(undefined, beamtalk_class_registry:whereis_class(C))
+        ?assert(beamtalk_class_registry:class_exists(C))
     end).
 
 crash_after_refusal_keeps_supervisor_alive() ->
@@ -111,7 +111,7 @@ removal_succeeds_once_child_is_deleted() ->
         ok = supervisor:terminate_child(Sup, child1),
         ok = supervisor:delete_child(Sup, child1),
         ?assertEqual(nil, beamtalk_behaviour_intrinsics:classRemoveFromSystemByName(C)),
-        ?assertEqual(undefined, beamtalk_class_registry:whereis_class(C)),
+        ?assertNot(beamtalk_class_registry:class_exists(C)),
         ?assertEqual(false, code:is_loaded(M) =/= false)
     end).
 
@@ -139,13 +139,13 @@ refuses_when_supervisor_cannot_be_queried() ->
             erlang:resume_process(Sup)
         end,
         ?assert(is_process_alive(Child)),
-        ?assertNotEqual(undefined, beamtalk_class_registry:whereis_class(C))
+        ?assert(beamtalk_class_registry:class_exists(C))
     end).
 
 unsupervised_class_still_removed() ->
     {C, M} = load_class(unsup),
     ?assertEqual(nil, beamtalk_behaviour_intrinsics:classRemoveFromSystemByName(C)),
-    ?assertEqual(undefined, beamtalk_class_registry:whereis_class(C)),
+    ?assertNot(beamtalk_class_registry:class_exists(C)),
     _ = M,
     ok.
 
@@ -177,10 +177,7 @@ with_fixture(Restart, Shape, Fun) ->
             _:_ -> ok
         end,
         ok = beamtalk_test_wait:dead(Sup),
-        case beamtalk_class_registry:whereis_class(Class) of
-            undefined -> ok;
-            P -> beamtalk_test_proc:stop(P)
-        end,
+        beamtalk_test_class:stop(Class),
         beamtalk_test_module:unload(Mod)
     end.
 
