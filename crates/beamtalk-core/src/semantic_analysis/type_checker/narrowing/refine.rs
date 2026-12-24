@@ -322,20 +322,9 @@ impl TypeChecker {
         // yields `intersect = Never` for the unreachable branch — the diagnostic
         // for that case is emitted separately by
         // `check_impossible_singleton_comparison`.
-        // Out of scope for narrowing (ADR 0102 §2 group 3): singleton
-        // narrowing never intersects with a protocol name, so `None` here.
-        let holds = InferredType::intersect(
-            &current_ty,
-            &matched,
-            provenance.clone(),
-            &aliases.cx(Some(hierarchy), None),
-        );
-        let removed = InferredType::difference(
-            &current_ty,
-            &matched,
-            provenance,
-            &aliases.cx(Some(hierarchy), None),
-        );
+        let cx = aliases.cx(Some(hierarchy), protocol_registry);
+        let holds = InferredType::intersect(&current_ty, &matched, provenance.clone(), &cx);
+        let removed = InferredType::difference(&current_ty, &matched, provenance, &cx);
         if eq.negated {
             // `x /= #foo`: the true branch removes the singleton; the false
             // branch is the singleton.

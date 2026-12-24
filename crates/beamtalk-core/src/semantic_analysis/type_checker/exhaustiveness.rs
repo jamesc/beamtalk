@@ -198,7 +198,8 @@ impl TypeChecker {
         let matched = singleton.to_type();
         let provenance = super::TypeProvenance::Inferred(Span::default());
         !matches!(
-            // `ty` may name a protocol that symbols conform to.
+            // `ty` may name a protocol: it admits the singleton if symbols
+            // conform to it.
             InferredType::intersect(ty, &matched, provenance, cx),
             InferredType::Never
         )

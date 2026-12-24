@@ -240,17 +240,22 @@ fn an_argument_of_a_typed_erlang_call_is_judged_by_conformance() {
     }
 }
 
-/// A symbol can be the value of a protocol it conforms to, so comparing the two
-/// is not reported as always false.
+/// A symbol can be the value of a protocol symbols conform to, and of no other:
+/// the comparison is reported as always false only there, and the branch where
+/// it holds sees the symbol.
 #[test]
 fn a_symbol_may_equal_a_value_of_a_protocol_symbols_conform_to() {
-    let sized = "Protocol define: Sized\n  size -> Integer\n";
+    let named = "Protocol define: Named\n  asString -> String\n";
     let source = "Value subclass: User\n  \
-                    ok: p :: Sized | Nil => p =:= #foo\n  \
-                    no: p :: Integer | Nil => p =:= #foo\n";
+                    ok: p :: Named | Nil => p =:= #foo\n  \
+                    no: p :: Integer | Nil => p =:= #foo\n  \
+                    noEngine: p :: Engine | Nil => p =:= #foo\n  \
+                    take: n :: Integer => n\n  \
+                    held: p :: Named | Nil =>\n    \
+                      (p =:= #foo) ifTrue: [self take: p]\n";
     for protocol_entries in [false, true] {
-        let diags = diags_beside(&[sized], source, protocol_entries);
-        assert_eq!(lines_of(source, &diags), vec![3], "got: {diags:#?}");
+        let diags = diags_beside(&[ENGINE, named], source, protocol_entries);
+        assert_eq!(lines_of(source, &diags), vec![3, 4, 7], "got: {diags:#?}");
     }
 }
 
