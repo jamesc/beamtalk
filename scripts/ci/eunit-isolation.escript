@@ -93,7 +93,7 @@
 %% runner and 2.5 on a slow machine (2026-12-24). `--module-limit SECONDS` replaces it.
 -define(MODULE_LIMIT_MS, 300000).
 %% EUnit's `verbose` line of a test, and its result when it is on the same line.
--define(TEST_LINE, "^ *(\\w+:(?: ?\\d+:)? .+?)\\.\\.\\.((?:\\[[\\d.]+ s\\] )?(?:ok|\\*\\w+\\*))?").
+-define(TEST_LINE, "^ *(\\w+:(?: ?\\d+:)? .+?)\\.\\.\\.((?:\\[[\\d.]+ s\\] )?(?:ok|\\*[^*\\n]+\\*))?").
 %% A node group runs about a quarter of the suite, in 3 to 6 minutes on a CI runner
 %% (2026-12-23), so 12 minutes is enough for four groups or more and is below the limit
 %% of `test-runtime`: a node that hangs is reported with its output, not cut off with the
@@ -693,14 +693,15 @@ run_node(Mods, Paths, Tag, Opts) ->
             "  T0 = erlang:monotonic_time(millisecond), "
             "  R = (catch eunit:test(M, [~s{report, {eunit_surefire, [{dir, Dir}]}}])), "
             "  T1 = erlang:monotonic_time(millisecond), "
-            "  ok = file:write_file(filename:join(Dir, atom_to_list(M) ++ \".status\"), "
-            "         io_lib:format(\"~~p.~~n~~p.~~n\", [R, T1 - T0])), "
             "  ok = file:write_file(filename:join(Dir, atom_to_list(M) ++ \".dirty\"), "
             "         io_lib:format(\"~~p.~~n\", [(catch Probe())])), "
             "  Live = (catch lists:sort([C || {P, C, _} <- beamtalk_actor_scan:scan_actors_by_pid(), "
             "                                (catch beamtalk_workspace_actors:is_system(P)) =/= true])), "
             "  ok = file:write_file(filename:join(Dir, atom_to_list(M) ++ \".leaks\"), "
-            "         io_lib:format(\"~~p.~~n\", [Live])) "
+            "         io_lib:format(\"~~p.~~n\", [Live])), "
+            %% Last: with it the module has finished, scans included.
+            "  ok = file:write_file(filename:join(Dir, atom_to_list(M) ++ \".status\"), "
+            "         io_lib:format(\"~~p.~~n~~p.~~n\", [R, T1 - T0])) "
             "end, Mods), halt(0).",
             [Dir, [list_to_atom(M) || M <- Mods], PROBE, Verbose]
         )
@@ -756,31 +757,28 @@ mtime(File) ->
     {ok, Info} = file:read_file_info(File, [{time, posix}]),
     element(6, Info).
 
-%% The node was stopped because a module did not finish. The first one without a result
-%% is that module, the others were not reached.
+%% The node was stopped because nothing finished. The first module without a result is the
+%% one it was at, the others were not reached. If all have one, the node did not halt.
 name_the_stuck(Rs, Out, Limit) ->
-    {Finished, [Stuck = #{module := M} | Rest]} =
-        lists:splitwith(fun(#{crashed := C}) -> not C end, Rs),
-    Why = io_lib:format("~s did not finish within ~b s", [M, Limit div 1000]),
-    Test = last_test(section_of(M, Out)),
-    io:format("  STOPPED: ~s; last test started: ~ts~n", [Why, Test]),
-    Finished ++
-        [
-            Stuck#{
-                time_ms := Limit,
-                detail := iolist_to_binary([
-                    Why,
-                    ", so the node was stopped.\nLast test started: ",
-                    Test,
-                    "\n--- node output ---\n",
-                    without_passed(section_of(M, Out))
-                ])
-            }
-        ] ++
-        [
-            R#{time_ms := 0, not_reached => true, detail := ""}
-         || R <- Rest
-        ].
+    case lists:splitwith(fun(#{crashed := C}) -> not C end, Rs) of
+        {Finished, [Stuck = #{module := M} | Rest]} ->
+            Section = section_of(M, Out),
+            Why = io_lib:format("~s did not finish within ~b s", [M, Limit div 1000]),
+            Test = last_test(Section),
+            io:format("  STOPPED: ~s; last test started: ~ts~n", [Why, Test]),
+            Detail = [
+                Why, ", so the node was stopped.\nLast test started: ", Test,
+                "\n--- node output ---\n", tail(without_passed(Section), 8000)
+            ],
+            Finished ++ [Stuck#{time_ms := Limit, detail := iolist_to_binary(Detail)}] ++
+                [R#{time_ms := 0, not_reached => true, detail := ""} || R <- Rest];
+        {Finished, []} ->
+            #{module := M, failures := F, detail := Detail} = Last = lists:last(Finished),
+            Why = io_lib:format("the node did not halt within ~b s after its last module, ~s", [Limit div 1000, M]),
+            io:format("  STOPPED: ~s~n", [Why]),
+            lists:droplast(Finished) ++
+                [Last#{failures := F + 1, detail := iolist_to_binary([Detail, "\n", Why, "\n"])}]
+    end.
 
 %% The last test that EUnit's `verbose` output names, `module:line: name...`. If its
 %% result follows, the module hangs after it: in a set-up, a clean-up or a generator.
@@ -835,7 +833,7 @@ report_dir(Tag) ->
 
 collect(Mod, Dir, Out, Wall, NMods) ->
     StatusFile = filename:join(Dir, Mod ++ ".status"),
-    Section = without_passed(section_of(Mod, Out)),
+    Section = tail(without_passed(section_of(Mod, Out)), 8000),
     case file:consult(StatusFile) of
         {ok, [R, Ms]} ->
             {Tests, Fails, Detail} = read_surefire(Dir, Mod),
@@ -884,8 +882,8 @@ section_of(Mod, Out) ->
     case binary:split(Out, Marker) of
         [_, After] ->
             case binary:split(After, <<"\n===== ">>) of
-                [Mine | _] -> tail(Mine, 8000);
-                _ -> tail(After, 8000)
+                [Mine | _] -> Mine;
+                _ -> After
             end;
         _ ->
             tail(Out, 4000)
