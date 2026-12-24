@@ -235,6 +235,7 @@ revert_e2e_test_() ->
             fun undoing_a_change_goes_back_to_the_file_loaded_before_it/1,
             fun a_rename_of_another_class_is_no_load/1,
             fun a_written_removal_retires_the_edits_of_the_class/1,
+            fun a_removal_that_is_not_written_keeps_the_edits/1,
             fun a_written_removal_leaves_the_rest_of_a_rename/1,
             fun undoing_a_creation_leaves_the_removed_class_before_it/1,
             fun undoing_a_set_after_the_file_was_loaded_between_two_definitions/1
@@ -1488,6 +1489,75 @@ a_written_removal_retires_the_edits_of_the_class(#{tmp := Tmp, unique := U}) ->
         }
      || Side <- [instance, class], Edit <- Edits
     ].
+
+%% The edits are pending as before, and undoing the removal brings them back.
+a_removal_that_is_not_written_keeps_the_edits(#{tmp := Tmp, unique := U}) ->
+    [
+        {
+            lists:flatten(io_lib:format("~p ~p", [Why, Edit])),
+            fun() ->
+                beamtalk_workspace_changelog:clear(),
+                NameStr = lists:concat(["Kept", U, Why, element(1, Edit)]),
+                {Name, Path, Source} = saved_class(Tmp, NameStr),
+                {Other, OtherPath, _} = saved_class(Tmp, NameStr ++ "Other"),
+                ok = trial_step(Tmp, Name, instance, Edit),
+                Edited = pending_seqs(),
+                Live = tracked_source(Name),
+                ok = remove_class(Other),
+                [ItsRemoval] = pending_seqs() -- Edited,
+                ok = remove_class(Name),
+                [Removal] = pending_seqs() -- [ItsRemoval | Edited],
+                Before = beamtalk_workspace_changelog:active_entries(),
+                Summary = unwritten_removal(Why, Path, Removal),
+                ?assertEqual({ok, Source}, file:read_file(Path)),
+                case Why of
+                    filtered ->
+                        ?assertMatch({ok, #{removedClasses := 1}}, Summary),
+                        ?assertNot(filelib:is_file(OtherPath)),
+                        ?assertEqual([ItsRemoval], [
+                            E
+                         || E <- [ItsRemoval | Edited], not lists:member(E, pending_seqs())
+                        ]);
+                    _ ->
+                        ?assertEqual(Before, beamtalk_workspace_changelog:active_entries())
+                end,
+                ?assertMatch(
+                    {ok, #{left := []}}, beamtalk_workspace_revert_set:revert_entries([Removal])
+                ),
+                ?assertEqual(Edited, pending_seqs() -- [ItsRemoval]),
+                ?assertEqual(code_of(Live), code_of(tracked_source(Name)))
+            end
+        }
+     || Why <- [not_confirmed, filtered, conflict, cannot_delete],
+        Edit <- [{save, f, 9}, {try_it, f, 9}, {remove, f}],
+        %% A trial is in no flush, so it is in no conflict; without a confirmation a
+        %% saved edit is written.
+        Why =/= conflict orelse element(1, Edit) =/= try_it,
+        Why =/= not_confirmed orelse element(1, Edit) =:= try_it
+    ].
+
+unwritten_removal(not_confirmed, _Path, _Removal) ->
+    {ok, #{removedClasses := 0}} = beamtalk_workspace_flush:flush();
+unwritten_removal(filtered, Path, _Removal) ->
+    Other = list_to_binary(filename:basename(Path, ".bt") ++ "Other"),
+    beamtalk_workspace_flush:flush(binary_to_atom(Other), true);
+unwritten_removal(conflict, _Path, _Removal) ->
+    {ok, #{conflicts := [_]}} = beamtalk_workspace_flush:flush_kinds(
+        ['remove-class', instance, 'remove-method'], true
+    );
+unwritten_removal(cannot_delete, Path, Removal) ->
+    %% The name that the file gets before it is deleted is taken by a directory.
+    [Epoch] = [
+        beamtalk_workspace_changelog:entry_epoch(E)
+     || E <- beamtalk_workspace_changelog:active_entries(),
+        beamtalk_workspace_changelog:entry_seq(E) =:= Removal
+    ],
+    Staged = lists:concat([Path, ".tmp-delete-", Epoch, "-", Removal]),
+    ok = file:make_dir(Staged),
+    Answer = beamtalk_workspace_flush:flush_kinds(['remove-class'], true),
+    ok = file:del_dir(Staged),
+    ?assertMatch({error, #beamtalk_error{}}, Answer),
+    Answer.
 
 %% The class that is removed used the name that was renamed. Its file is gone, and the
 %% rename is still to be written to the others.
