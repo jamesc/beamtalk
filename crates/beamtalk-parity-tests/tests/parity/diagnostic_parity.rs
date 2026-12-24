@@ -28,6 +28,7 @@
 //! | `escaping_block_assignment`  | ADR 0133 escaping-block assignment |
 //! | `lint_verdict_parity`        | CLI/MCP lint verdict parity (BT-4585) |
 //! | `lint_verdict_erl`           | `.erl` lint counted on both lint surfaces (BT-4585) |
+//! | `lint_verdict_nested`        | a package below the linted one (BT-7096) |
 //! | `stdlib_shadow`              | stdlib-name shadowing reported by lint too (BT-5911) |
 //!
 //! Each fixture is checked four ways. A minimum diagnostic count is
@@ -430,6 +431,18 @@ fn lint_verdict_cases() -> Vec<LintVerdictCase> {
         LintVerdictCase {
             name: "lint_verdict_dep_cycle",
             total: 2,
+            lint: 0,
+            live_recheck: 1,
+            fails: false,
+            fails_warnings_as_errors: true,
+        },
+        // A package in `bench/node` with a dependency of its own. Its one
+        // finding is a send its dependency's class does not understand. Both
+        // surfaces checked it as part of the outer package, so that class was
+        // an unknown type (BT-7096).
+        LintVerdictCase {
+            name: "lint_verdict_nested",
+            total: 1,
             lint: 0,
             live_recheck: 1,
             fails: false,

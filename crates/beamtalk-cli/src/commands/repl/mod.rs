@@ -402,7 +402,7 @@ pub fn run(
 
         // The node prints "BEAMTALK_PORT:<port>" once it has started, also for a
         // port that was asked for.
-        let actual_port = read_port_from_child(&mut guard.child)?;
+        let actual_port = read_port_from_child(&mut guard.child, &fg_cookie)?;
 
         // Foreground: compute connect host from bind_addr
         let fg_host = if bind_addr == std::net::Ipv4Addr::UNSPECIFIED {
