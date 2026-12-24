@@ -373,13 +373,13 @@ fn test_transform_op_pure_generates_direct_call_table() {
         (
             "takeWhile:",
             "items takeWhile: [:x | x < 10]",
-            &["'lists':'takewhile'"],
+            &["'beamtalk_condition':'takewhile'"],
             &[],
         ),
         (
             "dropWhile:",
             "items dropWhile: [:x | x < 10]",
-            &["'lists':'dropwhile'"],
+            &["'beamtalk_condition':'dropwhile'"],
             &[],
         ),
         (
@@ -588,7 +588,7 @@ fn test_actor_non_literal_callable_uses_the_plain_list_op() {
         ("items inject: 0 into: block", "fun (_FoldArg"),
         ("items detect: block", "'beamtalk_list':'detect'"),
         ("items detect: block ifNone: [0]", "'detect:ifNone:'"),
-        ("items count: block", "'erlang':'length'"),
+        ("items count: block", "'beamtalk_condition':'count'"),
         ("items anySatisfy: block", "'beamtalk_condition':'any'"),
         ("items allSatisfy: block", "'beamtalk_condition':'all'"),
     ] {
@@ -1608,7 +1608,7 @@ fn test_take_while_nested_in_direct_params_loop() {
     assert_lacks(
         "Mutation-threaded takeWhile: must NOT use lists:takewhile",
         &code,
-        &["'lists':'takewhile'"],
+        &["'beamtalk_condition':'takewhile'"],
     );
     assert_has(
         "takeWhile: in direct-params loop should reverse the accumulated result",
@@ -1648,7 +1648,7 @@ fn test_drop_while_nested_in_direct_params_loop() {
     assert_lacks(
         "Mutation-threaded dropWhile: must NOT use lists:dropwhile",
         &code,
-        &["'lists':'dropwhile'"],
+        &["'beamtalk_condition':'dropwhile'"],
     );
     assert_has(
         "dropWhile: in direct-params loop should reverse the accumulated result",

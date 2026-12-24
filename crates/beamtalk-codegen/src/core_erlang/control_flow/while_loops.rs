@@ -41,7 +41,7 @@ use crate::core_erlang::carrier::{CarrierRef, Lowered, ThreadedCarrier};
 use beamtalk_cerl_doc::docvec;
 use beamtalk_cerl_doc::form;
 use beamtalk_cerl_doc::{Document, join, leaf};
-use beamtalk_core::ast::normalize::selector_as_written;
+use beamtalk_core::ast::normalize::written_unary_loop;
 use beamtalk_core::ast::{Block, Expression, MessageSelector};
 use beamtalk_core::construct_descriptors::Construct;
 use beamtalk_core::semantic_analysis::extract_pattern_bindings;
@@ -104,9 +104,10 @@ impl CoreErlangGenerator {
         negate: bool,
     ) -> Result<Lowered> {
         validate_while_block_arities(condition, body, &selector.name())?;
-        // The loop as written (`whileTrue`, `repeat`), for the error of a
-        // condition that answers no Boolean (BT-7072).
-        let written = selector_as_written(condition, selector, std::slice::from_ref(body));
+        // The loop as written (`whileTrue`), for the error of a condition that
+        // answers no Boolean (BT-7072); the condition of a `repeat` can't.
+        let written = written_unary_loop(selector, std::slice::from_ref(body))
+            .map_or_else(|| selector.name(), Into::into);
 
         // BT-4002: a condition field write the loop cannot carry is rejected
         // as the same write in the body is.
