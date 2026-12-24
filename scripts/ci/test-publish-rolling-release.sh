@@ -154,10 +154,10 @@ check "failed upload: no tag move, rename or delete" \
   '! grep -qE "^(api -X|release delete)" "$T/log"'
 check "failed upload: stays marked as being published" \
   'grep -q "$MARK" "$T/log" && [ "$(grep -c "^release edit" "$T/log")" -eq 1 ]'
+check "failed upload: old assets untouched" '[ "$(state)" = "$OLD_STATE" ]'
 FAKE_RELEASE_EXISTS=1 FAKE_FAIL_ON="release edit" run
 check "failed mark: script fails before it touches an asset or the tag" \
   '[ "$RC" -ne 0 ] && ! grep -qE "^(api -X|release upload|release delete)" "$T/log"'
-check "failed upload: old assets untouched" '[ "$(state)" = "$OLD_STATE" ]'
 
 # A rename that keeps failing: the pair gets its old files back, whichever of
 # the four renames it was, and the next publish cleans up and succeeds.
