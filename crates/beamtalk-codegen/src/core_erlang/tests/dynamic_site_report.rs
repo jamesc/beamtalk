@@ -332,11 +332,7 @@ fn tuple_type_pattern_rejects_every_reserved_tag() {
         "Object subclass: Caller\n",
         "  run: v => v match: [t :: Tuple -> 1; _ -> 2]\n",
     ));
-    for tag in [
-        "beamtalk_string",
-        "beamtalk_object",
-        "beamtalk_supervisor",
-    ] {
+    for tag in ["beamtalk_string", "beamtalk_object", "beamtalk_supervisor"] {
         assert!(
             code.contains(&format!("<'{tag}'> when 'true' -> 'false'")),
             "the Tuple test must reject the reserved tag {tag}. Got:\n{code}"

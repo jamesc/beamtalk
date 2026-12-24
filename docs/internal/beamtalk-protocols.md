@@ -100,34 +100,6 @@ Locals a loop or conditional writes are still threaded, through the
 no cell. The full design is in
 [actor-state-cell.md](../development/actor-state-cell.md).
 
-## Future protocol
-
-Futures are an **FFI-only** library (BT-5909). Ordinary Beamtalk code never
-produces one, because sends are synchronous. The compiler emits no async send
-and no `await`. Erlang code and Beamtalk code that calls the module through FFI
-can still use `runtime/apps/beamtalk_runtime/src/beamtalk_future.erl`.
-
-A future is a process with three states: pending, resolved, rejected. A
-completed future ends after 5 minutes. A pending future nobody settles is
-rejected after an hour.
-
-| Message to the future | Meaning |
-|---|---|
-| `{resolve, Value}` | Move to resolved |
-| `{reject, Reason}` | Move to rejected |
-| `{await, Pid}` / `{await, Pid, Timeout}` | Ask to be told when done |
-| `{add_callback, resolved \| rejected, Fun}` | Run `Fun` when it settles |
-
-| Message from the future | Meaning |
-|---|---|
-| `{future_resolved, FuturePid, Value}` | Resolved |
-| `{future_rejected, FuturePid, Reason}` | Rejected |
-| `{future_timeout, FuturePid}` | Await timed out |
-
-Use the API (`new/0`, `resolve/2`, `reject/2`, `await/1,2`, `when_resolved/2`,
-`when_rejected/2`), not raw messages. The REPL still awaits a future value it
-is handed.
-
 ## References
 
 - [repl-protocol.md](../repl-protocol.md)

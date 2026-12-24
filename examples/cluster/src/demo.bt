@@ -125,13 +125,7 @@ Object subclass: Demo
       check: "remote node counts the job"
       is: a2 done =:= 1
 
-    // ---- Phase 4: remote async sends are unsupported (ADR 0126 BT-4989) ----
-    asyncOutcome := self tryRemoteAsync: a1
-    report
-      check: "remote async send fails loudly instead of hanging"
-      is: asyncOutcome =:= #unsupported_operation
-
-    // ---- Phase 5: cluster-wide registration ----
+    // ---- Phase 4: cluster-wide registration ----
     ledger := (Ledger spawnAs: #ledger scope: #global) unwrap
     report
       check: "global name registers on the coordinator"
@@ -146,12 +140,12 @@ Object subclass: Demo
       check: "second global registration is refused"
       is: (Ledger spawnAs: #ledger scope: #global) isError
 
-    // ---- Phase 6: shape skew ----
+    // ---- Phase 5: shape skew ----
     report
       check: "shapeSkew is 0 between identical builds"
       is: (w1 shapeSkew unwrap =:= 0 and: [w2 shapeSkew unwrap =:= 0])
 
-    // ---- Phase 7: farm out, lose a node mid-call, reassign ----
+    // ---- Phase 6: farm out, lose a node mid-call, reassign ----
     jobs := (1 to: 6) collect: [:i | Job id: i n: i]
     farm := Farm spawn
     farm useWorkers: #(a1, a2)
@@ -189,25 +183,6 @@ Object subclass: Demo
     w1 disconnect
     summary := self summarise: report
     summary
-
-  /// Try an async (Future) send to a remote actor through the runtime's
-  /// entry point. ADR 0126 (BT-4989) says it must raise `unsupported_operation`
-  /// at once. If that regresses, the send is accepted (`#accepted`) and the
-  /// check fails. This is a test-only probe: it calls runtime-internal
-  /// `beamtalk_actor` / `beamtalk_future` through FFI because no Beamtalk
-  /// syntax reaches a remote async send. Do not copy it into application code.
-  class tryRemoteAsync: remote =>
-    future := (Erlang beamtalk_future) new
-    futurePid := (Erlang beamtalk_future) pid: future
-    outcome := [
-      (Erlang beamtalk_actor)
-        async_send: remote pid
-        with: #process:
-        with: #((Job id: 1 n: 1))
-        with: futurePid
-      #accepted
-    ] on: Error do: [:e | e kind]
-    outcome
 
   class summarise: report =>
     lines := report lines

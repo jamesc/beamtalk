@@ -19,10 +19,9 @@ records which features held up and which did not.
 | `spawnOn:`, `spawnWith:on:`, `spawnAs:on:`, `named:on:`, `allRegisteredOn:` | `Demo` phase 2 |
 | Sync `.` sends, casts `!` | `Demo` phase 3, `Worker`, `Farm` |
 | Value objects on the wire (`Job`, `JobResult`) | `Demo` phase 3 |
-| Remote **async** (`Future`) sends | `Demo` phase 4: **unsupported by design** (ADR 0126, BT-4989); the example checks that they fail loudly |
-| `scope: #global` registration, looked up from another node | `Demo` phase 5, `Ledger`, `Worker>>reportToLedger:` |
-| `shapeSkew` | `Demo` phase 6 |
-| A node dying mid-call, work reassigned | `Demo` phase 7, `Farm` |
+| `scope: #global` registration, looked up from another node | `Demo` phase 4, `Ledger`, `Worker>>reportToLedger:` |
+| `shapeSkew` | `Demo` phase 5 |
+| A node dying mid-call, work reassigned | `Demo` phase 6, `Farm` |
 
 ### Supervision of remote work
 
@@ -70,7 +69,7 @@ RELEASE_NODE=coord $R rpc "Demo main: worker1@localhost worker2@localhost"
 ```
 
 Expected output, one line per check, ending with `RESULT 33 ok, 0 failed`.
-`worker2` goes down during the run (phase 7); `worker1` and `coord` stay up.
+`worker2` goes down during the run (phase 6); `worker1` and `coord` stay up.
 
 Stop what is left:
 

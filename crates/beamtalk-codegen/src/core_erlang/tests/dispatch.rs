@@ -2496,10 +2496,7 @@ fn test_field_operation_codegen_table() {
                 "  run: other =>\n",
                 "    other fieldNames\n",
             ),
-            expect: &[
-                Dispatches("'fieldNames'"),
-                NoSyncSend("'fieldNames'"),
-            ],
+            expect: &[Dispatches("'fieldNames'"), NoSyncSend("'fieldNames'")],
         },
         // BT-4148: a `#beamtalk_object{}` receiver of `fieldAt:` may be an actor
         // instance OR a class object; only `beamtalk_message_dispatch:send/3`

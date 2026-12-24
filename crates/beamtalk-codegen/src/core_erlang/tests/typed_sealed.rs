@@ -604,11 +604,7 @@ fn tuple_guard_rejects_reserved_heads_at_every_size() {
     // rejects, so the send guard rejects every reserved head at every size:
     // no `tuple_size` comparison but the empty-tuple check.
     let code = builtin_typed_send("Tuple");
-    for tag in [
-        "beamtalk_string",
-        "beamtalk_object",
-        "beamtalk_supervisor",
-    ] {
+    for tag in ["beamtalk_string", "beamtalk_object", "beamtalk_supervisor"] {
         assert_has(
             &format!("Tuple guard should reject the reserved head {tag}"),
             &code,
