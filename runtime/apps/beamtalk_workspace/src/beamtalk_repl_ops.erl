@@ -435,6 +435,7 @@ byte-identical to what the WebSocket surfaces show.
   the WebSocket sends: `term_to_json/1`).
 * `render(values, Terms)` — `render(value, T)` for each term, in order, in one
   round-trip.
+* `render(classes, Terms)` — the name of the class of each term, in order.
 * `render(error, Reason)` — `{Structured, Message}`: the `#beamtalk_error{}` for
   any error reason (`beamtalk_repl_errors:ensure_structured_error/1`; a
   structured reason passes through) and the user-facing message text
@@ -445,11 +446,14 @@ Rendering never feeds back into `dispatch/4`: it is display only.
 -spec render
     (value, term()) -> term();
     (values, [term()]) -> [term()];
+    (classes, [term()]) -> [binary()];
     (error, term()) -> {#beamtalk_error{}, binary()}.
 render(value, Term) ->
     beamtalk_repl_json:term_to_json(Term);
 render(values, Terms) when is_list(Terms) ->
     [beamtalk_repl_json:term_to_json(T) || T <- Terms];
+render(classes, Terms) when is_list(Terms) ->
+    [atom_to_binary(beamtalk_primitive:class_of(T)) || T <- Terms];
 render(error, Reason) ->
     {
         beamtalk_repl_errors:ensure_structured_error(Reason),

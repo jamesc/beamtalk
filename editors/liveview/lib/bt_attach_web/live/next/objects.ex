@@ -65,31 +65,36 @@ defmodule BtAttachWeb.Live.Next.Objects do
 
     case {names, actors} do
       {{:ok, names}, {:ok, rows}} when is_list(rows) ->
-        named = for {name, {:beamtalk_object, _, _, pid}} <- names, is_pid(pid), do: {pid, name}
+        whats = names |> Enum.map(&elem(&1, 1)) |> whats()
 
-        assign(socket,
-          objects_error: nil,
-          names:
-            Enum.map(names, fn {name, term} -> %{name: name, term: term, what: what(term)} end),
-          actors:
-            for %{system: false, pid: pid} = row <- rows do
-              %{
-                root: String.trim(row.pid_text, "<") |> String.trim_trailing(">"),
-                class: to_string(row.class),
-                pid: pid,
-                name: with({_, name} <- List.keyfind(named, pid, 0), do: name),
-                term: {:beamtalk_object, row.class, row.module, pid},
-                waiting: Map.get(row, :queue_depth, 0),
-                doing: with(:null <- Map.get(row, :doing), do: nil)
-              }
-            end
-        )
+        names =
+          Enum.zip_with(names, whats, fn {name, term}, what ->
+            %{name: name, term: term, what: what}
+          end)
+
+        assign(socket, objects_error: nil, names: names, actors: actors(rows, names))
 
       {{:error, _} = error, _} ->
         assign(socket, objects_error: Code.error_text(error))
 
       {_, other} ->
         assign(socket, objects_error: Code.error_text(other))
+    end
+  end
+
+  defp actors(rows, names) do
+    named = for %{name: name, term: {_, _, _, pid}} <- names, is_pid(pid), do: {pid, name}
+
+    for %{system: false, pid: pid} = row <- rows do
+      %{
+        root: String.trim(row.pid_text, "<") |> String.trim_trailing(">"),
+        class: to_string(row.class),
+        pid: pid,
+        name: with({_, name} <- List.keyfind(named, pid, 0), do: name),
+        term: {:beamtalk_object, row.class, row.module, pid},
+        waiting: Map.get(row, :queue_depth, 0),
+        doing: with(:null <- Map.get(row, :doing), do: nil)
+      }
     end
   end
 
@@ -154,8 +159,16 @@ defmodule BtAttachWeb.Live.Next.Objects do
     socket = assign(socket, :actors_read, false)
 
     if socket.assigns.place in [:objects, :object] and socket.assigns.session_pid != nil,
-      do: socket |> load() |> read_waiting() |> follow(),
+      do: socket |> load_actors() |> read_waiting() |> follow(),
       else: socket
+  end
+
+  # Without the names, which announce their changes: they bring what they hold along.
+  defp load_actors(%{assigns: %{names: names}} = socket) do
+    case Facade.dispatch(:actors, %{}, RequestContext.build(socket)) do
+      {:ok, rows} when is_list(rows) -> assign(socket, :actors, actors(rows, names))
+      _ -> socket
+    end
   end
 
   # What a busy actor holds, once it is free.
@@ -172,12 +185,12 @@ defmodule BtAttachWeb.Live.Next.Objects do
   defp names({:error, _} = error), do: error
   defp names(other), do: {:error, {:unexpected_reply, other}}
 
-  # What a term is, in a word: its class for an object, else its kind.
-  defp what({tag, class, _module, _pid}) when tag in [:beamtalk_object, :beamtalk_supervisor],
-    do: to_string(class)
-
-  defp what(%{:"$beamtalk_class" => class}), do: to_string(class)
-  defp what(term), do: View.scalar_kind(term)
+  # What each term is, in a word: its class, or its kind when nobody can say.
+  defp whats(terms) do
+    unknown = for term <- terms, class(term) == nil, do: term
+    names = unknown |> Workspace.class_names() |> then(&Enum.zip(unknown, &1)) |> Map.new()
+    Enum.map(terms, &(class(&1) || names[&1] || View.scalar_kind(&1)))
+  end
 
   # ── One object ──────────────────────────────────────────────────────────────
 
@@ -216,7 +229,7 @@ defmodule BtAttachWeb.Live.Next.Objects do
   defp settle(socket, path, tries) do
     if tries > 0 and busy_root(socket.assigns, path) != nil do
       Process.sleep(30)
-      socket |> load() |> settle(path, tries - 1)
+      socket |> load_actors() |> settle(path, tries - 1)
     else
       socket
     end
@@ -265,6 +278,7 @@ defmodule BtAttachWeb.Live.Next.Objects do
 
   defp describe(socket, [root | _] = path, term, {parts, note}) do
     values = parts |> Enum.map(& &1.shown) |> rendered()
+    [what] = whats([term])
 
     %{
       path: path,
@@ -272,11 +286,10 @@ defmodule BtAttachWeb.Live.Next.Objects do
       busy: false,
       root: with({:ok, root} <- root(socket.assigns, root), do: pid(root)),
       term: term,
-      about: about(socket, term),
+      about: about(socket, term, what),
       crumbs: crumbs(path),
       name: List.last(path),
-      what: what(term),
-      class: class(term),
+      what: what,
       actor: match?({:beamtalk_object, _, _, pid} when is_pid(pid), term),
       # Only a name can be written in front of a message, so a message can be
       # sent to a named object and not to one reached some other way.
@@ -296,17 +309,21 @@ defmodule BtAttachWeb.Live.Next.Objects do
   end
 
   # What does not change with every message to the object: read once a visit.
-  defp about(%{assigns: %{object: %{term: shown, about: about}}} = socket, term) do
-    if class(shown) == class(term) and pid(shown) == pid(term),
+  defp about(
+         %{assigns: %{object: %{what: class, term: shown, about: about}}} = socket,
+         term,
+         class
+       ) do
+    if pid(shown) == pid(term),
       do: about,
-      else: about(assign(socket, :object, nil), term)
+      else: about(assign(socket, :object, nil), term, class)
   end
 
-  defp about(socket, term) do
+  defp about(socket, term, class) do
     ctx = RequestContext.build(socket)
-    class = class(term) || View.scalar_kind(term)
 
     %{
+      known: class(term) != nil or Enum.any?(socket.assigns.rows, &(&1["name"] == class)),
       doc: class_doc(class, ctx),
       messages: Code.messages(socket.assigns.rows, class, ctx),
       supervisor: supervisor(term, ctx)
@@ -345,16 +362,22 @@ defmodule BtAttachWeb.Live.Next.Objects do
   Whether an answer could take the place of the object it came from: a value, unlike
   an actor, never changes, so `c add: 1` answers another one and leaves `c` as it was.
   """
-  def new_value?(%{actor: false, term: term, what: what, receiver: name}, %{answer: {:ok, answer}})
+  def new_value?(%{actor: false, receiver: name} = object, %{answer: {:ok, answer, what}})
       when name != nil,
-      do: answer != term and what(answer) == what
+      do: answer != object.term and what == object.what
 
   def new_value?(_object, _sent), do: false
+
+  @doc "What came back from a message to the object on the page."
+  def sent(socket, outcome, message, answer) do
+    answer = with {:ok, term} <- answer, do: {:ok, term, [term] |> whats() |> hd()}
+    assign(socket, :sent, Map.merge(outcome, %{code: message, answer: answer}))
+  end
 
   @doc "Give the answer the name of the object it came from."
   def keep_answer(%{assigns: %{object: object, sent: sent}} = socket) do
     if object != nil and sent != nil and new_value?(object, sent) do
-      {:ok, answer} = sent.answer
+      {:ok, answer, _what} = sent.answer
       name(socket, object.receiver, answer)
     else
       socket

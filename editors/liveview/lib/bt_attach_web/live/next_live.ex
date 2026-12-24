@@ -606,7 +606,7 @@ defmodule BtAttachWeb.NextLive do
       case socket.assigns.running do
         {:send, path, message} ->
           if match?(%{path: ^path}, socket.assigns.object),
-            do: assign(socket, :sent, Map.merge(outcome, %{code: message, answer: answer})),
+            do: Objects.sent(socket, outcome, message, answer),
             else: socket
 
         # Loading the project is not something the person wrote; what is wrong is shown.

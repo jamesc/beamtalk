@@ -1286,6 +1286,7 @@ it calls `beamtalk_repl_ops:render/2`, the one rendering function:
 |------|--------|
 | `render(value, Term)` | The display value of one term, the JSON-ready value the WebSocket would send (`beamtalk_repl_json:term_to_json/1`). |
 | `render(values, Terms)` | The same for a list, in order, in one round-trip. |
+| `render(classes, Terms)` | The name of the class of each term, in order. |
 | `render(error, Reason)` | `{Structured, Message}`: the `#beamtalk_error{}` for any error reason (a structured one passes through) and its message text. |
 
 The remote helpers LiveView used before (`beamtalk_repl_protocol:decode/get_params`,

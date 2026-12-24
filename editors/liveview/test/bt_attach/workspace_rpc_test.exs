@@ -2170,6 +2170,36 @@ defmodule BtAttach.WorkspaceRpcTest do
       refute_received {:round_trip, _}
     end
 
+    test "class_names/1 asks once for all terms, and does without an answer" do
+      :meck.expect(:erpc, :call, fn _node, :beamtalk_repl_ops, :render, [:classes, [1, []]], _ ->
+        ["Integer", "List"]
+      end)
+
+      assert Workspace.class_names([1, []]) == ["Integer", "List"]
+      assert Workspace.class_names([]) == []
+
+      :meck.expect(:erpc, :call, fn _node, _module, _function, _args, _timeout ->
+        :erlang.error({:erpc, :noconnection})
+      end)
+
+      assert Workspace.class_names([1, []]) == [nil, nil]
+    end
+
+    test "name_term/3 gives a term a name, or says why not" do
+      session = self()
+
+      :meck.expect(:erpc, :call, fn _node,
+                                    :beamtalk_repl_ops,
+                                    :session_bind,
+                                    [^session, name, 5],
+                                    _timeout ->
+        if name == "n", do: :ok, else: {:error, :refused}
+      end)
+
+      assert Workspace.name_term(session, "n", 5) == :ok
+      assert Workspace.name_term(session, "N", 5) == {:error, :refused}
+    end
+
     test "render_terms/1 degrades per term when the batch fails" do
       :meck.expect(:erpc, :call, fn
         _node, :beamtalk_repl_ops, :render, [:values, _terms], _timeout ->

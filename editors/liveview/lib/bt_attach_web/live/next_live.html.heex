@@ -485,10 +485,10 @@
           </nav>
           <div class="title">
             <h1 class="mono">{@object.name}</h1>
-            <.link :if={@object.class} patch={Paths.class(@object.class)} class="link">
-              {@object.class}
+            <.link :if={@object.about.known} patch={Paths.class(@object.what)} class="link">
+              {@object.what}
             </.link>
-            <span :if={@object.class == nil} class="mute">{@object.what}</span>
+            <span :if={!@object.about.known} class="mute">{@object.what}</span>
             <button
               :if={@object.actor and @role == :owner}
               type="button"

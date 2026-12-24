@@ -1400,6 +1400,19 @@ defmodule BtAttach.Workspace do
     end
   end
 
+  @doc """
+  The names of the classes of `terms`, in order, or `nil` for each when the
+  workspace does not answer. `term_class/1` tells the kinds that this side can see.
+  """
+  def class_names([]), do: []
+
+  def class_names(terms) when is_list(terms) do
+    case rpc(:beamtalk_repl_ops, :render, [:classes, terms]) do
+      names when is_list(names) and length(names) == length(terms) -> names
+      _failed -> Enum.map(terms, fn _ -> nil end)
+    end
+  end
+
   # BT-5129: the per-term fallback used to cost up to one full RPC timeout per
   # binding. Bound the whole fallback by one `@rpc_timeout` budget: once spent
   # (an unreachable workspace), the rest degrade to `render_locally/1`.
