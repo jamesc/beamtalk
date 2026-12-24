@@ -63,7 +63,7 @@ fn test_value_type_field_write_in_to_do_threads_self_through_tail_call() {
         "the exit arm must return the fun's own incoming Self in the trailing slot. Got:\n{code}"
     );
     assert!(
-        code.contains("let Self1 = call 'erlang':'element'(3,"),
+        code.contains("let Self1 = ( call 'erlang':'element'(3,"),
         "the post-loop rebind must extract the threaded Self from tuple slot 3. Got:\n{code}"
     );
     assert!(
@@ -138,7 +138,7 @@ fn test_value_type_field_write_in_if_true_merges_self_out_of_branch() {
         "the untaken arm must pass the pre-case Self through the same slot. Got:\n{code}"
     );
     assert!(
-        code.contains("let Self1 = call 'erlang':'element'(2,"),
+        code.contains("let Self1 = ( call 'erlang':'element'(2,"),
         "the post-case rebind must extract the merged Self. Got:\n{code}"
     );
     assert!(
@@ -167,7 +167,7 @@ fn test_value_type_field_write_in_if_true_if_false_merges_both_arms() {
     // No outer-local mutation at all here: the merge tuple's only slot is
     // `Self`, so each arm returns a 1-tuple and the rebind reads element 1.
     assert!(
-        code.contains("let Self1 = call 'erlang':'element'(1,"),
+        code.contains("let Self1 = ( call 'erlang':'element'(1,"),
         "with no threaded locals the merged Self is the tuple's only slot. Got:\n{code}"
     );
     assert!(
@@ -235,7 +235,7 @@ fn test_value_type_field_write_in_last_position_conditional_is_threaded() {
         "the arm's field write must survive in the generated method. Got:\n{code}"
     );
     assert!(
-        code.contains("let Self1 = call 'erlang':'element'(2,"),
+        code.contains("let Self1 = ( call 'erlang':'element'(2,"),
         "the arms' Self must be merged out of the tuple, behind the value slot. Got:\n{code}"
     );
     assert_compiles_through_erlc("bt@vtcondselflast", &code);

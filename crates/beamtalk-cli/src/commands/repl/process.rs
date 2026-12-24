@@ -7,9 +7,10 @@
 
 use beamtalk_cli::env::{BeamtalkPaths, Env};
 use std::ffi::OsString;
-use std::io::{BufRead, BufReader};
+use std::io::{BufRead, BufReader, Read};
 use std::path::Path;
 use std::process::{Child, Stdio};
+use std::sync::mpsc::{Receiver, RecvTimeoutError};
 use std::time::Duration;
 
 use miette::{Context, IntoDiagnostic, Result, miette};
@@ -149,9 +150,9 @@ pub(crate) fn start_beam_node(
         .arg("logger")
         .arg(repl_startup::KERNEL_LOGGER_STDERR)
         .current_dir(spawn_dir.cwd())
-        .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
+    beamtalk_process::erl::null_stdin(&mut cmd);
 
     // Tell the compiler app where to find the compiler port binary and this command.
     // In installed mode, they live next to the beamtalk binary in bin/.
@@ -160,12 +161,14 @@ pub(crate) fn start_beam_node(
         cmd.env(name, binary);
     }
 
-    let child = cmd
-        .spawn()
+    let (child, tether) = beamtalk_process::tether::spawn_node(&mut cmd)
         .map_err(|e| miette!("{}", beamtalk_process::erl::spawn_failure(env, "erl", &e)))?;
 
     Ok(ForegroundNode {
-        child,
+        guard: BeamChildGuard {
+            child,
+            _tether: tether,
+        },
         cookie,
         cookie_home,
     })
@@ -173,7 +176,7 @@ pub(crate) fn start_beam_node(
 
 /// A started foreground BEAM node plus the private cookie it was given.
 pub(crate) struct ForegroundNode {
-    pub(crate) child: Child,
+    pub(crate) guard: BeamChildGuard,
     /// Per-process random cookie; never `nocookie`.
     pub(crate) cookie: String,
     /// The private directory the node boots its cookie from; it removes it
@@ -276,6 +279,8 @@ fn connect_with_retries_and_delay(
 pub(crate) struct BeamChildGuard {
     /// The managed BEAM child process.
     pub(crate) child: Child,
+    /// Ends it when no drop runs, because this process is killed.
+    pub(crate) _tether: beamtalk_process::tether::Tether,
 }
 
 impl Drop for BeamChildGuard {
@@ -287,43 +292,34 @@ impl Drop for BeamChildGuard {
     }
 }
 
-/// Read the actual port from a BEAM child process's stdout.
-/// The BEAM node prints `BEAMTALK_PORT:<port>` after binding to the OS-assigned port.
+/// How long a node may take to start. Longer than its compiler has for its first
+/// answer (`beamtalk_compiler_port`), so that the node can say that it got none.
+const NODE_START_TIMEOUT: Duration = Duration::from_mins(1);
+
+/// Read the port a BEAM node announces on its stdout, as `BEAMTALK_PORT:<port>`,
+/// once it has started. A node that ends first or is not ready in time is killed,
+/// and the error holds what it wrote to stderr (`beamtalk_boot_report:failed/3`).
 ///
-/// Uses a background thread for reading so the deadline is enforced even if
-/// the child blocks without producing a full line. Takes ownership of stdout
-/// via `take()` since it must be moved into the thread; this is fine because
-/// all further BEAM communication uses TCP, not stdout.
+/// Both outputs, if piped, are read until the node ends: with a full pipe, or
+/// a closed one, it could not go on. Everything after the port is REPL traffic
+/// over TCP.
 pub(crate) fn read_port_from_child(child: &mut Child) -> Result<u16> {
+    read_port_within(child, NODE_START_TIMEOUT)
+}
+
+/// [`read_port_from_child`] with the time to wait.
+fn read_port_within(child: &mut Child, limit: Duration) -> Result<u16> {
     let stdout = child
         .stdout
         .take()
         .ok_or_else(|| miette!("Cannot read stdout from BEAM child process"))?;
+    let stdout = read_lines(stdout);
+    let stderr = drain_child_stderr(child);
 
-    let (tx, rx) = std::sync::mpsc::channel();
-
-    // Read lines in a background thread so the main thread can enforce a timeout.
-    std::thread::spawn(move || {
-        let reader = BufReader::new(stdout);
-        for line in reader.lines() {
-            match line {
-                Ok(line) => {
-                    if tx.send(line).is_err() {
-                        break; // receiver dropped (timeout)
-                    }
-                }
-                Err(_) => break,
-            }
-        }
-    });
-
-    let deadline = std::time::Instant::now() + Duration::from_secs(15);
-    loop {
+    let deadline = std::time::Instant::now() + limit;
+    let what = loop {
         let remaining = deadline.saturating_duration_since(std::time::Instant::now());
-        if remaining.is_zero() {
-            break;
-        }
-        match rx.recv_timeout(remaining) {
+        match stdout.recv_timeout(remaining) {
             Ok(line) => {
                 if let Some(port_str) = line.strip_prefix("BEAMTALK_PORT:") {
                     let port = port_str
@@ -334,39 +330,68 @@ pub(crate) fn read_port_from_child(child: &mut Child) -> Result<u16> {
                     return Ok(port);
                 }
             }
-            Err(_) => break,
+            Err(RecvTimeoutError::Timeout) => {
+                break format!("was not ready after {} seconds", limit.as_secs());
+            }
+            Err(RecvTimeoutError::Disconnected) => break "ended before it was ready".to_string(),
         }
-    }
+    };
 
-    Err(miette!(
-        "Timed out waiting for BEAM node to report its port.\n\
-         The BEAM node may have failed to start."
-    ))
+    let _ = child.kill();
+    // A program the node had started can hold the pipe open and go on writing, so this
+    // ends after a second.
+    let deadline = std::time::Instant::now() + Duration::from_secs(1);
+    let said: Vec<String> = stderr
+        .iter()
+        .flat_map(|lines| {
+            std::iter::from_fn(|| {
+                let left = deadline.checked_duration_since(std::time::Instant::now())?;
+                lines.recv_timeout(left).ok()
+            })
+        })
+        .collect();
+    Err(miette!("The BEAM node {what}.\n{}", said.join("\n")))
 }
 
-/// Drain stderr from a BEAM child process in a background thread.
-///
-/// OTP logger output and VM diagnostics go to stderr. Without draining, the
-/// pipe buffer fills up and the BEAM node blocks. Lines are logged via
-/// `tracing::debug` so they appear in `RUST_LOG=debug` output.
-///
-/// Takes ownership of the child's stderr handle via `take()`.
-/// The returned `JoinHandle` can be ignored — the thread exits when the
-/// child process closes stderr (i.e. on exit).
-pub(crate) fn drain_child_stderr(child: &mut Child) -> Option<std::thread::JoinHandle<()>> {
+/// Read a child's stderr as [`read_lines`] does and log it (`tracing::debug`, so
+/// `RUST_LOG=debug` shows it): OTP logger output and VM diagnostics go there.
+/// `None` when it is not piped.
+fn drain_child_stderr(child: &mut Child) -> Option<Receiver<String>> {
     let stderr = child.stderr.take()?;
-    Some(std::thread::spawn(move || {
-        let reader = BufReader::new(stderr);
-        for line in reader.lines() {
-            match line {
-                Ok(line) if !line.is_empty() => {
-                    debug!(target: "beamtalk::beam_stderr", "{}", line);
-                }
-                Ok(_) => {} // skip empty lines
-                Err(_) => break,
+    let (tx, rx) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        for_each_line(stderr, |line| {
+            if !line.is_empty() {
+                debug!(target: "beamtalk::beam_stderr", "{}", line);
             }
-        }
-    }))
+            let _ = tx.send(line);
+        });
+    });
+    Some(rx)
+}
+
+/// The lines of `output`, read by a thread until it closes, also when nobody
+/// receives them any more. The channel closes with it.
+fn read_lines(output: impl Read + Send + 'static) -> Receiver<String> {
+    let (tx, rx) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        for_each_line(output, |line| {
+            let _ = tx.send(line);
+        });
+    });
+    rx
+}
+
+/// Call `take` with each line of `output`; bytes that are no UTF-8 do not end it.
+fn for_each_line(output: impl Read, mut take: impl FnMut(String)) {
+    for line in BufReader::new(output).split(b'\n') {
+        let Ok(line) = line else { break };
+        take(
+            String::from_utf8_lossy(&line)
+                .trim_end_matches('\r')
+                .to_string(),
+        );
+    }
 }
 
 /// Default REPL port (`0` = OS-assigned ephemeral port).
@@ -432,26 +457,49 @@ mod tests {
 
     use super::*;
 
+    /// A node that does not get ready is ended, and what it said is in the error, also
+    /// when something it started keeps its output open.
+    #[cfg(unix)]
     #[test]
-    fn drain_child_stderr_takes_handle_and_drains() {
-        // Spawn a child that writes to stderr then exits.
+    fn a_node_that_is_not_ready_in_time_is_killed_and_says_why() {
         let mut child = std::process::Command::new("sh")
-            .arg("-c")
-            .arg("echo 'test stderr line' >&2")
+            .args([
+                "-c",
+                "echo 'no compiler' >&2; \
+                 (i=0; while [ $i -lt 50 ]; do echo more; sleep 0.1; i=$((i+1)); done) >&2 & \
+                 exec sleep 100",
+            ])
+            .stdout(Stdio::piped())
             .stderr(Stdio::piped())
             .spawn()
-            .expect("Failed to spawn test child");
+            .expect("spawn failed");
 
-        let handle = drain_child_stderr(&mut child);
-        assert!(handle.is_some(), "should return a join handle");
-        assert!(child.stderr.is_none(), "stderr should be taken");
+        let started = std::time::Instant::now();
+        let err = read_port_within(&mut child, Duration::from_millis(500)).unwrap_err();
+        assert!(started.elapsed() < Duration::from_secs(4), "it waited");
+        assert!(err.to_string().contains("was not ready"), "got: {err}");
+        assert!(err.to_string().contains("no compiler"), "got: {err}");
+        let status = child.wait().expect("wait");
+        assert_eq!(
+            std::os::unix::process::ExitStatusExt::signal(&status),
+            Some(libc::SIGKILL)
+        );
+    }
 
-        // Wait for child and drain thread to finish.
-        let _ = child.wait();
-        handle
-            .unwrap()
-            .join()
-            .expect("drain thread should not panic");
+    /// Otherwise a compiler that never answers would only ever show as a node that was
+    /// not ready.
+    #[test]
+    fn a_node_may_start_for_longer_than_its_compiler_may_answer() {
+        let source = include_str!(
+            "../../../../../runtime/apps/beamtalk_compiler/src/beamtalk_compiler_port.erl"
+        );
+        let limit = source
+            .split_once("-define(PORT_TIMEOUT_MS, ")
+            .and_then(|(_, rest)| rest.split_once(')'))
+            .and_then(|(ms, _)| ms.parse().ok())
+            .map(Duration::from_millis)
+            .expect("the limit in beamtalk_compiler_port.erl");
+        assert!(NODE_START_TIMEOUT >= limit + Duration::from_secs(15));
     }
 
     #[test]
@@ -630,7 +678,7 @@ mod tests {
     fn foreground_node_cookie_not_visible_in_ps() {
         let home = crate::commands::test_support::TestHome::new();
         let paths = home.paths();
-        let env = &beamtalk_cli::env::Env::from_process();
+        let env = &crate::commands::test_support::node_env();
         let project = crate::commands::test_support::stable_project_dir();
         let config = crate::commands::workspace::WorkspaceConfig {
             port: 0,
@@ -644,17 +692,16 @@ mod tests {
             caller_env: false,
         };
         let ForegroundNode {
-            mut child,
+            mut guard,
             cookie,
             cookie_home: _cookie_home,
         } = start_beam_node(paths, env, None, &project, &[], &config).unwrap();
-        let port = read_port_from_child(&mut child);
-        let pid = child.id();
+        let port = read_port_from_child(&mut guard.child);
+        let pid = guard.child.id();
         let checked = std::panic::catch_unwind(|| {
             beamtalk_workspace::test_argv::assert_not_in_argv(pid, &cookie);
         });
-        let _ = child.kill();
-        let _ = child.wait();
+        drop(guard);
         port.expect("foreground node must report its port");
         checked.unwrap();
     }

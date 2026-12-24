@@ -14,14 +14,14 @@
 //! ## Commands (BEAM → exec binary) — ETF maps
 //!
 //! - `#{command => spawn, child_id => N, executable => Bin, args => [Bin],
-//!       env => #{Bin => Bin}, dir => Bin}`
+//!       env => #{Bin => Bin | nil}, dir => Bin}`
 //! - `#{command => spawn_clean, ...}` — as `spawn`, but `env` is the child's
 //!   whole environment: nothing is inherited from the port (BT-6730). It is a
 //!   command of its own so that an older binary, which ignores unknown fields,
 //!   refuses it rather than starting the child with everything.
 //! - `#{command => start, child_id => N, executable => Bin, args => [Bin],
-//!       env => #{Bin => Bin}, clean_env => bool, dir => Bin}` — as `spawn`
-//!   (or, with `clean_env => true`, `spawn_clean`), but answered with exactly
+//!       env => #{Bin => Bin | nil}, clean_env => bool, dir => Bin}` — as `spawn`
+//!   (or, with `clean_env => true`, `spawn_clean`, which refuses `nil`), but answered with exactly
 //!   one `started` or `start_failed` before any other event for the child
 //!   (BT-6882). A `start` that fails gets no `error` and no `exit`. It is a
 //!   command of its own so that an older binary refuses it with `error`, and
@@ -100,7 +100,7 @@ mod read_link;
 #[path = "../tests/support/mod.rs"]
 mod test_support;
 #[cfg(unix)]
-mod watchdog;
+use beamtalk_process::watchdog;
 
 use std::collections::HashMap;
 use std::io::{self, Read, Write};
@@ -112,8 +112,8 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use beamtalk_etf::{
-    self as etf, atom, binary as binary_term, int_term, map_get, term_to_bytes, term_to_string,
-    term_to_string_list_checked, term_to_string_map_checked, tuple3,
+    self as etf, atom, binary as binary_term, int_term, map_get, term_to_bytes,
+    term_to_env_map_checked, term_to_string, term_to_string_list_checked, tuple3,
 };
 #[cfg(unix)]
 use beamtalk_process::escalate::{Outcome, terminate_and_wait};
@@ -502,7 +502,8 @@ struct SpawnRequest {
     child_id: u32,
     executable: String,
     args: Vec<String>,
-    env: HashMap<String, String>,
+    /// Variables to set, or with `None` to remove from the inherited ones.
+    env: HashMap<String, Option<String>>,
     /// Start the child with only `env` (`spawn_clean`).
     clean_env: bool,
     /// `None` inherits the port's working directory.
@@ -581,7 +582,9 @@ fn program_file_exists(request: &SpawnRequest) -> bool {
         return base.join(program).is_file();
     }
     let path = match request.env.get("PATH") {
-        Some(path) => Some(path.into()),
+        Some(Some(path)) => Some(path.into()),
+        // With no `PATH`, the operating system's default is searched.
+        Some(None) => Some("/bin:/usr/bin".into()),
         None if request.clean_env => Some("/bin:/usr/bin".into()),
         None => std::env::var_os("PATH"),
     };
@@ -627,9 +630,12 @@ fn parse_spawn(request: &Map, clean_env: bool) -> Result<SpawnRequest, String> {
         .transpose()?
         .unwrap_or_default();
     let env = map_get(request, "env")
-        .map(|t| term_to_string_map_checked(t, "env"))
+        .map(|t| term_to_env_map_checked(t, "env"))
         .transpose()?
         .unwrap_or_default();
+    if clean_env && env.values().any(Option::is_none) {
+        return Err("a clean environment has no variable to remove".to_string());
+    }
     // Empty string means "inherit cwd" — only call current_dir for non-empty paths.
     let dir = map_get(request, "dir")
         .map(|t| term_to_string(t).ok_or("dir must be a UTF-8 string"))
@@ -714,7 +720,12 @@ fn spawn_child(request: &SpawnRequest, port: &Port) -> Result<(), SpawnError> {
     if request.clean_env {
         cmd.env_clear();
     }
-    cmd.envs(&request.env);
+    for (name, value) in &request.env {
+        match value {
+            Some(value) => cmd.env(name, value),
+            None => cmd.env_remove(name),
+        };
+    }
     if let Some(d) = &request.dir {
         cmd.current_dir(d);
     }
@@ -1623,8 +1634,8 @@ struct Cli {
     #[arg(long = "read-link", value_name = "PATH", hide = true)]
     read_link: Option<std::path::PathBuf>,
 
-    /// Run as the port's watchdog (Unix): kill the process groups named on
-    /// stdin once stdin closes. Started by the port itself.
+    /// Run as a watchdog (Unix): end the processes named on stdin once stdin
+    /// closes. Started by the port itself and by `beamtalk`.
     #[arg(long = "watchdog", hide = true)]
     watchdog_mode: bool,
 }

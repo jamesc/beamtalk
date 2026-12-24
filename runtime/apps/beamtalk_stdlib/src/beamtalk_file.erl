@@ -112,6 +112,11 @@ enforced — Beamtalk is a trusted developer tool (ADR 0058, 0063).
 %% Shared with the workspace's project-root check (BT-6823).
 -export([stored_link_target/1]).
 
+%% Where a line Stream reads from next: `line_reader/2`.
+-type line_reader() ::
+    {chunks, file:io_device(), beamtalk_file_cursor:t(), beamtalk_file_cursor:buffer()}
+    | {lines, file:io_device()}.
+
 -type file_handle() :: beamtalk_file_handle:t().
 -export_type([file_handle/0]).
 %% How `do_open/4` performs the underlying `file:open/2` (see `open_for_owner/3`).
@@ -1003,12 +1008,13 @@ open_and_sync(Path) ->
 Return a lazy Stream of lines from a file.
 
 Opens the file handle and returns a Result ok map with a Stream whose
-generator reads one line at a time via file:read_line/1. The handle closes
+generator answers one line at a time, read in large chunks from a regular file
+and line by line from a FIFO or a terminal (`line_reader/2`). The handle closes
 automatically when the stream is exhausted. If the stream is abandoned, the
 BEAM's process-linked file handle ensures cleanup when the owning process exits.
 
-Cross-process constraint: file-backed Streams must be consumed by the same
-process that created them (BEAM file handles are process-local).
+The descriptor is not `raw`, so another process can consume the Stream while the
+one that created it is alive. One consumer at a time: see `beamtalk_file_cursor`.
 """.
 -spec lines(beamtalk_string:t() | binary()) -> beamtalk_result:t().
 lines(Path0) ->
@@ -1098,8 +1104,7 @@ the handle is registered against a resolved *owner* — the REPL/workspace
 session if there is one, else the calling process — and
 `beamtalk_file_handle_registry` closes it when that owner dies. The descriptor
 itself lives exactly as long as the owner too (see `open_for_owner/3`), so the
-handle's lifetime is the same whether this runs as a direct call in the
-caller's process or through the File class gen_server. `File openHandles`
+handle's lifetime does not depend on the process this runs in. `File openHandles`
 lists every outstanding handle for diagnostics. Prefer `open:mode:do:`
 whenever a block scope will do.
 
@@ -1206,15 +1211,9 @@ handle itself is fine: closing is idempotent.
 
 The block normally runs in the *caller's* process: ADR 0109 lowers
 `File open:…do:` at the call site to a direct call on the `open/3` shim below,
-so it never reaches the File class process. Nothing here bounds what the block
+and a dynamic send (`perform:`) runs it there too (ADR 0142). Nothing here bounds what the block
 may do — it can message `File` again, it holds nothing else up, and there is
 no time limit.
-
-Reaching this function through dynamic dispatch (`perform:`) runs it in the
-caller too (ADR 0142, BT-4300: `File` declares no class variables), so the
-same holds there; it used to go through the File class gen_server, where the
-block could not message `File` dynamically and serialised every other `File`
-call behind it.
 
 Returns a Result ok map holding the block's value, or a Result error map if the
 file could not be opened.
@@ -1274,9 +1273,8 @@ do_open(Path, Mode, Selector, Open) ->
                         ok ->
                             %% Do NOT add `raw` to Options. A raw descriptor may
                             %% only be used by the process that opened it, and
-                            %% `open:mode:` may open in a holder process or the
-                            %% File class process — every handle it hands back
-                            %% would fail with not_on_controlling_process.
+                            %% `open:mode:` may open in a holder process —
+                            %% every handle it hands back would fail with not_on_controlling_process.
                             %% See mode_options/1.
                             case Open(Path, Options) of
                                 {ok, Fd} ->
@@ -1320,8 +1318,7 @@ Open a descriptor that lives exactly as long as `Owner`.
 A non-`raw` descriptor is a `file_io_server` that monitors the process that
 opened it and closes when that process dies. When `Owner` is the running
 process, opening here gives that for free. Otherwise the running process is
-not the owner — a per-statement REPL eval worker under a session owner, or
-the File class gen_server under a dispatched caller — so a holder process
+not the owner — a per-statement REPL eval worker under a session owner — so a holder process
 opens the descriptor and stays alive until either `Owner` or the descriptor
 goes down. Its exit closes the descriptor if it is still open.
 
@@ -1369,7 +1366,7 @@ Binary `file:open/2` options for each Beamtalk mode Symbol.
 
 Deliberately **not** `raw`: a raw descriptor may only be used by the process
 that opened it, and `open:mode:` may open in a holder process
-(`open_for_owner/3`) or the File class process rather than the caller's. The
+(`open_for_owner/3`) rather than the caller's. The
 handle it returns would be dead on arrival.
 Non-raw descriptors are BEAM processes, so a handle stays usable wherever it is
 held — the same property that lets `File lines:` streams outlive the open call.
@@ -1385,9 +1382,7 @@ mode_options(_) -> error.
 Refuse to open something that exists but is not a regular file.
 
 A FIFO or character device never reports end-of-file, so `readAll` on one loops
-forever — and via a dynamic `open:mode:` send, which still opens in the File
-class process, a wedged read takes every other `File` operation in the node
-with it. A directory
+forever. A directory
 is rejected here too, turning a bare `eisdir` into a message that says what was
 wrong.
 
@@ -2288,21 +2283,22 @@ that handle's lifetime — the enclosing block for `open:do:` / `open:mode:do:`,
 or the caller's `close` for a handle from `open:mode:`.
 """.
 -spec handleLines(file_handle()) -> beamtalk_stream:t().
-handleLines(#{?BT_CLASS_TAG_KEY := 'FileHandle', fd := Fd} = Handle) ->
+handleLines(#{?BT_CLASS_TAG_KEY := 'FileHandle'} = Handle) ->
     %% `lines` returns a Stream, not a Result, so a closed or
     %% write-only handle has to raise. Reading a write-only descriptor crashes
     %% the file_io_server, silently breaking every later write on the handle —
     %% and a closed one would surface only as a mysteriously empty stream.
     ok = beamtalk_file_handle:ensure_readable(Handle, 'lines'),
-    make_line_stream_from_fd(Fd).
+    make_line_stream_from_handle(Handle).
 
 %%% ============================================================================
 %%% Stream Generator Helpers
 %%% ============================================================================
 
 -doc "Create a Stream of lines from a file path, with finalizer-based cleanup.".
+-spec make_line_stream(pid(), binary()) -> beamtalk_stream:t().
 make_line_stream(Fd, Path) ->
-    Gen = make_line_gen_no_close(Fd),
+    Gen = make_line_gen_no_close(line_reader(Fd, beamtalk_file_cursor:new())),
     Desc = iolist_to_binary([<<"File.lines('">>, Path, <<"')">>]),
     Finalizer = fun() -> file:close(Fd) end,
     beamtalk_stream:make_stream(Gen, Desc, Finalizer).
@@ -2311,17 +2307,48 @@ make_line_stream(Fd, Path) ->
 Create a Stream of lines from an already-open file handle.
 Used by handle lines within open:do: blocks.
 """.
-make_line_stream_from_fd(Fd) ->
-    Gen = make_line_gen_no_close(Fd),
+-spec make_line_stream_from_handle(file_handle()) -> beamtalk_stream:t().
+make_line_stream_from_handle(#{fd := Fd} = Handle) ->
+    %% A handle opened before a code upgrade has no cursor.
+    Gen = make_line_gen_no_close(line_reader(Fd, maps:get(cursor, Handle, undefined))),
     beamtalk_stream:make_stream(Gen, <<"FileHandle.lines">>).
+
+-doc """
+How to read the next line of a descriptor: answers it and the next reader.
+
+A regular file is read a chunk at a time (`beamtalk_file_cursor`), which is
+several times faster than one request per line (BT-6631). A FIFO or a device is
+read with `file:read_line/1`: a chunk would hold its lines back until the writer
+has sent a whole one (BT-6643), and it has no position to go back to.
+""".
+-spec line_reader(file:io_device(), beamtalk_file_cursor:t() | undefined) -> line_reader().
+line_reader(Fd, Cursor) ->
+    case Cursor =/= undefined andalso file:read_file_info(Fd) of
+        {ok, #file_info{type = regular}} -> {chunks, Fd, Cursor, none};
+        _ -> {lines, Fd}
+    end.
+
+-spec read_line(line_reader()) -> {ok, binary(), line_reader()} | eof | {error, term()}.
+read_line({chunks, Fd, Cursor, Buffer}) ->
+    case beamtalk_file_cursor:next_line(Fd, Cursor, Buffer) of
+        {ok, Line, Buffer1} -> {ok, Line, {chunks, Fd, Cursor, Buffer1}};
+        Other -> Other
+    end;
+read_line({lines, Fd} = Reader) ->
+    case file:read_line(Fd) of
+        {ok, Line} -> {ok, Line, Reader};
+        Other -> Other
+    end.
 
 -doc """
 Generator that reads lines without closing (handle managed by finalizer or open:do:).
 """.
-make_line_gen_no_close(Fd) ->
+-spec make_line_gen_no_close(line_reader()) ->
+    fun(() -> {beamtalk_string:t(), fun()} | done).
+make_line_gen_no_close(Reader) ->
     fun() ->
-        case file:read_line(Fd) of
-            {ok, Line} ->
+        case read_line(Reader) of
+            {ok, Line, Reader1} ->
                 %% BT-4170: `File lines:` answers `Stream(String)` — each line
                 %% is only text when valid UTF-8. A stream has no per-element
                 %% error channel, so an invalid line raises `parse_error`
@@ -2342,7 +2369,7 @@ make_line_gen_no_close(Fd) ->
                                 beamtalk_error:with_details(Error0, #{offset => Offset})
                             )
                     end,
-                {Tagged, make_line_gen_no_close(Fd)};
+                {Tagged, make_line_gen_no_close(Reader1)};
             eof ->
                 done;
             {error, Reason} ->

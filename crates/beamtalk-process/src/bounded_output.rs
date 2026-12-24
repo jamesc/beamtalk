@@ -8,8 +8,8 @@
 //! stderr to reach end of output. If the child starts a process that keeps a
 //! copy of those pipes (a daemon, a detached node, epmd), the second wait never
 //! ends. [`output_within`] bounds both: it waits for the child and its pipes
-//! until the deadline, then stops waiting, kills the child if it is still
-//! running, and reports how far it got. Reader threads still blocked on a pipe
+//! until the deadline, then stops waiting, kills the child and what it started if
+//! it is still running, and reports how far it got. Reader threads still blocked on a pipe
 //! a descendant holds are left to end when that descendant does.
 //!
 //! **DDD Context:** Shared Infrastructure
@@ -49,18 +49,18 @@ impl BoundedOutput {
 }
 
 /// Run `cmd` with stdin closed and stdout/stderr piped, and collect its output
-/// for at most `limit`. See the module docs.
+/// for at most `limit`. See the module docs. The child ends with this process
+/// ([`tether`](crate::tether)).
 ///
 /// # Errors
 ///
 /// Only if the child cannot be spawned.
 pub fn output_within(cmd: &mut Command, limit: Duration) -> io::Result<BoundedOutput> {
     let deadline = Instant::now() + limit;
-    let mut child = cmd
-        .stdin(Stdio::null())
+    cmd.stdin(Stdio::null())
         .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()?;
+        .stderr(Stdio::piped());
+    let (mut child, tether) = crate::tether::spawn(cmd)?;
 
     let (eof_tx, eof_rx) = mpsc::channel::<()>();
     let pipes: [Option<Box<dyn Read + Send>>; 2] = [
@@ -100,7 +100,7 @@ pub fn output_within(cmd: &mut Command, limit: Duration) -> io::Result<BoundedOu
         let now = Instant::now();
         if now >= deadline {
             if status.is_none() {
-                let _ = child.kill();
+                tether.kill(&mut child);
                 let _ = child.wait();
             } else {
                 // Exited (just) in time: give its pipes a moment to close.
@@ -192,5 +192,25 @@ mod tests {
         assert!(started.elapsed() < Duration::from_secs(5));
         assert!(out.status.is_none());
         assert_eq!(out.stdout, b"partial\n");
+    }
+
+    #[test]
+    fn what_a_child_killed_at_the_deadline_started_is_killed_too() {
+        let out = output_within(
+            &mut sh("sleep 30 & echo $!; wait"),
+            Duration::from_millis(500),
+        )
+        .expect("spawn");
+        assert!(out.status.is_none());
+        let started: u32 = String::from_utf8(out.stdout)
+            .unwrap()
+            .trim()
+            .parse()
+            .unwrap();
+        let waited = Instant::now();
+        while !crate::descendants::process_tree(started).is_empty() {
+            assert!(waited.elapsed() < Duration::from_secs(5), "still running");
+            std::thread::yield_now();
+        }
     }
 }

@@ -353,7 +353,7 @@ real_stdlib_delegate_callers_test_() ->
 
 %% Boot the real runtime + stdlib so `Subprocess`'s facade module is loaded from
 %% its real compiled BEAM — not a hand-written test double — and registered as a
-%% live class process. Delegates to the shared `beamtalk_test_boot` (in
+%% live class. Delegates to the shared `beamtalk_test_boot` (in
 %% `beamtalk_test_support`) fixture (same helper `beamtalk_repl_docs_tests`'s
 %% integration tests use in this app's test suite, and the
 %% `beamtalk_stdlib` regression test uses too) rather than a second copy of
@@ -2499,21 +2499,15 @@ protocol_of(Protocols, Selector) ->
     end.
 
 %%====================================================================
-%% Dead-pid resilience: class_row/2 and state_slots/2 must never
-%% crash a browse when the class process has already exited (a TOCTOU race
-%% between `all_classes/0` and the per-class reflection calls).
+%% class_row/2 and state_slots/2 must never crash a browse when the class was removed since
+%% `all_class_names/0` named it.
 %%====================================================================
 
-class_row_dead_pid_is_filtered_out_test() ->
-    ?assertEqual(
-        false, beamtalk_repl_ops_browse:class_row(beamtalk_test_proc:dead_pid(), sets:new())
-    ).
+class_row_of_a_removed_class_is_filtered_out_test() ->
+    ?assertEqual(false, beamtalk_repl_ops_browse:class_row('Bt6714Removed', sets:new())).
 
-state_slots_dead_pid_degrades_to_empty_list_test() ->
-    %% Both `instance_variables` and `field_defaults` safe_class_read/1 reads
-    %% degrade to `undefined` against a dead pid, so FieldList/DefaultsMap
-    %% both fall back to their empty defaults.
-    ?assertEqual([], beamtalk_repl_ops_browse:state_slots(beamtalk_test_proc:dead_pid(), #{})).
+state_slots_of_a_removed_class_degrades_to_empty_list_test() ->
+    ?assertEqual([], beamtalk_repl_ops_browse:state_slots('Bt6714Removed', #{})).
 
 %%====================================================================
 %% alias_field_binary/1's Erlang-string clause: `.app`-file

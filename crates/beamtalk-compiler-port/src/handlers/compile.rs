@@ -10,9 +10,7 @@ use super::analysis_prelude::{
     AmbientContext, SourceExtent, analyse_module, class_name_pairs, constructor_check_requested,
     extract_class_indexes, request_package,
 };
-use crate::diagnostics::{
-    filter_error_diagnostics, partition_diagnostics, warnings_from_diag_infos,
-};
+use crate::diagnostics::{Warning, filter_error_diagnostics};
 use crate::respond::{
     compile_ok_response, diagnostic_error_response, error_response, format_codegen_error,
     with_verifier_warnings,
@@ -104,11 +102,12 @@ pub(crate) fn handle_compile(request: &Map) -> Term {
     let referenced_aliases = analysis.referenced_aliases.clone();
 
     let error_diags = filter_error_diagnostics(&all_diagnostics);
-    let (_, warnings) = partition_diagnostics(&all_diagnostics);
 
     if !error_diags.is_empty() {
         return diagnostic_error_response(&error_diags, &source, package.protocol_sources());
     }
+    let mut warning_msgs = Warning::of_file(&all_diagnostics, &source, package.protocol_sources());
+    warning_msgs.extend(Warning::dividers_of_file(&source));
 
     // Same-file extensions were folded above, and a standalone method whose
     // target this file does not define was rejected with the other parse
@@ -154,7 +153,6 @@ pub(crate) fn handle_compile(request: &Map) -> Term {
     // one class exists and errors with "Value type module has no class" for
     // protocol-only files. Route through the protocol codegen instead.
     if !module.protocols.is_empty() && module.classes.is_empty() {
-        let warning_msgs = warnings_from_diag_infos(&warnings);
         // `referenced_aliases` was already computed above
         // for this file-compile path — thread it through so a protocol-only
         // file's alias-typed method signatures get the same
@@ -185,7 +183,6 @@ pub(crate) fn handle_compile(request: &Map) -> Term {
         .map(crate::project_context::embedded_source_path);
 
     // Generate Core Erlang
-    let warning_msgs = warnings_from_diag_infos(&warnings);
     let codegen_options = beamtalk_codegen::core_erlang::CodegenOptions::new(&module_name)
         .with_source(&source)
         .with_constructor_check(constructor_check_requested(request))

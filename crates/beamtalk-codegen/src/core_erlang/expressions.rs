@@ -60,7 +60,8 @@ impl CoreErlangGenerator {
 
     /// [`Self::literal_doc`] for a literal in **expression** position: a large
     /// string, alone or in a list, is written as one string (BT-6786). A
-    /// pattern or guard takes `literal_doc`, which holds no call.
+    /// pattern takes `literal_doc`, which holds no call; a guard names a variable
+    /// bound to this (`guard_literal_doc`).
     pub(super) fn expression_literal_doc(lit: &Literal) -> Document<'static> {
         match lit {
             Literal::String(s) => leaf::tagged_string_expr(s),
@@ -68,6 +69,16 @@ impl CoreErlangGenerator {
                 Self::list_literal_doc(elements, Self::expression_literal_doc)
             }
             _ => Self::literal_doc(lit),
+        }
+    }
+
+    /// Whether [`Self::expression_literal_doc`] writes `lit` other than
+    /// [`Self::literal_doc`] does.
+    pub(super) fn literal_holds_large_text(lit: &Literal) -> bool {
+        match lit {
+            Literal::String(s) => s.len() >= leaf::LARGE_TEXT_BYTES,
+            Literal::List(elements) => elements.iter().any(Self::literal_holds_large_text),
+            _ => false,
         }
     }
 
@@ -182,13 +193,7 @@ impl CoreErlangGenerator {
             return (None, leaf::binary_segments(text));
         }
         let var = self.fresh_temp_var("interpText");
-        let binding = docvec![
-            "let ",
-            leaf::var(var.clone()),
-            " = ",
-            leaf::embedded_text(text),
-            " in "
-        ];
+        let binding = form::let_prefix(leaf::var(var.clone()), leaf::embedded_text(text));
         (Some(binding), leaf::binary_var_segment(var))
     }
 
@@ -619,48 +624,12 @@ impl CoreErlangGenerator {
             .is_some_and(|h| h.state_field_kind(class_name, field_name) == SlotKind::Late)
     }
 
-    /// ADR 0124 §3 (as amended by BT-4061): builds the
-    /// `call 'beamtalk_error':'raise'(...)` for the `'error'` (absent-key)
-    /// arm of [`Self::generate_late_field_read`]. Reuses the shared
-    /// `beamtalk_error:'new'` → `'with_selector'` → `'with_hint'` chain
-    /// (`errors.rs`) rather than hand-rolling it, per AGENTS.md's
-    /// no-duplicate-implementations rule.
-    fn generate_uninitialized_state_raise(
-        &mut self,
-        class_name: &str,
-        selector: &str,
-        hint_text: &str,
-    ) -> Document<'static> {
-        let err0 = self.fresh_temp_var("LateErr");
-        let err1 = self.fresh_temp_var("LateErr");
-        let err2 = self.fresh_temp_var("LateErr");
-        docvec![
-            super::errors::BeamtalkErrorChain::new(
-                "uninitialized_state_error",
-                leaf::atom(class_name.to_string())
-            )
-            .selector(leaf::atom(selector.to_string()))
-            .hint(leaf::binary_lit(hint_text))
-            .build(
-                vec![
-                    super::errors::ErrorBinding::plain(err0),
-                    super::errors::ErrorBinding::plain(err1),
-                    super::errors::ErrorBinding::plain(err2.clone())
-                ],
-                Document::Str(" ")
-            ),
-            "call 'beamtalk_error':'raise'(",
-            leaf::var(err2),
-            ")",
-        ]
-    }
-
     /// ADR 0124 §3/B3 (as amended by BT-4061): the guarded `late`-slot
     /// read — presence-only:
     /// ```erlang
     /// case maps:find(Slot, State) of
     ///   {ok, V} -> V
-    ///   'error' -> <raise uninitialized_state_error>
+    ///   'error' -> beamtalk_error:raise_late_unassigned(Class, Selector, Slot, Type)
     /// end
     /// ```
     /// Shared by `generate_field_access`'s instance branch (State/Self map)
@@ -695,13 +664,18 @@ impl CoreErlangGenerator {
             .clone()
             .unwrap_or_else(|| "unknown".to_string());
         let type_name = declared_type.map_or_else(|| "Unknown".to_string(), |t| t.to_string());
-        let hint_text = format!(
-            "{class_name} field '{field_name}' (:: {type_name}) is declared `late` \
-             and has not been assigned yet"
-        );
         let ok_var = self.fresh_temp_var("LateVal");
-        let absent_raise =
-            self.generate_uninitialized_state_raise(&class_name, &selector, &hint_text);
+        // BT-7056: the runtime builds the error and its text.
+        let absent_raise = form::call(
+            "beamtalk_error",
+            "raise_late_unassigned",
+            [
+                leaf::atom(class_name),
+                leaf::atom(selector),
+                leaf::atom(field_name.to_string()),
+                leaf::expression_binary_lit(type_name),
+            ],
+        );
         docvec![
             "case call 'maps':'find'(",
             leaf::atom(field_name.to_string()),

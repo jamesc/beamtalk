@@ -277,7 +277,7 @@ async_init_and_loop(Module, InitArgs) ->
     %% `enter_loop` has no public way to pass the parent, so this is deliberate.
     put('$ancestors', [self() | get('$ancestors')]),
     HibernateOptions = beamtalk_actor:hibernate_options(Module),
-    case Module:init(InitArgs) of
+    case init_or_raise(Module, InitArgs) of
         {ok, State} ->
             gen_server:enter_loop(Module, HibernateOptions, State, self(), infinity);
         {ok, State, Action} ->
@@ -288,6 +288,20 @@ async_init_and_loop(Module, InitArgs) ->
             exit(normal);
         Other ->
             exit({bad_return_value, Other})
+    end.
+
+%% `Module:init/1`, where a rejection of the caller's options
+%% (`beamtalk_error:as_config_rejection/1`) is raised. No spawner waits here to turn that
+%% record into an exception, and Beamtalk code reads the exit reason in the `#DOWN`.
+init_or_raise(Module, InitArgs) ->
+    try
+        Module:init(InitArgs)
+    catch
+        exit:#beamtalk_error{} = Reason:Stack ->
+            case beamtalk_error:is_config_rejection(Reason) of
+                true -> erlang:raise(error, beamtalk_exception_handler:wrap(Reason), Stack);
+                false -> erlang:raise(exit, Reason, Stack)
+            end
     end.
 
 %% Shared unlinked start for safe_spawn/2 and safe_spawn_monitored/2:
@@ -333,8 +347,7 @@ detect the child's exit and restart it; removing it would silently break
 supervised named-actor restart (see `beamtalk_supervisor_tests:supervisor_restart_re_registers_name_test/0`).
 
 The risk this shares — a class method's `self spawnAs:` /
-`self spawnWith:as:` running inside the class gen_server and linking the
-new actor to it — is fixed at that specific call site instead: see
+`self spawnWith:as:` linking the new actor to the method's caller — is fixed at that specific call site instead: see
 `beamtalk_class_instantiation:do_class_self_named_spawn/6`, which unlinks
 immediately after a successful spawn *unless* it detects the
 `withClassMethod:`-supervisor context via
@@ -428,7 +441,7 @@ backing module's, started by `BackingModule:start_link(Config)`, or by
 `hibernateAfter`, as the facade's own generated `spawn/1` does. The facade publishes that module as
 `backing_module` in `__beamtalk_meta/0`, read here through
 `beamtalk_class_registry:meta_backing_module/1`, so every start path that
-is handed the class's module (`safe_spawn_linked/2`, `safe_spawn_named/5`,
+is handed the class's module (`safe_spawn/2`, `safe_spawn_linked/2`, `safe_spawn_named/5`,
 and through them the facade's `spawn/1` and a supervisor's actor child,
 `beamtalk_supervisor:start_actor_child/2,3`) starts the backing module instead of calling
 `gen_server:start_link` on the facade (`undef` `init/1`).
@@ -442,12 +455,13 @@ native_backing_module(Module) ->
     end.
 
 -doc """
-BT-4577: start a `native:` actor's backing module, linked, as
+BT-4577: start a `native:` actor's backing module, as `safe_spawn/2` and
 `safe_spawn_linked/2` (`Registration = none`) and `safe_spawn_named/5`
-(`{local | global, Name}`) do for a compiled actor.
+(`{local | global, Name}`) do for a compiled actor. `Link` says whether the
+actor stays linked to the caller.
 
 This is also the start behind the facade's own `spawn/1` (BT-6743), which
-calls `safe_spawn_linked/2`. The start is
+calls `safe_spawn/2`. The start is
 `BackingModule:start_link(Config)` on the map `Config` (anything else is a `#type_error`,
 as the facade raises). There is no Beamtalk `initialize` to await and no
 init-ack target to add: the backing module's own `init/1` has run when
@@ -544,9 +558,9 @@ hibernate_after_not_supported(Facade, Backing) ->
 
 -spec hibernate_after_declared_by(atom()) -> atom().
 hibernate_after_declared_by(Class) ->
-    case beamtalk_class_registry:whereis_class(Class) of
-        undefined -> Class;
-        _Pid -> beamtalk_hierarchy_docs:find_defining_class_method(Class, hibernateAfter)
+    case beamtalk_class_registry:class_exists(Class) of
+        false -> Class;
+        true -> beamtalk_hierarchy_docs:find_defining_class_method(Class, hibernateAfter)
     end.
 
 %% `StartArgs` are the arguments of the backing module's `start_link`, `Config` first.
@@ -556,9 +570,11 @@ hibernate_after_declared_by(Class) ->
     {ok, pid()} | {error, term()}.
 start_native(_Backing, _StartArgs, Config, _Registration, _Link) when not is_map(Config) ->
     {error,
-        beamtalk_error:with_hint(
-            beamtalk_error:new(type_error, 'Actor', 'spawnWith:'),
-            <<"spawnWith: expects a Dictionary argument">>
+        beamtalk_error:as_config_rejection(
+            beamtalk_error:with_hint(
+                beamtalk_error:new(type_error, 'Actor', 'spawnWith:'),
+                <<"spawnWith: expects a Dictionary argument">>
+            )
         )};
 start_native(Backing, StartArgs, _Config, Registration, Link) ->
     case name_holder(Registration) of

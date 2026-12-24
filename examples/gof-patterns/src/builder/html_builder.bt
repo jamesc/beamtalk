@@ -8,11 +8,10 @@
 ///
 /// ## Examples
 /// ```beamtalk
-/// el := ((HtmlBuilder buildTag: "a")
+/// el := (((HtmlBuilder buildTag: "a")
 ///           withAttr: "href" value: "https://example.com")
-///           withText: "Click here";
-///           build.
-/// el render   // => "<a href="https://example.com">Click here</a>"
+///           withText: "Click here") build
+/// el render   // => "<a href=""https://example.com"">Click here</a>"
 /// ```
 Value subclass: HtmlBuilder
   field: element = nil

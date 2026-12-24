@@ -103,7 +103,7 @@ def evaluate(expr, **contexts):
     body = re.sub(r"!(?!=)", " not ", body)
     env = {k: _Ctx(v) if isinstance(v, dict) else v for k, v in contexts.items()}
     env.update(true=True, false=False, null=None, always=lambda: True, hashFiles=lambda *_: "", fromJSON=json.loads,
-               contains=lambda hay, needle: needle in hay)
+               contains=lambda hay, needle: needle in hay, format=lambda text, *args: text.format(*args))
     return eval(body, {"__builtins__": {}}, env)  # our own workflow text, not input
 
 
@@ -198,14 +198,12 @@ class NewestMergeOnMain(unittest.TestCase):
         self.assertEqual(started - {"docs.yml", "docs-checks.yml"}, set(self.TESTED))
 
     def test_pushes_share_a_group_that_never_cancels_and_nothing_else_is_in_it(self):
-        def ctx(event, ref, sha):
+        def ctx(event, ref, sha, attempt=1):
             return {"github": {"event_name": event, "ref": ref, "sha": sha, "run_id": sha, "workflow": "W",
+                               "run_attempt": attempt,
                                "event": {"action": "", "label": {"name": ""}}}}
 
-        edge = yaml.safe_load((WORKFLOWS / "edge.yml").read_text())["concurrency"]
-        self.assertIn("github.ref == 'refs/heads/main' && 'edge'", edge["group"])
-        self.assertIs(edge["cancel-in-progress"], False)
-        for name in sorted(set(self.TESTED) - {"edge.yml"}):
+        for name in self.TESTED:
             conc = yaml.safe_load((WORKFLOWS / name).read_text())["concurrency"]
             first, second = ctx("push", "refs/heads/main", "s1"), ctx("push", "refs/heads/main", "s2")
             with self.subTest(name):
@@ -214,10 +212,89 @@ class NewestMergeOnMain(unittest.TestCase):
                 self.assertFalse(cancel if isinstance(cancel, bool) else evaluate(str(cancel), **first))
                 pr = ctx("pull_request", "refs/pull/1/merge", "s1")
                 self.assertNotEqual(render(conc["group"], first), render(conc["group"], pr))
+                # A re-run of an old push must not take the place of the newest waiting merge.
+                rerun = ctx("push", "refs/heads/main", "s1", attempt=2)
+                self.assertNotEqual(render(conc["group"], first), render(conc["group"], rerun))
+                # A re-run of a pull request's run still gives way to a new push to it.
+                self.assertEqual(render(conc["group"], pr),
+                                 render(conc["group"], ctx("pull_request", "refs/pull/1/merge", "s2", attempt=2)))
                 if name in ("ci.yml", "corpus.yml", "full-env.yml"):
                     # A dispatch tests a replaced commit: no push may replace it.
                     dispatch = ctx("workflow_dispatch", "refs/heads/main", "s1")
                     self.assertNotEqual(render(conc["group"], first), render(conc["group"], dispatch))
+
+
+    def test_a_rolling_publish_first_checks_that_it_is_not_older(self):
+        for name, tag in (("edge.yml", "edge"), ("nightly.yml", "nightly")):
+            with self.subTest(name):
+                text = (WORKFLOWS / name).read_text()
+                check = f'rolling-not-older --repo "${{GITHUB_REPOSITORY}}" --tag {tag} --sha "${{GITHUB_SHA}}"\n'
+                publish = f'publish-rolling-release.sh {tag} "${{GITHUB_SHA}}"'
+                self.assertEqual((text.count(check), text.count(publish)), (1, 1))
+                self.assertLess(text.index(check), text.index(publish))
+
+    def test_a_rolling_publish_first_checks_that_the_tag_can_move(self):
+        check = 'tag-can-move --repo "${GITHUB_REPOSITORY}" --tag %s --sha "${GITHUB_SHA}"'
+        nightly = (WORKFLOWS / "nightly.yml").read_text()
+        # Red, not a notice: no other run publishes that night.
+        self.assertLess(nightly.index(check % "nightly" + "\n"), nightly.index("publish-rolling-release.sh nightly"))
+
+        jobs = yaml.safe_load((WORKFLOWS / "edge.yml").read_text())["jobs"]
+        steps = jobs["edge"]["steps"]
+        at, = (i for i, s in enumerate(steps) if s.get("id") == "tag")
+        self.assertIn(check % "edge" + " --superseded-ok", steps[at]["run"])
+        self.assertLess(steps[at]["run"].index("hold-workflow-files"), steps[at]["run"].index("tag-can-move"))
+        # What a superseded run skips: the publish, the payload and with it the dispatch.
+        after = steps[at + 1:]
+        self.assertEqual([s["if"] for s in after], ["steps.tag.outputs.can-move == 'true'"] * 2)
+        self.assertIn("publish-rolling-release.sh", after[0]["run"])
+        self.assertIn("needs.edge.outputs.payload != ''", jobs["notify-uat"]["if"])
+
+    def test_the_nightly_holds_its_workflow_files_from_the_start(self):
+        jobs = yaml.safe_load((WORKFLOWS / "nightly.yml").read_text())["jobs"]
+        last = jobs["check-activity"]["steps"][-1]
+        self.assertIn('hold-workflow-files --repo "${GITHUB_REPOSITORY}" --tag nightly --sha "${GITHUB_SHA}"', last["run"])
+        self.assertIn("github.ref == 'refs/heads/main'", last["if"])
+        self.assertIs(last["continue-on-error"], True)
+        self.assertNotIn("needs", jobs["check-activity"])
+        # Who may write to the repository, and nobody else.
+        writers = {name for name, job in jobs.items() if (job.get("permissions") or {}).get("contents") == "write"}
+        self.assertEqual(writers, {"check-activity", "publish-nightly", "liveview-ide"})
+
+    def test_a_nightly_on_main_runs_to_its_end_and_adds_only_to_its_own_release(self):
+        nightly = yaml.safe_load((WORKFLOWS / "nightly.yml").read_text())
+        conc = nightly["concurrency"]
+        def ctx(ref, attempt):
+            return {"github": {"ref": ref, "workflow": "Nightly", "run_attempt": attempt}}
+
+        main, rerun = ctx("refs/heads/main", 1), ctx("refs/heads/main", 2)
+        self.assertEqual(render(conc["group"], main), render(conc["group"], rerun))
+        self.assertFalse(evaluate(str(conc["cancel-in-progress"]), **main))
+        self.assertTrue(evaluate(str(conc["cancel-in-progress"]), **ctx("refs/heads/b", 1)))
+
+        payload = next(s["run"] for s in nightly["jobs"]["notify-uat"]["steps"] if s.get("id") == "uat")
+        self.assertIn("--tag nightly --sha \"${GITHUB_SHA}\" --same", payload)
+        self.assertLess(payload.index("--same"), payload.index("uat-dispatch-payload.sh"))
+
+        steps = yaml.safe_load((WORKFLOWS / "liveview-release.yml").read_text())["jobs"]["build"]["steps"]
+        check, = (i for i, s in enumerate(steps) if "--same" in s.get("run", ""))
+        upload, = (i for i, s in enumerate(steps) if "gh release upload" in s.get("run", ""))
+        self.assertLess(check, upload)
+        self.assertIn("inputs.rolling", steps[check]["if"])
+
+    def test_edge_publishes_one_at_a_time_and_nothing_older(self):
+        job = yaml.safe_load((WORKFLOWS / "edge.yml").read_text())["jobs"]["edge"]
+        conc = job["concurrency"]
+        self.assertIs(conc["cancel-in-progress"], False)
+        runs = [{"github": {"ref": "refs/heads/main", "sha": sha, "run_attempt": n}} for sha, n in (("s1", 1), ("s2", 2))]
+        self.assertEqual(*(render(conc["group"], run) for run in runs))
+        branch = {"github": {"ref": "refs/heads/b", "sha": "s1", "run_attempt": 1}}
+        self.assertNotEqual(render(conc["group"], runs[0]), render(conc["group"], branch))
+        # What reads the release runs in the queue too: the dispatch only sends what this job built.
+        self.assertIn("uat-dispatch-payload.sh", job["steps"][-1]["run"])
+        text = (WORKFLOWS / "edge.yml").read_text()
+        self.assertEqual(text.count("scripts/ci/uat-dispatch-payload.sh"), 1)
+        self.assertIn("client-payload: ${{ needs.edge.outputs.payload }}", text)
 
 
 class CorpusGate(unittest.TestCase):

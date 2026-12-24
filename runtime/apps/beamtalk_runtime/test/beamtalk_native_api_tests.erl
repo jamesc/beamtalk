@@ -53,14 +53,13 @@ with_class(Name, ProcessBound, Fun) ->
         class_methods => ?METHODS,
         meta => Meta
     },
-    {ok, Pid} = beamtalk_object_class:start_link(Name, ClassInfo),
-    unlink(Pid),
+    ClassName = beamtalk_test_class:start(Name, ClassInfo),
     try
         {ok, Class} = ?API:class_named(Name),
-        Fun(Class, Pid)
+        Fun(Class, ClassName)
     after
         try
-            gen_server:stop(Pid, normal, 5000)
+            beamtalk_test_class:stop(ClassName)
         catch
             _:_ -> ok
         end

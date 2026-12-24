@@ -27,6 +27,7 @@ beamtalk deps outdated      # List registry dependencies with a newer release (-
 # Development
 beamtalk repl               # Interactive REPL (connects to workspace)
 beamtalk test               # Run test suite
+beamtalk test-docs --doc-comments src  # Run the /// examples
 
 # Type coverage (ADR 0077)
 beamtalk type-coverage              # Per-class coverage report
@@ -48,7 +49,7 @@ beamtalk generate native MyActor # Generate skeleton gen_server from a native: A
 
 For full details on `beamtalk.toml`, dependencies, lockfiles, qualified names, and collision detection, see the [Package Management](beamtalk-packages.md) guide.
 
-**`beamtalk build --escript`** packs the project, all of its dependencies (path, git, registry and native, transitive ones included) and the Beamtalk runtime into one executable file. The machine that runs it needs Erlang/OTP, not Beamtalk. Files in a package's `priv/` cannot be used from inside it: a native library (`.so`, `.dll`, `.dylib`) fails the build, and any other file is a warning that names the package and the file. A link in `priv/` to a directory outside its package fails the build too. Use `beamtalk release` for a program that needs them.
+**`beamtalk build --escript`** packs the project, all of its dependencies (path, git, registry and native, transitive ones included) and the Beamtalk runtime into one executable file. The machine that runs it needs Erlang/OTP, not Beamtalk. Files in a package's `priv/` cannot be used from inside it: a native library (`.so`, `.dll`, `.dylib`) fails the build, and any other file is a warning that names the package and the file. A link in `priv/` to a directory outside its package fails the build too. Use `beamtalk release` for a program that needs them. `Subprocess` and `ReactiveSubprocess` start programs through the helper `beamtalk-exec`, which is not in the file: they need Beamtalk on the `PATH` of the machine that runs it, and answer an error `Result` that says so without it. The build warns and names each place that uses them, in the project and in its dependencies. Use `OS run:` in an escript: it needs no helper, but does less. It runs one shell command line and waits for its end (30 seconds, or the `timeout:` given), answers what the command wrote to standard output (UTF-8 text, at most 10 MB), and reports no exit status. It cannot write to the command's input, read its output line by line, or set its environment or directory, and text you do not control must not go into the command line.
 
 ### Project Types
 
@@ -146,7 +147,9 @@ Every build runs through three sequential phases:
 
 3. **BEAM compilation (`erlc`)** — Invoke OTP's `compile` module to turn each `.core` file into a `.beam` file. This is the standard Erlang compiler — Beamtalk delegates BEAM bytecode generation entirely to OTP.
 
-   **Dev and optimised BEAM profiles (BT-5993).** The BEAM compile is most of a package build, and about half of it is `erlc`'s SSA optimiser. `beamtalk build`, `run`, `test` and the project build the REPL starts with compile with `no_ssa_opt`, which leaves behaviour unchanged and makes the generated code slower. `beamtalk release` and `beamtalk build --escript` produce deliverables and keep every optimisation pass. The profile is part of the build provenance stamp, so moving between the two rebuilds the package once. **Opting in (BT-6099).** `beamtalk build --optimize`, `beamtalk run --optimize` and `beamtalk test --optimize` keep every optimisation pass, for benchmarks, profiling and timing your own code; the profile switch rebuilds once, each way. Every `beamtalk run` mode, service mode (`beamtalk run .`) included, and the REPL use the dev profile unless `--optimize` is given, so a `build` after a `run .` finds a warm build (BT-6201). The dev profile also adds the check of constructors that run in the caller (ADR 0167 §4, [the development check](beamtalk-language-features.md#class-side-methods-adr-0048)); an optimised build contains none of it. Only package builds are affected: the stdlib, the native `native/*.erl` modules and the REPL's per-expression compiles are unchanged.
+   **Every build runs every optimisation pass (BT-7052).** `beamtalk build`, `run`, `test`, the project build the REPL starts with, `beamtalk release` and `beamtalk build --escript` all compile with the same `compile` options, and so do the stdlib, dependencies, native `native/*.erl` modules, test files and the REPL's per-expression compiles. In 0.9.0 and the builds after it, until BT-7052, a default `build`, `run`, `test` and REPL project build skipped the SSA optimiser (`no_ssa_opt`) to save build time. On OTP 28 and 29 that option can make correct Core Erlang compute a wrong result, so never use it on Beamtalk's Core Erlang.
+
+   **Development builds and `--optimize` (BT-6099).** A default `build`, `run`, `test` or REPL project build is a development build: in the package and its dependencies it adds the check of constructors that run in the caller (ADR 0167 §4, [the development check](beamtalk-language-features.md#class-side-methods-adr-0048)). `beamtalk release` and `beamtalk build --escript` leave it out, and so do `beamtalk build`, `run` and `test` with `--optimize`, for benchmarks and profiling. That check is the only difference. `--optimize` is part of the build provenance stamp, so turning it on or off rebuilds the package once. Every `beamtalk run` mode, service mode (`beamtalk run .`) included, builds as `beamtalk build` does, so a `build` after a `run .` finds a warm build (BT-6201).
 
 ### Incremental Compilation
 
@@ -157,6 +160,11 @@ Beamtalk uses content-hash-based change detection to avoid redundant work (BT-31
 - **Force rebuild** — `beamtalk build --force` ignores all caches and recompiles everything. Useful after toolchain upgrades or when build artifacts may be stale (e.g. switching git branches or worktrees).
 - **Orphan detection** — `.beam` files with no corresponding `.bt` source are reported as warnings (the source may have been deleted or renamed).
 - **`--warnings-as-errors` with cached diagnostics** — `build --warnings-as-errors` judges replayed cached diagnostics against the current run's options (BT-5045). A second `build --warnings-as-errors` after a plain `build` of the same sources fails on warnings, even though the files were not recompiled.
+- **Test fixtures (BT-6869)** — `beamtalk test` keeps the compiled `test/fixtures/*.bt` in `_build/dev/test_fixtures/ebin/` and decides with the same hashes, consulted signatures and provenance stamp which of them to compile again. Every run still loads all fixtures, so a test can find one by its name at run time. Outside a package (as in the repository's `stdlib/test`), the `_build/` is made next to the `fixtures/` directory. A run copies the compiled fixtures before it starts, so two runs in one checkout don't affect each other. With `BEAMTALK_NO_BUILD_LOCK=1` no fixture is kept, and every run compiles all of them.
+
+### Running `///` Examples
+
+`beamtalk test-docs --doc-comments src` runs the ` ```beamtalk ` blocks of the `///` comments in every `.bt` file below `src`. A block with a `// =>` line is an example: it runs in a session of its own and each `// =>` is compared with what the REPL prints (`_` matches anything, and a second `//` adds a note). In a package (a `beamtalk.toml` above the file) the package and its dependencies are built first, as for `beamtalk test`, so examples use their classes without loading anything. To leave a block out, put `/// <!-- btskip: reason -->` on the line before its fence.
 
 ### Diagnostic Summary (BT-2014)
 
@@ -179,7 +187,9 @@ When walking a directory, `beamtalk lint` — like `fmt` and MCP lint — skips 
 
 A `.beamtalk-lint-exempt` file in the linted directory lists subdirectory names (one per line, `#` comments) whose diagnostics are suppressed: they are not printed, not counted, and do not affect the exit code. The exempted directories still feed cross-file context — resolution and type information — so they do not create false positives in the files that are reported. This is CLI-only; MCP `lint` does not read the file.
 
-`beamtalk lint` also loads FFI type signatures from the build cache (`_build/type_cache/`) so that lint and build agree on Erlang FFI return types. Cache entries are validated against live `.beam` file mtimes and against the producing compiler's Erlang→Beamtalk type-mapping stamp (BT-2852) — if the underlying module has been recompiled since the cache was written, or the entry was written by a `beamtalk` build with different type-mapping logic, the stale entry is skipped and lint falls back to untyped-FFI inference. If the project has never been built, lint proceeds without a cache (matching its pre-cache behaviour).
+`beamtalk lint` types calls to Erlang functions from the `-spec`s of the installed Erlang/OTP, the package's own Erlang modules and its dependencies, as `beamtalk build` does, and needs no build first. What it reads is cached in `_build/type_cache/`, checked against the `.beam` files.
+
+If some of these types cannot be read, for example because `erl` does not start, `beamtalk lint`, `beamtalk type-coverage` and MCP `lint` stop with an error that gives the reason: without the types they would report correct calls and miss wrong ones. `beamtalk build`, `check` and `test` print the same text as a warning and go on, and the language server shows it as a message.
 
 ### `long-line` lint (BT-6344)
 
@@ -371,7 +381,7 @@ Module:'__beamtalk_meta'() ->
         },
         process_bound_class_selectors => [new, 'new:', startLink, 'startLink:', spawn %% ...],
         threads_actor_state   => true,
-        module_abi            => 6,
+        module_abi            => 7,
         beamtalk_version      => <<"0.9.0-dev+b057876">>,
         otp_release           => <<"28-16.4">>
         %% plus defines_user_class_new0 and defines_user_class_new1 (both false here)
@@ -381,19 +391,20 @@ Module:'__beamtalk_meta'() ->
 This metadata serves multiple purposes:
 - **Incremental builds**: The compiler server caches `__beamtalk_meta/0` output for all loaded classes, injecting it into each compilation request so the type checker can validate cross-class method calls on user-defined classes (see [ADR 0050](ADR/0050-incremental-compiler-class-hierarchy.md)).
 - **Crash recovery**: When the compiler port restarts, the server scans all loaded BEAM modules and repopulates its class cache from `__beamtalk_meta/0` — no persistent state files needed.
-- **Tooling**: Debuggers, documentation generators, and the reflection API (`Beamtalk allClasses`, `Beamtalk help:`) can query class structure without going through a class process.
+- **Tooling**: Debuggers, documentation generators, and the reflection API (`Beamtalk allClasses`, `Beamtalk help:`) can query class structure without sending a message.
 
 ### Hot-Patching
 
-When a `.bt` file is reloaded (via `Workspace load:`, `Counter reload`, `:sync`, or a VS Code file save), the compiler produces new BEAM bytecode and the runtime hot-loads it using standard OTP code loading (`code:load_binary/3`). The class gen_server process updates its live state to reflect the new methods — hot-patched methods take effect on the next message send without restarting the actor.
+When a `.bt` file is reloaded (via `Workspace load:`, `Counter reload`, `:sync`, or a VS Code file save), the compiler produces new BEAM bytecode and the runtime hot-loads it using standard OTP code loading (`code:load_binary/3`). The runtime replaces the class's row (its published facts) in one write — hot-patched methods take effect on the next message send without restarting the actor.
 
-The compiler server is also notified of the change so its class cache stays current. Since `__beamtalk_meta/0` is a compiled function baked into the module, it reflects the original compilation — not hot-patches. The gen_server's `class_state` record is the authoritative live view; the compiler server receives updates synthesised from `class_state`, not from the stale `__beamtalk_meta/0`.
+The compiler server is also notified of the change so its class cache stays current. Since `__beamtalk_meta/0` is a compiled function baked into the module, it reflects the original compilation — not hot-patches. The class's row is the authoritative live view; the compiler server receives updates synthesised from it, not from the stale `__beamtalk_meta/0`.
 
 ### Embedded Compiler Architecture
 
 The Beamtalk compiler (`beamtalk-core`, written in Rust) runs as an OTP Port managed by `beamtalk_compiler_server` — a supervised gen_server inside the BEAM node ([ADR 0022](ADR/0022-embedded-compiler-via-otp-port.md)). This replaces the older separate-daemon architecture and provides:
 
 - **Supervised lifecycle** — The compiler port is restarted automatically on crash. No orphaned socket files or manual recovery.
+- **A workspace needs its compiler to start** — If the compiler can't be started, `beamtalk repl`, `beamtalk run .` and the MCP server end with the reason and the path of the program. A running workspace is never stopped for it. A program (`beamtalk run Class selector`, a release) runs without a compiler and logs why.
 - **Cross-platform** — OTP Ports work on all platforms (Linux, macOS, Windows). No Unix-specific IPC.
 - **Stateless port** — The Rust compiler binary is a pure function: source code + metadata in, Core Erlang out. All session state (class cache, known variables) lives in the Erlang gen_server and is injected per request via ETF (Erlang Term Format) over length-prefixed frames.
 
@@ -487,7 +498,9 @@ epmd (the Erlang port mapper) keeps running after `stop`, as it always does. On 
 `beamtalk release --upgrade-from <prev-release-dir-or-tarball>` compares the new release's `shapes.json` and `beamtalk-provenance.json` against a previous release and prints a compatibility report:
 
 - **Error** (non-zero exit): a `shapeVersion:` bump without a corresponding `migrateFromVN:` method
-- **Warning**: field changes without a version bump, or removed classes
+- **Warning**: field changes without a version bump, removed classes, or a changed `module_abi`
+
+An upgrade is a restart: stop the running release and start the new one. With a changed `module_abi` there is no other way, because a running node refuses a module of another ABI. The refusal changes nothing: the class keeps its code, and its actors keep running.
 
 Use this as a CI deploy gate to catch missing migration methods before production.
 
@@ -512,7 +525,7 @@ beamtalk -C ~/src/app repl   # Run as if started in that directory (like `git -C
 
 **Remote workspaces (ADR 0165).** `beamtalk repl` and `beamtalk workspace attach` accept an `ssh://[user@]host[:port]/<dir>` address and `beamtalk-mcp` takes `--remote ssh://...`; the remote `beamtalk` runs `-C <dir>` on that host over the system `ssh`, so the workspace cookie never leaves it. `--remote-command <path>` (or `BEAMTALK_REMOTE_COMMAND`) names the remote program. See [Remote Access](development/remote-access.md).
 
-**Stopping a node with undelivered output.** When a workspace node stops, output still queued to a port (for example, for a child process that has stopped reading its input) is given 5 seconds to be delivered. What is left after that is dropped, and the node's exit status is then 255 instead of 0. The workspace has saved its state by then. The limit is the VM flag `+zhft 5000`; without it the node would wait for ever. Releases don't set it.
+**Stopping a node with undelivered output.** When a workspace node stops, output still queued to a port (for example, for a child process that has stopped reading its input) is given 5 seconds to be delivered. What is left after that is dropped, and the node's exit status is then 255 instead of 0. The workspace has saved its state by then. The limit is the VM flag `+zhft 5000`; without it the node would wait for ever. Releases set it too (see [Deploying](development/deploying.md#stopping-a-release)).
 
 **Session idle period.** A REPL session whose client disconnected stays resumable for 4 hours, then the workspace stops it. A session no client ever attached to (a dist-attached LiveView) is stopped after the same period without an eval. Change the period with the `BEAMTALK_SESSION_IDLE_SECONDS` environment variable of the workspace node, or with `{beamtalk_workspace, [{session_idle_seconds, N}]}` in `sys.config` (which wins). This is separate from `--idle-timeout`, which stops the whole workspace node.
 
@@ -619,7 +632,7 @@ Actor(Counter, 0.497.0)
 
 `Workspace load:` takes a single file; passing a directory raises `Failed to read file: eisdir`. To load several files, use `:sync` (the whole project) or one `Workspace load:` per file. Loading a directory is deliberately not provided (BT-5113): `:sync` is the multi-file path and understands `beamtalk.toml`, source roots and incremental reuse, which a bare directory walk would not.
 
-**`:sync`** loads (or reloads) the entire project defined by `beamtalk.toml` in the current directory. It is incremental — unchanged files are skipped:
+**`:sync`** loads (or reloads) the entire project defined by `beamtalk.toml` in the current directory. It is incremental: unchanged files are skipped, except that a class is compiled again when a protocol it `uses:` changed:
 
 <!-- btskip: REPL transcript: lines begin with `> `, so it is not evaluable source -->
 ```beamtalk
@@ -853,8 +866,10 @@ Flushed 1 change(s) across 1 file(s)
 #{}
 ```
 
-If `flush` detects an external edit on a target file the offending entries stay
-pending and surface under the result's `#conflicts` field. Recover with
+If `flush` detects an external edit on a target file, nothing is written; the
+entries stay pending and the result's `conflicts` name the file. When a target
+file is gone, its entries stay pending too, but as a rule the other files are
+written, and `:flush` begins with "Partial flush". Recover with
 `Workspace changes revert: anEntry` (undo one change, e.g. by re-installing a
 method's prior body), `Workspace changes revertAll: entries` (undo several in one
 step; it leaves alone what someone else edited since), `Workspace changes clear` (drop the pending ChangeLog
@@ -1361,7 +1376,7 @@ Path arguments of `lint`, `diagnostic_summary`, `load_file`, `load_project`, `te
 | `list_actors` | List live actors (PID and class) |
 | `supervision_tree` | Snapshot the live supervision tree (`scope`: `default` or `system`) |
 | `nodes` | List connected BEAM nodes with their shape-skew counts |
-| `save_method` | Durable live patch (ADR 0082): wraps `aClass compile: #sel source: body`; logs a durable ChangeEntry. Optional `side` (`instance`, the default, or `class`) installs a class-side method (BT-5165) |
+| `save_method` | Durable live patch (ADR 0082): wraps `aClass compile: #sel source: body`; logs a durable ChangeEntry. Optional `side` (`instance`, the default, or `class`) installs a class-side method (BT-5165). For a keyword or binary selector the body must be the whole method, header included, because only the header names the parameters (BT-6902) |
 | `try_method` | Ephemeral spike (ADR 0082): wraps `aClass tryCompile: #sel source: body` (`aClass class tryCompile: ...` with `side` `class`, BT-5165); logs an ephemeral ChangeEntry (not flushable — pruned on workspace restart or via `Workspace changes clear`) |
 | `save_class` | Create a new class file (ADR 0082): sends the `save-class` op (`Workspace newClass: source at: path` semantics); logs a `kind: #'new-class'` ChangeEntry (flush writes the file to disk) |
 | `remove_method` | Remove a method from a class (ADR 0112): wraps `Behaviour>>removeSelector:` with optional `if_absent` fallback |

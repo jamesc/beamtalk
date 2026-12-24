@@ -130,7 +130,7 @@
 %% `Exception>>details` and every printed form of the error leave it out.
 -define(BT_START_CAUSE_KEY, start_cause).
 
-%% The `details` key that marks a `native:` backing's `init/1` error as a
+%% The `details` key that marks an actor's `init/1` error, compiled or `native:`, as a
 %% rejection of the caller's options (`beamtalk_error:as_config_rejection/1`).
 -define(BT_CONFIG_REJECTION_KEY, config_rejection).
 
@@ -257,12 +257,9 @@
 %% to decide whether a `self spawn`/`self spawnWith:`/`self spawnAs:`/
 %% `self spawnWith:as:` inside the class method must stay LINKED (this key
 %% present — the link is the supervisor's restart mechanism) or must be
-%% unlinked (key absent — the more common case of a class method running
-%% inside the class's own gen_server, or a plain unsupervised spawn, where a
-%% link would incorrectly tie the new actor's lifetime to the caller).
-%% A *dedicated* key: nothing else marks "inside a real supervisor" as opposed to
-%% "inside a class's own gen_server" (a class process is told apart by the pid
-%% reverse index, `beamtalk_class_registry:in_class_process/0`).
+%% unlinked (key absent — the more common case of a plain unsupervised
+%% spawn, where a link would incorrectly tie the new actor's lifetime to the
+%% caller). A *dedicated* key: nothing else marks "inside a real supervisor".
 -define(BT_SUPERVISOR_SPAWN_CONTEXT_KEY, '$bt_supervisor_spawn_context').
 
 %% BT-5213: the head of the raw error term a `String` or `Symbol` ordering
@@ -329,3 +326,7 @@
             (tuple_size(R) =:= 3 andalso element(1, R) =:= registered andalso
                 is_atom(element(2, R)) andalso is_atom(element(3, R)))))
 ).
+
+%% Guard: the instances of `Class` are tagged maps, but their entries are how the
+%% runtime keeps the elements, not fields. Reflection shows and changes none of them.
+-define(HAS_PRIVATE_FORM(Class), (Class =:= 'Set' orelse Class =:= 'Array')).

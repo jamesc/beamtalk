@@ -500,15 +500,43 @@ unsaved_class_in_a_linked_project(#{project := Real, unique := U}) ->
                     project_path => list_to_binary(Link),
                     created_at => erlang:system_time(second)
                 }),
+                Names = [{"link", Link}, {"real", Real}, {"relative", ""}],
                 [
                     linked_case(Label, Dir, Link, U)
-                 || {Label, Dir} <- [{"link", Link}, {"real", Real}, {"relative", ""}]
-                ]
+                 || {Label, Dir} <- Names
+                ] ++ [linked_load([Dir || {_, Dir} <- Names], Link, U)]
             after
                 ok = application:unset_env(beamtalk_runtime, root_package),
-                ok = file:delete(Link)
+                ok = beamtalk_test_fs:rm_rf(Link)
             end
     end.
+
+%% A load of a file in a subdirectory of `src`, by each name of it, is one module (BT-7025).
+linked_load(Dirs, Link, U) ->
+    Class = "FlushLinkedLoad" ++ U,
+    File = filename:join(["src", "sub", Class ++ ".bt"]),
+    ok = filelib:ensure_dir(filename:join(Link, File)),
+    ok = file:write_file(filename:join(Link, File), class_source(Class, ["  one => 1\n"])),
+    {ok, Cwd} = file:get_cwd(),
+    ok = file:set_cwd(Link),
+    Modules =
+        try
+            [
+                begin
+                    {ok, _} = beamtalk_repl_loader_reload:reload_class_file(
+                        filename:join([Dir || Dir =/= ""] ++ [File])
+                    ),
+                    beamtalk_object_class:module_name_safe(list_to_existing_atom(Class))
+                end
+             || Dir <- Dirs
+            ]
+        after
+            ok = file:set_cwd(Cwd)
+        end,
+    {"load", [
+        ?_assertMatch([_], lists:usort(Modules)),
+        ?_assertMatch("bt@linked@sub@" ++ _, atom_to_list(hd(Modules)))
+    ]}.
 
 linked_case(Label, Dir, Link, U) ->
     Class = "FlushLinked" ++ Label ++ U,
@@ -524,7 +552,7 @@ linked_case(Label, Dir, Link, U) ->
         ok = file:set_cwd(Cwd)
     end,
     Module = beamtalk_object_class:module_name_safe(
-        beamtalk_class_registry:whereis_class(list_to_existing_atom(Class))
+        list_to_existing_atom(Class)
     ),
     save(compile_source, Class, instance, "one", "2"),
     save(compile_source, Class, class, "two", "3"),
@@ -831,12 +859,12 @@ reload(Path) ->
 
 %% The class's own methods on each side with the answers of the unary ones.
 methods(Class) ->
-    Pid = beamtalk_runtime_api:whereis_class(list_to_atom(Class)),
+    ClassName = list_to_atom(Class),
     #{
         instance => answers(
-            Class ++ " new ", beamtalk_runtime_api:local_instance_methods(Pid)
+            Class ++ " new ", beamtalk_runtime_api:local_instance_methods(ClassName)
         ),
-        class => answers(Class ++ " ", beamtalk_runtime_api:local_class_methods(Pid))
+        class => answers(Class ++ " ", beamtalk_runtime_api:local_class_methods(ClassName))
     }.
 
 answers(Receiver, Selectors) ->

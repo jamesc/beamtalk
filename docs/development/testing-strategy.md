@@ -312,7 +312,7 @@ There is deliberately **no lexer snapshot**: the lexer is covered by unit and pr
 
 **Codegen tests are targeted, not whole-file (BT-6050).** A whole-module Core Erlang snapshot is 20-170 KB, almost all of it runtime boilerplate every module shares. Almost any codegen change rewrote dozens of them, nobody could read the diff, and they were accepted unread. A case therefore does one of:
 
-- **Targeted assertions** (preferred): `test-package-compiler/tests/compiler_tests/targeted.rs` has a function per case that extracts the function or `dispatch/4` clause the case exists to pin (`Core::function`, `Core::dispatch_clause`) and asserts its shape by name, with `assert_has` / `assert_lacks` / `assert_in_order` and a message that says which behaviour broke. `test_{case}_compiles` still proves the whole module goes through `erlc`.
+- **Targeted assertions** (preferred): `test-package-compiler/tests/compiler_tests/targeted.rs` has a function per case that extracts the function the case exists to pin (`Core::function`, `Core::actor_method`) and asserts its shape by name, with `assert_has` / `assert_lacks` / `assert_in_order` and a message that says which behaviour broke. `test_{case}_compiles` still proves the whole module goes through `erlc`.
 - **A snapshot of one function** (`snapshot_function`, named `{case}_codegen_{label}.snap`) when the exact text is the point.
 - **erlc-compiles only**, for a case whose subject is parsing or analysis; its `_parser` / `_semantic` snapshot is the pin.
 
@@ -452,7 +452,7 @@ find stdlib/test -maxdepth 1 -name '*.bt' | wc -l
 
 **No workspace under `beamtalk test`:** the class-side facades (ADR 0129) are ordinary classes, so `Beamtalk`, `Transcript show:` (which falls back to Logger) and `SystemNavigation` work in BUnit. `Workspace` has no live workspace behind it there: `Workspace isAvailable` answers `false` and every other `Workspace` selector raises `no_workspace`. BUnit therefore checks `Workspace` selectors by reflection (`Workspace class includesSelector: #load:`); live behaviour belongs in `tests/repl-protocol/cases/*.btscript` (see `stdlib/test/workspace_test.bt`).
 
-**Test fixtures:** Place fixture classes in `stdlib/test/fixtures/`. All `.bt` files in this directory are automatically compiled and made available to all test files — no explicit loading needed. Just use the class name directly in your tests.
+**Test fixtures:** Place fixture classes in `stdlib/test/fixtures/`. All `.bt` files in this directory are automatically compiled and made available to all test files — no explicit loading needed. Just use the class name directly in your tests. The compiled fixtures are kept in `stdlib/test/_build/` between runs (BT-6869), so only the first run after a new compiler or a fresh checkout compiles all of them; later runs compile the fixtures that changed. See [Incremental Compilation](../beamtalk-tooling.md#incremental-compilation) for how that is decided.
 
 **Hazard — shared `Supervisor`/`DynamicSupervisor` fixtures:** `supervise` on a `Supervisor`/`DynamicSupervisor` subclass registers the running process under `{local, ClassName}` — one node-wide, name-registered singleton, not a per-test instance (`beamtalk_supervisor:startLink/1`). Since BUnit runs non-serial test classes concurrently, any two test classes that call `supervise`/`stop` on the *same* fixture class race: one test's teardown can `stop` the shared supervisor (and its children) out from under another test still using it, producing spurious "actor process has terminated" failures (BT-2729, BT-3379). If a test class touches a shared `Supervisor`/`DynamicSupervisor` fixture, declare `class serial -> Boolean => true` on it (see `SupervisorWhichTest` or `DynamicSupervisorDefaultsTest`) so it never runs concurrently with another class sharing that fixture.
 
@@ -678,7 +678,10 @@ config-load time for `beamtalk_runtime`, `beamtalk_workspace` and
 
 Do not pass `--app=...` in a recipe or workflow: EUnit's `{application, App}`
 spec alone never reaches a test-dir module with no `src/` counterpart, which
-is how ~50 suites were silently skipped before BT-3896. Do not wire a suite
+is how ~50 suites were silently skipped before BT-3896. The same holds for
+`beamtalk_stdlib`, which has no place in that list: run its suites with
+`rebar3 eunit --dir=apps/beamtalk_stdlib/test`, the set CI runs. `--app=beamtalk_stdlib`
+leaves out those with no `src/` counterpart (BT-6872). Do not wire a suite
 into another via `{module, ...}` generators either — it runs on its own.
 
 All of these suites share **one VM**, standalone suites after the companions.
@@ -686,7 +689,7 @@ A fixture must start (and load) what it needs itself — the runtime app, the
 stdlib classes (`beamtalk_stdlib:init/0`), the `telemetry` module, a
 workspace capability (`beamtalk_capability:set/1`) — rather than rely on an
 earlier suite having done so, and must not assume a registry it shares with
-other suites (live actors, class processes) is empty.
+other suites (live actors, classes) is empty.
 
 The only way to leave a suite out of the default run is the `EunitExcluded`
 list in `runtime/rebar.config.script`, one `{Module, "reason"}` entry each.
@@ -743,7 +746,7 @@ The check runs nightly only (owner decision 2026-12-23), through the composite a
   and `ci-triage.yml` files the issue. Before you merge a change to test setup or teardown, run
   `just test-isolation reverse` (`--part` narrows it).
 
-When a PR run fails, the log ends with `===== reproduce locally =====`: the command
+When a run fails, the log ends with `===== reproduce locally =====`: the command
 that reruns the same order (`just test-isolation reverse --part P`, or `random
 --seed S`) and, for each failed module, `just test-isolation alone --only M` and
 `just test-isolation culprit M`, which names the module that leaves state behind.
@@ -804,8 +807,8 @@ shared helpers:
   without the bootstrap `Object` class. Never ignore the result of
   `application:ensure_all_started` in a test.
 - `beamtalk_test_boot:boot_real_stdlib/1`: the stdlib classes a test uses. It
-  heals the state where stdlib modules are loaded but their class processes are
-  gone (`beamtalk_stdlib:init/0` skips loaded modules).
+  heals the state where stdlib modules are loaded but their classes are gone
+  (`beamtalk_stdlib:init/0` skips loaded modules).
 - `beamtalk_test_boot:no_compiler/0` for tests of the no-compiler error paths;
   `beamtalk_test_boot:compiler/0` for tests that need it.
 - `beamtalk_test_boot:ensure_server/1,2,3` starts a named server (`Name:start_link`) when
@@ -974,44 +977,36 @@ atomically at one moment between its call and its return, so that the results ma
 sequential order. An answer that no order produces is a runtime bug. A choice between orders that
 are each valid is a contract decision, not a bug: label it `needs-spec` and ask.
 
-**Class registry contract.** On one node, every single-class operation (define, redefine, remove, lookup, and each reflection read) is linearizable: it appears to take effect at one instant between its call and its return, and an answer no sequential order of the concurrent operations could produce is a bug. The object is the class *name*, with its process, row and indexes together; a class object denotes whichever class holds that name now. A crash of a class process is itself an operation: it resets the class to its module's compiled state, or removes it once the restart limit is spent. An operation interrupted by a crash takes effect entirely or not at all, and an operation that answers an error has had no effect. Compound operations retry at most once and then answer a typed error. Reads that span several classes (superclass walks) are linearizable per step and are not a snapshot of the hierarchy. Nothing is promised across nodes: each node's registry is its own, and a class reference from another node resolves by name locally.
+**Class registry contract.** On one node, every single-class operation (define, redefine, remove, lookup, and each reflection read) is linearizable: it appears to take effect at one instant between its call and its return, and an answer no sequential order of the concurrent operations could produce is a bug. The object is the class *name*, with its row and indexes together; a class object denotes whichever class holds that name now. An operation interrupted by a crash of the registrar takes effect entirely or not at all, and an operation that answers an error has had no effect. Compound operations retry at most once and then answer a typed error. Reads that span several classes (superclass walks) are linearizable per step and are not a snapshot of the hierarchy. Nothing is promised across nodes: each node's registry is its own, and a class reference from another node resolves by name locally.
 
-A class whose restart limit is spent is **down**: it has a row and no process. The name resolvers
-(`lookup`, `resolve`) answer `undefined`, as `ensure_class/1` documents. A read or send that
-reaches it, also up a superclass chain, answers the restart-limit error; `recover_class/1` answers
-that error (not `not_registered`) and `update_class/2` answers `class_unavailable` with the
-restart-limit reason. What `define` of a down class answers is undecided (BT-6471) and `remove` of
-one leaves its restart history behind (BT-6470, a bug), so the model generates neither.
+A class exists exactly when it has a row (`beamtalk_class_registry:class_exists/1`, BT-6714); it
+has no process. A read or send looks at the row only, and a send
+to the old name of a class that is being renamed answers as before the rename or `class_not_found`.
 
 **The registrar and the constructor owners.** Every write of a class (define, redefine, rename,
 document, remove) is one request to `beamtalk_class_registrar`, and a row is one insert, so no reader
 sees a row that mixes two writes. A write that is in flight when the registrar dies answers `registrar_down`,
-and the caller makes it again; the next registrar finishes a rename that was cut off and has every
-live class watched. What a constructor made in the class's constructor owner survives a crash of the owner,
-follows a rename and goes with the class. The registry model kills both processes and checks all of
-this (`beamtalk_class_registry_model_tests`, BT-6711). Its `BT-6711` notes list the
-windows that need a kill at an exact moment and are not fixed.
+and the caller makes it again; the next registrar finishes a rename that was cut off. What a constructor made in the class's constructor owner survives a crash of the owner,
+follows a rename and goes with the class. The registry model
+(`beamtalk_class_registry_model_tests`) checks the operations against each other;
+`beamtalk_class_registrar_tests` and `beamtalk_constructor_owner_tests` kill the two processes at
+the exact moments that matter.
 
 **The serialization points.** The runtime is atomic in three places only: the class registrar's
-mailbox, a class process's mailbox (a `gen_server` handles one call at a time) and atomic name
+mailbox (a `gen_server` handles one call at a time), one `ets:insert/2` of a row and atomic name
 registration (two processes cannot both register one name). Everything else is a sequence of steps that another process can
-interleave with. A race comes from an operation that **spans two** serialization points: start,
-then update (the class died between them); resolve the name to a pid, then call the pid (the
-class was restarted between them). Each point alone is linearizable; the pair is not.
+interleave with. A race comes from an operation that **spans two** serialization points: read the
+row, then ask the registrar for a change (the class was removed between them). Each point alone is linearizable; the pair is not.
 
 The house fixes, one per shape:
 
 - **Retry once.** When the second step finds the first step's result gone, run the whole
   operation again a single time, then answer a typed error, never a raw exit. For example
-  `update_class/2` on a class that crashes (BT-6419), `beamtalk_class_builder`'s start or update
-  (BT-6430), and a class killed while `start/2` runs its `init/1` (BT-6433). A wrapper in a test
+  `beamtalk_class_registrar:remove/1` when the registrar dies under the removal. A wrapper in a test
   may retry only where the contract says the caller is expected to, and cites it.
 - **Resolve by name at the point of use.** Do not hold a pid across a step. Take the name, and
-  resolve it where the call is made, through the recovering resolver. For example a send by name
-  to a crashed class (BT-6250), `canUnderstand:` from a name (BT-6431), and a read through a class
-  object after the class crashed and was restarted (BT-6432). The model treats a kill and its
-  restart as one step only for a caller that does this; a caller that holds a pid is two commands,
-  resolve and then use, with a kill allowed between.
+  resolve it where the call is made. For example `canUnderstand:` from a name (BT-6431), and a read through a class
+  object after the class was defined again (BT-6432).
 
 **What the tests check, and what they do not.** PropEr's parallel check
 (`run_parallel_commands/2`) passes when *some* interleaving that keeps each branch's own order
@@ -1221,8 +1216,8 @@ snapshot's own copy (it changes no codegen):
   path. The quoted-string form is rewritten by a `sed` in the recipe.
 - The same absolute source path is embedded as a **binary literal** — one
   `#<N>(8,1,'integer',['unsigned'|['big']])` segment per byte — in
-  `'__beamtalk_method_lines'/0` and in the test fixtures' source-path
-  literals (BT-4939). `sed` cannot see through that encoding, so
+  the test fixtures' source-path literals (BT-4939). `sed` cannot see through
+  that encoding, so
   `scripts/ci/core_diff_normalise.py` decodes each literal and, when it is an
   absolute path with a `/stdlib/` component, rewrites it to `stdlib/...` in
   the same encoding. Only that prefix changes: a different relative path or
@@ -1551,6 +1546,8 @@ the builtins table) but stay in the source, so editing a marker changes neither 
 
 Run both and commit both files.
 
+`just test-example-docs` runs the `///` examples of every package under `examples/` the same way, with the package built and its classes loaded (BT-7040). It runs nightly only (`nightly.yml`, job `eunit-one-node`), not on pull requests.
+
 ## CI Pipeline
 
 The [CI workflow](../../.github/workflows/ci.yml) runs on every PR:
@@ -1602,7 +1599,7 @@ the recipes `just ci` does not run (`[ci_only]`, each with a reason: for example
 `test-desktop` needs the Tauri system packages, `otp-matrix` only prints a matrix,
 `run-test-fixture-readers` is a subset of `test-corpus`, and `run-test-rust-shard`,
 `unpack-build`, `run-dialyzer-specs`, `run-check-rust-linux-partition`,
-`core-diff-compare-ci` and `test-isolation` only make sense as CI's split of work `just ci`
+and `core-diff-compare-ci` only make sense as CI's split of work `just ci`
 does whole). `just check-ci-recipes` (part of
 `lint`) fails when `ci.yml` calls a recipe that is neither reachable from `ci` nor
 on that list, when a row of `ci-table.toml` no longer matches `ci.yml`, or when `ci-changed` leaves a
@@ -1652,8 +1649,25 @@ jobs whose result depends on the OTP version; every other suite runs on the OTP 
 `full-env.yml`, `ci-platforms.yml` and the two LiveView workflows finish the run that is going and keep only
 the newest waiting one, as `edge.yml` does. A running run is never cancelled. When merges land faster than a
 run takes, the ones in between get no run of their own: theirs ends as `cancelled` without starting a job. So
-a run tests a range of commits, and a red `main` means "since the last tested commit"; `ci-triage.yml` names
-that range. To test one commit of it, dispatch the workflow on a branch or tag at that commit
+a run tests a range of commits, and a red `main` means "since the last green commit"; `ci-triage.yml` names
+that range. A re-run of an old push run gets a group of its own, so it doesn't replace the newest waiting merge.
+In `edge.yml` the publishes of all runs still go one at a time. A publish whose
+commit is older than the one `edge` has now fails (`bt-ci rolling-not-older`, BT-7043), so re-running an old edge
+run can't put its build back; to publish `edge` again, dispatch `edge.yml` on `main`. A re-run uses the workflow
+file of its own commit, so don't re-run an edge or nightly run from before these checks (2026-12-24). The check reads the tag, which
+a publish moves last, so the tag names the last build that was published completely. After a publish that failed
+between the assets and the tag, an older build that is newer than the tag may still be published: it replaces a
+half-published release with a complete one.
+
+**Re-running a nightly.** On `main`, `nightly.yml` has one run at a time: a re-run or a dispatch waits for the
+running one and never cancels it (GitHub keeps one waiting run, the newest). As long as `nightly` has no newer
+build, "Re-run failed jobs" works for any job. After a newer build was published, `publish-nightly` refuses the
+older commit, and `liveview-ide` and `notify-uat` refuse when `nightly` has any other commit than theirs
+(`bt-ci rolling-not-older --same`). They refuse too after a newer publish that failed halfway: the tag still names
+the older commit then, but the release is titled `Publishing <sha>` until a publish is complete. So an old run can neither replace the IDE archives nor send uat a mix of two
+builds. To publish `nightly` again, dispatch `nightly.yml` on `main`. `test_merge_queue.py` pins this (BT-7065).
+
+To test one commit of it, dispatch the workflow on a branch or tag at that commit
 (`gh workflow run ci.yml --ref <tag or branch>`; a dispatch does not take a bare SHA): it is keyed on its
 commit, so a push neither replaces it nor waits for it. A release does not need the push run: `window-gate`
 runs the OTP window itself when the commit has none, and warns, with that command, when no `ci.yml` run of
@@ -1838,8 +1852,13 @@ runs `cargo build` or `just build`.
 - **Checks that moved into `build`**, because in a job that only downloads they would pass without
   checking anything: `verify-generated-builtins` (`just build` rewrites those files in place; downloaded, they
   equal `HEAD`), `check-cli-reference`, `test-doctests` (every package; nextest and a bare test binary cannot
-  run them) and, on a pull request, `dialyzer-specs` (it left `lint`). On a push to `main` the -spec check
-  stays in `test-dialyzer`, on that leg's OTP, as `just run-dialyzer-specs` (the `beamtalk` from `bins`).
+  run them). The generated -spec check compiles the stdlib itself, so it runs over the download as `just
+  run-dialyzer-specs` (the `beamtalk` from `bins`): in `test-integration-b` on a pull request, in
+  `test-dialyzer`, on that leg's OTP, on a push to `main`.
+- **`GIT_OPTIONAL_LOCKS=0` for the whole of `ci.yml`.** The build scripts watch `.git/index`, which `git
+  status` rewrites after a checkout; the next cargo command then recompiles the CLI and everything above it
+  (about 30 s). `git diff` rewrites the index even with this setting if a tracked file's time changed, so a
+  generator writes a tracked file only when its content changes (`beamtalk_core::build_layout::write_if_changed`).
 - **Keep their own build, on purpose:** `lint` (clippy is a different cargo invocation),
   `check-release-build` (the release profile), `test-install` and `test-cluster` (`full-env.yml`; a clean
   checkout is their point, BT-4119) and
@@ -1859,10 +1878,10 @@ runs `cargo build` or `just build`.
   artifacts: that works until they expire (2 days), then the download fails and the run needs "Re-run all jobs".
 - **What to do when `build` fails.** `ci-ok` is red on `build` and the consumers are skipped (a skipped consumer
   is red in `ci-ok` as well; the verdict lists it, but the cause is `build`). Read `build`'s log: it is a compile
-  error, one of the moved checks (the generated-artifact diff, the CLI reference, a doctest, the -spec check) or
+  error, one of the moved checks (the generated-artifact diff, the CLI reference, a doctest) or
   an upload problem. Fix that, not the consumers. Reproduce locally with `just build` followed by the failing
   recipe (`just verify-generated-builtins`, `just check-cli-reference`, `just test-doctests`,
-  `just dialyzer-specs`). A consumer failing at the download step means the artifacts expired: re-run all jobs.
+  `just pack-build`). A consumer failing at the download step means the artifacts expired: re-run all jobs.
 - **macOS and Windows** (ci-platforms.yml, opt-in): see "macOS and Windows checks".
 
 ### Test timeouts (BT-6079, ADR 0159 decision 4)
@@ -2035,6 +2054,7 @@ fully type-annotated (`python3 -m mypy --strict ci_tool --exclude ci_tool/tests`
 | `bt-ci ci-ok verdict ci.yml` / `bt-ci ci-ok check [ci.yml]` | the `ci-ok` verdict from `$NEEDS` (which skips count as green) and the structural check that `ci-ok` needs every job and every job is gated | `ci_ok.py` |
 | `bt-ci code-filter [ci.yml]` | prints `true` when a changed path (stdin) is code for `ci.yml` | `ci_code_filter.py`, `path_filter.py` |
 | `bt-ci promote-verify verify\|waiver-payload\|recheck\|file-bug` | verifies a release candidate before `promote.yml` promotes it (`just test-promote-verify`) | `promote_verify.py` |
+| `bt-ci rolling-not-older --repo OWNER/NAME --tag TAG --sha SHA` | the commit is not older than the one the rolling tag has now; `edge.yml` and `nightly.yml` run it in the step that publishes (BT-7043) | (new) |
 | `bt-ci version-ahead --repo OWNER/NAME` | `VERSION` is strictly ahead of every published release; `nightly.yml` and `edge.yml` run it before publishing (`just test-version-ahead`) | `check_version_ahead.py` |
 | `bt-ci otp-window-green REPO SHA` | the commit passed the three BEAM suites on every OTP in `otp-support.toml`; `release.yml`'s `window-gate` runs it | `otp_window_green.py` |
 | `bt-ci ci-recipes` | `just ci` runs what `ci.yml` runs (`ci-recipes.toml`; `just check-ci-recipes`) | `check_ci_recipes.py` |
@@ -2075,6 +2095,7 @@ list cannot go stale. Counts of tracked top-level entries: 99 before BT-6054, 80
 | `package_release.py`, `test_package_release.py` | the logic of the reusable `package-release.yml` (version-change detection, tag check, registry entry writer; BT-6218); the tests pin it, the workflow's shape and a fixture shared with `publish.rs`; `just test-ci-ok` runs them |
 | `package_deps_bump.py`, `test_package_deps_bump.py` | the script behind the reusable `package-deps-bump.yml` workflow (BT-6217): it runs in a package repo's job, not in this repo's CI, and is tested against a fixture project with a fake runner |
 | `claude_review_ranges.py`, `test_claude_review_ranges.py` | the diffs `claude-review.yml` gives the reviewer (BT-6861); one file with no imports from `ci_tool`, because the package repositories carry copies of that workflow; `just test-ci-ok` runs the tests |
+| `dump_if_hung.py`, `test_dump_if_hung.py` | runs a command and, if it is still running after a limit, prints what its processes wait for and fails; `check-rust-partition.sh` lists a nextest archive with it |
 | `core_diff_normalise.py`, `test_core_diff_normalise.py` | a data normaliser for the corpus `.core` diff |
 | `check-lint-parity.py`, `check-pins.py`, `check_docs_refs.py`, `check_env_docs.py`, `lint-unchecked-params.py`, `unchecked-reason-spellings.txt`, `check_long_lines.py`, `check_adr_status.py`, `test_check_adr_status.py`, `lint_retired_syntax.py`, `test_lint_retired_syntax.py`, `lint_duplicate_tests.py`, `test_lint_duplicate_tests.py`, `check_generated.py`, `test_check_generated.py`, `check_release_binaries.py`, `test_check_release_binaries.py` | lints of repository content (lint levels, tool pins, `long-line` findings in the stdlib and examples, doc references, environment variables, ADR status against the ADR index, retired Beamtalk syntax in docs, tests with identical bodies, files with a `GENERATED` header against their generator, the installer's binary list against `release-binaries.txt`; `unchecked-reason-spellings.txt` is the fixture the unchecked lint and the formatter's doc reflow both read). They read no workflow and decide no job or release, so they are outside the gating group; a candidate for a later port |
 | `corpus-gate.sh`, `publish-guard.sh`, `publish-mode.sh`, `determine-version.sh`, `test-publish-guard.sh`, `test-determine-version.sh` | gating logic in bash, each with a bash test or a `test_merge_queue.py` pin. Not ported: a rewrite of the release path from bash to Python is a separate decision, so these are the open follow-ups of BT-6054 |
@@ -2181,7 +2202,7 @@ nightly runs everything on every platform. A failure makes `ci-ok` fail; a skip 
 
 The same patterns are the list of what it runs (`scripts/ci/os_tests.py`):
 
-* the EUnit modules (`*_tests.erl`) they match, in one `rebar3 eunit` run;
+* the EUnit modules (`*_tests.erl`) they match, in node groups as `just test-runtime` runs them;
 * the `stdlib/test` BUnit files they match, copied to `stdlib/test/os_dependent_run/`
   with only the fixtures they match. A run compiles every fixture it can see, so the
   whole fixture directory would cost minutes where these cost seconds. A test that needs
@@ -2192,7 +2213,8 @@ The same patterns are the list of what it runs (`scripts/ci/os_tests.py`):
 It does not run on Windows: there the same recipe took 10m18s with warm caches, over
 the 10 minute limit for this job (BUnit 106 s against 9 s on macOS). Windows runs
 everything nightly, and a PR with `ci:all-platforms` runs the Rust tests and the
-path-sensitive EUnit modules there.
+path-sensitive EUnit modules there. A PR with `cfg(windows)` or `cfg(unix)` code needs that label: apart from
+`check-exec-windows` (two crates), no PR job compiles for Windows, so a break shows in the nightly.
 
 Every other test runs on Linux on every pull request (`test-beam`, `test-runtime`) and
 on macOS and Windows in the nightly. `test_os_tests.py` (in `just test-ci-ok`) fails when

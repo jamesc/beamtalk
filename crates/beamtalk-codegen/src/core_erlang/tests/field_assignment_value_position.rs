@@ -1308,16 +1308,7 @@ fn parenthesised_non_last_statements_lower_like_bare_in_actors() {
         );
         match vt_outcome(&src) {
             VtOutcome::Compiles(code) => {
-                let at = code
-                    .find(&format!("probe{k}'"))
-                    .ok_or_else(|| format!("no generated function for probe{k}\n{src}"))?;
-                // Actor methods are clauses of one `dispatch`: stop at the next clause.
-                let body = code[at..].split("\n'").next().unwrap_or("");
-                Ok(body
-                    .split("<OtherSelector>")
-                    .next()
-                    .unwrap_or("")
-                    .to_string())
+                Ok(super::actor_method_fn(&code, &format!("probe{k}")).to_string())
             }
             VtOutcome::RejectedCleanly => Ok("rejected".to_string()),
             VtOutcome::Fails(why) => Err(format!("{why}\n{src}")),

@@ -56,6 +56,8 @@ NOT_RUN = {
     "runtime/apps/beamtalk_test_support/test/beamtalk_test_support_helpers_tests.erl":
         "the test helpers put HOME back",
     "runtime/apps/beamtalk_workspace/test/beamtalk_release_launcher_tests.erl": "release launchers: nightly",
+    "runtime/apps/beamtalk_workspace/test/beamtalk_repl_eval_tests.erl":
+        "the OS only decides whether a script can stand in for the compiler: nightly",
     "runtime/apps/beamtalk_workspace/test/beamtalk_repl_json_tests.erl": "JSON encoding; a port only as a value",
     "runtime/apps/beamtalk_workspace/test/beamtalk_repl_ops_browse_tests.erl": "class browsing",
     "runtime/apps/beamtalk_workspace/test/beamtalk_repl_ops_edit_tests.erl":
@@ -66,6 +68,10 @@ NOT_RUN = {
         "edit ordering; a rename only swaps the file in",
     "runtime/apps/beamtalk_workspace/test/beamtalk_workspace_dependency_sync_tests.erl":
         "which code a sync loads; a file is only renamed to supply a module",
+    "runtime/apps/beamtalk_workspace/test/beamtalk_workspace_sup_tests.erl":
+        "the OS only decides whether a script can stand in for the compiler: nightly",
+    "runtime/apps/beamtalk_workspace/test/beamtalk_workspace_sync_removal_tests.erl":
+        "one link to a project; beamtalk_workspace_file_tests covers names on each platform",
 }
 
 
@@ -126,11 +132,21 @@ class Selection(unittest.TestCase):
         table = os_tests.ci_table.load(ROOT)
         gated = {p for p in table["gate"]["os_dependent"]["patterns"] if p.startswith("crates/")}
         run = set()
-        for args in os_tests.RUST_TESTS:
-            crate = "crates/" + args[1]
+        for name, args in os_tests.RUST_TESTS:
+            crate = "crates/" + name
             modules = [a.removesuffix("::").replace("::", "/") for a in args if a.endswith("::")]
             run |= {f"{crate}/src/{m}.rs" for m in modules} or {crate + "/*"}
         self.assertEqual(gated, run)
+
+    def test_every_test_file_of_beamtalk_exec_is_run(self):
+        # `--workspace` with named targets runs only the named ones, where `-p` ran them all.
+        args = dict(os_tests.RUST_TESTS)["beamtalk-exec"]
+        named = {name for flag, name in zip(args, args[1:]) if flag == "--test"}
+        self.assertEqual(named, {p.stem for p in (ROOT / "crates/beamtalk-exec/tests").glob("*.rs")})
+        # Nor a library or a second binary, whose unit tests `-p` would run.
+        source = ROOT / "crates/beamtalk-exec"
+        self.assertFalse((source / "src/lib.rs").exists() or (source / "src/bin").exists())
+        self.assertEqual((source / "Cargo.toml").read_text(encoding="utf-8").count("[[bin]]"), 1)
 
     def test_copies_left_by_a_killed_run_are_not_selected(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -152,9 +168,27 @@ class Main(unittest.TestCase):
         console = io.TextIOWrapper(io.BytesIO(), encoding="cp1252")
         with mock.patch.object(sys, "stdout", console), mock.patch.dict(os.environ), \
                 mock.patch.object(os_tests, "build", lambda: 0), \
+                mock.patch.object(os_tests, "eunit", lambda _: 0), \
                 mock.patch.object(os_tests, "bunit", lambda *_: 0), \
                 mock.patch.object(j, "run", lambda *_, **__: 0):
             self.assertEqual(os_tests.main(["--epmd-port=1"]), 0)
+
+
+class Build(unittest.TestCase):
+    def test_the_whole_workspace_is_built_with_the_features_of_the_tests(self):
+        with mock.patch.object(j, "run", return_value=0) as run:
+            self.assertEqual(os_tests.build(), 0)
+        cargo = run.call_args_list[0].args[0]
+        # As every stage after it, or cargo compiles beamtalk-core and what uses it twice.
+        self.assertIn("--workspace", cargo)
+        self.assertIn("--test", cargo)
+
+    @unittest.skipIf(j.IS_WINDOWS, "one node there")
+    def test_eunit_takes_the_binary_as_given(self):
+        with mock.patch.object(j, "eunit_node_groups", return_value=0) as groups:
+            self.assertEqual(os_tests.eunit(["a_tests", "b_tests"]), 0)
+        env, *args = groups.call_args.args
+        self.assertEqual((env["BEAMTALK_RUN_ONLY"], args), ("1", ["--only", "a_tests,b_tests"]))
 
 
 class Bunit(unittest.TestCase):

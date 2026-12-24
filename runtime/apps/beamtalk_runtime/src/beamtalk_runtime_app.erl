@@ -22,6 +22,10 @@ start(_StartType, _StartArgs) ->
     %% release node booted with a private cookie home gets the real one back.
     _ = beamtalk_cookie_home:restore(),
 
+    %% BT-7008: before any class of a release that is started in the foreground, whose
+    %% stdin is empty, can read it. A launcher that calls this too finds it done.
+    ok = beamtalk_null_stdin:end_input_if_null(),
+
     %% Configure SASL before it starts (started as a beamtalk_workspace dep).
     %% Suppress the legacy SASL error logger — reports flow through the standard
     %% logger framework (OTP 21+) and are captured by the workspace file handler.
@@ -37,12 +41,11 @@ start(_StartType, _StartArgs) ->
 
     %% Create the unified class metadata ETS table (hierarchy, module and
     %% method-selector columns share one row) at app startup so it's owned
-    %% by the application master (survives individual class process crashes).
+    %% by the application master.
     beamtalk_class_metadata:new(),
 
-    %% Create pid reverse index ETS table at app startup so it's owned
-    %% by the application master (survives individual class process crashes).
-    beamtalk_class_registry:ensure_pid_table(),
+    %% The records of renames, owned by the application master.
+    beamtalk_class_registry:ensure_rename_tables(),
 
     %% Create collision warnings ETS table at app startup.
     beamtalk_class_registry:ensure_class_warnings_table(),
@@ -60,8 +63,6 @@ start(_StartType, _StartArgs) ->
     beamtalk_fifo_lock:ensure_table(),
     %% BT-6427: removal generations, owned here so they outlive the remover.
     beamtalk_class_removal:ensure_table(),
-    %% BT-6516: restart history, owned here for the same reason.
-    ok = beamtalk_class_restart_limit:ensure_table(),
 
     %% ADR 0068 Phase 2c: Initialize protocol registry ETS table.
     beamtalk_protocol_registry:init(),
@@ -115,11 +116,11 @@ This holds because class_of_object/1 is idempotent for metaclass objects.
 """.
 -spec verify_metaclass_self_grounding() -> ok.
 verify_metaclass_self_grounding() ->
-    case beamtalk_class_registry:whereis_class('Metaclass') of
-        undefined ->
+    case beamtalk_class_registry:class_exists('Metaclass') of
+        false ->
             %% Metaclass not registered — bootstrap may not have run yet.
             ok;
-        _MetaclassPid ->
+        true ->
             MetaclassRef = beamtalk_class_object:new('Metaclass'),
             %% MetaclassClass is "Metaclass class" (tag='Metaclass')
             MetaclassClass = beamtalk_primitive:class_of_object(MetaclassRef),
@@ -154,4 +155,28 @@ stop(_State) ->
     %% tree, and removing the filter would let their crash reports through
     %% raw. It ignores every other event, and installing it again on the
     %% next start is a no-op.
-    ok.
+    %%
+    %% BT-6929: the program's applications have stopped, so what they wrote is
+    %% queued; `init` halts after this and would wait for a stuck child for ever.
+    case stop_status() of
+        {ok, Code} -> beamtalk_node_halt:halt_if_stuck(Code);
+        none -> ok
+    end.
+
+%% The status a stopping node ends with, if nothing else limits the wait for a child.
+%% `beamtalk run` and escripts have no such limit, so a stop that the program did not
+%% ask for (SIGTERM) counts too: OTP ends it with 0. A workspace node or a release has
+%% `+zhft`, which reports what was lost with status 255.
+-spec stop_status() -> {ok, 0..255} | none.
+stop_status() ->
+    case {beamtalk_script_harness:stop_requested(), beamtalk_capability:recorded()} of
+        {{ok, Code}, _} ->
+            {ok, Code};
+        {none, {ok, #{mode := run, node_owning := true}}} ->
+            case init:get_status() of
+                {stopping, _} -> {ok, 0};
+                _ -> none
+            end;
+        {none, _} ->
+            none
+    end.

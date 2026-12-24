@@ -9,7 +9,9 @@
 //! recording block captures, mutations, and context (control flow, stored, passed).
 
 use crate::ast::{BinarySegment, Expression, MatchArm, Module};
-use crate::semantic_analysis::{AnalysisResult, BindingKind, TypeMap, method_validators, scope};
+use crate::semantic_analysis::{
+    AnalysisResult, BindingKind, ClassHierarchy, TypeMap, method_validators, scope,
+};
 
 /// Internal analyser state.
 pub(super) struct Analyser {
@@ -21,6 +23,8 @@ pub(super) struct Analyser {
     /// `AnalysisResult::type_map`'s doc for why this is a destructure rather
     /// than a consuming accessor mid-pass.
     pub(super) type_map: TypeMap,
+    /// See [`Self::attribute_provisions`].
+    provisions: std::collections::HashMap<(ecow::EcoString, ecow::EcoString), ecow::EcoString>,
 }
 
 impl Analyser {
@@ -38,6 +42,7 @@ impl Analyser {
             scope,
             method_validators: method_validators::MethodValidatorRegistry::new(),
             type_map,
+            provisions: std::collections::HashMap::new(),
         }
     }
 
@@ -45,6 +50,12 @@ impl Analyser {
     /// block-capture sendability validator joins it with the computed captures).
     pub(super) fn type_map(&self) -> &TypeMap {
         &self.type_map
+    }
+
+    /// Records which of `module`'s methods are flattened provisions, so what is
+    /// found in one is attributed to its protocol.
+    pub(super) fn attribute_provisions(&mut self, hierarchy: &ClassHierarchy, module: &Module) {
+        self.provisions = super::provided_methods(hierarchy, module);
     }
 
     pub(super) fn analyse_module(&mut self, module: &Module) {
@@ -106,7 +117,17 @@ impl Analyser {
         // Analyse instance and class-side methods alike, so method validators
         // (block arity, literal-argument checks) cover class methods too
         // (BT-4645). Same scope shape as `NameResolver::resolve_class`.
-        for method in class.methods.iter().chain(&class.class_methods) {
+        for method in &class.methods {
+            let before = self.result.diagnostics.len();
+            self.analyse_method(method);
+            let key = (class.name.name.clone(), method.selector.name());
+            if let Some(protocol) = self.provisions.get(&key) {
+                for diagnostic in &mut self.result.diagnostics[before..] {
+                    diagnostic.set_provision_origin(protocol.clone(), key.0.clone());
+                }
+            }
+        }
+        for method in &class.class_methods {
             self.analyse_method(method);
         }
 

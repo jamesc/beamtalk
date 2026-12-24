@@ -146,7 +146,7 @@ pub(crate) fn resolve_native_registry(
     deps: &[ResolvedDependency],
 ) -> ResolvedTypeRegistry {
     let layout = BuildLayout::new(root);
-    let auto_extract = match scope {
+    let extracted = match scope {
         NativeScope::Build {
             has_manifest,
             stdlib_mode,
@@ -158,7 +158,7 @@ pub(crate) fn resolve_native_registry(
     };
     super::resolve_package_type_registry(
         root,
-        auto_extract,
+        extracted,
         deps,
         Some(crate::commands::OutputFormat::Text),
     )

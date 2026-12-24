@@ -31,14 +31,22 @@ from ci_tool import ci_table  # noqa: E402
 # own `fixtures/` compiles those alone (seconds instead of minutes).
 BUNIT_RUN_DIR = "stdlib/test/os_dependent_run"
 
-# The Rust tests, as `cargo test` arguments: beamtalk-exec, and the code that tells
+# The Rust tests, as (crate, `cargo test` arguments): beamtalk-exec, and the code that tells
 # whether a workspace node's process is alive and ends it (BT-6944). The gate names
 # the source files that hold them; `test_os_tests.py` checks the two agree.
+#
+# `--workspace` with named targets, not `-p`: cargo picks the features of the dependencies
+# from the packages selected, so each `-p` built its own set of them, and the compiler crates
+# for the CLI once more. The whole workspace is what `just build` selects, so the dependencies
+# come from the cache platform-check saves (BT-6978). `--lib` would build the library tests of
+# every crate, so beamtalk-workspace, which has few dependencies, keeps `-p`. `build` selects a
+# test as well, for the same reason.
 RUST_TESTS = (
-    ("-p", "beamtalk-exec"),
-    ("-p", "beamtalk-workspace", "--lib", "pid_liveness::"),
-    ("-p", "beamtalk-cli", "--bin", "beamtalk", "--",
-     *(f"commands::workspace::{module}::" for module in ("cli", "lifecycle", "node_state", "process", "shutdown"))),
+    ("beamtalk-exec", ("--workspace", "--bin", "beamtalk-exec", "--test", "port_protocol")),
+    ("beamtalk-workspace", ("-p", "beamtalk-workspace", "--lib", "pid_liveness::")),
+    ("beamtalk-cli", ("--workspace", "--bin", "beamtalk", "--",
+                      *(f"commands::workspace::{module}::"
+                        for module in ("cli", "lifecycle", "node_state", "process", "shutdown")))),
 )
 
 BINS = ("beamtalk", "beamtalk-compiler-port", "beamtalk-exec")
@@ -62,14 +70,33 @@ def selection(root=j.ROOT):
 
 def build():
     """The three binaries the tests run, and the stdlib; `just` has built the runtime."""
-    bins = [arg for name in BINS for arg in ("--bin", name)]
-    return (j.run(["cargo", "build", "--quiet", *bins], cwd=j.ROOT)
+    # With a test target, cargo turns on the features of the dev-dependencies, as it does for
+    # the Rust tests below. Without one it built beamtalk-core and every crate above it here, and
+    # all of them again for the CLI's tests. The features add code for tests, which is off
+    # unless a Rust test turns it on; the binaries without them run the same suites on Linux.
+    selected = [arg for name in BINS for arg in ("--bin", name)] + ["--test", "port_protocol"]
+    return (j.run(["cargo", "build", "--quiet", "--workspace", *selected], cwd=j.ROOT)
             or j.run([str(debug_dir() / f"beamtalk{j.EXE}"), "build-stdlib", "--quiet", "--warnings-as-errors"],
                      cwd=j.ROOT, env=j.beamtalk_env()))
 
 
 def debug_dir():
     return Path(os.environ.get("CARGO_TARGET_DIR") or j.ROOT / "target").resolve() / "debug"
+
+
+def eunit(modules):
+    """Fresh nodes at once, one per core, as `just test-runtime` runs the whole suite (BT-6084)."""
+    names = ",".join(modules)
+    # The binary `build` made: the pre-hook's own `cargo build` selects other features, so it
+    # would compile the whole CLI again.
+    env = {**os.environ, "BEAMTALK_RUN_ONLY": "1"}
+    if j.IS_WINDOWS:  # the escript does not run there
+        return j.run(["rebar3", "eunit", "--cover=false", "--module=" + names], cwd=j.RUNTIME, env=env)
+    os.chdir(j.RUNTIME)
+    try:
+        return j.eunit_node_groups(env, "--only", names)
+    finally:
+        os.chdir(j.ROOT)
 
 
 def bunit(tests, fixtures, root=j.ROOT):
@@ -114,12 +141,10 @@ def main(argv=None):
 
     stage("build", build)
     if not failed:
-        # One rebar3 run: each run compiles every test module again.
-        stage(f"EUnit ({len(modules)} modules)", lambda: j.run(
-            ["rebar3", "eunit", "--cover=false", "--module=" + ",".join(modules)], cwd=j.RUNTIME))
+        stage(f"EUnit ({len(modules)} modules)", lambda: eunit(modules))
         stage(f"BUnit ({len(tests)} files)", lambda: bunit(tests, fixtures))
-        for args in RUST_TESTS:
-            stage(f"cargo test {' '.join(args[:2])}", lambda args=args: j.run(
+        for crate, args in RUST_TESTS:
+            stage(f"cargo test of {crate}", lambda args=args: j.run(
                 ["cargo", "test", "--quiet", *args], cwd=j.ROOT))
     if failed:
         j.out(f"❌ failed: {', '.join(failed)}")

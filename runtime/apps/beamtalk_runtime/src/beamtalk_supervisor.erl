@@ -170,14 +170,12 @@ functions that call OTP APIs from the caller's process context.
 -doc """
 FFI shim for `class supervise` on Supervisor and DynamicSupervisor (ADR 0135 §1).
 
-`Self` is the class object `{beamtalk_object, 'ClassName class', Module,
-ClassPid}`. Delegates to `supervise/2`, which starts the class-named
+`Self` is the class object. Delegates to `supervise/2`, which starts the class-named
 singleton in the calling process (or answers the running one) and runs its
 instance-side `initialize`.
 
 An ordinary `X supervise` send never reaches this body: the runtime routes
-it straight to `class_start/4` in the caller (`beamtalk_class_dispatch`), so
-the start does not run in the class gen_server. This shim serves the
+it straight to `class_start/4` in the caller (`beamtalk_class_dispatch`). This shim serves the
 remaining paths: a `self supervise` (or `super supervise`) inside one of the
 class's own class methods, which runs where that method runs: in the process
 that sent it, or in the class's constructor owner for `startLink`.
@@ -196,9 +194,7 @@ The single runtime entry for `supervise`, `spawn`, `spawnWith:`, `spawnAs:`
 and `spawnWith:as:` on a Supervisor or DynamicSupervisor class. Codegen calls
 it directly for `ClassRef spawn…` and `self spawn…` sends on supervisor
 classes, and `beamtalk_class_dispatch:class_send/3` calls it for every other
-send of those selectors to a supervisor class, so the tree start never runs
-in the class gen_server (where it would serialise every other class send
-behind the start and deadlock any child that messages the class).
+send of those selectors to a supervisor class.
 
 Returns what the corresponding stdlib method answers: a supervisor handle
 for `spawn`/`spawnWith:` (raising `#supervisor_start_failed` on failure), and
@@ -271,17 +267,15 @@ class_start_concrete(ClassName, _Module, Selector, Args) ->
 `supervise`: ensure the class-named singleton is running (ADR 0135 §1).
 
 Starts `Module:start_link/0` (registered as `{local, Module}`, start args
-`nil`) in the calling process, then unlinks it, so the tree is tied to
-neither the caller nor the class process (the exdura failure: a restart
-intensity exit used to take the class process down). A fresh start runs the
+`nil`) in the calling process, then unlinks it, so the tree is not tied to
+the caller. A fresh start runs the
 instance-side `initialize` here, in the caller; an already-running instance
 is answered as is, after any concurrent caller's `initialize` has finished
 (BT-3759).
 
 Concurrent `supervise` calls on one class are serialised around the start
 and the arming of the `initializing` gate by a node-local FIFO lock keyed by
-module (`beamtalk_fifo_lock`, BT-3994): that is what the class gen_server
-used to provide, so a second caller that gets `already_started` always finds
+module (`beamtalk_fifo_lock`, BT-3994), so a second caller that gets `already_started` always finds
 the gate armed. Waiters are served in arrival order as soon as the lock is
 released; one that waits longer than `init_wait_timeout_ms` (60s by default)
 for the lock, behind a start that does not finish, gets `Result error:`
@@ -2149,13 +2143,9 @@ method transforms raw constructor args into properly shaped state before calling
 Runs the class method directly in the supervisor process via
 `call_class_method_direct` (not `class_send`). This is critical because
 `gen_server:start_link` inside the class method must link the new child to
-the supervisor process — not the class gen_server. Running via `class_send`
-would execute inside the class gen_server, linking the child there instead,
-breaking OTP supervision semantics (supervisor would not detect child exits).
-
-No class identity is seeded into the supervisor's process dictionary: class
-identity is read from the class row (ADR 0158), and the supervisor is not a
-class process.
+the supervisor process. `class_send` runs a constructor in the class's
+constructor owner (`beamtalk_constructor_owner`), which would be linked to the
+child instead, and the supervisor would not detect the child's exit.
 
 `?BT_SUPERVISOR_SPAWN_CONTEXT_KEY` is
 set here (and only here), so `beamtalk_actor:safe_spawn/2` and

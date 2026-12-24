@@ -22,7 +22,7 @@ use crate::ast_walker::{
 use crate::semantic_analysis::ClassHierarchy;
 use crate::semantic_analysis::block_facts::{outer_local_writes, while_body_block};
 use crate::semantic_analysis::facts::block_has_nlr;
-use crate::semantic_analysis::number_coercion::OperatorFamily;
+use crate::semantic_analysis::number_coercion::{OperatorFamily, may_run_argument_operator};
 use crate::semantic_analysis::type_checker::{DynamicReason, InferredType, TypeMap};
 use crate::source_analysis::{Diagnostic, DiagnosticCategory, MethodSide, Span};
 use ecow::EcoString;
@@ -269,6 +269,11 @@ fn dead_branch_hint(is_true: bool, selector: WellKnownSelector) -> &'static str 
 /// Called by [`walk_module`] via [`check_literal_boolean_condition`]; the walker
 /// handles recursive traversal, so this function only inspects the current node.
 fn check_literal_boolean_condition_at(expr: &Expression, diagnostics: &mut Vec<Diagnostic>) {
+    // BT-7062: the send in a block normalisation added has a literal receiver
+    // that no one wrote.
+    if crate::ast::normalize::is_added_conditional(expr) {
+        return;
+    }
     if let Expression::MessageSend {
         receiver,
         selector,
@@ -390,6 +395,14 @@ impl ComputingClass {
             _ => None,
         }
     }
+
+    /// Whether this class has the operator `op`.
+    fn defines(self, op: &str) -> bool {
+        match self {
+            Self::Number => OperatorFamily::of(op).is_some() || op == "**",
+            Self::String | Self::Symbol => OperatorFamily::of(op) == Some(OperatorFamily::Ordering),
+        }
+    }
 }
 
 /// Whether `receiver op argument` only computes a value: both operands are
@@ -406,13 +419,26 @@ fn is_pure_operator(
     let Some(class) = class_of(receiver) else {
         return false;
     };
-    let defined = match class {
-        ComputingClass::Number => OperatorFamily::of(op).is_some() || op == "**",
-        ComputingClass::String | ComputingClass::Symbol => {
-            OperatorFamily::of(op) == Some(OperatorFamily::Ordering)
-        }
+    class.defines(op) && class_of(argument) == Some(class)
+}
+
+/// Whether `selector`, sent to a number with `argument`, may run an operator of a
+/// user class, which can do anything: the receiver is a `Number` (a user class
+/// can extend it), or the argument may be of a class that a built-in number
+/// hands the operation over to (ADR 0116).
+pub(crate) fn number_may_run_user_operator(
+    receiver: &Expression,
+    selector: &str,
+    argument: &Expression,
+    types: &TypeMap,
+) -> bool {
+    let is_built_in = |ty: &InferredType| ComputingClass::of(ty) == Some(ComputingClass::Number);
+    let Some(receiver_ty) = types.get(receiver.span()) else {
+        return false;
     };
-    defined && class_of(argument) == Some(class)
+    may_run_argument_operator(selector)
+        && (receiver_ty.selector_class() == Some("Number")
+            || (is_built_in(receiver_ty) && !types.get(argument.span()).is_some_and(is_built_in)))
 }
 
 /// Returns a short description of the expression kind for diagnostic messages.
@@ -1371,7 +1397,7 @@ mod tests {
         "+", "-", "*", "/", "%", "**", "<", ">", "<=", ">=", ">>", "->", "++",
     ];
 
-    /// The "pure expression" lints for `statement` in a method whose parameters
+    /// The "pure expression" and "result is discarded" findings for `statement` in a method whose parameters
     /// are `n :: Integer`, `s :: String`, `t :: Tracer` (it writes a field in every
     /// one of [`OWN_OPERATORS`]), `m :: Number` and an untyped `u`.
     fn pure_expression_lints(statement: &str) -> Vec<String> {
@@ -1386,7 +1412,10 @@ mod tests {
         crate::semantic_analysis::analyse(&module)
             .diagnostics
             .iter()
-            .filter(|d| d.message.contains("this pure expression has no effect"))
+            .filter(|d| {
+                d.message.contains("this pure expression has no effect")
+                    || d.category == Some(DiagnosticCategory::DiscardedUpdate)
+            })
             .map(|d| format!("{:?}", d.severity))
             .collect()
     }
@@ -1423,11 +1452,30 @@ mod tests {
                 ("u", "n"),
                 ("n", "t"),
                 ("n", "u"),
+                ("m", "u"),
+                ("2.5", "u"),
             ] {
+                // `%` and `**` are never handed over, so a number's unused
+                // result is reported (below).
+                if matches!(op, "%" | "**") && matches!(left, "m" | "n" | "2.5") {
+                    continue;
+                }
                 let statement = format!("{left} {op} {right}");
                 let lints = pure_expression_lints(&statement);
                 assert!(lints.is_empty(), "{statement}: {lints:?}");
             }
+        }
+    }
+
+    /// `min:` and `max:` run `<` and `>`; `%` and `**` stay with the number.
+    #[test]
+    fn discarded_number_result_is_reported_when_no_user_method_can_run() {
+        for statement in ["n max: u", "n min: t", "2.5 max: u", "m max: n"] {
+            let lints = pure_expression_lints(statement);
+            assert!(lints.is_empty(), "{statement}: {lints:?}");
+        }
+        for statement in ["n max: 1", "2.5 min: n", "2.5 ** u", "n % u"] {
+            assert_eq!(pure_expression_lints(statement), ["Warning"], "{statement}");
         }
     }
 

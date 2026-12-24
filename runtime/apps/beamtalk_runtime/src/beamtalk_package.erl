@@ -96,10 +96,10 @@ supervisorClass(#{?BT_CLASS_TAG_KEY := 'Package', name := PkgName}) ->
         {ok, AppName} ->
             case application:get_env(AppName, supervisor) of
                 {ok, ClassName} when is_atom(ClassName) ->
-                    case beamtalk_class_registry:ensure_class(ClassName) of
-                        undefined ->
+                    case beamtalk_class_registry:class_exists(ClassName) of
+                        false ->
                             nil;
-                        _ClassPid ->
+                        true ->
                             beamtalk_class_object:new(ClassName)
                     end;
                 _ ->
@@ -353,7 +353,7 @@ refresh_app_classes(PkgName, AppAtom) ->
                     kind => object,
                     type_params => []
                 }
-             || {Name, Mod, _Pid} <- beamtalk_class_registry:live_class_entries(),
+             || {Name, Mod} <- beamtalk_class_registry:live_class_entries(),
                 is_atom(Mod),
                 beamtalk_module_name:package_of(Mod) =:= atom_to_binary(AppAtom, utf8),
                 not lists:member(Name, Known)

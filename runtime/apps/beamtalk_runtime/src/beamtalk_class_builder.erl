@@ -63,7 +63,7 @@ Register a class from a builder state map.
 
 Accepts a map with the following keys:
   - `className`    — atom (required): name of the class to register
-  - `superclassRef` — atom | pid (required, not nil): superclass reference
+  - `superclassRef` — atom | class object (required, not nil): superclass reference
   - `fieldSpecs`   — map (optional): field_name => default_value
   - `methodSpecs`  — map (optional): selector => fun()
   - `modifiers`    — list (optional): [:abstract, :sealed, ...]
@@ -90,8 +90,8 @@ default the file-defined path uses when its compiler input is absent:
   - `meta`                    — map: class meta map (default: read_meta/1)
   - `isConstructible`         — boolean: explicit constructibility flag
 
-On success: registers the class with the runtime and returns `{ok, ClassPid}`.
-Hot reload: if the class already exists, updates it and returns `{ok, ClassPid}`.
+On success: registers the class with the runtime and returns `{ok, ClassName}`.
+Hot reload: if the class already exists, updates it and returns `{ok, ClassName}`.
 On failure: returns `{error, #beamtalk_error{}}` without stopping any process.
 
 A superclass named by a class that is being renamed in place is waited for, and the class is
@@ -99,7 +99,7 @@ then defined under the renamed superclass (BT-6558, `superclass_after_rename/2`)
 
 ADR 0038 Phase 1: Backing for `@intrinsic classBuilderRegister`.
 """.
--spec register(map()) -> {ok, pid()} | {error, #beamtalk_error{}}.
+-spec register(map()) -> {ok, atom()} | {error, #beamtalk_error{}}.
 register(BuilderState) when is_map(BuilderState) ->
     %% One budget for the whole registration: the time a wait for a rename of the
     %% superclass takes comes off the registration's queue deadline (`register_locked/5`).
@@ -110,8 +110,8 @@ register(BuilderState) when is_map(BuilderState) ->
         {error, _} = Refused -> Refused
     end.
 
--spec register_under(map(), term(), integer()) -> {ok, pid()} | {error, #beamtalk_error{}}.
-register_under(BuilderState, SuperclassRef, StartedAt) ->
+-spec register_under(map(), term(), integer()) -> {ok, atom()} | {error, #beamtalk_error{}}.
+register_under(BuilderState, SuperclassName, StartedAt) ->
     ClassName = maps:get(className, BuilderState, nil),
     FieldSpecs = maps:get(fieldSpecs, BuilderState, #{}),
     MethodSpecs = maps:get(methodSpecs, BuilderState, #{}),
@@ -120,7 +120,7 @@ register_under(BuilderState, SuperclassRef, StartedAt) ->
     %% stdlib_mode bypasses the sealed-superclass check so stdlib classes
     %% like Character (extends sealed Integer) can load via on_load hooks.
     StdlibMode = maps:get(stdlibMode, BuilderState, false),
-    case validate(ClassName, SuperclassRef, StdlibMode) of
+    case validate(ClassName, SuperclassName, StdlibMode) of
         {error, _} = Err ->
             Err;
         ok when is_map(FieldSpecs), is_map(MethodSpecs) ->
@@ -137,10 +137,9 @@ register_under(BuilderState, SuperclassRef, StartedAt) ->
                     %% Probed before the registration (afterwards the class's module is
                     %% the new row's), logged only once it succeeded (ADR 0166 decision 12).
                     Shadowed = shadowed_compiled_class_methods(ClassName, ClassMethodSpecs),
-                    SuperclassName = resolve_superclass_name(SuperclassRef),
                     %% The baseline for the check under the lock (BT-5850); a
                     %% change before this lookup is not detected.
-                    SuperclassPid = beamtalk_class_registry:ensure_class(SuperclassName),
+                    SuperclassFound = beamtalk_class_registry:class_exists(SuperclassName),
                     ClassInfo = build_class_info(
                         ClassName, SuperclassName, FieldSpecs, MethodSpecs, Modifiers, BuilderState
                     ),
@@ -151,12 +150,12 @@ register_under(BuilderState, SuperclassRef, StartedAt) ->
                         end
                     end,
                     case
-                        register_locked(ClassInfo, SuperclassPid, BuilderPid, StartedAt, Register)
+                        register_locked(ClassInfo, SuperclassFound, BuilderPid, StartedAt, Register)
                     of
-                        {ok, ClassPid} ->
+                        {ok, ClassName} ->
                             warn_shadowed_compiled_class_methods(ClassName, Shadowed),
                             maybe_stop_builder(BuilderPid),
-                            {ok, ClassPid};
+                            {ok, ClassName};
                         {error, _} = Err ->
                             Err
                     end
@@ -193,8 +192,6 @@ check_sealed_methods(#{name := ClassName, superclass := SuperclassName} = ClassI
 %% A rename that failed leaves the old name held, so the old name is kept; a name renamed
 %% again meanwhile is followed, and a rename of the new name is waited for in turn, all within
 %% the one rename wait (`rename_wait_deadline/0`, one second) taken at the first.
-%% A superclass given as a pid needs no wait: its name is asked of the
-%% class process (`resolve_superclass_name/1`), which answers after its rename handler.
 %% Past the deadline the define is refused, and nothing changed.
 -spec superclass_after_rename(term(), integer() | no_deadline) ->
     {ok, term()} | {error, #beamtalk_error{}}.
@@ -229,11 +226,9 @@ superclass_after_rename(ClassObj, Deadline) when ?IS_CLASS_OBJECT(ClassObj) ->
     %% class (modules load in any order); a class object stands for a class that is there.
     case superclass_after_rename(beamtalk_class_object:name(ClassObj), Deadline) of
         {ok, Name} ->
-            %% The row, not the process: a class whose process is down is there, and
-            %% `register_under/3` recovers it as it does one given by its name.
-            case beamtalk_class_metadata:lookup_module(Name) of
-                not_found -> {error, beamtalk_refactor_support:class_not_found_error(Name)};
-                {ok, _Module} -> {ok, Name}
+            case beamtalk_class_registry:class_exists(Name) of
+                true -> {ok, Name};
+                false -> {error, beamtalk_refactor_support:class_not_found_error(Name)}
             end;
         {error, _} = Error ->
             Error
@@ -282,20 +277,22 @@ superclass_after_rename(Ref, _Deadline) ->
 %% superclass queue behind each other and do not refuse each other (BT-5858).
 -spec register_locked(
     map(),
-    pid() | undefined,
+    boolean(),
     pid() | undefined,
     integer(),
-    fun(() -> {ok, pid()} | {error, #beamtalk_error{}})
+    fun(() -> {ok, atom()} | {error, #beamtalk_error{}})
 ) ->
-    {ok, pid()} | {error, #beamtalk_error{}}.
-register_locked(_ClassInfo, _SuperclassPid, undefined, _StartedAt, Register) ->
+    {ok, atom()} | {error, #beamtalk_error{}}.
+register_locked(_ClassInfo, _SuperclassFound, undefined, _StartedAt, Register) ->
     Register();
-register_locked(#{name := ClassName} = ClassInfo, SuperclassPid, _BuilderPid, StartedAt, Register) ->
+register_locked(
+    #{name := ClassName} = ClassInfo, SuperclassFound, _BuilderPid, StartedAt, Register
+) ->
     try
         beamtalk_workspace_callback:with_free_class_edit_lock(
             [ClassName],
             fun() ->
-                case superclass_moved(ClassInfo, SuperclassPid) of
+                case superclass_moved(ClassInfo, SuperclassFound) of
                     {true, SuperclassName} -> {error, superclass_gone_error(SuperclassName)};
                     false -> Register()
                 end
@@ -314,13 +311,13 @@ register_locked(#{name := ClassName} = ClassInfo, SuperclassPid, _BuilderPid, St
             {error, Refused}
     end.
 
--spec superclass_moved(map(), pid() | undefined) -> {true, atom()} | false.
-superclass_moved(_ClassInfo, undefined) ->
+-spec superclass_moved(map(), boolean()) -> {true, atom()} | false.
+superclass_moved(_ClassInfo, false) ->
     false;
-superclass_moved(#{superclass := SuperclassName}, _SuperclassPid) ->
-    case beamtalk_class_registry:ensure_class(SuperclassName) of
-        undefined -> {true, SuperclassName};
-        _Registered -> false
+superclass_moved(#{superclass := SuperclassName}, true) ->
+    case beamtalk_class_registry:class_exists(SuperclassName) of
+        false -> {true, SuperclassName};
+        true -> false
     end.
 
 -spec superclass_gone_error(atom()) -> #beamtalk_error{}.
@@ -335,15 +332,15 @@ superclass_gone_error(SuperclassName) ->
 Register the class: one request to `beamtalk_class_registrar`, which starts it or, when it
 is running, redefines it.
 """.
--spec do_register(atom(), map()) -> {ok, pid()} | {error, #beamtalk_error{}}.
+-spec do_register(atom(), map()) -> {ok, atom()} | {error, #beamtalk_error{}}.
 do_register(ClassName, ClassInfo) ->
     case beamtalk_class_registrar:register(ClassName, ClassInfo) of
-        {ok, Pid} ->
+        {ok, ClassName} ->
             ?LOG_DEBUG("Registered class via ClassBuilder", #{
                 class => ClassName, module => ?MODULE, domain => [beamtalk, runtime]
             }),
             notify_class_loaded(ClassName),
-            {ok, Pid};
+            {ok, ClassName};
         {error, #beamtalk_error{kind = abi_mismatch} = Refused} ->
             %% ADR 0130 `module_abi` gate (registration or hot reload):
             %% already structured (it names the module and says to recompile);
@@ -396,8 +393,8 @@ validate(_ClassName, nil, _) ->
     Error1 = beamtalk_error:new(no_superclass, 'ClassBuilder', 'superclass:'),
     {error,
         beamtalk_error:with_hint(Error1, <<"superclassRef must be set before calling register">>)};
-validate(_ClassName, SuperclassRef, _) when
-    not is_atom(SuperclassRef), not is_pid(SuperclassRef)
+validate(_ClassName, SuperclassName, _) when
+    not is_atom(SuperclassName)
 ->
     Error1 = beamtalk_error:new(type_error, 'ClassBuilder', 'superclass:'),
     {error,
@@ -405,12 +402,12 @@ validate(_ClassName, SuperclassRef, _) when
             Error1,
             beamtalk_error:format_text(
                 "superclassRef must be an atom, pid, or class object, got: ~tp",
-                [SuperclassRef]
+                [SuperclassName]
             )
         )};
-validate(_ClassName, SuperclassRef, false) ->
-    validate_superclass_not_sealed(SuperclassRef);
-validate(_ClassName, _SuperclassRef, true) ->
+validate(_ClassName, SuperclassName, false) ->
+    validate_superclass_not_sealed(SuperclassName);
+validate(_ClassName, _SuperclassName, true) ->
     %% Stdlib mode — skip sealed check so stdlib on_load hooks succeed.
     ok.
 
@@ -421,23 +418,14 @@ Checks `is_sealed` in the superclass's row. Only called
 when StdlibMode = false (user-invoked classBuilder). Stdlib on_load hooks
 pass StdlibMode = true and skip this check entirely.
 """.
--spec validate_superclass_not_sealed(atom() | pid()) ->
+-spec validate_superclass_not_sealed(atom()) ->
     ok | {error, #beamtalk_error{}}.
-validate_superclass_not_sealed(Name) when is_atom(Name) ->
-    case beamtalk_class_registry:recover_class(Name) of
-        {ok, _Pid} ->
-            check_superclass_not_sealed(Name);
-        {error, {restart_limit, _, _, _} = Limit} ->
-            %% The superclass exists but its crash-looping process is not being
-            %% restarted again (BT-6254): not "unknown superclass", whose
-            %% registration would go ahead without the sealed check.
-            {error, beamtalk_class_restart_limit:limit_error(Limit)};
-        {error, _} ->
-            %% Unknown superclass — allow registration; name resolution will fail later
-            ok
-    end;
-validate_superclass_not_sealed(Pid) when is_pid(Pid) ->
-    check_superclass_not_sealed(beamtalk_object_class_read:class_name_safe(Pid)).
+validate_superclass_not_sealed(Name) ->
+    case beamtalk_class_registry:class_exists(Name) of
+        true -> check_superclass_not_sealed(Name);
+        %% Unknown superclass: the registration is allowed, and name resolution fails later.
+        false -> ok
+    end.
 
 -spec check_superclass_not_sealed(atom()) -> ok | {error, #beamtalk_error{}}.
 check_superclass_not_sealed(SuperclassName) ->
@@ -455,21 +443,6 @@ check_superclass_not_sealed(SuperclassName) ->
         false ->
             ok
     end.
-
--doc """
-Resolve a superclass reference to a class name atom.
-
-Accepts:
-  - atom: returned as-is
-  - pid: class gen_server pid → resolved via class_name/1
-
-A class object was replaced by its name before (`superclass_after_rename/2`).
-""".
--spec resolve_superclass_name(atom() | pid()) -> atom().
-resolve_superclass_name(Name) when is_atom(Name) ->
-    Name;
-resolve_superclass_name(Pid) when is_pid(Pid) ->
-    beamtalk_object_class_read:class_name_safe(Pid).
 
 -doc """
 Build a ClassInfo map for beamtalk_object_class:start/2.
@@ -937,7 +910,7 @@ is_binary_selector_char($\\) -> true;
 is_binary_selector_char(_) -> false.
 
 -doc """
-Convert a methodSpecs map to the instance_methods format expected by the class gen_server.
+Convert a methodSpecs map to the instance_methods format of the class facts.
 
 Each entry in methodSpecs is either:
   - `selector => fun()`: closure (converted to #{block, arity} format)

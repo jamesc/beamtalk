@@ -21,9 +21,10 @@ use super::epmd::{
     EPMD_CONFLICT_RETRY_INTERVAL_MS, is_epmd_name_conflict, wait_for_epmd_deregistration,
 };
 use super::node_state::{
-    is_node_running, recorded_process_alive, unresponsive_node_error, workspace_node_may_be_live,
+    answers_on_port, is_node_running, recorded_process_alive, unresponsive_node_error,
+    workspace_node_may_be_live,
 };
-use super::process::start_detached_node;
+use super::process::{is_starting, start_detached_node};
 use super::storage::{
     NodeInfo, WorkspaceMetadata, acquire_workspace_lock, cleanup_stale_node_info, generate_cookie,
     get_node_info, get_workspace_metadata, read_port_file, save_workspace_cookie,
@@ -305,7 +306,7 @@ pub fn get_or_start_workspace(
         // not answer: keep its node.info (prune relies on it to spare the
         // directory) and say so, rather than starting a second node that
         // epmd would reject.
-        if let Some(err) = unresponsive_node_error(&workspace_id, &node_info) {
+        if let Some(err) = unresponsive_node_error(paths, &workspace_id, &node_info) {
             return Err(err);
         }
         // Stale node.info file - orphaned workspace detected
@@ -325,7 +326,11 @@ pub fn get_or_start_workspace(
         // epmd query errors proves nothing, so try the start instead.
         && beamtalk_workspace::epmd::is_registered(&node_name).unwrap_or(false)
     {
-        return Err(node_name_in_use_error(&workspace_id, &node_name));
+        // It may be this workspace's own, from a start that was killed: such a node can
+        // have written its PID only now.
+        let own = get_node_info(paths, &workspace_id)?
+            .and_then(|info| unresponsive_node_error(paths, &workspace_id, &info));
+        return Err(own.unwrap_or_else(|| node_name_in_use_error(&workspace_id, &node_name)));
     }
 
     // Start new detached node, retrying if epmd still holds a stale registration
@@ -466,6 +471,8 @@ impl std::fmt::Display for WorkspaceKind {
 pub enum WorkspaceStatus {
     /// The workspace BEAM node is alive and reachable.
     Running,
+    /// The node is starting: its application is not up yet
+    Starting,
     /// The workspace has no running BEAM node.
     Stopped,
     // BT-5401: a stale workspace still has its `node.info` but nothing
@@ -484,6 +491,7 @@ impl std::fmt::Display for WorkspaceStatus {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             Self::Running => write!(f, "running"),
+            Self::Starting => write!(f, "starting"),
             Self::Stopped => write!(f, "stopped"),
             Self::Stale => write!(f, "stale"),
             Self::Unresponsive => write!(f, "unresponsive"),
@@ -511,7 +519,8 @@ fn workspace_id_from_path(path: &Path) -> Option<String> {
 ///
 /// Returns `(Running, Some(NodeInfo))` if the node answers on its port;
 /// `(Unresponsive, Some(NodeInfo))` if it does not but its recorded process
-/// is still alive ([`recorded_process_alive`]); `(Stale, None)` if a
+/// is still alive ([`recorded_process_alive`]), or `Starting` as long as its
+/// start may take ([`is_starting`]); `(Stale, None)` if a
 /// `node.info` is left and its process is gone (it died without
 /// `workspace stop`, which removes the file); or `(Stopped, None)` when there
 /// is no readable `node.info`.
@@ -529,7 +538,12 @@ fn probe_node_status(
             (WorkspaceStatus::Running, Some(info))
         }
         Ok(Some(info)) if recorded_process_alive(&info) => {
-            (WorkspaceStatus::Unresponsive, Some(info))
+            let status = if is_starting(paths, workspace_id) {
+                WorkspaceStatus::Starting
+            } else {
+                WorkspaceStatus::Unresponsive
+            };
+            (status, Some(info))
         }
         Ok(Some(_)) => (WorkspaceStatus::Stale, None),
         _ => (WorkspaceStatus::Stopped, None),
@@ -998,10 +1012,10 @@ fn prune_one(env: &Env, paths: &BeamtalkPaths, workspace_id: &str, dry_run: bool
     // listing and deletion re-probes as running here and is spared.
     let _lock = acquire_workspace_lock(env, paths, workspace_id)?;
     let (status, _) = probe_node_status(paths, workspace_id);
-    // A hung node's directory is still in use: spared like a running one.
+    // The directory of a hung or starting node is in use: spared like a running one.
     if matches!(
         status,
-        WorkspaceStatus::Running | WorkspaceStatus::Unresponsive
+        WorkspaceStatus::Running | WorkspaceStatus::Starting | WorkspaceStatus::Unresponsive
     ) {
         return Ok(false);
     }
@@ -1047,7 +1061,7 @@ fn prune_unreadable_one(
     match get_node_info(paths, workspace_id) {
         Err(_) => return Ok(UnreadablePrune::NodeUnknown),
         Ok(Some(info))
-            if is_node_running(paths, &info, Some(workspace_id))
+            if answers_on_port(paths, &info, Some(workspace_id))
                 || recorded_process_alive(&info) =>
         {
             return Ok(UnreadablePrune::Running);

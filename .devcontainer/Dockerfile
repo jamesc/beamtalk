@@ -37,8 +37,9 @@ ARG MISE_VERSION=v2026.6.3
 ENV MISE_DATA_DIR=/usr/local/share/mise
 ENV PATH="/usr/local/share/mise/shims:${PATH}"
 COPY .tool-versions /.tool-versions
-RUN curl -fsSL --retry 5 --retry-connrefused --retry-delay 2 https://mise.run \
-        | MISE_VERSION=${MISE_VERSION} MISE_INSTALL_PATH=/usr/local/bin/mise sh \
+RUN curl -fsSL --retry 5 --retry-all-errors --retry-delay 2 -o /tmp/mise.sh https://mise.run \
+    && MISE_VERSION=${MISE_VERSION} MISE_INSTALL_PATH=/usr/local/bin/mise sh /tmp/mise.sh \
+    && rm /tmp/mise.sh \
     && mise install
 
 # Install Node.js (LTS) via NodeSource

@@ -19,8 +19,6 @@
 //! - [`dispatch`]: `dispatch/3`, `dispatch/4`, reflection arms and `has_method`
 //! - [`slot_reads`]: field reads, and the fallback for a field an instance lacks
 
-use std::cell::RefCell;
-use std::collections::HashSet;
 use std::fmt::Write as FmtWrite;
 
 use super::module_shell::core_module;
@@ -349,7 +347,7 @@ impl CoreErlangGenerator {
             has_explicit_new,
             has_explicit_new_with,
         );
-        let attributes = self.build_value_type_module_attributes(module, class);
+        let attributes = self.build_value_type_module_attributes(module, class)?;
         let mut docs: Vec<Document<'static>> = vec![Document::Str("\n")];
 
         // Generate new/0 - creates instance with default field values
@@ -545,7 +543,7 @@ impl CoreErlangGenerator {
         &mut self,
         module: &Module,
         class: &ClassDefinition,
-    ) -> Document<'static> {
+    ) -> Result<Document<'static>> {
         // Generate spec attributes from type annotations
         // use the generator's cross-module-aware alias
         // registry (this module's own `type_aliases` merged with any
@@ -558,7 +556,7 @@ impl CoreErlangGenerator {
         // actually reference, so `generate_alias_type_attrs` only emits
         // `-type` declarations for those (plus transitive deps) instead of
         // every pre-loaded alias in the compilation unit.
-        let referenced_aliases: RefCell<HashSet<_>> = RefCell::new(HashSet::new());
+        let referenced_aliases = spec_codegen::AliasUses::default();
         let spec_attrs = spec_codegen::generate_class_specs(
             class,
             true,
@@ -590,7 +588,7 @@ impl CoreErlangGenerator {
         // for a module with no `type_aliases`, so this is a no-op change for
         // the common case.
         let alias_type_attrs =
-            spec_codegen::generate_alias_type_attrs(&self.alias_registry, &referenced_aliases);
+            spec_codegen::generate_alias_type_attrs(&self.alias_registry, &referenced_aliases)?;
         let alias_type_suffix: Document<'static> =
             spec_codegen::format_alias_type_attributes(&alias_type_attrs)
                 .map_or(Document::Nil, |s| docvec![",\n     ", s]);
@@ -601,7 +599,7 @@ impl CoreErlangGenerator {
         let source_path_attr = self.source_path_attr();
         let file_attr = self.file_attr();
 
-        docvec![
+        Ok(docvec![
             "'on_load' = [{'register_class', 0}]",
             beamtalk_class_attr,
             file_attr,
@@ -610,7 +608,7 @@ impl CoreErlangGenerator {
             type_alias_suffix,
             export_type_suffix,
             spec_suffix,
-        ]
+        ])
     }
 
     /// The module of the parent whose `new/0` supplies `class`'s inherited
@@ -730,8 +728,11 @@ impl CoreErlangGenerator {
     ///
     /// Two cases:
     /// 1. Body is `@primitive "selector"` — inline the BIF call directly.
-    /// 2. Body is an FFI call (ADR 0055) — delegate to the compiled
-    ///    `class_new/1` function with `undefined` for `ClassSelf`.
+    /// 2. Any other body — call the compiled `class_new/1` with this class as
+    ///    `ClassSelf`. `new/0` only ever stands for `new` sent to this class: a
+    ///    subclass that inherits the method runs `class_new/1` through the
+    ///    class-side lookup, with itself as the receiver
+    ///    (`beamtalk_class_dispatch:inherited_class_new/1`).
     fn generate_delegating_new(&mut self, class: &ClassDefinition) -> Result<Document<'static>> {
         let class_name = self.class_name().clone();
 
@@ -779,15 +780,14 @@ impl CoreErlangGenerator {
                 "\n",
             ])
         } else {
-            // ADR 0055 FFI path: delegate to the compiled class_new/1 function.
-            // class_new/1 is generated from the `class sealed new => (Erlang M) fn`
-            // method body. `ClassSelf` is unused for Object subclasses.
             let module_name = self.module_name.clone();
             Ok(docvec![
                 "'new'/0 = fun () ->\n",
                 "    call ",
                 leaf::atom(module_name),
-                ":'class_new'('undefined')\n",
+                ":'class_new'(",
+                Self::class_object_tuple_doc(&class_name),
+                ")\n",
                 "\n",
             ])
         }
@@ -827,6 +827,7 @@ impl CoreErlangGenerator {
             // metadata at runtime, so inherited fields stay accepted).
             "    let CheckedArgs = ",
             super::errors::check_init_args_call_doc(
+                "check_init_args",
                 leaf::atom(class_name.clone()),
                 "new:",
                 leaf::var("DefaultState".to_string()),

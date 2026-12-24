@@ -161,7 +161,7 @@ execute_tests_run_single_not_found_test() ->
 test_case_setup() ->
     beamtalk_test_boot:registry(),
     beamtalk_class_shadow_flags:mark_ready(),
-    {ok, _} = beamtalk_bootstrap:start_link(),
+    ok = beamtalk_test_boot:bootstrap(),
     beamtalk_test_boot:boot_real_stdlib('Integer'),
     ok.
 
@@ -697,7 +697,7 @@ format_stacktrace_class_side_block_resolved_test_() ->
                 module => 'bt@user@bt4815_hpack_resolved'
             })
         end,
-        fun(_Pid) -> beamtalk_test_class:stop_graceful('Bt4815Hpack') end, fun(_) ->
+        fun(_Pid) -> beamtalk_test_class:stop('Bt4815Hpack') end, fun(_) ->
             fun() ->
                 Frames = [
                     {'bt@user@bt4815_hpack_resolved', '-class_encode:headers:table:/4-fun-0-', 2, [

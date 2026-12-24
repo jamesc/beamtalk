@@ -151,8 +151,10 @@ leave no frame, and that is the VM's tail-call rule, not a rendering choice:
   always raises turns the call into a tail call.
 - **A frame can have a file but no line** when the failing operation is a
   BIF (`n / 0`) rather than a send; see BT-4836.
-- **Actor methods** are clauses of `dispatch/4`, so a frame names its
-  selector through the module's line-to-selector table
+- **Actor methods** are functions `'__method_<selector>'` (`'__sealed_<selector>'`
+  in a sealed class), and a frame shows the selector without the prefix. In a
+  module compiled before BT-7056 they are clauses of `dispatch/4`: a frame names
+  its selector through the module's line-to-selector table
   (`'__beamtalk_method_lines'/0`, BT-4817) and falls back to
   `Counter>>dispatch` when it has no line. An error that crosses the process
   boundary carries the caller's frames, not the actor's (BT-4837).
@@ -163,7 +165,7 @@ leave no frame, and that is the VM's tail-call rule, not a rendering choice:
 
 `just lint-compiler-made-names` (part of `just lint` and the standard CI lane)
 fails when user-facing output contains a compiler-made name: `bt@`, a
-`class_`-prefixed function name, `dispatch/4`, `safe_dispatch` or `-fun-N-`
+`class_`-, `__method_`- or `__sealed_`-prefixed function name, `dispatch/4`, `safe_dispatch` or `-fun-N-`
 (ADR 0139 decision 8). It scans golden files (`*.snap` except the Core Erlang
 `*codegen*` ones), the `// =>` expectations in `stdlib/test`,
 `stdlib/bootstrap-test`, `tests` and `examples`, and the prose string literals
@@ -757,10 +759,11 @@ them `tprof` answers `badarg` and `eprof` crashes with
 `runtime/apps/beamtalk_stdlib/test/beamtalk_otp_profiler_tests.erl`.
 
 ```erlang
-%% Ad-hoc: time one Beamtalk dispatch call (MFA form profiles just it).
+%% Ad-hoc: time one Beamtalk dispatch call. Without a `pattern`, tprof measures
+%% every function of every loaded module, whatever is called.
 {Class, {call_time, Entries}} = tprof:profile(
     'bt@stdlib@integer', dispatch, ['class', [], 5],
-    #{type => call_time, report => return}).
+    #{type => call_time, report => return, pattern => {'bt@stdlib@integer', '_', '_'}}).
 
 %% Whole-expression: trace everything the fun calls; use start_profiling/
 %% stop_profiling/analyze to also print the per-function table.
@@ -770,6 +773,9 @@ them `tprof` answers `badarg` and `eprof` crashes with
 
 Notes:
 
+- On OTP 29, reading `call_time` takes about 70 µs per function (OTP 28: 1 µs), so without a
+  `pattern` a node with 35,000 loaded functions needs about 2.5 s for it. To find out which
+  functions are called, start with `call_count`, which is fast on both.
 - Beamtalk functions show up under their compiled module names
   (`bt@package@module`), e.g. `bt@stdlib@integer:dispatch/3` — value-type
   methods additionally appear as `methodName/1` entries on the same module.
@@ -865,7 +871,7 @@ code.
 Examples:
 
 ```text
-Send 'foo:' at line 23: dynamic dispatch (receiver: Dynamic (unannotated parameter) [dynamic]; reason: untyped)
+Send 'foo:' at line 23: dynamic dispatch (receiver: Dynamic (unannotated parameter) [dynamic]; reason: untyped; implementors: 2)
 Send 'asHex' at line 12: dynamic dispatch (receiver: String [Object, declared]; reason: builtin — String: the dynamic path answers 'asHex' outside bt@stdlib@string)
 Send 'start' at line 40: dynamic dispatch (receiver: AppSupervisor [Object, declared]; reason: supervisor — AppSupervisor instances are Supervisor handles (beamtalk_supervisor tuples))
 ```

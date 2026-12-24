@@ -19,8 +19,9 @@ other while keeping both DRY.
 * `flush_and_collect/2` — prepend pending fragment, split on newlines
 * `bt_array_to_list/4` — coerce Beamtalk Array to Erlang list
 * `validate_config/3` — validate a `spawnWith:` config (both classes)
-* `normalize_args/4`, `normalize_env/4` — validate text args/env and unwrap to bytes
+* `normalize_args/4`, `normalize_env/5` — validate text args/env and unwrap to bytes
   (the raising form both classes use; `Hint` is the error hint, or `undefined`)
+* `open_exec/1` — the port to `beamtalk-exec`, or an error that says it is missing
 * `start_crashed/4` — the error of a server that did not start, naming why
 * `enter_call/1` — the `handle_call` prelude (clear the author, restore the context)
 * `unknown_call_meta/1` — the log metadata of a call the server does not know
@@ -44,7 +45,7 @@ other while keeping both DRY.
 -type config() :: #{
     executable := binary(),
     args := [binary()],
-    env => #{binary() => binary()},
+    env => #{binary() => binary() | nil},
     clean_env => #{binary() => binary()},
     dir => binary()
 }.
@@ -55,8 +56,9 @@ other while keeping both DRY.
     bt_array_to_list/4,
     validate_config/3,
     normalize_args/4,
-    normalize_env/4,
+    normalize_env/5,
     start_crashed/4,
+    open_exec/1,
     confirm_start/4,
     confirm_start/5,
     confirm_start_unless_down/5,
@@ -157,16 +159,31 @@ bt_array_to_list(Class, _Other, Selector, Hint) ->
 normalize_args(Class, Args, Selector, Hint) when is_list(Args) ->
     [beamtalk_text:unwrap_or_raise(A, Class, Selector, Hint) || A <- Args].
 
--doc "Validate a text env map and unwrap keys/values to bytes.".
--spec normalize_env(atom(), map(), atom(), term()) -> #{binary() => binary()}.
-normalize_env(Class, Env, Selector, Hint) when is_map(Env) ->
+-doc """
+Validate a text env map and unwrap keys/values to bytes.
+
+`Key` is the option the map was given as. In `env`, a `nil` value stays `nil`:
+it removes that variable from the child's inherited environment. A `cleanEnv`
+inherits nothing, so there `nil` is a `type_error` like any other non-String.
+""".
+-spec normalize_env(atom(), env | cleanEnv, map(), atom(), term()) ->
+    #{binary() => binary() | nil}.
+normalize_env(Class, Key, Env, Selector, Hint) when is_map(Env) ->
     maps:from_list([
         {
             beamtalk_text:unwrap_or_raise(K, Class, Selector, Hint),
-            beamtalk_text:unwrap_or_raise(V, Class, Selector, Hint)
+            env_value(
+                Class, Key, V, Selector, Hint
+            )
         }
      || {K, V} <- maps:to_list(Env)
     ]).
+
+-spec env_value(atom(), env | cleanEnv, term(), atom(), term()) -> binary() | nil.
+env_value(_Class, env, nil, _Selector, _Hint) ->
+    nil;
+env_value(Class, _Key, Value, Selector, Hint) ->
+    beamtalk_text:unwrap_or_raise(Value, Class, Selector, Hint).
 
 %%% ============================================================================
 %%% Config validation
@@ -224,6 +241,7 @@ validate_config(Class, _ClassKeys, _Other) ->
 config_env(Class, Env, Key) when is_map(Env) ->
     normalize_env(
         Class,
+        Key,
         maps:without([?BT_CLASS_TAG_KEY], Env),
         'spawnWith:',
         config_hint(Key, <<"must be a Dictionary of Strings">>)
@@ -267,6 +285,27 @@ start_crashed(Class, Selector, Prefix, Reason) ->
 %%% ============================================================================
 %%% Shared gen_server steps
 %%% ============================================================================
+
+-doc """
+Open the port to `beamtalk-exec`. A machine without it, where an escript may run
+(BT-6927), is a `runtime_error` that says what is missing.
+""".
+-spec open_exec(atom()) -> {ok, port()} | {error, #beamtalk_error{}}.
+open_exec(Class) ->
+    try
+        {ok, beamtalk_exec_port:open()}
+    catch
+        error:{exec_not_found, _} ->
+            {error, Err} = start_refused(
+                Class,
+                <<"starting a program needs Beamtalk on this machine: its helper 'beamtalk-exec' was not found">>
+            ),
+            {error,
+                beamtalk_error:with_hint(
+                    Err,
+                    <<"An escript does not contain it: use `OS run:`, or install Beamtalk and put its bin directory on PATH.">>
+                )}
+    end.
 
 -doc """
 After `beamtalk_exec_port:start_child/5`, wait for the binary to say whether

@@ -17,7 +17,7 @@
 use crate::ast::{Module, normalize};
 use crate::source_analysis::{Diagnostic, DiagnosticSubject, Span};
 use ecow::EcoString;
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::Arc;
 use trait_expansion::ProtocolDefMap;
 
@@ -752,23 +752,25 @@ pub fn analyse_full(module: &Module, ctx: AnalysisContext<'_>) -> AnalysedModule
     );
 
     let module: &Module = &prepared_module;
-    run_validators(
-        module,
-        &mut result,
-        &ValidatorContext {
-            written_module,
-            native_type_registry: native_type_registry.as_deref(),
-            known_vars,
-            stdlib_mode,
-            skip_module_expression_lint,
-            known_erlang_modules: &known_erlang_modules,
-            is_stub_file,
-            known_packages: known_packages.as_ref(),
-            current_package,
-            provision_packages: &provision_packages,
-        },
-        report_unknown_names,
-    );
+    attribute_pass_findings(module, &mut result, |module, result| {
+        run_validators(
+            module,
+            result,
+            &ValidatorContext {
+                written_module,
+                native_type_registry: native_type_registry.as_deref(),
+                known_vars,
+                stdlib_mode,
+                skip_module_expression_lint,
+                known_erlang_modules: &known_erlang_modules,
+                is_stub_file,
+                known_packages: known_packages.as_ref(),
+                current_package,
+                provision_packages: &provision_packages,
+            },
+            report_unknown_names,
+        );
+    });
 
     stdlib_protocols::stamp_provision_packages(&mut result.diagnostics, &resolved_uses);
 
@@ -816,6 +818,7 @@ fn resolve_types_and_blocks(
     // Phase 1: Name Resolution
     let mut name_resolver = NameResolver::new();
     name_resolver.define_known_vars(known_vars, module.span);
+    name_resolver.attribute_provisions(&result.class_hierarchy, module);
     name_resolver.resolve_module(module);
     result.diagnostics.extend(name_resolver.take_diagnostics());
 
@@ -1242,8 +1245,9 @@ fn register_type_aliases(
     // `Timeout` class).
     let current_alias_names: std::collections::HashSet<&EcoString> =
         module.type_aliases.iter().map(|a| &a.name.name).collect();
-    if let Some(seeding) =
-        replayable_alias_seeding(module, package, exclude_own_classes, current_package)
+    if !package.alias_problems_left_to_the_build()
+        && let Some(seeding) =
+            replayable_alias_seeding(module, package, exclude_own_classes, current_package)
     {
         // The package's aliases were seeded once, for every file this file's own
         // declarations cannot affect: take that outcome, and leave in the
@@ -1274,7 +1278,8 @@ fn register_type_aliases(
         result.diagnostics.extend(
             diagnostics
                 .into_iter()
-                .map(|seeded| seeded.diagnostic)
+                .filter(|seeded| !is_left_to_the_build(module, package, seeded))
+                .map(|seeded| at_the_typed_name(module, package, seeded))
                 .filter(|d| !skips_alias_collision(package, d)),
         );
     }
@@ -1361,6 +1366,50 @@ fn seed_package_aliases(
 fn skips_alias_collision(package: &PackageContext, diagnostic: &Diagnostic) -> bool {
     package.alias_collisions_reported_by_caller()
         && diagnostic.subject == Some(DiagnosticSubject::PreLoadedAliasCollision)
+}
+
+/// A clash of a typed class or protocol with an alias of a project file is
+/// reported at the typed name, naming that file: the finding's own span is an
+/// offset into the file.
+fn at_the_typed_name(
+    module: &Module,
+    package: &PackageContext,
+    seeded: alias_registry::SeededDiagnostic,
+) -> Diagnostic {
+    let mut diagnostic = seeded.diagnostic;
+    let (true, Some(file), Some(alias)) = (
+        package.alias_problems_left_to_the_build(),
+        seeded.file,
+        seeded.alias,
+    ) else {
+        return diagnostic;
+    };
+    let typed = (module.classes.iter().map(|c| &c.name))
+        .chain(module.protocols.iter().map(|p| &p.name))
+        .find(|name| name.name == alias);
+    if let Some(name) = typed {
+        diagnostic.span = name.span;
+        diagnostic.hint = Some(format!("Type alias `{alias}` is declared in `{file}`").into());
+    }
+    diagnostic
+}
+
+/// Whether `seeded` is a problem that project files have without the analysed
+/// text, for a `package` that leaves those to the build. Kept: what is about a
+/// session alias (it has no file), and a clash with a class or protocol that
+/// `module` declares. A report about no one alias is a cycle among the loaded
+/// aliases; one that the text closes is reported when it is registered.
+fn is_left_to_the_build(
+    module: &Module,
+    package: &PackageContext,
+    seeded: &alias_registry::SeededDiagnostic,
+) -> bool {
+    package.alias_problems_left_to_the_build()
+        && !seeded.alias.as_ref().is_some_and(|alias| {
+            seeded.file.is_none()
+                || module.classes.iter().any(|class| class.name.name == *alias)
+                || module.protocols.iter().any(|p| p.name.name == *alias)
+        })
 }
 
 /// `diagnostics` (from registering `module`'s own aliases) without the
@@ -1602,14 +1651,20 @@ fn type_check_module(
 
     // Lint redundant local-variable type annotations using the
     // populated TypeMap. Must run before the Analyser consumes `type_map`.
-    validators::check_redundant_local_type_annotation(module, &type_map, &mut result.diagnostics);
-    // BT-4719: opt-in (dropped by the `[diagnostics]` policy unless enabled).
-    validators::check_narrowing_local_type_annotation(
-        module,
-        &type_map,
-        &result.class_hierarchy,
-        &mut result.diagnostics,
-    );
+    attribute_pass_findings(module, result, |module, result| {
+        validators::check_redundant_local_type_annotation(
+            module,
+            &type_map,
+            &mut result.diagnostics,
+        );
+        // BT-4719: opt-in (dropped by the `[diagnostics]` policy unless enabled).
+        validators::check_narrowing_local_type_annotation(
+            module,
+            &type_map,
+            &result.class_hierarchy,
+            &mut result.diagnostics,
+        );
+    });
 
     (type_map, known_remote_spans)
 }
@@ -1626,20 +1681,23 @@ fn analyse_block_contexts(
     // Receive scope from NameResolver and TypeMap from TypeChecker
     let mut analyser = Analyser::with_scope(scope, type_map);
 
+    analyser.attribute_provisions(&result.class_hierarchy, module);
     analyser.analyse_module(module);
     // ADR 0103 Phase 2: block-capture sendability. Runs here where
     // both the type_map (owned by the analyser) and the computed block captures
     // are live.
-    let sendability_aliases = validators::check_block_capture_sendability(
-        module,
-        &result.class_hierarchy,
-        analyser.type_map(),
-        &analyser.result.block_info,
-        Some(&result.alias_registry),
-        known_remote_spans,
-        &mut result.diagnostics,
-    );
-    result.merge_referenced_aliases(sendability_aliases);
+    attribute_pass_findings(module, result, |module, result| {
+        let sendability_aliases = validators::check_block_capture_sendability(
+            module,
+            &result.class_hierarchy,
+            analyser.type_map(),
+            &analyser.result.block_info,
+            Some(&result.alias_registry),
+            known_remote_spans,
+            &mut result.diagnostics,
+        );
+        result.merge_referenced_aliases(sendability_aliases);
+    });
     // ADR 0115 Phase 2: recover the `TypeMap` by destructuring
     // `analyser` here — a consuming accessor mid-pass isn't viable since
     // `analyser.result` is still read/moved-from below (`diagnostics`, then
@@ -1700,6 +1758,98 @@ fn run_validators(
     run_visibility_validators(module, result, cx);
 }
 
+/// Runs `validate`, a pass that only reports on `module`, and attributes to its protocol whatever it finds
+/// in a method flattened in from one (ADR 0127): the span of such a finding is in
+/// the protocol's file. A finding is in the provisions of one `uses:` of one class
+/// when a run without them does not report it, so a pass needs to know nothing
+/// about provisions. The passes that build something as they go (name resolution,
+/// type checking, block analysis) attribute by the method they are in instead.
+fn attribute_pass_findings(
+    module: &Module,
+    result: &mut AnalysisResult,
+    validate: impl Fn(&Module, &mut AnalysisResult),
+) {
+    let mut provisions: BTreeMap<(EcoString, EcoString), Vec<(EcoString, Span)>> = BTreeMap::new();
+    for class in &module.classes {
+        for method in &class.methods {
+            let selector = method.selector.name();
+            if let Some(protocol) = result
+                .class_hierarchy
+                .provision_of(&class.name.name, &selector)
+            {
+                provisions
+                    .entry((class.name.name.clone(), protocol))
+                    .or_default()
+                    .push((selector, method.span));
+            }
+        }
+    }
+
+    let before = result.diagnostics.len();
+    validate(module, result);
+    if provisions.is_empty() || result.diagnostics.len() == before {
+        return;
+    }
+    let mut found = result.diagnostics.split_off(before);
+    let earlier = std::mem::take(&mut result.diagnostics);
+
+    for ((user, protocol), methods) in provisions {
+        let mut without = module.clone();
+        for class in without.classes.iter_mut().filter(|c| c.name.name == user) {
+            class
+                .methods
+                .retain(|m| !methods.iter().any(|(s, _)| *s == m.selector.name()));
+        }
+        validate(&without, result);
+        let mut remaining = std::mem::take(&mut result.diagnostics);
+        // Findings already attributed take their copies first, so that of two
+        // alike findings the other one is left for this provision.
+        for attributed in [true, false] {
+            for diagnostic in found
+                .iter_mut()
+                .filter(|d| d.provision.is_some() == attributed)
+            {
+                if let Some(index) = remaining
+                    .iter()
+                    .position(|d| d.span == diagnostic.span && d.message == diagnostic.message)
+                {
+                    remaining.swap_remove(index);
+                } else if !attributed
+                    // A finding about a class is at its name, in the module's file.
+                    && !module.classes.iter().any(|c| c.name.span == diagnostic.span)
+                    && methods.iter().any(|(_, span)| {
+                        span.start() <= diagnostic.span.start()
+                            && diagnostic.span.end() <= span.end()
+                    })
+                {
+                    diagnostic.set_provision_origin(protocol.clone(), user.clone());
+                }
+            }
+        }
+    }
+
+    result.diagnostics = earlier;
+    result.diagnostics.append(&mut found);
+}
+
+/// `(class, selector)` to protocol, for the instance methods of `module` that are
+/// flattened provisions.
+fn provided_methods(
+    hierarchy: &ClassHierarchy,
+    module: &Module,
+) -> HashMap<(EcoString, EcoString), EcoString> {
+    let methods = module.classes.iter().flat_map(|class| {
+        let name = &class.name.name;
+        class.methods.iter().map(move |m| (name, m.selector.name()))
+    });
+    methods
+        .filter_map(|(class, selector)| {
+            let protocol = hierarchy.provision_of(class, &selector)?;
+            Some(((class.clone(), selector), protocol))
+        })
+        .collect()
+}
+
 /// Phase 5: class-aware diagnostics.
 fn run_class_aware_validators(
     module: &Module,
@@ -1720,8 +1870,14 @@ fn run_class_aware_validators(
     // lowers straight to Erlang BIFs (`=:=`, `=/=`, `==`, `/=`, ADR 0002) —
     // they never dispatch, so such a method is silently dead code.
     validators::check_non_overridable_operator_methods(module, &mut result.diagnostics);
-    // BT-6774: `hash` is inlined too, so a class's own would never be used.
-    validators::check_hash_methods(module, &result.class_hierarchy, &mut result.diagnostics);
+    // BT-6774, BT-6845: `hash`, `isNil`, `class` and the others that the
+    // compiler answers itself, so a class's own would never be used.
+    validators::check_compiler_answered_methods(
+        module,
+        &result.class_hierarchy,
+        cx.stdlib_mode,
+        &mut result.diagnostics,
+    );
     validators::check_empty_method_bodies(module, &mut result.diagnostics);
     // ADR 0153: a class has no slots, so class-side `self.x` is an error.
     validators::check_class_side_self_field_access(module, &mut result.diagnostics);
@@ -1790,6 +1946,12 @@ fn run_class_aware_validators(
     );
     // BT-6635: a concrete class must define the abstract methods it inherits
     validators::check_inherited_abstract_methods(
+        module,
+        &result.class_hierarchy,
+        &mut result.diagnostics,
+    );
+    // BT-7030: a generic class that says nothing about its generic superclass
+    validators::check_generic_superclass_arguments(
         module,
         &result.class_hierarchy,
         &mut result.diagnostics,

@@ -81,6 +81,8 @@ rows() ->
         {'bt@stdlib@system', class_osFamily, beamtalk_system, osFamily, 'System', osFamily, class, [
                 []
             ]},
+        {'bt@stdlib@system', class_maxOpenFiles, beamtalk_system, maxOpenFiles, 'System',
+            maxOpenFiles, class, [[]]},
         {'bt@stdlib@system', class_hostname, beamtalk_system, hostname, 'System', hostname, class, [
                 []
             ]},
@@ -139,7 +141,11 @@ exempt() ->
             {'bt@stdlib@file', class_openHandles}
         ],
         global_state_or_blocking => [
+            {'bt@stdlib@console', class_columns},
             {'bt@stdlib@console', class_flush},
+            {'bt@stdlib@console', class_isErrorTerminal},
+            {'bt@stdlib@console', class_isInputTerminal},
+            {'bt@stdlib@console', class_isTerminal},
             {'bt@stdlib@console', class_readAll},
             {'bt@stdlib@console', class_readLine},
             {'bt@stdlib@console', 'class_readLine:'},
@@ -233,13 +239,20 @@ switched_delegates_are_covered_test() ->
 switched_delegates() ->
     Dir = filename:dirname(code:which('bt@stdlib@binary')),
     Beams = filelib:wildcard(filename:join(Dir, "bt@stdlib@*.beam")),
+    %% Disassembling every module takes most of the 5 s limit on a busy machine, so only the ones
+    %% that import the function are.
     [
         {Mod, Fun}
      || Beam <- Beams,
+        imports_ffi_call_raised_9(Beam),
         {beam_file, Mod, _, _, _, Funs} <- [beam_disasm:file(Beam)],
         {function, Fun, _Arity, _, Code} <- Funs,
         lists:any(fun calls_ffi_call_raised_9/1, Code)
     ].
+
+imports_ffi_call_raised_9(Beam) ->
+    {ok, {_Mod, [{imports, Imports}]}} = beam_lib:chunks(Beam, [imports]),
+    lists:member({beamtalk_erlang_proxy, ffi_call_raised, 9}, Imports).
 
 calls_ffi_call_raised_9(Instr) when is_tuple(Instr) ->
     lists:any(
@@ -250,5 +263,5 @@ calls_ffi_call_raised_9(_) ->
     false.
 
 %%% Module-level fixture (BT-4962): loading a compiled `bt@stdlib@*` module starts
-%%% class processes; with no runtime app to own them they would outlive this suite.
+%%% classes; with no runtime app to own them they would outlive this suite.
 eunit_wrapper_(Tests) -> beamtalk_test_class_teardown:leak_free(Tests).

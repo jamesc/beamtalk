@@ -144,9 +144,6 @@ report_late_hot_reload_failure(_ModuleName, _Pid, _Failure) ->
 -spec with_class_edit_lock(atom(), fun(() -> T)) -> T.
 with_class_edit_lock(ClassName, Fun) ->
     %% BT-5955: `removeFromSystem` is one edit of the single writer (ADR 0157 A2).
-    %% A class process takes the executor's slot and runs it itself, and an edit
-    %% of its own class is refused at once (BT-5942); both are the executor's
-    %% class-process rule.
     Keys = beamtalk_repl_loader_support:module_class_keys(ClassName),
     case
         beamtalk_workspace_edit_executor:run(#{keys => Keys}, fun() ->

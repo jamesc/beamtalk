@@ -23,7 +23,7 @@ defmodule BtAttachWeb.Live.MethodEditor.Refresh do
   # `:def` doc block, never the editable definition body, so a concurrent
   # edit during another session's flush is not clobbered. A revert is the
   # safe exception — blocked under pending edits for the reverted path
-  # (`path_has_pending_edits?/2`, BT-2598 d2), so no in-progress edit can be
+  # (`PendingFile.touched?/3`, BT-2598 d2), so no in-progress edit can be
   # lost. A dirty tab is left untouched all the same (defence in depth);
   # method tabs and tabs outside `reloaded` pass through and are handled by
   # the refresh that follows. Public: `BtAttachWeb.Live.Dock`'s
@@ -176,7 +176,9 @@ defmodule BtAttachWeb.Live.MethodEditor.Refresh do
   #     genuinely external change into the SAME debounced push as our own
   #     save's echo (two `ClassLoaded` events landing within the same
   #     ~60ms window collapse to one `:do_source_refresh`) — the body
-  #     comparison catches that case. Skipped for `:def`:
+  #     comparison catches that case. It is made with `:saved_source`, what the
+  #     workspace answered right after the save, and not with what was typed:
+  #     the workspace formats a method. Skipped for `:def`:
   #     `refresh_source_tab/2` never re-reads a `:def` tab's editable
   #     definition body (only its doc/modifiers), so the comparison would
   #     be vacuously "unchanged" on every push and could never legitimately
@@ -198,6 +200,8 @@ defmodule BtAttachWeb.Live.MethodEditor.Refresh do
   defp resync_active_tab(socket, tabs) do
     # While a definition still compiles, the banner on screen is an earlier save's.
     save_echo? = socket.assigns[:save_echo_pending] == true
+    # A saved definition has no such text; what the editor shows stands in for it.
+    saved_source = socket.assigns[:saved_source] || socket.assigns[:edit_source]
 
     case Enum.find(tabs, &(&1.id == socket.assigns[:active_tab])) do
       %{dirty: false} = active ->
@@ -211,7 +215,7 @@ defmodule BtAttachWeb.Live.MethodEditor.Refresh do
 
         keep_banner? =
           save_echo? and
-            (active.kind != :method or active.source == socket.assigns[:edit_source])
+            (active.kind != :method or active.source == saved_source)
 
         if keep_banner? do
           MethodEditor.sync_active_fields(socket, active)

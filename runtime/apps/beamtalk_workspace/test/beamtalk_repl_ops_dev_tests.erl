@@ -794,7 +794,7 @@ classify_receiver_self_resolves_against_edited_class_test() ->
 classify_receiver_super_resolves_against_superclass_test() ->
     %% Needs the real `Integer` class, not whatever an earlier module left (BT-4934).
     ok = beamtalk_test_boot:boot_real_stdlib('Integer'),
-    Super = beamtalk_runtime_api:superclass(beamtalk_runtime_api:whereis_class('Integer')),
+    Super = beamtalk_runtime_api:superclass('Integer'),
     ?assert(is_atom(Super) andalso Super =/= none),
     ?assertEqual(
         {instance, Super},
@@ -1048,7 +1048,7 @@ setup_chain_registry() ->
     %% Start pg if not running
     beamtalk_test_boot:registry(),
     %% Register a minimal TestInteger class with return type annotations
-    {ok, IntPid} = beamtalk_object_class:start('TestChainInteger', #{
+    IntClass = beamtalk_test_class:start('TestChainInteger', #{
         name => 'TestChainInteger',
         module => 'bt@test@chain_integer',
         superclass => none,
@@ -1061,27 +1061,16 @@ setup_chain_registry() ->
             '<' => 'TestChainBoolean'
         }
     }),
-    {ok, BoolPid} = beamtalk_object_class:start('TestChainBoolean', #{
+    BoolClass = beamtalk_test_class:start('TestChainBoolean', #{
         name => 'TestChainBoolean',
         module => 'bt@test@chain_boolean',
         superclass => none,
         instance_methods => #{}
     }),
-    [IntPid, BoolPid].
+    [IntClass, BoolClass].
 
-teardown_chain_registry(Pids) ->
-    lists:foreach(
-        fun(Pid) ->
-            case is_process_alive(Pid) of
-                true ->
-                    exit(Pid, kill),
-                    beamtalk_test_wait:dead(Pid, 1000);
-                false ->
-                    ok
-            end
-        end,
-        Pids
-    ).
+teardown_chain_registry(Classes) ->
+    lists:foreach(fun beamtalk_test_class:stop/1, Classes).
 
 walk_mixed_chain_binary_plus_returns_integer() ->
     Result = beamtalk_repl_editor_context:walk_mixed_chain('TestChainInteger', [{binary, '+'}]),
@@ -1619,7 +1608,7 @@ test_op_known_class_returns_response() ->
 setup_dev_runtime() ->
     beamtalk_test_boot:registry(),
     %% Base class (superclass) so the hierarchy walk has > 1 level.
-    {ok, BasePid} = beamtalk_object_class:start('WidgetDevBase', #{
+    BaseClass = beamtalk_test_class:start('WidgetDevBase', #{
         name => 'WidgetDevBase',
         module => 'bt@test@widget_dev_base',
         superclass => none,
@@ -1636,7 +1625,7 @@ setup_dev_runtime() ->
         }
     }),
     %% Concrete class with instance + class methods, fields, and a doc string.
-    {ok, WidgetPid} = beamtalk_object_class:start('WidgetDev', #{
+    WidgetClass = beamtalk_test_class:start('WidgetDev', #{
         name => 'WidgetDev',
         module => 'bt@test@widget_dev',
         superclass => 'WidgetDevBase',
@@ -1668,7 +1657,7 @@ setup_dev_runtime() ->
     %% 'Integer'/'String' may already be registered by the runtime bootstrap (or
     %% by another test module in the shared EUnit node), so tolerate
     %% already_started and only kill the ones this fixture actually owns.
-    {IntPid, IntOwned} = start_dev_class('Integer', #{
+    {IntClass, IntOwned} = start_dev_class('Integer', #{
         name => 'Integer',
         module => 'bt@test@integer_dev',
         superclass => none,
@@ -1679,7 +1668,7 @@ setup_dev_runtime() ->
     %% Use the real String method name 'uppercase' so the string-literal
     %% completion test passes whether this fixture's String is used (isolated
     %% run) or the bootstrap String is reused (combined run).
-    {StrPid, StrOwned} = start_dev_class('String', #{
+    {StrClass, StrOwned} = start_dev_class('String', #{
         name => 'String',
         module => 'bt@test@string_dev',
         superclass => none,
@@ -1690,7 +1679,7 @@ setup_dev_runtime() ->
     %% ADR 0071 Phase 5: an internal class in a *named* package (test) — the REPL
     %% runs in the implicit nil package, so this class must be filtered out of
     %% cross-package completions (exercises is_cross_package_internal/1 true path).
-    {ok, HiddenPid} = beamtalk_object_class:start('HiddenDevWidget', #{
+    HiddenClass = beamtalk_test_class:start('HiddenDevWidget', #{
         name => 'HiddenDevWidget',
         module => 'bt@test@hidden_dev_widget',
         superclass => none,
@@ -1700,38 +1689,27 @@ setup_dev_runtime() ->
         }
     }),
     %% A class whose doc has no newline, exercising first_line/1's no-split branch.
-    {ok, OneLinePid} = beamtalk_object_class:start('OneLineDocDev', #{
+    OneLineClass = beamtalk_test_class:start('OneLineDocDev', #{
         name => 'OneLineDocDev',
         module => 'bt@test@one_line_doc_dev',
         superclass => none,
         doc => <<"Single line doc no newline">>,
         instance_methods => #{}
     }),
-    [BasePid, WidgetPid, HiddenPid, OneLinePid] ++
-        [IntPid || IntOwned] ++ [StrPid || StrOwned].
+    [BaseClass, WidgetClass, HiddenClass, OneLineClass] ++
+        [IntClass || IntOwned] ++ [StrClass || StrOwned].
 
 %% Start a class for the dev-runtime fixture, tolerating a class already
-%% registered by the runtime bootstrap or another module. Returns {Pid, Owned}
+%% registered by the runtime bootstrap or another module. Returns {Name, Owned}
 %% where Owned is false for a reused registration (teardown must not kill it).
 start_dev_class(Name, Spec) ->
-    case beamtalk_object_class:start(Name, Spec) of
-        {ok, Pid} -> {Pid, true};
-        {error, {already_started, Pid}} -> {Pid, false}
+    case beamtalk_class_registry:class_exists(Name) of
+        false -> {beamtalk_test_class:start(Name, Spec), true};
+        true -> {Name, false}
     end.
 
-teardown_dev_runtime(Pids) ->
-    lists:foreach(
-        fun(Pid) ->
-            case is_process_alive(Pid) of
-                true ->
-                    exit(Pid, kill),
-                    beamtalk_test_wait:dead(Pid, 1000);
-                false ->
-                    ok
-            end
-        end,
-        Pids
-    ).
+teardown_dev_runtime(Classes) ->
+    lists:foreach(fun beamtalk_test_class:stop/1, Classes).
 
 complete_no_cursor_class_prefix_returns_class() ->
     %% No "cursor" field: get_completions matches the class by prefix.
@@ -2617,15 +2595,14 @@ string_mode_operator_run_with_slashes_test() ->
 skip_line_comment_still_spans_line_test() ->
     ?assertEqual("\nx", beamtalk_repl_editor_context:skip_line_comment("// c\nx")).
 
-%% BT-6714: a class that is removed after `ensure_class/1` found it has no row when its facts
+%% BT-6714: a class that is removed after `class_exists/1` found it has no row when its facts
 %% are read, and `show-codegen` answers as for a class that was never there.
 show_codegen_of_a_class_removed_after_the_look_up_test_() ->
     {setup,
         fun() ->
             beamtalk_test_boot:registry(),
             ok = meck:new(beamtalk_runtime_api, [passthrough, no_link]),
-            Self = self(),
-            ok = meck:expect(beamtalk_runtime_api, ensure_class, fun(_Name) -> Self end)
+            ok = meck:expect(beamtalk_runtime_api, class_exists, fun(_Name) -> true end)
         end,
         fun(_) -> meck:unload(beamtalk_runtime_api) end, fun(_) ->
             _ = 'ReplDevGoneClass',

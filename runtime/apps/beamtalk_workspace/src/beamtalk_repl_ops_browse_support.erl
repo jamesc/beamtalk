@@ -32,17 +32,13 @@ safe_bool(F) ->
         _:_ -> false
     end.
 
-%% A class reflection read (ADR 0158: answered from the class row, falling back
-%% to the class process only for an unpublished class or a remote pid) with the same
-%% defensive guards list-classes uses — a dead / slow class object never crashes a
-%% browse.
+%% A class reflection read (ADR 0158: answered from the class row). A class that was removed
+%% in the meantime never crashes a browse.
 -spec safe_class_read(fun(() -> term())) -> term().
 safe_class_read(Read) ->
     try
         Read()
     catch
-        exit:{noproc, _} -> undefined;
-        exit:{timeout, _} -> undefined;
         _:_ -> undefined
     end.
 

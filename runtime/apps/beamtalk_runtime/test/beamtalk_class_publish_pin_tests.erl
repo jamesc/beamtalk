@@ -38,7 +38,7 @@ teardown(_) ->
     meck:unload(beamtalk_class_metadata),
     %% Stop only this module's classes: other suites rely on the bootstrap
     %% classes (e.g. `Actor`) staying registered.
-    lists:foreach(fun beamtalk_test_class:stop_graceful/1, ['PinPoint', 'PinCounter', 'PinFactory']),
+    lists:foreach(fun beamtalk_test_class:stop/1, ['PinPoint', 'PinCounter', 'PinFactory']),
     ok.
 
 %% Calls made for `Name` since the last reset, as `{Fun, Args}` in call order.
@@ -124,7 +124,7 @@ class_side_info() ->
 %% Registration, hot reload, doc update for one class; returns the three traces.
 run(Name, Info, ReloadInfo) ->
     reset(),
-    {ok, _Pid} = beamtalk_object_class:start_link(Name, Info),
+    _ = beamtalk_test_class:start(Name, Info),
     Registered = trace(Name),
     reset(),
     {ok, _} = beamtalk_object_class:update_class(Name, ReloadInfo),

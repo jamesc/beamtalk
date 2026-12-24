@@ -172,8 +172,13 @@ new_class_compile(Source, TargetPath, AbsPath, Mode) ->
     Compiled =
         case beamtalk_repl_loader_reload:compute_package_module_name(AbsPath) of
             {ok, ModuleNameOverride} ->
+                Indexes = beamtalk_repl_compiler:build_class_indexes(),
                 beamtalk_repl_compiler:compile_file(
-                    Source, AbsPath, StdlibMode, ModuleNameOverride
+                    Source,
+                    AbsPath,
+                    StdlibMode,
+                    ModuleNameOverride,
+                    Indexes#{report_warnings => Mode =/= no_log}
                 );
             {error, _} = NameError ->
                 NameError
@@ -480,7 +485,7 @@ validate_new_class(DeclaredName, TargetPath, Loaded) ->
 class_loaded(ClassNameBin) ->
     case beamtalk_repl_errors:safe_to_existing_atom(ClassNameBin) of
         {ok, ClassName} ->
-            is_pid(beamtalk_class_registry:whereis_class(ClassName));
+            beamtalk_class_registry:class_exists(ClassName);
         {error, _} ->
             %% Name has never been interned as an atom, so it cannot be a loaded
             %% class — safe to treat as not loaded.

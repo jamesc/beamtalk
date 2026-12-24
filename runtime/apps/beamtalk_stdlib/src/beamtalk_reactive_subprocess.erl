@@ -96,7 +96,7 @@ The `notify` actor must implement:
 -type config() :: #{
     executable := binary(),
     args => [binary()],
-    env => #{binary() => binary()},
+    env => #{binary() => binary() | nil},
     cleanEnv => #{binary() => binary()},
     dir => binary(),
     notify := #beamtalk_object{},
@@ -115,7 +115,7 @@ Called via FFI from `ReactiveSubprocess open:args:notify:` (the `native:` facade
 has no class-side `self delegate`). Validates arguments and spawns the child
 under `beamtalk_reactive_subprocess_sup` (supervisor-isolated), so a bad
 argument raises a structured `type_error` and a spawn failure surfaces as
-`Result error:` — neither crashes the calling class process. Returns
+`Result error:` — neither crashes the caller. Returns
 `Result ok: proc` on success.
 """.
 -spec open(term(), term(), term()) -> beamtalk_result:t().
@@ -166,7 +166,7 @@ open_with_env(Key, Selector, Command, Args, Env, Dir, Notify) when
     ),
     EnvMap = maps:without([?BT_CLASS_TAG_KEY], Env),
     BinEnv = beamtalk_subprocess_port:normalize_env(
-        'ReactiveSubprocess', EnvMap, Selector, undefined
+        'ReactiveSubprocess', Key, EnvMap, Selector, undefined
     ),
     start_subprocess(
         #{
@@ -297,7 +297,7 @@ server does not wait for the helper. Without one the server's own start is the
 only answer, so it is confirmed here and a program that does not start fails
 it.
 """.
--spec init(config()) -> {ok, map()} | {ok, map(), {continue, term()}} | {stop, term()}.
+-spec init(config()) -> {ok, map()} | {ok, map(), {continue, term()}} | {stop | error, term()}.
 init(Config) ->
     beamtalk_logging_config:set_domain(stdlib),
     try validated_config(Config) of
@@ -329,9 +329,14 @@ validated_config(Config) ->
             )
     end.
 
-open_port_and_start(#{executable := Executable, args := Args} = Valid, Notify, Config) ->
+open_port_and_start(Valid, Notify, Config) ->
+    case beamtalk_subprocess_port:open_exec('ReactiveSubprocess') of
+        {ok, Port} -> start_on_port(Port, Valid, Notify, Config);
+        {error, Missing} -> {error, Missing}
+    end.
+
+start_on_port(Port, #{executable := Executable, args := Args} = Valid, Notify, Config) ->
     Options = maps:with([env, clean_env, dir], Valid),
-    Port = beamtalk_exec_port:open(),
     ChildId = 0,
     beamtalk_exec_port:start_child(Port, ChildId, Executable, Args, Options),
     SelfRef = #beamtalk_object{

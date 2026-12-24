@@ -62,7 +62,7 @@ recipes = [
 ]
 
 # The one build (BT-6090): builds, runs the checks that need the build's own output, packs and
-# uploads. `dialyzer-specs` runs here on a pull request only (the condition it had in `lint`).
+# uploads. Every test job waits for it, so a check that can run over the download does not belong here.
 [job.build]
 group = "build"
 needs = ["changes"]
@@ -71,7 +71,6 @@ shards = 1
 recipes = [
   "build",
   "check-cli-reference",
-  "dialyzer-specs",
   "pack-build",
   "test-doctests",
   "verify-generated-builtins",
@@ -205,7 +204,8 @@ group = "integration-b"
 needs = ["changes", "build"]
 gates = ["code"]
 shards = 1
-recipes = ["run-test-integration", "run-test-mcp", "run-test-parity", "unpack-build"]
+# `run-dialyzer-specs` on a pull request only; on main it is test-dialyzer's.
+recipes = ["run-dialyzer-specs", "run-test-integration", "run-test-mcp", "run-test-parity", "unpack-build"]
 
 # BT-6871, BT-6879: the tests that depend on the operating system, on macOS
 # (a pull request that changes a path of `[gate.os_dependent]`). It builds for itself:
@@ -347,7 +347,9 @@ patterns = [
   "runtime/apps/beamtalk_stdlib/src/beamtalk_test_runner.erl",
   "runtime/apps/beamtalk_stdlib/src/beamtalk_platform.erl",
   "runtime/apps/beamtalk_runtime/src/beamtalk_cookie_home.erl",
+  "runtime/apps/beamtalk_runtime/src/beamtalk_node_halt.erl",
   "runtime/apps/beamtalk_runtime/src/beamtalk_null_stdin.erl",
+  "runtime/apps/beamtalk_workspace/src/beamtalk_os_process.erl",
   "runtime/apps/beamtalk_stdlib/test/beamtalk_file*",
   "runtime/apps/beamtalk_stdlib/test/beamtalk_*subprocess*",
   "runtime/apps/beamtalk_stdlib/test/beamtalk_exec_port*",
@@ -358,8 +360,10 @@ patterns = [
   "runtime/apps/beamtalk_runtime/test/beamtalk_exec_port*",
   "runtime/apps/beamtalk_runtime/test/beamtalk_platform*",
   "runtime/apps/beamtalk_runtime/test/beamtalk_cookie_home*",
+  "runtime/apps/beamtalk_runtime/test/beamtalk_node_halt*",
   "runtime/apps/beamtalk_runtime/test/beamtalk_null_stdin*",
   "runtime/apps/beamtalk_runtime/test/beamtalk_native_text*",
+  "runtime/apps/beamtalk_workspace/test/beamtalk_os_process*",
   "runtime/apps/*/src/beamtalk_*path*.erl",
   "runtime/apps/*/src/beamtalk_*git*.erl",
   "runtime/apps/*/src/beamtalk_native_text.erl",
@@ -388,6 +392,7 @@ patterns = [
   "stdlib/test/fixtures/stream_*",
   "stdlib/test/fixtures/stub_delegate.bt",
   "scripts/ci/os_tests.py",
+  "scripts/ci/eunit-isolation.escript",
   ".tool-versions",
 ]
 

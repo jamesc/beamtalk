@@ -9,7 +9,7 @@
 //! that boots a real one.
 
 use crate::cli_common;
-use crate::cli_common::WorkspaceStopGuard;
+use crate::cli_common::{WorkspaceStopGuard, write_run_fixture};
 
 use predicates::prelude::*;
 use predicates::str::contains;
@@ -579,7 +579,7 @@ fn run_connected_status_lines_go_to_stderr_not_stdout() {
 
 /// The library fixture turned into an OTP application: `run .` requires an
 /// `[application]` section naming a root supervisor.
-fn application_fixture_project() -> tempfile::TempDir {
+pub(crate) fn application_fixture_project() -> tempfile::TempDir {
     let project = cli_common::fixture_project();
     std::fs::write(
         project.path().join("beamtalk.toml"),
@@ -782,11 +782,11 @@ fn warm_rebuild_with_a_git_dependency_compiles_nothing_bt_6201() {
     assert!(warm.contains("nothing to compile"), "warm rebuild: {warm}");
 }
 
-/// BT-6201: `run .` builds with the same BEAM profile as `build` (the profile
-/// is part of the provenance stamp), so the `build` after a `run .` of the same
+/// BT-6201: `run .` builds with the same flags as `build` (they are
+/// part of the provenance stamp), so the `build` after a `run .` of the same
 /// project, with its git dependency, recompiles nothing. uat's J3 sequence:
-/// build, run, stop, build. `run --optimize` is the opt-in that switches the
-/// profile, and rebuilds once, as `build --optimize` does.
+/// build, run, stop, build. `run --optimize` is the opt-in that changes
+/// them, and rebuilds once, as `build --optimize` does.
 #[test]
 #[ignore = "requires beamtalk binary and erlang runtime (boots a live workspace, slow)"]
 fn build_after_run_service_mode_compiles_nothing_bt_6201() {
@@ -942,16 +942,6 @@ fn run_raw_mfa_rejects_service_mode_bt_4821() {
         .assert()
         .failure()
         .stderr(contains("`--raw-mfa` applies to script mode"));
-}
-
-fn write_run_fixture(project: &std::path::Path, name: &str, source: &str) {
-    std::fs::write(
-        project.join(format!("src/{name}.bt")),
-        format!(
-            "// Copyright 2026 James Casey\n// SPDX-License-Identifier: Apache-2.0\n\n{source}"
-        ),
-    )
-    .unwrap();
 }
 
 /// BT-4835: an uncaught error from `beamtalk run` lists the frames of where it
@@ -1404,6 +1394,63 @@ fn run_console_read_all_answers_the_rest_of_stdin_bt_6630() {
     );
 }
 
+/// BT-6631: `Console linesDo:` answers every line of a multi-megabyte stdin, a
+/// pipe (read line by line) and a redirected file (read in large chunks) alike,
+/// and a block that leaves early with `^` loses none of the input read ahead:
+/// `readLine`, a second `linesDo:` and `readAll` go on with the next line.
+#[test]
+fn run_console_lines_do_and_early_exit_keep_all_of_stdin_bt_6631() {
+    let project = cli_common::fixture_project();
+    write_run_fixture(
+        project.path(),
+        "LinesDoProbe",
+        "Object subclass: LinesDoProbe\n\
+         \n\
+         \x20\x20class upTo: last :: String -> String =>\n\
+         \x20\x20\x20\x20Console linesDo: [:line | line =:= last ifTrue: [^line]]\n\
+         \x20\x20\x20\x20\"none\"\n\
+         \n\
+         \x20\x20class main: args =>\n\
+         \x20\x20\x20\x20Console printLine: (LinesDoProbe upTo: \"stop\")\n\
+         \x20\x20\x20\x20Console printLine: Console readLine\n\
+         \x20\x20\x20\x20Console printLine: (LinesDoProbe upTo: \"stop\")\n\
+         \x20\x20\x20\x20Console print: Console readAll\n\
+         \x20\x20\x20\x20Console linesDo: [:line | Console printLine: \"unexpected {line}\"]\n",
+    );
+
+    // Over 2 MB before the second `stop`, so it lies chunks after the first.
+    let mut body = String::new();
+    for i in 0..45_000 {
+        use std::fmt::Write as _;
+        writeln!(body, "{i:06} ACGTACGTACGTACGTACGTACGTACGTACGTACGTACGT café").unwrap();
+    }
+    let rest = "rest é\r\nno newline";
+    let input = format!("a\r\nstop\r\nnext\n{body}stop\n{rest}");
+
+    let file = project.path().join("input.txt");
+    std::fs::write(&file, &input).expect("write input");
+    let expected = format!("stop\nnext\nstop\n{rest}");
+
+    let piped = cli_common::beamtalk_run()
+        .current_dir(project.path())
+        .args(["LinesDoProbe", "main:", "x"])
+        .write_stdin(input)
+        .assert()
+        .success()
+        .get_output()
+        .clone();
+    assert_eq!(String::from_utf8_lossy(&piped.stdout), expected);
+
+    let redirected = cli_common::beamtalk_run_std()
+        .current_dir(project.path())
+        .args(["LinesDoProbe", "main:", "x"])
+        .stdin(std::fs::File::open(&file).expect("open input"))
+        .output()
+        .expect("run beamtalk");
+    assert!(redirected.status.success(), "{redirected:?}");
+    assert_eq!(String::from_utf8_lossy(&redirected.stdout), expected);
+}
+
 /// BT-6643: `File open: "/dev/stdin" do: [:h | h lines do: …]` answers each
 /// line as it arrives on a pipe, not all of them at end of input. The reader
 /// hands each line to an actor that sends to a not-yet-loaded class
@@ -1415,11 +1462,6 @@ fn run_console_read_all_answers_the_rest_of_stdin_bt_6630() {
 #[cfg(target_os = "linux")]
 #[test]
 fn run_file_lines_of_piped_stdin_arrive_before_end_of_input_bt_6643() {
-    use std::io::{BufRead as _, BufReader, Write as _};
-    use std::process::Stdio;
-    use std::sync::mpsc;
-    use std::time::Duration;
-
     let project = cli_common::fixture_project();
     write_run_fixture(
         project.path(),
@@ -1442,9 +1484,48 @@ fn run_file_lines_of_piped_stdin_arrive_before_end_of_input_bt_6643() {
          \x20\x20class demo -> Object => Registry serve: Registry spawn\n",
     );
 
+    converse_over_open_stdin(
+        project.path(),
+        &["Registry", "demo"],
+        &[("a\n", &["got a", "h aa"]), ("b\n", &["got b", "h bb"])],
+    );
+}
+
+/// BT-6631: `Console linesDo:` on a pipe runs its block with each line as it
+/// arrives (`tail -f log | program`), not once a chunk is full or the pipe closes.
+#[test]
+fn run_console_lines_do_on_an_open_pipe_answers_each_line_bt_6631() {
+    let project = cli_common::fixture_project();
+    write_run_fixture(
+        project.path(),
+        "LivePipeProbe",
+        "Object subclass: LivePipeProbe\n\
+         \x20\x20class demo -> Nil =>\n\
+         \x20\x20\x20\x20Console linesDo: [:line | Console printLine: \"got {line}\"]\n",
+    );
+    converse_over_open_stdin(
+        project.path(),
+        &["LivePipeProbe", "demo"],
+        &[("a\n", &["got a"]), ("b\n", &["got b"])],
+    );
+}
+
+/// Run `beamtalk run args` and hold a conversation over its stdin, a pipe that
+/// stays open: write each line, then wait for its outputs before the next line. A
+/// program that waits for more input than that never answers.
+fn converse_over_open_stdin(
+    project: &std::path::Path,
+    args: &[&str],
+    exchanges: &[(&str, &[&str])],
+) {
+    use std::io::{BufRead as _, BufReader, Write as _};
+    use std::process::Stdio;
+    use std::sync::mpsc;
+    use std::time::Duration;
+
     let mut child = cli_common::beamtalk_run_std()
-        .current_dir(project.path())
-        .args(["Registry", "demo"])
+        .current_dir(project)
+        .args(args)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::null())
@@ -1479,14 +1560,15 @@ fn run_file_lines_of_piped_stdin_arrive_before_end_of_input_bt_6643() {
     };
 
     // The first wait covers the build as well as the read.
-    stdin.write_all(b"a\n").expect("write a");
-    stdin.flush().expect("flush a");
-    expect("got a", Duration::from_mins(1), &mut child);
-    expect("h aa", Duration::from_secs(15), &mut child);
-    stdin.write_all(b"b\n").expect("write b");
-    stdin.flush().expect("flush b");
-    expect("got b", Duration::from_secs(15), &mut child);
-    expect("h bb", Duration::from_secs(15), &mut child);
+    let mut limit = Duration::from_mins(1);
+    for (line, outputs) in exchanges {
+        stdin.write_all(line.as_bytes()).expect("write a line");
+        stdin.flush().expect("flush a line");
+        for want in *outputs {
+            expect(want, limit, &mut child);
+            limit = Duration::from_secs(15);
+        }
+    }
     drop(stdin);
     let status = child.wait().expect("wait for beamtalk run");
     assert!(status.success(), "beamtalk run exited with {status}");
@@ -1582,4 +1664,91 @@ fn run_service_mode_reports_why_the_start_ended_bt_6761() {
         .assert()
         .failure();
     run("start").success().stderr(contains("already running"));
+}
+
+/// BT-6929: output queued to a child program that stopped reading its input does not
+/// hold up the end of a script, however it ends. The script exits with its own status,
+/// and a reader of its result that is slow gets all of it.
+#[cfg(unix)]
+#[test]
+fn run_ends_although_a_child_does_not_read_bt_6929() {
+    use std::io::Read;
+
+    let project = cli_common::fixture_project();
+    std::fs::create_dir_all(project.path().join("native")).unwrap();
+    std::fs::write(
+        project.path().join("native/stuck_child.erl"),
+        "%% Copyright 2026 James Casey\n\
+         %% SPDX-License-Identifier: Apache-2.0\n\
+         -module(stuck_child).\n\
+         -export([start/0, terminate/0]).\n\
+         terminate() ->\n\
+         \x20   os:cmd(\"kill -TERM \" ++ os:getpid()),\n\
+         \x20   receive after infinity -> ok end.\n\
+         start() ->\n\
+         \x20   Self = self(),\n\
+         \x20   spawn(fun() ->\n\
+         \x20       Port = open_port({spawn_executable, \"/bin/sh\"},\n\
+         \x20           [{args, [\"-c\", \"exec sleep 100\"]}]),\n\
+         \x20       {os_pid, Pid} = erlang:port_info(Port, os_pid),\n\
+         \x20       true = port_command(Port, binary:copy(<<\"x\">>, 1000000)),\n\
+         \x20       Self ! {started, Pid},\n\
+         \x20       receive stop -> ok end\n\
+         \x20   end),\n\
+         \x20   receive {started, Pid} -> Pid end.\n",
+    )
+    .unwrap();
+    write_run_fixture(
+        project.path(),
+        "Stuck",
+        "Object subclass: Stuck\n\
+         \n\
+         \x20\x20class child => Console printLine: (Erlang stuck_child) start printString\n\
+         \x20\x20class returns => self child\n\
+         \x20\x20class exits => self child. Program exit: 3\n\
+         \x20\x20class terminated => self child. Erlang stuck_child terminate\n\
+         \x20\x20class halts =>\n\
+         \x20\x20\x20\x20self child\n\
+         \x20\x20\x20\x20line := \"0123456789\" repeat: 1000\n\
+         \x20\x20\x20\x201 to: 1000 do: [:_i | Console print: line]\n\
+         \x20\x20\x20\x20System halt: 4\n",
+    );
+    cli_common::beamtalk()
+        .current_dir(project.path())
+        .arg("build")
+        .assert()
+        .success();
+
+    // At once, since each waits five seconds for its child. The last one's output is
+    // read only after the others have ended.
+    let runs = [
+        ("returns", 0, 0),
+        ("exits", 3, 0),
+        ("terminated", 0, 0),
+        ("halts", 4, 10_000_000),
+    ]
+    .map(|(selector, status, printed)| {
+        let run = cli_common::beamtalk_run_std()
+            .current_dir(project.path())
+            .args(["Stuck", selector])
+            .stdout(std::process::Stdio::piped())
+            .spawn()
+            .expect("start");
+        (selector, status, printed, run)
+    });
+    for (selector, status, printed, mut run) in runs {
+        let mut output = Vec::new();
+        let mut stdout = run.stdout.take().expect("stdout");
+        stdout.read_to_end(&mut output).expect("read");
+        let ended = run.wait().expect("wait");
+        let first = output.iter().position(|b| *b == b'\n').expect("a line");
+        let child = String::from_utf8_lossy(&output[..first]).into_owned();
+        let killed = std::process::Command::new("kill").arg(&child).status();
+        assert!(
+            killed.is_ok_and(|status| status.success()),
+            "{selector} ended only after its child did"
+        );
+        assert_eq!(ended.code(), Some(status), "{selector}");
+        assert_eq!(output.len() - first - 1, printed, "{selector}");
+    }
 }

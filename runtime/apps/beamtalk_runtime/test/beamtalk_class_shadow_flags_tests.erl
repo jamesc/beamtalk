@@ -155,9 +155,12 @@ shadow_flag_test_() ->
                 }),
                 ok = beamtalk_test_class_row:set_runtime_class_methods(Name, [foo]),
                 ?assertNot(direct(Tag, Name, foo)),
-                %% A full-row overwrite resets the gate, so it must reset the flag.
+                %% A full-row overwrite drops the fun, so it must reset the flag.
                 ok = beamtalk_test_class_row:insert(Name, undefined, [], 'Object', false),
                 ?assert(direct(Tag, Name, foo)),
+                ok = beamtalk_class_metadata:put_class_method_fun(Name, foo, #{
+                    block => fun(_, CV) -> CV end, arity => 2
+                }),
                 ok = beamtalk_test_class_row:set_runtime_class_methods(Name, [foo]),
                 ?assertNot(direct(Tag, Name, foo)),
                 ok = beamtalk_test_class_row:delete(Name),
@@ -184,37 +187,31 @@ shadow_flag_test_() ->
 
 -define(STATIC_META, #{process_bound_class_selectors => [new, spawn]}).
 
-%% A watched class process (`start/2`, so the class monitor sees its 'DOWN').
-%% A compiled class's module is loaded before its class process exists (it
+%% A watched class (the registrar has the class monitor watch its process).
+%% A compiled class's module is loaded before its class exists (it
 %% registers from `on_load`); load the helper the same way, since
 %% `function_exported/3` is false for a module not loaded yet.
 start_static_class(Name, Superclass) ->
     {module, ?HELPER} = code:ensure_loaded(?HELPER),
-    {ok, Pid} = beamtalk_object_class:start(Name, #{
+    beamtalk_test_class:start(Name, #{
         superclass => Superclass,
         module => ?HELPER,
         class_methods => ?STATIC_METHODS,
         meta => ?STATIC_META
-    }),
-    Pid.
+    }).
 
-stop_static_class(Pid) ->
-    try
-        gen_server:stop(Pid, normal, 5000)
-    catch
-        _:_ -> ok
-    end,
-    ok.
+stop_static_class(Name) ->
+    beamtalk_test_class:stop(Name).
 
 %% A class whose class methods (`testSelf`) live in `Module`.
 start_class_on(Name, Superclass, Module) ->
-    {ok, Pid} = beamtalk_object_class:start(Name, #{
+    Class = beamtalk_test_class:start(Name, #{
         superclass => Superclass,
         module => Module,
         class_methods => #{testSelf => #{arity => 0}},
         meta => ?STATIC_META
     }),
-    Pid.
+    Class.
 
 %% A class module defining `class_testSelf/1` whose metadata maps selectors to
 %% caller-safe signal primitives as `CallerSafe` does (BT-4270).
@@ -230,13 +227,13 @@ load_raise_module(Module, CallerSafe) ->
 
 %% A class on `Module` whose registration publishes `CallerSafe` (BT-4493).
 start_raise_class(Name, Module, CallerSafe) ->
-    {ok, Pid} = beamtalk_object_class:start(Name, #{
+    Class = beamtalk_test_class:start(Name, #{
         superclass => none,
         module => Module,
         class_methods => #{testSelf => #{arity => 0}},
         meta => maps:put(caller_safe_class_primitives, CallerSafe, ?STATIC_META)
     }),
-    Pid.
+    Class.
 
 %% A class module defining `class_testSelf/1` whose metadata maps selectors to
 %% their integer-literal bodies as `Constants` does (BT-4363).
@@ -255,13 +252,13 @@ constant_meta(Constants) -> maps:put(constant_class_methods, Constants, ?STATIC_
 
 %% A class on `Module` whose registration publishes `Constants` (BT-4363).
 start_constant_class(Name, Module, Constants) ->
-    {ok, Pid} = beamtalk_object_class:start(Name, #{
+    Class = beamtalk_test_class:start(Name, #{
         superclass => none,
         module => Module,
         class_methods => #{testSelf => #{arity => 0}},
         meta => constant_meta(Constants)
     }),
-    Pid.
+    Class.
 
 %% Reload `Name` on `Module` with `Constants`, as a recompile's `-on_load`
 %% registration does (BT-4363).
@@ -314,7 +311,7 @@ constant_value_cases({Kind, V1, V2}) ->
                 Name = Cls("Const"),
                 T = Tag(Name),
                 load_constant_module(M, #{testSelf => V1}),
-                Pid = start_constant_class(Name, M, #{testSelf => V1}),
+                Class = start_constant_class(Name, M, #{testSelf => V1}),
                 try
                     Key = {constant_value, V1, M, class_testSelf, T},
                     ?assertMatch(
@@ -337,7 +334,7 @@ constant_value_cases({Kind, V1, V2}) ->
                     ?assertNot(key_value({constant_value, V2, M, class_testSelf, T})),
                     ?assertNot(target(Name, {constant_value, V2, M, class_testSelf, T}, testSelf))
                 after
-                    stop_static_class(Pid)
+                    stop_static_class(Class)
                 end
             end
         },
@@ -356,7 +353,7 @@ constant_value_cases({Kind, V1, V2}) ->
                 Name = Cls("ConstWindow"),
                 T = Tag(Name),
                 load_constant_module(M, #{testSelf => V1}),
-                Pid = start_constant_class(Name, M, #{testSelf => V1}),
+                Class = start_constant_class(Name, M, #{testSelf => V1}),
                 try
                     Old = {constant_value, V1, M, class_testSelf, T},
                     ?assertMatch({?BT_CLASS_OBJECT_TAG, _}, target(Name, Old, testSelf)),
@@ -372,7 +369,7 @@ constant_value_cases({Kind, V1, V2}) ->
                     ?assertNot(target(Name, Old, testSelf)),
                     ?assertNot(key_value(Old))
                 after
-                    stop_static_class(Pid)
+                    stop_static_class(Class)
                 end
             end
         },
@@ -383,23 +380,25 @@ constant_value_cases({Kind, V1, V2}) ->
                 Name = Cls("ConstShadow"),
                 T = Tag(Name),
                 load_constant_module(M, #{testSelf => V1}),
-                Pid = start_constant_class(Name, M, #{testSelf => V1}),
+                Class = start_constant_class(Name, M, #{testSelf => V1}),
                 Key = {constant_value, V1, M, class_testSelf, T},
                 try
                     ?assertMatch({?BT_CLASS_OBJECT_TAG, _}, target(Name, Key, testSelf)),
                     %% a runtime fun (ADR 0084).
                     ok = beamtalk_test_class_row:install_class_fun(
-                        Pid, testSelf, fun(_ClassSelf) -> from_runtime_fun end
+                        Class, testSelf, fun(_ClassSelf) -> from_runtime_fun end
                     ),
                     ?assertNot(key_value(Key)),
                     ?assertNot(target(Name, Key, testSelf)),
                     ?assertEqual(
-                        from_runtime_fun, beamtalk_class_dispatch:class_send(Pid, testSelf, [])
+                        from_runtime_fun, beamtalk_class_dispatch:class_send(Class, testSelf, [])
                     ),
-                    ?assertEqual(removed, beamtalk_object_class:remove_class_method(Pid, testSelf)),
+                    ?assertEqual(
+                        removed, beamtalk_object_class:remove_class_method(Class, testSelf)
+                    ),
                     ?assertMatch({?BT_CLASS_OBJECT_TAG, _}, target(Name, Key, testSelf))
                 after
-                    stop_static_class(Pid)
+                    stop_static_class(Class)
                 end
             end
         }
@@ -412,7 +411,7 @@ constant_value_is_exact() ->
     Name = 'Bt4504ConstExact',
     Tag = 'Bt4504ConstExact class',
     load_constant_module(Mod, #{testSelf => 1}),
-    Pid = start_constant_class(Name, Mod, #{testSelf => 1}),
+    Class = start_constant_class(Name, Mod, #{testSelf => 1}),
     try
         ?assertNot(target(Name, {constant_value, 1.0, Mod, class_testSelf, Tag}, testSelf)),
         ?assertMatch(
@@ -420,7 +419,7 @@ constant_value_is_exact() ->
             target(Name, {constant_value, 1, Mod, class_testSelf, Tag}, testSelf)
         )
     after
-        stop_static_class(Pid)
+        stop_static_class(Class)
     end.
 
 %% BT-4504: a registration publishes a module's `constant_class_methods`
@@ -439,30 +438,30 @@ constant_row_keeps_only_constant_values() ->
     Bad = #{list => [1, 2], tuple => {other, <<"x">>}, bin => <<"raw">>},
     Constants = maps:merge(Good, Bad),
     load_constant_module(Mod, Constants),
-    Pid = start_constant_class(Name, Mod, Constants),
+    Class = start_constant_class(Name, Mod, Constants),
     try
         ?assertEqual(Good, beamtalk_class_metadata:lookup_constant_class_methods(Name))
     after
-        stop_static_class(Pid)
+        stop_static_class(Class)
     end.
 
 %% A subclass that defines no class methods of its own: every class-side send
 %% to it resolves to `Superclass`'s (BT-4270).
 start_inheriting_class(Name, Superclass) ->
-    {ok, Pid} = beamtalk_object_class:start(Name, #{
+    Class = beamtalk_test_class:start(Name, #{
         superclass => Superclass,
         module => ?HELPER,
         class_methods => #{},
         meta => ?STATIC_META
     }),
-    Pid.
+    Class.
 
 with_static_class(Name, Fun) ->
-    Pid = start_static_class(Name, none),
+    Class = start_static_class(Name, none),
     try
-        Fun(Pid)
+        Fun(Class)
     after
-        stop_static_class(Pid)
+        stop_static_class(Class)
     end.
 
 static_key(Name, Fun) -> {?HELPER, Fun, beamtalk_class_registry:class_object_tag(Name)}.
@@ -554,14 +553,14 @@ static_sender(Key, Name, Selector, Parent, Errors) ->
 static_call_target_test_() ->
     {setup, fun setup_runtime/0, fun teardown_runtime/1, [
         {"installs the class reference the callee receives as ClassSelf", fun() ->
-            with_static_class('Bt4316Install', fun(Pid) ->
+            with_static_class('Bt4316Install', fun(Class) ->
                 Ref = warm('Bt4316Install'),
                 %% Exactly the dynamic path's ClassSelf.
-                ?assertEqual(Ref, beamtalk_class_dispatch:class_send(Pid, testClassSelf, []))
+                ?assertEqual(Ref, beamtalk_class_dispatch:class_send(Class, testClassSelf, []))
             end)
         end},
         {"declines when the call site's module or function is not the owner's", fun() ->
-            with_static_class('Bt4316Mismatch', fun(_Pid) ->
+            with_static_class('Bt4316Mismatch', fun(_Class) ->
                 OtherModule = {bt4316_other_module, class_testSelf, 'Bt4316Mismatch class'},
                 OtherFun = static_key('Bt4316Mismatch', class_testClassSelf),
                 ?assertNot(target('Bt4316Mismatch', OtherModule, testSelf)),
@@ -572,20 +571,20 @@ static_call_target_test_() ->
             end)
         end},
         {"declines when the function is not exported", fun() ->
-            with_static_class('Bt4316NotExported', fun(_Pid) ->
+            with_static_class('Bt4316NotExported', fun(_Class) ->
                 Key = static_key('Bt4316NotExported', class_testNotExported),
                 ?assertNot(target('Bt4316NotExported', Key, testNotExported)),
                 ?assertNot(key_value(Key))
             end)
         end},
-        {"declines when the class process is gone", fun() ->
-            Pid = start_static_class('Bt4316Dead', none),
-            stop_static_class(Pid),
+        {"declines when the class is gone", fun() ->
+            Class = start_static_class('Bt4316Dead', none),
+            stop_static_class(Class),
             ?assertNot(target('Bt4316Dead', static_key('Bt4316Dead', class_testSelf), testSelf)),
             ?assert(key_gone('Bt4316Dead'))
         end},
         {"declines when shadowed; class-variable defaults are no input (ADR 0153)", fun() ->
-            with_static_class('Bt4316Shadowed', fun(_Pid) ->
+            with_static_class('Bt4316Shadowed', fun(_Class) ->
                 ok = beamtalk_class_shadow_flags:set(runtime_fun, 'Bt4316Shadowed'),
                 try
                     ?assertNot(
@@ -598,20 +597,20 @@ static_call_target_test_() ->
                     beamtalk_class_shadow_flags:clear(runtime_fun, 'Bt4316Shadowed')
                 end
             end),
-            Pid = start_static_class('Bt4316Stateful', none),
+            Class = start_static_class('Bt4316Stateful', none),
             try
                 ?assertMatch(
                     {?BT_CLASS_OBJECT_TAG, _},
                     target('Bt4316Stateful', static_key('Bt4316Stateful', class_testSelf), testSelf)
                 )
             after
-                stop_static_class(Pid)
+                stop_static_class(Class)
             end
         end},
         {"every path that erases the class's derived flag erases its static call keys", fun() ->
             Name = 'Bt4316Erase',
             Tag = 'Bt4316Erase class',
-            with_static_class(Name, fun(_Pid) ->
+            with_static_class(Name, fun(_Class) ->
                 Writes = [
                     fun() -> beamtalk_class_shadow_flags:set(runtime_fun, Name) end,
                     fun() -> beamtalk_class_shadow_flags:invalidate(Name) end
@@ -645,7 +644,7 @@ static_call_target_test_() ->
                 %% map of call-site key => class reference.
                 Name = 'Bt4442TwoTargets',
                 Tag = 'Bt4442TwoTargets class',
-                with_static_class(Name, fun(_Pid) ->
+                with_static_class(Name, fun(_Class) ->
                     Self = static_key(Name, class_testSelf),
                     ClassSelf = static_key(Name, class_testClassSelf),
                     Ref = {?BT_CLASS_OBJECT_TAG, Name},
@@ -681,7 +680,7 @@ static_call_target_test_() ->
             %% target. Both installers block behind the held lock, then race.
             Name = 'Bt4442RaceTargets',
             Tag = 'Bt4442RaceTargets class',
-            with_static_class(Name, fun(_Pid) ->
+            with_static_class(Name, fun(_Class) ->
                 Self = static_key(Name, class_testSelf),
                 ClassSelf = static_key(Name, class_testClassSelf),
                 Ref = {?BT_CLASS_OBJECT_TAG, Name},
@@ -758,29 +757,31 @@ static_call_target_test_() ->
             %% the compiled function is the body again, the gate closes once
             %% no funs remain, and a warmed key re-installs on the next miss.
             Name = 'Bt4438Own',
-            with_static_class(Name, fun(Pid) ->
+            with_static_class(Name, fun(Class) ->
                 Key = static_key(Name, class_testClassSelf),
                 Ref = target(Name, Key, testClassSelf),
                 ?assertMatch({?BT_CLASS_OBJECT_TAG, _}, Ref),
                 ok = beamtalk_test_class_row:install_class_fun(
-                    Pid, testClassSelf, fun(_ClassSelf) -> from_runtime_fun end
+                    Class, testClassSelf, fun(_ClassSelf) -> from_runtime_fun end
                 ),
                 ok = beamtalk_test_class_row:install_class_fun(
-                    Pid, testClassSelf, fun(_ClassSelf) -> from_second_fun end
+                    Class, testClassSelf, fun(_ClassSelf) -> from_second_fun end
                 ),
                 ?assertEqual(
-                    from_second_fun, beamtalk_class_dispatch:class_send(Pid, testClassSelf, [])
+                    from_second_fun, beamtalk_class_dispatch:class_send(Class, testClassSelf, [])
                 ),
                 ?assertEqual(
-                    removed, beamtalk_object_class:remove_class_method(Pid, testClassSelf)
+                    removed, beamtalk_object_class:remove_class_method(Class, testClassSelf)
                 ),
-                ?assertEqual(absent, beamtalk_object_class:remove_class_method(Pid, testClassSelf)),
+                ?assertEqual(
+                    absent, beamtalk_object_class:remove_class_method(Class, testClassSelf)
+                ),
                 ?assertNot(beamtalk_class_metadata:has_runtime_class_methods(Name)),
                 ?assertNot(beamtalk_class_shadow_flags:is_set(runtime_fun, Name)),
                 ?assert(
-                    lists:member(testClassSelf, beamtalk_object_class:local_class_methods(Pid))
+                    lists:member(testClassSelf, beamtalk_object_class:local_class_methods(Class))
                 ),
-                ?assertEqual(Ref, beamtalk_class_dispatch:class_send(Pid, testClassSelf, [])),
+                ?assertEqual(Ref, beamtalk_class_dispatch:class_send(Class, testClassSelf, [])),
                 ?assertEqual(Ref, target(Name, Key, testClassSelf)),
                 ?assertEqual(Ref, key_value(Key))
             end)
@@ -792,7 +793,7 @@ static_call_target_test_() ->
             %% BT-6239: `extraSelector` is a builder fun on the root (the one way
             %% a class gains a fun of its own now), so it outlives the removal of
             %% the shadowing fun below and keeps the gate open.
-            {ok, Root} = beamtalk_object_class:start('Bt4438FunRoot', #{
+            RootName = beamtalk_test_class:start('Bt4438FunRoot', #{
                 superclass => none,
                 module => ?HELPER,
                 class_methods => maps:put(
@@ -807,13 +808,13 @@ static_call_target_test_() ->
                 Key = static_key('Bt4438FunLeaf', class_testClassSelf),
                 Ref = target('Bt4438FunLeaf', Key, testClassSelf),
                 ok = beamtalk_test_class_row:install_class_fun(
-                    Root, testClassSelf, fun(_ClassSelf) -> from_runtime_fun end
+                    RootName, testClassSelf, fun(_ClassSelf) -> from_runtime_fun end
                 ),
                 ?assertEqual(
                     from_runtime_fun, beamtalk_class_dispatch:class_send(Leaf, testClassSelf, [])
                 ),
                 ?assertEqual(
-                    removed, beamtalk_object_class:remove_class_method(Root, testClassSelf)
+                    removed, beamtalk_object_class:remove_class_method(RootName, testClassSelf)
                 ),
                 %% Another fun remains, so the gate stays open.
                 ?assert(beamtalk_class_metadata:has_runtime_class_methods('Bt4438FunRoot')),
@@ -822,15 +823,15 @@ static_call_target_test_() ->
                 ?assertEqual(Ref, key_value(Key)),
                 %% A selector the class never had compiled is gone outright.
                 ?assertEqual(
-                    removed, beamtalk_object_class:remove_class_method(Root, extraSelector)
+                    removed, beamtalk_object_class:remove_class_method(RootName, extraSelector)
                 ),
                 ?assertNot(
-                    lists:member(extraSelector, beamtalk_object_class:local_class_methods(Root))
+                    lists:member(extraSelector, beamtalk_object_class:local_class_methods(RootName))
                 ),
                 ?assertNot(beamtalk_class_metadata:has_runtime_class_methods('Bt4438FunRoot'))
             after
                 stop_static_class(Leaf),
-                stop_static_class(Root)
+                stop_static_class(RootName)
             end
         end},
         {"removing a builder fun drops the selector and closes the gate", fun() ->
@@ -839,7 +840,7 @@ static_call_target_test_() ->
             %% went with `put_class_method` and the stash behind it.)
             {module, ?HELPER} = code:ensure_loaded(?HELPER),
             Name = 'Bt4438Builder',
-            {ok, Pid} = beamtalk_object_class:start(Name, #{
+            Class = beamtalk_test_class:start(Name, #{
                 superclass => none,
                 module => ?HELPER,
                 class_methods => maps:put(
@@ -851,18 +852,18 @@ static_call_target_test_() ->
             }),
             try
                 ?assertEqual(
-                    from_builder, beamtalk_class_dispatch:class_send(Pid, builderAnswer, [])
+                    from_builder, beamtalk_class_dispatch:class_send(Class, builderAnswer, [])
                 ),
                 ?assert(beamtalk_class_metadata:has_runtime_class_methods(Name)),
                 ?assertEqual(
-                    removed, beamtalk_object_class:remove_class_method(Pid, builderAnswer)
+                    removed, beamtalk_object_class:remove_class_method(Class, builderAnswer)
                 ),
                 ?assertNot(
-                    lists:member(builderAnswer, beamtalk_object_class:local_class_methods(Pid))
+                    lists:member(builderAnswer, beamtalk_object_class:local_class_methods(Class))
                 ),
                 ?assertNot(beamtalk_class_metadata:has_runtime_class_methods(Name))
             after
-                stop_static_class(Pid)
+                stop_static_class(Class)
             end
         end},
         {"a caller-safe raise key needs the defining module to list the selector", fun() ->
@@ -871,7 +872,7 @@ static_call_target_test_() ->
             %% primitive, which the defining module's metadata lists.
             Mod = bt4270_raise_root_module,
             load_raise_module(Mod, #{testSelf => classSignal}),
-            Root = start_raise_class('Bt4270RaiseRoot', Mod, #{testSelf => classSignal}),
+            RootName = start_raise_class('Bt4270RaiseRoot', Mod, #{testSelf => classSignal}),
             Leaf = start_inheriting_class('Bt4270RaiseLeaf', 'Bt4270RaiseRoot'),
             try
                 Key =
@@ -898,7 +899,7 @@ static_call_target_test_() ->
                 ?assertNot(key_value(Key))
             after
                 stop_static_class(Leaf),
-                stop_static_class(Root)
+                stop_static_class(RootName)
             end
         end},
         {"a caller-safe raise key is certified by the published row, not the current code", fun() ->
@@ -908,7 +909,7 @@ static_call_target_test_() ->
                 %% otherwise, so the key declines.
                 Mod = bt4493_raise_window_module,
                 load_raise_module(Mod, #{testSelf => classSignal}),
-                Root = start_raise_class('Bt4493RaiseRoot', Mod, #{testSelf => classSignal}),
+                RootName = start_raise_class('Bt4493RaiseRoot', Mod, #{testSelf => classSignal}),
                 Leaf = start_inheriting_class('Bt4493RaiseLeaf', 'Bt4493RaiseRoot'),
                 try
                     Key =
@@ -927,11 +928,11 @@ static_call_target_test_() ->
                     ?assertNot(key_value(Key))
                 after
                     stop_static_class(Leaf),
-                    stop_static_class(Root)
+                    stop_static_class(RootName)
                 end
             end},
         {"a caller-safe raise key declines a module with no such metadata", fun() ->
-            with_static_class('Bt4270NoMeta', fun(_Pid) ->
+            with_static_class('Bt4270NoMeta', fun(_Class) ->
                 Key =
                     {caller_safe_raise, classSignal, ?HELPER, class_testSelf, 'Bt4270NoMeta class'},
                 ?assertNot(target('Bt4270NoMeta', Key, testSelf)),
@@ -945,17 +946,17 @@ static_call_target_test_() ->
             %% registered without publishing it (an older registration).
             Mod = bt4363_constant_unpublished_module,
             load_constant_module(Mod, #{testSelf => 1}),
-            Pid = start_class_on('Bt4363NoMeta', none, Mod),
+            Class = start_class_on('Bt4363NoMeta', none, Mod),
             try
                 Key = {constant_value, 1, Mod, class_testSelf, 'Bt4363NoMeta class'},
                 ?assertNot(target('Bt4363NoMeta', Key, testSelf)),
                 ?assertNot(key_value(Key))
             after
-                stop_static_class(Pid)
+                stop_static_class(Class)
             end
         end},
         {"an ancestor's write erases a descendant's static call keys", fun() ->
-            Root = start_static_class('Bt4316Root', none),
+            RootName = start_static_class('Bt4316Root', none),
             Leaf = start_static_class('Bt4316Leaf', 'Bt4316Root'),
             try
                 _ = warm('Bt4316Leaf'),
@@ -963,51 +964,29 @@ static_call_target_test_() ->
                 ?assert(key_gone('Bt4316Leaf'))
             after
                 stop_static_class(Leaf),
-                stop_static_class(Root)
+                stop_static_class(RootName)
             end
         end},
-        {"the class monitor's 'DOWN' erases the class's static call keys", fun() ->
-            Pid = start_static_class('Bt4316Down', none),
+        {"a removal erases the class's static call keys", fun() ->
+            Class = start_static_class('Bt4316Down', none),
             _ = warm('Bt4316Down'),
-            stop_static_class(Pid),
-            beamtalk_test_wait:until(fun() -> key_gone('Bt4316Down') end, 500)
+            stop_static_class(Class),
+            ?assert(key_gone('Bt4316Down'))
         end},
-        {"a (re)starting class monitor erases every class's static call keys", fun() ->
-            %% A class killed while no monitor ran sent no 'DOWN', so only the
-            %% fresh monitor's init/1 can erase its dead-pid keys.
-            with_static_class('Bt4316MonitorInit', fun(_Pid) ->
-                _ = warm('Bt4316MonitorInit'),
-                {ok, _State} = beamtalk_class_monitor:init([]),
-                ?assert(key_gone('Bt4316MonitorInit')),
-                %% The next send re-installs from the live class.
-                _ = warm('Bt4316MonitorInit')
+        {"a starting registrar erases every class's static call keys", fun() ->
+            %% One killed between a class's row and its keys left them behind.
+            with_static_class('Bt4316RegistrarInit', fun(_Class) ->
+                _ = warm('Bt4316RegistrarInit'),
+                {ok, _State} = beamtalk_class_registrar:init([]),
+                ?assert(key_gone('Bt4316RegistrarInit')),
+                %% The next send re-installs from the class.
+                _ = warm('Bt4316RegistrarInit')
             end)
-        end},
-        {"restart_class/1 erases a dead class's keys even when no 'DOWN' was seen", fun() ->
-            %% A missed 'DOWN' (no monitor watching when the class died) must
-            %% not let a restart keep serving the dead pid as ClassSelf: the
-            %% restart recreates the row via insert/5, which invalidates.
-            Name = 'Bt4316Restart',
-            Pid = start_static_class(Name, none),
-            OldRef = warm(Name),
-            ok = beamtalk_class_monitor:unwatch(Name),
-            MRef = erlang:monitor(process, Pid),
-            exit(Pid, kill),
-            ?awaitMessage({'DOWN', MRef, process, Pid, _}),
-            ?assertEqual(OldRef, key_value(static_key(Name, class_testSelf))),
-            {ok, NewPid} = beamtalk_class_registry:restart_class(Name),
-            %% (Rebuilt from the helper module's meta, the restarted class has
-            %% no class-method table, so this test checks only the erase.)
-            try
-                ?assert(key_gone(Name))
-            after
-                stop_static_class(NewPid)
-            end
         end},
         {"an install racing a shadow raise never survives it", fun() ->
             Name = 'Bt4316Race',
             Tag = 'Bt4316Race class',
-            with_static_class(Name, fun(_Pid) ->
+            with_static_class(Name, fun(_Class) ->
                 try
                     race_install_against(Name, Tag, fun() ->
                         beamtalk_class_shadow_flags:set(runtime_fun, Name)
@@ -1021,12 +1000,12 @@ static_call_target_test_() ->
             %% `renameTo:` keeps the module and the process: before the key
             %% carried the tag, the old name's call site hit the new name's
             %% key and ran with its class reference.
-            Pid = start_static_class('Bt4316Before', none),
+            _ = start_static_class('Bt4316Before', none),
             OldKey = static_key('Bt4316Before', class_testSelf),
             NewKey = static_key('Bt4316After', class_testSelf),
             try
                 _ = warm('Bt4316Before'),
-                {ok, Pid} = beamtalk_object_class:rename('Bt4316Before', 'Bt4316After'),
+                {ok, _} = beamtalk_object_class:rename('Bt4316Before', 'Bt4316After'),
                 ?assertNot(key_value(OldKey)),
                 NewRef = warm('Bt4316After'),
                 ?assertEqual('Bt4316After', beamtalk_class_object:name(NewRef)),
@@ -1035,7 +1014,8 @@ static_call_target_test_() ->
                 ?assertNot(key_value(OldKey)),
                 ?assertEqual(NewRef, key_value(NewKey))
             after
-                stop_static_class(Pid)
+                stop_static_class('Bt4316Before'),
+                stop_static_class('Bt4316After')
             end
         end},
         {"a call site naming a removed class never hits a key a reuse of its module installed",
@@ -1090,7 +1070,7 @@ static_call_target_test_() ->
                     )
                 ),
                 ok = load_module_binary(Module, V1),
-                {ok, Pid} = beamtalk_object_class:start(Name, #{
+                Class = beamtalk_test_class:start(Name, #{
                     superclass => none,
                     module => Module,
                     class_methods => #{kept => #{arity => 0}, dropped => #{arity => 0}},
@@ -1122,7 +1102,7 @@ static_call_target_test_() ->
                     ?assertEqual(kept_v2, static_send(Kept, Name, kept))
                 after
                     _ = persistent_term:erase(Probe),
-                    stop_static_class(Pid),
+                    stop_static_class(Class),
                     beamtalk_test_module:unload(Module)
                 end
             end}

@@ -239,7 +239,8 @@ Spawn an actor under a registered name (arity 2).
 Equivalent to `start_link({local, Name}, Module, [])`. Returns
 `{ok, Pid}` on success or `{error, #beamtalk_error{}}` on
 name-related failures. Other errors (crash in init, etc.) pass
-through from `gen_server:start_link/4` as `{error, Reason}`.
+through from `gen_server:start_link/4` as `{error, Reason}`, a
+`#beamtalk_error{}` among them as `{error, {start_failed, Error}}`.
 """.
 -spec 'spawnAs'(term(), term()) -> {ok, pid()} | {error, term()}.
 'spawnAs'(Name, Module) ->
@@ -332,6 +333,10 @@ spawn_named_scoped(Scope, Name, Module, Args) ->
 must not stay linked to the named actor passes `unlinked` (or
 caller_link_mode/0) instead of unlinking after the spawn returned — see
 start_link_and_await/3.
+
+`{error, #beamtalk_error{}}` is this function's refusal, or the actor's of the caller's
+options. An error the actor's start failed with is `{error, {start_failed, Error}}`
+(`beamtalk_error:tag_start_failure/1`).
 """.
 -spec spawn_named_scoped(local | global, beamtalk_actor:link_mode(), atom(), module(), term()) ->
     {ok, pid()} | {error, term()}.
@@ -367,8 +372,8 @@ spawn_named_scoped(Scope, Link, Name, Module, Args) ->
                             ),
                             #{name => Name}
                         )};
-                {error, Reason} ->
-                    {error, Reason}
+                {error, _} = Failed ->
+                    beamtalk_error:tag_start_failure(Failed)
             catch
                 %% gen_server:start_link can raise badarg from the local
                 %% registry (e.g., name already taken at the moment of
@@ -484,7 +489,7 @@ native_class_candidates({Backing, init, 1}) when is_atom(Backing) ->
     lists:usort([
         C
      || C <- beamtalk_class_metadata:classes_backing_module(Backing),
-        beamtalk_class_registry:whereis_class(C) =/= undefined
+        beamtalk_class_registry:class_exists(C)
     ]);
 native_class_candidates(_) ->
     [].

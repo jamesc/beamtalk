@@ -76,9 +76,13 @@ pub struct LocalThreadingConstruct<'a> {
     pub family: LocalThreadingFamily,
     /// The construct's block literals, receiver first.
     pub blocks: Vec<&'a Block>,
-    /// Whether codegen inlines the construct's blocks. False only for an
+    /// Whether codegen inlines the construct's blocks. False for an
     /// `on:do:`/`ensure:` whose protected body or handler is not a block
-    /// literal (`b ensure: [w := 9]`, `[w := 9] ensure: c`): codegen compiles
+    /// literal (`b ensure: [w := 9]`, `[w := 9] ensure: c`), and for a
+    /// two-armed conditional or `do:separatedBy:` with one block that is not
+    /// (BT-7062: `ast::normalize` writes a block value there as a literal, so
+    /// only a send it leaves alone is one, to `super` or first in a cascade, or with
+    /// a writing block of another arity): codegen compiles
     /// such a send's literal block as a closure (BT-4430), so the block still
     /// runs during the send ([`Self::runs_in_place`]) but its outer-local
     /// writes are not threaded back ([`Self::is_threaded_today`]).
@@ -92,7 +96,7 @@ impl LocalThreadingConstruct<'_> {
     /// The one predicate the nested-construct walks ([`threaded_today_block_writes`])
     /// and the Phase 0 check filter on.
     ///
-    /// BT-4430: and not an `on:do:`/`ensure:` that codegen does not inline
+    /// BT-4430, BT-7062: and not a send whose blocks codegen does not inline
     /// ([`Self::inlined`]): its literal block is a closure, which can write no
     /// outer local, so the Phase 0 check reports such a write (ADR 0133).
     #[must_use]
@@ -198,7 +202,7 @@ pub fn local_threading_construct(expr: &Expression) -> Option<LocalThreadingCons
         })
     };
     let mut blocks: Vec<&Block> = Vec::new();
-    let mut inlined = true;
+    let mut inlined = !block_pair_not_inlined(selector, arguments);
     let family = match selector {
         MessageSelector::Keyword(_) => {
             if is_exception_selector(&sel) {
@@ -264,6 +268,22 @@ pub fn local_threading_construct(expr: &Expression) -> Option<LocalThreadingCons
             inlined,
         })
     }
+}
+
+/// BT-7062: whether a send of `selector` with `arguments` has two blocks that
+/// codegen inlines together or not at all
+/// ([`blocks_inline_as_a_pair`](crate::ast::normalize::blocks_inline_as_a_pair))
+/// and one of them is no block literal, or takes another number of arguments
+/// next to a write ([`writes_next_to_another_arity`](crate::ast::normalize::writes_next_to_another_arity)),
+/// so both are closures. The
+/// rule behind [`LocalThreadingConstruct::inlined`] and the ADR 0133 escape
+/// check for these sends, as [`exception_send_inlined`] is for
+/// `on:do:`/`ensure:`.
+#[must_use]
+pub fn block_pair_not_inlined(selector: &MessageSelector, arguments: &[Expression]) -> bool {
+    crate::ast::normalize::blocks_inline_as_a_pair(selector)
+        && (!arguments.iter().all(|a| matches!(a, Expression::Block(_)))
+            || crate::ast::normalize::writes_next_to_another_arity(selector, arguments))
 }
 
 /// BT-4430: whether codegen inlines the `on:do:`/`ensure:` send of `selector`
@@ -569,6 +589,52 @@ pub fn producer_packed_blocks(expr: &Expression) -> Vec<&Block> {
         packed.push(handler);
     }
     packed
+}
+
+/// The block literals of the send `expr` whose outer-local writes codegen
+/// threads back to the caller, in source order. Empty for any other expression,
+/// and for a construct whose shape is not threaded (a loop whose body is
+/// not a literal, a lookup that is not
+/// [`dictionary_inline`](crate::state_threading_selectors::LookupShape::dictionary_inline)).
+///
+/// The one rule for "is a write in this block lost?" (BT-7057): codegen's
+/// `lowered_construct_blocks` packs these blocks, and `beamtalk-lint`'s
+/// `dead_assignment` warns only about the others. A selector alone cannot
+/// answer it, since the shape of the whole send decides.
+#[must_use]
+pub fn threaded_construct_blocks(expr: &Expression) -> Vec<&Block> {
+    let Some(construct) = local_threading_construct(expr) else {
+        return Vec::new();
+    };
+    match construct.family {
+        LocalThreadingFamily::Conditional
+        | LocalThreadingFamily::Exception
+        | LocalThreadingFamily::TryDo
+        | LocalThreadingFamily::BlockValue => construct.blocks,
+        LocalThreadingFamily::Lookup => lookup_arm_blocks(expr).unwrap_or_default(),
+        // The body is packed whether or not `whileTrue:`'s condition is a
+        // literal block (`aBlock whileTrue: [...]`).
+        LocalThreadingFamily::Loop | LocalThreadingFamily::Fold
+            if producer_body_block(expr).is_some() =>
+        {
+            producer_packed_blocks(expr)
+        }
+        LocalThreadingFamily::Loop | LocalThreadingFamily::Fold => {
+            let Expression::MessageSend { arguments, .. } = expr.unwrap_parens() else {
+                return Vec::new();
+            };
+            if crate::construct_descriptors::is_while_loop_selector(&construct.selector) {
+                return Vec::new();
+            }
+            crate::state_threading_selectors::state_threaded_block_arg_indices(&construct.selector)
+                .iter()
+                .filter_map(|&i| match arguments.get(i) {
+                    Some(Expression::Block(block)) => Some(block),
+                    _ => None,
+                })
+                .collect()
+        }
+    }
 }
 
 /// BT-3855: the handler block of the producer `expr` when the producer runs it

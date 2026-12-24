@@ -33,6 +33,7 @@ immediate `halt_node/1`.
     halt_node/1,
     halt_unless_stopping/1,
     flush_loggers/0,
+    write_error/2,
     stop_requested/0,
     mark_stop_requested/1
 ]).
@@ -84,14 +85,14 @@ arg_to_string(Other) ->
     Other.
 
 -doc """
-Dispatch the entry method and halt with the implicit exit status.
+Dispatch the entry method `Selector` of the class `ClassName` and halt with the implicit exit status.
 
 Never returns: a normal return halts `0`, an uncaught error prints to stderr
 and halts `1`, and `Program exit: N` stops the node gracefully with status `N`.
 """.
--spec dispatch(pid(), atom(), list()) -> no_return().
-dispatch(ClassPid, Selector, Args) ->
-    dispatch(ClassPid, Selector, Args, #{}).
+-spec dispatch(atom(), atom(), list()) -> no_return().
+dispatch(ClassName, Selector, Args) ->
+    dispatch(ClassName, Selector, Args, #{}).
 
 -doc """
 `dispatch/3` with render options (`beamtalk run --raw-mfa`, ADR 0139 decision 4).
@@ -103,10 +104,10 @@ included, each frame as its display name beside its raw `module:function/arity`.
 The option is an argument, chosen by the one client that consumes the output;
 nothing is written to the application environment.
 """.
--spec dispatch(pid(), atom(), list(), map()) -> no_return().
-dispatch(ClassPid, Selector, Args, Opts) ->
+-spec dispatch(atom(), atom(), list(), map()) -> no_return().
+dispatch(ClassName, Selector, Args, Opts) ->
     ok = beamtalk_null_stdin:end_input_if_null(),
-    try beamtalk_class_dispatch:class_send(ClassPid, Selector, entry_args(Args)) of
+    try beamtalk_class_dispatch:class_send(ClassName, Selector, entry_args(Args)) of
         _Result -> halt_unless_stopping(0)
     catch
         throw:{beamtalk_script_exit, Code} ->
@@ -118,27 +119,19 @@ dispatch(ClassPid, Selector, Args, Opts) ->
             %% `#beamtalk_error{}` buried in the stacktrace — so no special-casing
             %% here.
             %%
-            %% The write itself is guarded: if `standard_error`'s io server has
-            %% exited (a detached node), `io:put_chars` raises an exit-class
-            %% exception; swallow it with `catch` so the contract's `halt(1)`
-            %% always runs rather than letting the node crash out of dispatch/3.
+            %% A closed `standard_error` drops the text, so the contract's
+            %% `halt(1)` always runs.
             %%
             %% If a graceful stop is already requested (an actor's `Program exit:`),
             %% this failure is the shutdown taking the entry's call down, not a
             %% crash: do not report it.
             case stop_requested() of
                 none ->
-                    try
-                        io:put_chars(
-                            standard_error, [beamtalk_error:format_safe(Reason, Stacktrace), $\n]
-                        )
-                    catch
-                        _:_ -> ok
-                    end,
+                    write_error("~ts~n", [beamtalk_error:format_safe(Reason, Stacktrace)]),
                     %% The raw listing is extra output: written on its own, so
                     %% a failure rendering it can never suppress the error.
                     try
-                        io:put_chars(standard_error, raw_trace(Opts, Reason, Stacktrace))
+                        write_error("~ts", [raw_trace(Opts, Reason, Stacktrace)])
                     catch
                         _:_ -> ok
                     end;
@@ -256,19 +249,29 @@ halt_unless_stopping(Code) ->
             after infinity -> ok
             end;
         none ->
-            flush_loggers(),
-            erlang:halt(Code)
+            halt_node(Code)
     end.
 
 -doc """
 Halt the node immediately with `Code` (`System halt:` where the program owns
 the node). No `terminate/2` and no OTP shutdown, but Logger handlers are
-flushed first (ADR 0129 §5); `erlang:halt/1` flushes the `io` layer.
+flushed first (ADR 0129 §5), and `beamtalk_node_halt` waits for queued output.
 """.
 -spec halt_node(0..255) -> no_return().
 halt_node(Code) ->
     flush_loggers(),
-    erlang:halt(Code).
+    beamtalk_node_halt:halt(Code).
+
+-doc """
+Writes formatted text to `standard_error`, for what runs around an entry. A
+closed one (its reader has gone) drops the text, so the exit status that
+follows is always the caller's (BT-6971).
+""".
+-spec write_error(io:format(), [term()]) -> ok.
+write_error(Format, Args) ->
+    %% `io:format/3` is this request, but raises when it fails.
+    _ = io:request(standard_error, {put_chars, unicode, io_lib:format(Format, Args)}),
+    ok.
 
 -doc """
 Best-effort synchronous flush of every Logger handler that can flush: one whose

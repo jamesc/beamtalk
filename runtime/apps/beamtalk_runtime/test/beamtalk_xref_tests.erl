@@ -1656,7 +1656,6 @@ setup_app() ->
     ensure_xref_running(),
     ensure_pg_running(),
     register_stub_classes(),
-    %% Wait for registration to land in pg.
     ok = beamtalk_test_wait:until(fun() -> beamtalk_class_registry:live_class_entries() =/= [] end),
     ok.
 
@@ -1690,15 +1689,15 @@ cleanup_app(_) ->
 %% First loaded class that defines at least one method, or `undefined`.
 first_method_bearing_class() ->
     Entries = beamtalk_class_registry:live_class_entries(),
-    case [N || {N, _Mod, Pid} <- Entries, defines_methods(Pid)] of
+    case [N || {N, _Mod} <- Entries, defines_methods(N)] of
         [] -> undefined;
         [First | _] -> First
     end.
 
-defines_methods(Pid) ->
+defines_methods(Name) ->
     try
-        beamtalk_object_class:methods(Pid) =/= [] orelse
-            beamtalk_object_class:local_class_methods(Pid) =/= []
+        beamtalk_object_class:methods(Name) =/= [] orelse
+            beamtalk_object_class:local_class_methods(Name) =/= []
     catch
         _:_ -> false
     end.
@@ -1718,7 +1717,7 @@ collect_xref_misses(Class) ->
 %%====================================================================
 
 %% A small synthetic class hierarchy, written directly into
-%% `beamtalk_class_metadata` — pure ETS, no live class gen_server needed,
+%% `beamtalk_class_metadata` — pure ETS, no live class needed,
 %% since `hierarchy_related_classes/1` only ever does ETS reads:
 %%
 %%   Bt3218SuperRoot
@@ -1788,11 +1787,9 @@ hierarchy_related_classes_relatedness_test_() ->
 %% conforming ancestor (does not conform), and a class that only conforms via
 %% an *inherited* method from its superclass (mirrors ADR 0115 Phase 3's own
 %% phased-rollout note: "a class conforming via inheritance from Object's
-%% default methods"). Live class gen_server processes (not full stdlib —
-%% `beamtalk_object_class:start_link/2` directly, mirroring
-%% `beamtalk_class_dispatch_tests.erl`'s `start_test_class/2`), since
-%% instance-side conformance (`classCanUnderstandFromName/2`) walks real
-%% class processes, unlike the class-method/extension path.
+%% default methods"). Registered classes (not the full stdlib), since
+%% instance-side conformance (`classCanUnderstandFromName/2`) walks the class
+%% rows, unlike the class-method/extension path.
 bt3218_protocol_fixture_setup() ->
     ok = beamtalk_protocol_registry:init(),
     RootInfo = #{
@@ -1801,21 +1798,21 @@ bt3218_protocol_fixture_setup() ->
         instance_methods => #{'bt3218ProtoMethod' => #{arity => 0}},
         class_methods => #{}
     },
-    {ok, RootPid} = beamtalk_object_class:start_link('Bt3218ProtoRoot', RootInfo),
+    RootClass = beamtalk_test_class:start('Bt3218ProtoRoot', RootInfo),
     ConformsInfo = #{
         superclass => 'Bt3218ProtoRoot',
         module => bt3218_xref_test_nonexistent_module,
         instance_methods => #{},
         class_methods => #{}
     },
-    {ok, ConformsPid} = beamtalk_object_class:start_link('Bt3218ProtoInherits', ConformsInfo),
+    ConformsClass = beamtalk_test_class:start('Bt3218ProtoInherits', ConformsInfo),
     NonConformsInfo = #{
         superclass => none,
         module => bt3218_xref_test_nonexistent_module,
         instance_methods => #{},
         class_methods => #{}
     },
-    {ok, NonConformsPid} = beamtalk_object_class:start_link(
+    NonConformsClass = beamtalk_test_class:start(
         'Bt3218ProtoNonConforming', NonConformsInfo
     ),
     ok = beamtalk_protocol_registry:register_protocol(#{
@@ -1825,15 +1822,10 @@ bt3218_protocol_fixture_setup() ->
         required_class_methods => [],
         type_params => []
     }),
-    [RootPid, ConformsPid, NonConformsPid].
+    [RootClass, ConformsClass, NonConformsClass].
 
-bt3218_protocol_fixture_cleanup(Pids) ->
-    lists:foreach(
-        fun(Pid) ->
-            beamtalk_test_proc:stop(Pid)
-        end,
-        Pids
-    ),
+bt3218_protocol_fixture_cleanup(Classes) ->
+    lists:foreach(fun beamtalk_test_class:stop/1, Classes),
     ok.
 
 %% EUnit: protocol-conformance predicate against a fixture — a conforming

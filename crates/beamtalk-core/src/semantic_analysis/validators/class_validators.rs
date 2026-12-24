@@ -86,6 +86,69 @@ pub(crate) fn check_inherited_abstract_methods(
     }
 }
 
+/// Hint at a generic class that extends a generic class without type arguments
+/// (`Base subclass: Same(E)`): what it inherits is `Dynamic`, since nothing
+/// links its parameters to the superclass's (BT-7030). A class without type
+/// parameters of its own usually means to leave the element type open
+/// (`Collection subclass: Tuple`) and gets no hint.
+pub(crate) fn check_generic_superclass_arguments(
+    module: &Module,
+    hierarchy: &ClassHierarchy,
+    diagnostics: &mut Vec<Diagnostic>,
+) {
+    for class in &module.classes {
+        if class.type_params.is_empty() || !class.superclass_type_args.is_empty() {
+            continue;
+        }
+        let Some(superclass) = &class.superclass else {
+            continue;
+        };
+        let Some(super_info) = hierarchy.get_class(&superclass.name) else {
+            continue;
+        };
+        if super_info.type_params.is_empty() {
+            continue;
+        }
+        let own: Vec<&str> = class
+            .type_params
+            .iter()
+            .map(|param| param.name.name.as_str())
+            .collect();
+        // An example to adapt: the parameter of the same name, or else the one
+        // at the same position if it isn't the name of another.
+        let params = &super_info.type_params;
+        let arguments: Vec<&str> = params
+            .iter()
+            .enumerate()
+            .map(|(i, param)| {
+                let taken = |name: &&&str| params.iter().any(|p| p.as_str() == **name);
+                own.iter()
+                    .find(|name| **name == param.as_str())
+                    .or(own.get(i).filter(|name| !taken(name)))
+                    .copied()
+                    .unwrap_or("Object")
+            })
+            .collect();
+        let (name, parent) = (&class.name.name, &superclass.name);
+        diagnostics.push(
+            Diagnostic::hint(
+                format!(
+                    "`{name}` extends the generic class `{parent}` without type arguments, so \
+                     what it inherits is typed `Dynamic`"
+                ),
+                superclass.span,
+            )
+            .with_hint(format!(
+                "say what `{parent}`'s type parameters are, for example `{parent}({}) subclass: \
+                 {name}({})`",
+                arguments.join(", "),
+                own.join(", ")
+            ))
+            .with_category(DiagnosticCategory::TypeAnnotation),
+        );
+    }
+}
+
 /// The diagnostic for `class_name` inheriting the abstract `method` on `side`.
 fn inherited_abstract_method_diagnostic(
     class_name: &str,
@@ -532,6 +595,12 @@ fn visit_new_field_names(
     });
 }
 
+/// The one wording for a name that is no declared field of the class, in a map
+/// given to a constructor and after `self.`.
+fn unknown_field_message(field: &str, class_name: &str) -> String {
+    format!("unknown field `{field}` on `{class_name}`")
+}
+
 /// Checks that symbol keys in a map literal match declared state fields.
 fn validate_map_field_names(
     pairs: &[crate::ast::MapPair],
@@ -545,12 +614,9 @@ fn validate_map_field_names(
         {
             let fields: Vec<&str> = declared_state.iter().map(EcoString::as_str).collect();
             diagnostics.push(
-                Diagnostic::warning(
-                    format!("Unknown field `{sym}` for class `{class_name}`"),
-                    *sym_span,
-                )
-                .with_hint(format!("Declared fields: {}", fields.join(", ")))
-                .with_category(DiagnosticCategory::Type),
+                Diagnostic::warning(unknown_field_message(sym, class_name), *sym_span)
+                    .with_hint(format!("Declared fields: {}", fields.join(", ")))
+                    .with_category(DiagnosticCategory::Type),
             );
         }
     }
@@ -1439,7 +1505,7 @@ fn undeclared_self_field_error(
         let names: Vec<&str> = declared.iter().map(EcoString::as_str).collect();
         format!("Declared fields: {}", names.join(", "))
     };
-    Diagnostic::error(format!("unknown field `{field}` on `{class_name}`"), span)
+    Diagnostic::error(unknown_field_message(field, class_name), span)
         .with_hint(hint)
         .with_category(DiagnosticCategory::Type)
 }

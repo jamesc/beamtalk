@@ -48,6 +48,8 @@ defmodule BtAttachWeb.StubWorkspaceClient do
               changes_truncated: false,
               # BT-5206: warnings the next `save_method/4` replies with (nil = none).
               save_warnings: nil,
+              # What a saved method reads as afterwards (nil = as it was sent).
+              saved_source: nil,
               # BT-5206: the summary the next `flush/1` answers (nil = the canned
               # clean one), so a test can drive the conflicts path.
               flush_summary: nil,
@@ -209,6 +211,12 @@ defmodule BtAttachWeb.StubWorkspaceClient do
   # BT-5199: the Inspector's "Kill actor" and the actor list. `kill` records the
   # call; `actors` answers whatever `put_actors/1` seeded.
   def kill_actor(term), do: record({:kill_actor, term}) && :ok
+
+  def supervision(_term),
+    do: get(:supervision) || {:ok, %{name: nil, supervisor: nil, starts_again: false}}
+
+  @doc "Test helper: seed what `supervision/1` answers."
+  def set_supervision(result), do: put(:supervision, result)
   def actors, do: {:ok, get(:actors) || []}
 
   # BT-5825: the Processes pane's supervision tree (per scope) and node list.
@@ -463,9 +471,8 @@ defmodule BtAttachWeb.StubWorkspaceClient do
 
     # BT-2566: remember the compiled body so a later `browse_method_source/3`
     # returns the image body (as production does) rather than the on-disk stub.
-    update(:compiled_sources, fn sources ->
-      Map.put(sources, {class, selector}, source)
-    end)
+    saved = get(:saved_source) || source
+    update(:compiled_sources, &Map.put(&1, {class, selector}, saved))
 
     case get(:save_warnings) do
       [_ | _] = warnings -> {:ok, class, warnings}
@@ -475,10 +482,13 @@ defmodule BtAttachWeb.StubWorkspaceClient do
 
   @doc """
   Test helper (BT-5206): the next `save_method/4` replies `{:ok, class, warnings}`,
-  as the workspace does when the method is live but its ChangeLog entry could not
-  be recorded.
+  as the workspace does when the compiler warns, or the method is live but its
+  ChangeLog entry could not be recorded.
   """
   def put_save_warnings(warnings) when is_list(warnings), do: put(:save_warnings, warnings)
+
+  @doc "Test helper: a method saved later reads as `source`, as the workspace formats it."
+  def put_saved_source(source), do: put(:saved_source, source)
 
   @doc """
   Test helper (BT-3321): drop every recorded `:changes` entry WITHOUT the
@@ -627,7 +637,10 @@ defmodule BtAttachWeb.StubWorkspaceClient do
       :error -> :ok
     end
 
-    {:ok, path}
+    case get(:save_warnings) do
+      [_ | _] = warnings -> {:ok, path, warnings}
+      _ -> {:ok, path}
+    end
   end
 
   # Records the call and drops the newest seeded change it names.
@@ -768,6 +781,20 @@ defmodule BtAttachWeb.StubWorkspaceClient do
   def git_unstage(path), do: record({:git_unstage, path}) && {:ok, nil}
   def git_commit(message), do: record({:git_commit, message}) && {:ok, nil}
   def git_revert_file(path), do: record({:git_revert_file, path}) && {:ok, nil}
+
+  def git_revert_file(path, shown) do
+    record({:git_revert_file, path, shown})
+
+    case get(:git_diff_result) do
+      {:ok, %{version: now}} when now != shown ->
+        {:error,
+         {:beamtalk_error, :stale_diff, :Git, :git_revert_file, "#{path} has changed", :undefined,
+          %{}}}
+
+      _ ->
+        {:ok, nil}
+    end
+  end
 
   @doc "Test helper: seed the simulated `git_status` result."
   def set_git_status(result), do: put(:git_status, result)
@@ -1722,7 +1749,7 @@ defmodule BtAttachWeb.StubWorkspaceClient do
     do: record({:remove_method, class, selector, side}) && {:ok, []}
 
   def remove_class(class, _author \\ "liveview"),
-    do: record({:remove_class, class}) && {:ok, []}
+    do: record({:remove_class, class}) && {:ok, get(:save_warnings) || []}
 
   def rename_class(class, new_name, _author \\ "liveview"),
     do: record({:rename_class, class, new_name}) && {:ok, []}

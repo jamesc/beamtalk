@@ -23,6 +23,8 @@ use crate::source_analysis::{Diagnostic, DiagnosticCategory, Span, lex_with_eof}
 /// "Inside" means after the method's header and before its last token, on the
 /// line of its last token, or on a following line indented more than the line
 /// the header is on (a `// => 3` on its own line after the last statement).
+/// A comment set off by a blank line and followed by no further indented code
+/// is a top-level note, however it is indented.
 pub fn check_testcase_assertion_comments(
     module: &Module,
     source: &str,
@@ -62,7 +64,8 @@ pub fn check_testcase_assertion_comments(
 ///
 /// Lexer trivia carries no offsets, so the positions come from the source.
 /// Only the gaps between tokens are searched, so a `//` inside a string is never
-/// read as a comment. A gap holds only whitespace and comments.
+/// read as a comment. A gap holds whitespace, comments and the `{` and `}` of a
+/// string interpolation.
 fn assertion_comments(source: &str) -> Vec<Span> {
     let mut found = Vec::new();
     let mut gap_start = 0;
@@ -89,7 +92,8 @@ fn assertion_comments(source: &str) -> Vec<Span> {
 
 /// Whether `comment` belongs to the method spanning `method`.
 fn is_inside(source: &str, method: Span, comment: Span) -> bool {
-    let (start, end) = (method.start() as usize, method.end() as usize);
+    let start = method.start() as usize;
+    let end = code_end(source, method);
     let at = comment.start() as usize;
     if at < start {
         return false;
@@ -112,7 +116,39 @@ fn is_inside(source: &str, method: Span, comment: Span) -> bool {
         .all(|line| line.trim().is_empty() || line.trim_start().starts_with("//"));
     // The header line's indentation, not the span's column: the span of a
     // standalone `Foo >> bar` method need not start its line.
-    only_trivia && column(source, at) > indentation(source, start)
+    only_trivia
+        && column(source, at) > indentation(source, start)
+        && !is_top_level_note(source, between, comment)
+}
+
+/// The end of the last token of `method`. Its span also covers the comments on
+/// the lines after that, which are judged here by where they stand.
+fn code_end(source: &str, method: Span) -> usize {
+    let text = source.get(method.as_range()).unwrap_or_default();
+    let last = lex_with_eof(text)
+        .iter()
+        .rfind(|token| !token.kind().is_eof())
+        .map_or(0, |token| token.span().end() as usize);
+    method.start() as usize + last
+}
+
+/// Whether `comment`, after `between` (the text since a method's last token),
+/// is a note about the file rather than the method: a blank line sets it off,
+/// and the next code is not indented.
+fn is_top_level_note(source: &str, between: &str, comment: Span) -> bool {
+    let lines: Vec<&str> = between.split('\n').collect();
+    // The first piece ends the method's line, the last indents the comment's.
+    let set_off = lines
+        .get(1..lines.len().saturating_sub(1))
+        .is_some_and(|full| full.iter().any(|line| line.trim().is_empty()));
+    set_off
+        && source
+            .get(comment.end() as usize..)
+            .unwrap_or_default()
+            .lines()
+            .skip(1)
+            .find(|line| !line.trim().is_empty() && !line.trim_start().starts_with("//"))
+            .is_none_or(|line| !line.starts_with([' ', '\t']))
 }
 
 /// Leading whitespace, in bytes, of the line holding `offset`.
@@ -180,6 +216,24 @@ mod tests {
         let source = "TestCase subclass: FooTest\n\nFooTest >> testB =>\n    2\n    // => 2\n\n\
                       // => at the left margin belongs to no method\n";
         assert_eq!(flagged_lines(source), vec![5]);
+    }
+
+    #[test]
+    fn an_indented_note_set_off_before_the_next_declaration_is_silent() {
+        let source = "TestCase subclass: FooTest\n  testA =>\n    1\n\n    // => about Bar\n\n\
+                      Object subclass: Bar\n  foo => 1\n";
+        assert!(check(source).is_empty(), "{:?}", check(source));
+        let at_end = "TestCase subclass: FooTest\n  testA =>\n    1\n\n   // => the end\n";
+        assert!(check(at_end).is_empty(), "{:?}", check(at_end));
+    }
+
+    #[test]
+    fn a_comment_glued_to_the_method_or_before_more_of_the_class_still_warns() {
+        let glued =
+            "TestCase subclass: FooTest\n  testA =>\n    1\n    // => 1\n\nObject subclass: Bar\n";
+        assert_eq!(flagged_lines(glued), vec![4]);
+        let more = "TestCase subclass: FooTest\n  testA =>\n    1\n\n    // => 1\n  testB => 2\n";
+        assert_eq!(flagged_lines(more), vec![5]);
     }
 
     #[test]

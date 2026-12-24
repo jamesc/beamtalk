@@ -291,17 +291,32 @@ fn a_blank_line_before_a_pipeline_stage_is_kept() {
     );
 }
 
+// --- Kept: method headers (BT-7059) ---
+
+positions! {
+    between_method_selector_parts: Kept, "Object subclass: Foo\n  at: i // c\n    put: v => 1\n";
+    before_a_method_arrow: Kept, "Object subclass: Foo\n  bar // c\n    => 1\n";
+    inside_a_parameter_type_annotation: Kept, "Object subclass: Foo\n  at: i :: // c\n    Integer => 1\n";
+    inside_a_return_type_annotation: Kept, "Object subclass: Foo\n  bar -> // c\n    Integer => 1\n";
+}
+
+/// A header comment moves to the end of the keyword part it is written in.
+#[test]
+fn a_header_comment_follows_its_keyword_part() {
+    let source = "Object subclass: Foo\n\n  at: i :: // c\n    Integer\n      put: v => 1\n";
+    assert_eq!(
+        format_source(source).as_deref(),
+        Ok("Object subclass: Foo\n\n  at: i :: Integer  // c\n      put: v =>\n    1\n")
+    );
+}
+
 // --- Refused: headers, type annotations, interpolations and patterns ---
 
 positions! {
     inside_a_class_header: Refused(1), "Object subclass: // c\n  Foo\n  bar => 1\n";
     after_a_class_header_superclass: Refused(1), "Object // c\n  subclass: Foo\n  bar => 1\n";
-    between_method_selector_parts: Refused(2), "Object subclass: Foo\n  at: i // c\n    put: v => 1\n";
-    before_a_method_arrow: Refused(2), "Object subclass: Foo\n  bar // c\n    => 1\n";
     inside_a_state_declaration: Refused(2), "Object subclass: Foo\n  state: x // c\n    = 0\n";
     inside_a_state_type_annotation: Refused(2), "Object subclass: Foo\n  state: x :: // c\n    Integer = 0\n";
-    inside_a_parameter_type_annotation: Refused(2), "Object subclass: Foo\n  at: i :: // c\n    Integer => 1\n";
-    inside_a_return_type_annotation: Refused(2), "Object subclass: Foo\n  bar -> // c\n    Integer => 1\n";
     inside_an_interpolation: Refused(1), "s := \"a{x // c\n}b\"\n";
     inside_a_map_pattern: Refused(1), "x match: [#{#a => // c\n  v} -> v]\n";
 }
@@ -310,7 +325,7 @@ positions! {
 
 #[test]
 fn refusal_names_the_line_of_the_earliest_lost_comment() {
-    let source = "x := 1\n\nObject subclass: Foo\n  at: i // z\n    put: v => 1\n  bar -> // a\n    Integer => 1\n";
+    let source = "x := 1\n\nObject subclass: Foo\n  state: x // z\n    = 0\n  state: y :: // a\n    Integer = 0\n";
     let err = format_source(source).expect_err("both comments are in refused positions");
     let FormatError::CommentsChanged { missing, lines, .. } = &err else {
         panic!("unexpected refusal: {err:?}");
@@ -325,7 +340,7 @@ fn refusal_names_the_line_of_the_earliest_lost_comment() {
 
 #[test]
 fn a_string_holding_the_comment_text_does_not_move_the_line() {
-    let source = "s := \"// c\"\nObject subclass: Foo\n  bar // c\n    => 1\n";
+    let source = "s := \"// c\"\nObject subclass: Foo\n  state: x // c\n    = 0\n";
     check(source, &Refused(3));
 }
 

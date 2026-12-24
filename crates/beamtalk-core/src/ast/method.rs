@@ -215,6 +215,15 @@ pub struct MethodDefinition {
     pub comments: CommentAttachment,
     /// Doc comment attached to this method (`///` lines).
     pub doc_comment: Option<String>,
+    /// Comments inside the header (BT-7059): entry `i` holds those after
+    /// keyword part `i`, the last entry's standing before the `=>`. A unary or
+    /// binary header has one entry. Empty when the header has no comment.
+    pub header_comments: Vec<super::GapComments>,
+    /// `//` comments on lines of their own after the last body statement that
+    /// belong to this method: those indented deeper than its header, or, for a
+    /// method parsed on its own, all of them (BT-7059). The method's `span`
+    /// covers them, so they are part of its edit unit.
+    pub end_comments: Vec<super::Comment>,
     /// The sends in this method's body that were written with `|>`
     /// (ADR 0145), so the unparser can print the body as written.
     pub pipeline_sends: super::PipelineSends,
@@ -454,6 +463,8 @@ impl MethodDefinition {
             expect: None,
             comments: CommentAttachment::default(),
             doc_comment: None,
+            header_comments: Vec::new(),
+            end_comments: Vec::new(),
             pipeline_sends: super::PipelineSends::default(),
             literal_comments: super::LiteralComments::default(),
             span,
@@ -510,6 +521,19 @@ mod tests {
             .find(|m| m.selector.name() == selector)
             .expect("method")
             .literal_constant_body()
+    }
+
+    /// BT-6786: a string up to the size the metadata holds, none from there on.
+    #[test]
+    fn a_large_string_is_no_literal_constant_body() {
+        let limit = beamtalk_cerl_doc::leaf::LARGE_TEXT_BYTES;
+        let constant = |bytes: usize| {
+            let text = "x".repeat(bytes);
+            let src = format!("Object subclass: Errs\n  class str => \"{text}\"\n");
+            class_method_constant(&src, "str").is_some()
+        };
+        assert!(constant(limit - 1));
+        assert!(!constant(limit));
     }
 
     #[test]

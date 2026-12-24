@@ -73,16 +73,7 @@ setup() ->
 teardown(_) ->
     lists:foreach(
         fun(ClassName) ->
-            case beamtalk_class_registry:whereis_class(ClassName) of
-                undefined ->
-                    ok;
-                Pid when is_pid(Pid) ->
-                    try
-                        gen_server:stop(Pid, normal, 5000)
-                    catch
-                        _:_ -> ok
-                    end
-            end
+            beamtalk_test_class:stop(ClassName)
         end,
         ['Bt3272Gadget']
     ),
@@ -111,22 +102,18 @@ move_class_success_test_() ->
 move_class_success(#{proj_dir := ProjDir, gadget_path := GadgetPath}) ->
     NewPath = filename:join([ProjDir, "moved", "bt3272_gadget.bt"]),
     NewPathBin = list_to_binary(NewPath),
-    OldPid = beamtalk_class_registry:whereis_class('Bt3272Gadget'),
-
     Result = beamtalk_repl_loader_rewrite:move_class('Bt3272Gadget', NewPathBin),
 
-    NewPid = beamtalk_class_registry:whereis_class('Bt3272Gadget'),
+    LiveAfterMove = beamtalk_class_registry:class_exists('Bt3272Gadget'),
     [Entry] = beamtalk_workspace_changelog:entries(),
     Sites = beamtalk_workspace_changelog:entry_sites(Entry),
 
     {ok, Summary} = beamtalk_workspace_flush:flush_including_destructive(),
 
     [
-        %% move_class/2 itself: no reinstall, no identity change — the SAME
-        %% pid still answers to the SAME name.
+        %% move_class/2 itself: no reinstall, no identity change.
         ?_assertEqual(ok, Result),
-        ?_assertEqual(OldPid, NewPid),
-        ?_assert(is_pid(NewPid)),
+        ?_assert(LiveAfterMove),
         %% The tracked source is byte-identical — moveClass:to: never rewrites
         %% the declaration text, only where the file lives.
         ?_assertEqual(
@@ -154,8 +141,8 @@ move_class_success(#{proj_dir := ProjDir, gadget_path := GadgetPath}) ->
         ?_assertEqual(true, filelib:is_regular(NewPath)),
         ?_assertEqual({ok, gadget_source()}, file:read_file(NewPath)),
         %% The class is still live and answers under its own (unchanged) name
-        %% after the flush, from its (unchanged) pid.
-        ?_assertEqual(NewPid, beamtalk_class_registry:whereis_class('Bt3272Gadget'))
+        %% after the flush.
+        ?_assert(beamtalk_class_registry:class_exists('Bt3272Gadget'))
     ].
 
 %%====================================================================
@@ -199,7 +186,7 @@ move_class_same_link(#{proj_dir := ProjDir, gadget_path := GadgetPath}) ->
             ),
             Entries = beamtalk_workspace_changelog:entries(),
             Moved = beamtalk_repl_loader_rewrite:move_class('Bt3272Gadget', Through("moved.bt")),
-            ok = file:delete(Link),
+            ok = beamtalk_test_fs:rm_rf(Link),
             [Entry] = beamtalk_workspace_changelog:entries(),
             [
                 ?_assertMatch({error, #beamtalk_error{kind = same_path}}, Same),
@@ -211,6 +198,60 @@ move_class_same_link(#{proj_dir := ProjDir, gadget_path := GadgetPath}) ->
                 )
             ]
     end.
+
+%% When it can't be told whether the old name is another file, the flush keeps it and says
+%% so (BT-7024). Once it is deleted by hand, the next flush is done. The move can be undone
+%% as well.
+move_class_old_file_unknown_test_() ->
+    [
+        {setup, fun setup_with_changelog/0, fun teardown_with_changelog/1, Test}
+     || Test <- [fun move_class_old_file_unknown/1, fun undo_with_old_file_unknown/1]
+    ].
+
+undo_with_old_file_unknown(#{proj_dir := ProjDir, gadget_path := GadgetPath}) ->
+    Target = filename:join(ProjDir, "elsewhere.bt"),
+    ok = beamtalk_repl_loader_rewrite:move_class('Bt3272Gadget', list_to_binary(Target)),
+    {ok, #{conflicts := [_]}} = flush_with_old_file_unknown(),
+    {ok, _} = beamtalk_workspace_revert:revert_method(
+        <<"Bt3272Gadget">>, <<"rename-class">>, <<"undefined">>
+    ),
+    [
+        ?_assertEqual([], beamtalk_workspace_changelog:active_entries()),
+        ?_assertEqual({ok, gadget_source()}, file:read_file(GadgetPath)),
+        ?_assertEqual(
+            list_to_binary(GadgetPath),
+            beamtalk_repl_loader_changelog_entries:class_source_file(<<"Bt3272Gadget">>)
+        )
+    ].
+
+flush_with_old_file_unknown() ->
+    ok = meck:new(beamtalk_workspace_file, [passthrough]),
+    ok = meck:expect(beamtalk_workspace_file, same_file, fun(_, _) -> unknown end),
+    try
+        beamtalk_workspace_flush:flush_including_destructive()
+    after
+        meck:unload(beamtalk_workspace_file)
+    end.
+
+move_class_old_file_unknown(#{proj_dir := ProjDir, gadget_path := GadgetPath}) ->
+    Target = filename:join(ProjDir, "elsewhere.bt"),
+    ok = beamtalk_repl_loader_rewrite:move_class('Bt3272Gadget', list_to_binary(Target)),
+    First = flush_with_old_file_unknown(),
+    Texts = [file:read_file(File) || File <- [GadgetPath, Target]],
+    ok = file:delete(GadgetPath),
+    Second = beamtalk_workspace_flush:flush_including_destructive(),
+    {ok, #{conflicts := [Conflict]}} = First,
+    [
+        ?_assertMatch({ok, #{flushed := 0}}, First),
+        ?_assertMatch(#{reason := <<"old_file_kept">>}, Conflict),
+        ?_assertNotEqual(
+            nomatch, binary:match(maps:get(detail, Conflict), list_to_binary(GadgetPath))
+        ),
+        ?_assertEqual([{ok, gadget_source()}, {ok, gadget_source()}], Texts),
+        ?_assertMatch({ok, #{flushed := 1, conflicts := []}}, Second),
+        ?_assertEqual({ok, gadget_source()}, file:read_file(Target)),
+        ?_assertEqual([], beamtalk_workspace_changelog:active_entries())
+    ].
 
 %% A move that changes only the case of the file name. On a disk that ignores case (the
 %% default on macOS and Windows, where this module runs too) both names are one file, and
@@ -243,7 +284,7 @@ setup_dynamic() ->
     beamtalk_test_boot:compiler(),
     {ok, _} = beamtalk_test_boot:start_app(beamtalk_runtime),
     %% (Re)load the stdlib classes: a suite earlier in the same EUnit VM may
-    %% have stopped every class process, and the stdlib refusal case needs a
+    %% have stopped every class, and the stdlib refusal case needs a
     %% real, `.beam`-backed stdlib class to classify as `stdlib`.
     ok = beamtalk_test_boot:boot_real_stdlib('Integer'),
     beamtalk_test_proc:stop_registered(beamtalk_workspace_meta),
@@ -267,16 +308,7 @@ setup_dynamic() ->
     #{proj_dir => ProjDir}.
 
 teardown_dynamic(_Fixture) ->
-    case beamtalk_class_registry:whereis_class('Bt3272DynGadget') of
-        undefined ->
-            ok;
-        Pid when is_pid(Pid) ->
-            try
-                gen_server:stop(Pid, normal, 5000)
-            catch
-                _:_ -> ok
-            end
-    end,
+    beamtalk_test_class:stop('Bt3272DynGadget'),
     beamtalk_test_proc:stop_registered(beamtalk_workspace_meta),
     ok.
 
@@ -380,18 +412,14 @@ move_class_revert_round_trip_test_() ->
 move_class_revert_round_trip(#{proj_dir := ProjDir}) ->
     NewPath = filename:join([ProjDir, "moved", "bt3272_gadget.bt"]),
     NewPathBin = list_to_binary(NewPath),
-    OldPid = beamtalk_class_registry:whereis_class('Bt3272Gadget'),
     ok = beamtalk_repl_loader_rewrite:move_class('Bt3272Gadget', NewPathBin),
     [Entry] = beamtalk_workspace_changelog:entries(),
     RevertResult = beamtalk_repl_loader_rewrite:revert_rename_sites(Entry, fun(_) -> ok end),
-    PidAfter = beamtalk_class_registry:whereis_class('Bt3272Gadget'),
     [
         ?_assertEqual({ok, <<"Bt3272Gadget">>}, RevertResult),
         %% The class survives its own revert: still live, under its own
         %% (unchanged-throughout) name.
-        ?_assert(is_pid(PidAfter)),
-        ?_assert(is_process_alive(PidAfter)),
-        ?_assertEqual(OldPid, PidAfter),
+        ?_assert(beamtalk_class_registry:class_exists('Bt3272Gadget')),
         %% Its tracked source is exactly what it was before the move — the
         %% move never rewrote content, only recorded a path change, so the
         %% revert's reverse-splice restores byte-identical text.

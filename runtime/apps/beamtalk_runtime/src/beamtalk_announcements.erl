@@ -158,7 +158,7 @@ See also: docs/ADR/0093-announcements-event-substrate.md §1
 
 %% System emit points (ADR 0093 §2 — runtime publishes well-known system events
 %% on the singleton SystemAnnouncer). Called from runtime modules (e.g.
-%% beamtalk_object_class, beamtalk_actor, beamtalk_supervisor) at the triggering
+%% beamtalk_class_registrar, beamtalk_actor, beamtalk_supervisor) at the triggering
 %% action, after the action's metadata writes commit.
 -export([
     system_announce/2,
@@ -1566,11 +1566,7 @@ Called from `Announcer new` via `(Erlang beamtalk_announcements) newAnnouncer: s
 (`Announcer subclass: MyAnnouncer`, BT-4479) gets a handle tagged with its own
 class name: `MyAnnouncer new class` is `MyAnnouncer`.
 """.
--spec 'newAnnouncer'(beamtalk_class_object:class_object() | undefined) -> announcer().
-'newAnnouncer'(undefined) ->
-    %% `Announcer`'s own compiled `new/0` has no receiver to pass
-    %% (`class_new('undefined')`), and is only ever `Announcer new`.
-    #{?BT_CLASS_TAG_KEY => 'Announcer', ref => make_ref()};
+-spec 'newAnnouncer'(beamtalk_class_object:class_object()) -> announcer().
 'newAnnouncer'(ClassSelf) when ?IS_CLASS_OBJECT(ClassSelf) ->
     #{?BT_CLASS_TAG_KEY => beamtalk_class_object:name(ClassSelf), ref => make_ref()}.
 
@@ -2343,9 +2339,9 @@ snapshots can carry rich class objects (navigable) rather than bare atoms.
 class_object(nil) ->
     nil;
 class_object(ClassName) when is_atom(ClassName) ->
-    case beamtalk_class_registry:ensure_class(ClassName) of
-        undefined -> nil;
-        Pid when is_pid(Pid) -> beamtalk_class_object:new(ClassName)
+    case beamtalk_class_registry:class_exists(ClassName) of
+        false -> nil;
+        true -> beamtalk_class_object:new(ClassName)
     end;
 class_object(_) ->
     nil.

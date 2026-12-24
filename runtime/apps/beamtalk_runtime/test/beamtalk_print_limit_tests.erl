@@ -27,7 +27,20 @@ string(Text) ->
     {beamtalk_string, unicode:characters_to_binary(Text)}.
 
 set(Elements) ->
-    #{?BT_CLASS_TAG_KEY => 'Set', elements => Elements}.
+    beamtalk_set:from_list(Elements).
+
+result(IsOk, Value) ->
+    #{
+        ?BT_CLASS_TAG_KEY => 'Result',
+        'isOk' => IsOk,
+        'okValue' => Value,
+        'errReason' => Value
+    }.
+
+%% Each element once, but the first twice.
+bag([First | _] = Elements) ->
+    Counts = maps:from_keys(Elements, 1),
+    #{?BT_CLASS_TAG_KEY => 'Bag', counts => Counts#{First := 2}}.
 
 start_class(Name, Methods) ->
     beamtalk_test_class:start(Name, #{
@@ -53,9 +66,9 @@ print_limit_test_() ->
                 start_class('BtPlLeaf', #{'printString' => #{block => Print, arity => 0}})
             ]
         end,
-        fun(Pids) ->
+        fun(Classes) ->
             _ = persistent_term:erase(?MODULE),
-            [beamtalk_test_class:stop(Pid) || Pid <- Pids]
+            [beamtalk_test_class:stop(Class) || Class <- Classes]
         end,
         [
             {atom_to_list(Name), fun() -> assert_bounded(Wrap) end}
@@ -64,6 +77,12 @@ print_limit_test_() ->
             [
                 {"a cut text agrees with the whole one, at every length", fun() ->
                     [assert_cuts(Term) || Term <- terms()]
+                end},
+                {"a Result with no room left answers its label alone", fun() ->
+                    ?assertEqual(
+                        <<"Result ok: ">>,
+                        beamtalk_primitive:print_string(result(true, holder(1)), 3)
+                    )
                 end},
                 {"the cap cuts a value nested in a collection where it did", fun() ->
                     %% The first item fits, the second is cut by the holder's cap.
@@ -81,14 +100,21 @@ print_limit_test_() ->
 %% The places a collection holds one value at.
 wrappers() ->
     Copies = fun(Value) -> lists:duplicate(50, Value) end,
+    %% Ten a level for `Result` and `Bag`: without a limit handed through them
+    %% the work is 10^5 and more, which still ends, so the count can fail.
+    Few = fun(Value) -> lists:duplicate(10, Value) end,
     [
         {list, Copies},
         {improper_list, fun(Value) -> Copies(Value) ++ Value end},
         {tuple, fun(Value) -> list_to_tuple(Copies(Value)) end},
         {array, fun(Value) -> beamtalk_array:from_list(Copies(Value)) end},
-        {set, fun(Value) -> set(Copies(Value)) end},
+        {set, fun(Value) -> set([{I, Value} || I <- lists:seq(1, 50)]) end},
         {dictionary, fun(Value) -> maps:from_keys(lists:seq(1, 50), Value) end},
-        {list_of_lists, fun(Value) -> [Copies(Value)] end}
+        {list_of_lists, fun(Value) -> [Copies(Value)] end},
+        {result_ok, fun(Value) -> result(true, Few(Value)) end},
+        {result_error, fun(Value) -> result(false, Few(Value)) end},
+        %% Fewer elements: making a Bag hashes each, which walks all of it.
+        {bag, fun(Value) -> bag([{N, Value} || N <- lists:seq(1, 10)]) end}
     ].
 
 %% 50 copies of one value, five levels deep.
@@ -154,6 +180,11 @@ terms() ->
         #{string("k") => string("éb"), <<"k">> => string("éa")},
         #{[1, 2] => x, [1] => y, holder(1) => z},
         holder(string("ééé")),
+        result(true, string("éé")),
+        result(false, [1, holder(2)]),
+        result(false, holder(1)),
+        bag([holder(1)]),
+        bag([string("é"), 1, {a, b}]),
         leaf()
     ],
     Flat ++

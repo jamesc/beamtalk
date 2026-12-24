@@ -41,6 +41,7 @@ same rule as `max`/`min`.
     to_list/1,
     to_list_for_threading/2,
     guard_writing_fold/2,
+    refuse_writing_keyed/2,
     keyed_foldl/5
 ]).
 
@@ -531,17 +532,19 @@ Called from compiler-generated Core Erlang for `do:`, `collect:`,
 `select:`, `reject:`, and `inject:into:` when the receiver is not
 already an Erlang list.
 
-The accumulator is the *caller's mailbox*, not its process dictionary.
-A `Collection` subclass may implement `do:` by delegating to a class-side method,
-and class-method dispatch runs the callee in the class gen_server process
-(`beamtalk_class_dispatch:class_send/3`). The iteration block is a plain fun, so
-it is copied across that boundary and invoked there — a `put/2` inside it would
-land in the *class* process's dictionary, and this function would read back its
-own untouched accumulator and answer `#()`. Posting each element back to the
-process that started the iteration is boundary-agnostic: it works whether the
-block runs here, in a class process, or in an actor.
+A Queue, Interval, Set and Bag are walked natively, in the order of their
+`do:`. The rest of this comment is about the general path, `Self do:`.
 
-Ordering is preserved by BEAM's pairwise signal-ordering guarantee: the class
+The accumulator is the *caller's mailbox*, not its process dictionary.
+A `Collection` subclass may implement `do:` by delegating to another process: an
+actor, or a constructor that runs in its class's constructor owner. The iteration
+block is a plain fun, so it is copied across that boundary and invoked there — a
+`put/2` inside it would land in *that* process's dictionary, and this function
+would read back its own untouched accumulator and answer `#()`. Posting each
+element back to the process that started the iteration works wherever the block
+runs.
+
+Ordering is preserved by BEAM's pairwise signal-ordering guarantee: the other
 process posts every element and then sends its `gen_server:call` reply over the
 same sender/receiver pair, so all the elements are already queued ahead of the
 reply that releases us.
@@ -588,8 +591,46 @@ to_list(#{?BT_CLASS_TAG_KEY := 'Interval', from := From, to := To, step := Step}
         false -> beamtalk_interval:from(From, To, Step);
         true -> to_list_by_do(Self)
     end;
+to_list(#{?BT_CLASS_TAG_KEY := 'Set'} = Self) ->
+    %% BT-6656: as for an Interval, in place of `Set>>do:`.
+    case beamtalk_inlined_method:is_replaced(set_walk) of
+        false -> beamtalk_set:as_list(Self);
+        true -> to_list_by_do(Self)
+    end;
+to_list(#{?BT_CLASS_TAG_KEY := 'Bag', counts := Counts} = Self) when is_map(Counts) ->
+    %% BT-6656: as for an Interval, in place of `Bag>>do:`.
+    case
+        beamtalk_primitive:is_object(Counts) orelse
+            beamtalk_inlined_method:is_replaced(bag_walk)
+    of
+        false -> bag_elements(maps:next(maps:iterator(Counts)), Self);
+        true -> to_list_by_do(Self)
+    end;
 to_list(Self) ->
     to_list_by_do(Self).
+
+%% Each element of `Bag` once per occurrence, in the order of `Bag>>do:`: that of
+%% `maps:foreach/2` (`beamtalk_map:do_with_key/2`). A count that is no Integer is
+%% left to `Bag>>do:`, which raises for it.
+-spec bag_elements(none | {term(), term(), maps:iterator()}, map()) -> list().
+bag_elements(Next, Bag) ->
+    case bag_elements_reversed(Next, []) of
+        bad_count -> to_list_by_do(Bag);
+        Reversed -> lists:reverse(Reversed)
+    end.
+
+-spec bag_elements_reversed(none | {term(), term(), maps:iterator()}, list()) ->
+    list() | bad_count.
+bag_elements_reversed(none, Acc) ->
+    Acc;
+bag_elements_reversed({Elem, Count, Iterator}, Acc) when is_integer(Count) ->
+    bag_elements_reversed(maps:next(Iterator), add_times(Count, Elem, Acc));
+bag_elements_reversed(_Next, _Acc) ->
+    bad_count.
+
+-spec add_times(integer(), term(), list()) -> list().
+add_times(Count, Elem, Acc) when Count > 0 -> add_times(Count - 1, Elem, [Elem | Acc]);
+add_times(_Count, _Elem, Acc) -> Acc.
 
 %% The elements `Self do:` passes, in order.
 -spec to_list_by_do(term()) -> list().
@@ -709,29 +750,59 @@ guard_writing_fold(Recv, Selector) ->
                             )
                     end
             end;
-        none ->
-            beamtalk_error:raise(beamtalk_error:new(does_not_understand, Class, Selector));
-        dnu ->
-            refuse_writing_fold(
-                Class,
-                Selector,
-                [
-                    <<" forwards '">>,
-                    atom_to_binary(Selector, utf8),
-                    <<"' through its own 'doesNotUnderstand:args:', which the in-place fold would skip">>
-                ]
-            );
-        user ->
+        _ ->
+            refuse_not_stdlib(Class, Selector, Provider)
+    end.
+
+-doc """
+The error of an inlined `Dictionary` message (`keysAndValuesDo:`, `doWithKey:`,
+`at:ifAbsent:`, `at:ifPresent:`, `at:ifPresent:ifAbsent:`) whose block writes, on a
+receiver that is not a `Dictionary` (BT-6741): what `guard_writing_fold/2` raises for a
+receiver that does not answer `Selector`, or not with a stdlib method. A stdlib method
+(`Ets keysAndValuesDo:`) runs the block as a closure, so it is refused too.
+""".
+-spec refuse_writing_keyed(term(), atom()) -> no_return().
+refuse_writing_keyed(Recv, Selector) ->
+    case selector_provider(Recv, Selector) of
+        {Class, stdlib} ->
             refuse_writing_fold(
                 Class,
                 Selector,
                 [
                     <<" answers '">>,
                     atom_to_binary(Selector, utf8),
-                    <<"' with a method outside the stdlib, which cannot return that write">>
+                    <<"' with its own method, which cannot return that write; only a Dictionary can">>
                 ]
-            )
+            );
+        {Class, Provider} ->
+            refuse_not_stdlib(Class, Selector, Provider)
     end.
+
+%% The refusal of a writing block sent to a receiver that has no stdlib method for
+%% `Selector` (`selector_provider/2`).
+-spec refuse_not_stdlib(atom(), atom(), user | dnu | none) -> no_return().
+refuse_not_stdlib(Class, Selector, none) ->
+    beamtalk_error:raise(beamtalk_error:new(does_not_understand, Class, Selector));
+refuse_not_stdlib(Class, Selector, dnu) ->
+    refuse_writing_fold(
+        Class,
+        Selector,
+        [
+            <<" forwards '">>,
+            atom_to_binary(Selector, utf8),
+            <<"' through its own 'doesNotUnderstand:args:', which the in-place fold would skip">>
+        ]
+    );
+refuse_not_stdlib(Class, Selector, user) ->
+    refuse_writing_fold(
+        Class,
+        Selector,
+        [
+            <<" answers '">>,
+            atom_to_binary(Selector, utf8),
+            <<"' with a method outside the stdlib, which cannot return that write">>
+        ]
+    ).
 
 %% BT-6407: a Queue is rebuilt too (`beamtalk_queue:from_list/1`).
 %% BT-5136: a species-built `collect:`/`select:`/`reject:` answers
@@ -802,14 +873,18 @@ refuse_writing(Class, Selector, Detail) ->
     Error0 = beamtalk_error:new(stateful_block_dispatch, Class, Selector),
     Error1 = beamtalk_error:with_message(
         Error0,
-        iolist_to_binary([
-            Subject, <<" assigns a variable of the enclosing method, but ">>, Detail, <<".">>
-        ])
+        iolist_to_binary([Subject, <<", but ">>, Detail, <<".">>])
     ),
     beamtalk_error:raise(beamtalk_error:with_hint(Error1, Hint)).
 
-%% BT-6751: what a refusal calls the block that writes, and what it suggests. A
-%% loop (`whileTrue:` and the counted loops) is named as one.
+%% The hint of a refused keyed iteration or lookup, which only a Dictionary runs in place.
+-define(KEYED_WRITING_HINT,
+    <<"Compute the value without assigning from the block, or send the message to a Dictionary">>
+).
+
+%% BT-6751: what a refusal says the block does, and what it suggests. A loop
+%% (`whileTrue:` and the counted loops) is named as one. A block of a keyed iteration is
+%% also run in place, and so refused, when it only writes a field or sends to `self`.
 -spec writing_refusal_wording(atom()) -> {iodata(), binary()}.
 writing_refusal_wording(Selector) when
     Selector =:= 'whileTrue:';
@@ -819,15 +894,36 @@ writing_refusal_wording(Selector) when
     Selector =:= 'timesRepeat:'
 ->
     {
-        [<<"The body of the '">>, atom_to_binary(Selector, utf8), <<"' loop">>],
+        [
+            <<"The body of the '">>,
+            atom_to_binary(Selector, utf8),
+            <<"' loop assigns a variable of the enclosing method">>
+        ],
         <<
             "Compute the value without assigning from the loop body, or write the loop "
             "on a receiver the compiler can run in place"
         >>
     };
+writing_refusal_wording(Selector) when
+    Selector =:= 'keysAndValuesDo:';
+    Selector =:= 'doWithKey:'
+->
+    {
+        <<
+            "The block touches state of the enclosing method (it assigns a variable or a "
+            "field, or sends to self)"
+        >>,
+        ?KEYED_WRITING_HINT
+    };
+writing_refusal_wording(Selector) when
+    Selector =:= 'at:ifAbsent:';
+    Selector =:= 'at:ifPresent:';
+    Selector =:= 'at:ifPresent:ifAbsent:'
+->
+    {<<"The block assigns a variable of the enclosing method">>, ?KEYED_WRITING_HINT};
 writing_refusal_wording(_Selector) ->
     {
-        <<"The block">>,
+        <<"The block assigns a variable of the enclosing method">>,
         <<
             "Compute the value without assigning from the block, or send "
             "'do:' and accumulate there"

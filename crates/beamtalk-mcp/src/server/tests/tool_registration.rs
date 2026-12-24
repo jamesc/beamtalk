@@ -149,7 +149,7 @@ fn try_method_expr_compiles_ephemeral_patch() {
     );
 }
 
-// `precheck_method_expr` and `flush_expr`/`FlushFilter` are defined in
+// `precheck_method_expr` is defined in
 // `beamtalk_core::tool_expr` and golden-tested there — that suite is the single source of truth both this crate and
 // `beamtalk-lsp` call into, so there is nothing left to re-test here.
 
@@ -241,4 +241,25 @@ fn every_tool_declares_read_only_and_destructive_hints() {
     assert_eq!(hints("flush"), (Some(false), Some(true)));
     assert_eq!(hints("remove_class"), (Some(false), Some(true)));
     assert_eq!(hints("export_traces"), (Some(false), Some(true)));
+}
+
+#[test]
+fn method_tools_say_when_the_body_needs_the_header() {
+    let router = BeamtalkMcp::tool_router();
+    let tools = router.list_all();
+    for name in ["save_method", "try_method", "precheck_method"] {
+        let tool = tools
+            .iter()
+            .find(|t| t.name == name)
+            .unwrap_or_else(|| panic!("{name} is not registered"));
+        let body = tool.input_schema["properties"]["body"]["description"]
+            .as_str()
+            .unwrap_or_else(|| panic!("{name} has no body description"));
+        for text in [tool.description.as_deref().unwrap_or_default(), body] {
+            assert!(
+                text.contains("header included") && text.contains("withdraw: amount =>"),
+                "{name}: {text}"
+            );
+        }
+    }
 }

@@ -61,7 +61,7 @@ node), so `beamtalk_actor` keeps a delegate for it; see
 -doc """
 FFI shim for `class sealed spawn -> Self`.
 
-`Self` is the class object `{beamtalk_object, 'ClassName class', Module, ClassPid}`.
+`Self` is the class object.
 Reuses `beamtalk_class_instantiation:class_self_spawn/4` — the same helper
 the compiler's `self spawn` intrinsic (`try_instantiation_intrinsic` /
 ADR 0109 amendment) calls — so behaviour (safe_spawn's trap_exit +
@@ -120,10 +120,7 @@ ok-wrapped, so it reaches Beamtalk as a `Tuple` (ADR 0076 converts only
 the helper the compiler's `self spawnMonitored` intrinsic calls, which calls
 the compiled `Module:spawn_monitored/0`.
 
-The monitor is owned by the process running this shim. A dynamic send of
-`spawnMonitored` runs it in the receiver class's process, so that process
-owns the monitor and its `'DOWN'` is never seen by the sender — a static
-`Counter spawnMonitored` from an actor method monitors from the sender.
+The monitor is owned by the process running this shim: the sender.
 """.
 -spec doSpawnMonitored(#beamtalk_object{}) -> {#beamtalk_object{}, reference()}.
 doSpawnMonitored(Self) ->
@@ -167,7 +164,7 @@ doSpawnMonitoredAsyncWith(Self, InitArgs) ->
 -doc """
 FFI shim for `class spawnAs: name :: Symbol -> Result(Self, Error)`.
 
-`Self` is the class object `{beamtalk_object, 'ClassName class', Module, ClassPid}`.
+`Self` is the class object.
 Delegates to `'spawnAs'/3` with an empty args map, then wraps the returned pid
 into a `#beamtalk_object{}` carrying the receiver class.
 """.
@@ -1125,24 +1122,16 @@ resolve_named_class(ReceiverClass, Candidates) ->
 class_matches(ActualClass, ReceiverClass) when ActualClass =:= ReceiverClass ->
     true;
 class_matches(ActualClass, ReceiverClass) ->
-    %% A down class on the candidate's chain (BT-6490) cannot be shown to match.
-    case
-        beamtalk_class_restart_limit:catch_down(fun() ->
-            beamtalk_behaviour_intrinsics:walk_hierarchy(
-                ActualClass,
-                fun(CN, _Acc) ->
-                    case CN of
-                        ReceiverClass -> {halt, true};
-                        _ -> {cont, false}
-                    end
-                end,
-                false
-            )
-        end)
-    of
-        {ok, Matches} -> Matches;
-        {down, _} -> false
-    end.
+    beamtalk_behaviour_intrinsics:walk_hierarchy(
+        ActualClass,
+        fun(CN, _Acc) ->
+            case CN of
+                ReceiverClass -> {halt, true};
+                _ -> {cont, false}
+            end
+        end,
+        false
+    ).
 
 -spec class_mod_for(atom()) -> {ok, module()} | not_found.
 class_mod_for(ClassName) ->
@@ -1156,11 +1145,18 @@ class_mod_for(ClassName) ->
 proxy_ref_for_scope(local, Name) -> {registered, Name};
 proxy_ref_for_scope(global, Name) -> {global, Name}.
 
+%% The error of a start that failed with `Reason`, which `beamtalk_error:tag_start_failure/1`
+%% may have marked.
 -spec generic_spawn_error(atom(), atom(), term()) -> #beamtalk_error{}.
+generic_spawn_error(ClassName, Selector, {start_failed, Error}) ->
+    generic_spawn_error(ClassName, Selector, Error);
 generic_spawn_error(ClassName, Selector, Reason) ->
-    Error = beamtalk_error:new_fmt(
-        instantiation_error, ClassName, Selector, "spawn failed: ~tp", [Reason]
-    ),
+    {Fmt, Shown} =
+        case beamtalk_error:start_reason_hint(Reason) of
+            Reason -> {"spawn failed: ~tp", Reason};
+            Text -> {"spawn failed: ~ts", Text}
+        end,
+    Error = beamtalk_error:new_fmt(instantiation_error, ClassName, Selector, Fmt, [Shown]),
     beamtalk_error:with_start_cause(
         beamtalk_error:with_details(Error, beamtalk_supervisor_errors:reason_details(Reason)),
         Reason

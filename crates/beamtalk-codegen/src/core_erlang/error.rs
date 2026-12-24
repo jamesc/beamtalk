@@ -83,6 +83,41 @@ pub enum CodeGenError {
         span: Option<Span>,
     },
 
+    /// Two type aliases that this module uses generate one Erlang `-type`,
+    /// which a module may define only once (BT-6671). Two aliases of one file
+    /// are already rejected by semantic analysis; these come from several.
+    #[error(
+        "type aliases {first} and {second} are both used in this module and map to the same Erlang \
+         type name `{erlang_name}()`. {}",
+        beamtalk_core::semantic_analysis::alias_registry::ERLANG_TYPE_COLLISION_HINT
+    )]
+    AliasTypeNameCollision {
+        /// The alias used first, with its file.
+        first: String,
+        /// The other alias, with its file.
+        second: String,
+        /// The Erlang type name they share.
+        erlang_name: String,
+        /// The later of the two uses.
+        span: Option<Span>,
+    },
+
+    /// A construct whose writes must reach the code after it got to a lowering
+    /// that cannot carry them there (BT-7062). A compiler bug, never a user
+    /// error: the escaping-block check refuses what is not lowered. Reported
+    /// with its position, so that a write is never lost in silence.
+    #[error(
+        "internal compiler error: {construct} assigns a variable, and the compiler has no code \
+         for it that keeps the assignment{}. This is a bug in Beamtalk, please report it",
+        DisplayOptionalSpan(.span)
+    )]
+    WriteNotThreaded {
+        /// The construct, as the message names it (a selector or a description).
+        construct: String,
+        /// The construct's position.
+        span: Option<Span>,
+    },
+
     /// Internal code generation error.
     #[error("code generation error: {0}")]
     Internal(String),
@@ -249,6 +284,22 @@ pub enum CodeGenError {
 }
 
 impl CodeGenError {
+    /// [`Self::WriteNotThreaded`] for the construct `expr`.
+    pub(in crate::core_erlang) fn write_not_threaded(
+        expr: &beamtalk_core::ast::Expression,
+    ) -> Self {
+        let construct = match expr {
+            beamtalk_core::ast::Expression::MessageSend { selector, .. } => {
+                format!("`{}`", selector.name())
+            }
+            _ => "this expression".to_string(),
+        };
+        Self::WriteNotThreaded {
+            construct,
+            span: Some(expr.span()),
+        }
+    }
+
     /// BT-3488: builds a [`CodeGenError::FieldAssignmentInUnsupportedBlock`]
     /// from just the field name and location, deriving `field_capitalized`
     /// (the `addTo{Field}:` method suggestion in the message) here.
@@ -280,7 +331,9 @@ impl CodeGenError {
     pub fn span(&self) -> Option<Span> {
         match self {
             CodeGenError::UnsupportedFeature { span, .. }
-            | CodeGenError::UnmappedPrimitive { span, .. } => *span,
+            | CodeGenError::UnmappedPrimitive { span, .. }
+            | CodeGenError::AliasTypeNameCollision { span, .. }
+            | CodeGenError::WriteNotThreaded { span, .. } => *span,
             _ => None,
         }
     }

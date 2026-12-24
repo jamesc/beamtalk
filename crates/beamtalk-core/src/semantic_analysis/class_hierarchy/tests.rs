@@ -611,13 +611,13 @@ fn sealed_method_in_grandparent_enforced() {
 }
 #[test]
 fn builtin_sealed_method_override_rejected() {
-    // Object's respondsTo: is sealed in builtins — user class cannot override it
-    let child = make_class_with_sealed_method("MyObj", "Object", "respondsTo:", false);
+    // Object's fieldNames is sealed in builtins — user class cannot override it
+    let child = make_class_with_sealed_method("MyObj", "Object", "fieldNames", false);
     let module = module_with_classes(vec![child]);
     let (h, diags) = ClassHierarchy::build(&module);
     assert_eq!(diags.len(), 1);
     assert!(diags[0].message.contains("sealed method"));
-    assert!(diags[0].message.contains("`respondsTo:`"));
+    assert!(diags[0].message.contains("`fieldNames`"));
     assert!(diags[0].message.contains("`Object`"));
     assert!(h.has_class("MyObj"));
 }
@@ -2661,7 +2661,7 @@ fn cross_file_pass_anchors_only_derivable_keyword_decisions() {
 
 /// BT-4132: the regenerated stdlib builtins anchor indirect Value
 /// subclasses too. `Bag` (`Collection(E) subclass:`) gets verdicts; `Set`
-/// keeps `new1 = false` (its own user `class new:`); abstract `Collection`
+/// has a `class new` and a `class new:` of its own, so both are false; abstract `Collection`
 /// keeps `new0 = false`; a user `TestCase` subclass is anchored as well.
 #[test]
 fn builtin_indirect_value_subclasses_get_verdicts() {
@@ -2675,8 +2675,7 @@ fn builtin_indirect_value_subclasses_get_verdicts() {
     let bag = h.direct_constructors("Bag");
     assert!(bag.new0 && bag.new1, "Bag: {bag:?}");
     let set = h.direct_constructors("Set");
-    assert!(set.new0, "Set: {set:?}");
-    assert!(!set.new1, "Set defines a user `class new:`: {set:?}");
+    assert!(!set.new0 && !set.new1, "Set defines both itself: {set:?}");
     let collection = h.direct_constructors("Collection");
     assert!(
         !collection.new0 && !collection.new1,
@@ -3057,6 +3056,7 @@ fn explicit_constructors_of_stdlib_and_examples_audit() {
             // BT-4479: passes `self`, so a subclass's instances carry its name.
             ("Announcer new", false),
             ("Arbitrary new", false),
+            ("Array new", true),
             ("Array new:", true),
             ("AtomicCounter new:", true),
             ("DateTime new:", false),
@@ -3069,6 +3069,7 @@ fn explicit_constructors_of_stdlib_and_examples_audit() {
             ("Random new:", false),
             ("Reference new", true),
             ("Regex new:", false),
+            ("Set new", true),
             ("Set new:", true),
             ("Stream new:", false),
             ("SystemAnnouncer new", false),

@@ -381,94 +381,30 @@ class_of_object_inner(ClassName) ->
 -doc """
 Return a class object given a class name atom.
 
-The class object is memoised in `beamtalk_class_derived_cache` with the class
-process it was derived from (`{class_object, Name}`, shared with
-`beamtalk_behaviour_intrinsics`): a warm call is one counter read, one ETS
-read and a liveness check on the cached pid.
-
-Every metadata write (load, hot reload / redefinition, removal) flushes
-the cache, and a hit whose pid has died without one (an untrappable kill
-runs no `terminate/2`, so no row is deleted) is re-derived instead of
-served — pids are never reused within a node, so a live cached pid is
-still the class.
+The class object is memoised in `beamtalk_class_derived_cache` (`{class_object, Name}`), which
+every metadata write (load, hot reload, removal) flushes.
 """.
 -spec class_of_object_by_name(atom()) -> tuple() | atom().
 class_of_object_by_name(ClassName) ->
     case canonical_class(ClassName) of
-        {ClassObj, _Pid} -> ClassObj;
-        undefined -> ClassName
+        undefined -> ClassName;
+        ClassObj -> ClassObj
     end.
 
 -doc """
-The class object of the class `ClassName` and the live process the class has now, or
-`undefined` when no such class is registered. The one memo behind
-`class_of_object_by_name/1` and `isKindOf:` (`beamtalk_behaviour_intrinsics`).
+The class object of the class `ClassName`, or `undefined` when no class has the name. The one
+memo behind `class_of_object_by_name/1` and `isKindOf:` (`beamtalk_behaviour_intrinsics`).
+Only the answer for a class that is there is remembered, so probing arbitrary names cannot
+grow the table.
 """.
--spec canonical_class(atom()) -> {beamtalk_class_object:class_object(), pid()} | undefined.
+-spec canonical_class(atom()) -> beamtalk_class_object:class_object() | undefined.
 canonical_class(ClassName) ->
-    beamtalk_class_derived_cache:fetch(
-        {class_object, ClassName},
-        fun() -> resolve_class_object(ClassName) end,
-        fun valid_class_object/1
-    ).
-
--doc """
-Uncached derivation behind `canonical_class/1`.
-
-Resolves the module via the `beamtalk_class_metadata` ETS table
-(populated unconditionally alongside the class's own identity at
-init/reload) rather than `beamtalk_object_class:module_name/1`'s
-`gen_server:call(Pid,
-module_name)`. `class_of_object`/`class` is reachable from *any* value —
-including one constructed via `self new` inside a block that ADR 0109
-runs in a different class's process. If that different class was itself
-synchronously invoked by `ClassName`'s own process (e.g. `ClassName`
-called `otherClass someBlockTakingMethod: [...]` and the block does `self
-new class`), a `gen_server:call` back to `ClassName`'s pid here deadlocks:
-`ClassName`'s process is blocked waiting on the very process now trying to
-call it back. This is a different shape from the guarded direct-self-call
-case (`ClassPid =:= self()`) — here the two pids differ,
-so no existing check catches it. The metadata-table read sidesteps the
-problem entirely: no message send, so no cycle to deadlock on. A class whose
-process is registered but has no metadata row (a first start before `init/1`
-publishes it) is no class yet (BT-6484): `ensure_class/1` answers `undefined`.
-A row removed between `ensure_class/1` and the read answers the class object,
-uncached.
-
-Only answers for a registered class (one with a metadata row) are cached,
-so probing arbitrary names cannot grow the table.
-""".
--spec resolve_class_object(atom()) ->
-    {cache | nocache, {beamtalk_class_object:class_object(), pid()} | undefined}.
-resolve_class_object(ClassName) ->
-    case beamtalk_class_registry:ensure_class(ClassName) of
-        undefined ->
-            {nocache, undefined};
-        Pid when is_pid(Pid) ->
-            %% The class object carries no module (ADR 0158 D2); the cache still
-            %% holds only a registered class (one with a metadata row).
-            case beamtalk_class_metadata:lookup_module(ClassName) of
-                {ok, _Module} ->
-                    {cache, {beamtalk_class_object:new(ClassName), Pid}};
-                not_found ->
-                    {nocache, {beamtalk_class_object:new(ClassName), Pid}}
-            end
-    end.
-
--doc """
-Whether a cached `canonical_class/1` answer is still current.
-
-Only class objects are ever cached (unregistered names answer `nocache`),
-and a cached pid that is still alive is still the class — anything that
-moves the class to a new pid or module (restart, reload, redefinition,
-removal) either rewrites the metadata row (flushing the cache) or kills
-the old pid. Anything else forces a re-derive.
-""".
--spec valid_class_object(term()) -> boolean().
-valid_class_object({_ClassObj, Pid}) when is_pid(Pid) ->
-    is_process_alive(Pid);
-valid_class_object(_) ->
-    false.
+    beamtalk_class_derived_cache:fetch({class_object, ClassName}, fun() ->
+        case beamtalk_class_registry:class_exists(ClassName) of
+            true -> {cache, beamtalk_class_object:new(ClassName)};
+            false -> {nocache, undefined}
+        end
+    end).
 
 %% BT-6247: the source literal for symbol `Name` — bare (`#foo`, `#at:put:`,
 %% `#+`) when the lexer reads that spelling back as the same one symbol token,
@@ -549,7 +485,10 @@ text if it has at most `Max` bytes, else a longer text with the same first `Max`
 bytes, which the caller has to cut. A collection renders no more elements once
 `Max` is spent, so the caller's length cap bounds the work too (BT-6818).
 
-A class's own `printString` runs in full; it does not know the limit.
+A class's own `printString` runs in full; it does not know the limit, except
+`Result`'s and `Bag`'s, which are handed it. The keys of a Dictionary are the
+other exception to the bound: they decide its order, so every key is rendered,
+each up to the whole of `Max`, and keys nested in keys multiply that work.
 """.
 -spec print_string(term(), beamtalk_list_shape:limit()) -> binary().
 print_string(X, _Max) when is_integer(X) -> erlang:integer_to_binary(X);
@@ -630,7 +569,7 @@ Format tagged maps for display, under the contract of `print_string/2`.
 print_string_map(X, Max) ->
     case beamtalk_tagged_map:class_of(X) of
         'Set' ->
-            print_enclosed(<<"Set(">>, maps:get(elements, X, []), <<")">>, Max);
+            print_enclosed(<<"Set(">>, beamtalk_set:elements(X), <<")">>, Max);
         'Array' ->
             print_enclosed(<<"#[">>, beamtalk_tagged_map:array_to_list(X), <<"]">>, Max);
         'Stream' ->
@@ -651,12 +590,33 @@ print_string_map(X, Max) ->
             case beamtalk_value_print:override(Class) of
                 none ->
                     print_default(X, Class, Max);
+                stdlib when Max =/= infinity ->
+                    print_override(X, Class, Max);
                 _ ->
                     %% An override (e.g. Package>>printString, or an Error
                     %% subclass's, BT-6571) is honoured, bounded, and never
                     %% raises into the text around it (BT-6787).
                     beamtalk_value_print:render(X, Class)
             end
+    end.
+
+%% A stdlib override, with a limit to hand on. `Result` and `Bag` are given it,
+%% so that what they hold is not rendered past it (BT-6832). They are not sent
+%% the message, and not walked for user code first, which takes as long as
+%% printing all they hold: each value in them is judged when its turn comes.
+%% A failure still elides the whole, as `beamtalk_value_print:render/2` does.
+-spec print_override(map(), atom(), non_neg_integer() | neg_integer()) -> binary().
+print_override(X, Class, Max) ->
+    {ok, Owner, _Module} = beamtalk_dispatch:method_owner(Class, 'printString'),
+    case lists:member(Owner, beamtalk_container_print:containers()) of
+        true ->
+            try
+                beamtalk_container_print:text(Owner, X, Max)
+            catch
+                _:_ -> beamtalk_value_print:elided(Class)
+            end;
+        false ->
+            beamtalk_value_print:render(X, Class)
     end.
 
 %% `Value`'s own `printString` is the structural renderer, called here with what
@@ -1180,7 +1140,7 @@ reflected_perform(Self, Module, Selector, Args) ->
         false -> Module:dispatch(Selector, Args, Self)
     end.
 
-%% A receiver dispatched by a hierarchy walk or by its class process: the arms it
+%% A receiver dispatched by a hierarchy walk or as a class: the arms it
 %% reaches belong to an inherited class (`Object`, `Class`, `Metaclass`), whose
 %% module does not know the receiver's own methods.
 -spec reflects_by_send(term()) -> boolean().
@@ -1255,7 +1215,7 @@ Derived from `binary.bt`'s own instance methods that `string.bt` does *not*
 redefine — per ADR 0086's method override table, these are the byte-level
 primitives String inherits unchanged (`byteAt:`, `part:size:`, `concat:`,
 `toBytes`, `asStringUnchecked`, `asStringLossy`, `asBase64`, `asBase64Url`, `asBase64UrlUnpadded`,
-`asHex`, `bitSize`).
+`asHex`, `asJson`, `bitSize`).
 Every other Binary-defined selector (`size`, `at:`, `do:`,
 `printString`, `asString`) is overridden by `String` with grapheme-aware
 behaviour, and every String-only selector (`uppercase`, `split:`, …) simply
@@ -1295,6 +1255,7 @@ is_string_binary_shared_selector(asBase64) -> true;
 is_string_binary_shared_selector(asBase64Url) -> true;
 is_string_binary_shared_selector(asBase64UrlUnpadded) -> true;
 is_string_binary_shared_selector(asHex) -> true;
+is_string_binary_shared_selector(asJson) -> true;
 is_string_binary_shared_selector(bitSize) -> true;
 is_string_binary_shared_selector(_) -> false.
 
@@ -1395,7 +1356,7 @@ What is cached, and why that is safe:
 
 * Only answers for a **registered** class (one with a metadata row). An
   unregistered class's answer comes from the code path
-  (`class_name_to_module_cold/2`), which the cache does not track.
+  (`class_name_to_module/1`), which the cache does not track.
 * Only answers whose module is **loaded** at compute time. A compiled class
   writes its metadata row from its module's `on_load`, i.e. while the module
   may not yet count as loaded; an answer derived in that window could rank
@@ -1591,7 +1552,7 @@ value_type_send(Self, Class, Module, Selector, Args) ->
                     erlang:apply(Module, Selector, [Self | Args]);
                 false ->
                     %% Module-less (builder-built) class — dispatch
-                    %% fun-backed instance methods stored in the class gen_server.
+                    %% fun-backed instance methods stored in the class's row.
                     %% These follow the value-type calling convention
                     %% `fun(Self, Arg1..ArgN) -> Result`, identical to the
                     %% compiled `Module:Selector(Self, Args)` form above, so
@@ -1687,75 +1648,10 @@ module_less_chain_send(Self, Class, Start, Selector, Args) ->
 -doc """
 Look up a fun-backed instance method on a module-less class.
 
-Builder-built classes register instance methods as funs in the class
-gen_server's `instance_methods` map rather than as compiled module functions.
-Resolves the selector against the class — and its superclass chain, via
-`beamtalk_object_class:method/2` — returning the stored block fun if present.
+Builder-built classes register instance methods as funs in the class's row rather than as
+compiled module functions. Resolves the selector against the class and its superclass chain.
 Returns `none` when the class is unregistered or the selector is not a runtime
 fun (so callers fall through to the Object protocol / does_not_understand).
-
-The common (external) path goes through `beamtalk_object_class:method/2`, which
-issues a `gen_server:call`. That is unsafe when dispatch runs *inside* the class
-gen_server itself — e.g. a fun-backed class method does `Inst := self new`
-followed by `Inst someMethod`, all while the class process is mid-`handle_call`.
-Calling `self()` there would deadlock.
-
-Rather than reporting `none` in that case (which would make self-dispatch
-silently diverge from external dispatch, a pre/post-flush hazard), the
-`Pid =:= self()` branch resolves deadlock-free. It consults the local
-instance-method record the class published in its row, then walks the
-superclass chain — superclasses are *other* processes, so the normal
-`gen_server:call` resolution is safe for them.
-""".
--spec runtime_instance_method(atom(), atom()) -> {ok, fun()} | none.
-runtime_instance_method(Class, Selector) ->
-    case beamtalk_class_registry:whereis_class(Class) of
-        Pid when is_pid(Pid), Pid =/= self() ->
-            runtime_instance_method_external(Class, Selector);
-        Pid when is_pid(Pid) ->
-            %% Dispatch is running inside this class gen_server: resolve without a
-            %% deadlocking call to self().
-            runtime_instance_method_self(Class, Selector);
-        _ ->
-            none
-    end.
-
--doc """
-Deadlock-free resolution of a fun-backed instance method from inside the class
-gen_server.
-
-Reads the local class's instance-method record from its row (published at
-registration and on every hot reload). On a miss, walks the superclass chain — those
-are distinct processes, so the ordinary `gen_server:call`-based resolution is
-safe.
-""".
--spec runtime_instance_method_self(atom(), atom()) -> {ok, fun()} | none.
-runtime_instance_method_self(Class, Selector) ->
-    case beamtalk_class_metadata:lookup_method_record(Class, instance, Selector) of
-        {ok, #{info := #{block := Fun}}} when is_function(Fun) ->
-            {ok, Fun};
-        _ ->
-            runtime_instance_method_in_super(Class, Selector)
-    end.
-
--doc "Resolve a fun-backed instance method on the superclass chain.".
--spec runtime_instance_method_in_super(atom(), atom()) -> {ok, fun()} | none.
-runtime_instance_method_in_super(Class, Selector) ->
-    case beamtalk_class_metadata:lookup_superclass(Class) of
-        {ok, Super} when is_atom(Super), Super =/= none, Super =/= nil ->
-            case beamtalk_class_registry:whereis_class(Super) of
-                SuperPid when is_pid(SuperPid), SuperPid =/= self() ->
-                    runtime_instance_method_external(Super, Selector);
-                _ ->
-                    none
-            end;
-        _ ->
-            none
-    end.
-
--doc """
-Resolve a fun-backed instance method on `Class` (whose class process is not the
-caller) and its superclass chain.
 
 Dispatch only needs the method's block, so this reads the published method
 records through `beamtalk_method_resolver:instance_method_info/2` (cached; no
@@ -1764,8 +1660,8 @@ class whose reflection is not yet published falls back to the authoritative
 `beamtalk_method_resolver:resolve_named/2`. A class that was renamed since the caller found it
 is followed to its new name.
 """.
--spec runtime_instance_method_external(atom(), atom()) -> {ok, fun()} | none.
-runtime_instance_method_external(Class, Selector) ->
+-spec runtime_instance_method(atom(), atom()) -> {ok, fun()} | none.
+runtime_instance_method(Class, Selector) ->
     case beamtalk_method_resolver:instance_method_info(Class, Selector) of
         {ok, #{block := Fun}} when is_function(Fun) ->
             {ok, Fun};
@@ -1778,10 +1674,9 @@ runtime_instance_method_external(Class, Selector) ->
                 {ok, Method} ->
                     method_fun_from_resolved(Method);
                 class_not_found ->
-                    %% The caller found the class, and its row went since.
                     case beamtalk_class_registry:current_name(Class) of
-                        {ok, Now} -> runtime_instance_method(Now, Selector);
-                        not_found -> none
+                        {ok, Now} when Now =/= Class -> runtime_instance_method(Now, Selector);
+                        _ -> none
                     end
             end
     end.
@@ -1871,26 +1766,12 @@ class_name_to_module(Class) when is_atom(Class) ->
             StaticModule;
         false ->
             case beamtalk_class_metadata:lookup_module(Class) of
-                {ok, Module} -> ensure_registered_module_loaded(Class, Module);
-                not_found -> class_name_to_module_cold(Class, StaticModule)
-            end
-    end.
-
--doc "Cold path of `class_name_to_module/1` for a class with no metadata row.".
--spec class_name_to_module_cold(atom(), atom()) -> atom().
-class_name_to_module_cold(Class, StaticModule) ->
-    case code:ensure_loaded(StaticModule) of
-        {module, _} ->
-            StaticModule;
-        {error, _} ->
-            %% Fall back to class registry for package-qualified modules
-            case beamtalk_class_registry:whereis_class(Class) of
-                undefined ->
-                    StaticModule;
-                ClassPid ->
-                    ensure_registered_module_loaded(
-                        Class, beamtalk_object_class:module_name_safe(ClassPid)
-                    )
+                {ok, Module} ->
+                    ensure_registered_module_loaded(Class, Module);
+                not_found ->
+                    %% No row: the module the name gives, loaded when there is one.
+                    _ = code:ensure_loaded(StaticModule),
+                    StaticModule
             end
     end.
 
@@ -1913,17 +1794,12 @@ so there is no `.beam` to find and `code:ensure_loaded/1` would be a
 guaranteed `code_server` miss. Loaded modules never reach `code_server`
 either. Shared by dispatch, instantiation and method lookup (BT-4056).
 
-`Class` may be a thunk so hot-path callers that only hold a class pid pay for
-the class-name lookup only when the module is not loaded (see
-`beamtalk_object_class_read:class_name_or_undefined/1`, a non-raising ETS read).
 """.
--spec ensure_class_module_loaded(atom() | fun(() -> atom()), atom()) -> boolean().
+-spec ensure_class_module_loaded(atom(), atom()) -> boolean().
 ensure_class_module_loaded(Class, Module) ->
     case erlang:module_loaded(Module) of
         true ->
             true;
-        false when is_function(Class, 0) ->
-            ensure_class_module_loaded(Class(), Module);
         false when Module =:= Class ->
             false;
         false ->

@@ -53,7 +53,7 @@ value_print_test_() ->
                     end)
                 ]
         end,
-        fun(Pids) -> [beamtalk_test_class:stop(Pid) || Pid <- Pids] end, [
+        fun(Classes) -> [beamtalk_test_class:stop(Class) || Class <- Classes] end, [
             {"an override's text is used in a field and in a collection",
                 ?_assertEqual(
                     <<"#(BtVpHolder(item: text), text)">>,
@@ -117,7 +117,7 @@ value_print_test_() ->
                     <<"#(#[<<<<<1>>>>>], Set(<<<<<1>>>>>))">>,
                     beamtalk_primitive:display_string([
                         beamtalk_array:from_list([Five]),
-                        #{?BT_CLASS_TAG_KEY => 'Set', elements => [Five]}
+                        beamtalk_set:from_list([Five])
                     ])
                 )
             end},

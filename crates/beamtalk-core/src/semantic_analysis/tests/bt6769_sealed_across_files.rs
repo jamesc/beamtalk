@@ -91,7 +91,7 @@ fn what_is_not_sealed_can_be_overridden() {
 #[test]
 fn an_override_of_objects_sealed_method_is_reported_once() {
     // Reported while `Base` is unknown, and true again once it is known.
-    let src = "Base subclass: Sub\n  yourself => 2\n";
+    let src = "Base subclass: Sub\n  fieldNames => 2\n";
     let once = messages(src, &[]);
     assert_eq!(once.len(), 1, "{once:?}");
     assert_eq!(messages(src, &[BASE]), once);

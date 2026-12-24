@@ -114,12 +114,12 @@
       {
         "selector": "monitor",
         "signature": "monitor",
-        "doc": "Create an Erlang monitor on this actor's process.\n\nReturns a Reference that can be used to cancel the monitor via\n`demonitor`. The caller will receive a `DOWN` message if the\nactor exits.\n\nFor an actor on another node, the `DOWN` also arrives when the\nconnection to that node is lost, with reason `noconnection`: the actor\nmay still be running there. A reference by name on another node\n(`named:on:`) looks the name up there first, so it raises `node_down`\nif the node cannot be reached and `timeout` if it does not answer in\ntime (BT-5729).\n\n## Examples\n```beamtalk\nref := counter monitor\nref class              // => Reference\nref demonitor          // cancel the monitor\n```"
+        "doc": "Create an Erlang monitor on this actor's process.\n\nReturns a Reference that can be used to cancel the monitor via\n`demonitor`. The caller will receive a `DOWN` message if the\nactor exits. For an actor on this node the monitor is in place when this\nreturns, so an exit from then on is reported with its real reason.\n\nFor an actor on another node, the `DOWN` also arrives when the\nconnection to that node is lost, with reason `noconnection`: the actor\nmay still be running there. A reference by name on another node\n(`named:on:`) looks the name up there first, so it raises `node_down`\nif the node cannot be reached and `timeout` if it does not answer in\ntime (BT-5729).\n\n## Examples\n```beamtalk\nref := counter monitor\nref class              // => Reference\nref demonitor          // cancel the monitor\n```"
       },
       {
         "selector": "onExit:",
         "signature": "onExit: block",
-        "doc": "Register a callback to be invoked when this actor exits.\n\nMonitors the actor and calls `block value: reason` when the actor\nprocess terminates. Returns `#ok` immediately. The block is called\nasynchronously from a lightweight watcher process.\n\nFor an actor on another node, losing the connection to that node also\nruns the block, with reason `#noconnection`: the actor may still be\nrunning there.\n\n## Examples\n```beamtalk\nworker onExit: [:reason |\n  Logger info: \"worker exited\" metadata: #{\"reason\" => reason displayString}\n]\n```"
+        "doc": "Register a callback to be invoked when this actor exits.\n\nMonitors the actor and calls `block value: reason` when the actor\nprocess terminates. Returns `#ok` once the watch is in place: for an\nactor on this node, an exit from then on is reported with its real reason.\nThe block is called asynchronously from a lightweight watcher process.\n\nFor an actor on another node, losing the connection to that node also\nruns the block, with reason `#noconnection`: the actor may still be\nrunning there.\n\n## Examples\n```beamtalk\nworker onExit: [:reason |\n  Logger info: \"worker exited\" metadata: #{\"reason\" => reason displayString}\n]\n```"
       },
       {
         "selector": "stop",
@@ -186,7 +186,7 @@
       {
         "selector": "spawnMonitored",
         "signature": "spawnMonitored",
-        "doc": "Spawn a new actor process already monitored by the caller (BT-4104).\n\nAnswers `{actor, ref}`: `at: 1` is the actor, `at: 2` the monitor\nreference. The monitor is created together with the process, so the\n`{#DOWN, ref, #process, pid, reason}` message always carries the\nactor's real exit reason — even for an actor that finishes straight\nafter `initialize` (a `continueWith:` step ending in\n`self stopWith: #normal`), where `X spawn` followed by `monitor` reports\n`#noproc`. The actor is not linked. Failures raise\n`instantiation_error`, like `spawn`.\n\n**The monitor belongs to the process that runs the spawn.** A static\n`Worker spawnMonitored` in an actor or Server method monitors from that\nactor, so the `#DOWN` reaches its `handleInfo:`. A dynamic send\n(`cls spawnMonitored`, `perform:`) or one inside a class method runs in\nthe class's process instead: that process owns the monitor and the\nsender never sees the `#DOWN`. Supervisor classes do not support it.\n\n## Examples\n```beamtalk\npair := Worker spawnMonitored\nworker := pair at: 1\nref := pair at: 2\n```",
+        "doc": "Spawn a new actor process already monitored by the caller (BT-4104).\n\nAnswers `{actor, ref}`: `at: 1` is the actor, `at: 2` the monitor\nreference. The monitor is created together with the process, so the\n`{#DOWN, ref, #process, pid, reason}` message always carries the\nactor's real exit reason — even for an actor that finishes straight\nafter `initialize` (a `continueWith:` step ending in\n`self stopWith: #normal`), where `X spawn` followed by `monitor` reports\n`#noproc`. The actor is not linked. Failures raise\n`instantiation_error`, like `spawn`.\n\n**The monitor belongs to the process that runs the spawn.** A static\n`Worker spawnMonitored` in an actor or Server method monitors from that\nactor, so the `#DOWN` reaches its `handleInfo:`. A dynamic send\n(`cls spawnMonitored`, `perform:`) or one inside a class method does the\nsame. Only a constructor that runs in its class's constructor owner\n(`startLink`, ...) leaves the monitor with the owner. Supervisor classes do not support it.\n\n## Examples\n```beamtalk\npair := Worker spawnMonitored\nworker := pair at: 1\nref := pair at: 2\n```",
         "class_side": true
       },
       {
@@ -702,6 +702,7 @@
       "sort",
       "sort:",
       "printString",
+      "new",
       "withAll:",
       "new:"
     ],
@@ -802,6 +803,12 @@
         "doc": "Return a developer-readable string representation.\n\n## Examples\n```beamtalk\n#[1, 2, 3] printString       // => \"#[1, 2, 3]\"\n```"
       },
       {
+        "selector": "new",
+        "signature": "new",
+        "doc": "Create an empty Array.\n\n## Examples\n```beamtalk\nArray new                        // => #[]\n```",
+        "class_side": true
+      },
+      {
         "selector": "withAll:",
         "signature": "withAll: list",
         "doc": "Create an Array from a list of elements.\n\n## Examples\n```beamtalk\nArray withAll: #(1, 2, 3)   // => #[1, 2, 3]\n```",
@@ -826,6 +833,7 @@
       "incrementBy:",
       "decrement",
       "decrementBy:",
+      "compareAndSet:to:",
       "value",
       "reset",
       "delete",
@@ -852,6 +860,11 @@
         "selector": "decrementBy:",
         "signature": "decrementBy: n",
         "doc": "Atomically subtract N. Returns the new value.\n\n## Examples\n```beamtalk\nc decrementBy: 3    // => -3\n```"
+      },
+      {
+        "selector": "compareAndSet:to:",
+        "signature": "compareAndSet: expected to: newValue",
+        "doc": "Atomically set the value to `newValue` if it is `expected`. Returns whether\nit was; if not, the counter is unchanged.\n\nOf several processes that try the same step at once, exactly one gets\n`true`, so a counter can pick the one that does a piece of work. Raises\n`argument_error` if `newValue` doesn't fit in a signed 64-bit integer.\n\n## Examples\n```beamtalk\nc := AtomicCounter new: #docCompareAndSet\nc compareAndSet: 0 to: 1    // => true\nc compareAndSet: 0 to: 2    // => false\nc value                     // => 1\nc delete\n```"
       },
       {
         "selector": "value",
@@ -897,6 +910,7 @@
     "superclass": "Collection",
     "doc": "Bag — Immutable multiset (unordered collection allowing duplicate elements).\n\nA Bag is a collection that allows multiple occurrences of the same element.\nIt is backed by a Dictionary mapping elements to occurrence counts.\nOperations that \"modify\" a bag return a new bag — the original is unchanged.\n\nDeliberately has no `first`/`last` — a Bag promises no ordering, so\neither name would misleadingly suggest one. Use `anyOne` to grab a\nsingle element (no ordering guarantee, may differ between calls), or\n`asList first` / `asList last` if you specifically want the order\n`asList` currently answers in.\n\n## Examples\n```beamtalk\nBag new class                           // => Bag\n(Bag new add: 1) occurrencesOf: 1      // => 1\n(Bag withAll: #(1, 1, 2)) size         // => 3\n```",
     "methods": [
+      "counts",
       "size",
       "occurrencesOf:",
       "includes:",
@@ -909,6 +923,11 @@
       "withAll:"
     ],
     "method_details": [
+      {
+        "selector": "counts",
+        "signature": "counts",
+        "doc": "How often each element occurs, as a Dictionary.\n\n## Examples\n```beamtalk\n(Bag withAll: #(\"a\", \"b\", \"a\")) counts                  // => #{\"a\" => 2, \"b\" => 1}\nJson generate: (Bag withAll: #(\"a\", \"a\")) counts        // => \"\\{\"\"a\"\":2}\"\n```"
+      },
       {
         "selector": "size",
         "signature": "size",
@@ -1101,7 +1120,7 @@
       {
         "selector": "liveName",
         "signature": "liveName",
-        "doc": "Return the registered name of the receiver's class, or `nil` once that\nclass has been removed from the system.\n\nUnlike `name`, this never sends a message to the class process, so it\ncannot exit `noproc` on a removed class. A metaclass answers the name of\nits class (without ` class`). Use it to test whether a class is still live.\n\n## Examples\n```beamtalk\nInteger liveName         // => #Integer\nInteger class liveName   // => #Integer\n```"
+        "doc": "Return the registered name of the receiver's class, or `nil` once that\nclass has been removed from the system.\n\nA metaclass answers the name of its class (without ` class`). Use it to\ntest whether a class is still live.\n\n## Examples\n```beamtalk\nInteger liveName         // => #Integer\nInteger class liveName   // => #Integer\n```"
       },
       {
         "selector": "<",
@@ -1316,12 +1335,12 @@
       {
         "selector": "removeFromSystem",
         "signature": "removeFromSystem",
-        "doc": "Remove this class from the system, cleaning up all associated state.\n\nFollows Smalltalk convention (`Counter removeFromSystem`). Performs full\ncleanup: stops live actors of the class, terminates the class gen_server,\nremoves from class hierarchy ETS table and pg group, and purges the BEAM\nmodule.\n\nSafety checks:\n- Refuses to remove stdlib/sealed classes (Integer, String, Object, etc.)\n- Refuses if class has subclasses (must remove children first)\n- Stops all live actors of this class before removal\n\nA class that is down (its process died and its restart limit is spent) is\nremoved too, not refused with the restart-limit error: removing it clears\nits restart history, so a later define of the name starts with a full\nrestart budget. The restart-limit error stays for operations that need the\nclass running, such as sends.\n\n## Examples\n```beamtalk\nCounter removeFromSystem   // => nil  // Counter class removed\nInteger removeFromSystem   // => ERROR: Cannot remove stdlib class\n```"
+        "doc": "Remove this class from the system, cleaning up all associated state.\n\nFollows Smalltalk convention (`Counter removeFromSystem`). Performs full\ncleanup: stops live actors of the class and what its constructors made,\nremoves the class from the class table, and purges the BEAM module.\n\nSafety checks:\n- Refuses to remove stdlib/sealed classes (Integer, String, Object, etc.)\n- Refuses if class has subclasses (must remove children first)\n- Stops all live actors of this class before removal\n\nA protocol goes from the running system only. For now, protocols are edited in\ntheir source file: a warning names it, no flush changes it, and a sync loads the\nprotocol again for as long as the file declares it.\n\n## Examples\n```beamtalk\nCounter removeFromSystem   // => nil  // Counter class removed\nInteger removeFromSystem   // => ERROR: Cannot remove stdlib class\n```"
       },
       {
         "selector": "renameTo:",
         "signature": "renameTo: aNewName",
-        "doc": "Rename this class to `aNewName`, rewriting every in-project reference\nsite and re-registering it under the new name.\n\nSite discovery is the union of `SystemNavigation referencesTo:\nself` (references in methods, ADR 0087) and what the compiler finds in\nclass declarations, which `referencesTo:` doesn't cover: superclasses, and\nthe types and default values of fields. This primitive\nis in-memory only; flushing the rename to disk (file move, on-disk\nreference rewrite) is a separate operation (`Workspace\nflushIncludingDestructive`).\n\nA collision with an existing class name is refused loudly rather than\nsilently overwritten, the same way `removeFromSystem` refuses a name it\ncan't act on. Stdlib and dependency classes are also refused — the\nxref index only covers in-project source, so site discovery for either\ncould never be complete. A dynamic (`ClassBuilder`) class is allowed:\nit has no external file-based referents beyond what's already indexed.\nA class that a protocol or a `type` alias uses is refused too, and the\nerror names the place: this rewrites classes only.\n\n## Examples\n```beamtalk\nCounter renameTo: #Accumulator   // => Accumulator (Counter's old name is gone)\nCounter renameTo: #Existing\n// => error: cannot rename Counter to Existing — Existing already exists\n//    hint: remove or rename the existing class first\nInteger renameTo: #Whole   // => Error: cannot rename stdlib class\n```"
+        "doc": "Rename this class to `aNewName`, rewriting every in-project reference\nsite and re-registering it under the new name.\n\nSite discovery is the union of `SystemNavigation referencesTo:\nself` (references in methods, ADR 0087) and what the compiler finds in\nclass declarations, which `referencesTo:` doesn't cover: superclasses, and\nthe types and default values of fields. This primitive\nis in-memory only; flushing the rename to disk (file move, on-disk\nreference rewrite) is a separate operation (`Workspace\nflushIncludingDestructive`).\n\nA collision with an existing class name is refused loudly rather than\nsilently overwritten, the same way `removeFromSystem` refuses a name it\ncan't act on. Stdlib and dependency classes are also refused — the\nxref index only covers in-project source, so site discovery for either\ncould never be complete. A dynamic (`ClassBuilder`) class is allowed:\nit has no external file-based referents beyond what's already indexed.\nA class that a protocol or a `type` alias uses is refused too, and the\nerror names the place: this rewrites classes only. Protocols and type\naliases themselves are renamed in their source file for now.\n\n## Examples\n```beamtalk\nCounter renameTo: #Accumulator   // => Accumulator (Counter's old name is gone)\nCounter renameTo: #Existing\n// => error: cannot rename Counter to Existing — Existing already exists\n//    hint: remove or rename the existing class first\nInteger renameTo: #Whole   // => Error: cannot rename stdlib class\n```"
       },
       {
         "selector": "renameSelector:to:",
@@ -1357,6 +1376,7 @@
       "asString",
       "asStringUnchecked",
       "asStringLossy",
+      "asJson",
       "asBase64",
       "asBase64Url",
       "asBase64UrlUnpadded",
@@ -1447,6 +1467,11 @@
         "selector": "asStringLossy",
         "signature": "asStringLossy",
         "doc": "Decode these bytes as UTF-8, writing U+FFFD (the replacement character)\nfor each invalid sequence, so the answer is always a valid String.\n\nOne U+FFFD replaces one \"maximal subpart\" of an ill-formed sequence\n(the Unicode and WHATWG rule, as web browsers decode). Valid UTF-8 comes\nback unchanged. Use `asString` to reject bad input instead.\n\n## Examples\n```beamtalk\n(Binary fromBytes: #(104, 105)) asStringLossy           // => \"hi\"\n(Binary fromBytes: #(97, 255, 98)) asStringLossy size   // => 3\n```"
+      },
+      {
+        "selector": "asJson",
+        "signature": "asJson",
+        "doc": "The value itself: `Json generate:` writes a String, or a Binary that is valid UTF-8, as a\nstring."
       },
       {
         "selector": "asBase64",
@@ -2067,7 +2092,7 @@
       {
         "selector": "revert:",
         "signature": "revert: anEntry",
-        "doc": "Undo the change `anEntry` records, in the running system (ADR 0082).\n\n`anEntry` is a ChangeEntry obtained from `do:` / `select:`. It names the\ntarget; what is undone is the most recent active change to that target:\n  - a changed or removed method: its prior body is re-installed, as a\n    durable patch with a ChangeEntry of its own\n  - an added method: the method is removed and its pending entries are\n    retired, so a later `Workspace flush` does not write it; the class\n    must have a source file, or be a new class that is waiting for its\n    first flush, to tell that the method was added\n  - a `#'new-class'` creation: the class is removed (ADR 0113)\n  - a `#'remove-class'` removal: the class is re-installed (ADR 0113)\n  - a `#'rename-class'` or `#'rename-method'`: every rewritten site is\n    restored (ADR 0114)\n  - a `#'class-def'` change of the header and fields of a class that has a\n    file: the old ones are put back, and the methods stay\n  - a `#'class-def'` text that replaced a whole class: the class gets back\n    the source and the file it had before, with its methods\n\nUndo goes back to what was last saved, not to the previous edit: undoing a\n`tryCompile:source:` made over an unflushed `compile:source:` undoes both,\nand undoing a text that replaced a whole class undoes the later ones too.\n\nOnly re-installing a method's prior body emits a new ChangeEntry. The\noriginal entry stays in `allEntries`, so the audit history is intact.\n\nRaises a structured error when the target has no active entry (a flushed\nchange is undone with git), when the prior source cannot be recovered or no\nlonger compiles, when a removed or renamed class's source has changed since,\nwhen methods edited after a class was replaced would be lost (it names\nthem; undo those first), when a method undone after a class was replaced\nwould come back, when a later rename changed the edited method (undo the\nrename first), when the name can mean another class now because the class\nwas renamed, removed or loaded from another file, and in a release.\n\nReturns the class object, or `nil` when undoing a `#'new-class'` creation.\n\n## Examples\n```beamtalk\nWorkspace changes do: [:e | e isAgent ifTrue: [Workspace changes revert: e]]\n```"
+        "doc": "Undo the change `anEntry` records, in the running system (ADR 0082).\n\n`anEntry` is a ChangeEntry obtained from `do:` / `select:`. It names the\ntarget; what is undone is the most recent active change to that target:\n  - a changed or removed method: its prior body is re-installed, as a\n    durable patch with a ChangeEntry of its own\n  - an added method: the method is removed and its pending entries are\n    retired, so a later `Workspace flush` does not write it; the class\n    must have a source file, or be a new class that is waiting for its\n    first flush, to tell that the method was added\n  - a `#'new-class'` creation: the class is removed (ADR 0113)\n  - a `#'remove-class'` removal: the class is re-installed (ADR 0113)\n  - a `#'rename-class'` or `#'rename-method'`: every rewritten site is\n    restored (ADR 0114)\n  - a `#'class-def'` change of the header and fields of a class that has a\n    file: the old ones are put back, and the methods stay\n  - a `#'class-def'` text that replaced a whole class: the class gets back\n    the source and the file it had before, with its methods\n\nUndoing a `tryCompile:source:` throws away the trial, and any trials of the\nmethod just before it. When a `compile:source:` or another kept change is\nwaiting for a flush under them, that is what comes back, and it stays\npending. Otherwise the method goes back to what the file has.\n\nUndoing any other change goes back to what the file has, not to the previous\nedit: undoing the second of two unflushed `compile:source:` undoes both, and\nundoing a text that replaced a whole class undoes the later ones too.\n\nOnly re-installing a method's prior body emits a new ChangeEntry. The\noriginal entry stays in `allEntries`, so the audit history is intact.\n\nRaises a structured error when the target has no active entry (a flushed\nchange is undone with git), when the prior source cannot be recovered or no\nlonger compiles, when a removed or renamed class's source has changed since,\nwhen methods edited after a class was replaced would be lost (it names\nthem; undo those first), when a method undone after a class was replaced\nwould come back, when a later rename changed the edited method (undo the\nrename first), when the name can mean another class now because the class\nwas renamed, removed or loaded from another file, and in a release.\n\nReturns the class object, or `nil` when undoing a `#'new-class'` creation.\n\n## Examples\n```beamtalk\nWorkspace changes do: [:e | e isAgent ifTrue: [Workspace changes revert: e]]\n```"
       },
       {
         "selector": "revertAll:",
@@ -2336,7 +2361,7 @@
       {
         "selector": "register",
         "signature": "register",
-        "doc": "Register the class with the runtime and return the new class object.\nStops the builder process after registration — the builder is\nsingle-use and should not be retained.\n\nCalled from compiled module init, wires the BEAM module's pre-compiled\nmethods into the class gen_server. If the class already exists (hot\nreload), updates the existing gen_server state via `update_class/2`\nrather than failing."
+        "doc": "Register the class with the runtime and return the new class object.\nStops the builder process after registration — the builder is\nsingle-use and should not be retained.\n\nCalled from compiled module init, wires the BEAM module's pre-compiled\nmethods into the class. If the class already exists (hot reload), it is\nredefined rather than refused."
       }
     ],
     "is_sealed": false,
@@ -2353,7 +2378,7 @@
   {
     "name": "ClassRemoved",
     "superclass": "Announcement",
-    "doc": "ClassRemoved — system event announced when a class is removed (ADR 0093).\n\nPublished on `SystemAnnouncer current` from `beamtalk_object_class`'s\n`terminate/2` when a class process shuts down (e.g. `removeFromSystem`). The\nevent carries only the class name, so it is independent of the metadata-row\ndeletion order.\n\n## Examples\n```beamtalk\nSystemAnnouncer current when: ClassRemoved do: [:e |\n  Transcript showCr: e className asString\n]\n```",
+    "doc": "ClassRemoved — system event announced when a class is removed (ADR 0093).\n\nPublished on `SystemAnnouncer current` by the class registrar right after the\nclass has left the class table (e.g. `removeFromSystem`). The event carries\nonly the class name.\n\n## Examples\n```beamtalk\nSystemAnnouncer current when: ClassRemoved do: [:e |\n  Transcript showCr: e className asString\n]\n```",
     "methods": [],
     "is_sealed": true,
     "is_abstract": false
@@ -2393,6 +2418,7 @@
       "asArray",
       "asSet",
       "asBag",
+      "asJson",
       "asString",
       "elements",
       "withAll:"
@@ -2549,6 +2575,11 @@
         "doc": "Convert to a `Bag`, counting occurrences.\n\n## Examples\n```beamtalk\n(#(1, 1, 2) asBag) occurrencesOf: 1   // => 2\n```"
       },
       {
+        "selector": "asJson",
+        "signature": "asJson",
+        "doc": "What `Json generate:` writes for this collection: the array of its elements, in\nthe order of `asList`.\n\nEvery element is written out, so a large `Interval`, or a `Bag` that counts one\nelement very often, gives a long array. Write `aBag counts`, or a Dictionary with\n`from` and `to`, where the short form is wanted. A `Dictionary` is written as an\nobject. A subclass overrides `asJson` to choose another form.\n\nIt reads all elements, so for a collection that never ends it does not finish, as\nwith `asList`.\n\n## Examples\n```beamtalk\n(1 to: 3) asJson                               // => #(1, 2, 3)\nJson generate: #[1, #[2, 3]]                   // => \"[1,[2,3]]\"\nJson generate: (Bag withAll: #(\"a\", \"a\"))      // => \"[\"\"a\"\",\"\"a\"\"]\"\n```"
+      },
+      {
         "selector": "asString",
         "signature": "asString",
         "doc": "Return a string representation."
@@ -2634,7 +2665,12 @@
       "flush",
       "readLine",
       "readLine:",
-      "readAll"
+      "linesDo:",
+      "readAll",
+      "isTerminal",
+      "isErrorTerminal",
+      "isInputTerminal",
+      "columns"
     ],
     "method_details": [
       {
@@ -2686,9 +2722,39 @@
         "class_side": true
       },
       {
+        "selector": "linesDo:",
+        "signature": "linesDo: block",
+        "doc": "Run `block` with each line left on stdin, its line ending stripped.\nReturns nil.\n\nThe lines are those a `readLine` loop answers. On a pipe or a terminal\n`block` runs with each line as soon as it arrives, so it suits\n`tail -f log | program`. When stdin is redirected from a file\n(`program < file`), it is read several times faster than by a `readLine`\nloop (not on Windows), a megabyte at a time and never as a whole.\n\nA `block` that leaves early (`^`, an exception) or reads for itself loses\nno input: the next `readLine`, `readAll` or `linesDo:` in the same process\ngoes on with the following line. Another process does not see what was\nread ahead. A closed stdin (e.g. under the REPL) has no lines.\nRaises a `#beamtalk_error` on a genuine mid-stream read failure.\n\n## Examples\n```beamtalk\n// Under `beamtalk run`; stdin has no lines when it is closed.\nConsole linesDo: [:line | Console printLine: line size]\n// => nil\n```",
+        "class_side": true
+      },
+      {
         "selector": "readAll",
         "signature": "readAll",
         "doc": "Read everything left on stdin as one `String`.\n\nUse it for a program that consumes piped input as a whole (a filter, a\nparser) instead of joining `readLine` results: it reads in large chunks\nand is several times faster. Line endings are kept. Returns `\"\"` when\nstdin is already at end of input or closed (e.g. under the REPL). It can\nfollow `readLine`, and answers what that left. Raises a `#beamtalk_error`\non a genuine mid-stream read failure.\n\n## Examples\n```beamtalk\n// Under `beamtalk run`; returns \"\" when stdin is closed.\nConsole readAll\n// => _\n```",
+        "class_side": true
+      },
+      {
+        "selector": "isTerminal",
+        "signature": "isTerminal",
+        "doc": "Test whether stdout goes to a terminal, not to a pipe or a file.\n\nAsk it before writing colours, progress lines or a layout of columns.\nstdout, stderr and stdin can each be redirected alone, so each has its own\nquestion: this one, `isErrorTerminal` and `isInputTerminal`.\n\nThe answer is about this process's own streams. In a REPL and under\n`beamtalk run --connect` the code runs in the workspace's node, which cannot\nknow the caller's terminal: `isTerminal`, `isErrorTerminal` and\n`isInputTerminal` answer `false` there, and `columns` answers `nil`.\n\n## Examples\n```beamtalk\nesc := (Character value: 27) asString\nred := [:text | Console isTerminal ifTrue: [esc ++ \"[31m\" ++ text ++ esc ++ \"[0m\"] ifFalse: [text]]\nConsole printLine: (red value: \"failed\")    // => nil\n```",
+        "class_side": true
+      },
+      {
+        "selector": "isErrorTerminal",
+        "signature": "isErrorTerminal",
+        "doc": "Test whether stderr goes to a terminal. See `isTerminal`.\n\n## Examples\n```beamtalk\nConsole isErrorTerminal\n// => _\n```",
+        "class_side": true
+      },
+      {
+        "selector": "isInputTerminal",
+        "signature": "isInputTerminal",
+        "doc": "Test whether stdin is a terminal, so that a person can answer a question.\nSee `isTerminal`.\n\nOn Windows an escript that is started as `escript name < NUL`, without its\n`.cmd` file, answers `true`.\n\n## Examples\n```beamtalk\nConsole isInputTerminal\n// => _\n```",
+        "class_side": true
+      },
+      {
+        "selector": "columns",
+        "signature": "columns",
+        "doc": "Return the width in characters of the terminal that stdout goes to, or of\nstderr's if stdout is redirected. `nil` when neither goes to a terminal, or\nwhen the terminal doesn't tell. A changed window size shows in the next call.\n\n## Examples\n```beamtalk\nwidth := Console columns ifNil: [80]\nwidth > 0    // => true\n```",
         "class_side": true
       }
     ],
@@ -2963,6 +3029,7 @@
       "select:",
       "doWithKey:",
       "keysAndValuesDo:",
+      "asJson",
       "printString",
       "withAll:"
     ],
@@ -3061,6 +3128,11 @@
         "selector": "keysAndValuesDo:",
         "signature": "keysAndValuesDo: block",
         "doc": "Iterate over each key-value pair, evaluating `block` with key and value.\n\n## Examples\n```beamtalk\n#{#a => 1} keysAndValuesDo: [:k :v | Transcript show: k]\n```"
+      },
+      {
+        "selector": "asJson",
+        "signature": "asJson",
+        "doc": "The value itself: `Json generate:` writes a Dictionary as an object."
       },
       {
         "selector": "printString",
@@ -3641,7 +3713,7 @@
       {
         "selector": "private:",
         "signature": "private: tableType",
-        "doc": "Create an unnamed, private ETS table owned by the caller (class method).\n\nOnly the creating process may read or write it; any other process gets\n`access_denied`. There is no node-global name, so every caller (for\nexample each instance of an actor) gets its own table and no atom is\ncreated. The table is deleted when its owner terminates. Use it for an\nactor's internal state, especially secrets such as tokens or nonces.\n\nThe owner is the process that runs this call: create the table in the\nlong-lived actor that will use it (e.g. in `initialize`). Each REPL\ninput runs in a short-lived process, so a table created at the REPL is\ndeleted when that input finishes. A process-bound class method (`new`,\n`startLink`, ...) runs in the class's process, so a table made there\nbelongs to that process and callers get `access_denied`.\n\n## Examples\n```beamtalk\n// Both lines must run in the same process (one REPL input or one method body).\nsecrets := Ets private: #set\nsecrets at: \"nonce\" put: \"abc\"\n```",
+        "doc": "Create an unnamed, private ETS table owned by the caller (class method).\n\nOnly the creating process may read or write it; any other process gets\n`access_denied`. There is no node-global name, so every caller (for\nexample each instance of an actor) gets its own table and no atom is\ncreated. The table is deleted when its owner terminates. Use it for an\nactor's internal state, especially secrets such as tokens or nonces.\n\nThe owner is the process that runs this call: create the table in the\nlong-lived actor that will use it (e.g. in `initialize`). Each REPL\ninput runs in a short-lived process, so a table created at the REPL is\ndeleted when that input finishes. A process-bound class method (`new`,\n`startLink`, ...) can run in the class's constructor owner, so a table made there\nbelongs to that process and callers get `access_denied`.\n\n## Examples\n```beamtalk\n// Both lines must run in the same process (one REPL input or one method body).\nsecrets := Ets private: #set\nsecrets at: \"nonce\" put: \"abc\"\n```",
         "class_side": true
       },
       {
@@ -3979,7 +4051,7 @@
       {
         "selector": "lines:",
         "signature": "lines: path",
-        "doc": "Return a lazy Stream of lines from a file (class method).\n\nOpens the file and returns `Result ok: stream` on success, or\n`Result error: err` on failure. The Stream reads one line at a time\nand closes the handle automatically when exhausted. Constant memory —\nsafe for large files.\n\nCross-process constraint: file-backed Streams must be consumed\nby the same process that created them.\n\nAn I/O error part-way through ends the Stream as if the file were\nexhausted and logs a warning; it is not raised (a line that is not\nvalid UTF-8 does raise `parse_error`). Intended: a lazy `Stream` has no channel for\na late error. Use `File readAll:` when a failure must be seen\n(BT-5030).\n\nOn Linux, a FIFO or a terminal (`/dev/stdin` under a pipe or at a\nprompt) answers each line as soon as it arrives, not at end of input.\nThe same holds for `open:do:` (BT-6643). On macOS and Windows the lines\nare the same, but come in chunks: once the writer has filled a read\nbuffer or closed the pipe.\n\n## Examples\n```beamtalk\n(File lines: \"data.csv\") unwrap take: 5\n(File lines: \"log.txt\") unwrap select: [:l | l includesSubstring: \"ERROR\"]\n```",
+        "doc": "Return a lazy Stream of lines from a file (class method).\n\nOpens the file and returns `Result ok: stream` on success, or\n`Result error: err` on failure. The Stream answers one line at a time\nand closes the handle automatically when exhausted. It holds at most a\nmegabyte of the file and the current line, so it is safe for large files.\n\nAnother process may consume the Stream while the one that created it is\nalive, but only one process at a time.\n\nAn I/O error part-way through ends the Stream as if the file were\nexhausted and logs a warning; it is not raised (a line that is not\nvalid UTF-8 does raise `parse_error`). Intended: a lazy `Stream` has no channel for\na late error. Use `File readAll:` when a failure must be seen\n(BT-5030).\n\nOn Linux, a FIFO or a terminal (`/dev/stdin` under a pipe or at a\nprompt) answers each line as soon as it arrives, not at end of input.\nThe same holds for `open:do:` (BT-6643). On macOS and Windows the lines\nare the same, but come in chunks: once the writer has filled a read\nbuffer or closed the pipe.\n\n## Examples\n```beamtalk\n(File lines: \"data.csv\") unwrap take: 5\n(File lines: \"log.txt\") unwrap select: [:l | l includesSubstring: \"ERROR\"]\n```",
         "class_side": true
       },
       {
@@ -4169,7 +4241,7 @@
       {
         "selector": "lines",
         "signature": "lines",
-        "doc": "Return a lazy Stream of lines from this file handle.\n\nThe Stream reads lines one at a time, starting from the handle's current\nposition, and is bounded by the handle's lifetime: from a `open:do:` or\n`open:mode:do:` block it must be consumed inside that block, and from a\ncaller-owned `open:mode:` handle it must not outlive your `close`.\n\nUnlike the rest of the handle protocol this answers a Stream rather than\na `Result`, so there is nowhere to put an error — a closed or write-only\nhandle raises instead.\n\n## Examples\n\n```beamtalk\nFile open: \"data.csv\" do: [:handle |\n  handle lines do: [:line | Transcript show: line].\n].\n```\n\nStays inline FFI (not `self delegate`): the backing function lives on\n`beamtalk_file`, not this class's own `beamtalk_file_handle` module."
+        "doc": "Return a lazy Stream of lines from this file handle.\n\nThe Stream answers lines one at a time, starting from the handle's current\nposition and moving it past each one, so `read:`, `position` or another\n`lines` goes on after the last line answered. It is bounded by the\nhandle's lifetime: from a `open:do:` or `open:mode:do:` block it must be\nconsumed inside that block, and from a caller-owned `open:mode:` handle it\nmust not outlive your `close`.\n\nUnlike the rest of the handle protocol this answers a Stream rather than\na `Result`, so there is nowhere to put an error — a closed or write-only\nhandle raises instead.\n\n## Examples\n\n```beamtalk\nFile open: \"data.csv\" do: [:handle |\n  handle lines do: [:line | Transcript show: line].\n].\n```\n\nStays inline FFI (not `self delegate`): the backing function lives on\n`beamtalk_file`, not this class's own `beamtalk_file_handle` module."
       },
       {
         "selector": "read:",
@@ -4497,6 +4569,53 @@
     "superclass": "Announcement",
     "doc": "FlushCompleted — system event announced when `Workspace flush` finishes (ADR 0093).\n\nPublished on `SystemAnnouncer current` from the workspace flush pipeline\nafter a flush has fully written one or more `.bt` source files to disk\n(Phase B renames complete). It is the only flush-completion push: the\nlegacy `beamtalk_flush_events` broadcast was retired. `files` holds the\nabsolute path of each flushed source file.\nEditor-facing consumers (LSP, LiveView) subscribe to realign open buffers\nwith the new on-disk state.\n\n## Examples\n```beamtalk\nSystemAnnouncer current when: FlushCompleted do: [:e |\n  e files do: [:path | Transcript showCr: path]\n]\n```",
     "methods": [],
+    "is_sealed": true,
+    "is_abstract": false
+  },
+  {
+    "name": "FlushResult",
+    "superclass": "Value",
+    "doc": "FlushResult — What one `Workspace flush` wrote, left out and could not write\n(ADR 0082).\n\nAnswered by `Workspace flush` and the other flush messages. A flush was\nclean when `conflicts` is empty.\n\n## Examples\n```beamtalk\n(FlushResult new: #{#files => #(\"src/counter.bt\")}) files   // => #(\"src/counter.bt\")\nFlushResult new conflicts isEmpty   // => true\n```",
+    "methods": [
+      "flushed",
+      "files",
+      "newClasses",
+      "removedClasses",
+      "skipped",
+      "conflicts"
+    ],
+    "method_details": [
+      {
+        "selector": "flushed",
+        "signature": "flushed",
+        "doc": "The number of changes written to disk.\n\n## Examples\n```beamtalk\nFlushResult new flushed   // => 0\n```"
+      },
+      {
+        "selector": "files",
+        "signature": "files",
+        "doc": "The paths of the files written or removed.\n\n## Examples\n```beamtalk\nFlushResult new files   // => #()\n```"
+      },
+      {
+        "selector": "newClasses",
+        "signature": "newClasses",
+        "doc": "How many of the `flushed` changes are new classes.\n\n## Examples\n```beamtalk\nFlushResult new newClasses   // => 0\n```"
+      },
+      {
+        "selector": "removedClasses",
+        "signature": "removedClasses",
+        "doc": "How many of the `flushed` changes are removed classes.\n\n## Examples\n```beamtalk\nFlushResult new removedClasses   // => 0\n```"
+      },
+      {
+        "selector": "skipped",
+        "signature": "skipped",
+        "doc": "The changes this flush left out, which are still only in memory. Each is a\nDictionary with `#seq`, `#class` and `#reason`, a String such as\n`\"destructive\"`.\n\n## Examples\n```beamtalk\nFlushResult new skipped   // => #()\n```"
+      },
+      {
+        "selector": "conflicts",
+        "signature": "conflicts",
+        "doc": "The conflicts, one Dictionary for each file, with `#file`, `#seqs` (the\nchanges that stay pending), `#reason`, a String such as `\"external_edit\"`,\nand `#detail`, what to do about it.\n\n## Examples\n```beamtalk\nFlushResult new conflicts   // => #()\n```"
+      }
+    ],
     "is_sealed": true,
     "is_abstract": false
   },
@@ -5080,7 +5199,7 @@
       {
         "selector": "generate:",
         "signature": "generate: value",
-        "doc": "Generate a JSON string from a Beamtalk value (class method).\n\nDictionaries become JSON objects, Lists become arrays, Strings\nbecome JSON strings, Integer/Float become numbers, true/false\nbecome JSON booleans, nil becomes null. Custom objects that\nimplement `asJson` are converted via that hook (see the class\ncomment for the convention).\n\n## Examples\n```beamtalk\nJson generate: #(1, 2, 3)          // => \"[1,2,3]\"\nJson generate: nil                 // => \"null\"\nJson generate: 42                  // => \"42\"\n```",
+        "doc": "Generate a JSON string from a Beamtalk value (class method).\n\nDictionaries become JSON objects, other collections become arrays (a Set and a Bag in no\nparticular order), Strings become JSON strings, Integer/Float become numbers, true/false\nbecome JSON booleans, nil becomes null. Custom objects that implement `asJson` are converted\nvia that hook (see the class comment for the convention).\n\n## Examples\n```beamtalk\nJson generate: #(1, 2, 3)          // => \"[1,2,3]\"\nJson generate: nil                 // => \"null\"\nJson generate: 42                  // => \"42\"\n```",
         "class_side": true
       },
       {
@@ -6476,7 +6595,7 @@
   {
     "name": "ProcessDictionary",
     "superclass": "Object",
-    "doc": "ProcessDictionary — the calling process's own dictionary.\n\nEvery operation acts on **the process that calls it**, never on the class\nprocess and never on another process. Its class methods run in the\ncaller (ADR 0142), so `ProcessDictionary at:`\nreads the dictionary of whoever sent the message; a value written in one\nprocess is invisible to every other process.\n\nMissing keys answer `nil` (not Erlang's raw `undefined`), so a lookup is\nsafe to chain with `ifNil:`.\n\n## Intended Uses\n- **Owner-bound state**: a value that belongs to the process that is\n  serving a request, such as the current request id or a per-connection\n  handle.\n- **Per-request marks**: set a mark at the start of a request, read it\n  deep in the call stack, and `erase:` it when the request ends.\n\n## Non-Goals\nThis is not a general mutable global. Nothing here is shared between\nprocesses, nothing survives the process, and keys are **not** namespaced,\nso pick keys that cannot collide with other libraries (for example a\npackage-prefixed Symbol). Prefer an Actor, an `AtomicCounter` or an Ets table for\nstate that several processes need.\n\n## Absence\n\"Absent\" means the key holds Erlang's `undefined` (a Beamtalk `#undefined`\nSymbol) or is not there at all. Two consequences:\n- A stored `#undefined` reads as absent: `at:` answers `nil` and\n  `at:ifAbsent:` runs its block, and `at:put:` / `erase:` report `nil` as\n  the previous value.\n- A stored `nil` is a real value: `at:ifAbsent:` answers `nil` without\n  running its block, while `at:` answers `nil` for it exactly as for a\n  missing key. So `at:` cannot tell stored `nil` from absence; use\n  `keys includes:` for a membership test, not `at:ifAbsent:`.\n\n## Examples\n```beamtalk\nProcessDictionary at: #requestId put: 42     // => nil\nProcessDictionary at: #requestId             // => 42\nProcessDictionary at: #missing               // => nil\nProcessDictionary at: #missing ifAbsent: [0] // => 0\nProcessDictionary erase: #requestId          // => 42\n(ProcessDictionary keys includes: #requestId) // => false\n```",
+    "doc": "ProcessDictionary — the calling process's own dictionary.\n\nEvery operation acts on **the process that calls it**, never on the class\nprocess and never on another process. Its class methods run in the\ncaller (ADR 0142), so `ProcessDictionary at:`\nreads the dictionary of whoever sent the message; a value written in one\nprocess is invisible to every other process.\n\nThe REPL and the IDE evaluate every input in a process of its own, so there\n`ProcessDictionary at: #a put: 1` and then, as a second input,\n`ProcessDictionary at: #a` answers `nil`.\n\nMissing keys answer `nil` (not Erlang's raw `undefined`), so a lookup is\nsafe to chain with `ifNil:`.\n\n## Intended Uses\n- **Owner-bound state**: a value that belongs to the process that is\n  serving a request, such as the current request id or a per-connection\n  handle.\n- **Per-request marks**: set a mark at the start of a request, read it\n  deep in the call stack, and `erase:` it when the request ends.\n\n## Non-Goals\nThis is not a general mutable global. Nothing here is shared between\nprocesses, nothing survives the process, and keys are **not** namespaced,\nso pick keys that cannot collide with other libraries (for example a\npackage-prefixed Symbol). Prefer an Actor, an `AtomicCounter` or an Ets table for\nstate that several processes need.\n\n## Absence\n\"Absent\" means the key holds Erlang's `undefined` (a Beamtalk `#undefined`\nSymbol) or is not there at all. Two consequences:\n- A stored `#undefined` reads as absent: `at:` answers `nil` and\n  `at:ifAbsent:` runs its block, and `at:put:` / `erase:` report `nil` as\n  the previous value.\n- A stored `nil` is a real value: `at:ifAbsent:` answers `nil` without\n  running its block, while `at:` answers `nil` for it exactly as for a\n  missing key. So `at:` cannot tell stored `nil` from absence; use\n  `keys includes:` for a membership test, not `at:ifAbsent:`.\n\n## Examples\n```beamtalk\nProcessDictionary at: #requestId put: 42     // => nil\nProcessDictionary at: #requestId             // => 42\nProcessDictionary at: #missing               // => nil\nProcessDictionary at: #missing ifAbsent: [0] // => 0\nProcessDictionary erase: #requestId          // => 42\n(ProcessDictionary keys includes: #requestId) // => false\n```",
     "methods": [
       "at:",
       "at:ifAbsent:",
@@ -6663,7 +6782,7 @@
       {
         "selector": "perform:withArguments:timeout:",
         "signature": "perform: selector withArguments: args timeout: timeoutMs",
-        "doc": "Send a message dynamically with an arguments list and explicit timeout.\n\nThe timeout (in milliseconds or `#infinity`) limits the wait for an actor's\nanswer. A method of a value or of a class runs in the sender and is never\ncut off, so the timeout does not limit it. The exceptions are a class's\nconstructors (`new`, `new:`, `startLink`, `startLink:`): when one runs in\nthe class's constructor owner, the timeout limits the wait for it.\n\n## Examples\n```beamtalk\nactor perform: #query withArguments: #(sql) timeout: 30000\n```"
+        "doc": "Send a message dynamically with an arguments list and explicit timeout.\n\nThe timeout (in milliseconds or `#infinity`) limits the wait for an actor's\nanswer. A method of a value or of a class runs in the sender and is never\ncut off, so the timeout does not limit it. Three kinds of class send are the\nexceptions, and raise `timeout`:\n\n- a constructor (`new`, `new:`, `startLink`, `startLink:`) that runs in the\n  class's constructor owner;\n- a start of an actor (`spawn`, `spawnWith:`, `spawnAs:`, `spawnWith:as:`).\n  The actor may go on starting;\n- a test run of a `TestCase` class (`runAll`, `run:`). The tests go on.\n\n## Examples\n```beamtalk\nactor perform: #query withArguments: #(sql) timeout: 30000\n```"
       }
     ],
     "is_sealed": false,
@@ -6908,7 +7027,7 @@
       {
         "selector": "open:args:env:dir:notify:",
         "signature": "open: command args: args env: env dir: dir notify: notify",
-        "doc": "Open a subprocess with environment and working directory, delivering lines to `notify`.\n\n## Examples\n```beamtalk\nproc := (ReactiveSubprocess\n  open: \"make\" args: #(\"test\")\n  env: #{#\"CI\" => #\"true\"} dir: \"/tmp\"\n  notify: delegate) unwrap\n```",
+        "doc": "Open a subprocess with environment and working directory, delivering lines to `notify`.\n\n## Examples\n```beamtalk\nproc := (ReactiveSubprocess\n  open: \"make\" args: #(\"test\")\n  env: #{#\"CI\" => #\"true\"} dir: \"/tmp\"\n  notify: delegate) unwrap\n```\n\nA `nil` value in `env` removes that variable from the child's environment.",
         "class_side": true
       },
       {
@@ -7302,7 +7421,7 @@
   {
     "name": "Set",
     "superclass": "Collection",
-    "doc": "Set — Unordered collection of unique elements.\n\nSets are immutable collections. The elements are kept as a term-order-sorted\nlist of distinct values inside a tagged map, so `asList` answers them in that\norder. Element identity is strict (`=:=`), as for `Dictionary` keys: `1` and\n`1.0` are two elements. Operations that \"modify\" a set return a new set.\n\nDeliberately has no `first`/`last` — a Set promises no ordering, so\neither name would misleadingly suggest one. Use `anyOne` to grab a\nsingle element (no ordering guarantee, may differ between calls), or\n`asList first` / `asList last` if you specifically want the sorted order\n`asList` answers in.\n\n## Examples\n```beamtalk\nSet new class                    // => Set\n(Set new add: 1) includes: 1    // => true\n(Set new add: 1) size           // => 1\n(Set withAll: #(1, 2, 2, 3)) size   // => 3\n```",
+    "doc": "Set — Unordered collection of unique elements.\n\nSets are immutable collections: operations that \"modify\" a set return a new\nset. Element identity is strict (`=:=`), as for `Dictionary` keys: `1` and\n`1.0` are two elements. Two sets with the same elements are `=:=`.\n\n## Order\nA Set is unordered. `do:`, `asList`, `printString` and everything else that\ngoes through the elements may do so in any order, and the order may change in\na later version. Where the order matters, for example in an Exdura workflow,\nwhich must do the same steps again on replay, sort first (`aSet asList sort`),\nas for the keys of a `Dictionary`. The `collections` package has a `SortedSet`\nthat keeps its elements in order. For the same reason a Set has no\n`first`/`last`; `anyOne` answers one element, no matter which.\n\n## Large sets\n`includes:` stays fast however large the set is. `add:` and `remove:` copy the\nelements, so build a large set in one go, with `Set withAll: aList` or\n`aList asSet`, not by adding one element at a time. A set holds at most\n16,777,215 elements; making a larger one raises a `resource_error`.\n\n## Examples\n```beamtalk\nSet new class                    // => Set\n(Set new add: 1) includes: 1    // => true\n(Set new add: 1) size           // => 1\n(Set withAll: #(1, 2, 2, 3)) size   // => 3\n```",
     "methods": [
       "size",
       "isEmpty",
@@ -7319,6 +7438,7 @@
       "do:",
       "printString",
       "stream",
+      "new",
       "withAll:",
       "new:"
     ],
@@ -7371,7 +7491,7 @@
       {
         "selector": "asList",
         "signature": "asList",
-        "doc": "Convert the set to a list of elements.\n\nPerf override of `Collection>>asList`: returns the stored sorted element\nlist directly, faster than the generic `do:`-fold.\n\n## Examples\n```beamtalk\n(Set new add: 1) asList        // => #(1)\n```"
+        "doc": "Convert the set to a list of elements.\n\nThe order is not defined; send `sort` to the list if you need one.\n\nPerf override of `Collection>>asList`: faster than the generic `do:`-fold.\n\n## Examples\n```beamtalk\n(Set new add: 1) asList        // => #(1)\n```"
       },
       {
         "selector": "asSet",
@@ -7399,6 +7519,12 @@
         "doc": "Return a lazy Stream over the set elements.\n\n## Examples\n```beamtalk\n((Set new add: 1) stream) asList   // => #(1)\n```"
       },
       {
+        "selector": "new",
+        "signature": "new",
+        "doc": "Create an empty set.\n\n## Examples\n```beamtalk\nSet new size                     // => 0\n```",
+        "class_side": true
+      },
+      {
         "selector": "withAll:",
         "signature": "withAll: list",
         "doc": "Create a Set from a list, deduplicating elements. This is the constructor.\n\nUsed by the species pattern on Collection so that `collect:` and\n`select:` on a Set return a Set.\n\n## Examples\n```beamtalk\n(Set withAll: #(1, 2, 2, 3)) size   // => 3\n```",
@@ -7407,7 +7533,7 @@
       {
         "selector": "new:",
         "signature": "new: elements",
-        "doc": "Create a Set from a list, deduplicating elements. Convenience alias for `withAll:`.\n\n## Examples\n```beamtalk\nSet new: #(1, 2, 2, 3)           // => Set(1, 2, 3)\n```",
+        "doc": "Create a Set from a list, deduplicating elements. Convenience alias for `withAll:`.\n\n## Examples\n```beamtalk\n(Set new: #(1, 2, 2, 3)) size   // => 3\n```",
         "class_side": true
       }
     ],
@@ -7434,7 +7560,7 @@
       {
         "selector": "method",
         "signature": "method",
-        "doc": "Return the function/method name as a symbol.\n\n## Examples\n```beamtalk\nframe method   // => #dispatch\n```"
+        "doc": "Return the function/method name as a symbol: the selector, in a frame of\nan instance method (`rawMfa` has the name of the compiled function).\n\n## Examples\n```beamtalk\nframe method   // => #increment\n```"
       },
       {
         "selector": "receiverClass",
@@ -7444,7 +7570,7 @@
       {
         "selector": "arguments",
         "signature": "arguments",
-        "doc": "Return the function arity (number of arguments).\n\n## Examples\n```beamtalk\nframe arguments   // => 4\n```"
+        "doc": "Return the function arity (number of arguments).\n\n## Examples\n```beamtalk\nframe arguments   // => 2\n```"
       },
       {
         "selector": "sourceLocation",
@@ -7479,7 +7605,7 @@
       {
         "selector": "printString",
         "signature": "printString",
-        "doc": "Return a human-readable string representation.\n\n## Examples\n```beamtalk\nframe printString   // => \"Counter>>dispatch (counter.bt:42)\"\n```"
+        "doc": "Return a human-readable string representation.\n\n## Examples\n```beamtalk\nframe printString   // => \"Counter>>increment (counter.bt:42)\"\n```"
       }
     ],
     "is_sealed": false,
@@ -8052,7 +8178,7 @@
   {
     "name": "Subprocess",
     "superclass": "Actor",
-    "doc": "Subprocess — Actor for interactive bidirectional communication with OS processes.\n\nBacked by `beamtalk_subprocess.erl` (hand-written gen_server). State — port,\nstdout/stderr queues, exitCode, portClosed flag — lives entirely in the Erlang\ngen_server; there are no Beamtalk-level state: declarations.\n\n## Basic usage\n\n```beamtalk\nagent := (Subprocess open: \"echo\" args: #(\"hello\")) unwrap\nline := agent readLine.   // => \"hello\"\nagent exitCode.           // => 0\nagent close.\n```\n\n## Arguments are not shell syntax\n\nNo shell reads the arguments: each element of the list reaches the program\nas one argument, whatever it contains.\n\n```beamtalk\nagent := (Subprocess open: \"echo\" args: #(\"a & b\", \"$HOME\")) unwrap\nagent readLine.   // => \"a & b $HOME\"\nagent close.\n```\n\nOn Windows this also holds for a `.cmd` or `.bat` file (give the name with\nits extension): spaces, `\"`, `&`, `|`, `^` and `%VAR%` in an argument stay\ntext. An argument with a line break cannot be passed to a batch file, so the\nprogram is not started. Starting a shell yourself (`sh -c`, `cmd /c`) gives\nthis up: its command line is shell syntax. Use `OS run:` for that on\nWindows, since `cmd` does not understand how a quote in an argument is\nescaped.\n\n## Environment and working directory\n\n```beamtalk\nagent := Subprocess open: \"make\" args: #(\"test\")\n  env: #{#\"CI\" => #\"true\"}\n  dir: \"/path/to/project\"\n```\n\n## Options of `spawnWith:`\n\n`spawnWith:` takes a Dictionary with the Symbol keys `executable`\n(required), `args`, `env` or `cleanEnv`, and `dir`. Any other key is an\n`argument_error`, so a misspelt `cleanEnv` does not start the program with\nthe whole environment.\n\n## A clean environment\n\n`env:` adds variables to the ones this node was started with, so the child\ncan read all of them, secrets included. `cleanEnv:` gives the child only the\nvariables you pass:\n\n```beamtalk\nagent := (Subprocess open: \"/usr/bin/env\" args: #()\n  cleanEnv: #{\"GREETING\" => \"hello\"} dir: \"/\") unwrap\nagent readLine.   // => \"GREETING=hello\"\nagent close.\n```\n\nNothing is added for you, so pass what the program needs. Usually that is\nsome of `PATH`, `HOME`, `TMPDIR` and `LANG`. On Windows many programs fail\nwithout `SystemRoot`, which is not passed through either:\n\n```beamtalk\nenv := #{\"PATH\" => (System getEnv: \"PATH\"), \"HOME\" => (System getEnv: \"HOME\")}.   // => _\n```\n\nWithout a `PATH`, a bare command name is looked up in the operating system's\ndefault (`/bin` and `/usr/bin` on Linux and macOS). Windows also searches its\nsystem directories and then this node's `PATH`. An absolute path always\nworks.\n\n## A program that cannot be started\n\nEvery `open:…` answers an error `Result` that names the program and why it\nwas not started: it was not found, it is not executable, or `dir:` cannot be\nused. The arguments and environment are never in the error.\n\n```beamtalk\nfailed := Subprocess open: \"no-such-program\" args: #()\nfailed isError.   // => true\nfailed error message.\n// => \"cannot start 'no-such-program': program not found\"\n```\n\nA bare name is looked up in the `PATH` the program is given: the one in\n`env:` or `cleanEnv:`, else the one this node has.\n\n`OS run:` is different: it starts a shell, not the program, and does not\nreport a program the shell could not start.\n\n## Streaming stdout\n\n```beamtalk\nagent lines do: [:line | Transcript show: line]\n```\n\n@see ReactiveSubprocess (for push-mode async delivery)\n@see OS (for simple one-shot commands via run:)",
+    "doc": "Subprocess — Actor for interactive bidirectional communication with OS processes.\n\nBacked by `beamtalk_subprocess.erl` (hand-written gen_server). State — port,\nstdout/stderr queues, exitCode, portClosed flag — lives entirely in the Erlang\ngen_server; there are no Beamtalk-level state: declarations.\n\n## Basic usage\n\n```beamtalk\nagent := (Subprocess open: \"echo\" args: #(\"hello\")) unwrap\nline := agent readLine.   // => \"hello\"\nagent exitCode.           // => 0\nagent close.\n```\n\n## Arguments are not shell syntax\n\nNo shell reads the arguments: each element of the list reaches the program\nas one argument, whatever it contains.\n\n```beamtalk\nagent := (Subprocess open: \"echo\" args: #(\"a & b\", \"$HOME\")) unwrap\nagent readLine.   // => \"a & b $HOME\"\nagent close.\n```\n\nOn Windows this also holds for a `.cmd` or `.bat` file (give the name with\nits extension): spaces, `\"`, `&`, `|`, `^` and `%VAR%` in an argument stay\ntext. An argument with a line break cannot be passed to a batch file, so the\nprogram is not started. Starting a shell yourself (`sh -c`, `cmd /c`) gives\nthis up: its command line is shell syntax. Use `OS run:` for that on\nWindows, since `cmd` does not understand how a quote in an argument is\nescaped.\n\n## Environment and working directory\n\n```beamtalk\nagent := Subprocess open: \"make\" args: #(\"test\")\n  env: #{#\"CI\" => #\"true\"}\n  dir: \"/path/to/project\"\n```\n\n## Options of `spawnWith:`\n\n`spawnWith:` takes a Dictionary with the Symbol keys `executable`\n(required), `args`, `env` or `cleanEnv`, and `dir`. Any other key is an\n`argument_error`, so a misspelt `cleanEnv` does not start the program with\nthe whole environment.\n\n`spawnWith:` does not link the actor to its caller, so the program keeps\nrunning when the caller dies: send it `close`. One started with `open:…` is\nlinked to the process that opened it, and is ended when that one crashes.\n\n## A clean environment\n\n`env:` adds variables to the ones this node was started with, so the child\ncan read all of them, secrets included. `cleanEnv:` gives the child only the\nvariables you pass:\n\n```beamtalk\nagent := (Subprocess open: \"/usr/bin/env\" args: #()\n  cleanEnv: #{\"GREETING\" => \"hello\"} dir: \"/\") unwrap\nagent readLine.   // => \"GREETING=hello\"\nagent close.\n```\n\nNothing is added for you, so pass what the program needs. Usually that is\nsome of `PATH`, `HOME`, `TMPDIR` and `LANG`. On Windows many programs fail\nwithout `SystemRoot`, which is not passed through either:\n\n```beamtalk\nenv := #{\"PATH\" => (System getEnv: \"PATH\"), \"HOME\" => (System getEnv: \"HOME\")}.   // => _\n```\n\nWithout a `PATH`, a bare command name is looked up in the operating system's\ndefault (`/bin` and `/usr/bin` on Linux and macOS). Windows also searches its\nsystem directories and then this node's `PATH`. An absolute path always\nworks.\n\n## Removing an inherited variable\n\nTo leave out only a few of them, give each a `nil` value in `env:`. The\nchild does not have the variable at all, unlike one set to `\"\"`. (`cleanEnv:`\ninherits nothing, so it refuses `nil`.)\n\n```beamtalk\nagent := (Subprocess open: \"/usr/bin/env\" args: #()\n  env: #{\"HOME\" => nil} dir: \"/\") unwrap\nagent lines asList anySatisfy: [:line | line startsWith: \"HOME=\"]   // => false\nagent close.\n```\n\n## A program that cannot be started\n\nEvery `open:…` answers an error `Result` that names the program and why it\nwas not started: it was not found, it is not executable, or `dir:` cannot be\nused. The arguments and environment are never in the error.\n\n```beamtalk\nfailed := Subprocess open: \"no-such-program\" args: #()\nfailed isError.   // => true\nfailed error message.\n// => \"cannot start 'no-such-program': program not found\"\n```\n\nA bare name is looked up in the `PATH` the program is given: the one in\n`env:` or `cleanEnv:`, else the one this node has.\n\n`OS run:` is different: it starts a shell, not the program, and does not\nreport a program the shell could not start.\n\n## Streaming stdout\n\n```beamtalk\nagent lines do: [:line | Transcript show: line]\n```\n\n@see ReactiveSubprocess (for push-mode async delivery)\n@see OS (for simple one-shot commands via run:)",
     "methods": [
       "writeLine:",
       "readLine",
@@ -8713,6 +8839,7 @@
       "pid",
       "uniqueId",
       "uptime",
+      "maxOpenFiles",
       "halt",
       "halt:"
     ],
@@ -8787,6 +8914,12 @@
         "selector": "uptime",
         "signature": "uptime",
         "doc": "How long the node has been up.\n\nMeasured on the monotonic clock from the start of the runtime system, so\na change to the wall clock does not move it. To millisecond precision.\n\n## Examples\n```beamtalk\nSystem uptime isNegative\n// => false\n```",
+        "class_side": true
+      },
+      {
+        "selector": "maxOpenFiles",
+        "signature": "maxOpenFiles",
+        "doc": "Return how many files this process may have open at once, or `nil` where\nthe platform doesn't say (Windows) (class method).\n\nSockets, pipes and what the node itself has open count too. On Unix this is\nthe limit the node started under (`ulimit -n`).\n\n## Examples\n```beamtalk\nSystem maxOpenFiles    // => _\n```",
         "class_side": true
       },
       {
@@ -8886,7 +9019,7 @@
       {
         "selector": "liveClassesIn:inject:into:",
         "signature": "liveClassesIn: aScope inject: initial into: aBlock",
-        "doc": "Fold `aBlock` over the classes of `aScope`, skipping any class that has\nbeen removed from the system.\n\nA class already removed when the walk reaches it is skipped without being\nsent anything. If `aBlock` raises for a class, the class is checked again:\nif it was removed while `aBlock` ran, the error is dropped and the walk\ncontinues with the next class; otherwise the error is re-raised, so\ngenuine failures are not hidden. Extend the accumulator only after your\nsends, so a skipped class leaves nothing partial behind. The removal\ncheck reads the registry's metadata, never the class process.\n\n## Examples\n```beamtalk\nSystemNavigation liveClassesIn: #(Integer) inject: 0 into: [:n :c | n + 1]  // => 1\n```",
+        "doc": "Fold `aBlock` over the classes of `aScope`, skipping any class that has\nbeen removed from the system.\n\nA class already removed when the walk reaches it is skipped without being\nsent anything. If `aBlock` raises for a class, the class is checked again:\nif it was removed while `aBlock` ran, the error is dropped and the walk\ncontinues with the next class; otherwise the error is re-raised, so\ngenuine failures are not hidden. Extend the accumulator only after your\nsends, so a skipped class leaves nothing partial behind.\n\n## Examples\n```beamtalk\nSystemNavigation liveClassesIn: #(Integer) inject: 0 into: [:n :c | n + 1]  // => 1\n```",
         "class_side": true
       },
       {
@@ -8952,7 +9085,7 @@
       {
         "selector": "senderClassFor:classSide:",
         "signature": "senderClassFor: ownerTag classSide: isClassSide",
-        "doc": "Resolve an xref sender row's owning class (a class-name Symbol) and side\nflag to the class object the result record exposes as `#class`.\n\nInstance-side hits report the class object; class-side hits report the\nmetaclass object (`<class> class`), matching the legacy scan's `cls` /\n`cls class` convention (BT-2195).\n\nAnswers `nil` when the owner no longer resolves — a class removed after\nthe xref rows were read. Every caller drops such a row (BT-4111), so a\nquery never reports a raw owner Symbol in place of a class.\n\nBT-6293: the class-side hit is `(Beamtalk classNamed: owner) class` after a\n`nil` check. `class` on a class object is a pure metaclass rewrite that\nsends no message to the class process, so a class removed between the\nlookup and `class` cannot make the mapping raise (BT-4095).",
+        "doc": "Resolve an xref sender row's owning class (a class-name Symbol) and side\nflag to the class object the result record exposes as `#class`.\n\nInstance-side hits report the class object; class-side hits report the\nmetaclass object (`<class> class`), matching the legacy scan's `cls` /\n`cls class` convention (BT-2195).\n\nAnswers `nil` when the owner no longer resolves — a class removed after\nthe xref rows were read. Every caller drops such a row (BT-4111), so a\nquery never reports a raw owner Symbol in place of a class.\n\nBT-6293: the class-side hit is `(Beamtalk classNamed: owner) class` after a\n`nil` check. `class` on a class object is a pure metaclass rewrite that\nsends no message, so a class removed between the\nlookup and `class` cannot make the mapping raise (BT-4095).",
         "class_side": true
       },
       {
@@ -9472,12 +9605,12 @@
       {
         "selector": "cancel",
         "signature": "cancel",
-        "doc": "Cancel this timer. Returns true if the timer was active, false if already done.\nFor a one-shot timer, true means it had not fired yet; a repeating timer\nstops. A message timer's message sent just before `cancel` may still be\nin the target's mailbox, so tag messages with a `Reference new`\n(`{#tick, ref}`) when a stale one matters.\n\n## Examples\n```beamtalk\nt := Timer after: 10000 do: [Transcript showCr: \"never\"]\nt cancel    // => true\nt cancel    // => false\n```"
+        "doc": "Cancel this timer. Answers true if this stopped a firing that had not\nstarted, false if there was nothing left to stop. A repeating timer\ncancelled while its block runs answers true: the block finishes and does\nnot run again. A one-shot whose block has started answers false.\n\nA message timer's message sent just before `cancel` may still be in the\ntarget's mailbox, so tag messages with a `Reference new` (`{#tick, ref}`)\nwhen a stale one matters.\n\n## Examples\n```beamtalk\nt := Timer after: 10000 do: [Transcript showCr: \"never\"]\nt cancel    // => true\nt cancel    // => false\n```"
       },
       {
         "selector": "isActive",
         "signature": "isActive",
-        "doc": "True if this timer is still scheduled to fire.\n\n## Examples\n```beamtalk\nt := Timer after: 10000 do: [Transcript showCr: \"never\"]\nt isActive    // => true\nt cancel      // => true\nt isActive    // => false\n```"
+        "doc": "True if this timer is still scheduled to fire, or is running its block.\nFalse once cancelled, also while a last tick is still running.\n\n## Examples\n```beamtalk\nt := Timer after: 10000 do: [Transcript showCr: \"never\"]\nt isActive    // => true\nt cancel      // => true\nt isActive    // => false\n```"
       },
       {
         "selector": "printString",
@@ -9930,6 +10063,7 @@
       "unwrapOrElse:",
       "asString",
       "printString",
+      "asJson",
       "do:",
       "atRandom",
       "withAll:",
@@ -9980,6 +10114,11 @@
         "selector": "printString",
         "signature": "printString",
         "doc": "Return the human-readable representation of the tuple.\n\n## Examples\n```beamtalk\nresult printString   // => \"{#ok, 42}\"\n```"
+      },
+      {
+        "selector": "asJson",
+        "signature": "asJson",
+        "doc": "A Tuple has no JSON form, unlike other collections: raises a type error. So it\nconforms to `JsonRepresentable`, which asks only for the method, but can't be encoded."
       },
       {
         "selector": "do:",
@@ -10291,7 +10430,7 @@
       {
         "selector": "sync",
         "signature": "sync",
-        "doc": "Sync the project: incrementally compile all changed files.\n\nScans the current working directory for a `beamtalk.toml` project\nmanifest, then finds `.bt` and `.erl` files, compiles changed files\nin dependency order, and returns a result Dictionary. A dependency that\nchanged is built and loaded first; if that fails, nothing is loaded and\nan error that names it is raised.\n\nThe result Dictionary contains:\n  - `#summary` — human-readable summary String\n  - `#classes` — List of loaded class name Strings\n  - `#errors` — List of error Dictionaries (empty on success)\n  - `#changedCount` — number of files reloaded\n  - `#unchangedCount` — number of unchanged files\n  - `#deletedCount` — number of deleted files\n  - `#dependencies` — List of the names of the reloaded dependencies\n\n## Examples\n```beamtalk\nWorkspace sync           // => #{#summary => \"Reloaded 2 of 5 files (3 unchanged)\", ...}\n(Workspace sync) at: #summary  // => \"Reloaded 2 of 5 files (3 unchanged)\"\n```",
+        "doc": "Sync the project: incrementally compile all changed files.\n\nScans the current working directory for a `beamtalk.toml` project\nmanifest, then finds `.bt` and `.erl` files, compiles changed files\nin dependency order, and returns a result Dictionary. A dependency that\nchanged is built and loaded first; if that fails, nothing is loaded and\nan error that names it is raised.\n\nThe result Dictionary contains:\n  - `#summary` — human-readable summary String\n  - `#classes` — List of loaded class name Strings\n  - `#errors` — List of error Dictionaries (empty on success)\n  - `#changedCount` — number of files reloaded\n  - `#unchangedCount` — number of unchanged files\n  - `#deletedCount` — number of deleted files\n  - `#dependencies` — List of the names of the reloaded dependencies\n\nThe warnings and hints of the files it compiles are shown beside the answer,\nwith file and line, as `beamtalk build` shows them.\n\n## Examples\n```beamtalk\nWorkspace sync           // => #{#summary => \"Reloaded 2 of 5 files (3 unchanged)\", ...}\n(Workspace sync) at: #summary  // => \"Reloaded 2 of 5 files (3 unchanged)\"\n```",
         "class_side": true
       },
       {
@@ -10315,13 +10454,13 @@
       {
         "selector": "moveClass:to:",
         "signature": "moveClass: aClass to: aNewPath",
-        "doc": "Move a class's `.bt` file to a new path without changing its name\n(ADR 0114 Phase 2).\n\nA pure filesystem-organization operation — unlike `Behaviour>>renameTo:`,\nno cross-file reference needs rewriting, since every call site still\nnames the class as before; only where its `.bt` file lives on disk\nchanges. Records a durable `kind: #'rename-class'` ChangeLog entry\n(`old_class == class`, signalling \"same identity, different path\") with\na single site — the class's own declaration. Does NOT write to disk —\nthat happens later on `Workspace flush`, which replays the entry as a\nfile move (ADR 0114 Phase 2 / BT-3271).\n\nRaises `no_source_file` for a dynamic (`ClassBuilder`) class — moving\nnothing is not a legitimate in-memory action. Raises a structured error\nfor a stdlib or dependency class (the same refusal `renameTo:` applies),\na target path outside the project source tree, or a target equal to the\nclass's own current path (a same-path move has nothing to move). Returns\n`aClass` unchanged on success.\n\n## Examples\n```beamtalk\nWorkspace moveClass: Counter to: \"src/models/counter.bt\"\n// => Counter\n```",
+        "doc": "Move a class's `.bt` file to a new path without changing its name\n(ADR 0114 Phase 2).\n\nA pure filesystem-organization operation — unlike `Behaviour>>renameTo:`,\nno cross-file reference needs rewriting, since every call site still\nnames the class as before; only where its `.bt` file lives on disk\nchanges. Records a durable `kind: #'rename-class'` ChangeLog entry\n(`old_class == class`, signalling \"same identity, different path\") with\na single site — the class's own declaration. Does NOT write to disk —\nthat happens later on `Workspace flush`, which replays the entry as a\nfile move (ADR 0114 Phase 2 / BT-3271).\n\nRaises `no_source_file` for a dynamic (`ClassBuilder`) class — moving\nnothing is not a legitimate in-memory action. Raises a structured error\nfor a stdlib or dependency class (the same refusal `renameTo:` applies),\na target path outside the project source tree, or a target equal to the\nclass's own current path (a same-path move has nothing to move), and for a\nprotocol: for now, protocols and type aliases are moved by moving their source\nfile. Returns `aClass` unchanged on success.\n\n## Examples\n```beamtalk\nWorkspace moveClass: Counter to: \"src/models/counter.bt\"\n// => Counter\n```",
         "class_side": true
       },
       {
         "selector": "flush",
         "signature": "flush",
-        "doc": "Flush every pending durable Tier 1 change to disk (ADR 0082 Phase 2;\ndestructive tiering ADR 0113 Phase 2).\n\nWrites each pending Tier 1 ChangeLog entry's patched body back to its\nsource file via byte-span splice (trivia-preserving — no AST reprint),\natomically (`<file>.tmp` + atomic rename), with external-edit conflict\ndetection. Tier 1 covers every entry that edits a still-existing file:\npatches, `newClass:at:` creations, and `removeSelector:` removals (ADR\n0112) — excising a recorded span leaves the file in place, the same\nmechanical shape as a patch.\n\nA pending Tier 2 entry (`removeFromSystem`'s `#'remove-class'`, ADR\n0113) is **not** applied here — it deletes a file, and reaching that\ntier always requires an explicit `confirmDestructive` gesture (see\n`flushIncludingDestructive` / `flush:confirmDestructive:` below). It is\ninstead reported in `skipped` with `#reason => #destructive`.\n\nReturns a `FlushResult` summary recording what was written, what was\nskipped, and what conflicted:\n  - `flushed` (Integer) — number of durable entries written\n  - `files` (List of String) — files touched (written or removed)\n  - `newClasses` (Integer) — subset of `flushed` for new-class entries\n  - `removedClasses` (Integer) — subset of `flushed` for remove-class entries\n  - `skipped` (List) — pending entries left out of this flush, e.g.\n    `#{#seq => ..., #class => ..., #reason => #destructive}`\n  - `conflicts` (List) — per-file conflict descriptors (`#external_edit`,\n    `#target_exists`, `#span_out_of_range`, `#result_does_not_parse`, ...). A\n    non-empty list means the listed entries remain pending and require manual\n    reconciliation.\n\nQuiet on success; loud only on conflicts and structured errors.\n\n## Examples\n```beamtalk\nWorkspace flush          // => _  // a flush summary\n```",
+        "doc": "Flush every pending durable Tier 1 change to disk (ADR 0082 Phase 2;\ndestructive tiering ADR 0113 Phase 2).\n\nWrites each pending Tier 1 ChangeLog entry's patched body back to its\nsource file via byte-span splice (trivia-preserving — no AST reprint),\natomically (`<file>.tmp` + atomic rename), with external-edit conflict\ndetection. Tier 1 covers every entry that edits a still-existing file:\npatches, `newClass:at:` creations, and `removeSelector:` removals (ADR\n0112) — excising a recorded span leaves the file in place, the same\nmechanical shape as a patch.\n\nA pending Tier 2 entry (`removeFromSystem`'s `#'remove-class'`, ADR\n0113) is **not** applied here — it deletes a file, and reaching that\ntier always requires an explicit `confirmDestructive` gesture (see\n`flushIncludingDestructive` / `flush:confirmDestructive:` below). It is\ninstead reported in `skipped` with `#reason => \"destructive\"`.\n\nReturns a `FlushResult` summary recording what was written, what was\nskipped, and what conflicted:\n  - `flushed` (Integer) — number of durable entries written\n  - `files` (List of String) — files touched (written or removed)\n  - `newClasses` (Integer) — subset of `flushed` for new-class entries\n  - `removedClasses` (Integer) — subset of `flushed` for remove-class entries\n  - `skipped` (List) — pending entries left out of this flush, e.g.\n    `#{#seq => ..., #class => ..., #reason => \"destructive\"}`\n  - `conflicts` (List) — per-file conflict descriptors, with a `#reason` such as\n    `\"external_edit\"`, `\"target_exists\"` or `\"span_out_of_range\"`. A\n    non-empty list means the listed entries remain pending and require manual\n    reconciliation.\n\nQuiet on success; loud only on conflicts and structured errors.\n\n## Examples\n```beamtalk\nWorkspace flush          // => _  // a flush summary\n```",
         "class_side": true
       },
       {

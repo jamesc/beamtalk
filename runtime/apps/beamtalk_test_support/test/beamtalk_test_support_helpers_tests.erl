@@ -45,28 +45,6 @@ dead_times_out_test() ->
     ?assertError({wait_timeout, {alive, [Pid]}}, beamtalk_test_wait:dead(Pid, 20)),
     ok = beamtalk_test_proc:kill_and_wait(Pid).
 
-monitored_by_waits_for_named_watcher_test() ->
-    Pid = beamtalk_test_proc:spawn_idle(),
-    Name = beamtalk_test_unique:atom("bt5106_watcher"),
-    Watcher = spawn(fun() ->
-        erlang:monitor(process, Pid),
-        receive
-            stop -> ok
-        end
-    end),
-    register(Name, Watcher),
-    ?assertEqual(ok, beamtalk_test_wait:monitored_by(Pid, Name)),
-    Watcher ! stop,
-    ok = beamtalk_test_proc:kill_and_wait(Pid).
-
-monitored_by_times_out_without_watcher_test() ->
-    Pid = beamtalk_test_proc:spawn_idle(),
-    ?assertError(
-        {wait_timeout, {predicate, false}},
-        beamtalk_test_wait:monitored_by(Pid, no_such_watcher_bt5106, 30)
-    ),
-    ok = beamtalk_test_proc:kill_and_wait(Pid).
-
 kill_and_wait_test() ->
     Pid = beamtalk_test_proc:spawn_idle(),
     ?assertEqual(ok, beamtalk_test_proc:kill_and_wait(Pid)),
@@ -135,12 +113,12 @@ class_start_stop_wait_test() ->
     Teardown = beamtalk_test_boot:registry(),
     try
         Name = 'BtTestSupportSelfClass',
-        Pid = beamtalk_test_class:start(Name, #{
+        Class = beamtalk_test_class:start(Name, #{
             superclass => none, module => beamtalk_test_support_dummy_server, meta => #{}
         }),
         ?assertEqual(ok, beamtalk_test_wait:class(Name)),
-        ?assertEqual(ok, beamtalk_test_class:stop(Pid)),
-        ?assertNot(is_process_alive(Pid)),
+        ?assertEqual(Name, Class),
+        ?assertEqual(ok, beamtalk_test_class:stop(Class)),
         ?assertError({class_not_registered, Name}, beamtalk_test_wait:class(Name, 30))
     after
         Teardown()
@@ -161,7 +139,7 @@ remove_since_removes_only_later_classes_test() ->
         beamtalk_test_class:start(Name, #{name => Name, superclass => Superclass})
     end,
     try
-        KeptPid = Start(Kept, 'Object'),
+        _ = Start(Kept, 'Object'),
         Before = beamtalk_test_class:live_names(),
         _ = Start(Parent, 'Object'),
         _ = Start(Child, Parent),
@@ -170,7 +148,7 @@ remove_since_removes_only_later_classes_test() ->
         ),
         ?assertEqual(ok, beamtalk_test_class:remove_since(Before)),
         ?assertEqual([], beamtalk_test_class:live_names() -- Before),
-        ?assertEqual(KeptPid, beamtalk_class_registry:whereis_class(Kept))
+        ?assert(lists:member(Kept, beamtalk_test_class:live_names()))
     after
         lists:foreach(fun beamtalk_test_class:stop/1, [Child, Parent, Kept]),
         ok = beamtalk_capability:clear()

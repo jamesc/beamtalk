@@ -93,21 +93,30 @@ path, the first time the walk meets a `HandleScoped` instance or exceeds the
 recursion depth cap — encode failures never crash the caller (ADR 0126 §5.1:
 "encode failures... never crash the callee", and on the sender side for a
 request payload, per §5.2's "Request direction").
+
+A `Set` is sent in the form that a node before 0.10.0 reads too
+(`beamtalk_set:portable/1`): versions differ during a rolling upgrade.
 """.
 -spec encode(term()) -> {ok, term()} | {error, #beamtalk_error{}}.
 encode(Term) ->
-    encode_at(Term, [], 0).
+    %% First, while the elements still are what the receiver decodes them to: an
+    %% envelope sorts differently from the `Value` in it.
+    encode_at(beamtalk_set:portable(Term), [], 0).
 
 -doc """
 The inverse walk: resolves each `{'\$beamtalk_shape_ref'...}`-free envelope
 via `beamtalk_shape_migration:unpack_strict/1` (per envelope, per ADR 0125
 §3.4) and each `{'\$beamtalk_class_ref', ClassName}` via
 `beamtalk_class_registry:resolve_class_object/1` on **this** (the receiving)
-node.
+node. Every `Set` is brought into the current form last, when its elements are
+what they are on this node (`beamtalk_set:upgrade/1`).
 """.
 -spec decode(term()) -> {ok, term()} | {error, #beamtalk_error{}}.
 decode(Term) ->
-    decode_at(Term, [], 0).
+    case decode_at(Term, [], 0) of
+        {ok, Decoded} -> {ok, beamtalk_set:upgrade(Decoded)};
+        {error, _} = Err -> Err
+    end.
 
 -doc """
 Construct `#beamtalk_error{kind = wire_version_unsupported}` for a
@@ -304,8 +313,7 @@ encode_classified_instance(Class, Map, Path, _Depth) ->
 encode_class_object(Class) when ?IS_CLASS_OBJECT(Class) ->
     %% Class object: rewritten to a by-name reference, resolved on the receiving
     %% node's own class registry on decode (ADR 0126 §5.1/§5.5): a class object
-    %% that crosses a node is that node's class of the same name, never a remote
-    %% class process.
+    %% that crosses a node is that node's class of the same name.
     {ok, {?BT_CLASS_REF_TAG, beamtalk_class_object:name(Class)}};
 encode_class_object(Meta) when ?IS_METACLASS_OBJECT(Meta) ->
     %% Metaclass object: the same, as a metaclass reference (ADR 0158 D2).

@@ -17,12 +17,17 @@ sync_removal_test_() ->
     {setup, fun suite_setup/0, fun suite_teardown/1,
         {foreach, fun case_setup/0, fun case_teardown/1, [
             fun deleted_file_is_not_recorded/1,
+            fun file_loaded_by_another_name/1,
             fun pending_edit_outlives_its_file/1,
             fun missing_file_holds_up_no_other/1,
             fun missing_file_of_a_rename_stops_it/1,
             fun missing_file_stops_a_removal/1,
             fun external_edit_still_stops_all/1,
             fun removal_by_the_user_is_recorded/1,
+            fun removed_protocol/1,
+            fun removed_protocol_with_a_stalled_changelog/1,
+            fun removed_protocol_loaded_by_hand/1,
+            fun removed_protocol_without_a_file/1,
             fun dependency_files_are_never_flushed/1
         ]}}.
 
@@ -62,13 +67,54 @@ case_teardown(#{handle := Handle, project := Project}) ->
     ok = beamtalk_test_fs:stop_changelog_workspace(Handle),
     beamtalk_test_fs:rm_rf(Project).
 
+%% The file was loaded by another name than the sync's since: a relative one, one through a
+%% link, or one in another case (BT-7025).
+file_loaded_by_another_name(#{project := Project, class := Class, path := Path}) ->
+    [
+        {"loaded by a name that is " ++ Label, fun() ->
+            Link = Project ++ "-link",
+            Linked = file:make_symlink(Project, Link) =:= ok,
+            {ok, Cwd} = file:get_cwd(),
+            ok = file:set_cwd(Project),
+            try
+                ok = file:write_file(Path, text(Class, "1")),
+                sync(Project),
+                {ok, _} = beamtalk_repl_loader_reload:reload_class_file(Name(Link, Linked)),
+                ?assertEqual(1, answer(Class)),
+                ok = file:delete(Path),
+                sync(Project),
+                ?assertNot(beamtalk_class_registry:class_exists(list_to_atom(Class)))
+            after
+                ok = file:set_cwd(Cwd),
+                beamtalk_test_fs:rm_rf(Link)
+            end
+        end}
+     || File <- [filename:join("src", Class ++ ".bt")],
+        {Label, Name} <- [
+            {"relative", fun(_, _) -> File end},
+            {"through a link", fun
+                (Link, true) -> filename:join(Link, File);
+                %% Windows without the privilege to make links.
+                (_, false) -> Path
+            end},
+            {"in another case", fun(_, _) ->
+                Upper = filename:join([Project, "SRC", string:uppercase(Class) ++ ".bt"]),
+                case filelib:is_regular(Upper) of
+                    true -> Upper;
+                    %% A disk that tells case apart.
+                    false -> Path
+                end
+            end}
+        ]
+    ].
+
 %% The file comes back (`git checkout`) and is synced: an entry of the removal would have
 %% the next flush delete it.
 deleted_file_is_not_recorded(#{project := Project, class := Class, path := Path}) ->
     {"deleted file", fun() ->
         ok = file:delete(Path),
         sync(Project),
-        ?assertEqual(undefined, beamtalk_class_registry:whereis_class(list_to_atom(Class))),
+        ?assertNot(beamtalk_class_registry:class_exists(list_to_atom(Class))),
         ?assertEqual([], beamtalk_workspace_changelog:entries()),
         ok = file:write_file(Path, text(Class, "1")),
         sync(Project),
@@ -201,6 +247,129 @@ removal_by_the_user_is_recorded(#{class := Class, path := Path}) ->
         ?assertNot(filelib:is_file(Path))
     end}.
 
+%% A protocol is edited in its file (BT-7011): removing it here leaves nothing to flush, and
+%% the next sync has it back for as long as the file declares it.
+removed_protocol(#{project := Project, class := Class}) ->
+    [
+        {"removed protocol, " ++ Label, fun() ->
+            Name = "Proto" ++ beamtalk_test_unique:id() ++ Class,
+            Path = filename:join([Project, "src", Name ++ ".bt"]),
+            Text = iolist_to_binary(protocol_text(Name)),
+            ok = file:write_file(Path, Text),
+            [] = sync_warnings(Project),
+            [eval([Name, Edit]) || Edit <- Edits],
+            [Said] = Remove(Name),
+            ?assertMatch({_, _}, binary:match(Said, <<"still declares it">>)),
+            ?assertMatch({_, _}, binary:match(Said, filename:basename(list_to_binary(Path)))),
+            ?assertEqual(
+                Edits =/= [], binary:match(Said, <<"unsaved edits are dropped">>) =/= nomatch
+            ),
+            ?assertNot(is_protocol(Name)),
+            ?assertEqual([], beamtalk_workspace_changelog:active_entries()),
+            {ok, #{flushed := 0, conflicts := [], skipped := []}} =
+                beamtalk_workspace_flush:flush_including_destructive(),
+            ?assertEqual({ok, Text}, file:read_file(Path)),
+            Then(Project, Path, Name),
+            ?assertEqual([], sync_warnings(Project))
+        end}
+     || {Label, Edits, Remove, Then} <- [
+            {"typed", [], fun remove_typed/1, fun back_after_sync/3},
+            {"with an edit", [" >> shout => 2"], fun remove_typed/1, fun back_after_sync/3},
+            {"by the op", [], fun remove_by_op/1, fun back_after_sync/3},
+            {"by the op, with an edit", [" >> more => 2"], fun remove_by_op/1,
+                fun back_after_sync/3},
+            {"then its file deleted", [], fun remove_typed/1, fun(P, Path, Name) ->
+                ok = file:delete(Path),
+                gone_after_sync(P, Name)
+            end},
+            {"then renamed in its file", [], fun remove_typed/1, fun(P, Path, Name) ->
+                ok = file:write_file(Path, protocol_text("Other" ++ Name)),
+                gone_after_sync(P, Name)
+            end}
+        ]
+    ].
+
+%% The protocol is gone already, so a ChangeLog that doesn't answer is no error.
+removed_protocol_with_a_stalled_changelog(#{project := Project, class := Class}) ->
+    {"removed protocol, stalled ChangeLog", fun() ->
+        Name = "Stalled" ++ Class,
+        Path = filename:join([Project, "src", Name ++ ".bt"]),
+        ok = file:write_file(Path, protocol_text(Name)),
+        [] = sync_warnings(Project),
+        eval([Name, " >> shout => 2"]),
+        Server = whereis(beamtalk_workspace_changelog),
+        [Said] = beamtalk_test_boot:with_app_env(
+            beamtalk_workspace, changelog_append_timeout_ms, 100, fun() ->
+                ok = sys:suspend(Server),
+                try
+                    remove_typed(Name)
+                after
+                    ok = sys:resume(Server)
+                end
+            end
+        ),
+        ?assertMatch({_, _}, binary:match(Said, <<"still declares it">>)),
+        ?assertMatch({_, _}, binary:match(Said, <<"could not be dropped">>)),
+        ?assertNot(is_protocol(Name)),
+        back_after_sync(Project, Path, Name)
+    end}.
+
+%% Loading the file by hand settles the removal, and a later sync doesn't mention it.
+removed_protocol_loaded_by_hand(#{project := Project, class := Class}) ->
+    {"removed protocol, loaded by hand", fun() ->
+        Name = "ByHand" ++ Class,
+        Path = filename:join([Project, "src", Name ++ ".bt"]),
+        ok = file:write_file(Path, protocol_text(Name)),
+        [] = sync_warnings(Project),
+        [_] = remove_typed(Name),
+        {ok, _} = beamtalk_repl_loader_reload:reload_class_file(Path),
+        ?assertEqual([], sync_warnings(Project)),
+        ok = file:delete(Path),
+        gone_after_sync(Project, Name),
+        ok = file:write_file(Path, protocol_text(Name)),
+        ?assertEqual([], sync_warnings(Project)),
+        ?assert(is_protocol(Name))
+    end}.
+
+removed_protocol_without_a_file(#{project := Project}) ->
+    {"removed protocol without a file", fun() ->
+        Name = "Typed" ++ beamtalk_test_unique:id(),
+        eval(protocol_text(Name)),
+        ?assertEqual([], remove_typed(Name)),
+        ?assertEqual([], beamtalk_workspace_changelog:active_entries()),
+        ?assertEqual([], sync_warnings(Project)),
+        ?assertNot(is_protocol(Name))
+    end}.
+
+back_after_sync(Project, Path, Name) ->
+    [Back] = sync_warnings(Project),
+    ?assertMatch({_, _}, binary:match(Back, <<"is loaded again">>)),
+    ?assertMatch({_, _}, binary:match(Back, filename:basename(list_to_binary(Path)))),
+    ?assert(is_protocol(Name)).
+
+gone_after_sync(Project, Name) ->
+    ?assertEqual([], sync_warnings(Project)),
+    ?assertNot(is_protocol(Name)).
+
+protocol_text(Name) ->
+    ["Protocol define: ", Name, "\n  name -> String\n\n  shout => 1\n"].
+
+is_protocol(Name) ->
+    beamtalk_repl_loader_protocol:is_protocol_name(list_to_binary(Name)).
+
+remove_typed(Name) ->
+    {ok, nil, _, Warnings, _} = beamtalk_repl_eval:do_eval(
+        Name ++ " removeFromSystem", beamtalk_repl_state:new()
+    ),
+    [beamtalk_repl_protocol:warning_text(W) || W <- Warnings].
+
+remove_by_op(Name) ->
+    {value, Reply} = beamtalk_repl_ops_edit:handle_term(
+        <<"remove-class">>, #{<<"class">> => list_to_binary(Name)}, undefined, self()
+    ),
+    ?assertNot(is_map_key(<<"flushable">>, Reply)),
+    [beamtalk_repl_protocol:warning_text(W) || W <- maps:get(<<"warnings">>, Reply)].
+
 %% The checkout of a git dependency lies in the project's directory and is not the
 %% project's.
 dependency_files_are_never_flushed(#{project := Project, class := Class}) ->
@@ -221,6 +390,11 @@ dependency_files_are_never_flushed(#{project := Project, class := Class}) ->
 sync(Project) ->
     {ok, #{errors := []}} = beamtalk_workspace_project_sync:sync_project(Project, #{}),
     ok.
+
+sync_warnings(Project) ->
+    {ok, #{errors := [], warnings := Warnings}} =
+        beamtalk_workspace_project_sync:sync_project(Project, #{}),
+    Warnings.
 
 text(Class, Answer) ->
     iolist_to_binary(["Value subclass: ", Class, "\n\n  one => ", Answer, "\n"]).

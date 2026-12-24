@@ -300,7 +300,7 @@ pub struct AutoConstructors {
 
 /// Constructor direct-call eligibility: which value-construction
 /// sends for a class build in the caller instead of routing through the
-/// class process's `gen_server`.
+/// class's constructor owner.
 ///
 /// Computed once per class by
 /// [`ClassHierarchy::direct_constructors`](super::ClassHierarchy::direct_constructors):
@@ -392,7 +392,7 @@ pub struct ClassInfo {
     /// snapshot in `generated_builtins.rs`) and chain-independent: the chain
     /// half is re-evaluated by [`ClassHierarchy::runs_class_method_in_caller`]
     /// against the hierarchy at hand. Own-class only: a subclass inheriting
-    /// such a constructor keeps the class process, so this is never inherited.
+    /// such a constructor goes to its constructor owner, so this is never inherited.
     #[cfg_attr(feature = "serde", serde(default))]
     pub in_caller_constructors: Vec<EcoString>,
     /// Whether this class has no compiled BEAM module (BT-4069).
@@ -447,10 +447,10 @@ pub struct ClassInfo {
     /// class's own [`crate::ast::MethodDefinition`]s (ADR 0124 §6), both
     /// here and by `beamtalk-cli`'s `build_stdlib` for generated-builtin
     /// `ClassInfo`s (mirroring how [`Self::initialize_assigns`] is
-    /// computed in both places). `false` only for metadata that predates
-    /// this field (`#[serde(default)]`, or a `.beam` built before
-    /// `__beamtalk_meta` carried `'has_dynamic_field_writer'`, BT-6644). It
-    /// feeds [`super::ClassHierarchy::all_initialize_assigns`]'s
+    /// computed in both places). A `.beam` whose `__beamtalk_meta` predates
+    /// `'has_dynamic_field_writer'` decodes as `true`, "may write" (BT-6644);
+    /// a cached `ClassInfo` that predates the field as `false`
+    /// (`#[serde(default)]`). It feeds [`super::ClassHierarchy::all_initialize_assigns`]'s
     /// `has_dynamic_writer` (which only demotes BT-1948's construction-site
     /// finding from Warning to Hint) and the undeclared-field check's
     /// exemption for a chain that can add a field at run time.

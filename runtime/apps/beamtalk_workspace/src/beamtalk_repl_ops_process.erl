@@ -49,6 +49,11 @@ Param `pid`. `{value, Map}` with `pid`, `alive`, and for a live process
 `alive: false` and nothing else, never an error: the term is a handle that
 was live a moment ago.
 
+With `supervision: true` a live process also has `registeredName`, `supervisor`
+and `startsAgain` (`beamtalk_process_navigation:supervision/1`): what a client
+says before it stops the process. That asks the supervisor, so it is not the
+default.
+
 ## `process-tree` and `process-tree-system`
 
 No params. `{value, #{<<"nodes">> => [Row], <<"truncated">> => boolean()}}`:
@@ -56,7 +61,9 @@ the snapshot as `SupervisionTree>>asDictionariesUpTo:` builds it (the
 messages are sent, not re-implemented), in the wire shape
 (`beamtalk_repl_wire:project/1`: binary keys, `null` for `nil`, symbols as
 text): one row per node with `pid`, `registeredName`, `kind`, `class`, `childCount`,
-`isSupervisor` and `parentPid`, at most 500 rows, as `children` (`truncated`
+`isSupervisor` and `parentPid` (`pid` and `parentPid` are the node-local pid text
+`<0.123.0>`, as `children` and `process-info` use, not the `#Pid<0.123.0>` a
+`SupervisionTree` dictionary holds; BT-6921), at most 500 rows, as `children` (`truncated`
 says whether it cut; BT-5821). Only the kept rows are built, but the snapshot
 the rows come from still walks every process in scope. `process-tree` is
 the `default` scope (runtime plumbing filtered); `process-tree-system` is the
@@ -110,7 +117,20 @@ handle_term(<<"children">>, Params, _Msg, _SessionPid) ->
 handle_term(<<"process-info">>, Params, _Msg, _SessionPid) ->
     case beamtalk_repl_params:process_pid(Params, <<"pid">>) of
         {ok, Pid, PidBin} ->
-            {value, read_process_info(Pid, PidBin)};
+            case maps:get(<<"supervision">>, Params, false) of
+                false ->
+                    {value, read_process_info(Pid, PidBin)};
+                true ->
+                    {value, with_supervision(Pid, read_process_info(Pid, PidBin))};
+                _ ->
+                    {error,
+                        beamtalk_repl_errors:make(
+                            invalid_argument,
+                            'Workspace',
+                            <<"process-info: supervision must be a Boolean">>,
+                            <<"Pass true to be told its supervisor, or omit it.">>
+                        )}
+            end;
         {error, _} = Err ->
             Err
     end;
@@ -143,7 +163,7 @@ process_tree(Scope, MaxRows) ->
                 Size = beamtalk_message_dispatch:send(Tree, size, []),
                 Rows = beamtalk_message_dispatch:send(Tree, 'asDictionariesUpTo:', [MaxRows]),
                 {value, #{
-                    <<"nodes">> => beamtalk_repl_wire:project(Rows),
+                    <<"nodes">> => [wire_tree_row(R) || R <- beamtalk_repl_wire:project(Rows)],
                     <<"truncated">> => Size > MaxRows
                 }}
             catch
@@ -158,6 +178,16 @@ process_tree(Scope, MaxRows) ->
                         })}
             end
     end.
+
+%% A projected `asDictionaries` row with its pids in the form the process ops
+%% take (BT-6921).
+-spec wire_tree_row(map()) -> map().
+wire_tree_row(#{<<"pid">> := Pid, <<"parentPid">> := Parent} = Row) ->
+    Row#{<<"pid">> := wire_pid(Pid), <<"parentPid">> := wire_pid(Parent)}.
+
+-spec wire_pid(binary() | null) -> binary() | null.
+wire_pid(null) -> null;
+wire_pid(<<"#Pid", Text/binary>>) -> Text.
 
 %% `#{#name => n name, #skewCount => (n shapeSkew ifOk: [:c | c] ifError: [:e | 0])}`.
 -spec node_row(beamtalk_node:t()) -> map().
@@ -193,6 +223,12 @@ read_process_info(Pid, PidBin) ->
                 <<"reductions">> => proplists:get_value(reductions, Facts)
             }
     end.
+
+-spec with_supervision(pid(), map()) -> map().
+with_supervision(Pid, #{<<"alive">> := true} = Info) ->
+    maps:merge(Info, beamtalk_process_navigation:supervision(Pid));
+with_supervision(_Pid, Info) ->
+    Info.
 
 %% The wire form of a `children` result: each live handle becomes its stable
 %% id, since JSON cannot carry a tuple holding a pid. Called by

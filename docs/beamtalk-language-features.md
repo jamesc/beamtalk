@@ -251,7 +251,7 @@ Actor subclass: Counter
 
 ### A Spawned Actor Has No Supervisor
 
-`spawn`, `spawnWith:`, `spawnAs:` and `spawnWith:as:` start an actor that has no supervisor and isn't linked to its creator. If it crashes, the crash is logged and the actor stays gone: nothing restarts it, and the process that created it carries on. A later synchronous send to it raises an `actor_dead` error.
+`spawn`, `spawnWith:`, `spawnAs:` and `spawnWith:as:` start an actor that has no supervisor and isn't linked to its creator. That holds for a `native:` actor too. If it crashes, the crash is logged and the actor stays gone: nothing restarts it, and the process that created it carries on. A later synchronous send to it raises an `actor_dead` error.
 
 - **To have it restarted**, make it a child of a supervisor: list it in a `Supervisor subclass:`'s `childSpecs` and start the tree with `supervise`, or start it under a `DynamicSupervisor` (see [Supervision Trees](#supervision-trees-adr-0059)).
 - **To be told when it stops**, use `monitor` on the actor, or `spawnMonitored` / `spawnMonitoredWith:` to create the monitor together with the process. The `spawnMonitored` forms are described under [Actor Lifecycle Hooks](#actor-lifecycle-hooks).
@@ -305,6 +305,8 @@ e reason reason    // => #eaddrinuse
 ```
 
 It is the same for `spawnWith:`, `spawnMonitored`, `spawnAs:` and its variants, a spawn on another node (`spawnOn:`), and the forms that answer a `Result`. If a supervisor does not start because a child's `initialize` raised, the `reason` of the supervisor's own error (`#supervisor_start_failed`, or `#child_start_failed` from a pool) is the child's original error. `spawnMonitoredAsync` has no error to raise: the failure arrives in the `#DOWN` message.
+
+A field that `initialize` left without a value of its type is such a failure too. A key given to `spawnWith:` that the class does not declare is not: it is the caller's mistake, so the spawn raises the `#unknown_field` error itself.
 
 **Stopping with a reason** — `stop` stops an actor with reason `#normal`. `stopWith: reason` (and `stopWith: reason timeout: ms`) stops it with any reason you choose; `terminate:` receives exactly that reason, and so does every `onExit:` block. This lets an actor route its cleanup on *why* it stopped, OTP-style:
 
@@ -786,7 +788,7 @@ Object superclassChain         // => #(Object)
 Counter class superclassChain  // => #(Counter class, Actor class, Object class)
 ```
 
-`liveName` answers a class's registered name, or `nil` once the class has been removed or renamed (BT-6291). Unlike `name`, it never sends a message to the class process, so it cannot exit `noproc` on a removed class. A metaclass answers its class's name, without ` class`.
+`liveName` answers a class's registered name, or `nil` once the class has been removed or renamed (BT-6291). Unlike `name`, it does not raise `class_not_found` for such a class. A metaclass answers its class's name, without ` class`.
 
 ```beamtalk
 Integer liveName        // => #Integer
@@ -929,7 +931,9 @@ used (assigned, passed, returned, or the receiver of another send). A
 pipeline statement is flagged once, at its last stage. A cascade statement
 keeps `cascade-drops-update`, so no span is reported twice. Binary sends
 are flagged too, except pure ones such as `n + 1.` on plain operands, which
-keep the `effect_free` lint. `Dynamic` and union receivers, actors and
+keep the `effect_free` lint. An operator, `min:` or `max:` sent to a number stays silent when it
+may run a user class's method: the receiver is a `Number`, or nothing says that the argument is
+a built-in number (`n + u.`). `Dynamic` and union receivers, actors and
 non-value classes stay silent. A method whose body answers its own receiver
 on every path (BT-4739) is not an update either: a value cannot mutate itself
 (`TestCase` can assign its own slots, so a body with `self.x := …` always
@@ -1228,7 +1232,7 @@ Binary operators follow standard math precedence (highest to lowest):
 #### Multiplicative
 - `*` - Multiplication: `3 * 4` → `12`
 - `/` - Division: `10 / 2` → `5.0` (`/` always answers a Float)
-- `%` - Modulo/Remainder: `17 % 5` → `2`
+- `%` - Modulo/Remainder of two Integers: `17 % 5` → `2`
 
 #### Additive
 - `+` - Addition: `3 + 4` → `7`
@@ -1445,7 +1449,7 @@ Only an argument the compiler *proves* is a number (a number or character litera
 #a < "a"             // => ERROR: TypeError (convert first: #a asString < "a")
 ```
 
-This covers every send, inlined or dynamic (`perform:`). A `Character` argument is named `Integer` in the error, since a `Character` is a codepoint integer at run time. Only a `String` argument the compiler proves (a `String` literal, `self` in `String`) skips the test. Default `sort` (List and Array) follows the same rule as `max`/`min`: a list of only numbers, only Strings or only Symbols sorts natively, and anything else is sorted by sending `<`, so a user type's `<` is honoured and `#(3, nil) sort` raises (BT-5732). A list of Lists, Tuples or Booleans raises too, since they have no `<`: sort those with `sort:` and a block (`pairs sort: [:a :b | a first <= b first]`). `sort:` with a block orders by the block alone. `Dictionary`/`Set` order still uses the BEAM's term order. The compiler warns when it can see a mismatch (the argument's static type is known and is not the receiver's kind, e.g. `5 < nil`, `#a < 5`); an untyped or generic argument stays silent. The warning is stricter than the run-time rule for `Character`: `$a < 1` is warned about, but at run time it orders the codepoint numerically.
+This covers every send, inlined or dynamic (`perform:`). A `Character` argument is named `Integer` in the error, since a `Character` is a codepoint integer at run time. Only a `String` argument the compiler proves (a `String` literal, `self` in `String`) skips the test. Default `sort` (List and Array) follows the same rule as `max`/`min`: a list of only numbers, only Strings or only Symbols sorts natively, and anything else is sorted by sending `<`, so a user type's `<` is honoured and `#(3, nil) sort` raises (BT-5732). A list of Lists, Tuples or Booleans raises too, since they have no `<`: sort those with `sort:` and a block (`pairs sort: [:a :b | a first <= b first]`). `sort:` with a block orders by the block alone. `Dictionary` and `Set` promise no order at all: sort their keys or elements first. The compiler warns when it can see a mismatch (the argument's static type is known and is not the receiver's kind, e.g. `5 < nil`, `#a < 5`); an untyped or generic argument stays silent. The warning is stricter than the run-time rule for `Character`: `$a < 1` is warned about, but at run time it orders the codepoint numerically.
 
 ##### Arithmetic and comparison on fields: annotate numeric state
 
@@ -1515,7 +1519,7 @@ half =:= twoQuarters      // => false  (structural — compares representation)
 half equals: twoQuarters  // => true   (dispatches to Fraction>>equals:)
 ```
 
-This is a deliberate limit, not a gap to be closed. The keyed containers decide identity inside the VM, below anything the language can dispatch — `Dictionary` by Erlang map keys, `Set` by a term-order-sorted list — as do `lists:member/2`, `ets`, and receive-pattern matching. An override the compiler honoured would still be invisible to all of them, so `a =:= b` could report `true` while a `Set` holding both still reported size 2. A class that needs content-based membership must normalise its representation rather than redefine the operator.
+This is a deliberate limit, not a gap to be closed. The keyed containers decide identity inside the VM, below anything the language can dispatch — `Dictionary` by Erlang map keys, `Set` by a comparison with `=:=` in the runtime — as do `lists:member/2`, `ets`, and receive-pattern matching. An override the compiler honoured would still be invisible to all of them, so `a =:= b` could report `true` while a `Set` holding both still reported size 2. A class that needs content-based membership must normalise its representation rather than redefine the operator.
 
 Both containers use `=:=` for identity, so they agree with each other and with `List>>includes:` — `Set new add: 1 |> add: 1.0` holds two elements, matching a `Dictionary` keyed on `1` and `1.0`. What they cannot do is consult a user-defined `equals:`.
 
@@ -1524,6 +1528,8 @@ Both containers use `=:=` for identity, so they agree with each other and with `
 For the same reason, **declaring `hash` is a compile error**, on either side of a class, in a `>>` method or extension, in a protocol, and in a `ClassBuilder` (which refuses it at `register`). `x hash` is compiled to Erlang's `phash2` of the value, and `Set`, `Dictionary` and `List>>unique` never ask an object for one. `Object>>hash` is `sealed`, and `x perform: #hash` answers the same as `x hash`. A class that wants a key of its own gives the method another name, such as `cacheKey`, or stores its data in one normal form. A class compiled before this rule still loads. A value class compiled that way still runs its own `hash` for `perform: #hash` until it is recompiled.
 
 Several selectors are compiled inline, so a direct send never asks an actor: `yourself`, `class`, `hash`, `isNil`, `notNil`, `ifNil:`, `respondsTo:`, `=:=`, `=/=`, `==` and `/=`. Sent to an actor through `perform:`, they are answered the same way, from the reference you hold. This works for a stopped or unreachable actor too.
+
+So a class can't define one of them either, nor `ifNotNil:`, `ifNil:ifNotNil:` or `ifNotNil:ifNil:`: the method would only be reached by `perform:`. It is a compile error in the same places as `hash`, and so is a field of a value class that would get such a getter (`field: class`) or constructor (`field: ifNil`). A protocol may still *require* one. A proxy is no exception: `aProxy class` answers the proxy's own class. Give the method its own name, such as `targetClass`.
 
 <!-- btskip: does not run as written: `hash` cannot be defined -->
 ```beamtalk
@@ -1689,7 +1695,7 @@ processPayment => self notImplemented
 
 | Method | Purpose | Error message |
 |--------|---------|---------------|
-| `subclassResponsibility` | Abstract method; subclass must override | `"This method is abstract and must be overridden by a subclass"` |
+| `subclassResponsibility` | Abstract method; subclass must override | ``"`area` is abstract in Shape: Blob must define it"`` when it is the method's whole body; otherwise `"This method is abstract and must be overridden by a subclass"` |
 | `notImplemented` | Work-in-progress stub | `"Method not yet implemented"` |
 
 Both methods raise a runtime error with a clear message. The distinction is intent: `subclassResponsibility` signals an interface contract, while `notImplemented` marks incomplete work.
@@ -1725,7 +1731,7 @@ Common uses:
     - The whole body is one FFI call with only literals or the method's own parameters as arguments (`class new => (Erlang erlang) make_ref`), or `self delegate` on a `native:` class. For `new:`, `startLink` and `startLink:` it can also forward to one of the class's own class methods, whose body is such a call or its selector primitive (`class new: elements => self withAll: elements`).
     - The Erlang function is on the compiler's list of functions known to create nothing (`make_ref`, some of `lists` and `maps`, and the functions behind the stdlib constructors below). An Erlang function that is not on the list, one of your own included, keeps the constructor in the constructor owner.
 
-    In the stdlib these are `Reference new`, `Random new`, `Queue new`, `List new:`, `Set new:`, `Array new:`, `Tuple new:` and `AtomicCounter new:`. A constructor that the compiler cannot prove only costs a message to the constructor owner.
+    In the stdlib these are `Reference new`, `Random new`, `Queue new`, `List new:`, `Set new`, `Set new:`, `Array new`, `Array new:`, `Tuple new:` and `AtomicCounter new:`. A constructor that the compiler cannot prove only costs a message to the constructor owner.
 
     **The development check.** The proof rests on a list that can be wrong, and code that a proven constructor reaches (the `asList` of its argument, or a field default of a `Value`) can still create something. So a build without `--optimize`, and a class compiled in the REPL's workspace, checks each constructor that runs in the caller, and a `Value`'s generated `new` whose field defaults run code. When one leaves a link, a port, a monitor or an ETS table with the calling process, a warning is logged with the class, the selector and what was left; in a workspace it is in `workspace.log`. The fix is the same as for `class-method-process-resource` below: create the resource in an Actor. `beamtalk release`, an escript and `--optimize` builds contain no check. Timers are not checked, and because the ETS count is of the whole node, a table made by another process at the same moment can make the check name a table that the caller already owned.
 
@@ -2167,7 +2173,7 @@ A raised FFI `error:` is catchable as `Error`: `TypeError` for `badarg`, `Runtim
 
 **Re-raising unchanged: `pass` vs `signal` (BT-4057).** `e signal` on a caught exception raises a fresh `error` with a new stacktrace, so a caught `ExitError` or `ThrowError` comes back out as an error. `e pass` re-raises with the original Erlang class (`error`, `exit` or `throw`), reason and call sites, so an outer handler (or the process) sees the original failure: `exit: #normal` still ends the process normally. It re-raises the stacktrace captured when the exception was caught, with each frame's argument values reduced to its arity, as `e stackTrace` shows them. On an exception that was never caught (`Exception new pass`), `pass` behaves like `signal`.
 
-**Where a class-side signal raises (BT-4115, BT-4270).** `Error signal: m`, `MyError signal`, `Error signal: m reason: r` and `Exception signalKind:class:selector:hint:` sent to a class *literal* raise in the calling process: when the compiler sees that the class method resolves to one of `Exception`'s class-side signal primitives, which need nothing from the class but its name, the call site raises through the primitive directly instead of going through the class's process. The exception is the same as a dynamic send (`cls signal: m`) raises. The shortcut is checked at run time, with the same static call key as other static class sends ([ADR 0142](ADR/0142-class-process-owns-only-class-state.md) §2, BT-4316): it is taken only while the send still resolves to `Exception`'s compiled primitive. A `class signal:` override (in a subclass, or added later by hot reload) or a runtime class-method fun that replaces it takes the ordinary class send instead, so the override runs, also from call sites compiled before it. An override on an *ancestor* of the receiving class counts as that ancestor's method, so it takes the ordinary class send too, and runs with the receiving class as `self` (BT-4307). `e stackTrace` builds its `StackFrame` objects each time it is read, not when the exception is caught, so class names are resolved at read time.
+**Where a class-side signal raises (BT-4115, BT-4270).** `Error signal: m`, `MyError signal`, `Error signal: m reason: r` and `Exception signalKind:class:selector:hint:` sent to a class *literal* raise in the calling process: when the compiler sees that the class method resolves to one of `Exception`'s class-side signal primitives, which need nothing from the class but its name, the call site raises through the primitive directly, without a class send. The exception is the same as a dynamic send (`cls signal: m`) raises. The shortcut is checked at run time, with the same static call key as other static class sends ([ADR 0142](ADR/0142-class-process-owns-only-class-state.md) §2, BT-4316): it is taken only while the send still resolves to `Exception`'s compiled primitive. A `class signal:` override (in a subclass, or added later by hot reload) or a runtime class-method fun that replaces it takes the ordinary class send instead, so the override runs, also from call sites compiled before it. An override on an *ancestor* of the receiving class counts as that ancestor's method, so it takes the ordinary class send too, and runs with the receiving class as `self` (BT-4307). `e stackTrace` builds its `StackFrame` objects each time it is read, not when the exception is caught, so class names are resolved at read time.
 
 <!-- btskip: does not run as written: shutdown -->
 ```beamtalk
@@ -2432,6 +2438,8 @@ Counter reload
 ```
 
 `Workspace load:` takes a single file; a directory raises an error. Use `Workspace sync` to load a whole project.
+
+Each of them shows the warnings and hints of the files it compiles, those that `beamtalk build` shows, with the file and the line. A file that did not change is not compiled again, so its warnings are not repeated.
 
 See [Workspace and Reflection API](#workspace-and-reflection-api) for the full `Workspace` facade interface.
 
@@ -2949,6 +2957,8 @@ typed Actor subclass: BankAccount
 
 `@expect type` suppresses all type-related warnings on the next expression, including type mismatches, does-not-understand hints, and Dynamic inference warnings. `@expect all` also works as a broader suppression.
 
+A directive that matches nothing is reported as stale. The exception is a file checked without the types of Erlang functions, as `lint`, `check` and `build` check a `.bt` file outside any package: there a `type`, `dnu` or `all` directive (and the other categories that rest on inferred types) is never called stale, because the finding it suppresses may need those types. Likewise a directive that lists several categories is stale only when every one of them was checked: `build` does not judge `@expect dead_assignment, dnu` around a block, since only `lint` looks for that dead assignment.
+
 A directive is not an expression. Write it on a line of its own, before the expression it applies to: `@expect type nil` on one line, or `x := @expect type`, is a compile error.
 
 ---
@@ -3052,6 +3062,8 @@ Collection(Integer) subclass: IntArray
 // SortedArray passes E through
 Array(E) subclass: SortedArray(E)
 ```
+
+A superclass written without type arguments leaves its parameters `Dynamic` in what the subclass inherits. The same name links nothing: `Collection subclass: Bag(E)` inherits `Dynamic` elements, `Collection(E) subclass: Bag(E)` elements of type `E`. The compiler gives a hint for a generic class written the first way.
 
 ### Block Type Parameters
 
@@ -3270,7 +3282,7 @@ Actor subclass: Logger(T)
     Transcript show: item asString
 ```
 
-Giving type arguments to a class or protocol that has no type parameters (`Integer(String)`) still warns.
+Giving type arguments to a class or protocol that has no type parameters (`Integer(String)`) still warns, and so does giving a generic one the wrong number: `Result(Integer)` warns ``` `Result` takes 2 type arguments but was given 1 ```. The bare name (`Result`) does not warn; `Tuple` and `Block` take any number. Annotations, superclass arguments and `uses:` are all checked.
 
 ### Runtime Protocol Queries
 
@@ -3406,7 +3418,8 @@ error: Describable provides `printString`, which AuditRecord would otherwise
 `printString` and `displayString` inherited from `Object`/`Value` are
 exempt (they're cosmetic defaults every class is expected to replace); every
 other inherited selector — including `equals:` — needs `overriding:`. A trait
-cannot provide `hash`, which [no class may define](#hash-cannot-be-defined).
+cannot provide `hash`, `isNil` or another selector that the compiler answers
+itself, which [no class may define](#hash-cannot-be-defined).
 
 Two traits providing the same selector to one class is a compile error
 unless the class defines that selector itself or one `uses:` line excludes
@@ -3583,7 +3596,7 @@ An Actor class may override `printString`, and the REPL, MCP `evaluate` and a re
 
 Value forms carry `field:` **labels** while process forms are **positional**; the process heads (`Actor` / `Supervisor` / `DynamicSupervisor`) are **reserved kind words** no user Value class may shadow, so the two shapes are unambiguous. Raw platform primitives (`Pid`, `Port`, `Reference`, `Tuple`) keep their Erlang-native `#Pid<…>` / `#Port<…>` rendering — they *are* Erlang terms.
 
-Nested `Value` fields expand recursively (so `Line(from: Point(x: 0, y: 0), to: Point(x: 3, y: 4))` shows in full), each rendered via its own `printString` (Debug form — strings stay quoted), bounded by depth (default 5), width, and total-length caps; truncated positions render as `...`. A nested value whose class overrides `printString` shows the override's text at any depth, so an override can hide a field; one that raises, does not answer in time or prints its own holder shows as `ClassName(...)`, never as its fields. The override runs in a process of its own.
+Nested `Value` fields expand recursively (so `Line(from: Point(x: 0, y: 0), to: Point(x: 3, y: 4))` shows in full), each rendered via its own `printString` (Debug form — strings stay quoted), bounded by depth (default 5), width, and total-length caps; truncated positions render as `...`. The length cap also bounds the work of printing, except in a `Dictionary`: its keys decide its order, so every key is rendered before the cap is applied, and dictionaries nested as keys can still be slow to print. A nested value whose class overrides `printString` shows the override's text at any depth, so an override can hide a field; one that raises, does not answer in time or prints its own holder shows as `ClassName(...)`, never as its fields. The override runs in a process of its own.
 
 **An override hides a field from printed text only.** The Inspector lists every field of a value, and a crash log writes the raw value, not its `printString`. To hide a field in all of them, name it in `class secretFields` (see [Secret Fields of a Value](#secret-fields-of-a-value-bt-6812)).
 
@@ -3927,6 +3940,7 @@ type Pub = Priv | String
 
 - Single-letter names are rejected at parse time — reserved for [ADR 0068's implicit method-local type parameters](#parametric-types--generics-adr-0068): `type T = Integer | Nil` is a declaration error.
 - Alias names share the class/protocol namespace: declaring an alias with the same name as an existing class or protocol (or vice versa) is a compile error.
+- Two aliases whose names differ only in capitals and underscores (`MyType` and `My_type`) cannot be used in one class, also when they come from different files: both would become the Erlang type `my_type()`. This is a compile error; rename one of them. At the REPL, declaring one while the other is loaded is an error too.
 - The RHS accepts any type annotation: unions (`|`), singletons (`#foo`), generics (`List(Integer)`), difference (`\`), intersection (`&`), and combinations of these.
 - Aliases may reference other aliases. An alias whose references lead back to itself, directly or through other aliases (in other files too), is *recursive*, and is checked at declaration time (ADR 0164 §3): every cycle must pass through a type constructor such as `List(…)`, `Block(…)` or a map-shape field (`type Loop = Loop | Integer` → ``type alias cycle: `Loop` → `Loop` is not guarded by a type constructor``; `|`, `&`, `\` and other aliases do not guard); a recursive reference passes the referring alias's own parameters, written bare (`Tree(T)`, not `Tree(List(T))` or a bare `Tree`); nothing recursive may appear on the right of `\` or as a direct operand of `&` or `\`; and a recursive body cannot use `Self`.
 - A parametric alias declares its parameters like a class does: `type Option(T) = T | Nil`, `type Table(V) = Dictionary(String, V)` (ADR 0164). A parameter starts with an uppercase letter (`type Box(t) = …` is an error: ``type parameter `t` of `Box` must start with an uppercase letter``), and a list must name at least one (`type Foo() = …` is an error; write `type Foo = …`). The declaration is checked: a duplicate parameter, a parameter with the name of a class, protocol or alias, and a parameter given type arguments (`type Apply(F, T) = F(T)`) are errors, and a parameter the right-hand side never uses is a warning. A reference substitutes its arguments into the body: `Option(Integer)` means `Integer | Nil`. A bare `Option`, or a missing argument, makes the parameter `Dynamic`, so a bare `Option` means `Dynamic | Nil`; an extra argument is ignored. A missing or an extra argument is a warning (``type alias `Option` takes 1 type argument but was given 2``); a bare `Option` is not.
@@ -3941,7 +3955,7 @@ n :: Nested := #(1, #("two"))
 
 - Doc comments (`///`) above a `type` declaration are preserved and shown by `Beamtalk help: <Alias>` and LSP hover.
 
-**Erlang interop.** Codegen emits a named Erlang `-type` attribute for each alias declared in a module, and method `-spec` attributes reference it via `user_type` instead of expanding to `any()`. Erlang/Elixir consumers of a compiled Beamtalk module see idiomatic Dialyzer types (e.g. `-type restart_strategy() :: 'temporary' | 'transient' | 'permanent'.`), parametric and recursive ones included. See [Dialyzer Spec Generation](#dialyzer-spec-generation) for details.
+**Erlang interop.** Codegen emits a named Erlang `-type` attribute for each alias declared in a module, and method `-spec` attributes reference it via `user_type` instead of expanding to `any()`. Erlang/Elixir consumers of a compiled Beamtalk module see idiomatic Dialyzer types (e.g. `-type restart_strategy() :: 'temporary' | 'transient' | 'permanent'.`), parametric and recursive ones included. The Erlang name is the alias's name in snake_case, so `MyType` and `My_type` are one Erlang type: declaring both in one file, using both in one class, or loading both in a workspace is an error that names the two aliases. See [Dialyzer Spec Generation](#dialyzer-spec-generation) for details.
 
 **REPL echo.** Declaring an alias at the REPL echoes its name as a String. An alias has no runtime value, so there is nothing else to show:
 
@@ -4397,11 +4411,13 @@ items sort: [:a :b | a < b]
 | `xs collect: [:x \| [t := t + x]]` | `` `t` is assigned in a block answered by the block of a collection operation `` |
 | `b ensure: [t := 9]` (`b` a block value) | `` `t` is assigned in a block of an `ensure:` whose blocks are not all written in place, which the compiler runs as a closure and does not thread it through `` |
 
+A message with two blocks (`ifTrue:ifFalse:`, `ifFalse:ifTrue:`, `ifNil:ifNotNil:`, `ifNotNil:ifNil:`, `do:separatedBy:`) needs only the block that assigns the local written in place. The other one may be any expression that answers a block: `c ifTrue: [t := 1] ifFalse: b` and `c ifTrue: [t := 1] ifFalse: (self handlerFor: x)` keep the write. The expression is evaluated once, after the receiver and before a block runs, as in any other send, and what is not a block, or takes another number of arguments, raises the usual error (BT-7062). A literal block that assigns a local and takes the wrong number of arguments (`c ifTrue: [:p | t := 1] ifFalse: b`) is a compile error.
+
 An `on:do:` or `ensure:` threads a write only when its protected block and its handler or cleanup are both block literals: with a block value in either position (`b ensure: [t := 9]`, `[t := 9] ensure: c`) the compiler runs the literal block as a closure, so the write is the same error (BT-4430). Wrap the block value in a literal (`[b value] ensure: [t := 9]`); a `^` in such a block still returns from the method. This is the language rule, not a gap ([ADR 0133](ADR/0133-scope-of-captured-variable-mutation-in-blocks.md), amendment BT-4430): `on:do:` and `ensure:` are in place only when both operands are block literals. An actor field write in such a block is fine (`b ensure: [self.n := 9]`): it writes the actor's live state. A stored block is an error however it is used later, a `value` send included; so is a self-send to a `sealed` method of an actor's own class, which ADR 0131 §6 (BT-3755) exempted and ADR 0133 retires, and so is a collection message (`do:`, `inject:into:`, ...) an actor sends to `self` or `super` inside its own method, which is a message to its own method rather than the inlined collection loop (BT-3918). A class method is said to run in another process when its selector is process-bound; a block passed to one that runs in the caller is reported like a block passed to any other method ([ADR 0142](ADR/0142-class-process-owns-only-class-state.md)). A block literal that assigns a captured local and is passed as an Erlang FFI argument (`Erlang lists foreach: [:e \| t := t + e] with: xs`) is the same compile error (BT-3917): Erlang calls it as a plain fun and the write would be dropped. Return the value from the block and use the call's result instead (ADR 0041 §Erlang Interop Boundary); a block that only reads captured variables is fine. The same holds for value-type object state: a block that assigns `self.field` in a value-type method and escapes is the same compile error, reported at the assignment as `self.field` (BT-3922; a `Value` subclass reports `Cannot assign to slot` instead, since value types are immutable). An actor field write in an escaping block is legal: the block writes the live state at home (ADR 0137). Reading captured variables and `^` inside an escaping block are unaffected, and so are writes to the block's own parameters and locals.
 
 **An actor block that reads a field may escape** (ADR 0137; this retires the BT-3952 restriction of ADR 0133's amendment). In an actor instance method a block reads the actor's fields as they are when it runs, not when it was made; see [Actor Blocks See Live State](#actor-blocks-see-live-state). The local-threading rows listed in `validators/local_threading/` remain until BT-3913 lowers them.
 
-These lookup handlers are lowered inline, behind a runtime check that the receiver is a `Dictionary`: a handler that writes an outer local sent to anything else (an `Ets`, a value-type instance with its own `at:ifAbsent:`, a user class) raises a structured `type_error` instead of dropping the write. A receiver statically known not to be a `Dictionary` (`self`/`super` outside one, or an inferred type that is a known other class such as `Ets`) keeps the compile error. In a closure that is not inlined (a stored block, a block passed to another method) the enclosing block escapes, and in the REPL the handler is still a compile error.
+These lookup handlers are lowered inline, behind a runtime check that the receiver is a `Dictionary`: a handler that writes an outer local sent to anything else (an `Ets`, a value-type instance with its own `at:ifAbsent:`, a user class) raises `stateful_block_dispatch`, or `does_not_understand` if it has no such method, instead of dropping the write. A receiver statically known not to be a `Dictionary` (`self`/`super` outside one, or an inferred type that is a known other class such as `Ets`) keeps the compile error. In a closure that is not inlined (a stored block, a block passed to another method) the enclosing block escapes, and in the REPL the handler is still a compile error.
 
 ```text
 error: `count` is assigned in a block passed to a class method (`new:`); it would run in another process
@@ -4486,7 +4502,7 @@ In a value-type method, a `do:`, `collect:` or `inject:into:` that writes a fiel
 - **REPL arms**: in the REPL, the arms of a conditional, the blocks of an `on:do:`/`ensure:`, the block of a `Result tryDo:` and an evaluated block (`[...] value`, `[:k | ...] value: x`) are producer frames too: a loop, fold, conditional, exception construct or `[...] value`/`value:` send at a statement, an assignment's value or an operand of an arm statement keeps its writes (`[x ifTrue: [(xs inject: 0 into: [:a :e | t := t + e. a + e]) + 1]] on: Error do: [:e | 0]`); an evaluated block counts only when the send's arity matches the block's, and a mismatched `[t := t + 1] value: 1` in an arm raises the usual wrong-number-of-arguments error
 - **`on:do:` and `ensure:`**: `[t := t + 1] ensure: [u := u + 1]` in any producer position; the protected body, handler and cleanup are arms of the producer
 - **`Result tryDo:`**: `r := Result tryDo: [t := t + 1. 1 / 0]`, the Tier 2 twin of the one-argument `tryDo:`; the receiver must be the literal `Result` class reference. A `tryDo:` sent to any other receiver keeps its dynamic send, and a writing block passed to it is the "block writes outer local" error
-- **`Dictionary at:ifAbsent:`, `at:ifPresent:`, `at:ifPresent:ifAbsent:`**: `d at: #k ifAbsent: [t := t + 1. 0]`, `d at: #k ifPresent: [:v | t := t + v. v]` and `d at: #k ifPresent: [:v | t := t + v. v] ifAbsent: [u := u + 1. 0]` in statement, assignment, operand, `^`, conditional-arm, `on:do:` body and handler positions, and in loop and fold bodies (`keys do: [:k | d at: k ifAbsent: [misses := misses + 1. 0]]`; in an actor method the value of an assignment or an operand directly in a fold body is still a compile error, as for a conditional). The handler is lowered inline behind a runtime check that the receiver is a `Dictionary`; any other receiver (an `Ets`, a user class) raises a structured `type_error` instead of dropping the write, and a receiver statically known not to be a `Dictionary` is a compile error. A lookup in a closure that is not inlined or in the REPL is still a compile error. `at:ifAbsentPut:` and `removeKey:ifAbsent:` handlers are not producers (the §6 error): an immutable `Dictionary` does not define them, so write `at:ifAbsent:` and then `at:put:`
+- **`Dictionary at:ifAbsent:`, `at:ifPresent:`, `at:ifPresent:ifAbsent:`**: `d at: #k ifAbsent: [t := t + 1. 0]`, `d at: #k ifPresent: [:v | t := t + v. v]` and `d at: #k ifPresent: [:v | t := t + v. v] ifAbsent: [u := u + 1. 0]` in statement, assignment, operand, `^`, conditional-arm, `on:do:` body and handler positions, and in loop and fold bodies (`keys do: [:k | d at: k ifAbsent: [misses := misses + 1. 0]]`; in an actor method the value of an assignment or an operand directly in a fold body is still a compile error, as for a conditional). The handler is lowered inline behind a runtime check that the receiver is a `Dictionary`; any other receiver (an `Ets`, a user class) raises `stateful_block_dispatch`, or `does_not_understand` if it has no such method, instead of dropping the write, and a receiver statically known not to be a `Dictionary` is a compile error. A lookup in a closure that is not inlined or in the REPL is still a compile error. `at:ifAbsentPut:` and `removeKey:ifAbsent:` handlers are not producers (the §6 error): an immutable `Dictionary` does not define them, so write `at:ifAbsent:` and then `at:put:`
 
 **The protected-region rule.** A local written inside the block of an `on:do:` or `Result tryDo:` that then raises is *discarded*: after the handler runs, the local has the value it had on entering the block. Writes made before entering the block are kept, and writes made by the handler itself (and by an `ensure:` cleanup) are kept. This holds in every method kind and in the REPL.
 
@@ -4862,7 +4878,7 @@ Non-local return (`^`) *does* cross the boundary: the signal is relayed back and
 
 For state shared between callers, use an Actor, `AtomicCounter`, `Ets` or `PersistentTerm`; see [A class has no state](#a-class-has-no-state-adr-0153).
 
-**Hot-patching and direct calls.** A literal send of a class method the class itself defines compiles to a *guarded* direct call: it reads one `persistent_term` key for that call target, holding the class reference the method receives, which the runtime installs only while the class's direct-call flag holds (`beamtalk_class_shadow_flags:direct_call_ok/2`, which a runtime class-method fun on the class turns off: the fun, not the compiled method, answers), a dynamic send would run that same compiled method in the caller, the method is still exported and the class process is alive; otherwise it falls back to the ordinary class send, which answers what a dynamic send answers. An inherited method sent to a literal receiver takes the dynamic path, which also runs in the caller, so no call site names a superclass module. Reloading a class, re-parenting it, `removeSelector:`, a runtime class-method fun or the class process going down all erase the flag and those keys, so code compiled earlier follows the change without being recompiled. A reload erases them while the old code is still current, so a static send of a method the reload dropped answers what a dynamic send answers, never `undef`. The key also names the class, so after `renameTo:` (or when a removed class's module name is reused) a call site that still names the old class does not reach the new one. A descendant's flag is erased just after an ancestor's change is written, so for a moment a descendant's static send can still run in the caller: the same window a reload has for its own new code.
+**Hot-patching and direct calls.** A literal send of a class method the class itself defines compiles to a *guarded* direct call: it reads one `persistent_term` key for that call target, holding the class reference the method receives, which the runtime installs only while the class's direct-call flag holds (`beamtalk_class_shadow_flags:direct_call_ok/2`, which a runtime class-method fun on the class turns off: the fun, not the compiled method, answers), a dynamic send would run that same compiled method in the caller and the method is still exported; otherwise it falls back to the ordinary class send, which answers what a dynamic send answers. An inherited method sent to a literal receiver takes the dynamic path, which also runs in the caller, so no call site names a superclass module. Reloading a class, re-parenting it, `removeSelector:`, a runtime class-method fun or the removal of the class all erase the flag and those keys, so code compiled earlier follows the change without being recompiled. A reload erases them while the old code is still current, so a static send of a method the reload dropped answers what a dynamic send answers, never `undef`. The key also names the class, so after `renameTo:` (or when a removed class's module name is reused) a call site that still names the old class does not reach the new one. A descendant's flag is erased just after an ancestor's change is written, so for a moment a descendant's static send can still run in the caller: the same window a reload has for its own new code.
 
 The `new`/`new:` direct-construction verdicts of `Value` classes are still baked into each compiled module. If a class gains a class-side `new:`, the runtime logs a warning naming every subclass that still builds `new:` directly and so bypasses the new override (BT-4126). Recompile the code the warning names. A release upgrade recompiles everything, so this only affects targeted hot-patches.
 
@@ -4872,7 +4888,7 @@ The `new`/`new:` direct-construction verdicts of `Value` classes are still baked
 |---|---|
 | `abi_mismatch` | The loader refuses a compiled class module built for a different runtime ABI (every module compiled before ADR 0153 included): recompile. See below. |
 
-**Class-module ABI.** Every compiled class module records the runtime ABI it was built for as `module_abi` (currently `6`) in `__beamtalk_meta/0`. The loader (class registration, hot reload, and the release upgrade preflight) refuses a module whose `module_abi` is missing or differs from the running runtime's, with a structured `abi_mismatch` error that names the module and says to recompile. Every module compiled before ADR 0153 declares no `module_abi` (it declared `class_var_abi` instead) and is refused this way, not with an `undef` from a deleted runtime module. This gate is the backstop behind the build stamp: a normal build is invalidated when `BEAMTALK_VERSION` changes, so a stale BEAM rarely reaches it. Hot upgrades across a release that changed the ABI are not supported: recompile every package and restart the node. The loader checks a module when it is loaded, not the ones that already run.
+**Class-module ABI.** Every compiled class module records the runtime ABI it was built for as `module_abi` (currently `7`) in `__beamtalk_meta/0`. The loader (class registration, hot reload, and the release upgrade preflight) refuses a module whose `module_abi` is missing or differs from the running runtime's, with a structured `abi_mismatch` error that names the module and says to recompile. Every module compiled before ADR 0153 declares no `module_abi` (it declared `class_var_abi` instead) and is refused this way, not with an `undef` from a deleted runtime module. This gate is the backstop behind the build stamp: a normal build is invalidated when `BEAMTALK_VERSION` changes, so a stale BEAM rarely reaches it. Hot upgrades across a release that changed the ABI are not supported: recompile every package (`beamtalk clean --all`, then `beamtalk build`) and restart the node. A refused load leaves the class's current code and its actors as they are, and a send to a class that never loaded names the refusal. The loader checks a module when it is loaded, not the ones that already run.
 
 ### Actor-to-Actor Coordination
 
@@ -5010,12 +5026,16 @@ Actor subclass: Ticker
   getValue => self.count
 ```
 
-A timer block runs in the timer's process, away from the actor (ADR 0137): a
+A timer block runs in a process of the timer's own, away from the actor (ADR 0137): a
 field read there sees the value from when the block was made, a field write
 raises `actor_state_unreachable`, and a self-send is an ordinary message to
 the actor. Prefer the `!` cast: a synchronous `self tick` from the timer
-works, but it blocks the timer until the actor answers, and it deadlocks if
-the actor is ever waiting on that timer.
+works, but it delays the timer's next tick until the actor answers.
+
+`cancel` never waits for a block: it answers `true` if it stopped a firing that
+had not started, `false` if there was nothing left to stop. A repeating timer
+cancelled while its block runs answers `true`, and the block finishes but does
+not run again.
 
 No `state:` for the timer reference, no `terminate:` cleanup needed — the link handles it.
 
@@ -5371,7 +5391,7 @@ http := (ServerSupervisor spawnWith: cfg as: #http_server) unwrap
 
 Names are atoms: take them from a bounded, statically known set ([ADR 0079](ADR/0079-named-actor-registration.md)), never from runtime data.
 
-- **Starts run in the caller and are unlinked.** All of these start the tree in the calling process — never in the class's process — and then unlink it, like `Actor spawn`: a supervisor that exhausts its restart intensity dies alone, without taking its caller or its class down. Configuration may therefore send to its own class while the tree starts, also when one of that class's own class methods makes the start (`class make => self spawnWith: …`). The exception is a start inside a class-side `startLink` or `startLink:`, which runs in the class's constructor owner: configuration must not send `new`, `new:`, `startLink` or `startLink:` to the class then, because the owner is busy with the start. To tie a supervisor's lifetime to something, nest it (below) or `stop` it.
+- **Starts run in the caller and are unlinked.** All of these start the tree in the calling process and then unlink it, like `Actor spawn`: a supervisor that exhausts its restart intensity dies alone, without taking its caller down. Configuration may therefore send to its own class while the tree starts, also when one of that class's own class methods makes the start (`class make => self spawnWith: …`). The exception is a start inside a class-side `startLink` or `startLink:`, which runs in the class's constructor owner: configuration must not send `new`, `new:`, `startLink` or `startLink:` to the class then, because the owner is busy with the start. To tie a supervisor's lifetime to something, nest it (below) or `stop` it.
 - **`initialize` runs once per top-level start** (each `supervise` that started the instance, each spawn), in the caller; never for a nested instance or an OTP restart.
 - **Discoverable.** `Node current supervisors` and `Node current processes` list an anonymous top-level instance while it runs and drop it after `stop`.
 
@@ -5969,6 +5989,14 @@ temp match: [-1 -> "minus one"; 0 -> "zero"; _ -> "other"]
 ]
 // => 6
 
+// Literals inside an array pattern
+#["add", 2, #ok] match: [
+  #["sub", n, _] -> 0 - n;
+  #["add", n, #ok] -> n;
+  _ -> 0
+]
+// => 2
+
 // Constructor patterns (Result ok:/error: only in this release)
 (Result ok: 42) match: [
   Result ok: v    -> v;
@@ -6186,7 +6214,7 @@ Four runtime-representation nuances (see ADR 0107 Implementation for the full co
 | Negative number | `-1` | Negative integer/float match |
 | Variable | `x` | Binds matched value to name |
 | Tuple | `{a, b}` | Destructure tuple in assignment and match arms (`{a, b}` is also a tuple literal expression — see Tuple Literals). A whole-arm or destructure tuple pattern does not match an actor reference, `String`, future or supervisor handle of its size, like `x :: Tuple` |
-| Array | `#[a, b]` | Match and destructure an Array by exact size (in `:=`, a List of that size too, BT-5831); nested arrays supported; element names must be distinct in destructuring (BT-5052) |
+| Array | `#[a, b]` | Match and destructure an Array by exact size (in `:=`, a List of that size too, BT-5831); nested arrays supported; in a `match:` arm an element is a variable, `_`, a literal or `nil`, a type pattern (`x :: T`; `_ :: True` for a boolean) or an array pattern, and a tuple, list, map, binary or constructor pattern there is a compile error (bind the element and match it in the arm's body); element names must be distinct in destructuring (BT-5052) |
 | List | `#()`, `#(a, b)`, `#(h \| t)`, `#(a, b \| rest)` | Match a List: without `\|`, exactly that many elements; with it, at least that many, the tail binding the rest. Elements and tail are full patterns, so lists nest (`#(a \| #(b \| t))`). See [List Patterns](#list-patterns-bt-5301) (BT-5301) |
 | Array rest | `#[a, ...rest]`, `#(a, ..._)` | Destructure at least the first elements, bind remaining to a sub-sequence of the source's kind: an Array source gives an Array, a List source a List (destructuring assignment only); the rest name must not repeat an element name (BT-5050) |
 | Dict/Map | `#{#k => v}`, `#{?#k => v}`, `#{?"k" => v = 0}` | Match a Dictionary containing key `#k`, bind value to `v`; partial match (other keys ignored). A `?` key is optional: absent binds `nil` or the `= literal` default. See [Optional Map Keys](#optional-map-keys-adr-0155) (ADR 0155) |
@@ -6750,25 +6778,24 @@ audit trail is exhaustive on purpose.
 ```
 
 `Workspace changes` returns a [`ChangeLog`](#changelog) object (see below).
-`Workspace flush` returns a `FlushResult` summary with `#flushed`, `#files`,
-`#newClasses`, `#removedClasses`, `#skipped`, and `#conflicts`. A non-empty
-`#conflicts` list means the listed entries remain pending and require manual
+`Workspace flush` returns a `FlushResult`, a value that answers `flushed`, `files`,
+`newClasses`, `removedClasses`, `skipped` and `conflicts`. A non-empty
+`conflicts` list means the listed entries remain pending and require manual
 reconciliation; as a rule nothing else is written either. An edit whose file is gone
 is the exception: it is listed, and the other files are written, unless the flush also
-removes a class or renames something in that file. A non-empty `#skipped` list names durable work that is still only
+removes a class or renames something in that file. A non-empty `skipped` list names durable work that is still only
 in memory, each entry with its `#reason`: `"destructive"` for a pending
 destructive (Tier 2) entry — see
 [Destructive flush](#destructive-flush--flushincludingdestructive-and-confirmdestructive-adr-0113)
-below — `"not flushable (…)"` for an edit that has no file to go to (see
+below — `"made after the rename of …"` for an edit that waits for a pending rename,
+`"not flushable (…)"` for an edit that has no file to go to (see
 [Flushability](#flushability--what-flush-writes)), or `"new class not flushed"`
 for an edit of a new class that a filter picked without the class itself.
 
 A flush and an edit never run at the same time. An edit sent while a flush is running
 waits, and the next flush writes it; a flush waits for the edits sent before it. That is
 short: 200 changed methods in 50 files take about 60 ms, and each renamed class adds
-about 57 ms or more, because it is compiled under its new path. An edit or a flush sent by
-a class process waits for at most 4.5 seconds and then raises an error that the workspace
-is busy, with nothing changed or written; send it again.
+about 57 ms or more, because it is compiled under its new path.
 
 Edits made to a class from `newClass:at:` before its first flush are written with
 it: the file gets the class as you last left it.
@@ -6792,8 +6819,8 @@ Workspace changes flushKinds: #(#agent, #'new-class')  // both filters AND toget
 => "Counter>>increment"
 // ... another editor (or `git pull`) modifies examples/getting-started/src/counter.bt on disk ...
 > Workspace flush
-=> _   // FlushResult with #conflicts: [#{#file => "examples/getting-started/src/counter.bt",
-       //                                  #reason => #external_edit, ...}]
+=> _   // FlushResult with conflicts: #(#{#file => "examples/getting-started/src/counter.bt",
+       //                                  #reason => "external_edit", ...})
        // The patch stays pending; memory is still ahead of disk.
 ```
 
@@ -6983,12 +7010,8 @@ returned instead of the receiver.
 
 > **Process semantics note.** Like every `Behaviour` tower primitive,
 > `removeSelector:ifAbsent:` runs in the *caller's* process (the Class →
-> Behaviour chain-walk fallthrough), not the receiver class's gen_server. The
-> `absentBlock` messaging the receiver class back is an ordinary cross-process
-> send — no `dispatch_error` restriction applies here (unlike a block argument
-> received by a locally-defined class method of a class that keeps its class
-> process; see
-> [Passing Blocks Through Class Methods](#passing-blocks-through-class-methods)).
+> Behaviour chain-walk fallthrough), and so does the `absentBlock`; see
+> [Passing Blocks Through Class Methods](#passing-blocks-through-class-methods).
 
 **`removeSelector:` needs the class's recorded source.** On a stdlib class (or
 any class with no recorded source) it raises `runtime_error` ("Class source not
@@ -7699,10 +7722,10 @@ and the root supervisor on `Program rootSupervisor`.
 | `test` | `TestResult` | Run all loaded test classes |
 | `test: AClass` | `TestResult` | Run a specific test class |
 | `changes` | `ChangeLog` | Pending in-memory changes (ADR 0082) — see [Saving live edits back to disk](#saving-live-edits-back-to-disk--compilesource-changelog-and-flush-adr-0082) |
-| `flush` | `Dictionary` | Write every durable + flushable ChangeEntry back to its source file (ADR 0082) |
-| `flush: filter` | `Dictionary` | Flush a subset (Class / Symbol kind / `#{#file => path}`) |
-| `flush: filter confirmDestructive: bool` | `Dictionary` | Flush a subset, confirming destructive entries (ADR 0113) |
-| `flushIncludingDestructive` | `Dictionary` | Flush including destructive entries (ADR 0113) |
+| `flush` | `FlushResult` | Write every durable + flushable ChangeEntry back to its source file (ADR 0082) |
+| `flush: filter` | `FlushResult` | Flush a subset (Class / Symbol kind / `#{#file => path}`) |
+| `flush: filter confirmDestructive: bool` | `FlushResult` | Flush a subset, confirming destructive entries (ADR 0113) |
+| `flushIncludingDestructive` | `FlushResult` | Flush including destructive entries (ADR 0113) |
 | `autoflush` | `Boolean` | Workspace setting (default `false`); persists across restarts |
 | `autoflush: enabled` | `Boolean` | Toggle write-through: every durable patch immediately flushes (best-effort) |
 | `startSupervisor: AClass` / `stopSupervisor: AClass` | `Supervisor` / `Nil` | Attach / stop a supervisor under the workspace supervisor |
@@ -7742,7 +7765,17 @@ Text is UTF-8. Every launcher (`beamtalk run`, `beamtalk test`, releases, the es
 
 On macOS and Windows Erlang uses Unicode for these by default, so there the locale never mattered.
 
-**Reading input.** `Console readLine` answers one line of stdin with its newline stripped, or `nil` at end of input. `Console readAll` answers everything left on stdin as one `String`, line endings kept, or `""` at end of input. Use `readAll` for a program that consumes piped input as a whole (a filter, a parser): it reads through the same io server in large chunks, several times faster than joining `readLine` results, and it can follow `readLine` calls, answering what they left. Under the REPL stdin is closed, so `readLine` answers `nil` and `readAll` answers `""`. So do they in a program started without an input (`< /dev/null`, `< NUL`, a scheduled task) by `beamtalk run`, as an escript, or by a release's `eval` or `rpc`, and always under `beamtalk test`. On Windows, start an escript by its `.cmd` file for that: with `escript name < NUL`, what the program prints after its first read is lost.
+**Reading input.** `Console readLine` answers one line of stdin with its newline stripped, or `nil` at end of input. `Console readAll` answers everything left on stdin as one `String`, line endings kept, or `""` at end of input. Use `readAll` for a program that consumes piped input as a whole (a filter, a parser): it reads through the same io server in large chunks, several times faster than joining `readLine` results, and it can follow `readLine` calls, answering what they left. `Console linesDo: [:line | ...]` runs a block with each line left on stdin. It answers the same lines as a `readLine` loop. On a pipe or a terminal the block runs with each line as soon as it arrives (`tail -f log | program`), at about the speed of that loop. When stdin is redirected from a file (`program < file`), it reads a megabyte at a time, several times faster (on Windows, line by line). What it has read past the current line stays with the calling process, so a block may call `readLine` itself, and after a block that leaves early (`^`, an exception) `readLine`, `readAll` and `linesDo:` in that process go on with the following line. Under the REPL stdin is closed, so `readLine` answers `nil`, `readAll` answers `""` and `linesDo:` runs no block. So do they in a release started with `foreground`, and in a program started without an input (`< /dev/null`, `< NUL`, a scheduled task) by `beamtalk run`, as an escript, or by a release's `eval` or `rpc`, and always under `beamtalk test`. On Windows, start an escript by its `.cmd` file for that: with `escript name < NUL`, what the program prints after its first read is lost.
+
+**Asking for a terminal.** `Console isTerminal`, `isErrorTerminal` and `isInputTerminal` answer whether stdout, stderr and stdin are a terminal rather than a pipe or a file; each can be redirected alone. `Console columns` answers the width of the terminal the program writes to, or `nil` without one. Use them to write colours or progress lines for a person only, and to ask a question only when someone can answer:
+
+```beamtalk
+esc := (Character value: 27) asString
+bold := [:text | Console isTerminal ifTrue: [esc ++ "[1m" ++ text ++ esc ++ "[0m"] ifFalse: [text]]
+Console printLine: (bold value: "done")
+```
+
+They answer for the program's own streams under `beamtalk run`, as an escript and in a release. A release started with `foreground` has an empty stdin, so `isInputTerminal` is `false` there. Code in a REPL or under `beamtalk run --connect` runs in the workspace's node, which cannot know the caller's terminal: the three answer `false` and `columns` answers `nil`.
 
 **Writing bytes.** `Console print:` and `printLine:` write *text*, so a `Binary` that is not valid UTF-8 cannot go through them. Use `Console writeBytes:` for an image, gzip data or a binary protocol: it writes the `Binary` to stdout unchanged, whatever its byte values, and returns `nil`. A `String` is a `Binary`, so `writeBytes:` writes its UTF-8 bytes; any other value raises `type_error`. There is no byte path for stderr.
 
@@ -7849,8 +7882,8 @@ continue their current message; the next dispatch uses the new code.
 
 #### `removeFromSystem` — removing a whole class (BT-785, ADR 0113)
 
-`removeFromSystem` tears a class down entirely: stops its live actors, stops
-the class gen_server, purges the BEAM module, and purges every derived
+`removeFromSystem` tears a class down entirely: stops its live actors and
+what its constructors made, purges the BEAM module, and purges every derived
 registry (xref, protocol conformance, compiler cache, workspace
 source). It is a hard, unconditional refusal for stdlib classes and
 classes with subclasses — there is no in-memory-but-non-flushable
@@ -7871,7 +7904,13 @@ Counter removeFromSystem   // => nil  // Counter class removed; refuses if Count
 Integer removeFromSystem   // => Error: cannot remove stdlib class
 ```
 
-A successful removal also logs a durable `kind: #'remove-class'` ChangeEntry
+A protocol is different: it is edited in its source file for now. `removeFromSystem`
+takes a protocol of your own out of the running system, and says which file still declares
+it. Nothing is recorded, so a flush doesn't touch the file, and edits of the protocol that
+weren't saved are dropped. `Workspace sync` loads the protocol again, and says so, for as
+long as the file declares it.
+
+A successful removal of a class also logs a durable `kind: #'remove-class'` ChangeEntry
 (ADR 0113 Phase 1) — the same audit-trail-is-unconditional rule every other
 in-memory mutation follows. Flushing that entry deletes the class's `.bt`
 file, which is why it needs its own confirmation gesture — see
@@ -7932,8 +7971,15 @@ Counter class renameSelector: #ofSize: to: #withCapacity:
 ```
 
 Classes and protocols of the standard library can't be removed, renamed or moved.
-`renameTo:` and `moveClass:to:` take only a class: for a protocol of your own, change its
-source file and load it again.
+`renameTo:` and `moveClass:to:` take only a class. Protocols and `type` aliases of your own
+are renamed and moved in their source file for now: change it and load it again.
+
+A live rename changes classes only. When a protocol or a `type` alias uses the class,
+`renameTo:` is refused, and so is undoing a rename when one uses the new name; the error
+names them. That includes an alias typed at the prompt: type it again without the class first.
+Undoing a rename changes only what the rename changed. When other code has begun to use the
+new name since, the undo is refused and names that code: rename the class back instead,
+which changes it too, or take the class out of it first.
 
 A collision with an existing name is refused, loudly, the same way
 `removeFromSystem` refuses a name it can't act on:
@@ -7979,8 +8025,7 @@ concretely named.
 
 A protocol or a `type` alias that uses the class refuses the rename, and the error names
 it: a live rename changes classes only. Rename the class in the files then, for example
-with the editor's Rename Symbol, and run `Workspace sync`. An alias typed at the prompt
-is not checked.
+with the editor's Rename Symbol, and run `Workspace sync`.
 
 The reference positions come from the compiler's syntax tree, not from a text
 match, so the class's name inside a string literal, a `//` or `///` comment, or
@@ -8049,7 +8094,7 @@ apply and (for `rename-method`) the `candidate_sites` review list above. Both
 kinds join `removeFromSystem` in Tier 2 (below): flushing rewrites every
 confirmed site across however many files it spans (a class rename also moves
 the `.bt` file itself), which is why it needs its own confirmation gesture.
-Unlike `removeFromSystem`, a pending rename entry is revertable —
+Like a pending class removal, a pending rename entry is revertable —
 `Workspace changes revert: anEntry` splices every one of the entry's own
 recorded `sites` back to its own prior body, at its own recorded location,
 rather than re-running `renameTo:`/`renameSelector:to:` (which would
@@ -8073,9 +8118,17 @@ left pending and reported in the summary's `#skipped` field
 ```beamtalk
 Counter removeFromSystem                          // memory step: unconditional, as above
 Workspace flush
-=> _   // FlushResult with #skipped: [#{#reason => #destructive, ...}]
+=> _   // FlushResult with skipped: #(#{#reason => "destructive", ...})
        // Counter.bt is untouched; the removal stays pending.
 ```
+
+An edit made after a pending rename waits for it. After
+`Counter renameSelector: #a to: #b`, or `renameTo:` and `moveClass:to:`, a
+plain `Workspace flush` lists a later edit that builds on the rename under
+`skipped`, with the reason `made after the rename of …`.
+`Workspace flushIncludingDestructive` writes the rename and the edit, in the
+order they were made. `revert:` goes back the same way: undo the edit first,
+then the rename.
 
 Reaching Tier 2 always requires an explicit gesture — never a workspace
 setting or environment variable:
@@ -9640,7 +9693,7 @@ See [ADR 0071](ADR/0071-class-visibility-internal-modifier.md) for the full desi
 | **Array** | Fixed-size indexed collection — O(log n) `at:`/`at:put:`, canonical value equality regardless of edit history ([ADR 0090](ADR/0090-array-canonical-representation.md)) |
 | **List** | Linked list with fast prepend (`#()` syntax) |
 | **Dictionary** | Key-value map |
-| **Set** | Unordered unique elements |
+| **Set** | Unordered unique elements — O(log n) `includes:`; `add:` and `remove:` copy the elements |
 | **Bag** | Multiset — allows duplicate elements, counts occurrences |
 | **Tuple** | Fixed-size heterogeneous container |
 | **Queue** | O(1) amortised FIFO queue — a `Collection`: `do:`, `collect:`, `select:`, `inject:into:` and the rest iterate front first; `collect:`/`select:`/`reject:` answer a new Queue |
@@ -9681,7 +9734,7 @@ See [ADR 0071](ADR/0071-class-visibility-internal-modifier.md) for the full desi
 | **Regex** | Regular expression matching |
 | **DateTime**, **Time**, **Duration** | Date/time operations (`DateTime>>weekday` → ISO Monday=1..Sunday=7) |
 | **Random** | Random number generation |
-| **Digest** | Cryptographic hash functions and HMAC |
+| **Digest** | Cryptographic hash functions, HMAC and constant-time comparison (`constantTimeEqual:to:`) |
 
 **Networking** (in [`beamtalk-http`](https://github.com/jamesc/beamtalk-http)):
 
@@ -9981,9 +10034,26 @@ Set new anyOne  // => ERROR: empty_collection
 ```
 
 If you specifically want the order `asList` currently answers in, convert
-first: `aSet asList first`. That order is an implementation detail (Set's
-`asList` happens to sort by term order today), not a contract — prefer
-`anyOne` when any single element will do.
+first: `aSet asList first`. That order is an implementation detail, not a
+contract, and may change in a later version — prefer `anyOne` when any single
+element will do.
+
+**The order of a `Set`.** `do:`, `collect:`, `asList`, `printString` and
+`Json generate:` go through the elements of a Set in no promised order. Where
+the order matters, sort first: `aSet asList sort`, or `sort:` with a block for
+elements that have no `<`. An Exdura workflow has to do the same steps again on
+replay, so sort a Set there before you go through it, as you do with the keys of
+a Dictionary. For a set that keeps its elements in order, use `SortedSet` from
+the `collections` package.
+
+```beamtalk
+(Set withAll: #(3, 1, 2)) asList sort  // => #(1, 2, 3)
+```
+
+**Large sets.** `includes:` stays fast however large a Set is, but `add:` and
+`remove:` copy the elements. Build a large Set in one go, with
+`Set withAll: aList` or `aList asSet`, not by adding one element at a time. A
+Set holds at most 16,777,215 elements; a larger one raises `resource_error`.
 
 **Subsequence operations stay total** and answer the empty collection. `rest`,
 `take:`, and `drop:` all have a well-defined answer on empty, so they never
@@ -10119,7 +10189,7 @@ b4 occurrencesOf: 1                    // => 2
 (Bag withAll: #(1, 1, 2)) inject: 0 into: [:sum :x | sum + x]  // => 4
 
 // Bag is unordered, so it has no first/last — use anyOne for a single
-// element (no ordering guarantee) or asList first/last for a fixed order:
+// element (no ordering guarantee), or sort first for a fixed one (aBag asList sort first):
 (Bag withAll: #(1, 1, 2)) anyOne        // => 1  // or 2, no ordering guarantee
 Bag new anyOne  // => ERROR: empty_collection
 ```
@@ -10258,7 +10328,9 @@ File open: "data.csv" do: [:handle |
 // handle closed automatically when block exits
 ```
 
-**Cross-process constraint:** File-backed Streams must be consumed by the same process that created them (BEAM file handles are process-local). To pass file data to an actor, materialize first: `(File lines: "data.csv") unwrap take: 100` returns a List that can be sent safely. Collection-backed Streams have no such restriction.
+On Linux, `File lines:` and `File open:do:` on a named pipe or a terminal (`/dev/stdin`) answer each line as soon as it arrives. On macOS and Windows the lines come in chunks, once the writer has filled a read buffer or closed the pipe. For a program's own stdin, prefer `Console linesDo:`.
+
+**Across processes:** another process can consume a file-backed Stream while the process that created it is alive, but only one process at a time. To hand the data on without that dependency, materialize first: `(File lines: "data.csv") unwrap take: 100` returns a List. Collection-backed Streams have no such restriction.
 
 #### File I/O and Directory Operations
 
@@ -10324,7 +10396,8 @@ On Linux and macOS, `writeNew:contents:mode:` needs a file system with permissio
 `File open:mode:` and `File open:mode:do:` give you a `FileHandle` for reading
 and writing against the file's *current position*, instead of whole-file
 class methods. This is what an append-only log wants: one open handle, an
-explicit `sync` per record.
+explicit `sync` per record. The path must be a regular file (or a link to one): a
+directory, a named pipe or a device is an `io_error`.
 
 | Mode | Behaviour |
 |------|-----------|
@@ -10347,7 +10420,7 @@ Write-capable modes create missing parent directories.
 | `handle sync` | `nil` | fsync — force data to physical storage |
 | `handle close` | `nil` | Close the handle (idempotent) |
 | `handle isOpen` | `Boolean` | Whether the handle is still open |
-| `handle lines` | `Stream(String)` | Lazy lines from the current position |
+| `handle lines` | `Stream(String)` | Lazy lines from the current position, which moves past each line answered |
 
 Every method returns a `Result` except `isOpen`, which answers a Boolean, and
 `lines`, which answers a Stream — with no Result to carry an error, `lines`
@@ -10431,11 +10504,20 @@ s asList
 
 If you need immediate side effects, use the eager collection method (`List do:`) or call a terminal operation right away.
 
+### JSON of a Collection
+
+`Json generate:` writes a collection as the array of its elements, in the order of `asList`; a `Dictionary` becomes an object. The rule is a method, `Collection>>asJson`, so your own `Collection` subclass follows it, and overrides `asJson` where another form fits better (a sorted map would answer a Dictionary). All elements are written out: `(1 to: 1000000)` gives a million numbers, and a `Bag` repeats each element as often as it occurs; write `aBag counts` for the short form. A `Tuple` and a `Stream` have no JSON form and raise a `type_error`: a Stream may never end, so send it `take:` first. For the same reason, a `Collection` of your own that never ends needs its own `asJson`.
+
+```beamtalk
+Json generate: #[1, (Queue withAll: #(2, 3))]  // => "[1,[2,3]]"
+Json generate: (Stream from: 1)                // => ERROR: type_error
+```
+
 ### JsonMapping — Declarative JSON Field Mapping
 
 `JsonMapping` describes which fields of an object go on the wire, under which key, and through which optional converter block. `encode:` applies the mapping and answers a Dictionary. Unmapped fields are omitted.
 
-`JsonMappable` is a protocol: implement class-side `jsonMapping -> JsonMapping` and `asJson` is provided. `Json generate:` finds it through the ordinary `asJson` hook, so nested mapped objects convert recursively. A hand-written `asJson` in the class body wins (ADR 0127 §3a).
+`JsonMappable` is a protocol: implement class-side `jsonMapping -> JsonMapping` and `asJson` is provided. `Json generate:` finds it through the ordinary `asJson` hook, so nested mapped objects convert recursively. A hand-written `asJson` in the class body wins (ADR 0127 §3a). A `Collection` subclass already inherits an `asJson`, so there it needs `uses: JsonMappable overriding: #(#asJson)`.
 
 ```beamtalk
 Value subclass: Issue
@@ -10486,7 +10568,7 @@ anything                    // any diagnostic suppressed (discouraged — use a 
 (Erlang some_module) someCall   // suppresses both categories on this one expression
 ```
 
-**Combined form (BT-3387):** A single `@expect` can list more than one category, separated by commas, to suppress every listed category on the same following expression or declaration — useful when one expression genuinely triggers two independent diagnostics at once (e.g. an FFI call to an unknown module — outside the known-OTP list, the `beamtalk_*` modules, and the package's own dependency/native modules — whose return type is also inferred as `Dynamic`). The directive is only reported stale if *none* of its listed categories match a real diagnostic; if at least one does, the directive is satisfied even though another listed category turned out unnecessary.
+**Combined form (BT-3387):** A single `@expect` can list more than one category, separated by commas, to suppress every listed category on the same following expression or declaration — useful when one expression genuinely triggers two independent diagnostics at once (e.g. an FFI call to an unknown module — outside the known-OTP list, the `beamtalk_*` modules, and the package's own dependency/native modules — whose return type is also inferred as `Dynamic`). The directive is only reported stale if *none* of its listed categories match a real diagnostic and the run checked every one of them; if at least one does, the directive is satisfied even though another listed category turned out unnecessary.
 
 **Suppression categories:**
 
@@ -10824,6 +10906,7 @@ c increment                    // atomically add 1, return new value
 c incrementBy: 5               // atomically add N, return new value
 c decrement                    // atomically subtract 1, return new value
 c decrementBy: 3               // atomically subtract N, return new value
+c compareAndSet: 7 to: 8       // atomically set 8 if the value is 7, return whether it was
 c value                        // instantaneous read; may observe a stale value under concurrent updates or reset
 c reset                        // set to 0, return nil (not atomic with concurrent increments/decrements)
 c delete                       // delete the counter, return nil

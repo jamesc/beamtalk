@@ -43,7 +43,7 @@
 //! [`SoloBoolean`] (BT-4189).
 //!
 //! (BT-5590: when the condition is provably Boolean — see
-//! `CoreErlangGenerator::condition_is_provably_boolean` — the `case` has no
+//! `CoreErlangGenerator::case_condition_is_boolean` — the `case` has no
 //! `_CondNoMatch` clause: the second clause is the catch-all `<_>`.)
 //!
 //! The trailing wildcard clause is unreachable at runtime — `flag`
@@ -560,8 +560,7 @@ impl CoreErlangGenerator {
             // BT-6581: a fresh seed is one map expression, not a `maps:put`
             // chain over `maps:new()`: a conditional that threads locals in a
             // loop body seeds on every iteration, and each `maps:put` is a
-            // remote call when `erlc` skips the SSA optimiser (the default
-            // package build, BT-5993).
+            // remote call unless `erlc`'s SSA optimiser folds it.
             None => form::map_literal(entries),
         };
         let seed_doc = docvec![

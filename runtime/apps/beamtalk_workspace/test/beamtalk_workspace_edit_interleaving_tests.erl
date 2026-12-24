@@ -119,19 +119,10 @@ teardown(#{changelog_ws := ChangelogWs, sup := Sup, executor := Executor}) ->
     ok.
 
 live_class_names() ->
-    [Name || {Name, _Module, _Pid} <- beamtalk_class_registry:live_class_entries()].
+    [Name || {Name, _Module} <- beamtalk_class_registry:live_class_entries()].
 
 stop_class(Name) ->
-    case beamtalk_class_registry:whereis_class(Name) of
-        undefined ->
-            ok;
-        Pid ->
-            try
-                gen_server:stop(Pid, normal, 5000)
-            catch
-                _:_ -> ok
-            end
-    end.
+    beamtalk_test_class:stop(Name).
 
 %%% One scenario
 
@@ -365,14 +356,11 @@ run_op({proto, Version} = Op, Names, Paths, _State) ->
     {Op, answer(guarded(fun() -> beamtalk_repl_loader_reload:reload_class_file(Path) end))};
 run_op({rename, From, To} = Op, _Names, _Paths, _State) ->
     Result = guarded(fun() ->
-        case beamtalk_class_registry:whereis_class(list_to_atom(From)) of
+        case beamtalk_class_registry:resolve_class_object(list_to_atom(From)) of
             undefined ->
                 {error, class_not_found};
-            Pid ->
-                {ok,
-                    beamtalk_class_refactor:classRenameTo(
-                        beamtalk_class_registry:class_object_from_pid(Pid), list_to_atom(To)
-                    )}
+            Class ->
+                {ok, beamtalk_class_refactor:classRenameTo(Class, list_to_atom(To))}
         end
     end),
     {Op, answer(Result)};
@@ -457,21 +445,21 @@ check_classes(Names, Scripts, RenameDone) ->
         end,
     lists:foreach(fun(Class) -> check_class(Class, Selectors) end, [A, B, RLive, Ref]),
     %% The name a rename left is neither live nor has stored source.
-    ?assertEqual(undefined, beamtalk_class_registry:whereis_class(list_to_atom(RGone))),
+    ?assertNot(beamtalk_class_registry:class_exists(list_to_atom(RGone))),
     ?assertEqual(undefined, beamtalk_workspace_meta:get_class_source(list_to_binary(RGone))),
     %% The user of the protocol is live and has source.
-    ?assert(is_pid(beamtalk_class_registry:whereis_class(list_to_atom(U)))),
+    ?assert(beamtalk_class_registry:class_exists(list_to_atom(U))),
     ?assertNotEqual(undefined, beamtalk_workspace_meta:get_class_source(list_to_binary(U))).
 
 check_class(Class, Selectors) ->
-    Pid = beamtalk_class_registry:whereis_class(list_to_atom(Class)),
-    ?assert(is_pid(Pid)),
+    ClassName = list_to_atom(Class),
+    ?assert(beamtalk_class_registry:class_exists(ClassName)),
     Source = stored_source(Class),
     lists:foreach(
         fun(Selector) ->
             Live = is_map(
                 beamtalk_object_class_read:compiled_method_safe(
-                    Pid, instance, list_to_atom(Selector)
+                    ClassName, instance, list_to_atom(Selector)
                 )
             ),
             Stored = defines(Source, Selector),
@@ -501,10 +489,10 @@ defines(Source, Selector) ->
 check_protocol(#{proto := P, user := U}) ->
     ProtoSource = unicode:characters_to_binary(protocol_source(list_to_binary(P))),
     {match, [Version]} = re:run(ProtoSource, "\"v([0-9]+)\"", [{capture, all_but_first, binary}]),
-    Pid = beamtalk_class_registry:whereis_class(list_to_atom(U)),
-    ?assert(is_pid(Pid)),
+    ClassName = list_to_atom(U),
+    ?assert(beamtalk_class_registry:class_exists(ClassName)),
     #{'__source__' := GreetSource} = beamtalk_object_class_read:compiled_method_safe(
-        Pid, instance, greet
+        ClassName, instance, greet
     ),
     ?assertNotEqual(
         {Version, nomatch},
@@ -519,7 +507,7 @@ check_registrations(Ops) ->
     lists:foreach(
         fun
             ({{register, ClassName}, Answer}) ->
-                Registered = is_pid(beamtalk_class_registry:whereis_class(list_to_atom(ClassName))),
+                Registered = beamtalk_class_registry:class_exists(list_to_atom(ClassName)),
                 ?assertEqual({ClassName, Answer =:= ok}, {ClassName, Registered});
             (_) ->
                 ok

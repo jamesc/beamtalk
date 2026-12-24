@@ -83,6 +83,32 @@ fn stat_is_dead(stat: &str) -> bool {
     matches!(field(stat, 3), Some("Z" | "X")) || field(stat, 23) == Some("0")
 }
 
+/// Whether the process has ended with all its threads, so that its ports and
+/// files are free. That can be a moment after [`is_process_alive`] is false:
+/// Linux shows `Z` once the first thread has ended, and the others may still
+/// be ending. The other systems have no such moment.
+#[must_use]
+pub fn has_ended(pid: u32) -> bool {
+    #[cfg(target_os = "linux")]
+    if let Ok(stat) = std::fs::read_to_string(format!("/proc/{pid}/stat")) {
+        return stat_has_ended(&stat);
+    }
+    !is_process_alive(pid)
+}
+
+/// The rule of [`has_ended`] for a `/proc/<pid>/stat` line, pinned with the one
+/// of a release's `stop` (`beamtalk_os_process`) by
+/// `tests/conformance/proc_stat_conformance.json`.
+#[cfg(any(target_os = "linux", all(unix, test)))]
+fn stat_has_ended(stat: &str) -> bool {
+    use beamtalk_process::proc_stat::field;
+    match field(stat, 3) {
+        Some("X") => true,
+        Some("Z") => field(stat, 20).is_some_and(|threads| matches!(threads, "0" | "1")),
+        _ => false,
+    }
+}
+
 /// Whether `pid`, which `kill(pid, 0)` found, is a zombie, dead or exiting
 /// task. `false` when the state cannot be read, and always on Unixes other
 /// than Linux and macOS.
@@ -234,6 +260,75 @@ pub fn proc_start_time(pid: u32) -> Option<u64> {
         let _ = pid;
         None
     }
+}
+
+/// Whether the process that runs as `pid` now is the one that had this PID at `then`:
+/// it had started by then. For a PID written to a file by its own process, without a
+/// start time: one that got the PID later started after the file was written.
+///
+/// `false` when it can't be told: no such process, or its start time is unknown.
+#[must_use]
+pub fn was_running_at(pid: u32, then: std::time::SystemTime) -> bool {
+    is_process_alive(pid) && proc_started_at(pid).is_some_and(|started| started <= then)
+}
+
+/// [`proc_start_time`] as wall-clock time.
+fn proc_started_at(pid: u32) -> Option<std::time::SystemTime> {
+    #[cfg(any(target_os = "linux", target_os = "macos", windows))]
+    use std::time::{Duration, SystemTime};
+
+    #[cfg(target_os = "linux")]
+    {
+        // Clock ticks since boot, including suspend.
+        let ticks = proc_start_time(pid)?;
+        // SAFETY: sysconf(3) with a standard name.
+        let per_second = u64::try_from(unsafe { libc::sysconf(libc::_SC_CLK_TCK) }).ok()?;
+        let after_boot = Duration::from_millis(ticks.checked_mul(1000)?.checked_div(per_second)?);
+        // SAFETY: all-zero is a valid `timespec`, which clock_gettime(2) fills.
+        let mut now: libc::timespec = unsafe { std::mem::zeroed() };
+        // SAFETY: `now` is a valid, writable `timespec`.
+        if unsafe { libc::clock_gettime(libc::CLOCK_BOOTTIME, &raw mut now) } != 0 {
+            return None;
+        }
+        let since_boot = Duration::new(
+            u64::try_from(now.tv_sec).ok()?,
+            u32::try_from(now.tv_nsec).ok()?,
+        );
+        SystemTime::now().checked_sub(since_boot.checked_sub(after_boot)?)
+    }
+
+    #[cfg(target_os = "macos")]
+    {
+        SystemTime::UNIX_EPOCH.checked_add(Duration::from_micros(proc_start_time(pid)?))
+    }
+
+    #[cfg(windows)]
+    {
+        // 100 ns units since 1601; the Unix epoch is this many later.
+        const UNIX_EPOCH: u64 = 116_444_736_000_000_000;
+        let since_epoch = proc_start_time(pid)?.checked_sub(UNIX_EPOCH)?;
+        SystemTime::UNIX_EPOCH.checked_add(Duration::from_micros(since_epoch / 10))
+    }
+
+    #[cfg(not(any(target_os = "linux", target_os = "macos", windows)))]
+    {
+        let _ = pid;
+        None
+    }
+}
+
+/// Wait until the process `pid`, started at `start_time`, has ended
+/// ([`has_ended`]); `false` when it is still running after `timeout`.
+#[must_use]
+pub fn wait_until_ended(pid: u32, start_time: Option<u64>, timeout: std::time::Duration) -> bool {
+    let deadline = std::time::Instant::now() + timeout;
+    while !has_ended(pid) && still_same_process(pid, start_time) {
+        if std::time::Instant::now() >= deadline {
+            return false;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    }
+    true
 }
 
 /// Pure comparison shared by the desktop broker's orphan sweep and every kill path's
@@ -412,6 +507,25 @@ pub fn kill_process(
 mod tests {
     use super::*;
 
+    #[cfg(unix)]
+    #[test]
+    fn a_process_has_ended_as_the_shared_conformance_fixture_says() {
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../tests/conformance/proc_stat_conformance.json");
+        let fixture: serde_json::Value =
+            serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap();
+        let cases = fixture["cases"].as_array().unwrap();
+        assert!(!cases.is_empty());
+        for case in cases {
+            let line = case["line"].as_str().unwrap();
+            assert_eq!(
+                Some(stat_has_ended(line)),
+                case["ended"].as_bool(),
+                "{line}"
+            );
+        }
+    }
+
     #[test]
     fn current_process_is_alive() {
         // The current process is always alive — exercises kill(pid,0)==0 → true branch.
@@ -522,6 +636,20 @@ mod tests {
         let _ = child.wait();
         assert!(theirs.is_some());
         assert_ne!(own, theirs);
+    }
+
+    /// BT-6908
+    #[cfg(any(target_os = "linux", target_os = "macos", windows))]
+    #[test]
+    fn a_process_was_running_only_since_its_start() {
+        let own = std::process::id();
+        let now = std::time::SystemTime::now();
+        assert!(was_running_at(own, now));
+        assert!(!was_running_at(
+            own,
+            now - std::time::Duration::from_hours(24)
+        ));
+        assert!(!was_running_at(u32::MAX, now));
     }
 
     #[cfg(any(target_os = "linux", target_os = "macos"))]

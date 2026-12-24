@@ -503,7 +503,7 @@ ProtoObject subclass: Object
   /// (decision 9).
   isKindOf: aClass :: Behaviour -> Boolean @unchecked(aClass) =>
     // `self class includesBehaviour: aClass`, answered from the class table
-    // in the caller rather than by messaging class processes (BT-4065).
+    // in the caller (BT-4065).
     // Lowered to a direct `beamtalk_behaviour_intrinsics:objectIsKindOf/2`
     // call (BT-4410): the intrinsic answers a boolean and raises only
     // structured errors, so the foreign-FFI wrapper (result coercion,

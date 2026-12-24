@@ -37,7 +37,7 @@
 #     macOS asset is removed rather than kept, so `install.sh --edge` on macOS
 #     fails with a download error instead of installing an older commit. The
 #     run is still red, because the macOS leg failed.
-#   * Runs are serialized (concurrency group `edge`), so two publishes never
+#   * Publishes are serialized (the `edge` job's concurrency group), so two never
 #     interleave their uploads. While one publish is renaming (a few API
 #     calls per target, BT-6849), a client can still see the new archive of one
 #     target next to the old archive of the other, or get a 404 for a name
@@ -70,7 +70,10 @@ concurrency:
   # main within one extra build. main keeps the group `edge`; a branch run
   # (workflow_dispatch, never publishes) gets its own group, so it can neither
   # delay main's publish nor replace a pending one.
-  group: ${{ github.ref == 'refs/heads/main' && 'edge' || format('edge-{0}', github.ref) }}
+  # A re-run of a main run gets a group of its own too (BT-7043): in `edge` it would replace
+  # the newest pending run. Its publish still waits in the one queue of the `edge` job below,
+  # which refuses a commit older than the published one.
+  group: ${{ github.ref == 'refs/heads/main' && (github.run_attempt == 1 && 'edge' || format('edge-rerun-{0}', github.sha)) || format('edge-{0}', github.ref) }}
   cancel-in-progress: false
 
 # Read-only by default: only the `edge` job writes the release.
@@ -146,12 +149,21 @@ jobs:
     # The job decides from the artifacts present, since `needs.build.result` is
     # one result for the whole matrix.
     if: ${{ !cancelled() }}
+    # One publish at a time, whichever run it belongs to (BT-7043). Push runs come one by one
+    # (the group above), so a waiting publish is replaced only when two re-runs publish within
+    # the same half minute; the next merge then publishes.
+    concurrency:
+      group: ${{ github.ref == 'refs/heads/main' && 'edge-publish' || format('edge-publish-{0}', github.ref) }}
+      cancel-in-progress: false
     # Pinned, not floating: ADR 0154 § 3.
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     # The only job that writes the `edge` release.
     permissions:
       contents: write
+    outputs:
+      # Empty when nothing was published.
+      payload: ${{ steps.uat.outputs.payload }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -222,14 +234,30 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: python3 scripts/ci/bt-ci version-ahead --repo "${GITHUB_REPOSITORY}"
 
-      - name: Publish rolling edge release
+      # GitHub refuses to move the tag to a commit whose workflow files changed again on
+      # main. Asked before any file is touched; the newer commit's run publishes then, so it
+      # is a notice and the steps below are skipped (BT-5742). The branch `rolling-edge` keeps
+      # the files on a branch from here to the tag move.
+      - name: Check the edge tag can move to this commit
+        id: tag
         if: github.ref == 'refs/heads/main'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          python3 scripts/ci/bt-ci hold-workflow-files --repo "${GITHUB_REPOSITORY}" --tag edge --sha "${GITHUB_SHA}"
+          python3 scripts/ci/bt-ci tag-can-move --repo "${GITHUB_REPOSITORY}" --tag edge --sha "${GITHUB_SHA}" --superseded-ok
+
+      - name: Publish rolling edge release
+        if: steps.tag.outputs.can-move == 'true'
         # The only step that writes the `edge` release.
         env:
           GH_TOKEN: ${{ github.token }}
           PLATFORMS: ${{ steps.assets.outputs.platforms }}
         run: |
           set -euo pipefail
+          # Asked here, when this job has the queue to itself: a re-run of an old run
+          # must not put its older build back (BT-7043).
+          python3 scripts/ci/bt-ci rolling-not-older --repo "${GITHUB_REPOSITORY}" --tag edge --sha "${GITHUB_SHA}"
           SHORT_SHA="$(git rev-parse --short HEAD)"
           DATE="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
 
@@ -263,25 +291,13 @@ jobs:
             "${ASSETS[@]}" \
             dist-installer/install.sh dist-installer/install.sh.sha256
 
-  # ─── uat dispatch (ADR 0154 § 3, BT-5306) ───────────────────────────
-  # Hands uat the exact published bytes: every asset's sha256 plus the OTP window.
-  # A separate job so a failed dispatch can be re-run on its own, without
-  # rebuilding or re-publishing the release.
-  notify-uat:
-    needs: [edge]
-    # Also after a publish whose macOS leg failed (linux-only assets): an
-    # implicit success() would skip it, since a `build` leg upstream failed.
-    if: ${{ !cancelled() && needs.edge.result == 'success' && github.ref == 'refs/heads/main' }}
-    # Pinned, not floating: ADR 0154 § 3.
-    runs-on: ubuntu-24.04
-    timeout-minutes: 10
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-
+      # Here and not in notify-uat: another run's publish may start as soon as this job
+      # ends, and the payload would list that commit's assets under this one (BT-7043).
+      # If this step fails, re-run this job; when a newer build is published by then, that
+      # one's dispatch is the one uat needs.
       - name: Build uat dispatch payload
         id: uat
+        if: steps.tag.outputs.can-move == 'true'
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
@@ -291,10 +307,24 @@ jobs:
             "$(cat VERSION)-edge+${SHORT_SHA}" edge "${GITHUB_SHA}")"
           echo "payload=${payload}" >> "$GITHUB_OUTPUT"
 
+  # ─── uat dispatch (ADR 0154 § 3, BT-5306) ───────────────────────────
+  # Hands uat the exact published bytes: every asset's sha256 plus the OTP window
+  # (the payload the `edge` job built).
+  # A separate job so a failed dispatch can be re-run on its own, without
+  # rebuilding or re-publishing the release.
+  notify-uat:
+    needs: [edge]
+    # Also after a publish whose macOS leg failed (linux-only assets): an
+    # implicit success() would skip it, since a `build` leg upstream failed.
+    if: ${{ !cancelled() && needs.edge.result == 'success' && needs.edge.outputs.payload != '' }}
+    # Pinned, not floating: ADR 0154 § 3.
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
       - name: Dispatch beamtalk-artifact to uat
         uses: peter-evans/repository-dispatch@28959ce8df70de7be546dd1250a005dd32156697 # v4.0.1
         with:
           token: ${{ secrets.UAT_DISPATCH_TOKEN }}
           repository: jamesc/beamtalk-uat
           event-type: beamtalk-artifact
-          client-payload: ${{ steps.uat.outputs.payload }}
+          client-payload: ${{ needs.edge.outputs.payload }}

@@ -14,28 +14,36 @@
 
 use crate::commands::doc_blocks::{Expect, Unit};
 use crate::commands::protocol::ProtocolClient;
+use crate::commands::repl::process::{BeamChildGuard, read_port_from_child};
 use beamtalk_cli::assertion_pattern::matches_pattern;
 use beamtalk_cli::env::Env;
 use beamtalk_cli::repl_startup;
 use beamtalk_repl_protocol::format::{OutputMode, format_value_typed};
 use beamtalk_repl_protocol::{ReplResponse, RequestBuilder};
-use miette::{IntoDiagnostic, Result, WrapErr, miette};
-use std::io::{BufRead, BufReader};
-use std::process::{Child, Stdio};
-use std::sync::mpsc;
+use miette::{IntoDiagnostic, Result, WrapErr};
+use std::process::Stdio;
 use std::time::Duration;
 
-/// How long to wait for the node to announce its port.
-const STARTUP_TIMEOUT: Duration = Duration::from_mins(1);
 /// How long one evaluation may take before it is a failure.
 const EVAL_TIMEOUT: Duration = Duration::from_mins(1);
 
 /// Makes each node of this run distinct (node name, cookie).
 static NODE_SERIAL: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
 
-/// A workspace node started for a docs run; killed on drop.
+/// A built package whose classes a docs run's examples use.
+pub(crate) struct DocPackage {
+    pub(crate) name: String,
+    pub(crate) built: crate::commands::test::BuiltPackage,
+}
+
+fn scratch_utf8(dir: &tempfile::TempDir) -> Result<&camino::Utf8Path> {
+    camino::Utf8Path::from_path(dir.path())
+        .ok_or_else(|| miette::miette!("Non-UTF-8 temp directory path"))
+}
+
+/// A workspace node started for a docs run; killed on drop, or with this process.
 pub(crate) struct DocNode {
-    child: Child,
+    _guard: BeamChildGuard,
     port: u16,
     cookie: String,
     /// Holds the (empty) project dir and workspaces root; removed on drop.
@@ -44,7 +52,8 @@ pub(crate) struct DocNode {
 
 impl DocNode {
     /// Start a node with the REPL backend on an OS-assigned port.
-    pub(crate) fn start(env: &Env) -> Result<Self> {
+    /// With `package`, the node also has that built package's classes loaded.
+    pub(crate) fn start(env: &Env, package: Option<&DocPackage>) -> Result<Self> {
         crate::commands::build_stamp::require_supported_otp()?;
         let repl_startup::DiscoveredRuntime { paths, .. } = repl_startup::discover_beam_paths()?;
         if !repl_startup::has_beam_files(&paths.stdlib_ebin) {
@@ -58,11 +67,37 @@ impl DocNode {
         let sname = format!("btdocs_{}_{serial}", std::process::id());
 
         let mut args = repl_startup::beam_pa_args(&paths);
+        let (root_package, hex_dep_names, load) = match package {
+            Some(package) => {
+                args.extend(repl_startup::pa_args(&package.built.code_paths));
+                let load = crate::commands::test::load_modules_fragment(
+                    &scratch_utf8(&scratch)?.join("package_modules.terms"),
+                    package.built.modules.iter().map(String::as_str),
+                )?;
+                (
+                    Some(package.name.as_str()),
+                    package.built.otp_apps.as_slice(),
+                    load,
+                )
+            }
+            None => (None, [].as_slice(), String::new()),
+        };
         args.push("-eval".into());
-        args.push(repl_startup::build_eval_cmd(0, None, "info", None, None, &[]).into());
+        args.push(
+            repl_startup::build_eval_cmd_loading(
+                0,
+                None,
+                "info",
+                None,
+                root_package,
+                hex_dep_names,
+                &load,
+            )
+            .into(),
+        );
 
-        let mut child = beamtalk_process::erl::ErlCommand::probe(env)
-            .arg("-noshell")
+        let mut cmd = beamtalk_process::erl::ErlCommand::probe(env);
+        cmd.arg("-noshell")
             .arg("-sname")
             .arg(format!("{sname}@localhost"))
             .arg("-setcookie")
@@ -73,15 +108,24 @@ impl DocNode {
             .env("BEAMTALK_NO_FOREGROUND_PRUNE", "1")
             .env("BEAMTALK_WORKSPACE_PROJECT_PATH", scratch.path())
             .env("TMPDIR", scratch.path())
+            // As in a REPL: an example that reads input gets the end of it.
+            .stdin(Stdio::null())
             .stdout(Stdio::piped())
-            .stderr(Stdio::null())
-            .spawn()
+            .stderr(Stdio::piped());
+        for (name, binary) in beamtalk_cli::compiler_port::node_binaries(env) {
+            cmd.env(name, binary);
+        }
+        let (child, tether) = beamtalk_process::tether::spawn_node(&mut cmd)
             .into_diagnostic()
             .wrap_err("Failed to start the BEAM node for doc examples")?;
 
-        let port = read_port(&mut child)?;
-        Ok(Self {
+        let mut guard = BeamChildGuard {
             child,
+            _tether: tether,
+        };
+        let port = read_port_from_child(&mut guard.child)?;
+        Ok(Self {
+            _guard: guard,
             port,
             cookie,
             scratch,
@@ -102,41 +146,6 @@ impl DocNode {
         client.set_print_transcript(false);
         Ok(client)
     }
-}
-
-impl Drop for DocNode {
-    fn drop(&mut self) {
-        let _ = self.child.kill();
-        let _ = self.child.wait();
-    }
-}
-
-/// Read `BEAMTALK_PORT:<n>` from the node's stdout, then keep draining it.
-fn read_port(child: &mut Child) -> Result<u16> {
-    let stdout = child
-        .stdout
-        .take()
-        .ok_or_else(|| miette!("node stdout was not piped"))?;
-    let (tx, rx) = mpsc::channel::<u16>();
-    std::thread::spawn(move || {
-        let mut sent = false;
-        for line in BufReader::new(stdout)
-            .lines()
-            .map_while(std::result::Result::ok)
-        {
-            if !sent
-                && let Some(p) = line.strip_prefix("BEAMTALK_PORT:")
-                && let Ok(port) = p.trim().parse::<u16>()
-            {
-                let _ = tx.send(port);
-                sent = true;
-            }
-        }
-    });
-    rx.recv_timeout(STARTUP_TIMEOUT).map_err(|_| {
-        let _ = child.kill();
-        miette!("timed out waiting for the BEAM node to report its port")
-    })
 }
 
 /// Load a `.bt` file into the session (`Workspace load:`).

@@ -7,8 +7,9 @@
 
 -moduledoc """
 Op handlers for the code-editing writes: `save-method`, `save-class`,
-`revert-method` and `reload-file` (BT-5203), and the structural refactors
-`remove-method`, `remove-class`, `rename-class` and `rename-method` (BT-5728).
+`revert-method` and `reload-file` (BT-5203), `revert-entries` (BT-6876), and the
+structural refactors `remove-method`, `remove-class`, `rename-class` and
+`rename-method` (BT-5728).
 
 Each is the one implementation of an edit that LiveView's System Browser,
 the MCP `save_method` / `save_class` tools and any wire client share. They
@@ -57,8 +58,9 @@ Term-returning handler for the editing ops.
 * `save-method` (`class`, `selector`, `source`; optional `side` =
   `instance` (the default) | `class`, `author`, `author_kind` = `human` |
   `agent`, `base_version`) → `{value, #{<<"class">> => _,
-  <<"selector">> => _, <<"version">> => _}}`, plus `<<"warnings">>` (a list of Strings) when the
-  ChangeLog entry could not be recorded, so `flush` will not write it. The
+  <<"selector">> => _, <<"version">> => _}}`, plus `<<"warnings">>` (a list of Strings) for the
+  compiler's warnings (BT-6757) and when the ChangeLog entry could not be
+  recorded, so `flush` will not write it. The
   patch is durable: installed in memory and logged
   as a keepable ChangeLog entry. Without `author` the author is the one the
   calling process is stamped with (`repl` / `human` when nothing stamps it).
@@ -71,7 +73,7 @@ Term-returning handler for the editing ops.
   replaces whatever runs.
 * `save-class` (`source`, `path`; optional `author`, `author_kind` as for
   `save-method`) → `{value, #{<<"path">> => _}}`, plus `<<"warnings">>` when the
-  ChangeLog entry could not be recorded.
+  compiler has warnings, or the ChangeLog entry could not be recorded.
 * `revert-method` (`class`, `selector`; optional `side` = `instance` | `class`)
   → `{value, #{<<"class">> => _, <<"selector">> => _}}`.
 * `revert-entries` (`seqs`, the `seq` of each ChangeLog entry to undo) →
@@ -435,7 +437,7 @@ side_receiver(ClassObject, class) -> beamtalk_behaviour_intrinsics:classClass(Cl
 
 %% The name of a class `refactor/4` has already resolved, for the errors
 %% the new-name check raises. Its atom exists (`class_object/1` found the
-%% class by it), and asking the binary rather than the class process means a
+%% class by it), and asking the binary rather than the class means a
 %% class removed meanwhile still gets the primitive's structured refusal.
 -spec class_atom(binary()) -> atom().
 class_atom(Class) ->
@@ -573,7 +575,8 @@ save_method(Class, Selector, Source, Side, Params) ->
         {{ok, {Author, AuthorKind}}, {ok, BaseVersion}} ->
             %% A failed ChangeLog append for a patch that is already live is queued
             %% as a warning (BT-5084), not raised: collect it and return it, as
-            %% `save-class` does, so the caller learns `flush` will not write it.
+            %% `save-class` does, so the caller learns `flush` will not write it. The
+            %% compiler's warnings of the method come the same way.
             {Result, Warnings} = beamtalk_refactor_support:collect_changelog_warnings(fun() ->
                 save_from_version(BaseVersion, Class, Selector, Side, fun() ->
                     beamtalk_repl_eval:compile_method(
@@ -671,7 +674,8 @@ base_version(Params) ->
 %% `save-class` records a `new-class` ChangeLog entry for the request's author,
 %% which is passed to `new_class/3` (ADR 0157). A failed ChangeLog append for the
 %% new class is queued as a warning (BT-5084), not raised: collect it and return
-%% it, so the caller learns `flush` will not write the file.
+%% it, so the caller learns `flush` will not write the file. The compiler's warnings
+%% of the class come the same way.
 -spec save_class(binary(), binary(), beamtalk_refactor_support:author()) ->
     beamtalk_repl_ops:op_result().
 save_class(Source, Path, Author) ->

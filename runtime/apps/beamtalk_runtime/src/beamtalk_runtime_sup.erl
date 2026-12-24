@@ -56,32 +56,9 @@ init([]) ->
             type => worker,
             modules => [beamtalk_xref]
         },
-        %% Supervisor of the constructor owners (ADR 0167 §4). MUST come before
-        %% beamtalk_class_sup, so that at shutdown the owners outlive the classes.
+        %% Supervisor of the constructor owners (ADR 0167 §4).
         beamtalk_constructor_owner_sup:child_spec(),
-        %% Supervisor for class gen_servers. MUST come before
-        %% beamtalk_bootstrap so the stub classes (Class/Metaclass/
-        %% ClassBuilder) already register through the supervision tree.
-        #{
-            id => beamtalk_class_sup,
-            start => {beamtalk_class_sup, start_link, []},
-            restart => permanent,
-            shutdown => 5000,
-            type => supervisor,
-            modules => [beamtalk_class_sup]
-        },
-        %% Eager crash recovery for class processes. Same ordering
-        %% constraint as beamtalk_class_sup: up before any class registers.
-        #{
-            id => beamtalk_class_monitor,
-            start => {beamtalk_class_monitor, start_link, []},
-            restart => permanent,
-            shutdown => 5000,
-            type => worker,
-            modules => [beamtalk_class_monitor]
-        },
-        %% The one writer of class metadata (ADR 0167 §1). After the class supervisor and the
-        %% monitor, which it uses, and before anything that registers a class.
+        %% The one writer of class metadata (ADR 0167 §1). Before anything that registers a class.
         #{
             id => beamtalk_class_registrar,
             start => {beamtalk_class_registrar, start_link, []},

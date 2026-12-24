@@ -80,7 +80,7 @@ pub fn tuple<'a>(items: impl IntoIterator<Item = Document<'a>>) -> Document<'a> 
 /// `~{K => V, …}~`: a new map built in one expression. It means what
 /// `maps:put(K, V, …)` chained over `maps:new()` means, but compiles to a
 /// single map instruction whatever optimisation passes run, where each
-/// `maps:put` is a remote call when `erlc` skips the SSA optimiser (BT-6581).
+/// `maps:put` is a remote call unless `erlc` folds it (BT-6581).
 ///
 /// There is deliberately no `~{… | Base}~` update form here: `erlc` accepts
 /// one only where `Base` is known to be a map (the Erlang front end inserts
@@ -133,6 +133,16 @@ pub fn call_atoms<'a>(
         comma_separated(args),
         ")",
     ]
+}
+
+/// `apply 'f'/N(args…)`: a call of a function of the same module; `function` is
+/// its [`leaf::fname`].
+#[must_use]
+pub fn apply<'a>(
+    function: Document<'a>,
+    args: impl IntoIterator<Item = Document<'a>>,
+) -> Document<'a> {
+    docvec!["apply ", function, "(", comma_separated(args), ")"]
 }
 
 /// `primop 'name'(arg, …)`.
@@ -197,6 +207,14 @@ pub fn element(index: usize, tuple: Document<'_>) -> Document<'_> {
             tuple,
         ],
     )
+}
+
+/// [`element`] for unpacking a tuple the compiler built itself (a construct's
+/// answer, a fold's accumulator), marked [`leaf::compiler_generated`]: whether
+/// the code after it reads the slot is not known here (BT-6666).
+#[must_use]
+pub fn slot(index: usize, tuple: Document<'static>) -> Document<'static> {
+    leaf::compiler_generated(element(index, tuple))
 }
 
 /// `let <A, B> = value in body` — the multi-value `let`, binding each of
@@ -412,7 +430,11 @@ mod tests {
     }
 
     #[test]
-    fn call_and_primop_are_single_line() {
+    fn calls_and_primops_are_single_line() {
+        assert_eq!(
+            apply(leaf::fname("$f", 2), [v("A"), v("B")]).to_pretty_string(),
+            "apply '$f'/2(A, B)"
+        );
         assert_eq!(
             call("m", "f", [v("A"), v("B")]).to_pretty_string(),
             "call 'm':'f'(A, B)"
@@ -478,6 +500,16 @@ mod tests {
         assert_eq!(
             element(2, v("T")).to_pretty_string(),
             "call 'erlang':'element'(2, T)"
+        );
+    }
+
+    #[test]
+    fn slot_is_an_element_call_erlc_does_not_warn_about() {
+        let doc = slot(2, v("T"));
+        assert!(doc.is_annotated());
+        assert_eq!(
+            doc.to_pretty_string(),
+            "( call 'erlang':'element'(2, T) -| ['compiler_generated'] )"
         );
     }
 

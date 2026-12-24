@@ -16,10 +16,7 @@ fn method_body(body: &str) -> String {
         "Actor subclass: SnapProbe\n  state: n = 0\n\n  id: x => x\n\n  go: flag =>\n{body}"
     );
     let out = codegen(&src);
-    let start = out
-        .find("<'go:'> when 'true' ->")
-        .expect("go: dispatch arm");
-    out[start..].lines().take(6).collect::<Vec<_>>().join("\n")
+    super::actor_method_fn(&out, "go:").to_string()
 }
 
 /// Asserts `body` snapshots `t` to a `Tmp` before the conditional's tuple is

@@ -532,7 +532,7 @@ impl ClassHierarchy {
     /// name is shadowed ([`Self::is_shadowed_class`], BT-4283). A shadowed
     /// name is one last-wins runtime class, so this hierarchy's entry need not
     /// be the class the send reaches, and codegen sends it dynamically: a
-    /// block passed to it may run in that class's process. Local threading's
+    /// block passed to it may run in that class's constructor owner. Local threading's
     /// passed-block escape and the `actor-state-abroad` lint ask this for a class
     /// reference receiver; a `self class` receiver is the running class
     /// itself and asks [`Self::runs_class_method_in_caller`] directly.
@@ -559,6 +559,16 @@ impl ClassHierarchy {
         self.get_class(class_name)
             .is_some_and(|class| class.class_methods.iter().any(|m| m.selector == selector))
             && self.runs_class_method_in_caller(class_name, selector)
+    }
+
+    /// The protocol that `class`'s instance method `selector` was flattened in
+    /// from (ADR 0127), when it is a provision rather than a method the class
+    /// declares.
+    #[must_use]
+    pub fn provision_of(&self, class: &str, selector: &str) -> Option<EcoString> {
+        let class = self.get_class(class)?;
+        let method = class.methods.iter().find(|m| m.selector == selector)?;
+        method.origin.clone()
     }
 
     /// Look up a class by name.
@@ -668,7 +678,7 @@ impl ClassHierarchy {
                         // whose chain includes it must never be classified
                         // ClosedComplete.
                         surface_incomplete: true,
-                        // Stub: its `new:` (if any) is unknown; the class process is the safe default.
+                        // Stub: its `new:` (if any) is unknown; the constructor owner is the safe default.
                         in_caller_constructors: Vec::new(),
                         // Stub: no compiled module is known.
                         is_module_less: true,
@@ -1063,6 +1073,29 @@ impl ClassHierarchy {
             .map(|class| (class, self.sealed_rule_errors(class, stdlib_mode)))
             .collect()
     }
+    /// Names the protocol and the class in each sealed-rule error about a
+    /// provision in `diagnostics`. The build reports them before the methods
+    /// are known to be provisions.
+    pub(in crate::semantic_analysis) fn name_sealed_provisions(
+        &self,
+        module: &Module,
+        stdlib_mode: bool,
+        diagnostics: &mut Vec<Diagnostic>,
+    ) {
+        let named: Vec<Diagnostic> = module
+            .classes
+            .iter()
+            .flat_map(|class| self.sealed_rule_errors(class, stdlib_mode))
+            .filter(|error| error.provision.is_some())
+            .collect();
+        diagnostics.retain(|reported| {
+            !named
+                .iter()
+                .any(|error| error.span == reported.span && error.message == reported.message)
+        });
+        diagnostics.extend(named);
+    }
+
     /// The sealed-class and sealed-method checks again, now that the other
     /// files' classes are known (BT-6769). In `diagnostics`, the errors of this
     /// check replace those of the first one, which may say less, or repeat for a
@@ -1082,9 +1115,11 @@ impl ClassHierarchy {
                 // By place and message: the hint of `first` may name a package
                 // that was not known when the error was reported.
                 diagnostics.retain(|reported| {
-                    !first
-                        .iter()
-                        .any(|old| old.span == reported.span && old.message == reported.message)
+                    !first.iter().any(|old| {
+                        old.span == reported.span
+                            && old.message == reported.message
+                            && old.provision == reported.provision
+                    })
                 });
                 diagnostics.extend(self.sealed_rule_errors(class, stdlib_mode));
             }
@@ -1123,14 +1158,19 @@ impl ClassHierarchy {
         if !(stdlib_mode && class.is_abstract) {
             for method in &class.methods {
                 let selector = method.selector.name();
-                // `hash` has its own error, `check_hash_methods` (BT-6774).
-                if selector == "hash" {
+                // These have their own error, `check_compiler_answered_methods`
+                // and, for the operators, `check_non_overridable_operator_methods`.
+                if method.selector.is_answered_by_compiler() {
                     continue;
                 }
                 if let Some((owner, _)) =
                     self.find_sealed_method_in_ancestors(superclass.name.as_str(), &selector)
                 {
-                    diagnostics.push(self.sealed_override_error(&selector, &owner, false, method));
+                    let mut error = self.sealed_override_error(&selector, &owner, false, method);
+                    if let Some(protocol) = self.provision_of(&class.name.name, &selector) {
+                        error.set_provision_origin(protocol, class.name.name.clone());
+                    }
+                    diagnostics.push(error);
                 }
             }
         }

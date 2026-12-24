@@ -1,0 +1,279 @@
+// Copyright 2026 James Casey
+// SPDX-License-Identifier: Apache-2.0
+
+// BT-6741: a block that assigns a variable of the enclosing method, passed to an
+// object whose class is not known when the code is compiled and that turns out to
+// have its own method for the message. The compiler runs the block of each of these
+// messages in place, which would bypass that method, so the send is refused with an
+// error that names the cause.
+//
+// Fixture: stdlib/test/fixtures/bt6741own_block_messages.bt
+
+TestCase subclass: UntypedReceiverWritingBlockTest
+
+  assertRefused: selector during: send =>
+    e := [
+      send value: Bt6741OwnBlockMessages new
+      nil
+    ] on: Error do: [:error | error]
+    self assert: e kind equals: #stateful_block_dispatch
+    self assert: e selector equals: selector
+    self assert: e errorClass equals: #Bt6741OwnBlockMessages
+    self assert: (e message includesSubstring: "of the enclosing method")
+    self assert: (e message
+      includesSubstring: "with a method outside the stdlib, which cannot return that write"
+    )
+
+  collect: r =>
+    n := 0
+    r collect: [:e |
+      n := n + 1
+      e
+    ]
+    n
+
+  testCollect => self assertRefused: #collect: during: [:r | self collect: r]
+
+  select: r =>
+    n := 0
+    r select: [:e |
+      n := n + 1
+      e
+    ]
+    n
+
+  testSelect => self assertRefused: #select: during: [:r | self select: r]
+
+  reject: r =>
+    n := 0
+    r reject: [:e |
+      n := n + 1
+      e
+    ]
+    n
+
+  testReject => self assertRefused: #reject: during: [:r | self reject: r]
+
+  detect: r =>
+    n := 0
+    r detect: [:e |
+      n := n + 1
+      e
+    ]
+    n
+
+  testDetect => self assertRefused: #detect: during: [:r | self detect: r]
+
+  count: r =>
+    n := 0
+    r count: [:e |
+      n := n + 1
+      e
+    ]
+    n
+
+  testCount => self assertRefused: #count: during: [:r | self count: r]
+
+  anySatisfy: r =>
+    n := 0
+    r anySatisfy: [:e |
+      n := n + 1
+      e
+    ]
+    n
+
+  testAnySatisfy =>
+    self assertRefused: #anySatisfy: during: [:r | self anySatisfy: r]
+
+  allSatisfy: r =>
+    n := 0
+    r allSatisfy: [:e |
+      n := n + 1
+      e
+    ]
+    n
+
+  testAllSatisfy =>
+    self assertRefused: #allSatisfy: during: [:r | self allSatisfy: r]
+
+  flatMap: r =>
+    n := 0
+    r flatMap: [:e |
+      n := n + 1
+      e
+    ]
+    n
+
+  testFlatMap => self assertRefused: #flatMap: during: [:r | self flatMap: r]
+
+  takeWhile: r =>
+    n := 0
+    r takeWhile: [:e |
+      n := n + 1
+      e
+    ]
+    n
+
+  testTakeWhile =>
+    self assertRefused: #takeWhile: during: [:r | self takeWhile: r]
+
+  dropWhile: r =>
+    n := 0
+    r dropWhile: [:e |
+      n := n + 1
+      e
+    ]
+    n
+
+  testDropWhile =>
+    self assertRefused: #dropWhile: during: [:r | self dropWhile: r]
+
+  groupBy: r =>
+    n := 0
+    r groupBy: [:e |
+      n := n + 1
+      e
+    ]
+    n
+
+  testGroupBy => self assertRefused: #groupBy: during: [:r | self groupBy: r]
+
+  partition: r =>
+    n := 0
+    r partition: [:e |
+      n := n + 1
+      e
+    ]
+    n
+
+  testPartition =>
+    self assertRefused: #partition: during: [:r | self partition: r]
+
+  detectIfNone: r =>
+    n := 0
+    r
+      detect: [:e |
+        n := n + 1
+        e
+      ]
+      ifNone: [0]
+    n
+
+  testDetectIfNone =>
+    self assertRefused: #detect:ifNone: during: [:r | self detectIfNone: r]
+
+  injectInto: r =>
+    n := 0
+    r
+      inject: 0
+      into: [:acc :e |
+        n := n + 1
+        acc
+      ]
+    n
+
+  testInjectInto =>
+    self assertRefused: #inject:into: during: [:r | self injectInto: r]
+
+  eachWithIndex: r =>
+    n := 0
+    r eachWithIndex: [:e :i | n := n + 1]
+    n
+
+  testEachWithIndex =>
+    self assertRefused: #eachWithIndex: during: [:r | self eachWithIndex: r]
+
+  doSeparatedBy: r =>
+    n := 0
+    r do: [:e | n := n + 1] separatedBy: [n := n + 1]
+    n
+
+  testDoSeparatedBy =>
+    self assertRefused: #do:separatedBy: during: [:r | self doSeparatedBy: r]
+
+  doWithKey: r =>
+    n := 0
+    r doWithKey: [:k :v | n := n + 1]
+    n
+
+  testDoWithKey =>
+    self assertRefused: #doWithKey: during: [:r | self doWithKey: r]
+
+  keysAndValuesDo: r =>
+    n := 0
+    r keysAndValuesDo: [:k :v | n := n + 1]
+    n
+
+  testKeysAndValuesDo =>
+    self assertRefused: #keysAndValuesDo: during: [:r | self keysAndValuesDo: r]
+
+  atIfAbsent: r =>
+    n := 0
+    r at: 1 ifAbsent: [n := n + 1]
+    n
+
+  testAtIfAbsent =>
+    self assertRefused: #at:ifAbsent: during: [:r | self atIfAbsent: r]
+
+  atIfPresent: r =>
+    n := 0
+    r at: 1 ifPresent: [:v | n := n + v]
+    n
+
+  testAtIfPresent =>
+    self assertRefused: #at:ifPresent: during: [:r | self atIfPresent: r]
+
+  atIfPresentIfAbsent: r =>
+    n := 0
+    r at: 1 ifPresent: [:v | n := n + v] ifAbsent: [n := n + 1]
+    n
+
+  testAtIfPresentIfAbsent =>
+    self assertRefused: #at:ifPresent:ifAbsent: during: [:r | self atIfPresentIfAbsent: r]
+
+  timesRepeat: r =>
+    n := 0
+    r timesRepeat: [n := n + 1]
+    n
+
+  testTimesRepeat =>
+    self assertRefused: #timesRepeat: during: [:r | self timesRepeat: r]
+
+  toDo: r =>
+    n := 0
+    r to: 3 do: [:i | n := n + i]
+    n
+
+  testToDo => self assertRefused: #to:do: during: [:r | self toDo: r]
+
+  toByDo: r =>
+    n := 0
+    r to: 3 by: 1 do: [:i | n := n + i]
+    n
+
+  testToByDo => self assertRefused: #to:by:do: during: [:r | self toByDo: r]
+
+  // A block that writes nothing reaches the class's own method.
+  testReadOnlyBlockReachesTheMethod =>
+    r := Bt6741OwnBlockMessages new
+    self assert: (r keysAndValuesDo: [:k :v | v]) equals: #own
+    self assert: (r at: 1 ifAbsent: [0]) equals: #own
+
+  // A stdlib class with its own method cannot run the block in place either.
+  testStdlibClassWithItsOwnMethod =>
+    table := Ets new: #bt6741writing type: #set
+    e := [
+      self keysAndValuesDo: table
+      nil
+    ] on: Error do: [:error | error]
+    table delete
+    self assert: e kind equals: #stateful_block_dispatch
+    self assert: (e message includesSubstring: "Ets answers 'keysAndValuesDo:'")
+    self assert: (e message includesSubstring: "only a Dictionary can")
+
+  testDictionaryStillRunsTheBlockInPlace =>
+    d := #{#a => 1, #b => 2}
+    self assert: (self keysAndValuesDo: d) equals: 2
+    self assert: (self doWithKey: d) equals: 2
+    self assert: (self atIfAbsent: d) equals: 1
+    self assert: (self atIfPresent: #{1 => 5}) equals: 5

@@ -141,7 +141,7 @@ package_value_send_makes_no_code_server_call() ->
     %% be a code_server miss.
     ?assertNot(erlang:module_loaded(beamtalk_module_name:to_module_atom(?CLASS))),
     ?assertNot(erlang:module_loaded(beamtalk_module_name:to_stdlib_module_atom(?CLASS))),
-    Pid = beamtalk_test_class:start(?CLASS, class_info(?MOD)),
+    Class = beamtalk_test_class:start(?CLASS, class_info(?MOD)),
     Self = #{'$beamtalk_class' => ?CLASS, x => 7},
     try
         {Results, Calls} = code_server_calls_during(fun() ->
@@ -156,7 +156,7 @@ package_value_send_makes_no_code_server_call() ->
         ?assertEqual([?MOD, 7, 7, true, false], Results),
         ?assertEqual([], Calls)
     after
-        beamtalk_test_proc:stop(Pid)
+        beamtalk_test_class:stop(Class)
     end.
 
 resolution_follows_class_redefinition() ->
@@ -164,7 +164,7 @@ resolution_follows_class_redefinition() ->
     %% separate cache — so a redefinition that moves the class to another
     %% module (merge_identity/5, the hot-reload write) or the class's removal
     %% (terminate/2 deletes the row) is seen by the very next send.
-    Pid = beamtalk_test_class:start(?CLASS, class_info(?MOD)),
+    Class = beamtalk_test_class:start(?CLASS, class_info(?MOD)),
     Self = #{'$beamtalk_class' => ?CLASS, x => 1, y => 2},
     try
         ?assertEqual(1, beamtalk_primitive:send(Self, getX, [])),
@@ -172,7 +172,7 @@ resolution_follows_class_redefinition() ->
         ?assertEqual(?MOD2, beamtalk_primitive:class_name_to_module(?CLASS)),
         ?assertEqual(2, beamtalk_primitive:send(Self, getX, []))
     after
-        beamtalk_test_proc:stop(Pid)
+        beamtalk_test_class:stop(Class)
     end,
     ?assertEqual(not_found, beamtalk_class_metadata:lookup_module(?CLASS)),
     ?assertEqual(
@@ -183,9 +183,9 @@ resolution_follows_class_redefinition() ->
 
 module_less_class_makes_no_code_server_call() ->
     %% A builder-built class registers its own name as its "module"
-    %% (beamtalk_object_class:init/1's default). That is never a loadable
+    %% (`beamtalk_object_class`'s default). That is never a loadable
     %% module, so it must not be probed on each send either.
-    Pid = beamtalk_test_class:start(?MODULE_LESS, class_info(undefined)),
+    Class = beamtalk_test_class:start(?MODULE_LESS, class_info(undefined)),
     try
         {Module, Calls} = code_server_calls_during(fun() ->
             beamtalk_primitive:class_name_to_module(?MODULE_LESS)
@@ -193,16 +193,16 @@ module_less_class_makes_no_code_server_call() ->
         ?assertEqual(?MODULE_LESS, Module),
         ?assertEqual([], Calls)
     after
-        beamtalk_test_proc:stop(Pid)
+        beamtalk_test_class:stop(Class)
     end.
 
 module_less_class_paths_make_no_code_server_call() ->
     %% BT-4056: module-less ancestors and the class itself must not be probed
-    %% by `new`, dispatch lookup or has_method_local/2. Trace the class processes too.
+    %% by `new`, dispatch lookup or has_method_local/2.
     Base = beamtalk_test_class:start('ZzMlBase', class_info(undefined, 'Object', [foo])),
     Sub = beamtalk_test_class:start('ZzMlSub', class_info(undefined, 'ZzMlBase')),
     try
-        {Result, Calls} = calls_during([{code_server, call, 1}], [Base, Sub], fun() ->
+        {Result, Calls} = calls_during([{code_server, call, 1}], fun() ->
             _ = beamtalk_class_dispatch:class_send(Sub, new, []),
             _ = beamtalk_class_dispatch:class_send(Base, new, []),
             %% `foo` is defined on Base, so the walk reaches
@@ -216,15 +216,15 @@ module_less_class_paths_make_no_code_server_call() ->
         ?assertEqual(ok, Result),
         ?assertEqual([], [R || {code_server, call, [R]} <- Calls])
     after
-        beamtalk_test_proc:stop(Sub),
-        beamtalk_test_proc:stop(Base)
+        beamtalk_test_class:stop(Sub),
+        beamtalk_test_class:stop(Base)
     end.
 
 warm_value_send_does_no_string_work() ->
     %% BT-4064: after the first send, resolving a Value class's dispatch module
     %% is a cache hit — no CamelCase -> snake_case conversion
     %% (beamtalk_module_name, built on `string`) and no superclass walk.
-    Pid = beamtalk_test_class:start(?CLASS, class_info(?MOD)),
+    Class = beamtalk_test_class:start(?CLASS, class_info(?MOD)),
     Self = #{'$beamtalk_class' => ?CLASS, x => 7},
     Duration = #{'$beamtalk_class' => 'Duration', millis => 5},
     try
@@ -250,7 +250,7 @@ warm_value_send_does_no_string_work() ->
         ?assertEqual([7, true, 5, true], Results),
         ?assertEqual([], Calls)
     after
-        beamtalk_test_proc:stop(Pid)
+        beamtalk_test_class:stop(Class)
     end.
 
 warm_class_of_object_builds_no_atoms() ->
@@ -267,7 +267,7 @@ warm_class_of_object_builds_no_atoms() ->
         {erlang, binary_to_atom, 2},
         {erlang, atom_to_binary, 2}
     ],
-    Pid = beamtalk_test_class:start(?CLASS, class_info(?MOD)),
+    Class = beamtalk_test_class:start(?CLASS, class_info(?MOD)),
     try
         {Cold, ColdCalls} = calls_during(Patterns, fun() ->
             beamtalk_primitive:class_of_object_by_name(?CLASS)
@@ -280,14 +280,14 @@ warm_class_of_object_builds_no_atoms() ->
         ?assertEqual([Cold || _ <- lists:seq(1, 10)], Warm),
         ?assertEqual([], WarmCalls)
     after
-        beamtalk_test_proc:stop(Pid)
+        beamtalk_test_class:stop(Class)
     end.
 
 exception_bit_follows_superclass_change() ->
     %% The cached "is this an Exception subclass?" bit depends on the class's
     %% superclass row; re-parenting the class (merge_identity/5, the hot-reload
     %% write) must be seen by the next send.
-    Pid = beamtalk_test_class:start(?CLASS, class_info(?MOD)),
+    Class = beamtalk_test_class:start(?CLASS, class_info(?MOD)),
     Self = #{'$beamtalk_class' => ?CLASS, x => 7},
     try
         ?assert(beamtalk_primitive:responds_to(Self, getX)),
@@ -300,7 +300,7 @@ exception_bit_follows_superclass_change() ->
         ?assertNot(beamtalk_class_derived_cache:inherits_from(?CLASS, 'Exception')),
         ?assert(beamtalk_primitive:responds_to(Self, getX))
     after
-        beamtalk_test_proc:stop(Pid)
+        beamtalk_test_class:stop(Class)
     end.
 
 purged_module_is_rederived() ->
@@ -308,7 +308,7 @@ purged_module_is_rederived() ->
     %% cached module is still loaded. Purging the class's module (the class
     %% stays registered) must not leave sends calling into a stale answer, and
     %% reloading it must bring the warm path back.
-    Pid = beamtalk_test_class:start(?CLASS, class_info(?MOD)),
+    Class = beamtalk_test_class:start(?CLASS, class_info(?MOD)),
     Self = #{'$beamtalk_class' => ?CLASS, x => 7},
     try
         ?assertEqual(7, beamtalk_primitive:send(Self, getX, [])),
@@ -324,14 +324,14 @@ purged_module_is_rederived() ->
         ?assertEqual([7, 7], Results),
         ?assertEqual([], Calls)
     after
-        beamtalk_test_proc:stop(Pid),
+        beamtalk_test_class:stop(Class),
         _ = load_accessor_module(?MOD, x)
     end.
 
 inherited_object_send_makes_no_xref_call() ->
     %% `hasField:` is not in the class module, so the send falls through to
     %% runtime_instance_method/2, which resolves ?CLASS -> Object.
-    Pid = beamtalk_test_class:start(?CLASS, class_info(?MOD, 'Object')),
+    Class = beamtalk_test_class:start(?CLASS, class_info(?MOD, 'Object')),
     Self = #{'$beamtalk_class' => ?CLASS, x => 7},
     try
         true = beamtalk_primitive:send(Self, 'hasField:', [x]),
@@ -354,27 +354,27 @@ inherited_object_send_makes_no_xref_call() ->
         ?assertEqual([true, false, true], Results),
         ?assertEqual([], Calls)
     after
-        beamtalk_test_proc:stop(Pid)
+        beamtalk_test_class:stop(Class)
     end.
 
 runtime_method_changes_are_seen_by_next_send() ->
     %% The dispatch-time lookup is memoised; installing a fun (publish_reflection ->
     %% put_method_records/3) must invalidate it.
-    Pid = beamtalk_test_class:start(?MODULE_LESS, class_info(undefined, 'Object')),
+    Class = beamtalk_test_class:start(?MODULE_LESS, class_info(undefined, 'Object')),
     Self = #{'$beamtalk_class' => ?MODULE_LESS},
     try
         ?assertBtError(does_not_understand, _, answer, beamtalk_primitive:send(Self, answer, [])),
         ?assertNot(beamtalk_primitive:responds_to(Self, answer)),
-        ok = beamtalk_test_class_row:install_instance_fun(Pid, answer, fun(_Self) -> 42 end),
+        ok = beamtalk_test_class_row:install_instance_fun(Class, answer, fun(_Self) -> 42 end),
         ?assertEqual(42, beamtalk_primitive:send(Self, answer, [])),
         ?assert(beamtalk_primitive:responds_to(Self, answer)),
-        ok = beamtalk_test_class_row:install_instance_fun(Pid, answer, fun(_Self) -> 43 end),
+        ok = beamtalk_test_class_row:install_instance_fun(Class, answer, fun(_Self) -> 43 end),
         ?assertEqual(43, beamtalk_primitive:send(Self, answer, []))
     after
-        beamtalk_test_proc:stop(Pid)
+        beamtalk_test_class:stop(Class)
     end,
     %% Re-parenting (merge_identity/5, the hot-reload write) is seen too.
-    Pid2 = beamtalk_test_class:start(?MODULE_LESS, class_info(undefined, none)),
+    Class2 = beamtalk_test_class:start(?MODULE_LESS, class_info(undefined, none)),
     try
         ?assertEqual(
             not_found, beamtalk_method_resolver:instance_method_info(?MODULE_LESS, 'hasField:')
@@ -390,7 +390,7 @@ runtime_method_changes_are_seen_by_next_send() ->
             not_found, beamtalk_method_resolver:instance_method_info(?MODULE_LESS, 'hasField:')
         )
     after
-        beamtalk_test_proc:stop(Pid2)
+        beamtalk_test_class:stop(Class2)
     end,
     %% Removing the class drops its cached resolution too.
     ?assertEqual(
@@ -436,19 +436,19 @@ perform_finds_runtime_fun_methods() ->
             <<"foo">>, beamtalk_primitive:send(Self, 'perform:', ['printString'])
         )
     after
-        beamtalk_test_proc:stop(Child),
-        beamtalk_test_proc:stop(Parent)
+        beamtalk_test_class:stop(Child),
+        beamtalk_test_class:stop(Parent)
     end.
 
 perform_relays_nlr_and_script_exit_from_runtime_fun() ->
     %% BT-4642: a `^` NLR throw (ADR 0041) or script exit (ADR 0099 §3) raised in
     %% a fun-backed method (or a block passed to it) is control flow: perform:
     %% must let it propagate exactly as a direct send does, not wrap it.
-    Pid = beamtalk_test_class:start(?MODULE_LESS, class_info(undefined, 'Object')),
+    Class = beamtalk_test_class:start(?MODULE_LESS, class_info(undefined, 'Object')),
     Self = #{'$beamtalk_class' => ?MODULE_LESS},
     Nlr = ?NLR(make_ref(), 7, #{}),
     try
-        ok = beamtalk_test_class_row:install_instance_fun(Pid, 'do:', fun(_S, Blk) -> Blk(1) end),
+        ok = beamtalk_test_class_row:install_instance_fun(Class, 'do:', fun(_S, Blk) -> Blk(1) end),
         Throwing = fun(_) -> erlang:throw(Nlr) end,
         ?assertThrow(Nlr, beamtalk_primitive:send(Self, 'do:', [Throwing])),
         ?assertThrow(
@@ -461,7 +461,7 @@ perform_relays_nlr_and_script_exit_from_runtime_fun() ->
             Exit, beamtalk_primitive:send(Self, 'perform:withArguments:', ['do:', [ExitBlk]])
         )
     after
-        beamtalk_test_proc:stop(Pid)
+        beamtalk_test_class:stop(Class)
     end.
 
 method_origin_copies_no_generation_table() ->
@@ -483,7 +483,7 @@ method_origin_copies_no_generation_table() ->
 memo_hit_reads_no_ets() ->
     %% BT-4623: the first dispatch in a process fetches from the derived cache
     %% and memoises; later ones in the same process read no ETS entry for it.
-    Pid = beamtalk_test_class:start(?CLASS, class_info(?MOD)),
+    Class = beamtalk_test_class:start(?CLASS, class_info(?MOD)),
     Self = #{'$beamtalk_class' => ?CLASS, x => 7},
     try
         {Results, Calls} = calls_during([{ets, lookup, 2}], fun() ->
@@ -503,13 +503,13 @@ memo_hit_reads_no_ets() ->
             {beamtalk_class_derived_cache:generation(), {value, ?MOD}}, memo(?CLASS)
         )
     after
-        beamtalk_test_proc:stop(Pid)
+        beamtalk_test_class:stop(Class)
     end.
 
 memo_follows_reregistration() ->
     %% A module move in the same process (merge_identity/5) bumps the
     %% generation, so the memo is a miss and the class is re-resolved.
-    Pid = beamtalk_test_class:start(?CLASS, class_info(?MOD)),
+    Class = beamtalk_test_class:start(?CLASS, class_info(?MOD)),
     Self = #{'$beamtalk_class' => ?CLASS, x => 7},
     try
         ?assertEqual({value, ?CLASS, ?MOD}, beamtalk_primitive:tagged_map_dispatch(Self)),
@@ -518,7 +518,7 @@ memo_follows_reregistration() ->
         ?assertEqual({value, ?CLASS, ?MOD2}, beamtalk_primitive:tagged_map_dispatch(Self)),
         ?assertMatch({_, {value, ?MOD2}}, memo(?CLASS))
     after
-        beamtalk_test_proc:stop(Pid)
+        beamtalk_test_class:stop(Class)
     end.
 
 memo_follows_ancestor_reparent() ->
@@ -540,14 +540,14 @@ memo_follows_ancestor_reparent() ->
         ),
         ?assertEqual(undefined, memo(?CLASS))
     after
-        beamtalk_test_proc:stop(Child),
-        beamtalk_test_proc:stop(Parent)
+        beamtalk_test_class:stop(Child),
+        beamtalk_test_class:stop(Parent)
     end.
 
 memo_of_purged_module_is_rederived() ->
     %% Purging is not a metadata write, so the generation stays put: the memo
     %% hit's own purge check must send it back to the derived cache.
-    Pid = beamtalk_test_class:start(?CLASS, class_info(?MOD)),
+    Class = beamtalk_test_class:start(?CLASS, class_info(?MOD)),
     Self = #{'$beamtalk_class' => ?CLASS, x => 7},
     try
         ?assertEqual({value, ?CLASS, ?MOD}, beamtalk_primitive:tagged_map_dispatch(Self)),
@@ -560,7 +560,7 @@ memo_of_purged_module_is_rederived() ->
         ok = load_accessor_module(?MOD, x),
         ?assertEqual(7, beamtalk_primitive:send(Self, getX, []))
     after
-        beamtalk_test_proc:stop(Pid),
+        beamtalk_test_class:stop(Class),
         _ = load_accessor_module(?MOD, x)
     end.
 
@@ -578,7 +578,7 @@ uncacheable_answer_is_not_memoised() ->
 no_generation_memoises_nothing() ->
     %% Before beamtalk_class_derived_cache:new/0 there is no generation: every
     %% call computes, the answer is still right, and nothing is memoised.
-    Pid = beamtalk_test_class:start(?CLASS, class_info(?MOD)),
+    Class = beamtalk_test_class:start(?CLASS, class_info(?MOD)),
     Self = #{'$beamtalk_class' => ?CLASS, x => 7},
     GenKey = ?DERIVED_CACHE_GEN_KEY,
     Ref = persistent_term:get(GenKey),
@@ -600,7 +600,7 @@ no_generation_memoises_nothing() ->
         %% one no memo has ever been tagged with.
         persistent_term:put(MemoGenKey, MemoGen),
         beamtalk_class_derived_cache:invalidate(),
-        beamtalk_test_proc:stop(Pid)
+        beamtalk_test_class:stop(Class)
     end.
 
 %%% ============================================================================
@@ -619,7 +619,7 @@ fast_cleanup(_) ->
     lists:foreach(fun beamtalk_test_module:unload/1, [?FMOD, ?FMOD2, ?FPMOD]).
 
 fast_reload_is_seen_by_next_send() ->
-    Pid = beamtalk_test_class:start(?FCLASS, class_info(?FMOD)),
+    Class = beamtalk_test_class:start(?FCLASS, class_info(?FMOD)),
     Self = #{'$beamtalk_class' => ?FCLASS, x => 7},
     try
         ok = fast_load(?FMOD, ?FCLASS, v1, [x], none),
@@ -639,14 +639,14 @@ fast_reload_is_seen_by_next_send() ->
         ?assertEqual({v4, x}, fast_send(Self, x)),
         ?assertEqual({v4, y}, fast_send(Self, y))
     after
-        beamtalk_test_proc:stop(Pid)
+        beamtalk_test_class:stop(Class)
     end.
 
 fast_exception_class_dispatches_through_own_module() ->
     %% BT-6571: an Exception subclass whose module exports `dispatch/3` (every
     %% compiled one) is dispatched by that module, so its own methods are
     %% understood, and the answer is memoised like any settled one.
-    Pid = beamtalk_test_class:start(?FCLASS, class_info(?FMOD, 'Error')),
+    Class = beamtalk_test_class:start(?FCLASS, class_info(?FMOD, 'Error')),
     Self = #{'$beamtalk_class' => ?FCLASS},
     try
         ok = fast_load(?FMOD, ?FCLASS, v1, [extra], 'bt@stdlib@error'),
@@ -657,11 +657,11 @@ fast_exception_class_dispatches_through_own_module() ->
         %% A selector it does not define reaches Object through the chain.
         ?assertEqual(false, fast_send(Self, isNil))
     after
-        beamtalk_test_proc:stop(Pid)
+        beamtalk_test_class:stop(Class)
     end.
 
 fast_reregistration_is_seen_by_next_send() ->
-    Pid = beamtalk_test_class:start(?FCLASS, class_info(?FMOD)),
+    Class = beamtalk_test_class:start(?FCLASS, class_info(?FMOD)),
     Self = #{'$beamtalk_class' => ?FCLASS, x => 7},
     try
         ok = fast_load(?FMOD, ?FCLASS, v1, [x], none),
@@ -674,12 +674,12 @@ fast_reregistration_is_seen_by_next_send() ->
         ok = beamtalk_test_class_row:merge_identity(?FCLASS, ?FMOD, [], none, false),
         ?assertEqual({v1, x}, fast_send(Self, x))
     after
-        beamtalk_test_proc:stop(Pid)
+        beamtalk_test_class:stop(Class)
     end.
 
 fast_inherited_follows_superclass_reload() ->
-    PPid = beamtalk_test_class:start(?FPARENT, class_info(?FPMOD, 'Object')),
-    CPid = beamtalk_test_class:start(?FCLASS, class_info(?FMOD, ?FPARENT)),
+    ParentClass = beamtalk_test_class:start(?FPARENT, class_info(?FPMOD, 'Object')),
+    ChildClass = beamtalk_test_class:start(?FCLASS, class_info(?FMOD, ?FPARENT)),
     Self = #{'$beamtalk_class' => ?FCLASS, x => 7},
     try
         ok = fast_load(?FPMOD, ?FPARENT, pv1, [base], none),
@@ -703,12 +703,12 @@ fast_inherited_follows_superclass_reload() ->
         ?assertEqual({module, ?FMOD}, beamtalk_primitive:tagged_map_dispatch(Self)),
         ?assertMatch({_, {exception, ?FMOD}}, memo(?FCLASS))
     after
-        beamtalk_test_proc:stop(CPid),
-        beamtalk_test_proc:stop(PPid)
+        beamtalk_test_class:stop(ChildClass),
+        beamtalk_test_class:stop(ParentClass)
     end.
 
 fast_other_receivers_dispatch_as_before() ->
-    Pid = beamtalk_test_class:start(?FCLASS, class_info(?FMOD)),
+    Class = beamtalk_test_class:start(?FCLASS, class_info(?FMOD)),
     try
         ok = fast_load(?FMOD, ?FCLASS, v1, [x], none),
         %% warm the Value memo first, so a wrongly shared fast path would show
@@ -732,11 +732,11 @@ fast_other_receivers_dispatch_as_before() ->
         Actor = #beamtalk_object{class = 'ZzFastNoSuchActor', class_mod = 'zz_no_mod', pid = Dead},
         ?assertMatch({bt_error, _, _, x, _}, fast_outcome(Actor, x))
     after
-        beamtalk_test_proc:stop(Pid)
+        beamtalk_test_class:stop(Class)
     end.
 
 fast_errors_are_same_cold_and_warm() ->
-    Pid = beamtalk_test_class:start(?FCLASS, class_info(?FMOD)),
+    Class = beamtalk_test_class:start(?FCLASS, class_info(?FMOD)),
     Self = #{'$beamtalk_class' => ?FCLASS, x => 7},
     try
         ok = fast_load(?FMOD, ?FCLASS, v1, [x], none),
@@ -767,7 +767,7 @@ fast_errors_are_same_cold_and_warm() ->
         ),
         ?assertEqual(NoDispatch, fast_outcome(Self, nope))
     after
-        beamtalk_test_proc:stop(Pid)
+        beamtalk_test_class:stop(Class)
     end.
 
 fast_warm_send_call_count() ->
@@ -777,7 +777,7 @@ fast_warm_send_call_count() ->
     %% persistent_term:get/2, atomics:get/2, resolved_module_loaded/2,
     %% module_loaded/1, value_type_send/5, is_ivar_method/1, function_exported/3,
     %% dispatch/3 and the method.
-    Pid = beamtalk_test_class:start(?FCLASS, class_info(?FMOD)),
+    Class = beamtalk_test_class:start(?FCLASS, class_info(?FMOD)),
     Self = #{'$beamtalk_class' => ?FCLASS, x => 7},
     try
         ok = fast_load(?FMOD, ?FCLASS, v1, [x], none),
@@ -804,14 +804,14 @@ fast_warm_send_call_count() ->
         Warm = lists:last(split_at_each_send(Calls)),
         ?assert(length(Warm) =< 9, {warm_send_calls, Warm})
     after
-        beamtalk_test_proc:stop(Pid)
+        beamtalk_test_class:stop(Class)
     end.
 
 fast_warm_send_makes_no_function_exported_probe() ->
     %% `calls_during/2` runs the sends in a fresh process, whose memo starts
     %% empty: the first send resolves the class (one probe in value_type_send/5),
     %% the second memoises the dispatch module (one probe), the rest take none.
-    Pid = beamtalk_test_class:start(?FCLASS, class_info(?FMOD)),
+    Class = beamtalk_test_class:start(?FCLASS, class_info(?FMOD)),
     Self = #{'$beamtalk_class' => ?FCLASS, x => 7},
     try
         ok = fast_load(?FMOD, ?FCLASS, v1, [x, y], none),
@@ -828,14 +828,14 @@ fast_warm_send_makes_no_function_exported_probe() ->
         ?assertEqual(lists:duplicate(5, {v2, x}), Result2),
         ?assertEqual(2, length(Calls2), {probes, Calls2})
     after
-        beamtalk_test_proc:stop(Pid)
+        beamtalk_test_class:stop(Class)
     end.
 
 fast_unload_then_invalidate_is_seen_by_next_send() ->
     %% Every deletion of a class module goes through
     %% beamtalk_class_derived_cache:delete_module_code/1 (class removal, the
     %% REPL `:unload`, project sync); the warm dispatch memo must not survive it.
-    Pid = beamtalk_test_class:start(?FCLASS, class_info(?FMOD)),
+    Class = beamtalk_test_class:start(?FCLASS, class_info(?FMOD)),
     Self = #{'$beamtalk_class' => ?FCLASS, x => 7},
     try
         ok = fast_load(?FMOD, ?FCLASS, v1, [x], none),
@@ -851,7 +851,7 @@ fast_unload_then_invalidate_is_seen_by_next_send() ->
         ok = fast_load(?FMOD, ?FCLASS, v1, [x], none),
         ?assertEqual({v1, x}, fast_send(Self, x))
     after
-        beamtalk_test_proc:stop(Pid)
+        beamtalk_test_class:stop(Class)
     end.
 
 fast_warm_send_reads_generation_once() ->
@@ -859,7 +859,7 @@ fast_warm_send_reads_generation_once() ->
     %% `persistent_term:get/2` of a small integer. The counter it replaced cost
     %% a `persistent_term:get/2` of the atomics ref and an `atomics:get/2`,
     %% about 40% of the send.
-    Pid = beamtalk_test_class:start(?FCLASS, class_info(?FMOD)),
+    Class = beamtalk_test_class:start(?FCLASS, class_info(?FMOD)),
     Self = #{'$beamtalk_class' => ?FCLASS, x => 7},
     try
         ok = fast_load(?FMOD, ?FCLASS, v1, [x], none),
@@ -881,7 +881,7 @@ fast_warm_send_reads_generation_once() ->
             Warm
         )
     after
-        beamtalk_test_proc:stop(Pid)
+        beamtalk_test_class:stop(Class)
     end.
 
 fast_warm_sender_sees_other_process_reregistration() ->
@@ -889,7 +889,7 @@ fast_warm_sender_sees_other_process_reregistration() ->
     %% it. Once a class write in another process has returned, the sender's
     %% next send must answer from the new module, and a removal of the module
     %% must not leave it calling the deleted code.
-    Pid = beamtalk_test_class:start(?FCLASS, class_info(?FMOD)),
+    Class = beamtalk_test_class:start(?FCLASS, class_info(?FMOD)),
     Self = #{'$beamtalk_class' => ?FCLASS, x => 7},
     Parent = self(),
     Sender = spawn_link(fun() -> sender_loop(Parent, Self) end),
@@ -913,7 +913,7 @@ fast_warm_sender_sees_other_process_reregistration() ->
     after
         unlink(Sender),
         exit(Sender, kill),
-        beamtalk_test_proc:stop(Pid)
+        beamtalk_test_class:stop(Class)
     end.
 
 sender_loop(Parent, Self) ->
@@ -1057,13 +1057,6 @@ every `{M, F, Args}` call that process made to a function matching one of
 `Patterns` (`{M, F, Arity}`, `'_'` wildcards allowed, traced as local calls).
 """.
 calls_during(Patterns, Fun) ->
-    calls_during(Patterns, [], Fun).
-
--doc """
-As `calls_during/2`, additionally tracing `ExtraPids` (e.g. class gen_servers
-that run part of `Fun`'s work); their calls are included in `Calls`.
-""".
-calls_during(Patterns, ExtraPids, Fun) ->
     Parent = self(),
     Worker = spawn(fun() ->
         receive
@@ -1090,7 +1083,7 @@ calls_during(Patterns, ExtraPids, Fun) ->
     %% success path it has already exited, so the kill is a no-op.
     Result =
         try
-            lists:foreach(fun(P) -> 1 = erlang:trace(P, true, [call]) end, [Worker | ExtraPids]),
+            1 = erlang:trace(Worker, true, [call]),
             Worker ! go,
             ?awaitMessage({result, Worker, R}),
             R
@@ -1099,22 +1092,12 @@ calls_during(Patterns, ExtraPids, Fun) ->
             exit(Worker, kill)
         end,
     %% Make sure every trace message the worker generated has arrived.
-    Pids = [Worker | ExtraPids],
-    lists:foreach(
-        fun(P) ->
-            Ref = erlang:trace_delivered(P),
-            ?awaitMessage({trace_delivered, P, Ref})
-        end,
-        Pids
-    ),
-    {Result, drain_calls(Pids, [])}.
+    Ref = erlang:trace_delivered(Worker),
+    ?awaitMessage({trace_delivered, Worker, Ref}),
+    {Result, drain_calls(Worker, [])}.
 
-drain_calls(Pids, Acc) ->
+drain_calls(Worker, Acc) ->
     receive
-        {trace, P, call, MFA} when is_pid(P) ->
-            case lists:member(P, Pids) of
-                true -> drain_calls(Pids, [MFA | Acc]);
-                false -> drain_calls(Pids, Acc)
-            end
+        {trace, Worker, call, MFA} -> drain_calls(Worker, [MFA | Acc])
     after 0 -> lists:reverse(Acc)
     end.

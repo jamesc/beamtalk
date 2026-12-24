@@ -46,14 +46,14 @@ bin(Pid) -> {beamtalk_string, list_to_binary(pid_to_list(Pid))}.
 %% `Bt4947Obj` registered as a class backed by `test_counter`, so the scanned
 %% actors resolve to a `#beamtalk_object{}`.
 with_obj_class(Fun) ->
-    Pid = beamtalk_test_class:start('Bt4947Obj', #{
+    Class = beamtalk_test_class:start('Bt4947Obj', #{
         name => 'Bt4947Obj',
         module => test_counter,
         superclass => 'Actor',
         instance_methods => #{},
         class_methods => #{}
     }),
-    beamtalk_test_class:with_class(Pid, Fun).
+    beamtalk_test_class:with_class(Class, Fun).
 
 %%% ---------------------------------------------------------------------
 %%% allInstances / instanceCount
@@ -184,14 +184,14 @@ native_fallback_is_listing_only_test() ->
     ]),
     ClassA = 'Bt4947NativeA',
     ClassB = 'Bt4947NativeB',
-    PidA = beamtalk_test_class:start(ClassA, #{
+    ClassAName = beamtalk_test_class:start(ClassA, #{
         name => ClassA,
         module => ModAtom,
         superclass => none,
         instance_methods => #{},
         class_methods => #{}
     }),
-    PidB = beamtalk_test_class:start(ClassB, #{
+    ClassBName = beamtalk_test_class:start(ClassB, #{
         name => ClassB,
         module => ?MODULE,
         superclass => none,
@@ -222,11 +222,11 @@ native_fallback_is_listing_only_test() ->
         ?assert(is_process_alive(Shared)),
         ?assert(is_process_alive(Bare))
     after
-        ets:match_delete(beamtalk_backing_module_index, {?MODULE, '_', '_'}),
+        ets:match_delete(beamtalk_backing_module_index, {?MODULE, '_'}),
         Shared ! stop,
         Bare ! stop,
-        beamtalk_test_class:stop(PidB),
-        beamtalk_test_class:stop(PidA)
+        beamtalk_test_class:stop(ClassBName),
+        beamtalk_test_class:stop(ClassAName)
     end.
 
 %%% ---------------------------------------------------------------------
@@ -234,12 +234,11 @@ native_fallback_is_listing_only_test() ->
 %%% ---------------------------------------------------------------------
 
 %% `Foo removeFromSystem` run by a `Foo` actor would kill the caller part-way
-%% (after the class monitor was unwatched, before the class process, module and
-%% registries were cleaned up). It is refused up front instead; nothing is
+%% (before the module and the registries were cleaned up). It is refused up front instead; nothing is
 %% stopped or removed.
 remove_from_system_refuses_from_own_instance_test() ->
     Class = 'Bt4947SelfClass',
-    ClassPid = beamtalk_test_class:start(Class, #{
+    Class = beamtalk_test_class:start(Class, #{
         name => Class,
         module => ?MODULE,
         superclass => none,
@@ -264,8 +263,8 @@ remove_from_system_refuses_from_own_instance_test() ->
         ?awaitMessage({result, Instance, Result}),
         ?assertMatch({error, #{error := #beamtalk_error{kind = runtime_error}}}, Result),
         ?assert(is_process_alive(Instance)),
-        ?assertEqual(ClassPid, beamtalk_class_registry:whereis_class(Class))
+        ?assert(beamtalk_class_metadata:is_published(Class))
     after
         Instance ! stop,
-        beamtalk_test_class:stop(ClassPid)
+        beamtalk_test_class:stop(Class)
     end.

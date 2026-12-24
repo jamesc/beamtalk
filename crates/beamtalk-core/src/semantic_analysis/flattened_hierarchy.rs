@@ -83,9 +83,10 @@ pub fn flatten_and_build_hierarchy(
     } else {
         PeeledParens::default()
     };
-    let (mut hierarchy, hierarchy_diagnostics) =
+    let (mut hierarchy, mut hierarchy_diagnostics) =
         ClassHierarchy::build_with_options(module, spec.stdlib_mode);
     trait_expansion::apply_origins(&mut hierarchy, &origins);
+    hierarchy.name_sealed_provisions(module, spec.stdlib_mode, &mut hierarchy_diagnostics);
     FlattenedHierarchy {
         expansion_diagnostics,
         resolved_uses,

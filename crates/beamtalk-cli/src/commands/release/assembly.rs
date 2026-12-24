@@ -275,8 +275,10 @@ pub fn generate_vm_args(
          -mode interactive\n\
          -kernel inet_dist_use_interface '{{127,0,0,1}}'\n\
          {}\n\
+         {}\n\
          -start_epmd true\n",
-        beamtalk_process::erl::utf8_boot_flags()
+        beamtalk_process::erl::utf8_boot_flags(),
+        beamtalk_process::erl::HALT_FLUSH_ARGS.join(" ")
     );
 
     let user_vm_args = project_root.join(vm_args_rel_path);
@@ -1938,6 +1940,8 @@ mod tests {
             content.contains("\n+fnu -kernel standard_io_encoding unicode\n"),
             "{content}"
         );
+        // BT-6907: the final halt does not wait for ever on a full port.
+        assert!(content.contains("\n+zhft 5000\n"), "{content}");
         // No cookie baked in.
         assert!(!content.contains("-setcookie"), "{content}");
     }

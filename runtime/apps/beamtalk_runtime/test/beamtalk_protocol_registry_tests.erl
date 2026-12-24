@@ -33,7 +33,7 @@ setup() ->
     ok.
 
 -doc """
-`setup/0` plus the scaffolding needed to start real class gen_server
+`setup/0` plus the scaffolding needed to start real class
 processes (the cache tests exercise class registration/hot-reload/
 fun installs/removal, which `setup/0` alone doesn't need). Mirrors
 `beamtalk_object_class_tests:setup/0`.
@@ -185,7 +185,7 @@ required_methods_unknown_protocol_test() ->
 %%% Conformance Tests (require runtime to be running)
 %%% ============================================================================
 
-%% Note: conformance tests that depend on live class processes are tested
+%% Note: conformance tests that depend on live classes are tested
 %% via the BUnit test file (stdlib/test/ProtocolTest.bt). The tests below
 %% verify the protocol registry logic in isolation.
 
@@ -234,7 +234,7 @@ class_method_conforms_test() ->
         required_class_methods => [#{selector => 'fromString:', arity => 1}],
         type_params => []
     }),
-    Pid = beamtalk_test_class:start(
+    Class = beamtalk_test_class:start(
         'TestClassMethodClass',
         #{
             superclass => none,
@@ -245,7 +245,7 @@ class_method_conforms_test() ->
     try
         ?assert(beamtalk_protocol_registry:conforms_to('TestClassMethodClass', 'Parseable'))
     after
-        beamtalk_test_class:stop(Pid)
+        beamtalk_test_class:stop(Class)
     end.
 
 -doc """
@@ -261,7 +261,7 @@ class_method_missing_does_not_conform_test() ->
         required_class_methods => [#{selector => 'fromString:', arity => 1}],
         type_params => []
     }),
-    %% No class method, no class process — should not conform
+    %% No class method, no class — should not conform
     ?assertNot(beamtalk_protocol_registry:conforms_to('NoClassMethodClass', 'Parseable2')).
 
 %%% ============================================================================
@@ -438,8 +438,8 @@ conforms_to_caches_result_across_process_death_test() ->
     }),
     {ok, Pid} = start_class_with_ping('BT3222CacheHitClass'),
     ?assert(beamtalk_protocol_registry:conforms_to('BT3222CacheHitClass', 'BT3222PingProto')),
-    beamtalk_test_class_teardown:stop_class_process(Pid),
-    %% The class process is gone; a fresh walk would fail — the cache must
+    beamtalk_test_class:stop(Pid),
+    %% The class is gone; a fresh walk would fail — the cache must
     %% still answer `true`.
     ?assert(beamtalk_protocol_registry:conforms_to('BT3222CacheHitClass', 'BT3222PingProto')).
 
@@ -459,7 +459,7 @@ conforms_to_invalidated_by_protocol_registration_test() ->
     ?assert(
         beamtalk_protocol_registry:conforms_to('BT3222ProtoRegClass', 'BT3222LatePingProto')
     ),
-    beamtalk_test_class_teardown:stop_class_process(Pid).
+    beamtalk_test_class:stop(Pid).
 
 -doc "unregister_protocol/1 must invalidate a stale cached `true`.".
 conforms_to_invalidated_by_unregister_protocol_test() ->
@@ -474,10 +474,10 @@ conforms_to_invalidated_by_unregister_protocol_test() ->
     ?assert(beamtalk_protocol_registry:conforms_to('BT3222UnregClass', 'BT3222UnregProto')),
     ok = beamtalk_protocol_registry:unregister_protocol(bt3222_unreg_proto_mod),
     ?assertNot(beamtalk_protocol_registry:conforms_to('BT3222UnregClass', 'BT3222UnregProto')),
-    beamtalk_test_class_teardown:stop_class_process(Pid).
+    beamtalk_test_class:stop(Pid).
 
 -doc """
-Class registration (`beamtalk_object_class:init/1`) must invalidate a stale
+Class registration (`beamtalk_class_registrar:register/2`) must invalidate a stale
 cached `false` recorded before the class existed.
 """.
 conforms_to_invalidated_by_class_registration_test() ->
@@ -495,7 +495,7 @@ conforms_to_invalidated_by_class_registration_test() ->
     ?assert(
         beamtalk_protocol_registry:conforms_to('BT3222RegLaterClass', 'BT3222RegLaterProto')
     ),
-    beamtalk_test_class_teardown:stop_class_process(Pid).
+    beamtalk_test_class:stop(Pid).
 
 -doc """
 Class re-registration / hot reload (`{update_class, _}`) must invalidate a
@@ -515,7 +515,7 @@ conforms_to_invalidated_by_update_class_test() ->
         module => bt3222_hot_reload_mod,
         instance_methods => #{}
     },
-    {ok, Pid} = beamtalk_object_class:start('BT3222HotReloadClass', ClassInfo),
+    Class = beamtalk_test_class:start('BT3222HotReloadClass', ClassInfo),
     ?assertNot(
         beamtalk_protocol_registry:conforms_to('BT3222HotReloadClass', 'BT3222HotReloadProto')
     ),
@@ -524,7 +524,7 @@ conforms_to_invalidated_by_update_class_test() ->
     ?assert(
         beamtalk_protocol_registry:conforms_to('BT3222HotReloadClass', 'BT3222HotReloadProto')
     ),
-    beamtalk_test_class_teardown:stop_class_process(Pid).
+    beamtalk_test_class:stop(Class).
 
 -doc "Installing an instance-side fun must invalidate a stale cached `false`.".
 conforms_to_invalidated_by_put_method_test() ->
@@ -539,17 +539,17 @@ conforms_to_invalidated_by_put_method_test() ->
         module => bt3222_put_method_mod,
         instance_methods => #{}
     },
-    {ok, Pid} = beamtalk_object_class:start('BT3222PutMethodClass', ClassInfo),
+    Class = beamtalk_test_class:start('BT3222PutMethodClass', ClassInfo),
     ?assertNot(
         beamtalk_protocol_registry:conforms_to('BT3222PutMethodClass', 'BT3222PutMethodProto')
     ),
     ok = beamtalk_test_class_row:install_instance_fun(
-        Pid, ping, fun() -> pong end, <<"ping => pong">>
+        Class, ping, fun() -> pong end, <<"ping => pong">>
     ),
     ?assert(
         beamtalk_protocol_registry:conforms_to('BT3222PutMethodClass', 'BT3222PutMethodProto')
     ),
-    beamtalk_test_class_teardown:stop_class_process(Pid).
+    beamtalk_test_class:stop(Class).
 
 -doc "Installing a class-side fun must invalidate a stale cached `false`.".
 conforms_to_invalidated_by_put_class_method_test() ->
@@ -565,29 +565,26 @@ conforms_to_invalidated_by_put_class_method_test() ->
         module => bt3222_put_class_method_mod,
         instance_methods => #{}
     },
-    {ok, Pid} = beamtalk_object_class:start('BT3222PutClassMethodClass', ClassInfo),
+    ClassName = beamtalk_test_class:start('BT3222PutClassMethodClass', ClassInfo),
     ?assertNot(
         beamtalk_protocol_registry:conforms_to(
             'BT3222PutClassMethodClass', 'BT3222PutClassMethodProto'
         )
     ),
     ok = beamtalk_test_class_row:install_class_fun(
-        Pid, make, fun(_ClassSelf) -> ok end, <<"make => ok">>
+        ClassName, make, fun(_ClassSelf) -> ok end, <<"make => ok">>
     ),
     ?assert(
         beamtalk_protocol_registry:conforms_to(
             'BT3222PutClassMethodClass', 'BT3222PutClassMethodProto'
         )
     ),
-    beamtalk_test_class_teardown:stop_class_process(Pid).
+    beamtalk_test_class:stop(ClassName).
 
 -doc """
 Class removal (`beamtalk_class_lifecycle:class_removed/2`, the single
 teardown path `classRemoveFromSystemByName/1` drives) must invalidate a stale
-cached `true` for the removed class — proven the same way as the base-case
-test above: the cache still answers `true` immediately after the process
-dies (nothing has flushed it yet), and only flips to `false` once
-`class_removed/2` runs.
+cached `true` for the removed class.
 """.
 conforms_to_invalidated_by_class_removal_test() ->
     rt_setup(),
@@ -598,11 +595,10 @@ conforms_to_invalidated_by_class_removal_test() ->
     }),
     {ok, Pid} = start_class_with_ping('BT3222RemovalClass'),
     ?assert(beamtalk_protocol_registry:conforms_to('BT3222RemovalClass', 'BT3222RemovalProto')),
-    beamtalk_test_class_teardown:stop_class_process(Pid),
-    %% Not yet flushed — still cached `true`.
-    ?assert(beamtalk_protocol_registry:conforms_to('BT3222RemovalClass', 'BT3222RemovalProto')),
+    ok = beamtalk_test_class_row:delete('BT3222RemovalClass'),
     ok = beamtalk_class_lifecycle:class_removed('BT3222RemovalClass', bt3222_removal_class_mod),
-    ?assertNot(beamtalk_protocol_registry:conforms_to('BT3222RemovalClass', 'BT3222RemovalProto')).
+    ?assertNot(beamtalk_protocol_registry:conforms_to('BT3222RemovalClass', 'BT3222RemovalProto')),
+    beamtalk_test_class:stop(Pid).
 
 -doc """
 A `compute_conforms_to/2` result that finishes *after* a concurrent
@@ -647,7 +643,7 @@ conforms_to_ignores_entry_stamped_with_stale_generation_test() ->
     %% A stale-generation entry must never be returned — conforms_to/2 must
     %% recompute and see the true, current answer.
     ?assert(beamtalk_protocol_registry:conforms_to('BT3222RaceClass', 'BT3222RaceProto')),
-    beamtalk_test_class_teardown:stop_class_process(Pid).
+    beamtalk_test_class:stop(Pid).
 
 -doc "invalidate_conforms_cache/0 is a no-op (never raises) when the cache table doesn't exist.".
 invalidate_conforms_cache_before_init_test() ->
@@ -709,7 +705,7 @@ conforms_to_requires_provided_methods_test() ->
     %% Only implements the required selector, not the provided one.
     {ok, Pid} = start_class_with_ping('BT3592OnlyRequired'),
     ?assertNot(beamtalk_protocol_registry:conforms_to('BT3592OnlyRequired', 'BT3592Trait')),
-    beamtalk_test_class_teardown:stop_class_process(Pid).
+    beamtalk_test_class:stop(Pid).
 
 conforms_to_true_when_provided_methods_also_satisfied_test() ->
     rt_setup(),
@@ -727,9 +723,9 @@ conforms_to_true_when_provided_methods_also_satisfied_test() ->
             pong => #{block => fun() -> ping end, arity => 0}
         }
     },
-    {ok, Pid} = beamtalk_object_class:start('BT3592BothClass', ClassInfo),
+    Class = beamtalk_test_class:start('BT3592BothClass', ClassInfo),
     ?assert(beamtalk_protocol_registry:conforms_to('BT3592BothClass', 'BT3592Trait2')),
-    beamtalk_test_class_teardown:stop_class_process(Pid).
+    beamtalk_test_class:stop(Class).
 
 %%% ============================================================================
 %%% Users index (ADR 0127 §12): register_uses/2, unregister_uses/1,
@@ -828,7 +824,7 @@ used_protocols_before_init_test() ->
 -doc """
 End-to-end integration: `beamtalk_object_class:start/2` (not a direct
 `register_uses/2` call) must itself populate the users index from
-`ClassInfo`'s `uses` key. Exercises the actual `beamtalk_object_class:init/1`
+`ClassInfo`'s `uses` key. Exercises the actual `beamtalk_class_registrar:register/2`
 call site this issue added, not just the registry API in isolation above.
 """.
 class_start_registers_uses_from_class_info_test() ->
@@ -839,7 +835,7 @@ class_start_registers_uses_from_class_info_test() ->
         instance_methods => #{},
         uses => ['BT3592UsesFixtureProto']
     },
-    {ok, Pid} = beamtalk_object_class:start('BT3592ClassInfoUses', ClassInfo),
+    ClassName = beamtalk_test_class:start('BT3592ClassInfoUses', ClassInfo),
     ?assertEqual(
         ['BT3592UsesFixtureProto'],
         beamtalk_protocol_registry:used_protocols('BT3592ClassInfoUses')
@@ -848,7 +844,7 @@ class_start_registers_uses_from_class_info_test() ->
         ['BT3592ClassInfoUses'],
         beamtalk_protocol_registry:users_of('BT3592UsesFixtureProto')
     ),
-    beamtalk_test_class_teardown:stop_class_process(Pid),
+    beamtalk_test_class:stop(ClassName),
     %% Class removal must also purge the users index — exercises
     %% beamtalk_class_lifecycle:purge_uses_index/1's wiring end to end.
     ok = beamtalk_class_lifecycle:class_removed(
@@ -871,7 +867,7 @@ class_objects_resolve_registered_classes_test() ->
         instance_methods => #{bt3627Ping => #{block => fun() -> pong end, arity => 0}},
         uses => ['BT3627Proto']
     },
-    {ok, Pid} = beamtalk_object_class:start('BT3627UserClass', ClassInfo),
+    Class = beamtalk_test_class:start('BT3627UserClass', ClassInfo),
     [Obj] = beamtalk_protocol_registry:user_class_objects('BT3627Proto'),
     ?assertMatch({?BT_CLASS_OBJECT_TAG, 'BT3627UserClass'}, Obj),
     %% A users-index entry for a class that is not registered is dropped.
@@ -896,7 +892,7 @@ class_objects_resolve_registered_classes_test() ->
         length(beamtalk_protocol_registry:conforming_classes('BT3627Conform')),
         length(Objs)
     ),
-    beamtalk_test_class_teardown:stop_class_process(Pid),
+    beamtalk_test_class:stop(Class),
     ok = beamtalk_class_lifecycle:class_removed('BT3627UserClass', bt3627_user_class_mod),
     ?assertEqual([], beamtalk_protocol_registry:user_class_objects('BT3627Proto')).
 
@@ -904,13 +900,13 @@ class_objects_resolve_registered_classes_test() ->
 A class with no `uses` key in `ClassInfo` (every class compiled before ADR
 0127 §10a codegen support, and every hand-built `ClassInfo` in this test
 file) registers an empty uses list rather than crashing or leaving a stale
-entry — the miss-safe default `beamtalk_object_class:init/1` applies.
+entry — the miss-safe default `beamtalk_class_registrar:register/2` applies.
 """.
 class_start_without_uses_key_registers_empty_test() ->
     rt_setup(),
     {ok, Pid} = start_class_with_ping('BT3592ClassInfoNoUses'),
     ?assertEqual([], beamtalk_protocol_registry:used_protocols('BT3592ClassInfoNoUses')),
-    beamtalk_test_class_teardown:stop_class_process(Pid).
+    beamtalk_test_class:stop(Pid).
 
 %%% ============================================================================
 %%% Registration-shape conformance (ADR 0127 §10, BT-3625)
@@ -965,20 +961,3 @@ reg_value(required_class_methods, _, _, _) -> [];
 reg_value(provided_methods, _, Row, Selectors) -> [Row(S) || S <- Selectors];
 reg_value(type_params, _, _, _) -> [];
 reg_value(doc, _, _, _) -> none.
-
-%%% ============================================================================
-%%% Class process dying mid-call (BT-3658)
-%%% ============================================================================
-
-%% A stand-in class process that answers the first call by exiting with
-%% `shutdown`: the caller's gen_server:call exits with that real reason,
-%% not noproc/timeout.
-to_class_objects_drops_class_dying_mid_call_test() ->
-    Name = 'BT3658DyingClass',
-    Pid = spawn(fun() ->
-        receive
-            {'$gen_call', _From, _Req} -> exit(shutdown)
-        end
-    end),
-    true = register(beamtalk_class_registry:registry_name(Name), Pid),
-    ?assertEqual([], beamtalk_protocol_registry:to_class_objects([Name])).

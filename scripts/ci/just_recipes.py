@@ -492,7 +492,7 @@ def cmd_build_bins(_args):
 
 
 # The run-only recipes that run `beamtalk` itself: they need the plain copy.
-PLAIN_RECIPES = {f"run-test-{n}" for n in ("stdlib", "bunit", "metamorphic", "learn", "stdlib-docs", "examples")} | {"run-build-examples"}
+PLAIN_RECIPES = {f"run-test-{n}" for n in ("stdlib", "bunit", "metamorphic", "learn", "stdlib-docs", "examples", "example-docs")} | {"run-build-examples"}
 
 
 def require_build(recipe, bins=True, beam=True):
@@ -939,6 +939,22 @@ def sweep_constructors(package):
              RUNTIME / "apps/beamtalk_stdlib/ebin", package / "_build/dev/ebin"]
     return run(["erl", "-noshell", "-pa", *map(str, paths), "-run", "beamtalk_constructor_sweep", "main",
                 str(package / "_build/dev/ebin")])
+
+
+def cmd_run_example_docs(args):
+    """`run-test-example-docs`: the `///` examples of each example package (BT-7040)."""
+    if not require_build("run-test-example-docs"):
+        return 1
+    exe = str(beamtalk_exe())
+    out("📖 Running the examples' /// doc-comment examples...")
+    failed = [d.name for d in example_dirs("beamtalk.toml")
+              if (d / "src").is_dir()
+              and run([exe, "test-docs", "--doc-comments", "src"], cwd=d, env=beamtalk_env()) != 0]
+    if failed:
+        out(f"❌ doc-comment examples failed in: {', '.join(failed)}")
+        return 1
+    out("✅ Example doc-comment examples complete")
+    return 0
 
 
 def cmd_run_examples(args):
@@ -1500,6 +1516,8 @@ def main(argv=None):
     s.add_argument("what", choices=sorted(LANG))
     s.add_argument("extra", nargs="?", default="")
     s.set_defaults(fn=cmd_run_lang)
+    s = sub.add_parser("run-example-docs")
+    s.set_defaults(fn=cmd_run_example_docs)
     s = sub.add_parser("run-examples")
     s.add_argument("--build", action="store_true")
     s.set_defaults(fn=cmd_run_examples)

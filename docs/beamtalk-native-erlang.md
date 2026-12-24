@@ -124,6 +124,12 @@ hint[ffi-nested-string]: Strings nested in this argument reach lists:member/2 as
 
 A `self delegate` method on a `native:` `Object` gets the same hint at each such declared parameter, since its arguments cross the same boundary. The hint is silent for a top-level `String` (the boundary unwraps it), for `Dynamic` or unknown element types (no warning without evidence, ADR 0100), and for Beamtalk-owned modules. A call that only stores or reshuffles its data (`lists:reverse/1`) is harmless; suppress the hint there with `@expect ffi_nested_string`, or package-wide with `ffi-nested-string = "off"` under `[diagnostics]` in `beamtalk.toml`.
 
+### Sets in native code
+
+A `Set` is a tagged map whose content is private to the runtime module
+`beamtalk_set`. Do not read or build that map yourself; use
+`beamtalk_set:from_list/1`, `as_list/1`, `includes/2`, `add/2` and the others.
+
 ### Calls compiled without the proxy
 
 Most FFI calls run through `beamtalk_erlang_proxy`, which unwraps `String` arguments, coerces the result (charlists, `ok`/`error` → `Result`) and turns Erlang errors into structured ones. When the function's `-spec` in the FFI type table proves none of that changes anything, the compiler emits a plain remote call instead (BT-4485). That needs both of these:
@@ -358,6 +364,8 @@ terminate(_Reason, #{conn := Conn}) ->
 **Refusing options.** An `init/1` that refuses the Config (a key it does not read, a value of the wrong type) stops with `{stop, beamtalk_error:as_config_rejection(Error)}`. `spawn` and `spawnWith:` then raise `Error` itself. Any other failed start, whatever `init/1` raised, is an `InstantiationError` whose `reason` is the original error. `beamtalk_option_keys:check/4` raises the `argument_error` for an unknown key.
 
 **`start_link/1` is required.** The facade calls `BackingModule:start_link(Config)` where Config is the map passed to `spawnWith:`. When `spawn` is called without arguments, Config is `#{}` (empty map).
+
+**The link goes to a supervisor only.** `start_link` must link the new process to its caller, as `gen_server:start_link` does, because a supervisor restarts on that link. `spawn`, `spawnWith:`, `spawnAs:` and `spawnWith:as:` remove it before they answer, so the actor neither ends with the process that started it nor takes that process down. If the actor has to end with another process, make both children of a supervisor, or have the backing module monitor that process and stop on its `'DOWN'`.
 
 **Export `start_link/2` to support `hibernateAfter`.** Only the backing module calls `gen_server:start_link`, so only it can pass start options. When the class (or a superclass) declares [`class hibernateAfter`](beamtalk-language-features.md#hibernating-idle-actors-bt-6858) with a number, the runtime calls `BackingModule:start_link(Config, Options)` instead of `start_link/1`. `Options` is a `gen_server` start option list, `[{hibernate_after, Milliseconds}]`:
 

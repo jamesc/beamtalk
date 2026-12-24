@@ -196,10 +196,8 @@ apply_source_path_windows_path_test() ->
     Result = beamtalk_repl_compiler:apply_source_path(Opts, "C:\\Users\\src\\Foo.bt"),
     ?assertEqual(<<"C:\\Users\\src\\Foo.bt">>, maps:get(source_path, Result)).
 
-apply_source_path_non_list_ignored_test() ->
-    Opts = #{},
-    Result = beamtalk_repl_compiler:apply_source_path(Opts, 42),
-    ?assertEqual(Opts, Result).
+apply_source_path_leaves_another_type_for_the_compiler_to_refuse_test() ->
+    ?assertEqual(#{source_path => 42}, beamtalk_repl_compiler:apply_source_path(#{}, 42)).
 
 %%====================================================================
 %% assemble_class_result/5
@@ -401,6 +399,8 @@ compiler_success_test_() ->
         {"compile_expression_trace invalid returns error", fun compile_trace_invalid/0},
         {"compile_file class succeeds", fun compile_file_ok/0},
         {"compile_file invalid returns compile_error", fun compile_file_invalid/0},
+        {"compile_file refuses an argument that is not text",
+            fun compile_file_refuses_an_argument_that_is_not_text/0},
         {"compile_file/5 with prebuilt indexes succeeds", fun compile_file_prebuilt_ok/0},
         {"compile_for_codegen standard succeeds", fun compile_for_codegen_ok/0},
         {"compile_for_codegen class succeeds", fun compile_for_codegen_class_ok/0},
@@ -485,6 +485,35 @@ compile_file_ok() ->
 compile_file_invalid() ->
     Result = beamtalk_repl_compiler:compile_file("+++ not valid", "/src/Bad.bt", false, undefined),
     ?assertMatch({error, {compile_error, _}}, Result).
+
+%% BT-6971: a module name or path that is not text (here a `String`) is refused,
+%% not ignored: the module was named after its class.
+compile_file_refuses_an_argument_that_is_not_text() ->
+    Source = "Actor subclass: ReplCompName\n  value => \"a \x{2014} b\"",
+    Name = beamtalk_string:from_iolist(<<"bt@app@repl_comp_name">>),
+    Path = beamtalk_string:from_iolist(<<"/src/ReplCompName.bt">>),
+    lists:foreach(
+        fun({Field, Result}) ->
+            {error, {compile_error, Message}} = Result,
+            ?assertNotEqual(nomatch, string:find(Message, <<"Invalid '", Field/binary, "'">>))
+        end,
+        [
+            {<<"module_name">>,
+                beamtalk_repl_compiler:compile_file(Source, "/src/R.bt", false, Name)},
+            {<<"module_name">>,
+                beamtalk_repl_compiler:compile_class_file(Source, "/src/R.bt", Name)},
+            {<<"source_path">>,
+                beamtalk_repl_compiler:compile_file(Source, Path, false, undefined)},
+            {<<"source_path">>,
+                beamtalk_repl_compiler:compile_file_for_codegen(<<"Object subclass: R">>, Path)}
+        ]
+    ),
+    ?assertMatch(
+        {ok, _, _, bt@app@repl_comp_name},
+        beamtalk_repl_compiler:compile_file(
+            Source, "/src/ReplCompName.bt", false, <<"bt@app@repl_comp_name">>
+        )
+    ).
 
 compile_file_prebuilt_ok() ->
     Source = "Actor subclass: ReplCompPrebuilt\n  value => 9",

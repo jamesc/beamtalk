@@ -611,30 +611,15 @@ live_setup() ->
     ok.
 
 live_teardown(_) ->
-    %% Inverse of live_setup/0: stop the synthetic class gen_servers (their
-    %% terminate/2 leaves the pg group and clears the registry ETS tables) and
+    %% Inverse of live_setup/0: remove the synthetic classes and
     %% unload the synthetic module, so fixture state doesn't leak into later
     %% EUnit modules sharing this VM and make find_test_classes/0 + run_all/*
     %% order-dependent across the suite.
-    stop_synth_class(?SYNTH_CLASS),
-    stop_synth_class('BtTestRunnerSynthTest2'),
-    stop_synth_class('BtTestRunnerSynthTest3'),
+    beamtalk_test_class:stop(?SYNTH_CLASS),
+    beamtalk_test_class:stop('BtTestRunnerSynthTest2'),
+    beamtalk_test_class:stop('BtTestRunnerSynthTest3'),
     beamtalk_test_module:unload(?SYNTH_MODULE),
     ok.
-
-%% Stop a synthetic class gen_server if still registered. Its terminate/2
-%% removes the class from pg + the registry tables.
-stop_synth_class(Name) ->
-    case whereis(beamtalk_class_registry:registry_name(Name)) of
-        undefined ->
-            ok;
-        Pid ->
-            try
-                gen_server:stop(Pid)
-            catch
-                _:_ -> ok
-            end
-    end.
 
 %% Compile and load a tiny Erlang module that backs the synthetic TestCase.
 load_synth_module() ->
@@ -648,10 +633,16 @@ load_synth_module() ->
         "dispatch(testAlpha, _, Self) -> Self;\n"
         "dispatch(testBravo, _, _Self) -> beamtalk_test_case:fail(<<\"intentional failure\">>);\n"
         "dispatch(testCharlie, _, _Self) -> beamtalk_test_case:skip(<<\"intentional skip\">>);\n"
-        %% BT-5189: a test that blocks until killed, announcing its worker.
+        %% BT-5189: a test that blocks until killed, announcing its worker. It answers a
+        %% ping, so the case can show that the test is still running.
         "dispatch(testHang, _, Self) ->\n"
         "    bt_test_runner_hang_probe ! {hang_started, self()},\n"
-        "    receive never -> Self end.\n",
+        "    hang(Self).\n"
+        "hang(Self) ->\n"
+        "    receive\n"
+        "        {ping, From, Ref} -> From ! {hanging, Ref}, hang(Self);\n"
+        "        never -> Self\n"
+        "    end.\n",
     {Mod, Bin} = beamtalk_test_module:compile(Src),
     ok = beamtalk_test_module:load_binary(Mod, Bin),
     ok.
@@ -670,7 +661,7 @@ register_synth_class() ->
         },
         instance_variables => []
     },
-    case beamtalk_object_class:start_link(?SYNTH_CLASS, Info) of
+    case beamtalk_object_class:start(?SYNTH_CLASS, Info) of
         {ok, _Pid} -> ok;
         {error, {already_started, _Pid}} -> ok
     end.
@@ -691,7 +682,7 @@ register_extra_class(Name) ->
         },
         instance_variables => []
     },
-    case beamtalk_object_class:start_link(Name, Info) of
+    case beamtalk_object_class:start(Name, Info) of
         {ok, _Pid} -> ok;
         {error, {already_started, _Pid}} -> ok
     end.
@@ -839,8 +830,8 @@ inherited_setup() ->
     ok.
 
 inherited_teardown(_) ->
-    stop_synth_class(?INH_CONCRETE),
-    stop_synth_class(?INH_ABSTRACT),
+    beamtalk_test_class:stop(?INH_CONCRETE),
+    beamtalk_test_class:stop(?INH_ABSTRACT),
     beamtalk_test_module:unload(?INH_MODULE),
     ok.
 
@@ -853,7 +844,7 @@ start_inh_class(Name, Superclass, IsAbstract, Methods) ->
         instance_methods => Methods,
         instance_variables => []
     },
-    case beamtalk_object_class:start_link(Name, Info) of
+    case beamtalk_object_class:start(Name, Info) of
         {ok, _Pid} -> ok;
         {error, {already_started, _Pid}} -> ok
     end.
@@ -935,7 +926,7 @@ killed_runner_kills_workers() ->
         instance_methods => #{testHang => #{arity => 0}},
         instance_variables => []
     },
-    {ok, _} = beamtalk_object_class:start_link(Hang, Info),
+    _ = beamtalk_test_class:start(Hang, Info),
     true = register(bt_test_runner_hang_probe, self()),
     try
         Runner = spawn(fun() -> beamtalk_test_runner:run_classes([Hang, ?SYNTH_CLASS], 2) end),
@@ -945,12 +936,25 @@ killed_runner_kills_workers() ->
             after 5000 -> error(hang_test_never_started)
             end,
         WorkerRef = erlang:monitor(process, Worker),
+        %% The test is still running, with the monitor set, when its runner is killed.
+        Ping = make_ref(),
+        Worker ! {ping, self(), Ping},
+        receive
+            {hanging, Ping} -> ok;
+            {'DOWN', WorkerRef, process, Worker, Early} -> error({worker_ended_early, Early})
+        after 5000 -> error(worker_did_not_answer)
+        end,
         exit(Runner, kill),
         receive
-            {'DOWN', WorkerRef, process, Worker, Reason} -> ?assertEqual(killed, Reason)
+            %% `noproc` too: on a busy machine the VM sometimes gives the monitor that reason for
+            %% a process that is killed soon after the `monitor` call (seen with the same
+            %% processes in plain Erlang, OTP 28). The worker answered above, so either reason
+            %% says that it ended with its runner.
+            {'DOWN', WorkerRef, process, Worker, Reason} ->
+                ?assert(lists:member(Reason, [killed, noproc]))
         after 5000 -> error(worker_outlived_its_runner)
         end
     after
         unregister(bt_test_runner_hang_probe),
-        stop_synth_class(Hang)
+        beamtalk_test_class:stop(Hang)
     end.

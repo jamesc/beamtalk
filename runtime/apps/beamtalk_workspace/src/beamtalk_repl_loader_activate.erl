@@ -215,13 +215,13 @@ Skips any descendant in `ReloadedNames` — it already has its own direct entry
 in `trigger_hot_reload/2`'s plan, so reaching it again here would double the
 suspend/change_code/resume cycle for the same instances.
 
-`whereis_class/1` and `module_name/1` are two independent calls with a gap
+`class_exists/1` and `module_name/1` are two independent calls with a gap
 between them: a descendant that another session removes or renames in that
 gap makes `module_name/1` raise `class_not_found`.
 Since this runs before `activate_module/4`'s workspace bookkeeping steps
 and the new module code is already loaded by this point, an uncaught
 crash here would abort the whole reload half-applied — so a vanished
-descendant is skipped, same as `undefined` above.
+descendant is skipped, as one that does not exist is.
 """.
 -spec descendant_targets(atom(), sets:set(atom())) -> [{atom(), atom()}].
 descendant_targets(ClassName, ReloadedNames) ->
@@ -231,10 +231,10 @@ descendant_targets(ClassName, ReloadedNames) ->
                 true ->
                     false;
                 false ->
-                    case beamtalk_runtime_api:whereis_class(Descendant) of
-                        undefined ->
+                    case beamtalk_runtime_api:class_exists(Descendant) of
+                        false ->
                             false;
-                        _Registered ->
+                        true ->
                             try
                                 {true, {beamtalk_runtime_api:module_name(Descendant), Descendant}}
                             catch

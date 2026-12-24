@@ -402,8 +402,8 @@ impl CoreErlangGenerator {
             // to the target class's auto-generated new/0).
             //
             // ADR 0109 amendment: ClassName is derived from `ClassSelf`
-            // (closure-captured, correct even inside a block executing in a foreign
-            // class's process) rather than the process dictionary — the same fix
+            // (closure-captured, correct even inside a block executing in another
+            // process) rather than the process dictionary — the same fix
             // applied to the instantiation intrinsics in `dispatch_codegen.rs`. Module
             // is resolved by name via `beamtalk_class_instantiation:resolve_module_or_raise/2`
             // rather than `element(3, ClassSelf)` (`class_mod`), which is not reliably
@@ -675,7 +675,7 @@ impl CoreErlangGenerator {
     /// `gen_server` state augmented with the builder's own PID (for cleanup).
     ///
     /// On success: returns the canonical class object built by
-    /// `beamtalk_class_registry:class_object_from_pid/1`, i.e.
+    /// `beamtalk_class_object:new/1`, i.e.
     /// `{'$beamtalk_class', '<Name>'}` (ADR 0167 §2)
     /// — the same shape produced by `generate_class_reference` and
     /// `beamtalk_interface:handle_class_named/1`, so the value is dispatchable
@@ -689,7 +689,7 @@ impl CoreErlangGenerator {
     /// let _BS = call 'maps':'put'('builderPid', _Pid, State) in
     /// case call 'beamtalk_class_builder':'register'(_BS) of
     ///   <{'ok', _CP}> when 'true' ->
-    ///     call 'beamtalk_class_registry':'class_object_from_pid'(_CP)
+    ///     call 'beamtalk_class_object':'new'(_CP)
     ///   <{'error', _Err}> when 'true' ->
     ///     call 'beamtalk_error':'raise'(_Err)
     /// end
@@ -697,7 +697,7 @@ impl CoreErlangGenerator {
     pub(in crate::core_erlang) fn generate_class_builder_register(&mut self) -> Document<'static> {
         let pid_var = self.fresh_temp_var("BuilderPid");
         let state_var = self.fresh_temp_var("BuilderState");
-        let class_pid_var = self.fresh_temp_var("ClassPid");
+        let class_name_var = self.fresh_temp_var("ClassName");
         let error_var = self.fresh_temp_var("RegErr");
         let current_state = self.current_state_var();
 
@@ -716,13 +716,10 @@ impl CoreErlangGenerator {
             leaf::var(state_var),
             ") of ",
             "<{'ok', ",
-            leaf::var(class_pid_var.clone()),
+            leaf::var(class_name_var.clone()),
             "}> when 'true' -> ",
-            // Return the canonical class-object shape
-            // {'$beamtalk_class', <Name>} built by the runtime
-            // helper, instead of an unusable hardcoded wrapper.
-            "call 'beamtalk_class_registry':'class_object_from_pid'(",
-            leaf::var(class_pid_var),
+            "call 'beamtalk_class_object':'new'(",
+            leaf::var(class_name_var),
             ") ",
             "<{'error', ",
             leaf::var(error_var.clone()),

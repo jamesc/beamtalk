@@ -65,15 +65,11 @@ class_setup() ->
 
 with_dynamic_class(ClassName, Fun) ->
     class_setup(),
-    {ClassObj, Pid} = beamtalk_test_dynamic_class:register(ClassName),
+    ClassObj = beamtalk_test_dynamic_class:register(ClassName),
     try
         Fun(ClassObj)
     after
-        try
-            gen_server:stop(Pid, normal, 5000)
-        catch
-            _:_ -> ok
-        end
+        beamtalk_test_class:stop(ClassName)
     end.
 
 %%====================================================================

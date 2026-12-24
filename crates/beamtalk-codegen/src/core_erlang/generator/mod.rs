@@ -231,6 +231,12 @@ pub struct CoreErlangGenerator {
     /// value-type / actor / supervisor class entry and for extension targets.
     pub(in crate::core_erlang) current_class_field_types:
         std::collections::HashMap<String, crate::core_erlang::field_types::FieldTypeFact>,
+    /// The bindings of the large literals in the `when:` guards of the `match:`
+    /// being lowered ([`Self::with_hoisted_guard_literals`]); `None` outside one.
+    pub(in crate::core_erlang) hoisted_guard_literals: Option<Vec<Document<'static>>>,
+    /// Whether the module being generated has a cell-mode self-send, so needs the
+    /// function its error path calls ([`Self::take_self_send_failed_function`]).
+    pub(in crate::core_erlang) uses_self_send_failed: bool,
     /// ADR 0118 phase 1a: sub-expressions `threaded_expression`'s
     /// sequencing rule (`threaded_prelude.rs`) has already compiled — each one's value
     /// (a sequencing temp, or a state-effecting producer's pure result
@@ -444,7 +450,7 @@ pub struct CoreErlangGenerator {
     /// Class/actor-specific codegen state. `Some` when compiling a class.
     pub(in crate::core_erlang) class_context: Option<ClassContext>,
     /// BT-6037: `true` while a legacy top-level `name := [block]` clause body
-    /// lowers (`generate_legacy_method_clause`). Such a clause lowers in cell
+    /// lowers (`generate_block_method`). Such a clause lowers in cell
     /// mode like an actor instance method (BT-6023), so it is in
     /// `synced_calls_scope` whether or not a `class_context` exists.
     pub(in crate::core_erlang) in_legacy_clause: bool,
@@ -703,6 +709,8 @@ impl CoreErlangGenerator {
             current_method_param_types: std::collections::HashMap::new(),
             current_class_field_types: std::collections::HashMap::new(),
             precompiled_subexprs: std::collections::HashMap::new(),
+            hoisted_guard_literals: None,
+            uses_self_send_failed: false,
             current_send_span: None,
             local_producer_sites: std::collections::HashSet::new(),
             repl_map_vars: std::collections::HashSet::new(),

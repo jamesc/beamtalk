@@ -25,13 +25,6 @@ class-self send makes the same number of calls as before the split.
     undefined_class_function/4
 ]).
 
-%% Appended to the self-call hint when a class-object protocol method, reached
-%% through `class_self_protocol_fallthrough/4`, messaged the class (BT-4252).
--define(PROTOCOL_SELF_CALL_NOTE, <<
-    " The selector named is the class-object protocol message sent from the "
-    "class method; the call that messaged the class may be one it makes in turn."
->>).
-
 -doc """
 The class-method chain step shared by `class_self_dispatch_local/4`,
 `class_self_send/3` and `class_super_dispatch/4`: each does its own chain
@@ -106,20 +99,11 @@ warns unless the class defines a class method of that name (BT-5241). Its list
 
 The receiver is the calling method's own `ClassSelf`, so a subclass receiver
 answers for itself: `super name` from a `Base` class method inherited by `C`
-answers `#C`. Its pid is the receiving class's registered pid, never
-`self()`-derived, so the same `ClassSelf` results whether the class method
-runs in the class's own process or in the caller (ADR 0142). The
-`Behaviour` primitives reach class state through the message-free
-`beamtalk_object_class:*_safe/1` readers, so running in the class's own
-process does not self-call its gen_server. `doc` reads the class doc's
-published copy, and a Beamtalk-bodied protocol method that sends to its
-receiver (`printString`) re-enters here (BT-4262). A protocol method that still
-messages the receiving class (the `doc:` and `setDocForMethod:to:` setters)
-cannot answer from inside that process: it raises the structured
-`dispatch_error` of `handle_class_self_call/2`, naming the outermost protocol
-send, which may not be the call that actually messaged the class (a
-Beamtalk-bodied protocol method can reach it through an Erlang call of its
-own). Raises the structured
+answers `#C`. The `Behaviour` primitives read the published class row and call no
+process. `doc` reads the class doc's published copy, the setters (`doc:`,
+`setDocForMethod:to:`) are requests to `beamtalk_class_registrar`, and a Beamtalk-bodied
+protocol method that sends to its receiver (`printString`) re-enters here (BT-4262).
+Raises the structured
 `does_not_understand` when `Class` does not understand `Selector` either.
 """.
 -spec class_self_protocol_fallthrough(
@@ -141,35 +125,9 @@ class_self_protocol_fallthrough(ClassName, Selector, Args, ClassSelf) ->
 ) ->
     term() | no_return().
 class_self_protocol_fallthrough(ClassName, Selector, Args, ClassSelf, Forward) ->
-    try beamtalk_class_dispatch:try_class_chain_fallthrough(ClassSelf, Selector, Args) of
+    case beamtalk_class_dispatch:try_class_chain_fallthrough(ClassSelf, Selector, Args) of
         {ok, Result} -> Result;
         not_found -> class_self_unknown(ClassName, Selector, Args, ClassSelf, Forward)
-    catch
-        %% A protocol method that messages the receiving class (`doc`'s
-        %% a raw `gen_server:call(ClassPid, ...)`, or a Beamtalk body
-        %% whose send reaches a raw call) cannot answer from inside that
-        %% class's own process. The `calling_self` exit reaches here
-        %% either raw or already wrapped by the method dispatch (as a
-        %% `runtime_error` carrying it under `details.reason`); report
-        %% it as the structured `dispatch_error` every other send back
-        %% to the running class raises (`handle_class_self_call/2`).
-        %% `Selector` is the outermost protocol send, which is not
-        %% necessarily the one that messaged the class (a Beamtalk
-        %% body may reach it through further sends); the hint says so.
-        %% Anything else, and every throw (a `^` or a script exit),
-        %% propagates unchanged.
-        Class:Reason:Stack when Class =/= throw ->
-            case
-                beamtalk_class_registry:whereis_class(beamtalk_class_object:name(ClassSelf)) =:=
-                    self() andalso beamtalk_exception_handler:contains_calling_self(Reason)
-            of
-                true ->
-                    beamtalk_class_dispatch:handle_class_self_call(
-                        Selector, ?PROTOCOL_SELF_CALL_NOTE
-                    );
-                false ->
-                    erlang:raise(Class, Reason, Stack)
-            end
     end.
 
 -spec class_self_dispatch_local(
@@ -321,7 +279,7 @@ is_missing_export({method, Owner, Module}, Module, Selector, FunName, Arity) ->
 is_missing_export(_Found, _Module, _Selector, _FunName, _Arity) ->
     false.
 
--doc "The compiled module backing `ClassName`, for a `ClassSelf` built outside the gen_server state.".
+-doc "The compiled module backing `ClassName`.".
 -spec self_dispatch_module(beamtalk_class_dispatch:class_name()) -> atom().
 self_dispatch_module(ClassName) ->
     case beamtalk_class_metadata:lookup_module(ClassName) of

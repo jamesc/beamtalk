@@ -49,6 +49,11 @@ inputs:
   #      `rust-cache-save-if: 'false'`.
   #   3. A job that runs only on a schedule, a tag or by hand owns no entry: it
   #      restores a push job's, or runs without one.
+  #   4. A Linux job that restores an entry runs on the image of the job that saves it.
+  #      The key does not hold the image, and cargo reuses build scripts and proc macros
+  #      linked against the other image's glibc without a word (BT-6878).
+  #      The test compares labels, so while GitHub moves `ubuntu-latest` to a new
+  #      release, one entry can still serve both releases for those days.
   # So the default saves on a push to main only. `scripts/ci/test_rust_cache_rule.py`
   # lists the owners and checks the rest.
   rust-cache-save-if:

@@ -199,8 +199,8 @@ pub(crate) fn resolve_in_module(
             side,
         }),
         // Each match contributes the *AST span* of its definition (whose end is
-        // the last body token; the trailing newline and leading doc comment are
-        // added by `definition_span`).
+        // its last body token or kept comment line; the trailing newline and
+        // leading doc comment are added by `definition_span`).
         1 => Ok(definition_span(source, matches[0].resolve_span)),
         count => Err(SpanResolveError::Ambiguous {
             class: class.to_string(),

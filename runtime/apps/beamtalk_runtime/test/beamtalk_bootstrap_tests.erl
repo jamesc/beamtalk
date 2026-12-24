@@ -22,9 +22,7 @@ setup() ->
     beamtalk_test_boot:registry().
 
 teardown(_) ->
-    %% Clean up all registered class processes (BT-3815: unwatched first so
-    %% beamtalk_class_monitor cannot resurrect them mid-teardown).
-    beamtalk_test_class_teardown:stop_class_processes().
+    beamtalk_test_class_teardown:remove_classes().
 
 %%====================================================================
 %% Bootstrap Tests
@@ -57,11 +55,8 @@ protoobject_class_exists_test_() ->
                 {ok, _Pid} = beamtalk_bootstrap:start_link(),
                 beamtalk_stdlib:init(),
 
-                ProtoObjectClassPid = beamtalk_class_registry:whereis_class('ProtoObject'),
-                ?assert(is_pid(ProtoObjectClassPid)),
-                ?assert(is_process_alive(ProtoObjectClassPid)),
-
-                Superclass = beamtalk_object_class:superclass(ProtoObjectClassPid),
+                ?assert(beamtalk_class_registry:class_exists('ProtoObject')),
+                Superclass = beamtalk_object_class:superclass('ProtoObject'),
                 ?assertEqual(none, Superclass)
             end)
         ]
@@ -74,11 +69,8 @@ object_class_exists_test_() ->
                 {ok, _Pid} = beamtalk_bootstrap:start_link(),
                 beamtalk_stdlib:init(),
 
-                ObjectClassPid = beamtalk_class_registry:whereis_class('Object'),
-                ?assert(is_pid(ObjectClassPid)),
-                ?assert(is_process_alive(ObjectClassPid)),
-
-                Superclass = beamtalk_object_class:superclass(ObjectClassPid),
+                ?assert(beamtalk_class_registry:class_exists('Object')),
+                Superclass = beamtalk_object_class:superclass('Object'),
                 ?assertEqual('ProtoObject', Superclass)
             end)
         ]
@@ -91,11 +83,8 @@ actor_class_exists_test_() ->
                 {ok, _Pid} = beamtalk_bootstrap:start_link(),
                 beamtalk_stdlib:init(),
 
-                ActorClassPid = beamtalk_class_registry:whereis_class('Actor'),
-                ?assert(is_pid(ActorClassPid)),
-                ?assert(is_process_alive(ActorClassPid)),
-
-                Superclass = beamtalk_object_class:superclass(ActorClassPid),
+                ?assert(beamtalk_class_registry:class_exists('Actor')),
+                Superclass = beamtalk_object_class:superclass('Actor'),
                 ?assertEqual('Object', Superclass)
             end)
         ]
@@ -107,15 +96,9 @@ three_level_hierarchy_test_() ->
             ?_test(begin
                 {ok, _Pid} = beamtalk_bootstrap:start_link(),
                 beamtalk_stdlib:init(),
-
-                ActorClassPid = beamtalk_class_registry:whereis_class('Actor'),
-                ?assertEqual('Object', beamtalk_object_class:superclass(ActorClassPid)),
-
-                ObjectClassPid = beamtalk_class_registry:whereis_class('Object'),
-                ?assertEqual('ProtoObject', beamtalk_object_class:superclass(ObjectClassPid)),
-
-                ProtoObjectClassPid = beamtalk_class_registry:whereis_class('ProtoObject'),
-                ?assertEqual(none, beamtalk_object_class:superclass(ProtoObjectClassPid))
+                ?assertEqual('Object', beamtalk_object_class:superclass('Actor')),
+                ?assertEqual('ProtoObject', beamtalk_object_class:superclass('Object')),
+                ?assertEqual(none, beamtalk_object_class:superclass('ProtoObject'))
             end)
         ]
     end}.
@@ -127,15 +110,11 @@ all_three_classes_in_pg_group_test_() ->
                 {ok, _Pid} = beamtalk_bootstrap:start_link(),
                 beamtalk_stdlib:init(),
 
-                Members = beamtalk_class_registry:all_classes(),
+                Members = beamtalk_class_registry:all_class_names(),
 
-                ProtoObjectClassPid = beamtalk_class_registry:whereis_class('ProtoObject'),
-                ObjectClassPid = beamtalk_class_registry:whereis_class('Object'),
-                ActorClassPid = beamtalk_class_registry:whereis_class('Actor'),
-
-                ?assert(lists:member(ProtoObjectClassPid, Members)),
-                ?assert(lists:member(ObjectClassPid, Members)),
-                ?assert(lists:member(ActorClassPid, Members))
+                ?assert(lists:member('ProtoObject', Members)),
+                ?assert(lists:member('Object', Members)),
+                ?assert(lists:member('Actor', Members))
             end)
         ]
     end}.
@@ -150,9 +129,7 @@ protoobject_methods_test_() ->
             ?_test(begin
                 {ok, _Pid} = beamtalk_bootstrap:start_link(),
                 beamtalk_stdlib:init(),
-
-                ProtoObjectClassPid = beamtalk_class_registry:whereis_class('ProtoObject'),
-                Methods = beamtalk_object_class:methods(ProtoObjectClassPid),
+                Methods = beamtalk_object_class:methods('ProtoObject'),
 
                 ?assert(lists:member(class, Methods)),
                 ?assert(lists:member('doesNotUnderstand:args:', Methods)),
@@ -168,9 +145,7 @@ object_methods_test_() ->
             ?_test(begin
                 {ok, _Pid} = beamtalk_bootstrap:start_link(),
                 beamtalk_stdlib:init(),
-
-                ObjectClassPid = beamtalk_class_registry:whereis_class('Object'),
-                Methods = beamtalk_object_class:methods(ObjectClassPid),
+                Methods = beamtalk_object_class:methods('Object'),
 
                 ?assert(lists:member(isNil, Methods)),
                 ?assert(lists:member(notNil, Methods)),
@@ -189,8 +164,6 @@ actor_methods_test_() ->
                 {ok, _Pid} = beamtalk_bootstrap:start_link(),
                 beamtalk_stdlib:init(),
 
-                ActorClassPid = beamtalk_class_registry:whereis_class('Actor'),
-
                 %% spawn/spawnWith: are class-side methods
                 %% new/new: are back on Actor's class methods —
                 %% lifted from the codegen-injected error stubs into real,
@@ -202,14 +175,14 @@ actor_methods_test_() ->
                 %% reached — see
                 %% semantic_analysis::tests::test_actor_new_error_in_standalone_method
                 %% on the compiler side.
-                ClassMethods = beamtalk_object_class:local_class_methods(ActorClassPid),
+                ClassMethods = beamtalk_object_class:local_class_methods('Actor'),
                 ?assert(lists:member('spawn', ClassMethods)),
                 ?assert(lists:member('spawnWith:', ClassMethods)),
                 ?assert(lists:member('new', ClassMethods)),
                 ?assert(lists:member('new:', ClassMethods)),
 
                 %% stop/kill/isAlive are instance-side methods
-                InstanceMethods = beamtalk_object_class:methods(ActorClassPid),
+                InstanceMethods = beamtalk_object_class:methods('Actor'),
                 ?assert(lists:member('stop', InstanceMethods)),
                 ?assert(lists:member('kill', InstanceMethods)),
                 ?assert(lists:member('isAlive', InstanceMethods)),

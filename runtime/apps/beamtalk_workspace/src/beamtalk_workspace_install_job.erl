@@ -21,7 +21,7 @@ silently dropped the live one.
 here (`new_job/2`, `start_wrapper/1`, `await/3`):
 
 * The job is linked to its supervisor only, so it is not killed with the
-  eval worker, WebSocket handler or class process that asked for the edit.
+  eval worker or WebSocket handler that asked for the edit.
 * The caller waits on a monitor. If the caller dies, the job carries on and
   its reply is dropped.
 * The caller's group leader is snapshotted and handed to the job. No other
@@ -44,10 +44,7 @@ here (`new_job/2`, `start_wrapper/1`, `await/3`):
   rolled forward (activation, source store, ChangeLog), one that died before it
   is discarded. The journal format and the rule live in that module.
 
-A caller that is a class process (a process-bound selector body, BT-5942) runs
-the region inline, since a job would call back into it while it waits; an edit
-of its own class is refused at once with a structured `load_error`. A caller
-that is in an edit already (`in_edit/0`) runs it inline too.
+A caller that is in an edit already (`in_edit/0`) runs the region inline.
 
 **Interrupt after commit (BT-5928, ADR 0157 owner decision 1(b)).** A job
 claims its commit with `claim_commit/0` immediately before `code:load_binary/3`.
@@ -69,9 +66,9 @@ caller. A job started while the supervisor is restarting runs unsupervised.
     in_job/0,
     wrapper/0,
     in_edit/0,
+    waiting_edit/0,
     mark_edit/0,
     unmark_edit/0,
-    is_class_process/0,
     claim_commit/0,
     interrupt/1
 ]).
@@ -79,7 +76,6 @@ caller. A job started while the supervisor is restarting runs unsupervised.
 %% A2): it builds the job in the submitter, starts the wrapper itself when the
 %% edit's turn comes, and the submitter awaits the reply.
 -export([
-    refuse_own_class/1,
     new_job/2,
     track_caller/1,
     untrack_caller/1,
@@ -91,15 +87,16 @@ caller. A job started while the supervisor is restarting runs unsupervised.
 ]).
 -export([start_link/1, wrapper_main/1, recovery_main/2, job_main/1]).
 
--export_type([job/0]).
+-export_type([job/0, outer_edit/0]).
 
 -define(IN_JOB_KEY, '$beamtalk_install_job').
 -define(CALLER_KEY, '$beamtalk_install_job_caller').
 -define(WRAPPER_KEY, '$beamtalk_install_job_wrapper').
-%% Set in a process that runs an edit's body itself, outside a job: a class
-%% process the edit executor has granted its slot, or the wrapper finishing a
-%% dead job's install.
--define(EDIT_KEY, '$beamtalk_edit_slot').
+%% In a job that an outer edit waits for: the rows (`?COMMITS`) of the edits around it, as
+%% `{Caller, Job}`.
+-define(OUTER_ROWS_KEY, '$beamtalk_install_job_outer_rows').
+%% Set in the wrapper while it finishes a dead job's install.
+-define(EDIT_KEY, '$beamtalk_edit').
 %% One row per running job, keyed by its caller: `{Caller, Job, pending |
 %% committed | cancelled}`. Owned by `beamtalk_workspace_install_job_sup`.
 -define(COMMITS, beamtalk_install_job_commits).
@@ -121,8 +118,14 @@ caller. A job started while the supervisor is restarting runs unsupervised.
     subject := [binary()],
     group_leader := pid(),
     max_heap_mb := non_neg_integer(),
-    deadline := timeout()
+    deadline := timeout(),
+    %% The edit that waits for this one (`waiting_edit/0`).
+    outer := outer_edit() | none
 }.
+-type outer_edit() :: #{pid := pid(), rows := [commit_row()]}.
+%% The row of one job in `?COMMITS`. The caller alone does not name it: once that job is over,
+%% the row under the caller is that of its next edit.
+-type commit_row() :: {Caller :: pid(), Job :: pid()}.
 
 %%% Public API
 
@@ -138,13 +141,52 @@ wrapper() ->
 
 -doc """
 Whether the calling process already runs inside an edit of the single writer
-(`beamtalk_workspace_edit_executor`): an install job, or a process that holds the
-executor's slot itself (`mark_edit/0`). An edit it submits runs inline, since
+(`beamtalk_workspace_edit_executor`): an install job, or the wrapper that finishes a
+dead job's install (`mark_edit/0`). An edit it submits runs inline, since
 queuing it would wait for the edit the process is part of.
 """.
 -spec in_edit() -> boolean().
 in_edit() ->
     in_job() orelse erlang:get(?EDIT_KEY) =:= true.
+
+-doc """
+The edit that waits for the calling process, or `none` (BT-6714). A constructor owner that runs
+a constructor for an edit is such a process, also through another class's constructor. `pid` is
+the process the edit executor knows that edit by, and `rows` are those an interrupt of it
+cancels (`interrupt/1`).
+
+The callers can form a circle: two classes whose constructors make each other wait until one call
+times out, and then each owner is the other's caller. No edit waits in a circle.
+""".
+-spec waiting_edit() -> outer_edit() | none.
+waiting_edit() ->
+    waiting_edit(beamtalk_class_session:dispatch_caller_pid(), []).
+
+-spec waiting_edit(pid() | undefined, [pid()]) -> outer_edit() | none.
+waiting_edit(Pid, Seen) when is_pid(Pid), node(Pid) =:= node() ->
+    %% One read: the process can die at any time.
+    Keys = [?IN_JOB_KEY, ?EDIT_KEY, ?CALLER_KEY, ?WRAPPER_KEY, ?OUTER_ROWS_KEY],
+    case erlang:process_info(Pid, [{dictionary, Key} || Key <- Keys]) of
+        undefined ->
+            none;
+        Held ->
+            case [Value || {_, Value} <- Held] of
+                [true, _, Caller, Wrapper, OuterRows] ->
+                    #{pid => Wrapper, rows => [{Caller, Pid} | OuterRows]};
+                [_, true | _] ->
+                    #{pid => Pid, rows => []};
+                _ ->
+                    case lists:member(Pid, Seen) of
+                        true ->
+                            none;
+                        false ->
+                            Caller = beamtalk_class_session:dispatch_caller_pid(Pid),
+                            waiting_edit(Caller, [Pid | Seen])
+                    end
+            end
+    end;
+waiting_edit(_, _) ->
+    none.
 
 -doc "Mark the calling process as running an edit's body (see `in_edit/0`).".
 -spec mark_edit() -> ok.
@@ -163,7 +205,8 @@ Claim the commit of the job the caller runs in: call it immediately before
 `code:load_binary/3`. Answers `ok` outside a job, and for a job that already
 claimed (a module of several classes loads more than once). Raises
 `install_interrupted` when the caller was interrupted before the claim, so the
-install stops with nothing loaded.
+install stops with nothing loaded. A job that an outer edit waits for claims that edit's
+commit first: to interrupt the outer edit cancels both, or neither.
 """.
 -spec claim_commit() -> ok.
 claim_commit() ->
@@ -171,22 +214,22 @@ claim_commit() ->
         false ->
             ok;
         true ->
-            Caller = erlang:get(?CALLER_KEY),
-            Spec = [{{Caller, '$2', pending}, [], [{{{const, Caller}, '$2', committed}}]}],
-            case ets:select_replace(?COMMITS, Spec) of
-                1 -> ok;
-                0 -> claimed_or_cancelled()
-            end
+            lists:foreach(
+                fun claim_commit/1,
+                lists:reverse([{erlang:get(?CALLER_KEY), self()} | erlang:get(?OUTER_ROWS_KEY)])
+            )
     end.
 
--spec claimed_or_cancelled() -> ok.
-claimed_or_cancelled() ->
-    case erlang:get(?CALLER_KEY) of
-        undefined ->
+%% Only the row of that job: its caller may have gone on to another edit.
+-spec claim_commit(commit_row()) -> ok.
+claim_commit({Caller, Job}) ->
+    Spec = [{{Caller, Job, pending}, [], [{{{const, Caller}, {const, Job}, committed}}]}],
+    case ets:select_replace(?COMMITS, Spec) of
+        1 ->
             ok;
-        Caller ->
+        0 ->
             case ets:lookup(?COMMITS, Caller) of
-                [{Caller, _, cancelled}] -> erlang:error(install_interrupted);
+                [{Caller, Job, cancelled}] -> erlang:error(install_interrupted);
                 _ -> ok
             end
     end.
@@ -331,7 +374,8 @@ job_main(
         fun_ := Fun,
         group_leader := GroupLeader,
         max_heap_mb := HeapMb,
-        deadline := Deadline
+        deadline := Deadline,
+        outer := Outer
     }
 ) ->
     logger:set_process_metadata(#{domain => [beamtalk, runtime]}),
@@ -344,6 +388,7 @@ job_main(
     %% only if the caller is collecting.
     ok = beamtalk_refactor_support:begin_changelog_warnings(),
     erlang:put(?CALLER_KEY, Caller),
+    erlang:put(?OUTER_ROWS_KEY, outer_rows(Outer)),
     track(Caller),
     Result =
         case beamtalk_late_spawn:attempt(fun() -> start_watchdog(Deadline) end) of
@@ -411,59 +456,6 @@ untrack_caller(Caller) ->
             ok
     end.
 
-%% The caller is a class gen_server: code a process-bound selector (`new`,
-%% `spawn`, ...) runs there. A job it waits for would call back into it (the
-%% class's own name, module and hot reload are answered by that process), so the
-%% region runs in the class process itself (ADR 0157, "Re-entrant edits", case
-%% 1; BT-5942). With the executor running it first takes the executor's slot.
--doc "Whether the calling process is a class gen_server.".
--spec is_class_process() -> boolean().
-is_class_process() ->
-    own_class_name() =/= undefined.
-
--spec own_class_name() -> atom() | undefined.
-own_class_name() ->
-    case beamtalk_class_registry:class_name_for_pid(self()) of
-        {ok, Name} -> Name;
-        not_found -> undefined
-    end.
-
-%% An edit of the calling class process's own class (or of a class sharing its
-%% module) cannot run: the install stops, reloads or asks the very process that
-%% is running it. Refuse it at once, before anything changes, so it is a
-%% structured error and not a wait for a timeout (BT-5942).
--doc """
-Raise a structured `load_error` when `Keys` name the class whose process the
-caller is (BT-5942); `ok` for every other caller.
-""".
--spec refuse_own_class([binary()]) -> ok.
-refuse_own_class(Keys) ->
-    case own_class_name() of
-        undefined ->
-            ok;
-        Name ->
-            case lists:member(beamtalk_workspace_edit_executor:key(Name), Keys) of
-                false -> ok;
-                true -> beamtalk_error:raise(own_class_edit_error(Name))
-            end
-    end.
-
--spec own_class_edit_error(atom()) -> #beamtalk_error{}.
-own_class_edit_error(Name) ->
-    Error0 = beamtalk_error:new(load_error, Name),
-    Error1 = beamtalk_error:with_message(
-        Error0,
-        iolist_to_binary([
-            <<"Class ">>,
-            atom_to_binary(Name, utf8),
-            <<" cannot be edited from its own class process">>
-        ])
-    ),
-    beamtalk_error:with_hint(
-        Error1,
-        <<"Nothing changed. Make the edit from outside the class's process-bound methods (new, spawn, startLink, ...), for example from the REPL or a request.">>
-    ).
-
 -doc """
 The job record for running `Fun` on behalf of the calling process: its
 group leader snapshotted, its bounds read. Nothing is started. `Subject` names
@@ -479,8 +471,13 @@ new_job(Subject, Fun) ->
         fun_ => Fun,
         group_leader => erlang:group_leader(),
         max_heap_mb => env(install_job_max_heap_mb, ?DEFAULT_MAX_HEAP_MB),
-        deadline => env_deadline()
+        deadline => env_deadline(),
+        outer => waiting_edit()
     }.
+
+-spec outer_rows(outer_edit() | none) -> [commit_row()].
+outer_rows(#{rows := Rows}) -> Rows;
+outer_rows(none) -> [].
 
 -doc """
 Start the unlinked wrapper that runs `Job` and recovers it if it dies. Its exit

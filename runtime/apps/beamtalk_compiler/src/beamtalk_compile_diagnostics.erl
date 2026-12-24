@@ -57,7 +57,7 @@ Either way, `compile:forms' warnings (e.g. unused-variable warnings in
 generated Core Erlang) were never surfaced to the developer.
 """.
 
--export([format_errors/1, format_warnings/1, print_warnings/1]).
+-export([format_errors/1, format_warnings/1, print_warnings/1, write_stderr/2]).
 
 -doc """
 Turn a `compile:forms/2' `{error, Errors, Warnings}' error list into a
@@ -146,7 +146,17 @@ runs inside a live node and logs its warnings instead (BT-5420); both share
 print_warnings([]) ->
     ok;
 print_warnings(Warnings) ->
-    io:put_chars(standard_error, format_warnings(Warnings)).
+    write_stderr("~ts", [format_warnings(Warnings)]).
+
+-doc """
+Writes formatted text to `standard_error`. A closed one (its reader has gone) drops the
+text: what a build has to report there must not fail the build (BT-6971).
+""".
+-spec write_stderr(io:format(), [term()]) -> ok.
+write_stderr(Format, Args) ->
+    %% `io:put_chars/2` is this request, but raises when it fails.
+    _ = io:request(standard_error, {put_chars, unicode, io_lib:format(Format, Args)}),
+    ok.
 
 %% sys_messages:format_messages/4 expects a string() file identifier;
 %% compile:forms/2's error tuples may carry it as a binary depending on

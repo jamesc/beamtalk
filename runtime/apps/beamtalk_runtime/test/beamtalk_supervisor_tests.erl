@@ -324,33 +324,23 @@ is_supervisor_returns_false_for_non_supervisor_class_test() ->
 
 current_returns_nil_when_not_running_test() ->
     %% current/1 returns nil when the supervisor is not started.
-    %% We need a class object with a ClassPid that has a name and a module:
-    %% a stand-in process published as a row.
-    FakeClassPid = spawn(fun() ->
-        receive
-            stop -> ok
-        end
-    end),
-    publish_fake_class('BT1960NotRunning', bt1960_not_running_mod, FakeClassPid),
+    %% We need a class object that has a name and a module: a stand-in
+    %% row.
+    publish_fake_class('BT1960NotRunning', bt1960_not_running_mod),
     try
         Self = class_arg('BT1960NotRunning', bt1960_not_running_mod),
         Result = beamtalk_supervisor:current(Self),
         ?assertEqual(nil, Result)
     after
         restore_class_args(),
-        retire_fake_class('BT1960NotRunning', FakeClassPid)
+        beamtalk_test_class_row:delete('BT1960NotRunning')
     end.
 
 current_returns_supervisor_tuple_when_running_test() ->
     %% current/1 returns a supervisor tuple when the process is registered.
     ModName = bt1960_current_mod,
     SupPid = start_named_supervisor(ModName),
-    FakeClassPid = spawn(fun() ->
-        receive
-            stop -> ok
-        end
-    end),
-    publish_fake_class('BT1960Current', ModName, FakeClassPid),
+    publish_fake_class('BT1960Current', ModName),
     try
         Self = class_arg('BT1960Current', ModName),
         Result = beamtalk_supervisor:current(Self),
@@ -358,20 +348,12 @@ current_returns_supervisor_tuple_when_running_test() ->
         ?assertEqual(SupPid, element(4, Result))
     after
         restore_class_args(),
-        retire_fake_class('BT1960Current', FakeClassPid),
+        beamtalk_test_class_row:delete('BT1960Current'),
         gen_server:stop(SupPid)
     end.
 
-%% A class process stand-in is known by its row and its pid-index entry, the only
-%% stores readers consult (BT-6240); the process itself answers nothing.
-publish_fake_class(Name, Module, Pid) ->
-    ok = beamtalk_test_class_row:insert(Name, Module, [], none, false),
-    beamtalk_class_registry:record_class_pid(Pid, Name).
-
-retire_fake_class(Name, Pid) ->
-    beamtalk_test_class_row:delete(Name),
-    beamtalk_class_registry:forget_class_pids(Pid, Name),
-    Pid ! stop.
+publish_fake_class(Name, Module) ->
+    ok = beamtalk_test_class_row:insert(Name, Module, [], none, false).
 
 %%====================================================================
 %% Tests: whichChildren/1
@@ -659,7 +641,7 @@ local_supervisor_timeout_is_not_node_down_test() ->
 
 remote_supervisor_failure_of_another_call_propagates_test() ->
     %% Under a remote handle, a failure whose OTP call names another process
-    %% (a class process lookup, say) is not blamed on the supervisor.
+    %% (a class lookup, say) is not blamed on the supervisor.
     Self = make_supervisor_tuple('BT3984RemoteSup', bt3984_remote_mod, unreachable_remote_pid()),
     lists:foreach(
         fun(Reason) ->
@@ -815,21 +797,9 @@ which_child_returns_nil_when_not_found_test() ->
     try
         Self = make_supervisor_tuple('TestSupWC', test_mod_wc, SupPid),
         %% Create a fake class arg with a gen_server-like pid for class_name.
-        FakeClassPid = spawn(fun() ->
-            (fun Loop() ->
-                receive
-                    {'$gen_call', From, class_name} ->
-                        gen_server:reply(From, 'MissingClass'),
-                        Loop();
-                    stop ->
-                        ok
-                end
-            end)()
-        end),
         ClassArg = class_arg('MissingClass', missing_mod),
         Result = beamtalk_supervisor:whichChild(Self, ClassArg),
-        ?assertEqual({ok, nil}, Result),
-        FakeClassPid ! stop
+        ?assertEqual({ok, nil}, Result)
     after
         restore_class_args(),
         gen_server:stop(SupPid)
@@ -842,24 +812,12 @@ which_child_stale_handle_test() ->
     gen_server:stop(SupPid),
     beamtalk_test_wait:dead(SupPid),
     Self = make_supervisor_tuple('StaleSupWC', stale_mod_wc, SupPid),
-    FakeClassPid = spawn(fun() ->
-        (fun Loop() ->
-            receive
-                {'$gen_call', From, class_name} ->
-                    gen_server:reply(From, 'X'),
-                    Loop();
-                stop ->
-                    ok
-            end
-        end)()
-    end),
     try
         ClassArg = class_arg('X', x_mod),
         Result = beamtalk_supervisor:whichChild(Self, ClassArg),
         ?assertMatch({error, #beamtalk_error{kind = stale_handle}}, Result)
     after
-        restore_class_args(),
-        FakeClassPid ! stop
+        restore_class_args()
     end.
 
 %%====================================================================
@@ -1125,21 +1083,20 @@ ensure_root_table_idempotent_test() ->
 %% Tests: instance-side configuration read in init/1 (ADR 0135 §2, BT-3963)
 %%====================================================================
 
-%% Register a real class process for one of the fixture's class names, with
+%% Register a real class for one of the fixture's class names, with
 %% the fixture as its module, answering the instance methods in `Config`.
 with_bt3963_class(ClassName, Config, Fun) ->
     beamtalk_test_boot:registry(),
     beamtalk_test_boot:lock_table(),
     beamtalk_class_metadata:new(),
     ok = beamtalk_bt3963_sup_fixture:configure(Config),
-    {ok, ClassPid} = beamtalk_object_class:start_link(ClassName, #{
+    Class = beamtalk_test_class:start(ClassName, #{
         superclass => none, module => beamtalk_bt3963_sup_fixture
     }),
-    unlink(ClassPid),
     try
         Fun()
     after
-        gen_server:stop(ClassPid, normal, 5000),
+        beamtalk_test_class:stop(Class),
         beamtalk_bt3963_sup_fixture:unconfigure()
     end.
 
@@ -1373,45 +1330,27 @@ bt3963_supervisor_child_class(Name) ->
 %% `Class supervisionSpec` -> `childSpec`: the fake answers `supervisionSpec` with its own
 %% class object and `childSpec` with the default Beamtalk child-spec dict
 %% `SupervisionSpec childSpec` builds for a supervisor (`#spawn`, no args, `#permanent`,
-%% shutdown `#infinity`). Its process only holds the class's name.
+%% shutdown `#infinity`).
 fake_supervisor_class(Name, Module) ->
     beamtalk_class_metadata:new(),
     ClassObj = beamtalk_class_object:new(Name),
-    Parent = self(),
-    Ref = make_ref(),
-    ClassPid = spawn(fun() ->
-        %% A class object reaches its class by name.
-        true = register(beamtalk_class_registry:registry_name(Name), self()),
-        ok = beamtalk_test_class_row:insert(Name, Module, [], 'Supervisor', false),
-        ok = beamtalk_test_class_row:as_class_process(Name),
-        ok = beamtalk_test_class_row:shadow_class_method(Name, supervisionSpec, fun(_Self) ->
-            ClassObj
-        end),
-        ok = beamtalk_test_class_row:shadow_class_method(Name, childSpec, fun(_Self) ->
-            #{
-                id => Name,
-                start => #{
-                    '$beamtalk_class' => 'Array',
-                    data => #{0 => ClassObj, 1 => spawn, 2 => []}
-                },
-                restart => permanent,
-                shutdown => infinity,
-                type => supervisor
-            }
-        end),
-        Parent ! {Ref, ClassObj},
-        (fun Loop() ->
-            receive
-                {'$gen_call', From, class_name} ->
-                    gen_server:reply(From, Name),
-                    Loop();
-                stop ->
-                    ok
-            end
-        end)()
+    ok = beamtalk_test_class_row:insert(Name, Module, [], 'Supervisor', false),
+    ok = beamtalk_test_class_row:shadow_class_method(Name, supervisionSpec, fun(_Self) ->
+        ClassObj
     end),
-    ?awaitMessage({Ref, ClassObj}),
-    {ClassPid, ClassObj}.
+    ok = beamtalk_test_class_row:shadow_class_method(Name, childSpec, fun(_Self) ->
+        #{
+            id => Name,
+            start => #{
+                '$beamtalk_class' => 'Array',
+                data => #{0 => ClassObj, 1 => spawn, 2 => []}
+            },
+            restart => permanent,
+            shutdown => infinity,
+            type => supervisor
+        }
+    end),
+    ClassObj.
 
 bt3963_dynamic_config(ChildClass, Overrides) ->
     maps:merge(
@@ -1427,7 +1366,7 @@ bt3963_dynamic_config(ChildClass, Overrides) ->
     ).
 
 dynamic_init_reads_per_instance_config_test() ->
-    {ChildPid, ChildClass} = bt3963_supervisor_child_class('BT3963DynChildSup'),
+    ChildClass = bt3963_supervisor_child_class('BT3963DynChildSup'),
     Config = bt3963_dynamic_config(ChildClass, #{
         %% Per-instance values, computed from `self args`.
         maxChildren => fun(Self) ->
@@ -1476,12 +1415,11 @@ dynamic_init_reads_per_instance_config_test() ->
             end
         end)
     after
-        ChildPid ! stop,
         beamtalk_test_class_row:delete('BT3963DynChildSup')
     end.
 
 dynamic_init_invalid_values_fail_start_with_validator_error_test() ->
-    {ChildPid, ChildClass} = bt3963_supervisor_child_class('BT3963DynChildSup2'),
+    ChildClass = bt3963_supervisor_child_class('BT3963DynChildSup2'),
     try
         lists:foreach(
             fun({Overrides, Selector}) ->
@@ -1502,7 +1440,6 @@ dynamic_init_invalid_values_fail_start_with_validator_error_test() ->
             ]
         )
     after
-        ChildPid ! stop,
         beamtalk_test_class_row:delete('BT3963DynChildSup2')
     end.
 
@@ -1594,7 +1531,7 @@ class_selfNew(ClassSelf) ->
 
 -doc """
 Set up ETS tables and register a fake class for start_child_via_class_method.
-Returns the fake class pid (a dummy process) that should be cleaned up after the test.
+Drop it with `beamtalk_test_class_row:delete/1`.
 """.
 setup_fake_class(ClassName) ->
     setup_fake_class(ClassName, undefined).
@@ -1606,35 +1543,15 @@ abstract-instantiation guard regardless of which process resolves them.
 """.
 setup_fake_class(ClassName, IsAbstract) ->
     beamtalk_class_metadata:new(),
-    %% Register a dummy process as the class gen_server so whereis_class resolves.
-    FakeClassPid = spawn(fun() ->
-        receive
-            stop -> ok
-        end
-    end),
-    RegName = beamtalk_class_registry:registry_name(ClassName),
-    register(RegName, FakeClassPid),
     %% Register module mapping so call_class_method_direct can find our fake methods.
     beamtalk_test_class_row:insert(ClassName, ?MODULE, undefined, undefined, IsAbstract),
-    FakeClassPid.
-
--doc "Clean up after a fake class test.".
-cleanup_fake_class(ClassName, FakeClassPid) ->
-    RegName = beamtalk_class_registry:registry_name(ClassName),
-    (try
-        unregister(RegName)
-    catch
-        _:_ -> ok
-    end),
-    FakeClassPid ! stop,
-    beamtalk_test_class_row:delete(ClassName),
     ok.
 
 %% --- Tests ---
 
 start_child_via_class_method_returns_ok_pid_test() ->
     %% A class method that returns {beamtalk_object, _, _, Pid} yields {ok, Pid}.
-    FakeClassPid = setup_fake_class('BT1875Actor'),
+    ok = setup_fake_class('BT1875Actor'),
     try
         {ok, ChildPid} = beamtalk_supervisor:start_child_via_class_method(
             'BT1875Actor', ?MODULE, 'class_create:value:', [hello, 42]
@@ -1643,20 +1560,20 @@ start_child_via_class_method_returns_ok_pid_test() ->
         ?assert(is_process_alive(ChildPid)),
         gen_server:stop(ChildPid)
     after
-        cleanup_fake_class('BT1875Actor', FakeClassPid)
+        beamtalk_test_class_row:delete('BT1875Actor')
     end.
 
 start_child_via_class_method_invalid_return_test() ->
     %% A class method that returns a non-actor value yields {error, WrappedError}
     %% where the error is a beamtalk_error with runtime_error kind.
-    FakeClassPid = setup_fake_class('BT1875Invalid'),
+    ok = setup_fake_class('BT1875Invalid'),
     try
         Result = beamtalk_supervisor:start_child_via_class_method(
             'BT1875Invalid', ?MODULE, class_returnInvalid, []
         ),
         ?assertBtErrorTuple(_, _, _, Result)
     after
-        cleanup_fake_class('BT1875Invalid', FakeClassPid)
+        beamtalk_test_class_row:delete('BT1875Invalid')
     end.
 
 raised_beamtalk_error(Fun) ->
@@ -1668,57 +1585,51 @@ raised_beamtalk_error(Fun) ->
         error:#beamtalk_error{} = E -> E
     end.
 
-%% White-box: the test is that `start_child_via_class_method` leaves no class identity (the pid reverse index) and no supervisor-spawn context key in the calling process.
+%% White-box: the test is that `start_child_via_class_method` leaves no supervisor-spawn context key in the calling process.
 start_child_via_class_method_cleans_process_dict_test() ->
     %% The process dictionary is cleaned up even on success.
-    FakeClassPid = setup_fake_class('BT1875Cleanup'),
+    ok = setup_fake_class('BT1875Cleanup'),
     try
         {ok, ChildPid} = beamtalk_supervisor:start_child_via_class_method(
             'BT1875Cleanup', ?MODULE, 'class_create:value:', [a, b]
         ),
         gen_server:stop(ChildPid),
         %% Verify the process is clean after the call.
-        ?assertEqual(undefined, beamtalk_object_class_read:own_class_name()),
         ?assertEqual(undefined, get(?BT_SUPERVISOR_SPAWN_CONTEXT_KEY))
     after
-        cleanup_fake_class('BT1875Cleanup', FakeClassPid)
+        beamtalk_test_class_row:delete('BT1875Cleanup')
     end.
 
-%% White-box: the test is that `start_child_via_class_method` leaves no class identity (the pid reverse index) and no supervisor-spawn context key in the calling process on error.
+%% White-box: the test is that `start_child_via_class_method` leaves no supervisor-spawn context key in the calling process on error.
 start_child_via_class_method_cleans_process_dict_on_error_test() ->
     %% Process dictionary entries are cleaned up even when the class method
     %% returns an invalid value.
-    FakeClassPid = setup_fake_class('BT1875CleanupErr'),
+    ok = setup_fake_class('BT1875CleanupErr'),
     try
         _ = beamtalk_supervisor:start_child_via_class_method(
             'BT1875CleanupErr', ?MODULE, class_returnInvalid, []
         ),
-        ?assertEqual(undefined, beamtalk_object_class_read:own_class_name()),
         ?assertEqual(undefined, get(?BT_SUPERVISOR_SPAWN_CONTEXT_KEY))
     after
-        cleanup_fake_class('BT1875CleanupErr', FakeClassPid)
+        beamtalk_test_class_row:delete('BT1875CleanupErr')
     end.
 
 start_child_via_class_method_child_linked_to_caller_test() ->
     %% The child started via class method is linked to the calling process
-    %% (which in production is the OTP supervisor process), NOT to the class
-    %% gen_server. This verifies the fix from the original Copilot review.
-    FakeClassPid = setup_fake_class('BT1875Link'),
+    %% (which in production is the OTP supervisor process).
+    ok = setup_fake_class('BT1875Link'),
     try
         {ok, ChildPid} = beamtalk_supervisor:start_child_via_class_method(
             'BT1875Link', ?MODULE, 'class_create:value:', [x, y]
         ),
-        %% The child should be linked to self() (the test process = the caller),
-        %% NOT to FakeClassPid (the class gen_server).
+        %% The child should be linked to self() (the test process = the caller).
         {links, CallerLinks} = process_info(self(), links),
-        {links, ClassLinks} = process_info(FakeClassPid, links),
         ?assert(lists:member(ChildPid, CallerLinks)),
-        ?assertNot(lists:member(ChildPid, ClassLinks)),
         %% Unlink before stopping to avoid test process crash.
         unlink(ChildPid),
         gen_server:stop(ChildPid)
     after
-        cleanup_fake_class('BT1875Link', FakeClassPid)
+        beamtalk_test_class_row:delete('BT1875Link')
     end.
 
 start_child_via_class_method_supervisor_restart_test() ->
@@ -1726,7 +1637,7 @@ start_child_via_class_method_supervisor_restart_test() ->
     %% This is the key integration test: a child spec using the class method MFA
     %% is placed in a real OTP supervisor, the child is killed, and we verify the
     %% supervisor restarts it automatically.
-    FakeClassPid = setup_fake_class('BT1875Restart'),
+    ok = setup_fake_class('BT1875Restart'),
     try
         ChildSpec = #{
             id => 'BT1875Restart',
@@ -1768,7 +1679,7 @@ start_child_via_class_method_supervisor_restart_test() ->
             gen_server:stop(SupPid)
         end
     after
-        cleanup_fake_class('BT1875Restart', FakeClassPid)
+        beamtalk_test_class_row:delete('BT1875Restart')
     end.
 
 start_child_via_class_method_real_self_spawn_supervisor_restart_test() ->
@@ -1786,7 +1697,7 @@ start_child_via_class_method_real_self_spawn_supervisor_restart_test() ->
     %% unlinked, so the supervisor below would never observe the killed
     %% child's exit and this test would fail (ChildPid2 =:= ChildPid1,
     %% or the child simply never restarts).
-    FakeClassPid = setup_fake_class('BT3243RealSpawnRestart'),
+    ok = setup_fake_class('BT3243RealSpawnRestart'),
     try
         ChildSpec = #{
             id => 'BT3243RealSpawnRestart',
@@ -1823,7 +1734,7 @@ start_child_via_class_method_real_self_spawn_supervisor_restart_test() ->
             gen_server:stop(SupPid)
         end
     after
-        cleanup_fake_class('BT3243RealSpawnRestart', FakeClassPid)
+        beamtalk_test_class_row:delete('BT3243RealSpawnRestart')
     end.
 
 start_child_via_class_method_real_self_spawn_as_supervisor_restart_test() ->
@@ -1838,7 +1749,7 @@ start_child_via_class_method_real_self_spawn_as_supervisor_restart_test() ->
     %% unconditionally unlinked regardless of caller context, so this
     %% supervisor would never see the killed child's exit and the test
     %% would fail.
-    FakeClassPid = setup_fake_class('BT3243RealNamedSpawnRestart'),
+    ok = setup_fake_class('BT3243RealNamedSpawnRestart'),
     try
         ChildSpec = #{
             id => 'BT3243RealNamedSpawnRestart',
@@ -1880,12 +1791,12 @@ start_child_via_class_method_real_self_spawn_as_supervisor_restart_test() ->
             gen_server:stop(SupPid)
         end
     after
-        cleanup_fake_class('BT3243RealNamedSpawnRestart', FakeClassPid)
+        beamtalk_test_class_row:delete('BT3243RealNamedSpawnRestart')
     end.
 
 start_child_via_class_method_returns_supervisor_tuple_test() ->
     %% A class method returning {beamtalk_supervisor, ...} yields {ok, Pid}.
-    FakeClassPid = setup_fake_class('BT1960SupReturn'),
+    ok = setup_fake_class('BT1960SupReturn'),
     try
         {ok, ChildPid} = beamtalk_supervisor:start_child_via_class_method(
             'BT1960SupReturn', ?MODULE, class_returnSupervisor, []
@@ -1895,10 +1806,9 @@ start_child_via_class_method_returns_supervisor_tuple_test() ->
         unlink(ChildPid),
         gen_server:stop(ChildPid)
     after
-        cleanup_fake_class('BT1960SupReturn', FakeClassPid)
+        beamtalk_test_class_row:delete('BT1960SupReturn')
     end.
 
-%% White-box: reads the calling process's class identity to check none lingers after the abstract-class refusal.
 start_child_via_class_method_rejects_abstract_class_test() ->
     %% an abstract class's `self new` — dispatched, via a class method
     %% run through start_child_via_class_method/4, in the SUPERVISOR process
@@ -1909,18 +1819,16 @@ start_child_via_class_method_rejects_abstract_class_test() ->
     %% (`handle_new_generic/2`) trusted that PD flag, so a genuinely abstract
     %% class would have instantiated successfully instead of raising. The key
     %% is gone (BT-6240); the class's abstractness is read from its row.
-    FakeClassPid = setup_fake_class('BT3106Abstract', true),
+    ok = setup_fake_class('BT3106Abstract', true),
     try
         ?assertBtError(
             instantiation_error,
             beamtalk_supervisor:start_child_via_class_method(
                 'BT3106Abstract', ?MODULE, class_selfNew, []
             )
-        ),
-        %% No class identity must linger in the supervisor process either way.
-        ?assertEqual(undefined, beamtalk_object_class_read:own_class_name())
+        )
     after
-        cleanup_fake_class('BT3106Abstract', FakeClassPid)
+        beamtalk_test_class_row:delete('BT3106Abstract')
     end.
 
 %%====================================================================
@@ -1964,9 +1872,7 @@ stop_terminates_children_test() ->
 
 %% The registered class object for a class started by `with_bt3963_class/3`.
 bt3962_class_self(ClassName) ->
-    beamtalk_class_registry:class_object_from_pid(
-        beamtalk_class_registry:whereis_class(ClassName)
-    ).
+    beamtalk_class_object:new(ClassName).
 
 linked_to_self(Pid) ->
     {links, Links} = erlang:process_info(self(), links),
@@ -1986,7 +1892,7 @@ supervise_starts_registered_unlinked_and_runs_initialize_once_test() ->
         try
             ?assertEqual(bt3963_sup('BT3963Sup', Pid), Sup),
             ?assertEqual(Pid, whereis(?BT3963_MOD)),
-            %% Unlinked from the caller (and so from any class process).
+            %% Unlinked from the caller.
             ?assertNot(linked_to_self(Pid)),
             begin
                 ?awaitMessage({initialized, Sup, Runner}, 2000),
@@ -2393,11 +2299,6 @@ bt3962_bt_spec(ClassObj, Id, StartFn, StartArgs) ->
 %% BT-6797: from 250 bytes on, a class method's function name is hashed.
 spec_to_otp_class_method_child_with_a_long_selector_test() ->
     Selector = list_to_atom(lists:duplicate(250, $s)),
-    FakePid = spawn(fun() ->
-        receive
-            stop -> ok
-        end
-    end),
     ClassObj = class_arg('BT6797LongFactory', bt6797_long_factory_mod),
     try
         #{start := Start} = beamtalk_supervisor:spec_to_otp(
@@ -2414,12 +2315,12 @@ spec_to_otp_class_method_child_with_a_long_selector_test() ->
         )
     after
         restore_class_args(),
-        retire_fake_class('BT6797LongFactory', FakePid)
+        beamtalk_test_class_row:delete('BT6797LongFactory')
     end.
 
 spec_to_otp_supervisor_child_mapping_test() ->
     M = bt3962_map_sup_mod,
-    {FakePid, ClassObj} = fake_supervisor_class('BT3962MapSupCls', M),
+    ClassObj = fake_supervisor_class('BT3962MapSupCls', M),
     Start = fun(StartFn, StartArgs, Mode) ->
         maps:get(
             start,
@@ -2461,7 +2362,6 @@ spec_to_otp_supervisor_child_mapping_test() ->
         ?assertBtError(type_error, Start(classMethod, [foo, []], static)),
         ?assertBtError(type_error, Start('spawnAs:scope:', [n1], static))
     after
-        FakePid ! stop,
         beamtalk_test_class_row:delete('BT3962MapSupCls')
     end.
 
@@ -2519,7 +2419,7 @@ nested_old_module_child_starts_through_the_trampoline_test() ->
     %% A parent built after ADR 0135 nests a child supervisor module that
     %% exports only start_link/0 (ADR 0125).
     Old = beamtalk_bt3962_old_sup_fixture,
-    {FakePid, ClassObj} = fake_supervisor_class('BT3962OldSupCls', Old),
+    ClassObj = fake_supervisor_class('BT3962OldSupCls', Old),
     try
         [Spec] = beamtalk_supervisor:build_child_specs([ClassObj]),
         SupFlags = #{strategy => one_for_one, intensity => 1, period => 5},
@@ -2531,13 +2431,12 @@ nested_old_module_child_starts_through_the_trampoline_test() ->
             stop_linked(Parent)
         end
     after
-        FakePid ! stop,
         beamtalk_test_class_row:delete('BT3962OldSupCls')
     end.
 
 nested_supervisor_children_with_integer_ids_restart_independently_test() ->
     with_bt3963_class('BT3963Sup', bt3963_static_config(#{}), fun() ->
-        {FakePid, ClassObj} = fake_supervisor_class('BT3962PairLeafCls', ?BT3963_MOD),
+        ClassObj = fake_supervisor_class('BT3962PairLeafCls', ?BT3963_MOD),
         try
             Specs = [
                 beamtalk_supervisor:spec_to_otp(bt3962_bt_spec(ClassObj, 1, spawn, [])),
@@ -2568,7 +2467,6 @@ nested_supervisor_children_with_integer_ids_restart_independently_test() ->
                 stop_linked(Parent)
             end
         after
-            FakePid ! stop,
             beamtalk_test_class_row:delete('BT3962PairLeafCls')
         end
     end).
@@ -2586,17 +2484,6 @@ terminate_child_by_class_test() ->
     ]),
     Self = make_supervisor_tuple('BT1980TermClass', bt1980_term_mod, SupPid),
     %% Build a class object arg whose class_name/1 returns the child id atom.
-    FakeClassPid = spawn(fun() ->
-        (fun Loop() ->
-            receive
-                {'$gen_call', From, class_name} ->
-                    gen_server:reply(From, bt1980_class_child),
-                    Loop();
-                stop ->
-                    ok
-            end
-        end)()
-    end),
     try
         ClassArg =
             class_arg('BT1980ClassChild', bt1980_class_child_mod),
@@ -2606,7 +2493,6 @@ terminate_child_by_class_test() ->
         ?assertEqual({ok, 0}, beamtalk_supervisor:countChildren(Self))
     after
         restore_class_args(),
-        FakeClassPid ! stop,
         (try
             gen_server:stop(SupPid)
         catch
@@ -2622,17 +2508,6 @@ terminate_child_by_class_not_found_test() ->
     %% missing child loses that signal. See ADR 0080 §Decision.
     SupPid = start_anon_supervisor(),
     Self = make_supervisor_tuple('BT1980TermClassNF', bt1980_term_nf_mod, SupPid),
-    FakeClassPid = spawn(fun() ->
-        (fun Loop() ->
-            receive
-                {'$gen_call', From, class_name} ->
-                    gen_server:reply(From, bt1980_missing_child),
-                    Loop();
-                stop ->
-                    ok
-            end
-        end)()
-    end),
     try
         ClassArg = class_arg('BT1980MissingChild', bt1980_missing_mod),
         ?assertEqual(
@@ -2641,7 +2516,6 @@ terminate_child_by_class_not_found_test() ->
         )
     after
         restore_class_args(),
-        FakeClassPid ! stop,
         gen_server:stop(SupPid)
     end.
 
@@ -2649,26 +2523,13 @@ terminate_child_by_class_not_found_test() ->
 %% startChild/1 and startChild/2 — DynamicSupervisor paths
 %%====================================================================
 
-%% Fake class object for startChild tests: returns a class object whose
-%% class gen_server replies class_name=<worker id atom>, and whose published
-%% class row names this test module (which exports start_worker/1) as its
-%% module: a class object carries no module (ADR 0158 D2), so it is read from
-%% the row.
+%% Class object for startChild tests: its published class row names this test module (which
+%% exports start_worker/1) as its module: a class object carries no module (ADR 0158 D2), so
+%% it is read from the row.
 make_child_class_for_startchild(ChildClassName) ->
     beamtalk_class_metadata:new(),
     beamtalk_test_class_row:insert(ChildClassName, ?MODULE, [], 'Object', false),
-    ChildClassPid = spawn(fun() ->
-        (fun Loop() ->
-            receive
-                {'$gen_call', From, class_name} ->
-                    gen_server:reply(From, ChildClassName),
-                    Loop();
-                stop ->
-                    ok
-            end
-        end)()
-    end),
-    {ChildClassPid, beamtalk_class_object:new(ChildClassName)}.
+    beamtalk_class_object:new(ChildClassName).
 
 %% A DynamicSupervisor for startChild tests; the test records its child class
 %% with set_child_class/2.
@@ -2746,7 +2607,7 @@ startChild_arity1_success_test() ->
     %% {ok, {beamtalk_object, ChildClass, Module, Pid}} for non-supervisor
     %% children.
     SupPid = start_dynamic_supervisor_with_nullary_child(),
-    {ChildClassPid, ChildClassObj} = make_child_class_for_startchild('BT1980DynWorker'),
+    ChildClassObj = make_child_class_for_startchild('BT1980DynWorker'),
     set_child_class(SupPid, ChildClassObj),
     try
         Self = {beamtalk_supervisor, 'BT1980DynSup', ?MODULE, SupPid},
@@ -2756,7 +2617,6 @@ startChild_arity1_success_test() ->
         ChildPid = element(4, Child),
         ?assert(is_process_alive(ChildPid))
     after
-        ChildClassPid ! stop,
         gen_server:stop(SupPid)
     end.
 
@@ -2776,7 +2636,7 @@ startChild_announces_child_added_test() ->
         'SupervisionChildAdded', self(), Handler, false
     ),
     SupPid = start_dynamic_supervisor_with_nullary_child(),
-    {ChildClassPid, ChildClassObj} = make_child_class_for_startchild('BT2445DynWorker'),
+    ChildClassObj = make_child_class_for_startchild('BT2445DynWorker'),
     set_child_class(SupPid, ChildClassObj),
     try
         Self = {beamtalk_supervisor, 'BT2445DynSup', ?MODULE, SupPid},
@@ -2787,7 +2647,6 @@ startChild_announces_child_added_test() ->
         ?assertEqual('BT2445DynWorker', maps:get(childClass, Event))
     after
         beamtalk_announcements:unsubscribe(SubRef),
-        ChildClassPid ! stop,
         gen_server:stop(SupPid),
         beamtalk_test_boot:stop_server(Bus)
     end.
@@ -2798,7 +2657,7 @@ startChild_arity2_success_test() ->
     %% Args=self() OTP supervisor calls start_worker(self()) (arity-1), which
     %% returns {ok, Pid}. Verify the wrapped result is {ok, {beamtalk_object, …}}.
     SupPid = start_dynamic_supervisor_for_startchild(),
-    {ChildClassPid, ChildClassObj} =
+    ChildClassObj =
         make_child_class_for_startchild('BT1980DynArgs'),
     set_child_class(SupPid, ChildClassObj),
     try
@@ -2808,7 +2667,6 @@ startChild_arity2_success_test() ->
         ?awaitMessage({worker_ready, _}),
         ?assertMatch({ok, {beamtalk_object, 'BT1980DynArgs', ?MODULE, _}}, Result)
     after
-        ChildClassPid ! stop,
         gen_server:stop(SupPid)
     end.
 
@@ -2908,17 +2766,6 @@ wrap_child_actor_returns_beamtalk_object_test() ->
     SupFlags = #{strategy => one_for_one, intensity => 1, period => 5},
     {ok, SupPid} = supervisor:start_link(?MODULE, {SupFlags, [ChildSpec]}),
     ?awaitMessage({worker_ready, _}),
-    FakeClassPid = spawn(fun() ->
-        (fun Loop() ->
-            receive
-                {'$gen_call', From, class_name} ->
-                    gen_server:reply(From, 'BT1980NonSupChild'),
-                    Loop();
-                stop ->
-                    ok
-            end
-        end)()
-    end),
     try
         Self = make_supervisor_tuple('BT1980WrapSup', bt1980_wrap_sup_mod, SupPid),
         ClassArg = class_arg('BT1980NonSupChild', ?MODULE),
@@ -2926,7 +2773,6 @@ wrap_child_actor_returns_beamtalk_object_test() ->
         ?assertMatch({ok, {beamtalk_object, 'BT1980NonSupChild', ?MODULE, _}}, Result)
     after
         restore_class_args(),
-        FakeClassPid ! stop,
         gen_server:stop(SupPid)
     end.
 
@@ -2951,24 +2797,12 @@ wrap_child_supervisor_returns_beamtalk_supervisor_test() ->
     SupFlags = #{strategy => one_for_one, intensity => 1, period => 5},
     {ok, SupPid} = supervisor:start_link(?MODULE, {SupFlags, [ChildSpec]}),
     ?awaitMessage({worker_ready, _}),
-    FakeClassPid = spawn(fun() ->
-        (fun Loop() ->
-            receive
-                {'$gen_call', From, class_name} ->
-                    gen_server:reply(From, 'BT1980WrapSupChildCls'),
-                    Loop();
-                stop ->
-                    ok
-            end
-        end)()
-    end),
     try
         Self = make_supervisor_tuple('BT1980WrapSup2', sup2_mod, SupPid),
         ClassArg = {?BT_CLASS_OBJECT_TAG, 'BT1980WrapSupChildCls'},
         Result = beamtalk_supervisor:whichChild(Self, ClassArg),
         ?assertMatch({ok, {beamtalk_supervisor, 'BT1980WrapSupChildCls', ?MODULE, _}}, Result)
     after
-        FakeClassPid ! stop,
         gen_server:stop(SupPid),
         beamtalk_test_class_row:delete('BT1980WrapSupChildCls')
     end.
@@ -2982,7 +2816,7 @@ build_child_specs_nested_supervisor_test() ->
     %% `supervisionSpec` -> `childSpec` like any child, and starts through the
     %% `start_supervisor_child` trampoline (anonymous, args nil), type
     %% supervisor, shutdown infinity, restart permanent.
-    {FakeClassPid, ClassObj} = fake_supervisor_class('BT1980NestedSupCls', bt1980_nested_sup_mod),
+    ClassObj = fake_supervisor_class('BT1980NestedSupCls', bt1980_nested_sup_mod),
     try
         [Spec] = beamtalk_supervisor:build_child_specs([ClassObj]),
         ?assertEqual('BT1980NestedSupCls', maps:get(id, Spec)),
@@ -2995,7 +2829,6 @@ build_child_specs_nested_supervisor_test() ->
         ?assertEqual(supervisor, maps:get(type, Spec)),
         ?assertEqual([bt1980_nested_sup_mod], maps:get(modules, Spec))
     after
-        FakeClassPid ! stop,
         beamtalk_test_class_row:delete('BT1980NestedSupCls')
     end.
 
@@ -3011,17 +2844,6 @@ terminateChild_class_alias_delegates_test() ->
     %% 'terminateChild:class:'/2 delegates to terminateChild/2.
     SupPid = start_anon_supervisor_with_worker(bt1980_alias_cls_child),
     Self = make_supervisor_tuple('BT1980AliasCls', bt1980_alias_cls_mod, SupPid),
-    FakeClassPid = spawn(fun() ->
-        (fun Loop() ->
-            receive
-                {'$gen_call', From, class_name} ->
-                    gen_server:reply(From, bt1980_alias_cls_child),
-                    Loop();
-                stop ->
-                    ok
-            end
-        end)()
-    end),
     try
         ClassArg =
             class_arg('BT1980AliasClsChild', bt1980_alias_cls_child_mod),
@@ -3029,7 +2851,6 @@ terminateChild_class_alias_delegates_test() ->
         ?assertEqual({ok, nil}, Result)
     after
         restore_class_args(),
-        FakeClassPid ! stop,
         (try
             gen_server:stop(SupPid)
         catch
@@ -3063,17 +2884,6 @@ terminate_child_static_idempotent_double_call_test() ->
     %% the idempotent behavior explicitly.
     SupPid = start_anon_supervisor_with_worker(bt1998_idemp_child),
     Self = make_supervisor_tuple('BT1998Idemp', bt1998_idemp_mod, SupPid),
-    FakeClassPid = spawn(fun() ->
-        (fun Loop() ->
-            receive
-                {'$gen_call', From, class_name} ->
-                    gen_server:reply(From, bt1998_idemp_child),
-                    Loop();
-                stop ->
-                    ok
-            end
-        end)()
-    end),
     try
         ClassArg =
             class_arg('BT1998IdempChild', bt1998_idemp_child_mod),
@@ -3090,7 +2900,6 @@ terminate_child_static_idempotent_double_call_test() ->
         )
     after
         restore_class_args(),
-        FakeClassPid ! stop,
         (try
             gen_server:stop(SupPid)
         catch
@@ -3139,17 +2948,6 @@ terminate_child_static_alias_idempotent_test() ->
     %% idempotent not_found → {ok, nil} convention on the static path.
     SupPid = start_anon_supervisor(),
     Self = make_supervisor_tuple('BT1998AliasIdemp', bt1998_alias_idemp_mod, SupPid),
-    FakeClassPid = spawn(fun() ->
-        (fun Loop() ->
-            receive
-                {'$gen_call', From, class_name} ->
-                    gen_server:reply(From, bt1998_alias_missing),
-                    Loop();
-                stop ->
-                    ok
-            end
-        end)()
-    end),
     try
         ClassArg =
             class_arg('BT1998AliasMissing', bt1998_alias_missing_mod),
@@ -3159,7 +2957,6 @@ terminate_child_static_alias_idempotent_test() ->
         )
     after
         restore_class_args(),
-        FakeClassPid ! stop,
         gen_server:stop(SupPid)
     end.
 
@@ -3174,7 +2971,7 @@ startChild_arity1_error_returns_child_start_failed_test() ->
     %% {?MODULE, start_worker, []} — calling start_worker/0 does not exist,
     %% so OTP returns {error, ...}.
     SupPid = start_dynamic_supervisor(),
-    {ChildClassPid, ChildClassObj} =
+    ChildClassObj =
         make_child_class_for_startchild('BT1980DynErr'),
     set_child_class(SupPid, ChildClassObj),
     try
@@ -3186,7 +2983,6 @@ startChild_arity1_error_returns_child_start_failed_test() ->
         ?assertEqual(startChild, BtError#beamtalk_error.selector),
         ?assertEqual(#{reason => undef}, answered_details(BtError))
     after
-        ChildClassPid ! stop,
         gen_server:stop(SupPid)
     end.
 
@@ -3284,7 +3080,7 @@ startChild_max_children_test() ->
     %% limit in details, without starting a child; freeing a slot lets the
     %% next start succeed.
     SupPid = start_capped_dynamic_supervisor(2),
-    {ChildClassPid, ChildClassObj} = make_child_class_for_startchild('BT3964DynWorker'),
+    ChildClassObj = make_child_class_for_startchild('BT3964DynWorker'),
     set_child_class(SupPid, ChildClassObj),
     try
         Self = {beamtalk_supervisor, 'BT3964CapSup', ?MODULE, SupPid},
@@ -3300,14 +3096,13 @@ startChild_max_children_test() ->
         ok = supervisor:terminate_child(SupPid, element(4, C1)),
         ?assertMatch({ok, _}, beamtalk_supervisor:startChild(Self))
     after
-        ChildClassPid ! stop,
         gen_server:stop(SupPid)
     end.
 
 startChild_max_children_zero_test() ->
     %% maxChildren = 0 refuses every start, including startChild/2 and /3.
     SupPid = start_capped_dynamic_supervisor(0),
-    {ChildClassPid, ChildClassObj} = make_child_class_for_startchild('BT3964DynZero'),
+    ChildClassObj = make_child_class_for_startchild('BT3964DynZero'),
     set_child_class(SupPid, ChildClassObj),
     try
         Self = {beamtalk_supervisor, 'BT3964ZeroSup', ?MODULE, SupPid},
@@ -3321,7 +3116,6 @@ startChild_max_children_zero_test() ->
         ),
         ?assertEqual(undefined, whereis(bt3964_never_registered))
     after
-        ChildClassPid ! stop,
         gen_server:stop(SupPid)
     end.
 
@@ -3433,7 +3227,7 @@ startChild_max_children_concurrent_test() ->
     Max = 8,
     N = 64,
     SupPid = start_enforced_capped_dynamic_supervisor(Max),
-    {ChildClassPid, ChildClassObj} = make_child_class_for_startchild('BT4068DynWorker'),
+    ChildClassObj = make_child_class_for_startchild('BT4068DynWorker'),
     set_child_class(SupPid, ChildClassObj),
     try
         Self = {beamtalk_supervisor, 'BT4068CapSup', ?MODULE, SupPid},
@@ -3452,7 +3246,6 @@ startChild_max_children_concurrent_test() ->
         Counts = supervisor:count_children(SupPid),
         ?assertEqual(Max, proplists:get_value(workers, Counts, 0))
     after
-        ChildClassPid ! stop,
         gen_server:stop(SupPid)
     end.
 
@@ -3462,7 +3255,7 @@ startChild_max_children_single_call_test() ->
     %% admitted and refused starts alike, on every arity.
     Max = 2,
     SupPid = start_enforced_capped_dynamic_supervisor(Max),
-    {ChildClassPid, ChildClassObj} = make_child_class_for_startchild('BT4068DynCalls'),
+    ChildClassObj = make_child_class_for_startchild('BT4068DynCalls'),
     set_child_class(SupPid, ChildClassObj),
     trace_sup_start_calls(),
     try
@@ -3495,7 +3288,6 @@ startChild_max_children_single_call_test() ->
         ?assertEqual({0, 5}, drain_sup_start_calls())
     after
         untrace_sup_start_calls(),
-        ChildClassPid ! stop,
         gen_server:stop(SupPid)
     end.
 
@@ -3504,7 +3296,7 @@ startChild_legacy_cap_still_counts_test() ->
     %% fixture that only stashes the limit) keeps the BT-3964 caller-side
     %% check: startChild calls supervisor:count_children/1 first.
     SupPid = start_capped_dynamic_supervisor(2),
-    {ChildClassPid, ChildClassObj} = make_child_class_for_startchild('BT4068DynLegacy'),
+    ChildClassObj = make_child_class_for_startchild('BT4068DynLegacy'),
     set_child_class(SupPid, ChildClassObj),
     trace_sup_start_calls(),
     try
@@ -3515,7 +3307,6 @@ startChild_legacy_cap_still_counts_test() ->
         ?assertEqual({1, 1}, drain_sup_start_calls())
     after
         untrace_sup_start_calls(),
-        ChildClassPid ! stop,
         gen_server:stop(SupPid)
     end.
 
@@ -3524,7 +3315,7 @@ startChild_max_children_arg_threading_test() ->
     %% the template untouched: startChild: delivers [Args], startChild:name:
     %% delivers [Args, Name].
     SupPid = start_enforced_capped_dynamic_supervisor(2),
-    {ChildClassPid, ChildClassObj} = make_child_class_for_startchild('BT4068DynArgs'),
+    ChildClassObj = make_child_class_for_startchild('BT4068DynArgs'),
     set_child_class(SupPid, ChildClassObj),
     try
         Self = {beamtalk_supervisor, 'BT4068ArgsSup', ?MODULE, SupPid},
@@ -3533,7 +3324,6 @@ startChild_max_children_arg_threading_test() ->
         ?assertMatch({ok, _}, beamtalk_supervisor:startChild(Self, #{n => 2}, bt4068_named)),
         ?assertEqual([#{n => 2}, bt4068_named], last_fake_child_args())
     after
-        ChildClassPid ! stop,
         gen_server:stop(SupPid)
     end.
 
@@ -3543,7 +3333,7 @@ startChild_max_children_terminate_releases_slot_test() ->
     %% Repeated rounds so a missing sync release would almost surely flake.
     Max = 2,
     SupPid = start_enforced_capped_dynamic_supervisor(Max),
-    {ChildClassPid, ChildClassObj} = make_child_class_for_startchild('BT4068DynTerm'),
+    ChildClassObj = make_child_class_for_startchild('BT4068DynTerm'),
     set_child_class(SupPid, ChildClassObj),
     try
         Self = {beamtalk_supervisor, 'BT4068TermSup', ?MODULE, SupPid},
@@ -3567,7 +3357,6 @@ startChild_max_children_terminate_releases_slot_test() ->
             lists:seq(1, 20)
         )
     after
-        ChildClassPid ! stop,
         gen_server:stop(SupPid)
     end.
 
@@ -3576,7 +3365,7 @@ startChild_max_children_restart_replays_original_args_test() ->
     %% the consumed token, strips it, and restarts the child with its
     %% ORIGINAL args — the token must never leak into the child's start.
     SupPid = start_enforced_capped_dynamic_supervisor(2, permanent),
-    {ChildClassPid, ChildClassObj} = make_child_class_for_startchild('BT4068DynRestart'),
+    ChildClassObj = make_child_class_for_startchild('BT4068DynRestart'),
     set_child_class(SupPid, ChildClassObj),
     try
         Self = {beamtalk_supervisor, 'BT4068RestartSup', ?MODULE, SupPid},
@@ -3600,7 +3389,6 @@ startChild_max_children_restart_replays_original_args_test() ->
             erlang:process_info(SupPid, {dictionary, '$beamtalk_max_children_state'}),
         ok = await_capacity_count(Tid, 2)
     after
-        ChildClassPid ! stop,
         gen_server:stop(SupPid)
     end.
 
@@ -3616,7 +3404,7 @@ dynamic_init_installs_capacity_state_test() ->
     %% state and a wrapped template; with maxChildren = 0 every startChild
     %% arity refuses without starting anything (the child module does not
     %% even exist — refusal happens before the template MFA runs).
-    {ChildPid, ChildClass} = bt3963_supervisor_child_class('BT4068DynChildSup'),
+    ChildClass = bt3963_supervisor_child_class('BT4068DynChildSup'),
     Config = bt3963_dynamic_config(ChildClass, #{maxChildren => 0}),
     try
         with_bt3963_class('BT3963Pool', Config, fun() ->
@@ -3653,14 +3441,13 @@ dynamic_init_installs_capacity_state_test() ->
             end
         end)
     after
-        ChildPid ! stop,
         beamtalk_test_class_row:delete('BT4068DynChildSup')
     end.
 
 dynamic_init_failing_child_releases_slot_test() ->
     %% A start whose child fails to start releases its slot: repeated failing
     %% starts never fill the pool, and never report max_children.
-    {ChildPid, ChildClass} = bt3963_supervisor_child_class('BT4068DynFailSup'),
+    ChildClass = bt3963_supervisor_child_class('BT4068DynFailSup'),
     Config = bt3963_dynamic_config(ChildClass, #{maxChildren => 1}),
     try
         with_bt3963_class('BT3963Pool', Config, fun() ->
@@ -3686,7 +3473,6 @@ dynamic_init_failing_child_releases_slot_test() ->
             end
         end)
     after
-        ChildPid ! stop,
         beamtalk_test_class_row:delete('BT4068DynFailSup')
     end.
 
@@ -3698,41 +3484,33 @@ startChild_arity1_stale_handle_test() ->
     %% startChild/1 on a dead supervisor returns
     %% {error, #beamtalk_error{kind = stale_handle}} via with_live_supervisor/3.
     SupPid = start_dynamic_supervisor(),
-    {ChildClassPid, ChildClassObj} =
+    ChildClassObj =
         make_child_class_for_startchild('BT1997StaleStart'),
     set_child_class(SupPid, ChildClassObj),
     gen_server:stop(SupPid),
     beamtalk_test_wait:dead(SupPid),
-    try
-        Self = {beamtalk_supervisor, 'BT1997StaleStartSup', ?MODULE, SupPid},
-        Result = beamtalk_supervisor:startChild(Self),
-        ?assertMatch({error, #beamtalk_error{kind = stale_handle}}, Result),
-        {error, BtError} = Result,
-        ?assertEqual('BT1997StaleStartSup', BtError#beamtalk_error.class),
-        ?assertEqual(startChild, BtError#beamtalk_error.selector)
-    after
-        ChildClassPid ! stop
-    end.
+    Self = {beamtalk_supervisor, 'BT1997StaleStartSup', ?MODULE, SupPid},
+    Result = beamtalk_supervisor:startChild(Self),
+    ?assertMatch({error, #beamtalk_error{kind = stale_handle}}, Result),
+    {error, BtError} = Result,
+    ?assertEqual('BT1997StaleStartSup', BtError#beamtalk_error.class),
+    ?assertEqual(startChild, BtError#beamtalk_error.selector).
 
 startChild_arity2_stale_handle_test() ->
     %% startChild/2 on a dead supervisor returns
     %% {error, #beamtalk_error{kind = stale_handle}}.
     SupPid = start_dynamic_supervisor(),
-    {ChildClassPid, ChildClassObj} =
+    ChildClassObj =
         make_child_class_for_startchild('BT1997StaleStart2'),
     set_child_class(SupPid, ChildClassObj),
     gen_server:stop(SupPid),
     beamtalk_test_wait:dead(SupPid),
-    try
-        Self = {beamtalk_supervisor, 'BT1997StaleStart2Sup', ?MODULE, SupPid},
-        Result = beamtalk_supervisor:startChild(Self, self()),
-        ?assertMatch({error, #beamtalk_error{kind = stale_handle}}, Result),
-        {error, BtError} = Result,
-        ?assertEqual('BT1997StaleStart2Sup', BtError#beamtalk_error.class),
-        ?assertEqual('startChild:', BtError#beamtalk_error.selector)
-    after
-        ChildClassPid ! stop
-    end.
+    Self = {beamtalk_supervisor, 'BT1997StaleStart2Sup', ?MODULE, SupPid},
+    Result = beamtalk_supervisor:startChild(Self, self()),
+    ?assertMatch({error, #beamtalk_error{kind = stale_handle}}, Result),
+    {error, BtError} = Result,
+    ?assertEqual('BT1997StaleStart2Sup', BtError#beamtalk_error.class),
+    ?assertEqual('startChild:', BtError#beamtalk_error.selector).
 
 startChild_arity2_error_returns_child_start_failed_test() ->
     %% startChild/2 propagates an OTP start failure as
@@ -3751,7 +3529,7 @@ startChild_arity2_error_returns_child_start_failed_test() ->
         modules => []
     },
     {ok, SupPid} = supervisor:start_link(?MODULE, {simple_one_for_one, ChildSpec}),
-    {ChildClassPid, ChildClassObj} =
+    ChildClassObj =
         make_child_class_for_startchild('BT1997ChildErr'),
     set_child_class(SupPid, ChildClassObj),
     try
@@ -3762,7 +3540,6 @@ startChild_arity2_error_returns_child_start_failed_test() ->
         ?assertEqual('BT1997ChildErrSup', BtError#beamtalk_error.class),
         ?assertEqual('startChild:', BtError#beamtalk_error.selector)
     after
-        ChildClassPid ! stop,
         gen_server:stop(SupPid)
     end.
 
@@ -3790,7 +3567,7 @@ with_live_supervisor_passes_through_error_test() ->
     %% inner fun builds {error, BtError} and with_live_supervisor returns it
     %% unchanged (no wrapping, no double-tagging).
     SupPid = start_dynamic_supervisor(),
-    {ChildClassPid, ChildClassObj} =
+    ChildClassObj =
         make_child_class_for_startchild('BT1997Pass2'),
     set_child_class(SupPid, ChildClassObj),
     try
@@ -3800,7 +3577,6 @@ with_live_supervisor_passes_through_error_test() ->
         %% not a doubly-wrapped {error, {error, ...}} or similar.
         ?assertMatch({error, #beamtalk_error{}}, Result)
     after
-        ChildClassPid ! stop,
         gen_server:stop(SupPid)
     end.
 
@@ -4448,43 +4224,39 @@ supervisor_restart_survival_via_named_proxy_from_outside_tree_test() ->
     %% the supervisor, then exercise the same restart path. This is the
     %% primary motivating use case from ADR 0079 — a cross-tree caller that
     %% would otherwise have to route through `which:`.
-    case erlang:whereis(beamtalk_class_Counter) of
-        undefined ->
-            ?assertEqual(undefined, erlang:whereis(beamtalk_class_Counter));
-        ClassPid when is_pid(ClassPid) ->
-            Name = bt1990_sup_crosstree,
-            bt1990_cleanup_name(Name),
-            ChildSpec = #{
-                id => 'BT1990CrossTree',
-                start => {beamtalk_actor, 'spawnAs', [Name, test_counter, 5]},
-                restart => permanent,
-                shutdown => 5000,
-                type => worker,
-                modules => [test_counter]
-            },
-            SupFlags = #{strategy => one_for_one, intensity => 5, period => 10},
-            {ok, SupPid} = supervisor:start_link(
-                ?MODULE, {SupFlags, [ChildSpec]}
-            ),
-            try
-                Pid1 = erlang:whereis(Name),
-                %% Look up the proxy from outside the supervisor tree.
-                Self = class_arg('Counter', test_counter),
-                {ok, Proxy} = beamtalk_actor_ffi:named(Self, Name),
-                ?assertMatch(
-                    #beamtalk_object{pid = {registered, Name}}, Proxy
-                ),
+    ok = beamtalk_test_class:ensure_counter_loaded(),
+    Name = bt1990_sup_crosstree,
+    bt1990_cleanup_name(Name),
+    ChildSpec = #{
+        id => 'BT1990CrossTree',
+        start => {beamtalk_actor, 'spawnAs', [Name, test_counter, 5]},
+        restart => permanent,
+        shutdown => 5000,
+        type => worker,
+        modules => [test_counter]
+    },
+    SupFlags = #{strategy => one_for_one, intensity => 5, period => 10},
+    {ok, SupPid} = supervisor:start_link(
+        ?MODULE, {SupFlags, [ChildSpec]}
+    ),
+    try
+        Pid1 = erlang:whereis(Name),
+        %% Look up the proxy from outside the supervisor tree.
+        Self = class_arg('Counter', test_counter),
+        {ok, Proxy} = beamtalk_actor_ffi:named(Self, Name),
+        ?assertMatch(
+            #beamtalk_object{pid = {registered, Name}}, Proxy
+        ),
 
-                %% Crash the child; the proxy must re-resolve to the fresh pid.
-                exit(Pid1, kill),
-                Pid2 = bt1990_wait_for_registration(Name, Pid1, 2000),
-                ?assertNotEqual(Pid1, Pid2),
-                ?assertEqual(5, beamtalk_message_dispatch:send(Proxy, getValue, []))
-            after
-                restore_class_args(),
-                gen_server:stop(SupPid),
-                bt1990_cleanup_name(Name)
-            end
+        %% Crash the child; the proxy must re-resolve to the fresh pid.
+        exit(Pid1, kill),
+        Pid2 = bt1990_wait_for_registration(Name, Pid1, 2000),
+        ?assertNotEqual(Pid1, Pid2),
+        ?assertEqual(5, beamtalk_message_dispatch:send(Proxy, getValue, []))
+    after
+        restore_class_args(),
+        gen_server:stop(SupPid),
+        bt1990_cleanup_name(Name)
     end.
 
 class_args_without_a_row_leave_none_test() ->
@@ -4502,19 +4274,8 @@ class_args_without_a_row_leave_none_test() ->
 %% `just test-isolation random --seed 2033118079`).
 class_arg_restores_existing_class_row_test() ->
     beamtalk_class_metadata:new(),
-    Parent = self(),
-    %% A row owned by another process stands in for a live class's row.
     Class = bt6132_live_class,
-    Owner = spawn(fun() ->
-        beamtalk_test_class_row:insert(Class, bt6132_real_mod, [go], 'Actor', false),
-        Parent ! {row_written, self()},
-        receive
-            stop -> ok
-        end
-    end),
-    receive
-        {row_written, Owner} -> ok
-    end,
+    beamtalk_test_class_row:insert(Class, bt6132_real_mod, [go], 'Actor', false),
     try
         {ok, Row0} = beamtalk_class_metadata:snapshot(Class),
         _ = class_arg(Class, bt6132_fake_mod),
@@ -4522,15 +4283,13 @@ class_arg_restores_existing_class_row_test() ->
         ok = restore_class_args(),
         ?assertEqual({ok, Row0}, beamtalk_class_metadata:snapshot(Class))
     after
-        Owner ! stop,
         beamtalk_test_class_row:delete(Class)
     end.
 
 %%% Helpers for the named-child-spec tests above.
 
-%% Build a minimal class-object tuple pointing at test_counter. The fake
-%% class gen_server only needs to answer `class_name` and `module_name`
-%% so that `build_child_spec` can read the module from the tuple.
+%% The class object of a `Counter` whose row names `test_counter`, for
+%% `build_child_spec`.
 bt1990_make_counter_class_obj() ->
     %% A class object carries no module (ADR 0158 D2): the module comes from
     %% the published class row, so point `Counter`'s row at `test_counter` for
@@ -4548,7 +4307,7 @@ bt1990_cleanup_class_obj({?BT_CLASS_OBJECT_TAG, _Class}) ->
             undefined -> none;
             Row -> Row
         end,
-    restore_class_row('Counter', Saved, self()),
+    restore_class_row('Counter', Saved),
     ok.
 
 %% Exercise the spec_to_otp/1 translation directly. The full build_child_spec
@@ -4592,8 +4351,8 @@ concurrent_supervise(HookOutcome) ->
         superclass => none,
         module => Helper
     },
-    %% The class process serves instance dispatch of `initialize`.
-    {ok, ClassPid} = beamtalk_object_class:start_link(ClassName, ClassInfo),
+    %% The class's row serves instance dispatch of `initialize`.
+    ClassRef = beamtalk_test_class:start(ClassName, ClassInfo),
     Parent = self(),
     Caller = fun(Tag) ->
         spawn_link(fun() ->
@@ -4677,7 +4436,7 @@ concurrent_supervise(HookOutcome) ->
                 end
         end,
         try
-            gen_server:stop(ClassPid, normal, 5000)
+            beamtalk_test_class:stop(ClassRef)
         catch
             _:_ -> ok
         end,
@@ -4872,7 +4631,7 @@ set_child_class_with_kind(SupPid, Obj, Kind) ->
 
 startChild_cached_kind_actor_test() ->
     SupPid = start_dynamic_supervisor_with_nullary_child(),
-    {ChildClassPid, ChildClassObj} = make_child_class_for_startchild('BT4502ActorWorker'),
+    ChildClassObj = make_child_class_for_startchild('BT4502ActorWorker'),
     set_child_class_with_kind(SupPid, ChildClassObj, actor),
     try
         Self = {beamtalk_supervisor, 'BT4502Sup', ?MODULE, SupPid},
@@ -4881,7 +4640,6 @@ startChild_cached_kind_actor_test() ->
             beamtalk_supervisor:startChild(Self)
         )
     after
-        ChildClassPid ! stop,
         gen_server:stop(SupPid)
     end.
 
@@ -4889,7 +4647,7 @@ startChild_cached_kind_supervisor_test() ->
     %% A cached `supervisor` kind wraps the child as a supervisor tuple without
     %% any class metadata (the class here has no metadata row at all).
     SupPid = start_dynamic_supervisor_with_nullary_child(),
-    {ChildClassPid, ChildClassObj} = make_child_class_for_startchild('BT4502SupWorker'),
+    ChildClassObj = make_child_class_for_startchild('BT4502SupWorker'),
     set_child_class_with_kind(SupPid, ChildClassObj, supervisor),
     try
         Self = {beamtalk_supervisor, 'BT4502Sup', ?MODULE, SupPid},
@@ -4898,14 +4656,13 @@ startChild_cached_kind_supervisor_test() ->
             beamtalk_supervisor:startChild(Self)
         )
     after
-        ChildClassPid ! stop,
         gen_server:stop(SupPid)
     end.
 
 startChild_old_format_entry_test() ->
     %% Pre-BT-4502 2-tuple entry (no cached kind) keeps working.
     SupPid = start_dynamic_supervisor_with_nullary_child(),
-    {ChildClassPid, ChildClassObj} = make_child_class_for_startchild('BT4502OldWorker'),
+    ChildClassObj = make_child_class_for_startchild('BT4502OldWorker'),
     set_child_class(SupPid, ChildClassObj),
     try
         Self = {beamtalk_supervisor, 'BT4502Sup', ?MODULE, SupPid},
@@ -4914,14 +4671,13 @@ startChild_old_format_entry_test() ->
             beamtalk_supervisor:startChild(Self)
         )
     after
-        ChildClassPid ! stop,
         gen_server:stop(SupPid)
     end.
 
 startChild_cached_kind_capped_test() ->
     %% Cap refusal and slot release are unchanged on the single-read path.
     SupPid = start_enforced_capped_dynamic_supervisor(1),
-    {ChildClassPid, ChildClassObj} = make_child_class_for_startchild('BT4502CapWorker'),
+    ChildClassObj = make_child_class_for_startchild('BT4502CapWorker'),
     set_child_class_with_kind(SupPid, ChildClassObj, actor),
     try
         Self = {beamtalk_supervisor, 'BT4502CapSup', ?MODULE, SupPid},
@@ -4937,7 +4693,6 @@ startChild_cached_kind_capped_test() ->
         wait_until_slots_used(SupPid, 0),
         ?assertMatch({ok, _}, beamtalk_supervisor:startChild(Self))
     after
-        ChildClassPid ! stop,
         gen_server:stop(SupPid)
     end.
 
@@ -4970,7 +4725,7 @@ class_arg(Name, Module) ->
 restore_class_args() ->
     Rows = class_arg_rows(),
     _ = erase(class_arg_rows),
-    lists:foreach(fun({Name, Saved}) -> restore_class_row(Name, Saved, self()) end, Rows).
+    lists:foreach(fun({Name, Saved}) -> restore_class_row(Name, Saved) end, Rows).
 
 class_arg_rows() ->
     case get(class_arg_rows) of
@@ -4991,14 +4746,13 @@ save_class_row(Name) ->
     end.
 
 %% Point `Name`'s row at a test module. An existing row is updated in place
-%% (`merge_identity/5` keeps its owner and every other fact); `insert/5` would
-%% hand it to the calling test process.
+%% (`merge_identity/5` keeps every other fact); `insert/5` would drop them.
 swap_class_row(Name, Module, Selectors, Super, Abstract) ->
     beamtalk_test_class_row:merge_identity(Name, Module, Selectors, Super, Abstract).
 
 %% Undo `swap_class_row/5`: the saved identity goes back in place, or, when
-%% `Name` had no row, the swapped-in row (owned by `Owner`) is removed.
-restore_class_row(Name, {Module, Selectors, Super, Abstract}, _Owner) ->
+%% `Name` had no row, the swapped-in row is removed.
+restore_class_row(Name, {Module, Selectors, Super, Abstract}) ->
     swap_class_row(Name, Module, Selectors, Super, Abstract);
-restore_class_row(Name, none, Owner) ->
-    beamtalk_class_metadata:delete_if_owner(Name, Owner).
+restore_class_row(Name, none) ->
+    beamtalk_test_class_row:delete(Name).

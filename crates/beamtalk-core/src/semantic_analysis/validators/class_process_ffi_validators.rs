@@ -137,6 +137,7 @@ const CLASS_METHOD_FFI: &[ClassMethodFfi] = &[
 /// that takes a fun (`lists:sort/2`) does not belong here.
 const RESOURCE_FREE_FFI: &[(&str, &str)] = &[
     // Backing functions of the stdlib's own constructors.
+    ("beamtalk_array", "new"),
     // Named counters belong to the runtime, not to their creator (BT-6707).
     ("beamtalk_atomic_counter", "new"),
     // `List new:`: checks its argument, and sends `asList` to a collection.
@@ -144,6 +145,7 @@ const RESOURCE_FREE_FFI: &[(&str, &str)] = &[
     ("beamtalk_process_ops", "makeRef"),
     ("beamtalk_queue", "new"),
     ("beamtalk_random", "new"),
+    ("beamtalk_set", "new"),
     // Pure OTP functions.
     ("erlang", "make_ref"),
     ("erlang", "phash2"),
@@ -289,12 +291,12 @@ impl Site<'_> {
         let (why, consequence) = match effect {
             CallerEffect::Resource => (
                 "which creates a resource tied to the calling process",
-                "so the resource is tied to the caller, not the class process",
+                "so the resource is tied to the caller, not to the class",
             ),
             CallerEffect::Identity => (
                 "which reads or changes the calling process itself (its pid, process \
                  dictionary, flags, links or monitors)",
-                "so it acts on the caller, not the class process",
+                "so it acts on the caller, not on the class",
             ),
         };
         Diagnostic::warning(
@@ -525,7 +527,7 @@ mod tests {
 
     #[test]
     fn reflection_selector_methods_run_in_the_caller() {
-        // BT-5155: the class process no longer intercepts `hasField:`/
+        // BT-5155: nothing intercepts `hasField:`/
         // `fieldAt:`/`fieldAt:put:`/`clearField:`, so a class method of that
         // name runs in the caller like any other and is reported.
         for src in [

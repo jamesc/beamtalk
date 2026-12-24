@@ -723,10 +723,10 @@ reason_of_path(_) -> <<"dynamic">>.
 class_module(ClassNameBin) ->
     case beamtalk_repl_errors:safe_to_existing_atom(ClassNameBin) of
         {ok, ClassName} ->
-            case beamtalk_class_registry:whereis_class(ClassName) of
-                Pid when is_pid(Pid) ->
-                    {ok, beamtalk_object_class:module_name_safe(Pid)};
-                _ ->
+            case beamtalk_class_registry:class_exists(ClassName) of
+                true ->
+                    {ok, beamtalk_object_class:module_name_safe(ClassName)};
+                false ->
                     protocol_module(ClassName)
             end;
         {error, _} ->
@@ -1028,8 +1028,7 @@ classification, for a `"remove-class"` ChangeLog entry that will be appended
 later — after `classRemoveFromSystemByName/1`'s teardown has already run.
 
 Must be called BEFORE that teardown starts: `class_source_file/1` needs the
-class's still-live registry pid to resolve its module (teardown stops the
-class gen_server), and `beamtalk_workspace_meta:get_class_source/1` needs the
+class's row to resolve its module (teardown drops it), and `beamtalk_workspace_meta:get_class_source/1` needs the
 `class_sources` entry that `beamtalk_class_lifecycle:class_removed/2` purges
 as part of the same teardown. Capturing here — mirrors the
 "read+parse before mutate" ordering `compile:source:`'s patch hook already
@@ -1049,7 +1048,12 @@ ChangeLog entry this feeds always carries `span: null`.
 """.
 -spec capture_class_removal_snapshot(binary()) -> map().
 capture_class_removal_snapshot(ClassNameBin) ->
-    Base = maybe_put_prev_source(#{}, current_class_source(ClassNameBin)),
+    Protocol =
+        case is_protocol(ClassNameBin) of
+            true -> #{protocol => true};
+            false -> #{}
+        end,
+    Base = maybe_put_prev_source(Protocol, current_class_source(ClassNameBin)),
     case class_source_file(ClassNameBin) of
         nil ->
             Base#{flushable => false, not_flushable_reason => no_source_reason(ClassNameBin)};
@@ -1061,6 +1065,12 @@ capture_class_removal_snapshot(ClassNameBin) ->
                     Base#{flushable => false, not_flushable_reason => Reason}
             end
     end.
+
+%% One that is no longer registered, because its file is gone, still has its class object.
+-spec is_protocol(binary()) -> boolean().
+is_protocol(NameBin) ->
+    beamtalk_repl_loader_protocol:is_protocol_name(NameBin) orelse
+        class_module(NameBin) =:= {ok, beamtalk_protocol_object}.
 
 %% The class's current tracked source text (whole-file, per `set_class_source/2`),
 %% or `undefined` when nothing has been recorded for it (mirrors
@@ -1095,6 +1105,8 @@ when the removal instead retired the class's pending entries, or a warning.
 """.
 -spec emit_remove_class_change_entry(binary(), map(), binary(), human | agent) ->
     emit_result() | {appended, non_neg_integer()}.
+emit_remove_class_change_entry(NameBin, #{protocol := true} = Snapshot, _Author, _AuthorKind) ->
+    protocol_removed(NameBin, Snapshot);
 emit_remove_class_change_entry(ClassNameBin, Snapshot, Author, AuthorKind) ->
     %% BT-5190: one server call decides and acts (see
     %% `beamtalk_workspace_changelog:retire_new_class_or_append/2`), so a call
@@ -1136,6 +1148,56 @@ emit_remove_class_change_entry(ClassNameBin, Snapshot, Author, AuthorKind) ->
             {warning, unrecorded_warning(Meta)}
     end.
 
+%% A protocol is edited in its file for now (BT-7011): its removal is no unsaved change,
+%% and neither are the edits of it that were not saved, so a flush leaves its file alone.
+-spec protocol_removed(binary(), map()) -> emit_result().
+protocol_removed(NameBin, Snapshot) ->
+    Unsaved = [
+        beamtalk_workspace_changelog:entry_seq(E)
+     || E <- beamtalk_workspace_changelog:active_entries(),
+        beamtalk_workspace_changelog:entry_class(E) =:= NameBin,
+        beamtalk_workspace_kinds:rename(beamtalk_workspace_changelog:entry_kind(E)) =:= none
+    ],
+    case {Snapshot, beamtalk_workspace_changelog:retire_entries(Unsaved)} of
+        {#{source_file := File}, Retired} ->
+            Noted = beamtalk_workspace_best_effort:run(
+                fun() -> beamtalk_workspace_meta:protocol_removed(NameBin, project_path(File)) end,
+                failed,
+                "Could not note that a protocol was removed (it is removed)",
+                #{protocol => NameBin}
+            ),
+            {warning,
+                iolist_to_binary([
+                    NameBin,
+                    <<" is removed from the running system only: ">>,
+                    File,
+                    case Noted of
+                        ok -> <<" still declares it, and a sync loads it again.">>;
+                        failed -> <<" still declares it; load that file to have it back.">>
+                    end,
+                    <<" To remove it for good, delete it from that file too.">>,
+                    [<<" Its unsaved edits are dropped.">> || Unsaved =/= [], Retired =:= ok],
+                    unretired(Retired)
+                ])};
+        {_NoFile, ok} ->
+            ok;
+        {_NoFile, Failed} ->
+            {warning, iolist_to_binary([NameBin, <<" is removed.">>, unretired(Failed)])}
+    end.
+
+-spec unretired(ok | {error, term()}) -> binary().
+unretired(ok) ->
+    <<>>;
+unretired({error, _}) ->
+    <<
+        " Its unsaved edits could not be dropped from the ChangeLog, so a flush may still "
+        "write them: see `Workspace changes`."
+    >>.
+
+-spec project_path(binary()) -> file:filename().
+project_path(File) ->
+    beamtalk_repl_paths:project_file(beamtalk_native_text:to_native(File)).
+
 -spec remove_class_input(binary(), map(), binary(), human | agent) -> map().
 remove_class_input(ClassNameBin, Snapshot, Author, AuthorKind) ->
     Base = #{
@@ -1157,11 +1219,11 @@ remove_class_input(ClassNameBin, Snapshot, Author, AuthorKind) ->
 class_source_file(ClassNameBin) ->
     case beamtalk_repl_errors:safe_to_existing_atom(ClassNameBin) of
         {ok, ClassName} ->
-            case beamtalk_class_registry:whereis_class(ClassName) of
-                Pid when is_pid(Pid) ->
-                    ModuleName = beamtalk_object_class:module_name_safe(Pid),
+            case beamtalk_class_registry:class_exists(ClassName) of
+                true ->
+                    ModuleName = beamtalk_object_class:module_name_safe(ClassName),
                     source_file_of(ClassNameBin, ModuleName);
-                _ ->
+                false ->
                     %% ADR 0127: a protocol's provision patch/removal is
                     %% recorded (and flushed) against the PROTOCOL's own file.
                     case protocol_module(ClassName) of

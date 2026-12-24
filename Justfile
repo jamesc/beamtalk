@@ -96,7 +96,7 @@ fixture_reader_tests := "(" + corpus_tests + ") & test(/shared_corpus|match_the_
 # is in the fast tier until someone decides otherwise. `cli_escript`'s `HTTPClient`
 # and `hackney` tests are here because they fetch real packages from the network. See
 # `docs/development/testing-strategy.md` (What belongs in-repo and what belongs in uat).
-slow_cli_test_names := "cli_release::release_builds_staged_tree_and_boot_artifacts cli_release::release_default_build_has_erts_tarball_provenance_and_shapes_test cli_release::release_no_include_erts_skips_erts_and_still_boots_test cli_release::release_tarball_unpacks_to_the_whole_startable_release_test cli_release::release_writes_launcher_scripts_test cli_release::release_launcher_foreground_ping_eval_rpc_stop_lifecycle_test cli_release::release_launcher_rpc_resolves_own_class_straight_after_ping_test cli_release::release_output_in_place_after_stop_test cli_release::release_upgrade_reads_a_value_older_than_its_field_test cli_release::release_launcher_tls_distribution_opt_in_test cli_release::release_upgrade_from_reports_missing_migration_and_removed_class_verbatim cli_release::release_upgrade_from_accepts_a_tarball cli_release::release_stages_native_modules_and_dependency_priv_test cli_release::release_launcher_rpc_and_eval_pass_metacharacters_verbatim_test cli_ssh::repl_over_stub_ssh_evaluates_and_exits_cleanly cli_ssh::attach_over_stub_ssh_reaches_a_running_workspace cli_ssh::mcp_remote_over_stub_ssh_answers_a_tool_call cli_ssh::repl_over_a_real_sshd_on_localhost cli_escript::escript_http_client_request_bt_6911 cli_escript::escript_hackney_request_bt_6911"
+slow_cli_test_names := "cli_release::release_builds_staged_tree_and_boot_artifacts cli_release::release_default_build_has_erts_tarball_provenance_and_shapes_test cli_release::release_no_include_erts_skips_erts_and_still_boots_test cli_release::release_tarball_unpacks_to_the_whole_startable_release_test cli_release::release_writes_launcher_scripts_test cli_release::release_launcher_foreground_ping_eval_rpc_stop_lifecycle_test cli_release::release_launcher_rpc_resolves_own_class_straight_after_ping_test cli_release::release_stop_ends_a_node_with_a_full_port_test cli_release::release_output_in_place_after_stop_test cli_release::release_upgrade_reads_a_value_older_than_its_field_test cli_release::release_launcher_tls_distribution_opt_in_test cli_release::release_upgrade_from_reports_missing_migration_and_removed_class_verbatim cli_release::release_upgrade_from_accepts_a_tarball cli_release::release_stages_native_modules_and_dependency_priv_test cli_release::release_launcher_rpc_and_eval_pass_metacharacters_verbatim_test cli_ssh::repl_over_stub_ssh_evaluates_and_exits_cleanly cli_ssh::attach_over_stub_ssh_reaches_a_running_workspace cli_ssh::mcp_remote_over_stub_ssh_answers_a_tool_call cli_ssh::repl_over_a_real_sshd_on_localhost cli_escript::escript_http_client_request_bt_6911 cli_escript::escript_hackney_request_bt_6911"
 slow_cli_tests := "package(=beamtalk-cli) & (" + replace(replace_regex(slow_cli_test_names, '(\S+)', 'test(=${1})'), ") test(", ") | test(") + ")"
 
 # Run local CI checks (BT-6089, ADR 0159 decision 8): `build` once, `pack-build` the result
@@ -2498,6 +2498,14 @@ test-stdlib-docs: build-stdlib build-bins run-test-stdlib-docs
 # Run-only form of `test-stdlib-docs`: the plain `beamtalk` from `bins`, no cargo.
 run-test-stdlib-docs:
     @{{py}} -I scripts/ci/just_recipes.py run-lang stdlib-docs
+
+# Run the `///` examples of every package under examples/ (BT-7040), each with its own classes
+# loaded. Nightly only (nightly.yml, job eunit-one-node).
+test-example-docs: build-stdlib build-bins run-test-example-docs
+
+# Run-only form of `test-example-docs`: the plain `beamtalk` from `bins`, no cargo.
+run-test-example-docs:
+    @{{py}} -I scripts/ci/just_recipes.py run-example-docs
 
 # Run the metamorphic testing harness (BT-3117): apply semantics-preserving
 # AST transforms (block-wrap, rename-locals, redundant-temp) to every

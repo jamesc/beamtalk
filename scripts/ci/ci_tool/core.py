@@ -6,7 +6,7 @@ import re
 import subprocess
 import sys
 from pathlib import Path
-from typing import Any, Iterable, Mapping
+from typing import Any, Callable, Iterable, Mapping
 
 EXIT_OK = 0
 EXIT_FAIL = 1  # the check found a problem
@@ -24,6 +24,24 @@ def gh_http_status(stderr: str | None) -> int | None:
     """The HTTP status `gh api` reports on stderr (`gh: Not Found (HTTP 404)`), or None."""
     m = HTTP_STATUS_RE.search(stderr or "")
     return int(m.group(1)) if m else None
+
+
+GhRunner = Callable[..., Any]  # subprocess.run, or a stand-in for it
+
+
+class GhError(Exception):
+    """GitHub could not be asked."""
+
+
+def gh_api(run: GhRunner, path: str, jq: str, *options: str) -> str | None:
+    """What `gh api path --jq jq` prints; None for a 404. `options` are more arguments for gh, for a write."""
+    result = run(["gh", "api", path, "--jq", jq, *options], capture_output=True, text=True)
+    if result.returncode == 0:
+        return str(result.stdout).strip()
+    status = gh_http_status(result.stderr)
+    if status == 404:
+        return None
+    raise GhError(f"gh api {path} failed (HTTP {status}): {(result.stderr or '').strip() or 'no output'}")
 
 
 def out(*lines: str) -> None:

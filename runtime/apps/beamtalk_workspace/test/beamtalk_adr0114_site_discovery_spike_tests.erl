@@ -70,7 +70,7 @@ No production code changes — this module is test-only, per this spike's scope.
 %% and safe alongside other test modules doing the same in this EUnit VM
 %% (`beamtalk_test_boot`'s own moduledoc) — no global process-group wipe here,
 %% unlike `beamtalk_object_class_tests`'s heavier setup/teardown, since this
-%% module must not disturb real stdlib class processes booted for its own or
+%% module must not disturb real stdlib classes booted for its own or
 %% sibling suites.
 corpus_setup() ->
     beamtalk_test_boot:boot_real_stdlib('Duration').
@@ -142,7 +142,7 @@ live_patch_setup() ->
     %% Boots the real runtime (idempotent alongside corpus_setup/0 within the
     %% same EUnit VM) so `AtomicCounter` is a real, indexed class to reference,
     %% then spawns one throwaway dynamic class of our own — never touching any
-    %% real stdlib class process, so no global pg/class-registry cleanup is
+    %% real stdlib classes, so no global pg/class-registry cleanup is
     %% needed beyond stopping our own class and purging its own xref rows.
     ok = beamtalk_test_boot:boot_real_stdlib('AtomicCounter'),
     %% `beamtalk_xref:build_method_entry/5`'s `sends` channel (used by the
@@ -159,15 +159,15 @@ live_patch_setup() ->
         module => bt3268_live_fixture,
         instance_methods => #{}
     },
-    {ok, Pid} = beamtalk_object_class:start_link('BT3268LiveFixture', ClassInfo),
-    Pid.
+    Class = beamtalk_test_class:start('BT3268LiveFixture', ClassInfo),
+    Class.
 
-live_patch_teardown(Pid) ->
-    gen_server:stop(Pid),
+live_patch_teardown(Class) ->
+    beamtalk_test_class:stop(Class),
     beamtalk_xref:purge_class('BT3268LiveFixture'),
     ok.
 
-live_patch_gap(Pid) ->
+live_patch_gap(Class) ->
     %% One method, two syntactically distinct reference forms to the same
     %% class — a type annotation (return type) and a constructor send —
     %% mirroring the ADR's own examples of what `referencesTo:` normally
@@ -178,7 +178,7 @@ live_patch_gap(Pid) ->
             "  AtomicCounter new: #bt3268LiveFixture"
         >>,
     NewFun = fun() -> ok end,
-    ok = beamtalk_test_class_row:install_instance_fun(Pid, makeCounter, NewFun, Source),
+    ok = beamtalk_test_class_row:install_instance_fun(Class, makeCounter, NewFun, Source),
     %% Index the method the way `ClassBuilder`'s `methodSource:` install does.
     ok = beamtalk_xref:register_class('BT3268LiveFixture', [
         beamtalk_xref:build_method_entry(false, makeCounter, Source, indexed, class_builder)

@@ -997,7 +997,7 @@ parse_errors(Source) ->
 -doc """
 The complete method definition for `Source' patching `Selector' (BT-4911) —
 see `beamtalk_compiler_port:complete_method_source/3'. Returns `{ok, Source}'
-or `{error, Reason, Message}' on transport failure.
+or `{error, Reason, Message}' on transport failure or a missing method header.
 """.
 -spec complete_method_source(binary(), binary()) ->
     {ok, binary()} | {error, atom(), binary()}.
@@ -1239,7 +1239,13 @@ init(_Args) ->
     %% without beamtalk_runtime on the code path (see recover_from_beam_modules/0).
     ok = logger:set_process_metadata(#{domain => [beamtalk, runtime]}),
     process_flag(trap_exit, true),
-    Port = open_port(),
+    case beamtalk_compiler_port:start() of
+        {ok, Port} -> {ok, #state{port = Port, classes = recover_classes()}};
+        {error, Text} -> {stop, {compiler_unavailable, Text}}
+    end.
+
+-spec recover_classes() -> map().
+recover_classes() ->
     %% ADR 0050 Phase 3: Recover class cache synchronously on start/restart.
     %% Compile requests arriving before recovery completes are queued by the
     %% gen_server mailbox — they will not see an empty cache.
@@ -1254,7 +1260,7 @@ init(_Args) ->
                 class_names => maps:keys(Classes)
             })
     end,
-    {ok, #state{port = Port, classes = Classes}}.
+    Classes.
 
 %% Test builds intercept the fault-injection requests before the real clauses
 %% (BT-5023). The fault state lives in the process dictionary, not the `#state{}`
@@ -1498,11 +1504,7 @@ handle_info(_Info, State) ->
     {noreply, State}.
 
 terminate(_Reason, #state{port = Port}) when is_port(Port) ->
-    (try
-        beamtalk_compiler_port:close(Port)
-    catch
-        _:_ -> ok
-    end),
+    beamtalk_compiler_port:close(Port),
     ok;
 terminate(_Reason, _State) ->
     ok.

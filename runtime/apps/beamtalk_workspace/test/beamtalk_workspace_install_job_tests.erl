@@ -26,7 +26,6 @@ job_test_() ->
         fun changelog_warnings_are_dropped_when_the_caller_is_not_collecting/1,
         fun changelog_warnings_come_back/1,
         fun a_nested_edit_runs_inline/1,
-        fun a_class_process_runs_inline_and_refuses_its_own_class/1,
         fun the_memory_bound_ends_the_job/1,
         fun the_deadline_ends_the_job/1,
         fun no_job_supervisor_runs_inline/1,
@@ -203,42 +202,6 @@ a_nested_edit_runs_inline(_) ->
             ?assert(beamtalk_workspace_install_job:in_job()),
             ?assertEqual(Job, run_edit(fun() -> self() end))
         end)
-    end.
-
-%% BT-5942: a class process waiting for a job that calls back into it would
-%% deadlock, so its region runs in the class process; editing its own class
-%% is refused at once.
-a_class_process_runs_inline_and_refuses_its_own_class(_) ->
-    fun() ->
-        Self = self(),
-        Name = 'Bt5942JobClass',
-        Pid = spawn_link(fun() ->
-            beamtalk_class_registry:record_class_pid(self(), Name),
-            receive
-                go ->
-                    Result =
-                        try
-                            RanIn = run_edit(fun() -> self() end),
-                            ?assertEqual(self(), RanIn),
-                            ?assertBtError(
-                                load_error,
-                                Name,
-                                beamtalk_workspace_install_job:refuse_own_class([
-                                    beamtalk_workspace_edit_executor:key(Name)
-                                ])
-                            ),
-                            ok
-                        catch
-                            Class:Reason -> {Class, Reason}
-                        end,
-                    Self ! {done, self(), Result}
-            end
-        end),
-        Pid ! go,
-        receive
-            {done, Pid, Result} -> ?assertEqual(ok, Result)
-        after 5000 -> ?assert(false)
-        end
     end.
 
 the_memory_bound_ends_the_job(_) ->

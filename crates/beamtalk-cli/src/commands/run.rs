@@ -256,7 +256,7 @@ pub(crate) fn validate_class_and_selector(class_name: &str, selector: &str) -> R
 /// Builds the project, discovers the runtime layout, constructs the BEAM
 /// code-path arguments and the `-eval` command string for the run-mode
 /// workspace startup.
-#[allow(clippy::too_many_arguments)] // the script's entry point plus env and the BEAM profile
+#[allow(clippy::too_many_arguments)] // the script's entry point plus env and `--optimize`
 fn prepare_eval_environment(
     env: &Env,
     project_root: &Utf8PathBuf,
@@ -268,7 +268,7 @@ fn prepare_eval_environment(
     optimize: super::OptimizeFlag,
 ) -> Result<Vec<OsString>> {
     errln!("Building...");
-    // Script/eval mode stays on the fast dev profile unless `--optimize` (BT-6099).
+    // Script/eval mode is a development build unless `--optimize` (BT-6099).
     super::build::build(
         env,
         project_root.as_str(),
@@ -388,13 +388,13 @@ fn run_script(
         cmd.env(name, binary);
     }
 
-    let mut child = cmd
-        .spawn()
+    let (mut child, tether) = beamtalk_process::tether::spawn_node(&mut cmd)
         .map_err(|e| miette!("{}", beamtalk_process::erl::spawn_failure(env, "erl", &e)))?;
 
     let status = child
         .wait()
         .map_err(|e| miette!("Failed to wait for BEAM node: {e}"))?;
+    drop(tether);
 
     if let Some(code) = forwarded_exit_code(status) {
         // ADR 0099 §3: the program owns its exit status. `Program exit: N`,
@@ -499,7 +499,7 @@ fn run_connected(
         );
     };
     if !workspace::is_node_running(paths, &node_info, Some(&workspace_id)) {
-        if let Some(err) = workspace::unresponsive_node_error(&workspace_id, &node_info) {
+        if let Some(err) = workspace::unresponsive_node_error(paths, &workspace_id, &node_info) {
             return Err(err);
         }
         miette::bail!(
@@ -610,7 +610,7 @@ fn build_script_eval_cmd(
     // `run` always passes its option, so the hidden-frames notice (which names
     // `--raw-mfa`) is printed here and not for an escript's `dispatch/3`.
     let dispatch_call = format!(
-        "beamtalk_script_harness:dispatch(ClassPid, {selector_atom}, {dispatch_args}, \
+        "beamtalk_script_harness:dispatch('{class_name}', {selector_atom}, {dispatch_args}, \
          #{{raw_mfa => {raw_mfa}}})"
     );
 
@@ -625,12 +625,11 @@ fn build_script_eval_cmd(
          project_path => <<\"{project_path_escaped}\"/utf8>>, \
          mode => run, \
          node_owning => true}}), \
-         ClassPid = beamtalk_class_registry:whereis_class('{class_name}'), \
-         case ClassPid of \
-             undefined -> \
-                 io:format(standard_error, \"Error: class '{class_name}' not found~n\", []), \
+         case beamtalk_class_registry:class_exists('{class_name}') of \
+             false -> \
+                 beamtalk_script_harness:write_error(\"Error: class '{class_name}' not found~n\", []), \
                  halt(1); \
-             _ -> \
+             true -> \
                  {dispatch_call} \
          end.",
         log_to_stderr = repl_startup::LOG_TO_STDERR_FRAGMENT,
@@ -697,8 +696,8 @@ fn run_package_as_otp_application(
         return Ok(());
     }
 
-    // Service mode builds with the same profile as `beamtalk build` (dev unless
-    // `--optimize`). The profile is part of the build provenance stamp, so a
+    // Service mode builds as `beamtalk build` does (a development build unless
+    // `--optimize`). `--optimize` is part of the build provenance stamp, so a
     // different default here made every `build` after a `run .` (and the
     // reverse) recompile the whole package and every dependency (BT-6201).
     errln!("Building...");
@@ -1438,7 +1437,7 @@ mod tests {
         // class_send + halt(0).
         assert!(
             cmd.contains(
-                "beamtalk_script_harness:dispatch(ClassPid, 'run', [], #{raw_mfa => false})"
+                "beamtalk_script_harness:dispatch('MyClass', 'run', [], #{raw_mfa => false})"
             ),
             "Eval should dispatch via the run harness: {cmd}"
         );
@@ -1680,7 +1679,7 @@ mod tests {
         );
         assert!(
             cmd.contains(
-                "beamtalk_script_harness:dispatch(ClassPid, 'main:', \
+                "beamtalk_script_harness:dispatch('Greeter', 'main:', \
                  [[<<65, 108, 105, 99, 101>>, <<66, 111, 98>>]], #{raw_mfa => false})"
             ),
             "Keyword entry should receive argv as one List(String): {cmd}"
@@ -1702,7 +1701,7 @@ mod tests {
         );
         assert!(
             cmd.contains(
-                "beamtalk_script_harness:dispatch(ClassPid, 'main:', [[]], #{raw_mfa => false})"
+                "beamtalk_script_harness:dispatch('Greeter', 'main:', [[]], #{raw_mfa => false})"
             ),
             "Empty argv should be a one-element dispatch list holding []: {cmd}"
         );

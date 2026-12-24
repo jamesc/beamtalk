@@ -128,9 +128,7 @@ sealed typed Object subclass: SelectorAudit
       excluding: excludedSet
       dnuScopes: dnuScopes
       into: Dictionary new
-    grouped keys
-      inject: List new
-      into: [:acc :sel | acc add: #{#selector => sel, #sites => (grouped at: sel)}]
+    grouped keys collect: [:sel | #{#selector => sel, #sites => (grouped at: sel) reversed}]
 
   /// Drop every audit row whose owner class has been removed since the index
   /// was read (D13). Each distinct `#owner` is resolved once through
@@ -159,9 +157,9 @@ sealed typed Object subclass: SelectorAudit
   /// it: a membership table for `includesKey:`.
   ///
   /// The audits ask one membership question per indexed send or method, over
-  /// everything that is loaded. A `Set` is a sorted list, so `includes:` walks
-  /// it and an audit would cost sends times selectors; a Dictionary key is
-  /// found by hash (BT-7001).
+  /// everything that is loaded, and the table is built one item at a time.
+  /// Adding to a large `Set` copies it; adding to a Dictionary does not
+  /// (BT-7001).
   class internal lookupOf: items :: List(E)
       into: result :: Dictionary(E, Boolean) -> Dictionary(E, Boolean) =>
     items inject: result into: [:acc :item | acc at: item put: true]
@@ -203,7 +201,8 @@ sealed typed Object subclass: SelectorAudit
 
   /// Group indexed send rows (`beamtalk_xref:allSends/0`) by their sent
   /// selector into `result` (`selector -> [sites]`), dropping any send that is
-  /// excluded. Returns the (possibly extended) Dictionary.
+  /// excluded. Returns the (possibly extended) Dictionary; each site list is
+  /// newest first, and the query reverses it once.
   ///
   /// Internal helper for `unimplementedSelectors`. Each `row` is a Dictionary with atom keys
   /// `#sent` (the sent selector), `#owner` (class-name Symbol), `#class_side` (Boolean), `#method`
@@ -215,7 +214,7 @@ sealed typed Object subclass: SelectorAudit
   class internal groupIndexedSends: sendRows :: List(Dictionary)
       excluding: excluded :: Dictionary(Symbol, Boolean)
       dnuScopes: dnuScopes :: Dictionary(String, Boolean)
-      into: result :: Dictionary -> Dictionary =>
+      into: result :: Dictionary -> Dictionary(Symbol, List(Dictionary)) =>
     sendRows
       inject: result
       into: [:acc :row |
@@ -235,7 +234,7 @@ sealed typed Object subclass: SelectorAudit
           ifFalse: [
             site := #{#class => cls, #selector => (row at: #method), #line => (row at: #line)}
             existing := acc at: sentSel ifAbsent: [List new]
-            acc at: sentSel put: (existing add: site)
+            acc at: sentSel put: (existing addFirst: site)
           ]
       ]
 
@@ -247,18 +246,12 @@ sealed typed Object subclass: SelectorAudit
   /// requirement `#'class foo'`; the prefix is dropped because the defined set is
   /// selector-only.
   class internal protocolRequiredSelectors -> List(Symbol) =>
-    Protocol allProtocols
-      inject: List new
-      into: [:acc :protocol |
-        (Protocol requiredMethods: protocol)
-          inject: acc
-          into: [:inner :sel |
-            name := sel asString
-            (name startsWith: "class ")
-              ifTrue: [inner add: (name drop: 6) asAtom]
-              ifFalse: [inner add: sel]
-          ]
+    Protocol allProtocols flatMap: [:protocol |
+      (Protocol requiredMethods: protocol) collect: [:sel |
+        name := sel asString
+        (name startsWith: "class ") ifTrue: [(name drop: 6) asAtom] ifFalse: [sel]
       ]
+    ]
 
   /// Selectors that are genuinely resolvable at runtime but are NOT surfaced
   /// through the compile-time `methods` dictionary, so `unimplementedSelectors`
@@ -370,7 +363,7 @@ sealed typed Object subclass: SelectorAudit
     // sends and stale rows already dropped).
     fullSentSet := self lookupOf: XrefIndex allSentSelectors into: Dictionary new
     excluded := self lookupOf: self runtimeCalledSelectors into: Dictionary new
-    SystemNavigation
+    (SystemNavigation
       liveClassesIn: classList
       inject: List new
       into: [:acc :cls |
@@ -387,6 +380,7 @@ sealed typed Object subclass: SelectorAudit
           excluded: excluded
           into: withInstance
       ]
+    ) reversed
 
   /// Selectors the runtime / framework invokes WITHOUT a source-visible Beamtalk
   /// send, so an override of one would otherwise look unused to `unusedSelectors`.
@@ -438,9 +432,9 @@ sealed typed Object subclass: SelectorAudit
       #hibernateAfter
     )
 
-  /// Append a `#{#class, #selector}` record for every locally-defined selector
-  /// of `aScope` that is unused, recording `owner` as the reported `#class`.
-  /// Returns the (possibly extended) result List.
+  /// Prepend a `#{#class, #selector}` record to `result` for every
+  /// locally-defined selector of `aScope` that is unused, recording `owner` as
+  /// the reported `#class` (newest first: the query reverses once).
   ///
   /// Internal helper for `unusedSelectors`. `aScope` is the scope to iterate
   /// (`cls` for instance-side, `cls class` for class-side); `owner` is the class
@@ -474,7 +468,7 @@ sealed typed Object subclass: SelectorAudit
           into: acc
       ]
 
-  /// Add a single `#{#class => owner, #selector => methodSel}` record to
+  /// Prepend a single `#{#class => owner, #selector => methodSel}` record to
   /// `result` unless `methodSel` is excluded. Returns `result` unchanged when
   /// the selector is excluded.
   ///
@@ -495,7 +489,7 @@ sealed typed Object subclass: SelectorAudit
       (excluded includesKey: methodSel)
         or: [skipForTest or: [self isPrimitiveMethod: methodSel in: aScope]]
     ]
-    ) ifTrue: [result] ifFalse: [result add: #{#class => owner, #selector => methodSel}]
+    ) ifTrue: [result] ifFalse: [result addFirst: #{#class => owner, #selector => methodSel}]
 
   /// Whether `aSelector` is invoked by the BUnit test runner rather than via a
   /// source send: `setUp`, `tearDown`, or any selector whose name starts with

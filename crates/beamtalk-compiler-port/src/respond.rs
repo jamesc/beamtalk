@@ -21,7 +21,8 @@ use beamtalk_core::semantic_analysis::protocol_source::{
 // ---------------------------------------------------------------------------
 
 /// Build ETF warning terms: one `#{message => Bin}` map per warning, plus
-/// `hint => Bin` when the diagnostic carried a hint (BT-4449). The single
+/// `hint => Bin` when the diagnostic carried a hint (BT-4449), and for a file
+/// compile `line => Int` and, for a protocol's text, `file => Bin`. The single
 /// builder every response shape uses, so all warning paths share one wire
 /// shape.
 pub(crate) fn build_warning_terms(warnings: &[Warning]) -> Vec<Term> {
@@ -33,9 +34,21 @@ pub(crate) fn build_warning_terms(warnings: &[Warning]) -> Vec<Term> {
             if let Some(hint) = &w.hint {
                 map.insert(atom("hint"), binary(hint));
             }
+            if let Some(line) = w.line {
+                map.insert(atom("line"), line_term(line));
+            }
+            if let Some(file) = &w.file {
+                map.insert(atom("file"), binary(file));
+            }
             Term::from(Map::from(map))
         })
         .collect()
+}
+
+fn line_term(line: u32) -> Term {
+    Term::from(eetf::FixInteger::from(
+        i32::try_from(line).unwrap_or(i32::MAX),
+    ))
 }
 
 /// Appends the `ThreadedIr` verifier diagnostics (`internal: ...`, ADR 0111
@@ -549,14 +562,30 @@ fn subject_term(subject: &beamtalk_core::source_analysis::DiagnosticSubject) -> 
 
 /// Build a response map for a simple string error (protocol-level errors, not diagnostics).
 pub(crate) fn error_response(diagnostics: &[String]) -> Term {
+    Term::from(Map::from(error_fields(diagnostics)))
+}
+
+/// The `complete_method_source` answer for a source that has no complete
+/// definition: an [`error_response`] whose `reason` sets it apart from the
+/// port's other errors.
+pub(crate) fn missing_header_response(diagnostic: String) -> Term {
+    let [status, diagnostics] = error_fields(&[diagnostic]);
+    Term::from(Map::from([
+        status,
+        diagnostics,
+        (atom("reason"), atom("missing_header")),
+    ]))
+}
+
+fn error_fields(diagnostics: &[String]) -> [(Term, Term); 2] {
     let diag_terms: Vec<Term> = diagnostics
         .iter()
         .map(|d| Term::from(Map::from([(atom("message"), binary(d))])))
         .collect();
-    Term::from(Map::from([
+    [
         (atom("status"), atom("error")),
         (atom("diagnostics"), Term::from(List::from(diag_terms))),
-    ]))
+    ]
 }
 
 /// Compute 1-based column number for a byte offset in source text.
@@ -600,6 +629,18 @@ pub(crate) fn format_codegen_error(
             format!(
                 "Code generation failed: unsupported feature: {feature} at line {line}, col {col}"
             )
+        }
+        CodeGenError::WriteNotThreaded {
+            construct,
+            span: Some(span),
+        } => {
+            let line = span.line_number(source);
+            let col = byte_offset_to_col(source, span.start());
+            let e = CodeGenError::WriteNotThreaded {
+                construct: construct.clone(),
+                span: None,
+            };
+            format!("Code generation failed at line {line}, col {col}: {e}")
         }
         _ => format!("Code generation failed: {e}"),
     }
@@ -671,12 +712,9 @@ fn diagnostic_response(
                 ),
                 _ => (d.message.to_string(), line_of(d.span)),
             };
-            let line_term = Term::from(eetf::FixInteger::from(
-                i32::try_from(line).unwrap_or(i32::MAX),
-            ));
             let mut map: std::collections::HashMap<Term, Term> = std::collections::HashMap::from([
                 (atom("message"), binary(&message)),
-                (atom("line"), line_term),
+                (atom("line"), line_term(line)),
             ]);
             if let Some(ref hint) = d.hint {
                 map.insert(atom("hint"), binary(hint.as_ref()));

@@ -119,17 +119,45 @@ pub fn build_eval_cmd(
     root_package: Option<&str>,
     hex_dep_names: &[String],
 ) -> String {
+    build_eval_cmd_loading(
+        port,
+        bind_addr,
+        log_level,
+        otp_app_name,
+        root_package,
+        hex_dep_names,
+        "",
+    )
+}
+
+/// [`build_eval_cmd`] with `load_fragment` (statements ending in `, `, or
+/// empty) run once the runtime and the dependencies are up, before the node
+/// says it is ready.
+#[must_use]
+pub fn build_eval_cmd_loading(
+    port: u16,
+    bind_addr: Option<Ipv4Addr>,
+    log_level: &str,
+    otp_app_name: Option<&str>,
+    root_package: Option<&str>,
+    hex_dep_names: &[String],
+    load_fragment: &str,
+) -> String {
     let hex_deps_start = hex_deps_start_fragment(hex_dep_names);
     let otp_app_start = otp_app_start_fragment(otp_app_name);
     let root_package_start = root_package_fragment(root_package);
     format!(
-        "{root_package_start}\
+        "try \
+         {root_package_start}\
          {}, \
          {hex_deps_start}\
          {otp_app_start}\
+         {load_fragment}\
          {{ok, ActualPort}} = beamtalk_repl_server:get_port(), \
          io:format(\"BEAMTALK_PORT:~B~n\", [ActualPort]), \
-         receive stop -> ok end.",
+         receive stop -> ok end \
+         catch C___:R___:S___ -> beamtalk_boot_report:failed(C___, R___, S___) \
+         end.",
         startup_prelude(port, bind_addr, log_level),
     )
 }

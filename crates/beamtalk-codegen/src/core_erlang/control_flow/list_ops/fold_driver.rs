@@ -446,7 +446,7 @@ impl FoldOp<'_> {
         str_check_var: &str,
     ) -> Epilogue<'_> {
         let element =
-            |n: usize, v: &str| docvec![" = ", form::element(n, leaf::var(v.to_string())), " in "];
+            |n: usize, v: &str| docvec![" = ", form::slot(n, leaf::var(v.to_string())), " in "];
         let var = |i: usize| leaf::var(vars[i].clone());
         let reversed = |out: usize, from: usize| {
             docvec![
@@ -825,7 +825,7 @@ impl CoreErlangGenerator {
                         "let ",
                         leaf::var(name.clone()),
                         " = ",
-                        form::element(index, leaf::var(acc_state_var.clone())),
+                        form::slot(index, leaf::var(acc_state_var.clone())),
                         " in ",
                     ]
                 })
@@ -980,7 +980,7 @@ impl CoreErlangGenerator {
                 .map_or(Document::Nil, |s| s.lambda_prologue(&acc_state_var)),
             slot_bindings,
             "let StateAcc = ",
-            form::element(state_index, leaf::var(acc_state_var.clone())),
+            form::slot(state_index, leaf::var(acc_state_var.clone())),
             " in ",
         ]);
         let body_doc =
@@ -1145,11 +1145,11 @@ impl CoreErlangGenerator {
                     "let ",
                     leaf::var(key.clone()),
                     " = ",
-                    form::element(1, leaf::var(lambda_param.clone())),
+                    form::slot(1, leaf::var(lambda_param.clone())),
                     " in let ",
                     leaf::var(val.clone()),
                     " = ",
-                    form::element(2, leaf::var(lambda_param.clone())),
+                    form::slot(2, leaf::var(lambda_param.clone())),
                     " in ",
                 ],
                 None => Document::Nil,
@@ -1234,9 +1234,9 @@ impl CoreErlangGenerator {
     /// The `{K, V}` pairs of the dictionary bound to `dict_var` that the keyed
     /// fold iterates: `maps:to_list/1` for a map literal, the receiver guard
     /// `beamtalk_map:pairs_for_threading/2` otherwise (it answers an untagged
-    /// map's pairs and raises a structured `type_error` for `Ets`, a value-type
-    /// instance, a user class or a non-map, instead of walking the wrong
-    /// entries; the keyed counterpart of `lookup_for_threading/3`, BT-3841).
+    /// map's pairs and raises `stateful_block_dispatch` for `Ets`, a value-type
+    /// instance or a user class, `does_not_understand` for a receiver without the
+    /// selector, instead of walking the wrong entries; the keyed counterpart of `lookup_for_threading/3`, BT-3841).
     fn keyed_pairs_doc(
         dict_var: &str,
         literal_receiver: bool,

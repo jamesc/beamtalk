@@ -63,6 +63,7 @@ Called by `beamtalk_object_class` gen_server handle_call clauses.
     resolve_module_or_raise/2,
     resolve_spawn_module_or_raise/3,
     check_init_args/5,
+    check_spawn_args/5,
     %% ADR 0123 §3: shared with beamtalk_shape_migration's reconcile step —
     %% a Value class has no init/1, so its declared-field defaults are
     %% derived from new/0 instead (AGENTS.md: no duplicate implementations).
@@ -88,9 +89,9 @@ Actor spawn via dynamic class dispatch: `beamtalk_class_dispatch_caller:spawn_ac
 calls it in the process that sent `spawn`/`spawnWith:` (ADR 0167 §3), on a module whose
 code is loaded. Answers the actor, or the error to raise.
 
-The actor is not linked to the sender, `native:` or not: the start link of a `native:`
-class's facade is dropped, so an actor started from a short-lived process does not die with
-it. It stays linked in a supervised child's factory (`?BT_SUPERVISOR_SPAWN_CONTEXT_KEY`),
+The actor is not linked to the sender, `native:` or not, so an actor started from a
+short-lived process does not die with it. A `native:` class's facade that an older build
+compiled links it (BT-7047); that link is dropped here. It stays linked in a supervised child's factory (`?BT_SUPERVISOR_SPAWN_CONTEXT_KEY`),
 where the sender is the supervisor (`beamtalk_actor:safe_spawn/2` has the same rule).
 """.
 -spec handle_spawn(list(), class_name(), atom(), boolean()) ->
@@ -249,9 +250,8 @@ is_module_loaded_with_new(_, _) ->
 Look up a class's `is_abstract` flag by name for the generic `new` path.
 
 Unlike `resolve_is_abstract_or_raise/2`, this does not raise on a metadata
-miss: `handle_new_generic/2` is reached from the external `X new` gen_server
-handler too (via `handle_new/4`), which must keep returning `{error, ...}` /
-`{ok, ...}` tuples rather than crashing the class's gen_server. A miss is
+miss: `handle_new_generic/2` is reached from a dynamic `X new` too (via
+`handle_new/4`), which answers `{error, ...}` / `{ok, ...}` tuples. A miss is
 reported as `not_found` so the caller can fail toward *rejecting*
 instantiation (via `class_metadata_missing_error/2`), not toward silently
 permitting it — the same "never guess `false` on a miss" rule
@@ -353,8 +353,8 @@ literal dicts. Elixir `struct!/2` parity.
 
 Single validation home for all three instantiation paths (no duplicate
 implementations): generated value-type `new/1`, generated actor `init/1`
-(leaf call only — parent-helper calls carry the leaf's keys and skip),
-and `build_generic_instance/3`.
+(through `check_spawn_args/5`; leaf call only — parent-helper calls carry the
+leaf's keys and skip), and `build_generic_instance/3`.
 
 Non-map `InitArgs` passes through untouched — each caller already handles
 that shape itself (`spawn/1` and `handle_new_generic/2` raise `type_error`;
@@ -407,6 +407,25 @@ check_init_args(Class, Selector, BaseState, InitArgs, ExtraAllowed) when
     end;
 check_init_args(_Class, _Selector, _BaseState, InitArgs, _ExtraAllowed) ->
     InitArgs.
+
+-doc """
+`check_init_args/5` for a generated actor's `init/1`: an undeclared key ends the
+start with the `#unknown_field` error as its reason, marked by
+`beamtalk_error:as_config_rejection/1`. The spawner raises that error as itself, since
+the caller passed the key; an `#unknown_field` raised by the class's own code arrives
+with a stacktrace and without the mark, and is a failed start (BT-6936).
+
+An `exit`, because its reason is then the start's `{error, Reason}` unchanged, for
+`gen_server` and for `beamtalk_actor_start:async_init_and_loop/2` alike.
+""".
+-spec check_spawn_args(class_name(), atom(), map(), term(), [atom()]) -> term().
+check_spawn_args(Class, Selector, BaseState, InitArgs, ExtraAllowed) ->
+    try
+        check_init_args(Class, Selector, BaseState, InitArgs, ExtraAllowed)
+    catch
+        error:#{error := #beamtalk_error{kind = unknown_field} = Error} ->
+            exit(beamtalk_error:as_config_rejection(Error))
+    end.
 
 -doc """
 Full declared field set for `Class`: own, inherited, and `late` names.
@@ -844,7 +863,7 @@ is seen at once.
 
 Every input is a `beamtalk_class_metadata` write that already invalidates the
 derived cache (module, superclass and the user-`new` facts by `publish/3`, removal by
-`delete_if_owner/2`; a runtime fun by `publish_update/2`), so a hot reload,
+`delete/1`; a runtime fun by `publish_update/2`), so a hot reload,
 redefinition, removal or newly installed constructor flips the verdict on the
 next call. Facts the generation does not track (whether `Module` is loaded and
 exports `new/0,1`) are re-checked by `plain_new/2` on every call.
@@ -967,8 +986,7 @@ method, and the `Actor>>spawnMonitored`/`spawnMonitoredWith:` FFI shims.
 
 Calls the compiled `Module:spawn_monitored/0,1` and answers its
 `{Actor, MonitorRef}` pair; raises `instantiation_error` on failure, like
-`class_self_spawn/4`. The monitor belongs to the process running this —
-for a class method, the class process.
+`class_self_spawn/4`. The monitor belongs to the process running this.
 """.
 -spec class_self_spawn_monitored(class_name(), atom(), boolean() | term(), list()) ->
     {#beamtalk_object{}, reference()}.
@@ -1098,15 +1116,14 @@ start_named(ClassName, Module, IsAbstract, InitArgs, Name, Selector) ->
             %% named children (ADR 0079), where that link is the
             %% restart mechanism. For *this* call site, the caller is
             %% normally a class method body executing `self spawnAs:`/
-            %% `self spawnWith:as:` inside the class's own gen_server
-            %% process (per AGENTS.md's "Blocks into class methods" rule) —
-            %% not a supervisor, so the link must not survive: a later kill
-            %% of the actor must not take the class process down with it.
+            %% `self spawnWith:as:` in its caller — not a supervisor, so the
+            %% link must not survive: a later kill of the actor must not take
+            %% the caller down with it.
             %% BT-3992: the link is severed inside the start, before this
             %% process stops trapping exits — `spawnAs` returns once
             %% `initialize` has returned, so continuations it requested run
             %% concurrently with us, and one that stops the actor right after
-            %% the start must not take the class process down.
+            %% the start must not take this process down.
             %%
             %% The exception is a
             %% `SupervisionSpec withClassMethod:` child whose
@@ -1209,9 +1226,9 @@ Resolve a class's own compiled module for a class-method self-send
 (ADR 0109 amendment).
 
 Codegen calls this from the instantiation intrinsics with a `ClassName` derived
-from `ClassSelf` (closure-captured, correct even inside a block executing in a
-foreign class's process). Deliberately does **not** read `ClassSelf.class_mod`
-(a class object carries none since ADR 0158 D2; `element(3)` is its pid) — that field is not reliably "the calling class's own
+from `ClassSelf` (closure-captured, correct in whatever process a block runs).
+Deliberately does **not** read `ClassSelf.class_mod`
+(a class object carries none since ADR 0158 D2) — that field is not reliably "the calling class's own
 module": at the inherited-class-method dispatch site
 (`beamtalk_class_dispatch:apply_class_method_in_context/6`), `ClassSelf` is
 constructed with `class_mod = DefiningModule` (the ancestor whose code is
@@ -1358,7 +1375,7 @@ Resolve a class's `is_abstract` flag for a class-method self-send
 
 Codegen calls this from `self spawn`/`self spawnWith:`/`self spawnAs:`/
 `self spawnWith:as:` with a `ClassName` derived from `ClassSelf` (closure-
-captured, correct even inside a block executing in a foreign class's process)
+captured, correct in whatever process a block runs)
 rather than the identity of the executing process.
 
 Raises a structured `internal_error` (`class_metadata_missing_error/2`) — not

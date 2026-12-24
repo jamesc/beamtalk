@@ -28,7 +28,7 @@ typed Object subclass: SchemePrinter
   /// ## Examples
   /// ```beamtalk
   /// SchemePrinter print: 0          // => "0"
-  /// SchemePrinter print: "hi"       // => "\"hi\""
+  /// SchemePrinter print: "hi"       // => """hi"""
   /// SchemePrinter print: #()        // => "()"
   /// ```
   class print: val :: SchemeValue -> String => self print: val inside: Set new

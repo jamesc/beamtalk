@@ -26,7 +26,7 @@ reconcile step alone. That is intentional (ADR 0123 § Runtime contract) —
 this module works standalone, ahead of the language surface that will
 populate those keys.
 
-**Migrations run in the calling process**, not the class's gen_server:
+**Migrations run in the calling process**:
 `invoke_hook/3` resolves the class's registered class object and calls
 `beamtalk_object_class:local_call/3`, proven safe mid-reload by BT-3535's
 napkin spike. A raised exception, a `does_not_understand` (stale/mismatched migrations table), or a
@@ -233,10 +233,10 @@ the same tolerant-degrade convention `read_meta/1` uses.
 warn_migrations_outside_table(Class, Migrations) ->
     TableSelectors = sets:from_list(maps:values(Migrations), [{version, 2}]),
     try
-        case beamtalk_class_registry:ensure_class(Class) of
-            undefined ->
+        case beamtalk_class_registry:class_exists(Class) of
+            false ->
                 ok;
-            _Registered ->
+            true ->
                 Stray = [
                     S
                  || S <- beamtalk_object_class_read:local_class_method_selectors_safe(Class),
@@ -297,10 +297,10 @@ and turns it into a step failure — this function does not catch.
 """.
 -spec invoke_hook(atom(), atom(), map()) -> map() | {error, term()}.
 invoke_hook(Class, Selector, Fields) ->
-    case beamtalk_class_registry:ensure_class(Class) of
-        undefined ->
+    case beamtalk_class_registry:class_exists(Class) of
+        false ->
             {error, {class_not_registered, Class}};
-        _ClassPid ->
+        true ->
             ClassObj = beamtalk_class_object:new(Class),
             beamtalk_object_class:local_call(ClassObj, Selector, [Fields])
     end.
@@ -580,6 +580,12 @@ pack(Instance, _Policy, Depth) when Depth >= ?MAX_PACK_DEPTH ->
         )};
 pack(Instance, Policy, Depth) ->
     case beamtalk_tagged_map:class_of(Instance) of
+        'Set' ->
+            %% Its storage is not a field. The envelope is the one that nodes
+            %% before 0.10.0 send and read (`unpack/3` has the other half).
+            {ok, {beamtalk_shape, 'Set', 1, #{elements => beamtalk_set:as_list(Instance)}}};
+        'Array' ->
+            {ok, {beamtalk_shape, 'Array', 1, #{data => beamtalk_tagged_map:array_data(Instance)}}};
         undefined ->
             {error,
                 beamtalk_error:with_hint(
@@ -654,7 +660,12 @@ reject_tier(_Tier, _Policy) -> false.
 -spec pack_field_value(tier(), term(), pack_policy(), non_neg_integer()) ->
     {ok, term()} | {error, #beamtalk_error{}}.
 pack_field_value(value_nested, Value, Policy, Depth) when is_map(Value) ->
-    case beamtalk_tagged_map:is_tagged(Value) of
+    %% The declared type can be wider than the value: an Array in a field of type
+    %% `Collection`, which is a Value.
+    case
+        beamtalk_tagged_map:is_tagged(Value) andalso
+            not is_builtin_passthrough(beamtalk_tagged_map:class_of(Value))
+    of
         true -> pack(Value, Policy, Depth + 1);
         false -> {ok, Value}
     end;
@@ -841,6 +852,14 @@ unpack(_Envelope, _Policy, Depth) when Depth >= ?MAX_PACK_DEPTH ->
             beamtalk_error:new(not_serialisable, 'Object'),
             <<"nested Value unpacking exceeded the recursion depth limit">>
         )};
+unpack({beamtalk_shape, 'Set', _ShapeVersion, #{elements := Elements}}, _Policy, _Depth) when
+    is_list(Elements)
+->
+    {ok, beamtalk_set:from_list(Elements)};
+unpack({beamtalk_shape, 'Array', _ShapeVersion, #{data := Data}}, _Policy, _Depth) when
+    is_map(Data)
+->
+    {ok, #{?BT_CLASS_TAG_KEY => 'Array', data => Data}};
 unpack({beamtalk_shape, Class, ShapeVersion, Fields}, Policy, Depth) when
     is_atom(Class), is_integer(ShapeVersion), ShapeVersion > 0, is_map(Fields)
 ->

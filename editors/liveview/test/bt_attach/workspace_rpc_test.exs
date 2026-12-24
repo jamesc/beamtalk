@@ -162,6 +162,24 @@ defmodule BtAttach.WorkspaceRpcTest do
                "Flush found 2 conflict(s); not written: a.bt (target_exists); b.bt (external_edit)"
     end
 
+    test "a file that was written, but not completely, is said with its detail" do
+      detail = "the class was written, but old.bt was not deleted"
+
+      assert Workspace.format_flush_conflicts(%{
+               conflicts: [
+                 %{file: "new.bt", reason: "old_file_kept", detail: detail},
+                 %{file: "b.bt", reason: "external_edit"}
+               ]
+             }) ==
+               "Flush found 2 conflict(s); not written: b.bt (external_edit); new.bt: " <> detail
+
+      assert Workspace.format_flush_conflicts(%{
+               "conflicts" => [
+                 %{"file" => "new.bt", "reason" => "old_file_kept", "detail" => detail}
+               ]
+             }) == "Flush found 1 conflict(s); new.bt: " <> detail
+    end
+
     test "no conflicts, or no summary, is nil" do
       assert Workspace.format_flush_conflicts(%{"conflicts" => []}) == nil
       assert Workspace.format_flush_conflicts(%{}) == nil
@@ -1405,7 +1423,8 @@ defmodule BtAttach.WorkspaceRpcTest do
           "clean" => false,
           "diff" => :null,
           "side" => "instance",
-          "oldClass" => :null
+          "oldClass" => :null,
+          "files" => ["/work/src/counter.bt", "/work/src/bank.bt"]
         },
         # Flushed (inactive), shadowed and clean entries stay out of the pane.
         %{"className" => "Counter", "selector" => "gone", "active" => false},
@@ -1429,7 +1448,8 @@ defmodule BtAttach.WorkspaceRpcTest do
                side: "instance",
                diff: nil,
                flushable: true,
-               author_kind: "human"
+               author_kind: "human",
+               files: ["/work/src/counter.bt", "/work/src/bank.bt"]
              } = row
     end
 
@@ -1599,7 +1619,7 @@ defmodule BtAttach.WorkspaceRpcTest do
       )
 
       assert Workspace.git_diff("src/foo.bt") ==
-               {:ok, %{worktree: "w", staged: "s", truncated: true}}
+               {:ok, %{worktree: "w", staged: "s", truncated: true, version: nil}}
     end
 
     test "git_diff/1 passes a refused path through, and degrades odd replies" do
@@ -1646,6 +1666,19 @@ defmodule BtAttach.WorkspaceRpcTest do
       assert Workspace.git_log(5) == {:error, {:unexpected_reply, :odd}}
     end
 
+    test "git_revert_file/2 sends the version of the diff that was shown" do
+      mock_rpc(
+        decode_asserting(
+          fn req ->
+            assert req == %{"op" => "git-revert-file", "path" => "a.bt", "shown" => "v1"}
+          end,
+          {:value, %{"path" => "a.bt"}}
+        )
+      )
+
+      assert Workspace.git_revert_file("a.bt", "v1") == {:ok, nil}
+    end
+
     # Each wrapper sends ITS OWN op and params: a copy/paste routing mistake
     # (unstage calling `git-stage`) fails the request assertion.
     for {fun, op, arg, param} <- [
@@ -1681,6 +1714,29 @@ defmodule BtAttach.WorkspaceRpcTest do
         assert apply(Workspace, unquote(fun), ["a.bt"]) ==
                  {:error, {:unreachable, :mock_scripted}}
       end
+    end
+  end
+
+  describe "supervision/1" do
+    test "says the name, the supervisor and whether it starts the object again" do
+      term = {:beamtalk_object, :Counter, :counter, self()}
+      info = %{"alive" => true, "registeredName" => "tally", "supervisor" => "Shop"}
+      none = %{info | "registeredName" => :null, "supervisor" => :null}
+
+      for {reply, expected} <- [
+            {{:value, Map.put(info, "startsAgain", true)},
+             {:ok, %{name: "tally", supervisor: "Shop", starts_again: true}}},
+            {{:value, Map.put(none, "startsAgain", :null)},
+             {:ok, %{name: nil, supervisor: nil, starts_again: nil}}},
+            {{:value, %{"alive" => false}}, {:error, :not_inspectable}},
+            {{:error, :no}, {:error, :no}},
+            {:odd, {:error, {:unexpected_reply, :odd}}}
+          ] do
+        mock_rpc(decode_ok({:beamtalk_repl_ops, :request}, reply))
+        assert Workspace.supervision(term) == expected
+      end
+
+      assert Workspace.supervision(1) == {:error, :not_inspectable}
     end
   end
 

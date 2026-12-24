@@ -316,7 +316,7 @@ The only measurable gain is the third row, and it is exactly R2 (Decision 5). R2
 Each implementation issue reports, on its PR, the same numbers before and after:
 
 1. **Micro:** `just bench-dispatch time 9` rows p1–p6, c1–c3, and a new row **x1** (a class-side self-send in an open class), added to `benchmarks/dispatch-overhead` with Decision 4.
-2. **Benchmarks Game:** [`benchmarks-game`](https://github.com/jamesc/beamtalk-examples/tree/main/benchmarks-game) `just bench` for n-body, fasta, k-nucleotide, binary-trees and spectral-norm, plus mandelbrot for Decision 4. Built with `--optimize` (required: the dev profile compiles with `no_ssa_opt`, BT-6099, BT-6601), and timed in-process as well, since VM start-up (0.9 s) is a large share of the smaller inputs.
+2. **Benchmarks Game:** [`benchmarks-game`](https://github.com/jamesc/beamtalk-examples/tree/main/benchmarks-game) `just bench` for n-body, fasta, k-nucleotide, binary-trees and spectral-norm, plus mandelbrot for Decision 4. Built with `--optimize` (required when this was written: default builds compiled with `no_ssa_opt` until BT-7052, BT-6099, BT-6601), and timed in-process as well, since VM start-up (0.9 s) is a large share of the smaller inputs.
 3. **Coverage:** the dynamic-site report's count per reason for the ports and for Buccaneer, before and after.
 4. **Buccaneer:** `bench/run.sh bench_profile --impl buccaneer --row get_c10|h2_get_10x10 --type call_count` (as in `profile-real-workloads.md`), and request latency from `bench/run.sh` on the same machine before and after Decision 4. This needs Buccaneer's bench client and a second VM; it was not run for this ADR.
 
@@ -397,6 +397,7 @@ When an untyped receiver gets a selector that exactly one class in scope defines
 - For: no annotation needed. n-body's `mass`, `vx`, `vy` and `vz` have one implementor each in the package.
 - Against: the implementor set is open (the REPL, other packages, stdlib selectors with many implementors, such as `x`, `size`, `at:`). Every untyped send with a unique-looking selector grows by about 85 bytes whether it hits or not. The hit rate is unknown until measured on real code.
 - Deferred, not rejected (maintainer decision 3).
+- Counted (BT-6615, [evidence](0166-guarded-sends-evidence.md#untyped-sends-whose-selector-has-one-implementor-bt-6615-maintainer-decision-3)): a selector has one implementor in scope at 35 of 52 untyped sites of the unannotated ports, 0 of 5 of today's ports and 29 of 85 of Buccaneer.
 
 ### Guard actor sends
 Rejected: about 1% of a 1.5 µs `gen_server:call`.

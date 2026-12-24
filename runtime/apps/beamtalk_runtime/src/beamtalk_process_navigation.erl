@@ -94,6 +94,7 @@ timeout-guarded `sys:get_status/1` fetch — never called during snapshotting.
     enrich/1,
     child_handles/1,
     child_handles/2,
+    supervision/1,
     rootOf/1,
     children/1,
     parent/1,
@@ -320,27 +321,9 @@ on(#{?BT_CLASS_TAG_KEY := 'Node', name := Name}, Limit) ->
 %% failure taxonomy: `noconnection` -> `node_down`, `timeout` -> `timeout`,
 %% anything else -> a generic `runtime_error` naming the reason).
 %%
-%% Unlike `remote_shape_manifest/1` (a plain map of primitives), a
-%% `SupervisionNode`'s `behaviourClass` field is a live class object
-%% (`#beamtalk_object{}`, the target node's own `Counter` class gen_server) —
-%% `erpc:call/5` alone would copy that raw record across as plain Erlang term
-%% data, so a `behaviourClass` compared against *this* node's own `Counter`
-%% (e.g. `tree findClass: Counter`) would never match (wrong node, wrong
-%% pid). ADR 0126 §5.1's generic class-object-to-by-name rewrite does not
-%% reach it either: that rewrite lives in `beamtalk_wire`'s *outer* term walk,
-%% and a `SupervisionNode` (a `Value`) is handed to `pack_wire/1`'s *inner*
-%% recursion once met, which — per ADR 0123 — only descends into fields
-%% *declared* as `Value` types; `behaviourClass :: Class | Nil` is
-%% `Object`-kind, not `Value`-kind, so it is untouched (the wire ADR's own
-%% documented "Known, inherited scope gap": a nested Object-kind field is not
-%% composed generically). Rather than special-case the whole `Class` tier
-%% inside the shared wire codec for the sake of one tooling op,
-%% `remote_snapshot_target/1` rewrites just this one field to a by-name
-%% reference on the target node before it crosses, and `class_ref_in/1`
-%% below resolves it back against *this* node's own class registry after —
-%% the same by-name-rewrite *idea* ADR 0126 §5.1 already establishes for
-%% every other class-object crossing, applied narrowly where the generic
-%% walk's own documented gap leaves it undone.
+%% A node's `behaviourClass` crosses as a by-name reference (`remote_snapshot_target/1`) and
+%% `class_ref_in/1` resolves it here: `nil` when this node does not have the class. The wire
+%% codec does not do that for a class in a field of a `Value` (ADR 0126 §5.1).
 -spec remote_default_snapshot(node(), non_neg_integer()) ->
     {ok, [node_map()]} | {error, #beamtalk_error{}}.
 remote_default_snapshot(Name, Limit) ->
@@ -632,11 +615,6 @@ infra_deny_list() ->
             beamtalk_stdlib,
             beamtalk_trace_store,
             beamtalk_reactive_subprocess_sup,
-            %% Class gen_servers moved under a supervisor; keep them
-            %% (and their recovery monitor) out of the default snapshot, as
-            %% class processes always were before supervision.
-            beamtalk_class_sup,
-            beamtalk_class_monitor,
             beamtalk_constructor_owner_sup,
             %% Workspace plumbing: the workspace supervisor itself, the
             %% ChangeLog, the compiler server/port, the REPL compiler.
@@ -989,16 +967,11 @@ supervisor_callback_module(Pid) ->
     end.
 
 %% Map a compiled module atom to its Beamtalk class name via the class
-%% registry's metadata rows, or `nil` for a non-Beamtalk (foreign) module. A
-%% class whose process is down but whose row remains still resolves (the old
-%% live-class-entries read skipped it). Reliable: it matches
+%% registry's metadata rows, or `nil` for a non-Beamtalk (foreign) module. Reliable: it matches
 %% the registry's recorded module, never reconstructs the name from text.
 %%
 %% `beamtalk_class_registry:class_name_for_module/1` reads one module's own
-%% cached row (one small ETS read, independent of the class count): no
-%% `gen_server:call` to a class process (this
-%% can run inside one, where such calls deadlock two classes against each
-%% other, BT-3820) and no per-call scan of every loaded class, however many
+%% cached row (one small ETS read, independent of the class count): no per-call scan of every loaded class, however many
 %% supervisor-looking pids a snapshot walk meets (the fan-out BT-3605 hit
 %% inside a remote `erpc` worker).
 -spec class_name_for_module(module() | nil) -> atom() | nil.
@@ -1104,6 +1077,84 @@ child_handles(SupPidStr, Limit) ->
             end;
         error ->
             {error, child_handles_bad_pid_error(SupPidStr)}
+    end.
+
+-doc """
+What stopping the process `Pid` would do beyond ending it: the name others may
+reach it by, the supervisor it is a child of, and whether that supervisor starts
+it again after a kill.
+
+`supervisor` is the supervisor's class or registered name (`<<"process">>` when it
+has neither), or `null` for a process that no supervisor holds. `startsAgain` is
+`true` for a `permanent` or `transient` child, `false` for a `temporary` one or
+without a supervisor, and `null` when the supervisor did not say in time. A
+supervisor past its restart limit stops instead; that is not foreseen here.
+""".
+-spec supervision(pid()) -> #{binary() => binary() | boolean() | null}.
+supervision(Pid) when is_pid(Pid), node(Pid) =:= node() ->
+    Name = maybe_binary(registered_name(Pid)),
+    case holding_supervisor(Pid) of
+        {Sup, Id} ->
+            {_Kind, BClass} = classify(Sup, undefined, supervisor),
+            #{
+                <<"registeredName">> => Name,
+                <<"supervisor">> => child_label(BClass, registered_name(Sup)),
+                <<"startsAgain">> => starts_again(Sup, Id, Pid)
+            };
+        none ->
+            #{
+                <<"registeredName">> => Name,
+                <<"supervisor">> => null,
+                <<"startsAgain">> => false
+            }
+    end.
+
+%% The nearest supervisor among the ancestors `proc_lib` recorded that lists `Pid`
+%% as a child, and the id it has there. A supervisor that does not answer in time
+%% is not taken for one that does not hold it: its id is `undefined`.
+-spec holding_supervisor(pid()) -> {pid(), term()} | none.
+holding_supervisor(Pid) ->
+    Ancestors =
+        case beamtalk_process_dictionary:read(Pid, '$ancestors') of
+            {ok, List} when is_list(List) -> List;
+            _ -> []
+        end,
+    first_holding([S || S <- lists:map(fun ancestor_pid/1, Ancestors), S =/= Pid], Pid).
+
+-spec first_holding([pid() | undefined], pid()) -> {pid(), term()} | none.
+first_holding([], _Pid) ->
+    none;
+first_holding([Sup | Rest], Pid) when is_pid(Sup), node(Sup) =:= node() ->
+    case looks_like_supervisor(Sup) andalso ask_supervisor(Sup, which_children) of
+        false ->
+            first_holding(Rest, Pid);
+        {ok, Children} ->
+            case [Id || {Id, Child, _Type, _Mods} <- Children, Child =:= Pid] of
+                [Id | _] -> {Sup, Id};
+                [] -> first_holding(Rest, Pid)
+            end;
+        error ->
+            {Sup, undefined}
+    end;
+first_holding([_ | Rest], Pid) ->
+    first_holding(Rest, Pid).
+
+-spec ancestor_pid(term()) -> pid() | undefined.
+ancestor_pid(Pid) when is_pid(Pid) -> Pid;
+ancestor_pid(Name) when is_atom(Name) -> whereis(Name);
+ancestor_pid(_) -> undefined.
+
+%% A `simple_one_for_one` child has no id: it is asked about by its pid.
+-spec starts_again(pid(), term(), pid()) -> boolean() | null.
+starts_again(Sup, Id, Pid) ->
+    Key =
+        case Id of
+            undefined -> Pid;
+            _ -> Id
+        end,
+    case ask_supervisor(Sup, {get_childspec, Key}) of
+        {ok, {ok, #{restart := Restart}}} -> Restart =/= temporary;
+        _ -> null
     end.
 
 %% Resolve a textual `<0.X.Y>` pid (binary or string) to a live pid, or `error`
@@ -1347,7 +1398,7 @@ build_restarting_node(Id, ParentPid) ->
 %% stable: ADR 0092 §3). Configuration is per instance (ADR 0135 §2): the
 %% values are the ones this supervisor's `init/1` read from the instance and
 %% recorded in its process dictionary (`beamtalk_supervisor:configured_flags/1`),
-%% so the snapshot never runs user code or messages a class process. A
+%% so the snapshot never runs user code. A
 %% `DynamicSupervisor` reports `simpleOneForOne`. `restartIntensity` is the
 %% configured `#{maxRestarts, window}` budget — never a per-child restart
 %% *count* (deliberately out of scope, ADR §3). Foreign supervisors (no
@@ -1436,18 +1487,28 @@ safe_which_children(Pid) ->
         false ->
             [];
         true ->
-            try
-                gen_server:call(Pid, which_children, ?WHICH_CHILDREN_TIMEOUT)
-            catch
-                Class:Reason ->
-                    ?LOG_DEBUG("process navigation: which_children failed", #{
-                        pid => Pid,
-                        error_class => Class,
-                        reason => Reason,
-                        domain => [beamtalk, runtime]
-                    }),
-                    []
+            case ask_supervisor(Pid, which_children) of
+                {ok, Children} -> Children;
+                error -> []
             end
+    end.
+
+%% One documented supervisor request with a bounded timeout, to a process known
+%% to be a supervisor.
+-spec ask_supervisor(pid(), which_children | {get_childspec, term()}) -> {ok, term()} | error.
+ask_supervisor(Sup, Request) ->
+    try
+        {ok, gen_server:call(Sup, Request, ?WHICH_CHILDREN_TIMEOUT)}
+    catch
+        Class:Reason ->
+            ?LOG_DEBUG("process navigation: a supervisor did not answer", #{
+                pid => Sup,
+                request => Request,
+                error_class => Class,
+                reason => Reason,
+                domain => [beamtalk, runtime]
+            }),
+            error
     end.
 
 %% The Beamtalk class object for a class name atom, or `nil` when the class is
@@ -1456,9 +1517,9 @@ safe_which_children(Pid) ->
 class_object(nil) ->
     nil;
 class_object(ClassName) when is_atom(ClassName) ->
-    case beamtalk_class_registry:ensure_class(ClassName) of
-        undefined -> nil;
-        Pid when is_pid(Pid) -> beamtalk_class_object:new(ClassName)
+    case beamtalk_class_registry:class_exists(ClassName) of
+        false -> nil;
+        true -> beamtalk_class_object:new(ClassName)
     end;
 class_object(_) ->
     nil.

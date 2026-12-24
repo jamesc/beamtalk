@@ -48,6 +48,10 @@ into REPL session state. Workspace readiness is detected via
 -include_lib("beamtalk_runtime/include/beamtalk.hrl").
 -include_lib("kernel/include/logger.hrl").
 
+%% What a flush answers to Beamtalk code. The compiler reads the class from the tag.
+-type flush_result() :: #{?BT_CLASS_TAG_KEY := 'FlushResult', atom() => term()}.
+-export_type([flush_result/0]).
+
 -export([dispatch/3]).
 %% Stable external API (called by repl_eval and repl_shell)
 -export([get_user_bindings/0, get_session_bindings/0]).
@@ -302,13 +306,10 @@ what conflicted — a pending `'remove-class'` (Tier 2) entry is reported in
 is missing) are raised as structured `#beamtalk_error{}` so they surface at
 the call site.
 """.
--spec flush() -> map().
+-spec flush() -> flush_result().
 flush() ->
     ok = beamtalk_capability:require(flush, 'Workspace', <<"Workspace flush">>),
-    case beamtalk_workspace_flush:flush() of
-        {ok, Summary} -> Summary;
-        {error, Err} -> beamtalk_error:raise(Err)
-    end.
+    flush_result(beamtalk_workspace_flush:flush()).
 
 -doc """
 Flush only the Tier 1 ChangeEntries that match `Filter` (ADR 0082 Phase 2).
@@ -318,14 +319,11 @@ Called via `(Erlang beamtalk_workspace_interface_primitives) flush: filter`.
 `#{ #file => "..." }` (Symbol-keyed). Anything else surfaces a structured
 `#beamtalk_error{}`. Equivalent to `flush(Filter, false)`.
 """.
--spec flush(term()) -> map().
+-spec flush(term()) -> flush_result().
 flush(Filter) ->
     ok = beamtalk_capability:require('flush:', 'Workspace', <<"Workspace flush:">>),
     ok = check_flush_class(Filter),
-    case beamtalk_workspace_flush:flush(Filter) of
-        {ok, Summary} -> Summary;
-        {error, Err} -> beamtalk_error:raise(Err)
-    end.
+    flush_result(beamtalk_workspace_flush:flush(Filter)).
 
 -doc """
 Flush the ChangeEntries that match `Filter`, additionally applying Tier 2
@@ -337,16 +335,20 @@ confirmDestructive: confirmDestructive`, backing `Workspace flush: aClass
 confirmDestructive: true`. `ConfirmDestructive` must be a literal Boolean —
 never read from a workspace setting.
 """.
--spec flush(term(), term()) -> map().
+-spec flush(term(), term()) -> flush_result().
 flush(Filter, ConfirmDestructive) ->
     ok = beamtalk_capability:require(
         'flush:confirmDestructive:', 'Workspace', <<"Workspace flush:confirmDestructive:">>
     ),
     ok = check_flush_class(Filter),
-    case beamtalk_workspace_flush:flush(Filter, ConfirmDestructive) of
-        {ok, Summary} -> Summary;
-        {error, Err} -> beamtalk_error:raise(Err)
-    end.
+    flush_result(beamtalk_workspace_flush:flush(Filter, ConfirmDestructive)).
+
+%% The `FlushResult` value for Beamtalk code. The flush answers its texts (paths, class
+%% names, reasons) as plain binaries, for the JSON of the REPL ops; here they are Strings
+%% (BT-6914).
+-spec flush_result({ok, map()} | {error, #beamtalk_error{}}) -> flush_result().
+flush_result({ok, Summary}) -> beamtalk_primitive:deep_tag_strings(Summary);
+flush_result({error, Err}) -> beamtalk_error:raise(Err).
 
 %% A class given as the filter that is neither there nor in the ChangeLog raises
 %% `class_not_found`: the flush would match nothing.
@@ -368,15 +370,12 @@ Called via `(Erlang beamtalk_workspace_interface_primitives)
 flushIncludingDestructive`, backing the unscoped `Workspace
 flushIncludingDestructive` bare-unary selector.
 """.
--spec flushIncludingDestructive() -> map().
+-spec flushIncludingDestructive() -> flush_result().
 flushIncludingDestructive() ->
     ok = beamtalk_capability:require(
         flushIncludingDestructive, 'Workspace', <<"Workspace flushIncludingDestructive">>
     ),
-    case beamtalk_workspace_flush:flush_including_destructive() of
-        {ok, Summary} -> Summary;
-        {error, Err} -> beamtalk_error:raise(Err)
-    end.
+    flush_result(beamtalk_workspace_flush:flush_including_destructive()).
 
 -doc """
 Whole-image re-check (ADR 0105 Phase 3).
@@ -467,7 +466,7 @@ Returns the same `FlushResult` summary as `Workspace flush`. Equivalent to
 (`#'remove-class'`) is reported in `skipped`, not applied; see
 `changeLogFlushKinds/2`.
 """.
--spec changeLogFlushKinds(term()) -> map().
+-spec changeLogFlushKinds(term()) -> flush_result().
 changeLogFlushKinds(KindsSet) ->
     changeLogFlushKinds(KindsSet, false).
 
@@ -480,7 +479,7 @@ Called via `(Erlang beamtalk_workspace_interface_primitives) changeLogFlushKinds
 aSet confirmDestructive: confirmDestructive` from `ChangeLog>>flushKinds:confirmDestructive:`,
 backing `Workspace changes flushKinds: aSet confirmDestructive: true`.
 """.
--spec changeLogFlushKinds(term(), term()) -> map().
+-spec changeLogFlushKinds(term(), term()) -> flush_result().
 changeLogFlushKinds(KindsSet, ConfirmDestructive) ->
     %% Same flush machinery as `flush/0,1,2`, so the same refusal on a release
     %% node (ADR 0125 §1.5). `changeLogFlushKinds/1` delegates here.
@@ -489,10 +488,7 @@ changeLogFlushKinds(KindsSet, ConfirmDestructive) ->
     ),
     case kinds_to_list(KindsSet) of
         {ok, Kinds} ->
-            case beamtalk_workspace_flush:flush_kinds(Kinds, ConfirmDestructive) of
-                {ok, Summary} -> Summary;
-                {error, Err} -> beamtalk_error:raise(Err)
-            end;
+            flush_result(beamtalk_workspace_flush:flush_kinds(Kinds, ConfirmDestructive));
         {error, Err} ->
             beamtalk_error:raise(Err)
     end.
@@ -503,8 +499,8 @@ changeLogFlushKinds(KindsSet, ConfirmDestructive) ->
 %% loudly. An empty list flows through to `flush_kinds/1`, which rejects it
 %% with the "use Workspace flush to flush everything" message.
 -spec kinds_to_list(term()) -> {ok, [atom()]} | {error, #beamtalk_error{}}.
-kinds_to_list(#{?BT_CLASS_TAG_KEY := 'Set', elements := Elements}) when is_list(Elements) ->
-    {ok, Elements};
+kinds_to_list(#{?BT_CLASS_TAG_KEY := 'Set'} = Set) ->
+    {ok, beamtalk_set:as_list(Set)};
 kinds_to_list(List) when is_list(List) ->
     {ok, List};
 kinds_to_list(_Other) ->
@@ -891,6 +887,8 @@ sync() ->
     ok = beamtalk_capability:require(sync, 'Workspace', <<"Workspace sync">>),
     case beamtalk_workspace_project_sync:sync_project(".", #{}) of
         {ok, Result} ->
+            %% For the caller's reply, such as an eval's.
+            ok = beamtalk_refactor_support:note_warnings(maps:get(warnings, Result)),
             #{
                 summary => maps:get(summary, Result),
                 classes => maps:get(classes, Result),
@@ -993,28 +991,11 @@ lookup_user_binding(Name) ->
 
 %% Tier 3: class registry → a class object tuple, mirroring REPL codegen for a
 %% capitalised name (`{'$beamtalk_class', Name}`).
-%%
-%% Caveat: reachable from inside an ADR 0109 foreign-process block (directly,
-%% or via the unrestricted `Erlang <module>` FFI gateway), so the module is
-%% resolved via `beamtalk_runtime_api:module_name/1`, which delegates to
-%% `beamtalk_object_class:module_name_safe/1` rather than an unsafe
-%% `gen_server:call`-based precheck. That means the catch-all below cannot
-%% detect a class process killed via an untrappable `kill` signal before
-%% `terminate/2` ran — see `module_name_safe/1`'s doc for the full
-%% explanation.
 -spec lookup_class_object(atom()) -> {ok, tuple()} | error.
 lookup_class_object(Name) ->
-    case beamtalk_runtime_api:ensure_class(Name) of
-        undefined ->
-            error;
-        ClassPid ->
-            try beamtalk_runtime_api:module_name(ClassPid) of
-                _Module ->
-                    {ok, beamtalk_class_object:new(Name)}
-            catch
-                %% Class died between whereis and module_name — treat as unknown.
-                _:_ -> error
-            end
+    case beamtalk_runtime_api:class_exists(Name) of
+        false -> error;
+        true -> {ok, beamtalk_class_object:new(Name)}
     end.
 
 %% Tier 4: genuinely unknown name — raise undefined_variable (same error the
@@ -1292,19 +1273,7 @@ over the class at name resolution and would hide it (BT-6185).
 """.
 -spec is_registered_class_name(atom()) -> boolean().
 is_registered_class_name(Name) ->
-    case beamtalk_class_registry:whereis_class(Name) of
-        Pid when is_pid(Pid) ->
-            %% The class may die between `whereis_class/1` and the call (hot
-            %% reload, `removeFromSystem`): treat that as "no longer a class".
-            try
-                _ = beamtalk_object_class:module_name_safe(Pid),
-                true
-            catch
-                exit:_ -> false
-            end;
-        undefined ->
-            false
-    end.
+    beamtalk_class_registry:class_exists(Name).
 
 -doc """
 Resolve loaded ClassNames maps to a Beamtalk List of class objects.
@@ -1317,15 +1286,15 @@ loaded_class_objects(ClassNames) ->
             (#{name := Name}) when is_list(Name) ->
                 try list_to_existing_atom(Name) of
                     Atom ->
-                        case beamtalk_runtime_api:whereis_class(Atom) of
-                            undefined ->
+                        case beamtalk_runtime_api:class_exists(Atom) of
+                            false ->
                                 ?LOG_WARNING(
                                     "loaded_class_objects: class ~p not found in registry after load",
                                     [Name],
                                     #{domain => [beamtalk, runtime]}
                                 ),
                                 false;
-                            _ClassPid ->
+                            true ->
                                 {true, beamtalk_class_object:new(Atom)}
                         end
                 catch

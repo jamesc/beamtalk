@@ -25,13 +25,13 @@ stdlib_classes() ->
 %% Sweep a class whose published facts put its constructor in the caller.
 sweep_forced(Class, Module, ClassMethods, Meta) ->
     {module, Module} = code:ensure_loaded(Module),
-    Pid = beamtalk_test_class:start(Class, #{
+    ClassName = beamtalk_test_class:start(Class, #{
         superclass => none, module => Module, class_methods => ClassMethods, meta => Meta
     }),
     try
         beamtalk_constructor_sweep:sweep([Class])
     after
-        beamtalk_test_proc:stop(Pid)
+        beamtalk_test_class:stop(ClassName)
     end.
 
 sweep_test_() ->

@@ -418,7 +418,7 @@ fn test_generate_spawn_function() {
         "test_generate_spawn_function",
         &code,
         &[
-            "call 'beamtalk_error':'with_hint'(SpawnErr1, Reason)",
+            "call 'beamtalk_error':'with_hint'(SpawnErr1, call 'beamtalk_error':'start_reason_hint'(Reason))",
             "call 'beamtalk_error':'raise'(call 'beamtalk_error':'with_start_cause'(SpawnErr2, Reason))",
         ],
     );
@@ -452,7 +452,7 @@ fn test_generate_spawn_function() {
         "test_generate_spawn_function",
         &code,
         &[
-            "call 'beamtalk_class_instantiation':'check_init_args'",
+            "call 'beamtalk_class_instantiation':'check_spawn_args'",
             "call 'maps':'merge'(DefaultState, CheckedArgs)",
             "call 'beamtalk_actor':'take_init_ack'(FinalState, 'initialized')",
             "{'ok', AckState}",
@@ -1612,7 +1612,7 @@ fn test_bt4075_self_error_in_class_method_guards_class_side_send() {
         &["'beamtalk_class_dispatch':'class_object_understands'("],
     );
     assert_has(
-        "class-method `self error:` must self-send, not go through the class process",
+        "class-method `self error:` must self-send, not be a class send",
         body,
         &["'beamtalk_class_dispatch':'class_self_send'("],
     );
@@ -3020,20 +3020,21 @@ fn test_self_call_error_branch_threads_selector_class_breadcrumb() {
 
     // reraise/4 (four args: Type, Reason, Stacktrace, Context) is used, not
     // the context-free reraise/3. The 4th arg is a breadcrumb map whose
-    // 'selector' is a literal atom (known at compile time) and whose 'class'
+    // 'selector' is the atom each send passes to `'$self_send_failed'/2`
+    // (BT-7056: one error path per module) and whose 'class'
     // is a variable bound just above from a runtime lookup_class/1 call —
     // the exact fresh-var numbering is an implementation detail. Note the
     // capture group is `\w+` (no quotes) — this would fail to match a
     // literal quoted atom like 'Srv', so a successful match here already
     // proves 'class' is a variable, not a compile-time literal.
     let reraise_with_breadcrumb = regex::Regex::new(
-        r"call 'beamtalk_exception_handler':'reraise'\([\w@]+, [\w@]+, [\w@]+, ~\{'selector' => 'setup', 'class' => ([\w@]+)\}~\)",
+        r"call 'beamtalk_exception_handler':'reraise'\([\w@]+, [\w@]+, [\w@]+, ~\{'selector' => Selector, 'class' => ([\w@]+)\}~\)",
     )
     .unwrap();
     let captures = reraise_with_breadcrumb.captures(&code).unwrap_or_else(|| {
         panic!(
             "Self-dispatch error branch must call reraise/4 with a \
-             #{{selector => 'setup', class => <runtime-lookup var>}} \
+             #{{selector => Selector, class => <runtime-lookup var>}} \
              breadcrumb map. Got:\n{code}"
         )
     });
@@ -3051,6 +3052,35 @@ fn test_self_call_error_branch_threads_selector_class_breadcrumb() {
         "Breadcrumb 'class' variable {class_term} must be bound from a \
          runtime beamtalk_actor:lookup_class(self()) call. Got:\n{code}"
     );
+}
+
+/// BT-7056: the error path of a self-send is in the module once, however many
+/// sends there are, and not at all in an actor without one.
+#[test]
+fn self_sends_of_a_module_share_one_error_path() {
+    let with_sends = |sends: usize| {
+        let body = "    self setup\n".repeat(sends);
+        codegen_source(&format!(
+            "Actor subclass: Srv\n  state: value = 0\n\n  setup => self.value := 42\n\n  doWork =>\n{body}    1\n"
+        ))
+    };
+    let definition = "'$self_send_failed'/2 = fun (Selector, Answer) ->";
+    let one = with_sends(1);
+    let nine = with_sends(9);
+    assert_eq!(nine.matches(definition).count(), 1, "{nine}");
+    assert_eq!(
+        nine.matches("apply '$self_send_failed'/2('setup', ")
+            .count(),
+        9
+    );
+    for shared in ["'lookup_class'", "'reraise'(", "'build_stacktrace'"] {
+        assert_eq!(
+            nine.matches(shared).count(),
+            one.matches(shared).count(),
+            "{shared} must not grow with the sends"
+        );
+    }
+    assert!(!with_sends(0).contains("$self_send_failed"));
 }
 
 #[test]
@@ -3071,7 +3101,7 @@ fn test_self_call_error_branch_builds_the_caught_stack_bt_4850() {
     let code = codegen_source(src);
 
     let built_then_reraise = regex::Regex::new(
-        r"let ([\w@]+) = primop 'build_stacktrace'\([\w@]+\) in let [\w@]+ = call 'beamtalk_actor':'lookup_class'\(call 'erlang':'self'\(\)\) in call 'beamtalk_exception_handler':'reraise'\([\w@]+, [\w@]+, ([\w@]+), ~\{'selector' => 'setup'",
+        r"let ([\w@]+) = primop 'build_stacktrace'\([\w@]+\) in let [\w@]+ = call 'beamtalk_actor':'lookup_class'\(call 'erlang':'self'\(\)\) in call 'beamtalk_exception_handler':'reraise'\([\w@]+, [\w@]+, ([\w@]+), ~\{'selector' => Selector",
     )
     .unwrap();
     let captures = built_then_reraise.captures(&code).unwrap_or_else(|| {
@@ -3147,12 +3177,8 @@ fn test_self_call_error_branch_sealed_direct_call_breadcrumb() {
         &code,
         &["call 'beamtalk_actor':'lookup_class'(call 'erlang':'self'())"],
     );
-    let reraise_with_breadcrumb = regex::Regex::new(
-        r"call 'beamtalk_exception_handler':'reraise'\([\w@]+, [\w@]+, [\w@]+, ~\{'selector' => 'setup', 'class' => [\w@]+\}~\)",
-    )
-    .unwrap();
     assert!(
-        reraise_with_breadcrumb.is_match(&code),
+        code.contains("apply '$self_send_failed'/2('setup', "),
         "generate_direct_sealed_call must thread the selector/class \
          breadcrumb into reraise/4. Got:\n{code}"
     );
@@ -3302,12 +3328,8 @@ fn test_self_call_error_branch_tier2_self_send_breadcrumb() {
         &code,
         &["call 'beamtalk_actor':'lookup_class'(call 'erlang':'self'())"],
     );
-    let reraise_with_breadcrumb = regex::Regex::new(
-        r"call 'beamtalk_exception_handler':'reraise'\([\w@]+, [\w@]+, [\w@]+, ~\{'selector' => 'eachItem:', 'class' => [\w@]+\}~\)",
-    )
-    .unwrap();
     assert!(
-        reraise_with_breadcrumb.is_match(&code),
+        code.contains("apply '$self_send_failed'/2('eachItem:', "),
         "The self-send must thread the selector/class \
          breadcrumb into reraise/4. Got:\n{code}"
     );
@@ -3409,7 +3431,7 @@ fn test_qualified_class_name_only_reference_uses_bare_name() {
     assert_has(
         "qualified filter must resolve to the bare class name",
         &output,
-        &["'beamtalk_class_ParseError'", "-> 'ParseError'"],
+        &["'class_exists'('ParseError')", "-> 'ParseError'"],
     );
     assert_lacks(
         "no package-qualified atom may be emitted.",
@@ -3849,8 +3871,7 @@ fn test_class_method_explicit_class_reference_binds_the_named_class() {
 
 /// BT-4317: a class literal always denotes that class. `Base who` inside a
 /// class method of `Base` cases on the running receiver's tag: the own-class
-/// direct path when it is `Base` (no `gen_server:call` into the running
-/// class process), the ordinary literal class send to `Base` otherwise (an
+/// direct path when it is `Base` (no class send), the ordinary literal class send to `Base` otherwise (an
 /// inherited method running for a subclass), so `who` runs with
 /// `self == Base` either way. The argument is bound once ahead of the `case`
 /// and both arms read the same variable.
@@ -3881,7 +3902,7 @@ fn test_explicit_own_class_send_cases_on_the_receiver_tag() {
         ],
     );
     assert_lacks(
-        "the Base arm never sends to its own class process.",
+        "the Base arm never makes a class send.",
         own_arm,
         &["'class_send'"],
     );
@@ -4067,7 +4088,7 @@ fn test_testcase_class_self_send_keeps_the_guard_call() {
 #[test]
 fn class_self_send_read_key_matches_derived_key_fixture() {
     let path = crate::core_erlang::tests::repo_root()
-        .join("runtime/apps/beamtalk_runtime/test/fixtures/class_registered_name_conformance.json");
+        .join("runtime/apps/beamtalk_runtime/test/fixtures/class_object_conformance.json");
     let raw = std::fs::read_to_string(&path)
         .unwrap_or_else(|e| panic!("read fixture {}: {e}", path.display()));
     let cases: Vec<serde_json::Value> =
@@ -4229,7 +4250,7 @@ fn test_native_facade_spawn_does_not_register_instance() {
     assert_has(
         "native facade must start the backing module",
         &code,
-        &["'beamtalk_actor':'safe_spawn_linked'('wrapper', Config)"],
+        &["'beamtalk_actor':'safe_spawn'('wrapper', Config)"],
     );
     assert_lacks(
         "native facade spawn must not register the instance (ADR 0150).",
@@ -4581,7 +4602,7 @@ fn test_direct_constructor_codegen_table() {
             selector: MessageSelector::Unary("new".into()),
             arguments: vec![],
             has: &["call 'beamtalk_object_class':'class_send'('Pt', 'new', [])"],
-            lacks: &[":'new'()", "whereis"],
+            lacks: &[":'new'()", "class_exists"],
             counts: &[],
         },
         // `Pt x: 1 y: 2` on an eligible Value uses the generic guarded direct-call shape
@@ -4591,7 +4612,7 @@ fn test_direct_constructor_codegen_table() {
         // class reference; a miss asks the runtime, which installs it only while the guard
         // holds. The direct call is the case's last arm, in tail position, passed the
         // key's value as `ClassSelf`; no `try` wraps it. The hit path calls nothing else:
-        // no flag read, no `function_exported/3`, no `whereis`.
+        // no flag read, no `function_exported/3`, no `class_exists/1`.
         DirectCtorCase {
             label: "eligible keyword constructor calls class_x:y:/3 behind a static call key",
             keyword: Some("x:y:"),
@@ -4617,7 +4638,7 @@ fn test_direct_constructor_codegen_table() {
                 "direct_call_ok",
                 "function_exported",
                 "try ",
-                "whereis",
+                "class_exists",
             ],
             counts: &[("call 'bt@test@pt':'class_x:y:'(", 1)],
         },
@@ -4791,26 +4812,31 @@ fn test_explicit_ffi_class_new_bakes_direct_new() {
     super::assert_compiles_through_erlc("test", &code);
 
     // The verdict is sound only because `new/0` is the `class_new` delegate
-    // the class process's `{new, []}` handler would call (with no
-    // `ClassSelf`): pin that shape for both accepted bodies, so a change to
-    // `generate_delegating_new` cannot leave the verdict stale silently.
+    // a dynamic `new` would call: pin that shape for
+    // both accepted bodies, so a change to `generate_delegating_new` cannot
+    // leave the verdict stale silently.
     let native = codegen_source(
         "Value subclass: Q native: beamtalk_queue\n\n  class sealed new -> Q => self delegate\n",
     );
-    for (what, module) in [("FFI forward", &code), ("native `self delegate`", &native)] {
+    for (what, class, module) in [
+        ("FFI forward", "Tag", &code),
+        ("native `self delegate`", "Q", &native),
+    ] {
         assert_has(
             &format!("{what}: bakes a direct `new` verdict"),
             module,
             &["'direct_constructors' => ['new']"],
         );
         assert_has(
-            &format!("{what}: `new/0` must delegate to `class_new('undefined')`"),
+            &format!("{what}: `new/0` must delegate to `class_new/1`"),
             module,
-            &["'new'/0 = fun () ->\n    call 'test':'class_new'('undefined')"],
+            &[&format!(
+                "'new'/0 = fun () ->\n    call 'test':'class_new'({{'$beamtalk_class', '{class}'}})"
+            )],
         );
     }
 
-    // A body that sends to `self` keeps the class process.
+    // A body that sends to `self` is not called directly.
     let basic = codegen_source("Object subclass: Tag\n\n  class new => self basicNew\n");
     assert_lacks(
         "`self basicNew` must not bake a direct `new` verdict.",
@@ -4875,7 +4901,7 @@ fn test_unproven_constructors_stay_process_bound() {
             "Object subclass: Tag\n\n  class new: x => (Erlang my_native) open: x\n\n  class startLink => (Erlang my_native) start_link\n\n  class startLink: x => (Erlang my_native) start_link: x\n",
         ),
         ["new:", "startLink", "startLink:"],
-        "a call nobody has looked at keeps the class process"
+        "a call nobody has looked at goes to the constructor owner"
     );
 }
 

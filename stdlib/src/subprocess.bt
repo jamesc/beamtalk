@@ -50,6 +50,10 @@
 /// `argument_error`, so a misspelt `cleanEnv` does not start the program with
 /// the whole environment.
 ///
+/// `spawnWith:` does not link the actor to its caller, so the program keeps
+/// running when the caller dies: send it `close`. One started with `open:…` is
+/// linked to the process that opened it, and is ended when that one crashes.
+///
 /// ## A clean environment
 ///
 /// `env:` adds variables to the ones this node was started with, so the child
@@ -75,6 +79,19 @@
 /// default (`/bin` and `/usr/bin` on Linux and macOS). Windows also searches its
 /// system directories and then this node's `PATH`. An absolute path always
 /// works.
+///
+/// ## Removing an inherited variable
+///
+/// To leave out only a few of them, give each a `nil` value in `env:`. The
+/// child does not have the variable at all, unlike one set to `""`. (`cleanEnv:`
+/// inherits nothing, so it refuses `nil`.)
+///
+/// ```beamtalk
+/// agent := (Subprocess open: "/usr/bin/env" args: #()
+///   env: #{"HOME" => nil} dir: "/") unwrap
+/// agent lines asList anySatisfy: [:line | line startsWith: "HOME="]   // => false
+/// agent close.
+/// ```
 ///
 /// ## A program that cannot be started
 ///

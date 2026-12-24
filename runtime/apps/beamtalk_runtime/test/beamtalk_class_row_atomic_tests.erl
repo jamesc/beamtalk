@@ -37,7 +37,7 @@ setup() ->
 
 teardown(_) ->
     meck:unload(beamtalk_compiler_server),
-    lists:foreach(fun beamtalk_test_class:stop_graceful/1, [N || N <- all_names()]),
+    lists:foreach(fun beamtalk_test_class:stop/1, [N || N <- all_names()]),
     ok.
 
 info(Name) ->
@@ -98,7 +98,7 @@ reader_loop(Check, Parent, Bad) ->
 
 install_fun_has_its_record() ->
     Name = 'RowAtomicPm',
-    {ok, Pid} = beamtalk_object_class:start_link(Name, info(Name)),
+    Class = beamtalk_test_class:start(Name, info(Name)),
     Check = fun() ->
         case beamtalk_class_metadata:lookup_instance_methods(Name) of
             {ok, Sels} ->
@@ -122,20 +122,20 @@ install_fun_has_its_record() ->
             fun(I) ->
                 Sel = list_to_atom("m" ++ integer_to_list(I)),
                 ok = beamtalk_test_class_row:install_instance_fun(
-                    Pid, Sel, fun() -> I end, <<"m => 1">>
+                    Class, Sel, fun() -> I end, <<"m => 1">>
                 )
             end,
             lists:seq(1, ?CYCLES)
         )
     end),
     ?assertEqual([], Bad),
-    ok = beamtalk_test_class:stop_graceful(Name),
-    _ = Pid,
+    ok = beamtalk_test_class:stop(Name),
+    _ = Class,
     ok.
 
 class_method_gate_matches_selectors() ->
     Name = 'RowAtomicCm',
-    {ok, Pid} = beamtalk_object_class:start_link(Name, info(Name)),
+    Class = beamtalk_test_class:start(Name, info(Name)),
     Check = fun() ->
         {ok, #{has_runtime_class_methods := Gate, selectors := Sels}} =
             beamtalk_class_metadata:snapshot(Name),
@@ -148,20 +148,20 @@ class_method_gate_matches_selectors() ->
     Bad = with_readers(Check, fun() ->
         lists:foreach(
             fun(_) ->
-                ok = beamtalk_test_class_row:install_class_fun(Pid, extra, fun(_Self) -> 1 end),
-                removed = beamtalk_object_class:remove_class_method(Pid, extra)
+                ok = beamtalk_test_class_row:install_class_fun(Class, extra, fun(_Self) -> 1 end),
+                removed = beamtalk_object_class:remove_class_method(Class, extra)
             end,
             lists:seq(1, ?CYCLES)
         )
     end),
     ?assertEqual([], Bad),
-    ok = beamtalk_test_class:stop_graceful(Name),
-    _ = Pid,
+    ok = beamtalk_test_class:stop(Name),
+    _ = Class,
     ok.
 
 docs_keep_the_rest_of_the_row() ->
     Name = 'RowAtomicDoc',
-    {ok, Pid} = beamtalk_object_class:start_link(Name, info(Name)),
+    Class = beamtalk_test_class:start(Name, info(Name)),
     Check = fun() ->
         Complete =
             beamtalk_class_metadata:lookup_flag(Name, is_sealed) =:= {ok, true} andalso
@@ -189,13 +189,13 @@ docs_keep_the_rest_of_the_row() ->
         {ok, <<"doc ", (integer_to_binary(?CYCLES))/binary>>},
         beamtalk_class_metadata:lookup_class_doc(Name)
     ),
-    ok = beamtalk_test_class:stop_graceful(Name),
-    _ = Pid,
+    ok = beamtalk_test_class:stop(Name),
+    _ = Class,
     ok.
 
 rename_publishes_a_whole_row() ->
     Old = 'RowAtomicRn',
-    {ok, Pid} = beamtalk_object_class:start_link(Old, info(Old)),
+    {ok, Old} = beamtalk_object_class:start(Old, info(Old)),
     Names = [list_to_atom("RowAtomicR" ++ integer_to_list(I)) || I <- lists:seq(1, 40)],
     Check = fun() ->
         Torn = [
@@ -232,7 +232,7 @@ rename_publishes_a_whole_row() ->
     Bad = with_readers(Check, fun() ->
         lists:foldl(
             fun(New, Prev) ->
-                {ok, Pid} = beamtalk_object_class:rename(Prev, New),
+                {ok, New} = beamtalk_object_class:rename(Prev, New),
                 New
             end,
             Old,
@@ -240,8 +240,7 @@ rename_publishes_a_whole_row() ->
         )
     end),
     ?assertEqual([], Bad),
-    ok = beamtalk_test_class:stop_graceful(lists:last(Names)),
-    _ = Pid,
+    ok = beamtalk_test_class:stop(lists:last(Names)),
     ok.
 
 all_names() ->

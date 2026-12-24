@@ -248,7 +248,7 @@ changed_code_is_loaded_in_dependency_order(Dir) ->
 dependencies_are_activated_in_dependency_order(Dir) ->
     [Child, Base] = Modules = ['bt@bt6925_a@child', 'bt@bt6925_b@base'],
     Registered =
-        "{ok, _} -> true = is_pid(beamtalk_class_registry:whereis_class('Bt6925Base')), ok",
+        "{ok, _} -> true = beamtalk_class_registry:class_exists('Bt6925Base'), ok",
     write_class(Dir, "bt6925_a", Child, 'Bt6925Child', 'Bt6925Base', 1, Registered),
     write_class(Dir, "bt6925_b", Base, 'Bt6925Base', 'Object', 1),
     {ok, #{dependencies := Dependencies} = State} = answer(true),
@@ -320,7 +320,7 @@ a_new_module_is_removed_when_a_later_load_fails(Dir) ->
         Dir, "bt6888_b", ?CHILD, 'Bt6888Child', 'Bt6888Base', 2, "{ok, _} -> {error, broken}"
     ),
     ?assertMatch({error, #beamtalk_error{kind = dependency_load_failed}}, sync(Dir)),
-    ?assertEqual(undefined, beamtalk_class_registry:whereis_class('Bt6888Added')),
+    ?assertNot(beamtalk_class_registry:class_exists('Bt6888Added')),
     ?assertEqual({1, 1, 1}, versions()).
 
 replaced_edits_are_reported(Dir) ->
@@ -459,7 +459,7 @@ modules_that_are_gone_are_removed(Dir) ->
         ok = beamtalk_workspace_callback:unregister(),
         beamtalk_test_fs:stop_changelog_workspace(ChangeLog)
     end,
-    ?assertEqual(undefined, beamtalk_class_registry:whereis_class('Bt6888Child')),
+    ?assertNot(beamtalk_class_registry:class_exists('Bt6888Child')),
     ?assertEqual(false, code:is_loaded(?NATIVE)),
     ?assertEqual(1, ?BASE:version()),
     ?assertMatch({ok, #{dependencies := []}}, sync(Dir)).

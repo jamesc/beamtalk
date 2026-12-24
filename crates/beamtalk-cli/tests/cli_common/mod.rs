@@ -565,6 +565,66 @@ pub fn write_fixture_project(root: &Path) {
     .expect("write test/GreeterTest.bt");
 }
 
+/// Turn the shared library fixture into a releasable service: an
+/// `[application]` section naming a root supervisor, plus that supervisor
+/// class.
+#[allow(dead_code)]
+pub fn make_releasable(project: &Path) {
+    std::fs::write(
+        project.join("beamtalk.toml"),
+        "# Copyright 2026 James Casey\n\
+         # SPDX-License-Identifier: Apache-2.0\n\
+         \n\
+         [package]\n\
+         name = \"cli_subprocess_fixture\"\n\
+         version = \"0.1.0\"\n\
+         \n\
+         [application]\n\
+         supervisor = \"FixtureSup\"\n\
+         \n\
+         [dependencies]\n",
+    )
+    .expect("write beamtalk.toml");
+
+    std::fs::write(
+        project.join("src/FixtureSup.bt"),
+        "// Copyright 2026 James Casey\n\
+         // SPDX-License-Identifier: Apache-2.0\n\
+         \n\
+         Supervisor subclass: FixtureSup\n\
+         \n\
+         \x20\x20childSpecs => #()\n",
+    )
+    .expect("write src/FixtureSup.bt");
+}
+
+/// Start a `Reader` actor with the application, which reads stdin and then
+/// prints and logs (BT-7008).
+#[allow(dead_code)]
+pub fn add_reader_actor(project: &Path) {
+    std::fs::write(
+        project.join("src/Reader.bt"),
+        "// Copyright 2026 James Casey\n\
+         // SPDX-License-Identifier: Apache-2.0\n\
+         \n\
+         Actor subclass: Reader\n\
+         \x20\x20state: line = #unread\n\
+         \n\
+         \x20\x20initialize =>\n\
+         \x20\x20\x20\x20self.line := Console readLine\n\
+         \x20\x20\x20\x20Console printLine: \"line \" ++ self.line printString\n\
+         \x20\x20\x20\x20Console printLine: \"rest \" ++ Console readAll printString\n\
+         \x20\x20\x20\x20Logger warning: \"logged after the read\"\n\
+         \n\
+         \x20\x20lineRead => self.line\n",
+    )
+    .expect("write src/Reader.bt");
+    let supervisor = project.join("src/FixtureSup.bt");
+    let source = std::fs::read_to_string(&supervisor).expect("read src/FixtureSup.bt");
+    std::fs::write(&supervisor, source.replace("#()", "#(Reader)"))
+        .expect("write src/FixtureSup.bt");
+}
+
 /// Writes a trait (`Tagged`, with provided method `tag`) and a class that
 /// `uses:` it (`Widget`) into *separate* files under `src_dir` (BT-3673). A
 /// typed call to `tag` on a `Widget` from a third file must resolve on every
@@ -658,6 +718,17 @@ pub fn mise_dirs_of_real_home() -> Vec<(&'static str, std::ffi::OsString)> {
     .collect()
 }
 
+#[allow(dead_code)] // some test binaries don't call every helper
+pub fn write_run_fixture(project: &std::path::Path, name: &str, source: &str) {
+    std::fs::write(
+        project.join(format!("src/{name}.bt")),
+        format!(
+            "// Copyright 2026 James Casey\n// SPDX-License-Identifier: Apache-2.0\n\n{source}"
+        ),
+    )
+    .unwrap();
+}
+
 /// Stops the fixture project's workspace (or the named one) on drop, so a
 /// failed assertion in the test body doesn't leak a detached BEAM node
 /// between test runs.
@@ -713,4 +784,18 @@ impl Drop for PrivateEpmd {
         }
         eprintln!("warning: the test's epmd on port {} did not stop", self.0);
     }
+}
+
+/// The `bin` directory of the Erlang/OTP on `PATH`, which holds Erlang's own
+/// programs only (`PATH` may reach them through a directory that also holds
+/// `beamtalk`, or through a version manager's shims).
+#[allow(dead_code)] // some test binaries don't call every helper
+pub fn erlang_bin() -> PathBuf {
+    let output = std::process::Command::new("erl")
+        .args(["-noshell", "-eval"])
+        .arg("io:put_chars(code:root_dir()), halt().")
+        .output()
+        .expect("run erl");
+    assert!(output.status.success(), "erl failed: {output:?}");
+    Path::new(String::from_utf8_lossy(&output.stdout).trim()).join("bin")
 }

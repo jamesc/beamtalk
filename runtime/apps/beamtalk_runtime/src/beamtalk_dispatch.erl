@@ -260,21 +260,14 @@ reaches, or `walk` when the send must take the full path (`super_walk/5`).
 Memoised in the derived cache under `{super_owner, CurrentClass, Selector}`. A
 hit is the owner `super_walk/5` would reach, without its per-send class lookup,
 superclass read and second cache fetch: the compute reads the same facts (the
-class has a row and a process, its superclass row, and
+class has a row, its superclass row, and
 `resolve_owner/2` from that superclass), every one of which the cache's
 invalidation covers (a metadata write: method change, reload, redefinition,
-rename, removal; a dropped class pid: `flush_derived/0`). Only an owner is
+rename, removal). Only an owner is
 cached, like `defining_method`; every other outcome walks, so a missing class,
-a missing superclass, a recovery and every error keep their exact path. A hit
+a missing superclass and every error keep their exact path. A hit
 re-checks the owner module's `dispatch/4` export, as `resolve_owner/2` does,
 for an out-of-band purge.
-
-A hit does not look the sending class up, so it does not restart a crashed
-one, as `super_walk/5`'s `ensure_class/1` does. The window is short: the
-class monitor's eager restart publishes (a metadata write) and a restart that
-does not happen flushes the cache (`flush_derived/0`), so the next send walks
-and recovers the class. Until then a hit runs the owner's compiled method,
-which needs no class process.
 """.
 -spec super_target(class_name(), selector()) ->
     {value | owner, class_name(), module()} | walk.
@@ -327,7 +320,7 @@ fetch_super_verdict(CurrentClass, Selector) ->
 -spec compute_super_target(class_name(), selector()) ->
     {cache, {value | owner, class_name(), module()}} | {nocache, walk}.
 compute_super_target(CurrentClass, Selector) ->
-    case visible_class(CurrentClass) of
+    case beamtalk_class_registry:class_exists(CurrentClass) of
         false ->
             {nocache, walk};
         true ->
@@ -363,13 +356,11 @@ direct_value_owner(_Owner, Module, Selector) ->
 -spec super_walk(selector(), args(), bt_self(), state(), class_name()) -> dispatch_result().
 super_walk(Selector, Args, Self, State, CurrentClass) ->
     %% Look up the current class to get its superclass
-    %% BT-6250: a crashed class is restarted; from inside a class process the
-    %% resolver never restarts (it answers `undefined`, as before).
-    case beamtalk_class_registry:ensure_class(CurrentClass) of
-        undefined ->
+    case beamtalk_class_registry:class_exists(CurrentClass) of
+        false ->
             %% Class not found - return error
             {error, beamtalk_error:new(class_not_found, CurrentClass, Selector)};
-        _Registered ->
+        true ->
             case beamtalk_object_class_read:superclass_safe(CurrentClass) of
                 none ->
                     %% No superclass - method not found
@@ -868,7 +859,7 @@ when the class does not define the selector, as before.
 -spec probe_class(class_name(), selector()) ->
     unregistered | defines | {inherits, class_name() | none}.
 probe_class(ClassName, Selector) ->
-    case visible_class(ClassName) of
+    case beamtalk_class_registry:class_exists(ClassName) of
         false ->
             unregistered;
         true ->
@@ -879,13 +870,6 @@ probe_class(ClassName, Selector) ->
                     {inherits, beamtalk_object_class_read:superclass_safe(ClassName)}
             end
     end.
-
-%% A class without a row yet is unregistered to the walk, though its name is: it is no class
-%% yet for any reader by name.
--spec visible_class(class_name()) -> boolean().
-visible_class(ClassName) ->
-    beamtalk_class_registry:whereis_class(ClassName) =/= undefined andalso
-        beamtalk_class_metadata:is_published(ClassName).
 
 -doc """
 The runtime fun for `Selector` on a module-less class, only when it has the

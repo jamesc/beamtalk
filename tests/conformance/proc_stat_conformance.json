@@ -1,0 +1,10 @@
+{
+  "description": "State (field 3), number of threads (field 20) and start time (field 22) of a Linux /proc/<pid>/stat line, which together tell whether a process recorded earlier is still running. The state is Z as soon as the first thread has ended, also while others still run: only without them has the process `ended`, and are its ports free. Field 2, the program's name, may hold spaces and ')'. `malformed` lines have none of them. Rust beamtalk_process::proc_stat::field and Erlang beamtalk_os_process:proc_stat/1 both read this file, and so do the two rules for `ended`: beamtalk_workspace::pid_liveness::has_ended and beamtalk_os_process:proc_look/1.",
+  "cases": [
+    { "line": "31048 (beam.smp) S 1 31048 31048 0 -1 4194560 100 0 0 0 5 2 0 0 20 0 30 0 84813 5368709120 4096 0\n", "state": "S", "threads": 30, "start_time": "84813", "ended": false },
+    { "line": "31048 (beam.smp) Z 1 31048 31048 0 -1 4194560 100 0 0 0 5 2 0 0 20 0 1 0 84813 0 0 0\n", "state": "Z", "threads": 1, "start_time": "84813", "ended": true },
+    { "line": "31048 (beam.smp) Z 1 31048 31048 0 -1 4194560 100 0 0 0 5 2 0 0 20 0 2 0 84813 0 0 0\n", "state": "Z", "threads": 2, "start_time": "84813", "ended": false },
+    { "line": "7 (a) b (c)) R 9 7 7 0 -1 0 0 0 0 0 0 0 0 0 20 0 1 0 555 4096 1 0\n", "state": "R", "threads": 1, "start_time": "555", "ended": false }
+  ],
+  "malformed": ["", "garbage", "1 (x)"]
+}

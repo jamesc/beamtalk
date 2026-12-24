@@ -65,7 +65,8 @@
 //! ([`RequestScope`], BT-4325); without one — a scratch buffer or an
 //! expression typed at the REPL — it keeps the legacy scope, as does
 //! `compile_expression` (REPL input belongs to no file's project). A request that
-//! names the workspace's project (`project_root`) also knows that project's Erlang
+//! names the workspace's project (`project_root`) also knows, for text that
+//! belongs to no file, that project's `type` aliases (BT-7053), and its Erlang
 //! modules ([`RequestScope::in_workspace`], BT-6925); those are read from disk for
 //! each request that does not belong to a file of the project itself. On the
 //! keystroke path the memo above means a keystroke re-stats the project but
@@ -181,6 +182,9 @@ pub(crate) struct RequestScope {
     own_file: Option<PathBuf>,
     /// The project the workspace runs (the request's `project_root`).
     workspace_root: Option<Utf8PathBuf>,
+    /// Whether the text belongs to no file: typed at the prompt, or in the run
+    /// box. Not so for a file that merely has no project.
+    names_no_file: bool,
 }
 
 impl RequestScope {
@@ -197,6 +201,7 @@ impl RequestScope {
             },
             own_file: source_path.and_then(|path| beamtalk_core::paths::canonicalize(path).ok()),
             workspace_root: None,
+            names_no_file: false,
         }
     }
 
@@ -207,12 +212,19 @@ impl RequestScope {
     /// prompt, which belongs to no file, or in a file of a dependency, whose own
     /// project knows its dependencies only once it was built by itself.
     pub(crate) fn in_workspace(mut self, request: &Map) -> Self {
+        self.names_no_file = map_get(request, "source_path").is_none();
         if let Some(root) = map_get(request, "project_root").and_then(term_to_string) {
             let root = self.workspace_root.insert(Utf8PathBuf::from(root)).clone();
             // A file of that project has them from its own scope, which is memoized.
             let is_own = beamtalk_core::paths::canonicalize(&root)
                 .is_ok_and(|root| self.own_root().is_some_and(|own| own == root));
             if !is_own {
+                // A file from outside the project (a dependency's) that is
+                // loaded can change what [`Self::aliases`] answers at the prompt.
+                if self.own_file.is_some() {
+                    let batch = map_get(request, "project_batch").and_then(term_to_string);
+                    project_context_for_source(root.as_str(), batch.as_deref());
+                }
                 let analysis = match &mut self.project {
                     Some(project) => &mut project.analysis_project,
                     None => &mut self.legacy_project,
@@ -300,8 +312,38 @@ impl RequestScope {
                 session_aliases,
                 project.aliases.iter().map(|alias| &alias.info),
             ),
-            None => session_aliases,
+            None => self.with_workspace_aliases(session_aliases),
         }
+    }
+
+    /// This scope for text typed at the prompt, which belongs to no file even
+    /// if the request names one.
+    pub(crate) fn of_typed_text(mut self) -> Self {
+        self.names_no_file = true;
+        self
+    }
+
+    /// Whether [`Self::aliases`] adds those of the project the workspace runs:
+    /// for text that belongs to no file.
+    pub(crate) fn uses_workspace_aliases(&self) -> bool {
+        self.names_no_file && self.workspace_root.is_some()
+    }
+
+    /// `session_aliases` with, for text that belongs to no file, the aliases of
+    /// the project the workspace runs: its own, and what its dependencies
+    /// export.
+    fn with_workspace_aliases(&self, session_aliases: Vec<AliasInfo>) -> Vec<AliasInfo> {
+        if !self.uses_workspace_aliases() {
+            return session_aliases;
+        }
+        let Some((own, project)) = self.workspace_root.as_deref().and_then(loaded_aliases) else {
+            return session_aliases;
+        };
+        let visible = project
+            .iter()
+            .map(|alias| &alias.info)
+            .filter(|info| !info.is_internal || info.package.as_deref().unwrap_or_default() == own);
+        merge_aliases(session_aliases, visible)
     }
 
     /// [`Self::aliases`] for a request whose source is its *whole* file
@@ -322,7 +364,7 @@ impl RequestScope {
                     .filter(|alias| self.own_file.as_deref() != Some(alias.file.as_path()))
                     .map(|alias| &alias.info),
             ),
-            None => session_aliases,
+            None => self.with_workspace_aliases(session_aliases),
         }
     }
 }
@@ -827,6 +869,20 @@ fn project_context_for_source(
         }
     }
     resolve_project_context(root, batch)
+}
+
+/// The aliases of the project at `root` as its files were last loaded: the
+/// memoized scan, without looking at the files again, because this runs for every
+/// line typed at the prompt. Loading a file checks them ([`resolve_project_context`]).
+fn loaded_aliases(root: &Utf8Path) -> Option<(String, Vec<ProjectAlias>)> {
+    let root = find_project_root(root.as_str())?;
+    let cached = cache_lock().get(&root).map(|entry| entry.context.clone());
+    let context = match cached {
+        Some(context) => context,
+        None => resolve_project_context(root, None)?,
+    };
+    let package = context.analysis_project.package_name.clone();
+    Some((package.unwrap_or_default(), context.aliases))
 }
 
 /// Resolve `root`'s scope against its current fingerprints — reusing the

@@ -100,7 +100,7 @@ sync_project(Path, Options) ->
     IncludeTests = maps:get(include_tests, Options, false),
     Force = maps:get(force, Options, false),
     SessionPid = maps:get(session_pid, Options, undefined),
-    AbsPath = filename:absname(Path),
+    AbsPath = beamtalk_repl_paths:project_file(Path),
     PackageName = resolve_package_name(AbsPath, maps:get(package_name, Options, undefined)),
     ManifestPath = filename:join(AbsPath, "beamtalk.toml"),
     case filelib:is_file(ManifestPath) of
@@ -354,6 +354,12 @@ do_sync_project_clean(
             false -> tracked_protocols()
         end,
     DeletedBtCount = handle_deleted_files(DeletedBt),
+    %% One that was loaded again by hand is settled.
+    {LoadedAgain, RemovedProtocols} = lists:partition(
+        fun({Name, _File}) -> beamtalk_repl_loader_protocol:is_protocol_name(Name) end,
+        beamtalk_workspace_meta:removed_protocols()
+    ),
+    ok = beamtalk_workspace_meta:forget_removed_protocols(LoadedAgain),
     ChangedInfos = [bt_file_info(P, Tracked) || P <- ChangedBt],
     Protocols = lists:usort(
         [N || #{defined := Defined} <- ChangedInfos, {protocol, N} <- Defined] ++
@@ -432,18 +438,21 @@ do_sync_project_clean(
     record_file_mtimes_from_snapshot(SuccessfulErlMtimes),
     SortedChanged = sort_bt_infos(ChangedInfos ++ [bt_file_info(P, Tracked) || P <- Recompiled]),
     PreLoadMtimes = snapshot_file_mtimes(SortedChanged),
-    {AllClasses, FileErrors, LoadWarnings} =
-        case SessionPid of
-            undefined ->
-                %% No session: the loads run in this process, so their
-                %% warnings are queued for its caller (an eval) to report.
-                {Cs, Es} = load_files_stateless(SortedChanged, LiveSources, LoadWait),
-                {Cs, Es, []};
-            _ ->
-                load_files_sequential(SortedChanged, LiveSources, SessionPid, LoadWait)
-        end,
-    %% In this process, so the warnings are queued for its caller, as a native module's.
-    {OtherErrors, OtherStale} = reload_other_users(OtherUses, LoadWait),
+    %% Loads in a session answer their warnings, those in this process queue them.
+    {{{AllClasses, FileErrors, SessionWarnings}, {OtherErrors, OtherStale}}, QueuedWarnings} =
+        beamtalk_refactor_support:collect_changelog_warnings(fun() ->
+            Loaded =
+                case SessionPid of
+                    undefined ->
+                        {Cs, Es} = load_files_stateless(SortedChanged, LiveSources, LoadWait),
+                        {Cs, Es, []};
+                    _ ->
+                        load_files_sequential(SortedChanged, LiveSources, SessionPid, LoadWait)
+                end,
+            {Loaded, reload_other_users(OtherUses, LoadWait)}
+        end),
+    %% Each class that uses a protocol gives the warnings of the protocol's methods again.
+    LoadWarnings = lists:uniq(SessionWarnings ++ QueuedWarnings),
     BtErrors = name_stale_uses(FileErrors, FileUses) ++ OtherErrors,
     %% Only record mtimes for .bt files that compiled successfully (no error entry).
     BtErrorPaths = sets:from_list([
@@ -466,6 +475,9 @@ do_sync_project_clean(
         not sets:is_element(P, BtErrorPaths)
     ],
     record_file_mtimes_from_snapshot(SuccessfulBtMtimes),
+    BroughtBack = removed_protocols_loaded(
+        RemovedProtocols, DeletedBt ++ [P || {P, _} <- SuccessfulBtMtimes]
+    ),
     %% A file that failed is still to be loaded: the next sync tries it again, though
     %% it may not have changed (a dependency did, or the load was forced). So is a
     %% loaded test file, which only a sync with tests compiles.
@@ -513,7 +525,7 @@ do_sync_project_clean(
         classes => ClassNames,
         errors => Errors,
         dep_errors => DepErrorMsgs,
-        warnings => DepWarnings ++ CollisionWarnings ++ LoadWarnings,
+        warnings => DepWarnings ++ CollisionWarnings ++ BroughtBack ++ LoadWarnings,
         dependencies => ReloadedDeps,
         summary => build_incremental_summary(
             AttemptedCount, TotalFiles, UnchangedCount, DeletedCount, FailedCount, ReloadedDeps
@@ -565,7 +577,7 @@ resolve_package_name(ProjectRoot, _Requested) ->
                 undefined ->
                     RootName;
                 LauncherRoot ->
-                    case same_dir(LauncherRoot, ProjectRoot) of
+                    case beamtalk_workspace_file:same_dir(LauncherRoot, ProjectRoot) of
                         true -> RootName;
                         false -> undefined
                     end
@@ -586,11 +598,6 @@ launcher_project_path() ->
         {ok, #{project_path := P}} when is_binary(P) -> beamtalk_native_text:to_native(P);
         _ -> undefined
     end.
-
--spec same_dir(string(), string()) -> boolean().
-same_dir(A, B) ->
-    string:trim(filename:absname(A), trailing, "/") =:=
-        string:trim(filename:absname(B), trailing, "/").
 
 -type definition() :: binary() | {protocol, binary()}.
 -type bt_file_info() :: #{path := string(), defined := [definition()], needs := [definition()]}.
@@ -635,10 +642,27 @@ sort_bt_infos(Infos) ->
 -spec tracked_protocols() -> #{string() => [binary()]}.
 tracked_protocols() ->
     maps:groups_from_list(
-        fun(#{path := Path}) -> filename:absname(Path) end,
+        fun(#{path := Path}) -> beamtalk_repl_paths:project_file(Path) end,
         fun(#{name := Name}) -> Name end,
         [P || #{path := _} = P <- beamtalk_workspace_meta:all_protocol_sources()]
     ).
+
+%% The user removed these in the workspace before. What the sync made of their files, `Done`,
+%% settles it: one that its file still declares is back, which the answer says (BT-7011).
+-spec removed_protocols_loaded([beamtalk_workspace_meta:removed_protocol()], [string()]) ->
+    [binary()].
+removed_protocols_loaded(Removed, Done) ->
+    Settled = [R || {_, File} = R <- Removed, lists:member(File, Done)],
+    ok = beamtalk_workspace_meta:forget_removed_protocols(Settled),
+    [
+        iolist_to_binary([
+            Name,
+            <<" was removed in the workspace, but is loaded again: ">>,
+            beamtalk_native_text:from_native(File),
+            <<" still declares it. To remove it for good, delete it from that file.">>
+        ])
+     || {Name, File} <- Settled, beamtalk_repl_loader_protocol:is_protocol_name(Name)
+    ].
 
 -type stale_uses() :: #{string() => [beamtalk_workspace_meta:stale_use()]}.
 
@@ -716,7 +740,7 @@ name_stale_use(#{<<"message">> := Message} = Error, Uses, WayOut) ->
 class_file(Class) ->
     case beamtalk_repl_loader_changelog_entries:class_source_file(atom_to_binary(Class)) of
         nil -> undefined;
-        File -> filename:absname(beamtalk_native_text:to_native(File))
+        File -> beamtalk_repl_paths:project_file(beamtalk_native_text:to_native(File))
     end.
 
 %% The errors, and the uses of the classes that did not compile. This sync does not read
@@ -729,7 +753,9 @@ reload_other_users(Uses, LoadWait) ->
     Classes = lists:usort([Class || {Class, _} <- Uses]),
     Protocols = lists:usort([Protocol || {_, Protocol} <- Uses]),
     Failed = beamtalk_repl_loader_support:with_load_wait(LoadWait, fun() ->
-        beamtalk_repl_loader_protocol:reload_users(Classes, Protocols)
+        beamtalk_repl_loader_protocol:reload_users(Classes, Protocols, #{
+            report_warnings => true
+        })
     end),
     Errors = [
         begin
@@ -899,7 +925,7 @@ unsaved_sources([]) ->
     #{};
 unsaved_sources(Paths) ->
     ProtocolsOf = maps:groups_from_list(
-        fun(#{path := Path}) -> filename:absname(Path) end,
+        fun(#{path := Path}) -> beamtalk_repl_paths:project_file(Path) end,
         fun(#{source := Source}) -> Source end,
         [P || #{path := _} = P <- beamtalk_workspace_meta:all_protocol_sources()]
     ),
@@ -919,7 +945,7 @@ tracked_sources(Path, ProtocolsOf) ->
     Tracked =
         case beamtalk_workspace_project_files:extract_bt_class_infos(Path) of
             [] ->
-                maps:get(filename:absname(Path), ProtocolsOf, []);
+                maps:get(beamtalk_repl_paths:project_file(Path), ProtocolsOf, []);
             Classes ->
                 [beamtalk_workspace_meta:get_class_source(C) || {C, _} <- Classes]
         end,
@@ -934,14 +960,16 @@ tracked_sources(Path, ProtocolsOf) ->
     #{
         project_batch := binary(),
         load_wait := beamtalk_repl_loader_support:load_wait(),
-        users_later := true
+        users_later := true,
+        report_warnings := true
     }.
 new_project_batch(LoadWait) ->
     #{
         project_batch => integer_to_binary(erlang:unique_integer([positive])),
         load_wait => LoadWait,
         %% The load has them among its files, or loads them at its end.
-        users_later => true
+        users_later => true,
+        report_warnings => true
     }.
 
 -doc """

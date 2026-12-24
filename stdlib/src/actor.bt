@@ -71,9 +71,9 @@ Object subclass: Actor
   /// **The monitor belongs to the process that runs the spawn.** A static
   /// `Worker spawnMonitored` in an actor or Server method monitors from that
   /// actor, so the `#DOWN` reaches its `handleInfo:`. A dynamic send
-  /// (`cls spawnMonitored`, `perform:`) or one inside a class method runs in
-  /// the class's process instead: that process owns the monitor and the
-  /// sender never sees the `#DOWN`. Supervisor classes do not support it.
+  /// (`cls spawnMonitored`, `perform:`) or one inside a class method does the
+  /// same. Only a constructor that runs in its class's constructor owner
+  /// (`startLink`, ...) leaves the monitor with the owner. Supervisor classes do not support it.
   ///
   /// ## Examples
   /// ```beamtalk
@@ -825,7 +825,8 @@ Object subclass: Actor
   ///
   /// Returns a Reference that can be used to cancel the monitor via
   /// `demonitor`. The caller will receive a `DOWN` message if the
-  /// actor exits.
+  /// actor exits. For an actor on this node the monitor is in place when this
+  /// returns, so an exit from then on is reported with its real reason.
   ///
   /// For an actor on another node, the `DOWN` also arrives when the
   /// connection to that node is lost, with reason `noconnection`: the actor
@@ -846,8 +847,9 @@ Object subclass: Actor
   /// Register a callback to be invoked when this actor exits.
   ///
   /// Monitors the actor and calls `block value: reason` when the actor
-  /// process terminates. Returns `#ok` immediately. The block is called
-  /// asynchronously from a lightweight watcher process.
+  /// process terminates. Returns `#ok` once the watch is in place: for an
+  /// actor on this node, an exit from then on is reported with its real reason.
+  /// The block is called asynchronously from a lightweight watcher process.
   ///
   /// For an actor on another node, losing the connection to that node also
   /// runs the block, with reason `#noconnection`: the actor may still be

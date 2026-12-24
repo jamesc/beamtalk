@@ -211,12 +211,11 @@ fn compile_resolves_qualified_stdlib_use_beside_a_carried_namesake() {
     );
 }
 
-/// BT-4828: a protocol's path rides beside its text so the per-file `'__beamtalk_method_lines'/0` table covers an actor method that a
-/// protocol in *another* file provides, with the protocol's file and line.
-/// Without the path the flattened method has no row (REPL/workspace loads
-/// rendered it as `Class>>dispatch`).
+/// BT-4828: a protocol's path rides beside its text, so an actor method that a
+/// protocol in *another* file provides carries the protocol's file and line,
+/// not a bare line.
 #[test]
-fn compile_with_a_protocol_path_gives_cross_file_provision_a_method_lines_row() {
+fn compile_with_a_protocol_path_gives_cross_file_provision_its_file() {
     const PROTOCOL: &str = "// header\n\n\
          Protocol define: Describable\n\
          \x20 describe -> String => 1 printString\n";
@@ -241,53 +240,28 @@ fn compile_with_a_protocol_path_gives_cross_file_provision_a_method_lines_row() 
         response_field_str(&response, "core_erlang").expect("core_erlang")
     };
 
-    let table_of = |code: &str| -> String {
-        code.split("'__beamtalk_method_lines'/0 = fun")
+    let function_of = |code: &str, selector: &str| -> String {
+        code.split(&format!("\n'__method_{selector}'/2 = "))
             .nth(1)
-            .and_then(|rest| rest.split("'has_method'/1 = fun").next())
-            .unwrap_or_else(|| panic!("expected a method-lines table, got:\n{code}"))
+            .and_then(|rest| rest.split("\n\n").next())
+            .unwrap_or_else(|| panic!("no function for {selector}, got:\n{code}"))
             .to_string()
-    };
-
-    let without = compile(None);
-    let table = table_of(&without);
-    assert!(
-        table.contains("'bump'") && !table.contains("'describe'"),
-        "without a protocol path the provision has no row, got:\n{table}"
-    );
-
-    let with = compile(Some("b.bt"));
-    let table = table_of(&with);
-    assert!(
-        table.contains("'bump'") && table.contains("'describe'"),
-        "with the protocol path the provision has a row, got:\n{table}"
-    );
-    // Each row is `{<<file bytes>>, {Line, Selector}}`; the file is a binary
-    // literal, printed byte by byte.
-    let row_of = |selector: &str| -> String {
-        let marker = format!("{{4, '{selector}'}}");
-        let end = table
-            .find(&marker)
-            .unwrap_or_else(|| panic!("no row for {selector}: {table}"));
-        let start = table[..end].rfind("#{").expect("row start");
-        table[start..end].to_string()
-    };
-    let file_bytes = |file: &str| -> String {
-        file.bytes()
-            .map(|b| format!("#<{b}>(8,1,'integer',['unsigned'|['big']])"))
-            .collect::<Vec<_>>()
-            .join(",")
     };
     // `describe` is on line 4 of the protocol's file `b.bt`; `bump` is on
     // line 4 of the actor's own `a.bt`.
-    assert!(
-        row_of("describe").contains(&file_bytes("b.bt")),
-        "the provision's row is under the protocol's file and line, got:\n{table}"
-    );
-    assert!(
-        row_of("bump").contains(&file_bytes("a.bt")),
-        "the actor's own row stays under its own file, got:\n{table}"
-    );
+    for (path, describe) in [
+        (None, "-| [4] )"),
+        (Some("b.bt"), "-| [4, {'file', \"b.bt\"}] )"),
+    ] {
+        let code = compile(path);
+        let function = function_of(&code, "describe");
+        assert!(function.ends_with(describe), "{path:?}, got:\n{function}");
+        let function = function_of(&code, "bump");
+        assert!(
+            function.ends_with("-| [4, {'file', \"a.bt\"}] )"),
+            "{path:?}, got:\n{function}"
+        );
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -625,6 +599,31 @@ fn compile_method_places_an_error_in_a_provided_method_in_the_protocols_file() {
     );
 }
 
+/// A file's warning in a method that the protocol provides names the protocol's
+/// file and the line there too (BT-6983).
+#[test]
+fn compile_places_a_warning_in_a_provided_method_in_the_protocols_file() {
+    let ranked = format!("{RANKED_SOURCE}\n\n  odd -> Integer => 3 zzqxwv");
+    let request = Map::from([
+        (atom("command"), atom("compile")),
+        (atom("source"), binary(VERSION_SOURCE)),
+        (atom("module_name"), binary("bt@version")),
+        (
+            atom("protocol_sources"),
+            protocol_source_list(&[("Ranked", &ranked, Some("src/ranked.bt"))]),
+        ),
+    ]);
+    let warnings = response_warnings(&handle_compile(&request));
+    let found = warnings
+        .iter()
+        .find(|w| w.message.contains("zzqxwv"))
+        .unwrap_or_else(|| panic!("no such warning: {warnings:?}"));
+    assert_eq!(
+        (found.file.as_deref(), found.line),
+        (Some("src/ranked.bt"), Some(6))
+    );
+}
+
 /// A class typed at the REPL prompt goes through `compile_expression`.
 #[test]
 fn inline_class_flattens_a_carried_protocol() {
@@ -647,7 +646,7 @@ fn inline_class_flattens_a_carried_protocol() {
 }
 
 /// The live check of an editor buffer reports an unknown protocol only when it is
-/// unknown, and leaves out findings that lie in the protocol's file.
+/// unknown, and names the protocol's file for a finding that lies there.
 #[test]
 fn diagnostics_know_a_carried_protocol() {
     let request = |source: &str| {
@@ -664,16 +663,64 @@ fn diagnostics_know_a_carried_protocol() {
         findings(&handle_request(&Term::from(request)))
     };
     assert_eq!(check(RANKED_SOURCE), Vec::<String>::new());
-    assert_eq!(
-        check(&format!(
-            "{RANKED_SOURCE}\n\n  broken -> Integer => \"text\"\n"
-        )),
-        Vec::<String>::new(),
-        "the position of this error is in the protocol's file"
+    let found = check(&format!(
+        "{RANKED_SOURCE}\n\n  broken -> Integer => \"text\"\n"
+    ));
+    assert!(
+        found
+            .iter()
+            .any(|finding| finding.contains("(in protocol Ranked, ranked.bt:")),
+        "{found:?}"
     );
     let missing = findings(&handle_request(&Term::from(request(VERSION_SOURCE))));
     assert!(
         missing.iter().any(|m| m.contains("unknown protocol")),
         "{missing:?}"
+    );
+}
+
+/// A finding in a method the buffer's class gets from another file's protocol
+/// is reported on the `uses:` clause, naming the place in that file.
+#[test]
+fn diagnostics_reports_a_finding_in_a_provided_method() {
+    let protocol = "Protocol define: Probing\n  shout => nowhere\n";
+    let source = "Object subclass: Alpha\n  uses: Probing\n";
+    let request = Map::from([
+        (atom("command"), atom("diagnostics")),
+        (atom("source"), binary(source)),
+        (
+            atom("protocol_sources"),
+            protocol_source_list(&[("Probing", protocol, Some("src/probing.bt"))]),
+        ),
+    ]);
+
+    let response = handle_diagnostics(&request);
+    let messages = diagnostic_messages(&response);
+    let expected = "Undefined variable: nowhere (in protocol Probing, src/probing.bt:2:12)";
+    assert!(messages.iter().any(|m| m == expected), "{messages:?}");
+}
+
+/// An `@expect` in the protocol's method covers the finding in every user, as in
+/// `beamtalk build`.
+#[test]
+fn diagnostics_honours_an_expect_in_a_provided_method() {
+    let protocol =
+        "Protocol define: Probing\n  shout => [\n    @expect dnu\n    3 bogus\n  ] value\n";
+    let request = Map::from([
+        (atom("command"), atom("diagnostics")),
+        (
+            atom("source"),
+            binary("Object subclass: Alpha\n  uses: Probing\n"),
+        ),
+        (
+            atom("protocol_sources"),
+            protocol_source_list(&[("Probing", protocol, Some("src/probing.bt"))]),
+        ),
+    ]);
+
+    let messages = diagnostic_messages(&handle_diagnostics(&request));
+    assert!(
+        !messages.iter().any(|m| m.contains("bogus")),
+        "{messages:?}"
     );
 }

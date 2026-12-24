@@ -379,6 +379,47 @@ fn located_comments(source: &str) -> Vec<(usize, String)> {
     out
 }
 
+/// The comments of `source` that `written`, a rewrite of it, does not hold, as
+/// the 1-based line of `source` each starts on and its text, in source order.
+/// Of equal comments, the later ones are the missing ones (BT-7059).
+///
+/// A rewrite re-wraps `///` paragraphs, so a `///` line is held when its words
+/// are all among those of the `///` lines of `written`.
+#[must_use]
+pub fn unwritten_comments(source: &str, written: &str) -> Vec<(usize, String)> {
+    let mut held: Vec<String> = located_comments(written)
+        .into_iter()
+        .flat_map(|(_, text)| comment_parts(&text))
+        .collect();
+    located_comments(source)
+        .into_iter()
+        .filter(|(_, text)| {
+            let mut missing = false;
+            for part in comment_parts(text) {
+                match held.iter().position(|h| *h == part) {
+                    Some(at) => {
+                        held.swap_remove(at);
+                    }
+                    None => missing = true,
+                }
+            }
+            missing
+        })
+        .collect()
+}
+
+/// What [`unwritten_comments`] matches of a [`normalise_comment`] form: each
+/// word of a `///` line, else the whole comment (a blank `///` line included).
+fn comment_parts(comment: &str) -> Vec<String> {
+    match comment.strip_prefix("/// ") {
+        Some(body) if !body.trim().is_empty() => body
+            .split_whitespace()
+            .map(|word| format!("/// {word}"))
+            .collect(),
+        _ => vec![comment.to_string()],
+    }
+}
+
 /// `missing` (comment texts lost from the output) ordered by the first input
 /// line holding each, and every input line holding the first of them.
 fn locate_missing(source: &str, mut missing: Vec<String>) -> (Vec<String>, Vec<usize>) {
@@ -467,6 +508,8 @@ fn multiset_difference(a: &[String], b: &[String]) -> Vec<String> {
 /// next statement's leading one).
 const COMMENT_FIELDS: &[&str] = &[
     "comments:",
+    "header_comments:",
+    "end_comments:",
     "doc_comment:",
     "file_leading_comments:",
     "file_trailing_comments:",

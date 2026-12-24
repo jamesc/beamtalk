@@ -705,7 +705,6 @@ fn extract_beam_specs_with_cache(
     if cache_misses.is_empty() {
         info!(
             modules = registry.module_count(),
-            functions = registry.function_count(),
             "Type specs loaded from cache (zero .beam files read)"
         );
         return Ok(registry);
@@ -746,7 +745,6 @@ fn extract_beam_specs_with_cache(
 
     info!(
         modules = registry.module_count(),
-        functions = registry.function_count(),
         cache_hits = cache_hit_count,
         extracted = new_lines.len(),
         "Type spec extraction complete"
@@ -1062,24 +1060,36 @@ fn spawn_build_worker_for_specs(beam_files: &[Utf8PathBuf]) -> Result<std::proce
 /// Returns `(module_name, raw_protocol_line)` pairs for each module. Closes
 /// `stdin` on the result line, not before: until then the worker takes a closed
 /// stdin for a dead parent and halts (BT-7019).
+///
+/// Anything but a complete run is an error: the caller caches a module without
+/// a line as one that has no specs, so the lines of a worker that stopped
+/// early would hide the types of every module after them until its `.beam`
+/// changes.
 fn read_specs_protocol(
     stdin: std::process::ChildStdin,
     stdout: std::process::ChildStdout,
     stderr: std::process::ChildStderr,
 ) -> Result<Vec<(String, String)>> {
+    /// How much of the worker's stderr an error quotes: the cause is at the
+    /// end, after a warning for each module it could not read.
+    const STDERR_TAIL_LINES: usize = 20;
+
     // Read stderr in background to avoid deadlock
     let stderr_thread = thread::spawn(move || {
         let reader = BufReader::new(stderr);
+        let mut lines = Vec::new();
         for line in reader.lines().map_while(Result::ok) {
             if !line.is_empty() {
                 debug!(target: "spec_reader_stderr", "{}", line);
+                lines.push(line);
             }
         }
+        lines
     });
 
     let reader = BufReader::new(stdout);
     let mut results = Vec::new();
-    let mut success = false;
+    let mut complete = false;
     let mut stdin = Some(stdin);
 
     for line in reader.lines() {
@@ -1092,19 +1102,20 @@ fn read_specs_protocol(
                 results.push((module_name, line.clone()));
             }
         } else if is_specs_result_ok(&line) {
-            success = true;
+            complete = true;
             drop(stdin.take());
         } else if is_specs_result_error(&line) {
-            warn!("Spec extraction reported errors (some modules may lack type info)");
-            success = true;
             drop(stdin.take());
         }
     }
 
-    let _ = stderr_thread.join();
+    let messages = stderr_thread.join().unwrap_or_default();
 
-    if !success {
-        warn!("Spec extraction did not receive a result line — partial results may be used");
+    if !complete {
+        return Err(miette::miette!(
+            "the Erlang process that reads the types stopped before it was done: {}",
+            messages[messages.len().saturating_sub(STDERR_TAIL_LINES)..].join("\n")
+        ));
     }
 
     Ok(results)
@@ -1288,7 +1299,7 @@ pub fn discover_otp_beam_files() -> Result<OtpDiscovery> {
         return Ok(cached);
     }
     // BT-5990: read the OTP tree from disk; boot `erl` only when that cannot
-    // be done with confidence (a version-manager shim, an unusual layout).
+    // be done with confidence (an unusual layout).
     let discovery = match discover_from_filesystem() {
         Some(d) => d,
         None => probe_otp_installation()?,
@@ -1331,6 +1342,23 @@ fn discovery_from_root(root: &std::path::Path) -> Option<OtpDiscovery> {
     })
 }
 
+/// What to tell a user whose `program` (`erl`) starts but fails: which one it
+/// is, what it said, and what to do.
+fn erl_failure_message(program: &str, output: &std::process::Output) -> String {
+    let said = [&output.stderr, &output.stdout]
+        .map(|bytes| String::from_utf8_lossy(bytes).trim().to_string())
+        .into_iter()
+        .find(|text| !text.is_empty())
+        .unwrap_or_else(|| "(it printed nothing)".to_string());
+    format!(
+        "`{program}` failed ({}):\n  {}\n  `erl` must start in this directory. If a version \
+         manager provides it, the directory's configuration may not be trusted (mise: run `mise \
+         trust`) or its Erlang not installed (`mise install`, `asdf install`).",
+        output.status,
+        said.replace('\n', "\n  ")
+    )
+}
+
 fn probe_otp_installation() -> Result<OtpDiscovery> {
     // Apps we want type specs from (`erts` included for BIF specs): the one
     // list shared with the no-VM path, `otp_layout::COMMON_APPS`.
@@ -1354,23 +1382,20 @@ fn probe_otp_installation() -> Result<OtpDiscovery> {
          lists:foreach(fun(M) -> io:format(\"known-mod:~ts~n\", [M]) end, erlang:pre_loaded()), halt()."
     );
 
-    let mut cmd = beamtalk_process::erl::ErlCommand::eval_probe(
-        &beamtalk_process::erl::Env::from_process(),
-        &probe,
-    );
+    let env = beamtalk_process::erl::Env::from_process();
+    let mut cmd = beamtalk_process::erl::ErlCommand::eval_probe(&env, &probe);
     // Through the spawn gate: nothing starts once the server is shutting down (BT-5629).
-    let output = beamtalk_process::spawn_gate::output(&mut cmd)
-        .into_diagnostic()
-        .wrap_err("Failed to run erl to discover OTP ebin directories")?;
+    let output = beamtalk_process::spawn_gate::output(&mut cmd).map_err(|e| {
+        miette::miette!("{}", beamtalk_process::erl::spawn_failure(&env, "erl", &e))
+    })?;
 
     if !output.status.success() {
-        let stderr_msg = String::from_utf8_lossy(&output.stderr);
-        warn!(
-            "erl probe failed (exit {}): {}",
-            output.status,
-            stderr_msg.trim()
-        );
-        return Ok(OtpDiscovery::default());
+        let program = beamtalk_process::erl::which(&env, "erl")
+            .map_or_else(|| "erl".to_string(), |path| path.display().to_string());
+        return Err(miette::miette!(
+            "{}",
+            erl_failure_message(&program, &output)
+        ));
     }
 
     let stdout = String::from_utf8_lossy(&output.stdout);
@@ -1691,7 +1716,10 @@ pub fn collect_known_erlang_modules(project_root: &Utf8Path) -> KnownErlangModul
 /// with no package on disk (`lint foo.bt`, loose test files).
 pub fn collect_installed_erlang_modules() -> KnownErlangModules {
     let mut modules = std::collections::HashSet::new();
-    let otp = discover_otp_beam_files().unwrap_or_default();
+    let otp = discover_otp_beam_files().unwrap_or_else(|e| {
+        warn!("The installed Erlang modules are not known: {e}");
+        OtpDiscovery::default()
+    });
     modules.extend(otp.module_names.iter().cloned());
     if let Ok((runtime_dir, layout)) = find_runtime_dir_with_layout() {
         let paths = beam_paths_for_layout(&runtime_dir, layout);
@@ -1734,6 +1762,31 @@ pub fn is_own_native_ebin(dir: &Utf8Path) -> bool {
     BuildLayout::is_native_ebin_dir(dir)
 }
 
+/// The types of the Erlang functions a check can see, and which ones it cannot.
+#[derive(Debug, Clone, Default)]
+pub struct ExtractedTypeSpecs {
+    /// `None` when no module was read.
+    pub registry: Option<NativeTypeRegistry>,
+    /// One text per group of modules whose types could not be read, with the
+    /// reason. Calls to them are untyped, so a check gives other diagnostics
+    /// than it should: it must say so, or stop (see
+    /// [`missing_types_message`]).
+    pub failures: Vec<String>,
+}
+
+/// What to tell a user when `failures` ([`ExtractedTypeSpecs::failures`]) is
+/// not empty, `None` otherwise.
+#[must_use]
+pub fn missing_types_message(failures: &[String]) -> Option<String> {
+    (!failures.is_empty()).then(|| {
+        format!(
+            "The types of some Erlang functions could not be read, so calls to them are not \
+             checked:\n  {}",
+            failures.join("\n  ")
+        )
+    })
+}
+
 /// ADR 0075 Phase 1: Extract type specs from OTP and
 /// dependency `.beam` files and cache them.
 ///
@@ -1750,20 +1803,22 @@ pub fn is_own_native_ebin(dir: &Utf8Path) -> bool {
 /// rebar3 hex-dependency ebin dirs — use [`collect_project_dependency_ebin_dirs`]
 /// to obtain them from a project root path.
 ///
-/// Non-fatal: if spec extraction fails (e.g., runtime not compiled), returns
-/// `None` rather than erroring — callers fall back to untyped FFI checking.
+/// What could not be read is in [`ExtractedTypeSpecs::failures`]: the caller
+/// tells its user, since a check without those types reports other problems.
 pub fn extract_type_specs(
     cache_dir: &Utf8Path,
     dependency_ebin_dirs: &[Utf8PathBuf],
-) -> Option<NativeTypeRegistry> {
+) -> ExtractedTypeSpecs {
+    let mut failures = Vec::new();
+
     // Discover OTP .beam files and the OTP version (for the shared cache key).
-    let otp = match discover_otp_beam_files() {
-        Ok(discovery) => discovery,
-        Err(e) => {
-            debug!("Skipping OTP type spec extraction: {e}");
-            OtpDiscovery::default()
-        }
-    };
+    let otp = discover_otp_beam_files().unwrap_or_else(|e| {
+        failures.push(format!("Erlang/OTP: {e}"));
+        OtpDiscovery::default()
+    });
+    if failures.is_empty() && otp.beam_files.is_empty() {
+        failures.push("Erlang/OTP: `erl` names no directory with .beam files".to_string());
+    }
 
     // De-duplicate OTP beams by module name (file stem); first occurrence wins.
     let mut seen_modules = std::collections::HashSet::new();
@@ -1788,11 +1843,6 @@ pub fn extract_type_specs(
         .into_iter()
         .partition(|beam| beam.parent().is_some_and(is_own_native_ebin));
 
-    if otp_beams.is_empty() && native_beams.is_empty() && dep_beams.is_empty() {
-        debug!("No .beam files found for type spec extraction");
-        return None;
-    }
-
     // OTP specs go through the shared, version-keyed cache tier (which
     // survives a wiped `_build/`); dependency/native specs stay project-local.
     let shared_dir = otp.version.as_deref().and_then(shared_otp_cache_dir);
@@ -1800,49 +1850,42 @@ pub fn extract_type_specs(
         debug!(dir = %shared, "Using shared OTP type-spec cache");
     }
 
-    let mut otp_registry =
-        match extract_beam_specs_tiered(&otp_beams, cache_dir, shared_dir.as_deref()) {
-            Ok(registry) => registry,
-            Err(e) => {
-                debug!("OTP type spec extraction failed (non-fatal): {e}");
-                NativeTypeRegistry::new()
-            }
-        };
+    let mut or_failure = |what: &str, extracted: Result<NativeTypeRegistry>| {
+        extracted.unwrap_or_else(|e| {
+            failures.push(format!("{what}: {e}"));
+            NativeTypeRegistry::new()
+        })
+    };
+    let mut otp_registry = or_failure(
+        "Erlang/OTP",
+        extract_beam_specs_tiered(&otp_beams, cache_dir, shared_dir.as_deref()),
+    );
     otp_registry.trust_all_modules();
-
-    let mut native_registry = match extract_beam_specs(&native_beams, cache_dir) {
-        Ok(registry) => registry,
-        Err(e) => {
-            debug!("Native type spec extraction failed (non-fatal): {e}");
-            NativeTypeRegistry::new()
-        }
-    };
+    let mut native_registry = or_failure(
+        "the package's own Erlang modules",
+        extract_beam_specs(&native_beams, cache_dir),
+    );
     native_registry.trust_all_modules();
-
-    let dep_registry = match extract_beam_specs(&dep_beams, cache_dir) {
-        Ok(registry) => registry,
-        Err(e) => {
-            debug!("Dependency type spec extraction failed (non-fatal): {e}");
-            NativeTypeRegistry::new()
-        }
-    };
+    let dep_registry = or_failure(
+        "the dependencies",
+        extract_beam_specs(&dep_beams, cache_dir),
+    );
 
     // Merge in order OTP, own native, dependencies; earlier wins on collision.
     let mut registry = otp_registry;
     registry.merge(native_registry);
     registry.merge(dep_registry);
+    info!(
+        modules = registry.module_count(),
+        "Extracted Erlang FFI type specs"
+    );
 
-    if registry.module_count() > 0 {
-        info!(
-            modules = registry.module_count(),
-            functions = registry.function_count(),
-            "Extracted Erlang FFI type specs"
-        );
-        Some(registry)
-    } else {
-        None
+    ExtractedTypeSpecs {
+        registry: (registry.module_count() > 0).then_some(registry),
+        failures,
     }
 }
+
 /// `base` (typically [`extract_type_specs`] over OTP alone) extended with
 /// the specs of the `.beam` files in exactly `ebin_dirs`, cached in
 /// `cache_dir`; on a module collision `base` wins, as OTP does in
@@ -1854,23 +1897,27 @@ pub fn extract_type_specs(
 /// a clean build and a rebuild (BT-4311) — where [`extract_type_specs`] with
 /// [`collect_project_dependency_ebin_dirs`] reads every ebin on disk.
 ///
-/// Non-fatal like [`extract_type_specs`]: a failed extraction leaves `base`
-/// as it is. `None` when the result has no modules.
+/// A failed extraction leaves `base` as it is and is in the result's
+/// `failures`, without those of `base`, which its caller has reported.
 #[must_use]
 pub fn extend_with_ebin_type_specs(
     base: Option<&NativeTypeRegistry>,
     ebin_dirs: &[Utf8PathBuf],
     cache_dir: &Utf8Path,
-) -> Option<NativeTypeRegistry> {
+) -> ExtractedTypeSpecs {
     let mut registry = base.cloned().unwrap_or_default();
+    let mut failures = Vec::new();
     let beams = discover_dependency_beam_files(ebin_dirs);
     if !beams.is_empty() {
         match extract_beam_specs(&beams, cache_dir) {
             Ok(extracted) => registry.merge(extracted),
-            Err(e) => debug!("Dependency type spec extraction failed (non-fatal): {e}"),
+            Err(e) => failures.push(format!("the dependencies: {e}")),
         }
     }
-    (registry.module_count() > 0).then_some(registry)
+    ExtractedTypeSpecs {
+        registry: (registry.module_count() > 0).then_some(registry),
+        failures,
+    }
 }
 
 #[cfg(test)]
@@ -2112,7 +2159,7 @@ mod tests {
         let cache_dir = Utf8PathBuf::from_path_buf(temp.path().join("type_cache")).unwrap();
         assert!(!cache_dir.exists());
 
-        let Some(registry) = extract_type_specs(&cache_dir, &[]) else {
+        let Some(registry) = extract_type_specs(&cache_dir, &[]).registry else {
             crate::test_helpers::test_support::skip_or_fail("OTP .beam files");
             return;
         };
@@ -2123,6 +2170,35 @@ mod tests {
         assert!(cache_dir.exists());
     }
 
+    /// A reader that stops after the first module: its lines are not the whole
+    /// answer. As `Ok` they made the caller cache every module after them as
+    /// one without specs.
+    #[cfg(unix)]
+    #[test]
+    fn a_reader_that_stops_early_is_an_error() {
+        let stops = |end: &str| {
+            let mut child = std::process::Command::new("sh")
+                .args([
+                    "-c",
+                    &format!("read _; echo 'beamtalk-specs-module:a:[]'; {end}"),
+                ])
+                .stdin(std::process::Stdio::piped())
+                .stdout(std::process::Stdio::piped())
+                .stderr(std::process::Stdio::piped())
+                .spawn()
+                .expect("sh");
+            let read = extract_specs_from_child(&mut child, &["a.beam".into(), "b.beam".into()]);
+            child.wait().expect("wait");
+            read
+        };
+
+        let error = stops("echo 'out of memory' >&2; exit 1").expect_err("no result line");
+        assert!(error.to_string().contains("out of memory"), "{error}");
+        stops("echo beamtalk-specs-result-error").expect_err("the reader reported an error");
+        let read = stops("echo beamtalk-specs-result-ok").expect("complete");
+        assert_eq!(read.len(), 1);
+    }
+
     #[test]
     fn extract_type_specs_no_ebin_dirs_and_no_otp_returns_none_gracefully() {
         // With no dependency ebin dirs the result depends only on OTP
@@ -2131,8 +2207,9 @@ mod tests {
         let temp = TempDir::new().unwrap();
         let cache_dir = Utf8PathBuf::from_path_buf(temp.path().join("type_cache")).unwrap();
         let otp_beams_found = discover_otp_beam_files().is_ok_and(|d| !d.beam_files.is_empty());
-        let registry = extract_type_specs(&cache_dir, &[]);
-        assert_eq!(registry.is_some(), otp_beams_found);
+        let specs = extract_type_specs(&cache_dir, &[]);
+        assert_eq!(specs.registry.is_some(), otp_beams_found);
+        assert_eq!(specs.failures.is_empty(), otp_beams_found);
     }
 
     // -----------------------------------------------------------------------
@@ -2593,6 +2670,14 @@ mod tests {
         let Some(root) = probe_root_dir() else {
             return; // no Erlang in this test environment
         };
+        // The root found without starting `erl` is the one `erl` reports, behind a
+        // version manager's shim too.
+        if let Some(located) = crate::otp_layout::locate_erl_root() {
+            assert_eq!(
+                std::fs::canonicalize(located).unwrap(),
+                std::fs::canonicalize(&root).unwrap()
+            );
+        }
         let probed = probe_otp_installation().unwrap();
         assert!(probed.discovered, "probe must succeed when erl runs");
         let fast = discovery_from_root(&root)

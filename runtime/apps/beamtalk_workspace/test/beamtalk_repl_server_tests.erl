@@ -147,7 +147,7 @@ tcp_integration_test_() ->
     end}.
 
 %% These tests read the real stdlib classes (Object, Integer, ...). An earlier module
-%% (beamtalk_object_class_tests) stops every class process, so assert and restore
+%% (beamtalk_object_class_tests) stops every class, so assert and restore
 %% the precondition instead of relying on a leftover (BT-4962).
 stdlib_ready() ->
     beamtalk_test_boot:boot_real_stdlib('Integer').
@@ -217,7 +217,9 @@ tcp_cleanup({_Port, SupPid}) ->
             ok = beamtalk_test_wait:dead(SupPid);
         false ->
             ok
-    end.
+    end,
+    %% Later suites run in this process too.
+    process_flag(trap_exit, false).
 
 %% Helper: connect, send a JSON op, receive response via WebSocket
 tcp_send_op(Port, OpJson) ->
@@ -1293,7 +1295,7 @@ context_completions_with_bindings_empty_line_test() ->
 
 %% Class receiver returns both class-side and instance methods
 context_completions_class_receiver_returns_class_methods_test() ->
-    Pid = beamtalk_test_mock_class:spawn(
+    _ = beamtalk_test_mock_class:define(
         'TestCompletionClassA', #{spawn => ok, 'spawnWith:' => ok}, [
             increment, decrement
         ]
@@ -1309,12 +1311,12 @@ context_completions_class_receiver_returns_class_methods_test() ->
         ?assertNot(lists:member(<<"increment">>, Result)),
         ?assertNot(lists:member(<<"decrement">>, Result))
     after
-        beamtalk_test_mock_class:cleanup('TestCompletionClassA', Pid)
+        beamtalk_test_mock_class:cleanup('TestCompletionClassA')
     end.
 
 %% Class receiver must NOT show instance methods — they can't be called on the class object.
 context_completions_class_receiver_excludes_instance_methods_test() ->
-    Pid = beamtalk_test_mock_class:spawn('TestCompletionClassA2', #{spawn => ok}, [
+    _ = beamtalk_test_mock_class:define('TestCompletionClassA2', #{spawn => ok}, [
         increment, inspect, decrement
     ]),
     try
@@ -1326,12 +1328,12 @@ context_completions_class_receiver_excludes_instance_methods_test() ->
         ?assertNot(lists:member(<<"inspect">>, Result)),
         ?assertNot(lists:member(<<"decrement">>, Result))
     after
-        beamtalk_test_mock_class:cleanup('TestCompletionClassA2', Pid)
+        beamtalk_test_mock_class:cleanup('TestCompletionClassA2')
     end.
 
 %% BT: Core behavior — instance binding returns instance methods, not class-side methods
 context_completions_instance_binding_returns_instance_methods_test() ->
-    Pid = beamtalk_test_mock_class:spawn(
+    _ = beamtalk_test_mock_class:define(
         'TestCompletionClassB', #{spawn => ok, 'spawnWith:' => ok}, [
             increment, inspect, decrement
         ]
@@ -1349,7 +1351,7 @@ context_completions_instance_binding_returns_instance_methods_test() ->
         ?assertNot(lists:member(<<"spawn">>, Result)),
         ?assertNot(lists:member(<<"spawnWith:">>, Result))
     after
-        beamtalk_test_mock_class:cleanup('TestCompletionClassB', Pid)
+        beamtalk_test_mock_class:cleanup('TestCompletionClassB')
     end.
 
 %% Hidden meta-protocol methods (subclassResponsibility, notImplemented, fieldNames, etc.)
@@ -1372,7 +1374,7 @@ context_completions_instance_hides_meta_protocol_methods_test() ->
 
 %% new/new: must still appear for class-name receivers (they ARE the constructors there).
 context_completions_class_receiver_new_methods_visible_test() ->
-    Pid = beamtalk_test_mock_class:spawn(
+    _ = beamtalk_test_mock_class:define(
         'TestCompletionNewClass', #{'new' => ok, 'new:' => ok}, []
     ),
     try
@@ -1382,12 +1384,12 @@ context_completions_class_receiver_new_methods_visible_test() ->
         ?assert(lists:member(<<"new">>, Result)),
         ?assert(lists:member(<<"new:">>, Result))
     after
-        beamtalk_test_mock_class:cleanup('TestCompletionNewClass', Pid)
+        beamtalk_test_mock_class:cleanup('TestCompletionNewClass')
     end.
 
 %% BT: Uppercase global binding (e.g. Transcript) falls back to binding lookup
 context_completions_uppercase_global_binding_returns_instance_methods_test() ->
-    Pid = beamtalk_test_mock_class:spawn(
+    _ = beamtalk_test_mock_class:define(
         'TestCompletionClassD', #{spawn => ok, 'spawnWith:' => ok}, [
             show, subscribe, recent
         ]
@@ -1408,12 +1410,12 @@ context_completions_uppercase_global_binding_returns_instance_methods_test() ->
         ?assertNot(lists:member(<<"spawn">>, Result)),
         ?assertNot(lists:member(<<"spawnWith:">>, Result))
     after
-        beamtalk_test_mock_class:cleanup('TestCompletionClassD', Pid)
+        beamtalk_test_mock_class:cleanup('TestCompletionClassD')
     end.
 
 %% BT: Value-type binding (tagged map from `new`) returns instance methods
 context_completions_value_type_binding_returns_instance_methods_test() ->
-    Pid = beamtalk_test_mock_class:spawn(
+    _ = beamtalk_test_mock_class:define(
         'TestCompletionClassC', #{spawn => ok, 'spawnWith:' => ok}, [
             parse, pairOf, printString
         ]
@@ -1431,7 +1433,7 @@ context_completions_value_type_binding_returns_instance_methods_test() ->
         ?assertNot(lists:member(<<"spawn">>, Result)),
         ?assertNot(lists:member(<<"spawnWith:">>, Result))
     after
-        beamtalk_test_mock_class:cleanup('TestCompletionClassC', Pid)
+        beamtalk_test_mock_class:cleanup('TestCompletionClassC')
     end.
 
 %% BT: Integer binding (e.g. i := 42) returns Integer instance methods
@@ -1646,7 +1648,7 @@ session_binding_lookup_pipeline_test() ->
 %%% resolve_chain_type/2 tests
 
 resolve_chain_type_single_hop_test() ->
-    Pid = beamtalk_test_mock_class:spawn_with_return_types(
+    _ = beamtalk_test_mock_class:define_with_return_types(
         'ResolveChainTestA', #{getValue => 'Integer'}, #{}
     ),
     try
@@ -1659,15 +1661,15 @@ resolve_chain_type_single_hop_test() ->
             })
         )
     after
-        beamtalk_test_mock_class:cleanup('ResolveChainTestA', Pid)
+        beamtalk_test_mock_class:cleanup('ResolveChainTestA')
     end.
 
 resolve_chain_type_multi_hop_test() ->
     %% Two-hop chain: counter getValue reversed → String
-    PidA = beamtalk_test_mock_class:spawn_with_return_types(
+    _ = beamtalk_test_mock_class:define_with_return_types(
         'ResolveChainMultiA', #{getValue => 'ResolveChainMultiB'}, #{}
     ),
-    PidB = beamtalk_test_mock_class:spawn_with_return_types(
+    _ = beamtalk_test_mock_class:define_with_return_types(
         'ResolveChainMultiB', #{reversed => 'String'}, #{}
     ),
     try
@@ -1683,8 +1685,8 @@ resolve_chain_type_multi_hop_test() ->
             )
         )
     after
-        beamtalk_test_mock_class:cleanup('ResolveChainMultiA', PidA),
-        beamtalk_test_mock_class:cleanup('ResolveChainMultiB', PidB)
+        beamtalk_test_mock_class:cleanup('ResolveChainMultiA'),
+        beamtalk_test_mock_class:cleanup('ResolveChainMultiB')
     end.
 
 resolve_chain_type_broken_chain_returns_undefined_test() ->
@@ -1719,7 +1721,7 @@ context_completions_chained_no_annotation_returns_empty_test() ->
     %% annotation → mock returns {error, not_found} → walk_chain returns undefined →
     %% empty completions. Uses 'size' (a known atom) so tokenise_send_chain succeeds
     %% and the test exercises the "unannotated selector" path through the mock.
-    Pid = beamtalk_test_mock_class:spawn_with_return_types('ChainCompletionTestA', #{}, #{}),
+    _ = beamtalk_test_mock_class:define_with_return_types('ChainCompletionTestA', #{}, #{}),
     try
         Bindings = #{
             myObj => #beamtalk_object{
@@ -1731,12 +1733,12 @@ context_completions_chained_no_annotation_returns_empty_test() ->
         ),
         ?assertEqual([], Result)
     after
-        beamtalk_test_mock_class:cleanup('ChainCompletionTestA', Pid)
+        beamtalk_test_mock_class:cleanup('ChainCompletionTestA')
     end.
 
 context_completions_chained_with_return_type_test() ->
     %% Chained expression where the method has a return type → Integer completions
-    Pid = beamtalk_test_mock_class:spawn_with_return_types(
+    _ = beamtalk_test_mock_class:define_with_return_types(
         'ChainCompletionTestB', #{getValue => 'Integer'}, #{}
     ),
     try
@@ -1751,7 +1753,7 @@ context_completions_chained_with_return_type_test() ->
         %% `class` is an Integer (Object) method — should appear in completions
         ?assert(lists:member(<<"class">>, Result))
     after
-        beamtalk_test_mock_class:cleanup('ChainCompletionTestB', Pid)
+        beamtalk_test_mock_class:cleanup('ChainCompletionTestB')
     end.
 
 %%% resolve_class_to_module/1 tests

@@ -90,11 +90,11 @@ every_emitter_warns_when_append_fails_test_() ->
 
 %% BT-5084: the eval-side warning queue the primitive paths (removeSelector:,
 %% renameTo:, removeFromSystem, ...) use, since they have no reply to carry one.
-%% White-box: plants and clears the `beamtalk_session_id` process-dictionary key a class process seeds for a session caller; that key decides whether a warning is queued.
+%% White-box: plants and clears the `beamtalk_session_id` process-dictionary key a constructor owner seeds for a session caller; that key decides whether a warning is queued.
 warning_queue_test() ->
     _ = beamtalk_refactor_support:end_changelog_warnings(),
     %% Outside `with_changelog_warnings/1` a warning is not queued, even in a process
-    %% that carries a session id (a class gen_server running a class method for a
+    %% that carries a session id (a constructor owner running a class method for a
     %% session caller is seeded that way, and nothing there would drain the queue).
     erlang:put(beamtalk_session_id, <<"s">>),
     ok = beamtalk_refactor_support:note_changelog_result({warning, <<"lost">>}),
@@ -158,7 +158,10 @@ retire_entries_honours_the_append_timeout_test_() ->
             ok = sys:suspend(Pid),
             try
                 T0 = erlang:monotonic_time(millisecond),
-                ?assertExit({timeout, _}, beamtalk_workspace_changelog:retire_entries([1])),
+                ?assertMatch(
+                    {error, {changelog_unreachable, {timeout, _}}},
+                    beamtalk_workspace_changelog:retire_entries([1])
+                ),
                 ?assert(erlang:monotonic_time(millisecond) - T0 < 3000)
             after
                 ok = sys:resume(Pid),

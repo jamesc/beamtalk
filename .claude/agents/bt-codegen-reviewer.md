@@ -48,7 +48,7 @@ catch
     % or just Value           % value type variant
   end
 ```
-For methods inside dispatch case arms, this is wrapped in a `letrec '__nlr_body'/0`.
+This is the whole body of the method's function, never part of a `case` arm.
 
 ### State threading
 
@@ -83,7 +83,7 @@ beamtalk compile path/to/file.bt --emit core
 1. **Export completeness**: Does the module export all required functions for its type (actor vs value type)?
 2. **NLR correctness**: If NLR is present, is the try/catch structured correctly? Does the catch pattern match on `{bt_nlr, Token, ...}` specifically?
 3. **State threading**: Is state properly threaded through all message sends?
-4. **`letrec` placement**: Methods inside dispatch case arms should use `letrec '__nlr_body'`; sealed methods (standalone functions) should not.
+4. **Actor methods**: Each is a function (`'__method_<selector>'`, or the exported `'__sealed_<selector>'` in a sealed class); its `dispatch/4` arm only checks the arguments and calls it.
 5. **`register_class/0`**: Present for classes, absent for non-class modules.
 6. **`#beamtalk_error{}`**: No bare `{error, Reason}` tuples in error paths.
 7. **Atom quoting**: All function names and atoms are properly single-quoted.
@@ -95,7 +95,7 @@ Report issues by section:
 ## Generated code review: <module-name>
 
 ✅ Exports: complete (actor module)
-✅ NLR: correctly structured with letrec in dispatch arms
+✅ NLR: correctly structured, the whole body of the method's function
 ❌ State threading: State0 not updated after send in method 'foo/1'
    Line ~45: `call 'bar':'baz'(State0)` — result discarded, should bind to State1
 ⚠️  Missing: `register_class/0` export — class registration won't run on_load

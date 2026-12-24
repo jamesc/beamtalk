@@ -25,6 +25,7 @@ use rmcp::{handler::server::wrapper::Parameters, model::CallToolResult, tool, to
 use crate::server::params::{
     MethodSide, PrecheckMethodParams, ReloadClassParams, RemoveClassParams, RemoveMethodParams,
     RenameClassParams, RenameMethodParams, SaveClassParams, SaveMethodParams, TryMethodParams,
+    method_body_rule,
 };
 use crate::server::{
     BeamtalkMcp, InternalErr, ToolTimer, check_response, validate_class_name, validate_selector,
@@ -47,9 +48,9 @@ pub(crate) fn try_method_expr(class: &str, selector: &str, body: &str, side: Met
     )
 }
 
-/// Add the `ChangeLog` warnings an operation reply carries to `text`. A change
-/// whose entry could not be recorded is live but `flush` will not write it, so
-/// say so rather than reporting a clean save.
+/// Add the warnings an operation reply carries to `text`: the compiler's of the
+/// saved code, and a change whose entry could not be recorded, which is live but
+/// `flush` will not write it. Say so rather than reporting a clean save.
 fn append_changelog_warnings(text: &mut String, value: Option<&serde_json::Value>) {
     for warning in beamtalk_repl_protocol::changelog_warnings(value) {
         text.push_str("\nWarning: ");
@@ -99,7 +100,11 @@ impl BeamtalkMcp {
     /// in memory and appends a durable `ChangeLog` entry that can be written to
     /// disk by a subsequent `flush`.
     #[tool(
-        description = "Durably install a method on a Beamtalk class. The method patch installs in memory and appends a durable ChangeLog entry that 'flush' will later write to disk (when the class is backed by an in-project .bt file). The 'body' argument is the source on the right-hand side of '=>' and is passed as a String value — no escaping or quoting required from the caller. Pass side \"class\" to install a class-side method (default \"instance\"). Use 'try_method' for ephemeral spikes you may discard. (ADR 0082 Phase 3, BT-2288.)",
+        description = concat!(
+            "Durably install a method on a Beamtalk class. The method patch installs in memory and appends a durable ChangeLog entry that 'flush' will later write to disk (when the class is backed by an in-project .bt file). ",
+            method_body_rule!(),
+            " 'body' is passed as a String value — no escaping or quoting required from the caller. Pass side \"class\" to install a class-side method (default \"instance\"). Use 'try_method' for ephemeral spikes you may discard. (ADR 0082 Phase 3, BT-2288.)"
+        ),
         annotations(read_only_hint = false, destructive_hint = false)
     )]
     pub(crate) async fn save_method(
@@ -159,7 +164,11 @@ impl BeamtalkMcp {
     /// auto-prunes on workspace restart. Promote a successful spike by calling
     /// `save_method` with the same source.
     #[tool(
-        description = "Ephemerally install a method on a Beamtalk class for exploration. Installs in memory and logs an ephemeral ChangeLog entry that 'flush' skips and auto-prunes on workspace restart. Use this for spike fixes you may discard; promote a successful spike by calling 'save_method' with the same body to upgrade the intent to durable. The 'body' argument is the source on the right-hand side of '=>' and is passed as a String value — no escaping or quoting required from the caller. Pass side \"class\" to install a class-side method (default \"instance\"). (ADR 0082 Phase 3, BT-2288.)",
+        description = concat!(
+            "Ephemerally install a method on a Beamtalk class for exploration. Installs in memory and logs an ephemeral ChangeLog entry that 'flush' skips and auto-prunes on workspace restart. Use this for spike fixes you may discard; promote a successful spike by calling 'save_method' with the same body to upgrade the intent to durable. ",
+            method_body_rule!(),
+            " 'body' is passed as a String value — no escaping or quoting required from the caller. Pass side \"class\" to install a class-side method (default \"instance\"). (ADR 0082 Phase 3, BT-2288.)"
+        ),
         annotations(read_only_hint = false, destructive_hint = false)
     )]
     pub(crate) async fn try_method(
@@ -492,7 +501,11 @@ impl BeamtalkMcp {
     /// installs and nothing is recorded to the `ChangeLog` — this is a
     /// read-only "check before save" report of would-be-stale callers.
     #[tool(
-        description = "Compile a pending method edit and report would-be-stale dependents, without installing it. Compiles to 'aClass precheckCompile: #selector source: body' — the editor/LSP pre-save advisory (ADR 0105 Phase 3): non-blocking, the post-reload image check that runs automatically on 'save_method' remains the authority. The 'body' argument is the source on the right-hand side of '=>', passed as a String value — no escaping required by the caller. Returns a report Dictionary (findings/checked/totalCandidates/notChecked/capNote/checkedOwners); an edit with no type-relevant signature change reports empty. (ADR 0105 Phase 3, BT-2782.)",
+        description = concat!(
+            "Compile a pending method edit and report would-be-stale dependents, without installing it. Compiles to 'aClass precheckCompile: #selector source: body' — the editor/LSP pre-save advisory (ADR 0105 Phase 3): non-blocking, the post-reload image check that runs automatically on 'save_method' remains the authority. ",
+            method_body_rule!(),
+            " 'body' is passed as a String value — no escaping required by the caller. Returns a report Dictionary (findings/checked/totalCandidates/notChecked/capNote/checkedOwners); an edit with no type-relevant signature change reports empty. (ADR 0105 Phase 3, BT-2782.)"
+        ),
         annotations(read_only_hint = true)
     )]
     pub(crate) async fn precheck_method(

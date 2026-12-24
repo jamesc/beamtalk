@@ -11,9 +11,6 @@
 //! `has_method/1`, `__beamtalk_meta/0`, `register_class/0`, and dispatch
 //! functions for `self delegate` methods.
 
-use std::cell::RefCell;
-use std::collections::HashSet;
-
 use super::super::errors::{BeamtalkErrorChain, ErrorBinding};
 use super::super::selector_mangler::{dispatch_fn_name, safe_atom_name};
 use super::super::spec_codegen;
@@ -31,7 +28,7 @@ impl CoreErlangGenerator {
     /// this generates a lightweight facade that:
     /// - `spawn/1` starts `BackingModule:start_link(Config)` (or `start_link(Config, Options)`
     ///   for a class with a finite `hibernateAfter`) through
-    ///   `beamtalk_actor:safe_spawn_linked/2` and wraps as `#beamtalk_object{}`
+    ///   `beamtalk_actor:safe_spawn/2` and wraps as `#beamtalk_object{}`
     /// - `spawn/0` calls `spawn/1` with an empty map
     /// - `has_method/1` returns true for all declared selectors
     /// - `__beamtalk_meta/0` includes `native => true` and `backing_module => atom()`
@@ -62,7 +59,7 @@ impl CoreErlangGenerator {
         // reference, so `generate_alias_type_attrs` only emits `-type`
         // declarations for those (plus transitive deps) instead of every
         // pre-loaded alias in the compilation unit.
-        let referenced_aliases: RefCell<HashSet<_>> = RefCell::new(HashSet::new());
+        let referenced_aliases = spec_codegen::AliasUses::default();
         let spec_attrs = module
             .classes
             .first()
@@ -83,7 +80,7 @@ impl CoreErlangGenerator {
         // for a module with no `type_aliases`, so this is a no-op change for
         // the common case.
         let alias_type_attrs =
-            spec_codegen::generate_alias_type_attrs(&self.alias_registry, &referenced_aliases);
+            spec_codegen::generate_alias_type_attrs(&self.alias_registry, &referenced_aliases)?;
         let alias_type_suffix: Document<'static> =
             spec_codegen::format_alias_type_attributes(&alias_type_attrs)
                 .map_or(Document::Nil, |s| docvec![",\n     ", s]);
@@ -267,14 +264,15 @@ impl CoreErlangGenerator {
     }
 
     /// Generates `spawn/1` for native facade — starts the backing module
-    /// through `beamtalk_actor:safe_spawn_linked/2`.
+    /// through `beamtalk_actor:safe_spawn/2`, as a compiled actor starts.
     ///
-    /// That is the start a supervised `native:` child uses: exits are trapped
-    /// around `BackingModule:start_link/1` (`start_link/2` for a class with a
+    /// The actor is not linked to the caller, except in a supervised child's
+    /// `withClassMethod:` factory, where the caller is the supervisor (BT-7047).
+    /// Exits are trapped around `BackingModule:start_link/1` (`start_link/2` for a class with a
     /// finite `hibernateAfter`), so a failing backing `init/1` is
     /// answered as `{error, Reason}` instead of its exit signal killing a
     /// caller that does not trap exits (BT-6743). The runtime also announces
-    /// the start (BT-4970). The success link is the backing `start_link`'s own.
+    /// the start (BT-4970).
     ///
     /// ```erlang
     /// 'spawn'/1 = fun (Config) ->
@@ -282,7 +280,7 @@ impl CoreErlangGenerator {
     ///       <'false'> when 'true' ->
     ///         %% type_error for non-map arguments
     ///       <'true'> when 'true' ->
-    ///         case call 'beamtalk_actor':'safe_spawn_linked'('module_name', Config) of
+    ///         case call 'beamtalk_actor':'safe_spawn'('module_name', Config) of
     ///           <{'ok', Pid}> when 'true' ->
     ///             {'beamtalk_object', 'ClassName', 'module_name', Pid}
     ///           <{'error', Reason}> when 'true' ->
@@ -303,7 +301,11 @@ impl CoreErlangGenerator {
             docvec![
                 BeamtalkErrorChain::new("instantiation_error", leaf::atom(class.to_string()))
                     .selector(leaf::atom("spawnWith:"))
-                    .hint(leaf::var("Reason"))
+                    .hint(form::call(
+                        "beamtalk_error",
+                        "start_reason_hint",
+                        [leaf::var("Reason")],
+                    ))
                     .details(form::map_literal([(
                         leaf::atom("reason"),
                         leaf::var("Reason"),
@@ -366,7 +368,7 @@ impl CoreErlangGenerator {
                                         "case ",
                                         form::call(
                                             "beamtalk_actor",
-                                            "safe_spawn_linked",
+                                            "safe_spawn",
                                             [leaf::atom(module_name.clone()), leaf::var("Config")],
                                         ),
                                         " of",

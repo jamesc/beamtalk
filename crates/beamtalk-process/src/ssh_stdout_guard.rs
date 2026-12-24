@@ -45,6 +45,42 @@ const SHOWN_CHARS: usize = 64;
 /// does not hide.
 const MESSAGE_MARKER: &[u8] = b"{\"jsonrpc\"";
 
+/// The first of JSON-RPC's implementation-defined server error codes.
+const JSONRPC_SERVER_ERROR: i32 = -32000;
+
+/// Finds the id of the MCP client's `initialize` request in the bytes it
+/// sends, so a failed connection can be answered (BT-6655).
+#[derive(Debug, Default)]
+pub struct InitializeWatch {
+    line: Vec<u8>,
+}
+
+impl InitializeWatch {
+    /// Take the next bytes from the client: the id, when they complete the
+    /// line of an `initialize` request.
+    pub fn feed(&mut self, bytes: &[u8]) -> Option<serde_json::Value> {
+        for piece in bytes.split_inclusive(|&b| b == b'\n') {
+            self.line.extend_from_slice(piece);
+            if !piece.ends_with(b"\n") {
+                // Not a message a client sends: stop holding it.
+                if self.line.len() > MAX_PENDING {
+                    self.line.clear();
+                }
+                break;
+            }
+            let message = serde_json::from_slice::<serde_json::Value>(&self.line).ok();
+            self.line.clear();
+            if let Some(mut message) = message
+                && message["method"] == "initialize"
+                && !message["id"].is_null()
+            {
+                return Some(message["id"].take());
+            }
+        }
+        None
+    }
+}
+
 /// Remote login output that must not reach the MCP client.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct LoginOutput {
@@ -67,6 +103,18 @@ pub enum Reason {
 }
 
 impl LoginOutput {
+    /// The JSON-RPC error that answers the client's request `id` with
+    /// [`LoginOutput::message`], one line.
+    #[must_use]
+    pub fn jsonrpc_reply(&self, id: &serde_json::Value) -> String {
+        let reply = serde_json::json!({
+            "jsonrpc": "2.0",
+            "id": id,
+            "error": { "code": JSONRPC_SERVER_ERROR, "message": self.message() },
+        });
+        format!("{reply}\n")
+    }
+
     /// The multi-line text for stderr: what happened, the first bytes seen,
     /// the likely files and the doc.
     #[must_use]
@@ -169,6 +217,8 @@ impl StdoutGuard {
                     warnings.push(skipped_warning(&self.pending[..=n]));
                 }
                 self.pending.drain(..=n);
+                // What follows is new junk (or nothing): it waits from now.
+                self.pending_since = None;
             } else if first.is_none() {
                 self.pending.clear();
                 self.pending_since = None;
@@ -315,6 +365,20 @@ mod tests {
     }
 
     #[test]
+    fn a_new_partial_line_after_a_skipped_one_has_the_whole_timeout() {
+        let mut g = StdoutGuard::new();
+        let t0 = Instant::now();
+        g.feed(b"hel", t0).unwrap();
+        let later = t0 + Duration::from_secs(9);
+        g.feed(b"lo\nwor", later).unwrap();
+        assert!(g.check_timeout(t0 + JUNK_TIMEOUT, JUNK_TIMEOUT).is_ok());
+        let err = g
+            .check_timeout(later + JUNK_TIMEOUT, JUNK_TIMEOUT)
+            .unwrap_err();
+        assert_eq!(err.first_bytes, "wor");
+    }
+
+    #[test]
     fn silence_is_not_junk() {
         let g = StdoutGuard::new();
         let t0 = Instant::now();
@@ -332,6 +396,17 @@ mod tests {
             .unwrap_err();
         assert_eq!(err.reason, Reason::TooMuch);
         assert!(err.first_bytes.ends_with("..."), "{}", err.first_bytes);
+    }
+
+    #[test]
+    fn the_initialize_id_is_found_across_reads() {
+        let mut watch = InitializeWatch::default();
+        assert_eq!(watch.feed(b"{\"jsonrpc\":\"2.0\",\"id\":7,"), None);
+        assert_eq!(
+            watch.feed(b"\"method\":\"initialize\"}\n"),
+            Some(serde_json::json!(7))
+        );
+        assert_eq!(watch.feed(b"{\"id\":8,\"method\":\"ping\"}\n"), None);
     }
 
     #[test]

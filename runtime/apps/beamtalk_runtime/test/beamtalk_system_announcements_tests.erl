@@ -17,7 +17,7 @@ the triggering action":
   `SupervisionChildNameHeld`.
 * `ClassLoaded` fires from `beamtalk_object_class` init after the metadata row is
   written (announce-after-commit), and `ClassRemoved` fires when the class
-  process terminates — both verified against a real class gen_server.
+  process terminates — both verified against a real class.
 
 The actor spawn/stop emit points are exercised end-to-end by the BUnit suite
 `stdlib/test/system_announcements_test.bt` (they route through generated `init/1`
@@ -245,12 +245,12 @@ class_loaded_fires_on_start_test_() ->
                 instance_methods => #{},
                 instance_variables => []
             },
-            {ok, Pid} = beamtalk_object_class:start_link('SysAnnLoadedClass', ClassInfo),
+            Class = beamtalk_test_class:start('SysAnnLoadedClass', ClassInfo),
             Event = expect_event('ClassLoaded'),
             ?assertEqual('SysAnnLoadedClass', maps:get(className, Event)),
             %% Announce-after-commit: the metadata row exists by delivery time.
             ?assertMatch({ok, _}, beamtalk_class_metadata:lookup_module('SysAnnLoadedClass')),
-            gen_server:stop(Pid)
+            beamtalk_test_class:stop(Class)
         end)
     end}.
 
@@ -264,56 +264,12 @@ class_removed_fires_on_stop_test_() ->
                 instance_methods => #{},
                 instance_variables => []
             },
-            {ok, Pid} = beamtalk_object_class:start_link('SysAnnRemovedClass', ClassInfo),
+            Class = beamtalk_test_class:start('SysAnnRemovedClass', ClassInfo),
             %% Subscribe only now, so the start-time ClassLoaded is not in our mailbox.
             _SubRef = subscribe_self('ClassRemoved'),
-            gen_server:stop(Pid),
+            beamtalk_test_class:stop(Class),
             Event = expect_event('ClassRemoved'),
             ?assertEqual('SysAnnRemovedClass', maps:get(className, Event))
-        end)
-    end}.
-
-%% BT-4622: a callback-exception crash is not a removal — no ClassRemoved,
-%% and the metadata row stays so the class can be restarted.
-class_removed_not_fired_on_callback_crash_test_() ->
-    {setup, fun setup/0, fun teardown/1, fun(_) ->
-        ?_test(begin
-            Name = 'SysAnnCrashedClass',
-            ClassInfo = #{
-                name => Name,
-                module => beamtalk_class_bt,
-                superclass => 'Object',
-                instance_methods => #{},
-                instance_variables => []
-            },
-            {ok, Pid} = beamtalk_object_class:start(Name, ClassInfo),
-            _SubRef = subscribe_self('ClassRemoved'),
-            MRef = erlang:monitor(process, Pid),
-            ?assertExit(_, gen_server:call(Pid, bt4622_no_such_call)),
-            ?awaitMessage({'DOWN', MRef, process, Pid, _}),
-            try
-                %% sleep: proves no ClassRemoved is announced for a crashed class
-                receive
-                    {got, 'ClassRemoved', _} -> ?assert(false)
-                after 300 -> ok
-                end,
-                ?assertEqual({ok, beamtalk_class_bt}, beamtalk_class_metadata:lookup_module(Name))
-            after
-                %% A monitor from another suite may have restarted it; stop
-                %% whatever runs now, then drop the crashed class's rows.
-                case beamtalk_class_registry:whereis_class(Name) of
-                    undefined ->
-                        ok;
-                    Live ->
-                        try
-                            gen_server:stop(Live)
-                        catch
-                            _:_ -> ok
-                        end
-                end,
-                beamtalk_test_class_row:delete(Name),
-                beamtalk_class_registry:forget_class_pids(Pid, Name)
-            end
         end)
     end}.
 

@@ -75,8 +75,9 @@ pub fn compute_diagnostics_with_native_types(
 ) -> Vec<Diagnostic> {
     let mut all_diagnostics = parse_diagnostics;
     let unresolved_ffi_checked;
+    let native_types_read = native_types.is_some();
 
-    if native_types.is_some() {
+    if native_types_read {
         let options = beamtalk_core::CompilerOptions::default();
         let ctx = beamtalk_core::semantic_analysis::AnalysisContext::default()
             .with_options(&options)
@@ -95,6 +96,7 @@ pub fn compute_diagnostics_with_native_types(
         module,
         all_diagnostics,
         unresolved_ffi_checked,
+        native_types_read,
         &DiagnosticsTable::new(),
         PreChecks::default(),
         // Every `@expect` category stays validated on this path, as before.
@@ -111,6 +113,7 @@ fn finalize_repl_diagnostics(
     module: &beamtalk_core::ast::Module,
     diagnostics: Vec<Diagnostic>,
     unresolved_ffi_checked: bool,
+    native_types_read: bool,
     diagnostics_overrides: &DiagnosticsTable,
     pre_checks: PreChecks<'_>,
     validate_lint_pass_expects: bool,
@@ -122,6 +125,7 @@ fn finalize_repl_diagnostics(
             overrides: diagnostics_overrides,
             validate_lint_pass_expects,
             unresolved_ffi_checked,
+            native_types_read,
             source: None,
             pre_checks,
         },
@@ -164,6 +168,8 @@ pub fn compute_diagnostics_with_known_vars_and_classes(
         module,
         diagnostics,
         analysis_result.unresolved_ffi_checked,
+        // No project, so no Erlang types.
+        false,
         diagnostics_overrides,
         PreChecks::default(),
         false,
@@ -200,6 +206,8 @@ pub fn compute_diagnostics_with_known_vars_classes_and_aliases(
         module,
         diagnostics,
         analysis_result.unresolved_ffi_checked,
+        // No project, so no Erlang types.
+        false,
         diagnostics_overrides,
         PreChecks::default(),
         false,
@@ -278,6 +286,7 @@ pub fn compute_diagnostics_and_analysis(
         module,
         diagnostics,
         unresolved_ffi_checked,
+        project.native_type_registry.is_some(),
         diagnostics_overrides,
         pre_checks,
         false,
@@ -565,7 +574,7 @@ mod tests {
 
         let has_warning = diagnostics
             .iter()
-            .any(|d| d.message.contains("Unknown field") && d.message.contains('z'));
+            .any(|d| d.message.contains("unknown field") && d.message.contains('z'));
         assert!(
             has_warning,
             "Expected unknown field warning, got: {diagnostics:?}"
@@ -581,7 +590,7 @@ mod tests {
 
         let has_field_warning = diagnostics
             .iter()
-            .any(|d| d.message.contains("Unknown field"));
+            .any(|d| d.message.contains("unknown field"));
         assert!(
             !has_field_warning,
             "Should not warn for valid fields, got: {diagnostics:?}"
@@ -597,7 +606,7 @@ mod tests {
 
         let diag = diagnostics
             .iter()
-            .find(|d| d.message.contains("Unknown field"))
+            .find(|d| d.message.contains("unknown field"))
             .expect("Should have unknown field warning");
         assert!(
             diag.hint
@@ -639,7 +648,7 @@ mod tests {
 
         let has_field_warning = diagnostics
             .iter()
-            .any(|d| d.message.contains("Unknown field"));
+            .any(|d| d.message.contains("unknown field"));
         assert!(
             !has_field_warning,
             "Should not warn about fields for class with no state, got: {diagnostics:?}"

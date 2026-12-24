@@ -37,6 +37,8 @@ See also: beamtalk_tagged_map
     is_predefined_function/1
 ]).
 
+-include_lib("beamtalk_runtime/include/beamtalk.hrl").
+
 %%% ============================================================================
 %%% Public API
 %%% ============================================================================
@@ -88,6 +90,10 @@ read_field(Name, State) when is_atom(Name), not is_map(State) ->
     %% compiled `fieldAt:` arm raises, so a dynamic send (`perform:`)
     %% agrees with the inline intrinsic.
     raise_no_fields('fieldAt:', State);
+read_field(Name, #{?BT_CLASS_TAG_KEY := Class} = State) when
+    is_atom(Name), ?HAS_PRIVATE_FORM(Class)
+->
+    raise_no_fields('fieldAt:', State);
 read_field(Name, State) when is_atom(Name), is_map(State) ->
     case beamtalk_value_shape:view(State) of
         current ->
@@ -122,6 +128,10 @@ Returns the written value (not the object), matching `fieldAt:put:`
 convention.
 """.
 -spec write_field(atom(), term(), term()) -> {term(), map()}.
+write_field(Name, _Value, #{?BT_CLASS_TAG_KEY := Class} = State) when
+    is_atom(Name), ?HAS_PRIVATE_FORM(Class)
+->
+    raise_no_fields('fieldAt:put:', State);
 write_field(Name, Value, State) when is_atom(Name), is_map(State) ->
     NewState = State#{Name => Value},
     {Value, NewState};
@@ -141,6 +151,10 @@ key the instance holds answers `true` with no look at the class, so a field that
 a reload removed still does.
 """.
 -spec has_field(atom(), term()) -> boolean().
+has_field(Name, #{?BT_CLASS_TAG_KEY := Class}) when
+    is_atom(Name), ?HAS_PRIVATE_FORM(Class)
+->
+    false;
 has_field(Name, State) when is_atom(Name), is_map_key(Name, State) ->
     true;
 has_field(Name, State) when is_atom(Name), is_map(State) ->
@@ -163,6 +177,10 @@ whether clearing a non-`late` field is a sound thing for a caller to do is a
 question for the caller, not this primitive.
 """.
 -spec clear_field(atom(), term()) -> map().
+clear_field(Name, #{?BT_CLASS_TAG_KEY := Class} = State) when
+    is_atom(Name), ?HAS_PRIVATE_FORM(Class)
+->
+    raise_no_fields('clearField:', State);
 clear_field(Name, State) when is_atom(Name), is_map(State) ->
     maps:remove(Name, State);
 clear_field(Name, State) when is_atom(Name) ->

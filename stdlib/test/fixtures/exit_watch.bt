@@ -1,0 +1,41 @@
+// Copyright 2026 James Casey
+// SPDX-License-Identifier: Apache-2.0
+
+/// Test fixture (BT-6476): waits for an actor to die and answers why.
+///
+/// ```text
+/// watch := ExitWatch on: actor
+/// actor explode!
+/// watch reason
+/// ```
+///
+/// `reason` answers as soon as the actor's `onExit:` block has run, with no polling, and
+/// the actor is dead by then. If the actor does not die, the send raises `timeout`,
+/// which a poll that runs out cannot tell from a dead actor that `isAlive` misreports.
+/// The watch stops itself once it has answered.
+typed Server subclass: ExitWatch
+  state: exits :: List(Dynamic) = #()
+  state: waiting :: ReplyTo | Nil = nil
+
+  /// A watch on `actor`, which must still be alive.
+  class on: actor :: Actor -> ExitWatch =>
+    watch := self spawn
+    actor onExit: [:reason | watch exitedWith: reason]
+    watch
+
+  exitedWith: reason :: Dynamic -> Nil =>
+    self.exits := self.exits add: reason
+    self.waiting ifNotNil: [:caller |
+      caller reply: reason
+      self stop
+    ]
+    nil
+
+  /// The exit reason, once there is one.
+  reason -> Dynamic =>
+    self.exits isEmpty ifTrue: [
+      self.waiting := self deferReply
+      ^nil
+    ]
+    self stop
+    self.exits first

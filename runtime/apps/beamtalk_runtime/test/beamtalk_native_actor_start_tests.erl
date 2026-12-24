@@ -143,32 +143,25 @@ failing_init_is_answered_test_() ->
     [
         {
             lists:flatten(io_lib:format("~p, trapping ~p", [Failure, Trapping])),
-            fun() -> failing_init(Failure, Trapping) end
+            fun() ->
+                %% The test process is linked to processes of other suites, which
+                %% may end meanwhile.
+                beamtalk_test_proc:in_fresh_process(fun() -> failing_init(Failure, Trapping) end)
+            end
         }
      || Failure <- [stop, crash, ignore], Trapping <- [false, true]
     ].
 
 failing_init(Failure, Trapping) ->
-    OldTrap = process_flag(trap_exit, Trapping),
-    try
-        self() ! bt6743_marker,
-        Before = caller_state(),
-        {error, Reason} = beamtalk_actor:safe_spawn_linked(?FACADE, #{initFailure => Failure}),
-        assert_reason(Failure, Reason),
-        ?assertEqual(Before, caller_state()),
-        ?awaitMessage(bt6743_marker)
-    after
-        process_flag(trap_exit, OldTrap)
-    end.
+    process_flag(trap_exit, Trapping),
+    self() ! bt6743_marker,
+    Before = caller_state(),
+    {error, Reason} = beamtalk_actor:safe_spawn_linked(?FACADE, #{initFailure => Failure}),
+    assert_reason(Failure, Reason),
+    ?assertEqual(Before, caller_state()).
 
-%% The order of the links list is not stable, so it is compared sorted.
 caller_state() ->
-    {links, Links} = process_info(self(), links),
-    [
-        process_info(self(), trap_exit),
-        lists:sort(Links),
-        process_info(self(), messages)
-    ].
+    process_info(self(), [trap_exit, links, messages]).
 
 assert_reason(stop, Reason) ->
     ?assertMatch(#beamtalk_error{kind = type_error}, Reason);

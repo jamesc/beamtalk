@@ -208,7 +208,7 @@ class_on_load() ->
         }},
         Refused
     ),
-    ?assertEqual(undefined, beamtalk_class_registry:whereis_class(Name)),
+    ?assertNot(beamtalk_class_registry:class_exists(Name)),
     ?assertNot(beamtalk_class_derived_cache:is_paused()),
     true = code:delete(Mod),
     ?assertMatch({ok, _}, Load(Class)),
@@ -224,11 +224,11 @@ module_load() ->
     Send = fun({_Name, Class}) ->
         beamtalk_class_dispatch:class_send(Class, foo, [], 2000)
     end,
-    {{Name, Class} = Receiver, Outcome} = at_limit(0, Setup, fun(C) -> outcome(Send, C) end),
+    {{Name, _Class} = Receiver, Outcome} = at_limit(0, Setup, fun(C) -> outcome(Send, C) end),
     ?assertBtErrorMatch(
         #beamtalk_error{kind = resource_error, details = #{reason := system_limit}}, Outcome()
     ),
-    ?assertEqual(Class, beamtalk_class_registry:whereis_class(Name)),
+    ?assert(beamtalk_class_registry:class_exists(Name)),
     ?assertEqual(foo, Send(Receiver)),
     ok.
 
@@ -308,14 +308,13 @@ memo_generation() ->
     ok.
 
 test_run() ->
-    Class = beamtalk_class_registry:whereis_class('TestCase'),
-    ?assert(is_pid(Class)),
-    Run = fun(Pid) -> beamtalk_class_dispatch:class_send(Pid, runAll, [], 2000) end,
-    {Class, Outcome} = at_limit(0, fun() -> Class end, fun(Pid) -> outcome(Run, Pid) end),
+    Class = 'TestCase',
+    Run = fun(Name) -> beamtalk_class_dispatch:class_send(Name, runAll, [], 2000) end,
+    {Class, Outcome} = at_limit(0, fun() -> Class end, fun(Name) -> outcome(Run, Name) end),
     ?assertBtErrorMatch(
         #beamtalk_error{kind = resource_error, details = #{reason := system_limit}}, Outcome()
     ),
-    ?assertEqual(Class, beamtalk_class_registry:whereis_class('TestCase')),
+    ?assert(beamtalk_class_registry:class_exists('TestCase')),
     ok.
 
 subscription() ->

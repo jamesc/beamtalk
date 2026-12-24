@@ -10,7 +10,8 @@
 //! from a file still being written.
 //!
 //! A native build's staging directory carries no pid and needs none: only the
-//! holder of the lock uses it. Not covered is a workspace's
+//! holder of the lock uses it, and the `erlc` that writes there ends with that
+//! holder. Not covered is a workspace's
 //! `beamtalk_classes.hrl.tmp.<n>`, which it writes without the build lock.
 //!
 //! **DDD Context:** Build System
@@ -42,6 +43,13 @@ pub(crate) fn sweep(project_root: &Utf8Path) {
     if is_real_dir(&layout.profile_dir()) {
         sweep_dir(&layout.profile_dir());
         sweep_dir(&layout.ebin_dir());
+        // The stamp of the fixtures' ebin is kept beside it.
+        if let Some(test_fixtures) = layout.test_fixtures_ebin_dir().parent()
+            && is_real_dir(test_fixtures)
+        {
+            sweep_dir(test_fixtures);
+            sweep_dir(&layout.test_fixtures_ebin_dir());
+        }
         if is_real_dir(&layout.native_dir()) {
             sweep_dir(&layout.native_dir());
             sweep_dir(&layout.native_include_dir());
@@ -112,7 +120,8 @@ mod tests {
 
     /// A process that runs until it is killed or its stdin closes.
     fn running_child() -> Child {
-        let program = if cfg!(windows) { "more" } else { "cat" };
+        // `Command` looks for `more.exe` when the name has no extension.
+        let program = if cfg!(windows) { "more.com" } else { "cat" };
         Command::new(program)
             .stdin(Stdio::piped())
             .stdout(Stdio::null())
@@ -157,6 +166,12 @@ mod tests {
             layout
                 .native_test_ebin_dir()
                 .with_file_name(format!(".beamtalk-cache.{pid}.6.tmp")),
+            layout
+                .test_fixtures_ebin_dir()
+                .join(format!("bt@fixture.beam.tmp-{pid}")),
+            layout
+                .test_fixtures_ebin_dir()
+                .with_file_name(format!(".beamtalk-stamp.{pid}.7.tmp")),
             layout
                 .deps_dir()
                 .join(format!(".beamtalk-dep-graph.{pid}.2.tmp")),

@@ -222,13 +222,16 @@ impl BeamtalkErrorChain {
 ///
 /// Builds the shared validation call every generated `new/1` (value types)
 /// and `init/1` (actors) emits before merging, so the two can never drift:
-/// `call 'beamtalk_class_instantiation':'check_init_args'(<class>,
-/// <selector>, <base>, <args>, [<extra...>])`. The allowed set resolves
-/// from metadata at runtime, keeping inherited fields accepted without any
-/// compile-time ancestor knowledge. Each call site wraps this in its own
+/// `call 'beamtalk_class_instantiation':'<function>'(<class>,
+/// <selector>, <base>, <args>, [<extra...>])`. `function` is `check_init_args`
+/// for `new/1`, which raises to its caller, and `check_spawn_args` for `init/1`,
+/// which ends the start with a rejection the spawner recognises (BT-6936). The
+/// allowed set resolves from metadata at runtime, keeping inherited fields
+/// accepted without any compile-time ancestor knowledge. Each call site wraps this in its own
 /// idiom (`let`-prefix for `new/1`, `__skip_initialize__`-guarded case for
 /// `init/1`, whose parent-helper calls carry the leaf's keys and skip).
 pub(super) fn check_init_args_call_doc(
+    function: &'static str,
     class: Document<'static>,
     selector: &'static str,
     base_state_var: Document<'static>,
@@ -237,7 +240,9 @@ pub(super) fn check_init_args_call_doc(
 ) -> Document<'static> {
     let extra_docs: Vec<Document<'static>> = extra_allowed.iter().map(|f| leaf::atom(*f)).collect();
     docvec![
-        "call 'beamtalk_class_instantiation':'check_init_args'(",
+        "call 'beamtalk_class_instantiation':",
+        leaf::atom(function),
+        "(",
         class,
         ", ",
         leaf::atom(selector),
@@ -255,42 +260,20 @@ impl CoreErlangGenerator {
     /// BT-3943: the structured `#pattern_mismatch` raise for a failed user
     /// pattern (tuple/array destructure, `match:` with no matching arm).
     ///
-    /// Built through [`BeamtalkErrorChain`]; `with_details/2` carries the
-    /// offending value (`#{value => Value}`) and `beamtalk_error:raise/1`
-    /// throws it. Evaluates to a Core Erlang expression that never returns,
-    /// so it is usable as a `case` clause body. A raw `badmatch` /
-    /// `case_clause` still means `internal_error`; this kind is `RuntimeError`.
+    /// `selector` is `match:` or `destructure`. The runtime builds the error, with
+    /// its hint and the offending value in `details` (BT-7056): one call at each
+    /// pattern, not four and the text. It never returns, so it is usable as a
+    /// `case` clause body. A raw `badmatch` / `case_clause` still means
+    /// `internal_error`; this kind is `RuntimeError`.
     pub(super) fn pattern_mismatch_raise_doc(
-        &mut self,
         value_var: &str,
         selector: &'static str,
-        hint: &'static str,
     ) -> Document<'static> {
-        let err0 = self.fresh_temp_var("PmErr");
-        let err1 = self.fresh_temp_var("PmErr");
-        let err2 = self.fresh_temp_var("PmErr");
-        let err3 = self.fresh_temp_var("PmErr");
-        docvec![
-            BeamtalkErrorChain::new("pattern_mismatch", leaf::atom("Object"))
-                .selector(leaf::atom(selector))
-                .hint(leaf::binary_lit(hint))
-                .details(form::map_literal([(
-                    leaf::atom("value"),
-                    leaf::var(value_var.to_string()),
-                )]))
-                .build(
-                    vec![
-                        ErrorBinding::plain(err0),
-                        ErrorBinding::plain(err1),
-                        ErrorBinding::plain(err2),
-                        ErrorBinding::plain(err3.clone()),
-                    ],
-                    Document::Str(" "),
-                ),
-            "call 'beamtalk_error':'raise'(",
-            leaf::var(err3),
-            ")",
-        ]
+        form::call(
+            "beamtalk_error",
+            "raise_pattern_mismatch",
+            [leaf::atom(selector), leaf::var(value_var.to_string())],
+        )
     }
 }
 
@@ -387,6 +370,7 @@ mod tests {
     #[test]
     fn check_init_args_renders_call_with_base_state_and_extras() {
         let doc = check_init_args_call_doc(
+            "check_spawn_args",
             leaf::atom("Counter"),
             "spawnWith:",
             Document::Str("MergedState"),
@@ -396,7 +380,7 @@ mod tests {
         let rendered = doc.to_pretty_string();
         assert!(
             rendered.contains(
-                "call 'beamtalk_class_instantiation':'check_init_args'\
+                "call 'beamtalk_class_instantiation':'check_spawn_args'\
                  ('Counter', 'spawnWith:', MergedState, InitArgs, ['$bt_init_ack'])"
             ),
             "unexpected: {rendered}"
@@ -406,6 +390,7 @@ mod tests {
     #[test]
     fn check_init_args_renders_empty_extras_for_value_new() {
         let doc = check_init_args_call_doc(
+            "check_init_args",
             leaf::atom("Conf"),
             "new:",
             Document::Str("DefaultState"),

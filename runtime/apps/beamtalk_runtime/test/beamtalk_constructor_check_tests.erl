@@ -53,7 +53,7 @@ checked(Create) ->
 
 send(Class, Selector, Args) ->
     beamtalk_class_dispatch:class_send(
-        beamtalk_class_registry:whereis_class(Class), Selector, Args
+        Class, Selector, Args
     ).
 
 check_test_() ->
@@ -118,7 +118,7 @@ check_test_() ->
             )
         end},
         {"nothing is logged in a constructor owner, which keeps what it creates", fun() ->
-            Pid = beamtalk_test_class:start('CheckedInOwner', #{
+            Class = beamtalk_test_class:start('CheckedInOwner', #{
                 superclass => none,
                 module => beamtalk_leaky_constructor_helper,
                 class_methods => #{},
@@ -129,7 +129,7 @@ check_test_() ->
                 ?assertEqual(
                     [],
                     warnings(fun() ->
-                        Parent ! {ran_in, beamtalk_class_dispatch:class_send(Pid, new, [])}
+                        Parent ! {ran_in, beamtalk_class_dispatch:class_send(Class, new, [])}
                     end)
                 ),
                 {ok, Owner} = beamtalk_constructor_owner:lookup('CheckedInOwner'),
@@ -137,7 +137,7 @@ check_test_() ->
                     {ran_in, RanIn} -> ?assertEqual(Owner, RanIn)
                 end
             after
-                beamtalk_test_proc:stop(Pid)
+                beamtalk_test_class:stop(Class)
             end
         end}
     ]}.

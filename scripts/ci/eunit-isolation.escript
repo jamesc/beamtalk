@@ -23,7 +23,7 @@
 %%
 %% `--part runtime|stdlib` (reverse, random, forward, alone) runs one of the two
 %% nodes' suites: `runtime` is the runtime+workspace+compiler+test_support node,
-%% `stdlib` the stdlib one. A pull request runs the part its diff touches (BT-6051).
+%% `stdlib` the stdlib one.
 %% `--shard I/N` (reverse, random, forward; I is 1..N) runs
 %% only the modules `erlang:phash2(Module, N)` puts in shard I, in each node, in that mode's order: N jobs each run a
 %% shard (BT-6158). The shards together run every module once. A module is only
@@ -38,7 +38,7 @@
 %% Modes:
 %%   alone    every suite in its own fresh `erl` node, N nodes at a time. Also
 %%            prints `DIRTY after M: ...` for a suite that leaves a bare-started
-%%            `beamtalk_*` server, or class processes with no runtime app, behind
+%%            `beamtalk_*` server, or classes with no runtime app, behind
 %%            (the things that make a later module's runtime start fail).
 %%   reverse  every suite, in one node per group, in reverse module order.
 %%   random   as reverse, in a shuffled order; the seed is printed, and
@@ -106,6 +106,7 @@ main_orders(Mode, Opts) ->
         case maps:get(order, Opts, undefined) of
             undefined ->
                 {RuntimeMods, StdlibMods} = module_set(),
+                check_names(RuntimeMods ++ StdlibMods, Only),
                 Part = maps:get(part, Opts, all),
                 Shard = maps:get(shard, Opts, all),
                 [
@@ -270,6 +271,16 @@ only(Mods, all) ->
 only(Mods, Names) ->
     [M || M <- Mods, lists:member(M, Names) orelse lists:member(M ++ "_tests", Names)].
 
+%% A name that is no suite would otherwise be left out without a word, and the
+%% run would pass with fewer tests than were asked for.
+check_names(_Mods, all) ->
+    ok;
+check_names(Mods, Names) ->
+    case [N || N <- Names, only(Mods, [N]) =:= []] of
+        [] -> ok;
+        Unknown -> fail("--only names no EUnit suite: " ++ lists:join(", ", Unknown))
+    end.
+
 %%% ── preparation ──────────────────────────────────────────────────────────
 
 %% Compile the rebar3 `test` profile (src with -DTEST, test dirs, meck) and the
@@ -308,6 +319,7 @@ main_groups(Opts) ->
     N = maps:get(groups, Opts, default_groups()),
     N >= 1 orelse fail("--groups must be at least 1"),
     {RuntimeMods, StdlibMods} = module_set(),
+    check_names(RuntimeMods ++ StdlibMods, maps:get(only, Opts, all)),
     All = lists:sort(only(RuntimeMods, maps:get(only, Opts, all)) ++ only(StdlibMods, maps:get(only, Opts, all))),
     Groups0 = [{I, [M || M <- All, group_of(M, N) =:= I]} || I <- lists:seq(0, N - 1)],
     Groups =
@@ -651,7 +663,7 @@ run_node(Mods, Paths, Tag, Opts) ->
                 ok = filelib:ensure_dir(filename:join(C, "x")),
                 C
         end,
-    PROBE = "Probe = fun() -> Bare = [N || N <- registered(), lists:prefix(\"beamtalk\", atom_to_list(N)), P <- [whereis(N)], is_pid(P), (case process_info(P, dictionary) of {dictionary, D} -> (case proplists:get_value('$ancestors', D) of [A | _] when is_pid(A) -> not is_process_alive(A); _ -> false end); _ -> false end)], Heirless = lists:sort([T || T <- ets:all(), is_atom(T), lists:prefix(\"beamtalk\", atom_to_list(T)), ets:info(T, heir) =:= none]), AppUp = lists:keymember(beamtalk_runtime, 1, application:which_applications()), Classes = (catch length(beamtalk_local_pg:local_members(beamtalk_classes))), {lists:sort(Bare), Heirless, AppUp, Classes} end",
+    PROBE = "Probe = fun() -> Bare = [N || N <- registered(), lists:prefix(\"beamtalk\", atom_to_list(N)), P <- [whereis(N)], is_pid(P), (case process_info(P, dictionary) of {dictionary, D} -> (case proplists:get_value('$ancestors', D) of [A | _] when is_pid(A) -> not is_process_alive(A); _ -> false end); _ -> false end)], Heirless = lists:sort([T || T <- ets:all(), is_atom(T), lists:prefix(\"beamtalk\", atom_to_list(T)), ets:info(T, heir) =:= none]), {lists:sort(Bare), Heirless} end",
     Eval = lists:flatten(
         io_lib:format(
             "Dir = ~p, Mods = ~p, ~s, "
@@ -697,48 +709,37 @@ run_node(Mods, Paths, Tag, Opts) ->
 
 %% A module run alone that leaves a bare-started server behind fails: the next
 %% module's `ensure_all_started(beamtalk_runtime)` would fail with
-%% `already_started`. Class processes left with no runtime app are printed as INFO
-%% only: `beamtalk_test_boot:start_app/1` reclaims them (BT-4962).
+%% `already_started`.
 leak_verdict(Dir, Mod, R = #{failures := F, detail := Detail}) ->
     case dirty_issues(Dir, Mod) of
-        {Servers, Info} ->
-            Info =:= [] orelse io:format("  INFO after ~s: ~w~n", [Mod, Info]),
-            case Servers of
-                [] ->
-                    R;
-                _ ->
-                    io:format("  LEAKED SERVERS after ~s: ~w~n", [Mod, Servers]),
-                    R#{
-                        failures := F + 1,
-                        detail := iolist_to_binary([
-                            Detail,
-                            io_lib:format(
-                                "\n--- leak report ---\n~s left bare-started servers running: ~w~n",
-                                [Mod, Servers]
-                            )
-                        ])
-                    }
-            end;
-        none ->
-            R
+        [] ->
+            R;
+        Servers ->
+            io:format("  LEAKED SERVERS after ~s: ~w~n", [Mod, Servers]),
+            R#{
+                failures := F + 1,
+                detail := iolist_to_binary([
+                    Detail,
+                    io_lib:format(
+                        "\n--- leak report ---\n~s left bare-started servers running: ~w~n",
+                        [Mod, Servers]
+                    )
+                ])
+            }
     end.
 
-%% Single-module (alone) runs only: what the module left behind in a fresh node.
-%% `Servers`: registered `beamtalk_*` servers whose starter (the first `$ancestors`
+%% Single-module (alone) runs only: what the module left behind in a fresh node,
+%% registered `beamtalk_*` servers whose starter (the first `$ancestors`
 %% entry, a pid) is dead, i.e. started with a bare `start_link` by a test process
 %% that has since exited. They survive that exit (a normal exit signal does not
 %% kill a process that is not trapping exits) and make the next module's
 %% `ensure_all_started(beamtalk_runtime)` fail with `already_started`.
-%% `Info`: class processes alive while `beamtalk_runtime` is not running (a stdlib
-%% module loaded before the app, whose on_load started them).
 dirty_issues(Dir, Mod) ->
     case file:consult(filename:join(Dir, Mod ++ ".dirty")) of
-        {ok, [{Bare, _Heirless, AppUp, Classes}]} ->
-            Servers = [N || N <- Bare, not lists:prefix("beamtalk_class_", atom_to_list(N))],
-            Info = [{class_processes_without_app, Classes} || not AppUp, is_integer(Classes), Classes > 0],
-            {Servers, Info};
+        {ok, [{Bare, _Heirless}]} ->
+            Bare;
         _ ->
-            none
+            []
     end.
 
 report_dir(Tag) ->

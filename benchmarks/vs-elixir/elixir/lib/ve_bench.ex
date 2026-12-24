@@ -30,7 +30,7 @@ defmodule VeBench do
   """
   import VeBench.Loop
 
-  alias VeBench.{Area, Counter, Helpers, Math, Point, Runner, Sub}
+  alias VeBench.{Area, Counter, Helpers, Math, Point, Runner, Sub, SuperMath, SuperSub}
 
   # Named constants as module attributes (rows 3k-3m).
   @protocol_error 1
@@ -42,6 +42,7 @@ defmodule VeBench do
   def point, do: %Point{x: 1, y: 2}
   def square, do: %VeBench.Square{}
   def sub, do: %Sub{}
+  def super_sub, do: %SuperSub{}
   def counter, do: elem(Counter.start(), 1)
   def sub_counter, do: elem(VeBench.SubCounter.start(), 1)
   def pool, do: elem(DynamicSupervisor.start_link(strategy: :one_for_one), 1)
@@ -51,6 +52,9 @@ defmodule VeBench do
 
   def adder, do: fn x -> x + 1 end
   def list100, do: Enum.to_list(1..100)
+  def set100, do: MapSet.new(1..100)
+  # Element => count, as a Beamtalk Bag keeps it.
+  def bag100, do: Map.new(1..50, &{&1, 2})
   def dict, do: %{a: 1, b: 2, k: 3}
   def dict100, do: Map.new(1..100, &{&1, &1})
   def string, do: "hello world"
@@ -101,6 +105,8 @@ defmodule VeBench do
 
   defbench(:delegate, s, do: Sub.base(s))
   defbench(:delegate_via_self, s, do: Sub.via_self(s))
+  defbench(:super_override, s, do: SuperSub.base(s))
+  defbench(:super_module, _, do: SuperMath.double(21))
   defbench(:has_key, s, do: Map.has_key?(s, :v))
 
   # === 6. Funs and Enum over a 100-element list ===
@@ -108,6 +114,14 @@ defmodule VeBench do
   defbench(:fun_call, f, do: f.(41))
   defbench(:enum_reduce_sum, l, do: Enum.reduce(l, 0, fn e, acc -> acc + e end))
   defbench(:enum_each, l, do: Enum.each(l, fn e -> e end))
+  # Row 6j (BT-6656): each element once per occurrence.
+  defbench(:counts_reduce_sum, d,
+    do: Enum.reduce(d, 0, fn {e, count}, acc -> add_times(e, count, acc) end)
+  )
+
+  defp add_times(_e, 0, acc), do: acc
+  defp add_times(e, count, acc), do: add_times(e, count - 1, acc + e)
+
   defbench(:enum_map, l, do: Enum.map(l, fn e -> e * 2 end))
   # Rows 6f-6h (BT-5097): the same work with a counter the block writes.
   defbench(:enum_map_counting, l,
@@ -308,6 +322,7 @@ defmodule VeBench do
 
   defbench(:sum_reduce_range, _, do: Enum.reduce(1..100, 0, fn i, acc -> acc + i end))
   defbench(:sum_recursive, _, do: sum(1, 100, 0))
+  defbench(:each_range, _, do: Enum.each(1..100, fn i -> i end))
 
   defp sum(i, n, acc) when i <= n, do: sum(i + 1, n, acc + i)
   defp sum(_i, _n, acc), do: acc

@@ -3,6 +3,8 @@
 ## Status
 Implemented (2026-10-30); accepted 2026-10-29. Epic BT-4297.
 
+> **Amended by [ADR 0167](0167-remove-the-per-class-process.md) (BT-6714, 2026-12-24): there is no class process.** A class is a row in the class table. Every class method runs in the caller; a constructor that is not proven safe there runs in its class's constructor owner. Where the text below says "class process", it describes the runtime before that.
+
 > **Amended by [ADR 0153](0153-remove-class-variables.md) (2026-11-25), the rule that decides where a class method runs.** A class has no state, so "the class or any ancestor declares class variables" is no longer a condition. A class method runs in the caller unless its selector is process-bound. `performLocally:withArguments:` is removed; `perform:withArguments:` has its behaviour.
 
 > **Superseded in part by [ADR 0152](0152-remove-cross-file-extension-methods.md) (2026-11-24), the BT-4307 resolution.** The resolution that an ancestor's class-side extension counts as that ancestor's method, with the owner memo declining when one answers first, no longer applies: class-side extensions are removed, so the owner memo has no extension verdict. A runtime class-method fun installed through the class still counts as the class's method.
@@ -356,7 +358,7 @@ end
   class variables in its chain. An FFI call listed in the curated
   class-method FFI table (`ets new:`, `spawn_link`, `gen_udp open:`, ...)
   keeps the class process: neither lint inspects `new`, and the class process
-  used to own what it creates. Its `new/0` is `class_new('undefined')`, which
+  used to own what it creates. Its `new/0` is one call of `class_new/1`, which
   is all the `{new, []}` handler would run, so the guarded direct call is the
   same call minus the hop. `Reference`, `Random`, `Queue` and `Announcer` take
   it; a body that sends to `self` (`self basicNew`) does not.

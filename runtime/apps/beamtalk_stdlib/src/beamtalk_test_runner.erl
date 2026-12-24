@@ -640,7 +640,7 @@ eunit_result(#{name := Name, class := ClassName, status := Status} = Test) ->
 -doc """
 Run all tests in a named class.
 
-Discovers test methods via the class gen_server (not module_info,
+Discovers test methods from the class's row (not module_info,
 which is unavailable on Core Erlang compiled modules from .bt files).
 Public so op handlers can call it directly by class name atom.
 """.
@@ -739,17 +739,17 @@ Returns `beamtalk_test_case:class_test_plan/1`'s
 - TestMethods is the sorted list of test* selectors, inherited ones included
   (see `beamtalk_test_case:test_class_selectors/1`)
 - FlatMethods is a map of all methods (for setUp/tearDown detection)
-- Module is the authoritative BEAM module atom from the class gen_server
+- Module is the authoritative BEAM module atom from the class's row
 
-Using Module from gen_server state (rather than resolve_module/1) ensures
+Using Module from the row (rather than resolve_module/1) ensures
 we use the exact module atom the class was compiled with, avoiding the
 "setUp failed: error:undef" misdiagnosis when module naming differs.
 Raises a structured error if the class is not registered.
 """.
 -spec discover_methods_via_registry(atom()) -> {[atom()], map(), atom()}.
 discover_methods_via_registry(ClassName) ->
-    case beamtalk_class_registry:ensure_class(ClassName) of
-        undefined ->
+    case beamtalk_class_registry:class_exists(ClassName) of
+        false ->
             Msg = beamtalk_error:chars_to_binary(
                 io_lib:format("Class '~ts' not found in class registry", [ClassName])
             ),
@@ -757,7 +757,7 @@ discover_methods_via_registry(ClassName) ->
             Error1 = beamtalk_error:with_selector(Error0, 'run:'),
             Error2 = beamtalk_error:with_message(Error1, Msg),
             beamtalk_error:raise(Error2);
-        _ClassPid ->
+        true ->
             %% Own and inherited (below TestCase) selectors: BT-3768.
             beamtalk_test_case:class_test_plan(ClassName)
     end.
@@ -942,10 +942,10 @@ Returns `false` if the class is not registered or doesn't respond.
 """.
 -spec is_serial(atom()) -> boolean().
 is_serial(ClassName) ->
-    case beamtalk_class_registry:whereis_class(ClassName) of
-        undefined ->
+    case beamtalk_class_registry:class_exists(ClassName) of
+        false ->
             false;
-        _Registered ->
+        true ->
             try
                 beamtalk_object_class:class_send(ClassName, serial, []) =:= true
             catch

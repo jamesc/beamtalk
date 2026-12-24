@@ -278,6 +278,26 @@ pub(crate) use beamtalk_core::semantic_analysis::protocol_source::{
     dedupe_provision_diagnostics, provision_report_target,
 };
 
+/// Takes out of a run's `diagnostics` the provision findings that
+/// [`crate::beam_compiler::ProvisionSink::flush`] left unprinted as `repeated`,
+/// so the summary counts what was reported.
+pub(crate) fn remove_repeated_provisions(
+    diagnostics: &mut Vec<CoreDiagnostic>,
+    repeated: &[CoreDiagnostic],
+) {
+    diagnostics.retain(|d| {
+        d.provision.as_ref().is_none_or(|origin| {
+            !repeated.iter().any(|r| {
+                r.span == d.span
+                    && r.message == d.message
+                    && r.provision.as_ref().is_some_and(|other| {
+                        other.protocol == origin.protocol && other.package == origin.package
+                    })
+            })
+        })
+    });
+}
+
 /// The reports [`print_provision_diagnostics`] prints, each paired with the
 /// merged core diagnostic it renders (for the JSON report), separated out so
 /// the merge-and-attribute step is testable.

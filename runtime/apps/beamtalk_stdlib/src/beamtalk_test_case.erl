@@ -267,9 +267,8 @@ skip(Reason) ->
 -doc """
 Execute tests from class-side dispatch.
 
-Called from beamtalk_object_class handle_call via spawned process.
-Receives Selector (runAll | 'run:' | 'run:replay:'), Args, ClassName, Module, and
-FlatMethods directly from gen_server state — no gen_server calls needed.
+Called from `spawn_test_execution/6`, with the Selector (runAll | 'run:' |
+'run:replay:'), Args, ClassName, Module and FlatMethods.
 This is the only `TestCase runAll` / `run:` implementation: class dispatch
 intercepts both selectors (`test_spawn`) and never enters their `.bt` bodies.
 """.
@@ -413,7 +412,7 @@ superclass below `TestCase` (BT-3768), so `test*`, `setUp` and `tearDown`
 methods defined on an abstract test case are run for each concrete subclass.
 `TestCase`'s own methods are not included. Walks the chain with
 `beamtalk_behaviour_intrinsics:walk_hierarchy/3`, reading each level's
-methods from the published class row, so it never waits on a class process.
+methods from the published class row, without a message.
 """.
 -spec test_class_selectors(atom()) -> [atom()].
 test_class_selectors(ClassName) ->
@@ -857,7 +856,7 @@ error_head(Class, Reason) ->
 
 -doc """
 The stack a failed test reports (BT-4850): the exception's raise-site stack when it
-carries one (an actor or class process raised it), followed by the test module's own
+carries one (an actor or a constructor owner raised it), followed by the test module's own
 frames from the catch stack, so the report shows both where the error was raised
 and which line of the test made the call. Without a carried stack it is the catch
 stack as before.
@@ -1405,10 +1404,10 @@ default, with a warning.
 """.
 -spec class_setting(atom(), atom(), atom(), pos_integer()) -> pos_integer().
 class_setting(ClassName, Setting, MethodName, Default) ->
-    case beamtalk_class_registry:whereis_class(ClassName) of
-        undefined ->
+    case beamtalk_class_registry:class_exists(ClassName) of
+        false ->
             Default;
-        _Registered ->
+        true ->
             try beamtalk_object_class:class_send(ClassName, Setting, []) of
                 Raised -> resolve_class_setting(Raised, MethodName, Default, ?MAX_RECEIVE_AFTER_MS)
             catch
@@ -1517,7 +1516,7 @@ run_test_method_body(Module, MethodName, FlatMethods, SuiteFixture) ->
                         MethodName, beamtalk_text:to_binary(FailMsg), Module, TestST
                     );
                 TestClass:TestReason:TestST ->
-                    %% BT-4850: an error raised in an actor or a class process keeps
+                    %% BT-4850: an error raised in an actor or a constructor owner keeps
                     %% that process's stack; show it, as `beamtalk run` does.
                     test_failure(
                         MethodName,
@@ -1811,17 +1810,15 @@ structure_results(ClassName, Results, Duration) ->
     }.
 
 -doc """
-Spawn test execution in a separate process to avoid gen_server deadlock.
-
-Test execution calls back into the class system,
-so it must run outside the class process.
+Run the tests in a process of their own, so that what a test leaves in its
+process does not reach the one that asked for the run.
 """.
 -spec spawn_test_execution(atom(), list(), atom(), atom(), map(), {pid(), term()}) -> pid().
 spawn_test_execution(Selector, Args, ClassName, TestModule, FlatMethods, From) ->
     spawn(fun() ->
         try
             %% FlatMethods holds only the class's own instance methods; add the
-            %% inherited ones (BT-3768). Safe here: this is not the class process.
+            %% inherited ones (BT-3768).
             AllMethods = maps:merge(
                 maps:from_keys(test_class_selectors(ClassName), true), FlatMethods
             ),

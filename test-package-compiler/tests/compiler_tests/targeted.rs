@@ -73,26 +73,16 @@ impl<'a> Core<'a> {
         }
     }
 
-    /// The `<'selector'> when 'true' ->` clause of the actor `dispatch/4`
-    /// function: the clause line through the line before the next clause.
-    pub fn dispatch_clause(&self, selector: &str) -> &'a str {
-        let dispatch = self.function("'dispatch'/4");
-        let marker = format!("        <'{selector}'> when 'true' ->");
-        let mut start = None;
-        let mut offset = 0;
-        for line in dispatch.split_inclusive('\n') {
-            let bare = line.trim_end_matches('\n');
-            match start {
-                None if bare == marker => start = Some(offset),
-                Some(s) if bare.starts_with("        <") => return &dispatch[s..offset],
-                _ => {}
-            }
-            offset += line.len();
-        }
-        start.map_or_else(
-            || panic!("no dispatch/4 clause for '{selector}'"),
-            |s| &dispatch[s..],
-        )
+    /// The function of the actor method `selector`, which its clause of
+    /// `dispatch/4` calls.
+    pub fn actor_method(&self, selector: &str) -> &'a str {
+        let prefix = format!("'__method_{selector}'/");
+        let head = self
+            .function_heads()
+            .into_iter()
+            .find(|head| head.starts_with(&prefix))
+            .unwrap_or_else(|| panic!("no function for the actor method '{selector}'"));
+        self.function(head).trim_end()
     }
 }
 
@@ -429,7 +419,7 @@ fn method_lookup(case: &str, core: &Core) {
 /// the instance's own dispatch, never a direct call to this module's `foo`,
 /// because a subclass may override it.
 fn self_send_open_actor(core: &Core) {
-    let bar = core.dispatch_clause("bar");
+    let bar = core.actor_method("bar");
     assert_has(
         bar,
         "call 'beamtalk_actor_send':'self_dispatch_cell'(Self, 'foo', [])",
@@ -442,8 +432,8 @@ fn self_send_open_actor(core: &Core) {
     );
     assert_has(
         bar,
-        "call 'beamtalk_exception_handler':'reraise'(",
-        "a failed self-send re-raises with the original stacktrace",
+        "apply '$self_send_failed'/2('foo', ",
+        "a failed self-send goes to the module's error path",
     );
 }
 
@@ -610,7 +600,7 @@ fn if_false_if_true_inline(case: &str, core: &Core) {
 /// `self error:` raises a `user_error` `#beamtalk_error{}` carrying the message.
 fn error_message(core: &Core) {
     for selector in ["doError", "errorWithVariable"] {
-        let clause = core.dispatch_clause(selector);
+        let clause = core.actor_method(selector);
         assert_in_order(
             clause,
             &[
@@ -679,7 +669,7 @@ fn nlr_class_method(core: &Core) {
 
 /// ADR 0111 A3: actor NLR commits the thrown state and replies with the value.
 fn nlr_actor(core: &Core) {
-    let clause = core.dispatch_clause("findFirstOver:in:");
+    let clause = core.actor_method("findFirstOver:in:");
     assert_nlr_frame(
         clause,
         "actor NLR: token, throw, token-matched catch, re-raise",
@@ -700,7 +690,7 @@ fn nlr_actor(core: &Core) {
 /// guarded static call with a `class_send` fallback, never a `persistent_term`
 /// binding lookup (BT-374 / BT-490 / BT-491).
 fn workspace_binding_send(core: &Core) {
-    let greet = core.dispatch_clause("greet");
+    let greet = core.actor_method("greet");
     assert_in_order(
         greet,
         &[
@@ -721,7 +711,7 @@ fn workspace_binding_send(core: &Core) {
 /// A cascade to `Transcript` binds the class literal once and sends every
 /// message to that one receiver; nothing is looked up (ADR 0167 §2).
 fn workspace_binding_cascade(core: &Core) {
-    let run = core.dispatch_clause("run");
+    let run = core.actor_method("run");
     assert_eq!(
         run.matches("{'$beamtalk_class', 'Transcript'}").count(),
         1,
@@ -884,7 +874,7 @@ fn trait_flattened_value_user(core: &Core) {
 /// BT-3625 / ADR 0127: the same for an Actor, including a provision that
 /// self-sends the class's own method across the actor state boundary.
 fn trait_flattened_actor_user(core: &Core) {
-    let width = core.dispatch_clause("greetingWidth");
+    let width = core.actor_method("greetingWidth");
     assert_has(
         width,
         "{'file', \"greetable.bt\"}",
@@ -895,7 +885,7 @@ fn trait_flattened_actor_user(core: &Core) {
         "main.bt",
         "the provision is not attributed to main.bt",
     );
-    let greet = core.dispatch_clause("greet");
+    let greet = core.actor_method("greet");
     assert_has(
         greet,
         "call 'beamtalk_actor_send':'self_dispatch_cell'(Self, 'greeting', [])",
@@ -906,7 +896,7 @@ fn trait_flattened_actor_user(core: &Core) {
         "{'file', \"greetable.bt\"}",
         "the self-send keeps the protocol file annotation",
     );
-    let bump = core.dispatch_clause("bump");
+    let bump = core.actor_method("bump");
     assert_has(bump, "{'file', \"main.bt\"}", "an own method keeps main.bt");
     assert_lacks(
         bump,
@@ -955,7 +945,7 @@ fn native_actor_facade(core: &Core) {
 /// (`applyBlock:`) throws the owning frame's token, and only the owning
 /// `findOver:in:` frame catches it; the callee has no catch of its own.
 fn nlr_foreign_relay_actor(core: &Core) {
-    let owner = core.dispatch_clause("findOver:in:");
+    let owner = core.actor_method("findOver:in:");
     assert_nlr_frame(
         owner,
         "relay NLR: the owning method makes the token and catches it",
@@ -978,7 +968,7 @@ fn nlr_foreign_relay_actor(core: &Core) {
         "call 'beamtalk_actor_state':'commit'(Self, _NlrState@",
         "the catch commits the state the throw carried",
     );
-    let callee = core.dispatch_clause("applyBlock:");
+    let callee = core.actor_method("applyBlock:");
     assert_lacks(
         callee,
         "'$bt_nlr'",
@@ -990,7 +980,7 @@ fn nlr_foreign_relay_actor(core: &Core) {
 /// field writes are in-order read-modify-writes of `$bt_actor_state`, with no
 /// versioned `State1`/`State2` rebinding.
 fn state_and_self_sequential_mutations(core: &Core) {
-    let twice = core.dispatch_clause("incrementTwice");
+    let twice = core.actor_method("incrementTwice");
     assert_eq!(
         twice
             .matches("call 'erlang':'put'('$bt_actor_state'")
@@ -1008,7 +998,7 @@ fn state_and_self_sequential_mutations(core: &Core) {
         ],
         "both writes land before the final read of `self.n`",
     );
-    let reset = core.dispatch_clause("resetAndBump");
+    let reset = core.actor_method("resetAndBump");
     assert_in_order(
         reset,
         &[
@@ -1040,7 +1030,7 @@ fn class_methods(core: &Core) {
         "`class label` returns its string literal",
     );
     for instance in ["increment", "getCount"] {
-        core.dispatch_clause(instance);
+        core.actor_method(instance);
         assert_lacks(
             core.text,
             &format!("'class_{instance}'/"),
@@ -1139,7 +1129,7 @@ fn actor_enumeration_ops(core: &Core) {
         ("sumWithIndex:", "'eachWithIndex:'"),
         ("joinSum:", "'do:separatedBy:'"),
     ] {
-        let clause = core.dispatch_clause(selector);
+        let clause = core.actor_method(selector);
         assert_has(clause, send, "a field-writing block is sent, not folded");
         assert_lacks(
             clause,
@@ -1147,12 +1137,12 @@ fn actor_enumeration_ops(core: &Core) {
             "no fold desugar when only fields are mutated",
         );
     }
-    let gaps = core.dispatch_clause("gapCount:");
+    let gaps = core.actor_method("gapCount:");
     assert_in_order(
         gaps,
         &[
             "call 'lists':'foldl'(",
-            "{'nil', call 'erlang':'element'(2, _EnumFold@",
+            "{'nil', ( call 'erlang':'element'(2, _EnumFold@",
         ],
         "a local-mutating `do:separatedBy:` folds and re-projects the fold result",
     );
@@ -1306,7 +1296,7 @@ fn module_shape(core: &Core, fields: &[&str], methods: &str) {
 /// on the receiver read from the actor state cell: no future wrapper, no
 /// special lowering for `await`.
 fn send_in_actor_method(core: &Core, (selector, field, send): (&str, &str, &str)) {
-    let clause = core.dispatch_clause(selector);
+    let clause = core.actor_method(selector);
     assert_in_order(
         clause,
         &[
@@ -1328,7 +1318,7 @@ fn send_in_actor_method(core: &Core, (selector, field, send): (&str, &str, &str)
 /// A cascade evaluates its receiver once and sends every message to it; the
 /// cascade's value is the last message's result.
 fn cascades(core: &Core) {
-    let clause = core.dispatch_clause("runCascade");
+    let clause = core.actor_method("runCascade");
     assert_eq!(
         clause.matches("call 'maps':'get'('counter'").count(),
         1,
@@ -1354,7 +1344,7 @@ fn cascades(core: &Core) {
 fn actor_spawn(core: &Core) {
     module_shape(core, &["'value'=0"], "~{'increment' => 0}~");
     assert_in_order(
-        core.dispatch_clause("increment"),
+        core.actor_method("increment"),
         &[
             "call 'maps':'put'('value', _ASVal@",
             "{'reply', _CellReply, call 'beamtalk_actor_state':'take'()}",
@@ -1371,7 +1361,7 @@ fn actor_state_mutation(core: &Core) {
         &["'value'=0"],
         "~{'increment' => 0, 'getValue' => 0}~",
     );
-    let increment = core.dispatch_clause("increment");
+    let increment = core.actor_method("increment");
     assert_eq!(
         increment
             .matches("call 'erlang':'put'('$bt_actor_state'")
@@ -1389,7 +1379,7 @@ fn actor_state_mutation(core: &Core) {
         "`^self.value` after the write reads the updated field and replies",
     );
     assert_lacks(
-        core.dispatch_clause("getValue"),
+        core.actor_method("getValue"),
         "call 'erlang':'put'('$bt_actor_state'",
         "a pure read never writes the cell",
     );
@@ -1404,7 +1394,7 @@ fn class_definition(core: &Core) {
         "~{'increment' => 0, 'getValue' => 0}~",
     );
     assert_in_order(
-        core.dispatch_clause("increment"),
+        core.actor_method("increment"),
         &[
             "let _CellReply = let _ASVal@",
             "call 'erlang':'put'('$bt_actor_state'",
@@ -1414,7 +1404,7 @@ fn class_definition(core: &Core) {
         "an assignment as the last expression replies with the assigned value",
     );
     assert_has(
-        core.dispatch_clause("getValue"),
+        core.actor_method("getValue"),
         "let _CellReply = call 'maps':'get'('value'",
         "`^self.value` replies with the field",
     );
@@ -1430,7 +1420,7 @@ fn empty_blocks(core: &Core) {
     );
     for selector in ["empty", "emptyWithSpace", "emptyWithNewlines"] {
         assert_has(
-            core.dispatch_clause(selector),
+            core.actor_method(selector),
             "let _CellReply = Self in",
             "an empty block body replies with `Self`",
         );
@@ -1447,7 +1437,7 @@ fn empty_blocks(core: &Core) {
 fn numbers_method(core: &Core, fields: &[&str]) {
     module_shape(core, fields, "~{'numbers' => 0}~");
     assert_has(
-        core.dispatch_clause("numbers"),
+        core.actor_method("numbers"),
         "let _CellReply = 1 in {'reply', _CellReply, call 'beamtalk_actor_state':'take'()}",
         "`numbers` replies with its first element and does not touch the state",
     );
@@ -1462,28 +1452,36 @@ fn nested_blocks(core: &Core) {
         &[],
         "~{'outerBlock' => 0, 'deeplyNested' => 0, 'blockWithNested' => 1}~",
     );
-    let outer = core.dispatch_clause("outerBlock");
+    let outer = core.actor_method("outerBlock");
     assert_has(
         outer,
         "let _CellReply = fun (_x@",
         "`[[:x | x + 1]]` replies with the inner one-argument closure",
     );
     assert_has(
-        core.dispatch_clause("deeplyNested"),
+        core.actor_method("deeplyNested"),
         "let _CellReply = fun () -> fun () -> 42 in",
         "`[[[42]]]` replies with two nested zero-argument closures",
     );
-    let with_nested = core.dispatch_clause("blockWithNested");
+    let with_nested = core.actor_method("blockWithNested");
     assert_in_order(
         with_nested,
         &[
-            "<[_x@",
+            "fun (_x@",
             "let Inner@ = fun (_y@",
             "call 'erlang':'is_function'(_ValRecv@",
             "apply _ValRecv@",
+        ],
+        "an inner block is bound to a local and applied",
+    );
+    assert_in_order(
+        core.function("'dispatch'/4"),
+        &[
+            "<'blockWithNested'> when 'true' ->",
+            "apply '__method_blockWithNested'/3(",
             "<_> when 'true' -> {'reply', {'error', 'bad_arity'}, State}",
         ],
-        "an inner block is bound to a local and applied; a wrong arity replies bad_arity",
+        "a call with a wrong arity replies bad_arity",
     );
 }
 
@@ -1496,12 +1494,12 @@ fn blocks_no_args(core: &Core) {
         "~{'noArgs' => 0, 'captureBlock' => 0, 'condition' => 0, 'block1' => 0, 'block2' => 0, 'block3' => 0}~",
     );
     assert_has(
-        core.dispatch_clause("noArgs"),
+        core.actor_method("noArgs"),
         "let _CellReply = 42 in",
         "`[42]` replies with 42",
     );
     assert_in_order(
-        core.dispatch_clause("captureBlock"),
+        core.actor_method("captureBlock"),
         &[
             "call 'maps':'get'('outer', call 'erlang':'element'(2, call 'erlang':'get'('$bt_actor_state')))",
             "call 'erlang':'+'(_BinLeft@",
@@ -1509,7 +1507,7 @@ fn blocks_no_args(core: &Core) {
         "`[outer + 5]` reads the captured field from the actor cell, then adds",
     );
     assert_in_order(
-        core.dispatch_clause("condition"),
+        core.actor_method("condition"),
         &[
             "call 'maps':'get'('counter', call 'erlang':'element'(2, call 'erlang':'get'('$bt_actor_state')))",
             "call 'erlang':'>'(_BinLeft@",
@@ -1517,7 +1515,7 @@ fn blocks_no_args(core: &Core) {
         "`[counter > 0]` compares the field read",
     );
     assert_has(
-        core.dispatch_clause("block1"),
+        core.actor_method("block1"),
         "let _CellReply = 1 in",
         "`[1]` replies with 1",
     );
@@ -1529,9 +1527,9 @@ fn blocks_no_args(core: &Core) {
 fn binary_operators(core: &Core) {
     module_shape(core, &["'x'=10", "'y'=3"], "~{'blockWithOp' => 2}~");
     assert_in_order(
-        core.dispatch_clause("blockWithOp"),
+        core.actor_method("blockWithOp"),
         &[
-            "<[_x@",
+            "fun (_x@",
             "let _BinLeft@",
             "= _y@",
             "= 2 in case call 'erlang':'is_number'(_BinLeft@",
@@ -1548,9 +1546,9 @@ fn binary_operators(core: &Core) {
 fn unary_operators(core: &Core) {
     module_shape(core, &["'counter'=0"], "~{'blockUnary' => 1}~");
     assert_in_order(
-        core.dispatch_clause("blockUnary"),
+        core.actor_method("blockUnary"),
         &[
-            "<[_x@",
+            "fun (_x@",
             "call 'beamtalk_message_dispatch':'send'(_x@",
             "'negated', [])",
         ],
@@ -1567,22 +1565,27 @@ fn ws_stdlib_block(core: &Core) {
         "~{'block' => 0, 'increment' => 1, 'add' => 2, 'captureBlock' => 0}~",
     );
     assert_has(
-        core.dispatch_clause("block"),
+        core.actor_method("block"),
         "let _CellReply = 42 in",
         "`[42]` replies with 42",
     );
     assert_in_order(
-        core.dispatch_clause("increment"),
-        &["<[_x@", "call 'erlang':'+'(_BinLeft@"],
+        core.actor_method("increment"),
+        &["fun (_x@", "call 'erlang':'+'(_BinLeft@"],
         "`[:x | x + 1]` is a one-argument method adding 1",
     );
     assert_in_order(
-        core.dispatch_clause("add"),
-        &["<[_x@", ", _y@", "]> when 'true' ->", "'plusFromNumber:'"],
+        core.actor_method("add"),
+        &[
+            "fun (_x@",
+            ", _y@",
+            ", Self, State) ->",
+            "'plusFromNumber:'",
+        ],
         "`[:x :y | x + y]` is a two-argument method with number coercion",
     );
     assert_in_order(
-        core.dispatch_clause("captureBlock"),
+        core.actor_method("captureBlock"),
         &["call 'maps':'get'('outer', ", "call 'erlang':'+'(_BinLeft@"],
         "`[outer + 5]` reads the captured field, then adds",
     );
@@ -1635,7 +1638,7 @@ fn threading(case: &str, core: &Core, parts: &[Part]) {
     let mut methods = String::new();
     for (kind, name, expected) in parts {
         let text = match kind {
-            Kind::Clause => core.dispatch_clause(name),
+            Kind::Clause => core.actor_method(name),
             Kind::Function => core.function(name),
         };
         assert_eq!(
@@ -1842,10 +1845,10 @@ const WHILE_TRUE_SIMPLE_PARTS: &[Part] = &[
 fn legacy_self_send(core: &Core) {
     module_shape(core, &[], "~{'ping' => 0}~");
     assert_in_order(
-        core.dispatch_clause("ping"),
+        core.actor_method("ping"),
         &[
             "call 'beamtalk_actor_send':'self_dispatch_cell'(Self, 'pong', [])",
-            "call 'beamtalk_exception_handler':'reraise'(",
+            "apply '$self_send_failed'/2('pong', ",
             "{'reply', _CellReply, call 'beamtalk_actor_state':'take'()}",
         ],
         "a `self` send in a legacy block goes through the actor's own dispatch and re-raises failures",
@@ -1856,7 +1859,7 @@ fn legacy_self_send(core: &Core) {
 fn legacy_self_cascade(core: &Core) {
     module_shape(core, &[], "~{'both' => 0}~");
     assert_in_order(
-        core.dispatch_clause("both"),
+        core.actor_method("both"),
         &[
             "let _Receiver@",
             "= Self in",
@@ -1871,7 +1874,7 @@ fn legacy_self_cascade(core: &Core) {
 fn legacy_self_error(core: &Core) {
     module_shape(core, &[], "~{'fail' => 0}~");
     assert_in_order(
-        core.dispatch_clause("fail"),
+        core.actor_method("fail"),
         &[
             "let _Obj@",
             "= Self in",
@@ -1889,7 +1892,7 @@ fn legacy_self_error(core: &Core) {
 fn legacy_super_send(core: &Core) {
     module_shape(core, &[], "~{'parent' => 0}~");
     assert_has(
-        core.dispatch_clause("parent"),
+        core.actor_method("parent"),
         "call 'beamtalk_actor_state':'super_send'(Self, State, 'LegacyBlockSuperSend', 'foo', [])",
         "a legacy-block `super foo` is a super_send naming the module's class",
     );
@@ -1900,7 +1903,7 @@ fn legacy_super_send(core: &Core) {
 /// branch's value; the non-inline fallback writes through `put(Self, ..)`.
 fn legacy_cf_field_write(core: &Core) {
     module_shape(core, &[], "~{'bump' => 0}~");
-    let bump = core.dispatch_clause("bump");
+    let bump = core.actor_method("bump");
     assert_in_order(
         bump,
         &[
@@ -1923,7 +1926,7 @@ fn legacy_cf_field_write(core: &Core) {
 fn legacy_tier2_call(core: &Core) {
     module_shape(core, &[], "~{'inc' => 0, 'run' => 0}~");
     assert_in_order(
-        core.dispatch_clause("inc"),
+        core.actor_method("inc"),
         &[
             "call 'maps':'get'('n', ",
             "call 'erlang':'put'('$bt_actor_state'",
@@ -1932,7 +1935,7 @@ fn legacy_tier2_call(core: &Core) {
         "`inc` reads n, then writes n back through the actor cell",
     );
     assert_in_order(
-        core.dispatch_clause("run"),
+        core.actor_method("run"),
         &[
             "call 'maps':'get'('inc', ",
             "call 'erlang':'is_function'(_ValRecv@",
@@ -1948,7 +1951,7 @@ fn legacy_tier2_call(core: &Core) {
 fn legacy_tier2_literal(core: &Core) {
     module_shape(core, &[], "~{'run' => 0}~");
     assert_in_order(
-        core.dispatch_clause("run"),
+        core.actor_method("run"),
         &[
             "let _ASCapture@",
             "call 'beamtalk_actor_state':'take'()",

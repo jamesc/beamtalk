@@ -5,15 +5,17 @@
 //!
 //! **DDD Context:** Compilation — Code Generation
 //!
-//! Generates method dispatch case clauses, method body with state threading
+//! Generates the `dispatch/4` arm and the function of each method, with state threading
 //! and reply tuples for actor (`gen_server`) methods.
 
 use super::super::method_frame::{MethodBoundary, MethodFrame};
 use super::super::{CodeGenError, CoreErlangGenerator, Result, threaded_ir};
 use crate::core_erlang::carrier::Lowered;
+use crate::core_erlang::selector_mangler::{actor_method_fn_name, sealed_fn_name};
 use beamtalk_cerl_doc::docvec;
 use beamtalk_cerl_doc::form::{self, Layout};
-use beamtalk_cerl_doc::{Document, INDENT, join, leaf, nest};
+use beamtalk_cerl_doc::leaf::fname;
+use beamtalk_cerl_doc::{Document, INDENT, join, leaf, line, nest};
 use beamtalk_core::ast::{
     Block, ClassDefinition, Expression, ExpressionStatement, MethodDefinition,
 };
@@ -67,67 +69,99 @@ pub(in crate::core_erlang) enum BodyExprKind {
     Pure,
 }
 
-impl CoreErlangGenerator {
-    /// Generates dispatch case clauses for all methods in a class definition.
-    pub(in crate::core_erlang) fn generate_class_method_dispatches(
-        &mut self,
-        class: &ClassDefinition,
-        indent_level: isize,
-    ) -> Result<Document<'static>> {
-        let mut docs = Vec::new();
-        for method in &class.methods {
-            docs.push(self.generate_method_dispatch_in(class, method, indent_level)?);
-        }
-        Ok(Document::Vec(docs))
-    }
+/// An instance method of an actor module: its arm in `dispatch/4` and the
+/// function the arm calls (BT-7056).
+///
+/// `erlc` optimises function by function, and its time grows faster than a
+/// function's size, so the bodies are not part of `dispatch/4`.
+pub(in crate::core_erlang) struct ActorMethodDoc {
+    pub(in crate::core_erlang) arm: Document<'static>,
+    pub(in crate::core_erlang) function: Document<'static>,
+}
 
-    /// Generates a single method dispatch case clause of `class`. An allowlisted
-    /// stdlib class (ADR 0160) gets its argument prologue inside
-    /// the arity clause, ahead of the body and so before any state access.
-    pub(in crate::core_erlang) fn generate_method_dispatch_in(
+impl CoreErlangGenerator {
+    /// Generates the arm and the function of one instance method of `class`
+    /// (BT-7056). An allowlisted stdlib class (ADR 0160) gets its argument
+    /// prologue in the function, ahead of the body and so before any state
+    /// access.
+    pub(in crate::core_erlang) fn generate_actor_method(
         &mut self,
         class: &ClassDefinition,
         method: &MethodDefinition,
-        indent_level: isize,
-    ) -> Result<Document<'static>> {
-        let selector_name = method.selector.name();
-        let (mut frame, param_vars) = MethodFrame::enter(self, method, MethodBoundary::Actor);
+    ) -> Result<ActorMethodDoc> {
+        let selector = method.selector.name();
+        let (mut frame, params) = MethodFrame::enter(self, method, MethodBoundary::Actor);
 
-        // Detect whether any block argument in this method body contains ^.
-        // If so, set up a non-local return token so ^ inside blocks can throw to escape
-        // the closure and return from the enclosing actor method.
+        // A `^` inside a block argument throws a token to leave the closure and
+        // return from the method.
         let needs_nlr = frame
             .semantic_facts
             .has_block_nlr_or_walk(&method.span, &method.body);
 
         // `frame`'s `Drop` pops the scope and restores the selector on both
-        // the success and the `?` error path here, reproducing the cleanup
-        // the old hand-rolled `match { Err(e) => { pop_scope(); ...; } }`
-        // ran explicitly.
-        let method_body_doc = frame.generate_actor_method_body_with_nlr(method, needs_nlr)?;
-        let method_body_doc = match frame.argument_guards_for(class, method, &param_vars, false) {
-            Some(guards) => guards.wrap(method_body_doc),
-            None => method_body_doc,
+        // the success and the `?` error path.
+        let body = frame.generate_actor_method_body_with_nlr(method, needs_nlr)?;
+        let body = match frame.argument_guards_for(class, method, &params, false) {
+            Some(guards) => guards.wrap(body),
+            None => body,
         };
+        let line = frame.span_to_line(method.span);
+        Ok(frame.actor_method_doc(&selector, &params, body, line))
+    }
 
-        // Build method clause as Document tree
-        let has_params = !param_vars.is_empty();
-        let body_doc: Document = if has_params {
-            let arity_case = form::case_of(
+    /// The function a method of this actor module compiles to.
+    ///
+    /// A sealed class exports its methods' functions, for the direct call of a
+    /// self-send ([`sealed_fn_name`]); the others are called by `dispatch/4`
+    /// alone.
+    fn actor_method_fn_name(&self, selector: &str) -> String {
+        if self.sealed_method_selectors().contains(selector) {
+            sealed_fn_name(selector)
+        } else {
+            actor_method_fn_name(selector)
+        }
+    }
+
+    /// The `dispatch/4` arm and the function of the method `selector`.
+    ///
+    /// The arm's call is a tail call, so a stack trace has one frame for the
+    /// method, under the function's own name. It is a local call: a message
+    /// finishes in the version of the module it began in.
+    ///
+    /// ```erlang
+    /// <'at:put:'> when 'true' ->
+    ///     case Args of
+    ///         <[K, V]> when 'true' -> apply '__method_at:put:'/4(K, V, Self, State)
+    ///         <_> when 'true' -> {'reply', {'error', 'bad_arity'}, State}
+    ///     end
+    ///
+    /// '__method_at:put:'/4 = fun (K, V, Self, State) -> ...
+    /// ```
+    ///
+    /// `line` is annotated on the `fun`, not on the body: a body that is one
+    /// annotated send would get two annotations, which is not valid Core Erlang.
+    pub(in crate::core_erlang) fn actor_method_doc(
+        &self,
+        selector: &str,
+        params: &[String],
+        body: Document<'static>,
+        line_number: Option<u32>,
+    ) -> ActorMethodDoc {
+        let name = fname(self.actor_method_fn_name(selector), params.len() + 2);
+        let param_docs = || params.iter().cloned().map(leaf::var);
+        let all_params = || param_docs().chain([leaf::var("Self"), leaf::var("State")]);
+        let call = form::apply(name.clone(), all_params());
+        let target = if params.is_empty() {
+            call
+        } else {
+            form::case_of(
                 leaf::var("Args"),
                 [
                     form::clause(
-                        [docvec![
-                            "[",
-                            join(
-                                param_vars.iter().map(|p| leaf::var(p.clone())),
-                                &Document::Str(", ")
-                            ),
-                            "]"
-                        ]],
+                        [docvec!["[", join(param_docs(), &Document::Str(", ")), "]"]],
                         None,
-                        method_body_doc,
-                        Layout::Block,
+                        call,
+                        Layout::Flat,
                     ),
                     form::clause(
                         [leaf::var("_")],
@@ -141,47 +175,35 @@ impl CoreErlangGenerator {
                     ),
                 ],
                 Layout::Block,
-            );
-            docvec![
-                form::clause(
-                    [leaf::atom(selector_name.to_string())],
-                    None,
-                    arity_case,
-                    Layout::Block,
-                ),
-                "\n",
-            ]
-        } else {
-            docvec![
-                form::clause(
-                    [leaf::atom(selector_name.to_string())],
-                    None,
-                    method_body_doc,
-                    Layout::Block,
-                ),
-                "\n",
-            ]
+            )
         };
-
-        // Render at correct indent level
-        let indent_spaces = indent_level * INDENT;
-        #[allow(clippy::cast_sign_loss)] // indent_spaces is always non-negative
-        let indent_width = indent_spaces as usize;
-        let result_doc = docvec![
-            leaf::whitespace(indent_width),
-            nest(indent_spaces, body_doc)
+        let arm = form::clause(
+            [leaf::atom(selector.to_string())],
+            None,
+            target,
+            Layout::Block,
+        );
+        let fun = docvec![
+            "fun (",
+            join(all_params(), &Document::Str(", ")),
+            ") ->",
+            nest(INDENT, docvec![line(), body]),
         ];
-
-        // `frame` drops here, popping the scope and restoring the selector.
-        Ok(result_doc)
+        let fun = match line_number {
+            Some(line_number) => self.annotate_with_line(fun, line_number),
+            None => fun,
+        };
+        ActorMethodDoc {
+            arm,
+            function: docvec![name, " = ", fun, "\n\n"],
+        }
     }
 
     /// (ADR 0111 Addendum 4 task 2): lowering-only counterpart of the
     /// old `generate_method_definition_body_with_reply` (deleted once
     /// its last caller migrated off it), returning the raw `Vec<ThreadedStmt>`
-    /// instead of rendering it. Used by [`Self::generate_method_dispatch_in`]
-    /// and the other Actor-boundary NLR call sites (sealed
-    /// methods), all of which need the IR itself so
+    /// instead of rendering it. Used by [`Self::generate_actor_method`]
+    /// and the other Actor-boundary NLR call sites, all of which need the IR itself so
     /// they can prepend a real `NlrCatch` stmt (token already minted, in
     /// production's real mint position) before the single `verify()` +
     /// `render()` pass — rather than rendering the body first and wrapping
@@ -284,12 +306,13 @@ impl CoreErlangGenerator {
                     // frame the rest of the body lowers in.
                     let mut producer: Vec<ThreadedStmt> = Vec::new();
                     let frame = this.current_frame();
-                    if let Some(result_var) =
+                    if let Some(value) =
                         this.lower_root_statement_with_producer_in(expr, &mut producer, frame)?
                     {
                         let mut doc = this.closure_prelude_doc(&producer, expr.span());
                         if is_last {
-                            doc = docvec![doc, Self::cell_reply_doc(leaf::var(result_var))];
+                            let value_doc = this.threaded_value_doc(&value);
+                            doc = docvec![doc, Self::cell_reply_doc(value_doc)];
                         }
                         stmts.push(ThreadedStmt::Statement(doc, expr.span()));
                         continue;
@@ -366,9 +389,7 @@ impl CoreErlangGenerator {
         });
         let stmts = lowered?;
 
-        // Case-arm context (dispatch clause): always needs the letrec frame
-        // when NLR is present — see `prepend_nlr_catch_and_render`'s doc.
-        Ok(self.prepend_nlr_catch_and_render(stmts, nlr_token_var.as_deref(), span, true))
+        Ok(self.prepend_nlr_catch_and_render(stmts, nlr_token_var.as_deref(), span))
     }
 
     /// (ADR 0111 Addendum 4/6): shared tail step for every
@@ -379,19 +400,14 @@ impl CoreErlangGenerator {
     /// Replaces the old two-step "render body, then
     /// `wrap_actor_body_with_nlr_catch` the rendered `Document`" shape.
     ///
-    /// `needs_letrec` mirrors `wrap_actor_body_with_nlr_catch`'s own
-    /// parameter of the same name: `true` when the try/catch would otherwise
-    /// nest inside a `case` arm (dispatch clauses — BEAM validator
-    /// `ambiguous_catch_try_state`), `false` for standalone functions (sealed
-    /// methods) that don't need the extra function frame. No
-    /// letrec is emitted when `nlr_token_var` is `None` regardless of
-    /// `needs_letrec` — there is no try/catch to isolate.
+    /// The body is the whole body of a function, so the `try` never sits in a
+    /// `case` arm, which the BEAM validator would refuse
+    /// (`ambiguous_catch_try_state`).
     pub(in crate::core_erlang) fn prepend_nlr_catch_and_render(
         &mut self,
         mut stmts: Vec<threaded_ir::ThreadedStmt>,
         nlr_token_var: Option<&str>,
         span: Span,
-        needs_letrec: bool,
     ) -> Document<'static> {
         if let Some(token_var) = nlr_token_var {
             stmts.insert(
@@ -404,24 +420,7 @@ impl CoreErlangGenerator {
                 },
             );
         }
-        let rendered_body = self.verify_and_render_body_stmts(&stmts, span);
-
-        // If NLR was detected, wrap the rendered try/catch in a
-        // letrec function — letrec creates a genuine separate function frame,
-        // avoiding BEAM validator ambiguous_catch_try_state errors that arise
-        // when try/catch is nested inside case arms. `render`'s `NlrCatch` arm
-        // already produced the try/catch itself; the letrec is a Document-level
-        // wrapper around that, unchanged from `wrap_actor_body_with_nlr_catch`'s
-        // own `needs_letrec` shape.
-        if needs_letrec && nlr_token_var.is_some() {
-            docvec![
-                "letrec '__nlr_body'/0 = fun () ->\n",
-                rendered_body,
-                "in apply '__nlr_body'/0 ()",
-            ]
-        } else {
-            rendered_body
-        }
+        self.verify_and_render_body_stmts(&stmts, span)
     }
 
     /// (ADR 0111 Addendum 4/6): lowering-only counterpart of the old
@@ -429,7 +428,7 @@ impl CoreErlangGenerator {
     /// caller migrated off it), returning the raw `Vec<ThreadedStmt>` instead
     /// of rendering it — the Block-based sibling of
     /// [`Self::lower_method_definition_body_with_reply`]. Used by
-    /// `generate_legacy_method_clause` (top-level `name := [block]`
+    /// `generate_block_method` (top-level `name := [block]`
     /// workspace bindings), which needs the IR itself so it can prepend a
     /// real `NlrCatch` stmt before the single verify+render pass.
     pub(in crate::core_erlang) fn lower_method_body_with_reply(

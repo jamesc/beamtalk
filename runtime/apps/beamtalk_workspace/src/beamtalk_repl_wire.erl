@@ -21,7 +21,8 @@ class tag is internal and is dropped.
 -doc """
 Project a runtime term to the wire shape: map keys and atoms become binaries,
 `nil` / `undefined` become `null`, booleans, numbers and binaries pass
-through, lists recurse. Anything else (a pid, a tuple) is shown as its `~p`
+through, a tagged String (`{beamtalk_string, Bin}`) is its text, lists
+recurse. Anything else (a pid, a tuple) is shown as its `~p`
 text so a reply never crashes the encoder.
 """.
 -spec project(term()) -> term().
@@ -38,6 +39,7 @@ project(undefined) ->
     null;
 project(Atom) when is_atom(Atom) -> atom_to_binary(Atom, utf8);
 project(Bin) when is_binary(Bin) -> Bin;
+project({beamtalk_string, Bin}) when is_binary(Bin) -> Bin;
 project(N) when is_number(N) -> N;
 project(Other) ->
     iolist_to_binary(io_lib:format("~p", [beamtalk_value_redaction:redact(Other)])).
@@ -45,4 +47,5 @@ project(Other) ->
 -spec key(term()) -> binary().
 key(K) when is_atom(K) -> atom_to_binary(K, utf8);
 key(K) when is_binary(K) -> K;
+key({beamtalk_string, Bin}) when is_binary(Bin) -> Bin;
 key(K) -> iolist_to_binary(io_lib:format("~p", [beamtalk_value_redaction:redact(K)])).

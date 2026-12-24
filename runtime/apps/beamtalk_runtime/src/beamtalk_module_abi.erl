@@ -111,7 +111,7 @@ check_class_info_abi(ClassName, ClassInfo) ->
     Module = maps:get(module, ClassInfo, undefined),
     case compiled_meta(Module, maps:get(meta, ClassInfo, undefined)) of
         none ->
-            ok;
+            accept_abi(ClassName);
         {invalid, Why} ->
             %% A crashing or non-map `__beamtalk_meta/0` is a different failure
             %% from "compiled before ADR 0153": report it as such.
@@ -119,7 +119,7 @@ check_class_info_abi(ClassName, ClassInfo) ->
         {ok, Meta} ->
             case maps:find(module_abi, Meta) of
                 {ok, ?BT_MODULE_ABI} ->
-                    ok;
+                    accept_abi(ClassName);
                 Found ->
                     refuse_abi(ClassName, Module, abi_mismatch_error(ClassName, Module, Found))
             end
@@ -129,12 +129,22 @@ check_class_info_abi(ClassName, ClassInfo) ->
 %% Internal
 %%====================================================================
 
+%% An accepted module ends what an earlier refusal of its class left parked: the hint of a
+%% later `class_not_found` reads it (`beamtalk_class_registry:pending_load_error/1`).
+-spec accept_abi(atom()) -> ok.
+accept_abi(ClassName) ->
+    beamtalk_class_registry:clear_pending_load_errors_by_names([ClassName]).
+
 -spec refuse_abi(atom(), atom() | undefined, #beamtalk_error{}) -> {error, #beamtalk_error{}}.
 refuse_abi(ClassName, Module, Error) ->
     ?LOG_ERROR(
-        "Refused ~p: ~ts",
+        "Refused ~p: ~ts. ~ts",
         %% BT-4170: the message field is a tagged `String` — render it.
-        [Module, beamtalk_error:render_text(Error#beamtalk_error.message)],
+        [
+            Module,
+            beamtalk_error:render_text(Error#beamtalk_error.message),
+            beamtalk_error:render_text(Error#beamtalk_error.hint)
+        ],
         #{class => ClassName, module => Module, domain => [beamtalk, runtime]}
     ),
     record_abi_refusal(Module, Error),
@@ -200,7 +210,9 @@ abi_mismatch_error(ClassName, Module, Found) ->
         Error2,
         <<
             "Recompile the package, and every package it depends on, with the beamtalk version of "
-            "this runtime. If the module was compiled by a newer beamtalk, update the runtime."
+            "this runtime: `beamtalk clean --all`, then `beamtalk build`. If the module was "
+            "compiled by a newer beamtalk, update the runtime. A running release cannot load it: "
+            "build a new release and restart the node."
         >>
     ).
 

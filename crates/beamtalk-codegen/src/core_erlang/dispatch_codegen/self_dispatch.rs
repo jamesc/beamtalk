@@ -14,8 +14,13 @@ use crate::core_erlang::CoreErlangGenerator;
 use crate::core_erlang::sentinel_tags;
 
 use beamtalk_cerl_doc::Document;
+use beamtalk_cerl_doc::docvec;
 use beamtalk_cerl_doc::form;
 use beamtalk_cerl_doc::leaf;
+
+/// The module's function for a failed cell-mode self-send. `$` keeps it apart
+/// from every function a selector compiles to.
+const SELF_SEND_FAILED: &str = "$self_send_failed";
 
 impl CoreErlangGenerator {
     /// ADR 0156: a `self` send from a cell-mode method, as
@@ -23,18 +28,15 @@ impl CoreErlangGenerator {
     /// ```text
     /// case call 'beamtalk_actor_send':'self_dispatch_cell'(Self, 'sel', [Args]) of
     ///   <{'ok', V}> when 'true' -> V
-    ///   <{'error', Type, Reason, Raw}> when 'true' ->
-    ///     let Built = primop 'build_stacktrace'(Raw) in
-    ///     let Class = call 'beamtalk_actor':'lookup_class'(call 'erlang':'self'()) in
-    ///     call 'beamtalk_exception_handler':'reraise'(Type, Reason, Built, ~{'selector' => 'sel', 'class' => Class}~)
-    ///   <Other> when 'true' -> call 'erlang':'error'({'case_clause', Other})
+    ///   <Failed> when 'true' -> apply '$self_send_failed'/2('sel', Failed)
     /// end
     /// ```
     ///
-    /// The raw trace of a caught exception is opaque to the runtime, which reads
-    /// it as empty; building it here, and re-raising at the send's own annotated
-    /// line, keeps the frame of the sending method (`Class>>selector
-    /// (file.bt:N)`) in the trace, as the threaded self-send does (BT-4850).
+    /// with the error path in one function of the module
+    /// ([`Self::take_self_send_failed_function`]). It is called at the send's own
+    /// annotated line, which keeps the frame of the sending method
+    /// (`Class>>selector (file.bt:N)`) in the trace, as the threaded self-send
+    /// does (BT-4850).
     pub(in crate::core_erlang) fn cell_self_send_doc(
         &mut self,
         receiver: Document<'static>,
@@ -51,46 +53,87 @@ impl CoreErlangGenerator {
 
     /// The `{ok, V}` / `{error, Type, Reason, Raw}` answer match shared by every
     /// cell-mode self-send: `call` answers one of those two shapes, and an error
-    /// is re-raised with the `'selector'`/`'class'` breadcrumb at the send's line.
+    /// is re-raised by the module's `'$self_send_failed'/2`.
     fn cell_self_send_case_doc(
         &mut self,
         call: Document<'static>,
         selector_atom: &str,
     ) -> Document<'static> {
+        self.uses_self_send_failed = true;
         let value_var = self.fresh_var("CellValue");
-        let type_var = self.fresh_var("CellType");
-        let reason_var = self.fresh_var("CellReason");
-        let raw_var = self.fresh_var("CellRaw");
-        let built_var = self.fresh_var("CellBuilt");
-        let class_var = self.fresh_var("CellClass");
-        let no_match_var = self.fresh_var("CellNoMatch");
-        let reraise = self.annotate_current_send_call(form::call(
+        let failed_var = self.fresh_var("CellFailed");
+        let failed = self.annotate_current_send_call(form::apply(
+            leaf::fname(SELF_SEND_FAILED, 2),
+            [leaf::atom(selector_atom), leaf::var(failed_var.clone())],
+        ));
+        let layout = form::Layout::Flat;
+        form::case_of(
+            call,
+            [
+                form::clause(
+                    [form::tuple([
+                        leaf::atom("ok"),
+                        leaf::var(value_var.clone()),
+                    ])],
+                    None,
+                    leaf::var(value_var),
+                    layout,
+                ),
+                form::clause([leaf::var(failed_var)], None, failed, layout),
+            ],
+            layout,
+        )
+    }
+
+    /// BT-7056: the error path of every cell-mode self-send of the module being
+    /// generated, once per module; empty when it has no such send.
+    ///
+    /// ```text
+    /// '$self_send_failed'/2 = fun (Selector, Answer) ->
+    ///   case Answer of
+    ///     <{'error', Type, Reason, Raw}> when 'true' ->
+    ///       let Built = primop 'build_stacktrace'(Raw) in
+    ///       let Class = call 'beamtalk_actor':'lookup_class'(call 'erlang':'self'()) in
+    ///       call 'beamtalk_exception_handler':'reraise'(Type, Reason, Built, ~{'selector' => Selector, 'class' => Class}~)
+    ///     <Other> when 'true' -> call 'erlang':'error'({'case_clause', Other})
+    ///   end
+    /// ```
+    ///
+    /// It is generated, not a function of the runtime, because the raw trace of a
+    /// caught exception is opaque to Erlang code: only the primop turns it into
+    /// frames. The re-raise is a tail call, so the function leaves no frame of
+    /// its own in a trace.
+    pub(in crate::core_erlang) fn take_self_send_failed_function(&mut self) -> Document<'static> {
+        if !std::mem::take(&mut self.uses_self_send_failed) {
+            return Document::Nil;
+        }
+        let layout = form::Layout::Flat;
+        let reraise = form::call(
             "beamtalk_exception_handler",
             "reraise",
             [
-                leaf::var(type_var.clone()),
-                leaf::var(reason_var.clone()),
-                leaf::var(built_var.clone()),
+                leaf::var("Type"),
+                leaf::var("Reason"),
+                leaf::var("Built"),
                 form::map_literal([
-                    (leaf::atom("selector"), leaf::atom(selector_atom)),
-                    (leaf::atom("class"), leaf::var(class_var.clone())),
+                    (leaf::atom("selector"), leaf::var("Selector")),
+                    (leaf::atom("class"), leaf::var("Class")),
                 ]),
             ],
-        ));
-        let layout = form::Layout::Flat;
+        );
         let raise_clause = form::clause(
             [form::tuple([
                 leaf::atom("error"),
-                leaf::var(type_var),
-                leaf::var(reason_var),
-                leaf::var(raw_var.clone()),
+                leaf::var("Type"),
+                leaf::var("Reason"),
+                leaf::var("Raw"),
             ])],
             None,
             form::let_in(
-                leaf::var(built_var),
-                form::primop("build_stacktrace", [leaf::var(raw_var)]),
+                leaf::var("Built"),
+                form::primop("build_stacktrace", [leaf::var("Raw")]),
                 form::let_in(
-                    leaf::var(class_var),
+                    leaf::var("Class"),
                     form::call(
                         "beamtalk_actor",
                         "lookup_class",
@@ -103,24 +146,20 @@ impl CoreErlangGenerator {
             ),
             layout,
         );
-        let ok_clause = form::clause(
-            [form::tuple([
-                leaf::atom("ok"),
-                leaf::var(value_var.clone()),
-            ])],
-            None,
-            leaf::var(value_var),
-            layout,
-        );
-        form::case_of(
-            call,
-            [
-                ok_clause,
-                raise_clause,
-                Self::case_clause_fallback_clause(no_match_var),
-            ],
-            layout,
-        )
+        docvec![
+            "\n",
+            leaf::fname(SELF_SEND_FAILED, 2),
+            " = fun (Selector, Answer) ->\n    ",
+            form::case_of(
+                leaf::var("Answer"),
+                [
+                    raise_clause,
+                    Self::case_clause_fallback_clause("Other".to_string()),
+                ],
+                layout,
+            ),
+            "\n",
+        ]
     }
 
     /// BT-5994: a `self` send from a cell-mode method body of a **sealed** actor,

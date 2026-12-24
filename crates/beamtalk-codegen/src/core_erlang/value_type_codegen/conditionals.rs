@@ -74,8 +74,10 @@ impl CoreErlangGenerator {
         // (`field_writing_arm_conditionals_in_non_root_frames_are_rejected_not_internal_errors`
         // pins the outcome per shape). Lowering it in another frame would need that frame's
         // `RebindFrame` registered (`rebind_frame_of`), which a class-method loop body does not.
+        // The classifier found a write in an arm, so a shape the lowering declines is an
+        // error: answering no code would drop the whole statement (BT-7062).
         let Some(lowered) = self.lower_vt_conditional(expr, FrameId::ROOT, false)? else {
-            return Ok(Document::Nil);
+            return Err(CodeGenError::write_not_threaded(expr));
         };
         // A method-root prelude like the producer's: verified (`ConstructFamilyDropped`
         // included) before it is flattened to text.
@@ -326,7 +328,7 @@ impl CoreErlangGenerator {
         }
         // BT-4244: a non-Boolean receiver sends the message (the shared
         // fallback), answering the locals and `Self` unchanged.
-        let provable = self.condition_is_provably_boolean(receiver);
+        let provable = self.case_condition_is_boolean(receiver);
         let fallback_pieces = if provable {
             None
         } else {
@@ -389,8 +391,7 @@ impl CoreErlangGenerator {
             frame,
             span,
         )?);
-        let value =
-            capture_value.then(|| ValueRef::Doc(docvec![CarrierRef::new(result_var).value()]));
+        let value = capture_value.then_some(ValueRef::CarrierValue(result_var));
         Ok(Some(VtConditionalLowered { prelude, value }))
     }
 
@@ -906,22 +907,13 @@ impl CoreErlangGenerator {
                 preamble.push(prelude_doc);
                 arm_value = Some(self.threaded_value_doc(&tv.value));
             } else {
-                let tmp = self.fresh_temp_var("seq");
                 // ADR 0118 phase 5b: mirror the assignment arm
                 // above — a bare-statement class-method self-send also
                 // threads as a real prelude.
                 let frame = self.current_frame();
                 let tv = self.threaded_expression(body_expr, frame)?;
-                let prelude_doc = self.threaded_prelude_doc(&tv.prelude);
-                let value_doc = self.threaded_value_doc(&tv.value);
-                preamble.push(docvec![
-                    prelude_doc,
-                    "let ",
-                    leaf::var(tmp),
-                    " = ",
-                    value_doc,
-                    " in ",
-                ]);
+                preamble.push(self.threaded_prelude_doc(&tv.prelude));
+                preamble.push(self.discarded_value_doc(&tv.value));
             }
         }
 

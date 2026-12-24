@@ -120,17 +120,11 @@ held_test_() ->
         {Title, fun() -> with_names(Test) end}
      || {Title, Test} <- [
             {"a reload keeps it equal and answers the new method", fun held_across_reload/2},
-            {"a crash and restart keep it equal, and a send recovers the class",
-                fun held_across_crash/2},
             {"after a rename every send raises class_not_found and names the new class",
                 fun held_across_rename/2},
             {"it follows no chain of renames", fun held_across_two_renames/2},
             {"after a rename it stands for the next class of its name", fun old_name_reused/2},
             {"after a removal every send raises class_not_found", fun held_across_removal/2},
-            {"a send to a crashed class waits for the removal, then raises class_not_found",
-                fun crashed_and_removed/2},
-            {"a send to a crashed class waits for the removal, and reaches a class it left there",
-                fun crashed_and_removal_given_up/2},
             {"a class given as an argument raises class_not_found after a rename",
                 fun gone_as_an_argument/2},
             {"after a rename and a removal it raises class_not_found",
@@ -144,27 +138,6 @@ held_across_reload(Old, _New) ->
     assert_answers(1, Old, Old),
     {ok, _} = beamtalk_object_class:update_class(Old, info(2)),
     assert_answers(2, Old, Old).
-
-held_across_crash(Old, _New) ->
-    Mod = beamtalk_test_unique:atom("bt6712_restartable"),
-    ok = beamtalk_test_module:load(Mod, restartable_source(Mod)),
-    {ok, Pid} = beamtalk_class_registrar:register(Old, #{
-        module => Mod, superclass => 'Object', class_methods => #{}
-    }),
-    try
-        beamtalk_test_proc:kill_and_wait(Pid),
-        [
-            ?assertEqual(restartable, beamtalk_message_dispatch:send(Held, who, []))
-         || Held <- [beamtalk_class_object:new(Old), beamtalk_class_object:new_meta(Old)]
-        ],
-        ?assertNotEqual(Pid, beamtalk_class_registry:whereis_class(Old)),
-        ?assertEqual(
-            beamtalk_class_object:new(Old), beamtalk_class_registry:resolve_class_object(Old)
-        )
-    after
-        ok = remove(Old),
-        ok = beamtalk_test_module:unload(Mod)
-    end.
 
 held_across_rename(Old, New) ->
     ok = define(Old, 1),
@@ -221,85 +194,6 @@ held_across_removal(Old, _New) ->
     ok = remove(Old),
     assert_not_found(Old).
 
-%% Found by the registry model. A send that meets a crashed class restarts it, and a removal
-%% refuses the restart. The class is not gone until the removal returns (BT-6499), so the send
-%% answers after it, by either route: `class_not_found` when the removal took the class ...
-crashed_and_removed(Old, _New) ->
-    sent_during_removal(
-        Old,
-        fun(Mod) ->
-            ok = beamtalk_object_class_teardown:remove_dead_class_registration(Old, Mod, silent),
-            ok = beamtalk_class_removal:row_dropped(Old)
-        end,
-        fun(Answer) -> ?assertBtError(class_not_found, Old, who, Answer()) end
-    ).
-
-%% ... and the class's own answer when the removal was given up and left it there (BT-6713).
-crashed_and_removal_given_up(Old, _New) ->
-    sent_during_removal(
-        Old,
-        fun(_Mod) -> ok end,
-        fun(Answer) -> ?assertEqual(restartable, Answer()) end
-    ).
-
-%% `Finish` is what the removal does before it returns, `Check` gets each send's answer as a fun
-%% that answers or raises what the send did.
-sent_during_removal(Old, Finish, Check) ->
-    Mod = beamtalk_test_unique:atom("bt6712_removed"),
-    ok = beamtalk_test_module:load(Mod, restartable_source(Mod)),
-    {ok, Pid} = beamtalk_class_registrar:register(Old, #{
-        module => Mod, superclass => 'Object', class_methods => #{}
-    }),
-    ok = beamtalk_class_monitor:unwatch(Old),
-    ok = beamtalk_class_removal:mark(Old),
-    Parent = self(),
-    Held = beamtalk_class_object:new(Old),
-    try
-        beamtalk_test_proc:kill_and_wait(Pid),
-        Senders = [
-            spawn_link(fun() -> Parent ! {self(), answer_of(Send)} end)
-         || Send <- [
-                fun() -> beamtalk_message_dispatch:send(Held, who, []) end,
-                fun() ->
-                    beamtalk_class_dispatch_recovery:handle_class_crash_recovery(
-                        Pid, who, fun(_NewPid) ->
-                            beamtalk_message_dispatch:send(Held, who, [])
-                        end
-                    )
-                end
-            ]
-        ],
-        [
-            ok = beamtalk_test_wait:until(fun() ->
-                process_info(Sender, status) =:= {status, waiting} orelse
-                    not is_process_alive(Sender)
-            end)
-         || Sender <- Senders
-        ],
-        ?assertEqual([true, true], [is_process_alive(Sender) || Sender <- Senders]),
-        Finish(Mod),
-        ok = beamtalk_class_removal:unmark(Old),
-        [
-            receive
-                {Sender, Answer} -> Check(Answer)
-            after 4000 -> error(no_answer)
-            end
-         || Sender <- Senders
-        ]
-    after
-        ok = beamtalk_class_removal:unmark(Old),
-        _ = beamtalk_class_registry:restart_class(Old),
-        ok = remove(Old),
-        ok = beamtalk_test_module:unload(Mod)
-    end.
-
-answer_of(Send) ->
-    try Send() of
-        Answer -> fun() -> Answer end
-    catch
-        error:Reason -> fun() -> error(Reason) end
-    end.
-
 %% A class object handed to a method that works on the class it names (BT-6713).
 gone_as_an_argument(Old, New) ->
     ok = define(Old, 1),
@@ -313,7 +207,7 @@ gone_as_an_argument(Old, New) ->
         fun() -> beamtalk_behaviour_intrinsics:objectIsKindOf(1, Held) end,
         %% The charlist retry hands a class object to Erlang as its process.
         fun() -> beamtalk_erlang_proxy:direct_call(erlang, list_to_atom, [Held], stock) end,
-        fun() -> beamtalk_refactor_support:argument_class_pid(Held) end
+        fun() -> beamtalk_refactor_support:argument_class(Held) end
     ],
     ok = rename(Old, New),
     [
@@ -410,20 +304,7 @@ rename(Old, New) ->
     ok.
 
 remove(Name) ->
-    case beamtalk_class_registry:whereis_class(Name) of
-        undefined -> ok;
-        Pid -> beamtalk_test_proc:stop(Pid)
-    end.
-
-restartable_source(Mod) ->
-    "-module(" ++ atom_to_list(Mod) ++
-        ").\n"
-        "-export(['__beamtalk_meta'/0, class_who/1]).\n"
-        "'__beamtalk_meta'() ->\n"
-        "    #{module_abi => " ++ integer_to_list(beamtalk_module_abi:abi()) ++
-        ",\n"
-        "      class_method_info => #{who => #{arity => 0, return_type => none}}}.\n"
-        "class_who(_ClassSelf) -> restartable.\n".
+    beamtalk_test_class:stop(Name).
 
 %%====================================================================
 %% Wire: current terms

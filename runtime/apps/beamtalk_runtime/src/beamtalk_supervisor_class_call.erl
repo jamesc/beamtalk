@@ -6,8 +6,7 @@
 %%% **DDD Context:** Runtime Context
 
 -moduledoc """
-Calling a class method in the supervisor's init or a child start without a
-round trip to the class process, and the structured error for an actor child
+Calling a class method in the supervisor's init or a child start, and the structured error for an actor child
 that failed to start.
 
 Split out of `beamtalk_supervisor` (BT-5047); the entry points generated code and
@@ -44,8 +43,7 @@ make_init_class_self(ClassName, _Module) ->
     beamtalk_class_object:new(ClassName).
 
 -doc """
-Call a class method directly by invoking the module function, bypassing the
-class gen_server, with extra user-facing arguments. Tries the subclass module
+Call a class method directly by invoking the module function, with extra user-facing arguments. Tries the subclass module
 first, then walks the class hierarchy via ETS until the method is found in an
 ancestor's module.
 The compiled convention is `class_<sel>(ClassSelf, Args...)` returning the bare
@@ -77,12 +75,6 @@ call_inherited_class_method_direct(ClassName, FunName, ClassSelf, ExtraArgs, Dep
         not_found ->
             error({supervisor_init_method_not_found, FunName});
         {ok, SuperclassName} ->
-            %% Look up the ancestor module via ETS instead of gen_server:call.
-            %% If the ancestor is itself a Supervisor subclass currently being initialised,
-            %% its class gen_server is blocked inside startLink/1 waiting for OTP
-            %% supervisor:start_link to return.  A gen_server:call to it would deadlock.
-            %% beamtalk_class_metadata stores module names written during class init
-            %% and is safe to read from any process without coordination.
             case beamtalk_class_metadata:lookup_module(SuperclassName) of
                 not_found ->
                     %% Class not yet registered or module not yet recorded — skip upward.
@@ -104,9 +96,13 @@ call_inherited_class_method_direct(ClassName, FunName, ClassSelf, ExtraArgs, Dep
 %% BT-4033: the reason a supervised actor child's start failed.
 %%
 %% A top-level `#beamtalk_error{}` is the start's own error (`spawnAs/3`'s
-%% `#name_registered`, `#reserved_name`, `#type_error`) and is kept as it is.
-%% A failed `initialize` becomes `{initialize_failed, Error}`, with the
-%% `#beamtalk_error{}` lifted out of its stop reason, so the parent's
+%% `#name_registered`, `#reserved_name`, `#type_error`) and is kept as it is,
+%% unless the actor made it: its refusal of the arguments
+%% (`beamtalk_error:as_config_rejection/1`), or the error it stopped with, which
+%% a named start answers as `{start_failed, Error}` (BT-6936).
+%% These and a failed `initialize` become `{initialize_failed, Error}`, with the
+%% `#beamtalk_error{}` lifted out of its stop reason, or the exception object
+%% that holds it and the frames of the raise (BT-7058), so the parent's
 %% `#supervisor_start_failed` / `#child_start_failed` hint carries the
 %% child's own error (`start_failed_error/4` unwraps it) and the error's kind
 %% is never mistaken for the start's own (an `initialize` that itself hits a
@@ -114,8 +110,13 @@ call_inherited_class_method_direct(ClassName, FunName, ClassSelf, ExtraArgs, Dep
 %% reason with no structured error (a hand-written gen_server's own) is kept.
 -spec actor_child_start_error(module(), term()) -> term().
 
+actor_child_start_error(_ChildModule, {start_failed, #beamtalk_error{} = Error}) ->
+    {initialize_failed, Error};
 actor_child_start_error(_ChildModule, #beamtalk_error{} = Error) ->
-    Error;
+    case beamtalk_error:is_config_rejection(Error) of
+        true -> {initialize_failed, Error};
+        false -> Error
+    end;
 actor_child_start_error(ChildModule, timeout) ->
     {initialize_failed,
         beamtalk_error:new_fmt(
@@ -126,11 +127,15 @@ actor_child_start_error(ChildModule, timeout) ->
             [beamtalk_actor_start:initialize_timeout()]
         )};
 actor_child_start_error(_ChildModule, Reason) ->
-    %% The stop reason of a raising `initialize` nests the error in an
-    %% exception object and `{Error, Stacktrace}` / `{error, _}` tuples.
-    case beamtalk_error:extract_beamtalk_error(Reason, 3) of
-        #beamtalk_error{} = Error -> {initialize_failed, Error};
-        undefined -> Reason
+    case beamtalk_exception_handler:start_cause(Reason) of
+        #{?BT_CLASS_TAG_KEY := _, error := #beamtalk_error{}} = Exception ->
+            {initialize_failed, Exception};
+        _ ->
+            %% A stop reason that nests the error in a term of its own.
+            case beamtalk_error:extract_beamtalk_error(Reason, 3) of
+                #beamtalk_error{} = Error -> {initialize_failed, Error};
+                undefined -> Reason
+            end
     end.
 
 %% The Beamtalk class name of an actor module, for error attribution; the

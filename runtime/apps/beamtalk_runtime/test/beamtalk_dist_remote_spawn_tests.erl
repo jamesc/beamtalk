@@ -250,8 +250,10 @@ native_failing_init_answers_an_error(PeerNode) ->
         end
      || Name <- [undefined, beamtalk_test_unique:atom("bt6753_failing")],
         {Failure, Kind} <- [
-            %% The backing `init/1`'s own structured error comes through.
-            {stop, type_error},
+            %% Only what the backing marks as a rejection of the caller's options comes
+            %% through as itself (BT-6933, BT-6936).
+            {rejectOptions, argument_error},
+            {stop, instantiation_error},
             {crash, instantiation_error},
             {ignore, instantiation_error}
         ]

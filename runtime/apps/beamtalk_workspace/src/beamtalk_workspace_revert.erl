@@ -57,6 +57,8 @@ plain map shaped the same way) carrying at least `className` (Symbol) and
     entry's audit history is preserved);
   - an *add* (`'new-class'`, or a brand-new method) — removes what was added and
     retires its pending entries, so a later flush does not write it;
+  - trial edits (`tryCompile:source:`) over a saved change that is still pending —
+    brings back what was saved, which stays pending, and retires the trials (BT-6979);
   - a `'remove-class'` removal — recompiles and reinstalls the whole class
     from `prev_source_ref`, reusing the `newClass:at:` install path (ADR 0113);
   - a `'rename-class'`/`'rename-method'` — restores every rewritten site
@@ -327,6 +329,15 @@ revert_in_edit(ClassNameBin, SelectorAtom, TargetSide, AuthorKind) ->
             ok = refuse_when_name_was_taken(Entry),
             ok = refuse_edit_with_later_rename(Entry),
             install_revert_patch(ClassNameBin, SelectorAtom, PrevBody, Side, AuthorKind);
+        {revert_trials, [Newest | _] = Trials} ->
+            %% Trials are thrown away. The saved change under them is live again and
+            %% stays pending; nothing new is recorded (BT-6979).
+            ok = refuse_when_name_was_taken(Newest),
+            ok = refuse_edit_with_later_rename(Newest),
+            case beamtalk_workspace_revert_set:undo_edits(ClassNameBin, Trials) of
+                ok -> class_object_for(ClassNameBin);
+                {error, Error} -> beamtalk_error:raise(Error)
+            end;
         {remove, Entry} ->
             %% An *add* revert: the pre-patch state was "absent", so undo the add
             %% by removing the method or the new class. The kind tells us which.
@@ -1128,20 +1139,11 @@ retire_reverted_entries(ClassNameBin, Seqs, Failure) ->
         {error, Error} -> beamtalk_error:raise(Error)
     end.
 
-%% A ChangeLog write failure here must never surface as a raw crash (or, worse,
-%% leave the entries silently pending although their effect has been undone).
-%% Mirrors `beamtalk_workspace_flush:complete_flush/6`'s handling of
-%% `mark_flushed/1`: catch a `gen_server` exit (unreachable/timeout) as well as an
-%% explicit `{error, _}`, and answer a structured error either way.
+%% A failed ChangeLog write must not leave the entries silently pending although their
+%% effect has been undone.
 -spec retire_entries(binary(), [non_neg_integer()], binary()) -> ok | {error, #beamtalk_error{}}.
 retire_entries(ClassNameBin, Seqs, Failure) ->
-    Result =
-        try
-            beamtalk_workspace_changelog:retire_entries(Seqs)
-        catch
-            exit:ExitReason -> {error, {changelog_unreachable, ExitReason}}
-        end,
-    case Result of
+    case beamtalk_workspace_changelog:retire_entries(Seqs) of
         ok ->
             ok;
         {error, Reason} ->
@@ -1195,6 +1197,7 @@ revert_rename_entry(ClassNameBin, Entry) ->
     ok = refuse_rename_with_later_edits(
         Entry, beamtalk_workspace_changelog:without_undone(MadeAfter) ++ LaterRenames
     ),
+    ok = refuse_uses_of_undone_name(Entry),
     Retire = fun(RevertedClassBin) ->
         retire_reverted_rename_entry(RevertedClassBin, Entry, MadeAfter)
     end,
@@ -1204,6 +1207,108 @@ revert_rename_entry(ClassNameBin, Entry) ->
         {error, Reason} ->
             beamtalk_error:raise(ensure_revert_error(Reason, ClassNameBin, undefined))
     end.
+
+%% The undo of a class rename takes the present name away, as a rename does with the old
+%% one, so the same uses are in its way (BT-7028).
+-spec refuse_uses_of_undone_name(beamtalk_workspace_changelog:entry()) -> ok.
+refuse_uses_of_undone_name(Entry) ->
+    Class = beamtalk_workspace_changelog:entry_class(Entry),
+    case
+        beamtalk_workspace_changelog:entry_kind(Entry) =:= 'rename-class' andalso
+            beamtalk_workspace_changelog:entry_old_class(Entry) =/= Class
+    of
+        true ->
+            ok = beamtalk_class_refactor:refuse_uses_outside_classes('revert:', Class),
+            refuse_uses_since_rename(Entry, Class);
+        false ->
+            ok
+    end.
+
+%% The undo changes back what the rename changed. A class that was loaded or edited since,
+%% and uses the present name, is not part of that: its use would name no class.
+-spec refuse_uses_since_rename(beamtalk_workspace_changelog:entry(), binary()) -> ok.
+refuse_uses_since_rename(Rename, Class) ->
+    Old = beamtalk_workspace_changelog:entry_old_class(Rename),
+    [_Definition | Sites] = beamtalk_workspace_changelog:entry_sites(Rename),
+    %% The sites have the names from before the rename, and a use the present ones.
+    Renames = [Rename | renames_since(Rename)],
+    Changed = [
+        lists:foldl(fun renamed_use/2, {Owner, Selector, Side}, Renames)
+     || #{method := #{class := Owner, selector := Selector, side := Side}} <- Sites
+    ],
+    %% An older build did not record the methods: then it can't be told which use is new.
+    Known = length(Changed) =:= length(Sites),
+    case
+        Known andalso lists:usort(beamtalk_class_refactor:class_uses('revert:', Class) -- Changed)
+    of
+        false ->
+            ok;
+        [] ->
+            ok;
+        Since ->
+            beamtalk_error:raise(
+                beamtalk_error:with_hint(
+                    revert_state_error(
+                        iolist_to_binary([
+                            <<"Cannot undo the rename: ">>,
+                            Class,
+                            <<" is used since by ">>,
+                            lists:join(<<", ">>, [use_text(Use) || Use <- Since]),
+                            <<". Nothing was changed.">>
+                        ])
+                    ),
+                    iolist_to_binary([
+                        <<"Rename it back instead, which changes them too: `">>,
+                        Class,
+                        <<" renameTo: #">>,
+                        Old,
+                        <<"`. Or take the class out of them first.">>
+                    ])
+                )
+            )
+    end.
+
+-type use() :: {binary(), binary() | undefined, instance | class | undefined}.
+
+%% The renames made after `Rename` that were not undone, saved ones included, oldest first.
+-spec renames_since(beamtalk_workspace_changelog:entry()) ->
+    [beamtalk_workspace_changelog:entry()].
+renames_since(Rename) ->
+    Seq = beamtalk_workspace_changelog:entry_seq(Rename),
+    [
+        E
+     || E <- beamtalk_workspace_changelog:entries(),
+        beamtalk_workspace_changelog:entry_seq(E) > Seq,
+        beamtalk_workspace_kinds:rename(beamtalk_workspace_changelog:entry_kind(E)) =/= none,
+        not beamtalk_workspace_changelog:entry_cancelled(E)
+    ].
+
+%% What the method or declaration is called after `Rename`.
+-spec renamed_use(beamtalk_workspace_changelog:entry(), use()) -> use().
+renamed_use(Rename, {Owner, Selector, Side} = Use) ->
+    Class = beamtalk_workspace_changelog:entry_class(Rename),
+    case beamtalk_workspace_changelog:entry_kind(Rename) of
+        'rename-class' ->
+            case beamtalk_workspace_changelog:entry_old_class(Rename) of
+                Owner -> {Class, Selector, Side};
+                _Other -> Use
+            end;
+        'rename-method' ->
+            Renamed = {
+                Class,
+                beamtalk_workspace_changelog:entry_old_selector(Rename),
+                beamtalk_workspace_changelog:entry_side(Rename)
+            },
+            case Renamed of
+                Use -> {Owner, beamtalk_workspace_changelog:entry_selector(Rename), Side};
+                _Other -> Use
+            end
+    end.
+
+-spec use_text(use()) -> iodata().
+use_text({Owner, undefined, _}) -> [<<"the declaration of ">>, Owner];
+use_text({Owner, Selector, instance}) -> [Owner, <<">>">>, Selector];
+use_text({Owner, Selector, class}) -> [Owner, <<" class>>">>, Selector].
 
 %% BT-6910: a flush wrote the rename in some of its files and failed on another. An undo
 %% changes no file, so the written ones would keep the new name with nothing pending.
@@ -1378,10 +1483,10 @@ class_object_for(ClassNameBin) ->
         undefined ->
             nil;
         Atom ->
-            case beamtalk_runtime_api:ensure_class(Atom) of
-                undefined ->
+            case beamtalk_runtime_api:class_exists(Atom) of
+                false ->
                     nil;
-                _ClassPid ->
+                true ->
                     beamtalk_class_object:new(Atom)
             end
     end.

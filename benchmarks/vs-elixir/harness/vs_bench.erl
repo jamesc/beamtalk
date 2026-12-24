@@ -119,6 +119,10 @@ rows() ->
         ]},
         {"5b", dispatch, "self-send to inherited: s viaSelf / local call", 200000,
             'inheritedViaSelf:s:', sub, [{delegate_via_self, sub}]},
+        {"5d", dispatch, "super send: s base, the override calls super / defoverridable super", 200000,
+            'superInstance:s:', super_sub, [{super_override, super_sub}]},
+        {"5e", dispatch, "class-side super send: a class method calls super / defoverridable super",
+            50000, 'superClassSide:', none, [{super_module, none}]},
         {"5c", machinery, "runtime-resolved method: s hasField: #v / Map.has_key?", 20000,
             'hasField:s:', sub, [{has_key, sub}]},
         {"6a", alloc, "block value: x / fun.(x)", 200000, 'blockValue:blk:', adder, [
@@ -142,6 +146,10 @@ rows() ->
             'selectWriting:list:', list100, [{enum_filter_counting, list100}]},
         {"6h", alloc, "Dictionary collect: writing an outer local, 100 entries / Enum.reduce", 5000,
             'dictCollectWriting:d:', dict100, [{map_collect_counting, dict100}]},
+        {"6i", alloc, "do: summing a Set of 100 / Enum.reduce over a MapSet", 5000, 'setSum:set:', set100,
+            [{enum_reduce_sum, set100}]},
+        {"6j", alloc, "do: summing a Bag of 100 (50 distinct) / Enum.reduce over the counts", 5000,
+            'bagSum:bag:', bag100, [{counts_reduce_sum, bag100}]},
         {"7a", machinery, "actor sync read: c count / GenServer.call", 20000, 'actorCall:c:',
             bt_counter, [{gen_call, ex_counter}]},
         {"7b", machinery, "actor state update: c increment / GenServer.call", 20000,
@@ -185,6 +193,9 @@ rows() ->
         ]},
         {"11r", alloc, "[i <= 100] whileTrue: summing / recursive sum", 5000, 'sumWhile:', none, [
             {sum_recursive, none}, {sum_reduce_range, none}
+        ]},
+        {"11s", alloc, "(1 to: 100) do:, no assignment / Enum.each", 5000, 'intervalDoNoAssign:', none, [
+            {each_range, none}
         ]},
         {"11b", dispatch, "a + 1, a :: Integer / a + 1", 200000, 'add:a:', int, [{add, int}]},
         {"11c", dispatch, "a + 1, a untyped / a + 1", 200000, 'addUntyped:a:', int, [{add, int}]},
@@ -289,8 +300,11 @@ fixtures() ->
         square => {Bt(square), ?EX:square()},
         mod_square => {Bt(square), {'Elixir.VeBench.Square', ?EX:square()}},
         sub => {Bt(sub), ?EX:sub()},
+        super_sub => {Bt(superSub), ?EX:super_sub()},
         adder => {Bt(adder), ?EX:adder()},
         list100 => {Bt(list100), ?EX:list100()},
+        set100 => {Bt(set100), ?EX:set100()},
+        bag100 => {Bt(bag100), ?EX:bag100()},
         dict => {Bt(dict), ?EX:dict()},
         dict100 => {Bt(dict100), ?EX:dict100()},
         string => {Bt(string), ?EX:string()},
@@ -641,7 +655,7 @@ compiles_to("1a") -> "tag-guarded direct VbPoint:dispatch/3 (BT-4069); mismatch 
 compiles_to("1b") -> "send(P, x, []) -> classify, tagged-map class lookup (ETS + cache), Mod:dispatch/3 (open receiver stays dynamic)";
 compiles_to("1c") -> "send(P, sum, []), same path as 1a";
 compiles_to("2a") -> "send(P, 'withX:', [3]), same path as 1a + maps:put";
-compiles_to("2b") -> "whereis_class + class_send: gen_server:call into the VbPoint class process";
+compiles_to("2b") -> "class_send by name: the constructor runs in the caller";
 compiles_to("2c") ->
     "class_send('new:') -> direct constructor: VbPoint:new/1 in the caller -> check_init_args/5, declared fields from one {declared_fields, C} derived-cache hit (BT-4281)";
 compiles_to("2d") ->
@@ -668,6 +682,8 @@ compiles_to("4c") -> "send(S, area, []), same path as 4a (open class stays dynam
 compiles_to("5a") -> "send(S, base, []): VbSub:dispatch/3 misses, extensions lookup, VbBase:dispatch/3";
 compiles_to("5b") -> "send(S, viaSelf, []), then `self base` is a second full send";
 compiles_to("5c") -> "send(S, 'hasField:', [v]) -> beamtalk_reflection:has_field/2";
+compiles_to("5d") -> "guarded direct call, then `super base` is beamtalk_dispatch:super_value/4 (hierarchy walk, owner memoised)";
+compiles_to("5e") -> "guarded direct call, then `super double:` is beamtalk_class_dispatch:class_super_dispatch/4 (walks the metaclass chain at run time)";
 compiles_to("6a") -> "is_function(Blk, 1) guard, then apply Blk(41)";
 compiles_to("6b") -> "lists:foldl over a fun whose accumulator is the bare `sum` (BT-4116); + with coercion try";
 compiles_to("6c") -> "is_list guard, lists:foreach(fun)";
@@ -676,6 +692,8 @@ compiles_to("6e") -> "is_list guard, lists:foldl(fun); + with coercion try";
 compiles_to("6f") -> "is_list guard, lists:foldl(fun) carrying {AccList, Count}; the fold result is reversed";
 compiles_to("6g") -> "as 6f, the item or nothing added per call";
 compiles_to("6h") -> "is_list guard, keyed_foldl/5: maps:to_list pairs, the same fold fun, one {K, Item} recorded per call; maps:from_list";
+compiles_to("6i") -> "lists:foldl as 6b over beamtalk_collection:to_list/1, the stored elements as they are (BT-6656; until then posted one by one through the mailbox by `Set>>do:`)";
+compiles_to("6j") -> "as 6i, the list built from the counts";
 compiles_to("7a") -> "send(C, count, []) -> beamtalk_actor:sync_send, gen_server:call + telemetry/trace/ctx hooks both sides";
 compiles_to("7b") -> "as 7a";
 compiles_to("7c") -> "beamtalk_message_dispatch:cast -> gen_server:cast + the same hooks";
@@ -683,9 +701,9 @@ compiles_to("7d") -> "as 7a; in the actor `self hasField:` misses the module and
 compiles_to("7e") -> "as 7a; the subclass's dispatch/4 default arm takes the memoised inherited_target/2 verdict to the owner (BT-4280)";
 compiles_to("7f") -> "as 7a; the self-send is a static call inside the class module";
 compiles_to("7g") -> "as 7a; each `p x` is a tag + __is_slot/1-guarded maps:get with no cell bracket, the `+` a guarded BIF with none either (BT-4279)";
-compiles_to("8a") -> "`Error` class ref built per entry (whereis_class + module_name gen_server:call), class_vars snapshot, try";
+compiles_to("8a") -> "the filter asks class_exists for `Error`, then try";
 compiles_to("8b") -> "as 8a + `Error signal:` raised in the caller behind its caller-safe raise key (one persistent_term read, BT-4270), wrapped and class-matched; frames built only on read";
-compiles_to("9a") -> "class_send(Result, 'ok:') gen_server:call; `value` as a block-or-send case";
+compiles_to("9a") -> "class_send(Result, 'ok:') in the caller; `value` as a block-or-send case";
 compiles_to("9b") -> "tag-guarded direct Result:dispatch/3 (BT-4069); mismatch falls back to send/3";
 compiles_to("10a") -> "send(D, 'at:put:', ...) -> Dictionary:dispatch/3 -> maps:put";
 compiles_to("10b") -> "send(D, 'at:', ...) -> Dictionary:dispatch/3 -> maps:get";
@@ -695,6 +713,7 @@ compiles_to("10e") -> "is_list guard, iolist_to_binary([binary_to_list(S), binar
 compiles_to("11a") -> "letrec loop; + with is_number guard and coercion try";
 compiles_to("11q") -> "as 11a, no Interval: letrec loop over the integer bounds behind one persistent_term read (Interval>>do: / Integer>>to: not replaced); a refused bound or a replaced method runs a second loop over the list of the Interval sent for (BT-6689; until then Interval, to_list, foldl closure)";
 compiles_to("11r") -> "letrec loop, sum and i threaded as loop arguments";
+compiles_to("11s") -> "`Interval>>do:` -> Number>>runToBy:step:do:, a letrec loop with guarded BIFs and an is_function-guarded apply per element (BT-6656; until then a dispatched recursion per element)";
 compiles_to("11b") -> "erlang:'+'(A, 1)";
 compiles_to("11c") -> "is_number guard, erlang:'+'";
 compiles_to("11d") -> "send(Bool, 'ifTrue:ifFalse:', [fun, fun]) -> True:dispatch/3";

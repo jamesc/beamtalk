@@ -108,8 +108,8 @@ alongside the release and carry the same verbs (ADR 0027 tier 1):
 
 | Verb | Behaviour |
 |---|---|
-| `foreground` (default) | Boots in the foreground. Stdout is the container's stdout — `Console` output (ADR 0099) lands there, which is what 12-factor logging wants. |
-| `stop` | Graceful `init:stop()` in the running node, via distribution. |
+| `foreground` (default) | Boots in the foreground. Stdout is the container's stdout — `Console` output (ADR 0099) lands there, which is what 12-factor logging wants. Stdin is empty, whatever the launcher was given: `Console readLine` answers `nil`. |
+| `stop` | Graceful `init:stop()` in the running node, via distribution. Returns once the node's process has exited (see [Stopping a release](#stopping-a-release)). |
 | `ping` | Liveness check, via distribution. |
 | `remote_console` | Attach an *Erlang* shell to the running node, from the same host (ADR 0091), or over TLS with [`RELEASE_DISTRIBUTION=tls`](#clustering-across-hosts). A Beamtalk `eval` inside it needs `include-compiler`. |
 | `eval "Class selector [args]"` | Start a **separate** throwaway VM — the runtime closure only, no distribution, not the project's own application — dispatch one entry, halt with its exit code. |
@@ -155,6 +155,41 @@ stops its `erl` before it exits: it sends TERM again while `erl` is still up,
 and KILL after about 5 s. A supervisor that stops a client verb should allow
 it that long before it sends KILL itself, or the private cookie directory can
 be left behind.
+
+## Stopping a release
+
+`bin/<name> stop` asks the node to shut down, then waits until its
+operating-system process has exited. When it returns 0, the node's name and
+ports are free and the next version can start.
+
+It waits at most 60 seconds. If the process is still running then, `stop`
+prints its PID and exits 1; it never kills it. Set `RELEASE_STOP_TIMEOUT` (whole
+seconds) if your supervisors need longer to shut down. If `stop` runs where it
+cannot see the node's process (a sidecar container that shares only the
+network), it says so and returns 0 without waiting.
+
+**Exit status.** A node that stops normally exits with status 0. If a child
+process has stopped reading its input while output for it is still queued, the
+node gives it 5 seconds at the very end, then drops that output and exits with
+status 255. Your applications have already shut down by then; only that output
+is lost. The limit is the VM flag `+zhft 5000` in the generated `vm.args`. To
+change it, put `+zhft <milliseconds>` in your `[release] vm-args` file. The
+other verbs have the same limit but do not read `vm.args`: for those, set
+`ERL_ZFLAGS="+zhft <milliseconds>"` in the environment. A program that ends the
+node itself (an `eval` entry that returns, `Program exit:`, `System halt:`) keeps
+its own exit status in such a case; there the 5 seconds are fixed.
+
+- **systemd** marks the unit as failed on status 255. If losing such output is
+  normal for your release, add `SuccessExitStatus=255` to the `[Service]`
+  section.
+- **Containers**: `docker stop` and Kubernetes send SIGTERM, which shuts the node
+  down the same way, and report its exit status. Docker kills the container
+  after 10 seconds by default (Kubernetes: 30), and the 5 seconds come on top of
+  your own shutdown, so allow for both (`docker stop --time`,
+  `terminationGracePeriodSeconds`).
+  Send the signal rather than running `bin/<name> stop` inside the container (a
+  `preStop` hook, say): the container ends with the node, and the kernel kills
+  that `stop` with it, so its caller sees status 137.
 
 ## Clustering across hosts
 
@@ -345,7 +380,11 @@ WantedBy=multi-user.target
 
 `ExecStop` runs `bin/<name> stop` — a graceful `init:stop()` over
 distribution, not a signal — so `systemctl stop orders` shuts the
-supervision tree down cleanly rather than killing the VM. `Restart=on-failure`
+supervision tree down cleanly rather than killing the VM. `stop` waits for the
+node to exit, and systemd ends an `ExecStop` that runs longer than
+`TimeoutStopSec` (90 seconds by default), so keep that above
+`RELEASE_STOP_TIMEOUT` plus a few seconds. For exit status 255, see
+[Stopping a release](#stopping-a-release). `Restart=on-failure`
 is what a `foreground` process expects to sit under: the launcher does not
 daemonise itself (ADR 0125 §1.7) — that's systemd's/Docker's/Kubernetes' job,
 every one of which prefers a foreground process.

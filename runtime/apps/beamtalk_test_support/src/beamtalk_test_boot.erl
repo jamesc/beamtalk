@@ -21,10 +21,8 @@ precedent, see its `moduledoc` for the "why a standalone app" rationale) once
 into a peer/dependent app's `test/` tree from another app's suite would
 recreate the duplication `beamtalk_test_support` exists to avoid.
 
-Guarded so it is safe to call from more than one test module in the same
-EUnit VM: `beamtalk_bootstrap:start_link/0` is only invoked when no bootstrap
-process is already registered, and `beamtalk_stdlib:init/0` is itself
-idempotent (a normal stdlib load skips a module whose on_load already ran).
+Safe to call from more than one test module in the same EUnit VM: `bootstrap/0`
+can run again, and `beamtalk_stdlib:init/0` is itself idempotent (a normal stdlib load skips a module whose on_load already ran).
 """.
 
 -export_type([server/0]).
@@ -33,6 +31,7 @@ idempotent (a normal stdlib load skips a module whose on_load already ran).
 
 -export([
     boot_real_stdlib/1,
+    bootstrap/0,
     boot_transcript_stream/0,
     reload_stdlib_modules/0,
     wait_for_class/2,
@@ -44,6 +43,7 @@ idempotent (a normal stdlib load skips a module whose on_load already ran).
     app_owned_table/1,
     drop_init_gate_rows/1,
     no_compiler/0,
+    with_compiler_script/2,
     telemetry/0,
     ensure_server/1,
     ensure_server/2,
@@ -68,7 +68,7 @@ boot_transcript_stream() ->
 
 -doc """
 Boot `beamtalk_runtime` + real stdlib, then block until `CanaryClass` is
-registered as a live class process — the caller's signal that the compiled
+defined — the caller's signal that the compiled
 module backing it has finished loading (on_load → register_class/0).
 
 Exported alongside `wait_for_class/2` so a caller can also wait on a second,
@@ -78,15 +78,14 @@ canary), without re-booting.
 -spec boot_real_stdlib(atom()) -> ok.
 boot_real_stdlib(CanaryClass) ->
     {ok, _} = start_app(beamtalk_runtime),
-    _ = ensure_server(beamtalk_bootstrap),
+    ok = bootstrap(),
     beamtalk_stdlib:init(),
-    ok = repair_class_pid_index(),
     case class_registered_within(CanaryClass, 500) of
         true ->
             ok;
         false ->
-            %% The stdlib modules are loaded but their class processes are gone
-            %% (an earlier suite stopped the runtime or its class registry), and
+            %% The stdlib modules are loaded but their classes are gone
+            %% (an earlier suite stopped the runtime, which owns the tables), and
             %% `stdlib:init/0` skips a module that is already loaded. Unload the
             %% stdlib modules so their `on_load` hooks register the classes (and
             %% their xref rows) again (BT-4934).
@@ -111,7 +110,7 @@ drop_init_gate_rows(Sup) ->
 -doc """
 Make sure the boot table `Table` is owned and heir-protected the way
 `beamtalk_runtime_app:start/2` leaves it. A module that loads stdlib code before
-the runtime app is up creates such tables from a test or class process with no
+the runtime app is up creates such tables from a test process with no
 heir (`beamtalk_ets_heir:heir_option/0` is empty then), and starting the app later
 cannot add one (`maybe_set_heir/1` only works for the owner). When that happened
 (a table with no heir), restart the app with the table removed so the app creates
@@ -135,32 +134,6 @@ app_owned_table(Table) ->
 -spec wait_for_class(atom(), non_neg_integer()) -> ok.
 wait_for_class(ClassName, Retries) ->
     beamtalk_test_wait:class(ClassName, Retries * 50).
-
-%% Stopping the runtime application stops `beamtalk_ets_heir`, which owns the
-%% shared registry tables (`beamtalk_class_pids`, ...); they die with it. Class
-%% processes that outlive the app are never re-recorded, so they read as
-%% unregistered (`class_identity/1` -> skip) even though they are running. In a
-%% release the heir never stops; here every live class is recorded again
-%% (BT-4934). The classes are found by their registered `beamtalk_class_<Name>`
-%% process names: enumeration (`all_classes/0`) reads the pid index this repairs.
-repair_class_pid_index() ->
-    ok = beamtalk_class_registry:ensure_pid_table(),
-    lists:foreach(
-        fun(Pid) ->
-            try beamtalk_object_class:class_name(Pid) of
-                Name when is_atom(Name) ->
-                    beamtalk_class_registry:record_class_pid(Pid, Name)
-            catch
-                exit:_ -> ok
-            end
-        end,
-        [
-            Pid
-         || Reg <- registered(),
-            Pid <- [whereis(Reg)],
-            beamtalk_test_class_teardown:is_class_process(Pid)
-        ]
-    ).
 
 class_registered_within(ClassName, TimeoutMs) ->
     try beamtalk_test_wait:class(ClassName, TimeoutMs) of
@@ -198,9 +171,8 @@ as the hand-written boots did.)
 -spec registry() -> fun(() -> ok).
 registry() ->
     %% Unlinked: `start_link` would tie a scope to the short-lived EUnit
-    %% fixture process, and when that exits the scope dies with it, losing
-    %% every class registration made in this node while the class processes
-    %% and their loaded modules live on (BT-4934). Both scopes are owned by
+    %% fixture process, and when that exits the scope dies with it, under
+    %% the suites after it (BT-4934). Both scopes are owned by
     %% `kernel_safe_sup`, started the way the runtime starts them (see
     %% beamtalk_local_pg, BT-5816).
     StartedDefault =
@@ -219,19 +191,18 @@ registry() ->
             {ok, _} -> true;
             {error, {already_started, _}} -> false
         end,
-    beamtalk_class_metadata:new(),
-    beamtalk_class_registry:ensure_class_warnings_table(),
-    beamtalk_class_registry:ensure_pid_table(),
-    beamtalk_class_registry:ensure_pending_errors_table(),
-    beamtalk_class_registry:ensure_static_call_keys_table(),
-    %% A lazy class restart takes a `beamtalk_fifo_lock` (BT-6485).
+    lists:foreach(fun({Table, Ensure}) -> ok = boot_owned(Table, Ensure) end, [
+        {beamtalk_class_metadata, fun beamtalk_class_metadata:new/0},
+        {beamtalk_class_warnings, fun beamtalk_class_registry:ensure_class_warnings_table/0},
+        {beamtalk_class_renames, fun beamtalk_class_registry:ensure_rename_tables/0},
+        {beamtalk_pending_load_errors, fun beamtalk_class_registry:ensure_pending_errors_table/0},
+        {beamtalk_class_static_call_keys,
+            fun beamtalk_class_registry:ensure_static_call_keys_table/0},
+        %% A removal marks the class (BT-6427, BT-6508).
+        {beamtalk_class_removals, fun beamtalk_class_removal:ensure_table/0}
+    ]),
+    %% `beamtalk_fifo_lock` is what a suite's supervisors and reloads take.
     ok = lock_table(),
-    %% A removal marks the class and a restart reads its generation (BT-6427, BT-6508).
-    ok = boot_owned(beamtalk_class_removals, fun beamtalk_class_removal:ensure_table/0),
-    %% A restart reads and records its history (BT-6516).
-    ok = boot_owned(
-        beamtalk_class_restart_history, fun beamtalk_class_restart_limit:ensure_table/0
-    ),
     fun() ->
         StartedLocal andalso beamtalk_local_pg:stop(),
         stop_scope(StartedDefault, pg)
@@ -265,8 +236,7 @@ constructor_owners() ->
 Make sure `beamtalk_fifo_lock`'s table exists and is owned by a process that
 outlives the test (BT-3994). Without the runtime app nothing creates it at
 start, so the first `with_lock/3` caller would own it and take it down when it
-exits, under any caller still waiting (a lazy class restart takes the lock,
-BT-6485).
+exits, under any caller still waiting.
 """.
 -spec lock_table() -> ok.
 lock_table() ->
@@ -275,8 +245,8 @@ lock_table() ->
 %% Create `Table` (with `Ensure`, which may make more tables beside it) from a process that
 %% outlives the test, as `beamtalk_runtime_app:start/2` does in a release. The first caller of
 %% `Ensure` would otherwise own it and take it down when it exits: the fifo-lock table under a
-%% caller still waiting (BT-3994), or the class-removal marks, whose generations then go back to
-%% 0 and make a restart in flight stop the class it started (BT-6508).
+%% caller still waiting (BT-3994), the class-removal marks, whose generations then go back to 0
+%% (BT-6508), or the class rows, and every class with them.
 -spec boot_owned(atom(), fun(() -> ok)) -> ok.
 boot_owned(Table, Ensure) ->
     case ets:whereis(Table) of
@@ -324,7 +294,6 @@ start_app(App) ->
 start_app(App, Retries) ->
     case application:ensure_all_started(App) of
         {ok, _} = Ok when App =:= beamtalk_runtime ->
-            ok = reclaim_class_owned_tables(),
             ok = ensure_bootstrap_classes(),
             ok = ensure_boot_tables(),
             Ok;
@@ -366,40 +335,12 @@ restart_runtime() ->
     ok = application:stop(beamtalk_runtime),
     {ok, _} = application:ensure_all_started(beamtalk_runtime),
     wait_for_class('Object', 100),
-    %% Stopping the app took every class process with it, but stdlib
+    %% Stopping the app took the class tables with it, but stdlib
     %% modules stay loaded and `stdlib:init/0` skips loaded modules:
     %% reload them so `Integer`, `Subprocess`, ... register again.
     ok = reload_stdlib_modules(),
     beamtalk_stdlib:init(),
-    wait_for_class('Integer', 100),
-    ok = repair_class_pid_index().
-
-%% A stdlib class loaded before the runtime app was up (an `on_load` in a test
-%% process) creates the boot tables from its class process, with no heir, and the
-%% app started later keeps using them. The first test that stops that class (e.g.
-%% `restart_class/2` on `Counter`) then destroys every class table with it. Stop
-%% those class processes and restart the app so it owns the tables, with the heir
-%% (BT-4962).
-reclaim_class_owned_tables() ->
-    Orphans = lists:usort([
-        Owner
-     || T <- ets:all(),
-        is_atom(T),
-        ets:info(T, heir) =:= none,
-        Owner <- [ets:info(T, owner)],
-        is_pid(Owner),
-        beamtalk_test_class_teardown:is_class_process(Owner)
-    ]),
-    case Orphans of
-        [] ->
-            ok;
-        _ ->
-            %% Every class process predates the app and is stale, not only the table
-            %% owners: a bare `Object` left running keeps its registered name, so the
-            %% restarted stdlib's `Object` never registers.
-            beamtalk_test_class_teardown:stop_class_processes(),
-            restart_runtime()
-    end.
+    wait_for_class('Integer', 100).
 
 %% `Object` is registered, the system announcer still holds its subscription on
 %% the announcement bus (a suite that wipes every subscription silences system
@@ -407,7 +348,7 @@ reclaim_class_owned_tables() ->
 %% child that registers a name equal to its id is the process registered under
 %% that name.
 runtime_healthy() ->
-    is_pid(beamtalk_class_registry:whereis_class('Object')) andalso
+    beamtalk_class_registry:class_exists('Object') andalso
         system_announcer_subscribed() andalso
         lists:all(
             fun
@@ -472,6 +413,18 @@ telemetry() ->
     {ok, _} = application:ensure_all_started(telemetry),
     {ok, _} = application:ensure_all_started(telemetry_poller),
     ok.
+
+-doc """
+Registers the classes the runtime itself brings (`Class`, `Metaclass`, ...), as
+the start of the application does. `beamtalk_bootstrap` does all of it before
+`start_link/0` returns and is idle from then on, under no name, so its process
+is ended here: left alone, each call would leave one linked to the test process
+(BT-6976).
+""".
+-spec bootstrap() -> ok.
+bootstrap() ->
+    {ok, Pid} = beamtalk_bootstrap:start_link(),
+    beamtalk_test_proc:kill_and_wait(Pid).
 
 -doc """
 Make sure the server registered as `Name` is running: when nothing is registered
@@ -578,6 +531,30 @@ no_compiler() ->
     _ = application:stop(beamtalk_compiler),
     ok = beamtalk_test_wait:until(fun() -> whereis(beamtalk_compiler_server) =:= undefined end),
     ok.
+
+-doc """
+Run `Fun' with a shell script in place of the compiler binary, and no compiler
+running before or after. For Unix: Windows can't start a script as a program.
+""".
+-spec with_compiler_script(string(), fun((file:filename()) -> T)) -> T.
+with_compiler_script(Script, Fun) ->
+    Dir = beamtalk_test_fs:tmp_dir("compiler"),
+    Path = filename:join(Dir, "fake-compiler"),
+    ok = file:write_file(Path, ["#!/bin/sh\n", Script, "\n"]),
+    ok = file:change_mode(Path, 8#755),
+    Old = os:getenv("BEAMTALK_COMPILER_PORT_BIN"),
+    ok = no_compiler(),
+    true = os:putenv("BEAMTALK_COMPILER_PORT_BIN", Path),
+    try
+        Fun(Path)
+    after
+        ok = no_compiler(),
+        case Old of
+            false -> os:unsetenv("BEAMTALK_COMPILER_PORT_BIN");
+            _ -> os:putenv("BEAMTALK_COMPILER_PORT_BIN", Old)
+        end,
+        beamtalk_test_fs:rm_rf(Dir)
+    end.
 
 -doc """
 Boot a fresh, isolated workspace for the integration suites that drive the

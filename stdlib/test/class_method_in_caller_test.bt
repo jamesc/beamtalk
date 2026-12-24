@@ -95,7 +95,7 @@ TestCase subclass: ClassMethodInCallerTest
     self assert: (InCallerProbeSub perform: #overridden withArguments: #()) equals: #sub
     self assert: (InCallerProbe perform: #overridden withArguments: #()) equals: #parent
 
-  // Errors keep the value they had through the class process.
+  // Errors keep the value they had through a class send.
   testErrorsAreUnchanged =>
     cls := InCallerProbe
     self should: [cls boom] raise: #user_error

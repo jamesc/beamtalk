@@ -26,7 +26,7 @@ name: Nightly
 
 on:
   schedule:
-    # 6am UTC daily (10pm PT, 7am CET)
+    # 6am UTC daily (10pm PT, 7am CET); GitHub often starts it hours later
     - cron: '0 6 * * *'
   workflow_dispatch:
     inputs:
@@ -45,8 +45,11 @@ on:
 
 concurrency:
   # Per ref: a branch dispatch must not cancel main's nightly (or the reverse).
+  # On main one run at a time, to its end: a re-run or a dispatch waits for a running
+  # nightly. So no other run changes the `nightly` release between a run's publish, its
+  # IDE archives and its uat dispatch (BT-7065).
   group: ${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 
 permissions:
   contents: read
@@ -59,6 +62,8 @@ env:
   BEAMTALK_BUILD_CHANNEL: nightly
   # vs-elixir-bench and vs-elixir-confirm (BT-4844, BT-4853): both jobs must use the same rows, rounds, layouts and threshold.
   BENCH_ROWS: 7a,7b,7c,7d,16a,16b,16c,16d
+  # Timed in the same run and shown in the report, never compared or gated: super sends (BT-6850).
+  BENCH_REPORT_ROWS: 5d,5e
   BENCH_ROUNDS: '5'
   # Code layouts each measurement times the build under (BT-6669): a row is over only when
   # its best and its median over them both are (see benchmarks/vs-elixir/README.md).
@@ -72,6 +77,9 @@ jobs:
     # Pinned, not floating: uat tests each target on the image that built it (ADR 0154 § 3).
     runs-on: ubuntu-24.04
     timeout-minutes: 10
+    # To move the branch `rolling-nightly`, in the last step only (BT-5742).
+    permissions:
+      contents: write
     outputs:
       has_commits: ${{ steps.check.outputs.has_commits }}
       nightly_date: ${{ steps.meta.outputs.date }}
@@ -102,6 +110,16 @@ jobs:
         run: |
           echo "short_sha=$(git rev-parse --short HEAD)" >> "$GITHUB_OUTPUT"
           echo "date=$(date -u +%Y-%m-%d)" >> "$GITHUB_OUTPUT"
+
+      # Two hours from now main may have other workflow files, and GitHub would refuse to
+      # move the `nightly` tag to this commit unless a branch still has its own (BT-5742).
+      # If this fails the nightly still runs; publish-nightly asks `tag-can-move`.
+      - name: Keep this commit's workflow files on the branch rolling-nightly
+        if: github.ref == 'refs/heads/main' && steps.check.outputs.has_commits == 'true'
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 scripts/ci/bt-ci hold-workflow-files --repo "${GITHUB_REPOSITORY}" --tag nightly --sha "${GITHUB_SHA}"
 
   # ─── VERSION is ahead of the latest release (BT-5767) ───────────────
   # Nightly builds report `<VERSION>-nightly+<sha>`, a pre-release of VERSION.
@@ -461,8 +479,8 @@ jobs:
   eunit-isolation:
     needs: check-activity
     if: needs.check-activity.outputs.has_commits == 'true'
-    # Pinned, not floating: uat tests each target on the image that built it (ADR 0154 § 3).
-    runs-on: ubuntu-24.04
+    # The image that builds the `linux-test` Rust cache (BT-6878, test_rust_cache_rule.py).
+    runs-on: ubuntu-latest
     timeout-minutes: 45
     strategy:
       fail-fast: false
@@ -491,7 +509,8 @@ jobs:
   models-soak-otp:
     needs: check-activity
     if: needs.check-activity.outputs.has_commits == 'true'
-    runs-on: ubuntu-24.04
+    # The image that builds the `linux-test` Rust cache (BT-6878, test_rust_cache_rule.py).
+    runs-on: ubuntu-latest
     timeout-minutes: 15
     outputs:
       otp: ${{ steps.newest.outputs.otp }}
@@ -515,7 +534,8 @@ jobs:
   models-soak:
     needs: [check-activity, models-soak-otp]
     if: needs.check-activity.outputs.has_commits == 'true'
-    runs-on: ubuntu-24.04
+    # The image that builds the `linux-test` Rust cache (BT-6878, test_rust_cache_rule.py).
+    runs-on: ubuntu-latest
     # The soak step has its own, shorter timeout (the action's `soak-timeout-minutes`, via timeout(1));
     # this one also covers the toolchain setup and the build.
     timeout-minutes: 60
@@ -538,7 +558,8 @@ jobs:
   properties-soak:
     needs: [check-activity, models-soak-otp]
     if: needs.check-activity.outputs.has_commits == 'true'
-    runs-on: ubuntu-24.04
+    # The image that builds the `linux-test` Rust cache (BT-6878, test_rust_cache_rule.py).
+    runs-on: ubuntu-latest
     # The soak step has its own, shorter timeout (the action's `soak-timeout-minutes`, via timeout(1));
     # this one also covers the toolchain setup and the build.
     timeout-minutes: 90
@@ -556,7 +577,8 @@ jobs:
   eunit-one-node:
     needs: check-activity
     if: needs.check-activity.outputs.has_commits == 'true'
-    runs-on: ubuntu-24.04
+    # The image that builds the `linux-test` Rust cache (BT-6878, test_rust_cache_rule.py).
+    runs-on: ubuntu-latest
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -581,6 +603,12 @@ jobs:
           else
             echo "No node group finished." >> "$GITHUB_STEP_SUMMARY"
           fi
+
+      # BT-7040: the `///` examples of the packages under examples/. Nightly only;
+      # here for the toolchain and build this job already has.
+      - name: Doc-comment examples of the example packages
+        if: ${{ !cancelled() }}
+        run: just test-example-docs
 
       - name: Upload the nodes' logs and files
         if: failure()
@@ -626,6 +654,7 @@ jobs:
         uses: ./.github/actions/vs-elixir-bench
         with:
           rows: ${{ env.BENCH_ROWS }}
+          report-rows: ${{ env.BENCH_REPORT_ROWS }}
           rounds: ${{ env.BENCH_ROUNDS }}
           layouts: ${{ env.BENCH_LAYOUTS }}
 
@@ -721,6 +750,7 @@ jobs:
         uses: ./.github/actions/vs-elixir-bench
         with:
           rows: ${{ env.BENCH_ROWS }}
+          report-rows: ${{ env.BENCH_REPORT_ROWS }}
           rounds: ${{ env.BENCH_ROUNDS }}
           layouts: ${{ env.BENCH_LAYOUTS }}
 
@@ -837,6 +867,10 @@ jobs:
           NIGHTLY_DATE: ${{ needs.check-activity.outputs.nightly_date }}
           NIGHTLY_SHA: ${{ needs.check-activity.outputs.nightly_sha }}
         run: |
+          # A re-run of an old run must not put its older build back (BT-7043).
+          python3 scripts/ci/bt-ci rolling-not-older --repo "${GITHUB_REPOSITORY}" --tag nightly --sha "${GITHUB_SHA}"
+          # Red before any file is touched if GitHub would refuse the tag move at the end (BT-5742).
+          python3 scripts/ci/bt-ci tag-can-move --repo "${GITHUB_REPOSITORY}" --tag nightly --sha "${GITHUB_SHA}"
           # Update in place; the previous release is only replaced once the new
           # assets are uploaded (scripts/ci/publish-rolling-release.sh, BT-5094).
           cat > nightly-notes.md <<NOTES
@@ -889,6 +923,8 @@ jobs:
   # Runs once the IDE job has finished, pass or fail, so the payload lists
   # whichever IDE archives got attached; it only needs the core publish to
   # have succeeded (BT-5325).
+  # Re-run on its own after a newer nightly was published, or half published, it would
+  # list that build's files under this commit, so it refuses then (BT-7065).
   notify-uat:
     needs: [publish-nightly, liveview-ide]
     if: ${{ !cancelled() && github.ref == 'refs/heads/main' && needs.publish-nightly.result == 'success' }}
@@ -906,6 +942,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
+          python3 scripts/ci/bt-ci rolling-not-older --repo "${GITHUB_REPOSITORY}" --tag nightly --sha "${GITHUB_SHA}" --same
           SHORT_SHA="$(git rev-parse --short HEAD)"
           payload="$(scripts/ci/uat-dispatch-payload.sh nightly \
             "$(cat VERSION)-nightly+${SHORT_SHA}" nightly "${GITHUB_SHA}")"

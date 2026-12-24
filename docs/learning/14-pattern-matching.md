@@ -187,7 +187,10 @@ TestCase subclass: Ch14MatchPatterns
 ### Guard expressions (when:)
 
 Add a `when:` guard to constrain when an arm matches. The guard is a
-block that must evaluate to `true` for the arm to fire:
+block that must evaluate to `true` for the arm to fire. It may hold only
+literals, variables, parentheses and the operators `>`, `<`, `>=`, `<=`, `=:=`,
+`/=`, `=/=`, `+`, `-`, `*` and `/` (not `==` or `%`). A guard that sends any
+other message, such as `x isEven`, is a compile error:
 
 <!-- btskip: illustrative BUnit test class: it uses classes the page does not define -->
 ```beamtalk
@@ -225,6 +228,23 @@ block that must evaluate to `true` for the arm to fire:
     ]
     self assert: result equals: "ascending"
 ```
+
+An element can be a literal, which matches only an equal value:
+
+```beamtalk
+command := #["move", 3]
+command match: [
+  #["stop", _] -> 0;
+  #["move", steps] -> steps;
+  _ -> -1
+]
+// => 3
+```
+
+An element is a variable, `_`, a literal, `nil`, a type pattern such as
+`n :: Integer` (`_ :: True` for a boolean), or another array pattern. To match a
+tuple, list, map or `Result` element, bind it to a name and match that name in
+the arm's body.
 
 ### Nested patterns
 
@@ -382,6 +402,7 @@ expr match: [
   x -> result;                     — variable capture
   x when: [guard] -> result;       — guarded match
   #[a, b] -> result;               — array pattern
+  #["add", n] -> result;           — array pattern with a literal
   #[#[a, b], c] -> result;         — nested pattern
   #{#key => v} -> result;          — map pattern
   Result ok: v -> result;          — constructor pattern
@@ -411,18 +432,19 @@ pairs inject: 0 into: [:acc :pair |
 ```
 </details>
 
-**2. match: with guards.** Write a `match:` expression that classifies a number
-as `"even"` or `"odd"` using a guard that checks `isEven`.
+**2. match: with guards.** Write a `match:` expression that classifies a
+temperature as `"freezing"` (below 0), `"cold"` (below 15) or `"warm"`.
 
 <details>
 <summary>Hint</summary>
 
 ```text
 7 match: [
-  x when: [x isEven] -> "even";
-  _ -> "odd"
+  t when: [t < 0] -> "freezing";
+  t when: [t < 15] -> "cold";
+  _ -> "warm"
 ]
-// => "odd"
+// => "cold"
 ```
 </details>
 

@@ -15,10 +15,8 @@
 //!
 //! - **What a block writes** is [`block_facts::outer_local_writes`], the fact
 //!   behind §6 and the Phase 0 allow-set.
-//! - **Which positions thread** is the shared
-//!   [`beamtalk_core::state_threading_selectors`] table
-//!   (`is_state_threaded_block_arg` / `is_state_threaded_block_receiver`),
-//!   the one codegen's `threaded_locals_of` reads.
+//! - **Which blocks of a send thread** is [`threaded_construct_blocks`], the
+//!   rule codegen's `threaded_locals_of` packs by (BT-7057).
 //! - **Shapes a compile error rejects** are never warned about: a write
 //!   inside the span of a [`local_threading_diagnostics`] error (§6
 //!   `Tier2BlockNoReturnChannel`, Phase 0 `UnthreadedLocalWrite`) is
@@ -35,13 +33,7 @@
 //! - a block literal assigned straight to an instance field, which the block
 //!   analyzer's BT-2809 error reports outside these categories;
 //! - a block statement whose value is discarded (an arm statement that is not
-//!   the arm's value);
-//! - a block literal at a construct position §6 accepts but the shared
-//!   table does not thread (BT-3753: `eachWithIndex:` / `do:separatedBy:`
-//!   outside an actor), which loses the write at runtime today. (A `whileTrue:` /
-//!   `whileFalse:` condition threads with a literal body, the unary form
-//!   included, BT-4602, and is a §6 error with any other.) As the Phase 0
-//!   allow-set grows over these (BT-3753) the lint steps back from each.
+//!   the arm's value).
 //!
 //! ```text
 //! // Fine — do: threads the write back
@@ -64,10 +56,12 @@ use std::collections::HashSet;
 use crate::scope::LintScope;
 use crate::{LintContext, LintPass};
 use beamtalk_core::ast::{
-    BinarySegment, Block, ClassKind, Expression, ExpressionStatement, MethodDefinition, Module,
-    StringSegment,
+    Block, ClassKind, Expression, ExpressionStatement, MethodDefinition, Module,
 };
-use beamtalk_core::semantic_analysis::block_facts::{self, is_result_try_do, outer_local_writes};
+use beamtalk_core::ast_walker::for_each_child;
+use beamtalk_core::semantic_analysis::block_facts::{
+    block_literal_of_other_arity, outer_local_writes, threaded_construct_blocks,
+};
 use beamtalk_core::semantic_analysis::{
     extract_match_arm_bindings, extract_pattern_bindings, local_threading_diagnostics,
 };
@@ -142,54 +136,6 @@ fn check_method(method: &MethodDefinition, out: &mut Out<'_>) {
     scope.pop();
 }
 
-/// Where a block literal sits relative to the message send it belongs to.
-#[derive(Debug, Clone, Copy)]
-enum BlockPosition<'s> {
-    /// Not a direct receiver or argument of a send: stored, returned, an
-    /// element of a literal, a statement of its own, ...
-    Value,
-    /// The receiver of `selector` (`[...] value`, `[...] ensure: [...]`).
-    Receiver(&'s str),
-    /// The condition of a `whileTrue:`/`whileFalse:` whose body is a block
-    /// literal, a unary `[...] whileTrue` included: the loop threads its
-    /// writes in every context (BT-4602,
-    /// [`block_facts::while_condition_threads`]).
-    ThreadedLoopCondition,
-    /// The argument at this index of `selector`; the flag says whether the
-    /// send is `Result tryDo:` ([`is_result_try_do`]).
-    Arg(&'s str, usize, bool),
-}
-
-impl<'s> BlockPosition<'s> {
-    /// The position of a block literal receiver of `selector` sent with
-    /// `arguments`.
-    fn of_receiver(selector: &'s str, arguments: &[Expression]) -> Self {
-        if block_facts::while_condition_threads(selector, arguments) == Some(true) {
-            BlockPosition::ThreadedLoopCondition
-        } else {
-            BlockPosition::Receiver(selector)
-        }
-    }
-
-    /// Whether codegen threads a block literal's outer-local writes back to
-    /// the caller at this position, per the shared
-    /// [`beamtalk_core::state_threading_selectors`] table.
-    fn threads(self) -> bool {
-        use beamtalk_core::state_threading_selectors as table;
-        match self {
-            BlockPosition::Value => false,
-            BlockPosition::ThreadedLoopCondition => true,
-            BlockPosition::Receiver(selector) => table::is_state_threaded_block_receiver(selector),
-            // ADR 0131 Phase 4 (BT-3750): the block of `Result tryDo:` is
-            // threaded back by the exception producer, not by the shared
-            // table's inline arms.
-            BlockPosition::Arg(selector, index, result_try_do) => {
-                table::is_state_threaded_block_arg(selector, index) || (index == 0 && result_try_do)
-            }
-        }
-    }
-}
-
 /// Walk a sequence of expressions in order.
 fn walk_expr_seq(exprs: &[ExpressionStatement], scope: &mut LintScope, out: &mut Out<'_>) {
     for stmt in exprs {
@@ -212,7 +158,7 @@ fn walk_expr(expr: &Expression, scope: &mut LintScope, out: &mut Out<'_>) {
             }
         }
 
-        Block(block) => enter_block(block, BlockPosition::Value, scope, out),
+        Block(block) => enter_block(block, false, scope, out),
 
         MessageSend {
             receiver,
@@ -220,29 +166,23 @@ fn walk_expr(expr: &Expression, scope: &mut LintScope, out: &mut Out<'_>) {
             arguments,
             ..
         } => {
-            let selector = selector.name();
-            if let Block(block) = receiver.as_ref() {
-                let position = BlockPosition::of_receiver(&selector, arguments);
-                enter_block(block, position, scope, out);
-            } else {
-                walk_expr(receiver, scope, out);
-            }
-            let result_try_do = is_result_try_do(receiver, &selector);
-            walk_msg_args(&selector, result_try_do, arguments, scope, out);
-        }
-
-        Cascade {
-            receiver, messages, ..
-        } => {
-            walk_expr(receiver, scope, out);
-            for msg in messages {
-                walk_msg_args(&msg.selector.name(), false, &msg.arguments, scope, out);
+            let mut threaded = threaded_construct_blocks(expr);
+            // `[x := 1] value: 1` raises `arity_mismatch` before the write, so
+            // there is no lost write to point at.
+            threaded.extend(block_literal_of_other_arity(
+                receiver,
+                selector,
+                arguments.len(),
+            ));
+            for operand in std::iter::once(receiver.as_ref()).chain(arguments) {
+                if let Block(block) = operand {
+                    let threads = threaded.iter().any(|b| std::ptr::eq(*b, block));
+                    enter_block(block, threads, scope, out);
+                } else {
+                    walk_expr(operand, scope, out);
+                }
             }
         }
-
-        FieldAccess { receiver, .. } => walk_expr(receiver, scope, out),
-        Return { value, .. } => walk_expr(value, scope, out),
-        Parenthesized { expression, .. } => walk_expr(expression, scope, out),
 
         DestructureAssignment { pattern, value, .. } => {
             walk_expr(value, scope, out);
@@ -269,82 +209,14 @@ fn walk_expr(expr: &Expression, scope: &mut LintScope, out: &mut Out<'_>) {
             }
         }
 
-        MapLiteral { pairs, .. } => {
-            for pair in pairs {
-                walk_expr(&pair.key, scope, out);
-                walk_expr(&pair.value, scope, out);
-            }
-        }
-
-        ListLiteral { elements, tail, .. } => {
-            for elem in elements {
-                walk_expr(elem, scope, out);
-            }
-            if let Some(t) = tail {
-                walk_expr(t, scope, out);
-            }
-        }
-
-        ArrayLiteral { elements, .. } | TupleLiteral { elements, .. } => {
-            for elem in elements {
-                walk_expr(elem, scope, out);
-            }
-        }
-
-        StringInterpolation { segments, .. } => {
-            for seg in segments {
-                if let StringSegment::Interpolation(e) = seg {
-                    walk_expr(e, scope, out);
-                }
-            }
-        }
-        BinaryConstruction { segments, .. } => {
-            for e in segments.iter().flat_map(BinarySegment::sub_expressions) {
-                walk_expr(e, scope, out);
-            }
-        }
-
-        Literal(..)
-        | Identifier(..)
-        | Super(..)
-        | Error { .. }
-        | ClassReference { .. }
-        | Primitive { .. }
-        | ExpectDirective { .. }
-        | Spread { .. } => {}
+        _ => for_each_child(expr, &mut |child| walk_expr(child, scope, out)),
     }
 }
 
-/// Walk message arguments, checking each block literal by its position.
-fn walk_msg_args(
-    selector: &str,
-    result_try_do: bool,
-    arguments: &[Expression],
-    scope: &mut LintScope,
-    out: &mut Out<'_>,
-) {
-    for (i, arg) in arguments.iter().enumerate() {
-        if let Expression::Block(block) = arg {
-            enter_block(
-                block,
-                BlockPosition::Arg(selector, i, result_try_do),
-                scope,
-                out,
-            );
-        } else {
-            walk_expr(arg, scope, out);
-        }
-    }
-}
-
-/// Check a block literal at `position`, then walk its body in a new scope.
-fn enter_block(
-    block: &Block,
-    position: BlockPosition<'_>,
-    scope: &mut LintScope,
-    out: &mut Out<'_>,
-) {
-    if !position.threads() {
+/// Check a block literal, then walk its body in a new scope. `threads` says
+/// whether the send it belongs to threads its writes back.
+fn enter_block(block: &Block, threads: bool, scope: &mut LintScope, out: &mut Out<'_>) {
+    if !threads {
         for write in outer_local_writes(block, &|name| scope.is_bound(name)) {
             let rejected = out.rejected.iter().any(|r| r.contains(write.span));
             if !rejected && out.reported.insert((write.name.to_string(), write.span)) {
@@ -776,7 +648,7 @@ sealed typed Value subclass: Foo
 
     /// The shared canonical table also covers `on:do:`'s handler block and
     /// `ensure:`'s cleanup block: codegen threads both the same way as the
-    /// loop/conditional family — see `is_state_threaded_block_arg`'s doc
+    /// loop/conditional family — see `state_threaded_block_arg_indices`'s doc
     /// comment — so these are no longer false positives.
     #[test]
     fn on_do_and_ensure_handler_no_longer_warn() {
@@ -846,21 +718,56 @@ sealed typed Value subclass: Foo
         assert!(diags[0].message.contains("`x`"));
     }
 
-    /// Construct positions the shared table does not thread (BT-3753) still
-    /// warn when the lint is run alone (it does not run §6):
-    /// `eachWithIndex:`/`do:separatedBy:` lose their writes.
+    /// BT-7057: every message of the compiler's list threads the writes of its
+    /// blocks, so none is warned about. The list is the one that the
+    /// escaping-block error names; a new row without a send here fails.
     #[test]
-    fn unthreaded_construct_positions_still_warn() {
-        for src in [
-            "i := 0.\n#(1, 2) eachWithIndex: [:e :ix | i := i + e]",
-            "i := 0.\n#(1, 2) do: [:e | nil] separatedBy: [i := i + 1]",
-        ] {
-            let diags = lint(src);
-            assert_eq!(
-                diags.len(),
-                1,
-                "Expected 1 lint for {src:?}, got: {diags:?}"
+    fn no_message_that_threads_assignments_warns() {
+        let threading = beamtalk_core::state_threading_selectors::assignment_threading_constructs();
+        for selector in threading.control.iter().chain(&threading.collection) {
+            let send = match *selector {
+                "ifTrue:" | "ifFalse:" => format!("(x > 0) {selector} [x := 1]"),
+                "ifTrue:ifFalse:" => "(x > 0) ifTrue: [x := 1] ifFalse: [x := 2]".into(),
+                "ifFalse:ifTrue:" => "(x > 0) ifFalse: [x := 1] ifTrue: [x := 2]".into(),
+                "ifNil:" => "y ifNil: [x := 1]".into(),
+                "ifNotNil:" => "y ifNotNil: [:v | x := v]".into(),
+                "ifNil:ifNotNil:" => "y ifNil: [x := 1] ifNotNil: [:v | x := v]".into(),
+                "ifNotNil:ifNil:" => "y ifNotNil: [:v | x := v] ifNil: [x := 1]".into(),
+                "and:" | "or:" => format!("(x > 0) {selector} [x := 1. true]"),
+                "whileTrue:" | "whileFalse:" => format!("[x := x + 1. x < 3] {selector} [x := 5]"),
+                "whileTrue" | "whileFalse" => format!("[x := x + 1. x < 3] {selector}"),
+                "repeat" => "[x := x + 1. x > 3 ifTrue: [^x]] repeat".into(),
+                "timesRepeat:" => "3 timesRepeat: [x := x + 1]".into(),
+                "to:do:" => "1 to: 3 do: [:i | x := x + i]".into(),
+                "to:by:do:" => "1 to: 5 by: 2 do: [:i | x := x + i]".into(),
+                "on:do:" => "[x := 1] on: Error do: [:e | x := 2]".into(),
+                "ensure:" => "[x := 1] ensure: [x := 2]".into(),
+                "Result tryDo:" => "Result tryDo: [x := 1]".into(),
+                "value" => "[x := 1] value".into(),
+                "value:" => "[:a | x := a] value: 1".into(),
+                "value:value:" => "[:a :b | x := a + b] value: 1 value: 2".into(),
+                "value:value:value:" => {
+                    "[:a :b :c | x := a + b + c] value: 1 value: 2 value: 3".into()
+                }
+                "inject:into:" => "list inject: 0 into: [:a :e | x := x + e. a]".into(),
+                "detect:ifNone:" => "list detect: [:e | x := e. false] ifNone: [x := 0]".into(),
+                "do:separatedBy:" => "list do: [:e | x := e] separatedBy: [x := x + 1]".into(),
+                "eachWithIndex:" => "list eachWithIndex: [:e :i | x := x + e]".into(),
+                "keysAndValuesDo:" | "doWithKey:" => format!("d {selector} [:k :v | x := x + v]"),
+                "at:ifAbsent:" => "d at: 1 ifAbsent: [x := 1]".into(),
+                "at:ifPresent:" => "d at: 1 ifPresent: [:v | x := v]".into(),
+                "at:ifPresent:ifAbsent:" => {
+                    "d at: 1 ifPresent: [:v | x := v] ifAbsent: [x := 1]".into()
+                }
+                unary if unary.matches(':').count() == 1 => {
+                    format!("list {unary} [:e | x := x + e. true]")
+                }
+                other => panic!("`{other}` threads assignments: add a send of it here"),
+            };
+            let src = format!(
+                "Object subclass: Probe\n  run: list with: d or: y =>\n    x := 0\n    {send}\n    x\n"
             );
+            assert!(lint(&src).is_empty(), "{src}: {:?}", lint(&src));
         }
     }
 
@@ -979,10 +886,6 @@ sealed typed Value subclass: Foo
         /// The lint alone: a block stored straight into an instance field, or
         /// a discarded block statement.
         Lint,
-        /// Wrong at runtime today but accepted by §6: exactly one of the two,
-        /// whichever owns it at the moment (the Phase 0 allow-set is being
-        /// widened over these, BT-3753; the lint steps back when it is).
-        Either,
     }
 
     /// One shape set checked against both `beamtalk lint` and the compile
@@ -996,7 +899,7 @@ sealed typed Value subclass: Foo
     #[test]
     #[allow(clippy::too_many_lines)] // one shape table, one row per shape
     fn lint_and_section6_agree() {
-        use Owner::{CompileError, Either, Lint, Neither};
+        use Owner::{CompileError, Lint, Neither};
         let shapes: &[(&str, Owner)] = &[
             // Threaded call sites.
             ("#(1, 2) do: [:e | x := x + e]", Neither),
@@ -1078,10 +981,25 @@ sealed typed Value subclass: Foo
                 "b := [nil]\n    [i := i + 1. i < 3] whileTrue: b",
                 CompileError,
             ),
-            // Accepted by §6, wrong at runtime today (probed in a TestCase:
-            // eachWithIndex:/do:separatedBy: answer 0).
-            ("#(1, 2) eachWithIndex: [:e :k | x := x + e]", Either),
-            ("#(1, 2) do: [:e | nil] separatedBy: [x := x + 1]", Either),
+            // BT-7057: these thread, but only in this shape.
+            ("#(1, 2) eachWithIndex: [:e :k | x := x + e]", Neither),
+            ("#(1, 2) do: [:e | nil] separatedBy: [x := x + 1]", Neither),
+            ("#{} at: 1 ifAbsent: [x := 1]", Neither),
+            (
+                "#{} at: 1 ifPresent: [:v | x := v] ifAbsent: [x := 1]",
+                Neither,
+            ),
+            ("#{} at: 1 ifAbsentPut: [x := 1]", CompileError),
+            ("self customLoop: 1; customLoop: [x := 1]", CompileError),
+            ("#(1, 2) do: [:e | x := x + e]; size", CompileError),
+            ("#(1, 2) size; do: [:e | x := x + e]", CompileError),
+            ("[x := 1] value: 1", Neither),
+            // BT-7062: a block value next to a writing block.
+            (
+                "b := [:e | e]\n    #(1, 2) do: b separatedBy: [x := 1]",
+                Neither,
+            ),
+            ("b := [1]\n    i > 0 ifTrue: [x := 1] ifFalse: b", Neither),
         ];
         // The same, as the method's last statement (no trailing `x`): a value
         // there is returned (BT-3806), through a local assignment or the arms
@@ -1144,8 +1062,7 @@ sealed typed Value subclass: Foo
                     continue;
                 }
             };
-            let ok = actual == expected || (expected == Either && actual != Neither);
-            if !ok {
+            if actual != expected {
                 failures.push(format!("{shape:?}: expected {expected:?}, got {actual:?}"));
             }
         }

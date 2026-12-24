@@ -690,9 +690,8 @@ instances_busy_test_() ->
                 {ok, _, State1} = beamtalk_repl_loader:handle_load(
                     Path, state0(), beamtalk_repl_compiler:build_class_indexes()
                 ),
-                Class = beamtalk_class_registry:whereis_class('LoaderShapeBusy'),
                 [Busy, Idle] = [
-                    beamtalk_class_dispatch:class_send(Class, spawn, [])
+                    beamtalk_class_dispatch:class_send('LoaderShapeBusy', spawn, [])
                  || _ <- [1, 2]
                 ],
                 BusyPid = Busy#beamtalk_object.pid,
@@ -912,8 +911,8 @@ migration_test(Name, Test) ->
                     )
                 end,
                 Load("", ""),
-                Class = beamtalk_class_registry:whereis_class(list_to_atom(Name)),
-                Spawn = fun() -> beamtalk_class_dispatch:class_send(Class, spawn, []) end,
+                ClassName = list_to_atom(Name),
+                Spawn = fun() -> beamtalk_class_dispatch:class_send(ClassName, spawn, []) end,
                 Reload = fun(Extra, HookBody) ->
                     Load("  shapeVersion: 2\n", [
                         Extra,
@@ -1205,8 +1204,7 @@ precheck_class_shape_leaves_the_live_class_untouched_test_() ->
                 ),
                 ok = wait_for_shape_capture(<<"LoaderShapePrecheckLiveCounter">>),
                 ClassName = 'LoaderShapePrecheckLiveCounter',
-                ClassPid = beamtalk_class_registry:whereis_class(ClassName),
-                ModuleBefore = beamtalk_runtime_api:module_name(ClassPid),
+                ModuleBefore = beamtalk_runtime_api:module_name(ClassName),
                 _ = beamtalk_class_registry:drain_class_warnings_by_names([ClassName]),
 
                 PendingSource =
@@ -1223,13 +1221,12 @@ precheck_class_shape_leaves_the_live_class_untouched_test_() ->
                 _ = find_finding(dropped_without_bump, Findings),
 
                 %% ...but the live class is exactly as it was.
-                ?assertEqual(ClassPid, beamtalk_class_registry:whereis_class(ClassName)),
-                ?assertEqual(ModuleBefore, beamtalk_runtime_api:module_name(ClassPid)),
+                ?assertEqual(ModuleBefore, beamtalk_runtime_api:module_name(ClassName)),
                 ?assertEqual(
                     [], beamtalk_class_registry:drain_class_warnings_by_names([ClassName])
                 ),
                 ?assertEqual(false, code:is_loaded(beamtalk_precheck_scratch)),
-                Instance = beamtalk_class_dispatch:class_send(ClassPid, spawn, []),
+                Instance = beamtalk_class_dispatch:class_send(ClassName, spawn, []),
                 ?assertEqual(7, beamtalk_message_dispatch:send(Instance, count, [])),
 
                 %% The meta the precheck reads off the Core Erlang text
