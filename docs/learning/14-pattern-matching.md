@@ -187,7 +187,9 @@ TestCase subclass: Ch14MatchPatterns
 ### Guard expressions (when:)
 
 Add a `when:` guard to constrain when an arm matches. The guard is a
-block that must evaluate to `true` for the arm to fire:
+block that must evaluate to `true` for the arm to fire. It may hold only
+literals, variables, comparisons and arithmetic (`x > 0`, `x + 1 =:= y`); a
+guard that sends any other message, such as `x isEven`, is a compile error:
 
 <!-- btskip: illustrative BUnit test class: it uses classes the page does not define -->
 ```beamtalk
@@ -429,18 +431,19 @@ pairs inject: 0 into: [:acc :pair |
 ```
 </details>
 
-**2. match: with guards.** Write a `match:` expression that classifies a number
-as `"even"` or `"odd"` using a guard that checks `isEven`.
+**2. match: with guards.** Write a `match:` expression that classifies a
+temperature as `"freezing"` (below 0), `"cold"` (below 15) or `"warm"`.
 
 <details>
 <summary>Hint</summary>
 
 ```text
 7 match: [
-  x when: [x isEven] -> "even";
-  _ -> "odd"
+  t when: [t < 0] -> "freezing";
+  t when: [t < 15] -> "cold";
+  _ -> "warm"
 ]
-// => "odd"
+// => "cold"
 ```
 </details>
 
