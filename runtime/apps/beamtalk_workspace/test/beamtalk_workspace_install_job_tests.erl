@@ -28,6 +28,8 @@ job_test_() ->
         fun a_nested_edit_runs_inline/1,
         fun the_memory_bound_ends_the_job/1,
         fun the_deadline_ends_the_job/1,
+        fun a_job_that_dies_at_once_is_reported_with_its_reason/1,
+        fun a_job_nobody_watches_does_not_run/1,
         fun no_job_supervisor_runs_inline/1,
         fun no_job_supervisor_still_unlinks_the_job/1,
         fun interrupt_after_the_claim_reports_committed/1,
@@ -229,6 +231,40 @@ the_memory_bound_ends_the_job(_) ->
         )
     end.
 
+%% Its wrapper is held between the job's start and the monitor on it (BT-7086). The job must
+%% not run yet: a monitor on a dead process says `noproc`, not what it died of.
+a_job_that_dies_at_once_is_reported_with_its_reason(_) ->
+    fun() ->
+        beamtalk_test_proc:stop_registered(beamtalk_workspace_install_job_sup),
+        Sup = holding_supervisor(fun(Wrapper) -> true = erlang:resume_process(Wrapper) end),
+        Job = beamtalk_workspace_install_job:new_job([<<"Foo">>], fun() -> exit(self(), kill) end),
+        {Wrapper, Mon} = beamtalk_workspace_install_job:start_wrapper(Job),
+        Error = try_error(fun() ->
+            beamtalk_workspace_install_job:await(Job, Mon, Wrapper)
+        end),
+        ?assertMatch(<<"The edit of Foo was killed, most likely", _/binary>>, message_text(Error)),
+        beamtalk_test_proc:kill_and_wait(Sup)
+    end.
+
+%% The wrapper is killed in that same moment: nothing would see how the job ends.
+a_job_nobody_watches_does_not_run(_) ->
+    fun() ->
+        beamtalk_test_proc:stop_registered(beamtalk_workspace_install_job_sup),
+        Test = self(),
+        Sup = holding_supervisor(fun(Wrapper) -> exit(Wrapper, kill) end),
+        Job = beamtalk_workspace_install_job:new_job([], fun() -> Test ! ran end),
+        {Wrapper, Mon} = beamtalk_workspace_install_job:start_wrapper(Job),
+        JobPid =
+            receive
+                {held, Held} -> Held
+            after 4000 -> error(no_job)
+            end,
+        ?awaitMessage({'DOWN', Mon, process, Wrapper, killed}),
+        beamtalk_test_wait:dead(JobPid),
+        ?assertEqual({messages, []}, process_info(self(), messages)),
+        beamtalk_test_proc:kill_and_wait(Sup)
+    end.
+
 the_deadline_ends_the_job(_) ->
     fun() ->
         application:set_env(beamtalk_workspace, install_job_deadline_ms, 200),
@@ -294,6 +330,34 @@ run_edit(Fun) ->
 %% ended, so an edit that has run means the row is gone.
 await_edit_over() ->
     run_edit(fun() -> ok end).
+
+%% In the place of the job supervisor: starts one job, holds its wrapper, and gives it to
+%% `Then` once the job has ended or waits.
+holding_supervisor(Then) ->
+    Test = self(),
+    Sup = spawn(fun() ->
+        true = register(beamtalk_workspace_install_job_sup, self()),
+        Test ! {registered, self()},
+        receive
+            {'$gen_call', {Wrapper, _} = From, {start_child, [Job]}} ->
+                true = erlang:suspend_process(Wrapper),
+                {ok, JobPid} = beamtalk_workspace_install_job:start_link(Job),
+                true = unlink(JobPid),
+                beamtalk_test_wait:until(fun() ->
+                    lists:member(process_info(JobPid, status), [undefined, {status, waiting}])
+                end),
+                gen:reply(From, {ok, JobPid}),
+                Test ! {held, JobPid},
+                Then(Wrapper)
+        end,
+        receive
+            stop -> ok
+        end
+    end),
+    receive
+        {registered, Sup} -> Sup
+    after 4000 -> error(not_registered)
+    end.
 
 message_text(#beamtalk_error{message = {beamtalk_string, Text}}) -> Text;
 message_text(#beamtalk_error{message = Text}) -> Text.

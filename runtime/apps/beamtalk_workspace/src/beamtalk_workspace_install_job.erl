@@ -38,10 +38,11 @@ here (`new_job/2`, `start_wrapper/1`, `await/3`):
   job; the caller gets a structured `#beamtalk_error{}` (kind `load_error`)
   saying so. Both fire after the load may have returned, so such a job can
   leave code and source apart. A watcher process (`wrapper_main/1`, started by
-  the caller but linked to nothing) starts the job, monitors it and, when it is
-  gone, applies the recovery rule of `beamtalk_workspace_install_journal` (ADR
-  0157 stage A1b, BT-5927): a job that died after `code:load_binary/3` is
-  rolled forward (activation, source store, ChangeLog), one that died before it
+  the caller but linked to nothing) starts the job, monitors it (the job does
+  nothing until it is watched) and, when it is gone, applies the recovery rule
+  of `beamtalk_workspace_install_journal` (ADR 0157 stage A1b, BT-5927): a job
+  that died after `code:load_binary/3` is rolled forward (activation, source
+  store, ChangeLog), one that died before it
   is discarded. The journal format and the rule live in that module.
 
 A caller that is in an edit already (`in_edit/0`) runs the region inline.
@@ -292,6 +293,7 @@ wrapper_main(#{caller := Caller, ref := Ref} = Job) ->
 -spec watch_job(pid(), job()) -> ok.
 watch_job(JobPid, #{caller := Caller, ref := Ref} = Job) ->
     Mon = erlang:monitor(process, JobPid),
+    JobPid ! {watched, Ref},
     Reply =
         receive
             {job_result, Ref, Result, Warnings} ->
@@ -365,8 +367,22 @@ recover_job(JobPid, #{group_leader := GroupLeader}) ->
     end.
 
 -doc false.
+%% The job starts its work once its wrapper watches it. One that died before would be
+%% reported with `noproc`, not with what ended it; one whose wrapper is gone by then has
+%% done nothing that needs recovery, and does not start (BT-7086).
 -spec job_main(job()) -> ok.
-job_main(
+job_main(#{wrapper := Wrapper, ref := Ref} = Job) ->
+    Mon = erlang:monitor(process, Wrapper),
+    receive
+        {watched, Ref} ->
+            erlang:demonitor(Mon, [flush]),
+            run_job(Job);
+        {'DOWN', Mon, process, Wrapper, _} ->
+            ok
+    end.
+
+-spec run_job(job()) -> ok.
+run_job(
     #{
         caller := Caller,
         wrapper := Wrapper,
