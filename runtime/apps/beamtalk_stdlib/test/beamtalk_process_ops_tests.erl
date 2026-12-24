@@ -75,7 +75,7 @@ dict_round_trips_tagged_string_test() ->
 %% Every way of asking for a process's exit reason reports the real one for an
 %% exit that another process causes afterwards, never `noproc'. A flooded
 %% off-heap target handles signals from different senders out of order often
-%% enough (some 5% of runs) for this many runs to show a monitor that is only
+%% enough (1% of registrations) for 200 of them to show a monitor that is only
 %% sent, not established.
 registration_is_established_on_return_test_() ->
     Ways = [

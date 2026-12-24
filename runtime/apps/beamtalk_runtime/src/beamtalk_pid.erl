@@ -127,9 +127,14 @@ from the moment it returns (`monitor`, `onExit:`).
 
 `monitor/2` only sends the request. A third process told afterwards to kill
 `Pid` can overtake it, and the `'DOWN'` then says `noproc` (BT-7067). Asking
-`Pid` for its `monitored_by` list makes it handle the monitor first; it does not
-wait for `Pid`'s mailbox. `is_process_alive/1` is not enough: the test in
-`beamtalk_process_ops_tests` still sees `noproc` with it (OTP 28).
+`Pid` for its `links` makes it handle the monitor first; it does not wait for
+`Pid`'s mailbox.
+
+The item matters. The test in `beamtalk_process_ops_tests` still sees `noproc`
+with `is_process_alive/1` and with the `status`, `message_queue_len` and
+`registered_name` items, and never with `links` or `monitored_by` (OTP 28).
+`links` is the cheaper of the two: it does not grow with the number of
+watchers.
 
 Local pids only: the BIF has no remote form, and across nodes the monitor
 travels the same connection as anything this process sends next.
@@ -137,7 +142,7 @@ travels the same connection as anything this process sends next.
 -spec monitor_established(pid()) -> reference().
 monitor_established(Pid) ->
     Ref = erlang:monitor(process, Pid),
-    _ = node(Pid) =:= node() andalso erlang:process_info(Pid, monitored_by),
+    _ = node(Pid) =:= node() andalso erlang:process_info(Pid, links),
     Ref.
 
 -doc "The `runtime_error` for a liveness probe that failed for any reason but an unreachable node or a timeout.".
