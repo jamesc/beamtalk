@@ -1311,7 +1311,8 @@ mod tests {
         assert!(out.is_empty(), "{out:?}");
     }
 
-    /// Stdlib shadowing is a pre-check, so it is subject to the table too.
+    /// Without the types of Erlang functions, a directive that a type-derived
+    /// finding could satisfy is left alone; others are still judged.
     #[test]
     fn an_expect_that_erlang_types_could_satisfy_is_not_stale_without_them() {
         let source = "@expect type\nx := 1\n@expect dnu\ny := 2\n\
@@ -1366,6 +1367,7 @@ mod tests {
         }
     }
 
+    /// Stdlib shadowing is a pre-check, so it is subject to the table too.
     #[test]
     fn finalize_runs_stdlib_shadowing_only_when_asked() {
         let source = "Object subclass: Integer\n  foo => 42";

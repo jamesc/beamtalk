@@ -75,8 +75,9 @@ pub fn compute_diagnostics_with_native_types(
 ) -> Vec<Diagnostic> {
     let mut all_diagnostics = parse_diagnostics;
     let unresolved_ffi_checked;
+    let native_types_read = native_types.is_some();
 
-    if native_types.is_some() {
+    if native_types_read {
         let options = beamtalk_core::CompilerOptions::default();
         let ctx = beamtalk_core::semantic_analysis::AnalysisContext::default()
             .with_options(&options)
@@ -95,7 +96,7 @@ pub fn compute_diagnostics_with_native_types(
         module,
         all_diagnostics,
         unresolved_ffi_checked,
-        true,
+        native_types_read,
         &DiagnosticsTable::new(),
         PreChecks::default(),
         // Every `@expect` category stays validated on this path, as before.
@@ -167,7 +168,8 @@ pub fn compute_diagnostics_with_known_vars_and_classes(
         module,
         diagnostics,
         analysis_result.unresolved_ffi_checked,
-        true,
+        // No project, so no Erlang types.
+        false,
         diagnostics_overrides,
         PreChecks::default(),
         false,
@@ -204,7 +206,8 @@ pub fn compute_diagnostics_with_known_vars_classes_and_aliases(
         module,
         diagnostics,
         analysis_result.unresolved_ffi_checked,
-        true,
+        // No project, so no Erlang types.
+        false,
         diagnostics_overrides,
         PreChecks::default(),
         false,
