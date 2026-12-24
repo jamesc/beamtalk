@@ -25,7 +25,7 @@ You need not delete `_build/`. The first build with 0.10 compiles the project an
 > Workspace flush
 ```
 
-If you renamed or removed classes or methods, use `Workspace flushIncludingDestructive`. Look at the result with `git diff` before you commit it. 0.9.0 has bugs in this area that 0.10 fixes: a class-side method can lose its `class`, and an edit made after a rename can be missing.
+If you renamed or removed classes or methods, use `Workspace flushIncludingDestructive`. Look at the result with `git diff` before you commit it. **A flush deletes the `///` comment above each method you edited at the prompt:** put the removed lines back. 0.9.0 has bugs in this area that 0.10 fixes: a class-side method can lose its `class`, and an edit made after a rename can be missing.
 
 Do not install over 0.9.0 while a workspace runs. The running workspace then loads parts of the new version, and `Workspace flush` can fail with `Undefined function`.
 
@@ -122,7 +122,7 @@ Write `uses: JsonMappable overriding: #(#asJson)`. The JSON stays as it was.
 
 ### "`x` is assigned in a block passed to `ifTrue:` …"
 
-If the message says "with a wrong number of block parameters", look at the parameters of the blocks. `ifTrue:` passes none: write `[x := 1]`, not `[:p | x := 1]`. Where the variable belongs to the block itself, there is no message; the wrong block raises an arity error when it runs.
+If the message says "where a block has a wrong number of parameters", look at the parameters of every block in that send. If both assign a variable, both are marked, also the correct one. `ifTrue:` passes none: write `[x := 1]`, not `[:p | x := 1]`. Where the variable belongs to the block itself, there is no message; the wrong block raises an arity error when it runs.
 
 ### "Loop condition `c` never sees the new value of `x`"
 
@@ -222,12 +222,13 @@ An `on:do:` handler for the old class or kind no longer catches these:
 |--------------|-----|------|
 | `nil ++ "a"`, `nil % 2` | `type_error` (a `TypeError`) | `does_not_understand` (a `RuntimeError`) |
 | A block with the wrong number of parameters given to `sort:`, `detect:`, `groupBy:` and others | `type_error` | `arity_mismatch` |
-| A block that assigns an outer variable, sent with `keysAndValuesDo:`, `doWithKey:`, `at:ifAbsent:` or `at:ifPresent:` to something that isn't a `Dictionary` | `type_error` | `stateful_block_dispatch` or `does_not_understand` |
+| A block that assigns an outer variable, sent with `keysAndValuesDo:`, `doWithKey:`, `at:ifAbsent:`, `at:ifPresent:` or `at:ifPresent:ifAbsent:` to something that isn't a `Dictionary` | `type_error` | `stateful_block_dispatch` or `does_not_understand` |
 | A `throw` or an exit in a class method, sent to a class held in a variable | `RuntimeError` | `ThrowError`, `ExitError` |
 | Bad options for `Subprocess spawnWith:` or `open:…` | `instantiation_error` | `argument_error` or `type_error` |
-| An unset or unknown field in an actor's own `initialize` | `unknown_field` | `InstantiationError`, with the first error as its `reason` |
-| `DynamicSupervisor startChild:name:` when a `native:` child fails to start | the child's own error | `child_start_failed`, with that error as its `reason` |
-| A pool child that refuses its options, in `SupervisionChildCrashed` | the kind of the child's error | `initialize_failed` |
+| An unknown field in something that an actor's own `initialize` creates, such as `aClass new: #{…}` | `unknown_field` | `InstantiationError`, with the first error as its `reason` |
+| A `native:` actor whose `init/1` stops with a Beamtalk error, started with `spawnAs:` or `spawnWith:as:` | the child's own error | `InstantiationError`, with that error as its `reason` |
+| The same, started with `DynamicSupervisor startChild:name:` | the child's own error | `child_start_failed`, with that error as its `reason` |
+| The same, as the `reason` of the `SupervisionChildCrashed` announcement | the kind of the child's error | `initialize_failed` |
 
 `5 % 2.5` still raises a `type_error`, with a text that names the argument. Convert it first:
 
@@ -274,7 +275,9 @@ An upgrade is a restart. A running node refuses modules of another version, so d
 
 See [Deploying](development/deploying.md) for the rest.
 
-If you do keep state across versions: a `Set` that 0.9.0 built, with more than 32 elements or with both `1` and `1.0`, works but is not equal to the same `Set` built new. Write `Set withAll: old asList`. `Binary deserialize:` does this for you.
+**Stored data.** `Binary deserialize:` reads what 0.9.0 wrote with `Binary serialize:`. If you read it with Erlang's `binary_to_term`, or get it from a node that still runs 0.9.0, a `Set` with more than 32 elements needs care: it answers every message correctly, but it is not equal to the same `Set` built new, so a `Dictionary` with it as a key does not find it. Convert it with `Set withAll: old asList`.
+
+The other way round does not work. 0.9.0 cannot read a `Set` with more than 32 elements that 0.10 wrote: `includes:` answers `false` and `size` raises an error. Keep a copy of your data files if you may have to go back.
 
 If you kept the output of `bin/<name> rpc` or `remote_console` calls, look through it: up to 0.9.0 a crash report there could show values of `class secretState`.
 

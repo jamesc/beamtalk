@@ -126,8 +126,8 @@ impl Escape {
                  compiler runs it as a closure and does not thread it through"
             ),
             Self::BlockArity(selector) => format!(
-                "passed to `{selector}` with a wrong number of block parameters, so the compiler \
-                 does not thread it through"
+                "passed to `{selector}`, where a block has a wrong number of parameters, so the \
+                 compiler does not thread it through"
             ),
             Self::ExceptionNotInlined(selector) => format!(
                 "of an `{selector}` whose blocks are not all written in place, which the compiler \
