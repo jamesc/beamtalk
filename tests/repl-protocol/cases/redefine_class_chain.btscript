@@ -46,6 +46,37 @@ rdcX gamma
 rdcX beta
 // => #beta
 
+// The same when ClassBuilder redefined the class in between. Its actors belong to it all the time.
+Object classBuilder name: #RdcNew; superclass: Actor; methods: #{#built => [:_s | #built]}; register
+// => RdcNew
+
+Actor subclass: RdcNew  delta => #delta
+// => _
+
+rdcX delta
+// => #delta
+
+RdcNew renameTo: #RdcLast
+// => RdcLast
+
+Object classBuilder name: #RdcLast; superclass: Actor; methods: #{#built => [:_s | #built]}; register
+// => RdcLast
+
+RdcLast renameTo: #RdcNew
+// => RdcNew
+
+Actor subclass: RdcOld  gamma => #gamma2
+// => _
+
+Actor subclass: RdcNew  delta => #delta2
+// => _
+
+rdcX delta
+// => #delta2
+
+RdcOld spawn gamma
+// => #gamma2
+
 // === No class is below itself: every such definition is refused, and changes nothing ===
 
 Value subclass: RdcA  a => #a
