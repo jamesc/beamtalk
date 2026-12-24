@@ -33,6 +33,7 @@ maps.
 -include_lib("beamtalk_runtime/include/beamtalk_sentinel_tags.hrl").
 
 -export([
+    new/0,
     from_list/1,
     size/1,
     is_empty/1,
@@ -83,6 +84,11 @@ data_to_list(Data) ->
 %%% ============================================================================
 %%% Construction
 %%% ============================================================================
+
+-doc "The empty Array.".
+-spec new() -> map().
+new() ->
+    new(#{}).
 
 -doc "Create an Array from a list of elements.".
 -spec from_list(list()) -> map().

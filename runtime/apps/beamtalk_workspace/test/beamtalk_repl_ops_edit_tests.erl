@@ -41,6 +41,8 @@ edit_ops_test_() ->
             fun save_method_records_author/0},
         {"save-method reports a ChangeLog append failure as a warning",
             fun save_method_reports_changelog_warning/0},
+        {"a single-method save and `>>` report the TestCase `// =>` warning (BT-6757)",
+            fun single_method_edits_report_assertion_comment/0},
         {"save-class stamps the ChangeLog entry with the given author",
             fun save_class_records_author/0},
         {"save-class rejects a bad author_kind and leaves the caller unstamped",
@@ -278,6 +280,11 @@ save_method_refuses_stale_protocol_edit() ->
         {error, #beamtalk_error{kind = stale_edit}},
         save_from(Name, <<"greet">>, Greet($2), Read)
     ),
+    %% BT-6902: a protocol's keyword method without its header says what to send.
+    {error, #beamtalk_error{message = {beamtalk_string, NoHeader}}} = request(<<"save-method">>, #{
+        <<"class">> => Name, <<"selector">> => <<"at:put:">>, <<"source">> => <<"self foo">>
+    }),
+    ?assertNotEqual(nomatch, binary:match(NoHeader, <<"at: arg1 put: arg2 => ...">>)),
     %% A new one, by two editors at once.
     New = <<"editOpsProvided">>,
     ?assertEqual(<<"none">>, version(Name, <<"instance">>, New)),
@@ -406,6 +413,29 @@ save_method_reports_changelog_warning() ->
     after
         true = erlang:register(beamtalk_workspace_changelog, Clog)
     end.
+
+%% BT-6757: both single-method paths report the compiler's warnings.
+single_method_edits_report_assertion_comment() ->
+    {ok, _, _, _, State} = beamtalk_repl_eval:do_eval(
+        "TestCase subclass: EditOpsNoteTest\n  testA => 1", beamtalk_repl_state:new()
+    ),
+    {value, #{<<"warnings">> := Saved}} = request(<<"save-method">>, #{
+        <<"class">> => <<"EditOpsNoteTest">>,
+        <<"selector">> => <<"testA">>,
+        <<"source">> => <<"testA => 1 // => 1">>
+    }),
+    ?assert(lists:any(fun is_assertion_comment_warning/1, Saved)),
+    %% The hint, which says what to write instead, comes with it.
+    ?assert(lists:any(fun(W) -> binary:match(W, <<"self assert:">>) =/= nomatch end, Saved)),
+    {ok, _, _, Typed, _} = beamtalk_repl_eval:do_eval(
+        "EditOpsNoteTest >> testB => 2 // => 2", State
+    ),
+    ?assert(
+        lists:any(fun(#{message := M}) -> is_assertion_comment_warning(M) end, Typed)
+    ).
+
+is_assertion_comment_warning(Text) ->
+    binary:match(Text, <<"not checked inside a TestCase method">>) =/= nomatch.
 
 %% BT-5206: MCP stamps its saves `agent` (ADR 0082); `save-class` takes the same
 %% `author` / `author_kind` params as `save-method`, so a new class is recorded

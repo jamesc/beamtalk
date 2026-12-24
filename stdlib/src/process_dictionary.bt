@@ -9,6 +9,10 @@
 /// reads the dictionary of whoever sent the message; a value written in one
 /// process is invisible to every other process.
 ///
+/// The REPL and the IDE evaluate every input in a process of its own, so there
+/// `ProcessDictionary at: #a put: 1` and then, as a second input,
+/// `ProcessDictionary at: #a` answers `nil`.
+///
 /// Missing keys answer `nil` (not Erlang's raw `undefined`), so a lookup is
 /// safe to chain with `ifNil:`.
 ///

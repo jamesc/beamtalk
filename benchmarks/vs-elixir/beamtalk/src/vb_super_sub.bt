@@ -1,0 +1,7 @@
+// Copyright 2026 James Casey
+// SPDX-License-Identifier: Apache-2.0
+
+// An override that only calls its superclass (row 5d, BT-6850).
+VbBase subclass: VbSuperSub
+
+  base -> Integer => super base

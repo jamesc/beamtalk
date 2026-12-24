@@ -88,6 +88,18 @@ TestCase subclass: ActorSpawnMonitoredAsyncTest
     self assert: obs others isEmpty
     obs stop
 
+  // BT-6936: the reason is an exception that Beamtalk code can read, not the runtime's record.
+  testUnknownFieldDeliversTheExceptionInTheDown =>
+    options := #{#bogus => 1}
+    reason := DownWatch spawn reasonOf: [AsyncOrderActor spawnMonitoredAsyncWith: options]
+    self assert: (reason at: 1) kind equals: #unknown_field
+    self deny: ((reason at: 1) details includesKey: #config_rejection)
+
+  testUninitializedFieldDeliversTheExceptionInTheDown =>
+    reason := DownWatch spawn reasonOf: [UninitializedStateActor spawnMonitoredAsync]
+    self assert: reason kind equals: #uninitialized_state_error
+    self assert: reason errorClass equals: #UninitializedStateActor
+
   // === Messages sent before initialize finishes run after it ===
   testMessageSentRightAfterSpawnRunsAfterInitialize =>
     pair := AsyncOrderActor spawnMonitoredAsync

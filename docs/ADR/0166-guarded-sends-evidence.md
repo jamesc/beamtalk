@@ -174,6 +174,22 @@ Timings from BT-6610 (`--optimize`, `just bench`): n-body 27.57 s to 12.12 s, fa
 
 The codegen tests that pin the guarded shape for `List(Body)` are in `crates/beamtalk-codegen/src/core_erlang/tests/typed_element_sends.rs`: a `do:`, `inject:into:` and `collect:` block parameter, and the results of `first`, `inject:into:` and `collect:`, each compile to `call 'bt@body':'dispatch'('x', …)` behind the class-tag guard (no `Mod:x/1`, no map pattern), and the same sends over a bare `List` stay `beamtalk_message_dispatch:send`.
 
+### Untyped sends whose selector has one implementor (BT-6615, maintainer decision 3)
+
+Counted 2026-12-23 with a compiler built from `jamesc/beamtalk` at `5903a4a` plus the BT-6615 report change, which only adds text to the report's hints (no code is generated differently). Command: `BEAMTALK_CODEGEN_DIAGNOSTICS=1 beamtalk build --force --optimize`; the figures are from the `implementors: N` detail on each `untyped` hint. "In scope" is the class hierarchy the build compiles against (the package, its dependencies and the stdlib): a class that defines the selector itself counts once per side, the accessors of a `Value` field count, an inherited method and a protocol do not. Extension methods are not counted; none of these sources has one. These are static sites, not how often each runs.
+
+| Package | Commit | Dynamic sites | `untyped` | one implementor | none | two or more |
+|---|---|--:|--:|--:|--:|--:|
+| `benchmarks-game` before the annotations | `beamtalk-examples@6ea8fdc` | 63 | 52 | 35 | 0 | 17 |
+| `benchmarks-game` today | `beamtalk-examples@9ab964c` | 9 | 5 | 0 | 0 | 5 |
+| Buccaneer | `beamtalk-buccaneer@f2eac73` (`src/` is the same at `d896975`) | 327 | 85 | 29 | 4 | 52 |
+
+- **Unannotated n-body is the case the guess fits.** 33 of the 35 are `Body` selectors (`mass` 10; `x`, `y`, `z` 4 each; `vx`, `vy`, `vz` 3 each; `drift:`, `pulledBy:dt:` 1 each); the other two are `String` methods. The annotations have since closed all 52 untyped sites.
+- **Buccaneer is different.** 29 of 85 untyped sites (34%, 9% of all 327 dynamic sites). By the implementor: 14 are built-in receivers (`Binary` 8, `Boolean` 3, `String` 3), 9 are fields and `with…:` updates of the package's own `Value` classes, 2 `Result error`, 2 `ReplyTo` (an `Object`), 2 class-side.
+- The four with no implementor (`init`, `handleIn:` twice, `handleControl:`) are protocol methods on receivers declared `Dynamic`.
+
+One implementor is not proof of the receiver's class, so any use of this would still need the guard.
+
 ## The prototype module
 
 ```erlang

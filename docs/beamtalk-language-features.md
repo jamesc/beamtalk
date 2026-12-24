@@ -306,6 +306,8 @@ e reason reason    // => #eaddrinuse
 
 It is the same for `spawnWith:`, `spawnMonitored`, `spawnAs:` and its variants, a spawn on another node (`spawnOn:`), and the forms that answer a `Result`. If a supervisor does not start because a child's `initialize` raised, the `reason` of the supervisor's own error (`#supervisor_start_failed`, or `#child_start_failed` from a pool) is the child's original error. `spawnMonitoredAsync` has no error to raise: the failure arrives in the `#DOWN` message.
 
+A field that `initialize` left without a value of its type is such a failure too. A key given to `spawnWith:` that the class does not declare is not: it is the caller's mistake, so the spawn raises the `#unknown_field` error itself.
+
 **Stopping with a reason** — `stop` stops an actor with reason `#normal`. `stopWith: reason` (and `stopWith: reason timeout: ms`) stops it with any reason you choose; `terminate:` receives exactly that reason, and so does every `onExit:` block. This lets an actor route its cleanup on *why* it stopped, OTP-style:
 
 ```beamtalk
@@ -1527,6 +1529,8 @@ For the same reason, **declaring `hash` is a compile error**, on either side of 
 
 Several selectors are compiled inline, so a direct send never asks an actor: `yourself`, `class`, `hash`, `isNil`, `notNil`, `ifNil:`, `respondsTo:`, `=:=`, `=/=`, `==` and `/=`. Sent to an actor through `perform:`, they are answered the same way, from the reference you hold. This works for a stopped or unreachable actor too.
 
+So a class can't define one of them either, nor `ifNotNil:`, `ifNil:ifNotNil:` or `ifNotNil:ifNil:`: the method would only be reached by `perform:`. It is a compile error in the same places as `hash`, and so is a field of a value class that would get such a getter (`field: class`) or constructor (`field: ifNil`). A protocol may still *require* one. A proxy is no exception: `aProxy class` answers the proxy's own class. Give the method its own name, such as `targetClass`.
+
 <!-- btskip: does not run as written: `hash` cannot be defined -->
 ```beamtalk
 Value subclass: Money
@@ -1727,7 +1731,7 @@ Common uses:
     - The whole body is one FFI call with only literals or the method's own parameters as arguments (`class new => (Erlang erlang) make_ref`), or `self delegate` on a `native:` class. For `new:`, `startLink` and `startLink:` it can also forward to one of the class's own class methods, whose body is such a call or its selector primitive (`class new: elements => self withAll: elements`).
     - The Erlang function is on the compiler's list of functions known to create nothing (`make_ref`, some of `lists` and `maps`, and the functions behind the stdlib constructors below). An Erlang function that is not on the list, one of your own included, keeps the constructor in the constructor owner.
 
-    In the stdlib these are `Reference new`, `Random new`, `Queue new`, `List new:`, `Set new`, `Set new:`, `Array new:`, `Tuple new:` and `AtomicCounter new:`. A constructor that the compiler cannot prove only costs a message to the constructor owner.
+    In the stdlib these are `Reference new`, `Random new`, `Queue new`, `List new:`, `Set new`, `Set new:`, `Array new`, `Array new:`, `Tuple new:` and `AtomicCounter new:`. A constructor that the compiler cannot prove only costs a message to the constructor owner.
 
     **The development check.** The proof rests on a list that can be wrong, and code that a proven constructor reaches (the `asList` of its argument, or a field default of a `Value`) can still create something. So a build without `--optimize`, and a class compiled in the REPL's workspace, checks each constructor that runs in the caller, and a `Value`'s generated `new` whose field defaults run code. When one leaves a link, a port, a monitor or an ETS table with the calling process, a warning is logged with the class, the selector and what was left; in a workspace it is in `workspace.log`. The fix is the same as for `class-method-process-resource` below: create the resource in an Actor. `beamtalk release`, an escript and `--optimize` builds contain no check. Timers are not checked, and because the ETS count is of the whole node, a table made by another process at the same moment can make the check name a table that the caller already owned.
 
@@ -3410,7 +3414,8 @@ error: Describable provides `printString`, which AuditRecord would otherwise
 `printString` and `displayString` inherited from `Object`/`Value` are
 exempt (they're cosmetic defaults every class is expected to replace); every
 other inherited selector — including `equals:` — needs `overriding:`. A trait
-cannot provide `hash`, which [no class may define](#hash-cannot-be-defined).
+cannot provide `hash`, `isNil` or another selector that the compiler answers
+itself, which [no class may define](#hash-cannot-be-defined).
 
 Two traits providing the same selector to one class is a compile error
 unless the class defines that selector itself or one `uses:` line excludes
@@ -3587,7 +3592,7 @@ An Actor class may override `printString`, and the REPL, MCP `evaluate` and a re
 
 Value forms carry `field:` **labels** while process forms are **positional**; the process heads (`Actor` / `Supervisor` / `DynamicSupervisor`) are **reserved kind words** no user Value class may shadow, so the two shapes are unambiguous. Raw platform primitives (`Pid`, `Port`, `Reference`, `Tuple`) keep their Erlang-native `#Pid<…>` / `#Port<…>` rendering — they *are* Erlang terms.
 
-Nested `Value` fields expand recursively (so `Line(from: Point(x: 0, y: 0), to: Point(x: 3, y: 4))` shows in full), each rendered via its own `printString` (Debug form — strings stay quoted), bounded by depth (default 5), width, and total-length caps; truncated positions render as `...`. A nested value whose class overrides `printString` shows the override's text at any depth, so an override can hide a field; one that raises, does not answer in time or prints its own holder shows as `ClassName(...)`, never as its fields. The override runs in a process of its own.
+Nested `Value` fields expand recursively (so `Line(from: Point(x: 0, y: 0), to: Point(x: 3, y: 4))` shows in full), each rendered via its own `printString` (Debug form — strings stay quoted), bounded by depth (default 5), width, and total-length caps; truncated positions render as `...`. The length cap also bounds the work of printing, except in a `Dictionary`: its keys decide its order, so every key is rendered before the cap is applied, and dictionaries nested as keys can still be slow to print. A nested value whose class overrides `printString` shows the override's text at any depth, so an override can hide a field; one that raises, does not answer in time or prints its own holder shows as `ClassName(...)`, never as its fields. The override runs in a process of its own.
 
 **An override hides a field from printed text only.** The Inspector lists every field of a value, and a crash log writes the raw value, not its `printString`. To hide a field in all of them, name it in `class secretFields` (see [Secret Fields of a Value](#secret-fields-of-a-value-bt-6812)).
 
@@ -4405,7 +4410,7 @@ An `on:do:` or `ensure:` threads a write only when its protected block and its h
 
 **An actor block that reads a field may escape** (ADR 0137; this retires the BT-3952 restriction of ADR 0133's amendment). In an actor instance method a block reads the actor's fields as they are when it runs, not when it was made; see [Actor Blocks See Live State](#actor-blocks-see-live-state). The local-threading rows listed in `validators/local_threading/` remain until BT-3913 lowers them.
 
-These lookup handlers are lowered inline, behind a runtime check that the receiver is a `Dictionary`: a handler that writes an outer local sent to anything else (an `Ets`, a value-type instance with its own `at:ifAbsent:`, a user class) raises a structured `type_error` instead of dropping the write. A receiver statically known not to be a `Dictionary` (`self`/`super` outside one, or an inferred type that is a known other class such as `Ets`) keeps the compile error. In a closure that is not inlined (a stored block, a block passed to another method) the enclosing block escapes, and in the REPL the handler is still a compile error.
+These lookup handlers are lowered inline, behind a runtime check that the receiver is a `Dictionary`: a handler that writes an outer local sent to anything else (an `Ets`, a value-type instance with its own `at:ifAbsent:`, a user class) raises `stateful_block_dispatch`, or `does_not_understand` if it has no such method, instead of dropping the write. A receiver statically known not to be a `Dictionary` (`self`/`super` outside one, or an inferred type that is a known other class such as `Ets`) keeps the compile error. In a closure that is not inlined (a stored block, a block passed to another method) the enclosing block escapes, and in the REPL the handler is still a compile error.
 
 ```text
 error: `count` is assigned in a block passed to a class method (`new:`); it would run in another process
@@ -4490,7 +4495,7 @@ In a value-type method, a `do:`, `collect:` or `inject:into:` that writes a fiel
 - **REPL arms**: in the REPL, the arms of a conditional, the blocks of an `on:do:`/`ensure:`, the block of a `Result tryDo:` and an evaluated block (`[...] value`, `[:k | ...] value: x`) are producer frames too: a loop, fold, conditional, exception construct or `[...] value`/`value:` send at a statement, an assignment's value or an operand of an arm statement keeps its writes (`[x ifTrue: [(xs inject: 0 into: [:a :e | t := t + e. a + e]) + 1]] on: Error do: [:e | 0]`); an evaluated block counts only when the send's arity matches the block's, and a mismatched `[t := t + 1] value: 1` in an arm raises the usual wrong-number-of-arguments error
 - **`on:do:` and `ensure:`**: `[t := t + 1] ensure: [u := u + 1]` in any producer position; the protected body, handler and cleanup are arms of the producer
 - **`Result tryDo:`**: `r := Result tryDo: [t := t + 1. 1 / 0]`, the Tier 2 twin of the one-argument `tryDo:`; the receiver must be the literal `Result` class reference. A `tryDo:` sent to any other receiver keeps its dynamic send, and a writing block passed to it is the "block writes outer local" error
-- **`Dictionary at:ifAbsent:`, `at:ifPresent:`, `at:ifPresent:ifAbsent:`**: `d at: #k ifAbsent: [t := t + 1. 0]`, `d at: #k ifPresent: [:v | t := t + v. v]` and `d at: #k ifPresent: [:v | t := t + v. v] ifAbsent: [u := u + 1. 0]` in statement, assignment, operand, `^`, conditional-arm, `on:do:` body and handler positions, and in loop and fold bodies (`keys do: [:k | d at: k ifAbsent: [misses := misses + 1. 0]]`; in an actor method the value of an assignment or an operand directly in a fold body is still a compile error, as for a conditional). The handler is lowered inline behind a runtime check that the receiver is a `Dictionary`; any other receiver (an `Ets`, a user class) raises a structured `type_error` instead of dropping the write, and a receiver statically known not to be a `Dictionary` is a compile error. A lookup in a closure that is not inlined or in the REPL is still a compile error. `at:ifAbsentPut:` and `removeKey:ifAbsent:` handlers are not producers (the §6 error): an immutable `Dictionary` does not define them, so write `at:ifAbsent:` and then `at:put:`
+- **`Dictionary at:ifAbsent:`, `at:ifPresent:`, `at:ifPresent:ifAbsent:`**: `d at: #k ifAbsent: [t := t + 1. 0]`, `d at: #k ifPresent: [:v | t := t + v. v]` and `d at: #k ifPresent: [:v | t := t + v. v] ifAbsent: [u := u + 1. 0]` in statement, assignment, operand, `^`, conditional-arm, `on:do:` body and handler positions, and in loop and fold bodies (`keys do: [:k | d at: k ifAbsent: [misses := misses + 1. 0]]`; in an actor method the value of an assignment or an operand directly in a fold body is still a compile error, as for a conditional). The handler is lowered inline behind a runtime check that the receiver is a `Dictionary`; any other receiver (an `Ets`, a user class) raises `stateful_block_dispatch`, or `does_not_understand` if it has no such method, instead of dropping the write, and a receiver statically known not to be a `Dictionary` is a compile error. A lookup in a closure that is not inlined or in the REPL is still a compile error. `at:ifAbsentPut:` and `removeKey:ifAbsent:` handlers are not producers (the §6 error): an immutable `Dictionary` does not define them, so write `at:ifAbsent:` and then `at:put:`
 
 **The protected-region rule.** A local written inside the block of an `on:do:` or `Result tryDo:` that then raises is *discarded*: after the handler runs, the local has the value it had on entering the block. Writes made before entering the block are kept, and writes made by the handler itself (and by an `ensure:` cleanup) are kept. This holds in every method kind and in the REPL.
 
@@ -10473,6 +10478,15 @@ s asList
 ```
 
 If you need immediate side effects, use the eager collection method (`List do:`) or call a terminal operation right away.
+
+### JSON of a Collection
+
+`Json generate:` writes a collection as the array of its elements, in the order of `asList`; a `Dictionary` becomes an object. The rule is a method, `Collection>>asJson`, so your own `Collection` subclass follows it, and overrides `asJson` where another form fits better (a sorted map would answer a Dictionary). All elements are written out: `(1 to: 1000000)` gives a million numbers, and a `Bag` repeats each element as often as it occurs; write `aBag counts` for the short form. A `Tuple` and a `Stream` have no JSON form and raise a `type_error`: a Stream may never end, so send it `take:` first. For the same reason, a `Collection` of your own that never ends needs its own `asJson`.
+
+```beamtalk
+Json generate: #[1, (Queue withAll: #(2, 3))]  // => "[1,[2,3]]"
+Json generate: (Stream from: 1)                // => ERROR: type_error
+```
 
 ### JsonMapping — Declarative JSON Field Mapping
 

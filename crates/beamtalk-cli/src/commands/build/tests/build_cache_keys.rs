@@ -50,10 +50,10 @@ fn test_changed_native_spec_rechecks_unchanged_caller() {
     );
 }
 
-/// BT-6099: `--optimize` switches the BEAM profile, and the provenance stamp
+/// BT-6099: `--optimize` changes the generated code, and the provenance stamp
 /// makes the switch rebuild exactly once in each direction.
 #[test]
-fn test_switching_beam_profile_rebuilds_once() {
+fn test_switching_optimize_rebuilds_once() {
     let env = &beamtalk_cli::env::Env::from_process();
     let temp = TempDir::new().unwrap();
     let project = create_test_project(&temp);
@@ -125,7 +125,7 @@ fn test_build_flag_change_forces_provenance_rebuild() {
         stdlib_mode: true,
         ..default_options()
     };
-    // BT-5993: a release/escript build must not reuse the dev profile's beams.
+    // A release or escript build must not reuse beams with development checks.
     let optimized = beamtalk_core::CompilerOptions {
         optimize_beam: true,
         ..default_options()
@@ -148,7 +148,7 @@ fn test_build_flag_change_forces_provenance_rebuild() {
     );
     assert!(
         provenance_requires_rebuild(&build_env, &optimized),
-        "optimized BEAM profile after a dev build"
+        "optimized build after a development build"
     );
 
     crate::commands::build_stamp::write_stamp_with_flags(

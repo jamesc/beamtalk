@@ -6,9 +6,9 @@
 
 use beamtalk_process::errln;
 
+use crate::beam_compiler::BeamCompiler;
 #[cfg(test)]
 use crate::beam_compiler::CompileContext;
-use crate::beam_compiler::{BeamCompiler, BeamProfile};
 use beamtalk_core::file_walker::{FileWalker, collect_project_source_files};
 #[cfg(test)]
 use beamtalk_core::semantic_analysis::consulted::ConsultedSurface;
@@ -183,24 +183,25 @@ pub(crate) fn compile_file(
 }
 
 /// Compile Core Erlang files to BEAM bytecode, reporting incremental build
-/// status to the user.
+/// status to the user. `what` names the files in that report ("files",
+/// "fixtures").
 pub(crate) fn compile_to_beam(
+    what: &str,
     build_dir: &Utf8Path,
     core_files: &[Utf8PathBuf],
-    optimize_beam: bool,
     changed_count: usize,
     unchanged_count: usize,
     total_files: usize,
 ) -> Result<()> {
     // Report incremental build status.
     if core_files.is_empty() {
-        errln!("All {total_files} files unchanged — nothing to compile");
+        errln!("All {total_files} {what} unchanged — nothing to compile");
         info!("All files up-to-date — nothing to compile");
     } else if unchanged_count > 0 {
-        errln!("Compiling {changed_count} of {total_files} files ({unchanged_count} unchanged)");
+        errln!("Compiling {changed_count} of {total_files} {what} ({unchanged_count} unchanged)");
         info!(count = core_files.len(), "Compiling changed files to BEAM");
     } else {
-        errln!("Compiling {total_files} files");
+        errln!("Compiling {total_files} {what}");
         info!(count = core_files.len(), "Compiling changed files to BEAM");
     }
 
@@ -208,12 +209,7 @@ pub(crate) fn compile_to_beam(
     let beam_count = if core_files.is_empty() {
         0
     } else {
-        let compiler =
-            BeamCompiler::new(build_dir.to_path_buf()).with_beam_profile(if optimize_beam {
-                BeamProfile::Optimized
-            } else {
-                BeamProfile::Dev
-            });
+        let compiler = BeamCompiler::new(build_dir.to_path_buf());
         let beam_files = compiler
             .compile_batch(core_files)
             .wrap_err("Failed to compile Core Erlang to BEAM")?;

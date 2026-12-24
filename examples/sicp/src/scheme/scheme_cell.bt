@@ -13,10 +13,7 @@
 ///
 /// ## Examples
 /// ```beamtalk
-/// env := SchemeEnv empty
-/// cell := env newCell: 1
-/// cell value: 2
-/// cell value   // => 2
+/// cell := SchemeEnv empty newCell: 1. cell value: 2. cell value   // => 2
 /// ```
 typed Value subclass: SchemeCell
   field: id :: Integer

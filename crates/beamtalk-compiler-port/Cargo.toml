@@ -24,6 +24,8 @@ beamtalk-core = { workspace = true }
 beamtalk-project.workspace = true
 # why: BT-6837 — the name of the variable that relaxes the `min-beamtalk` check.
 beamtalk-env.workspace = true
+# why: BT-6971 — writes to stderr that a closed one does not turn into a panic.
+beamtalk-process.workspace = true
 # why: ADR 0117 step 5 (BT-3361) — the compiler-port protocol's `queries`
 # commands (diagnostics, completions, senders/sends/announce-sites/
 # references/field-accesses/ffi-sites queries, selector rename) moved out of

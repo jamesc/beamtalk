@@ -420,11 +420,12 @@ pause_overtakes_a_write() ->
     ?assert(is_integer(After)),
     ?assertNotEqual(Before, After).
 
+%% `badarg`: the process had ended before the call. `exited`: it ended while the call waited for it.
 suspended(Pid) ->
     try erlang:suspend_process(Pid) of
         true -> [Pid]
     catch
-        error:badarg -> []
+        error:Reason when Reason =:= badarg; Reason =:= exited -> []
     end.
 
 keep_putting(N) ->
