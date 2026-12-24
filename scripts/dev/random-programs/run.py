@@ -158,7 +158,7 @@ class Batch:
                 pre = [f"{k} := {lit(v)}" for k, v in inp.items()]
                 body = [render(x) for x in prog]
                 lines.append(". ".join(pre + body)); tags.append(("P", i, j))
-                if not has_ret(prog):
+                if j == 0 and not has_ret(prog):
                     ls = [". ".join(pre)] + body
                     lines += ls; tags += [None] * (len(ls) - 1) + [("S", i, j)]
         os.makedirs(s.dir + "/p", exist_ok=True)
