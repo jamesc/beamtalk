@@ -86,6 +86,10 @@ pub(crate) fn handle_compile(request: &Map) -> Term {
         }
         _ => Vec::new(),
     };
+    let (class_module_index, class_superclass_index) = match extract_class_indexes(request) {
+        Ok(indexes) => indexes,
+        Err(resp) => return resp,
+    };
     let (all_diagnostics, analysis) = analyse_module(
         &module,
         parse_diagnostics,
@@ -96,6 +100,7 @@ pub(crate) fn handle_compile(request: &Map) -> Term {
             stdlib_mode,
             stdlib_shadowing: !stdlib_mode,
             extra: package_errors,
+            loaded_superclasses: &class_superclass_index,
             source: Some(&source),
         },
     );
@@ -141,11 +146,6 @@ pub(crate) fn handle_compile(request: &Map) -> Term {
                 "No class, protocol or type alias definition found in source".to_string(),
             ]);
         }
-    };
-
-    let (class_module_index, class_superclass_index) = match extract_class_indexes(request) {
-        Ok(indexes) => indexes,
-        Err(resp) => return resp,
     };
 
     // Protocol-only files need the same early-return path as

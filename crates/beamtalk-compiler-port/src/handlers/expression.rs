@@ -56,6 +56,7 @@ pub(crate) fn parse_and_check_expression(
     known_vars: &[String],
     scope: &RequestScope,
     package: &PackageContext,
+    loaded_superclasses: &std::collections::HashMap<String, String>,
 ) -> Result<
     (
         beamtalk_core::ast::Module,
@@ -91,6 +92,7 @@ pub(crate) fn parse_and_check_expression(
             stdlib_mode: false,
             stdlib_shadowing: false,
             extra: Vec::new(),
+            loaded_superclasses,
             source: Some(source),
         },
     );
@@ -270,11 +272,16 @@ fn compile_expression_request(
         Err(resp) => return resp,
     };
 
-    let (module, warnings, analysis) =
-        match parse_and_check_expression(&source, &known_vars, &scope, &package) {
-            Ok(r) => r,
-            Err(resp) => return resp,
-        };
+    let (module, warnings, analysis) = match parse_and_check_expression(
+        &source,
+        &known_vars,
+        &scope,
+        &package,
+        &class_superclass_index,
+    ) {
+        Ok(r) => r,
+        Err(resp) => return resp,
+    };
 
     if let Some(diagnostic) = misplaced_expression(&module) {
         return diagnostic_error_response(&[&diagnostic], &source, package.protocol_sources());
