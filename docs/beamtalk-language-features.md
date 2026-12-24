@@ -2957,6 +2957,8 @@ typed Actor subclass: BankAccount
 
 `@expect type` suppresses all type-related warnings on the next expression, including type mismatches, does-not-understand hints, and Dynamic inference warnings. `@expect all` also works as a broader suppression.
 
+A directive that matches nothing is reported as stale. The exception is a file checked without the types of Erlang functions, as `lint`, `check` and `build` check a `.bt` file outside any package: there a `type`, `dnu` or `all` directive (and the other categories that rest on inferred types) is never called stale, because the finding it suppresses may need those types.
+
 A directive is not an expression. Write it on a line of its own, before the expression it applies to: `@expect type nil` on one line, or `x := @expect type`, is a compile error.
 
 ---

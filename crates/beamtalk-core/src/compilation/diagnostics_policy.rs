@@ -466,6 +466,9 @@ pub struct FinalizeOptions<'a> {
     pub validate_lint_pass_expects: bool,
     /// Whether the `unresolved_ffi` check ran (`AnalysisResult::unresolved_ffi_checked`).
     pub unresolved_ffi_checked: bool,
+    /// Whether the analysis had the types of Erlang functions. Without them
+    /// an `@expect` that type findings could satisfy is never stale.
+    pub native_types_read: bool,
     /// The module's source text. When `Some`, near-miss section-divider
     /// diagnostics are appended as the unpromotable tail; `None` skips them.
     pub source: Option<&'a str>,
@@ -505,6 +508,7 @@ pub fn finalize_diagnostics(
         overrides,
         validate_lint_pass_expects,
         unresolved_ffi_checked,
+        native_types_read,
         source,
         pre_checks,
     } = options;
@@ -541,6 +545,7 @@ pub fn finalize_diagnostics(
         &mut diagnostics,
         !validate_lint_pass_expects,
         unresolved_ffi_checked,
+        native_types_read,
     );
     let mut diagnostics = apply_diagnostics_table(diagnostics, overrides);
     if let Some(source) = source {
@@ -651,6 +656,7 @@ pub fn compute_diagnostics_with_known_vars(
             overrides: &DiagnosticsTable::new(),
             validate_lint_pass_expects: true,
             unresolved_ffi_checked: true,
+            native_types_read: true,
             source: None,
             pre_checks: PreChecks::default(),
         },
@@ -709,6 +715,19 @@ const LINT_PASS_ONLY_CATEGORIES: &[DiagnosticCategory] = &[
     DiagnosticCategory::ActorStateAbroad,
 ];
 
+/// The categories whose findings can need the type of an Erlang function
+/// (ADR 0075): when those types were not read, the finding may be missing
+/// only for that reason.
+const NATIVE_TYPE_CATEGORIES: &[DiagnosticCategory] = &[
+    DiagnosticCategory::Type,
+    DiagnosticCategory::Dnu,
+    DiagnosticCategory::FfiNestedString,
+    DiagnosticCategory::BinaryStringCompare,
+    DiagnosticCategory::Sendability,
+    DiagnosticCategory::DiscardedUpdate,
+    DiagnosticCategory::CascadeDropsUpdate,
+];
+
 /// Returns `true` if this specific directive's staleness cannot be evaluated
 /// because the check that could confirm or refute it was never run in this
 /// invocation.
@@ -742,6 +761,12 @@ fn expect_category_unchecked(
     if unchecked.is_empty() {
         return false;
     }
+    if unchecked
+        .iter()
+        .any(|c| NATIVE_TYPE_CATEGORIES.contains(c) && c.is_covered_by(expect_cat))
+    {
+        return true;
+    }
     match expect_cat {
         ExpectCategory::DeadAssignment => {
             contains_block && unchecked.contains(&DiagnosticCategory::DeadAssignment)
@@ -756,8 +781,8 @@ fn expect_category_unchecked(
         ExpectCategory::UnresolvedFfi => unchecked.contains(&DiagnosticCategory::UnresolvedFfi),
         // Every other category (including `all`, deliberately — see this
         // function's doc) is produced by `analyse_full`'s semantic analysis,
-        // which every caller of this function always runs, so none of them
-        // can ever be "unchecked".
+        // which every caller of this function always runs, so once the Erlang
+        // types were read none of them can be "unchecked".
         ExpectCategory::All
         | ExpectCategory::Dnu
         | ExpectCategory::Type
@@ -834,6 +859,7 @@ pub fn apply_expect_directives_with_ffi_check(
     diagnostics: &mut Vec<Diagnostic>,
     exclude_lint_only: bool,
     unresolved_ffi_checked: bool,
+    native_types_read: bool,
 ) {
     let mut unchecked: Vec<DiagnosticCategory> = if exclude_lint_only {
         LINT_PASS_ONLY_CATEGORIES.to_vec()
@@ -842,6 +868,9 @@ pub fn apply_expect_directives_with_ffi_check(
     };
     if !unresolved_ffi_checked {
         unchecked.push(DiagnosticCategory::UnresolvedFfi);
+    }
+    if !native_types_read {
+        unchecked.extend_from_slice(NATIVE_TYPE_CATEGORIES);
     }
     apply_expect_directives_impl(module, diagnostics, &unchecked);
 }
@@ -1222,6 +1251,7 @@ mod tests {
             overrides,
             validate_lint_pass_expects: false,
             unresolved_ffi_checked: true,
+            native_types_read: true,
             source,
             pre_checks,
         }
@@ -1280,6 +1310,23 @@ mod tests {
     }
 
     /// Stdlib shadowing is a pre-check, so it is subject to the table too.
+    #[test]
+    fn an_expect_that_erlang_types_could_satisfy_is_not_stale_without_them() {
+        let source = "@expect type\nx := 1\n@expect dnu\ny := 2\n\
+                      @expect all\nz := 3\n@expect arity_mismatch\nw := 4\n";
+        let (module, _) = parse(lex_with_eof(source));
+        for (native_types_read, expected) in [(true, 4), (false, 1)] {
+            let overrides = DiagnosticsTable::new();
+            let mut options = finalize_opts(&overrides, None, PreChecks::default());
+            options.native_types_read = native_types_read;
+            let stale = finalize_diagnostics(&module, Vec::new(), options)
+                .into_iter()
+                .filter(|d| d.message.contains("stale @expect"))
+                .count();
+            assert_eq!(stale, expected, "types read: {native_types_read}");
+        }
+    }
+
     #[test]
     fn finalize_runs_stdlib_shadowing_only_when_asked() {
         let source = "Object subclass: Integer\n  foo => 42";
@@ -1819,6 +1866,7 @@ dnu = "error"
                 &mut diagnostics,
                 exclude_lint_only,
                 false,
+                true,
             );
             assert!(
                 !diagnostics
@@ -1836,7 +1884,7 @@ dnu = "error"
         let tokens = lex_with_eof(source);
         let (module, parse_diags) = parse(tokens);
         let mut diagnostics = parse_diags;
-        apply_expect_directives_with_ffi_check(&module, &mut diagnostics, false, true);
+        apply_expect_directives_with_ffi_check(&module, &mut diagnostics, false, true, true);
         assert!(
             diagnostics
                 .iter()
