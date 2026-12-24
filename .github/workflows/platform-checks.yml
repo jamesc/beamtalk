@@ -86,7 +86,7 @@ jobs:
         uses: ./.github/actions/setup-beamtalk
         with:
           erlang-cache: 'true'
-          # Named so nightly.yml's `windows` and windows-bundle-ctrl-c.yml can restore it.
+          # Named so nightly.yml's `windows` can restore it.
           rust-cache-shared-key: platform-check
           # Only main saves. A cache saved from a PR is scoped to that PR's ref, so
           # it never helps another PR and only crowds main's entries out (BT-4609).

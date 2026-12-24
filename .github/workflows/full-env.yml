@@ -4,7 +4,7 @@
 name: Full-environment tier
 
 # The in-repo checks that need a full environment, run on a push to main, in the
-# nightly and on a PR that carries `ci:uat` (BT-6049). They used to be per-PR
+# nightly and, in part, on a PR that carries `ci:uat` (BT-6049). They used to be per-PR
 # jobs in ci.yml and required checks:
 #
 #   test-install   `just install` into a fresh prefix from a clean checkout, then
@@ -20,8 +20,8 @@ name: Full-environment tier
 #                  boot a node (`slow_cli_tests` in the Justfile), 15 to 45 s each,
 #                  including the `ssh://` round trips and one against a real sshd.
 #
-# Nothing here is a required check: a PR that wants one adds `ci:uat` (by-label.yml then
-# calls this workflow, and uat-pr.yml's gate on the PR's bundle). Main runs all three as
+# Nothing here is a required check: a PR with `ci:uat` runs `test-cli-slow` only (by-label.yml calls
+# this workflow, and uat-pr.yml's gate on the PR's bundle). Main runs all three as
 # the backstop (the newest merge, see `concurrency`), and ci-triage.yml triages a red main run. nightly.yml
 # calls this workflow without `test-install`, whose per-platform runs it already
 # has. The rule for what belongs here and what in uat is in
@@ -35,6 +35,11 @@ on:
     inputs:
       skip_install:
         description: 'Skip test-install (nightly.yml has its own per-platform runs)'
+        required: false
+        type: boolean
+        default: false
+      skip_cluster:
+        description: 'Skip test-cluster (a pull request with `ci:uat`; it runs on main and nightly)'
         required: false
         type: boolean
         default: false
@@ -86,6 +91,7 @@ jobs:
   # registered with epmd. `timeout` bounds the whole job; the scenario itself is
   # bounded to 120 s inside the script.
   test-cluster:
+    if: ${{ !inputs.skip_cluster }}
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:

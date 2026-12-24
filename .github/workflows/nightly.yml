@@ -279,8 +279,8 @@ jobs:
     # Pin to 2022: erlef/setup-beam@v1 doesn't support windows-2025 yet
     runs-on: windows-2022
     # Full test suite + release build. Observed ~78min on 2026-10-20 (run
-    # 39483090844: build 14m, tests 47m, release build 15m); 100 leaves
-    # ~20min headroom.
+    # 39483090844: build 14m, tests 47m, release build 15m), and about 4 since
+    # for the tests against the bundle; 100 leaves ~18min headroom.
     timeout-minutes: 100
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -356,7 +356,20 @@ jobs:
           mkdir archive-check
           7z x -oarchive-check "${{ steps.package.outputs.archive }}" >/dev/null
           scripts/ci/check-archive-share.sh archive-check/beamtalk-*
-          rm -rf archive-check
+          echo "BEAMTALK_BUNDLE_BIN=$(pwd)/$(ls -d archive-check/beamtalk-*)/bin/beamtalk.exe" >> "$GITHUB_ENV"
+
+      # BT-5971: Ctrl-C failed on the release bundle in beamtalk-uat's J6 while the in-repo
+      # console tests (a cargo-built debug binary) passed, so this runs the uat-relay test
+      # against the extracted bundle, as uat does. BT-6159: a node the bundle's own beamtalk
+      # starts must find the bundle's beamtalk-exec with the bundle's bin/ off PATH. About 3
+      # minutes, most of it compiling the test binary. Until 2026-12-24 a job of 20 minutes on
+      # pull requests with `ci:all-platforms`.
+      - name: Ctrl-C and Subprocess open:, against the bundle
+        shell: bash
+        run: |
+          "$BEAMTALK_BUNDLE_BIN" --version
+          cargo nextest run -p beamtalk-cli --test cli --no-fail-fast --no-capture \
+            -E 'test(=cli_repl_console::ctrl_c_interrupts_an_evaluation_through_the_uat_relay_bt_5971) + test(=cli_run::run_subprocess_open_finds_the_installed_helper_without_path_bt_6159)'
 
       - name: Upload artifact
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7

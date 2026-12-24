@@ -30,6 +30,9 @@ jobs:
       github.event.action == 'labeled' && github.event.label.name == 'ci:uat' ||
       github.event.action != 'labeled' && contains(github.event.pull_request.labels.*.name, 'ci:uat')
     uses: ./.github/workflows/full-env.yml
+    with: # test-cli-slow only; the other two run on main and nightly
+      skip_install: true
+      skip_cluster: true
 
   uat:
     if: >-
@@ -45,9 +48,3 @@ jobs:
     concurrency: # platform-checks.yml has none of its own
       group: platform-checks-${{ github.ref }}
       cancel-in-progress: true
-
-  windows-ctrl-c:
-    if: >-
-      github.event.action == 'labeled' && github.event.label.name == 'ci:all-platforms' ||
-      github.event.action != 'labeled' && contains(github.event.pull_request.labels.*.name, 'ci:all-platforms')
-    uses: ./.github/workflows/windows-bundle-ctrl-c.yml

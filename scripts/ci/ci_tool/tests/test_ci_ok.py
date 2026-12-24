@@ -257,7 +257,12 @@ class FullEnvironmentJobs(unittest.TestCase):
     def test_full_env_workflow_has_them_and_a_pr_starts_it_only_by_the_ci_uat_label(self):
         self.assertEqual(sorted(self.full), sorted(FULL_ENV_JOBS))
         self.assertNotIn("pull_request", core.on_block(core.load_workflow(ROOT / ".github/workflows/full-env.yml")))
-        self.assertIn("'ci:uat'", core.load_jobs(ROOT / ".github/workflows/by-label.yml")["full-env"]["if"])
+        call = core.load_jobs(ROOT / ".github/workflows/by-label.yml")["full-env"]
+        self.assertIn("'ci:uat'", call["if"])
+        self.assertEqual(call["with"], {"skip_install": True, "skip_cluster": True})
+        self.assertEqual({n: j.get("if") for n, j in self.full.items()},
+                         {"test-install": "${{ !inputs.skip_install }}", "test-cluster": "${{ !inputs.skip_cluster }}",
+                          "test-cli-slow": None})
 
     def test_nightly_runs_the_workflow_without_a_second_install_run(self):
         nightly = core.load_jobs(ROOT / ".github/workflows/nightly.yml")

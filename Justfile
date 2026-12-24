@@ -364,7 +364,7 @@ ci-changed:
       just core-diff-modes
       just core-diff-relocation
     else
-      echo "⏭️  Rust/Cargo/recipe paths untouched — skipping test-cli-slow/test-hermetic-home/check-release-build/core-diff-* (CI runs them on the same gate; test-cli-slow on main, nightly and ci:uat)"
+      echo "⏭️  Rust/Cargo/recipe paths untouched — skipping test-cli-slow/test-hermetic-home/check-release-build/core-diff-* (CI runs check-release-build on main, test-cli-slow on main, nightly and ci:uat, and the rest on their gates)"
     fi
 
     if matches_any install; then

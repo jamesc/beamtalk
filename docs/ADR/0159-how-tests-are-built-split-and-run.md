@@ -791,6 +791,14 @@ with this change, and `ci-ok` and the review stay the only required checks.
 - The desktop, macOS and core-diff jobs are in `ci-by-path.yml`, which `ci.yml` calls only when one of their gates is
   true. All checks a label starts are called by one workflow, `label-checks.yml`.
 
+**2026-12-24, owner decision: what a pull request no longer runs.** Found after the merge from now on, because in three
+days of runs (`check-release-build`: two weeks) none of these was the only red check of a pull request:
+- `check-release-build` runs on a push to `main`.
+- The LiveView e2e lane runs on a pull request that changes `editors/liveview/`; a change to `beamtalk_workspace` starts it on `main`.
+- `ci:uat` no longer starts `test-install` and `test-cluster`; they run on a push to `main` and nightly.
+- Ctrl-C and `Subprocess open:` on the Windows release bundle, which ran only on a pull request with `ci:all-platforms`, are a step
+  of the nightly's `windows` job, so a nightly with a broken bundle isn't published.
+
 ## References
 
 - Related issues: BT-6067 (this ADR), BT-6069 (the organization move; turning on the merge queue depends on it), BT-6046 (epic), BT-6047, BT-6048, BT-6049, BT-6051, BT-6052, BT-6054, BT-6066, BT-6068

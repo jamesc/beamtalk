@@ -142,7 +142,7 @@ jobs:
       # runtime/ changed: test-beam runs its Dialyzer step.
       runtime: ${{ steps.filter.outputs.runtime }}
       # Rust/Cargo sources, the recipes or workflows that build them changed:
-      # check-release-build runs.
+      # check-release-build runs, outside a pull request.
       rust: ${{ steps.filter.outputs.rust }}
       # beamtalk-exec (or the manifests it builds from) changed: `lint`
       # cross-checks it for Windows (BT-5057).
@@ -656,9 +656,11 @@ jobs:
   # dev-dependency feature unification, e.g. via `--all-targets`).
   # Runs only when Rust/Cargo sources or the recipes/workflows that build them
   # change (the `rust` output of `changes`); always on main.
+  # Not on a pull request (2026-12-24): in two weeks and 1,970 runs it was never the only red
+  # job, and it took 2.4 minutes of each. A push to main runs it, and `just ci` does locally.
   check-release-build:
     needs: changes
-    if: needs.changes.outputs.rust == 'true'
+    if: github.event_name != 'pull_request' && needs.changes.outputs.rust == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
