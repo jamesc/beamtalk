@@ -83,6 +83,14 @@ A kill at the writes of the flag that says a class exists (BT-7069) is in
 registrar, and with it the moment a rename holds a class under both names, until the parallel
 property sees it in most runs.
 
+## A class is there under both names while it is renamed (BT-7073)
+
+A rename writes the row of the new name before it drops the old one, so a reader that overlaps it
+may find the class under both names, and never under neither. The parallel property places a
+rename at two instants (`midway/3`, `finish/3`), with both names there in between, and only
+readers may come in between. Once the rename has answered, an interrupted one too, only the new
+name is there: a reader called after that must not find the old one.
+
 ## A held class object is sent to (ADR 0167 §2, BT-6712)
 
 A class object is its tag and name. `send_held/2` and `construct_held/1` take one that an earlier
@@ -172,6 +180,8 @@ contract change: it must fail `held_object_follows_name_test_/0` and the postcon
     reset/0,
     around_case/1,
     real_time_order/0,
+    midway/3,
+    finish/3,
     pull_request_enabled/0,
     setup/0,
     teardown/1
@@ -1391,6 +1401,101 @@ rename_with_a_killed_registrar_is_whole_or_nothing_test_() ->
         ]
     ].
 
+%% While a class is renamed a reader finds it under both names; when the rename has answered, only
+%% under the new one.
+renamed_class_has_both_names_until_the_rename_answers_test_() ->
+    a_case([beamtalk_class_registry], fun() ->
+        ok = define('BT0162RegE', [alpha]),
+        ?assertEqual([true, true], during_rename(fun() -> [lookup(N) || N <- ?FREE] end)),
+        ?assertEqual([true, false], [lookup(N) || N <- ['BT0162RegD', 'BT0162RegE']])
+    end).
+
+%% Shrunk from the parallel soak, seed `77,88,99`, case 7635 (BT-7073): the registrar is killed
+%% between the two rows, and the reader finds both names until the next registrar has finished.
+reader_of_both_names_during_an_interrupted_rename_test_() ->
+    Prefix = [
+        {define, ['BT0162RegC', [alpha, beta, gamma]]},
+        {define, ['BT0162RegD', [alpha]]},
+        {rename, ['BT0162RegD', 'BT0162RegE']},
+        {resolve, ['BT0162RegC']}
+    ],
+    Reader = [
+        {construct_held, [{var, 4}]}, {resolve, ['BT0162RegD']}, {resolve, ['BT0162RegE']}
+    ],
+    Renamer = [{rename_interrupted, ['BT0162RegE', 'BT0162RegD', after_row]}],
+    Case = {commands(1, Prefix), [commands(5, Reader), commands(8, Renamer)]},
+    {setup, fun setup/0, fun teardown/1, fun() ->
+        {Result, _} = ?M:run_parallel(?MODULE, Case),
+        ?assertEqual(ok, Result)
+    end}.
+
+commands(First, Calls) ->
+    [
+        {set, {var, N}, {call, ?MODULE, F, A}}
+     || {N, {F, A}} <- lists:enumerate(First, Calls)
+    ].
+
+%% What the parallel property says of a reader beside a rename of `D` to `E`, which runs from 10
+%% to 20: `{Command, Answer, Called, Returned}` in turn.
+judged_readers_of_a_rename_test_() ->
+    [
+        {Title, fun() -> ?assertEqual(Expected, judge_beside_rename(Rename, Reads)) end}
+     || {_, _} = Rename <- [
+            {{rename, ['BT0162RegD', 'BT0162RegE']}, ok},
+            {{rename_interrupted, ['BT0162RegD', 'BT0162RegE', after_row]}, registrar_down}
+        ],
+        {Title, Expected, Reads} <- [
+            {"both names during the rename", ok, [found(e, 11, 12), found(d, 13, 14)]},
+            {"the old name, then the new one", ok, [found(d, 11, 12), found(e, 13, 14)]},
+            {"only the new name after it", ok, [missing(d, 21, 22), found(e, 23, 24)]},
+            {"both names after it", no_possible_interleaving, [
+                missing(d, 21, 22), found(d, 23, 24)
+            ]},
+            {"the old name after it", no_real_time_order, [found(d, 21, 22)]},
+            {"the old name stays", no_real_time_order, [found(e, 11, 12), found(d, 21, 22)]},
+            {"neither name, new one first", no_possible_interleaving, [
+                found(e, 11, 12), missing(e, 13, 14)
+            ]},
+            {"neither name, old one first", no_possible_interleaving, [
+                missing(d, 11, 12), missing(e, 13, 14)
+            ]},
+            {"both names before it", no_real_time_order, [found(e, 1, 2), found(d, 3, 4)]},
+            {"a write between the two names", no_possible_interleaving, [
+                found(e, 11, 12),
+                {{redefine, ['BT0162RegD', [beta]]}, ok, 13, 14},
+                found(d, 15, 16)
+            ]}
+        ]
+    ].
+
+%% Without a rename beside it a reader finds one name.
+judged_reader_without_a_rename_finds_one_name_test() ->
+    ?assertEqual(
+        no_possible_interleaving, judge_beside([], [found(d, 11, 12), found(e, 13, 14)])
+    ).
+
+found(Name, Called, Returned) -> {{lookup, [free(Name)]}, true, Called, Returned}.
+missing(Name, Called, Returned) -> {{lookup, [free(Name)]}, false, Called, Returned}.
+
+free(d) -> 'BT0162RegD';
+free(e) -> 'BT0162RegE'.
+
+judge_beside_rename({Rename, Answer}, Reads) ->
+    judge_beside([{Rename, Answer, 10, 20}], Reads).
+
+judge_beside(Writes, Reads) ->
+    Defined = next_state(
+        initial_state(), ok, {call, ?MODULE, define, ['BT0162RegD', [alpha]]}
+    ),
+    Run = fun(First, Ops) ->
+        [
+            {{set, {var, N}, {call, ?MODULE, F, A}}, R, Called, Returned, Called, Returned}
+         || {N, {{F, A}, R, Called, Returned}} <- lists:enumerate(First, Ops)
+        ]
+    end,
+    {Result, _} = ?M:judge(?MODULE, Defined, [], [Run(1, Writes), Run(100, Reads)]),
+    Result.
+
 %% A removal refuses constructors before it drops the row. Shrunk from the parallel soak, seed
 %% `11,22,33`, case 2142.
 constructor_during_a_removal_finds_no_class_test_() ->
@@ -1691,7 +1796,8 @@ initial_state() ->
         renames => #{},
         patched => #{},
         docs => #{},
-        made => []
+        made => [],
+        renaming => none
     }.
 
 command(S = #{handles := Handles, made := Made}) ->
@@ -1779,6 +1885,38 @@ precondition(_, _) ->
 next_state(S, R, Call) ->
     Step = effect_of(S, Call),
     note_history(S, note_made(S, Step, note_docs(S, Step, next_state_up(S, R, Step)))).
+
+%% The first instant of a rename, for the parallel property: the class has both names
+%% (`beamtalk_class_registrar:move_class/2` drops the old row last).
+midway(S = #{classes := C, docs := Docs}, _R, Call) ->
+    case renames(S, Call) of
+        {O, N} ->
+            Both = S#{
+                classes := C#{N => maps:get(O, C)},
+                docs := Docs#{N => maps:get(O, Docs)},
+                renaming := {O, N}
+            },
+            {midway, note_history(S, Both)};
+        none ->
+            at_once
+    end.
+
+%% The second instant of a rename: the old name goes.
+finish(S = #{classes := C, docs := Docs, renaming := {_O, N}}, R, Call) ->
+    Before = S#{classes := maps:remove(N, C), docs := maps:remove(N, Docs), renaming := none},
+    next_state(Before, R, Call).
+
+%% The names of the rename that `Call` makes, if it makes one.
+renames(S, Call) ->
+    case effect_of(S, Call) of
+        {call, _, rename, [O, N]} ->
+            case moves(S, O, N) of
+                true -> {O, N};
+                false -> none
+            end;
+        _ ->
+            none
+    end.
 
 %% What an interrupted write does. The row is one insert, so a definition whose registrar is
 %% killed before it has done nothing, and one whose registrar is killed after it is a
@@ -1933,6 +2071,13 @@ next_state_up(S, R, {call, M, construct_held, [H]}) ->
 next_state_up(S, _R, _Call) ->
     S.
 
+%% Between the two instants of a rename: the registrar makes one write at a time, so nothing
+%% that writes a class comes in between.
+postcondition(S = #{renaming := {_, _}}, Call, R) ->
+    Both = S#{renaming := none},
+    Written = fun(State) -> maps:with([classes, docs, patched, renames], State) end,
+    postcondition(Both, Call, R) andalso
+        Written(next_state(Both, R, Call)) =:= Written(Both);
 postcondition(_S, {call, _, define, _}, R) ->
     R =:= ok;
 postcondition(#{classes := C}, {call, _, redefine, [N, _]}, R) ->
