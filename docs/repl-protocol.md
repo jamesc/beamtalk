@@ -1186,7 +1186,7 @@ contract; the table gives the shape per operation family.
 |--------|------------|--------------|
 | Evaluation | `eval` | `{ok, Value, Output, Warnings}` · `{trace, Steps, Output, Warnings}` · `{script_exit, Code, Output, Warnings}` |
 | Evaluation (other) | `unload`, tracing read ops | `{ok, Value, Output, Warnings}` |
-| Actors | `actors`, `inspect`, `kill`, `interrupt`, `pid-stats` | `{actors, [ActorMeta]}` (over distribution each also has `pid_text`; the wire does not) · `{inspect, FieldMap \| binary()}` · `{status, ok}` · `{value, StatsMap}` |
+| Actors | `actors`, `inspect`, `kill`, `interrupt`, `pid-stats` | `{actors, [ActorMeta]}` (over distribution each also has `pid_text`, `queue_depth` and `doing`; the wire does not) · `{inspect, FieldMap \| binary()}` · `{status, ok}` · `{value, StatsMap}` |
 | Sessions | `sessions`, `close`, `health`, `shutdown` | `{sessions, [SessionMeta]}` (`#{id, connections}`, sorted: every live session registered in `beamtalk_session_table`, the ids `resume`, `join` and `close` can act on; a LiveView session is not listed (BT-5807); the wire carries the same `id` and `connections`) · `{status, ok}` · `{health, WorkspaceId, Nonce}` |
 | Loading | `load-source`, `load-project`, `save-section`, `save-native-source`, `save-method`, `save-class`, `revert-method`, `revert-entries`, `reload-file`, `remove-method`, `remove-class`, `rename-class`, `rename-method` | `{loaded, [LoadedClass], Warnings}` · `{load_project, Classes, Errors, Summary, Warnings}` · `{value, Map}` |
 | Workspace state | `flush`, `changes`, `info` | `{value, Map}`: a `FlushResult` summary · `#{entries, truncated, pending_truncated, dirty}` (at most 500 ChangeLog entries, oldest first; past 500 pending entries are kept first, then the newest others, and `truncated` is `true`; `pending_truncated` is `true` when a pending one may be missing; `dirty` lists every changed selector by class) · `#{version, node, workspace_id, settings, project}`, wire-shaped (binary keys, `null` for absent); `project` is `#{name}`, or `null` without a package |
@@ -1211,7 +1211,8 @@ type. Three rules hold across families:
 The tag and arity say which term an op returns; this table says what is inside
 the maps a client pattern-matches: `SessionMeta`, `ActorMeta`, `LoadedClass`,
 `TestResult` and its `TestEntry` rows (the LiveView front matches `ActorMeta`'s
-`class` and `pid_text`, and reads every `TestResult` and `TestEntry` key below).
+`class` and `pid_text`, reads its `queue_depth` and `doing`, and reads every
+`TestResult` and `TestEntry` key below).
 Keys are atoms. A key whose *Present* column starts with "always" is in every
 map of that shape; any other key is present only in the case the row names. A
 client ignores a key it does not know. Where the wire differs, the row says so.
@@ -1232,6 +1233,8 @@ every value has the listed type.
 | `ActorMeta` | `spawned_at` | `integer() \| null` | always: seconds since the epoch, `null` for an actor that never wrote a start time (a `native:` actor) |
 | `ActorMeta` | `system` | `boolean()` | always: `true` for an actor the runtime started (`Transcript`); the wire carries the key only when `true` |
 | `ActorMeta` | `pid_text` | `binary()` | always: the pid as the workspace node prints it (`<0.123.0>`); not on the wire, whose `pid` is this text |
+| `ActorMeta` | `queue_depth` | `non_neg_integer()` | always: how many messages wait for the actor; not on the wire |
+| `ActorMeta` | `doing` | `binary() \| null` | always: the function that its process runs or waits in (`gen:do_call/4`), `null` while it only waits for a message; not on the wire |
 | `LoadedClass` | `name` | `string()` | always: a charlist; the wire's `classes` list carries it as a string |
 | `LoadedClass` | `superclass` | `string()` | always: a charlist; not on the wire |
 | `TestResult` | `'$beamtalk_class'` | `'TestResult'` | always: the value-object tag; not on the wire |
