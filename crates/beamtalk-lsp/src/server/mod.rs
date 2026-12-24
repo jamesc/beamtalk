@@ -844,16 +844,14 @@ impl LanguageServer for Backend {
 
     /// ADR 0082 Phase 3: dispatch `workspace/executeCommand`.
     ///
-    /// Each LSP command compiles to a Beamtalk expression submitted via the
-    /// existing `evaluate` REPL op on the attached workspace. Per ADR 0082
-    /// the language is the API — there are no new workspace-side ops. This
-    /// handler:
+    /// Each LSP command sends one REPL op to the attached workspace: a
+    /// structured one where there is one, else `evaluate` with a Beamtalk
+    /// expression. This handler:
     ///
-    /// 1. Looks up the command and builds the Beamtalk expression (see
-    ///    [`build_command_expression`]).
+    /// 1. Looks up the command and builds the call (see [`build_command_call`]).
     /// 2. Attaches to a running workspace lazily if not already attached (see
     ///    [`Backend::ensure_runtime_attached`]).
-    /// 3. Submits the expression and returns the result value to the editor.
+    /// 3. Sends it and returns the result value to the editor.
     ///
     /// A missing workspace (`beamtalk run .` not active) surfaces a friendly
     /// `MessageType::WARNING` log to the client and an `internal_error`
@@ -952,7 +950,7 @@ impl LanguageServer for Backend {
                     let value = response.value.unwrap_or(serde_json::Value::Null);
                     // The INFO line would repeat a ChangeLog-recording value's
                     // warnings, already logged above.
-                    let has_warnings = answered.records_change() && !warnings.is_empty();
+                    let has_warnings = answered.warns_in_value() && !warnings.is_empty();
                     if !pretty.is_empty() && !has_warnings {
                         self.client
                             .log_message(
@@ -993,16 +991,16 @@ fn flush_conflicts(
 }
 
 /// The warnings a command's reply carries, one log line each: an editing op's
-/// reply value `warnings` (`save-class`, `remove-method`: a `ChangeLog` entry
-/// that could not be recorded), or an eval reply's warnings (a class load's
-/// protocol recheck that kept the old provisions, BT-5776, or a compile
-/// warning of the command's expression). `call` is the call that produced
+/// reply value `warnings` (a `ChangeLog` entry that could not be recorded, or,
+/// for `flush`, a class load's protocol recheck that kept the old provisions,
+/// BT-5776), or an eval reply's warnings (a compile warning of the command's
+/// expression). `call` is the call that produced
 /// `response`, so an `ifAbsent` fallback's eval reply is read as an eval.
 fn command_warnings(
     call: &CommandCall,
     response: &beamtalk_repl_protocol::ReplResponse,
 ) -> Vec<String> {
-    if call.records_change() {
+    if call.warns_in_value() {
         return beamtalk_repl_protocol::changelog_warnings(response.value.as_ref())
             .into_iter()
             .map(str::to_string)

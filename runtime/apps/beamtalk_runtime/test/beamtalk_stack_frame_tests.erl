@@ -275,14 +275,14 @@ module_to_class_resolves_acronym_class_via_registry_test_() ->
                 %% stdlib-loaded node.
                 module => 'bt@stdlib@beamerror_bt3081_test'
             },
-            {ok, Pid} = beamtalk_object_class:start_link(
+            Class = beamtalk_test_class:start(
                 'BEAMErrorBT3081Test', ClassInfo
             ),
-            Pid
+            Class
         end,
-        fun(Pid) ->
+        fun(Class) ->
             (try
-                gen_server:stop(Pid)
+                beamtalk_test_class:stop_graceful(Class)
             catch
                 _:_ -> ok
             end)

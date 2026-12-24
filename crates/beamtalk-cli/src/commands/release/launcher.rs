@@ -101,7 +101,8 @@ fn render_template(
     // "__RELEASE_VSN__"`) would otherwise have its own already-substituted
     // occurrence corrupted by a later `.replace()` in the chain.
     let utf8_flags = beamtalk_process::erl::utf8_boot_flags();
-    let placeholders: [(&str, &str); 11] = [
+    let halt_flush_flags = beamtalk_process::erl::HALT_FLUSH_ARGS.join(" ");
+    let placeholders: [(&str, &str); 12] = [
         // A literal TAB for `launcher.cmd`'s `RELEASE_COOKIE` check (BT-5107).
         ("__TAB__", "\t"),
         // The cookie handoff names come from `cookie_env`, the one source
@@ -113,6 +114,8 @@ fn render_template(
         // UTF-8 arguments, names and output for the client verbs, which do
         // not load `vm.args` (BT-6926).
         ("__UTF8_FLAGS__", &utf8_flags),
+        // The limit on the final halt, for the same reason (BT-6907).
+        ("__HALT_FLUSH_FLAGS__", &halt_flush_flags),
         // `launcher.cmd`'s `eval` and `rpc` run an entry that may read stdin (BT-7004).
         ("__PROBE_STDIN__", beamtalk_process::erl::PROBE_STDIN_CMD),
         ("__RELEASE_NAME__", release_name),

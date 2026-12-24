@@ -42,12 +42,12 @@ to avoid a compile-time dependency from beamtalk_runtime to beamtalk_workspace.
 """.
 -spec reload_class_file(string()) -> {ok, [map()]} | {error, term()}.
 reload_class_file(Path) ->
-    reload_class_file_impl(Path, undefined, #{}).
+    reload_class_file_impl(Path, undefined, #{report_warnings => true}).
 
 %% ExpectedClassName (atom) is verified against the compiled class list.
 -spec reload_class_file(string(), atom()) -> {ok, [map()]} | {error, term()}.
 reload_class_file(Path, ExpectedClassName) ->
-    reload_class_file_impl(Path, ExpectedClassName, #{}).
+    reload_class_file_impl(Path, ExpectedClassName, #{report_warnings => true}).
 
 -doc """
 `reload_class_file/2` as one file of a `load_project` batch (BT-4394).
@@ -424,7 +424,7 @@ compute_package_module_name(Path) ->
         {ok, #{package_name := PackageName, project_path := ProjectPath}} when
             is_binary(PackageName), is_binary(ProjectPath)
         ->
-            AbsPath = filename:absname(Path),
+            AbsPath = beamtalk_repl_paths:project_file(Path),
             {RootKind, RelPath} = module_root_and_relative_path(
                 AbsPath, beamtalk_native_text:to_native(ProjectPath)
             ),

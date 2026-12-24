@@ -172,10 +172,11 @@ impl CoreErlangGenerator {
     /// The shared start-failure arm for `spawn/0,1` and
     /// `spawn_monitored/0,1` (`selector` unquoted, e.g. `"spawnWith:"`).
     ///
-    /// BT-4030: `init/1`'s own `#unknown_field` rejection passes through
-    /// unwrapped; every other start failure keeps the `instantiation_error`
-    /// wrap as before (e.g. a throwing `initialize` — see
-    /// `actor_initialize_test.bt`).
+    /// `init/1`'s rejection of a key the caller passed (`#unknown_field`,
+    /// BT-4030) is raised as itself; every other start failure is wrapped in an
+    /// `instantiation_error`, also an `#unknown_field` that the class's own code
+    /// raised (BT-6936). The two are told apart as for a `native:` class, by the
+    /// mark of `beamtalk_error:as_config_rejection/1`.
     fn spawn_error_arm_doc(class_name: &str, selector: &'static str) -> Document<'static> {
         docvec![
             "<{'error', Reason}> when 'true' ->",
@@ -183,14 +184,12 @@ impl CoreErlangGenerator {
                 INDENT,
                 docvec![
                     line(),
-                    "let InitErr = call 'beamtalk_error':'extract_beamtalk_error'(Reason, 4) in",
-                    line(),
-                    "case call 'beamtalk_error':'is_unknown_field'(InitErr) of",
+                    "case call 'beamtalk_error':'is_config_rejection'(Reason) of",
                     nest(
                         INDENT,
                         docvec![
                             line(),
-                            "<'true'> when 'true' -> call 'beamtalk_error':'raise'(InitErr)",
+                            "<'true'> when 'true' -> call 'beamtalk_error':'raise'(Reason)",
                             line(),
                             "<'false'> when 'true' ->",
                             nest(
@@ -203,7 +202,11 @@ impl CoreErlangGenerator {
                                         leaf::atom(class_name.to_owned())
                                     )
                                     .selector(leaf::atom(selector))
-                                    .hint(Document::Str("Reason"))
+                                    .hint(form::call(
+                                        "beamtalk_error",
+                                        "start_reason_hint",
+                                        [leaf::var("Reason")],
+                                    ))
                                     .build(
                                         vec![
                                             super::super::errors::ErrorBinding::plain("SpawnErr0"),
@@ -741,15 +744,11 @@ mod tests {
             .generate_spawn_with_args_function(&m, SpawnVariant::Plain)
             .to_pretty_string();
         assert!(
-            out.contains("call 'beamtalk_error':'extract_beamtalk_error'(Reason, 4)"),
-            "expected extract_beamtalk_error call: {out}"
+            out.contains("case call 'beamtalk_error':'is_config_rejection'(Reason) of"),
+            "expected is_config_rejection dispatch: {out}"
         );
         assert!(
-            out.contains("call 'beamtalk_error':'is_unknown_field'(InitErr)"),
-            "expected is_unknown_field dispatch: {out}"
-        );
-        assert!(
-            out.contains("<'true'> when 'true' -> call 'beamtalk_error':'raise'(InitErr)"),
+            out.contains("<'true'> when 'true' -> call 'beamtalk_error':'raise'(Reason)"),
             "expected transparent unknown_field re-raise: {out}"
         );
         assert!(
@@ -768,11 +767,11 @@ mod tests {
             .generate_spawn_function(&m, SpawnVariant::Plain)
             .to_pretty_string();
         assert!(
-            out.contains("call 'beamtalk_error':'extract_beamtalk_error'(Reason, 4)"),
-            "expected extract_beamtalk_error call: {out}"
+            out.contains("case call 'beamtalk_error':'is_config_rejection'(Reason) of"),
+            "expected is_config_rejection dispatch: {out}"
         );
         assert!(
-            out.contains("<'true'> when 'true' -> call 'beamtalk_error':'raise'(InitErr)"),
+            out.contains("<'true'> when 'true' -> call 'beamtalk_error':'raise'(Reason)"),
             "expected transparent unknown_field re-raise: {out}"
         );
         assert!(
@@ -935,7 +934,7 @@ mod tests {
             "expected safe_spawn_monitored: {out}"
         );
         assert!(
-            out.contains("<'true'> when 'true' -> call 'beamtalk_error':'raise'(InitErr)"),
+            out.contains("<'true'> when 'true' -> call 'beamtalk_error':'raise'(Reason)"),
             "expected transparent unknown_field re-raise: {out}"
         );
         assert!(

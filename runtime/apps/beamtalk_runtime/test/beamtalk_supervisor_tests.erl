@@ -1132,14 +1132,13 @@ with_bt3963_class(ClassName, Config, Fun) ->
     beamtalk_test_boot:lock_table(),
     beamtalk_class_metadata:new(),
     ok = beamtalk_bt3963_sup_fixture:configure(Config),
-    {ok, ClassPid} = beamtalk_object_class:start_link(ClassName, #{
+    Class = beamtalk_test_class:start(ClassName, #{
         superclass => none, module => beamtalk_bt3963_sup_fixture
     }),
-    unlink(ClassPid),
     try
         Fun()
     after
-        gen_server:stop(ClassPid, normal, 5000),
+        beamtalk_test_class:stop_graceful(Class),
         beamtalk_bt3963_sup_fixture:unconfigure()
     end.
 
@@ -4593,7 +4592,7 @@ concurrent_supervise(HookOutcome) ->
         module => Helper
     },
     %% The class process serves instance dispatch of `initialize`.
-    {ok, ClassPid} = beamtalk_object_class:start_link(ClassName, ClassInfo),
+    ClassRef = beamtalk_test_class:start(ClassName, ClassInfo),
     Parent = self(),
     Caller = fun(Tag) ->
         spawn_link(fun() ->
@@ -4677,7 +4676,7 @@ concurrent_supervise(HookOutcome) ->
                 end
         end,
         try
-            gen_server:stop(ClassPid, normal, 5000)
+            beamtalk_test_class:stop_graceful(ClassRef)
         catch
             _:_ -> ok
         end,

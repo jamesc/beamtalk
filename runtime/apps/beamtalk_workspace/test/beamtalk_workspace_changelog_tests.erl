@@ -1097,7 +1097,10 @@ change_entries_handles_rename_class_without_crashing(_Ctx) ->
         %% `ChangeEntry>>printString` can render "Counter -> Accumulator
         %% (rename-class)"; `oldSelector` stays nil (this is not a rename-method).
         ?_assertEqual('Counter', maps:get(oldClass, Entry)),
-        ?_assertEqual(nil, maps:get(oldSelector, Entry))
+        ?_assertEqual(nil, maps:get(oldSelector, Entry)),
+        %% Also the file of a class that only refers to the renamed one.
+        ?_assert(lists:member(<<"/proj/src/counter.bt">>, maps:get(files, Entry))),
+        ?_assert(lists:member(<<"/proj/src/widget.bt">>, maps:get(files, Entry)))
     ].
 
 %% The `'rename-method'` mirror of the above — `oldSelector`

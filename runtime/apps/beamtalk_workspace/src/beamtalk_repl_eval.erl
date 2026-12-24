@@ -1265,16 +1265,15 @@ do_compile_method(ClassNameBin, SelectorBin, Source, Intent, Author, AuthorKind,
         )
     of
         {ok, _Result, _Output, Warnings, _S} ->
-            %% The install reply carries a ChangeLog append failure as a String
-            %% warning (BT-5013). Queue it for the caller's collector
+            %% The compiler's warnings, and a ChangeLog append failure (BT-5013).
+            %% Queue them for the caller's collector
             %% (`beamtalk_refactor_support:collect_changelog_warnings/1`, used by
-            %% the `save-method` operation) instead of dropping it; outside a
-            %% collector this is a no-op and the ERROR log is the report. Compiler
-            %% warnings (maps) are not ChangeLog warnings and stay out.
-            lists:foreach(
-                fun(W) -> beamtalk_refactor_support:note_changelog_result({warning, W}) end,
-                [W || W <- Warnings, is_binary(W)]
-            ),
+            %% an eval and the `save-method` operation) instead of dropping them, so
+            %% that `compile:source:` warns as `>>` does (BT-6983).
+            ok = beamtalk_refactor_support:note_warnings([
+                beamtalk_repl_compiler:warning_text(W)
+             || W <- Warnings
+            ]),
             {ok, ClassNameBin};
         {error, Reason, _Output, _W, _S} ->
             {error, Reason}

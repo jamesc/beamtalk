@@ -389,23 +389,23 @@ set_runtime_class_methods(Name, Selectors) ->
 
 -doc """
 Install `Fun` as an instance-side runtime method `Selector` on the module-less
-class `ClassPid`, keeping every other method, with an empty source.
+class `Class`, keeping every other method, with an empty source.
 
 The class is reloaded with its current method map plus the new entry, the path a
 `ClassBuilder` re-registration takes (`beamtalk_object_class:update_class/2`),
 so the whole row is published again. `Fun` takes the
 receiver then the arguments: `fun(Self, A1, ..., An)`.
 """.
--spec install_instance_fun(pid(), atom(), fun()) -> ok.
-install_instance_fun(ClassPid, Selector, Fun) ->
-    install_instance_fun(ClassPid, Selector, Fun, <<"">>).
+-spec install_instance_fun(beamtalk_object_class_read:class_ref(), atom(), fun()) -> ok.
+install_instance_fun(Class, Selector, Fun) ->
+    install_instance_fun(Class, Selector, Fun, <<"">>).
 
 -doc "As `install_instance_fun/3`, recording `Source` as the method's source text.".
--spec install_instance_fun(pid(), atom(), fun(), binary()) -> ok.
-install_instance_fun(ClassPid, Selector, Fun, Source) ->
-    Name = beamtalk_object_class:class_name(ClassPid),
-    Methods = beamtalk_object_class_read:local_instance_method_infos_safe(ClassPid),
-    reload_with(ClassPid, #{
+-spec install_instance_fun(beamtalk_object_class_read:class_ref(), atom(), fun(), binary()) -> ok.
+install_instance_fun(Class, Selector, Fun, Source) ->
+    Name = beamtalk_object_class_read:class_name_safe(Class),
+    Methods = beamtalk_object_class_read:local_instance_method_infos_safe(Class),
+    reload_with(Class, #{
         instance_methods => Methods#{Selector => fun_info(Fun)},
         method_source => sources(Name, instance, Selector, Source),
         method_signatures => signatures(Name, instance, Selector),
@@ -413,35 +413,34 @@ install_instance_fun(ClassPid, Selector, Fun, Source) ->
     }).
 
 -doc """
-Install `Fun` as a class-side runtime method `Selector` on the class `ClassPid`,
+Install `Fun` as a class-side runtime method `Selector` on the class `Class`,
 through the whole-row writer (`shadow_class_method/3`). `Fun` takes the class
 object then the arguments: `fun(ClassSelf, A1, ..., An)`. Works on any class.
 """.
--spec install_class_fun(pid(), atom(), fun()) -> ok.
-install_class_fun(ClassPid, Selector, Fun) ->
-    shadow_class_method(beamtalk_object_class:class_name(ClassPid), Selector, Fun).
+-spec install_class_fun(beamtalk_object_class_read:class_ref(), atom(), fun()) -> ok.
+install_class_fun(Class, Selector, Fun) ->
+    shadow_class_method(beamtalk_object_class_read:class_name_safe(Class), Selector, Fun).
 
 -doc "As `install_class_fun/3`; `Source` is accepted for call-site parity and not recorded.".
--spec install_class_fun(pid(), atom(), fun(), binary()) -> ok.
-install_class_fun(ClassPid, Selector, Fun, _Source) ->
-    install_class_fun(ClassPid, Selector, Fun).
+-spec install_class_fun(beamtalk_object_class_read:class_ref(), atom(), fun(), binary()) -> ok.
+install_class_fun(Class, Selector, Fun, _Source) ->
+    install_class_fun(Class, Selector, Fun).
 
 -doc """
-Give the module-less class `ClassPid` a class-side runtime fun `Selector` the way
+Give the module-less class `Class` a class-side runtime fun `Selector` the way
 a `ClassBuilder` re-registration does: the class is reloaded
 (`beamtalk_object_class:update_class/2`) with its class-method map plus the fun,
-so the class process runs the fun. A reload resets the class's
-process-bound facts, so a send runs in the class process. Not for a class with
+so a send runs the fun. Not for a class with
 a module, whose meta wins on reload; use `install_class_fun/3` there.
 """.
--spec reload_class_fun(pid(), atom(), fun()) -> ok.
-reload_class_fun(ClassPid, Selector, Fun) ->
-    Name = beamtalk_object_class:class_name(ClassPid),
+-spec reload_class_fun(beamtalk_object_class_read:class_ref(), atom(), fun()) -> ok.
+reload_class_fun(Class, Selector, Fun) ->
+    Name = beamtalk_object_class_read:class_name_safe(Class),
     Methods = maps:map(
         fun(_Sel, #{info := Info}) -> Info end,
         beamtalk_class_metadata:lookup_method_records(Name, class)
     ),
-    reload_with(ClassPid, #{
+    reload_with(Class, #{
         class_methods => Methods#{Selector => fun_info(Fun)},
         class_method_source => sources(Name, class, Selector, <<"">>),
         class_method_signatures => signatures(Name, class, Selector),
@@ -499,9 +498,9 @@ fun_info(Fun) ->
 
 %% Reload the class with `Changes` over its current field defaults, keeping the
 %% rest of its state: a reload clears `field_defaults` unless the info names them.
-reload_with(ClassPid, Changes) ->
-    Name = beamtalk_object_class:class_name(ClassPid),
-    Info = Changes#{field_defaults => beamtalk_object_class_read:field_defaults_safe(ClassPid)},
+reload_with(Class, Changes) ->
+    Name = beamtalk_object_class_read:class_name_safe(Class),
+    Info = Changes#{field_defaults => beamtalk_object_class_read:field_defaults_safe(Class)},
     {ok, _} = beamtalk_object_class:update_class(Name, Info),
     ok.
 

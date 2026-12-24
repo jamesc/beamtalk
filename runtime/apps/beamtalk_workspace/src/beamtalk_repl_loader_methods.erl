@@ -250,7 +250,9 @@ install_method_with_source(
                 return_type => ReturnType,
                 param_types => ParamTypes
             },
-            AllWarnings = Warnings ++ RecompileWarnings,
+            %% For `Foo >> sel => ...' the statement was compiled before, and most of its
+            %% warnings come again with the class.
+            AllWarnings = (Warnings -- RecompileWarnings) ++ RecompileWarnings,
             load_recompiled_method(
                 Binary,
                 ModName,

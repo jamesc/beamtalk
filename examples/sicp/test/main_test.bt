@@ -134,3 +134,10 @@ TestCase subclass: MainTest
   /// only when `read` runs out of input), and answer the error's message.
   runToEnd: source :: String in: scheme :: Main -> String =>
     [scheme eval: source] on: Error do: [:e | e message]
+
+  testEnvironmentOfAnotherProcess =>
+    env := SchemeForeignEnv spawn make
+    read := [env lookup: "+"] on: Error do: [:e | e message]
+    self assert: (read includesSubstring: "belongs to another process")
+    written := [env define: "x" value: 1] on: Error do: [:e | e message]
+    self assert: (written includesSubstring: "belongs to another process")

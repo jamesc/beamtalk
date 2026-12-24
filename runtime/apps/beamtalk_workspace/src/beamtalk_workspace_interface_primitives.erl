@@ -887,6 +887,8 @@ sync() ->
     ok = beamtalk_capability:require(sync, 'Workspace', <<"Workspace sync">>),
     case beamtalk_workspace_project_sync:sync_project(".", #{}) of
         {ok, Result} ->
+            %% For the caller's reply, such as an eval's.
+            ok = beamtalk_refactor_support:note_warnings(maps:get(warnings, Result)),
             #{
                 summary => maps:get(summary, Result),
                 classes => maps:get(classes, Result),

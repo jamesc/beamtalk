@@ -263,6 +263,9 @@ sealed typed Collection(V) subclass: Dictionary(K, V)
   /// ```
   keysAndValuesDo: block :: Block(K, V, Object) -> Nil => self doWithKey: block
 
+  /// The value itself: `Json generate:` writes a Dictionary as an object.
+  asJson -> Object => self
+
   // === Printing ===
 
   /// Return a string representation using Beamtalk syntax.

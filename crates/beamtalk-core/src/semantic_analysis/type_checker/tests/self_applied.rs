@@ -155,10 +155,19 @@ fn self_applied_keeps_unmapped_receiver_parameters() {
 }
 
 #[test]
-fn self_applied_follows_same_named_parameters() {
+fn self_applied_follows_a_forwarded_parameter() {
+    assert_eq!(
+        mapped("Base(E) subclass: Same(E)", "Same(String)"),
+        "Same(Integer)"
+    );
+}
+
+#[test]
+fn self_applied_does_not_link_parameters_by_name() {
+    // BT-7030: nothing says that the two `E`s are the same.
     assert_eq!(
         mapped("Base subclass: Same(E)", "Same(String)"),
-        "Same(Integer)"
+        "Base(Integer)"
     );
 }
 

@@ -40,6 +40,12 @@ TestCase subclass: NativeActorSpawnFailureTest
       should: [Bt4577NativeCounter spawnWith: #{#initFailure => #rejectOptions}]
       raise: #argument_error
 
+  // BT-6936: refused before the backing starts, so no failed start, named or not.
+  testNonDictionaryOptionsAreRefusedAsATypeError =>
+    self should: [Bt4577NativeCounter spawnWith: 42] raise: #type_error
+    named := Bt4577NativeCounter spawnWith: 42 as: #bt6936_native
+    self assert: named error kind equals: #type_error
+
   testArgumentErrorRaisedInInitIsAFailedStart =>
     error := [Bt4577NativeCounter spawnWith: #{#initFailure => #raiseArgumentError}]
       on: InstantiationError

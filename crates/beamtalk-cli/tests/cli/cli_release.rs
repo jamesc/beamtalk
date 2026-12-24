@@ -1371,6 +1371,24 @@ fn stop_and_wait_for_exit_in(
         String::from_utf8_lossy(&stop.stderr)
     );
 
+    // BT-6907: on every platform `stop` finds the node's process to wait for.
+    let stop_stderr = String::from_utf8_lossy(&stop.stderr);
+    assert!(
+        !stop_stderr.contains("cannot be seen from here"),
+        "stop did not wait: {stop_stderr}"
+    );
+    // BT-6907: `stop` returned, so the node (which the launcher `exec`s on
+    // Unix) has already exited, and normally.
+    #[cfg(unix)]
+    {
+        let status = foreground.0.try_wait().expect("poll foreground");
+        assert_eq!(
+            status.map(|s| s.code()),
+            Some(Some(0)),
+            "the node had not exited with status 0 when `stop` returned"
+        );
+    }
+
     let stop_deadline = std::time::Instant::now() + std::time::Duration::from_mins(1);
     let mut stopped = false;
     while std::time::Instant::now() < stop_deadline {
@@ -1663,6 +1681,106 @@ fn release_launcher_foreground_ping_eval_rpc_stop_lifecycle_test() {
         !log.contains("before") && !log.contains("after"),
         "log:\n{log}"
     );
+}
+
+/// BT-6907: a node with output queued for a child that stopped reading it
+/// still exits, with status 255 because the output is lost; so does `eval`'s
+/// own node. `stop` does not
+/// say that the node has stopped before that: given too short a limit it fails
+/// and names the process.
+#[cfg(unix)]
+#[test]
+fn release_stop_ends_a_node_with_a_full_port_test() {
+    use std::io::Write;
+    let project = cli_common::fixture_project();
+    let output_dir = project.path().join("dist");
+    build_release_fixture(project.path(), &output_dir);
+
+    let name = "cli_subprocess_fixture";
+    let cookie = format!("bt6907_test_cookie_{}", std::process::id());
+    let node = format!("bt6907_node_{}", std::process::id());
+    let mut foreground = spawn_foreground_and_wait_for_ping(&output_dir, name, &node, &cookie);
+    let launcher = |verb: &str| {
+        let mut cmd = launcher_command(&output_dir, name);
+        cmd.arg(verb)
+            .env("RELEASE_NODE", &node)
+            .env("RELEASE_COOKIE", &cookie);
+        cmd
+    };
+
+    // `spawn`, so that the port does not close with the shell.
+    let mut console = launcher("remote_console")
+        .stdin(std::process::Stdio::piped())
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped())
+        .spawn()
+        .expect("spawn bin/<name> remote_console");
+    console
+        .stdin
+        .take()
+        .unwrap()
+        .write_all(
+            b"Shell = self().\n\
+              spawn(fun() -> \
+                Port = open_port({spawn_executable, \"/bin/sleep\"}, [{args, [\"120\"]}]), \
+                true = port_command(Port, binary:copy(<<\"x\">>, 1000000), [nosuspend]), \
+                Shell ! {queued, element(2, erlang:port_info(Port, queue_size)) > 0}, \
+                receive never -> ok end \
+              end).\n\
+              receive {queued, true} -> list_to_atom(\"port_\" ++ \"full\") after 30000 -> no end.\n",
+        )
+        .expect("feed remote_console");
+    let console = console.wait_with_output().expect("remote_console output");
+    let text = String::from_utf8_lossy(&console.stdout);
+    assert!(text.contains("port_full"), "no full port: {text}");
+
+    let stop = launcher("stop")
+        .env("RELEASE_STOP_TIMEOUT", "1")
+        .output()
+        .expect("spawn bin/<name> stop");
+    let stderr = String::from_utf8_lossy(&stop.stderr);
+    assert_eq!(stop.status.code(), Some(1), "stderr={stderr}");
+    let pid = foreground.0.id();
+    assert!(
+        stderr.contains(&format!("(PID {pid}) was not seen to exit within 1 s")),
+        "stderr={stderr}"
+    );
+
+    assert_eq!(exit_code_within_a_minute(&mut foreground), Some(255));
+
+    // `eval` runs in a node of its own, which does not load `vm.args`. The flags
+    // give it a full port before it runs the entry.
+    let full_port = r#"-eval 'S = self(), spawn(fun() ->
+        P = open_port({spawn_executable, "/bin/sleep"}, [{args, ["120"]}]),
+        true = port_command(P, binary:copy(<<0>>, 1000000), [nosuspend]),
+        S ! {queued, element(2, erlang:port_info(P, queue_size)) > 0},
+        timer:sleep(infinity)
+    end), receive {queued, true} -> ok end.'"#;
+    let mut eval = ForegroundGuard(
+        launcher("eval")
+            .arg("Beamtalk releaseInfo")
+            .env("ERL_AFLAGS", full_port.replace('\n', " "))
+            .spawn()
+            .expect("spawn bin/<name> eval"),
+    );
+    assert_eq!(exit_code_within_a_minute(&mut eval), Some(255));
+}
+
+/// The exit status of `node`, which must end well before the 120 s its full
+/// port's reader lives.
+#[cfg(unix)]
+fn exit_code_within_a_minute(node: &mut ForegroundGuard) -> Option<i32> {
+    let deadline = std::time::Instant::now() + std::time::Duration::from_mins(1);
+    loop {
+        if let Some(status) = node.0.try_wait().expect("poll the node") {
+            return status.code();
+        }
+        assert!(
+            std::time::Instant::now() < deadline,
+            "the full port kept the node alive"
+        );
+        std::thread::sleep(std::time::Duration::from_millis(100)); // sleep: poll for exit
+    }
 }
 
 /// BT-5406 / BT-5408: `ping` answers only once the release has booted, so an

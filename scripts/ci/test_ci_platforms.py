@@ -206,7 +206,12 @@ class LinuxRustShards(unittest.TestCase):
         runs = {s["run"].strip() for s in build["steps"] if "run" in s}
         for recipe in ("just verify-generated-builtins", "just check-cli-reference", "just test-doctests", "just pack-build"):
             self.assertIn(recipe, runs)
-        self.assertEqual(step_of(build, "Dialyzer spec validation")["if"], "github.event_name == 'pull_request'")
+        # The -spec check compiles the stdlib itself, so it holds over a download: a pull request
+        # runs it there, once, and not in the job every test job waits for.
+        self.assertFalse([r for r in runs if "dialyzer-specs" in r])
+        specs = step_of(ci_job("test-integration-b"), "Dialyzer spec validation")
+        self.assertEqual(specs["run"], "just run-dialyzer-specs")
+        self.assertEqual(specs["if"], "${{ !cancelled() && github.event_name == 'pull_request' }}")
         # ... and no consumer repeats them.
         for name, job in yaml.safe_load(CI_YML.read_text())["jobs"].items():
             if name == "build":

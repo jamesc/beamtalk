@@ -15,7 +15,7 @@ and beamtalk_reactive_subprocess:
   * flush_and_collect/2 — buffered-fragment combiner + splitter
   * bt_array_to_list/4  — Beamtalk Array / list coercion
   * normalize_args/4 — argument-list text validator
-  * normalize_env/4  — env-map text validator
+  * normalize_env/5  — env-map text validator
 
 Port-delegation functions (open/0, spawn_child/*, kill_child/2,
 write_stdin/3, close/1) require a running OS port and are not covered here.
@@ -199,24 +199,28 @@ normalize_args_mixed_first_non_binary_test() ->
     ).
 
 %%% ============================================================================
-%%% normalize_env/4
+%%% normalize_env/5
 %%% ============================================================================
 
 normalize_env_empty_map_test() ->
     %% Empty env map is always valid
-    ?assertEqual(#{}, beamtalk_subprocess_port:normalize_env('Subprocess', #{}, 'run:', undefined)).
+    ?assertEqual(
+        #{}, beamtalk_subprocess_port:normalize_env('Subprocess', env, #{}, 'run:', undefined)
+    ).
 
 normalize_env_all_binary_pairs_test() ->
     %% All keys and values are binaries
     Env = #{<<"PATH">> => <<"usr/bin">>, <<"HOME">> => <<"/home/user">>},
-    ?assertEqual(Env, beamtalk_subprocess_port:normalize_env('Subprocess', Env, 'run:', undefined)).
+    ?assertEqual(
+        Env, beamtalk_subprocess_port:normalize_env('Subprocess', env, Env, 'run:', undefined)
+    ).
 
 normalize_env_non_binary_key_test() ->
     %% Atom key raises type_error
     ?assertBtError(
         type_error,
         beamtalk_subprocess_port:normalize_env(
-            'Subprocess', #{path => <<"/usr/bin">>}, 'run:', undefined
+            'Subprocess', env, #{path => <<"/usr/bin">>}, 'run:', undefined
         )
     ).
 
@@ -225,7 +229,7 @@ normalize_env_non_binary_value_test() ->
     ?assertBtError(
         type_error,
         beamtalk_subprocess_port:normalize_env(
-            'Subprocess', #{<<"KEY">> => 42}, 'run:', undefined
+            'Subprocess', env, #{<<"KEY">> => 42}, 'run:', undefined
         )
     ).
 
@@ -235,9 +239,26 @@ normalize_env_mixed_valid_invalid_test() ->
         type_error,
         beamtalk_subprocess_port:normalize_env(
             'Subprocess',
+            env,
             #{<<"GOOD">> => <<"val">>, <<"BAD">> => not_binary},
             'run:',
             undefined
+        )
+    ).
+
+%% nil removes a variable from the inherited environment (BT-6831); a clean
+%% environment inherits nothing, so it has none to remove.
+normalize_env_nil_value_in_env_test() ->
+    Env = #{<<"KEY">> => nil},
+    ?assertEqual(
+        Env, beamtalk_subprocess_port:normalize_env('Subprocess', env, Env, 'run:', undefined)
+    ).
+
+normalize_env_nil_value_in_clean_env_test() ->
+    ?assertBtError(
+        type_error,
+        beamtalk_subprocess_port:normalize_env(
+            'Subprocess', cleanEnv, #{<<"KEY">> => nil}, 'run:', undefined
         )
     ).
 

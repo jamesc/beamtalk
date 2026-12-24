@@ -43,6 +43,10 @@ answers it: a directory in any spelling, deleted or not, is refused. Every
 path reaches git as a literal pathspec, so `:(top)`-style magic or a glob in a
 name cannot reach outside it.
 
+`git-diff` answers a `version` for the working-tree side (`null` when that side
+was cut). `git-revert-file` takes it as `shown`: when the file has changed since,
+nothing is discarded and the error is `stale_diff`.
+
 The reply is bounded: `git-diff` returns at most 1 MiB per side
 (`truncated` is `true` when it cut), `git-log` at most 500 commits (the
 `limit` it applied is in the reply) and `git-status` at most 5000 files
@@ -58,9 +62,10 @@ are read as Latin-1. A commit message is at most 64 KiB.
 | Op | Params | `{value, Map}` |
 |----|--------|----------------|
 | `git-status` | none | `branch`, `upstream`, `ahead`, `behind`, `files` (`path`, `index`, `worktree`), `truncated` |
-| `git-diff` | `path` | `path`, `worktree`, `staged`, `truncated` |
+| `git-diff` | `path` | `path`, `worktree`, `staged`, `truncated`, `version` |
 | `git-log` | optional `count` (default 20) | `commits` (`sha`, `short_sha`, `subject`, `author`, `ts`), `limit` |
-| `git-stage`, `git-unstage`, `git-revert-file` | `path` | `path` |
+| `git-stage`, `git-unstage` | `path` | `path` |
+| `git-revert-file` | `path`, optional `shown` | `path` |
 | `git-commit` | `message` | `committed` (`true`) |
 """.
 
@@ -94,7 +99,9 @@ handle_term(<<"git-status">>, _Params, _Msg, _SessionPid) ->
 handle_term(<<"git-diff">>, Params, _Msg, _SessionPid) ->
     with_path(<<"git-diff">>, Params, fun(Path) ->
         case beamtalk_git:git_diff(Path) of
-            {ok, #{worktree := Worktree, staged := Staged, truncated := GitCut}} ->
+            {ok, #{
+                worktree := Worktree, staged := Staged, truncated := GitCut, version := Version
+            }} ->
                 %% `beamtalk_git` already cut each side at its byte cap.
                 {WorktreeText, WorktreeCut} = bounded_text(Worktree),
                 {StagedText, StagedCut} = bounded_text(Staged),
@@ -102,7 +109,12 @@ handle_term(<<"git-diff">>, Params, _Msg, _SessionPid) ->
                     <<"path">> => Path,
                     <<"worktree">> => WorktreeText,
                     <<"staged">> => StagedText,
-                    <<"truncated">> => GitCut orelse WorktreeCut orelse StagedCut
+                    <<"truncated">> => GitCut orelse WorktreeCut orelse StagedCut,
+                    <<"version">> =>
+                        case Version =:= undefined orelse WorktreeCut of
+                            true -> null;
+                            false -> Version
+                        end
                 }};
             {error, Reason} ->
                 {error, structured(Reason)}
@@ -128,7 +140,18 @@ handle_term(<<"git-stage">>, Params, _Msg, _SessionPid) ->
 handle_term(<<"git-unstage">>, Params, _Msg, _SessionPid) ->
     mutate_path(<<"git-unstage">>, Params, fun beamtalk_git:git_unstage/1);
 handle_term(<<"git-revert-file">>, Params, _Msg, _SessionPid) ->
-    mutate_path(<<"git-revert-file">>, Params, fun beamtalk_git:git_revert_file/1);
+    case maps:get(<<"shown">>, Params, any) of
+        Shown when Shown =:= any; is_binary(Shown), Shown =/= <<>> ->
+            mutate_path(<<"git-revert-file">>, Params, fun(Path) ->
+                beamtalk_git:git_revert_file(Path, Shown)
+            end);
+        _ ->
+            {error,
+                invalid(
+                    <<"git-revert-file: shown must be a non-empty String">>,
+                    <<"Pass the version that git-diff answered, or omit it.">>
+                )}
+    end;
 handle_term(<<"git-commit">>, Params, _Msg, _SessionPid) ->
     case maps:get(<<"message">>, Params, undefined) of
         Message when is_binary(Message), byte_size(Message) =< ?MAX_MESSAGE_BYTES ->
