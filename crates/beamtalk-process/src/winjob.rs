@@ -113,19 +113,33 @@ impl JobHandle {
             return Err(io::Error::last_os_error());
         }
         let job = Self(handle);
+        job.set_limits(JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE | flags)?;
+        Ok(job)
+    }
 
+    /// Close the job without killing the processes still in it.
+    ///
+    /// # Errors
+    ///
+    /// Returns the OS error if `SetInformationJobObject` fails; the job's processes
+    /// are then killed.
+    pub fn release(self) -> io::Result<()> {
+        self.set_limits(0)
+    }
+
+    fn set_limits(&self, flags: JOB_OBJECT_LIMIT) -> io::Result<()> {
         // SAFETY: zero-initializing this struct is valid — every field is a
         // plain integer/handle-sized type with no invariant zero would
         // violate (the same pattern Win32 docs themselves show for this
         // call: zero everything, then set only the one flag needed).
         let mut info: JOBOBJECT_EXTENDED_LIMIT_INFORMATION = unsafe { std::mem::zeroed() };
-        info.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE | flags;
+        info.BasicLimitInformation.LimitFlags = flags;
         // SAFETY: `info` is a validly-initialized, correctly-sized instance
-        // of the struct this information class expects; `job.0` is the
-        // just-created, still-owned handle.
+        // of the struct this information class expects; `self.0` is a valid
+        // job handle owned by `self`.
         let ok = unsafe {
             SetInformationJobObject(
-                job.0,
+                self.0,
                 JobObjectExtendedLimitInformation,
                 std::ptr::addr_of!(info).cast(),
                 u32::try_from(std::mem::size_of::<JOBOBJECT_EXTENDED_LIMIT_INFORMATION>())
@@ -135,7 +149,7 @@ impl JobHandle {
         if ok == 0 {
             return Err(io::Error::last_os_error());
         }
-        Ok(job)
+        Ok(())
     }
 
     /// Assign `process` — and everything it spawns from this point on — to
@@ -419,6 +433,16 @@ mod tests {
         assert!(child.try_wait().expect("try_wait").is_none());
         job.terminate(7).expect("terminate");
         assert_eq!(child.wait().expect("wait").code(), Some(7));
+    }
+
+    #[test]
+    fn a_released_job_leaves_its_processes_running() {
+        let (mut child, job) = spawn_in_job(&mut long_running()).expect("spawn_in_job");
+        job.release().expect("release");
+        assert!(child.try_wait().expect("try_wait").is_none());
+        child.kill().expect("kill");
+        // `TerminateProcess` by `kill` exits with 1; a closing job with 0.
+        assert_eq!(child.wait().expect("wait").code(), Some(1));
     }
 
     #[test]

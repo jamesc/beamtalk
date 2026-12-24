@@ -22,13 +22,15 @@
 use std::io;
 use std::process::{Child, Command, ExitStatus, Output, Stdio};
 
-/// Ties a running program to this process. Keep it until the program has ended.
+/// Ties a running program to this process. Keep it until the program has ended:
+/// dropping it unties the program and leaves what is still running alone. A finished
+/// `git` may have left its clean-up running, and a `beamtalk` a workspace.
 #[derive(Debug)]
 pub struct Tether {
     #[cfg(unix)]
     pid: u32,
     #[cfg(windows)]
-    _job: crate::winjob::JobHandle,
+    job: Option<crate::winjob::JobHandle>,
 }
 
 /// Start `cmd` tied to this process.
@@ -101,7 +103,7 @@ fn spawn_with(
     let _permit = crate::spawn_gate::enter()?;
     cmd.creation_flags(crate::winjob::CREATE_SUSPENDED);
     let (child, job) = in_job(cmd)?;
-    Ok((child, Tether { _job: job }))
+    Ok((child, Tether { job: Some(job) }))
 }
 
 #[cfg(not(windows))]
@@ -109,6 +111,15 @@ impl Drop for Tether {
     fn drop(&mut self) {
         if let Some(watchdog) = watchdog() {
             watchdog.unregister_tree(self.pid);
+        }
+    }
+}
+
+#[cfg(windows)]
+impl Drop for Tether {
+    fn drop(&mut self) {
+        if let Some(Err(error)) = self.job.take().map(crate::winjob::JobHandle::release) {
+            tracing::warn!(%error, "what the program left running was ended with it");
         }
     }
 }
