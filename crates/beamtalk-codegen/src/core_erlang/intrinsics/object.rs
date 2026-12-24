@@ -520,12 +520,7 @@ impl CoreErlangGenerator {
             .as_ref()
             .is_some_and(|h| h.is_subclass_of(class_name, "Object"));
         let answer_doc = if inherits_object {
-            Self::class_tag_guarded_doc(
-                &recv_var,
-                class_name,
-                Document::Str("'true'"),
-                named_call,
-            )
+            Self::class_tag_guarded_doc(&recv_var, class_name, Document::Str("'true'"), named_call)
         } else {
             named_call
         };
