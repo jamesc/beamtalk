@@ -89,9 +89,9 @@ Actor spawn via dynamic class dispatch: `beamtalk_class_dispatch_caller:spawn_ac
 calls it in the process that sent `spawn`/`spawnWith:` (ADR 0167 §3), on a module whose
 code is loaded. Answers the actor, or the error to raise.
 
-The actor is not linked to the sender, `native:` or not: the start link of a `native:`
-class's facade is dropped, so an actor started from a short-lived process does not die with
-it. It stays linked in a supervised child's factory (`?BT_SUPERVISOR_SPAWN_CONTEXT_KEY`),
+The actor is not linked to the sender, `native:` or not, so an actor started from a
+short-lived process does not die with it. A `native:` class's facade that an older build
+compiled links it (BT-7047); that link is dropped here. It stays linked in a supervised child's factory (`?BT_SUPERVISOR_SPAWN_CONTEXT_KEY`),
 where the sender is the supervisor (`beamtalk_actor:safe_spawn/2` has the same rule).
 """.
 -spec handle_spawn(list(), class_name(), atom(), boolean()) ->

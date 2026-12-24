@@ -124,9 +124,10 @@ older_build_named() ->
 native_test_() ->
     {foreach, fun setup/0, fun teardown/1, [
         {"an actor outlives the process that spawned it", fun() ->
-            native_outlives_sender("beamtalk_actor:safe_spawn_linked(?MODULE, C)")
+            native_outlives_sender("beamtalk_actor:safe_spawn(?MODULE, C)")
         end},
         {"so does one whose facade an older build compiled", fun() ->
+            native_outlives_sender("beamtalk_actor:safe_spawn_linked(?MODULE, C)"),
             native_outlives_sender("beamtalk_test_native_counter:start_link(C)")
         end},
         {"in a supervised child's factory it stays linked", fun native_supervised/0},
@@ -160,7 +161,7 @@ native_outlives_sender(Start) ->
     end).
 
 native_supervised() ->
-    with_native("beamtalk_actor:safe_spawn_linked(?MODULE, C)", fun(Class) ->
+    with_native("beamtalk_actor:safe_spawn(?MODULE, C)", fun(Class) ->
         %% White-box: the mark `start_child_via_class_method/4` sets around a factory.
         put(?BT_SUPERVISOR_SPAWN_CONTEXT_KEY, true),
         try
@@ -174,7 +175,7 @@ native_supervised() ->
     end).
 
 native_supervised_with_timeout() ->
-    with_native("beamtalk_actor:safe_spawn_linked(?MODULE, C)", fun(Class) ->
+    with_native("beamtalk_actor:safe_spawn(?MODULE, C)", fun(Class) ->
         %% White-box: the mark `start_child_via_class_method/4` sets around a factory.
         put(?BT_SUPERVISOR_SPAWN_CONTEXT_KEY, true),
         try

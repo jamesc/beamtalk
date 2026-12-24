@@ -272,6 +272,8 @@ handle_call({exitCode, []}, _From, State) ->
 
 > **Amended (2026-12-23, BT-6858): `start_link/2` for a class with `class hibernateAfter`.** Only the backing module calls `gen_server:start_link`, so a start option has to reach it. When the class declares or inherits a number of milliseconds, the runtime calls `BackingModule:start_link(Config, Options)`, where `Options` is a `gen_server` start option list. A backing module without `start_link/2` makes that start raise `unsupported_operation`. The error names the class that declares the option, which may be a superclass, and the class can turn it off with `#infinity`; the compiler warns about it when it knows the backing module's exports. Every other class is still started with `start_link/1`, which stays required.
 
+> **Amended (2026-12-24, BT-7047): `spawn` does not link.** The facade's `spawn/1` calls `beamtalk_actor:safe_spawn/2`, which runs `start_link` with exits trapped and then removes the link, as for a compiled actor. A supervised child stays linked to its supervisor, one started by a `withClassMethod:` factory included.
+
 **`start_link` failure:** If `start_link/1` returns `{error, Reason}`, the facade raises a `#beamtalk_error{kind = instantiation_error, details = #{reason => Reason}}` with the original Reason preserved under `details.reason`. If `start_link/1` crashes (throws an exception), the exception propagates to the caller as a `#beamtalk_error{kind = instantiation_error, details = #{reason => CrashReason}}`.
 
 ### Stub Generation
