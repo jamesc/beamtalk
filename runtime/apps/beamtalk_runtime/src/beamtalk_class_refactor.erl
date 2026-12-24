@@ -791,12 +791,39 @@ reason_text(Reason) ->
 discover_rename_sites(OldName, OldNameBin, NewNameBin, Classification) ->
     DefinitionSite = definition_rewrite_site(OldNameBin, NewNameBin, Classification),
     ok = refuse_compiled_without_definition(OldName, DefinitionSite),
-    ReferenceSites =
-        reference_rewrite_sites('renameTo:', OldName, NewNameBin) ++
-            declaration_rewrite_sites('renameTo:', OldNameBin, NewNameBin),
+    ReferenceSites = use_sites('renameTo:', OldNameBin, NewNameBin),
     %% Last: a source that does not parse is refused above, naming the method.
     ok = refuse_uses_outside_classes('renameTo:', OldNameBin),
     {DefinitionSite, ReferenceSites}.
+
+%% The sites of every use of the class but its own header: those in methods, then those in
+%% class declarations. A method's span is of whole lines, so in a class typed on one line it
+%% has the header too, whose names are left to the declarations (BT-7105).
+-spec use_sites(renaming(), binary(), binary()) -> [map()].
+use_sites(Renaming, OldNameBin, NewNameBin) ->
+    InDeclarations = declaration_rewrite_sites(Renaming, OldNameBin, NewNameBin),
+    InHeaders =
+        case own_header(OldNameBin) of
+            {ok, _Start, Own} -> [{OldNameBin, Own}];
+            not_found -> []
+        end ++ [{Class, Span} || #{class := Class, span := Span} <- InDeclarations],
+    InMethods = reference_rewrite_sites(Renaming, binary_to_atom(OldNameBin, utf8), NewNameBin),
+    [
+        Site
+     || #{class := Class, span := Span} = Site <- InMethods,
+        not lists:member({Class, Span}, InHeaders)
+    ] ++ InDeclarations.
+
+%% Where the class's name is in its own header, in its tracked source.
+-spec own_header(binary()) -> {ok, non_neg_integer(), map()} | not_found.
+own_header(ClassNameBin) ->
+    case current_class_source(ClassNameBin) of
+        undefined ->
+            not_found;
+        Source ->
+            Pattern = <<"subclass:\\s*(", ClassNameBin/binary, ")\\b">>,
+            header_token_span(Source, ClassNameBin, Pattern)
+    end.
 
 %% The class's own header, in its tracked source. `undefined` when there is none: for a class
 %% made with ClassBuilder, and for a compiled class whose source is not known, which
@@ -808,9 +835,7 @@ discover_rename_sites(OldName, OldNameBin, NewNameBin, Classification) ->
 definition_rewrite_site(OldNameBin, NewNameBin, Classification) ->
     maybe
         false ?= beamtalk_class_metadata:is_module_less(binary_to_existing_atom(OldNameBin, utf8)),
-        Source = <<_/binary>> ?= current_class_source(OldNameBin),
-        Pattern = <<"subclass:\\s*(", OldNameBin/binary, ")\\b">>,
-        {ok, Start, Span} ?= header_token_span(Source, OldNameBin, Pattern),
+        {ok, Start, Span} ?= own_header(OldNameBin),
         #{
             class => OldNameBin,
             source_file => maps:get(source_file, Classification, undefined),
@@ -860,8 +885,7 @@ class_uses(Renaming, ClassNameBin) ->
     [
         {Owner, Selector, Side}
      || #{method := #{class := Owner, selector := Selector, side := Side}} <-
-            reference_rewrite_sites(Renaming, binary_to_atom(ClassNameBin), ClassNameBin) ++
-                declaration_rewrite_sites(Renaming, ClassNameBin, ClassNameBin)
+            use_sites(Renaming, ClassNameBin, ClassNameBin)
     ].
 
 %% What takes the name of a class away: a rename, or the undo of one.
@@ -1407,7 +1431,7 @@ install_class_rename(OldName, NewName, recompiled) ->
         true ->
             %% BT-6479: a class object that holds `OldName` follows the rename by name.
             beamtalk_class_registry:record_rename(OldName, NewName),
-            case beamtalk_class_registrar:remove(OldName) of
+            case retire_old_name(OldName, NewName) of
                 {error, Reason} ->
                     beamtalk_error:raise(
                         beamtalk_class_registrar:request_error(OldName, Reason)
@@ -1415,6 +1439,14 @@ install_class_rename(OldName, NewName, recompiled) ->
                 _ ->
                     beamtalk_class_lifecycle:purge_class_registries(OldName)
             end
+    end.
+
+%% A ClassBuilder subclass has only its row, which still names the old superclass.
+-spec retire_old_name(atom(), atom()) -> ok | gone | {error, term()}.
+retire_old_name(OldName, NewName) ->
+    maybe
+        ok ?= beamtalk_class_registrar:reparent_subclasses_of(OldName, NewName),
+        beamtalk_class_registrar:remove(OldName)
     end.
 
 -spec rename_install_incomplete_error(atom(), atom()) -> #beamtalk_error{}.

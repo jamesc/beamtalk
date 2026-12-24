@@ -62,7 +62,7 @@ dependency-direction concern, since they live in this app.
 
 -include_lib("kernel/include/logger.hrl").
 
--export([class_removed/2, purge_class_registries/1]).
+-export([class_removed/2, class_source_replaced/1, purge_class_registries/1]).
 
 -doc """
 Purge every derived registry entry for a class removed via
@@ -98,6 +98,15 @@ purge_class_registries(ClassName) ->
     purge_workspace_class_source(ClassName),
     purge_uses_index(ClassName),
     ok.
+
+-doc """
+Drop what the compiler and the workspace know of the class's source, for a class that stays
+but is no longer made from it: ClassBuilder has redefined it (BT-7105).
+""".
+-spec class_source_replaced(atom()) -> ok.
+class_source_replaced(ClassName) ->
+    purge_compiler_cache(ClassName),
+    purge_workspace_class_source(ClassName).
 
 -doc """
 Purge `ClassName`'s rows from `beamtalk_xref` — both instance- and

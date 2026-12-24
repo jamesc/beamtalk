@@ -1213,44 +1213,52 @@ restored_name_collision(Entry, [OldNameBin]) ->
 -spec revert_rename_sites(
     beamtalk_workspace_changelog:entry(), rewrite_site() | undefined, [rewrite_site()]
 ) -> {ok, binary()} | {error, term()}.
-revert_rename_sites(Entry, undefined, [_ | _] = ReferenceSites) ->
-    case beamtalk_workspace_changelog:entry_kind(Entry) of
-        'rename-class' -> revert_dynamic_class_rename_sites(Entry, ReferenceSites);
-        'rename-method' -> revert_rename_sites_splice_first(Entry, undefined, ReferenceSites)
-    end;
 revert_rename_sites(Entry, DefinitionSite, ReferenceSites) ->
     maybe
-        ok ?= still_compiled(Entry, DefinitionSite),
-        revert_rename_sites_splice_first(Entry, DefinitionSite, ReferenceSites)
+        ok ?= made_as_it_was(Entry, DefinitionSite),
+        case {DefinitionSite, ReferenceSites, beamtalk_workspace_changelog:entry_kind(Entry)} of
+            {undefined, [_ | _], 'rename-class'} ->
+                revert_dynamic_class_rename_sites(Entry, ReferenceSites);
+            _ ->
+                revert_rename_sites_splice_first(Entry, DefinitionSite, ReferenceSites)
+        end
     end.
 
-%% A rename that compiled the class again is undone the same way. When the class has been
-%% redefined with ClassBuilder since, that would bring back the code from before the
-%% redefinition, so it is refused (BT-7105).
--spec still_compiled(beamtalk_workspace_changelog:entry(), rewrite_site() | undefined) ->
+%% A rename that compiled the class again is undone by compiling it, and one that moved the
+%% row of a class made with ClassBuilder by moving the row. When the class has been made the
+%% other way since, neither can bring the old name back, so the undo is refused and changes
+%% nothing (BT-7105).
+-spec made_as_it_was(beamtalk_workspace_changelog:entry(), rewrite_site() | undefined) ->
     ok | {error, #beamtalk_error{}}.
-still_compiled(_Entry, undefined) ->
-    ok;
-still_compiled(Entry, #{class := ClassBin}) ->
-    Class = binary_to_existing_atom(ClassBin, utf8),
-    case
-        restored_class_name(Entry) =/= [] andalso beamtalk_class_metadata:is_module_less(Class)
-    of
-        false ->
-            ok;
-        true ->
-            {error,
-                beamtalk_error:with_hint(
-                    beamtalk_error:with_message(
-                        beamtalk_error:new(runtime_error, Class, 'revert:'),
-                        iolist_to_binary([
-                            <<"Cannot undo the rename of ">>,
-                            ClassBin,
-                            <<": the class was redefined with ClassBuilder since. Nothing was changed">>
-                        ])
-                    ),
-                    <<"Rename it back with renameTo:">>
-                )}
+made_as_it_was(Entry, DefinitionSite) ->
+    ClassBin = beamtalk_workspace_changelog:entry_class(Entry),
+    maybe
+        [_] ?= restored_class_name(Entry),
+        {ok, Class} ?= beamtalk_repl_errors:safe_to_existing_atom(ClassBin),
+        true ?= beamtalk_class_registry:class_exists(Class),
+        true ?=
+            beamtalk_class_metadata:is_module_less(Class) =/= (DefinitionSite =:= undefined),
+        Since =
+            case DefinitionSite of
+                undefined -> <<"defined from source">>;
+                _ -> <<"redefined with ClassBuilder">>
+            end,
+        {error,
+            beamtalk_error:with_hint(
+                beamtalk_error:with_message(
+                    beamtalk_error:new(runtime_error, Class, 'revert:'),
+                    iolist_to_binary([
+                        <<"Cannot undo the rename of ">>,
+                        ClassBin,
+                        <<": the class was ">>,
+                        Since,
+                        <<" since. Nothing was changed">>
+                    ])
+                ),
+                <<"Rename it back with renameTo:">>
+            )}
+    else
+        _ -> ok
     end.
 
 -spec revert_dynamic_class_rename_sites(beamtalk_workspace_changelog:entry(), [rewrite_site()]) ->

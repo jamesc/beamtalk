@@ -154,6 +154,7 @@ register_under(BuilderState, SuperclassName, StartedAt) ->
                     of
                         {ok, ClassName} ->
                             warn_shadowed_compiled_class_methods(ClassName, Shadowed),
+                            ok = forget_source(ClassName, BuilderState),
                             maybe_stop_builder(BuilderPid),
                             {ok, ClassName};
                         {error, _} = Err ->
@@ -168,6 +169,16 @@ register_under(BuilderState, SuperclassName, StartedAt) ->
 %%% ============================================================================
 %%% Internal functions
 %%% ============================================================================
+
+%% A class made here has no source. When it replaces a compiled class, the source that the
+%% workspace and the compiler still have is of the class that is gone: a patch of one method,
+%% or a rename of a class the source mentions, would compile that source again and undo the
+%% redefinition without a word (BT-7105).
+-spec forget_source(atom(), map()) -> ok.
+forget_source(_ClassName, #{moduleName := _}) ->
+    ok;
+forget_source(ClassName, _BuilderState) ->
+    beamtalk_class_lifecycle:class_source_replaced(ClassName).
 
 %% Runs with the registration, under its lock, so that a reload which seals a method
 %% runs before the check or after the class is in place, where the reload warns about
