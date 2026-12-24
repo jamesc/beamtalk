@@ -106,6 +106,21 @@ fn spawn_with(
     Ok((child, Tether { job: Some(job) }))
 }
 
+impl Tether {
+    /// Kill `child`, the program of this tether, and what it started: all that would
+    /// end with this process.
+    pub fn kill(&self, child: &mut Child) {
+        #[cfg(unix)]
+        crate::descendants::kill_tree(self.pid);
+        #[cfg(windows)]
+        if let Some(Err(error)) = self.job.as_ref().map(|job| job.terminate(1)) {
+            tracing::warn!(%error, "what the program started was not killed");
+        }
+        // Without a process table or a job, at least the program itself.
+        let _ = child.kill();
+    }
+}
+
 #[cfg(not(windows))]
 impl Drop for Tether {
     fn drop(&mut self) {

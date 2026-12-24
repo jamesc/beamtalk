@@ -85,6 +85,11 @@ impl fmt::Display for StartupEnded {
 impl std::error::Error for StartupEnded {}
 impl miette::Diagnostic for StartupEnded {}
 
+/// Whether the node in `ws_dir` has said that it started, its application included.
+pub(super) fn has_started(ws_dir: &Path) -> bool {
+    matches!(read_status(ws_dir), Some(Status::Started))
+}
+
 /// Wait until the node in `ws_dir` says it started.
 ///
 /// Fails with [`StartupEnded`] when it says it did not, or is gone. A node
