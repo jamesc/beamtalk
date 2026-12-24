@@ -12,6 +12,24 @@ Each run prints `start_ms` (wall time of `application:ensure_all_started(beamtal
 
 `BEAMTALK` selects the build, as for `bench-vs-elixir`.
 
+## A one-line escript
+
+```bash
+just bench-escript-start      # 9 pairs of runs
+```
+
+What a user waits for: `beamtalk build --escript` of the one-line program in `hello/`, run in turn with an Erlang escript that prints the same line. It prints one small report per pair, in the form of `vs-elixir`'s. The nightly compares the ratio of the two with the night before, as its row `start` (see [Nightly subset](../vs-elixir/README.md#nightly-subset-bt-4844)). beamtalk-uat measures the start of an installed release against fixed limits; this row shows which day a start became slower.
+
+Medians of 15 runs, taking turns, 4-vCPU cloud container, OTP 28.5, main at `793d6ed0b` (BT-7054):
+
+| | Start | File |
+|---|--:|--:|
+| Every module loaded when it is first called | 867 ms | 8.0 MB |
+| The start's Erlang modules loaded together, no debug information | 765 ms | 3.2 MB |
+| The Erlang escript | 329 ms | |
+
+Most of what is left is loading the 138 classes one by one, as in the table below: `code:atomic_load/1` refuses a module that has an `on_load`.
+
 ## Where the time goes
 
 Profiled on a 4-vCPU Intel Xeon at 2.3 GHz (cloud container, noisy), OTP 28.5, debug build. This machine is about three times slower than the Apple Silicon one below: compare numbers only within one table.

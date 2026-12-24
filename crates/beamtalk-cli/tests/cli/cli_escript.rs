@@ -155,6 +155,55 @@ fn escript_bundles_path_dependencies_and_native_modules_bt_6911() {
     );
 }
 
+/// The Erlang modules that a start uses are loaded together, under the names they have
+/// when Erlang finds them itself: loading one of them again works, and Erlang sees none
+/// of them as changed. An error still tells the line it happened on.
+#[test]
+fn escript_loads_the_modules_of_its_start_together_bt_7054() {
+    let project = tempfile::tempdir().expect("tempdir");
+    write_files(
+        project.path(),
+        &[
+            ("beamtalk.toml", &manifest("batch", "")),
+            (
+                "src/Cli.bt",
+                "Object subclass: Cli\n\n  class main: _args :: List(String) -> Nil =>\n    \
+                 Console printLine: (Erlang start_modules) check printString\n    \
+                 Console printLine: (Erlang start_modules) line printString\n",
+            ),
+            (
+                "native/start_modules.erl",
+                r#"-module(start_modules).
+-export([check/0, line/0]).
+check() ->
+    Escript = filename:absname(escript:script_name()),
+    {ok, Sections} = escript:extract(Escript, []),
+    {archive, Archive} = lists:keyfind(archive, 1, Sections),
+    {ok, [{_, List}]} = zip:extract(Archive, [memory, {file_list, ["start.modules"]}]),
+    Modules = [{list_to_atom(filename:basename(P, ".beam")), filename:join(Escript, P)}
+               || P <- binary_to_term(List)],
+    true = length(Modules) > 50,
+    {_, _} = lists:keyfind(beamtalk_class_registry, 1, Modules),
+    [] = [M || {M, File} <- Modules, code:is_loaded(M) =/= {file, File}],
+    [] = [M || M <- code:modified_modules(), lists:keymember(M, 1, Modules)],
+    {module, _} = code:load_file(beamtalk_class_registry),
+    loaded.
+line() ->
+    try
+        error(here)
+    catch
+        error:here:Stack ->
+            {_, _, _, Where} = hd(Stack),
+            proplists:get_value(line, Where)
+    end.
+"#,
+            ),
+        ],
+    );
+    build_command(project.path()).assert().success();
+    assert_prints(&run_escript(project.path(), &[]), "#loaded\n18\n");
+}
+
 /// A registry package that depends on a git package, which brings a native
 /// (rebar3) application with a supervision tree and one more it includes. Each
 /// is started as `beamtalk run` starts it. An optional application that is not
