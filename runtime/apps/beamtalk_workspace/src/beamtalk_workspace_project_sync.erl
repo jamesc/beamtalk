@@ -354,6 +354,11 @@ do_sync_project_clean(
             false -> tracked_protocols()
         end,
     DeletedBtCount = handle_deleted_files(DeletedBt),
+    RemovedProtocols = [
+        Removed
+     || {Name, _File} = Removed <- beamtalk_workspace_meta:removed_protocols(),
+        not beamtalk_repl_loader_protocol:is_protocol_name(Name)
+    ],
     ChangedInfos = [bt_file_info(P, Tracked) || P <- ChangedBt],
     Protocols = lists:usort(
         [N || #{defined := Defined} <- ChangedInfos, {protocol, N} <- Defined] ++
@@ -469,6 +474,9 @@ do_sync_project_clean(
         not sets:is_element(P, BtErrorPaths)
     ],
     record_file_mtimes_from_snapshot(SuccessfulBtMtimes),
+    BroughtBack = removed_protocols_loaded(
+        RemovedProtocols, DeletedBt ++ [P || {P, _} <- SuccessfulBtMtimes]
+    ),
     %% A file that failed is still to be loaded: the next sync tries it again, though
     %% it may not have changed (a dependency did, or the load was forced). So is a
     %% loaded test file, which only a sync with tests compiles.
@@ -516,7 +524,7 @@ do_sync_project_clean(
         classes => ClassNames,
         errors => Errors,
         dep_errors => DepErrorMsgs,
-        warnings => DepWarnings ++ CollisionWarnings ++ LoadWarnings,
+        warnings => DepWarnings ++ CollisionWarnings ++ BroughtBack ++ LoadWarnings,
         dependencies => ReloadedDeps,
         summary => build_incremental_summary(
             AttemptedCount, TotalFiles, UnchangedCount, DeletedCount, FailedCount, ReloadedDeps
@@ -637,6 +645,23 @@ tracked_protocols() ->
         fun(#{name := Name}) -> Name end,
         [P || #{path := _} = P <- beamtalk_workspace_meta:all_protocol_sources()]
     ).
+
+%% The user removed these in the workspace before. What the sync made of their files, `Done`,
+%% settles it: one that its file still declares is back, which the answer says (BT-7011).
+-spec removed_protocols_loaded([beamtalk_workspace_meta:removed_protocol()], [string()]) ->
+    [binary()].
+removed_protocols_loaded(Removed, Done) ->
+    Settled = [R || {_, File} = R <- Removed, lists:member(File, Done)],
+    ok = beamtalk_workspace_meta:forget_removed_protocols(Settled),
+    [
+        iolist_to_binary([
+            Name,
+            <<" was removed in the workspace, but is loaded again: ">>,
+            beamtalk_native_text:from_native(File),
+            <<" still declares it. To remove it for good, delete it from that file.">>
+        ])
+     || {Name, File} <- Settled, beamtalk_repl_loader_protocol:is_protocol_name(Name)
+    ].
 
 -type stale_uses() :: #{string() => [beamtalk_workspace_meta:stale_use()]}.
 

@@ -240,6 +240,8 @@ A Phase A failure (a target span no longer resolves) aborts the whole batch befo
 
 Both kinds restore each recorded `sites` entry back to its own `prev_source_ref` directly, against those recorded locations — not a fresh call to the public `renameTo:`/`renameSelector:to:` primitives, which would re-run xref discovery against post-rename state and could compute a different site list than the original rename touched (if a referencing file was independently edited in between). The class's own identity/path (`old_class`/`old_path`) needs no `prev_source_ref` for the re-registration half, matching `new-class`'s "add-removal needs no prior body" precedent — but the per-site reference rewrites do.
 
+**Amended (BT-7028): the undo of a class rename has the rename's own check.** It restores the recorded sites and no others, so whatever began to use the new name since would be left with a class that is gone. The uses are looked up as for a rename. Those that aren't recorded sites refuse the undo and are named, and so does a protocol or a type alias that uses the new name. Renaming the class back (`New renameTo: #Old`) changes them too.
+
 ### Reproducible-build guarantee
 
 Unaffected by construction: `renameTo:` refuses stdlib/dependency classes before any ChangeEntry exists; `renameSelector:to:`'s per-site `flushable` check means a rename touching even one stdlib/dependency confirmed site never reaches Phase A for *any* of its sites. Flush still never writes into the stdlib tree or a dependency cache.
