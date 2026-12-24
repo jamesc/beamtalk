@@ -250,10 +250,6 @@ struct LogAndStop<'a> {
     module_name: &'a str,
     /// The arguments of `format_safe` (one error, or `{Type, Reason}, Stack`).
     format_safe_args: Document<'static>,
-    /// An extra `let <var> = beamtalk_error:format(<arg>) in` between the
-    /// class-name and the logger call (the uninitialized-field arm stops with
-    /// the formatted error rather than the raw one).
-    formatted_var: Option<(String, Document<'static>)>,
     /// The logger's `'reason'` value.
     reason: Document<'static>,
     /// The logger's optional `'stacktrace'` value.
@@ -286,21 +282,13 @@ fn log_and_stop_arm(arm: LogAndStop<'_>) -> Document<'static> {
         form::call("logger", "error", [leaf::var(arm.msg_var.clone()), log_map]),
         stop,
     );
-    let formatted = match arm.formatted_var {
-        Some((var, format_arg)) => bind(
-            leaf::var(var),
-            form::call("beamtalk_error", "format", [format_arg]),
-            log,
-        ),
-        None => log,
-    };
     bind(
         leaf::var(arm.msg_var),
         form::call("beamtalk_error", "format_safe", [arm.format_safe_args]),
         bind(
             leaf::var(arm.class_name_var),
             form::call(arm.module_name, "class_name", []),
-            formatted,
+            log,
         ),
     )
 }
