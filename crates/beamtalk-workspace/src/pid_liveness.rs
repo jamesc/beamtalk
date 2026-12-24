@@ -638,7 +638,6 @@ mod tests {
         assert_ne!(own, theirs);
     }
 
-    #[cfg(any(target_os = "linux", target_os = "macos"))]
     /// BT-6908
     #[cfg(any(target_os = "linux", target_os = "macos", windows))]
     #[test]
@@ -653,6 +652,7 @@ mod tests {
         assert!(!was_running_at(u32::MAX, now));
     }
 
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
     #[test]
     fn nonexistent_pid_has_no_start_time() {
         assert!(proc_start_time(4_194_304).is_none());

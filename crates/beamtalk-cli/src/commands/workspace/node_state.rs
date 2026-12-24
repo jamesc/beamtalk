@@ -10,6 +10,7 @@
 //!
 //! **DDD Context:** CLI
 
+use super::process::{is_starting, start_unfinished};
 use super::storage::{NodeInfo, read_port_file};
 use beamtalk_cli::env::BeamtalkPaths;
 use std::net::TcpStream;
@@ -37,6 +38,15 @@ pub(super) const PID_DISCOVERY_RETRY_DELAY_MS: u64 = 500;
 /// starts cause resource contention that slows BEAM VM boot.
 pub(super) const PID_DISCOVERY_MAX_RETRIES: usize = 60;
 
+/// Whether the node of a workspace is up and can be used: it answers on its port
+/// ([`answers_on_port`]), and its start has finished ([`start_unfinished`]).
+///
+/// The latter needs `workspace_id`.
+pub fn is_node_running(paths: &BeamtalkPaths, info: &NodeInfo, workspace_id: Option<&str>) -> bool {
+    !workspace_id.is_some_and(|id| start_unfinished(paths, id))
+        && answers_on_port(paths, info, workspace_id)
+}
+
 /// Check if a BEAM node is actually running (handle stale node.info files).
 ///
 /// Uses a lightweight TCP connect probe (cross-platform) to verify the
@@ -47,7 +57,11 @@ pub(super) const PID_DISCOVERY_MAX_RETRIES: usize = 60;
 /// workspace directory (O(1)). When `None`, all workspace directories are
 /// scanned to find a matching port file (O(N) fallback for callers that do
 /// not have the workspace ID available).
-pub fn is_node_running(paths: &BeamtalkPaths, info: &NodeInfo, workspace_id: Option<&str>) -> bool {
+pub(super) fn answers_on_port(
+    paths: &BeamtalkPaths,
+    info: &NodeInfo,
+    workspace_id: Option<&str>,
+) -> bool {
     let host = info.connect_host();
     let addr = format!("{host}:{}", info.port);
     let Ok(addr) = addr.parse::<std::net::SocketAddr>() else {
@@ -109,7 +123,7 @@ pub fn workspace_node_may_be_live(paths: &BeamtalkPaths, workspace_id: &str) -> 
         Ok(None) => return false,
         Err(_) => return true,
     };
-    if is_node_running(paths, &info, Some(workspace_id)) {
+    if answers_on_port(paths, &info, Some(workspace_id)) {
         return true;
     }
     is_process_alive(info.pid)
@@ -139,7 +153,7 @@ pub fn unresponsive_node_error(
     info: &NodeInfo,
 ) -> Option<miette::Report> {
     recorded_process_alive(info).then(|| {
-        if super::process::is_starting(paths, workspace_id) {
+        if is_starting(paths, workspace_id) {
             return miette::miette!(
                 "Workspace '{workspace_id}' has a node (PID {}) that is still starting. Try \
                  again in a moment, or run `beamtalk workspace stop {workspace_id} --force` to \
@@ -147,9 +161,14 @@ pub fn unresponsive_node_error(
                 info.pid
             );
         }
+        let problem = if start_unfinished(paths, workspace_id) {
+            "has not finished starting"
+        } else {
+            "does not answer"
+        };
         miette::miette!(
-            "Workspace '{workspace_id}' has a node (PID {}) that is still running but does not \
-             answer. Run `beamtalk workspace stop {workspace_id} --force` to end it, then try \
+            "Workspace '{workspace_id}' has a node (PID {}) that is still running but {problem}. \
+             Run `beamtalk workspace stop {workspace_id} --force` to end it, then try \
              again.",
             info.pid
         )

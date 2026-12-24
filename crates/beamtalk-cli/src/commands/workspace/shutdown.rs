@@ -19,8 +19,9 @@ use std::time::Duration;
 use miette::{Result, miette};
 
 use super::epmd::wait_for_epmd_deregistration;
-use super::node_state::{TCP_READ_TIMEOUT_MS, is_node_running};
-use super::node_state::{is_process_alive, recorded_process_alive};
+use super::node_state::{
+    TCP_READ_TIMEOUT_MS, answers_on_port, is_process_alive, recorded_process_alive,
+};
 use super::storage::{
     NodeInfo, acquire_workspace_lock, cleanup_stale_node_info, get_node_info,
     read_workspace_cookie, workspace_exists,
@@ -424,7 +425,7 @@ fn stop_workspace_with(
     let node_info = get_node_info(paths, &workspace_id)?;
 
     match node_info {
-        Some(info) if is_node_running(paths, &info, Some(&workspace_id)) => {
+        Some(info) if answers_on_port(paths, &info, Some(&workspace_id)) => {
             let host = info.connect_host();
             if force {
                 // Force-kill: skip graceful shutdown, go straight to OS kill.
@@ -541,7 +542,7 @@ mod tests {
         let port = listener.local_addr().expect("local_addr").port();
         std::thread::spawn(move || {
             // `stop_workspace` first probes the port with a connect-only
-            // `is_node_running` check, which is not a WebSocket client: skip
+            // `answers_on_port` check, which is not a WebSocket client: skip
             // any connection that does not complete the upgrade so the
             // real exchange that follows is the one served.
             let mut ws = loop {
@@ -1044,7 +1045,7 @@ mod tests {
         let home = crate::commands::test_support::TestHome::new();
         let paths = home.paths();
         // A listener with nobody driving the ADR 0020 protocol on it is
-        // enough for `is_node_running`'s TCP probe — `--force` skips
+        // enough for `answers_on_port`'s TCP probe — `--force` skips
         // graceful shutdown entirely, so no handshake ever happens.
         let listener = TcpListener::bind("127.0.0.1:0").expect("bind");
         let port = listener.local_addr().expect("local_addr").port();

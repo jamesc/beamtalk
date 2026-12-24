@@ -21,7 +21,8 @@ use super::epmd::{
     EPMD_CONFLICT_RETRY_INTERVAL_MS, is_epmd_name_conflict, wait_for_epmd_deregistration,
 };
 use super::node_state::{
-    is_node_running, recorded_process_alive, unresponsive_node_error, workspace_node_may_be_live,
+    answers_on_port, is_node_running, recorded_process_alive, unresponsive_node_error,
+    workspace_node_may_be_live,
 };
 use super::process::{is_starting, start_detached_node};
 use super::storage::{
@@ -1060,7 +1061,7 @@ fn prune_unreadable_one(
     match get_node_info(paths, workspace_id) {
         Err(_) => return Ok(UnreadablePrune::NodeUnknown),
         Ok(Some(info))
-            if is_node_running(paths, &info, Some(workspace_id))
+            if answers_on_port(paths, &info, Some(workspace_id))
                 || recorded_process_alive(&info) =>
         {
             return Ok(UnreadablePrune::Running);
