@@ -1313,7 +1313,7 @@ method_ws_entry(ClassName, ClassSide, Selector) ->
     Info = beamtalk_xref:method_info(ClassName, ClassSide, Selector),
     {Line, SourceStatus, _Provenance} = beamtalk_repl_ops_browse:info_fields(Info),
     {Doc, Signature} = beamtalk_repl_ops_browse:row_doc_signature(
-        beamtalk_class_registry:class_exists(ClassName),
+        beamtalk_runtime_api:class_exists(ClassName),
         ClassName,
         ClassSide,
         Selector,

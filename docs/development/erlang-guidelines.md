@@ -801,7 +801,7 @@ The following functions are exposed by `beamtalk_runtime_api`:
 
 | Facade Function | Delegates To |
 |---|---|
-| `all_classes/0` | `beamtalk_class_registry:all_classes/0` |
+| `all_class_names/0` | `beamtalk_class_registry:all_class_names/0` |
 | `class_exists/1` | `beamtalk_class_registry:class_exists/1` |
 | `user_classes/0` | `beamtalk_class_registry:user_classes/0` |
 | `inherits_from/2` | `beamtalk_class_registry:inherits_from/2` |
