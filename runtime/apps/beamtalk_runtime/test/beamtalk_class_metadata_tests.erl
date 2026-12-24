@@ -1319,6 +1319,21 @@ chains_are_made_to_agree_with_the_rows_test() ->
         ?assertEqual(undefined, chain('Bt7097Gone'))
     end).
 
+%% A registrar that was killed between the row and its subclass edge: without the edge, a later
+%% change of the superclass would leave the chain of the class as it was.
+a_missing_subclass_edge_is_restored_before_the_chains_test() ->
+    with_clean_tables(fun() ->
+        ok = publish_bases(),
+        ok = publish_under('Bt7097Mid', 'Object'),
+        ok = publish_under('Bt7097Low', 'Bt7097Mid'),
+        %% White-box: no call leaves a row without its edge, only a kill does.
+        ets:delete_all_objects(?SUBCLASS_INDEX),
+        ok = beamtalk_class_metadata:sync_exists_flags(),
+        ?assertEqual(['Bt7097Low'], beamtalk_class_metadata:match_subclasses('Bt7097Mid')),
+        ok = publish_under('Bt7097Mid', 'ProtoObject'),
+        ?assertEqual('Bt7097Mid<ProtoObject', chain('Bt7097Low'))
+    end).
+
 publish_bases() ->
     ok = publish_under('ProtoObject', none),
     publish_under('Object', 'ProtoObject').

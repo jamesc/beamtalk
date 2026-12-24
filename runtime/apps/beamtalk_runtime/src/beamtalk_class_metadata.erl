@@ -784,9 +784,10 @@ has_row(Name) ->
     end.
 
 -doc """
-Make the flags `is_published/1` reads, and the chains of `beamtalk_superclass_chain`, agree with the rows. Called where they can differ: when the
-table is created (an earlier one took its rows with it) and when `beamtalk_class_registrar` starts
-(the one before it may have been killed between a row and its flag).
+Make what hangs off the rows agree with them: the subclass edges, the flags `is_published/1` reads
+and the chains of `beamtalk_superclass_chain`. Called where they can differ: when the table is
+created (an earlier one took its rows with it) and when `beamtalk_class_registrar` starts (the one
+before it may have been killed between a row and the rest).
 """.
 -spec sync_exists_flags() -> ok.
 sync_exists_flags() ->
@@ -796,6 +797,8 @@ sync_exists_flags() ->
         catch
             error:badarg -> []
         end,
+    %% The edges first: a class is found by them when a chain above it is cleared.
+    ok = foldl(fun({Name, Superclass}, ok) -> insert_subclass_edge(Superclass, Name) end, ok),
     beamtalk_class_exists_flag:sync(Names),
     beamtalk_superclass_chain:sync(Names).
 

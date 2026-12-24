@@ -120,8 +120,9 @@ clear_below([Name | Rest], Seen) ->
     clear_below(beamtalk_class_metadata:match_subclasses(Name) ++ Rest, Seen#{Name => true}).
 
 -doc """
-Make the chains agree with the rows of the classes `Names`. It reads every `persistent_term` of the
-node, so it is for the start of the registrar and a new class table, not for a class.
+Make the chains agree with the rows of the classes `Names`, whose subclass edges are there. It reads
+every `persistent_term` of the node, so it is for the start of the registrar and a new class table,
+not for a class.
 """.
 -spec sync([atom()]) -> ok.
 sync(Names) ->
