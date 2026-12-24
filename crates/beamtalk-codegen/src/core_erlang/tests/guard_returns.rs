@@ -390,10 +390,10 @@ fn typed_comparison_guard_on_every_method_kind_has_no_frame() {
 }
 
 #[test]
-fn shadowed_typed_parameter_keeps_its_frame() {
-    // A block parameter named like the typed parameter makes it untrusted
-    // (`trusted_param_types`), so `x > 0` may dispatch and the effectful
-    // guard keeps its NLR frame.
+fn shadowed_typed_parameter_guard_is_decided_by_the_helper() {
+    // A block parameter named like the typed parameter makes the name
+    // untrusted (`trusted_param_types`), but the type checker knows scopes, so
+    // `x > 0` is still a comparison on an `Integer` (BT-7107).
     let code = codegen_checked(
         "Object subclass: S\n\
          \x20 pick: x :: Integer =>\n\
@@ -401,7 +401,11 @@ fn shadowed_typed_parameter_keeps_its_frame() {
          \x20   x ifNotNil: [:x | x]\n",
         "guards",
     );
-    assert!(code.contains("make_ref"), "{code}");
+    assert_no_nlr_frame(&code);
+    assert!(
+        code.contains("call 'beamtalk_guard_return':'if_true'"),
+        "{code}"
+    );
 }
 
 #[test]
@@ -449,7 +453,14 @@ fn same_file_extension_guard_is_not_recorded() {
         "Object subclass: X\n  n => 1\nX >> pick: x =>\n    x > 0 ifTrue: [^1]\n    2\n",
     )
     .0;
-    let rewrite = crate::core_erlang::guard_returns::rewrite_guard_returns(&mut module);
+    let rewrite = crate::core_erlang::guard_returns::rewrite_guard_returns(
+        &mut module,
+        crate::core_erlang::guard_types::GuardTypes {
+            type_map: &beamtalk_core::semantic_analysis::TypeMap::new(),
+            hierarchy: &beamtalk_core::semantic_analysis::ClassHierarchy::with_builtins(),
+            inferred_returns: &std::collections::HashMap::new(),
+        },
+    );
     assert!(rewrite.bodies.is_empty());
     assert!(rewrite.conditions.is_empty());
     assert!(rewrite.boolean_comparisons.is_empty());
@@ -616,4 +627,213 @@ fn two_branch_tail_with_a_class_reference_keeps_its_frame() {
     );
     assert!(code.contains("make_ref"), "{code}");
     assert!(!code.contains("two_branch"), "{code}");
+}
+
+// ─── BT-7107: a condition the type checker types `Boolean` ──────────────
+
+/// The method kinds a guard is compiled in: the class header, the prefix of a
+/// method line, and a name for failures.
+const METHOD_KINDS: [(&str, &str, &str); 4] = [
+    (
+        "sealed Value subclass: K\n  field: a :: Integer = 0",
+        "",
+        "value",
+    ),
+    ("sealed Object subclass: K", "", "object"),
+    ("Actor subclass: K\n  state: a :: Integer = 0", "", "actor"),
+    ("sealed Value subclass: K", "class ", "class side"),
+];
+
+fn in_every_method_kind(body: &str, check: impl Fn(&str, &str)) {
+    for (header, prefix, kind) in METHOD_KINDS {
+        let body = body.replace('\n', "\n    ");
+        let code = codegen_checked(
+            &format!(
+                "{header}\n  {prefix}test: n :: Integer -> Boolean => n > 0\n  \
+                 {prefix}again: n :: Integer -> Integer =>\n    {body}\n"
+            ),
+            "guards",
+        );
+        check(kind, &code);
+    }
+}
+
+#[test]
+fn guard_on_a_typed_condition_returning_a_self_send_has_no_frame() {
+    for body in [
+        // A local the checker infers an `Integer`.
+        "m := n - 1\nm >= 0 ifTrue: [^self again: m]\n0",
+        // A self-send declared `-> Boolean`.
+        "(self test: n) ifTrue: [^self again: n - 1]\n0",
+        "(self test: n) ifFalse: [^self again: n - 1]\n0",
+        // A local holding one, and statements before the `^`.
+        "ok := self test: n\nok ifTrue: [\n  self test: 1\n  ^self again: n - 1\n]\n0",
+        // Several guards in a row.
+        "m := n - 1\nm > 9 ifTrue: [^self again: m]\n(self test: m) ifTrue: [^self again: m]\n0",
+        // `and:` of both kinds.
+        "m := n - 1\n((self test: n) and: [m > 0]) ifTrue: [^self again: m]\n0",
+    ] {
+        in_every_method_kind(body, |kind, code| {
+            for marker in ["make_ref", "NlrToken", "'throw'("] {
+                assert!(!code.contains(marker), "{kind}: {marker} in {body}\n{code}");
+            }
+            assert!(
+                code.contains("call 'beamtalk_guard_return':'if_"),
+                "a non-Boolean condition is still sent the guard's selector \
+                 ({kind}): {body}\n{code}"
+            );
+        });
+    }
+}
+
+#[test]
+fn guard_beside_a_destructuring_assignment_has_no_frame() {
+    for body in [
+        "{a, b} := {n, 1}\nn > 0 ifTrue: [^self again: a - b]\nb",
+        "n > 0 ifTrue: [^self again: n - 1]\n{a, b} := {n, 1}\na + b",
+        "#[a, b] := #[n, 1]\na > 0 ifTrue: [^1]\n#[c, d] := #[b, 1]\nc + d",
+    ] {
+        in_every_method_kind(body, |kind, code| {
+            assert!(!code.contains("make_ref"), "{kind}: {body}\n{code}");
+        });
+    }
+}
+
+#[test]
+fn destructuring_a_name_bound_before_the_guard_keeps_the_frame() {
+    // As for a plain assignment, `b` would become an outer local of the
+    // falling branch (ADR 0131).
+    in_every_method_kind(
+        "b := 1\nn > 0 ifTrue: [^self again: n - 1]\n{a, b} := {n, b}\na + b",
+        |kind, code| assert!(code.contains("make_ref"), "{kind}:\n{code}"),
+    );
+}
+
+#[test]
+fn return_from_a_real_block_keeps_the_frame_beside_typed_guards() {
+    in_every_method_kind(
+        "m := n - 1\nm >= 0 ifTrue: [^self again: m]\n#(1, 2) do: [:e | e > n ifTrue: [^e]]\n0",
+        |kind, code| assert!(code.contains("make_ref"), "{kind}:\n{code}"),
+    );
+}
+
+#[test]
+fn untyped_condition_with_an_effectful_return_keeps_the_frame() {
+    // Ordinary code may answer a non-Boolean from an untyped send, and its
+    // `ifTrue:` runs the block's effects inside itself (BT-4244).
+    for body in [
+        "x > 0 ifTrue: [^self other: x]\n    0",
+        "x foo ifTrue: [^self other: x]\n    0",
+        "(x > 0 and: [x foo]) ifTrue: [^self other: x]\n    0",
+        "n < x ifTrue: [^self other: x]\n    0",
+        "m := n - 1\n    m < x ifTrue: [^self other: x]\n    0",
+        "((self test: n) and: [x foo]) ifTrue: [^self other: x]\n    0",
+    ] {
+        let code = codegen_checked(
+            &format!(
+                "Object subclass: U\n  test: n -> Boolean => n == 1\n  other: x => x\n  \
+                 pick: x with: n :: Integer =>\n    {body}\n"
+            ),
+            "guards",
+        );
+        assert!(code.contains("make_ref"), "{body}\n{code}");
+    }
+}
+
+#[test]
+fn condition_typed_by_an_undeclared_return_type_keeps_the_frame() {
+    // A subclass may override an unannotated `ready` with a method that
+    // answers a non-Boolean, and breaks no declaration: the block's effects
+    // must still run inside that receiver's own `ifTrue:`.
+    for body in [
+        "self ready ifTrue: [^self run]\n    0",
+        "r := self ready\n    r ifTrue: [^self run]\n    0",
+        "r := false\n    self all do: [:e | r := e > 1]\n    r ifTrue: [^self run]\n    0",
+        "self size > 2 ifTrue: [^self run]\n    0",
+        "(self run; ready) ifTrue: [^self run]\n    0",
+    ] {
+        let code = |annotation: &str, all: &str| {
+            codegen_checked(
+                &format!(
+                    "Object subclass: U\n  ready{annotation} => true\n  size{all} => 3\n  \
+                     all => #(1, 2)\n  run => 1\n  go =>\n    {body}\n"
+                ),
+                "guards",
+            )
+        };
+        assert!(code("", "").contains("make_ref"), "{body}");
+        if !body.contains("self all") && !body.contains(';') {
+            assert_no_nlr_frame(&code(" -> Boolean", " -> Integer"));
+        }
+    }
+}
+
+#[test]
+fn undeclared_methods_that_decide_no_condition_do_not_matter() {
+    // `log:` and `run` are not annotated, but no condition depends on them.
+    let code = codegen_checked(
+        "Object subclass: U\n  ready -> Boolean => true\n  log: x => true\n  run => 1\n  \
+         go =>\n    self log: 1\n    self ready ifTrue: [\n      self log: 2\n      ^self run\n    ]\n    self run\n",
+        "guards",
+    );
+    assert_no_nlr_frame(&code);
+}
+
+#[test]
+fn condition_of_a_guessed_boolean_type_keeps_the_frame() {
+    // A union with nil, a `Dynamic` and an answer from Erlang are not proved
+    // to be Booleans.
+    for (case, method) in [
+        (
+            "a union with nil, declared",
+            "go: b :: Boolean | Nil =>\n    b ifTrue: [^self run: 1]\n    0",
+        ),
+        (
+            "a union with nil, answered",
+            "go: n :: Integer =>\n    (self maybe: n) ifTrue: [^self run: 1]\n    0",
+        ),
+        (
+            "a Dynamic, tested in a guard around it",
+            "go: x :: Dynamic =>\n    (x isKindOf: Boolean) ifTrue: [x ifTrue: [^self run: 1]]\n    0",
+        ),
+        (
+            "an Erlang answer",
+            "go: x =>\n    (Erlang erlang is_integer: x) ifTrue: [^self run: 1]\n    0",
+        ),
+        (
+            "an Erlang answer in an annotated local",
+            "go: x =>\n    ok :: Boolean := Erlang erlang binary_to_term: x\n    ok ifTrue: [^self run: 1]\n    0",
+        ),
+    ] {
+        let code = codegen_checked(
+            &format!(
+                "sealed Object subclass: U\n  run: n => n\n  \
+                 maybe: n :: Integer -> Boolean | Nil => n > 0 ifTrue: [true] ifFalse: [nil]\n  \
+                 {method}\n"
+            ),
+            "guards",
+        );
+        assert!(code.contains("make_ref"), "{case}\n{code}");
+    }
+}
+
+#[test]
+fn unchecked_or_narrowed_condition_is_decided_by_the_helper() {
+    // Typed `Boolean` by an annotation nothing checks, and by the answer to
+    // the sealed `isKindOf:`: the first may be wrong, and neither is trusted
+    // with a bare `case`.
+    for method in [
+        "go: x :: Boolean -> Integer @unchecked(x) =>\n    x ifTrue: [^self run: 1]\n    0",
+        "go: x :: Dynamic =>\n    (x isKindOf: Boolean) ifFalse: [^0]\n    x ifTrue: [^self run: 1]\n    0",
+    ] {
+        let code = codegen_checked(
+            &format!("sealed Object subclass: U\n  run: n => n\n  {method}\n"),
+            "guards",
+        );
+        assert_no_nlr_frame(&code);
+        assert!(
+            code.contains("call 'beamtalk_guard_return':'if_true'("),
+            "{method}\n{code}"
+        );
+    }
 }

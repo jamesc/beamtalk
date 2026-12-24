@@ -977,7 +977,7 @@ impl CoreErlangGenerator {
         // rather than walking the chain to Actor's version (which always returns #temporary).
         if synthesize_supervision_spec {
             entries.push((
-                "supervisionSpec".to_string(),
+                super::value_accessors::SUPERVISION_SPEC.to_string(),
                 0,
                 MetaTypeRepr::Atom("SupervisionSpec".to_string()),
                 vec![],

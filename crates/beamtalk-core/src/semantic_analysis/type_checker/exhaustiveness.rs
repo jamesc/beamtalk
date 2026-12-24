@@ -98,7 +98,11 @@ impl TypeChecker {
         hierarchy: &ClassHierarchy,
     ) {
         if matches!(current_ty, InferredType::Dynamic(_) | InferredType::Never)
-            || Self::type_admits_singleton(current_ty, singleton, &self.cx(hierarchy))
+            || Self::type_admits_singleton(
+                current_ty,
+                singleton,
+                &self.cx_with_protocols(hierarchy, self.protocol_registry.as_deref()),
+            )
         {
             return;
         }
@@ -194,8 +198,8 @@ impl TypeChecker {
         let matched = singleton.to_type();
         let provenance = super::TypeProvenance::Inferred(Span::default());
         !matches!(
-            // No protocol registry needed — a bare singleton is never a
-            // protocol name.
+            // `ty` may name a protocol: it admits the singleton if symbols
+            // conform to it.
             InferredType::intersect(ty, &matched, provenance, cx),
             InferredType::Never
         )

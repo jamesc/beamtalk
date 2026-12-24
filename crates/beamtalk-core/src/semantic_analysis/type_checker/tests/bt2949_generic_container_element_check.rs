@@ -171,7 +171,7 @@ fn dictionary_at_ifabsent_different_singleton_key_no_warning() {
 }
 
 /// Same false positive, but through
-/// `check_variance_in_expr` (`merge:`'s param is the nested
+/// `check_variance_for_send` (`merge:`'s param is the nested
 /// `Dictionary(K, V)`) — `d1 merge: d2` where `d1`/`d2` were built from
 /// literals with different keys must not warn.
 #[test]
@@ -193,7 +193,7 @@ fn dictionary_merge_different_singleton_keys_no_warning() {
 // `Dictionary(K, V)`'s `at:put:` above: `check_argument_types`'s `Known`-arm
 // only ever compares the argument's bare `class_name` (never its own
 // `type_args`), so a `List(String)` argument's inner mismatch is invisible
-// to it regardless of this fix — that's `check_variance_in_expr`'s job
+// to it regardless of this fix — that's `check_variance_for_send`'s job
 // (ADR 0068 Phase 2f, `protocol.rs`), which renders the argument's full
 // nested type string. These two tests exercise that function directly,
 // through `check_module_with_protocols` (the only entry point that runs
@@ -245,7 +245,7 @@ fn list_concat_different_singleton_elements_no_warning() {
 /// from a symbol ok/error value the same way — `Result ok: #active` infers
 /// `Result(#active, Dynamic)`. `valueOr:`'s declared param is bare `T`
 /// (goes through `check_argument_types`'s main path, not just
-/// `check_variance_in_expr`), so a *different* singleton default value
+/// `check_variance_for_send`), so a *different* singleton default value
 /// must not warn.
 #[test]
 fn result_value_or_different_singleton_no_warning() {

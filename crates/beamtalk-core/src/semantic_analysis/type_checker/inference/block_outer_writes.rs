@@ -301,7 +301,9 @@ impl TypeChecker {
                         &declared,
                         &self.cx_with_protocols(hierarchy, self.protocol_registry.as_deref()),
                     ) {
-                        self.emit_assignment_type_mismatch(&mismatch, param.span);
+                        self.emit_assignment_type_mismatch(
+                            &mismatch, &pushed_ty, &declared, hierarchy, param.span,
+                        );
                     }
                     declared
                 }
@@ -369,7 +371,13 @@ impl TypeChecker {
                 declared,
                 &self.cx_with_protocols(hierarchy, self.protocol_registry.as_deref()),
             ) {
-                self.emit_assignment_type_mismatch(&mismatch, arg.span());
+                self.emit_assignment_type_mismatch(
+                    &mismatch,
+                    arg_ty,
+                    declared,
+                    hierarchy,
+                    arg.span(),
+                );
             }
         }
     }
