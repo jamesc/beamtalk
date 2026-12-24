@@ -172,22 +172,34 @@ changed_methods(Class, ClassInfo) ->
         %% A bootstrap stub, which the first load replaces, is no stdlib module.
         {ok, Running} ?= beamtalk_class_metadata:lookup_module(Class),
         true ?= beamtalk_module_name:is_stdlib_module(Running),
+        %% A row without a source (a stand-in that a test inserts) says nothing
+        %% about what runs; every compiled stdlib class records its sources.
+        Old = running_sources(Class),
+        true ?= map_size(Old) > 0,
         New = maps:get(method_source, ClassInfo, #{}),
-        [Sel || Sel <- Selectors, running_code(Class, Sel) =/= code(maps:get(Sel, New, none))]
+        [
+            Sel
+         || Sel <- Selectors,
+            code(maps:get(Sel, Old, none)) =/= code(maps:get(Sel, New, none))
+        ]
     else
         _ -> []
     end.
 
--spec running_code(atom(), atom()) -> binary() | none.
-running_code(Class, Selector) ->
-    case beamtalk_class_metadata:lookup_method_record(Class, instance, Selector) of
-        {ok, #{source := Source}} -> code(Source);
-        _ -> none
-    end.
+%% The source of each instance method the running class defines itself.
+-spec running_sources(atom()) -> #{atom() => binary()}.
+running_sources(Class) ->
+    #{
+        Sel => Source
+     || Sel := #{source := Source} <- beamtalk_class_metadata:lookup_method_records(
+            Class, instance
+        ),
+        Source =/= <<>>
+    }.
 
 %% The source without its comment lines: a changed comment changes no code.
 -spec code(binary() | none) -> binary() | none.
-code(Source) when is_binary(Source) ->
+code(Source) when is_binary(Source), Source =/= <<>> ->
     Lines = binary:split(Source, <<"\n">>, [global]),
     iolist_to_binary(lists:join($\n, [L || L <- Lines, not is_comment(string:trim(L, leading))]));
 code(_) ->
@@ -227,8 +239,10 @@ an upgrade can name the ones that changed before anything is deployed.
 -spec fingerprints() -> #{binary() => binary() | null}.
 fingerprints() ->
     #{
-        method_name(Class, Sel) => fingerprint(running_code(Class, Sel))
-     || Class := Selectors <- ?BEAMTALK_INLINED_METHODS, Sel <- Selectors
+        method_name(Class, Sel) => fingerprint(code(maps:get(Sel, Sources, none)))
+     || Class := Selectors <- ?BEAMTALK_INLINED_METHODS,
+        Sources <- [running_sources(Class)],
+        Sel <- Selectors
     }.
 
 -spec fingerprint(binary() | none) -> binary() | null.

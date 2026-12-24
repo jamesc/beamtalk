@@ -20,7 +20,7 @@ setup() ->
     ok = beamtalk_test_boot:boot_real_stdlib('List'),
     [
         ok = beamtalk_test_boot:wait_for_class(C, 50)
-     || C <- ['List', 'Integer', 'Set', 'Collection', 'UndefinedObject']
+     || C <- ['List', 'Integer', 'Set', 'Collection', 'UndefinedObject', 'Array']
     ],
     ok.
 
@@ -70,6 +70,7 @@ load_test_() ->
         end},
         {"a refusal in a batch leaves every class whole", fun refused_in_a_batch/0},
         {"a user class with the same selectors loads", fun user_class/0},
+        {"the class over a stand-in without sources loads", fun over_a_stand_in/0},
         {"any other method of the class loads", fun() ->
             loads(
                 "integer",
@@ -151,6 +152,15 @@ refused_in_a_batch() ->
             )
         end
     ).
+
+%% Tests insert such rows; there is no running method to compare with.
+over_a_stand_in() ->
+    Module = 'bt@stdlib@array',
+    {Module, Original, Path} = code:get_object_code(Module),
+    ok = beamtalk_test_class_row:insert('Array', Module, [], 'Collection', false),
+    ?assertEqual(#{}, beamtalk_class_metadata:lookup_method_records('Array', instance)),
+    load(Module, Path, Original),
+    ?assertNotEqual(#{}, beamtalk_class_metadata:lookup_method_records('Array', instance)).
 
 user_class() ->
     Module = 'bt@bt7071_pkg@bt7071_loop',
