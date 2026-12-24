@@ -217,7 +217,11 @@ defmodule BtAttachWeb.StubWorkspaceClient do
 
   @doc "Test helper: seed what `supervision/1` answers."
   def set_supervision(result), do: put(:supervision, result)
-  def actors, do: {:ok, get(:actors) || []}
+
+  def actors do
+    record(:actors)
+    {:ok, get(:actors) || []}
+  end
 
   # BT-5825: the Processes pane's supervision tree (per scope) and node list.
   def supervision_tree, do: tree("default")
@@ -308,6 +312,22 @@ defmodule BtAttachWeb.StubWorkspaceClient do
   def list_bindings(pid) when is_pid(pid) do
     if get(:fail_bindings), do: {:error, :unreachable}, else: get(:bindings) || []
   end
+
+  def name_term(pid, name, term) when is_pid(pid) do
+    record({:name_term, name, term})
+
+    case get(:name_term_result) || :ok do
+      :ok ->
+        update(:bindings, &List.keystore(&1 || [], name, 0, {name, term}))
+        :ok
+
+      refused ->
+        refused
+    end
+  end
+
+  @doc "Test helper: what `name_term/3` answers instead of naming the term."
+  def put_name_term_result(result), do: put(:name_term_result, result)
 
   @doc "Test helper (BT-2634): seed the workspace bindings the bindings pane reads."
   def put_bindings(pairs) when is_list(pairs), do: put(:bindings, pairs)

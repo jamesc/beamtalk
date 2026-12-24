@@ -27,6 +27,8 @@ session_api_test_() ->
         fun interrupt_frees_a_busy_session/1,
         fun interrupt_of_a_dead_session_is_ok/1,
         fun bindings_of_a_dead_session_is_a_structured_error/1,
+        fun a_term_is_given_a_name/1,
+        fun a_name_is_refused/1,
         fun alive_and_count_do_not_depend_on_other_sessions/1,
         fun interrupt_of_a_wedged_session_is_a_structured_error/1,
         fun liveview_sessions_are_not_registered_by_id/1,
@@ -169,6 +171,38 @@ bindings_of_a_dead_session_is_a_structured_error(_) ->
         ?assertMatch(
             {error, #beamtalk_error{kind = session_not_found}},
             beamtalk_repl_ops:session_bindings(Session)
+        )
+    end}.
+
+a_term_is_given_a_name(_) ->
+    {"session_bind names a live term, for later evals too, and replaces what had the name", fun() ->
+            {ok, Session} = beamtalk_repl_ops:start_session(<<"api-bind">>, #{}),
+            Ref = make_ref(),
+            ?assertEqual(ok, beamtalk_repl_ops:session_bind(Session, <<"x">>, 1)),
+            ?assertEqual(ok, beamtalk_repl_ops:session_bind(Session, <<"x">>, Ref)),
+            ?assertEqual({ok, #{x => Ref}}, beamtalk_repl_ops:session_bindings(Session))
+        end}.
+
+a_name_is_refused(_) ->
+    {"session_bind refuses text that is no name, and a session that evaluates or is gone", fun() ->
+        {ok, Session} = beamtalk_repl_ops:start_session(<<"api-bind-no">>, #{}),
+        [
+            ?assertMatch(
+                {error, #beamtalk_error{kind = type_error}},
+                beamtalk_repl_ops:session_bind(Session, Name, 1)
+            )
+         || Name <- [<<>>, <<"X">>, <<"a b">>, <<"self">>, <<"_a">>, <<"a\n">>, <<"é"/utf8>>]
+        ],
+        _ = park_busy(Session),
+        ?assertMatch(
+            {error, #beamtalk_error{kind = session_busy}},
+            beamtalk_repl_ops:session_bind(Session, <<"x">>, 1)
+        ),
+        ok = beamtalk_repl_shell:stop(Session),
+        beamtalk_test_wait:dead(Session),
+        ?assertMatch(
+            {error, #beamtalk_error{kind = session_not_found}},
+            beamtalk_repl_ops:session_bind(Session, <<"x">>, 1)
         )
     end}.
 
