@@ -426,9 +426,11 @@ impl CoreErlangGenerator {
     }
 
     /// ADR 0160 §2a: wraps the `is_list`-true arm of a list-op footer in the
-    /// argument check of its one callable parameter (the first). `checked` is
-    /// `false` for a literal block, which is statically a `Block`. The arm
-    /// proves the receiver is a `List`, so the check keys on `List`.
+    /// argument check of its one callable parameter (the first), and gives a
+    /// block of another arity the ordinary arity error
+    /// ([`Self::with_blocks_of_declared_arity`]). `checked` is `false` for a
+    /// literal block, which is statically a `Block` of the right arity. The arm
+    /// proves the receiver is a `List`, so both key on `List`.
     pub(in crate::core_erlang) fn list_arm_arg_checks(
         &self,
         selector: &str,
@@ -437,7 +439,9 @@ impl CoreErlangGenerator {
         arm: Document<'static>,
     ) -> Document<'static> {
         if checked {
-            self.with_call_site_arg_checks("List", selector, None, &[(0, callable_var)], arm)
+            let args = [(0, callable_var)];
+            let arm = self.with_blocks_of_declared_arity("List", selector, &args, arm);
+            self.with_call_site_arg_checks("List", selector, None, &args, arm)
         } else {
             arm
         }

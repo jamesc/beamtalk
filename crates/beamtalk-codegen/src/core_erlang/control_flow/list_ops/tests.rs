@@ -489,7 +489,8 @@ fn test_actor_do_non_literal_callable_emits_plain_guard_and_send() {
     let code = codegen(src);
     for needle in [
         "case call 'erlang':'is_list'(",
-        ") of <'true'> when 'true' -> do call 'lists':'foreach'(",
+        "call 'beamtalk_collection':'block_of_arity'(",
+        " in do call 'lists':'foreach'(",
         "<'false'> when 'true' -> call 'beamtalk_message_dispatch':'send'(",
         ", 'do:', [",
     ] {

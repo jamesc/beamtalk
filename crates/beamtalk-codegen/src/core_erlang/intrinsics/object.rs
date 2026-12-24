@@ -765,10 +765,10 @@ impl CoreErlangGenerator {
     /// block and a self-send or field mutation inside one (or the receiver)
     /// needs the state threaded, lowers the whole send inline instead of
     /// through closures, which would lose the mutation. `nil_idx` /
-    /// `not_nil_idx` say which argument is the `ifNil:` / `ifNotNil:` block;
-    /// the `ifNotNil:` block's arity is validated first so a block with more
-    /// than one parameter still raises `BlockArityMismatch` rather than
-    /// producing invalid Core Erlang.
+    /// `not_nil_idx` say which argument is the `ifNil:` / `ifNotNil:` block. A
+    /// block of another arity is never inlined; the caller's closure form
+    /// reports an `ifNotNil:` block with more than one parameter
+    /// (`validate_if_not_nil_block`).
     fn try_inline_nil_conditional(
         &mut self,
         receiver: &Expression,
@@ -787,11 +787,12 @@ impl CoreErlangGenerator {
             };
             blocks.push(block);
         }
-        if !self.conditional_needs_mutation_threading(receiver, &blocks) {
+        if !beamtalk_core::construct_descriptors::Construct::from_selector(selector_name)
+            .is_some_and(|construct| {
+                self.conditional_needs_mutation_threading(construct, receiver, &blocks)
+            })
+        {
             return Ok(None);
-        }
-        if let Some(idx) = not_nil_idx {
-            validate_if_not_nil_block(&arguments[idx], selector_name)?;
         }
         let doc = self.generate_nil_conditional_with_mutations_tuple(
             receiver,
