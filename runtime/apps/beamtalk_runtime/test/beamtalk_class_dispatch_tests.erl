@@ -1062,7 +1062,7 @@ test_metaclass_fallthrough_dnu() ->
 
 %% class_send test selector uses long timeout (300000ms); exercise the
 %% test-selector branch in class_send_dispatch by dispatching runAll to
-%% a class that doesn't define it → {error, not_found} → fallthrough
+%% a class that doesn't define it → no_method → fallthrough
 %% raises DNU.
 class_send_test_selector_timeout_branch_test_() ->
     {foreach, fun setup_runtime/0, fun teardown_runtime/1, [
@@ -1080,7 +1080,7 @@ test_class_send_test_selector() ->
     Class = beamtalk_test_class:start(ClassName, ClassInfo),
     beamtalk_test_class:with_class(Class, fun() ->
         %% runAll is a test execution selector → test-timeout branch.
-        %% Not defined → {error, not_found} → fallthrough → DNU raise.
+        %% Not defined → no_method → fallthrough → DNU raise.
         ?assertError(
             _,
             beamtalk_class_dispatch:class_send(Class, runAll, [])

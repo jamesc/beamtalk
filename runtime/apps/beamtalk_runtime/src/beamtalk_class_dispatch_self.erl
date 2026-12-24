@@ -22,13 +22,15 @@ class-self send makes the same number of calls as before the split.
     class_self_dispatch_chain/6,
     class_self_dispatch_local/4,
     class_self_protocol_fallthrough/4,
-    undefined_class_function/4
+    undefined_class_function/4,
+    unwrap_self_dispatch_outcome/3
 ]).
 
 -doc """
-The class-method chain step shared by `class_self_dispatch_local/4`,
-`class_self_send/3` and `class_super_dispatch/4`: each does its own chain
-lookup first, then applies the lookup result here, or falls through to the class-object protocol.
+The class-method chain step shared by `class_self_dispatch_local/4` and `class_self_send/3`:
+each does its own chain lookup first, then applies the lookup result here, or falls through to
+the class-object protocol. `class_super_dispatch/4` comes here only when it has no remembered
+method to run (`beamtalk_class_dispatch:class_super_method/2`).
 """.
 -spec class_self_dispatch_chain(
     beamtalk_class_dispatch:class_name(),
@@ -83,7 +85,7 @@ The class-object protocol fallthrough for a class-side `self`/`super` send
 (BT-4252): no class method in the chain answers
 `Selector`, so dispatch it the way an external send to the receiving class
 object does after its class-method lookup misses
-(`class_send_dispatch/3`'s `{error, not_found}` branch) — through the
+(`beamtalk_class_dispatch:class_chain_send/3`) — through the
 `Class -> Behaviour -> Object -> ProtoObject` instance-method chain, via
 `try_class_chain_fallthrough/3`. So `self name`, `super name` and
 `super superclass` in a class method answer what `C name` /

@@ -1,0 +1,33 @@
+// Copyright 2026 James Casey
+// SPDX-License-Identifier: Apache-2.0
+
+// ADR 0166 decision 5 (BT-6616): a `ClassBuilder classMethods:` fun installed over a
+// selector of a compiled class is reached by the very next send, also by a compiled
+// `self` send of a class method that was already running. The compiled guard
+// therefore has to read the class's flag; without that read the second element of
+// the pair below would still be the compiled method's answer.
+
+// @load tests/repl-protocol/fixtures/runtime_fun_over_compiled.bt
+
+// Both sends compiled, and the guard's key warm.
+(RuntimeFunOverCompiled aroundGreet: [nil]) printString
+// => "#(#compiled, #compiled)"
+
+(RuntimeFunOverCompiled aroundGreet: [Object classBuilder name: #RuntimeFunOverCompiled; superclass: Object; classMethods: #{#greet => [:_self | #runtimeFun]}; register]) printString
+// => "#(#compiled, #runtimeFun)"
+
+RuntimeFunOverCompiled greet
+// => #runtimeFun
+
+RuntimeFunOverCompiled perform: #greet
+// => #runtimeFun
+
+// A reload brings the compiled method back (ADR 0084).
+:load tests/repl-protocol/fixtures/runtime_fun_over_compiled.bt
+// => _
+
+(RuntimeFunOverCompiled aroundGreet: [nil]) printString
+// => "#(#compiled, #compiled)"
+
+RuntimeFunOverCompiled removeFromSystem
+// => _
