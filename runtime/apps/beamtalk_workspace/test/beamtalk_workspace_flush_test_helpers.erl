@@ -1,0 +1,194 @@
+%% Copyright 2026 James Casey
+%% SPDX-License-Identifier: Apache-2.0
+
+-module(beamtalk_workspace_flush_test_helpers).
+
+-moduledoc """
+The fixture and the edits that `beamtalk_workspace_flush_renamed_edits_tests` and
+`beamtalk_workspace_flush_edit_rename_orders_tests` share.
+""".
+
+-include_lib("eunit/include/eunit.hrl").
+
+-export([
+    accounted/1,
+    caller/2,
+    eval/1,
+    fixture/1,
+    in_steps/0,
+    load/2,
+    methods/2,
+    pending_seqs/0,
+    revert/3,
+    save/4,
+    sequence_name/1,
+    start_text/2,
+    step/4,
+    text/3,
+    undo/3
+]).
+
+%% The test `Cases`, each a function of the context `case_setup/0` returns.
+fixture(Cases) ->
+    {setup, fun suite_setup/0, fun suite_teardown/1,
+        {foreach, fun case_setup/0, fun case_teardown/1, Cases}}.
+
+suite_setup() ->
+    beamtalk_test_boot:compiler(),
+    ok = beamtalk_test_boot:boot_real_stdlib('Value'),
+    ok = beamtalk_test_wait:class('Value'),
+    ok = beamtalk_capability:set(#{mode => workspace, include_compiler => true}),
+    ok = beamtalk_workspace_callback:register(beamtalk_workspace_callback_impl),
+    ok.
+
+suite_teardown(_) ->
+    ok = beamtalk_workspace_callback:unregister(),
+    ok = beamtalk_capability:clear(),
+    _ = application:stop(beamtalk_compiler),
+    ok.
+
+case_setup() ->
+    {WorkspaceId, _Home, _OldHome} = Handle = beamtalk_test_fs:start_changelog_workspace(),
+    Project = beamtalk_test_fs:tmp_dir("flush_renamed"),
+    ok = beamtalk_test_proc:stop_registered(beamtalk_workspace_meta),
+    {ok, _} = beamtalk_workspace_meta:start_link(#{
+        workspace_id => WorkspaceId,
+        project_path => list_to_binary(Project),
+        created_at => erlang:system_time(second)
+    }),
+    #{
+        handle => Handle,
+        project => Project,
+        unique => beamtalk_test_unique:id(),
+        classes => beamtalk_test_class:live_names()
+    }.
+
+case_teardown(#{handle := Handle, project := Project, classes := Classes}) ->
+    try
+        ok = beamtalk_test_class:remove_since(Classes)
+    after
+        ok = beamtalk_test_proc:stop_registered(beamtalk_workspace_meta),
+        ok = beamtalk_test_fs:stop_changelog_workspace(Handle),
+        beamtalk_test_fs:rm_rf(Project)
+    end.
+
+%% Edits first. An edit or method rename from before another rename goes before it, as
+%% the conflicts say.
+in_steps() ->
+    [
+        accounted(fun beamtalk_workspace_flush:flush/0),
+        beamtalk_workspace_flush:flush('rename-method', true),
+        accounted(fun beamtalk_workspace_flush:flush/0),
+        #{conflicts := []} = accounted(fun beamtalk_workspace_flush:flush_including_destructive/0)
+    ].
+
+%% Flush, and check that every entry pending before is marked or named.
+accounted(Flush) ->
+    Before = pending_seqs(),
+    {ok, #{skipped := Skipped, conflicts := Conflicts} = Summary} = Flush(),
+    Named =
+        [Seq || #{seq := Seq} <- Skipped] ++
+            lists:append([Seqs || #{seqs := Seqs} <- Conflicts]),
+    StillPending = pending_seqs(),
+    ?assertEqual([], (Before -- StillPending) -- (Before -- Named)),
+    case Conflicts of
+        [] ->
+            Shadowed = [
+                Seq
+             || {Seq, Key} <- pending_keys(),
+                lists:any(fun({S, K}) -> K =:= Key andalso S > Seq end, pending_keys())
+            ],
+            ?assertEqual([], (StillPending -- Named) -- Shadowed);
+        _ ->
+            %% A conflict stops the whole flush.
+            ?assertEqual(Before, StillPending)
+    end,
+    Summary.
+
+pending_seqs() ->
+    [Seq || {Seq, _} <- pending_keys()].
+
+pending_keys() ->
+    [
+        {beamtalk_workspace_changelog:entry_seq(E), beamtalk_workspace_changelog:shadow_key(E)}
+     || E <- beamtalk_workspace_changelog:active_entries()
+    ].
+
+sequence_name(Parts) ->
+    lists:flatten(lists:join(" ", [io_lib:format("~0p", [P]) || P <- Parts])).
+
+start_text(Class, Side) ->
+    text(Class, Side, [{"aa", "1"}, {"sum", caller(Side, "aa")}]).
+
+caller(_Side, Selector) ->
+    "self " ++ Selector ++ " + 1".
+
+text(Class, Side, Methods) ->
+    iolist_to_binary([
+        ["Value subclass: ", Class, "\n"],
+        [["\n  ", side_prefix(Side), Selector, " => ", Body, "\n"] || {Selector, Body} <- Methods]
+    ]).
+
+side_prefix(class) -> "class ";
+side_prefix(instance) -> "".
+
+step(Class, Side, {save, Selector}, Value) ->
+    save(Class, Side, atom_to_list(Selector), integer_to_list(Value));
+step(Class, Side, {remove, Selector}, _Value) ->
+    eval([receiver(Class, Side), " removeSelector: #", atom_to_list(Selector)]);
+step(Class, Side, {rename, Old, New}, _Value) ->
+    eval([
+        receiver(Class, Side),
+        [" renameSelector: #", atom_to_list(Old), " to: #", atom_to_list(New)]
+    ]).
+
+save(Class, Side, Selector, Body) ->
+    eval([receiver(Class, Side), " >> ", Selector, " => ", Body]).
+
+undo(Class, Selector, Side) ->
+    {ok, _} = revert(Class, Selector, Side).
+
+revert(Class, Selector, Side) ->
+    beamtalk_workspace_revert:revert_method(
+        list_to_binary(Class), atom_to_binary(Selector), atom_to_binary(Side)
+    ).
+
+receiver(Class, instance) -> Class;
+receiver(Class, class) -> Class ++ " class".
+
+eval(Expression) ->
+    {ok, Value, _, _, _} = beamtalk_repl_eval:do_eval(
+        lists:flatten(Expression), beamtalk_repl_state:new()
+    ),
+    Value.
+
+load(Path, Source) ->
+    ok = file:write_file(Path, Source),
+    {ok, _, _} = beamtalk_repl_loader:handle_load(
+        Path, beamtalk_repl_state:new(), beamtalk_repl_compiler:build_class_indexes()
+    ),
+    ok.
+
+%% The class's own methods on `Side` with their answers. `sum` has no answer while
+%% the method it calls is removed.
+methods(Class, Side) ->
+    ClassObject = beamtalk_class_registry:resolve_class_object(list_to_atom(Class)),
+    Pid = beamtalk_runtime_api:whereis_class(list_to_atom(Class)),
+    {Receiver, Selectors} =
+        case Side of
+            instance ->
+                {
+                    beamtalk_message_dispatch:send(ClassObject, new, []),
+                    beamtalk_runtime_api:local_instance_methods(Pid)
+                };
+            class ->
+                {ClassObject, beamtalk_runtime_api:local_class_methods(Pid)}
+        end,
+    lists:sort([{Selector, answer(Receiver, Selector)} || Selector <- Selectors]).
+
+answer(Receiver, Selector) ->
+    try
+        beamtalk_message_dispatch:send(Receiver, Selector, [])
+    catch
+        error:_ -> no_answer
+    end.

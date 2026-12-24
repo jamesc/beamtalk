@@ -10,7 +10,10 @@ use super::analysis_prelude::{
     AmbientContext, SourceExtent, analyse_module, constructor_check_requested,
     extract_class_indexes, request_package,
 };
-use crate::diagnostics::{Warning, collect_warnings, filter_error_diagnostics};
+use super::compile_method::unsaved_comment_warnings;
+use crate::diagnostics::{
+    Warning, collect_warnings, filter_error_diagnostics, near_miss_divider_warnings,
+};
 use crate::project_context::RequestScope;
 use crate::respond::{
     diagnostic_error_response, error_response, expression_ok_response, format_codegen_error,
@@ -92,7 +95,8 @@ pub(crate) fn parse_and_check_expression(
         },
     );
     let error_diags = filter_error_diagnostics(&all_diagnostics);
-    let warnings = collect_warnings(&all_diagnostics);
+    let mut warnings = collect_warnings(&all_diagnostics);
+    warnings.extend(near_miss_divider_warnings(source));
 
     if !error_diags.is_empty() {
         return Err(diagnostic_error_response(
@@ -340,6 +344,20 @@ fn compile_expression_request(
         // `methodSource`, from codegen, keeps them too).
         let method_source = beamtalk_core::unparse::unparse_method(&method_def.method);
         let (return_type, param_types) = method_signature_terms(&method_def.method);
+        // `method_source` leaves out what stands above the header; the install
+        // that follows never sees it, so say so here (BT-7059). The class's
+        // source is not at hand, so this also names a comment that already
+        // stands above the method in the file.
+        let mut warnings = warnings.clone();
+        // The install that follows reports the dividers of `method_source`.
+        let installed = near_miss_divider_warnings(&method_source);
+        warnings.retain(|w| !installed.contains(w));
+        warnings.extend(unsaved_comment_warnings(
+            &selector,
+            &source,
+            &method_source,
+            &[],
+        ));
         return method_definition_ok_response(
             &class_name,
             &selector,

@@ -174,6 +174,23 @@ class Main(unittest.TestCase):
             self.assertEqual(os_tests.main(["--epmd-port=1"]), 0)
 
 
+class Build(unittest.TestCase):
+    def test_the_whole_workspace_is_built_with_the_features_of_the_tests(self):
+        with mock.patch.object(j, "run", return_value=0) as run:
+            self.assertEqual(os_tests.build(), 0)
+        cargo = run.call_args_list[0].args[0]
+        # As every stage after it, or cargo compiles beamtalk-core and what uses it twice.
+        self.assertIn("--workspace", cargo)
+        self.assertIn("--test", cargo)
+
+    @unittest.skipIf(j.IS_WINDOWS, "one node there")
+    def test_eunit_takes_the_binary_as_given(self):
+        with mock.patch.object(j, "eunit_node_groups", return_value=0) as groups:
+            self.assertEqual(os_tests.eunit(["a_tests", "b_tests"]), 0)
+        env, *args = groups.call_args.args
+        self.assertEqual((env["BEAMTALK_RUN_ONLY"], args), ("1", ["--only", "a_tests,b_tests"]))
+
+
 class Bunit(unittest.TestCase):
     def test_runs_copies_with_their_own_fixtures_and_removes_them(self):
         with tempfile.TemporaryDirectory() as tmp:

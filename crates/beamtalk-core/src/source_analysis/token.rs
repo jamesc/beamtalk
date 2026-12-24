@@ -468,6 +468,14 @@ pub struct Token {
 }
 
 impl Token {
+    /// Removes and returns the first `count` leading trivia: comments that
+    /// belong to the construct before this token.
+    pub(crate) fn take_leading_trivia(&mut self, count: usize) -> Vec<Trivia> {
+        self.leading_trivia.drain(..count).collect()
+    }
+}
+
+impl Token {
     /// Creates a new token with no trivia.
     #[must_use]
     pub fn new(kind: TokenKind, span: Span) -> Self {

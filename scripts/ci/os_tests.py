@@ -39,7 +39,8 @@ BUNIT_RUN_DIR = "stdlib/test/os_dependent_run"
 # from the packages selected, so each `-p` built its own set of them, and the compiler crates
 # for the CLI once more. The whole workspace is what `just build` selects, so the dependencies
 # come from the cache platform-check saves (BT-6978). `--lib` would build the library tests of
-# every crate, so beamtalk-workspace, which has few dependencies, keeps `-p`.
+# every crate, so beamtalk-workspace, which has few dependencies, keeps `-p`. `build` selects a
+# test as well, for the same reason.
 RUST_TESTS = (
     ("beamtalk-exec", ("--workspace", "--bin", "beamtalk-exec", "--test", "port_protocol")),
     ("beamtalk-workspace", ("-p", "beamtalk-workspace", "--lib", "pid_liveness::")),
@@ -69,8 +70,12 @@ def selection(root=j.ROOT):
 
 def build():
     """The three binaries the tests run, and the stdlib; `just` has built the runtime."""
-    bins = [arg for name in BINS for arg in ("--bin", name)]
-    return (j.run(["cargo", "build", "--quiet", *bins], cwd=j.ROOT)
+    # With a test target, cargo turns on the features of the dev-dependencies, as it does for
+    # the Rust tests below. Without one it built beamtalk-core and every crate above it here, and
+    # all of them again for the CLI's tests. The features add code for tests, which is off
+    # unless a Rust test turns it on; the binaries without them run the same suites on Linux.
+    selected = [arg for name in BINS for arg in ("--bin", name)] + ["--test", "port_protocol"]
+    return (j.run(["cargo", "build", "--quiet", "--workspace", *selected], cwd=j.ROOT)
             or j.run([str(debug_dir() / f"beamtalk{j.EXE}"), "build-stdlib", "--quiet", "--warnings-as-errors"],
                      cwd=j.ROOT, env=j.beamtalk_env()))
 
@@ -82,11 +87,14 @@ def debug_dir():
 def eunit(modules):
     """Fresh nodes at once, one per core, as `just test-runtime` runs the whole suite (BT-6084)."""
     names = ",".join(modules)
+    # The binary `build` made: the pre-hook's own `cargo build` selects other features, so it
+    # would compile the whole CLI again.
+    env = {**os.environ, "BEAMTALK_RUN_ONLY": "1"}
     if j.IS_WINDOWS:  # the escript does not run there
-        return j.run(["rebar3", "eunit", "--cover=false", "--module=" + names], cwd=j.RUNTIME)
+        return j.run(["rebar3", "eunit", "--cover=false", "--module=" + names], cwd=j.RUNTIME, env=env)
     os.chdir(j.RUNTIME)
     try:
-        return j.eunit_node_groups(dict(os.environ), "--only", names)
+        return j.eunit_node_groups(env, "--only", names)
     finally:
         os.chdir(j.ROOT)
 

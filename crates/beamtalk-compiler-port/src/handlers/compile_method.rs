@@ -14,15 +14,18 @@ use super::analysis_prelude::{
 };
 use crate::decode::merge_method;
 use crate::diagnostics::{
-    filter_error_diagnostics, partition_diagnostics, warnings_from_diag_infos,
+    DiagInfo, Warning, filter_error_diagnostics, near_miss_divider_warnings, partition_diagnostics,
 };
 use crate::respond::{
     compile_method_diagnostic_response, compile_method_ok_response, diagnostic_error_response,
-    error_response, format_codegen_error, method_signature_terms, with_verifier_warnings,
+    error_response, format_codegen_error, method_signature_terms, missing_header_response,
+    with_verifier_warnings,
 };
 
+use beamtalk_core::ast::{Comment, CommentAttachment, CommentKind, MethodDefinition};
 use beamtalk_core::semantic_analysis::ProtocolSourceMap;
 use beamtalk_core::source_analysis::{Diagnostic, Span, Token, TokenKind, is_binary_selector};
+use beamtalk_core::unparse::unwritten_comments;
 
 use super::inline_definitions::derive_class_module_name;
 
@@ -45,7 +48,8 @@ struct ResolvedMethodSource {
 /// source is tried as given first, so a full definition — comment-led,
 /// class-side, byte-for-byte — never goes through synthesis. Only when it does
 /// not parse AND a `selector` is supplied is the header inserted, after any
-/// leading whitespace/comments (so they round-trip), and the result re-parsed.
+/// leading whitespace and `///` block, and the result re-parsed. The opening
+/// `//` comments go after the `=>`, where they are saved.
 ///
 /// Only a unary header can be synthesised: the header of a keyword or binary
 /// method names its parameters, which the selector alone does not. A source
@@ -121,6 +125,64 @@ fn starts_with_header(source: &str, selector: &str) -> bool {
         })
 }
 
+/// The warnings of a save. The whole class is analysed, so those about other
+/// parts of it than the saved method (`saved`, its span in the merged source)
+/// say so (BT-7059).
+fn save_warnings(warnings: &[DiagInfo], class_name: &str, saved: Option<Span>) -> Vec<Warning> {
+    warnings
+        .iter()
+        .map(|diag| {
+            let mut warning = Warning::from(diag);
+            if saved.is_some_and(|m| diag.start < m.start() || diag.end > m.end()) {
+                warning.message = format!(
+                    "Elsewhere in `{class_name}`, not in the saved method: {}",
+                    warning.message
+                );
+            }
+            warning
+        })
+        .collect()
+}
+
+/// A warning for each comment of `source`, the text of a saved method, that
+/// `written`, what the save writes, does not hold: without it the comment is
+/// lost silently (BT-7059). A comment above the header is the usual one, as a
+/// method's text starts at its `///` block or header (ADR 0082); what already
+/// stands there in the file (`standing`) stays, so it is not named.
+pub(super) fn unsaved_comment_warnings(
+    selector: &str,
+    source: &str,
+    written: &str,
+    standing: &[Comment],
+) -> Vec<Warning> {
+    let kept = standing
+        .iter()
+        .fold(written.to_string(), |mut kept, comment| {
+            let marker = match comment.kind {
+                CommentKind::Doc => "///",
+                CommentKind::Line if comment.glued => "//",
+                CommentKind::Line => "// ",
+            };
+            kept.extend(["\n", marker, &comment.content]);
+            kept
+        });
+    unwritten_comments(source, &kept)
+        .into_iter()
+        .map(|(line, comment)| Warning {
+            message: format!(
+                "The comment `{comment}` on line {line} of `{selector}` is not part of the \
+                 method, so it is not saved"
+            ),
+            hint: Some(
+                "Move it into the method body or its `///` doc comment, or add it to the file \
+                 by editing the file"
+                    .to_string(),
+            ),
+            ..Warning::default()
+        })
+        .collect()
+}
+
 /// The error for a keyword or binary method sent without its header.
 fn missing_header_message(selector: &str) -> String {
     let header = if selector.ends_with(':') {
@@ -144,7 +206,7 @@ fn missing_header_message(selector: &str) -> String {
 fn parse_method_source(
     method_source: String,
     selector: Option<&str>,
-) -> Result<beamtalk_core::ast::MethodDefinition, Term> {
+) -> Result<(MethodDefinition, String), Term> {
     let resolved = resolve_method_source(method_source, selector).map_err(|message| {
         // About the text as a whole: the empty span reports line 1.
         let diagnostic = Diagnostic::error(message, Span::default());
@@ -158,9 +220,13 @@ fn parse_method_source(
             &ProtocolSourceMap::new(),
         ));
     }
-    resolved.method.ok_or_else(|| {
-        error_response(&["method_source is not a single method definition".to_string()])
-    })
+    let source = resolved.source;
+    resolved
+        .method
+        .map(|method| (method, source))
+        .ok_or_else(|| {
+            error_response(&["method_source is not a single method definition".to_string()])
+        })
 }
 
 /// Handle a `complete_method_source` request (BT-4911): the method definition
@@ -183,7 +249,7 @@ pub(crate) fn handle_complete_method_source(request: &Map) -> Term {
     let selector = map_get(request, "selector").and_then(term_to_string);
     let resolved = match resolve_method_source(source, selector.as_deref()) {
         Ok(resolved) => resolved,
-        Err(message) => return error_response(&[message]),
+        Err(message) => return missing_header_response(message),
     };
     Term::from(Map::from([
         (atom("status"), atom("ok")),
@@ -191,8 +257,28 @@ pub(crate) fn handle_complete_method_source(request: &Map) -> Term {
     ]))
 }
 
+/// Where the `//` comments that open a bare body start in `prefix`, the trivia
+/// ahead of its first token: the first such line after any `///` line, or the
+/// end of `prefix` when there is none.
+fn opening_comments_start(prefix: &str) -> usize {
+    let mut start = prefix.len();
+    let mut offset = 0;
+    for line in prefix.split_inclusive('\n') {
+        let text = line.trim_start();
+        if text.starts_with("///") && !text.starts_with("////") {
+            start = prefix.len();
+        } else if text.starts_with("//") {
+            start = start.min(offset);
+        }
+        offset += line.len();
+    }
+    start
+}
+
 /// Insert `selector => ` before the first real token of `source`, keeping any
-/// leading whitespace and `//` / `///` comments in front of it.
+/// leading whitespace and `///` doc block in front of it. The `//` comments that
+/// open the body go after the `=>`, where they are part of the method and so are
+/// saved (BT-7059).
 fn with_synthesised_header(source: &str, selector: &str) -> String {
     let tokens = beamtalk_core::source_analysis::lex_with_eof(source);
     let body_start = tokens
@@ -201,8 +287,13 @@ fn with_synthesised_header(source: &str, selector: &str) -> String {
         .next()
         .map_or(source.len(), |start| start.min(source.len()));
     let (prefix, body) = source.split_at(body_start);
-    // A comment-only source ending mid-comment (no trailing newline) would
-    // swallow the header onto the comment line: start it on a fresh line.
+    let (prefix, comments) = prefix.split_at(opening_comments_start(prefix));
+    if !comments.is_empty() {
+        let comments = comments.trim_start();
+        return format!("{prefix}{selector} =>\n  {comments}{body}");
+    }
+    // A doc-only source ending mid-comment (no trailing newline) would swallow
+    // the header onto the comment line: start it on a fresh line.
     let separator = match prefix.chars().last() {
         Some(c) if !c.is_whitespace() => "\n",
         _ => "",
@@ -278,10 +369,11 @@ pub(crate) fn handle_compile_method(request: &Map) -> Term {
     //    `selector` and the source is a bare body (no `selector =>` header),
     //    the header is synthesised first (BT-4911) — see `parse_method_source`.
     let selector_hint = map_get(request, "selector").and_then(term_to_string);
-    let mut method = match parse_method_source(method_source, selector_hint.as_deref()) {
-        Ok(method) => method,
-        Err(resp) => return resp,
-    };
+    let (mut method, parsed_source) =
+        match parse_method_source(method_source, selector_hint.as_deref()) {
+            Ok(parsed) => parsed,
+            Err(resp) => return resp,
+        };
     // A header that says `class` is a class-side method. Compiling it onto the
     // instance side would install it on the wrong side and leave the
     // class-side method untouched (BT-5421), so refuse it loudly; the caller
@@ -332,12 +424,30 @@ pub(crate) fn handle_compile_method(request: &Map) -> Term {
     let class_name = module.classes[target_idx].name.name.to_string();
 
     // 3. Merge the method into the target class (replace-or-add) via the shared path.
+    // What stands above the method in the file is not part of an edit of it, so
+    // it stays in the class source as it was; a new method has nothing there.
+    let unsaved_comments;
     {
         let class = &mut module.classes[target_idx];
         let methods = if is_class_method {
             &mut class.class_methods
         } else {
             &mut class.methods
+        };
+        let standing = methods
+            .iter()
+            .find(|m| m.selector.name() == selector)
+            .map(|m| m.comments.clone())
+            .unwrap_or_default();
+        unsaved_comments = unsaved_comment_warnings(
+            &selector,
+            &parsed_source,
+            &recorded_method_source,
+            &standing.leading,
+        );
+        method.comments = CommentAttachment {
+            trailing: method.comments.trailing.take(),
+            ..standing
         };
         merge_method(methods, method);
     }
@@ -450,7 +560,9 @@ pub(crate) fn handle_compile_method(request: &Map) -> Term {
         Err(resp) => return resp,
     };
     let classes = class_name_pairs(&merged_module);
-    let warning_msgs = warnings_from_diag_infos(&warnings);
+    let mut warning_msgs = save_warnings(&warnings, &class_name, patched_method_span);
+    warning_msgs.extend(near_miss_divider_warnings(&recorded_method_source));
+    warning_msgs.extend(unsaved_comments);
 
     // Lower the analysed (prepared) tree at the driver boundary; codegen
     // compiles it as is.

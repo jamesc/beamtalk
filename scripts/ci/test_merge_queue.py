@@ -228,10 +228,31 @@ class NewestMergeOnMain(unittest.TestCase):
         for name, tag in (("edge.yml", "edge"), ("nightly.yml", "nightly")):
             with self.subTest(name):
                 text = (WORKFLOWS / name).read_text()
-                check = f'rolling-not-older --repo "${{GITHUB_REPOSITORY}}" --tag {tag} --sha "${{GITHUB_SHA}}"'
+                check = f'rolling-not-older --repo "${{GITHUB_REPOSITORY}}" --tag {tag} --sha "${{GITHUB_SHA}}"\n'
                 publish = f'publish-rolling-release.sh {tag} "${{GITHUB_SHA}}"'
                 self.assertEqual((text.count(check), text.count(publish)), (1, 1))
                 self.assertLess(text.index(check), text.index(publish))
+
+    def test_a_nightly_on_main_runs_to_its_end_and_adds_only_to_its_own_release(self):
+        nightly = yaml.safe_load((WORKFLOWS / "nightly.yml").read_text())
+        conc = nightly["concurrency"]
+        def ctx(ref, attempt):
+            return {"github": {"ref": ref, "workflow": "Nightly", "run_attempt": attempt}}
+
+        main, rerun = ctx("refs/heads/main", 1), ctx("refs/heads/main", 2)
+        self.assertEqual(render(conc["group"], main), render(conc["group"], rerun))
+        self.assertFalse(evaluate(str(conc["cancel-in-progress"]), **main))
+        self.assertTrue(evaluate(str(conc["cancel-in-progress"]), **ctx("refs/heads/b", 1)))
+
+        payload = next(s["run"] for s in nightly["jobs"]["notify-uat"]["steps"] if s.get("id") == "uat")
+        self.assertIn("--tag nightly --sha \"${GITHUB_SHA}\" --same", payload)
+        self.assertLess(payload.index("--same"), payload.index("uat-dispatch-payload.sh"))
+
+        steps = yaml.safe_load((WORKFLOWS / "liveview-release.yml").read_text())["jobs"]["build"]["steps"]
+        check, = (i for i, s in enumerate(steps) if "--same" in s.get("run", ""))
+        upload, = (i for i, s in enumerate(steps) if "gh release upload" in s.get("run", ""))
+        self.assertLess(check, upload)
+        self.assertIn("inputs.rolling", steps[check]["if"])
 
     def test_edge_publishes_one_at_a_time_and_nothing_older(self):
         job = yaml.safe_load((WORKFLOWS / "edge.yml").read_text())["jobs"]["edge"]
