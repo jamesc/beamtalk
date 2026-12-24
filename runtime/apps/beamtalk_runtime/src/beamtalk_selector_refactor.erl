@@ -1104,13 +1104,15 @@ confirmed_reference_rewrite_sites(
         {Owner, ClassSide, Method}
      || #{owner := Owner, class_side := ClassSide, method := Method} <- ConfirmedSelfSuperSites
     ]),
-    lists:flatmap(
-        fun({Owner, IsClassSide, Method}) ->
-            owner_method_rewrite_sites(
-                ClassNameBin, Owner, IsClassSide, Method, OldSelectorBin, NewSelectorBin
-            )
-        end,
-        Triples
+    beamtalk_refactor_support:unique_sites(
+        lists:flatmap(
+            fun({Owner, IsClassSide, Method}) ->
+                owner_method_rewrite_sites(
+                    ClassNameBin, Owner, IsClassSide, Method, OldSelectorBin, NewSelectorBin
+                )
+            end,
+            Triples
+        )
     ).
 
 %% A confirmed site's owner with no tracked source has nothing to rewrite

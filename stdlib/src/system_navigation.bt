@@ -1126,9 +1126,7 @@ sealed typed Object subclass: SystemNavigation
   /// former `methods` / `class methods` probe over every class in the scope.
   ///
   /// A class's rows are purged when it is removed, and the runtime drops rows of
-  /// a stale generation. A class that crashed and awaits a restart still
-  /// contributes its selectors: the class still exists. The rows come from
-  /// `beamtalk_xref:definedSelectors/0`.
+  /// a stale generation. The rows come from `beamtalk_xref:definedSelectors/0`.
   ///
   /// Raises an error if the argument is not a String, or if the pattern is
   /// empty (an empty pattern would match every selector and is almost

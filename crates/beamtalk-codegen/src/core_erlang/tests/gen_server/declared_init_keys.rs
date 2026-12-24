@@ -146,6 +146,12 @@ const THREE_LEVELS: &str = concat!(
     "  field: id = 1\n",
 );
 
+/// The parent's module is asked while the parent is in it (BT-7099).
+const PARENT_NEW: &str = "let ParentState = \
+     case call 'persistent_term':'get'('$bt_superclass_module:Shape', 'bt@shape') of \
+     <'bt@shape'> when 'true' -> call 'bt@shape':'new'() \
+     <_> when 'true' -> call 'beamtalk_class_instantiation':'parent_new'('Circle') end in";
+
 #[test]
 fn sub_subclass_keyword_constructor_builds_one_map_from_the_parents_new() {
     let code = codegen_checked(THREE_LEVELS, "circle");
@@ -153,7 +159,7 @@ fn sub_subclass_keyword_constructor_builds_one_map_from_the_parents_new() {
         .unwrap_or_else(|| panic!("keyword constructor missing:\n{code}"));
     for expected in [
         // The parent's current defaults, read by a call: a hot reload shows.
-        "let ParentState = call 'bt@shape':'new'() in",
+        PARENT_NEW,
         // A redeclared field is only required to be there.
         "<~{'$beamtalk_class' := _ParentTag, 'name' := Inherited0, 'id' := Inherited1}~> \
          when call 'erlang':'=:='(call 'erlang':'map_size'(ParentState), 3) -> \
@@ -173,7 +179,7 @@ fn sub_subclass_new_shares_the_constructor_shape() {
     let code = codegen_checked(THREE_LEVELS, "circle");
     let new = extract_core_fn(&code, "'new'/0 = fun").expect("new/0 generated");
     assert!(
-        new.contains("let ParentState = call 'bt@shape':'new'() in")
+        new.contains(PARENT_NEW)
             && new.contains("'id' := Inherited1}~> when")
             && new.contains("call 'maps':'merge'(ParentState, "),
         "Got:\n{new}"

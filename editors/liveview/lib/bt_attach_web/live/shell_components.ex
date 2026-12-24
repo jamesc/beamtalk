@@ -5,11 +5,33 @@ defmodule BtAttachWeb.Live.ShellComponents do
   @moduledoc """
   Cockpit shell function components extracted from `BtAttachWeb.WorkspaceLive`
   (BT-5092): the Tweaks (appearance) panel and the eval activity indicator
-  (BT-5189). Imported by `WorkspaceLive`, so the `<.tweaks_panel>` call site in
+  (BT-5189), and Log out, which `NextLive` shows too. Imported by `WorkspaceLive`, so the `<.tweaks_panel>` call site in
   its template is unchanged.
   """
 
   use BtAttachWeb, :html
+
+  attr :current_user, :any, required: true
+  attr :class, :string, required: true
+
+  @doc """
+  Log out (BT-5108), on `/` and `/next`: only when an auth gate is active. A real form
+  so the CSRF token rides a DELETE (`/logout`); a plain link cannot.
+  """
+  def logout(assigns) do
+    ~H"""
+    <.form
+      :if={@current_user && BtAttachWeb.Auth.auth_required?()}
+      for={%{}}
+      action={~p"/logout"}
+      method="delete"
+      id="logout-form"
+      class="logout-form"
+    >
+      <button type="submit" class={@class} title="End this session">Log out</button>
+    </.form>
+    """
+  end
 
   # ── Tweaks panel (BT-2487) ──────────────────────────────────────────────────
 

@@ -133,7 +133,22 @@ WholeUserG a
 WholeUserG b
 // => #WholeH
 
-#(WholeSub, WholeUser, WholeC, WholeE, WholeF, WholeUserG, WholeH) do: [:c | c removeFromSystem]
+Value subclass: WholeP  class x => 1. class a => self x. class b => self x + 1
+// => _
+
+WholeP class renameSelector: #x to: #y
+// => _
+
+WholeP a
+// => 1
+
+WholeP b
+// => 2
+
+WholeP respondsTo: #x
+// => false
+
+#(WholeSub, WholeUser, WholeC, WholeE, WholeF, WholeUserG, WholeH, WholeP) do: [:c | c removeFromSystem]
 // => _
 
 Workspace changes clear

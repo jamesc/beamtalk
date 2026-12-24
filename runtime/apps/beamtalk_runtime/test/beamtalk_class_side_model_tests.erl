@@ -299,12 +299,15 @@ registers(Name) ->
 %% `ClassBuilder ... classMethods: #{...}; register`: a class of funs, without a module.
 build(Name, Super, Funs) ->
     changed(fun() ->
-        {ok, Name} = beamtalk_class_builder:register(#{
+        Answer = beamtalk_class_builder:register(#{
             className => Name,
             superclassRef => Super,
             classMethods => maps:map(fun(Sel, N) -> class_fun(Name, Sel, N) end, Funs)
         }),
-        ok
+        case Answer of
+            {ok, Name} -> ok;
+            {error, #beamtalk_error{kind = class_not_found}} -> no_superclass
+        end
     end).
 
 %% A fun over whatever a compiled class has for the selector. No Beamtalk code can do this
@@ -643,17 +646,11 @@ loading(State) ->
         ])
     end).
 
-%% A `ClassBuilder` over a class that exists keeps the class's superclass and does not say so
-%% (BT-7100), so it is only given that one.
+%% Also over a class that exists, and then with another superclass than it had (BT-7100).
 building(State) ->
     beamtalk_test_model:bind(beamtalk_test_model:elements(?NAMES), fun(Name) ->
-        Super =
-            case State of
-                #{Name := #{super := Current}} -> beamtalk_test_model:exactly(Current);
-                #{} -> super(Name, State)
-            end,
         Funs = [#{Sel => N || Sel <- Sels} || Sels <- [[alpha], [beta], ?SELECTORS], N <- [3, 4]],
-        change(build, [Name, Super, beamtalk_test_model:elements(Funs)])
+        change(build, [Name, super(Name, State), beamtalk_test_model:elements(Funs)])
     end).
 
 %% A class of the pool that exists, more often than another. A superclass need not exist:
@@ -669,11 +666,6 @@ super(Name, State) ->
     Known = [Super || Super <- Lower, is_map_key(Super, State)],
     beamtalk_test_model:elements(['Object' | Lower] ++ Known ++ Known ++ Known).
 
-precondition(State, {call, ?MODULE, build, [Name, Super, _]}) ->
-    case State of
-        #{Name := #{super := Current}} -> Super =:= Current;
-        #{} -> true
-    end;
 precondition(State, {call, ?MODULE, install_fun, [Name, Sel, _]}) ->
     %% `install_class_fun/3` writes the funs table alone, so a rename does not move such a fun,
     %% and the removal of one of them drops the others.
@@ -696,7 +688,12 @@ precondition(_State, _Call) ->
 next_state(State, _Result, {call, ?MODULE, load, [Name, Number, Super]}) ->
     defined(Name, Super, false, maps:get(Number, ?VARIANTS), State);
 next_state(State, _Result, {call, ?MODULE, build, [Name, Super, Funs]}) ->
-    defined(Name, Super, true, maps:map(fun(_, N) -> {'fun', Name, N} end, Funs), State);
+    case is_buildable(Name, Super, State) of
+        true ->
+            defined(Name, Super, true, maps:map(fun(_, N) -> {'fun', Name, N} end, Funs), State);
+        false ->
+            State
+    end;
 next_state(State, _Result, {call, ?MODULE, install_fun, [Name, Sel, N]}) ->
     #{Name := #{funs := Funs} = Class} = State,
     State#{Name := Class#{funs := Funs#{Sel => {'fun', Name, N}}}};
@@ -729,6 +726,15 @@ next_state(State, _Result, {call, ?MODULE, rename, [Old, New]}) ->
     end;
 next_state(State, _Result, _Send) ->
     State.
+
+%% `ClassBuilder` does not move a class that exists below one that does not.
+is_buildable(Name, Super, State) ->
+    case State of
+        #{Name := #{super := Super}} -> true;
+        #{Name := _} when Super =:= 'Object'; Super =:= 'ProtoObject' -> true;
+        #{Name := _} -> is_map_key(current(Super, State), State);
+        #{} -> true
+    end.
 
 %% A definition that names a superclass which was renamed away means the renamed class
 %% (`beamtalk_class_registrar:with_current_superclass/1`, BT-6544).
@@ -796,6 +802,11 @@ change_answer(rename, [Old, New], State) ->
         #{Old := _, New := _} -> {error, {already_registered, New}};
         #{Old := _} -> {ok, New};
         #{} -> {error, class_not_found}
+    end;
+change_answer(build, [Name, Super, _Funs], State) ->
+    case is_buildable(Name, Super, State) of
+        true -> ok;
+        false -> no_superclass
     end;
 change_answer(_Define, _Args, _State) ->
     ok.
