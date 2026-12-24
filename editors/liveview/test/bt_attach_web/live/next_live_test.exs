@@ -236,7 +236,7 @@ defmodule BtAttachWeb.NextLiveTest do
       view |> element(".empty button", "Load the project") |> render_click()
       render_async(view)
 
-      assert view |> element(".outcome .amber") |> render() =~
+      assert view |> element(".entry .amber") |> render() =~
                "Warning: Unresolved class `Nowhere` in src/a.bt at line 10\nHint: Not defined.\n" <>
                  "Warning: Integer does not understand"
     end

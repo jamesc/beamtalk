@@ -505,8 +505,8 @@ defmodule BtAttachWeb.NextLive do
             do: assign(socket, :sent, %{outcome | code: message}),
             else: socket
 
-        # Loading the project is not something the person wrote.
-        :load when outcome.error == nil ->
+        # Loading the project is not something the person wrote; what is wrong is shown.
+        :load when outcome.error == nil and outcome.warnings == nil ->
           socket
 
         _print ->

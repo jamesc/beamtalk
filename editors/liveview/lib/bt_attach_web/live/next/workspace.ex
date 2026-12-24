@@ -90,7 +90,7 @@ defmodule BtAttachWeb.Live.Next.Workspace do
             <pre :if={entry[:output]} class="out mono">{entry.output}</pre>
             <p :if={entry[:value]} class="value mono" phx-no-format><span class="mute" aria-hidden="true">→ </span><.link :if={entry[:object]} patch={entry.object} class="link">{entry.value}</.link><span :if={!entry[:object]}>{entry.value}</span></p>
             <p :if={entry[:error]} class="bad mono">{entry.error}</p>
-            <p :for={warning <- entry[:warnings] || []} class="amber mono">{warning}</p>
+            <p :if={entry[:warnings]} class="amber mono lines">{entry.warnings}</p>
           </div>
         </div>
         <form id="print-form" class="work-form" phx-submit="print">
