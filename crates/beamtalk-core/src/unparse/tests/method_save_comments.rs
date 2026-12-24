@@ -76,9 +76,8 @@ fn a_comment_of_the_next_method_is_left_to_it() {
 #[test]
 fn comments_around_an_expect_are_kept() {
     for declaration in ["one => 1", "class one => 1", "state: one = 1"] {
-        let source = format!(
-            "Actor subclass: C\n\n  // a\n  @expect type // b\n  // c\n  {declaration}\n"
-        );
+        let source =
+            format!("Actor subclass: C\n\n  // a\n  @expect type // b\n  // c\n  {declaration}\n");
         let (module, _) = parse(lex_with_eof(&source));
         assert_eq!(
             unparse_module(&module).trim_end().replace("C\n\n", "C\n"),
