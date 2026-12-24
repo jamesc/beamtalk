@@ -399,7 +399,11 @@ remove_local_method(ClassName, Selector, Side, Author) ->
 %% `{error, no_workspace}` answer (the workspace stopped right after the removal
 %% above) is ignored.
 -spec log_local_removal(
-    binary(), atom(), instance | class, map() | {error, no_workspace}, beamtalk_refactor_support:author()
+    binary(),
+    atom(),
+    instance | class,
+    map() | {error, no_workspace},
+    beamtalk_refactor_support:author()
 ) -> ok.
 log_local_removal(ClassNameBin, Selector, Side, Before, {Author, AuthorKind}) when
     is_map(Before)

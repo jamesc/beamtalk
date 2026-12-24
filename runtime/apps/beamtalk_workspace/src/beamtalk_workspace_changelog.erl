@@ -735,10 +735,17 @@ find_revert_target(Class, Selector, Side) when is_binary(Class) ->
     end.
 
 %% No edit of the method is saved under the trials. A trial over a rename goes back to
-%% the text that the rename left, which its entry has. The entry has none when the class
-%% was replaced as a whole: then that text says what the method was.
-before_trials([_ | _] = Trials, {error, no_prev_source}) -> {revert_trials, Trials};
-before_trials(_Trials, Before) -> Before.
+%% the text that the rename left, which its entry has. A class without a file has its own
+%% text to go back to, and nothing is saved again: the trials are only thrown away.
+before_trials([], Before) ->
+    Before;
+before_trials([_ | _] = Trials, {error, no_prev_source}) ->
+    {revert_trials, Trials};
+before_trials([#entry{class = Class} | _] = Trials, Before) ->
+    case beamtalk_repl_loader_changelog_entries:class_source_file(Class) of
+        nil -> {revert_trials, Trials};
+        _File -> Before
+    end.
 
 %% The state of a method before the edit `Entry` records.
 -spec method_before(entry()) ->

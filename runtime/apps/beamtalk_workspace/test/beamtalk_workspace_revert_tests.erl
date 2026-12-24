@@ -3225,7 +3225,7 @@ removing_a_method_of_an_eval_defined_class_can_be_undone(#{unique := U}) ->
     [
         ?_assertEqual([], Between),
         ?_assertMatch({ok, _}, Undone),
-        ?_assertEqual(Before, tracked_source(ClassName))
+        ?_assertEqual(code_of(Before), code_of(tracked_source(ClassName)))
     ].
 
 %% An entry that says nothing about the method before it: the method may have been
@@ -3303,10 +3303,10 @@ undoing_a_trial_without_a_file(#{tmp := Tmp, unique := U}) ->
             ok = trial_step(Tmp, Name, Side, {undo, f}),
             [
                 ?_assertEqual(code_of(Saved), code_of(tracked_source(Name))),
-                ?_assertEqual(1, length(beamtalk_workspace_changelog:active_entries()) - Earlier)
+                ?_assertEqual([Side], pending_kinds(Name))
             ]
         end
-     || {Side, Earlier} <- [{instance, 0}, {class, 1}]
+     || Side <- [instance, class]
     ].
 
 %% The class had a file, an evaluated definition replaced it, and a method was changed.
