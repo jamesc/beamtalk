@@ -978,6 +978,11 @@ arg-check-bench *ARGS: build-stdlib
 bench-boot RUNS="9":
     @benchmarks/boot/run.sh {{RUNS}}
 
+# A one-line escript next to the same in plain Erlang, PAIRS runs each; the nightly's row `start` (BT-7054)
+[unix]
+bench-escript-start PAIRS="9":
+    @benchmarks/boot/escript.sh {{PAIRS}}
+
 # Benchee port of the concurrent actor rows 16a-16d (BT-4935), same node setup as
 # bench-vs-elixir. Knobs: BENCHEE_PARALLEL, BENCHEE_TIME, BENCHEE_ROWS, BENCHEE_SAVE,
 # BENCHEE_LOAD, BENCHEE_OVERHEAD=1; ERL_FLAGS="+S 1:1" picks the scheduler count.
