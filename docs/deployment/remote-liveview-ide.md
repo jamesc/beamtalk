@@ -60,15 +60,15 @@ identically however you installed it.
 The IDE has a second screen. It is a preview: the screen at `/` stays the default,
 and both work on the same workspace.
 
-**Open it** by adding `/next` to the address of your IDE, for example
-`http://localhost:4000/next`. Sign-in and roles are the same as for `/`. *Old screen*
-at the top goes back.
+**Open it** with *New screen* in the top bar of `/`, or by adding `/next` to the address
+of your IDE, for example `http://localhost:4000/next`. Sign-in and roles are the same as
+for `/`. *Old screen* at the top goes back.
 
 **What you can do there:**
 
 - **Code:** browse classes and methods, with links on class names and sent messages;
   see who has and who sends a message; edit methods; create, rename and remove
-  classes and methods. *Go to anything* (Ctrl-K or ⌘K) finds a class or a method.
+  classes and methods; view the Erlang source behind a `native:` class. *Go to anything* (Ctrl-K or ⌘K) finds a class or a method.
 - **Objects:** look inside named objects and running actors, send them messages, stop
   an actor, and see the processes and the transcript.
 - **Changes:** see what runs but is not on disk yet, save or undo it, see what changed
@@ -81,13 +81,13 @@ Every page has its own address, so back, reload and a copied link work.
 
 **What only the screen at `/` has:**
 
-- viewing and editing native Erlang source, and the list of type aliases;
+- editing native Erlang source, the list of all native modules, and the list of type
+  aliases;
 - editing a class's definition (its header and fields) in place: `/next` shows it, and
   you can evaluate a changed one in the Workspace panel;
 - adding and renaming the sections of a class;
 - running a single test class;
-- the Reload Checks, the processes of connected nodes, the appearance settings and
-  *Log out*.
+- the Reload Checks, the processes of connected nodes, and the appearance settings.
 
 **Tell us what you think:** open an issue at
 [github.com/jamesc/beamtalk/issues](https://github.com/jamesc/beamtalk/issues) and say
