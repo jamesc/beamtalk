@@ -945,18 +945,70 @@ undoing_a_trial_edit_goes_back_to_what_was_saved(#{tmp := Tmp, unique := U}) ->
         {"AloneAdded", [{try_it, g, 3}], g, absent, [], absent},
         {"AloneRenamed", [{rename, f, g}, {try_it, g, 3}], g, 1, [edit, edit, rename], 1},
         {"AloneFlushed", [{save, f, 2}, flush, {try_it, f, 3}], f, 2, [edit, edit], 2},
+        %% What was saved under the trial is in the file since (a flush leaves the trial).
+        {"Flushed", [{save, f, 2}, {try_it, f, 3}, flush], f, 2, [edit, edit], 2},
+        {"FlushedSeveral", [{save, f, 2}, {try_it, f, 3}, {try_it, f, 4}, flush], f, 2,
+            [edit, edit, edit], 2},
+        {"FlushedAdded", [{save, g, 2}, {try_it, g, 3}, flush], g, 2, [edit, edit], 2},
+        {"FlushedRemoved", [{remove, f}, {try_it, f, 3}, flush], f, absent, [], absent},
+        {"FlushedNew", [new, {save, f, 2}, {try_it, f, 3}, flush], f, 2, [edit, edit], 2},
+        {"FlushedMoved", [{save, f, 2}, {try_it, f, 3}, flush, move, flush], f, 2, [edit, edit], 2},
+        {"FlushedSaved", [{save, f, 2}, {try_it, f, 3}, flush, {save, f, 4}, {try_it, f, 5}], f, 4,
+            [edit, edit], 4},
         %% Undoing the saved edit goes back to the file, as before.
         {"Then", [{save, f, 2}, {try_it, f, 3}, {undo, f}], f, 1, [edit, edit], 1},
         {"Over", [{try_it, f, 3}, {save, f, 2}], f, 1, [edit, edit, edit], 1}
     ],
     with_edit_servers(fun() ->
         [
-            trial_row(Tmp, list_to_binary("Trial" ++ Tag ++ atom_to_list(Side) ++ U), Side, Row)
+            trial_row(
+                Tmp,
+                list_to_binary(["Trial", Tag, atom_to_list(Side), U]),
+                Side,
+                fun undo_one/3,
+                Row
+            )
          || {Tag, _, _, _, _, _} = Row <- Rows, Side <- [instance, class]
-        ]
+        ] ++
+            %% As a set (`revertAll:`), the trials are only retired.
+            [
+                trial_row(
+                    Tmp,
+                    list_to_binary(["Set", Tag, atom_to_list(Side), U]),
+                    Side,
+                    fun undo_trials_as_set/3,
+                    {"Set" ++ Tag, Steps, Selector, Live, Left, Saved}
+                )
+             || {Tag, Steps, Selector, Live, _, Saved} <- Rows,
+                Left <- set_leaves(Tag),
+                Side <- [instance, class]
+            ]
     end).
 
-trial_row(Tmp, Name, Side, {Tag, Steps, Selector, Live, Kinds, Saved}) ->
+set_leaves("Saved") -> [[edit]];
+set_leaves("Several") -> [[edit]];
+%% A set leaves these alone: the class was moved, or the method saved, after a trial.
+set_leaves("FlushedMoved") -> [];
+set_leaves("FlushedSaved") -> [];
+set_leaves("Flushed" ++ _) -> [[]];
+set_leaves(_) -> [].
+
+undo_one(Name, Selector, Side) ->
+    beamtalk_workspace_interface_primitives:revert_method(Name, atom_to_binary(Selector), Side).
+
+undo_trials_as_set(Name, _Selector, _Side) ->
+    Result = beamtalk_workspace_revert_set:revert_entries([
+        beamtalk_workspace_changelog:entry_seq(E)
+     || E <- beamtalk_workspace_changelog:active_entries(),
+        beamtalk_workspace_changelog:entry_class(E) =:= Name,
+        beamtalk_workspace_changelog:entry_intent(E) =:= ephemeral
+    ]),
+    case Result of
+        {ok, #{left := []}} -> Result;
+        _ -> {left, Result}
+    end.
+
+trial_row(Tmp, Name, Side, Undo, {Tag, Steps, Selector, Live, Kinds, Saved}) ->
     Methods = iolist_to_binary([on_side(Side), "f => 1\n"]),
     [First | Later] = Steps,
     {Path, Edits} =
@@ -968,10 +1020,8 @@ trial_row(Tmp, Name, Side, {Tag, Steps, Selector, Live, Kinds, Saved}) ->
                 {ok, _} = define_project_class(Tmp, Name, Methods),
                 {project_class_path(Tmp, Name), Steps}
         end,
-    [ok = trial_step(Name, Side, Step) || Step <- Edits],
-    Undone = beamtalk_workspace_interface_primitives:revert_method(
-        Name, atom_to_binary(Selector), Side
-    ),
+    [ok = trial_step(Tmp, Name, Side, Step) || Step <- Edits],
+    Undone = Undo(Name, Selector, Side),
     LiveNow = method_now(tracked_source(Name), Name, Selector, Side),
     Pending = pending_kinds(Name),
     Shown = [
@@ -980,7 +1030,12 @@ trial_row(Tmp, Name, Side, {Tag, Steps, Selector, Live, Kinds, Saved}) ->
         beamtalk_workspace_changelog:entry_class(E) =:= Name
     ],
     {ok, _} = beamtalk_workspace_flush:flush_including_destructive(),
-    {ok, Text} = file:read_file(Path),
+    File =
+        case beamtalk_repl_loader_changelog_entries:class_source_file(Name) of
+            nil -> Path;
+            Now -> Now
+        end,
+    {ok, Text} = file:read_file(File),
     Kind = fun
         (edit) -> Side;
         (removal) -> 'remove-method';
@@ -1007,26 +1062,28 @@ method_text(Selector, N) ->
 on_side(instance) -> "  ";
 on_side(class) -> "  class ".
 
-trial_step(Name, Side, {save, Selector, N}) ->
+trial_step(_Tmp, Name, Side, {save, Selector, N}) ->
     trial_edit(Name, Side, Selector, N, durable);
-trial_step(Name, Side, {try_it, Selector, N}) ->
+trial_step(_Tmp, Name, Side, {try_it, Selector, N}) ->
     trial_edit(Name, Side, Selector, N, ephemeral);
-trial_step(Name, Side, {remove, Selector}) ->
+trial_step(_Tmp, Name, Side, {remove, Selector}) ->
     _ = beamtalk_class_refactor:classRemoveSelector(side_self(Name, Side), Selector),
     ok;
-trial_step(Name, Side, {rename, Old, New}) ->
+trial_step(_Tmp, Name, Side, {rename, Old, New}) ->
     _ = beamtalk_selector_refactor:classRenameSelector(side_self(Name, Side), Old, New),
     ok;
-trial_step(Name, Side, {undo, Selector}) ->
+trial_step(_Tmp, Name, Side, {undo, Selector}) ->
     {ok, _} = beamtalk_workspace_interface_primitives:revert_method(
         Name, atom_to_binary(Selector), Side
     ),
     ok;
-trial_step(Name, Side, {replace, N}) ->
+trial_step(_Tmp, Name, Side, {replace, N}) ->
     redefine(Name, iolist_to_binary([on_side(Side), "f => ", integer_to_binary(N), "\n"]));
-trial_step(_Name, _Side, flush) ->
-    {ok, _} = beamtalk_workspace_flush:flush(),
-    ok.
+trial_step(_Tmp, _Name, _Side, flush) ->
+    {ok, #{conflicts := []}} = beamtalk_workspace_flush:flush_including_destructive(),
+    ok;
+trial_step(Tmp, Name, _Side, move) ->
+    move_class(Tmp, Name).
 
 trial_edit(Name, Side, Selector, N, Intent) ->
     {ok, _} = patch_method(
