@@ -680,6 +680,7 @@ impl SimpleLanguageService {
         crate::queries::definition_provider::check_native_delegate(
             location,
             self.files.iter().map(|(path, data)| (path, &data.module)),
+            self.project_index.hierarchy(),
         )
     }
 
