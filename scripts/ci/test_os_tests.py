@@ -128,11 +128,17 @@ class Selection(unittest.TestCase):
         table = os_tests.ci_table.load(ROOT)
         gated = {p for p in table["gate"]["os_dependent"]["patterns"] if p.startswith("crates/")}
         run = set()
-        for args in os_tests.RUST_TESTS:
-            crate = "crates/" + args[1]
+        for name, args in os_tests.RUST_TESTS:
+            crate = "crates/" + name
             modules = [a.removesuffix("::").replace("::", "/") for a in args if a.endswith("::")]
             run |= {f"{crate}/src/{m}.rs" for m in modules} or {crate + "/*"}
         self.assertEqual(gated, run)
+
+    def test_every_test_file_of_beamtalk_exec_is_run(self):
+        # `--workspace` with named targets runs only the named ones, where `-p` ran them all.
+        args = dict(os_tests.RUST_TESTS)["beamtalk-exec"]
+        named = {name for flag, name in zip(args, args[1:]) if flag == "--test"}
+        self.assertEqual(named, {p.stem for p in (ROOT / "crates/beamtalk-exec/tests").glob("*.rs")})
 
     def test_copies_left_by_a_killed_run_are_not_selected(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -154,6 +160,7 @@ class Main(unittest.TestCase):
         console = io.TextIOWrapper(io.BytesIO(), encoding="cp1252")
         with mock.patch.object(sys, "stdout", console), mock.patch.dict(os.environ), \
                 mock.patch.object(os_tests, "build", lambda: 0), \
+                mock.patch.object(os_tests, "eunit", lambda _: 0), \
                 mock.patch.object(os_tests, "bunit", lambda *_: 0), \
                 mock.patch.object(j, "run", lambda *_, **__: 0):
             self.assertEqual(os_tests.main(["--epmd-port=1"]), 0)
