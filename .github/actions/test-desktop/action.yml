@@ -2,8 +2,8 @@
 # SPDX-License-Identifier: Apache-2.0
 
 # Desktop app (Tauri) crate tests (BT-3061): toolchain, cache, Linux Tauri
-# prerequisites and `just test-desktop`. Shared by ci.yml's `test-desktop`
-# (ubuntu, PRs touching the desktop paths) and ci-platforms.yml's
+# prerequisites and `just test-desktop`. Shared by ci-by-path.yml's `test-desktop`
+# (ubuntu, PRs touching the desktop paths) and platform-checks.yml's
 # `platform-desktop` (all three OSes). The caller checks the repo out first.
 
 name: Test desktop app crate
@@ -28,7 +28,7 @@ runs:
       with:
         node-version-file: .tool-versions
 
-    # BT-6272: a `shared-key`, so ci.yml's `test-desktop` and platform-checks.yml's
+    # BT-6272: a `shared-key`, so ci-by-path.yml's `test-desktop` and platform-checks.yml's
     # `platform-desktop` and `warm-desktop-cache` read and write one entry. The default
     # key carries the job name, and a pull request's cache cannot be read by another
     # pull request, only main's can: with no run on main to save one, every PR job

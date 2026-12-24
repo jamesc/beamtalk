@@ -123,8 +123,8 @@ A `native:` actor's facade module (ADR 0056) has no `init/1`. Its own
 child, `spawnAs:`, a remote `spawnOn:`), all start
 `BackingModule:start_link/1` (`start_link/2` for a class with a finite
 `hibernateAfter`) with exits trapped (`beamtalk_actor_start`, BT-4577,
-BT-6743), through `safe_spawn_linked/2`, `safe_spawn_named/5` or, for
-an unlinked anonymous start, `safe_spawn/2` (BT-6753). There is no Beamtalk
+BT-6743), through `safe_spawn/2` (the facade's `spawn/0,1` and a remote spawn),
+`safe_spawn_linked/2` or `safe_spawn_named/5`. There is no Beamtalk
 `initialize` to await.
 
 unnamed `Module:spawn/0,1` (via `beamtalk_actor:safe_spawn/2`)
@@ -545,8 +545,8 @@ delegates to `safe_spawn_linked/2` instead, staying linked exactly like
 `safe_spawn_named/5` already does for the named-child case.
 
 A `native:` class's facade module has no `init/1`: its backing module is
-started instead, unlinked too (BT-6753). Only a remote spawn hands this
-function a facade; the facade's own `spawn` calls `safe_spawn_linked/2`.
+started instead, with the same rule for the link (BT-6753, BT-7047). The
+facade's own `spawn` and a remote spawn hand this function a facade.
 
 This consolidates the await_initialize logic so generated spawn
 functions stay simple.

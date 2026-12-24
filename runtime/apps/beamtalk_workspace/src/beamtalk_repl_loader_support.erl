@@ -1110,9 +1110,9 @@ protocol_sources_of(#{protocols := Names, module_name := Module}, Source, Path) 
     [File#{name => Name, source => Source} || Name <- Names].
 
 -doc """
-The protocols and type aliases of the project, each as what it is and its text. An alias
-is in no loaded module, so the compiler reads those from the project's files. For
-`renameTo:`, which cannot change them (BT-6990).
+The protocols and type aliases of the workspace, each as what it is and its text. An alias
+is in no loaded module: the compiler reads those of the project from its files, and keeps
+those typed at a prompt. For `renameTo:`, which cannot change them (BT-6990), and its undo.
 """.
 -spec project_declarations() -> {ok, [{binary(), binary()}]} | {error, atom(), binary()}.
 project_declarations() ->
@@ -1121,6 +1121,11 @@ project_declarations() ->
      || #{name := Name, package := undefined, source := Source} <-
             beamtalk_workspace_meta:all_protocol_sources()
     ],
+    Typed = [
+        {<<"a type typed at the prompt">>, Line}
+     || Line <- lists:sort(beamtalk_compiler_server:get_aliases())
+    ],
+    InMemory = Protocols ++ Typed,
     maybe
         {ok, Root} ?= beamtalk_repl_paths:project_root(),
         {ok, Rows} ?= beamtalk_compiler:project_alias_declarations(Root),
@@ -1128,9 +1133,9 @@ project_declarations() ->
             {<<"type ", Name/binary>>, beamtalk_repl_state:alias_declaration(Name, Row)}
          || #{name := Name, expansion := _} = Row <- Rows
         ],
-        {ok, Protocols ++ Aliases}
+        {ok, InMemory ++ Aliases}
     else
-        {error, _NoProject} -> {ok, Protocols};
+        {error, _NoProject} -> {ok, InMemory};
         {error, _, _} = Error -> Error
     end.
 

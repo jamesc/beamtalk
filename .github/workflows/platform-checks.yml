@@ -3,8 +3,8 @@
 
 # The macOS / Windows / desktop platform checks, defined once (BT-6051).
 #
-# Called by ci-platforms.yml (a PR with `ci:all-platforms`, a dispatch, a push to
-# main that changes the dependency set) and by nightly.yml (every night, in
+# Called by by-label.yml (a PR with `ci:all-platforms`), by ci-platforms.yml (a dispatch, a
+# push to main that changes the dependency set) and by nightly.yml (every night, in
 # place of ci-platforms.yml's own schedule). Before BT-6051 the two workflows
 # each ran this job on a schedule, and nightly.yml's macOS and Windows jobs ran
 # the whole Rust suite again on top. The caller decides *when*; the steps live
@@ -203,7 +203,7 @@ jobs:
   # `patchelf`, needed only for that lane's AppImage bundling, not for
   # compiling/testing this crate).
   #
-  # ci.yml's `test-desktop` is the ubuntu-only leg for PRs touching the desktop
+  # ci-by-path.yml's `test-desktop` is the ubuntu-only leg for PRs touching the desktop
   # paths; both run the composite action .github/actions/test-desktop.
   platform-desktop:
     # Not on a push to main: that trigger only warms platform-check's Rust cache.
@@ -227,7 +227,7 @@ jobs:
       - uses: ./.github/actions/test-desktop
 
   # BT-6272: a push to main saves the desktop crate's Rust cache. A pull request's cache
-  # is private to it, so ci.yml's `test-desktop` (which never runs on main) found nothing
+  # is private to it, so ci-by-path.yml's `test-desktop` (which never runs on main) found nothing
   # to restore and built the Tauri dependency tree cold on every PR. The caller sets
   # `desktop: false` on a push, so this is the cache-warming run the other jobs here do
   # for their own caches (BT-5273). Same action, so the same `shared-key` entry.

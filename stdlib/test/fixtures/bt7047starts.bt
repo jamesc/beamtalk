@@ -1,0 +1,28 @@
+// Copyright 2026 James Casey
+// SPDX-License-Identifier: Apache-2.0
+
+/// Test fixture (BT-7047): hands out the actors that were started, in order.
+///
+/// `next` answers as soon as there is one more, with no polling; the send
+/// raises `timeout` if none is started.
+Server subclass: Bt7047Starts
+  state: started = #()
+  state: waiting = nil
+
+  add: actor =>
+    self.waiting isNil
+      ifTrue: [self.started := self.started add: actor]
+      ifFalse: [
+        self.waiting reply: actor
+        self.waiting := nil
+      ]
+    nil
+
+  next =>
+    self.started isEmpty ifTrue: [
+      self.waiting := self deferReply
+      ^nil
+    ]
+    actor := self.started first
+    self.started := self.started rest
+    actor

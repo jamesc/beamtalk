@@ -959,7 +959,8 @@ impl CoreErlangGenerator {
     /// conditional, as the condition the conditional's `case` reads: when
     /// `receiver` is a recorded guard's ([`GuardRewrite::conditions`]), a
     /// non-Boolean value is decided by `beamtalk_guard_return`, so the
-    /// `case` sees `true` or `false` and its own fallback send never runs.
+    /// `case` sees `true` or `false` and has no fallback send of its own
+    /// ([`Self::case_condition_is_boolean`]).
     pub(in crate::core_erlang) fn guard_condition_doc(
         &mut self,
         receiver: &Expression,

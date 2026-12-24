@@ -32,6 +32,7 @@
 //! wired into the build — package-bundled stub discovery is a separate,
 //! later concern.
 
+use super::native_types::SpecTable;
 #[cfg(test)]
 use super::types::DynamicReason;
 use super::types::{InferredType, TypeProvenance};
@@ -119,7 +120,29 @@ pub struct ParamType {
     pub type_: InferredType,
 }
 
+/// The signatures of one module.
+#[derive(Debug, Clone)]
+enum ModuleTypes {
+    /// Registered one by one, or changed by a stub.
+    Signatures(Vec<FunctionSignature>),
+    /// As extracted from the `.beam` file, read when first asked for. `Arc` so
+    /// that every clone of the registry shares what one of them has read.
+    Table(Arc<SpecTable>),
+}
+
+impl ModuleTypes {
+    fn signatures(&self) -> &[FunctionSignature] {
+        match self {
+            Self::Signatures(signatures) => signatures,
+            Self::Table(table) => table.signatures(),
+        }
+    }
+}
+
 /// Registry of type information for native (Erlang) modules.
+///
+/// A registry holds the types of every module of OTP, and a program calls a few of
+/// them, so a module's table is only read when something asks for that module.
 ///
 /// Keyed by module name → list of function type signatures. Provides
 /// lookup by (module, function, arity) for the type checker and LSP.
@@ -133,12 +156,13 @@ pub struct ParamType {
 /// `module → signatures` map on every call would be wasteful.
 #[derive(Debug, Clone, Default)]
 pub struct NativeTypeRegistry {
-    /// Module name → list of function type signatures.
-    modules: Arc<HashMap<String, Vec<FunctionSignature>>>,
+    /// Module name → its function type signatures.
+    modules: Arc<HashMap<String, ModuleTypes>>,
     /// Module name → exported `(name, arity)` pairs that have *no* signature
     /// in `modules` (an export without a `-spec`, BT-4574). Carries no type
     /// information: it exists so [`Self::detect_stub_drift`] can tell "not
-    /// exported" apart from "exported but unspec'd".
+    /// exported" apart from "exported but unspec'd". Those of a
+    /// [`ModuleTypes::Table`] are in the table.
     exports_without_signature: Arc<HashMap<String, HashSet<(String, u8)>>>,
     /// Modules whose extracted `-spec` result types may prove an inline FFI
     /// call needs no coercion (BT-4507). Dialyzer specs are not enforced, so
@@ -159,7 +183,18 @@ impl NativeTypeRegistry {
     ///
     /// Replaces any existing signatures for this module.
     pub fn register_module(&mut self, module_name: &str, functions: Vec<FunctionSignature>) {
-        Arc::make_mut(&mut self.modules).insert(module_name.to_string(), functions);
+        Arc::make_mut(&mut self.modules)
+            .insert(module_name.to_string(), ModuleTypes::Signatures(functions));
+    }
+
+    /// Registers the extracted types of an Erlang module, signatures and exports
+    /// without a `-spec`, without reading them yet.
+    ///
+    /// Replaces whatever was registered for this module.
+    pub(super) fn register_table(&mut self, module_name: &str, table: SpecTable) {
+        Arc::make_mut(&mut self.exports_without_signature).remove(module_name);
+        Arc::make_mut(&mut self.modules)
+            .insert(module_name.to_string(), ModuleTypes::Table(Arc::new(table)));
     }
 
     /// Records `exports` — exported `(name, arity)` pairs with no `-spec` —
@@ -202,11 +237,12 @@ impl NativeTypeRegistry {
     /// signature, or was recorded by [`Self::register_module_exports`].
     #[must_use]
     pub fn exports_function(&self, module: &str, function: &str, arity: u8) -> bool {
+        let exports = match self.modules.get(module) {
+            Some(ModuleTypes::Table(table)) => Some(table.exports_without_signature()),
+            _ => self.exports_without_signature.get(module),
+        };
         self.lookup(module, function, arity).is_some()
-            || self
-                .exports_without_signature
-                .get(module)
-                .is_some_and(|exports| exports.contains(&(function.to_string(), arity)))
+            || exports.is_some_and(|exports| exports.contains(&(function.to_string(), arity)))
     }
 
     /// Merges all modules from `other` into `self`, keeping `self`'s entry on
@@ -251,7 +287,19 @@ impl NativeTypeRegistry {
     /// auto-extracted functions.
     pub fn upsert_functions(&mut self, module_name: &str, functions: Vec<FunctionSignature>) {
         let self_modules = Arc::make_mut(&mut self.modules);
-        let entry = self_modules.entry(module_name.to_string()).or_default();
+        let types = self_modules
+            .entry(module_name.to_string())
+            .or_insert_with(|| ModuleTypes::Signatures(Vec::new()));
+        if let ModuleTypes::Table(table) = types {
+            let exports = table.exports_without_signature().clone();
+            let signatures = table.signatures().to_vec();
+            *types = ModuleTypes::Signatures(signatures);
+            self.register_module_exports(module_name, exports);
+            return self.upsert_functions(module_name, functions);
+        }
+        let ModuleTypes::Signatures(entry) = types else {
+            return;
+        };
         for func in functions {
             if let Some(existing) = entry
                 .iter_mut()
@@ -272,7 +320,11 @@ impl NativeTypeRegistry {
     pub fn apply_overrides(&mut self, overrides: NativeTypeRegistry) {
         let override_modules =
             Arc::try_unwrap(overrides.modules).unwrap_or_else(|shared| (*shared).clone());
-        for (module, functions) in override_modules {
+        for (module, types) in override_modules {
+            let functions = match types {
+                ModuleTypes::Signatures(functions) => functions,
+                ModuleTypes::Table(table) => table.signatures().to_vec(),
+            };
             self.upsert_functions(&module, functions);
         }
     }
@@ -280,15 +332,14 @@ impl NativeTypeRegistry {
     /// Looks up the type signature for a specific function.
     #[must_use]
     pub fn lookup(&self, module: &str, function: &str, arity: u8) -> Option<&FunctionSignature> {
-        self.modules
-            .get(module)
+        self.module_functions(module)
             .and_then(|fns| fns.iter().find(|f| f.name == function && f.arity == arity))
     }
 
     /// Returns all function signatures for a module.
     #[must_use]
     pub fn module_functions(&self, module: &str) -> Option<&[FunctionSignature]> {
-        self.modules.get(module).map(Vec::as_slice)
+        self.modules.get(module).map(ModuleTypes::signatures)
     }
 
     /// Returns `true` if the registry contains type info for the given module.
@@ -304,14 +355,33 @@ impl NativeTypeRegistry {
     }
 
     /// Returns the total number of function signatures across all modules.
+    ///
+    /// Reads the types of every module, which costs far more than a lookup: only
+    /// for what a user has asked to see.
     #[must_use]
     pub fn function_count(&self) -> usize {
-        self.modules.values().map(Vec::len).sum()
+        self.modules
+            .values()
+            .map(|types| types.signatures().len())
+            .sum()
     }
 
     /// Returns an iterator over all module names in the registry.
     pub fn module_names(&self) -> impl Iterator<Item = &str> {
         self.modules.keys().map(String::as_str)
+    }
+
+    /// The extracted modules whose types have been read, sorted.
+    #[cfg(test)]
+    pub(super) fn modules_read(&self) -> Vec<&str> {
+        let mut read: Vec<&str> = self
+            .modules
+            .iter()
+            .filter(|(_, types)| matches!(types, ModuleTypes::Table(table) if table.is_read()))
+            .map(|(module, _)| module.as_str())
+            .collect();
+        read.sort_unstable();
+        read
     }
 
     /// Version drift detection (ADR 0075 Phase 2): compares `stubs`
@@ -404,6 +474,10 @@ impl NativeTypeRegistry {
     /// changes no diagnostic; a stub signature's declaration span stays in, which
     /// can only over-invalidate.
     ///
+    /// An extracted table goes in as the text it is read from, so a build that
+    /// compiles nothing reads none. How the text is read depends on the compiler
+    /// alone, and a build by another compiler starts afresh (ADR 0098).
+    ///
     /// The build hashes this into every file's incremental cache key, so a
     /// changed `-spec` in `native/*.erl` or a dependency re-checks its callers.
     #[must_use]
@@ -413,7 +487,16 @@ impl NativeTypeRegistry {
         let mut modules: Vec<&String> = self.modules.keys().collect();
         modules.sort_unstable();
         for module in modules {
-            let mut sigs: Vec<&FunctionSignature> = self.modules[module].iter().collect();
+            let signatures = match &self.modules[module] {
+                ModuleTypes::Signatures(signatures) => signatures,
+                ModuleTypes::Table(table) => {
+                    let _ = write!(out, "table {module}:");
+                    table.write_without_line_numbers(&mut out);
+                    out.push('\n');
+                    continue;
+                }
+            };
+            let mut sigs: Vec<&FunctionSignature> = signatures.iter().collect();
             sigs.sort_by(|a, b| (&a.name, a.arity).cmp(&(&b.name, b.arity)));
             for sig in sigs {
                 let _ = writeln!(
@@ -455,8 +538,8 @@ impl NativeTypeRegistry {
         let mut keys: Vec<String> = self
             .modules
             .iter()
-            .flat_map(|(module, fns)| {
-                fns.iter().flat_map(move |sig| {
+            .flat_map(|(module, types)| {
+                types.signatures().iter().flat_map(move |sig| {
                     let key = format!("{module}:{}/{}", sig.name, sig.arity);
                     let plain = self
                         .proves_no_result_coercion(module, &sig.name, sig.arity)

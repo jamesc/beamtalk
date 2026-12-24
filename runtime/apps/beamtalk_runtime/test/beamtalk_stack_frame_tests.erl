@@ -107,6 +107,17 @@ dispatch_class_test_() ->
 dispatch_method_test() ->
     ?assertEqual('+', beamtalk_stack_frame:dispatch('method', [], make_test_frame())).
 
+%% BT-7056: an actor's method answers its selector, not the function's name.
+dispatch_method_of_an_actor_test() ->
+    Method = fun(ClassName, Function) ->
+        Frame = (make_test_frame())#{class_name => ClassName, function => Function},
+        beamtalk_stack_frame:dispatch('method', [], Frame)
+    end,
+    ?assertEqual('at:put:', Method('Counter', '__method_at:put:')),
+    ?assertEqual(increment, Method('Counter', '__sealed_increment')),
+    ?assertEqual(dispatch, Method('Counter', dispatch)),
+    ?assertEqual('__method_x', Method(nil, '__method_x')).
+
 dispatch_receiver_class_test() ->
     ?assertEqual('Integer', beamtalk_stack_frame:dispatch('receiverClass', [], make_test_frame())).
 
@@ -913,11 +924,11 @@ format_frame_raw_matches_shared_fixture_test() ->
 %%% ===================================================================
 %%% Actor selector lookup (BT-4817, ADR 0139 amendment decision 1)
 %%%
-%%% An actor's methods are clauses of one `dispatch/4`, so the renderer names
-%%% the method from `__beamtalk_method_lines/0`, the sorted tuple of
-%%% `{StartLine, Selector}` the compiler emits. The fixture module below has
-%%% the exact shape the generator emits (pinned on the Rust side by the actor
-%%% codegen snapshots): methods `tick:` at line 14 and `reset` at 20 in
+%%% An actor's method is a function of its own (BT-7056). In a module compiled
+%%% before that, the methods are clauses of one `dispatch/4`, so the renderer
+%%% names the method from `__beamtalk_method_lines/0`, a sorted tuple of
+%%% `{StartLine, Selector}`. The fixture module below has the exact shape those
+%%% modules have: methods `tick:` at line 14 and `reset` at 20 in
 %%% `counter.bt`, and two methods flattened in from `greetable.bt`.
 %%% ===================================================================
 
@@ -947,6 +958,25 @@ actor_selector_test_() ->
         end,
         fun(_) ->
             [
+                {"a method with its own function", fun() ->
+                    [
+                        ?assertEqual(Shown, render(Frame))
+                     || {Shown, Frame} <- [
+                            {<<"Ticker4817>>tick: (counter.bt:17)">>,
+                                {?ACTOR_MOD, '__method_tick:', 3, loc(17)}},
+                            {<<"Ticker4817>>tick: (counter.bt:17)">>,
+                                {?ACTOR_MOD, '__sealed_tick:', 3, loc(17)}},
+                            {<<"[] in Ticker4817>>tick: (counter.bt:17)">>,
+                                {?ACTOR_MOD, '-__method_tick:/3-fun-0-', 1, loc(17)}},
+                            {<<"Ticker4817>>at:put: (counter.bt:2)">>,
+                                {?ACTOR_MOD, '__method_at:put:', 4, loc(2)}}
+                        ]
+                    ],
+                    ?assertEqual(
+                        <<"Ticker4817>>reset">>,
+                        beamtalk_stack_frame:render_mfa({?ACTOR_MOD, '__method_reset', 2})
+                    )
+                end},
                 {"first method", fun() ->
                     ?assertEqual(
                         <<"Ticker4817>>increment (counter.bt:3)">>,

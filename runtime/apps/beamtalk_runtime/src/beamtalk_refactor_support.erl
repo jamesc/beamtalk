@@ -347,7 +347,11 @@ protocol_refusal(Name, Selector) ->
             ),
             {error,
                 beamtalk_error:with_hint(
-                    Error, <<"Change the protocol in its source file and load the file again.">>
+                    Error,
+                    <<
+                        "Protocols and type aliases are changed in their source file for now: "
+                        "edit the file and load it again."
+                    >>
                 )}
     end.
 

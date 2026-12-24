@@ -234,7 +234,7 @@ reload_method_definition(MethodInfo, Warnings, Expression, State) ->
                 maps:get(selector, MethodInfo),
                 ?ENTRIES:method_source_binary(MethodInfo),
                 MethodInfo#{intent => maps:get(intent, MethodInfo, durable)},
-                Warnings,
+                Warnings ++ maps:get(header_warnings, MethodInfo, []),
                 State
             );
         false ->
@@ -301,7 +301,13 @@ reload_class_method_definition(
                     beamtalk_repl_loader_methods:install_method_with_source(
                         ClassNameBin,
                         maps:get(selector, MethodInfo),
-                        ?ENTRIES:method_source_binary(MethodInfo),
+                        %% With the comments above the header, which the
+                        %% install judges against `ClassSource` (BT-7059).
+                        maps:get(
+                            commented_method_source,
+                            MethodInfo,
+                            ?ENTRIES:method_source_binary(MethodInfo)
+                        ),
                         ClassSource,
                         maps:get(intent, MethodInfo, durable),
                         maps:get(author, MethodInfo, DefaultAuthor),

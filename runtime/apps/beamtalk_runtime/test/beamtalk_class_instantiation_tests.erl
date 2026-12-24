@@ -1072,7 +1072,7 @@ test_declared_fields_memoised() ->
     try
         ?assertEqual(Args, check_new(Child, Args)),
         %% White-box on purpose: removes only the parent's row, leaving the child's memoised shape, to pin that the memo survives until the cache is invalidated.
-        true = ets:delete(beamtalk_class_metadata, Parent),
+        ok = beamtalk_test_class_row:drop_row(Parent),
         ?assertEqual(Args, check_new(Child, Args)),
         beamtalk_class_derived_cache:invalidate(),
         ?assertBtErrorDetails(unknown_field, _, _, #{key := a}, check_new(Child, Args))

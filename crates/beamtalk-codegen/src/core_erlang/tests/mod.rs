@@ -481,6 +481,24 @@ pub(crate) fn codegen(src: &str) -> String {
     codegen_named(src, "test")
 }
 
+/// The function of the actor instance method `selector` in `code`, from its
+/// name to the next function (BT-7056: `__method_<selector>`, or
+/// `__sealed_<selector>` in a sealed class).
+#[track_caller]
+pub(crate) fn actor_method_fn<'a>(code: &'a str, selector: &str) -> &'a str {
+    let start = ["__method_", "__sealed_"]
+        .iter()
+        .find_map(|prefix| {
+            let name = format!("\n'{prefix}{selector}'/");
+            code.match_indices(&name)
+                .map(|(at, _)| at + 1)
+                .find(|&at| code[at..].lines().next().is_some_and(|l| l.contains(" = ")))
+        })
+        .unwrap_or_else(|| panic!("no function for {selector}:\n{code}"));
+    let rest = &code[start..];
+    &rest[..rest.find("\n\n'").unwrap_or(rest.len())]
+}
+
 /// BT-4244: asserts that every runtime send of `selector` in `code` (outside the
 /// `methodXref` metadata line) is an inline boolean conditional's non-Boolean
 /// fallback: the body of its `CondNoMatch` wildcard clause, sent to the

@@ -53,6 +53,12 @@ and runtime class-method funs sit in their own tables and are ordered around the
 insert (written first, stale entries dropped after). The finer `put_*` writers
 below remain for the changes that touch one fact (a hot-patched method, a doc).
 
+## Whether a class exists
+
+A class exists when it has a row. `is_published/1` first reads the flag that mirrors this
+(`beamtalk_class_exists_flag`, which has the rules): set after the row is written, cleared
+before it is dropped.
+
 ## Reverse subclass index
 
 `match_subclasses/1` is answered from a second table,
@@ -100,6 +106,7 @@ a table deleted between an existence check and the op (teardown/shutdown).
     delete/1,
     unfinished/0,
     is_published/1,
+    sync_exists_flags/0,
     classes_backing_module/1,
     lookup_module/1,
     lookup_methods/1,
@@ -388,8 +395,11 @@ new() ->
     %% no rows, so anything cached against the old one is stale.
     ok = beamtalk_class_derived_cache:new(),
     case ets:info(?TABLE, owner) of
-        undefined -> invalidate_derived(table);
-        _ -> ok
+        undefined ->
+            ok = sync_exists_flags(),
+            invalidate_derived(table);
+        _ ->
+            ok
     end,
     ensure_table(?TABLE, [
         set,
@@ -509,7 +519,8 @@ publish(Name, Mode, Facts) ->
 %%  4. the flag is cleared only after the gate is closed (a stale true is safe);
 %%  5. what the new row no longer lists is dropped (records and funs);
 %%  6. the derived-fact cache is flushed before the static call keys are erased (a
-%%     key install re-reads the memoised verdicts), both after the row landed.
+%%     key install re-reads the memoised verdicts), both after the row landed;
+%%  7. the flag that says the class exists is set last, when the class is complete.
 -spec publish_with(
     class_name(),
     #{method_records := map(), runtime_funs := map(), atom() => term()},
@@ -547,7 +558,8 @@ publish_with(
     drop_stale_method_records(Name, instance, InstanceRecords),
     drop_stale_method_records(Name, class, ClassRecords),
     drop_class_method_funs_except(Name, maps:keys(Funs)),
-    invalidate_derived({class, Name}).
+    invalidate_derived({class, Name}),
+    beamtalk_class_exists_flag:set(Name).
 
 -doc """
 Republish a class's reflection state onto its **existing** row with one
@@ -754,15 +766,35 @@ insert_row(Row) ->
     end.
 
 -doc """
-Whether the class `Name` exists for a reader: it has a row.
+Whether the class `Name` exists for a reader: it has a row. Its flag answers when it is set, the
+row itself otherwise.
 """.
 -spec is_published(class_name()) -> boolean().
 is_published(Name) ->
+    beamtalk_class_exists_flag:is_set(Name) orelse has_row(Name).
+
+-spec has_row(class_name()) -> boolean().
+has_row(Name) ->
     try
         ets:member(?TABLE, Name)
     catch
         error:badarg -> false
     end.
+
+-doc """
+Make the flags `is_published/1` reads agree with the rows. Called where they can differ: when the
+table is created (an earlier one took its rows with it) and when `beamtalk_class_registrar` starts
+(the one before it may have been killed between a row and its flag).
+""".
+-spec sync_exists_flags() -> ok.
+sync_exists_flags() ->
+    Names =
+        try
+            ets:select(?TABLE, [{'$1', [], [{element, #class_metadata.name, '$1'}]}])
+        catch
+            error:badarg -> []
+        end,
+    beamtalk_class_exists_flag:sync(Names).
 
 -doc """
 Remove `Name`'s metadata row and what hangs off it: class-method funs, method records, the
@@ -775,6 +807,8 @@ again (`unfinished/0`).
 -spec delete(class_name()) -> boolean().
 delete(Name) ->
     OldSuperclass = field(Name, #class_metadata.superclass),
+    %% Before the row goes: a set flag implies a row.
+    ok = beamtalk_class_exists_flag:clear(Name),
     Existed =
         try
             ets:take(?TABLE, Name) =/= []

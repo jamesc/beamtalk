@@ -145,7 +145,7 @@ module_to_class_lookup_test_() ->
         fun() ->
             beamtalk_class_metadata:new(),
             Saved = beamtalk_test_class_row:snapshot_tables(),
-            ets:delete_all_objects(beamtalk_class_metadata),
+            beamtalk_test_class_row:drop_rows(),
             Saved
         end,
         fun(Saved) ->
@@ -170,7 +170,7 @@ module_to_class_lookup_test_() ->
                 %% flush the cache: the memoised map is still served. Skip the
                 %% check if another process (a class from an earlier test
                 %% terminating late) flushed the cache in between.
-                ets:delete_all_objects(beamtalk_class_metadata),
+                beamtalk_test_class_row:drop_rows(),
                 Map2 = beamtalk_class_registry:module_to_class_map(),
                 %% Checked after the fetch: an unchanged generation means the
                 %% fetch hit the entry stored at `Gen`.
@@ -211,7 +211,7 @@ inherits_from_test_() ->
         fun() ->
             beamtalk_class_metadata:new(),
             Saved = beamtalk_test_class_row:snapshot_tables(),
-            ets:delete_all_objects(beamtalk_class_metadata),
+            beamtalk_test_class_row:drop_rows(),
             beamtalk_test_class_row:insert('Object', undefined, undefined, none, undefined),
             beamtalk_test_class_row:insert('Actor', undefined, undefined, 'Object', undefined),
             beamtalk_test_class_row:insert('Counter', undefined, undefined, 'Actor', undefined),
@@ -256,7 +256,7 @@ direct_subclasses_test_() ->
             %% still indexed, so 'Object'/'Actor' would resolve to their genuine
             %% subclasses instead of this fixture's synthetic ones — must be
             %% cleared/restored in lockstep with the main table.
-            ets:delete_all_objects(beamtalk_class_metadata),
+            beamtalk_test_class_row:drop_rows(),
             ets:delete_all_objects(beamtalk_class_subclass_index),
             beamtalk_test_class_row:insert('Object', undefined, undefined, none, undefined),
             beamtalk_test_class_row:insert('Actor', undefined, undefined, 'Object', undefined),
@@ -294,7 +294,7 @@ all_subclasses_test_() ->
             Saved = beamtalk_test_class_row:snapshot_tables(),
             %% See direct_subclasses_test_/0's setup for why the
             %% subclass index must be cleared/restored alongside the main table.
-            ets:delete_all_objects(beamtalk_class_metadata),
+            beamtalk_test_class_row:drop_rows(),
             ets:delete_all_objects(beamtalk_class_subclass_index),
             beamtalk_test_class_row:insert('Object', undefined, undefined, none, undefined),
             beamtalk_test_class_row:insert('Actor', undefined, undefined, 'Object', undefined),
@@ -531,7 +531,7 @@ get_method_return_type_test_() ->
             %% row, so the hierarchy edges below are merged into it (`insert/5`
             %% would overwrite the whole row, wiping the published reflection).
             Saved = beamtalk_test_class_row:snapshot_tables(),
-            ets:delete_all_objects(beamtalk_class_metadata),
+            beamtalk_test_class_row:drop_rows(),
             %% Create a simple hierarchy: Child -> Parent -> Object
             ObjClass = beamtalk_test_class:start('TestObject1002', #{
                 superclass => none,
@@ -1452,7 +1452,7 @@ bt4808_delete_without_a_row_drops_the_dependents_test() ->
     Name = bt4808_builder_class(Name, 'Object'),
     ?assertNot(lists:member(Name, beamtalk_class_metadata:unfinished())),
     %% White-box on purpose: removes the class row directly to reach the "row already gone" teardown path.
-    true = ets:delete(beamtalk_class_metadata, Name),
+    ok = beamtalk_test_class_row:drop_row(Name),
     ?assert(lists:member(Name, beamtalk_class_metadata:unfinished())),
     ?assertNot(beamtalk_class_metadata:delete(Name)),
     ?assertNot(lists:member(Name, beamtalk_class_metadata:unfinished())),

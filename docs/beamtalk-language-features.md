@@ -251,7 +251,7 @@ Actor subclass: Counter
 
 ### A Spawned Actor Has No Supervisor
 
-`spawn`, `spawnWith:`, `spawnAs:` and `spawnWith:as:` start an actor that has no supervisor and isn't linked to its creator. If it crashes, the crash is logged and the actor stays gone: nothing restarts it, and the process that created it carries on. A later synchronous send to it raises an `actor_dead` error.
+`spawn`, `spawnWith:`, `spawnAs:` and `spawnWith:as:` start an actor that has no supervisor and isn't linked to its creator. That holds for a `native:` actor too. If it crashes, the crash is logged and the actor stays gone: nothing restarts it, and the process that created it carries on. A later synchronous send to it raises an `actor_dead` error.
 
 - **To have it restarted**, make it a child of a supervisor: list it in a `Supervisor subclass:`'s `childSpecs` and start the tree with `supervise`, or start it under a `DynamicSupervisor` (see [Supervision Trees](#supervision-trees-adr-0059)).
 - **To be told when it stops**, use `monitor` on the actor, or `spawnMonitored` / `spawnMonitoredWith:` to create the monitor together with the process. The `spawnMonitored` forms are described under [Actor Lifecycle Hooks](#actor-lifecycle-hooks).
@@ -6819,8 +6819,8 @@ Workspace changes flushKinds: #(#agent, #'new-class')  // both filters AND toget
 => "Counter>>increment"
 // ... another editor (or `git pull`) modifies examples/getting-started/src/counter.bt on disk ...
 > Workspace flush
-=> _   // FlushResult with #conflicts: [#{#file => "examples/getting-started/src/counter.bt",
-       //                                  #reason => "external_edit", ...}]
+=> _   // FlushResult with conflicts: #(#{#file => "examples/getting-started/src/counter.bt",
+       //                                  #reason => "external_edit", ...})
        // The patch stays pending; memory is still ahead of disk.
 ```
 
@@ -7904,7 +7904,13 @@ Counter removeFromSystem   // => nil  // Counter class removed; refuses if Count
 Integer removeFromSystem   // => Error: cannot remove stdlib class
 ```
 
-A successful removal also logs a durable `kind: #'remove-class'` ChangeEntry
+A protocol is different: it is edited in its source file for now. `removeFromSystem`
+takes a protocol of your own out of the running system, and says which file still declares
+it. Nothing is recorded, so a flush doesn't touch the file, and edits of the protocol that
+weren't saved are dropped. `Workspace sync` loads the protocol again, and says so, for as
+long as the file declares it.
+
+A successful removal of a class also logs a durable `kind: #'remove-class'` ChangeEntry
 (ADR 0113 Phase 1) — the same audit-trail-is-unconditional rule every other
 in-memory mutation follows. Flushing that entry deletes the class's `.bt`
 file, which is why it needs its own confirmation gesture — see
@@ -7965,8 +7971,15 @@ Counter class renameSelector: #ofSize: to: #withCapacity:
 ```
 
 Classes and protocols of the standard library can't be removed, renamed or moved.
-`renameTo:` and `moveClass:to:` take only a class: for a protocol of your own, change its
-source file and load it again.
+`renameTo:` and `moveClass:to:` take only a class. Protocols and `type` aliases of your own
+are renamed and moved in their source file for now: change it and load it again.
+
+A live rename changes classes only. When a protocol or a `type` alias uses the class,
+`renameTo:` is refused, and so is undoing a rename when one uses the new name; the error
+names them. That includes an alias typed at the prompt: type it again without the class first.
+Undoing a rename changes only what the rename changed. When other code has begun to use the
+new name since, the undo is refused and names that code: rename the class back instead,
+which changes it too, or take the class out of it first.
 
 A collision with an existing name is refused, loudly, the same way
 `removeFromSystem` refuses a name it can't act on:
@@ -8012,8 +8025,7 @@ concretely named.
 
 A protocol or a `type` alias that uses the class refuses the rename, and the error names
 it: a live rename changes classes only. Rename the class in the files then, for example
-with the editor's Rename Symbol, and run `Workspace sync`. An alias typed at the prompt
-is not checked.
+with the editor's Rename Symbol, and run `Workspace sync`.
 
 The reference positions come from the compiler's syntax tree, not from a text
 match, so the class's name inside a string literal, a `//` or `///` comment, or

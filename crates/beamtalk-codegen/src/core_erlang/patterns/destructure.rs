@@ -306,14 +306,13 @@ impl CoreErlangGenerator {
                         Pattern::Variable(id) | Pattern::Type { binding: id, .. } => {
                             let core_var = Self::to_core_erlang_var(&id.name);
                             self.bind_var(&id.name, &core_var);
+                            // BT-7064: nothing may read the name.
+                            let element = form::slot(idx + 1, leaf::var(rhs_var.to_string()));
                             docs.push(docvec![
                                 indent,
                                 leaf::var(core_var.clone()),
-                                " = call 'erlang':'element'(",
-                                one_based,
-                                ", ",
-                                leaf::var(rhs_var.to_string()),
-                                ")",
+                                " = ",
+                                element,
                                 terminator,
                             ]);
                             bound_pairs.push((id.name.to_string(), core_var));

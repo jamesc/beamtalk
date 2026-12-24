@@ -25,17 +25,11 @@ fn test_match_arm_self_mutating_value_block_threads_actor_state() {
         "Self-mutating match: arm must thread state via maps:put. Got:\n{code}"
     );
     // The bug produced a raw {Value, NewState} tuple as the whole match:'s
-    // result instead of unwrapping it — the generated `handle_call` clause
+    // result instead of unwrapping it — the generated function
     // for `bumpMatch` must return `{'reply', <ResultVar>, <StateVar>}` (two
     // bare variables), not a doubly-nested tuple wrapping the match's own
     // {Value, NewState} tuple as the reply value.
-    let bump_match_clause = code
-        .split("<'bumpMatch'>")
-        .nth(1)
-        .expect("handle_call must have a bumpMatch clause")
-        .split("<OtherSelector>")
-        .next()
-        .expect("bumpMatch clause must be followed by the OtherSelector fallback");
+    let bump_match_clause = crate::core_erlang::tests::actor_method_fn(&code, "bumpMatch");
     assert!(
         bump_match_clause.contains("{'reply', ") && !bump_match_clause.contains("{'reply', {"),
         "bumpMatch's state-threading tuple must be unwrapped into plain \

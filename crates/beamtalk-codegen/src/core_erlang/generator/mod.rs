@@ -450,7 +450,7 @@ pub struct CoreErlangGenerator {
     /// Class/actor-specific codegen state. `Some` when compiling a class.
     pub(in crate::core_erlang) class_context: Option<ClassContext>,
     /// BT-6037: `true` while a legacy top-level `name := [block]` clause body
-    /// lowers (`generate_legacy_method_clause`). Such a clause lowers in cell
+    /// lowers (`generate_block_method`). Such a clause lowers in cell
     /// mode like an actor instance method (BT-6023), so it is in
     /// `synced_calls_scope` whether or not a `class_context` exists.
     pub(in crate::core_erlang) in_legacy_clause: bool,

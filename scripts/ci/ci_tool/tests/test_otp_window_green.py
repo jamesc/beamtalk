@@ -100,7 +100,7 @@ class WorkflowsMatch(unittest.TestCase):
 
     def test_ci_jobs_are_named_for_their_matrix_leg(self):
         jobs = self.jobs("ci.yml")
-        for s in g.SUITES:
+        for s in ("beam", "runtime"):  # Dialyzer is a step of test-beam
             j = jobs[f"test-{s}"]
             self.assertNotIn("name", j, "a custom name would break the `test-<suite> (<otp>)` default")
             self.assertIn("otp", j["strategy"]["matrix"])

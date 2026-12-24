@@ -121,7 +121,8 @@ impl CoreErlangGenerator {
         let key_doc = super::map_pattern_key_doc(key);
         let rhs = || leaf::var(rhs_var.to_string());
         if matches!(key, MapPatternKey::StringLit(_)) {
-            return form::call("erlang", "map_get", [key_doc, rhs()]);
+            // BT-7064: nothing may read the name.
+            return leaf::compiler_generated(form::call("erlang", "map_get", [key_doc, rhs()]));
         }
         let held = self.fresh_temp_var("Held");
         form::case_of(

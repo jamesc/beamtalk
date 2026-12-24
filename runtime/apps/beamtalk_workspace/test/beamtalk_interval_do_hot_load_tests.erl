@@ -12,7 +12,8 @@ Each case compiles a changed copy of the real stdlib source and loads it over
 the stdlib module, runs call sites compiled before that, and puts the original
 module back.
 
-BT-6656: the same for the walks of a Set and a Bag that stand in for their `do:`.
+BT-6656: the same for the walks of a Set and a Bag that stand in for their `do:`,
+and BT-7064 for that of a Queue.
 """.
 
 -include_lib("eunit/include/eunit.hrl").
@@ -46,6 +47,23 @@ BT-6656: the same for the walks of a Set and a Bag that stand in for their `do:`
     "    seen := #()\n"
     "    (Bag withAll: #(1, 1, n)) do: [:i | seen := seen add: i]\n"
     "    seen\n"
+    "\n"
+    "  queue: n =>\n"
+    "    seen := #()\n"
+    "    (Queue withAll: #(1, 2, n)) do: [:i | seen := seen add: i]\n"
+    "    seen\n"
+    "\n"
+    "  setInject: n =>\n"
+    "    (Set withAll: #(1, 2, n)) inject: #() into: [:seen :i | seen add: i]\n"
+    "\n"
+    "  bagInject: n =>\n"
+    "    (Bag withAll: #(1, 1, n)) inject: #() into: [:seen :i | seen add: i]\n"
+    "\n"
+    "  intervalInject: n =>\n"
+    "    (1 to: n) inject: #() into: [:seen :i | seen add: i]\n"
+    "\n"
+    "  queueInject: n =>\n"
+    "    (Queue withAll: #(1, 2, n)) inject: #() into: [:seen :i | seen add: i]\n"
 >>).
 
 setup() ->
@@ -59,6 +77,7 @@ setup() ->
     ok = beamtalk_test_boot:wait_for_class('Bt6689Site', 50),
     ok = beamtalk_test_boot:wait_for_class('Set', 50),
     ok = beamtalk_test_boot:wait_for_class('Bag', 50),
+    ok = beamtalk_test_boot:wait_for_class('Queue', 50),
     clear_flag().
 
 %% Nothing lowers the flag at run time, so a case that raised it would leave the
@@ -69,7 +88,7 @@ teardown(_) ->
 clear_flag() ->
     lists:foreach(
         fun(Family) -> persistent_term:erase(beamtalk_inlined_method:flag_key(Family)) end,
-        [interval_do, interval_walk, set_walk, bag_walk]
+        [interval_do, interval_walk, set_walk, bag_walk, queue_walk]
     ).
 
 hot_load_test_() ->
@@ -79,6 +98,8 @@ hot_load_test_() ->
         {"Integer>>to:by: replaced", fun integer_to_by_replaced/0},
         {"Set>>do: replaced", fun set_do_replaced/0},
         {"Bag>>do: replaced", fun bag_do_replaced/0},
+        {"Queue>>do: replaced", fun queue_do_replaced/0},
+        {"Queue>>asList replaced", fun queue_as_list_replaced/0},
         {"Interval reloaded unchanged", fun interval_reloaded_unchanged/0}
     ]}.
 
@@ -89,7 +110,10 @@ interval_do_replaced() ->
         <<"self.from runToBy: self.to step: self.step do: block">>,
         <<"self.to runToBy: self.from step: self.step negated do: block">>,
         fun() ->
-            [?assertEqual({S, [3, 2, 1]}, {S, site(S)}) || S <- ['inPlace:', 'byStep:', 'held:']]
+            [
+                ?assertEqual({S, [3, 2, 1]}, {S, site(S)})
+             || S <- ['inPlace:', 'byStep:', 'held:', 'intervalInject:']
+            ]
         end
     ),
     [?assertEqual({S, [1, 2, 3]}, {S, site(S)}) || S <- ['inPlace:', 'byStep:', 'held:']].
@@ -120,7 +144,9 @@ set_do_replaced() ->
         "set",
         <<"do: block :: Block(E, Object) -> Nil => @primitive">>,
         <<"do: block :: Block(E, Object) -> Nil => self asList reversed do: block">>,
-        fun() -> ?assertEqual([3, 2, 1], site('set:')) end
+        fun() ->
+            [?assertEqual({S, [3, 2, 1]}, {S, site(S)}) || S <- ['set:', 'setInject:']]
+        end
     ).
 
 bag_do_replaced() ->
@@ -129,8 +155,23 @@ bag_do_replaced() ->
         "bag",
         <<"count timesRepeat: [block value: elem]">>,
         <<"block value: elem">>,
-        fun() -> ?assertEqual([1, 3], site('bag:')) end
+        fun() -> [?assertEqual({S, [1, 3]}, {S, site(S)}) || S <- ['bag:', 'bagInject:']] end
     ).
+
+%% BT-7064
+queue_do_replaced() ->
+    queue_replaced(<<"self asList do: block">>, <<"self asList reversed do: block">>, [3, 2, 1]).
+
+%% `Queue>>do:` goes through `asList`, so replacing that changes it too.
+queue_as_list_replaced() ->
+    queue_replaced(<<"asList -> List(E) => self delegate">>, <<"asList -> List(E) => #(9)">>, [9]).
+
+queue_replaced(From, To, Expected) ->
+    Sites = ['queue:', 'queueInject:'],
+    [?assertEqual({S, [1, 2, 3]}, {S, site(S)}) || S <- Sites],
+    with_stdlib_change("queue", From, To, fun() ->
+        [?assertEqual({S, Expected}, {S, site(S)}) || S <- Sites]
+    end).
 
 %% Loading the same source again keeps the counted loop.
 interval_reloaded_unchanged() ->

@@ -340,13 +340,15 @@ beam_file_to_module_name(BeamFile) ->
 Extract spec entries from abstract forms.
 
 Collects `{attribute, _, spec, ...}' forms and the export list from the
-given forms. Only specs for exported functions are returned.
+given forms. Only specs for exported functions are returned, sorted by name and
+arity: the build's cache key is made from this list, and must not change when a
+function moves inside its file.
 """.
 -spec extract_specs_from_forms([erl_parse:abstract_form()]) -> [map()].
 extract_specs_from_forms(Forms) ->
     Exports = extract_exports(Forms),
     LineMap = extract_function_lines(Forms),
-    lists:filtermap(
+    Specs = lists:filtermap(
         fun
             ({attribute, _, spec, {{Name, Arity}, Clauses}}) ->
                 case sets:is_element({Name, Arity}, Exports) of
@@ -369,7 +371,10 @@ extract_specs_from_forms(Forms) ->
                 false
         end,
         Forms
-    ).
+    ),
+    lists:sort(fun(A, B) -> spec_key(A) =< spec_key(B) end, Specs).
+
+spec_key(#{name := Name, arity := Arity}) -> {Name, Arity}.
 
 %% Build a map of {Name, Arity} -> Line from function definition forms.
 %%

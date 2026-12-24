@@ -33,9 +33,9 @@ class GhError(Exception):
     """GitHub could not be asked."""
 
 
-def gh_api(run: GhRunner, path: str, jq: str) -> str | None:
-    """What `gh api path --jq jq` prints; None for a 404."""
-    result = run(["gh", "api", path, "--jq", jq], capture_output=True, text=True)
+def gh_api(run: GhRunner, path: str, jq: str, *options: str) -> str | None:
+    """What `gh api path --jq jq` prints; None for a 404. `options` are more arguments for gh, for a write."""
+    result = run(["gh", "api", path, "--jq", jq, *options], capture_output=True, text=True)
     if result.returncode == 0:
         return str(result.stdout).strip()
     status = gh_http_status(result.stderr)
@@ -86,6 +86,31 @@ def load_workflow(path: Path | str) -> dict[Any, Any]:
 def load_jobs(path: Path | str) -> dict[str, Any]:
     """The `jobs:` mapping of a workflow."""
     jobs: dict[str, Any] = load_workflow(Path(path))["jobs"]
+    return jobs
+
+
+LOCAL_WORKFLOW = "./.github/workflows/"
+
+
+def called_jobs(path: Path | str, job: Mapping[str, Any]) -> dict[str, Any] | None:
+    """The jobs of the workflow in this repository that `job` (of the workflow at `path`) calls; None if it calls none."""
+    uses = str(job.get("uses", ""))
+    return load_jobs(Path(path).parent / uses.removeprefix(LOCAL_WORKFLOW)) if uses.startswith(LOCAL_WORKFLOW) else None
+
+
+def load_ci_jobs(path: Path | str) -> dict[str, Any]:
+    """`load_jobs`, with a job that calls a workflow here replaced by the jobs of that workflow, as if they
+    stood in the caller: their `if:` has the inputs' values in it and their `needs` are the caller's."""
+    jobs: dict[str, Any] = {}
+    for name, job in load_jobs(path).items():
+        inner = called_jobs(path, job)
+        if inner is None:
+            jobs[name] = job
+            continue
+        given = {k: str(v).strip().removeprefix("${{").removesuffix("}}").strip() for k, v in job.get("with", {}).items()}
+        for inner_name, body in inner.items():
+            condition = re.sub(r"\binputs\.(\w+)", lambda m: f"({given[m[1]]})", str(body.get("if", "")))
+            jobs[inner_name] = {**body, "if": condition, "needs": job.get("needs", [])}
     return jobs
 
 

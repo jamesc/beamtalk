@@ -401,7 +401,7 @@ validate(_ClassName, SuperclassName, _) when
         beamtalk_error:with_hint(
             Error1,
             beamtalk_error:format_text(
-                "superclassRef must be an atom, pid, or class object, got: ~tp",
+                "superclassRef must be an atom or class object, got: ~tp",
                 [SuperclassName]
             )
         )};

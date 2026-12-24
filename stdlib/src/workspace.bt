@@ -197,8 +197,9 @@ sealed typed Object subclass: Workspace native: beamtalk_workspace_facade
   /// nothing is not a legitimate in-memory action. Raises a structured error
   /// for a stdlib or dependency class (the same refusal `renameTo:` applies),
   /// a target path outside the project source tree, or a target equal to the
-  /// class's own current path (a same-path move has nothing to move). Returns
-  /// `aClass` unchanged on success.
+  /// class's own current path (a same-path move has nothing to move), and for a
+  /// protocol: for now, protocols and type aliases are moved by moving their source
+  /// file. Returns `aClass` unchanged on success.
   ///
   /// ## Examples
   /// <!-- btskip: needs a project on disk -->

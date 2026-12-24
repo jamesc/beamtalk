@@ -28,7 +28,7 @@ impl CoreErlangGenerator {
     /// this generates a lightweight facade that:
     /// - `spawn/1` starts `BackingModule:start_link(Config)` (or `start_link(Config, Options)`
     ///   for a class with a finite `hibernateAfter`) through
-    ///   `beamtalk_actor:safe_spawn_linked/2` and wraps as `#beamtalk_object{}`
+    ///   `beamtalk_actor:safe_spawn/2` and wraps as `#beamtalk_object{}`
     /// - `spawn/0` calls `spawn/1` with an empty map
     /// - `has_method/1` returns true for all declared selectors
     /// - `__beamtalk_meta/0` includes `native => true` and `backing_module => atom()`
@@ -264,14 +264,15 @@ impl CoreErlangGenerator {
     }
 
     /// Generates `spawn/1` for native facade — starts the backing module
-    /// through `beamtalk_actor:safe_spawn_linked/2`.
+    /// through `beamtalk_actor:safe_spawn/2`, as a compiled actor starts.
     ///
-    /// That is the start a supervised `native:` child uses: exits are trapped
-    /// around `BackingModule:start_link/1` (`start_link/2` for a class with a
+    /// The actor is not linked to the caller, except in a supervised child's
+    /// `withClassMethod:` factory, where the caller is the supervisor (BT-7047).
+    /// Exits are trapped around `BackingModule:start_link/1` (`start_link/2` for a class with a
     /// finite `hibernateAfter`), so a failing backing `init/1` is
     /// answered as `{error, Reason}` instead of its exit signal killing a
     /// caller that does not trap exits (BT-6743). The runtime also announces
-    /// the start (BT-4970). The success link is the backing `start_link`'s own.
+    /// the start (BT-4970).
     ///
     /// ```erlang
     /// 'spawn'/1 = fun (Config) ->
@@ -279,7 +280,7 @@ impl CoreErlangGenerator {
     ///       <'false'> when 'true' ->
     ///         %% type_error for non-map arguments
     ///       <'true'> when 'true' ->
-    ///         case call 'beamtalk_actor':'safe_spawn_linked'('module_name', Config) of
+    ///         case call 'beamtalk_actor':'safe_spawn'('module_name', Config) of
     ///           <{'ok', Pid}> when 'true' ->
     ///             {'beamtalk_object', 'ClassName', 'module_name', Pid}
     ///           <{'error', Reason}> when 'true' ->
@@ -367,7 +368,7 @@ impl CoreErlangGenerator {
                                         "case ",
                                         form::call(
                                             "beamtalk_actor",
-                                            "safe_spawn_linked",
+                                            "safe_spawn",
                                             [leaf::atom(module_name.clone()), leaf::var("Config")],
                                         ),
                                         " of",

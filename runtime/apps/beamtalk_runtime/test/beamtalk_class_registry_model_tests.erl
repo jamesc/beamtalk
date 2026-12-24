@@ -63,11 +63,25 @@ outside an owner. `read_made/1` must find the table with its key for as long as 
 by exists, under whatever name, **also after `kill_owner/1`**: the owner has given it the ETS heir.
 Once the class is removed the table is gone.
 
+A removal refuses new constructors from its first step (`beamtalk_class_removal:mark/1`), and the
+class's row goes some steps later. So a constructor that overlaps it finds no class while the readers
+still answer for the class. `construct/1` and `construct_held/1` answer `being_removed` then, which
+only the parallel property accepts (`constructor_during_a_removal_finds_no_class_test_/0`).
+
 ## What is not checked
 
 A registrar killed after the row of a define or a removal leaves the compiler server,
 the xref index and the `ClassAdded` / `ClassRemoved` announcement untold until the write is made
 again (the module doc of `beamtalk_class_registrar`).
+
+No point kills the registrar between the row and the last step of the same publish
+(`beamtalk_class_metadata:publish/3`): a redefinition cut short there leaves the records of methods
+the class no longer has, and `method_at/2` finds one (BT-7070).
+
+A kill at the writes of the flag that says a class exists (BT-7069) is in
+`beamtalk_class_registrar_tests`. A mock of `beamtalk_class_exists_flag` here slows each write of the
+registrar, and with it the moment a rename holds a class under both names, until the parallel
+property sees it in most runs.
 
 ## A held class object is sent to (ADR 0167 §2, BT-6712)
 
@@ -1377,6 +1391,18 @@ rename_with_a_killed_registrar_is_whole_or_nothing_test_() ->
         ]
     ].
 
+%% A removal refuses constructors before it drops the row. Shrunk from the parallel soak, seed
+%% `11,22,33`, case 2142.
+constructor_during_a_removal_finds_no_class_test_() ->
+    a_case(fun() ->
+        ok = define('BT0162RegA', [gamma]),
+        ok = beamtalk_class_removal:mark('BT0162RegA'),
+        ?assertEqual(being_removed, construct('BT0162RegA')),
+        ?assert(lookup('BT0162RegA')),
+        ok = beamtalk_class_removal:unmark('BT0162RegA'),
+        ?assert(is_made(construct('BT0162RegA')))
+    end).
+
 %% A define ends the rename away from its name for good, also when the new class is removed at
 %% once: a class object held under the name does not go back to the renamed class.
 held_object_does_not_follow_a_rename_past_a_define_test_() ->
@@ -1588,10 +1614,11 @@ nothing_left() ->
             owners => [N || N <- ?NAMES, beamtalk_constructor_owner:owners(N) =/= []],
             tables => [T || T <- ets:all(), ets:info(T, name) =:= ?MADE],
             renames => beamtalk_class_registry:unfinished_renames(),
-            classes => [N || N <- ?NAMES, beamtalk_class_registry:class_exists(N)]
+            classes => [N || N <- ?NAMES, beamtalk_class_registry:class_exists(N)],
+            flags => [N || N <- ?NAMES, beamtalk_class_exists_flag:is_set(N)]
         }
     end,
-    None = #{owners => [], tables => [], renames => [], classes => []},
+    None = #{owners => [], tables => [], renames => [], classes => [], flags => []},
     try
         %% A removal tells an owner that a constructor started meanwhile to stop, and does not
         %% wait for it.
@@ -1943,8 +1970,11 @@ postcondition(_S, {call, _, F, _}, moved_on) when
     ?M:concurrent();
 postcondition(#{classes := C}, {call, _, construct, [N]}, R) ->
     case C of
-        #{N := _} -> is_made(R) orelse (R =:= owner_killed andalso ?M:concurrent());
-        _ -> R =:= class_not_found
+        #{N := _} ->
+            is_made(R) orelse
+                ((R =:= owner_killed orelse R =:= being_removed) andalso ?M:concurrent());
+        _ ->
+            R =:= class_not_found orelse (R =:= being_removed andalso ?M:concurrent())
     end;
 %% A `resolve` that raced a removal in a parallel run holds no class object.
 postcondition(_S, {call, _, F, [H | _]}, unresolved) when F =:= send_held; F =:= construct_held ->
@@ -2426,10 +2456,17 @@ define_interrupted(Name, Sels, Point) ->
     end).
 
 %% The registrar can be killed by another command first, so the write is made until it has been
-%% killed at `Point`.
+%% killed at `Point`. One interrupted write of its kind at a time: two that arm the same kill share
+%% it, and the second is not interrupted (found by the parallel soak, seed `11,22,33`, case 9670).
 interrupted(Write, Point, Make) ->
-    ok = arm_registrar_kill(Write, Point),
-    interrupted(Write, Point, Make, 100).
+    Lock = {interrupting, Write},
+    beamtalk_test_wait:until(fun() -> ets:insert_new(?EFFECTS, {Lock, self()}) end),
+    try
+        ok = arm_registrar_kill(Write, Point),
+        interrupted(Write, Point, Make, 100)
+    after
+        true = ets:delete(?EFFECTS, Lock)
+    end.
 
 interrupted(Write, Point, Make, Left) when Left > 0 ->
     Answer = Make(),
@@ -2736,7 +2773,7 @@ send_held(Obj, Sel) ->
 construct_held(undefined) ->
     unresolved;
 construct_held(Obj) ->
-    to_held(Obj, fun() -> send_constructor(Obj) end).
+    constructed(Obj).
 
 to_held(Obj, Send) ->
     answered(beamtalk_class_object:name(Obj), Send).
@@ -2841,7 +2878,21 @@ set_doc_of(Name) ->
 %% A constructor sent to the class by the normal dispatch path. It runs in the class's
 %% constructor owner and makes a table there: `{made, Table, Key}`.
 construct(Name) ->
-    answered(Name, fun() -> send_constructor(beamtalk_class_object:new(Name)) end).
+    constructed(beamtalk_class_object:new(Name)).
+
+%% `being_removed` is a `class_not_found` that a removal running meanwhile explains.
+constructed(Obj) ->
+    Name = beamtalk_class_object:name(Obj),
+    Generation = beamtalk_class_removal:generation(Name),
+    case answered(Name, fun() -> send_constructor(Obj) end) of
+        class_not_found ->
+            case beamtalk_class_removal:changed_since(Name, Generation) of
+                true -> being_removed;
+                false -> class_not_found
+            end;
+        Answer ->
+            Answer
+    end.
 
 send_constructor(Obj) ->
     try

@@ -126,6 +126,18 @@ pub fn unparse_method(method: &MethodDefinition) -> String {
     ))
 }
 
+/// [`unparse_method`] with the `//` comments above the header, which are not
+/// part of the method: the input of an install, which can tell the ones that
+/// already stand in the class from new ones (BT-7059).
+#[must_use]
+pub fn unparse_method_with_leading_comments(method: &MethodDefinition) -> String {
+    render(&unparse_method_definition_inner(
+        method,
+        class_prefix(method),
+        EmitLeadingComments::Yes,
+    ))
+}
+
 /// The signature prefix for a stand-alone per-method render: `class ` for a
 /// class-side method, nothing otherwise. Whole-file unparse passes its own
 /// prefix and does not use this.

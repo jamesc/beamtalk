@@ -22,12 +22,13 @@
 /// ```
 typed Value subclass: StackFrame
 
-  /// Return the function/method name as a symbol.
+  /// Return the function/method name as a symbol: the selector, in a frame of
+  /// an instance method (`rawMfa` has the name of the compiled function).
   ///
   /// ## Examples
   /// <!-- btskip: illustrative: `frame` is a placeholder receiver, not bound in the example -->
   /// ```beamtalk
-  /// frame method   // => #dispatch
+  /// frame method   // => #increment
   /// ```
   method -> Symbol => @primitive
 
@@ -45,7 +46,7 @@ typed Value subclass: StackFrame
   /// ## Examples
   /// <!-- btskip: illustrative: `frame` is a placeholder receiver, not bound in the example -->
   /// ```beamtalk
-  /// frame arguments   // => 4
+  /// frame arguments   // => 2
   /// ```
   arguments -> Integer => @primitive
 
@@ -116,6 +117,6 @@ typed Value subclass: StackFrame
   /// ## Examples
   /// <!-- btskip: illustrative: `frame` is a placeholder receiver, not bound in the example -->
   /// ```beamtalk
-  /// frame printString   // => "Counter>>dispatch (counter.bt:42)"
+  /// frame printString   // => "Counter>>increment (counter.bt:42)"
   /// ```
   printString -> String => @primitive
