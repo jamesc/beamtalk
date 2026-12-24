@@ -373,6 +373,9 @@ defmodule BtAttachWeb.NextLiveTest do
     test "when the session dies the page says so and stops offering to run code", %{conn: conn} do
       view = open(conn, "/next")
       assert has_element?(view, "#print-form")
+      # The browser tab keeps the text for the person signed in, and nobody else.
+      alice = BtAttachWeb.Live.WorkspaceSession.scope_token("work", %{"sub" => "alice"})
+      assert has_element?(view, ~s(#work-cm[data-owner="#{alice}"]))
       lose_session(view)
       assert has_element?(view, ".banner", "went away")
       refute has_element?(view, "#print-form")
@@ -1143,6 +1146,8 @@ defmodule BtAttachWeb.NextLiveTest do
       Stub.put_actors([row])
 
       view = open(conn, "/next/objects/c")
+      # What the box asks about the message it asks about that object.
+      assert has_element?(view, ~s(#send-form .cm-wrap[data-receiver="c"]))
       view |> form("#send-form", message: "increment") |> render_submit()
       render_async(view)
       assert {:eval, "c increment"} in Stub.calls()

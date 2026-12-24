@@ -56,11 +56,13 @@ import { backendLint, lintQuery, refreshLint } from "./cm_lint"
 import { gotoDefinition, gotoQuery } from "./cm_goto"
 import { wrapUnderIndent } from "./cm_wrap"
 import { inputHistory } from "./input_history"
-import { readTab, writeTab } from "./tab_store"
+import { TEXT, openTab, readTab, writeTab } from "./tab_store"
 
-// Whether two positions are in the same row as shown: a long line has several.
-function sameRow(view, a, b) {
-  const [one, other] = [view.coordsAtPos(a), view.coordsAtPos(b)]
+// Whether the cursor is in the row that position `edge` is in, as shown: a long
+// line has several. Where one of them ends the next begins, and `assoc` says in
+// which of the two the cursor is.
+function inRow(view, { head, assoc }, edge) {
+  const [one, other] = [view.coordsAtPos(head, assoc || 1), view.coordsAtPos(edge)]
   return !!one && !!other && Math.abs(one.top - other.top) < view.defaultLineHeight / 2
 }
 
@@ -130,9 +132,16 @@ export const CmEditor = {
       extensions.push(EditorView.contentAttributes.of({ "aria-label": this.el.dataset.label }))
     }
     if (this.inlineResults) extensions.push(inlineResultsField)
-    // The Workspace panel of /next: Enter and ⌘/Ctrl-Enter run, and the default
-    // keymap makes a new line on Shift-Enter. Ahead of the completion list's own
-    // Enter, which `takeCompletion` stands in for.
+    // Where the text is a message to an object, what is asked about it is asked with
+    // the object's name in front (data-receiver).
+    const receiver = this.el.dataset.receiver
+    const ask = receiver
+      ? (event, payload, reply) =>
+          this.pushEvent(event, { ...payload, code: `${receiver} ${payload.code}` }, reply)
+      : this.pushEvent.bind(this)
+    // The boxes of /next that run what is written: Enter and ⌘/Ctrl-Enter run, and
+    // the default keymap makes a new line on Shift-Enter. Ahead of the completion
+    // list's own Enter, which `takeCompletion` stands in for.
     if (this.el.dataset.run === "true") {
       // One press does one thing: a key held down neither runs what it has just
       // completed nor runs the text twice.
@@ -158,31 +167,35 @@ export const CmEditor = {
           ]),
         ),
       )
+    }
+    // The Workspace panel, the one place the server sets the text of.
+    if (this.el.id === "work-cm") {
       // What is not run yet is still there after the page is loaded again.
-      this.unsent = `unsent:${this.el.id}`
-      this.field.value = readTab(this.unsent) || this.field.value
+      openTab(this.el.dataset.owner)
+      this.field.value = readTab(TEXT) || this.field.value
       // ↑ in the first row and ↓ in the last one walk through what was run. The
       // completion list has the arrows first, and elsewhere they move the cursor.
-      const past = inputHistory(`history:${this.el.id}`)
+      this.past = inputHistory()
       const recall = (view, edge, text) => {
         const { main } = view.state.selection
-        if (!main.empty || !sameRow(view, main.head, edge)) return false
+        if (!main.empty || !inRow(view, main, edge)) return false
         const found = text()
+        this.recalling = true
         if (found !== null) this.setText(found)
+        this.recalling = false
         return found !== null
       }
       extensions.unshift(
         keymap.of([
-          { key: "ArrowUp", run: (v) => recall(v, 0, () => past.prev(v.state.doc.toString())) },
-          { key: "ArrowDown", run: (v) => recall(v, v.state.doc.length, past.next) },
+          { key: "ArrowUp", run: (v) => recall(v, 0, () => this.past.prev(v.state.doc.toString())) },
+          { key: "ArrowDown", run: (v) => recall(v, v.state.doc.length, this.past.next) },
         ]),
       )
       let sent = ""
       this.el.closest("form").addEventListener("submit", () => (sent = this.field.value))
       this.handleEvent("work_set", ({ text }) => {
         // Emptied: what was sent runs now.
-        if (text === "") past.add(sent)
-        else past.leave()
+        if (text === "") this.past.add(sent)
         this.setText(text)
         this.view.focus()
       })
@@ -190,13 +203,13 @@ export const CmEditor = {
     // Backend-driven autocomplete (BT-2544): candidates come from the live image
     // via the `complete` LiveView event. Read-only editors never complete.
     if (autocomplete && !readOnly) {
-      extensions.push(backendCompletion(completionQuery(this.pushEvent.bind(this))))
+      extensions.push(backendCompletion(completionQuery(ask)))
     }
     // Live-image hover (BT-2555): signature + doc-comment tooltips sourced from
     // the live session via the `hover` event. Always enabled — even on a
     // read-only editor — because hover runs no user code (`:read` capability),
     // so an Observer hovers too, and the method-editor tabs get it for free.
-    extensions.push(backendHover(hoverQuery(this.pushEvent.bind(this), this.tabId)))
+    extensions.push(backendHover(hoverQuery(ask, this.tabId)))
     // Live parse-only diagnostics (BT-2556): error/warning squiggles sourced
     // from the live compiler via the `diagnostics` event. Only for editable
     // editors — a read-only buffer has nothing to fix, so squiggles would just
@@ -213,7 +226,8 @@ export const CmEditor = {
     // Erlang buffer would just emit false squiggles. Skip the backend lint there;
     // the authoritative diagnostics come from the `Compile & Reload` (save) round
     // trip, which runs the real `erlc` and surfaces structured errors inline.
-    if (!readOnly && this.el.dataset.lintMode !== "erlang") {
+    // A message without its receiver does not parse on its own either.
+    if (!readOnly && !receiver && this.el.dataset.lintMode !== "erlang") {
       const lintMode = this.el.dataset.lintMode || null
       extensions.push(backendLint(lintQuery(this.pushEvent.bind(this), lintMode, this.tabId)))
       this.handleEvent("lint_refresh", () => this.view && refreshLint(this.view))
@@ -226,14 +240,19 @@ export const CmEditor = {
     // resolution is server-side (the `goto_definition` event), so it works the
     // same in the Workspace editor and the method-editor tabs.
     if (!readOnly && this.el.dataset.lintMode !== "erlang") {
-      extensions.push(gotoDefinition(gotoQuery(this.pushEvent.bind(this))))
+      extensions.push(gotoDefinition(gotoQuery(ask)))
     }
     // Backend autocomplete is likewise Beamtalk-aware, so it is skipped above for
     // native buffers via the `autocomplete && !readOnly` gate only when the host
     // sets it; native editors do not request completion.
 
     this.view = new EditorView({
-      state: EditorState.create({ doc: this.field.value, extensions }),
+      state: EditorState.create({
+        doc: this.field.value,
+        // Kept text is gone on with where it ends.
+        selection: { anchor: this.past ? this.field.value.length : 0 },
+        extensions,
+      }),
       parent: this.host,
     })
     // Expose the view on the wrapper for debugging and the Playwright e2e suite
@@ -273,7 +292,10 @@ export const CmEditor = {
   // change tracking (phx-change / phx-debounce) and form submit see it.
   syncField(update) {
     this.field.value = update.state.doc.toString()
-    if (this.unsent) writeTab(this.unsent, this.field.value)
+    if (this.past) {
+      writeTab(TEXT, this.field.value)
+      if (!this.recalling) this.past.leave()
+    }
     this.field.dispatchEvent(new Event("input", { bubbles: true }))
   },
 
