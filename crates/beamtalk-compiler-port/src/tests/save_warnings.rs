@@ -53,6 +53,19 @@ fn doc_comments_and_body_comments_are_not_reported() {
 }
 
 #[test]
+fn a_doc_comment_after_the_body_is_named() {
+    let warnings = save(
+        "Object subclass: C\n",
+        "run =>\n  1\n  /// later\n  // and more",
+    );
+    assert_eq!(warnings.len(), 2, "{warnings:?}");
+    for (warning, comment) in warnings.iter().zip(["`/// later`", "`// and more`"]) {
+        assert!(warning.contains(comment), "{warnings:?}");
+        assert!(warning.contains("after the body of `run`"), "{warnings:?}");
+    }
+}
+
+#[test]
 fn a_standalone_definition_names_the_comment_too() {
     let response = handle_compile_expression(&compile_expression_request("// why\nC >> run => 1"));
     let warnings = messages(&response);

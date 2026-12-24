@@ -32,6 +32,10 @@ fn comments_after_the_last_statement_are_saved() {
 fn comments_in_a_header_are_saved() {
     assert_unchanged("at: key  // where\n    put: value =>\n  key -> value");
     assert_unchanged("at: key\n    // what\n    put: value =>\n  key -> value");
+    assert_unchanged("at: key\n    put: value  // the new value\n    =>\n  key -> value");
+    assert_unchanged("at: key\n    put: value\n    // what\n    =>\n  key -> value");
+    assert_unchanged("at: key  // a\n    put: value  // b\n    =>\n  key -> value");
+    assert_unchanged("at: a\n    put: b  // b\n    // and then\n    if: c  // c\n    =>\n  a");
     assert_unchanged("run  // why\n    =>\n  1");
     assert_unchanged("run\n    // why\n    =>\n  1");
 }

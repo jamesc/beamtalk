@@ -342,12 +342,14 @@ fn compile_expression_request(
         let method_source = beamtalk_core::unparse::unparse_method(&method_def.method);
         let (return_type, param_types) = method_signature_terms(&method_def.method);
         // `method_source` leaves out what stands above the header; the install
-        // that follows never sees it, so say so here (BT-7059).
+        // that follows never sees it, so say so here (BT-7059). The class's
+        // source is not at hand, so this also names a comment that already
+        // stands above the method in the file.
         let mut warnings = warnings.clone();
         // The install that follows reports the dividers of `method_source`.
         let installed = near_miss_divider_warnings(&method_source);
         warnings.retain(|w| !installed.contains(w));
-        warnings.extend(unsaved_comment_warnings(&method_def.method, &[]));
+        warnings.extend(unsaved_comment_warnings(&method_def.method, &source, &[]));
         return method_definition_ok_response(
             &class_name,
             &selector,

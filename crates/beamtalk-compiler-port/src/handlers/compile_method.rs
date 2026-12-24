@@ -24,7 +24,9 @@ use crate::respond::{
 
 use beamtalk_core::ast::{Comment, CommentAttachment, CommentKind, MethodDefinition};
 use beamtalk_core::semantic_analysis::ProtocolSourceMap;
-use beamtalk_core::source_analysis::{Diagnostic, Span, Token, TokenKind, is_binary_selector};
+use beamtalk_core::source_analysis::{
+    Diagnostic, Span, Token, TokenKind, Trivia, is_binary_selector, lex_with_eof,
+};
 
 use super::inline_definitions::derive_class_module_name;
 
@@ -142,16 +144,20 @@ fn save_warnings(warnings: &[DiagInfo], class_name: &str, saved: Option<Span>) -
         .collect()
 }
 
-/// A warning for each comment above the header of a saved `method` that the
-/// save does not write: a method's span, the text a flush replaces, starts at
-/// its `///` block or header (ADR 0082), so only what already stands above it
-/// in the file (`standing`) stays there. Without the warning such a comment
-/// is lost silently (BT-7059).
+/// A warning for each comment of `source`, the text of a saved `method`, that
+/// the save does not write. A method's span, the text a flush replaces, runs
+/// from its `///` block or header (ADR 0082) to the last line it keeps, so
+/// without the warning a comment outside it is lost silently (BT-7059).
+///
+/// Above the header, only what already stands there in the file (`standing`)
+/// stays. After the body, everything from a `///` line on is dropped.
 pub(super) fn unsaved_comment_warnings(
     method: &MethodDefinition,
+    source: &str,
     standing: &[Comment],
 ) -> Vec<Warning> {
-    method
+    let selector = method.selector.name();
+    let above = method
         .comments
         .leading
         .iter()
@@ -162,21 +168,50 @@ pub(super) fn unsaved_comment_warnings(
                 _ if comment.glued => "//",
                 CommentKind::Line => "// ",
             };
-            Warning {
-                message: format!(
-                    "The comment `{marker}{}` above the header of `{}` is not part of \
-                     the method, so it is not saved",
-                    comment.content,
-                    method.selector.name()
-                ),
-                hint: Some(
-                    "Move it into the method body or its `///` doc comment, or add it \
-                     to the file by editing the file"
-                        .to_string(),
-                ),
-            }
+            unsaved_comment_warning(
+                &format!("{marker}{}", comment.content),
+                &format!("above the header of `{selector}`"),
+            )
+        });
+    // A comment on the last line of the method is part of it.
+    let after = source
+        .get(method.span.end() as usize..)
+        .and_then(|rest| rest.split_once('\n'))
+        .map_or("", |(_, lines)| lines);
+    // Comments ahead of more code belong to that code.
+    let below = lex_with_eof(after)
+        .first()
+        .filter(|token| token.kind().is_eof())
+        .map(|token| {
+            token
+                .leading_trivia()
+                .iter()
+                .filter_map(|trivia| match trivia {
+                    Trivia::LineComment(text) | Trivia::DocComment(text) => {
+                        Some(unsaved_comment_warning(
+                            text.trim_end(),
+                            &format!("after the body of `{selector}`"),
+                        ))
+                    }
+                    Trivia::Whitespace(_) => None,
+                })
+                .collect::<Vec<_>>()
         })
-        .collect()
+        .unwrap_or_default();
+    above.chain(below).collect()
+}
+
+fn unsaved_comment_warning(comment: &str, place: &str) -> Warning {
+    Warning {
+        message: format!(
+            "The comment `{comment}` {place} is not part of the method, so it is not saved"
+        ),
+        hint: Some(
+            "Move it into the method body or its `///` doc comment, or add it to the file \
+             by editing the file"
+                .to_string(),
+        ),
+    }
 }
 
 /// The error for a keyword or binary method sent without its header.
@@ -202,7 +237,7 @@ fn missing_header_message(selector: &str) -> String {
 fn parse_method_source(
     method_source: String,
     selector: Option<&str>,
-) -> Result<beamtalk_core::ast::MethodDefinition, Term> {
+) -> Result<(MethodDefinition, String), Term> {
     let resolved = resolve_method_source(method_source, selector).map_err(|message| {
         // About the text as a whole: the empty span reports line 1.
         let diagnostic = Diagnostic::error(message, Span::default());
@@ -216,9 +251,13 @@ fn parse_method_source(
             &ProtocolSourceMap::new(),
         ));
     }
-    resolved.method.ok_or_else(|| {
-        error_response(&["method_source is not a single method definition".to_string()])
-    })
+    let source = resolved.source;
+    resolved
+        .method
+        .map(|method| (method, source))
+        .ok_or_else(|| {
+            error_response(&["method_source is not a single method definition".to_string()])
+        })
 }
 
 /// Handle a `complete_method_source` request (BT-4911): the method definition
@@ -336,10 +375,11 @@ pub(crate) fn handle_compile_method(request: &Map) -> Term {
     //    `selector` and the source is a bare body (no `selector =>` header),
     //    the header is synthesised first (BT-4911) — see `parse_method_source`.
     let selector_hint = map_get(request, "selector").and_then(term_to_string);
-    let mut method = match parse_method_source(method_source, selector_hint.as_deref()) {
-        Ok(method) => method,
-        Err(resp) => return resp,
-    };
+    let (mut method, parsed_source) =
+        match parse_method_source(method_source, selector_hint.as_deref()) {
+            Ok(parsed) => parsed,
+            Err(resp) => return resp,
+        };
     // A header that says `class` is a class-side method. Compiling it onto the
     // instance side would install it on the wrong side and leave the
     // class-side method untouched (BT-5421), so refuse it loudly; the caller
@@ -405,7 +445,7 @@ pub(crate) fn handle_compile_method(request: &Map) -> Term {
             .find(|m| m.selector.name() == selector)
             .map(|m| m.comments.clone())
             .unwrap_or_default();
-        unsaved_comments = unsaved_comment_warnings(&method, &standing.leading);
+        unsaved_comments = unsaved_comment_warnings(&method, &parsed_source, &standing.leading);
         method.comments = CommentAttachment {
             trailing: method.comments.trailing.take(),
             ..standing

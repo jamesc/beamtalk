@@ -87,8 +87,7 @@ impl Parser {
             return None;
         }
 
-        let header_comments =
-            self.header_comments(header_start, self.current - 1, parameters.len().max(1));
+        let header_comments = self.header_comments(header_start, self.current - 1, &selector);
 
         // A `//` comment on the `=>` line (`foo =>  // why`) rides on the
         // arrow's trailing trivia, which no statement collector reads. Keep it
@@ -153,17 +152,29 @@ impl Parser {
 
     /// The comments in the gaps of a method header, whose tokens run from
     /// `start` to the `=>` at `arrow`, as [`MethodDefinition::header_comments`]
-    /// holds them for a header of `parts` keyword parts. Those before the
-    /// first token are the method's leading comments, not the header's.
-    fn header_comments(&self, start: usize, arrow: usize, parts: usize) -> Vec<GapComments> {
-        let mut comments = vec![GapComments::default(); parts];
-        let mut keywords = 0usize;
+    /// holds them. Those before the first token are the method's leading
+    /// comments, not the header's.
+    ///
+    /// The tokens are consumed by now, so their kinds are gone: which keyword
+    /// part a gap follows is read from the spans of `selector`'s parts.
+    fn header_comments(
+        &self,
+        start: usize,
+        arrow: usize,
+        selector: &MessageSelector,
+    ) -> Vec<GapComments> {
+        let keywords: &[KeywordPart] = match selector {
+            MessageSelector::Keyword(parts) => parts,
+            _ => &[],
+        };
+        let mut comments = vec![GapComments::default(); keywords.len().max(1)];
         for idx in start + 1..=arrow {
-            if matches!(self.tokens[idx - 1].kind(), TokenKind::Keyword(_)) {
-                keywords += 1;
-            }
             // A gap before a keyword closes the part ahead of it.
-            let part = keywords.saturating_sub(1).min(parts - 1);
+            let at = self.tokens[idx].span().start();
+            let part = keywords
+                .iter()
+                .rposition(|keyword| keyword.span.start() < at)
+                .unwrap_or(0);
             comments[part].extend(self.gap_before(idx));
         }
         if comments.iter().all(GapComments::is_empty) {
