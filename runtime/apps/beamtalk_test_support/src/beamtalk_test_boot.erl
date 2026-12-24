@@ -43,6 +43,7 @@ can run again, and `beamtalk_stdlib:init/0` is itself idempotent (a normal stdli
     app_owned_table/1,
     drop_init_gate_rows/1,
     no_compiler/0,
+    with_compiler_script/2,
     telemetry/0,
     ensure_server/1,
     ensure_server/2,
@@ -589,6 +590,30 @@ no_compiler() ->
     _ = application:stop(beamtalk_compiler),
     ok = beamtalk_test_wait:until(fun() -> whereis(beamtalk_compiler_server) =:= undefined end),
     ok.
+
+-doc """
+Run `Fun' with a shell script in place of the compiler binary, and no compiler
+running before or after. For Unix: Windows can't start a script as a program.
+""".
+-spec with_compiler_script(string(), fun((file:filename()) -> T)) -> T.
+with_compiler_script(Script, Fun) ->
+    Dir = beamtalk_test_fs:tmp_dir("compiler"),
+    Path = filename:join(Dir, "fake-compiler"),
+    ok = file:write_file(Path, ["#!/bin/sh\n", Script, "\n"]),
+    ok = file:change_mode(Path, 8#755),
+    Old = os:getenv("BEAMTALK_COMPILER_PORT_BIN"),
+    ok = no_compiler(),
+    true = os:putenv("BEAMTALK_COMPILER_PORT_BIN", Path),
+    try
+        Fun(Path)
+    after
+        ok = no_compiler(),
+        case Old of
+            false -> os:unsetenv("BEAMTALK_COMPILER_PORT_BIN");
+            _ -> os:putenv("BEAMTALK_COMPILER_PORT_BIN", Old)
+        end,
+        beamtalk_test_fs:rm_rf(Dir)
+    end.
 
 -doc """
 Boot a fresh, isolated workspace for the integration suites that drive the

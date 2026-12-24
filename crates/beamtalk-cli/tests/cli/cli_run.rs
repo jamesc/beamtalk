@@ -9,7 +9,7 @@
 //! that boots a real one.
 
 use crate::cli_common;
-use crate::cli_common::WorkspaceStopGuard;
+use crate::cli_common::{WorkspaceStopGuard, write_run_fixture};
 
 use predicates::prelude::*;
 use predicates::str::contains;
@@ -579,7 +579,7 @@ fn run_connected_status_lines_go_to_stderr_not_stdout() {
 
 /// The library fixture turned into an OTP application: `run .` requires an
 /// `[application]` section naming a root supervisor.
-fn application_fixture_project() -> tempfile::TempDir {
+pub(crate) fn application_fixture_project() -> tempfile::TempDir {
     let project = cli_common::fixture_project();
     std::fs::write(
         project.path().join("beamtalk.toml"),
@@ -942,16 +942,6 @@ fn run_raw_mfa_rejects_service_mode_bt_4821() {
         .assert()
         .failure()
         .stderr(contains("`--raw-mfa` applies to script mode"));
-}
-
-fn write_run_fixture(project: &std::path::Path, name: &str, source: &str) {
-    std::fs::write(
-        project.join(format!("src/{name}.bt")),
-        format!(
-            "// Copyright 2026 James Casey\n// SPDX-License-Identifier: Apache-2.0\n\n{source}"
-        ),
-    )
-    .unwrap();
 }
 
 /// BT-4835: an uncaught error from `beamtalk run` lists the frames of where it

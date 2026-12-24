@@ -52,6 +52,23 @@ crash_without_a_beamtalk_error_shows_the_innermost_reason_test() ->
         )
     end).
 
+a_foreground_node_shows_the_beamtalk_error_without_a_trace_test() ->
+    Error = beamtalk_error:with_message(
+        beamtalk_error:new(compiler_unavailable, 'Workspace'), <<"No compiler.">>
+    ),
+    {Text, 1} = beamtalk_boot_report:terminal_report(
+        error, {badmatch, {error, {shutdown, Error}}}, [{m, f, 1, []}]
+    ),
+    Shown = unicode:characters_to_list(Text),
+    ?assertNotEqual(nomatch, string:find(Shown, "No compiler.")),
+    ?assertEqual(nomatch, string:find(Shown, "badmatch")).
+
+a_foreground_node_shows_the_trace_of_an_erlang_error_test() ->
+    {Text, 1} = beamtalk_boot_report:terminal_report(error, {badmatch, oops}, [{m, f, 1, []}]),
+    Shown = unicode:characters_to_list(Text),
+    ?assertMatch("oops\n" ++ _, Shown),
+    ?assertNotEqual(nomatch, string:find(Shown, "[{m,f,1,[]}]")).
+
 started_writes_ok_and_stops_capturing_test() ->
     with_log(fun(Log) ->
         ok = beamtalk_boot_report:begin_boot(),
