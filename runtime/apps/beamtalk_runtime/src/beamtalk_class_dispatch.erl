@@ -1163,16 +1163,19 @@ class_method_call_timeout(Selector) ->
     end.
 
 -doc """
-Interpret a class method's reply (`{ok, Result}`, `{error, _}`) as the send's result.
+Interpret a class method's reply as the send's result: `{ok, Result}`, `{error, _}` for what
+the method raised, or `no_method` when the class side has none, so the `Class` chain answers.
 """.
--spec class_method_result(class_name(), selector(), list(), term()) -> term().
-class_method_result(ClassName, Selector, Args, {error, not_found}) ->
+-spec class_method_result(
+    class_name(), selector(), list(), {ok, term()} | {error, term()} | no_method
+) -> term().
+class_method_result(ClassName, Selector, Args, no_method) ->
     class_chain_send(ClassName, Selector, Args);
 class_method_result(_ClassName, _Selector, _Args, Reply) ->
     class_reply(Reply).
 
 -doc """
-Interpret a class method's reply other than `{error, not_found}` (which each
+Interpret a class method's reply other than `no_method` (which each
 send answers its own way: the `Class` chain for a class send, the `Metaclass`
 chain for a metaclass send).
 """.
@@ -1229,7 +1232,7 @@ metaclass_object_send(ClassName, Selector, Args) ->
                     ClassName, class_method, Selector, Args, default
                 )
             of
-                {error, not_found} -> metaclass_chain_send(ClassName, Selector, Args);
+                no_method -> metaclass_chain_send(ClassName, Selector, Args);
                 Reply -> class_reply(Reply)
             end;
         false ->
@@ -1399,10 +1402,15 @@ outcome_reply({error, undef_in_body}) ->
     {error, undef};
 %% An `error` carries the stacktrace of the process that ran the method inside
 %% the wrapped exception (`raw_stacktrace`), so the caller's trace shows where
-%% it happened (BT-4829); an exception that already has one keeps it. `exit` and
-%% `throw` keep their raw reason, which the caller wraps as before.
-outcome_reply({error, {raised, error, Error, ST}}) ->
-    {error, beamtalk_exception_handler:ensure_wrapped(error, Error, ST)};
+%% it happened (BT-4829); an exception that already has one keeps it. So does a
+%% `throw`, as a `ThrowError` that names the thrown term: raw, `timeout` or
+%% `noproc` would read as the runtime's own reason (BT-6959). An `exit` keeps its
+%% raw reason, which the caller wraps, and so does the script exit, which the
+%% caller throws again (`class_reply/1`).
+outcome_reply({error, {raised, throw, {beamtalk_script_exit, _} = ScriptExit, _ST}}) ->
+    {error, ScriptExit};
+outcome_reply({error, {raised, Class, Error, ST}}) when Class =:= error; Class =:= throw ->
+    {error, beamtalk_exception_handler:ensure_wrapped(Class, Error, ST)};
 outcome_reply({error, {raised, _ErrClass, Error, _ST}}) ->
     {error, Error}.
 

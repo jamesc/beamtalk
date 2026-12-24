@@ -83,7 +83,7 @@ The class-object protocol fallthrough for a class-side `self`/`super` send
 (BT-4252): no class method in the chain answers
 `Selector`, so dispatch it the way an external send to the receiving class
 object does after its class-method lookup misses
-(`class_send_dispatch/3`'s `{error, not_found}` branch) — through the
+(`beamtalk_class_dispatch:class_chain_send/3`) — through the
 `Class -> Behaviour -> Object -> ProtoObject` instance-method chain, via
 `try_class_chain_fallthrough/3`. So `self name`, `super name` and
 `super superclass` in a class method answer what `C name` /

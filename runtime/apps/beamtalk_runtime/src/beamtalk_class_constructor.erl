@@ -75,17 +75,18 @@ is_proven(ClassName, Selector) ->
 Run the constructor in the calling process and answer `{ok, Result}` or `{error, _}`, which
 `beamtalk_class_dispatch` turns into the send's result. Nothing is raised: a non-local return
 and a script exit are answered as errors, which the caller throws again
-(`beamtalk_class_dispatch:class_reply/1`). `{error, not_found}`: a `class_method` that
-the class does not have. The class is read from its row now, so a constructor that waited for
+(`beamtalk_class_dispatch:class_reply/1`). `no_method`: a `class_method` that the class does
+not have, so nothing ran; an `{error, _}` always comes from something that ran. The class is read from its row now, so a constructor that waited for
 a reload runs the new code.
 
 `gone`: nothing ran, because no class has the name `ClassName` any more: it was removed or
 renamed since the send found it.
 """.
--spec run(kind(), atom(), list(), class_name()) -> {ok, term()} | {error, term()} | gone.
+-spec run(kind(), atom(), list(), class_name()) ->
+    {ok, term()} | {error, term()} | no_method | gone.
 run(class_method, Selector, Args, ClassName) ->
     case beamtalk_class_dispatch:run_class_method(Selector, Args, ClassName) of
-        no_method -> unless_gone(ClassName, fun() -> {error, not_found} end);
+        no_method -> unless_gone(ClassName, fun() -> no_method end);
         Reply -> Reply
     end;
 run(instantiate, Selector, Args, ClassName) ->

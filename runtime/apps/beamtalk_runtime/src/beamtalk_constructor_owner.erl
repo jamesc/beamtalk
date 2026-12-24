@@ -159,12 +159,12 @@ ensure(ClassName) ->
 
 -doc """
 Run the constructor `Selector` of the class of `Owner` and answer its reply
-(`beamtalk_class_constructor:run/4`; `gone` when nothing ran). Exits as `gen_server:call/3`
+(`beamtalk_class_constructor:run/4`; `no_method` or `gone` when nothing ran). Exits as `gen_server:call/3`
 does.
 """.
 -spec construct(
     pid(), beamtalk_class_constructor:kind(), {atom(), list()}, timeout()
-) -> {ok, term()} | {error, term()} | gone.
+) -> {ok, term()} | {error, term()} | no_method | gone.
 construct(Owner, Kind, {Selector, Args}, Timeout) ->
     gen_server:call(
         Owner,
