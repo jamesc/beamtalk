@@ -76,11 +76,14 @@ The issue asks for a separately named allocator, like Smalltalk's `basicNew`. **
 
 So the confusion was in the look-up, not in the name. `new/0` keeps its name and its body.
 
-`new:` follows the same table. Where it is not a user's method, it is one shared runtime function that checks the arguments against the fields and merges them into what `new/0` built. No send uses the generated `new/1` any more, so an instance method named `new`, which compiles to that name, does no harm. The compiler then always generates `new/0`; today it leaves it out for such a class.
+`new:` follows the same table. Where it is not a user's method, the runtime asks what the module's `new/1` is:
 
-`Dictionary` gets a `class new:` of its own, as `List` has, because its `new:` takes the map as it is.
+- **a checked merge** (check the arguments against the fields, merge them into the defaults): the module also exports `'__new_unchecked'/1`, the same without the check. The send then runs one shared runtime function that checks and merges over `new/0`.
+- **anything else**: the send calls the module's own `new/1`, as today. So `Queue new: #{}`, `Integer new: #{}` and other classes that cannot be built from a map raise what they raise today, and `Dictionary new:` answers its map.
 
-Classes that cannot be built from a map (primitives and opaque `native:` classes, such as `Queue`) raise what they raise today for `new:`, with the same selector and hint. The compiler publishes that a class is one of them; the shared function checks it before it calls `new/0`, and no direct path is given out for their `new:`. So `Queue new: #{}` stays an error, although `Queue new` works.
+Modules compiled today already carry this mark, so no new fact is needed: in the standard library, 74 modules have both functions, and 39 have only a `new/1` of another kind.
+
+An instance method named `new` compiles to the name `new/1`, and today it suppresses `new/0` and `'__new_unchecked'/1` too. The compiler will always generate these two for a class that can be built from a map. Then such a method does no harm, once the class is compiled again.
 
 ```
 > JobEvents new
@@ -102,7 +105,7 @@ The ordinary route alone would make a literal `Foo new` more than ten times slow
 This needs no published fact about user constructors.
 
 - **Literal `Foo new`.** The call site does not change: one read of the class's call map with the key `{Module, new, Tag}`, then a direct call. The runtime gives the key out when the answer is yes, and takes it away when any class in the chain changes, as for every other class method.
-- **Literal `Foo new: #{…}`.** Gets the same kind of guard, with its own key `{Module, 'new:', Tag}`, then the shared check-and-merge. Today it always takes the slow route.
+- **Literal `Foo new: #{…}`.** Gets the same kind of guard, with its own key `{Module, 'new:', Tag}`, then the shared check-and-merge. The key is given out only for a module whose `new/1` is a checked merge. Today it always takes the slow route.
 - **Class in a variable.** Keeps today's memo per class and selector, filled from the question above.
 - **`self new` and `self new:`** keep their direct paths (BT-5986), and `self new:` keeps skipping the check when the compiler has proved the keys (BT-6058).
 
@@ -257,7 +260,7 @@ What each does to the bugs. "Fixed" means a rule was added for that route; "cann
 | BT-4738 | cannot happen: `self new` asks the same look-up | fixed by a second rule for `self` | as A |
 | BT-7015 | cannot happen for a send: the method is called with its class. The Erlang entry `new/0` needs the fix of PR #7134 | fixed by PR #7134 | as A |
 | BT-6859 | cannot happen: run-time methods are in the look-up | open, needs one more rule | as A |
-| Instance method `new` | cannot happen: no send uses `new/1` | open, needs its own fix | as A |
+| Instance method `new` | cannot happen once the class is compiled again: the checked merge does not use `new/1` | open, needs its own fix | as A |
 
 ### B: keep today's design and fix the bugs
 
@@ -340,11 +343,12 @@ Sizes are S, M, L as used for issues. Every step passes the full test suites by 
 **Release N+1, compiler**
 
 3. (S) Thin spawn functions: `gen_server/spawn.rs`, `native_facade.rs`, `actor_codegen.rs`.
-4. (M) `new/0` always generated, thin `new/1`, the guard for literal `new:`, `MODULE_ABI` 8: `value_type_codegen`, `dispatch_codegen/class_send.rs`, `class_meta.rs`. `Dictionary class new:` comes with step 2, in the standard library.
+4. (M) `new/0` always generated, thin `new/1`, the guard for literal `new:`, `MODULE_ABI` 8: `value_type_codegen`, `dispatch_codegen/class_send.rs`, `class_meta.rs`.
 5. (S) Delete the rules that nothing reads any more: `inherits_user_class_new`, `chain_has_user_new1`, `has_class_new_in_chain`, the `instantiate` kind of `beamtalk_class_constructor`. `defines_user_class_new0` and the compiler's chain query stay for the `Object` error.
 
 Conditions for steps 2 and 4:
 - every bug above has a test on every route: literal, variable, `self`, `super`, `perform:`, from Erlang;
+- `Queue new: #{}`, `Integer new: #{}` and `Dictionary new:` answer or raise what they do today, on modules from before and after the change;
 - a supervised child whose factory answers `SomeNativeActor spawn` is restarted after a crash, with the class written literally and in a variable;
 - the mixes of §5 are tested with modules built by the previous release, among them an abstract parent, a parent in the standard library, a keyword constructor, a `native:` actor, and a class with its own `class new`;
 - `benchmarks/constructors`, with rows for `self new`, `self new:` and keyword constructors added, shows no row slower than before, and the reductions of known-class sends are no higher, apart from the one for `spawn`.
