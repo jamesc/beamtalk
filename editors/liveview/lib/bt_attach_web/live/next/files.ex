@@ -14,6 +14,7 @@ defmodule BtAttachWeb.Live.Next.Files do
   alias BtAttachWeb.Live.Next.Code
   alias BtAttachWeb.Live.PendingFile
   alias BtAttachWeb.Live.RequestContext
+  alias BtAttachWeb.Live.Warnings
 
   @commits_shown 20
 
@@ -146,7 +147,7 @@ defmodule BtAttachWeb.Live.Next.Files do
     if Path.extname(path) == ".bt" do
       case Facade.dispatch(:reload, %{path: path}, RequestContext.build(socket)) do
         {:ok, _classes, warnings} ->
-          socket |> Code.load_rows() |> say(Enum.join([done | warnings], " "), nil)
+          socket |> Code.load_rows() |> say(Warnings.below(done, warnings), nil)
 
         other ->
           say(socket, done, "It could not be loaded again: #{Code.error_text(other)}")

@@ -806,7 +806,7 @@ fn test_cons_destructure_binds_all_variables_from_one_native_case() {
         &[
             "let <H@, T@> = case ",
             "<[H@ | T@]> when 'true' -> <H@, T@>",
-            "'pattern_mismatch'",
+            "'raise_pattern_mismatch'('destructure',",
         ],
     );
 }
@@ -832,7 +832,10 @@ fn test_empty_list_destructure_checks_emptiness() {
     assert_has(
         "an empty-list match",
         &code,
-        &["<[]> when 'true' -> 'ok'", "'pattern_mismatch'"],
+        &[
+            "<[]> when 'true' -> 'ok'",
+            "'raise_pattern_mismatch'('destructure',",
+        ],
     );
 }
 
@@ -1107,7 +1110,7 @@ fn test_destructure_optional_map_key_uses_maps_get_and_required_is_matched() {
             ", 80)",
             "call 'maps':'get'('path', ",
             ", 'nil')",
-            "'pattern_mismatch'",
+            "'raise_pattern_mismatch'('destructure',",
         ],
     );
 }

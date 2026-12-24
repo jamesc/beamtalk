@@ -51,7 +51,7 @@
 //! [`Disposition::SkipPidReused`] rather than [`Disposition::Reap`].
 //!
 //! **Trade-off, deliberate and worth stating plainly:** [`sweep`] clears a record's on-disk file
-//! for *every* disposition, including `SkipPidReused` — so this fix's
+//! for `SkipPidReused` too — so this fix's
 //! failure mode is "silently stop tracking a front this sweep couldn't
 //! prove was safe to kill," not just "skip killing it this one time." A
 //! `None` observation isn't always the exit-race above; it can also come
@@ -100,7 +100,7 @@ use serde::{Deserialize, Serialize};
 
 pub use beamtalk_workspace::pid_liveness::proc_start_time;
 use beamtalk_workspace::pid_liveness::{is_process_alive, kill_process};
-use beamtalk_workspace::pid_liveness::{start_time_matches, still_same_process};
+use beamtalk_workspace::pid_liveness::{start_time_matches, still_same_process, wait_until_ended};
 
 use crate::error::Result;
 
@@ -572,17 +572,24 @@ pub struct SweepReport {
     /// Records whose file could not be removed (logged; the sweep carries on
     /// with the rest, BT-5194).
     pub remove_failed: Vec<FrontRecord>,
+    /// Still running after the kill: logged, and the record kept, for a later sweep
+    /// (BT-6908).
+    pub still_running: Vec<FrontRecord>,
 }
 
 /// Grace period between `SIGTERM` and a forced `SIGKILL` (ignored on Windows —
 /// `TerminateProcess` has no graceful-signal equivalent to wait on).
 const TERMINATE_GRACE: Duration = Duration::from_millis(300);
 
+/// How long a killed front may take to end.
+const EXIT_WAIT: Duration = Duration::from_secs(2);
+
 /// Sweep `dir` for orphaned fronts, killing (with a `SIGTERM` → `SIGKILL`
 /// grace period) any record that [`classify_record`] says to [`Disposition::Reap`],
-/// and clearing every record's file regardless of disposition (a
+/// and clearing the record's file (a
 /// `SkipPidReused` record is just as stale as a dead one from this broker's
-/// point of view — the PID it named is no longer "our" front either way).
+/// point of view — the PID it named is no longer "our" front either way). The record
+/// of a process that is still running, or may be, stays: nothing else knows of it.
 ///
 /// Intended to run once at broker startup — a full broker restart means any
 /// prior in-memory "what's attached" state is gone, so there is no
@@ -596,12 +603,13 @@ const TERMINATE_GRACE: Duration = Duration::from_millis(300);
 ///
 /// Returns an error if the records in `dir` cannot be listed.
 pub fn sweep(dir: &Path) -> Result<SweepReport> {
-    sweep_with(dir, remove_record)
+    sweep_with(dir, terminate_process, remove_record)
 }
 
-/// [`sweep`] with the record removal injected, so a test can make it fail.
+/// [`sweep`] with the kill and the record removal injected, so a test can make them fail.
 fn sweep_with(
     dir: &Path,
+    terminate: impl Fn(u32, Option<u64>) -> std::io::Result<()>,
     mut remove: impl FnMut(&Path, &str, u16) -> Result<()>,
 ) -> Result<SweepReport> {
     let mut report = SweepReport::default();
@@ -619,7 +627,18 @@ fn sweep_with(
                     pid = record.pid,
                     "sweep: reaping orphaned front"
                 );
-                terminate_process(record.pid, record.start_time);
+                let killed = terminate(record.pid, record.start_time);
+                if !wait_until_ended(record.pid, record.start_time, EXIT_WAIT) {
+                    tracing::warn!(
+                        workspace = %record.workspace_id,
+                        pid = record.pid,
+                        error = killed.err().map(tracing::field::display),
+                        "sweep: the orphaned front is still running after the kill; its \
+                         record stays"
+                    );
+                    report.still_running.push(record);
+                    continue;
+                }
                 report.reaped.push(record.clone());
             }
             Disposition::ClearStale => {
@@ -669,9 +688,9 @@ fn sweep_with(
 
 /// `SIGTERM`, wait [`TERMINATE_GRACE`], then `SIGKILL` if still alive (Unix).
 /// `TerminateProcess` (Windows, no graceful-signal equivalent for an
-/// arbitrary external process). Best-effort: does not surface an error for
-/// "already gone by the time we got here" — that is a successful outcome for
-/// a reap (the goal, the process not running, is achieved either way).
+/// arbitrary external process). "Already gone by the time we got here" is no error: it
+/// is a successful outcome for a reap (the goal, the process not running, is achieved
+/// either way).
 ///
 /// `expected_start_time` re-closes the exact PID-reuse gap [`classify_record`]
 /// exists to close, on the kill path itself: `sweep` only calls this after
@@ -683,14 +702,11 @@ fn sweep_with(
 /// sleep) between `classify_record`'s check and `OpenProcess` here. Both
 /// arms re-verify via [`still_same_process`] immediately before the actual
 /// kill call, closing the window rather than just narrowing it.
-fn terminate_process(pid: u32, expected_start_time: Option<u64>) {
-    // Best-effort: "already gone" is a success and any other failure is not
-    // actionable in a sweep. The kill itself lives in
-    // `beamtalk_workspace::pid_liveness::kill_process`; the identity re-check
-    // runs immediately before the kill signal.
-    let _ = kill_process(pid, Some(TERMINATE_GRACE), || {
+fn terminate_process(pid: u32, expected_start_time: Option<u64>) -> std::io::Result<()> {
+    // The identity re-check runs immediately before the kill signal.
+    kill_process(pid, Some(TERMINATE_GRACE), || {
         still_same_process(pid, expected_start_time)
-    });
+    })
 }
 
 #[cfg(test)]
@@ -1109,6 +1125,36 @@ mod tests {
         assert!(is_process_alive(own_pid));
     }
 
+    /// BT-6908: only the record knows of a front that outlived the kill. The next sweep
+    /// ends it.
+    #[cfg(any(target_os = "linux", target_os = "macos", windows))]
+    #[test]
+    fn sweep_keeps_the_record_of_a_front_it_could_not_end() {
+        let tmp = tempfile::TempDir::new().unwrap();
+        let mut child = if cfg!(windows) {
+            std::process::Command::new("ping")
+                .args(["-n", "60", "127.0.0.1"])
+                .stdout(std::process::Stdio::null())
+                .spawn()
+        } else {
+            std::process::Command::new("sleep").arg("60").spawn()
+        }
+        .unwrap();
+        let rec = record(child.id(), proc_start_time(child.id()));
+        save_record(tmp.path(), &rec).unwrap();
+
+        let refused = |_, _| Err(std::io::Error::from(ErrorKind::PermissionDenied));
+        let report = sweep_with(tmp.path(), refused, remove_record).unwrap();
+        assert_eq!(report.still_running, vec![rec.clone()]);
+        assert!(report.reaped.is_empty());
+        assert_eq!(load_all_records(tmp.path()).unwrap(), vec![rec.clone()]);
+
+        let report = sweep(tmp.path()).unwrap();
+        assert_eq!(report.reaped, vec![rec]);
+        assert!(load_all_records(tmp.path()).unwrap().is_empty());
+        let _ = child.wait();
+    }
+
     /// BT-5194: one record whose file cannot be removed must not stop the
     /// sweep from handling the others (it used to `?` out of the loop).
     #[test]
@@ -1126,7 +1172,7 @@ mod tests {
         save_record(tmp.path(), &second).unwrap();
 
         let mut attempted = Vec::new();
-        let report = sweep_with(tmp.path(), |dir, workspace_id, port| {
+        let report = sweep_with(tmp.path(), terminate_process, |dir, workspace_id, port| {
             attempted.push(workspace_id.to_string());
             if attempted.len() == 1 {
                 Err(std::io::Error::other("simulated removal failure").into())
@@ -1198,7 +1244,7 @@ mod tests {
             "should be able to read the freshly-spawned child's start time"
         );
 
-        terminate_process(pid, real_start_time);
+        terminate_process(pid, real_start_time).unwrap();
 
         // wait() reaps the zombie and blocks until the process is actually gone.
         let status = child.wait().expect("wait on killed child should succeed");
@@ -1219,7 +1265,7 @@ mod tests {
 
         // A deliberately wrong expected start time — simulates the PID
         // having been reused by an unrelated process since the record was made.
-        terminate_process(pid, Some(1));
+        terminate_process(pid, Some(1)).unwrap();
 
         assert!(
             is_process_alive(pid),
@@ -1258,7 +1304,7 @@ mod tests {
             "should be able to read the freshly-spawned child's start time"
         );
 
-        terminate_process(pid, real_start_time);
+        terminate_process(pid, real_start_time).unwrap();
 
         // wait() blocks until the process is actually gone.
         let status = child.wait().expect("wait on killed child should succeed");
@@ -1279,7 +1325,7 @@ mod tests {
 
         // A deliberately wrong expected start time — simulates the PID
         // having been reused by an unrelated process since the record was made.
-        terminate_process(pid, Some(1));
+        terminate_process(pid, Some(1)).unwrap();
 
         assert!(
             is_process_alive(pid),

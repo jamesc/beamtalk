@@ -22,9 +22,9 @@ use beamtalk_cli::repl_startup::BeamPaths;
 
 use super::storage::read_proc_start_time;
 use super::storage::{
-    NodeInfo, generate_cookie, get_workspace_metadata, read_port_file, remove_file_if_exists,
-    remove_stale_runtime_files, save_node_info, save_workspace_cookie, workspace_dir,
-    workspaces_base_dir,
+    NodeInfo, STARTING_FILE, generate_cookie, get_workspace_metadata, read_port_file,
+    remove_file_if_exists, remove_stale_runtime_files, save_node_info, save_starting_node,
+    save_workspace_cookie, workspace_dir, workspaces_base_dir,
 };
 
 use super::node_state::{
@@ -82,6 +82,39 @@ const READINESS_PROBE_DELAY_MS: u64 = 200;
 /// 300 × 200 ms = 60 s budget — generous for heavily loaded CI runners where
 /// BEAM VM startup can take 30+ seconds.
 const READINESS_PROBE_MAX_RETRIES: usize = 300;
+
+/// How long the CLI waits at most for a start, all phases together.
+fn start_limit() -> Duration {
+    let pid = PID_DISCOVERY_INITIAL_DELAY_MS
+        + PID_DISCOVERY_MAX_RETRIES as u64 * PID_DISCOVERY_RETRY_DELAY_MS;
+    let boot_and_port = 2 * PORT_DISCOVERY_BUDGET_SECS * 1000;
+    let connect = READINESS_PROBE_MAX_RETRIES as u64 * READINESS_PROBE_DELAY_MS;
+    let health: u64 = (0..WS_HEALTH_RETRIES).map(ws_health_delay_ms).sum();
+    Duration::from_millis(pid + boot_and_port + connect + health)
+}
+
+/// Whether the last start has not finished: the CLI has not seen it succeed, and the
+/// node has not said that its application is up. The node's port opens before that, so
+/// one that answers can still fail to start.
+pub(super) fn start_unfinished(paths: &BeamtalkPaths, workspace_id: &str) -> bool {
+    workspace_dir(paths, workspace_id)
+        .is_ok_and(|dir| dir.join(STARTING_FILE).exists() && !startup_report::has_started(&dir))
+}
+
+/// Whether the last start has not finished and may still do so: it began less than
+/// [`start_limit`] ago.
+pub(super) fn is_starting(paths: &BeamtalkPaths, workspace_id: &str) -> bool {
+    start_unfinished(paths, workspace_id)
+        && workspace_dir(paths, workspace_id)
+            .ok()
+            .and_then(|dir| {
+                std::fs::metadata(dir.join(STARTING_FILE))
+                    .ok()?
+                    .modified()
+                    .ok()
+            })
+            .is_some_and(|began| began.elapsed().is_ok_and(|age| age < start_limit()))
+}
 
 /// TCP connect timeout for the cheap Phase 1 TCP-only probe in milliseconds.
 ///
@@ -165,13 +198,12 @@ fn prepare_workspace_paths(
     // Write the tombstone before spawning the BEAM node.  If startup is
     // interrupted at any point after this, the next call will detect the file
     // and trigger the cleanup above.
-    let tombstone_path = workspace_dir(paths, workspace_id)?.join("starting");
-    std::fs::write(&tombstone_path, b"").map_err(|e| {
-        miette!(
-            "Failed to write startup tombstone {}: {e}",
-            tombstone_path.display()
-        )
-    })?;
+    save_starting_node(
+        paths,
+        workspace_id,
+        &unidentified_node(workspace_id, config),
+    )
+    .wrap_err("Failed to write the startup tombstone")?;
 
     // Compute the PID file path so the BEAM node can write its own PID for reliable discovery.
     let pid_file_path = workspace_dir(paths, workspace_id)?.join("pid");
@@ -381,16 +413,16 @@ pub fn start_detached_node(
     // Windows); `None` elsewhere. Kill paths use it as the PID-identity check.
     let start_time = read_proc_start_time(pid);
 
-    // The port and nonce are filled in once the node reports them; the bind
-    // address is stored for reconnection.
+    // The port and nonce are filled in once the node reports them.
     let starting = NodeInfo {
-        node_name,
-        port: config.port,
         pid,
         start_time,
-        nonce: None,
-        bind_addr: config.bind_addr.map(|a| a.to_string()),
+        ..unidentified_node(workspace_id, config)
     };
+    // For the case that this process is killed while it waits (BT-6908).
+    if let Err(e) = save_starting_node(paths, workspace_id, &starting) {
+        errln!("warning: could not record the starting node (PID {pid}): {e}");
+    }
 
     let node_info = wait_for_node_ready(
         paths,
@@ -408,10 +440,23 @@ pub fn start_detached_node(
     // Remove the tombstone now that startup completed successfully.
     // On any failure path the tombstone is deliberately left in place so the
     // next `start_detached_node` call can detect and clean up the partial state.
-    let tombstone_path = workspace_dir(paths, workspace_id)?.join("starting");
-    remove_file_if_exists(&tombstone_path)?;
+    remove_file_if_exists(&workspace_dir(paths, workspace_id)?.join(STARTING_FILE))?;
 
     Ok(node_info)
+}
+
+/// What is known of a node before it runs. The port is 0 until the node reports one:
+/// the one it is asked for may belong to another server. The bind address is stored for
+/// reconnection.
+fn unidentified_node(workspace_id: &str, config: &super::WorkspaceConfig<'_>) -> NodeInfo {
+    NodeInfo {
+        node_name: beamtalk_workspace::workspace_node_name(workspace_id),
+        port: 0,
+        pid: 0,
+        start_time: None,
+        nonce: None,
+        bind_addr: config.bind_addr.map(|a| a.to_string()),
+    }
 }
 
 /// Wait until the node whose PID is known has booted and serves its port, and
@@ -850,7 +895,7 @@ fn build_workspace_eval_cmd(
 /// Returns `Ok(None)` if the file does not yet exist (node still starting up).
 /// Returns `Err` for permission or other unexpected IO failures so the caller
 /// surfaces a precise error rather than a generic timeout message.
-fn read_pid_file(paths: &BeamtalkPaths, workspace_id: &str) -> Result<Option<u32>> {
+pub(super) fn read_pid_file(paths: &BeamtalkPaths, workspace_id: &str) -> Result<Option<u32>> {
     let pid_path = workspace_dir(paths, workspace_id)?.join("pid");
     let content = match std::fs::read_to_string(&pid_path) {
         Ok(c) => c,
@@ -926,6 +971,94 @@ mod tests {
             !node_info_path.exists(),
             "a node that is gone is not recorded"
         );
+    }
+
+    /// BT-6908: a CLI killed before it recorded the node it started leaves the PID that
+    /// the node wrote. A process that got this PID later is not that node.
+    #[cfg(unix)]
+    #[test]
+    fn a_node_whose_start_was_cut_off_is_found_by_its_pid_file() {
+        use super::super::lifecycle::WorkspaceStatus;
+        use super::super::node_state::is_node_running;
+
+        let env = &Env::from_process();
+        let home = crate::commands::test_support::TestHome::new();
+        let paths = home.paths();
+        let port = crate::commands::test_support::closed_port();
+        let mut child = std::process::Command::new("sleep")
+            .arg("60")
+            .spawn()
+            .expect("spawn sleep");
+        let pid = child.id();
+        let fixture =
+            crate::commands::test_support::WorkspaceFixture::new(paths, "cut-off", port, pid);
+        let dir = workspace_dir(paths, &fixture.id).unwrap();
+        for file in ["node.info", "port"] {
+            remove_file_if_exists(&dir.join(file)).unwrap();
+        }
+        let found = || super::super::storage::get_node_info(paths, &fixture.id).unwrap();
+        let date = |file: &str, time| {
+            let file = std::fs::File::options().write(true).open(dir.join(file));
+            file.unwrap().set_modified(time).unwrap();
+        };
+        std::fs::write(dir.join("pid"), pid.to_string()).unwrap();
+        assert!(found().is_none(), "no start is unfinished");
+
+        let unidentified = NodeInfo {
+            node_name: beamtalk_workspace::workspace_node_name(&fixture.id),
+            port: 0,
+            pid: 0,
+            start_time: None,
+            nonce: None,
+            bind_addr: Some("127.0.0.1".to_string()),
+        };
+        save_starting_node(paths, &fixture.id, &unidentified).unwrap();
+        let earlier = std::time::SystemTime::now() - Duration::from_hours(1);
+        date("pid", earlier);
+        assert!(found().is_none(), "the process is younger than the file");
+
+        date("pid", std::time::SystemTime::now());
+        let node = found().expect("found by its PID file");
+        assert_eq!((node.pid, node.port), (pid, 0));
+        assert_eq!(node.bind_addr, unidentified.bind_addr);
+
+        let status = || {
+            super::super::lifecycle::workspace_status(paths, Some(&fixture.id))
+                .unwrap()
+                .status
+        };
+        let refusal = || {
+            super::super::unresponsive_node_error(paths, &fixture.id, &found().unwrap())
+                .unwrap()
+                .to_string()
+        };
+        assert_eq!(status(), WorkspaceStatus::Starting);
+        assert!(refusal().contains(&format!("(PID {pid}) that is still starting")));
+        assert!(refusal().contains("--force"));
+
+        // Its port opens before its application is up.
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        std::fs::write(dir.join("port"), format!("{port}\nnonce\n")).unwrap();
+        assert_eq!(status(), WorkspaceStatus::Starting);
+        assert!(!is_node_running(
+            paths,
+            &found().unwrap(),
+            Some(&fixture.id)
+        ));
+        // The start began longer ago than it may take.
+        date(STARTING_FILE, earlier);
+        assert_eq!(status(), WorkspaceStatus::Unresponsive);
+        assert!(refusal().contains("has not finished starting"));
+
+        std::fs::write(dir.join(startup_report::STATUS_FILE), "ok").unwrap();
+        assert_eq!(status(), WorkspaceStatus::Running);
+        drop(listener);
+        assert!(refusal().contains("does not answer"));
+        super::super::stop_workspace(env, paths, Some(&fixture.id), true)
+            .expect("stop --force finds the node");
+        assert!(!is_process_alive(pid), "the node was ended");
+        let _ = child.wait();
     }
 
     // --- ws_health_delay_ms ---

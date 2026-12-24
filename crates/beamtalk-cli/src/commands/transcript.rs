@@ -58,7 +58,7 @@ pub fn run(paths: &BeamtalkPaths, name_or_id: Option<&str>, recent: Option<usize
     // does not get to forget a node that is hung (BT-6894) or that crashed
     // (`list` shows it as stale, BT-5401); the next start cleans it up.
     if !workspace::is_node_running(paths, &node_info, Some(&workspace_id)) {
-        if let Some(err) = workspace::unresponsive_node_error(&workspace_id, &node_info) {
+        if let Some(err) = workspace::unresponsive_node_error(paths, &workspace_id, &node_info) {
             return Err(err);
         }
         return Err(miette!(

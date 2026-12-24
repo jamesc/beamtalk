@@ -51,6 +51,8 @@ See docs/internal/design-self-as-object.md Section 3.8 for error taxonomy.
     raise_type_error_message/3,
     raise_subclass_responsibility/4,
     raise_arg_type/6,
+    raise_late_unassigned/4,
+    raise_pattern_mismatch/2,
     generate_message/3,
     format_reason/2,
     is_does_not_understand/1,
@@ -671,6 +673,37 @@ raise_arg_type(Class, Selector, N, ParamName, Expected, Value) ->
             actual => Actual
         })
     ).
+
+-doc """
+Raise the error for a read of a `late` field that has no value yet. Compiled
+code calls this where it reads such a field, in the method `Selector` of
+`Class`. `Type` is the field's declared type as source text.
+""".
+-spec raise_late_unassigned(atom(), atom(), atom(), binary()) -> no_return().
+raise_late_unassigned(Class, Selector, Field, Type) ->
+    raise(
+        new_fmt(
+            uninitialized_state_error,
+            Class,
+            Selector,
+            "~ts field '~ts' (:: ~ts) is declared `late` and has not been assigned yet",
+            [Class, Field, Type]
+        )
+    ).
+
+-doc """
+Raise the error for a `Value` no pattern matches (BT-3943). Compiled code calls
+this in the last arm of a `match:` and where a destructuring assignment fails;
+`Selector` is `'match:'` or `destructure`.
+""".
+-spec raise_pattern_mismatch('match:' | destructure, term()) -> no_return().
+raise_pattern_mismatch(Selector, Value) ->
+    Hint =
+        case Selector of
+            'match:' -> <<"no match: arm matches the value">>;
+            destructure -> <<"value does not match the destructuring pattern">>
+        end,
+    raise(with_details(new(pattern_mismatch, 'Object', Selector, Hint), #{value => Value})).
 
 -doc "Like `raise_type_error/3`, additionally attaching a details map.".
 -spec raise_type_error(atom(), atom(), term(), map()) -> no_return().

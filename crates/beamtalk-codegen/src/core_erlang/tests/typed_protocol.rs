@@ -33,10 +33,10 @@ fn method_conformer(name: &str) -> String {
     format!("sealed Value subclass: {name}\n  protoLabel -> String => \"{name}\"\n")
 }
 
-/// The `Namer` send site's `case`: from the first `is_map` guard to the end.
+/// The `Namer` send site's `case`: from the first tag pattern to the end.
 fn send_site(code: &str) -> &str {
     let start = code
-        .find("call 'erlang':'is_map'(")
+        .find("<~{'$beamtalk_class' := ")
         .unwrap_or_else(|| panic!("no tag guard emitted. Got:\n{code}"));
     &code[start..]
 }
@@ -56,7 +56,10 @@ fn single_conformer_is_a_single_tag_guard() {
         code.contains("call 'bt@alpha':'dispatch'('protoLabel'"),
         "{code}"
     );
-    assert!(send_site(&code).contains("<'Alpha'> when 'true'"), "{code}");
+    assert!(
+        send_site(&code).contains("<~{'$beamtalk_class' := 'Alpha'}~> when 'true'"),
+        "{code}"
+    );
     assert!(
         code.contains("beamtalk_message_dispatch':'send'("),
         "{code}"
@@ -73,13 +76,17 @@ fn several_conformers_get_sorted_arms_and_a_dynamic_fallback() {
         &method_conformer("Bravo"),
     ]));
     let site = send_site(&code);
-    let positions: Vec<usize> = ["<'Alpha'>", "<'Bravo'>", "<'Charlie'>"]
-        .iter()
-        .map(|arm| {
-            site.find(arm)
-                .unwrap_or_else(|| panic!("missing arm {arm}. Got:\n{code}"))
-        })
-        .collect();
+    let positions: Vec<usize> = [
+        "<~{'$beamtalk_class' := 'Alpha'}~>",
+        "<~{'$beamtalk_class' := 'Bravo'}~>",
+        "<~{'$beamtalk_class' := 'Charlie'}~>",
+    ]
+    .iter()
+    .map(|arm| {
+        site.find(arm)
+            .unwrap_or_else(|| panic!("missing arm {arm}. Got:\n{code}"))
+    })
+    .collect();
     assert!(
         positions.windows(2).all(|w| w[0] < w[1]),
         "unsorted: {code}"
@@ -107,7 +114,8 @@ fn field_getter_conformer_counts_as_implementing_the_selector() {
     ]));
     let site = send_site(&code);
     assert!(
-        site.contains("<'Alpha'>") && site.contains("<'Bravo'>"),
+        site.contains("<~{'$beamtalk_class' := 'Alpha'}~>")
+            && site.contains("<~{'$beamtalk_class' := 'Bravo'}~>"),
         "both conformers should be arms. Got:\n{code}"
     );
     assert_compiles_through_erlc("test", &code);
@@ -124,10 +132,15 @@ fn abstract_actor_and_non_conforming_classes_are_skipped() {
     ]));
     let site = send_site(&code);
     assert!(
-        site.contains("<'Alpha'>") && site.contains("<'Bravo'>"),
+        site.contains("<~{'$beamtalk_class' := 'Alpha'}~>")
+            && site.contains("<~{'$beamtalk_class' := 'Bravo'}~>"),
         "{code}"
     );
-    for skipped in ["<'Abstracto'>", "<'Worker'>", "<'Other'>"] {
+    for skipped in [
+        "<~{'$beamtalk_class' := 'Abstracto'}~>",
+        "<~{'$beamtalk_class' := 'Worker'}~>",
+        "<~{'$beamtalk_class' := 'Other'}~>",
+    ] {
         assert!(
             !site.contains(skipped),
             "{skipped} must not be an arm. Got:\n{code}"
@@ -161,7 +174,10 @@ fn exactly_max_arms_is_still_guarded() {
     let conformers: Vec<String> = names.iter().map(|n| method_conformer(n)).collect();
     let refs: Vec<&str> = conformers.iter().map(String::as_str).collect();
     let code = codegen_with_full_analysis(&source(&refs));
-    assert!(send_site(&code).contains("<'A4'> when 'true'"), "{code}");
+    assert!(
+        send_site(&code).contains("<~{'$beamtalk_class' := 'A4'}~> when 'true'"),
+        "{code}"
+    );
     assert_compiles_through_erlc("test", &code);
 }
 
