@@ -1521,7 +1521,7 @@ undo_of_a_class_rename_with_uses_outside_classes(Ctx) ->
 undo_of_a_class_rename_with_later_users(#{project := Project} = Ctx) ->
     [
         {lists:flatten(io_lib:format("undo, ~s, then ~p", [Tag, Then])), fun() ->
-            {Class, _Path} = start(Ctx, instance),
+            {Class, _Path} = start(Ctx#{unique := beamtalk_test_unique:id()}, instance),
             New = "New" ++ Class,
             User = "User" ++ Class,
             eval([Class, " renameTo: #", New]),
