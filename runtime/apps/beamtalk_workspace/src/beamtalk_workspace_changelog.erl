@@ -1887,8 +1887,10 @@ do_mark_flushed(Seqs, Written, Cancelled, State) ->
                     E#entry{flushed = true};
                 false ->
                     Open = written_sites(E, maps:get(E#entry.seq, Written, [])),
-                    case is_active(E) andalso gone_with(Open, Removals) of
+                    case is_active(E) andalso gone_with(Open, Removals, All) of
                         false -> Open;
+                        %% What a flush wrote of it stays known as written.
+                        written -> Open#entry{flushed = true};
                         true -> Retire(E);
                         #entry{} = Rest -> Rest
                     end
@@ -1905,20 +1907,61 @@ do_mark_flushed(Seqs, Written, Cancelled, State) ->
     end.
 
 %% Whether an unsaved edit went with a class whose removal is written now. A rename may have
-%% changed other files too: the answer is then the entry with what is left to write.
--spec gone_with(entry(), [entry()]) -> boolean() | entry().
-gone_with(#entry{class = Class, seq = Seq, kind = Kind} = Entry, Removals) ->
+%% changed other files too: the answer is then the entry with what is left to write, or
+%% `written' when it is written to all of them.
+-spec gone_with(entry(), [entry()], [entry()]) -> boolean() | written | entry().
+gone_with(#entry{class = Class, seq = Seq, kind = Kind} = Entry, Removals, All) ->
     Later = [R || #entry{seq = S} = R <- Removals, S > Seq],
     case beamtalk_workspace_kinds:rename(Kind) of
         none ->
-            lists:any(fun(#entry{class = C}) -> C =:= Class end, Later);
+            lists:any(fun(Removal) -> name_at(Seq, Removal, All) =:= Class end, Later);
         _Rename ->
-            Rest = written_sites(Entry, [F || #entry{source_file = <<_/binary>> = F} <- Later]),
-            case {entry_open_sites(Entry), entry_open_sites(Rest)} of
-                {[_ | _], []} -> true;
-                _ -> Rest
+            Files = [F || #entry{source_file = <<_/binary>> = F} <- Later],
+            case without_sites_in(Entry, Files) of
+                Entry ->
+                    false;
+                #entry{sites = Sites} = Rest ->
+                    case {entry_open_sites(Rest), lists:any(fun is_map/1, Sites)} of
+                        {[_ | _], _} -> Rest;
+                        {[], true} -> written;
+                        {[], false} -> true
+                    end
             end
     end.
+
+%% The name that a removed class had at `Seq`.
+-spec name_at(non_neg_integer(), entry(), [entry()]) -> binary().
+name_at(Seq, #entry{class = Removed, seq = RemovedAt}, All) ->
+    Renames = [
+        E
+     || #entry{kind = 'rename-class', seq = S, cancelled = false} = E <- All,
+        S > Seq,
+        S < RemovedAt
+    ],
+    lists:foldl(
+        fun
+            (#entry{class = New, old_class = <<_/binary>> = Old}, Name) when New =:= Name -> Old;
+            (_, Name) -> Name
+        end,
+        Removed,
+        lists:reverse(lists:keysort(#entry.seq, Renames))
+    ).
+
+%% A rename without its sites in `Files', which are deleted. Without the definition, it is as
+%% that of a class that has no declaration in a file, and moves none.
+-spec without_sites_in(entry(), [binary()]) -> entry().
+without_sites_in(#entry{sites = [Definition | Others]} = Entry, Files) ->
+    IsGone = fun
+        (#{source_file := F}) -> lists:member(F, Files);
+        (undefined) -> false
+    end,
+    Kept = [S || S <- Others, not IsGone(S)],
+    case IsGone(Definition) of
+        true -> Entry#entry{sites = [undefined | Kept], old_path = undefined, new_path = undefined};
+        false -> Entry#entry{sites = [Definition | Kept]}
+    end;
+without_sites_in(Entry, _Files) ->
+    Entry.
 
 -spec written_sites(entry(), [binary()]) -> entry().
 written_sites(Entry, []) ->
