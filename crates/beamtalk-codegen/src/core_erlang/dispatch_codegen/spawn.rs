@@ -450,6 +450,26 @@ impl CoreErlangGenerator {
         }
     }
 
+    /// The module of `package@class_name`, looked up when the send runs. The
+    /// runtime raises when the class of that name is another package's.
+    fn qualified_spawn_module_lookup_doc(
+        package: &str,
+        class_name: &str,
+        selector_atom: &str,
+        kind: SpawnTargetKind,
+    ) -> Document<'static> {
+        form::call(
+            "beamtalk_class_instantiation",
+            "resolve_qualified_spawn_module_or_raise",
+            [
+                leaf::binary_lit(package),
+                leaf::atom(class_name.to_string()),
+                leaf::atom(selector_atom.to_string()),
+                leaf::atom(kind.runtime_atom()),
+            ],
+        )
+    }
+
     /// See [`Self::spawn_module_resolved_at_runtime`] for when the module is
     /// looked up at call time rather than pinned.
     ///
@@ -463,11 +483,19 @@ impl CoreErlangGenerator {
         kind: SpawnTargetKind,
     ) -> Document<'static> {
         if self.spawn_module_resolved_at_runtime(class_name, package) {
-            Self::class_module_lookup_doc(
-                leaf::atom(class_name.to_string()),
-                selector_atom,
-                Some(kind),
-            )
+            match package {
+                Some(package) => Self::qualified_spawn_module_lookup_doc(
+                    package,
+                    class_name,
+                    selector_atom,
+                    kind,
+                ),
+                None => Self::class_module_lookup_doc(
+                    leaf::atom(class_name.to_string()),
+                    selector_atom,
+                    Some(kind),
+                ),
+            }
         } else {
             leaf::atom(self.compiled_module_name_qualified(class_name, package))
         }

@@ -1079,7 +1079,9 @@ impl CoreErlangGenerator {
     /// first queries the registry under the *referenced* package's `PackageId` —
     /// closing the divergence where a qualified reference to a class in a
     /// package subdirectory used to disagree with the same class's unqualified
-    /// resolution (ADR 0119 Context item 5). On a registry miss, falls back to
+    /// resolution (ADR 0119 Context item 5). The index of a build files the
+    /// classes of a dependency under the unit's own package, so an entry there
+    /// counts when its module is one of the named package. On a registry miss, falls back to
     /// `resolve_qualified_module_name`'s deterministic `bt@{package}@{snake_case}`
     /// composition — `resolve_qualified_module_name` itself is unchanged; its
     /// `None`-arm contract is deliberate and tested (ADR 0119 Decision).
@@ -1094,8 +1096,21 @@ impl CoreErlangGenerator {
         match package {
             Some(pkg) => {
                 let target = beamtalk_core::semantic_analysis::PackageId::Package(pkg.to_string());
-                self.class_module_registry()
+                let registry = self.class_module_registry();
+                let in_package = |module: &&beamtalk_core::semantic_analysis::ModuleName| {
+                    module
+                        .as_str()
+                        .strip_prefix("bt@")
+                        .and_then(|rest| rest.split_once('@'))
+                        .is_some_and(|(package, _)| package == pkg)
+                };
+                registry
                     .module_for_class(&target, class_name)
+                    .or_else(|| {
+                        registry
+                            .module_for_class(&self.own_package_id(), class_name)
+                            .filter(in_package)
+                    })
                     .map_or_else(
                         || beamtalk_core::ast::resolve_qualified_module_name(class_name, Some(pkg)),
                         |module| module.as_str().to_string(),

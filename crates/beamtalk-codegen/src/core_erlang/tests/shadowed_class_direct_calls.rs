@@ -271,6 +271,8 @@ fn own_class_sibling_call_is_unaffected_by_shadowing() {
 // BT-4404: the lookup also names the call shape it was lowered to, so the
 // runtime can raise a structured error when the winning class is a
 // different kind.
+const QUALIFIED_MODULE_LOOKUP: &str =
+    "call 'beamtalk_class_instantiation':'resolve_qualified_spawn_module_or_raise'(";
 const RUNTIME_MODULE_LOOKUP: &str =
     "call 'beamtalk_class_instantiation':'resolve_spawn_module_or_raise'(";
 
@@ -656,7 +658,10 @@ fn spawn_pins_only_the_usual_module_of_a_known_class() {
 #[test]
 fn qualified_spawn_pins_only_the_usual_module_of_a_known_class() {
     const PROMPT: &str = "beamtalk_repl_eval_1";
-    let lookup = format!("{RUNTIME_MODULE_LOOKUP}'RnX', 'spawn', 'actor')");
+    // With the package, so that another package's class is refused.
+    let lookup = format!("{QUALIFIED_MODULE_LOOKUP}{}, 'RnX', 'spawn', 'actor')", {
+        beamtalk_cerl_doc::leaf::binary_lit("pkg").to_pretty_string()
+    });
     for unit in [PROMPT, "bt@pkg@main"] {
         let usual = rn_x_spawn_in(unit, Some("pkg"), &[("RnX", "bt@pkg@rn_x")]);
         assert!(
@@ -680,6 +685,14 @@ fn qualified_spawn_pins_only_the_usual_module_of_a_known_class() {
         let looked_up = rn_x_spawn_in(PROMPT, Some("pkg"), &[("RnX", module)]);
         assert!(looked_up.contains(&lookup), "{module}. Got:\n{looked_up}");
     }
+    let other = rn_x_spawn_in(PROMPT, Some("pkg"), &[("RnX", "bt@other@rn_x")]);
+    assert!(other.contains(&lookup), "Got:\n{other}");
+    // A class in a subdirectory of a dependency is in the module that the index has.
+    let nested = rn_x_spawn_in("bt@other@main", Some("pkg"), &[("RnX", "bt@pkg@sub@rn_x")]);
+    assert!(
+        nested.contains("call 'bt@pkg@sub@rn_x':'spawn'("),
+        "Got:\n{nested}"
+    );
     // A class of a dependency that the index of a build does not cover.
     let pinned = rn_x_spawn_in("bt@other@main", Some("pkg"), &[("RnY", "bt@other@rn_y")]);
     assert!(

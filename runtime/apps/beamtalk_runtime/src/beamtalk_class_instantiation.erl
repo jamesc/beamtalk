@@ -64,6 +64,7 @@ Called by `beamtalk_object_class` gen_server handle_call clauses.
     resolve_is_abstract_or_raise/2,
     resolve_module_or_raise/2,
     resolve_spawn_module_or_raise/3,
+    resolve_qualified_spawn_module_or_raise/4,
     check_init_args/5,
     check_spawn_args/5,
     %% ADR 0123 §3: shared with beamtalk_shape_migration's reconcile step —
@@ -1377,6 +1378,53 @@ resolve_spawn_module_or_raise(ClassName, Selector, Kind) ->
                     <<"The class is not loaded; it may have been removed after this code was compiled">>
                 )
             )
+    end.
+
+-doc """
+As `resolve_spawn_module_or_raise/3`, for a spawn that names the package of the class
+(`json@Counter spawn`). One name has one class in a node, so the loaded `Counter` can be
+another package's, and that one must not be started: `class_not_found` names `json@Counter`.
+""".
+-spec resolve_qualified_spawn_module_or_raise(
+    binary(), class_name(), atom(), actor | supervisor
+) -> module().
+resolve_qualified_spawn_module_or_raise(Package, ClassName, Selector, Kind) ->
+    case is_class_of_package(ClassName, Package) of
+        true ->
+            resolve_spawn_module_or_raise(ClassName, Selector, Kind);
+        false ->
+            Qualified = <<Package/binary, "@", (atom_to_binary(ClassName, utf8))/binary>>,
+            raise_wrapped(
+                beamtalk_error:with_hint(
+                    beamtalk_error:with_message(
+                        beamtalk_error:new(class_not_found, ClassName, Selector),
+                        beamtalk_error:format_text(
+                            "Class '~ts' not found (while resolving '~ts')", [Qualified, Selector]
+                        )
+                    ),
+                    beamtalk_error:format_text(
+                        "The loaded class ~ts is not from package '~ts'", [ClassName, Package]
+                    )
+                )
+            )
+    end.
+
+%% A class that is not loaded counts as the package's: the caller raises for it. The module of a
+%% class typed at the prompt or made with ClassBuilder names no package. Such a class is the
+%% root package's, or the package's that it was redefined from.
+-spec is_class_of_package(class_name(), binary()) -> boolean().
+is_class_of_package(ClassName, Package) ->
+    case beamtalk_class_metadata:lookup_module(ClassName) of
+        {ok, Module} ->
+            case beamtalk_module_name:package_of(Module) of
+                undefined ->
+                    beamtalk_package:root_package_name() =:= Package orelse
+                        lists:member(ClassName, beamtalk_package:classes(Package));
+                Owner ->
+                    Owner =:= Package
+            end;
+        not_found ->
+            true
     end.
 
 %% The structured error for a spawn-family send to a class that is neither an
