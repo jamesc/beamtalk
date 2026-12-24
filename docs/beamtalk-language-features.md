@@ -6762,6 +6762,11 @@ successful in-memory mutation logs unconditionally, including spikes and
 patches against dependency classes (which are not flushable). The
 audit trail is exhaustive on purpose.
 
+A method keeps the `///` doc comment and the `@expect` above it when the new text has
+none, in the running class (`:help`) and in the file. A comment in the new text replaces
+the old one: write it inside the source String, or at the prompt on lines of its own
+before `Counter >> increment => ...`. To delete a doc comment, edit the file.
+
 #### Canonical patch → changes → flush round trip
 
 <!-- btskip: REPL transcript: lines begin with `> `, so it is not evaluable source -->

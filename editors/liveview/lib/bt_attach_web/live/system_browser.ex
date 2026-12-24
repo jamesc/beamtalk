@@ -371,10 +371,15 @@ defmodule BtAttachWeb.Live.SystemBrowser do
   # pane highlights). The selector→clause mapping is best-effort: a delegate that
   # completes in `handle_info` resolves to no clause, and the pane says so rather
   # than pretending.
-  def handle_event("browser_jump_native", %{"class" => class, "selector" => selector}, socket)
+  def handle_event(
+        "browser_jump_native",
+        %{"class" => class, "selector" => selector} = params,
+        socket
+      )
       when is_binary(class) and class != "" and is_binary(selector) do
+    side = if params["side"] == "class", do: "class", else: "instance"
     socket = MethodEditor.open_definition(socket, class)
-    {:noreply, assign(socket, native_view: load_native_view(socket, class, selector))}
+    {:noreply, assign(socket, native_view: load_native_view(socket, class, {side, selector}))}
   end
 
   def handle_event("browser_jump_native", _params, socket), do: {:noreply, socket}
@@ -1029,7 +1034,7 @@ defmodule BtAttachWeb.Live.SystemBrowser do
   # `content: nil` is the honest "source not available" empty state (a `.beam`-only
   # build that shipped no `.erl`); a non-native class / dispatch failure carries an
   # `error` string instead.
-  defp load_native_view(socket, class, selector \\ nil) do
+  defp load_native_view(socket, class, {side, selector} \\ {"instance", nil}) do
     base = %{
       class: class,
       backing_module: nil,
@@ -1042,10 +1047,15 @@ defmodule BtAttachWeb.Live.SystemBrowser do
       # backend resolved (or nil — a delegate may complete in `handle_info`).
       requested_selector: selector,
       selected_clause: nil,
+      # Where the method's code is when it is not a `handle_call` clause.
+      selected_function: nil,
       error: nil
     }
 
-    params = if selector, do: %{class: class, selector: selector}, else: %{class: class}
+    params =
+      if selector,
+        do: %{class: class, side: side, selector: selector},
+        else: %{class: class}
 
     case Facade.dispatch(:browse_native_source, params, RequestContext.build(socket)) do
       {:value, %{} = r} ->
@@ -1065,7 +1075,8 @@ defmodule BtAttachWeb.Live.SystemBrowser do
             editable: Map.get(r, "editable") == true,
             content: nonempty_string(Map.get(r, "content")),
             clauses: Map.get(r, "clauses", []),
-            selected_clause: map_or_nil(Map.get(r, "selected_clause"))
+            selected_clause: map_or_nil(Map.get(r, "selected_clause")),
+            selected_function: map_or_nil(Map.get(r, "selected_function"))
         }
 
       {:error, reason} ->

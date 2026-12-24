@@ -77,3 +77,29 @@ TestCase subclass: StringAdvancedMethodsTest
   testAsInteger => self assert: "42" asInteger equals: 42
 
   testAsFloat => self assert: "3.14" asFloat equals: 3.14
+
+  testAsFloatReadsEveryDecimalNumber =>
+    self assert: "123" asFloat =:= 123.0
+    self assert: "1e3" asFloat =:= 1000.0
+    self assert: "-7" asFloat =:= -7.0
+    self assert: "+1.5E-1" asFloat =:= 0.15
+    self assert: "-0" asFloat =:= -0.0
+    self assert: "0" asFloat =:= 0.0
+
+  testAsFloatRaisesOnOtherText =>
+    #("12a", "", " 1.0", "1.0 ", "1.", ".5", "-", "1e", "1,5", "0x10", "1.0e999")
+      do: [:text | self should: [text asFloat] raise: #parse_error]
+
+  testAsIntegerRaisesOnOtherText =>
+    #("12a", "", " 1", "1.0", "1e3", "-")
+      do: [:text | self should: [text asInteger] raise: #parse_error]
+
+  testNumberConversionErrorsNameTheString =>
+    float := ["12a" asFloat] on: Error do: [:e | e]
+    self assert: float message equals: "Cannot read ""12a"" as a Float"
+    self assert: float selector equals: #asFloat
+    integer := ["" asInteger] on: Error do: [:e | e]
+    self assert: integer message equals: "Cannot read """" as an Integer"
+    self assert: integer selector equals: #asInteger
+    radix := ["zz" asIntegerRadix: 16] on: Error do: [:e | e]
+    self assert: radix message equals: "Cannot read ""zz"" as a base-16 Integer"

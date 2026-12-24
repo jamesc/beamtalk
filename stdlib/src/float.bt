@@ -136,22 +136,27 @@ sealed typed Number subclass: Float
 
   // === Sign and magnitude ===
 
-  /// Negate the receiver.
+  /// Negate the receiver. A zero changes its sign too, as in IEEE 754: `0.0`
+  /// and `-0.0` are equal by `==` and different by `=:=`.
   ///
   /// ## Examples
   /// ```beamtalk
   /// 3.14 negated     // => -3.14
+  /// 0.0 negated      // => -0.0
   /// ```
-  negated -> Float => 0.0 - self
+  negated -> Float => self * -1.0
 
-  /// Absolute value of the receiver.
+  // A comparison cannot tell `-0.0` from `0.0`; `0.0 - self` is `0.0` for both.
+
+  /// Absolute value of the receiver. That of `-0.0` is `0.0`.
   ///
   /// ## Examples
   /// ```beamtalk
   /// -3.14 abs        // => 3.14
   /// 2.5 abs          // => 2.5
+  /// -0.0 abs         // => 0.0
   /// ```
-  abs -> Float => (self < 0.0) ifTrue: [self negated] ifFalse: [self]
+  abs -> Float => (self > 0.0) ifTrue: [self] ifFalse: [0.0 - self]
 
   // `min:`/`max:` are inherited from Number (ADR 0127 §9) — this used to
   // duplicate Integer's copy verbatim.

@@ -107,6 +107,7 @@ a table deleted between an existence check and the op (teardown/shutdown).
     unfinished/0,
     is_published/1,
     sync_exists_flags/0,
+    drop_stale_subclass_edges/0,
     classes_backing_module/1,
     lookup_module/1,
     lookup_methods/1,
@@ -788,10 +789,11 @@ has_row(Name) ->
     end.
 
 -doc """
-Make what hangs off the rows agree with them: the subclass edges, the flags `is_published/1` reads
-and the chains of `beamtalk_superclass_chain`. Called where they can differ: when the table is
+Make what hangs off the rows agree with them: missing subclass edges, the flags `is_published/1`
+reads and the chains of `beamtalk_superclass_chain`. Called where they can differ: when the table is
 created (an earlier one took its rows with it) and when `beamtalk_class_registrar` starts (the one
-before it may have been killed between a row and the rest).
+before it may have been killed between a row and the rest). It leaves an edge no row bears out:
+`drop_stale_subclass_edges/0`.
 """.
 -spec sync_exists_flags() -> ok.
 sync_exists_flags() ->
@@ -805,6 +807,31 @@ sync_exists_flags() ->
     ok = foldl(fun({Name, Superclass}, ok) -> insert_subclass_edge(Superclass, Name) end, ok),
     beamtalk_class_exists_flag:sync(Names),
     beamtalk_superclass_chain:sync(Names).
+
+-doc """
+Drop the subclass edges no row bears out: a class whose writer was killed while it got another
+superclass keeps the edge to the old one, and a superclass with an edge cannot be removed.
+
+Only for `beamtalk_class_registrar` before it takes requests: `reparent/3` writes the new edge
+before the row.
+""".
+-spec drop_stale_subclass_edges() -> ok.
+drop_stale_subclass_edges() ->
+    Edges =
+        try
+            ets:tab2list(?SUBCLASS_INDEX)
+        catch
+            error:badarg -> []
+        end,
+    lists:foreach(
+        fun({{Superclass, Name}}) ->
+            case field(Name, #class_metadata.superclass) of
+                Superclass -> ok;
+                _ -> delete_subclass_edge(Superclass, Name)
+            end
+        end,
+        Edges
+    ).
 
 -doc """
 Remove `Name`'s metadata row and what hangs off it: class-method funs, method records, the

@@ -664,6 +664,18 @@ fn parse_doc_comment_on_class_method() {
 // === is_input_complete tests ===
 
 #[test]
+fn a_doc_comment_alone_waits_for_its_definition() {
+    use crate::source_analysis::needs_blank_line_to_complete;
+    for source in ["/// New doc.", "/// New doc.\n/// More."] {
+        assert!(!is_input_complete(source), "{source:?}");
+        assert!(needs_blank_line_to_complete(source), "{source:?}");
+        assert!(is_input_complete(&format!("{source}\nCart >> one => 1")));
+        assert!(is_input_complete(&format!("{source}\n3 + 4")));
+    }
+    assert!(is_input_complete("// Not a doc comment."));
+}
+
+#[test]
 fn complete_simple_expression() {
     assert!(is_input_complete("3 + 4"));
 }

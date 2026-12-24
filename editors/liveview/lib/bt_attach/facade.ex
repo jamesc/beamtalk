@@ -461,7 +461,12 @@ defmodule BtAttach.Facade do
   # `#beamtalk_error{}` workspace-side.
   defp invoke(:browse_native_source, %{class: class} = params, _ctx) do
     if is_binary(class),
-      do: client().browse_native_source(class, Map.get(params, :selector)),
+      do:
+        client().browse_native_source(
+          class,
+          Map.get(params, :selector),
+          Map.get(params, :side, "instance")
+        ),
       else: {:error, :invalid_params}
   end
 

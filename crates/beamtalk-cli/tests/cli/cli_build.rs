@@ -1627,3 +1627,65 @@ fn build_shows_the_replayed_provision_warning_that_fails_it() {
         .failure()
         .stderr(predicates::str::contains("declares return type Integer"));
 }
+
+/// BT-7096: a build that stops at the first of several files says which command
+/// lists the errors of all.
+#[test]
+fn build_that_stops_at_a_file_names_check() {
+    let project = cli_common::fixture_project();
+    let source = |class: &str| format!("Object subclass: {class}\n  run => [1 + ]\n");
+    for class in ["Bad1", "Bad2"] {
+        std::fs::write(
+            project.path().join("src").join(format!("{class}.bt")),
+            source(class),
+        )
+        .unwrap();
+    }
+    cli_common::beamtalk()
+        .current_dir(project.path())
+        .arg("build")
+        .assert()
+        .failure()
+        .stderr(contains("Failed to compile").and(contains("`beamtalk check`")));
+}
+
+/// BT-7096: the summary counts lints, which a build does not print; it says what
+/// does. And a class tuple of 0.9.0 in native code, which compiles but matches
+/// nothing, is a warning in `build` and in `check`.
+#[test]
+fn build_names_lint_for_its_lints_and_warns_about_old_class_tuples() {
+    let project = cli_common::fixture_project();
+    let write = |path: &str, text: &str| {
+        let path = project.path().join(path);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, text).unwrap();
+    };
+    write(
+        "src/Lints.bt",
+        "Object subclass: Lints\n  run -> Integer =>\n    42\n    7\n",
+    );
+    write(
+        "native/old_tuple.erl",
+        "-module(old_tuple).\n-export([name/1]).\n\
+         name({'$beamtalk_class', Name, _}) -> Name;\nname(_) -> none.\n",
+    );
+    let run = |command: &str| {
+        let output = cli_common::beamtalk()
+            .current_dir(project.path())
+            .arg(command)
+            .output()
+            .unwrap();
+        let stderr = String::from_utf8(output.stderr).unwrap();
+        assert!(output.status.success(), "{stderr}");
+        stderr
+    };
+    let build = run("build");
+    assert!(build.contains("1 lint"), "{build}");
+    assert!(build.contains("`beamtalk lint` shows"), "{build}");
+    for stderr in [build, run("check")] {
+        assert!(
+            stderr.contains("old_tuple.erl:3:6: this tuple matches no class"),
+            "{stderr}"
+        );
+    }
+}

@@ -271,6 +271,15 @@ impl FileWalker {
         Self::source_files().respect_gitignore(true)
     }
 
+    /// Preset for finding the native `.erl` files of packages in a source tree:
+    /// what [`FileWalker::lint_files`] skips, and `include/` as
+    /// [`FileWalker::native_erl_files`] does.
+    pub fn lint_erl_files() -> Self {
+        let mut walker = Self::lint_files().extensions(&["erl"]);
+        walker.excluded_dirs.insert("include".to_string());
+        walker
+    }
+
     // ── Walking ─────────────────────────────────────────────────────────
 
     /// Walk from `path`, returning matching files.

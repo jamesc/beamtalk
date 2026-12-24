@@ -55,6 +55,8 @@ NOT_RUN = {
     "runtime/apps/beamtalk_stdlib/test/beamtalk_arg_type_error_tests.erl": "argument type errors, raised before any I/O",
     "runtime/apps/beamtalk_test_support/test/beamtalk_test_support_helpers_tests.erl":
         "the test helpers put HOME back",
+    "runtime/apps/beamtalk_workspace/test/beamtalk_native_function_tests.erl":
+        "finding a function in Erlang text; no subprocess is started",
     "runtime/apps/beamtalk_workspace/test/beamtalk_release_launcher_tests.erl": "release launchers: nightly",
     "runtime/apps/beamtalk_workspace/test/beamtalk_repl_eval_tests.erl":
         "the OS only decides whether a script can stand in for the compiler: nightly",

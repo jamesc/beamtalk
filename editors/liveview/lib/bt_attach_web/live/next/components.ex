@@ -26,7 +26,31 @@ defmodule BtAttachWeb.Live.Next.Components do
     """
   end
 
+  attr :lines, :list, required: true, doc: "`Native.lines/1` lines"
+  attr :label, :string, required: true
+  attr :marked, :any, default: nil, doc: "the range of lines to point out, from 1"
+
+  @doc "Erlang code. Its colours are in the page: `NextPage` paints Beamtalk only."
+  def erlang(assigns) do
+    ~H"""
+    <div class="bt-code erl" role="group" aria-label={@label}>
+      <div
+        :for={{line, n} <- Enum.with_index(@lines, 1)}
+        class={["ln", @marked && n in @marked && "marked"]}
+        id={if @marked && n == @marked.first, do: "marked-line"}
+        style={"--i:#{line.indent}"}
+        phx-no-format
+      ><%= for segment <- line.segments do %><.segment segment={segment} /><% end %></div>
+    </div>
+    """
+  end
+
   attr :segment, :any, required: true
+
+  defp segment(%{segment: {:token, kind, text}} = assigns) do
+    assigns = assign(assigns, kind: kind, text: text)
+    ~H|<span class={"tok-" <> @kind}>{@text}</span>|
+  end
 
   defp segment(%{segment: {text, kind, name}} = assigns) do
     to = if kind == "class", do: Paths.class(name), else: Paths.uses(name)

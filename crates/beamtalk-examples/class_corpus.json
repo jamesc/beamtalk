@@ -1330,7 +1330,7 @@
       {
         "selector": "compile:source:",
         "signature": "compile: aSelector source: aSource",
-        "doc": "Compile a method from a source body String and install it in this class,\nattempting to record a **durable** ChangeLog entry (ADR 0082).\n\nThis is the primitive that backs the durable live-patch path. The `>>`\npatcher form and `compile:source:` are distinct front doors that converge\nat the runtime install chokepoint (`>>` is not parser sugar for this\nprimitive); both produce the same in-memory patch and ChangeLog entry there\n(`Counter >> increment => body` and `Counter compile: #increment source:\n\"increment => body\"` are equivalent in effect). The body is passed as a\n**String value**, not concatenated into a `>>` expression — tools (MCP\n`save_method`, the browser \"Save\" action, the REPL editor) call this\ndirectly with the body value so a quote char or multi-line body never has\nto be escaped back into source.\n\nThe patch recompiles this class from the source the workspace holds for\nit, so it needs a class with stored source. A stdlib class is refused\n(\"built-in methods are read-only in the workspace\"), and a class with no\nstored source (a dependency class, or a dynamic class made with\nClassBuilder) fails with \"Class source not available\"; in both cases\nnothing is installed. Otherwise the patch installs in memory immediately.\nIf the class is backed by an in-project `.bt` source file, the ChangeLog\nentry is intended `flushable` and a later `Workspace flush` can splice the\nbody back to disk; if its file is missing or outside the project the entry\nis intended `flushable: false` and flush skips it (the patch is still live\nin memory). ChangeLog append is best-effort and does not block or undo\nthe successful in-memory install — the install still succeeds even if\nlogging fails. Returns the receiver class.\n\nSide follows the receiver, like `removeSelector:`: sent to a class\n(`Counter compile: #sel source: \"...\"`) it installs an instance-side\nmethod; sent to its metaclass (`Counter class compile: #sel source:\n\"...\"`) it installs a class-side method, recorded in the ChangeLog tagged\nclass side. `tryCompile:source:` follows the same rule.\n\n## Examples\n```beamtalk\nCounter compile: #increment source: \"increment => self.count := self.count + 1\"\n// => Counter\n```"
+        "doc": "Compile a method from a source body String and install it in this class,\nattempting to record a **durable** ChangeLog entry (ADR 0082).\n\nThis is the primitive that backs the durable live-patch path. The `>>`\npatcher form and `compile:source:` are distinct front doors that converge\nat the runtime install chokepoint (`>>` is not parser sugar for this\nprimitive); both produce the same in-memory patch and ChangeLog entry there\n(`Counter >> increment => body` and `Counter compile: #increment source:\n\"increment => body\"` are equivalent in effect). The body is passed as a\n**String value**, not concatenated into a `>>` expression — tools (MCP\n`save_method`, the browser \"Save\" action, the REPL editor) call this\ndirectly with the body value so a quote char or multi-line body never has\nto be escaped back into source.\n\nA `///` doc comment or an `@expect` that the method has now stays when\n`aSource` has none; one in `aSource` replaces it.\n\nThe patch recompiles this class from the source the workspace holds for\nit, so it needs a class with stored source. A stdlib class is refused\n(\"built-in methods are read-only in the workspace\"), and a class with no\nstored source (a dependency class, or a dynamic class made with\nClassBuilder) fails with \"Class source not available\"; in both cases\nnothing is installed. Otherwise the patch installs in memory immediately.\nIf the class is backed by an in-project `.bt` source file, the ChangeLog\nentry is intended `flushable` and a later `Workspace flush` can splice the\nbody back to disk; if its file is missing or outside the project the entry\nis intended `flushable: false` and flush skips it (the patch is still live\nin memory). ChangeLog append is best-effort and does not block or undo\nthe successful in-memory install — the install still succeeds even if\nlogging fails. Returns the receiver class.\n\nSide follows the receiver, like `removeSelector:`: sent to a class\n(`Counter compile: #sel source: \"...\"`) it installs an instance-side\nmethod; sent to its metaclass (`Counter class compile: #sel source:\n\"...\"`) it installs a class-side method, recorded in the ChangeLog tagged\nclass side. `tryCompile:source:` follows the same rule.\n\n## Examples\n```beamtalk\nCounter compile: #increment source: \"increment => self.count := self.count + 1\"\n// => Counter\n```"
       },
       {
         "selector": "tryCompile:source:",
@@ -4421,12 +4421,12 @@
       {
         "selector": "negated",
         "signature": "negated",
-        "doc": "Negate the receiver.\n\n## Examples\n```beamtalk\n3.14 negated     // => -3.14\n```"
+        "doc": "Negate the receiver. A zero changes its sign too, as in IEEE 754: `0.0`\nand `-0.0` are equal by `==` and different by `=:=`.\n\n## Examples\n```beamtalk\n3.14 negated     // => -3.14\n0.0 negated      // => -0.0\n```"
       },
       {
         "selector": "abs",
         "signature": "abs",
-        "doc": "Absolute value of the receiver.\n\n## Examples\n```beamtalk\n-3.14 abs        // => 3.14\n2.5 abs          // => 2.5\n```"
+        "doc": "Absolute value of the receiver. That of `-0.0` is `0.0`.\n\n## Examples\n```beamtalk\n-3.14 abs        // => 3.14\n2.5 abs          // => 2.5\n-0.0 abs         // => 0.0\n```"
       },
       {
         "selector": "rounded",
@@ -8055,17 +8055,17 @@
       {
         "selector": "asInteger",
         "signature": "asInteger",
-        "doc": "Parse the string as an integer.\n\n## Examples\n```beamtalk\n\"42\" asInteger              // => 42\n```"
+        "doc": "Parse the string as an integer: decimal digits, optionally with a sign\nbefore them.\n\nAny other text, surrounding spaces included, raises an error of kind\n`#parse_error` that names the string.\n\n## Examples\n```beamtalk\n\"42\" asInteger              // => 42\n\"-42\" asInteger             // => -42\n\"4.2\" asInteger             // => ERROR: Cannot read \"4.2\" as an Integer\n```"
       },
       {
         "selector": "asIntegerRadix:",
         "signature": "asIntegerRadix: radix",
-        "doc": "Parse the string as an integer in the given radix (base).\n\nRadix must be between 2 and 36. Digits above 9 are case-insensitive;\na leading `-`/`+` sign is accepted. Empty input, bad digits, or an\nout-of-range radix raise — use `Integer parse:radix:` for the\n`Result`-based version.\n\n## Examples\n```beamtalk\n\"42\" asIntegerRadix: 10   // => 42\n\"ff\" asIntegerRadix: 16   // => 255\n\"101\" asIntegerRadix: 2   // => 5\n```"
+        "doc": "Parse the string as an integer in the given radix (base).\n\nRadix must be between 2 and 36. Digits above 9 are case-insensitive;\na leading `-`/`+` sign is accepted. Empty input and bad digits raise an\nerror of kind `#parse_error`, like `asInteger`, and an out-of-range radix\none of kind `#invalid_argument` — use `Integer parse:radix:` for the\n`Result`-based version.\n\n## Examples\n```beamtalk\n\"42\" asIntegerRadix: 10   // => 42\n\"ff\" asIntegerRadix: 16   // => 255\n\"101\" asIntegerRadix: 2   // => 5\n```"
       },
       {
         "selector": "asFloat",
         "signature": "asFloat",
-        "doc": "Parse the string as a float.\n\n## Examples\n```beamtalk\n\"3.14\" asFloat              // => 3.14\n```"
+        "doc": "Parse the string as a float: decimal digits, optionally with a sign, a\nfraction and an exponent. The text of an integer is read too.\n\nAny other text, surrounding spaces included, and a number no `Float` can\nhold raise an error of kind `#parse_error` that names the string.\n\n## Examples\n```beamtalk\n\"3.14\" asFloat              // => 3.14\n\"123\" asFloat               // => 123.0\n\"1e3\" asFloat               // => 1.0e3\n\"12a\" asFloat               // => ERROR: Cannot read \"12a\" as a Float\n```"
       },
       {
         "selector": "asAtom",

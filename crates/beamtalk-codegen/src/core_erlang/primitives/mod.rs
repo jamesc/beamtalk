@@ -1448,14 +1448,14 @@ mod tests {
                 "String",
                 "asInteger",
                 &[],
-                "call 'erlang':'binary_to_integer'(call 'beamtalk_primitive':'string_to_binary'(Self))",
+                "call 'beamtalk_string':'as_integer'(Self)",
             ),
             (
                 "test_string_as_float",
                 "String",
                 "asFloat",
                 &[],
-                "call 'erlang':'binary_to_float'(call 'beamtalk_primitive':'string_to_binary'(Self))",
+                "call 'beamtalk_string':'as_float'(Self)",
             ),
             (
                 "test_string_as_atom",

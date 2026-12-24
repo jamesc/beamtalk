@@ -430,7 +430,7 @@ enum Added {
 /// is the method's span again (BT-7059).
 ///
 /// Adds a comment to every line of every method in the corpus: on a line of its
-/// own below it (in the header, between statements, inside them and after the
+/// own below it (in the header, not between it and an `@expect` above it, between statements, inside them and after the
 /// last one), at its end, and at its end after a `.`. Then runs the save
 /// pipeline, splices the result over the method, and requires the comment to be
 /// in the file and the re-resolved span to be exactly what was saved.
@@ -458,7 +458,10 @@ fn corpus_saves_keep_a_comment_added_on_any_line() {
             let lines: Vec<&str> = disk_slice.trim_end_matches('\n').split('\n').collect();
             let header = lines
                 .iter()
-                .position(|l| !l.trim_start().starts_with("///"))
+                .position(|l| {
+                    let l = l.trim_start();
+                    !l.starts_with("///") && !l.starts_with("@expect")
+                })
                 .unwrap_or(0);
             let places = [Added::OwnLine, Added::LineEnd, Added::AfterPeriod];
             for (after, added) in (header..lines.len()).flat_map(|i| places.map(|a| (i, a))) {
