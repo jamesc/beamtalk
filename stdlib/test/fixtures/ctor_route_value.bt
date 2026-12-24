@@ -1,0 +1,11 @@
+// Copyright 2026 James Casey
+// SPDX-License-Identifier: Apache-2.0
+
+// A `Value` class with factories that send the constructors to `self`.
+
+Value subclass: CtorRouteValue
+  field: x = 0
+
+  class make -> Dynamic => self new
+
+  class make: arg -> Dynamic => self new: arg

@@ -1,0 +1,15 @@
+// Copyright 2026 James Casey
+// SPDX-License-Identifier: Apache-2.0
+
+// The root of the chain in constructor_routes_test.bt: a class that defines both
+// constructors, and factories that send them to `self`.
+
+Object subclass: CtorRouteBase
+
+  class new -> Dynamic => #(#base, self)
+
+  class new: arg -> Dynamic => #(#base, self, arg)
+
+  class make -> Dynamic => self new
+
+  class make: arg -> Dynamic => self new: arg

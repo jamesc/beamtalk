@@ -1,0 +1,10 @@
+// Copyright 2026 James Casey
+// SPDX-License-Identifier: Apache-2.0
+
+// Abstract, with constructors of its own.
+
+abstract Object subclass: CtorRouteAbstractOwn
+
+  class new -> Dynamic => #own
+
+  class new: _arg -> Dynamic => #own

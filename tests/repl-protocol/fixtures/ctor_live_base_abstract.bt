@@ -1,0 +1,13 @@
+// Copyright 2026 James Casey
+// SPDX-License-Identifier: Apache-2.0
+
+// ctor_live_base.bt, with the class abstract.
+abstract Object subclass: CtorLiveBase
+
+  class new -> Dynamic => #(#base, self)
+
+  class new: arg -> Dynamic => #(#base, self, arg)
+
+  class make -> Dynamic => self new
+
+  class make: arg -> Dynamic => self new: arg
