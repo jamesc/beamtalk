@@ -164,6 +164,8 @@ export const CmEditor = {
           keymap.of([
             { key: "Enter", run: enter },
             { key: "Mod-Enter", run },
+            // Mod is Command on Apple devices, and the label says Control.
+            { key: "Ctrl-Enter", run },
           ]),
         ),
       )
