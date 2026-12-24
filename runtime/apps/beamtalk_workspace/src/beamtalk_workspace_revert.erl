@@ -327,6 +327,7 @@ revert_in_edit(ClassNameBin, SelectorAtom, TargetSide, AuthorKind) ->
             Side = revert_side(Entry),
             ok = refuse_when_name_was_taken(Entry),
             ok = refuse_edit_with_later_rename(Entry),
+            ok = refuse_edit_of_earlier_definition(Entry),
             install_revert_patch(ClassNameBin, SelectorAtom, PrevBody, Side, AuthorKind);
         {revert_trials, [Newest | _] = Trials} ->
             %% Trials are thrown away. The saved change under them is live again and
@@ -439,6 +440,7 @@ revert_removal(ClassNameBin, SelectorAtom, Entry) ->
             %% structured error for any other, sideless kind) via
             %% `entry_side/1` — see its doc.
             ok = refuse_edit_with_later_rename(Entry),
+            ok = refuse_edit_of_earlier_definition(Entry),
             remove_reverted_method(ClassNameBin, SelectorAtom, revert_side(Entry), Entry)
     end.
 
@@ -491,9 +493,15 @@ check_not_in_another_file(Entry) ->
     InAnother =
         is_binary(Recorded) andalso is_binary(Now) andalso
             not lists:member(Now, files_since(Recorded)),
-    case InAnother of
-        true -> {error, name_was_taken_error(Entry)};
-        false -> ok
+    %% What an edit without a file recorded is not what the loaded file says: a flush
+    %% would write it there.
+    LoadedSince =
+        is_binary(Now) andalso is_edit_without_file(Entry) andalso
+            beamtalk_repl_loader_changelog_entries:has_project_file(ClassNameBin),
+    case {InAnother, LoadedSince} of
+        {true, _} -> {error, name_was_taken_error(Entry)};
+        {_, true} -> {error, loaded_since_error(edit_change(Entry), Now)};
+        _ -> ok
     end.
 
 %% `File` and where renames and moves put it, one after the other. One from before the
@@ -568,6 +576,50 @@ refuse_edit_with_later_rename(Entry) ->
                 )
             )
     end.
+
+%% An edit of a class without a file recorded what the class's own text had, which says
+%% nothing about a definition that replaced the class since. Going back to it would take
+%% away what that brought. `check_not_in_another_file/1` is for a file loaded since.
+-spec refuse_edit_of_earlier_definition(beamtalk_workspace_changelog:entry()) -> ok.
+refuse_edit_of_earlier_definition(Entry) ->
+    Seq = beamtalk_workspace_changelog:entry_seq(Entry),
+    Current = beamtalk_workspace_changelog:edits_since_defined(
+        beamtalk_workspace_changelog:entry_class(Entry),
+        beamtalk_workspace_changelog:entry_selector(Entry),
+        beamtalk_workspace_changelog:entry_side(Entry)
+    ),
+    IsCurrent = lists:any(
+        fun(E) -> beamtalk_workspace_changelog:entry_seq(E) =:= Seq end, Current
+    ),
+    case IsCurrent orelse not is_edit_without_file(Entry) of
+        true -> ok;
+        false -> beamtalk_error:raise(defined_since_error(Entry))
+    end.
+
+%% Whether `Entry` is a kept edit of a method, made while its class had no project file.
+-spec is_edit_without_file(beamtalk_workspace_changelog:entry()) -> boolean().
+is_edit_without_file(Entry) ->
+    lists:member(
+        beamtalk_workspace_changelog:entry_kind(Entry), [instance, class, 'remove-method']
+    ) andalso
+        beamtalk_workspace_changelog:entry_source_file(Entry) =:= undefined andalso
+        beamtalk_workspace_changelog:entry_intent(Entry) =:= durable.
+
+-spec defined_since_error(beamtalk_workspace_changelog:entry()) -> #beamtalk_error{}.
+defined_since_error(Entry) ->
+    revert_state_error(
+        iolist_to_binary([
+            <<"revert: cannot undo ">>,
+            edit_change(Entry),
+            <<": since then ">>,
+            beamtalk_workspace_changelog:entry_class(Entry),
+            <<" got a whole new definition. Undo that first">>
+        ])
+    ).
+
+-spec edit_change(beamtalk_workspace_changelog:entry()) -> iodata().
+edit_change(Entry) ->
+    [<<"the change of ">>, edit_name(Entry)].
 
 %% The new name that a rename gave.
 -spec rename_target(beamtalk_workspace_changelog:entry()) -> binary().
@@ -712,18 +764,25 @@ check_not_loaded_since(ClassNameBin, Source, File) ->
             ok;
         Loaded ->
             case Loaded =:= File andalso live_source(ClassNameBin) =:= Source of
-                true -> ok;
-                false -> {error, loaded_since_error(ClassNameBin, Loaded)}
+                true ->
+                    ok;
+                false ->
+                    {error,
+                        loaded_since_error([<<"the new definition of ">>, ClassNameBin], Loaded)}
             end
     end.
 
--spec loaded_since_error(binary(), binary()) -> #beamtalk_error{}.
-loaded_since_error(ClassNameBin, File) ->
+%% `Change` names what is not undone.
+-spec loaded_since_error(iodata(), binary()) -> #beamtalk_error{}.
+loaded_since_error(Change, File) ->
     revert_state_error(
         iolist_to_binary([
-            <<"revert: cannot undo the new definition of ">>,
-            ClassNameBin,
-            <<": since then its file was loaded, or its rename was saved, and it belongs to ">>,
+            <<"revert: cannot undo ">>,
+            Change,
+            <<
+                ": since then the class's file was loaded, or its rename was saved, and it "
+                "belongs to "
+            >>,
             File,
             <<". Load that file to go back to what it says">>
         ])

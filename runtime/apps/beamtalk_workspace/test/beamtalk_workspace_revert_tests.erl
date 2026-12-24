@@ -229,7 +229,9 @@ revert_e2e_test_() ->
             fun undoing_a_trial_without_a_file/1,
             fun undoing_an_edit_and_then_the_replacement/1,
             fun undoing_an_edit_leaves_one_from_before_the_replacement/1,
-            fun taking_back_an_edit_after_the_file_was_loaded_again/1
+            fun taking_back_an_edit_after_the_file_was_loaded_again/1,
+            fun undoing_an_edit_from_before_the_file_was_loaded_is_refused/1,
+            fun undoing_an_edit_from_before_a_new_definition_is_refused/1
         ]}}.
 
 %% Start the heavy, node-global apps once for the whole suite (the compiler port
@@ -3190,6 +3192,85 @@ taking_back_an_edit_after_the_file_was_loaded_again(#{tmp := Tmp, unique := U}) 
         }
      || Side <- [instance, class], How <- [undo, remove]
     ].
+
+%% What an edit without a file recorded says nothing about the class that its file, or
+%% another definition, brought since.
+undoing_an_edit_from_before_the_file_was_loaded_is_refused(#{tmp := Tmp, unique := U}) ->
+    [
+        {
+            lists:flatten(io_lib:format("~p ~p", [Side, Case])),
+            fun() ->
+                beamtalk_workspace_changelog:clear(),
+                {Name, Path, _} = saved_class(Tmp, lists:concat(["Stale", U, Side, Case])),
+                Text = iolist_to_binary([
+                    <<"Actor subclass: ">>, Name, <<"\n">>, on_side(Side), <<"f => 1\n">>
+                ]),
+                ok = file:write_file(Path, Text),
+                {ok, _} = beamtalk_repl_loader_reload:reload_class_file(Path),
+                ok = redefine(Name, evaluated(Case, Side)),
+                ok = trial_step(Tmp, Name, Side, edit_step(Case)),
+                {ok, _} = beamtalk_repl_loader_reload:reload_class_file(Path),
+                Message = refused_undo(Name, <<"f">>, Side),
+                ?assertNotEqual(nomatch, binary:match(Message, <<"Load that file">>)),
+                %% As a set (`revertAll:`).
+                [Edit] = [
+                    E
+                 || E <- beamtalk_workspace_changelog:active_entries(),
+                    beamtalk_workspace_changelog:entry_selector(E) =:= <<"f">>
+                ],
+                {ok, Summary} = beamtalk_workspace_revert_set:revert_entries([
+                    beamtalk_workspace_changelog:entry_seq(Edit)
+                ]),
+                ?assertMatch(#{reverted := 0, left := [_]}, Summary),
+                ?assertEqual(Text, tracked_source(Name)),
+                ?assert(lists:member(f, methods_on(Name, Side))),
+                {ok, _} = beamtalk_workspace_flush:flush(),
+                ?assertEqual({ok, Text}, file:read_file(Path))
+            end
+        }
+     || Side <- [instance, class], Case <- [changed, added, removed]
+    ].
+
+undoing_an_edit_from_before_a_new_definition_is_refused(#{tmp := Tmp, unique := U}) ->
+    [
+        {
+            lists:flatten(io_lib:format("~p ~p", [Side, Case])),
+            fun() ->
+                beamtalk_workspace_changelog:clear(),
+                Name = typed_class(
+                    lists:concat(["twice", U, Side, Case]), evaluated(Case, Side)
+                ),
+                First = tracked_source(Name),
+                ok = trial_step(Tmp, Name, Side, edit_step(Case)),
+                Edited = tracked_source(Name),
+                ok = redefine(Name, iolist_to_binary([on_side(Side), <<"f => 5\n">>])),
+                Second = tracked_source(Name),
+                Message = refused_undo(Name, <<"f">>, Side),
+                ?assertNotEqual(nomatch, binary:match(Message, <<"Undo that first">>)),
+                ?assertEqual(Second, tracked_source(Name)),
+                ?assert(lists:member(f, methods_on(Name, Side))),
+                %% Doing what the message says.
+                _ = revert_row(Name, 'class-def'),
+                ?assertEqual(code_of(Edited), code_of(tracked_source(Name))),
+                ok = trial_step(Tmp, Name, Side, {undo, f}),
+                ?assertEqual(code_of(First), code_of(tracked_source(Name)))
+            end
+        }
+     || Side <- [instance, class], Case <- [changed, added, removed]
+    ].
+
+evaluated(added, _Side) -> <<"  state: a = 1\n">>;
+evaluated(_, Side) -> iolist_to_binary([on_side(Side), <<"f => 7\n">>]).
+
+edit_step(removed) -> {remove, f};
+edit_step(_) -> {save, f, 9}.
+
+refused_undo(Name, Selector, Side) ->
+    {error, #beamtalk_error{kind = revert_not_possible, message = {beamtalk_string, Message}}} =
+        beamtalk_workspace_interface_primitives:revert_method(Name, Selector, Side),
+    Message.
+
+methods_on(Name, Side) -> local_methods(binary_to_atom(Name), Side).
 
 %% A class as evaluating its definition leaves it: without a file.
 typed_class(Tag, Body) ->
