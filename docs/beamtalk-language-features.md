@@ -7898,6 +7898,11 @@ supervisor and the child, and nothing is stopped or removed. Remove the child
 from the supervisor first (`terminateChild:` then `deleteChild:`), then remove
 the class. Unsupervised actors of the class are stopped as before.
 
+A constructor of the class that is still running is waited for, for 5 seconds.
+Then `removeFromSystem` raises a `timeout` error, and the class stays. Its
+unsupervised actors have been stopped by then. Remove the class again once the
+constructor has ended.
+
 <!-- btskip: does not run as written: Cannot remove stdlib class 'Integer' -->
 ```beamtalk
 Counter removeFromSystem   // => nil  // Counter class removed; refuses if Counter has subclasses

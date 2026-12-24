@@ -228,14 +228,18 @@ raise_constructor_running(ClassName, Selector) ->
             ClassName,
             Selector,
             <<" is running a constructor and">>,
-            <<" was given up: the class is still there, and its actors were stopped">>
+            <<" was given up: the class is still there, and its actors were stopped">>,
+            <<
+                "End the constructor, or wait until it has ended, and remove the class "
+                "again."
+            >>
         )
     ).
 
 %% The class's constructor owner did not answer in time. `Doing` says what it does, and `Outcome`
 %% what became of the edit `Selector`.
--spec class_busy_error(atom(), atom(), binary(), binary()) -> #beamtalk_error{}.
-class_busy_error(ClassName, Selector, Doing, Outcome) ->
+-spec class_busy_error(atom(), atom(), binary(), binary(), binary()) -> #beamtalk_error{}.
+class_busy_error(ClassName, Selector, Doing, Outcome, Hint) ->
     Message = iolist_to_binary([
         <<"Class '">>,
         atom_to_binary(ClassName, utf8),
@@ -251,11 +255,7 @@ class_busy_error(ClassName, Selector, Doing, Outcome) ->
         beamtalk_error:with_message(
             beamtalk_error:new(timeout, ClassName, Selector), Message
         ),
-        <<
-            "A block from one of its class methods, run by another class or actor "
-            "while the class waits on it, cannot change that class. Change it from "
-            "outside."
-        >>
+        Hint
     ).
 
 -spec probe_class(pid(), atom(), atom()) -> ok.
@@ -269,7 +269,12 @@ probe_class(OwnerPid, ClassName, Selector) ->
                     ClassName,
                     Selector,
                     <<" is waiting on this process and">>,
-                    <<" was not started and nothing was changed">>
+                    <<" was not started and nothing was changed">>,
+                    <<
+                        "A block from one of its class methods, run by another class or actor "
+                        "while the class waits on it, cannot change that class. Change it from "
+                        "outside."
+                    >>
                 )
             );
         exit:_ ->
