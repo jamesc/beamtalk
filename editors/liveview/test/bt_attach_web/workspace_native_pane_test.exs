@@ -225,6 +225,20 @@ defmodule BtAttachWeb.WorkspaceNativePaneTest do
       refute html =~ "native-clause-active"
     end
 
+    test "a class method's delegate names the function it runs", %{conn: conn} do
+      {:ok, view, _html} = live(owner_conn(conn), "/")
+
+      html =
+        render_click(view, "browser_jump_native", %{
+          "class" => "Subprocess",
+          "side" => "class",
+          "selector" => "run:"
+        })
+
+      assert html =~ "run/1"
+      refute html =~ "No direct"
+    end
+
     test "an observer sees the read-only native pane", %{conn: conn} do
       {:ok, view, _html} = live(observer_conn(conn), "/")
 

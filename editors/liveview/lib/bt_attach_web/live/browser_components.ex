@@ -613,7 +613,22 @@ defmodule BtAttachWeb.Live.BrowserComponents do
       <%!-- A delegate the backend could not map to a `handle_call` clause (it
            replies from `handle_info` / a helper): say so rather than silently
            highlighting nothing. Only on a method→clause jump (requested_selector). --%>
-      <div :if={@view[:requested_selector] && is_nil(@view.selected_clause)} class="muted-note">
+      <div
+        :if={is_nil(@view.selected_clause) && is_map(@view[:selected_function])}
+        class="muted-note"
+      >
+        <code class="mono">{@view.requested_selector}</code>
+        runs
+        <code class="mono">{@view.selected_function["name"]}/{@view.selected_function["arity"]}</code>
+        · line {@view.selected_function["line"]}
+      </div>
+      <div
+        :if={
+          @view[:requested_selector] && is_nil(@view.selected_clause) &&
+            is_nil(@view[:selected_function])
+        }
+        class="muted-note"
+      >
         No direct <code class="mono">handle_call</code>
         clause for <code class="mono">{@view.requested_selector}</code>
         — this delegate completes in <code class="mono">handle_info</code> or a helper.

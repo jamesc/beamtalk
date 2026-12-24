@@ -251,11 +251,15 @@ impl CoreErlangGenerator {
             module,
             include_standalone,
             synthesize_supervision_spec,
-            if class.backing_module.is_some() {
-                Self::native_flag_entry()
-            } else {
-                Document::Nil
-            },
+            class
+                .backing_module
+                .as_ref()
+                .map_or(Document::Nil, |backing| {
+                    docvec![
+                        Self::native_flag_entry(),
+                        Self::native_module_entry(&backing.name),
+                    ]
+                }),
             package_name,
             provenance,
         )
@@ -271,6 +275,19 @@ impl CoreErlangGenerator {
             leaf::atom("native"),
             " => ",
             leaf::atom("true"),
+        ]
+    }
+
+    /// The `'native_module'` meta entry of a `native:` class that is not an actor: the
+    /// Erlang module its `self delegate` methods call (ADR 0101). Not
+    /// `'backing_module'`, which a native actor's facade has instead and which the
+    /// runtime takes for the module of the actor's process.
+    fn native_module_entry(module: &str) -> Document<'static> {
+        docvec![
+            ",\n      ",
+            leaf::atom("native_module"),
+            " => ",
+            leaf::atom(module.to_string()),
         ]
     }
 

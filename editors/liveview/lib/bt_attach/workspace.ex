@@ -597,18 +597,26 @@ defmodule BtAttach.Workspace do
   `source_origin`, `editable` (`project` ⇒ `true`), `content` (`null` =
   "source not available"), and a best-effort `handle_call` clause line-map
   (`clauses`). When `selector` is given, `selected_clause` points at the matching
-  clause (or `null` — the delegate's work may live in `handle_info`). A non-native
+  clause (or `null` — the delegate's work may live in `handle_info`), and
+  `selected_function` (`name`, `arity`, `line`, `end_line`) at the Erlang code that the
+  method on `side` runs, a `handle_call` clause or not. A non-native
   class comes back as a structured `#beamtalk_error{}` (`{:error, reason}`).
   """
-  @spec browse_native_source(String.t(), String.t() | nil) ::
+  @spec browse_native_source(String.t(), String.t() | nil, String.t()) ::
           {:value, term()} | {:error, term()}
-  def browse_native_source(class, selector \\ nil)
+  def browse_native_source(class, selector \\ nil, side \\ "instance")
 
-  def browse_native_source(class, nil) when is_binary(class),
+  def browse_native_source(class, nil, _side) when is_binary(class),
     do: dispatch_browse("browse-native-source", %{"class" => class})
 
-  def browse_native_source(class, selector) when is_binary(class) and is_binary(selector),
-    do: dispatch_browse("browse-native-source", %{"class" => class, "selector" => selector})
+  def browse_native_source(class, selector, side)
+      when is_binary(class) and is_binary(selector) and is_binary(side),
+      do:
+        dispatch_browse("browse-native-source", %{
+          "class" => class,
+          "selector" => selector,
+          "side" => side
+        })
 
   @doc """
   Return the Erlang source of a standalone native `module` for the System

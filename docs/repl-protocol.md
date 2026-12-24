@@ -1063,7 +1063,7 @@ this table drifts from the fixture. To refresh it after editing the op table:
 | `browse-method-source` | `class`, `side`, `selector` | — | `always` | `read` | `beamtalk_repl_ops_browse` |
 | `browse-class-definition` | `class` | — | `always` | `read` | `beamtalk_repl_ops_browse` |
 | `browse-categories` | `class` | — | `always` | `read` | `beamtalk_repl_ops_browse` |
-| `browse-native-source` | — | `class`, `module`, `selector` | `always` | `read` | `beamtalk_repl_ops_browse` |
+| `browse-native-source` | — | `class`, `module`, `selector`, `side` | `always` | `read` | `beamtalk_repl_ops_browse` |
 | `browse-native-modules` | — | — | `always` | `read` | `beamtalk_repl_ops_browse` |
 | `browse-type-aliases` | — | — | `always` | `read` | `beamtalk_repl_ops_browse` |
 | `browse-alias-source` | `name` | `package` | `always` | `read` | `beamtalk_repl_ops_browse` |
