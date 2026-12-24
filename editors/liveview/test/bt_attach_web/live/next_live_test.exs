@@ -205,6 +205,59 @@ defmodule BtAttachWeb.NextLiveTest do
 
   @increment "/next/code/Counter/instance/increment"
 
+  describe "the Erlang behind a native class" do
+    @read_line "/next/code/Subprocess/instance/readLine"
+
+    test "a native method shows the function it runs, and leads to it in the file",
+         %{conn: conn} do
+      view = open(conn, @read_line)
+
+      assert code(view, "#open-method .bt-code.erl .ln") == [
+               "handle_call({readLine, []}, From, State) ->",
+               "    {noreply, State}."
+             ]
+
+      view |> element("#open-method a", "beamtalk_subprocess:handle_call/3") |> render_click()
+      assert_patch(view, "/next/erlang/Subprocess/instance/readLine")
+      assert has_element?(view, "h1", "beamtalk_subprocess")
+      assert has_element?(view, "#marked-line", "handle_call({readLine, []}")
+      assert has_element?(view, ".list .item.on", "Subprocess")
+
+      view |> element(".crumbs a", "Subprocess") |> render_click()
+      assert_patch(view, "/next/code/Subprocess")
+      refute has_element?(view, ".erl")
+    end
+
+    test "without a known function the method names the module only", %{conn: conn} do
+      view = open(conn, "/next/code/Subprocess/instance/writeLine%3A")
+      assert has_element?(view, "#open-method a[href$='writeLine%3A']", "beamtalk_subprocess")
+      refute has_element?(view, "#open-method .erl")
+    end
+
+    test "the class page leads to the whole file, which marks nothing", %{conn: conn} do
+      view = open(conn, "/next/code/Subprocess")
+      view |> element(".title a", "beamtalk_subprocess") |> render_click()
+      assert_patch(view, "/next/erlang/Subprocess")
+      assert has_element?(view, ".erl .ln", "handle_call({readLine")
+      refute has_element?(view, "#marked-line")
+    end
+
+    test "a module without its source, and a class without Erlang, say so", %{conn: conn} do
+      view = open(conn, "/next/erlang/Headless")
+      assert has_element?(view, "h1", "beamtalk_headless")
+      assert has_element?(view, "#page", "came without its source")
+
+      view = open(conn, "/next/erlang/Counter")
+      assert has_element?(view, "#page [role=alert]", "not native-backed")
+      refute has_element?(open(conn, @increment), ".erl")
+    end
+
+    test "an observer can read it too", %{observer: conn} do
+      view = open(conn, @read_line)
+      assert has_element?(view, "#open-method .erl .ln", "handle_call({readLine")
+    end
+  end
+
   describe "getting in" do
     test "a visitor who is not signed in is sent to sign in", %{conn: conn} do
       signed_out = Plug.Test.init_test_session(conn, %{"bt_user" => nil})

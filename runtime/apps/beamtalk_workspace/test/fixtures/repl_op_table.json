@@ -72,7 +72,7 @@
   {"access":"read","capability":"always","handler":"beamtalk_repl_ops_browse","op":"browse-method-source","optional":[],"params":["class","side","selector"]},
   {"access":"read","capability":"always","handler":"beamtalk_repl_ops_browse","op":"browse-class-definition","optional":[],"params":["class"]},
   {"access":"read","capability":"always","handler":"beamtalk_repl_ops_browse","op":"browse-categories","optional":[],"params":["class"]},
-  {"access":"read","capability":"always","handler":"beamtalk_repl_ops_browse","notes":"One of `class` / `module` is required.","op":"browse-native-source","optional":["class","module","selector"],"params":[]},
+  {"access":"read","capability":"always","handler":"beamtalk_repl_ops_browse","notes":"One of `class` / `module` is required.","op":"browse-native-source","optional":["class","module","selector","side"],"params":[]},
   {"access":"read","capability":"always","handler":"beamtalk_repl_ops_browse","op":"browse-native-modules","optional":[],"params":[]},
   {"access":"read","capability":"always","handler":"beamtalk_repl_ops_browse","op":"browse-type-aliases","optional":[],"params":[]},
   {"access":"read","capability":"always","handler":"beamtalk_repl_ops_browse","op":"browse-alias-source","optional":["package"],"params":["name"]},

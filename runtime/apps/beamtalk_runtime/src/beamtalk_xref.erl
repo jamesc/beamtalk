@@ -92,6 +92,7 @@ See also: docs/ADR/0087-maintained-xref-index-for-system-navigation.md
     allSentSelectors/0,
     callers_of_native_module/1,
     ffiSites/3,
+    ffi_function/1,
     method_info/3,
     method_origin/3,
     state_var_line/2,
@@ -1153,16 +1154,26 @@ existing_atom(Name) ->
 %% Does the stored send selector name `FunName` at `Arity`?
 -spec ffi_selector_matches(selector(), binary(), non_neg_integer() | any) -> boolean().
 ffi_selector_matches(Selector, FunName, Arity) ->
+    case ffi_function(Selector) of
+        {FunName, Actual} -> Arity =:= any orelse Arity =:= Actual;
+        _ -> false
+    end.
+
+-doc """
+The Erlang function that a send of `Selector` to a native module calls, as
+`{Name, ArgumentCount}`: `foo` is `foo/0` and `foo:bar:` is `foo/2`. A binary
+selector (`+`) names no Erlang function.
+""".
+-spec ffi_function(selector()) -> {binary(), arity()} | none.
+ffi_function(Selector) ->
     case binary:split(atom_to_binary(Selector), <<":">>, [global]) of
-        %% Unary: `foo` is Erlang `foo/0`. A binary selector (`+`) is not an
-        %% identifier and names no Erlang function.
-        [FunName] ->
-            is_identifier(FunName) andalso (Arity =:= any orelse Arity =:= 0);
-        %% Keyword: `foo:bar:` is `foo/2`.
-        [FunName | Rest] when Rest =/= [] ->
-            Arity =:= any orelse Arity =:= length(Rest);
-        _ ->
-            false
+        [Name] ->
+            case is_identifier(Name) of
+                true -> {Name, 0};
+                false -> none
+            end;
+        [Name | Arguments] ->
+            {Name, length(Arguments)}
     end.
 
 -spec is_identifier(binary()) -> boolean().

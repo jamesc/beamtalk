@@ -243,7 +243,9 @@ defmodule BtAttach.DocFormat do
     |> String.replace("\r", "\n")
   end
 
-  defp blank?(line), do: String.trim(line) == ""
+  # A line that is an HTML comment (`<!-- btskip: … -->`, a note to the doc-example
+  # runner) is not shown, as in any Markdown.
+  defp blank?(line), do: String.trim(line) == "" or line =~ ~r/^\s*<!--.*-->\s*$/
 
   defp fence?(line), do: String.starts_with?(String.trim_leading(line), "```")
 

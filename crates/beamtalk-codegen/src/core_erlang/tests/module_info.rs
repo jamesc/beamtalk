@@ -74,6 +74,22 @@ fn supervisor_module_has_module_info() {
     assert_module_info("bt@web_app", &generate_named(&module, "bt@web_app"));
 }
 
+/// The runtime starts an actor's process from `backing_module`, so a native class with
+/// no process of its own names its module under another key.
+#[test]
+fn a_native_class_names_its_erlang_module_in_its_meta() {
+    let source = "sealed typed Object subclass: Clock native: my_clock\n\n  class now -> Integer => self delegate\n";
+    let code = generate_named(&parse_module(source), "bt@clock");
+    assert!(code.contains("'native_module' => 'my_clock'"), "{code}");
+    assert!(!code.contains("'backing_module' =>"), "{code}");
+
+    let plain = generate_named(
+        &parse_module("Object subclass: Clock\n\n  class now => 1\n"),
+        "bt@clock",
+    );
+    assert!(!plain.contains("'native_module'"), "{plain}");
+}
+
 #[test]
 fn native_facade_module_has_module_info() {
     let module = parse_module("Actor subclass: Wrapper native: my_mod\n  doIt => self delegate\n");

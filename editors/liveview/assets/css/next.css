@@ -229,6 +229,8 @@ kbd { font: inherit; font-size: 12px; opacity: .8; }
 .diff .add { background: var(--add); }
 .diff .remove { background: var(--del); }
 .mk::before { content: attr(data-mark); position: absolute; left: -2ch; text-indent: 0; color: var(--mute); user-select: none; }
+.path { padding-bottom: 8px; }
+.erl .marked { background: var(--side); }
 .gap { color: var(--mute); font-family: system-ui, sans-serif; padding: 4px 0; }
 .doc pre.doc-code { margin: 5px 0 0; padding: 6px 10px; border-radius: 7px; background: var(--side); white-space: pre-wrap; overflow-wrap: anywhere; }
 .open .doc pre.doc-code { background: var(--bg); }

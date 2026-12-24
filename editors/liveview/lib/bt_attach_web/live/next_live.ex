@@ -31,6 +31,7 @@ defmodule BtAttachWeb.NextLive do
   alias BtAttachWeb.Live.Next.Code
   alias BtAttachWeb.Live.Next.Files
   alias BtAttachWeb.Live.Next.Find
+  alias BtAttachWeb.Live.Next.Native
   alias BtAttachWeb.Live.Next.Objects
   alias BtAttachWeb.Live.Next.Paths
   alias BtAttachWeb.Live.Next.SourceLines
@@ -49,6 +50,7 @@ defmodule BtAttachWeb.NextLive do
     home: :code,
     class: :code,
     method: :code,
+    erlang: :code,
     uses: :code,
     objects: :objects,
     object: :objects,
@@ -179,13 +181,22 @@ defmodule BtAttachWeb.NextLive do
   defp clear_unread(%{assigns: %{attached: true}} = socket), do: socket
 
   defp clear_unread(socket),
-    do: assign(socket, page: nil, method: nil, uses: nil, object: nil, processes: nil)
+    do:
+      assign(socket,
+        page: nil,
+        method: nil,
+        erlang: nil,
+        uses: nil,
+        object: nil,
+        processes: nil
+      )
 
   # Read what the current place shows. Called again whenever the image changed.
   defp read(%{assigns: %{attached: false}} = socket), do: socket
 
   defp read(%{assigns: %{place: place, params: params}} = socket) do
     socket = if place == :object, do: socket, else: Objects.leave(socket)
+    socket = if place == :erlang, do: socket, else: assign(socket, :erlang, nil)
     socket = if @view_of[place] == :objects, do: Objects.load(socket), else: socket
 
     socket |> read(place, params) |> Code.leave_editor() |> Structure.leave()
@@ -214,6 +225,15 @@ defmodule BtAttachWeb.NextLive do
   defp read(socket, :method, %{"class" => class, "side" => side, "selector" => selector}) do
     side = if side == "class", do: "class", else: "instance"
     socket |> Code.show_class(class, {side, selector}) |> title("#{class} » #{selector}")
+  end
+
+  defp read(socket, :erlang, %{"class" => class} = params) do
+    method =
+      with %{"side" => side, "selector" => selector} <- params,
+           do: {if(side == "class", do: "class", else: "instance"), selector},
+           else: (_ -> nil)
+
+    socket |> Native.show_file(class, method) |> title("#{class} in Erlang")
   end
 
   defp read(socket, :uses, %{"selector" => selector}),
@@ -719,9 +739,11 @@ defmodule BtAttachWeb.NextLive do
     <p :if={@method.source == nil and @method.error == nil} class="mute">
       {no_source(@method)}
     </p>
-    <p :if={@method.native && !@editing} class="mute">
-      The work is done in Erlang. The old screen shows that code.
-    </p>
+    <.behind
+      :if={@method.erlang && !@editing}
+      erlang={@method.erlang}
+      to={Paths.erlang(@method.class, @method.side, @method.selector)}
+    />
     <.trouble :if={@method.error}>{@method.error}</.trouble>
     <p :if={@note && !@editing} class="amber lines" role="status">{@note}</p>
     <.structure_form :if={@form} form={@form} error={Structure.error(@structure_error, :form)} />
@@ -770,6 +792,31 @@ defmodule BtAttachWeb.NextLive do
     </div>
     """
   end
+
+  # The class whose page, or whose Erlang file, is shown.
+  defp shown_class(%{page: %{name: class}}), do: class
+  defp shown_class(%{erlang: %{class: class}}), do: class
+  defp shown_class(_assigns), do: nil
+
+  attr :erlang, :map, required: true
+  attr :to, :string, required: true
+
+  # The Erlang that a native method runs, or where to look for it.
+  defp behind(assigns) do
+    ~H"""
+    <p class="mute small">
+      In Erlang:
+      <.link :if={@erlang.file?} patch={@to} class="link mono">{behind_name(@erlang)}</.link>
+      <span :if={!@erlang.file?}>
+        <span class="mono">{@erlang.module}</span>, which came without its source
+      </span>
+    </p>
+    <.erlang :if={@erlang.lines != []} lines={@erlang.lines} label={behind_name(@erlang)} />
+    """
+  end
+
+  defp behind_name(%{module: module, function: nil}), do: module
+  defp behind_name(%{module: module, function: function}), do: "#{module}:#{function}"
 
   attr :editing, :map, required: true
   attr :error, :string, required: true
