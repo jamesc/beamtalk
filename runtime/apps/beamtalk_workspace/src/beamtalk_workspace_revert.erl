@@ -1446,6 +1446,27 @@ revert_state_error(Message) ->
     beamtalk_error:with_message(Err1, Message).
 
 -spec revert_install_error(binary(), atom() | undefined, term()) -> #beamtalk_error{}.
+revert_install_error(ClassNameBin, SelectorAtom, {revert_site_drifted, Changed, _} = Reason) ->
+    Err0 = beamtalk_error:new(revert_install_failed, 'ChangeLog'),
+    Err1 = beamtalk_error:with_selector(Err0, 'revert:'),
+    Err2 = beamtalk_error:with_message(
+        Err1,
+        iolist_to_binary([
+            <<"revert: could not undo change for ">>,
+            ClassNameBin,
+            revert_target_suffix(SelectorAtom),
+            <<": the source of ">>,
+            Changed,
+            <<" was changed or renamed since. Nothing was changed.">>
+        ])
+    ),
+    Err3 = beamtalk_error:with_details(Err2, #{reason => Reason}),
+    beamtalk_error:with_hint(
+        Err3,
+        iolist_to_binary([
+            <<"Undo the later changes and renames of ">>, Changed, <<" first, then this one.">>
+        ])
+    );
 revert_install_error(ClassNameBin, SelectorAtom, Reason) ->
     Err0 = beamtalk_error:new(revert_install_failed, 'ChangeLog'),
     Err1 = beamtalk_error:with_selector(Err0, 'revert:'),
