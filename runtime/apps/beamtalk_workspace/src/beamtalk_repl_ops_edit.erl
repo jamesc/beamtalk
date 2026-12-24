@@ -70,9 +70,9 @@ Term-returning handler for the editing ops.
   `save-method` answered for the source the edit started from, `"none"` for a
   method that is new. When the running method has another version, nothing is
   installed and the error is `stale_edit` (ADR 0169). Without it the save
-  replaces whatever runs. A `source` with a `base_version` is the whole method: a `///`
-  comment or an `@expect` that it leaves out is deleted. Without a `base_version` it
-  is kept (BT-7103).
+  replaces whatever runs. A `source` with a `base_version` is the whole method: when it has the
+  header, a `///` comment or an `@expect` that it leaves out is deleted. Without a
+  `base_version`, or in a body only, it is kept (BT-7103).
 * `save-class` (`source`, `path`; optional `author`, `author_kind` as for
   `save-method`) → `{value, #{<<"path">> => _}}`, plus `<<"warnings">>` when the
   compiler has warnings, or the ChangeLog entry could not be recorded.

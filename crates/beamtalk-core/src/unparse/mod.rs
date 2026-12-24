@@ -216,36 +216,36 @@ pub fn reshape_method_source(replaced: &str, source: &str) -> Option<String> {
         }
         None => parse_clean_method(source),
     };
-    match (parse_standalone_method(replaced), method) {
-        (Some(standalone), Some(method)) => Some(lay_out_method(
-            base_indent,
-            &method,
-            standalone_method_prefix(&standalone),
-            EmitLeadingComments::NoStandalone,
-            source,
-        )),
-        (Some(_), None) => None,
-        (None, Some(mut method)) => {
-            // A `//` comment below the `@expect` of `replaced` is inside the text that is
-            // replaced, and not part of the method: it stays, above it.
-            let inside = parse_clean_method(replaced).map(|m| m.comments.leading);
-            let emit_leading = match inside {
-                Some(leading) if !leading.is_empty() => {
-                    method.comments.leading = leading;
-                    EmitLeadingComments::Yes
-                }
-                _ => EmitLeadingComments::No,
-            };
-            Some(lay_out_method(
-                base_indent,
-                &method,
-                class_prefix(&method),
-                emit_leading,
-                source,
-            ))
-        }
-        (None, None) => Some(shift_method_indent(base_indent, source)),
+    let standalone = parse_standalone_method(replaced);
+    let Some(mut method) = method else {
+        return standalone
+            .is_none()
+            .then(|| shift_method_indent(base_indent, source));
+    };
+    // A `//` comment below the `@expect` of `replaced` is inside the text that is
+    // replaced, and not part of the method: it stays, above it.
+    let inside = match &standalone {
+        Some(standalone) => Some(standalone.method.comments.leading.clone()),
+        None => parse_clean_method(replaced).map(|m| m.comments.leading),
     }
+    .unwrap_or_default();
+    let emit_leading = match (inside.is_empty(), &standalone) {
+        (true, Some(_)) => EmitLeadingComments::NoStandalone,
+        (true, None) => EmitLeadingComments::No,
+        (false, Some(_)) => EmitLeadingComments::YesKeepingTrailingGap,
+        (false, None) => EmitLeadingComments::Yes,
+    };
+    method.comments.leading = inside;
+    let prefix = standalone
+        .as_ref()
+        .map_or_else(|| class_prefix(&method), standalone_method_prefix);
+    Some(lay_out_method(
+        base_indent,
+        &method,
+        prefix,
+        emit_leading,
+        source,
+    ))
 }
 
 /// Whether `method_source` is the method `(class, selector, side)` that `source`

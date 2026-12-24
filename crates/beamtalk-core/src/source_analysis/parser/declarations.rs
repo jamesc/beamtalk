@@ -12,9 +12,9 @@
 //! type alias / protocol / native declarations in `protocols.rs`.
 
 use crate::ast::{
-    ClassDefinition, ClassModifiers, CommentAttachment, DeclaredKeyword, ExpectCategory,
-    Expression, Identifier, Literal, MethodDefinition, ProtocolUse, ShapeVersionDeclaration,
-    SlotKind, StateDeclaration, TypeAnnotation, TypeParamDecl,
+    ClassDefinition, ClassModifiers, Comment, CommentAttachment, CommentKind, DeclaredKeyword,
+    ExpectCategory, Expression, Identifier, Literal, MethodDefinition, ProtocolUse,
+    ShapeVersionDeclaration, SlotKind, StateDeclaration, TypeAnnotation, TypeParamDecl,
 };
 use crate::source_analysis::{Span, TokenKind};
 use ecow::EcoString;
@@ -732,8 +732,14 @@ impl Parser {
         let doc_comment = self.collect_doc_comment();
         let mut comments = self.collect_comment_attachment();
         let expect = Some(self.parse_declaration_expect());
-        // A `//` at the end of the `@expect` line has no place of its own.
-        comments.leading.extend(self.collect_trailing_comment());
+        // A comment at the end of the `@expect` line has no place of its own. A `///`
+        // there documents nothing (BT-5183), and would above the declaration.
+        comments
+            .leading
+            .extend(self.collect_trailing_comment().map(|comment| Comment {
+                kind: CommentKind::Line,
+                ..comment
+            }));
         PendingDeclarationExpect {
             expect,
             doc_comment,

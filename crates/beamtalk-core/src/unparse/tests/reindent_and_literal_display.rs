@@ -290,6 +290,11 @@ fn reshape_keeps_the_header_of_a_standalone_definition() {
             "/// New.\nclass make -> Integer => 3\n",
             "/// New.\nThing class >> make -> Integer => 3\n",
         ),
+        (
+            "/// Old.\n@expect type\n// Note.\nThing >> make => 2\n",
+            "/// Old.\n@expect type\nmake => 3\n",
+            "// Note.\n\n/// Old.\n@expect type\nThing >> make => 3\n",
+        ),
         ("  make => 2\n", "make => 3\n", "  make => 3\n"),
         (
             "  class make => 2\n",

@@ -201,6 +201,24 @@ a_changed_method_keeps_its_doc_comment(Ctx) ->
             Header <- [string:trim("CLASS " ++ side_prefix(Side))]
         ] ++
         [
+            file_case(
+                Ctx,
+                {extension_with_an_expect, Side},
+                ["  one => 1\n\n/// Make one.\n", Header, " >> make => 2\n"],
+                [
+                    {compile_source, Side, "make", header, "3"},
+                    {source, Side, "make", "@expect unused\nmake => 4"},
+                    flush,
+                    {compile_source, Side, "make", header, "5"},
+                    flush,
+                    {compile_source, Side, "make", header, "6"}
+                ],
+                ["  one => 1\n\n/// Make one.\n@expect unused\n", Header, " >> make => 6\n"]
+            )
+         || Side <- [instance, class],
+            Header <- [string:trim("CLASS " ++ side_prefix(Side))]
+        ] ++
+        [
             edit_case(
                 Ctx,
                 removed_with_its_expect,

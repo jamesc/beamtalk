@@ -686,6 +686,10 @@ Protocol define: Greetable
             &src[span.as_range()],
             "  /// One.\n  @expect unused\n  one => 1\n"
         );
+        let method = "/// One.\n@expect unused\nC >> one => 1\n";
+        let src = format!("Object subclass: C\n  zero => 0\n\n// Note.\n{method}");
+        let span = resolve(&src, "C", "one", MethodSide::Instance).expect("one resolves");
+        assert_eq!(&src[span.as_range()], method);
     }
 
     #[test]

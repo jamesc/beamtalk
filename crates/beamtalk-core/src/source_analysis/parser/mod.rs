@@ -2722,9 +2722,20 @@ impl Parser {
     /// - `ClassName >> selector => body` (instance method)
     /// - `ClassName class >> selector => body` (class method)
     ///
+    /// either with an `@expect` on a line of its own above it.
+    ///
     /// We look ahead to detect `Identifier >>` followed by a method selector and `=>`.
     pub(super) fn is_at_standalone_method_definition(&self) -> bool {
         let mut offset = 0;
+        if matches!(self.current_kind(), TokenKind::AtExpect) {
+            offset += 1;
+            while self
+                .peek_token_at(offset)
+                .is_some_and(|t| !t.has_leading_newline())
+            {
+                offset += 1;
+            }
+        }
 
         // Must start with an uppercase identifier (class name) or a lowercase
         // identifier followed by `@` and an uppercase identifier (package-qualified,
