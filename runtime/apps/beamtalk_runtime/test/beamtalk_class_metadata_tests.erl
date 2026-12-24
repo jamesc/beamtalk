@@ -1195,7 +1195,9 @@ publish_notes_a_class_that_leaves_object_test() ->
         ?assertEqual(['Bt6998Mid', 'Bt6998Low'], lists:filter(Outside, Names)),
         %% A rename publishes the row under the new name.
         ok = beamtalk_class_metadata:publish(
-            'Bt6998New', create, (publish_facts(1))#{superclass => 'Bt6998Mid', backing_module => none}
+            'Bt6998New', create, (publish_facts(1))#{
+                superclass => 'Bt6998Mid', backing_module => none
+            }
         ),
         ?assert(Outside('Bt6998New')),
         %% Back under `Object`: the flag stays, and the call site asks the object.
