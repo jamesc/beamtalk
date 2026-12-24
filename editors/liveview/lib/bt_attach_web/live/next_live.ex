@@ -400,8 +400,14 @@ defmodule BtAttachWeb.NextLive do
     socket = assign(socket, :stopping, true)
 
     case Facade.dispatch(:interrupt, %{session_pid: pid}, RequestContext.build(socket)) do
-      :ok -> {:noreply, socket}
-      other -> {:noreply, Work.add(socket, %{code: "", error: Code.error_text(other)})}
+      :ok ->
+        {:noreply, socket}
+
+      other ->
+        socket
+        |> Work.add(%{code: "", error: Code.error_text(other)})
+        |> Work.pending(socket.assigns.pending)
+        |> then(&{:noreply, &1})
     end
   end
 

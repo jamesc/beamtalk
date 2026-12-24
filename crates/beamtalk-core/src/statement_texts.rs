@@ -6,7 +6,7 @@
 
 use crate::ast::{Expression, Module};
 use crate::semantic_analysis::block_facts::first_repl_eval_return_statement;
-use crate::source_analysis::{Severity, lex_with_eof, parse};
+use crate::source_analysis::{Severity, Span, lex_with_eof, parse};
 
 /// The parts of `source` to evaluate one after the other, in order.
 ///
@@ -15,8 +15,8 @@ use crate::source_analysis::{Severity, lex_with_eof, parse};
 /// written before it and those on its last line. These stay in one part:
 ///
 /// - a text that does not parse, so that nothing of it runs;
-/// - a class with the definitions before it, and any other text with a definition
-///   that is not only followed by what runs after it;
+/// - a class definition, with the other classes and protocols of the text; any
+///   other text with a definition is not split at all;
 /// - `@expect` and the statement it is about;
 /// - everything from a statement with a `^` that ends the evaluation, which
 ///   skips what follows it.
@@ -104,7 +104,7 @@ fn definitions(module: &Module) -> Definitions {
         .chain(methods.map(|method| method.span))
         .chain(module.method_definitions.iter().map(|method| method.span))
         .chain(module.protocols.iter().map(|protocol| protocol.span))
-        .map(|span| span.end())
+        .map(Span::end)
         .max()
         .unwrap_or(0);
     match module.expressions.first() {

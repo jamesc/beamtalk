@@ -1074,8 +1074,8 @@ this table drifts from the fixture. To refresh it after editing the op table:
 `statements` answers `{"statements": [text, …]}`: the parts of `code` to `eval`
 one after the other, in one session, for the result of each. Together they do what
 `code` does, except that what comes before a part that fails has run. A text that
-does not parse or holds a definition is one part, and so is everything from a
-statement with a `^` that would end the evaluation.
+does not parse is one part, so that nothing of it runs. So is a class definition,
+and everything from a statement with a `^` that would end the evaluation.
 
 `diagnostics` with no `source_path` and `mode` `expression` (the default) checks
 `code` as the session would evaluate it: names bound in the session or with

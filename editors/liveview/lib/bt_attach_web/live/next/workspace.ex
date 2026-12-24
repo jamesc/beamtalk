@@ -178,7 +178,7 @@ defmodule BtAttachWeb.Live.Next.Workspace do
           </div>
           <div :if={@pending} id="entry-now" class="entry">
             <div class="entry-code"><.source text={@pending} /></div>
-            <p class="note now mute">Running…</p>
+            <p class="note now mute" aria-hidden="true">Running…</p>
           </div>
         </div>
         <form id="print-form" class="work-form" phx-submit="print">

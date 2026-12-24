@@ -525,7 +525,7 @@ find_names_in_source(_Port, _Source) ->
 The statements of a text typed to be run, in order: evaluating them one after the
 other in one session does what evaluating the text does.
 
-A text that does not parse, or that defines a class, is one statement. Returns
+A text that does not parse is one part, and so is a class definition. Returns
 `{ok, [Text]}', never empty, or `{error, [Diagnostic]}'.
 """.
 -spec statement_texts(port(), binary()) -> {ok, [binary()]} | {error, [map()]}.
