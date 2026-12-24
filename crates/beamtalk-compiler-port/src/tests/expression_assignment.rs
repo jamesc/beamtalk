@@ -5,6 +5,7 @@
 //! variable the source assigns (so the workspace never re-parses it), and
 //! `compile_method` synthesises the `selector => ` header for a bare body.
 
+use super::reserved_protocol_names::diagnostic_messages;
 use super::*;
 
 /// A response field holding a name (binary) or the atom `none`.
@@ -379,6 +380,76 @@ fn nested_period_in_a_cascade_is_one_statement() {
         assert_eq!(
             name_or_none(map_get(map, "assigned_var").expect("assigned_var")).as_deref(),
             Some("account")
+        );
+    }
+}
+
+#[test]
+fn a_keyword_method_compiles_with_its_header_and_names_it_when_missing() {
+    let r =
+        compile_method_with_selector("withdraw: amount => self.value - amount", Some("withdraw:"));
+    assert_method_ok(&r, "withdraw:");
+
+    for (source, selector, header) in [
+        ("self.value", "withdraw:", "withdraw: arg1 => ..."),
+        ("self.value", "at:put:", "at: arg1 put: arg2 => ..."),
+        ("self.value", "+", "+ other => ..."),
+        ("// note\nself.value", "withdraw:", "withdraw: arg1 => ..."),
+    ] {
+        let r = compile_method_with_selector(source, Some(selector));
+        assert_eq!(response_status(&r).as_deref(), Some("error"), "{r:?}");
+        let text = diagnostic_messages(&r).join("\n");
+        assert!(
+            text.contains("Send the whole method, header included"),
+            "{text}"
+        );
+        assert!(text.contains(header), "{text}");
+    }
+}
+
+#[test]
+fn a_broken_keyword_definition_keeps_its_own_error() {
+    for (source, selector) in [
+        ("withdraw: amount => self.value :=", "withdraw:"),
+        ("withdraw: amount self.value", "withdraw:"),
+        ("sealed withdraw: => self.value", "withdraw:"),
+        ("-> other self.value", "->"),
+        (">> other self.value", ">>"),
+    ] {
+        let r = compile_method_with_selector(source, Some(selector));
+        assert_eq!(response_status(&r).as_deref(), Some("error"), "{r:?}");
+        let text = diagnostic_messages(&r).join("\n");
+        assert!(!text.contains("header included"), "{source}: {text}");
+    }
+}
+
+#[test]
+fn a_method_patch_warns_about_an_assertion_comment_in_a_testcase_method() {
+    for (source, class_side) in [
+        ("testA => 1 // => 1", false),
+        ("testA =>\n    // => 1\n    1", false),
+        ("testB => 2 // => 2", true),
+    ] {
+        let request = Map::from([
+            (atom("command"), atom("compile_method")),
+            (
+                atom("class_source"),
+                binary("TestCase subclass: FooTest\n  testA => 1\n"),
+            ),
+            (atom("method_source"), binary(source)),
+            (
+                atom("is_class_method"),
+                atom(if class_side { "true" } else { "false" }),
+            ),
+        ]);
+        let r = handle_request(&Term::from(request));
+        assert_eq!(response_status(&r).as_deref(), Some("ok"), "{r:?}");
+        let warnings = response_warning_messages(&r);
+        assert!(
+            warnings
+                .iter()
+                .any(|w| w.contains("not checked inside a TestCase method")),
+            "{source}: {warnings:?}"
         );
     }
 }
