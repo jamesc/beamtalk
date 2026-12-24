@@ -378,9 +378,43 @@ impl CoreErlangGenerator {
     /// route (`beamtalk_class_instantiation:do_handle_spawn/5`) — and still
     /// spawns in the caller if the class has since been redefined as an
     /// actor.
+    ///
+    /// BT-6614: so does a class whose module is not certain
+    /// ([`Self::is_class_module_uncertain`]).
     fn spawn_module_resolved_at_runtime(&self, class_name: &str, package: Option<&str>) -> bool {
         package.is_none()
-            && (self.is_shadowed_class(class_name) || self.is_known_non_spawnable_class(class_name))
+            && (self.is_shadowed_class(class_name)
+                || self.is_known_non_spawnable_class(class_name)
+                || self.is_class_module_uncertain(class_name))
+    }
+
+    /// Whether the module of `class_name` can be another one when the send
+    /// runs. In a running workspace the module a name gives may belong to
+    /// another class: after `RnX renameTo: #RnY`, `bt@rn_x` is `RnY`'s, and a
+    /// new `RnX` is in `bt@rn_x__2`. That leaves two references that must not
+    /// pin a module:
+    ///
+    /// - to a class this compile knows nothing of, where the name would only
+    ///   be a guess;
+    /// - to a class that is in such a module now, since it gets its usual one
+    ///   back when it is removed and loaded again.
+    ///
+    /// Neither happens for the resolved classes of a build. A unit compiled
+    /// without any class index keeps the derived name.
+    fn is_class_module_uncertain(&self, class_name: &str) -> bool {
+        let registry = self.class_module_registry();
+        if registry.is_empty()
+            || self.own_class_module(class_name).is_some()
+            || Self::is_known_stdlib_type(class_name)
+        {
+            return false;
+        }
+        registry
+            .module_for_class(&self.own_package_id(), class_name)
+            .is_none_or(|module| {
+                module.as_str().rsplit('@').next()
+                    != Some(beamtalk_core::ast::to_module_name(class_name).as_str())
+            })
     }
 
     /// See [`Self::spawn_module_resolved_at_runtime`] for when the module is

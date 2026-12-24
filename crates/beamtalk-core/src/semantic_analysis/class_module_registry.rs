@@ -410,6 +410,12 @@ impl ClassModuleRegistry {
         Self::default()
     }
 
+    /// Whether no class is registered, as for a unit compiled without an index.
+    #[must_use]
+    pub fn is_empty(&self) -> bool {
+        self.class_to_module.is_empty()
+    }
+
     /// Records `class_name` (declared in `pkg`) as compiling to `module`,
     /// overwriting any existing entry for the same `(pkg, class_name)` key.
     ///
