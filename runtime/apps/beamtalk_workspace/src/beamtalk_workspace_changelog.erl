@@ -446,6 +446,9 @@ that already hold the rename although writing another of its files failed
 (BT-6910). That entry stays pending, and `entry_open_sites/1` no longer has the
 sites in those files. Whether a file is done cannot be told from its text: a new
 method may have the old selector again.
+
+Once the removal of a class is written, the class's older unsaved edits have nothing to
+be written to or undone in, so they are retired with it (BT-7087).
 """.
 -spec mark_flushed([non_neg_integer()], #{non_neg_integer() => [binary()]}) ->
     ok | {error, term()}.
@@ -865,8 +868,10 @@ The entries of `NewestFirst`, all of one class, that still describe it: without 
 before its file was loaded. `HadFile` says whether the class had a file just after them.
 
 A load makes no entry, and leaves what was done without a file pending. It shows in that the
-class had no file at one entry and had one at the next, or just before it. Whoever asks what a method or a class
-was at some entry has to go by these, not by all that is pending.
+class had no file at one entry and had one at the next, or just before it. An edit made while
+the class had a file is kept even when the file was loaded since: it still waits for a flush.
+Whoever asks what a method or a class was at some entry has to go by these, not by all that
+is pending.
 """.
 -spec since_loaded([entry()], boolean() | unknown) -> [entry()].
 since_loaded([], _HadFile) ->
@@ -1864,17 +1869,29 @@ pending_new_class_seqs(ClassNameBin) ->
 do_mark_flushed(Seqs, Written, Cancelled, State) ->
     SeqSet = sets:from_list(Seqs, [{version, 2}]),
     All = entries(),
+    Removals = [
+        E
+     || #entry{kind = 'remove-class', seq = Seq} = E <- All,
+        not Cancelled,
+        sets:is_element(Seq, SeqSet)
+    ],
+    Retire = fun(E) ->
+        E#entry{flushed = true, cancelled = true, cancelled_at = State#state.next_seq}
+    end,
     Updated = lists:map(
         fun(E) ->
             case sets:is_element(E#entry.seq, SeqSet) of
                 true when Cancelled, not E#entry.cancelled ->
-                    E#entry{
-                        flushed = true, cancelled = true, cancelled_at = State#state.next_seq
-                    };
+                    Retire(E);
                 true ->
                     E#entry{flushed = true};
                 false ->
-                    written_sites(E, maps:get(E#entry.seq, Written, []))
+                    Open = written_sites(E, maps:get(E#entry.seq, Written, [])),
+                    case is_active(E) andalso gone_with(Open, Removals) of
+                        false -> Open;
+                        true -> Retire(E);
+                        #entry{} = Rest -> Rest
+                    end
             end
         end,
         All
@@ -1885,6 +1902,22 @@ do_mark_flushed(Seqs, Written, Cancelled, State) ->
             announce_changed();
         {error, _} = Err ->
             Err
+    end.
+
+%% Whether an unsaved edit went with a class whose removal is written now. A rename may have
+%% changed other files too: the answer is then the entry with what is left to write.
+-spec gone_with(entry(), [entry()]) -> boolean() | entry().
+gone_with(#entry{class = Class, seq = Seq, kind = Kind} = Entry, Removals) ->
+    Later = [R || #entry{seq = S} = R <- Removals, S > Seq],
+    case beamtalk_workspace_kinds:rename(Kind) of
+        none ->
+            lists:any(fun(#entry{class = C}) -> C =:= Class end, Later);
+        _Rename ->
+            Rest = written_sites(Entry, [F || #entry{source_file = <<_/binary>> = F} <- Later]),
+            case {entry_open_sites(Entry), entry_open_sites(Rest)} of
+                {[_ | _], []} -> true;
+                _ -> Rest
+            end
     end.
 
 -spec written_sites(entry(), [binary()]) -> entry().
