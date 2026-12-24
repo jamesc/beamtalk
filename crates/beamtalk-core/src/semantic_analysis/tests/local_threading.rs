@@ -5379,14 +5379,16 @@ fn a_write_in_a_block_of_another_arity_is_an_escape() {
             assert!(diags.is_empty(), "{src}: {diags:?}");
         }
     }
-    // Both blocks write.
+    // Both blocks write: both are reported, the one with the right parameters too, so the
+    // message must not say that the reported block is the wrong one.
     let src = in_value("c := 1 > 2\nc ifTrue: [t := 1] ifFalse: [:p | t := 2]\nt");
     let diags = adr0131_diagnostics_with(&src, &[]);
     let s6 = of_category(&diags, DiagnosticCategory::Tier2BlockNoReturnChannel);
-    assert!(!s6.is_empty(), "{diags:?}");
+    assert_eq!(s6.len(), 2, "{diags:?}");
     for d in s6 {
         assert!(
-            d.message.contains("only if each block takes the arguments"),
+            d.message
+                .contains("where a block has a wrong number of parameters"),
             "{}",
             d.message
         );

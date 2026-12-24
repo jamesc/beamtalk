@@ -29,13 +29,14 @@
 //!   tier), generic `type_args` (`List(Port)` → `HandleScoped`), and user
 //!   `handleScope:` declarations.
 
-use std::cell::RefCell;
+use std::collections::HashMap;
 
 use ecow::EcoString;
 
 use crate::ast::ClassKind;
 use crate::semantic_analysis::ClassHierarchy;
 use crate::semantic_analysis::alias_registry::{AliasDecl, AliasRegistry};
+use crate::semantic_analysis::walk_steps;
 
 use super::type_resolver;
 use super::{AliasDeps, InferredType, ResolutionContext};
@@ -223,14 +224,14 @@ pub(in crate::semantic_analysis) fn tier_of_recording(
     alias_registry: Option<&AliasRegistry>,
     alias_deps: &AliasDeps,
 ) -> Tier {
-    tier_of_depth(
-        ty,
+    TierWalk {
         hierarchy,
-        0,
         alias_registry,
         alias_deps,
-        &RefCell::default(),
-    )
+        aliases: Vec::new(),
+        classes: HashMap::new(),
+    }
+    .tier_of(ty, 0)
 }
 
 /// [`tier_of_recording`] for a test that has no dependency set to carry out.
@@ -243,158 +244,175 @@ fn tier_of(
     tier_of_recording(ty, hierarchy, alias_registry, &AliasDeps::default())
 }
 
-// `Never` and `Meta` coincide at `Sendable` but describe distinct cases.
-#[allow(clippy::match_same_arms)]
-fn tier_of_depth(
-    ty: &InferredType,
-    hierarchy: &ClassHierarchy,
-    depth: u8,
-    alias_registry: Option<&AliasRegistry>,
-    alias_deps: &AliasDeps,
-    seen: &RefCell<Vec<AliasDecl>>,
-) -> Tier {
-    if depth >= MAX_COMPOSE_DEPTH {
-        return Tier::Sendable;
-    }
-    match ty {
-        // Untyped FFI / Dynamic: no knowledge to grade on (ADR 0075, 0100).
-        InferredType::Dynamic(_) => Tier::Unknown,
-        // Uninhabited — no value ever crosses a boundary. Silent.
-        InferredType::Never => Tier::Sendable,
-        // An unbound type variable names no class: nothing to grade on.
-        InferredType::TypeVar { .. } => Tier::Unknown,
-        // Symbol singletons (`#foo`) are plain atoms.
-        InferredType::Singleton { .. } => Tier::Sendable,
-        // A class object is an atom-like reference (module name); free to copy.
-        InferredType::Meta { .. } | InferredType::ProtocolMeta { .. } => Tier::Sendable,
-        InferredType::Known {
-            class_name,
-            type_args,
-            ..
-        } => tier_of_known(
-            class_name,
-            type_args,
-            hierarchy,
-            depth,
-            alias_registry,
-            alias_deps,
-            seen,
-        ),
-        // A union value may be *any* member — take the weakest so a hazardous
-        // member is not masked by a sendable one.
-        InferredType::Union { members, .. } => members
-            .iter()
-            .map(|m| tier_of_depth(m, hierarchy, depth + 1, alias_registry, alias_deps, seen))
-            .reduce(Tier::join)
-            .unwrap_or(Tier::Unknown),
-        // An intersection value satisfies *every* member at once, so its
-        // runtime representation embeds every member's hazard — one
-        // `HandleScoped` facet must pull the whole type up, not be masked by a
-        // safer co-member. Same weakest-wins rule as a union.
-        InferredType::Intersection { members, .. } => members
-            .iter()
-            .map(|m| tier_of_depth(m, hierarchy, depth + 1, alias_registry, alias_deps, seen))
-            .reduce(Tier::join)
-            .unwrap_or(Tier::Unknown),
-        // A map shape (ADR 0147) is a dictionary at runtime: grade it as the
-        // `Dictionary(K, V)` it behaves as, so its field values (or `Object`
-        // when open) decide the tier exactly as a plain dictionary's would.
-        InferredType::Shape { .. } => ty.dictionary_view().map_or(Tier::Unknown, |view| {
-            tier_of_depth(&view, hierarchy, depth, alias_registry, alias_deps, seen)
-        }),
-        // `A \ B` is still an `A`.
-        InferredType::Negation { base, .. } => {
-            tier_of_depth(base, hierarchy, depth, alias_registry, alias_deps, seen)
-        }
-        // A recursive alias reference (ADR 0164 §4) is graded through its
-        // unfolding. Every composition here is a `join`, so the tier is the
-        // join over every member the alias can reach, and each body needs
-        // grading once per walk: a reference met again anywhere in the walk
-        // answers `Sendable`, the identity of `join`, while the first visit's
-        // tier already reaches the root. The body is graded from depth 0, so
-        // `MAX_COMPOSE_DEPTH` never cuts that first visit short wherever it
-        // happens; the walk stays finite because each alias is entered once.
-        InferredType::AliasRef {
-            name, args, decl, ..
-        } => {
-            if seen.borrow().contains(decl) {
-                return Tier::Sendable;
-            }
-            let Some(aliases) = alias_registry else {
-                return Tier::Unknown;
-            };
-            // A stale declaration (§7), or arguments (phase 7): nothing to
-            // grade on.
-            if !args.is_empty() || aliases.decl(name).as_ref() != Some(decl) {
-                return Tier::Unknown;
-            }
-            seen.borrow_mut().push(decl.clone());
-            alias_deps.insert(name.clone());
-            let body =
-                type_resolver::resolve_alias_body(decl.info(), aliases, None, Some(hierarchy));
-            tier_of_depth(&body, hierarchy, 0, alias_registry, alias_deps, seen)
-        }
-    }
+/// One walk of [`tier_of_recording`] over everything a type reaches.
+///
+/// The tier is the [`Tier::join`] over every part reached, so a part that was
+/// graded once has given its share: grading it again changes nothing. The walk
+/// remembers what it has graded for its whole length, not only along the
+/// current path; otherwise a group of types that refer to each other is graded
+/// once per path through it.
+struct TierWalk<'a> {
+    hierarchy: &'a ClassHierarchy,
+    alias_registry: Option<&'a AliasRegistry>,
+    alias_deps: &'a AliasDeps,
+    /// The recursive aliases whose bodies were entered.
+    aliases: Vec<AliasDecl>,
+    /// The `Value` classes whose fields were entered, each with the smallest
+    /// depth it was entered at.
+    classes: HashMap<EcoString, u8>,
 }
 
-fn tier_of_known(
-    class_name: &EcoString,
-    type_args: &[InferredType],
-    hierarchy: &ClassHierarchy,
-    depth: u8,
-    alias_registry: Option<&AliasRegistry>,
-    alias_deps: &AliasDeps,
-    seen: &RefCell<Vec<AliasDecl>>,
-) -> Tier {
-    let name = class_name.as_str();
-    // The builtin hazard table takes precedence over class kind: `Pid` is
-    // Object-kind but behaves as `SendableRef`, and `Port`/`Subscription`/…
-    // carry scoped handles that the coarse kind fallback would miss. Builtins
-    // are non-generic, so no composition applies.
-    if let Some(tier) = builtin_tier(name) {
-        return tier;
-    }
-    if is_primitive_sendable(name) {
-        return Tier::Sendable;
+impl TierWalk<'_> {
+    // `Never` and `Meta` coincide at `Sendable` but describe distinct cases.
+    #[allow(clippy::match_same_arms)]
+    fn tier_of(&mut self, ty: &InferredType, depth: u8) -> Tier {
+        if depth >= MAX_COMPOSE_DEPTH {
+            return Tier::Sendable;
+        }
+        match ty {
+            // Untyped FFI / Dynamic: no knowledge to grade on (ADR 0075, 0100).
+            InferredType::Dynamic(_) => Tier::Unknown,
+            // Uninhabited — no value ever crosses a boundary. Silent.
+            InferredType::Never => Tier::Sendable,
+            // An unbound type variable names no class: nothing to grade on.
+            InferredType::TypeVar { .. } => Tier::Unknown,
+            // Symbol singletons (`#foo`) are plain atoms.
+            InferredType::Singleton { .. } => Tier::Sendable,
+            // A class object is an atom-like reference (module name); free to copy.
+            InferredType::Meta { .. } | InferredType::ProtocolMeta { .. } => Tier::Sendable,
+            InferredType::Known {
+                class_name,
+                type_args,
+                ..
+            } => self.tier_of_known(class_name, type_args, depth),
+            // A union value may be *any* member — take the weakest so a hazardous
+            // member is not masked by a sendable one. An intersection value
+            // satisfies *every* member at once, so its runtime representation
+            // embeds every member's hazard — one `HandleScoped` facet must pull
+            // the whole type up, not be masked by a safer co-member. Same
+            // weakest-wins rule.
+            InferredType::Union { members, .. } | InferredType::Intersection { members, .. } => {
+                members
+                    .iter()
+                    .map(|m| self.tier_of(m, depth + 1))
+                    .reduce(Tier::join)
+                    .unwrap_or(Tier::Unknown)
+            }
+            // A map shape (ADR 0147) is a dictionary at runtime: grade it as the
+            // `Dictionary(K, V)` it behaves as, so its field values (or `Object`
+            // when open) decide the tier exactly as a plain dictionary's would.
+            InferredType::Shape { .. } => ty
+                .dictionary_view()
+                .map_or(Tier::Unknown, |view| self.tier_of(&view, depth)),
+            // `A \ B` is still an `A`.
+            InferredType::Negation { base, .. } => self.tier_of(base, depth),
+            // A recursive alias reference (ADR 0164 §4) is graded through its
+            // unfolding. Every composition here is a `join`, so the tier is the
+            // join over every member the alias can reach, and each body needs
+            // grading once per walk: a reference met again anywhere in the walk
+            // answers `Sendable`, the identity of `join`, while the first visit's
+            // tier already reaches the root. The body is graded from depth 0, so
+            // `MAX_COMPOSE_DEPTH` never cuts that first visit short wherever it
+            // happens; the walk stays finite because each alias is entered once.
+            InferredType::AliasRef {
+                name, args, decl, ..
+            } => {
+                if self.aliases.contains(decl) {
+                    return Tier::Sendable;
+                }
+                let Some(aliases) = self.alias_registry else {
+                    return Tier::Unknown;
+                };
+                // A stale declaration (§7), or arguments (phase 7): nothing to
+                // grade on.
+                if !args.is_empty() || aliases.decl(name).as_ref() != Some(decl) {
+                    return Tier::Unknown;
+                }
+                self.aliases.push(decl.clone());
+                self.alias_deps.insert(name.clone());
+                walk_steps::step();
+                let body = type_resolver::resolve_alias_body(
+                    decl.info(),
+                    aliases,
+                    None,
+                    Some(self.hierarchy),
+                );
+                self.tier_of(&body, 0)
+            }
+        }
     }
 
-    // Base tier from the class kind, then compose structurally. A user
-    // `handleScope:` declaration classifies an otherwise-`Unknown` Object;
-    // it is a no-op on Value/Actor kinds (see
-    // `check_handle_scope_on_object`), which keep their structural tier — so
-    // the scope is consulted only inside the `Object` arm, and an `Actor` with
-    // a stray `handleScope:` stays `SendableRef`, not `HandleScoped`.
-    let kind = hierarchy.resolve_class_kind(name);
-    let mut tier = match kind {
-        ClassKind::Value => Tier::Sendable,
-        ClassKind::Actor => Tier::SendableRef,
-        ClassKind::Object => match hierarchy.handle_scope(name) {
-            Some(scope) => Tier::HandleScoped(HandleScope::from_symbol(scope.as_str())),
-            // Unclassified Object with no declaration stays silent.
-            None => Tier::Unknown,
-        },
-    };
+    fn tier_of_known(
+        &mut self,
+        class_name: &EcoString,
+        type_args: &[InferredType],
+        depth: u8,
+    ) -> Tier {
+        let name = class_name.as_str();
+        // The builtin hazard table takes precedence over class kind: `Pid` is
+        // Object-kind but behaves as `SendableRef`, and `Port`/`Subscription`/…
+        // carry scoped handles that the coarse kind fallback would miss. Builtins
+        // are non-generic, so no composition applies.
+        if let Some(tier) = builtin_tier(name) {
+            return tier;
+        }
+        if is_primitive_sendable(name) {
+            return Tier::Sendable;
+        }
 
-    // Generic composition (ADR 0102 `type_args`): a container is as weak as its
-    // weakest element — `List(Port)` (a `Collection` → `Value`) → `HandleScoped`.
-    for arg in type_args {
-        tier = tier.join(tier_of_depth(
-            arg,
-            hierarchy,
-            depth + 1,
-            alias_registry,
-            alias_deps,
-            seen,
-        ));
+        // Base tier from the class kind, then compose structurally. A user
+        // `handleScope:` declaration classifies an otherwise-`Unknown` Object;
+        // it is a no-op on Value/Actor kinds (see
+        // `check_handle_scope_on_object`), which keep their structural tier — so
+        // the scope is consulted only inside the `Object` arm, and an `Actor` with
+        // a stray `handleScope:` stays `SendableRef`, not `HandleScoped`.
+        let kind = self.hierarchy.resolve_class_kind(name);
+        let mut tier = match kind {
+            ClassKind::Value => Tier::Sendable,
+            ClassKind::Actor => Tier::SendableRef,
+            ClassKind::Object => match self.hierarchy.handle_scope(name) {
+                Some(scope) => Tier::HandleScoped(HandleScope::from_symbol(scope.as_str())),
+                // Unclassified Object with no declaration stays silent.
+                None => Tier::Unknown,
+            },
+        };
+
+        // Generic composition (ADR 0102 `type_args`): a container is as weak as its
+        // weakest element — `List(Port)` (a `Collection` → `Value`) → `HandleScoped`.
+        for arg in type_args {
+            tier = tier.join(self.tier_of(arg, depth + 1));
+        }
+
+        if kind == ClassKind::Value && self.enters_fields_of(class_name, depth) {
+            tier = tier.join(self.tier_of_fields(name, depth));
+        }
+
+        tier
     }
 
-    // `Value` structural composition: a Value inherits the weakest tier of its
-    // declared fields — a `SendableRef` field makes it `SendableRef`, a
-    // `HandleScoped` field makes it `HandleScoped`, an untyped/`Unknown` field
-    // makes the composite `Unknown` (ADR 0103 §Tiers).
-    if kind == ClassKind::Value {
-        for field in hierarchy.all_state(name) {
-            let field_tier = match hierarchy.state_field_type(name, &field) {
+    /// Whether the fields of `class_name`, met at `depth`, still have to be
+    /// graded. Once is not always enough because of [`MAX_COMPOSE_DEPTH`]: a
+    /// class met nearer to the root than before is graded further down, so it
+    /// is entered again. That makes at most `MAX_COMPOSE_DEPTH` entries per
+    /// class, and the same tier as entering it every time. The fields are
+    /// graded as declared, so the type arguments of the reference play no part.
+    fn enters_fields_of(&mut self, class_name: &EcoString, depth: u8) -> bool {
+        if self.classes.get(class_name).is_some_and(|&d| d <= depth) {
+            return false;
+        }
+        self.classes.insert(class_name.clone(), depth);
+        walk_steps::step();
+        true
+    }
+
+    /// `Value` structural composition: a Value inherits the weakest tier of its
+    /// declared fields — a `SendableRef` field makes it `SendableRef`, a
+    /// `HandleScoped` field makes it `HandleScoped`, an untyped/`Unknown` field
+    /// makes the composite `Unknown` (ADR 0103 §Tiers).
+    fn tier_of_fields(&mut self, name: &str, depth: u8) -> Tier {
+        let mut tier = Tier::Sendable;
+        for field in self.hierarchy.all_state(name) {
+            let field_tier = match self.hierarchy.state_field_type(name, &field) {
                 // Resolve the stored `DeclaredType` through the shared
                 // resolver so generic annotations keep their `type_args`:
                 // `List(Port)` becomes `Known("List", [Known("Port")])`, not
@@ -408,31 +426,26 @@ fn tier_of_known(
                 // to its declared type before tiering, instead of treating
                 // the alias name as an unresolved nominal class.
                 Some(field_ty) => {
-                    let field_type =
-                        ResolutionContext::new(alias_registry, alias_deps, Some(hierarchy))
-                            .resolve_declared_type(
-                                &field_ty,
-                                &type_resolver::SubstitutionMap::new(),
-                                None,
-                                super::TypeStringContext::Declared,
-                            );
-                    tier_of_depth(
-                        &field_type,
-                        hierarchy,
-                        depth + 1,
-                        alias_registry,
-                        alias_deps,
-                        seen,
+                    let field_type = ResolutionContext::new(
+                        self.alias_registry,
+                        self.alias_deps,
+                        Some(self.hierarchy),
                     )
+                    .resolve_declared_type(
+                        &field_ty,
+                        &type_resolver::SubstitutionMap::new(),
+                        None,
+                        super::TypeStringContext::Declared,
+                    );
+                    self.tier_of(&field_type, depth + 1)
                 }
                 // An untyped field carries no static tier — treat as Unknown.
                 None => Tier::Unknown,
             };
             tier = tier.join(field_tier);
         }
+        tier
     }
-
-    tier
 }
 
 /// Hover label for a value's tier, or `None` when nothing should be shown.
@@ -795,6 +808,86 @@ mod tests {
         let decls: Vec<&str> = decls.iter().map(String::as_str).collect();
         assert_eq!(
             tier_of_alias_ref(&decls, "A1"),
+            Tier::HandleScoped(HandleScope::Process)
+        );
+    }
+
+    /// `Value` classes `N0`, `N1`, …, one per entry of `fields`: the types of
+    /// its fields, where `Tree` is the union of all the classes. Returns the
+    /// tier of `root`, graded in at most `limit` steps.
+    fn tier_in_class_group(root: &str, fields: &[&[&str]], limit: usize) -> Tier {
+        use std::fmt::Write as _;
+
+        let names: Vec<String> = (0..fields.len()).map(|i| format!("N{i}")).collect();
+        let mut source = format!("type Tree = {}\n", names.join(" | "));
+        for (name, types) in names.iter().zip(fields) {
+            writeln!(source, "typed Value subclass: {name}").unwrap();
+            for (i, ty) in types.iter().enumerate() {
+                writeln!(source, "  field: f{i} :: {ty}").unwrap();
+            }
+        }
+        let (module, parse_diags) =
+            crate::source_analysis::parse(crate::source_analysis::lex_with_eof(&source));
+        assert!(parse_diags.is_empty(), "parse failed: {parse_diags:?}");
+        let h = ClassHierarchy::build(&module).0;
+        let mut registry = AliasRegistry::new();
+        let diags = registry.register_module(
+            &module,
+            &h,
+            &crate::semantic_analysis::protocol_registry::ProtocolRegistry::new(),
+        );
+        assert!(diags.is_empty(), "unexpected alias diagnostics: {diags:?}");
+        let ty = ResolutionContext::new(Some(&registry), &AliasDeps::default(), Some(&h))
+            .resolve_declared_type(
+                &crate::semantic_analysis::class_hierarchy::DeclaredType::simple(root),
+                &type_resolver::SubstitutionMap::new(),
+                None,
+                super::super::TypeStringContext::Declared,
+            );
+        walk_steps::within(limit, || tier_of(&ty, &h, Some(&registry)))
+    }
+
+    /// A syntax tree of `n` classes that all refer to each other through a
+    /// union (Lox's `Expr`) is graded in a number of steps linear in `n`: the
+    /// fields of a class are entered at most once per depth, not once per path.
+    #[test]
+    fn a_recursive_group_of_classes_is_graded_in_linear_steps() {
+        for n in [4, 6, 40] {
+            let limit = n * usize::from(MAX_COMPOSE_DEPTH);
+            let mut fields: Vec<&[&str]> = vec![&["Tree", "Tree"]; n];
+            assert_eq!(
+                tier_in_class_group("Tree", &fields, limit),
+                Tier::Sendable,
+                "{n}"
+            );
+            // One class of the cycle holds a type that may not be sent.
+            fields[n - 1] = &["Tree", "Port"];
+            assert_eq!(
+                tier_in_class_group("Tree", &fields, limit),
+                Tier::HandleScoped(HandleScope::Process),
+                "{n}"
+            );
+            fields[n - 1] = &["Tree", "Pid"];
+            assert_eq!(
+                tier_in_class_group("Tree", &fields, limit),
+                Tier::SendableRef,
+                "{n}"
+            );
+        }
+    }
+
+    /// A class first met just above the depth cap, where the cap hides its
+    /// `Port`, is entered again when it is met nearer to the root.
+    #[test]
+    fn a_class_met_again_nearer_to_the_root_is_graded_again() {
+        // `N0` reaches `N2` under nine `List`s, then as its own field; `N2`
+        // holds its `Port` one class further down.
+        let deep = format!("{}N2{}", "List(".repeat(9), ")".repeat(9));
+        let fields: &[&[&str]] = &[&[&deep, "N2"], &["Port"], &["N1"]];
+        // The three classes and `List`, each at most once per depth.
+        let limit = 4 * usize::from(MAX_COMPOSE_DEPTH);
+        assert_eq!(
+            tier_in_class_group("N0", fields, limit),
             Tier::HandleScoped(HandleScope::Process)
         );
     }

@@ -49,13 +49,20 @@ loaded_derives_from_workspace_meta_test() ->
     }),
     try
         Mod = bt5932_loaded_mod,
-        ok = beamtalk_workspace_meta:register_module(Mod, "/path/to/file.bt"),
-        %% register_module/2 is a cast; loaded_modules/0 is a call from the same
-        %% process, so it is ordered after the cast.
-        #{Mod := Path} = beamtalk_repl_modules:loaded(),
-        ?assertEqual("/path/to/file.bt", Path),
-        ok = beamtalk_workspace_meta:unregister_module(Mod),
-        ?assertNot(maps:is_key(Mod, beamtalk_repl_modules:loaded()))
+        %% The file is kept by its whole name: on Windows "/path" lacks its drive.
+        File = filename:absname("/path/to/file.bt"),
+        lists:foreach(
+            fun(Spelling) ->
+                ok = beamtalk_workspace_meta:register_module(Mod, Spelling),
+                %% register_module/2 is a cast; loaded_modules/0 is a call from the same
+                %% process, so it is ordered after the cast.
+                #{Mod := Path} = beamtalk_repl_modules:loaded(),
+                ?assertEqual(File, Path),
+                ok = beamtalk_workspace_meta:unregister_module(Mod),
+                ?assertNot(maps:is_key(Mod, beamtalk_repl_modules:loaded()))
+            end,
+            ["/path/to/file.bt", File]
+        )
     after
         gen_server:stop(Pid)
     end.

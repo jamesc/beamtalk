@@ -80,7 +80,7 @@ jobs:
   # and `ci-ok` waits for this one. It builds for itself
   # (the `build` job's artifacts are Linux ones) on the image nightly.yml's `macos`
   # job uses, and restores platform-check's Rust cache without saving one. If the
-  # wait for a macOS runner gets much worse, take it out of `ci-ok` (informational).
+  # wait for a macOS runner gets much worse, move it to a workflow of its own (informational).
   # No Windows leg: it took 10m18s warm, over the 10 minute limit (BT-6879).
   test-macos-os:
     if: inputs.os_dependent

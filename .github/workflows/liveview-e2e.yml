@@ -34,6 +34,10 @@ name: LiveView IDE e2e (workspace + browser)
 # asserts on without ever re-running it, since it previously had no
 # runtime-side trigger at all.
 #
+# Since 2026-12-24 that trigger is for a push to main only: 36 of the 50 pull requests that ran
+# this lane in three days did so only through that path, 7.5 minutes each, and none of its
+# failures was found by it alone. A workspace change that breaks the IDE shows on main.
+#
 # BT-5033: this lane is deliberately NOT triggered by every runtime, stdlib or
 # compiler path, although workspace.ex makes ~40 `:rpc` calls into them (a
 # 40-minute lane on every runtime PR is the cost). The cheap guard for that
@@ -53,7 +57,6 @@ on:
     branches: [main]
     paths:
       - 'editors/liveview/**'
-      - 'runtime/apps/beamtalk_workspace/**'
       - '.github/workflows/liveview-e2e.yml'
       - 'scripts/ci/liveview-workspace-test-files.sh'
 

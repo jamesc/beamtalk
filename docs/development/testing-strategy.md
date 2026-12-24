@@ -1447,9 +1447,9 @@ doc-comment rendering regresses, check those three suites in that order.
 `just test-learn` runs every ` ```beamtalk ` block of the learning guide
 (`docs/learning/`) and of the published reference pages: `docs/beamtalk-language-features.md`,
 `beamtalk-tooling.md`, `beamtalk-agent-native-development.md`, `beamtalk-native-erlang.md`,
-`beamtalk-syntax-rationale.md`, `known-limitations.md`, `beamtalk-packages.md` and the
-repository `README.md` (BT-6175). It is `beamtalk test-docs` over those pages, and CI's
-`test-integration-a` runs it as `just run-test-learn` when the `learn` path gate matches: a change
+`beamtalk-syntax-rationale.md`, `known-limitations.md`, `beamtalk-packages.md`, `beamtalk-upgrading.md`
+and the repository `README.md` (BT-6175). It is `beamtalk test-docs` over those pages, and CI's
+`test-integration-b` runs it as `just run-test-learn` when the `learn` path gate matches: a change
 to one of those pages, `docs/learning/`, the compiler crates, the runtime or `stdlib/`.
 
 **An unmarked block is run.** Each page gets a fresh workspace node and one REPL session, so
@@ -1505,7 +1505,7 @@ text, the REPL's display and the raw reply with its `value_type`.
 ` ```beamtalk ` blocks in `///` comments with `// =>` expected values. `just test-stdlib-docs` (BT-6176)
 runs them: it is `beamtalk test-docs --doc-comments --fixtures stdlib/doc-fixtures stdlib/src`, the same
 runner, display form, `ERROR:` and `_` rules, `// =>`-annotation and not-run marker as the docs recipe above.
-CI's `test-integration-a` runs it as `just run-test-stdlib-docs` under the same `learn` path gate as
+CI's `test-integration-b` runs it as `just run-test-stdlib-docs` under the same `learn` path gate as
 `test-learn` (a change to `stdlib/`, `crates/`, `runtime/`, ...).
 
 What differs from a Markdown page:
@@ -1567,9 +1567,8 @@ The [CI workflow](../../.github/workflows/ci.yml) runs on every PR:
   move to four shards waits for the merge queue, which is not on.
 - **More jobs than the table's rows.** `docs-checks`, the desktop, macOS and release checks and
   `core-diff-modes` have rows in `ci-table.toml` too.
-- **Three budgets are still provisional.** BT-6158 re-derived the per-job budgets that build-once left provisional
-  from 20 runs; `test-runtime`, in node groups since BT-6084, and `test-beam` and `core-diff-modes`, which took in other
-  jobs on 2026-12-24, are estimates until they have a sample (see
+- **Two budgets are still provisional.** BT-6158 re-derived the per-job budgets that build-once left provisional
+  from 20 runs; those of the two integration jobs, which exchanged two steps on 2026-12-24, are estimates until they have a sample (see
   Pull-request time below).
 
 ### Few entries in the list of checks
@@ -1767,8 +1766,8 @@ even if an earlier one failed, and dumps epmd state and workspace startup logs o
 
 | Job | Suites (recipes) |
 |---|---|
-| `test-integration-a` | REPL protocol (`just run-test-repl-protocol`), learning guide and reference pages (`just run-test-learn`) and the stdlib `///` examples (`just run-test-stdlib-docs`), both only when the `learn` path gate is true; see Documentation Examples |
-| `test-integration-b` | MCP (`just run-test-mcp`), workspace integration (`just run-test-integration`), parity (`just run-test-parity`) |
+| `test-integration-a` | REPL protocol (`just run-test-repl-protocol`) |
+| `test-integration-b` | MCP (`just run-test-mcp`), workspace integration (`just run-test-integration`), parity (`just run-test-parity`), learning guide and reference pages (`just run-test-learn`) and the stdlib `///` examples (`just run-test-stdlib-docs`), these two only when the `learn` path gate is true (see Documentation Examples); on a pull request also the generated -spec attributes (`just run-dialyzer-specs`) |
 
 Both are `needs` of `ci-ok` and carry the `changes.outputs.code` gate of the
 single job they replaced; `scripts/ci/ci_tool/tests/test_ci_ok.py` checks both. The grouping is by measured suite time (REPL protocol 294 s, MCP 130 s,
@@ -2039,12 +2038,12 @@ is the source of truth.
 | Job | Budget | `timeout-minutes` | Basis |
 |---|---|---|---|
 | `test-rust` (per shard) | 7 | 14 | p90 5.5, 80 legs; was 10 / 20 (BT-6090, provisional) and 16 / 32 with a build per shard (p90 12.8) |
-| `test-runtime` | 10 | 20 | provisional (BT-6084: EUnit in node groups, an estimate); was 15 / 30 in one node |
-| `test-beam` | 8 | 35 (`generous`: steps of 12 and, for a cold PLT, 20) | provisional: p90 3.5 for the suites and 2.6 for Dialyzer, two jobs until 2026-12-24 |
-| `test-integration-a` | 10 | 20 | p90 7.6; was 8 / 16 (BT-6090, provisional: under its own p90) and 15 / 30 (p90 11.4) |
-| `test-integration-b` | 5 | 10 | p90 2.8, the floor of 5; was 16 / 32 (p90 12.6) before BT-6090 |
+| `test-runtime` | 10 | 20 | p90 7.5, 13 runs (BT-6084: EUnit in node groups); was 15 / 30 in one node |
+| `test-beam` | 8 | 35 (`generous`: steps of 12 and, for a cold PLT, 20) | p90 5.8 with Dialyzer, 13 runs; two jobs until 2026-12-24 |
+| `test-integration-a` | 10 | 20 | p90 9.6 until 2026-12-24; provisional: an estimated 7.4 without the learning guide and stdlib examples, which moved to `-b` (BT-6158) |
+| `test-integration-b` | 8 | 16 | provisional: an estimated p90 of 5.7 with them; 3.5 without |
 | `test-desktop` | 5 | 30, kept (`generous`: a cold Tauri build) | p90 4.3 |
-| `core-diff-modes` | 13 | 30, kept (`generous`: a cold build) | provisional: an estimate, four jobs until 2026-12-24 |
+| `core-diff-modes` | 13 | 30, kept (`generous`: a cold build) | p90 9.7, 3 runs; four jobs until 2026-12-24 |
 | `test-corpus` | 15 | 30 | not measured (a PR runs it only with `ci:corpus`): half the timeout |
 | `build` | 12 | 40 (`generous`) | ADR estimate 7 to 10 min warm |
 
@@ -2152,8 +2151,8 @@ AGENTS.md (Opt-in CI labels) says when to add each label.
 | `ci:corpus` | `corpus.yml` (Rust corpus tier, `just test-corpus`, two shards, about 33 runner-min) | Every merge | Optional. You want the result before merging: the PR changes state-threading lowering or its analysis, fixes a state-threading or `PIN-BUG` issue, or adds or changes a `*_corpus` / `*agreement*` test |
 | `ci:core-diff` | `core-diff.yml` (corpus `.core` diff vs the PR base) | Never | A codegen refactor should leave generated Core Erlang unchanged |
 | `core-diff:enforce` | `core-diff.yml`, failing on any diff | Never | As above, and any difference must fail the PR |
-| `ci:uat` | `uat-pr.yml` (builds the linux-x86_64 bundle with `scripts/ci/package-release.sh`, uploads it, then calls beamtalk-uat's reusable `pr-gate.yml`: contracts, J2, J4 and @fast adversarial tests; J1 and J8 need a published release and do not run). Informational, never a required check (BT-5327). Also `full-env.yml`, the in-repo full-environment tier (BT-6049): `test-install`, `test-cluster` and `test-cli-slow` (the slow `beamtalk-cli` end-to-end tests), none of them a required check | `full-env.yml`: every merge, and nightly (without `test-install`, which the nightly's per-platform legs run) | The PR changes release machinery or the launcher (packaging, installers, bundle layout, `otp-support.toml`, `uat-pr.yml` itself), the cluster or distribution code, the install layout, or `cli_release.rs` |
-| `ci:all-platforms` | `windows-bundle-ctrl-c.yml` (Ctrl-C on the Windows release bundle) and `platform-checks.yml` (macOS, Windows, desktop; `platform-check` runs `test-rust-platform` on each OS in two nextest shards, `just test-rust-platform-shard count:i/2`, and shard 1 of each proves with `just check-rust-platform-partition 2` that they run every test once, BT-5771, BT-6846) | Nightly (`nightly.yml` calls the same `platform-checks.yml`; `ci-platforms.yml` has no schedule of its own since BT-6051), and a push to `main` that changes `Cargo.toml`, `Cargo.lock`, `rust-toolchain.toml` or `ci-platforms.yml` (runs `platform-check` only, to warm the Rust cache, BT-5273) | The PR is platform-sensitive (paths, processes, file system) |
+| `ci:uat` | `uat-pr.yml` (builds the linux-x86_64 bundle with `scripts/ci/package-release.sh`, uploads it, then calls beamtalk-uat's reusable `pr-gate.yml`: contracts, J2, J4 and @fast adversarial tests; J1 and J8 need a published release and do not run). Informational, never a required check (BT-5327). Also `test-cli-slow` (the slow `beamtalk-cli` end-to-end tests) of `full-env.yml`, the in-repo full-environment tier (BT-6049). Its other two jobs, `test-install` and `test-cluster`, don't run on a PR: in three days and 21 labelled runs they found nothing. Run `just test-install` or `just test-cluster` locally for a change to what they test. None is a required check | `full-env.yml`: every merge, and nightly (without `test-install`, which the nightly's per-platform legs run) | The PR changes release machinery or the launcher (packaging, installers, bundle layout, `otp-support.toml`, `uat-pr.yml` itself), the install layout, or `cli_release.rs` |
+| `ci:all-platforms` | `platform-checks.yml` (macOS, Windows, desktop; `platform-check` runs `test-rust-platform` on each OS in two nextest shards, `just test-rust-platform-shard count:i/2`, and shard 1 of each proves with `just check-rust-platform-partition 2` that they run every test once, BT-5771, BT-6846) | Nightly (`nightly.yml` calls the same `platform-checks.yml`; `ci-platforms.yml` has no schedule of its own since BT-6051), and a push to `main` that changes `Cargo.toml`, `Cargo.lock`, `rust-toolchain.toml` or `ci-platforms.yml` (runs `platform-check` only, to warm the Rust cache, BT-5273) | The PR is platform-sensitive (paths, processes, file system) |
 
 `label-checks.yml`, which starts `uat-pr.yml`, triggers on `pull_request`, never `pull_request_target`: it runs the
 PR's own code, so it gets a read-only token and no secrets, and the uat gate is
@@ -2200,7 +2199,10 @@ existing build. And the cross-language contract tests
 CLI's, the release launchers' and LiveView's `workspace.ex` calls against the
 runtime's exports, and the MCP, CLI and LSP expression templates against the
 selectors declared in `stdlib/src`. Their LiveView half is why
-`liveview-e2e.yml` need not trigger on every runtime path.
+`liveview-e2e.yml` need not trigger on every runtime path. On a pull request it runs only for
+`editors/liveview/` (and its own files); on a push to `main` for `beamtalk_workspace` too.
+
+`check-release-build` runs on a push to `main`, not on a pull request; `just ci` runs it locally.
 
 The VS Code extension has its own path-gated step in `lint`, `just test-vscode` (`tsc`, Biome
 lint and the whole vitest suite), triggered by `editors/vscode/**`, `beamtalk.hrl`
@@ -2256,7 +2258,7 @@ time. In the nightly call `runtime-paths` is off: the nightly `macos (erlang)` a
 
 `nightly.yml` keeps what no PR-time workflow runs on those platforms: the stdlib,
 BUnit, runtime, integration, MCP and REPL-protocol suites, the bench and perf smoke
-runs, and the distribution builds and smoke tests. It dropped `just test-rust` on
+runs, the distribution builds and smoke tests, and Ctrl-C and `Subprocess open:` on the Windows release bundle. It dropped `just test-rust` on
 macOS and Windows: `platform-checks` runs `test-rust-platform`, which is the same set
 minus the `beamtalk-codegen` and `beamtalk-repl` tests (platform-independent, run on
 Linux by `test-rust` and `test-corpus`) and plus the slow `beamtalk-cli` tier.
@@ -2464,8 +2466,7 @@ Applying it to an in-repo end-to-end test:
    until the uat test exists.
 
 A job that needs a full environment (`test-install`, `test-cluster`) follows the
-same rule: it runs on `main`, nightly, or on a PR that carries `ci:uat` (`full-env.yml`),
-not on every PR, and is not a required check. A demoted `beamtalk-cli` test is listed by
+same rule: it runs on `main` and nightly (`full-env.yml`), not on a PR, and is not a required check. A demoted `beamtalk-cli` test is listed by
 name in `slow_cli_test_names` in the Justfile; the fast tier excludes that set,
 `just test-cli-slow` runs it, `full-env.yml` runs it on `main`, nightly and `ci:uat`, and
 the macOS and Windows legs (`ci:all-platforms`, nightly) still run it. A name that matches

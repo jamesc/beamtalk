@@ -10,13 +10,13 @@
 //! - Type-argument arity validation (a generic annotation on a non-generic type)
 //! - Generic variance checking (ADR 0068 Phase 2f)
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use crate::ast::{Module, TypeAnnotation};
 use crate::semantic_analysis::class_hierarchy::{ClassHierarchy, DeclaredType};
 use crate::semantic_analysis::protocol_registry::ProtocolRegistry;
 use crate::source_analysis::{Diagnostic, DiagnosticCategory};
-use ecow::EcoString;
+use ecow::{EcoString, eco_format};
 
 use super::assignability::{assignable_with_variance, resolve_declared_boundary};
 use super::well_known::WellKnownClass;
@@ -125,18 +125,12 @@ impl TypeChecker {
                     // instead (`union_accepts`, BT-5363), which also reports
                     // the protocol operands itself when it reaches no verdict
                     // (`check_distributed_protocols`).
-                    if self.intersection_has_union_operand(expected_ty, &mut Vec::new()) {
+                    if self.intersection_has_union_operand(expected_ty) {
                         continue;
                     }
-                    let mut protocols = Vec::new();
-                    self.protocol_operands(
-                        expected_ty,
-                        hierarchy,
-                        protocol_registry,
-                        &mut Vec::new(),
-                        &mut protocols,
-                    );
-                    for protocol in protocols {
+                    for protocol in
+                        self.protocol_operands(expected_ty, hierarchy, protocol_registry)
+                    {
                         self.check_protocol_argument_conformance(
                             &arg_type,
                             &protocol,
@@ -156,32 +150,53 @@ impl TypeChecker {
     /// intersection (spelled, or read back from text by
     /// [`DeclaredType::parse`], which reads `&` structurally), with every alias
     /// (chain) expanded first, at any depth. Records the aliases it expands.
-    /// A union contributes none. `path` holds the aliases being expanded: an
-    /// alias cycle is a reported compile error, and stopping at a repeat
-    /// keeps this walk linear on one.
+    /// A union contributes none.
     pub(super) fn protocol_operands(
         &mut self,
         declared: &DeclaredType,
         hierarchy: &ClassHierarchy,
         protocol_registry: &ProtocolRegistry,
-        path: &mut Vec<EcoString>,
+    ) -> Vec<EcoString> {
+        let mut out = Vec::new();
+        self.collect_protocol_operands(
+            declared,
+            hierarchy,
+            protocol_registry,
+            &mut HashSet::new(),
+            &mut out,
+        );
+        out
+    }
+
+    /// [`Self::protocol_operands`] into `out`. `seen` holds the operands (as
+    /// written) collected before in this walk, which have nothing to add; it
+    /// also ends the walk on an alias cycle, a reported compile error.
+    fn collect_protocol_operands(
+        &mut self,
+        declared: &DeclaredType,
+        hierarchy: &ClassHierarchy,
+        protocol_registry: &ProtocolRegistry,
+        seen: &mut HashSet<EcoString>,
         out: &mut Vec<EcoString>,
     ) {
         match declared {
             DeclaredType::Intersection { left, right } => {
-                self.protocol_operands(left, hierarchy, protocol_registry, path, out);
-                self.protocol_operands(right, hierarchy, protocol_registry, path, out);
+                self.collect_protocol_operands(left, hierarchy, protocol_registry, seen, out);
+                self.collect_protocol_operands(right, hierarchy, protocol_registry, seen, out);
             }
             DeclaredType::Union(_) => {}
-            DeclaredType::Simple(name) if path.contains(name) => {}
             other => {
-                if let Some((name, expansion)) = self.alias_expansion(other) {
-                    if path.contains(&name) {
-                        return;
-                    }
-                    path.push(name);
-                    self.protocol_operands(&expansion, hierarchy, protocol_registry, path, out);
-                    path.pop();
+                if !seen.insert(eco_format!("{other}")) {
+                    return;
+                }
+                if let Some((_, expansion)) = self.alias_expansion(other) {
+                    self.collect_protocol_operands(
+                        &expansion,
+                        hierarchy,
+                        protocol_registry,
+                        seen,
+                        out,
+                    );
                     return;
                 }
                 if let Some(name) = other.base_name()

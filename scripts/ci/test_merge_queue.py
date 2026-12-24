@@ -50,7 +50,7 @@ REVIEW_CHECK = "Claude BeamTalk Review"
 NOT_REQUIRED = {
     "label-checks.yml": "label-gated (by-label.yml: the corpus tier, core-diff, `ci:uat` and the platform checks); the queue runs the corpus tier as ci.yml's test-corpus (BT-5915)",
     "liveview-docker.yml": "path-filtered to the LiveView Dockerfile",
-    "liveview-e2e.yml": "path-filtered to editors/liveview and the workspace app",
+    "liveview-e2e.yml": "path-filtered to editors/liveview",
     "liveview.yml": "path-filtered to editors/liveview",
     "dependabot-auto.yml": "runs only for Dependabot's own PRs (actor check) to approve and enable auto-merge; never a check other PRs could wait for",
 }
@@ -572,7 +572,7 @@ class LabelChecks(unittest.TestCase):
 
     def test_each_label_starts_its_own_checks_only(self):
         wanted = dict(zip(self.LABELS, (["corpus"], ["core-diff"], ["core-diff"], ["full-env", "uat"],
-                                        ["platforms", "windows-ctrl-c"])))
+                                        ["platforms"])))
         for label, jobs in wanted.items():
             with self.subTest(label):
                 self.assertEqual(self.started("synchronize", [label, "bug"]), jobs)

@@ -81,7 +81,7 @@ pub fn beamtalk() -> Command {
 
 /// The `beamtalk` a release-bundle test runs, and whether it is a bundle's:
 /// the extracted release bundle's when `BEAMTALK_BUNDLE_BIN` is set (the
-/// `windows-bundle-ctrl-c` job), else the dev build. A bundle gets none of
+/// `windows` job of nightly.yml), else the dev build. A bundle gets none of
 /// [`test_env`]'s dev-tree pins: it must find its own compiler port, runtime
 /// and `beamtalk-exec`.
 #[allow(dead_code)] // some test binaries don't call every helper
