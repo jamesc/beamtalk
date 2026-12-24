@@ -56,6 +56,10 @@ Each of these changes to the runtime makes the sequential property fail:
   fun flag; the memo of derived facts is not dropped.
 - `beamtalk_class_outside_object`: a class that leaves `Object` is not noted, or its subclasses
   are not (more cases again).
+
+The parallel property alone finds a publish that erases the keys before it writes the row and not
+after. It does not find an installer that skips its second check under the class's tag lock
+(`static_call_target/4`): not one of 4,000 cases hit that window.
 """.
 
 -include_lib("eunit/include/eunit.hrl").
@@ -90,6 +94,9 @@ Each of these changes to the runtime makes the sequential property fail:
     6 => #{alpha => {literal, 2}, beta => {literal, 1}},
     7 => #{alpha => {method, 1}, beta => {literal, 2}}
 }).
+%% Fewer than the usual 100: a load of a module takes over a millisecond, and a case has several.
+%% Every change listed above that a pull request catches fails by case 60.
+-define(PULL_REQUEST_CASES, 65).
 -define(LOADS, bt6614_side_loads).
 -define(OUTSIDE(Name), {beamtalk_class_outside_object, Name}).
 
@@ -99,7 +106,7 @@ Each of these changes to the runtime makes the sequential property fail:
 
 sequential_test_() ->
     {setup, fun setup/0, fun teardown/1, fun() ->
-        beamtalk_test_model:check(sequential, ?MODULE)
+        beamtalk_test_model:check(sequential, ?MODULE, #{cases => ?PULL_REQUEST_CASES})
     end}.
 
 %% Only when BT_MODEL_CASES is set (the nightly run and `just test-models-soak`).
@@ -216,27 +223,40 @@ tag(Name) -> beamtalk_class_registry:class_object_tag(Name).
 
 module_of(Name) -> maps:get(Name, ?MODULES, bt6614_side_none).
 
-%% Per case, by name (decision 2).
+%% Per case, by name (decision 2). It cleans up after a runtime that does not, so that one case
+%% cannot make the next one fail.
 reset() ->
+    ok = remove_pool(),
     lists:foreach(
         fun(Name) ->
-            _ = beamtalk_class_registrar:remove(Name),
+            _ = persistent_term:erase(tag(Name)),
+            _ = persistent_term:erase(beamtalk_class_shadow_flags:static_calls_key(tag(Name))),
             %% Never cleared in a running system, so a class that was outside `Object` in one
             %% case would hide the flag's absence from all later ones.
-            persistent_term:erase(?OUTSIDE(Name))
+            _ = persistent_term:erase(?OUTSIDE(Name))
         end,
-        lists:reverse(?NAMES)
-    ),
-    ?assertEqual([], stale_keys()),
-    ok.
+        ?NAMES
+    ).
 
-%% The commands of one case, and then the check of what they leave.
+remove_pool() ->
+    lists:foreach(fun beamtalk_class_registrar:remove/1, lists:reverse(?NAMES)).
+
+%% The commands of one case, and then the check of what they leave: with the classes there, and
+%% with them gone. What it finds is the result of the case, so the case is saved and shrunk.
 around_case(Fun) ->
     beamtalk_test_log:quietly(fun() ->
         Result = Fun(),
-        ?assertEqual([], disagreements()),
+        Wrong = disagreements(),
+        ok = remove_pool(),
+        Left = [{left, Key} || Key <- stale_keys()],
         ok = reset(),
-        Result
+        case {Result, Wrong ++ Left} of
+            {_, []} -> Result;
+            {{History, State, ok}, Found} -> {History, State, {disagreements, Found}};
+            {{ok, History}, Found} -> {{disagreements, Found}, History};
+            {{_History, _State, _Failed}, _} -> Result;
+            {{_Failed, _History}, _} -> Result
+        end
     end).
 
 %%% ===========================================================================
@@ -555,8 +575,8 @@ disagreements() ->
 %%% Model
 %%% ===========================================================================
 
-%% Class => `#{super, built, methods, funs}`: whether it is a `ClassBuilder` class, what it
-%% defines, and the funs in front of that.
+%% Class => `#{super, built, methods, funs, was}`: whether it is a `ClassBuilder` class, what it
+%% defines, the funs in front of that, and the names it had before a rename.
 initial_state() -> #{}.
 
 command(State) ->
@@ -657,11 +677,9 @@ precondition(_State, _Call) ->
     true.
 
 next_state(State, _Result, {call, ?MODULE, load, [Name, Number, Super]}) ->
-    Methods = maps:get(Number, ?VARIANTS),
-    State#{Name => #{super => Super, built => false, methods => Methods, funs => #{}}};
+    defined(Name, Super, false, maps:get(Number, ?VARIANTS), State);
 next_state(State, _Result, {call, ?MODULE, build, [Name, Super, Funs]}) ->
-    Methods = maps:map(fun(_, N) -> {'fun', Name, N} end, Funs),
-    State#{Name => #{super => Super, built => true, methods => Methods, funs => #{}}};
+    defined(Name, Super, true, maps:map(fun(_, N) -> {'fun', Name, N} end, Funs), State);
 next_state(State, _Result, {call, ?MODULE, install_fun, [Name, Sel, N]}) ->
     #{Name := #{funs := Funs} = Class} = State,
     State#{Name := Class#{funs := Funs#{Sel => {'fun', Name, N}}}};
@@ -678,20 +696,47 @@ next_state(State, _Result, {call, ?MODULE, remove, [Name]}) ->
     maps:remove(Name, State);
 next_state(State, _Result, {call, ?MODULE, rename, [Old, New]}) ->
     case State of
-        #{Old := Class} when not is_map_key(New, State) ->
-            Moved = maps:map(
-                fun
-                    (_, #{super := Super} = Sub) when Super =:= Old -> Sub#{super := New};
-                    (_, Other) -> Other
-                end,
-                maps:remove(Old, State)
-            ),
-            Moved#{New => Class};
+        #{Old := #{was := Was} = Class} when not is_map_key(New, State) ->
+            Moved =
+                #{
+                    Name =>
+                        case Other of
+                            #{super := Old} -> Other#{super := New};
+                            #{} -> Other
+                        end
+                 || Name := Other <- maps:remove(Old, State)
+                },
+            (no_longer(New, Moved))#{New => Class#{was := lists:delete(New, [Old | Was])}};
         #{} ->
             State
     end;
 next_state(State, _Result, _Send) ->
     State.
+
+%% A definition that names a superclass which was renamed away means the renamed class
+%% (`beamtalk_class_registrar:with_current_superclass/1`, BT-6544).
+defined(Name, Super, Built, Methods, State) ->
+    Was =
+        case State of
+            #{Name := #{was := Before}} -> Before;
+            #{} -> []
+        end,
+    Class = #{
+        super => current(Super, State), built => Built, methods => Methods, funs => #{}, was => Was
+    },
+    (no_longer(Name, State))#{Name => Class}.
+
+%% A class that is defined under a name ends the renames away from it.
+no_longer(Name, State) ->
+    #{Class => Facts#{was := lists:delete(Name, Was)} || Class := #{was := Was} = Facts <- State}.
+
+current(Name, State) when is_map_key(Name, State) ->
+    Name;
+current(Name, State) ->
+    case [Now || Now := #{was := Was} <- State, lists:member(Name, Was)] of
+        [Now] -> Now;
+        [] -> Name
+    end.
 
 postcondition(_State, _Change, raced) ->
     true;

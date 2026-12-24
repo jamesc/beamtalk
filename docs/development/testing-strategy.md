@@ -885,8 +885,8 @@ exception in `architecture-principles.md` rests on that. A model module exports 
 - **Pull request: `beamtalk_test_model:check(sequential, ?MODULE)`.** Case `i` is generated from its
   own fixed seed with `proper_gen:pick/3`, so a change to one case shifts no other. A failing case is
   written to disk before shrinking starts, then shrunk with a small `max_shrinks`. It skips, and says
-  so, unless the model exports `pull_request_enabled/0` returning `true`; the class registry model
-  does (BT-6426). An optional `reset/0` runs before every case.
+  so, unless the model exports `pull_request_enabled/0` returning `true`; both class models
+  do (BT-6426, BT-6614). An optional `reset/0` runs before every case.
 - **Nightly: `beamtalk_test_model:soak(?MODULE, Setup, Teardown)`.** Empty unless `BT_MODEL_CASES` is
   set. Then it prints a random seed (`BT_MODEL_SEED=A,B,C` pins one) and runs the sequential and the
   parallel property. `just test-models-soak` runs every `*_model_tests` module, one per fresh node
@@ -939,7 +939,7 @@ answer is not one the model allows.
 
 | Property | Runs | What it costs |
 |---|---|---|
-| Sequential (`check(sequential, ?MODULE)`, 100 cases) | Every EUnit job: the pull request's `test-runtime`, the three nightly isolation orders, the OTP window, Windows and cover | The class registry model measured 0.48 s without cover and 0.69 s with it (BT-6426); under the 1 s gate. No ADR 0159 budget and no `eunit-timeout-allowlist.txt` line cover it |
+| Sequential (`check(sequential, ?MODULE)`, 100 cases) | Every EUnit job: the pull request's `test-runtime`, the three nightly isolation orders, the OTP window, Windows and cover | The class registry model measured 0.48 s without cover and 0.69 s with it (BT-6426); under the 1 s gate. The class-side model runs 65 cases, 0.6 s without cover (BT-6614). No ADR 0159 budget and no `eunit-timeout-allowlist.txt` line cover it |
 | Parallel (two branches after a sequential prefix) | Nightly only, through `soak/3`, one model per fresh node. Never on a pull request (ADR 0162, decision 4) | `BT_MODEL_CASES` cases, 20000 by default |
 
 A sequential case fails every time or is not a counterexample. A parallel one fails with a
@@ -994,6 +994,14 @@ follows a rename and goes with the class. The registry model
 (`beamtalk_class_registry_model_tests`) checks the operations against each other;
 `beamtalk_class_registrar_tests` and `beamtalk_constructor_owner_tests` kill the two processes at
 the exact moments that matter.
+
+**The class-side shortcuts.** Compiled code answers many class-side sends and `isKindOf:` without a
+look-up, from keys that an earlier look-up left (ADR 0166). `beamtalk_class_side_model_tests` (BT-6614)
+loads, reloads, builds, renames and removes three related classes in any order, installs and removes
+class-side funs, and requires that no shortcut gives another answer than a walk over the class rows.
+Its call sites are written out in Erlang, so a change to the guard that `class_send.rs`,
+`class_reference.rs` or `intrinsics/object.rs` emits needs the same change in `site/3`,
+`compile_variant/3` or `kind_site/2`.
 
 **The serialization points.** The runtime is atomic in three places only: the class registrar's
 mailbox (a `gen_server` handles one call at a time), one `ets:insert/2` of a row and atomic name
