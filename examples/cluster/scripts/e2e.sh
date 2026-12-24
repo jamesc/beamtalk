@@ -128,14 +128,13 @@ expect() {
 }
 if grep -q '^FAIL ' "$out"; then echo "e2e: a check failed" >&2; fail=1; fi
 expect "PASS NodeUp announced for both"
-expect "PASS remote async send fails loudly instead of hanging"
 expect "PASS worker1 reaches the global Ledger from its own node"
 expect "PASS a Value that crossed the wire equals a locally built one"
 expect "PASS NodeDown announced for worker2"
 expect "PASS the failed call surfaced as node_down"
 expect "PASS all six jobs finished despite the node loss"
-# The full count (32 checks + the INFO line; see demo.bt `summarise`): a scenario that skips checks must not pass.
-expect "RESULT 33 ok, 0 failed"
+# The full count (31 checks + the INFO line; see demo.bt `summarise`): a scenario that skips checks must not pass.
+expect "RESULT 32 ok, 0 failed"
 
 # The node that died mid-run must really be gone, and the survivor still up.
 if launcher "$w2" ping >/dev/null 2>&1; then echo "e2e: $w2 should be down" >&2; fail=1; fi

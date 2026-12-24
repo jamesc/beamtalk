@@ -45,7 +45,7 @@
 // => Counter
 // ```
 //
-// ## Key Insight: Auto-Await in REPL
+// ## Key Insight: Sends Are Synchronous
 //
 // Notice that both `counter increment` and `proxy increment` return the same
 // thing: `=> 2`. With sync-by-default dispatch, actor sends return values

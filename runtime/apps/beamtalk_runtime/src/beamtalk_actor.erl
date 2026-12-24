@@ -21,7 +21,7 @@ Actors support lifecycle methods:
 - `onExit:` - Monitors the actor and calls a block with the exit reason when it dies
 - `stop` - Gracefully stops the actor process
 
-These methods are handled at the SEND site (via async_send/4 and sync_send/3)
+These methods are handled at the SEND site (via sync_send/3)
 rather than inside the actor, because a dead actor can't process messages.
 
 WARNING: isAlive check-then-act is inherently racy. The actor could die
@@ -50,7 +50,7 @@ The entry points generated code calls stay here and call into three modules
 split out of this one, so a send or a start makes the same number of calls
 as before the split:
 
-- `beamtalk_actor_send`: what sits behind `async_send/4`, `sync_send/3,4`,
+- `beamtalk_actor_send`: what sits behind `sync_send/3,4`,
   `cast_send/3` and the `*_known` variants (lifecycle selectors, the
   `gen_server:call` wrapper, proxy refs, remote-node errors, the propagated
   context a send carries);
@@ -72,15 +72,7 @@ Each actor maintains state in a map:
 
 ## Message Protocol
 
-Generated actors send messages in one of three forms:
-
-**Async (cast)** - Returns a future. FFI-only since BT-5909: generated code
-never emits it, and `async_send/4` has no in-tree caller:
-```erlang
-FuturePid = beamtalk_future:new(),
-gen_server:cast(ActorPid, {Selector, Args, FuturePid}),
-FuturePid
-```
+Generated actors send messages in one of two forms:
 
 **Fire-and-forget (cast)** - No return value:
 ```erlang
@@ -275,12 +267,12 @@ decode/encode helpers and the pending-action helpers.
 -export([take_init_ack/2, ack_initialized/2]).
 
 %% Message send helpers (lifecycle-aware wrappers)
--export([async_send/4, sync_send/3, sync_send/4, cast_send/3]).
+-export([sync_send/3, sync_send/4, cast_send/3]).
 
 %% BT-4113: the same sends for a caller that already holds the actor's class
 %% (`beamtalk_message_dispatch`, from the `#beamtalk_object{}` record), so the
 %% send path never has to look it up.
--export([sync_send_known/4, sync_send_known/5, cast_send_known/4, async_send_known/5]).
+-export([sync_send_known/4, sync_send_known/5, cast_send_known/4]).
 
 %% Propagated context (ADR 0069 Phase 2b)
 -export([restore_propagated_ctx/1]).
@@ -365,15 +357,12 @@ decode/encode helpers and the pending-action helpers.
 %% `beamtalk_actor_ctx` (split out of this module) call back into. Exported for
 %% the split only; every one is an existing private helper of this module.
 -export([
-    async_request_continuation/5,
-    async_stop/5,
     delegate_error/1,
     do_announce_actor_lifecycle/2,
     is_stop_timeout/1,
     normalize_stop_reason/1,
     request_continuation/4,
     stop_timeout_type_error/1,
-    stop_outcome/4,
     sync_stop/4
 ]).
 
@@ -672,7 +661,7 @@ safe_spawn_linked(Module, InitArgs) ->
 %%%
 %%% These functions wrap gen_server:cast/call with lifecycle-aware behavior:
 %%% - `isAlive`, `monitor`, and `stop` are handled locally (no gen_server message needed)
-%%% - Dead actor detection rejects futures / returns errors immediately
+%%% - Dead actor detection returns errors immediately
 %%%
 %%% WARNING: Race condition! beamtalk_pid:is_alive/1 is a snapshot check
 %%% (and answers `true` optimistically for a remote pid — ADR 0126 §7.3; the
@@ -681,55 +670,7 @@ safe_spawn_linked(Module, InitArgs) ->
 %%% For robust lifecycle management, use monitors instead of isAlive polling.
 
 -doc """
-FFI-only (BT-5909): no generated code, dispatcher or in-tree caller uses this entry point; it survives for
-Beamtalk code that creates a future through FFI (`beamtalk_future:new/0`).
-
-Send an asynchronous message to an actor, with lifecycle handling.
-
-Handles lifecycle methods locally without involving the actor process:
-- `isAlive` - checks if process is alive, resolves Future with boolean
-  (remote pid: its node is asked from a separate process, and the Future is
-  rejected with `node_down`/`timeout` when it cannot tell, BT-5192)
-- `monitor` - creates a monitor reference, resolves Future with ref
-- `stop` - gracefully stops the actor process, resolves Future with ok
-
-For all other messages, checks if the actor is alive first:
-- If alive, sends via gen_server:cast (normal async path)
-- If dead, rejects the Future with an `actor_dead` error
-
-For any selector not handled locally above, a pid on another node is not
-supported (ADR 0126 Amendment BT-4989): the Future is rejected with an
-`unsupported_operation` error and the same error is raised to the caller,
-before anything is sent.
-""".
--spec async_send(
-    pid() | {registered, atom()} | {registered, atom(), node()} | {global, atom()},
-    atom(),
-    list(),
-    pid()
-) ->
-    ok.
-async_send(Ref, Selector, Args, FuturePid) ->
-    beamtalk_actor_send:async_send_impl(Ref, Selector, Args, FuturePid, undefined).
-
--doc """
-`async_send/4` for a caller that already holds the actor's class (BT-4949):
-the send reports `Class` instead of reading the actor's marker. A
-name-resolving proxy reference resolves as in `async_send/4`, and a remote
-pid raises as there.
-""".
--spec async_send_known(
-    pid() | {registered, atom()} | {registered, atom(), node()} | {global, atom()},
-    atom(),
-    atom(),
-    list(),
-    pid()
-) -> ok.
-async_send_known(Ref, Class, Selector, Args, FuturePid) ->
-    beamtalk_actor_send:async_send_impl(Ref, Selector, Args, FuturePid, Class).
-
--doc """
-Send a fire-and-forget message to an actor (no future, no return value).
+Send a fire-and-forget message to an actor (no return value).
 
 A dead actor silently answers ok (fire-and-forget semantics — the caller
 does not expect a reply): `gen_server:cast/2` to a dead pid is a no-op, so
@@ -893,7 +834,7 @@ clear_propagated_author() ->
 
 -doc """
 BT-3967: stop `ActorPid` with `Reason`, shared by `stop`, `stopWith:` and
-`stopWith:timeout:` on both the sync and async send paths.
+`stopWith:timeout:` on every send path.
 
 From another process this is `beamtalk_stop:stop(ActorPid, Reason, Timeout)`
 (the `gen_server:stop/3` contract, BT-4494);
@@ -947,36 +888,13 @@ for a failed stop (`beamtalk_actor_send:lifecycle_exit_error/3`: `node_down`,
 """.
 -spec sync_stop(pid(), term(), timeout(), atom()) -> ok.
 sync_stop(ActorPid, Reason, Timeout, Selector) ->
-    case stop_outcome(ActorPid, Reason, Timeout, Selector) of
-        {ok, ok} -> ok;
-        {error, Error} -> beamtalk_exception_handler:reraise(Error)
-    end.
-
--doc """
-Async-send half of stop_actor/3: resolves `FuturePid` with `ok`, or rejects
-it with the same structured error `sync_stop/4` raises.
-""".
--spec async_stop(pid(), term(), timeout(), atom(), pid()) -> ok.
-async_stop(ActorPid, Reason, Timeout, Selector, FuturePid) ->
-    case stop_outcome(ActorPid, Reason, Timeout, Selector) of
-        {ok, ok} -> beamtalk_future:resolve(FuturePid, ok);
-        {error, Error} -> beamtalk_future:reject(FuturePid, Error)
-    end,
-    ok.
-
--doc """
-stop_actor/3 as `{ok, ok}`, or `{error, Error}` with the structured error for
-a failed stop (`beamtalk_actor_send:lifecycle_exit_error/3`: `node_down`,
-`timeout` or `actor_dead`). Shared by `sync_stop/4`, `async_stop/5` and the
-off-sender async stop of a remote actor (BT-5729).
-""".
--spec stop_outcome(pid(), term(), timeout(), atom()) -> {ok, ok} | {error, #beamtalk_error{}}.
-stop_outcome(ActorPid, Reason, Timeout, Selector) ->
     case stop_actor(ActorPid, Reason, Timeout) of
         ok ->
-            {ok, ok};
+            ok;
         {exit, Other} ->
-            {error, beamtalk_actor_send:lifecycle_exit_error(ActorPid, Selector, Other)}
+            beamtalk_exception_handler:reraise(
+                beamtalk_actor_send:lifecycle_exit_error(ActorPid, Selector, Other)
+            )
     end.
 
 -doc "Whether `Timeout` is a valid `gen_server:stop/3` timeout.".
@@ -1152,8 +1070,7 @@ seed_pending_continuations(Rest) when is_list(Rest) ->
 
 -doc """
 BT-3968: drop the continuations requested by a dispatch that failed. Called
-from the dispatch-error arms that reply (a sync call, an async send with a
-future): the failed method's follow-up steps are void. Such a callback never
+from the dispatch-error arms that reply (a sync call): the failed method's follow-up steps are void. Such a callback never
 runs inside a `handle_continue/2` step, so no earlier continuation is queued
 alongside them. A pending stop is left alone and still honoured. A failed
 dispatch with no reply channel (a cast, `handleInfo:`, a continuation step)
@@ -1193,15 +1110,6 @@ request_continuation(Pid, RequestSelector, ContSelector, ArgSpec) ->
         ok -> ok;
         {error, Error} -> beamtalk_exception_handler:reraise(Error)
     end.
-
--doc "Async-send half of request_continuation/4: resolves or rejects `FuturePid`.".
--spec async_request_continuation(term(), atom(), term(), none | {args, term()}, pid()) -> ok.
-async_request_continuation(Pid, RequestSelector, ContSelector, ArgSpec, FuturePid) ->
-    case record_continuation(Pid, RequestSelector, ContSelector, ArgSpec) of
-        ok -> beamtalk_future:resolve(FuturePid, ok);
-        {error, Error} -> beamtalk_future:reject(FuturePid, Error)
-    end,
-    ok.
 
 -spec record_continuation(term(), atom(), term(), none | {args, term()}) ->
     ok | {error, #beamtalk_error{}}.
@@ -1428,7 +1336,7 @@ intrinsic_selector(_) -> undefined.
 Construct a structured `signal` error for the `delegate` selector sent to a
 non-native Actor.
 
-Used by `async_send/4`, `sync_send/3`, and the internal dispatch path that
+Used by `sync_send/3` and the internal dispatch path that
 is reached via `perform:`/`perform:withArguments:`.  The `ClassName`
 argument is `unknown` at the send sites (where the class is not easily
 available) and the actual class name inside the dispatch loop.
@@ -1810,10 +1718,7 @@ encode_reply_for_tagged(_From, _Selector, ReplyPayload) ->
 -doc """
 Construct `#beamtalk_error{kind = wire_version_unsupported}` for a
 `'\$beamtalk_wire'` envelope whose leading version this node does not
-recognise (ADR 0126 §5.1) — request direction, via the shared
-`beamtalk_wire:wire_version_unsupported_error/4` (AGENTS.md "No duplicate
-implementations"; `beamtalk_future:decode_wire_reply/1` builds the
-reply-direction counterpart through the same constructor).
+recognise (ADR 0126 §5.1).
 """.
 -spec wire_version_unsupported_error(atom(), term()) -> #beamtalk_error{}.
 wire_version_unsupported_error(Selector, SentVersion) ->
@@ -1874,10 +1779,6 @@ Returns `{redispatch, Msg}` with a plain local cast tuple on a successful
 decode, or `noreply` once a decode/version failure has already been logged and
 dropped (cast direction, §5.2). Any other message (not a wire envelope) passes through unchanged
 as `{redispatch, Msg}`.
-
-There is no async-with-future envelope: remote async sends are not supported
-(ADR 0126 Amendment BT-4989), so a 7-element `async` tuple is just an unknown
-message and passes through unchanged.
 """.
 -spec decode_wire_cast(term()) -> {redispatch, term()} | noreply.
 decode_wire_cast({?BT_WIRE_TAG, ?BT_WIRE_VERSION, cast, Selector, WireArgs, PropCtx}) ->

@@ -38,7 +38,6 @@
 //! - **Block evaluation**: `value`, `whileTrue:`, `repeat` → Direct function calls
 //! - **ProtoObject/Object**: `class`, `isNil`, `respondsTo:` → Pattern matching
 //! - **Spawn messages**: `Class spawn`, `Class spawnWith: args` → `gen_server:start_link`
-//! - **Await messages**: `future await` → Blocking future resolution
 //! - **Super sends**: `super methodName:` → Parent class dispatch
 
 //!
@@ -547,8 +546,8 @@ impl CoreErlangGenerator {
     ///
     /// This is the fallback path for messages that don't match any compiler intrinsic.
     /// Routes through the unified entry point which handles actors (sync via `gen_server:call`),
-    /// class objects (sync), and primitives (sync). Returns a value directly — no Future
-    /// wrapping (ADR 0043).
+    /// class objects (sync), and primitives (sync). Returns the value directly
+    /// (ADR 0043).
     pub(super) fn generate_runtime_dispatch(
         &mut self,
         receiver: &Expression,

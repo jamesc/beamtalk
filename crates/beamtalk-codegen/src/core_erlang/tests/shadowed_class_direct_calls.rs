@@ -610,7 +610,12 @@ fn class_methods_the_runtime_answers_itself_stay_class_sends_when_inherited() {
 
 /// The spawn of `RnX` in a unit whose index holds `entries`.
 fn rn_x_spawn(entries: &[(&str, &str)]) -> String {
-    let mut generator = CoreErlangGenerator::new("bt@main");
+    rn_x_spawn_in("bt@main", None, entries)
+}
+
+/// The spawn of `RnX`, or `package@RnX`, in the unit `module`.
+fn rn_x_spawn_in(module: &str, package: Option<&str>, entries: &[(&str, &str)]) -> String {
+    let mut generator = CoreErlangGenerator::new(module);
     generator.set_class_module_index(
         entries
             .iter()
@@ -619,7 +624,7 @@ fn rn_x_spawn(entries: &[(&str, &str)]) -> String {
     );
     let receiver = Expression::ClassReference {
         name: Identifier::new("RnX", Span::new(0, 3)),
-        package: None,
+        package: package.map(|name| Identifier::new(name, Span::new(0, 3))),
         span: Span::new(0, 3),
     };
     generator
@@ -645,6 +650,42 @@ fn spawn_pins_only_the_usual_module_of_a_known_class() {
             "{entries:?} must look the module up. Got:\n{looked_up}"
         );
     }
+}
+
+/// At the prompt every class is filed under the unit's own key, not the package's.
+#[test]
+fn qualified_spawn_pins_only_the_usual_module_of_a_known_class() {
+    const PROMPT: &str = "beamtalk_repl_eval_1";
+    let lookup = format!("{RUNTIME_MODULE_LOOKUP}'RnX', 'spawn', 'actor')");
+    for unit in [PROMPT, "bt@pkg@main"] {
+        let usual = rn_x_spawn_in(unit, Some("pkg"), &[("RnX", "bt@pkg@rn_x")]);
+        assert!(
+            usual.contains("call 'bt@pkg@rn_x':'spawn'("),
+            "Got:\n{usual}"
+        );
+        for entries in [
+            &[("RnY", "bt@pkg@rn_x")][..],
+            &[("RnY", "bt@pkg@rn_x"), ("RnX", "bt@pkg@rn_x__2")],
+        ] {
+            let looked_up = rn_x_spawn_in(unit, Some("pkg"), entries);
+            assert!(
+                looked_up.contains(&lookup),
+                "{unit}, {entries:?} must look the module up. Got:\n{looked_up}"
+            );
+        }
+    }
+    // The renamed class may have the module of the package's name, whatever module the class
+    // itself is in.
+    for module in ["bt@rn_x", "bt@pkg@sub@rn_x"] {
+        let looked_up = rn_x_spawn_in(PROMPT, Some("pkg"), &[("RnX", module)]);
+        assert!(looked_up.contains(&lookup), "{module}. Got:\n{looked_up}");
+    }
+    // A class of a dependency that the index of a build does not cover.
+    let pinned = rn_x_spawn_in("bt@other@main", Some("pkg"), &[("RnY", "bt@other@rn_y")]);
+    assert!(
+        pinned.contains("call 'bt@pkg@rn_x':'spawn'("),
+        "Got:\n{pinned}"
+    );
 }
 
 /// `RnY` compiled into the module it had as `RnX`: everything the class says

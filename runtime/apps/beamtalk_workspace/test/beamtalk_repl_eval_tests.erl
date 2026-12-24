@@ -138,16 +138,9 @@ inject_output_script_exit_test() ->
 %%% source text.
 
 rebuild_bindings_from_steps_simple_assignment_test() ->
-    %% A single assignment step stores the awaited value under the variable name.
+    %% A single assignment step stores the value under the variable name.
     Result = beamtalk_repl_eval:rebuild_bindings_from_steps([{<<"x := 42">>, 42}], [{var, x}], #{}),
     ?assertEqual(42, maps:get(x, Result)).
-
-rebuild_bindings_from_steps_overwrites_raw_future_test() ->
-    %% When CleanBindings holds a raw future handle, the awaited value must replace it.
-    FakeFuture = {beamtalk_future, self()},
-    Steps = [{<<"x := asyncOp">>, resolved_value}],
-    Result = beamtalk_repl_eval:rebuild_bindings_from_steps(Steps, [{var, x}], #{x => FakeFuture}),
-    ?assertEqual(resolved_value, maps:get(x, Result)).
 
 rebuild_bindings_from_steps_non_assignment_leaves_bindings_unchanged_test() ->
     %% Steps that are not assignments must not modify existing bindings.
@@ -379,66 +372,6 @@ cleanup_module_eval_module_never_hosts_actor_class_test() ->
         nomatch, string:find(atom_to_list(Mod), "repl_eval_")
     ),
     ?assertEqual(purged, beamtalk_repl_eval:cleanup_module(Mod)).
-
-%%% maybe_await_future tests
-
-maybe_await_future_non_pid_integer_test() ->
-    ?assertEqual(42, beamtalk_repl_eval:maybe_await_future(42)).
-
-maybe_await_future_non_pid_binary_test() ->
-    ?assertEqual(<<"hello">>, beamtalk_repl_eval:maybe_await_future(<<"hello">>)).
-
-maybe_await_future_non_pid_atom_test() ->
-    ?assertEqual(nil, beamtalk_repl_eval:maybe_await_future(nil)).
-
-maybe_await_future_non_pid_list_test() ->
-    ?assertEqual([1, 2, 3], beamtalk_repl_eval:maybe_await_future([1, 2, 3])).
-
-maybe_await_future_non_pid_map_test() ->
-    ?assertEqual(#{a => 1}, beamtalk_repl_eval:maybe_await_future(#{a => 1})).
-
-maybe_await_future_non_pid_tuple_test() ->
-    ?assertEqual({ok, value}, beamtalk_repl_eval:maybe_await_future({ok, value})).
-
-maybe_await_future_beamtalk_object_test() ->
-    %% beamtalk_object tuple should be returned as-is
-    Obj = {beamtalk_object, 'Counter', self(), #{}},
-    ?assertEqual(Obj, beamtalk_repl_eval:maybe_await_future(Obj)).
-
-maybe_await_future_resolved_future_test() ->
-    %% Simulate a future that resolves (tagged tuple)
-    FuturePid = spawn(fun() ->
-        receive
-            {await, Caller, _Timeout} ->
-                Caller ! {future_resolved, self(), 42}
-        end
-    end),
-    Result = beamtalk_repl_eval:maybe_await_future({beamtalk_future, FuturePid}),
-    ?assertEqual(42, Result).
-
-maybe_await_future_rejected_future_test() ->
-    %% Simulate a future that rejects (tagged tuple)
-    FuturePid = spawn(fun() ->
-        receive
-            {await, Caller, _Timeout} ->
-                Caller ! {future_rejected, self(), some_error}
-        end
-    end),
-    Result = beamtalk_repl_eval:maybe_await_future({beamtalk_future, FuturePid}),
-    ?assertEqual({future_rejected, some_error}, Result).
-
-maybe_await_future_non_future_pid_test() ->
-    %% A PID that doesn't respond to the future protocol
-    %% should be returned as-is after timeout
-    NonFuturePid = spawn(fun() ->
-        %% sleep: bounds the helper's life if the test dies before stopping it
-        receive
-            _ -> ok
-        after 5000 -> ok
-        end
-    end),
-    Result = beamtalk_repl_eval:maybe_await_future(NonFuturePid),
-    ?assertEqual(NonFuturePid, Result).
 
 %%% handle_io_request tests
 
@@ -787,73 +720,6 @@ handle_method_definition_with_source_compile_fail_test() ->
     ),
     gen_server:stop(WsPid),
     ?assertMatch({error, {compile_error, _}, <<>>, [], _}, Result).
-
-%% ===================================================================
-%% maybe_await_future timeout and flush paths
-%% ===================================================================
-
-maybe_await_future_non_future_pid_v2_test() ->
-    %% Test that a non-future PID (e.g., a plain process) returns the PID as-is
-    %% Covers lines 518-530 (after timeout, flush, return Value)
-    Pid = spawn(fun() ->
-        %% sleep: bounds the helper's life if the test dies before stopping it
-        receive
-            stop -> ok
-        after 5000 -> ok
-        end
-    end),
-    Result = beamtalk_repl_eval:maybe_await_future(Pid),
-    ?assertEqual(Pid, Result),
-    Pid ! stop.
-
-maybe_await_future_dead_pid_test() ->
-    %% Test with a PID that's already dead - covers the after clause
-    Pid = spawn(fun() -> ok end),
-    beamtalk_test_wait:dead(Pid),
-    Result = beamtalk_repl_eval:maybe_await_future(Pid),
-    ?assertEqual(Pid, Result).
-
-maybe_await_future_resolved_test() ->
-    %% Test with a fake future that responds to the await protocol (tagged tuple)
-    %% Covers lines 498-500 (future_resolved path)
-    Pid = spawn(fun() ->
-        receive
-            {await, From, _Timeout} ->
-                From ! {future_resolved, self(), 42}
-        end,
-        %% Keep alive briefly
-        %% sleep: bounds the helper's life if the test dies before stopping it
-        receive
-            stop -> ok
-        after 1000 -> ok
-        end
-    end),
-    Result = beamtalk_repl_eval:maybe_await_future({beamtalk_future, Pid}),
-    ?assertEqual(42, Result),
-    Pid ! stop.
-
-maybe_await_future_rejected_test() ->
-    %% Test with a fake future that sends future_rejected (tagged tuple)
-    %% Covers lines 501-505 (future_rejected path)
-    Pid = spawn(fun() ->
-        receive
-            {await, From, _Timeout} ->
-                From ! {future_rejected, self(), some_error}
-        end,
-        %% sleep: bounds the helper's life if the test dies before stopping it
-        receive
-            stop -> ok
-        after 1000 -> ok
-        end
-    end),
-    Result = beamtalk_repl_eval:maybe_await_future({beamtalk_future, Pid}),
-    ?assertEqual({future_rejected, some_error}, Result),
-    Pid ! stop.
-
-maybe_await_future_beamtalk_object_v2_test() ->
-    %% Test with a beamtalk_object tuple (line 532-535)
-    Obj = {beamtalk_object, self(), counter, #{}},
-    ?assertEqual(Obj, beamtalk_repl_eval:maybe_await_future(Obj)).
 
 %% ===================================================================
 %% IO handling edge cases
@@ -1719,7 +1585,7 @@ eval_success_test_() ->
         {"a taken ^ announces only the assignments that ran (BT-5852)",
             {timeout, 30, fun early_return_announces_only_ran_assignments/0}},
         {"a taken ^ awaits no future a skipped statement would bind (BT-5852)",
-            {timeout, 30, fun early_return_does_not_await_skipped_futures/0}},
+            {timeout, 30, fun early_return_keeps_skipped_variables/0}},
         {"a non-local ^ result is not tagged by the last statement (BT-5851)",
             fun early_return_result_not_tagged/0},
         {"trailing expressions after a class definition are tagged and announced",
@@ -2184,12 +2050,11 @@ early_return_announces_only_ran_assignments() ->
     end.
 
 %% BT-5852: traced eval, like plain eval, leaves alone a variable only a
-%% skipped statement assigns, even when it holds a future that would reject.
-early_return_does_not_await_skipped_futures() ->
+%% skipped statement assigns.
+early_return_keeps_skipped_variables() ->
     State0 = state0(),
-    Rejecting = {beamtalk_future, spawn(fun() -> ok end)},
     Bound = beamtalk_repl_state:set_bindings(
-        maps:put(ery, Rejecting, beamtalk_repl_state:get_bindings(State0)), State0
+        maps:put(ery, kept, beamtalk_repl_state:get_bindings(State0)), State0
     ),
     Source = "erx := 1. #(65) do: [:e | ^ e]. ery := 2",
     {ok, _, _, _, Plain} = beamtalk_repl_eval:do_eval(Source, Bound),
@@ -2198,7 +2063,7 @@ early_return_does_not_await_skipped_futures() ->
         fun(After) ->
             Bindings = beamtalk_repl_state:get_bindings(After),
             ?assertEqual(1, maps:get(erx, Bindings)),
-            ?assertEqual(Rejecting, maps:get(ery, Bindings))
+            ?assertEqual(kept, maps:get(ery, Bindings))
         end,
         [Plain, Traced]
     ).

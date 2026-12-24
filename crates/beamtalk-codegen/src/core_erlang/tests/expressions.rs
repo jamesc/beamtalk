@@ -1532,7 +1532,6 @@ fn test_generate_loose_equality_operator() {
         &output,
         &["call 'erlang':'=='"],
     );
-    // Literal operands are provably non-future: no maybe_await wrapping needed.
     assert_eq!(output, "call 'erlang':'=='(5, 5)");
 }
 

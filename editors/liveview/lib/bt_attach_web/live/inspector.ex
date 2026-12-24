@@ -1305,7 +1305,7 @@ defmodule BtAttachWeb.Live.Inspector do
 
   @doc """
   True when the docked Inspector's head is a live actor handle — the only
-  target "Kill actor" applies to (a supervisor, a future or a scalar is not
+  target "Kill actor" applies to (a supervisor or a scalar is not
   killed from here).
   """
   def killable?(assigns) do
