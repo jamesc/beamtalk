@@ -910,7 +910,7 @@ fn lint_without_the_types_of_otp_is_an_error() {
     };
 
     // No `erl` at all.
-    refused();
+    refused().stderr(contains("`erl` was not found on PATH"));
 
     let erl = bin.path().join("erl");
     std::fs::write(
@@ -919,7 +919,10 @@ fn lint_without_the_types_of_otp_is_an_error() {
     )
     .expect("erl");
     std::fs::set_permissions(&erl, std::fs::Permissions::from_mode(0o755)).expect("chmod");
-    refused().stderr(contains("config is not trusted"));
+    refused()
+        .stderr(contains(format!("`{}` failed", erl.display())))
+        .stderr(contains("config is not trusted"))
+        .stderr(contains("`mise trust`"));
 
     // The failed runs left nothing behind that a good one would use.
     lint(None).success();

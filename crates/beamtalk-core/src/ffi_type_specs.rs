@@ -1340,6 +1340,23 @@ fn discovery_from_root(root: &std::path::Path) -> Option<OtpDiscovery> {
     })
 }
 
+/// What to tell a user whose `program` (`erl`) starts but fails: which one it
+/// is, what it said, and what to do.
+fn erl_failure_message(program: &str, output: &std::process::Output) -> String {
+    let said = [&output.stderr, &output.stdout]
+        .map(|bytes| String::from_utf8_lossy(bytes).trim().to_string())
+        .into_iter()
+        .find(|text| !text.is_empty())
+        .unwrap_or_else(|| "(it printed nothing)".to_string());
+    format!(
+        "`{program}` failed ({}):\n  {}\n  `erl` must start in this directory. If a version \
+         manager provides it, the directory's configuration may not be trusted (mise: run `mise \
+         trust`) or its Erlang not installed (`mise install`, `asdf install`).",
+        output.status,
+        said.replace('\n', "\n  ")
+    )
+}
+
 fn probe_otp_installation() -> Result<OtpDiscovery> {
     // Apps we want type specs from (`erts` included for BIF specs): the one
     // list shared with the no-VM path, `otp_layout::COMMON_APPS`.
@@ -1363,20 +1380,19 @@ fn probe_otp_installation() -> Result<OtpDiscovery> {
          lists:foreach(fun(M) -> io:format(\"known-mod:~ts~n\", [M]) end, erlang:pre_loaded()), halt()."
     );
 
-    let mut cmd = beamtalk_process::erl::ErlCommand::eval_probe(
-        &beamtalk_process::erl::Env::from_process(),
-        &probe,
-    );
+    let env = beamtalk_process::erl::Env::from_process();
+    let mut cmd = beamtalk_process::erl::ErlCommand::eval_probe(&env, &probe);
     // Through the spawn gate: nothing starts once the server is shutting down (BT-5629).
-    let output = beamtalk_process::spawn_gate::output(&mut cmd)
-        .into_diagnostic()
-        .wrap_err("Failed to run erl to discover OTP ebin directories")?;
+    let output = beamtalk_process::spawn_gate::output(&mut cmd).map_err(|e| {
+        miette::miette!("{}", beamtalk_process::erl::spawn_failure(&env, "erl", &e))
+    })?;
 
     if !output.status.success() {
+        let program = beamtalk_process::erl::which(&env, "erl")
+            .map_or_else(|| "erl".to_string(), |path| path.display().to_string());
         return Err(miette::miette!(
-            "`erl` failed ({}): {}",
-            output.status,
-            String::from_utf8_lossy(&output.stderr).trim()
+            "{}",
+            erl_failure_message(&program, &output)
         ));
     }
 

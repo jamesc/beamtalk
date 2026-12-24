@@ -39,8 +39,8 @@ use camino::Utf8PathBuf;
 /// by `beamtalk build`/`beamtalk lint`, `beamtalk-mcp`'s `lint`/
 /// `diagnostic_summary` tools, and `beamtalk-lsp`.
 ///
-/// Non-fatal: if spec extraction fails (e.g., runtime not compiled), returns
-/// `None` rather than erroring — callers fall back to untyped FFI checking.
+/// What could not be read is in the result's `failures`, for the caller to
+/// report.
 pub fn extract_project_type_specs(layout: &BuildLayout) -> ExtractedTypeSpecs {
     extract_specs_with(layout, false)
 }
