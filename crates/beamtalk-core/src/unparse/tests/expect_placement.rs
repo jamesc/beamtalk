@@ -80,7 +80,20 @@ fn a_method_named_uses_under_an_expect_keeps_its_doc_comment() {
 }
 
 #[test]
-fn a_blank_last_line_of_a_doc_block_above_an_expect_is_kept() {
-    let out = formatted("Object subclass: A\n  /// a\n  ///\n  @expect type\n  /// b\n  b => 2\n");
-    assert!(out.contains("/// a\n  ///\n"), "{out}");
+fn a_blank_last_line_of_a_doc_block_is_kept() {
+    for source in [
+        // Above an `@expect`, beside the declaration's own block.
+        "Object subclass: A\n  /// a\n  ///\n  @expect type\n  /// b\n  b => 2\n",
+        // The declaration's own block.
+        "Object subclass: A\n  /// a\n  ///\n  @expect type\n  b => 2\n",
+        "Object subclass: A\n  /// a\n  ///\n  b => 2\n",
+        "Object subclass: A\n  ///\n  state: x = 1\n",
+        "/// a\n///\nObject subclass: A\n  b => 2\n",
+        "/// a\n///\nProtocol define: P\n  b -> Integer\n",
+        "/// a\n///\ntype Num = Integer\n",
+        "/// a\n///\nFoo >> b => 2\n",
+    ] {
+        let out = formatted(source);
+        assert!(out.contains("///\n"), "{out}");
+    }
 }
