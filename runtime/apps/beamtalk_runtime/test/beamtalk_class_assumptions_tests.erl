@@ -40,6 +40,7 @@ facts_test_() ->
             {"the registrar was killed before the comparison", fun registrar_restarts/0},
             {"the facts are lost", fun facts_lost/0},
             {"the registrar doesn't answer", fun no_registrar/0},
+            {"a change between the comparison and the guard", fun change_while_recording/0},
             {"changes while callers run", {timeout, 30, fun races/0}}
         ]}}.
 
@@ -171,6 +172,34 @@ refused() ->
         })
     ),
     ?assert(changed('ClassFactsFx')).
+
+%% Found by the parallel model: `beamtalk_class_shadow_flags:mark_ready/0` compares outside the
+%% registrar. When a module that records is about to load the guard, such a change must not find the
+%% fact without its guard, which would then say that nothing changed.
+change_while_recording() ->
+    {ok, []} = ?MODEL:load(?C, 1, ?B),
+    ok = beamtalk_test_class_guard:forget([?C]),
+    Fact = {class_side, ?C, alpha, bt6614_side_a, class_alpha},
+    Lock = {beamtalk_class_guard, self()},
+    true = global:set_lock(Lock, [node()]),
+    {Recorder, Ref} = spawn_monitor(fun() -> ok = beamtalk_class_assumptions:record([Fact]) end),
+    try
+        ok = beamtalk_test_wait:until(fun loads_a_guard/0),
+        ok = beamtalk_test_class_row:install_class_fun(?C, alpha, fun(_Self) -> new end)
+    after
+        true = global:del_lock(Lock, [node()])
+    end,
+    receive
+        {'DOWN', Ref, process, Recorder, Reason} -> ?assertEqual(normal, Reason)
+    end,
+    ?assert(changed(?C)).
+
+%% It waits for the lock under which guards are loaded.
+loads_a_guard() ->
+    {current_stacktrace, Frames} = process_info(
+        whereis(beamtalk_class_registrar), current_stacktrace
+    ),
+    lists:any(fun({Module, _, _, _}) -> Module =:= global end, Frames).
 
 registrar_restarts() ->
     %% White-box: what a registrar leaves that is killed after it wrote a row.

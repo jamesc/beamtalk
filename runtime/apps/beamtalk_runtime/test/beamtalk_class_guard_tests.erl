@@ -169,7 +169,10 @@ current(Pid) ->
     {current_function, {Module, _, _}} = erlang:process_info(Pid, current_function),
     Module.
 
+%% Three calls in a round: the scheduler stops a process after an even number of them, so with two it
+%% could stop at the other call each time.
 ask_forever(Guard) ->
+    Guard:changed(),
     Guard:changed(),
     ask_forever(Guard).
 

@@ -97,9 +97,13 @@ record(Assumptions) ->
 recorded(Assumptions) ->
     ok = ensure_table(),
     persistent_term:get(?TABLE, false) orelse persistent_term:put(?TABLE, true),
+    Facts = Assumptions ++ [{module, Class} || Class <- package_classes(Assumptions)],
+    %% The guards come first, and the comparison after the rows can be seen. A change is compared
+    %% outside the registrar too (`check_class_side/0`): one that comes before the rows is found
+    %% here, and one that comes after them finds a guard to change.
+    ok = set_guards([{Fact, unless_moved(Fact)} || Fact <- Facts]),
     true = ets:insert(?TABLE, [row(A) || A <- Assumptions, element(1, A) =/= module]),
-    Others = [{module, Class} || Class <- package_classes(Assumptions)],
-    set_guards([{A, check_new(A)} || A <- Assumptions ++ Others]).
+    set_guards([{Fact, Now} || Fact <- Facts, Now <- [check_new(Fact)], Now =/= ok]).
 
 %% When a class has no guard yet, the classes of each package that is new since the last time get
 %% theirs too. A module costs more to load the more there are, and a hundred in one batch cost
@@ -144,13 +148,19 @@ set_guards(Checked) ->
     ),
     beamtalk_class_guard:set(maps:to_list(States)).
 
-%% A class that moved before is looked up, also by code that is compiled against where it is now.
 -spec check_new(assumption()) -> ok | term().
 check_new(Fact) ->
+    case unless_moved(Fact) of
+        ok when element(1, Fact) =/= module -> check(Fact);
+        Known -> Known
+    end.
+
+%% A class that moved before is looked up, also by code that is compiled against where it is now.
+-spec unless_moved(assumption()) -> ok | moved.
+unless_moved(Fact) ->
     case beamtalk_superclass_module:has_moved(element(2, Fact)) of
         true -> moved;
-        false when element(1, Fact) =:= module -> ok;
-        false -> check(Fact)
+        false -> ok
     end.
 
 -spec row(assumption()) -> tuple().
