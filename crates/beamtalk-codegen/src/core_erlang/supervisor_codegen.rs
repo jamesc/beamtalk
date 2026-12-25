@@ -70,6 +70,7 @@ impl CoreErlangGenerator {
             CodeGenError::Internal("supervisor module must have a class".to_string())
         })?;
         self.set_class_identity(Some(ClassIdentity::new(&class.name.name)));
+        self.start_assumptions();
         // Record field declared types so `self.<field>`
         // comparisons/arithmetic on object-typed fields dispatch here too,
         // consistent with value-type and actor modules.

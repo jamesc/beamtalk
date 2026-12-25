@@ -21,7 +21,7 @@ guard_test_() ->
         fun(_) ->
             persistent_term:erase(beamtalk_superclass_module:key(?CLASS)),
             %% Any other class that moved in this node still needs the second version.
-            beamtalk_class_guard_swap:note_change()
+            beamtalk_class_guard_swap:note_change(test)
         end,
         [
             {"a class that stays in its module changes nothing", fun stays/0},
@@ -94,7 +94,10 @@ wait_for_key(Key) ->
     end.
 
 concurrent_changes() ->
-    Writers = [spawn_monitor(fun beamtalk_class_guard_swap:note_change/0) || _ <- lists:seq(1, 20)],
+    Writers = [
+        spawn_monitor(fun() -> beamtalk_class_guard_swap:note_change(test) end)
+     || _ <- lists:seq(1, 20)
+    ],
     [
         receive
             {'DOWN', Ref, process, Pid, Why} -> ?assertEqual(normal, Why)
@@ -106,7 +109,7 @@ concurrent_changes() ->
     ?assert(erlang:check_old_code(beamtalk_class_guard)).
 
 file_is_refused() ->
-    ok = beamtalk_class_guard_swap:note_change(),
+    ok = beamtalk_class_guard_swap:note_change(test),
     true = code:soft_purge(beamtalk_class_guard),
     ?assertMatch({error, on_load_failure}, code:load_file(beamtalk_class_guard)),
     ?assert(beamtalk_class_guard:changed()).

@@ -19,6 +19,7 @@
 use beamtalk_core::ast::ClassDefinition;
 
 use super::CoreErlangGenerator;
+use super::class_assumptions::unless_any_class_changed;
 use super::sentinel_tags::SUPERCLASS_MODULE_PREFIX;
 use beamtalk_cerl_doc::{Document, form, leaf};
 
@@ -67,25 +68,12 @@ pub(in crate::core_erlang) fn unless_class_moved(
 /// `false` until then. That call costs less than half of the read (BT-7120), so it comes first.
 /// The answer is `module` itself on that path, so `erlc` goes from it straight to the direct call.
 fn current_module_doc(key: String, module: &str) -> Document<'static> {
-    let layout = form::Layout::Flat;
     let read = form::call(
         "persistent_term",
         "get",
         [leaf::atom(key), leaf::atom(module.to_string())],
     );
-    form::case_of(
-        form::call("beamtalk_class_guard", "changed", []),
-        [
-            form::clause(
-                [leaf::atom("false")],
-                None,
-                leaf::atom(module.to_string()),
-                layout,
-            ),
-            form::clause([leaf::var("_")], None, read, layout),
-        ],
-        layout,
-    )
+    unless_any_class_changed(leaf::atom(module.to_string()), read)
 }
 
 /// The superclass of a class, as the class is compiled against it.

@@ -279,7 +279,11 @@ impl CoreErlangGenerator {
         // the class registration result through.
         let protocol_reg_doc = self.generate_protocol_registrations(module);
 
-        let of_clause = if module.protocols.is_empty() {
+        // BT-7120: what the code of this module relies on, given to the runtime while the code is
+        // not current yet.
+        let assumptions = self.take_assumptions_doc();
+
+        let of_clause = if module.protocols.is_empty() && assumptions.is_none() {
             Document::Str("of _ClassRegResult -> _ClassRegResult")
         } else {
             // ADR 0068 Phase 2c: After class registration succeeds, register
@@ -288,7 +292,10 @@ impl CoreErlangGenerator {
                 "of _ClassRegResult ->",
                 nest(
                     INDENT,
-                    Self::gate_on_registration_ok("_ClassRegResult", protocol_reg_doc)
+                    Self::gate_on_registration_ok(
+                        "_ClassRegResult",
+                        docvec![assumptions.unwrap_or(Document::Nil), protocol_reg_doc]
+                    )
                 ),
             ]
         };
