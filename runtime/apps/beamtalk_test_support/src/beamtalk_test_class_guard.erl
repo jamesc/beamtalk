@@ -15,11 +15,11 @@ Make `beamtalk_class_guard:changed/0` answer `false` again. Afterwards the test 
 """.
 -spec put_first_version_back() -> ok.
 put_first_version_back() ->
-    case beamtalk_class_guard:changed() of
+    %% Asked of the note, not of `changed/0`: Dialyzer knows only the version that says `false`.
+    case persistent_term:erase(beamtalk_class_guard_swap) of
         false ->
             ok;
         true ->
-            _ = persistent_term:erase(beamtalk_class_guard_swap),
             true = code:soft_purge(beamtalk_class_guard),
             {module, _} = code:load_file(beamtalk_class_guard),
             true = code:soft_purge(beamtalk_class_guard),
