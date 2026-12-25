@@ -75,8 +75,7 @@ moved_class_after_a_restart(Old, Current) ->
             [Old, Current]
         ),
         ?assertEqual({ok, Current}, beamtalk_class_metadata:lookup_module('MovedClass')),
-        ok = application:stop(beamtalk_runtime),
-        {ok, _} = beamtalk_test_boot:start_app(beamtalk_runtime),
+        ok = beamtalk_test_boot:restart_without_classes(),
         ?assertEqual({ok, Current}, beamtalk_class_metadata:lookup_module('MovedClass'))
     after
         ok = beamtalk_test_class:stop('MovedClass'),
@@ -90,8 +89,7 @@ removed_class_stays_removed_after_a_restart_test() ->
     try
         ok = Module:register_class(),
         ok = beamtalk_test_class:stop('MovedClass'),
-        ok = application:stop(beamtalk_runtime),
-        {ok, _} = beamtalk_test_boot:start_app(beamtalk_runtime),
+        ok = beamtalk_test_boot:restart_without_classes(),
         ?assertEqual(not_found, beamtalk_class_metadata:lookup_module('MovedClass'))
     after
         ok = beamtalk_test_class:stop('MovedClass'),
