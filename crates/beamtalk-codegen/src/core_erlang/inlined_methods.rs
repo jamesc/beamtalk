@@ -27,6 +27,7 @@ use beamtalk_core::state_threading_selectors::{
     StructuralBinary, is_dictionary_inline_lookup, structural_binary,
 };
 
+use super::in_place_read::classes_read_in_place;
 use super::intrinsics::PERFORM_WITH_ARGS_TIMEOUT;
 
 /// The receivers for which compiled code answers a selector itself.
@@ -107,6 +108,10 @@ pub fn inlined_receivers(selector: &MessageSelector) -> Option<InlinedReceivers>
         "fieldAt:" | "fieldAt:put:" | "hasField:" | "clearField:"
     ) {
         return Some(InlinedReceivers::Every);
+    }
+    // Only for a receiver whose class is known when it is compiled.
+    if let Some(classes) = classes_read_in_place(&name) {
+        return Some(InlinedReceivers::Classes(classes));
     }
     match selector.well_known() {
         // The raise and the look-up of `perform:` are compiled in, whatever the
@@ -253,11 +258,11 @@ mod tests {
     #[test]
     fn a_method_is_listed_in_every_class_up_to_its_definer() {
         let classes = BTreeMap::from([
-            ("Object", class(None, &["isNil", "size"])),
+            ("Object", class(None, &["isNil", "reversed"])),
             ("Collection", class(Some("Object"), &["count:", "do:"])),
             (
                 "List",
-                class(Some("Collection"), &["count:", "do:", "size"]),
+                class(Some("Collection"), &["count:", "do:", "reversed", "size"]),
             ),
             ("Set", class(Some("Collection"), &["do:"])),
             ("DateTime", class(Some("Object"), &["<"])),
@@ -265,7 +270,7 @@ mod tests {
         let expected = BTreeMap::from([
             ("Object", BTreeSet::from(["isNil"])),
             ("Collection", BTreeSet::from(["count:"])),
-            ("List", BTreeSet::from(["count:", "do:"])),
+            ("List", BTreeSet::from(["count:", "do:", "size"])),
             ("Set", BTreeSet::from(["count:"])),
         ]);
         assert_eq!(inlined_methods(&classes), expected);

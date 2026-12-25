@@ -148,6 +148,7 @@ mod gen_server;
 pub(in crate::core_erlang) mod generator;
 mod guard_returns;
 mod guard_types;
+mod in_place_read;
 pub mod inlined_methods;
 mod intrinsics;
 mod late_assigned;
