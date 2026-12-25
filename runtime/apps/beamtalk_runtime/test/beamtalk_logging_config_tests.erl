@@ -1132,6 +1132,9 @@ log_to_stderr_can_be_diverted_test() ->
     Self = self(),
     with_stock_default_handler(fun() ->
         ok = beamtalk_logging_config:log_to_stderr(),
+        ok = logger:update_handler_config(
+            default, formatter, {logger_formatter, #{template => ["[", level, "] ", msg]}}
+        ),
         {ok, Config} = logger_config:get(logger, default),
         Log = fun(Text) ->
             Event = #{level => error, msg => {string, Text}, meta => #{time => 0}},
@@ -1150,7 +1153,7 @@ log_to_stderr_can_be_diverted_test() ->
         try
             ?assertEqual(<<>>, Log("taken")),
             receive
-                {diverted, Text} -> ?assertMatch({_, _}, binary:match(Text, <<"[error] taken">>))
+                {diverted, Text} -> ?assertEqual(<<"[error] taken">>, Text)
             end,
             ?assertMatch({_, _}, binary:match(Log("refused"), <<"[error] refused">>)),
             ?assertMatch({_, _}, binary:match(Log("fails"), <<"[error] fails">>))
