@@ -63,25 +63,32 @@ recipes = [
   "test-vscode",
 ]
 
-# The one build (BT-6090): builds, runs the checks that need the build's own output, packs and
+# The build (BT-6090): builds, runs the checks that need the build's own output, packs and
 # uploads. Every test job waits for it, so a check that can run over the download does not belong here.
+# The Rust test targets are `build-rust-tests`' (BT-6158): only the jobs that run them wait for those.
 [job.build]
 group = "build"
 needs = ["changes"]
 gates = ["code"]
 shards = 1
 recipes = [
-  "build",
-  "check-cli-reference",
-  "pack-build",
+  "build-plain",
+  "pack-plain",
+  "run-check-cli-reference",
   "run-otp-matrix",
-  "test-doctests",
   "verify-generated-builtins",
 ]
 
+[job.build-rust-tests]
+group = "build"
+needs = ["changes"]
+gates = ["code"]
+shards = 1
+recipes = ["pack-rust-tests", "test-doctests"]
+
 [job.test-rust]
 group = "rust"
-needs = ["changes", "build"]
+needs = ["changes", "build", "build-rust-tests"]
 gates = ["code"]
 shards = 4
 recipes = [
@@ -149,14 +156,14 @@ recipes = ["run-test-runtime", "unpack-build"]
 
 [job.test-integration-a]
 group = "integration-a"
-needs = ["changes", "build"]
+needs = ["changes", "build", "build-rust-tests"]
 gates = ["code"]
 shards = 1
 recipes = ["run-test-repl-protocol", "unpack-build"]
 
 [job.test-integration-b]
 group = "integration-b"
-needs = ["changes", "build"]
+needs = ["changes", "build", "build-rust-tests"]
 gates = ["code"]
 shards = 1
 # `run-dialyzer-specs` on a pull request only; on main it is test-beam's.

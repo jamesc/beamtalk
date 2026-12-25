@@ -1,0 +1,13 @@
+vm      base                            1020 ns/call  [1004..1048]  d=     +0 (+0%)
+vm      swm                              935 ns/call  [920..943]  d=    -85 (-8%)
+vm      sw3                              802 ns/call  [801..806]  d=   -214 (-21%)
+vm      sw4                              729 ns/call  [725..731]  d=   -295 (-29%)
+vm      prodng                           693 ns/call  [693..696]  d=   -323 (-32%)
+vm      prod                             625 ns/call  [624..659]  d=   -390 (-39%)
+walker  base                            1419 ns/call  [1402..1541]  d=     +0 (+0%)
+walker  swm                             1263 ns/call  [1258..1280]  d=   -161 (-11%)
+walker  sw3                              977 ns/call  [963..986]  d=   -432 (-31%)
+walker  sw4                              720 ns/call  [716..725]  d=   -693 (-49%)
+walker  prodng                           662 ns/call  [662..666]  d=   -752 (-53%)
+walker  prod                             431 ns/call  [430..434]  d=   -988 (-70%)
+disturbed repetitions discarded: 151

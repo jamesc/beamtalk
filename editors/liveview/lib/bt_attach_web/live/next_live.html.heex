@@ -574,17 +574,17 @@
             :if={@object.actor and @object.receiver == nil and @role == :owner}
             class="send"
           >
-            <p :if={name = Objects.name_of(@actors, @object.term)} id="its-name">
+            <p :if={name = Objects.name_of(@names, @object.term)} id="its-name">
               Send it messages on the page of <.link
                 patch={Paths.object([name])}
                 class="link mono"
               >{name}</.link>, its name.
             </p>
-            <h2 :if={!Objects.name_of(@actors, @object.term)} class="part">
+            <h2 :if={!Objects.name_of(@names, @object.term)} class="part">
               Name it to send it messages
             </h2>
             <form
-              :if={!Objects.name_of(@actors, @object.term)}
+              :if={!Objects.name_of(@names, @object.term)}
               phx-submit="name_object"
               class="line"
               id="name-form"

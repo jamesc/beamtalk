@@ -243,7 +243,9 @@ A module registers what it defines when it is loaded, which needs a running runt
 host that loads the modules before it starts the runtime, or that starts the runtime
 again in the same VM, has them loaded but unregistered:
 their actors would run without `initialize`, and a send would not find the class. A
-class that has a row is left alone, whichever module it is from.
+class that has a row is left alone, whichever module it is from. Of a class that was
+loaded into another module since, only the module it was in last is registered, and a
+class that was removed or renamed stays so.
 """.
 -spec activate_loaded(opts()) -> {ok, [{module(), term()}]}.
 activate_loaded(Opts) ->
@@ -255,7 +257,10 @@ activate_loaded(Opts) ->
 -spec unregistered(module()) -> boolean().
 unregistered(Module) ->
     lists:all(
-        fun(Name) -> beamtalk_class_metadata:lookup_module(Name) =:= not_found end,
+        fun(Name) ->
+            beamtalk_class_metadata:lookup_module(Name) =:= not_found andalso
+                not beamtalk_superclass_module:has_left(Name, Module)
+        end,
         extract_class_names(Module)
     ).
 

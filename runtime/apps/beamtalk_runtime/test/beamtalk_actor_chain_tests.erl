@@ -52,6 +52,65 @@ restarted_runtime() ->
     ]),
     ok = beamtalk_test_boot:restart_without_classes().
 
+%% A class that was loaded into another module keeps that one when the runtime starts again,
+%% although its old module is still loaded. Both names, so that the order of the loaded
+%% modules cannot decide it.
+moved_class_keeps_its_module_after_a_restart_test_() ->
+    [
+        {atom_to_list(Current), fun() -> moved_class_after_a_restart(Old, Current) end}
+     || {Old, Current} <- [
+            {'bt@moved_a', 'bt@moved_b'},
+            {'bt@moved_b', 'bt@moved_a'}
+        ]
+    ].
+
+moved_class_after_a_restart(Old, Current) ->
+    {ok, _} = beamtalk_test_boot:start_app(beamtalk_runtime),
+    try
+        lists:foreach(
+            fun(Module) ->
+                Module = beamtalk_test_module:load(moved_class_source(Module)),
+                ok = Module:register_class()
+            end,
+            [Old, Current]
+        ),
+        ?assertEqual({ok, Current}, beamtalk_class_metadata:lookup_module('MovedClass')),
+        ok = beamtalk_test_boot:restart_without_classes(),
+        ?assertEqual({ok, Current}, beamtalk_class_metadata:lookup_module('MovedClass'))
+    after
+        ok = beamtalk_test_class:stop('MovedClass'),
+        lists:foreach(fun beamtalk_test_module:unload/1, [Old, Current])
+    end.
+
+%% A class that was removed stays removed, although its module is still loaded.
+removed_class_stays_removed_after_a_restart_test() ->
+    {ok, _} = beamtalk_test_boot:start_app(beamtalk_runtime),
+    Module = beamtalk_test_module:load(moved_class_source('bt@moved_a')),
+    try
+        ok = Module:register_class(),
+        ok = beamtalk_test_class:stop('MovedClass'),
+        ok = beamtalk_test_boot:restart_without_classes(),
+        ?assertEqual(not_found, beamtalk_class_metadata:lookup_module('MovedClass'))
+    after
+        ok = beamtalk_test_class:stop('MovedClass'),
+        ok = beamtalk_test_module:unload(Module)
+    end.
+
+moved_class_source(Module) ->
+    io_lib:format(
+        "-module('~ts').\n"
+        "-beamtalk_class([{'MovedClass', 'Object'}]).\n"
+        "-export(['__beamtalk_meta'/0, register_class/0]).\n"
+        "'__beamtalk_meta'() ->\n"
+        "    #{class => 'MovedClass', superclass => 'Object', kind => object,\n"
+        "      module_abi => ~p}.\n"
+        "register_class() ->\n"
+        "    {ok, _} = beamtalk_class_builder:register(#{className => 'MovedClass',\n"
+        "        superclassRef => 'Object', moduleName => '~ts', meta => '__beamtalk_meta'()}),\n"
+        "    ok.\n",
+        [Module, beamtalk_module_abi:abi(), Module]
+    ).
+
 %% Loading a class does not load its superclass. A start loads it before it asks what the
 %% chain decides: a first start skipped the superclass's `initialize`.
 superclass_that_was_never_loaded_is_loaded_test() ->
