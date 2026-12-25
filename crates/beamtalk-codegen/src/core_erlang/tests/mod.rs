@@ -654,6 +654,7 @@ mod loop_cell_mode;
 mod loop_operand_assignment_corpus;
 mod match_fallthrough_goto;
 mod match_fallthrough_sharing;
+mod match_repeated_string;
 mod match_scrutinee_frame_corpus;
 mod match_scrutinee_state_corpus;
 mod module_info;
