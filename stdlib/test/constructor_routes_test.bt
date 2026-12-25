@@ -74,11 +74,11 @@ TestCase subclass: ConstructorRoutesTest
     self assert: (self allSendsOfNew: CtorRouteChild) answer: expected
     self assert: #{#literal => [CtorRouteChild new]} answer: expected
 
-  // (A literal `CtorRouteChild new:` is a compile error.)
   testInheritedConstructorWithAnArgument =>
     #(#{}, #{#x => 1}, 5, nil) do: [:arg |
       expected := #(#base, CtorRouteChild, arg)
       self assert: (self allSendsOfNew: CtorRouteChild with: arg) answer: expected
+      self assert: #{#literal => [CtorRouteChild new: arg]} answer: expected
     ]
 
   testSuperReachesTheInheritedConstructorWithTheReceiver =>

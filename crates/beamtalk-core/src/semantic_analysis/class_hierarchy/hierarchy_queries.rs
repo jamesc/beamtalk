@@ -905,7 +905,7 @@ impl ClassHierarchy {
     /// ancestor reloaded with a user `new:` turns a descendant's fast path off
     /// without recompiling the descendant.
     /// Anything unknown fails closed so the `new:` fast path stays off.
-    fn chain_has_user_new_init(&self, class_name: &str) -> bool {
+    pub(crate) fn chain_has_user_new_init(&self, class_name: &str) -> bool {
         self.ancestor_chain_has(class_name, true, |name| self.defines_user_class_new1(name))
     }
 

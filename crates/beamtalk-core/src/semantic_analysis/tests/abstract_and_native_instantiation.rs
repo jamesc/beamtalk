@@ -385,6 +385,35 @@ Value subclass: Caller
 }
 
 #[test]
+fn an_inherited_constructor_of_an_object_class_is_no_error() {
+    // The send runs the parent's method, as it does through a variable (ADR 0170 §1).
+    let source = |selector: &str, call: &str| {
+        format!(
+            "
+Object subclass: Parent
+  class {selector} => #(#made, self)
+
+Parent subclass: Child
+  class viaSelf => self {call}
+  class viaSuper => super {call}
+
+Value subclass: Caller
+  test => Child {call}
+"
+        )
+    };
+    for (selector, call) in [("new", "new"), ("new: arg", "new: 5")] {
+        let errors = uninstantiable_new_errors(&source(selector, call));
+        assert!(errors.is_empty(), "{call}: {errors:?}");
+    }
+    // The other selector of the pair is still refused on all three routes.
+    for (selector, call) in [("new", "new: 5"), ("new: arg", "new")] {
+        let errors = uninstantiable_new_errors(&source(selector, call));
+        assert_eq!(errors.len(), 3, "{call}: {errors:?}");
+    }
+}
+
+#[test]
 fn test_bt_2998_native_class_with_own_new_is_exempt() {
     // `Random`/`Queue` declare a working zero-arg `new` — a real constructor.
     let errors = uninstantiable_new_errors(
