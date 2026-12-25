@@ -11,6 +11,7 @@ build; and at the prompt. All results are compared with the reference interprete
 Programs that the compiler rejects are counted by message; a rejection with an internal text is
 reported too.
 """
+import tempfile
 import argparse, collections, concurrent.futures as cf, copy, json, os, re, shutil, subprocess, sys
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from gen import Gen, INPUTS, LOCALS, PARAMS, TYPES
@@ -252,9 +253,10 @@ def main():
     ap.add_argument("--count", type=int, default=400); ap.add_argument("--seed", type=int, default=0)
     ap.add_argument("--size", type=int, default=3); ap.add_argument("--jobs", type=int, default=3)
     ap.add_argument("--batch", type=int, default=100); ap.add_argument("--bt", default="beamtalk")
-    ap.add_argument("--no-prompt", action="store_true"); ap.add_argument("--out", default="/tmp/rp/out")
+    ap.add_argument("--no-prompt", action="store_true"); ap.add_argument("--out", help="a new directory by default; an old one can hold a workspace of an older build, which the prompt then connects to")
     ap.add_argument("--kinds", default="VCAF", help="F alone: kept blocks may write the fields"); ap.add_argument("--show", type=int, default=15)
     o = ap.parse_args()
+    o.out = o.out or tempfile.mkdtemp(prefix="random-programs-")
     ids = list(range(o.seed, o.seed + o.count))
     jobs = [(f"{o.out}/{n}", o.bt, ids[n * o.batch:(n + 1) * o.batch], o.size, not o.no_prompt and o.kinds != "F", n % 2 == 1, o.kinds)
             for n in range((o.count + o.batch - 1) // o.batch)]
