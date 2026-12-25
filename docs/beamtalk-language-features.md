@@ -7849,7 +7849,8 @@ consecutive `show:` sends are two events, not one line. Each send writes to stdo
 before it returns, as `Console` does: no line is dropped, what one process prints
 through the two stays in order, and a reader that doesn't keep up slows the program
 down. A process started from another node prints here in the same way. Its lines are
-also sent to that node, through a queue that can drop some when very many wait. Silencing or redirecting the output is ordinary Logger configuration on the
+also sent to that node, through a queue that can drop some when very many wait.
+Silencing or redirecting the output is ordinary Logger configuration on the
 transcript domain.
 
 **Guidance:** `Transcript` exists for newcomers and REPL use. Programs should use
@@ -9575,8 +9576,9 @@ The qualified name is the same class as the short name (`stdlib@Integer == Integ
 the subclass inherits exactly as it would from the short name. In a package
 (a directory with a `beamtalk.toml`), a qualifier that is neither the current package,
 `stdlib` nor a declared dependency is a compile error (`Unknown package 'json' in
-superclass reference 'json@Parser'`). A single file compiled with no manifest has no package
-set to check against, so the qualifier is not validated there.
+superclass reference 'json@Parser'`), and so is a class of another package (`Class
+'json@Parser' not found`). A single file compiled with no manifest has no package set, so an
+undeclared qualifier is not reported there.
 
 ### Visibility and Access Control (ADR 0071)
 
