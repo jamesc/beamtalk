@@ -47,6 +47,8 @@ loaded_classes_are_registered_when_the_runtime_starts_test_() ->
     end}.
 
 restarted_runtime() ->
+    %% A suite before this one can have left the class rows to a process that outlives the runtime.
+    ok = beamtalk_test_boot:app_owned_table(beamtalk_class_metadata),
     lists:foreach(fun beamtalk_test_class:fixture/1, [
         'bt@init_hook_counter', 'bt@counter', 'bt@logging_counter'
     ]),
