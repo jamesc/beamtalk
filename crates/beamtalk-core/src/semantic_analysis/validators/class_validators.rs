@@ -1080,18 +1080,11 @@ pub(crate) fn check_data_keyword_class_kind(
         let class_name = class.name.name.as_str();
         let resolved_kind = hierarchy.resolve_class_kind(class_name);
 
-        // For Object kind, only error if the superclass is actually known in
-        // the hierarchy. When the superclass is unknown (e.g. cross-file class
-        // not loaded via pre_loaded_classes), resolve_class_kind defaults to
-        // Object — producing false positives.
-        if resolved_kind == ClassKind::Object {
-            let superclass_known = class
-                .superclass
-                .as_ref()
-                .is_some_and(|s| hierarchy.has_class(s.name.as_str()));
-            if !superclass_known {
-                continue;
-            }
+        // For Object kind, only error if the whole superclass chain is known.
+        // resolve_class_kind defaults to Object when a class on it is unknown
+        // (a cross-file class, or one that ClassBuilder redefined at run time).
+        if resolved_kind == ClassKind::Object && hierarchy.has_cross_file_parent(class_name) {
+            continue;
         }
 
         for decl in &class.state {
@@ -2041,6 +2034,21 @@ mod tests {
         );
         assert!(diagnostics[0].severity == Severity::Error);
         assert!(diagnostics[0].message.contains("cannot have instance data"));
+    }
+
+    /// The kind of a class is unknown while any class on its chain is, not
+    /// only its direct superclass.
+    #[test]
+    fn field_below_an_unknown_ancestor_no_error() {
+        let src = "Unknown subclass: Middle\n\nMiddle subclass: Low\n  field: x = 0";
+        let module = parse_ok(src);
+        let (hierarchy, _) = ClassHierarchy::build(&module);
+        let mut diagnostics = Vec::new();
+        check_data_keyword_class_kind(&module, &hierarchy, &mut diagnostics);
+        assert!(
+            diagnostics.is_empty(),
+            "Expected no errors below an unknown class, got: {diagnostics:?}"
+        );
     }
 
     #[test]

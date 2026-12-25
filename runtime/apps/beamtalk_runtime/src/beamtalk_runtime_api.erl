@@ -136,7 +136,8 @@ See `docs/development/erlang-guidelines.md` § Approved Cross-Context API.
 %%% Class Hierarchy Table
 %%% ===================================================================
 -export([
-    hierarchy_foldl/2
+    hierarchy_foldl/2,
+    renamed_class_names/0
 ]).
 
 %%% ===================================================================
@@ -466,6 +467,10 @@ migration_failure_text(Reason) ->
 %%% ====================================================================
 %%% Class Hierarchy Table Delegators
 %%% ====================================================================
+
+-spec renamed_class_names() -> [{atom(), atom()}].
+renamed_class_names() ->
+    beamtalk_class_registry:renamed_names().
 
 -spec hierarchy_foldl(fun(), term()) -> term().
 hierarchy_foldl(Fun, Acc) ->

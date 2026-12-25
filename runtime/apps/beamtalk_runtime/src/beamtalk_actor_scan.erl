@@ -212,17 +212,17 @@ entries(Pid, Mode) ->
 %% The class of an actor that was started as a `Class`. A rename leaves the class in its
 %% module, and the actor runs that module, so the module says which class it is now: after
 %% `Foo renameTo: #Bar` the old name is free, or a new class that has another module.
+%% A class that `ClassBuilder` redefined counts with the module it had (BT-7130).
 -spec current_class(atom(), term()) -> atom().
 current_class(Class, {Module, init, 1}) ->
     case beamtalk_class_metadata:lookup_module(Class) of
         {ok, Module} ->
             Class;
-        Row ->
-            Moved =
+        _ ->
+            case
                 beamtalk_module_name:is_class_module(Module) andalso
-                    (Row =:= not_found orelse
-                        beamtalk_module_name:is_class_module(element(2, Row))),
-            case Moved andalso beamtalk_class_registry:class_name_for_module(Module) of
+                    beamtalk_class_registry:class_name_for_module(Module)
+            of
                 {ok, Current} -> Current;
                 _ -> Class
             end
