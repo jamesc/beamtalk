@@ -170,14 +170,15 @@ first_after_start(Class, Module) ->
     ok = beamtalk_test_class:ensure_fixture_loaded(Class, Module),
     Ref = make_ref(),
     beamtalk_test_log:with_capture(error, fun() ->
-        {ok, _} = gen_server:start(Module, #{'$bt_init_ack' => {self(), Ref}}, []),
+        {ok, Pid} = gen_server:start(Module, #{'$bt_init_ack' => {self(), Ref}}, []),
         receive
             {Ref, initializing} -> ok
         after 5000 -> error(not_started)
         end,
         receive
             {Ref, Answer} -> Answer;
-            {beamtalk_test_log, #{msg := Msg}} -> {logged_first, Msg}
+            %% Of this actor: the one before it can still be logging its crash.
+            {beamtalk_test_log, #{msg := Msg, meta := #{pid := Pid}}} -> {logged_first, Msg}
         after 5000 -> error(nothing_heard)
         end
     end).
