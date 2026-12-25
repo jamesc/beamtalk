@@ -668,9 +668,7 @@ def archive_matches_runtime(recipe, archive_args):
     """
     mark = target_remap(archive_args) / "debug" / Path(ARCHIVE_VERSION_MARK).name
     packed = mark.read_text(encoding="utf-8").strip() if mark.is_file() else None
-    app = ROOT / RUNTIME_APP
-    vsn = re.search(r'\{vsn,\s*"([^"]*)"\}', app.read_text(encoding="utf-8")) if app.is_file() else None
-    built = vsn.group(1) if vsn else None
+    built = app_version(ROOT / RUNTIME_APP)
     if packed is not None and packed == built:
         return True
     out(f"❌ {recipe}: the nextest archive (beamtalk {packed or 'unrecorded'}) and the runtime "
@@ -1397,6 +1395,37 @@ def cmd_dist(_args):
     return 0
 
 
+def app_version(app_file):
+    """The `vsn` in a built `.app` file, or None."""
+    app_file = Path(app_file)
+    vsn = re.search(r'\{vsn,\s*"([^"]*)"\}', app_file.read_text(encoding="utf-8")) if app_file.is_file() else None
+    return vsn.group(1) if vsn else None
+
+
+def cmd_check_dist_versions(_args):
+    """Every Beamtalk app in dist/ carries the version of dist's `beamtalk` (BT-7124).
+
+    rebar3 reads an app's version from `scripts/version.escript` through a port with both
+    `exit_status` and `eof`. On Windows such a port can lose the end of the output, and the app
+    is then built with an empty or cut version, without an error.
+    """
+    exe = ROOT / "dist/bin" / ("beamtalk.exe" if IS_WINDOWS else "beamtalk")
+    words = subprocess.run([str(exe), "--version"], check=True, capture_output=True,
+                           encoding="utf-8").stdout.split()
+    want = words[1] if len(words) > 1 else None
+    apps = sorted((ROOT / "dist/lib/beamtalk/lib").glob("beamtalk_*/ebin/beamtalk_*.app"))
+    if not want or not apps:
+        out(f"❌ Nothing to compare in dist/: `beamtalk --version` says {want!r}, {len(apps)} Beamtalk apps.")
+        return 1
+    wrong = [(app.stem, app_version(app)) for app in apps if app_version(app) != want]
+    for name, vsn in wrong:
+        out(f"❌ {name} was built with version {vsn!r}, but beamtalk is {want!r}.")
+    if wrong:
+        return 1
+    out(f"✅ {len(apps)} Beamtalk apps in dist/ have version {want}")
+    return 0
+
+
 def cmd_stamp(args):
     """`lint-<lang>`'s last step: record the lint stamp the pre-push hook checks.
 
@@ -1468,7 +1497,7 @@ def main(argv=None):
                      ("build-vscode", cmd_build_vscode)):
         sub.add_parser(name).set_defaults(fn=fn)
     for name, fn in (("test-desktop", cmd_test_desktop), ("dist-liveview", cmd_dist_liveview),
-                     ("dist", cmd_dist)):
+                     ("dist", cmd_dist), ("check-dist-versions", cmd_check_dist_versions)):
         sub.add_parser(name).set_defaults(fn=fn)
     s = sub.add_parser("dist-desktop-platform")
     s.add_argument("bundles")
