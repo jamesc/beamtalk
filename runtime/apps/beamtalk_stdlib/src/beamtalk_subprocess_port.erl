@@ -374,7 +374,7 @@ start_failed(Class, #{executable := Program} = Start, Why, Reason) ->
     What =
         case Why of
             not_found ->
-                <<"program not found">>;
+                Reason;
             not_executable ->
                 <<"not executable">>;
             bad_directory ->

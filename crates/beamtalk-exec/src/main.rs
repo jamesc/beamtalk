@@ -522,6 +522,9 @@ enum SpawnError {
     /// The program's file is there, so what was not found is what it names to
     /// run it: a `#!` interpreter or the loader.
     Interpreter,
+    /// No file of the program's name is in a directory of `PATH`. `unsearched`:
+    /// one of them could not be looked into.
+    NotInPath { unsearched: bool },
     /// The command was refused, or this port could not carry it out.
     Refused(String),
 }
@@ -531,6 +534,7 @@ impl SpawnError {
     fn why(&self) -> &'static str {
         match self {
             Self::Directory(_) => "bad_directory",
+            Self::NotInPath { .. } => "not_found",
             Self::Program(e) => match e.kind() {
                 io::ErrorKind::NotFound => "not_found",
                 io::ErrorKind::PermissionDenied => "not_executable",
@@ -542,13 +546,24 @@ impl SpawnError {
 
     /// Classify the error of a spawn: the operating system reports a directory
     /// it cannot enter, and an interpreter that is missing, the same way as a
-    /// program it cannot run, so both are looked at after the failure.
+    /// program it cannot run. One closed directory in `PATH` turns "not found"
+    /// into "permission denied". So all three are looked at after the failure.
     fn from_spawn(error: io::Error, request: &SpawnRequest) -> Self {
         match request.dir.as_deref().map(directory_error) {
             Some(Err(dir_error)) => Self::Directory(dir_error),
             _ if error.kind() == io::ErrorKind::NotFound && program_file_exists(request) => {
                 Self::Interpreter
             }
+            _ if error.kind() == io::ErrorKind::PermissionDenied => match path_directories(request)
+            {
+                Some(directories) if !program_file_exists(request) => Self::NotInPath {
+                    unsearched: directories.iter().any(|dir| {
+                        directory_error(&dir.to_string_lossy())
+                            .is_err_and(|e| e.kind() == io::ErrorKind::PermissionDenied)
+                    }),
+                },
+                _ => Self::Program(error),
+            },
             _ => Self::Program(error),
         }
     }
@@ -557,7 +572,15 @@ impl SpawnError {
 impl std::fmt::Display for SpawnError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
+            Self::Program(e) if e.kind() == io::ErrorKind::NotFound => {
+                f.write_str("program not found")
+            }
             Self::Directory(e) | Self::Program(e) => e.fmt(f),
+            // Which directory is not said: `PATH` can be a variable of the caller's.
+            Self::NotInPath { unsearched: true } => f.write_str(
+                "program not found, but a directory in PATH could not be searched: permission denied",
+            ),
+            Self::NotInPath { unsearched: false } => f.write_str("program not found"),
             Self::Interpreter => {
                 f.write_str("the file exists, but the interpreter or loader it names was not found")
             }
@@ -576,10 +599,25 @@ impl From<String> for SpawnError {
 /// for a bare name a file of that name in the `PATH` the child is given.
 #[cfg(unix)]
 fn program_file_exists(request: &SpawnRequest) -> bool {
-    let base = std::path::Path::new(request.dir.as_deref().unwrap_or("."));
     let program = &request.executable;
-    if program.contains('/') {
-        return base.join(program).is_file();
+    match path_directories(request) {
+        Some(directories) => directories.iter().any(|dir| dir.join(program).is_file()),
+        None => spawn_base(request).join(program).is_file(),
+    }
+}
+
+/// What a relative path of `request` starts from.
+#[cfg(unix)]
+fn spawn_base(request: &SpawnRequest) -> &std::path::Path {
+    std::path::Path::new(request.dir.as_deref().unwrap_or("."))
+}
+
+/// The directories a bare program name is looked for in, by the `PATH` the
+/// child is given; `None` for a program given as a path.
+#[cfg(unix)]
+fn path_directories(request: &SpawnRequest) -> Option<Vec<std::path::PathBuf>> {
+    if request.executable.contains('/') {
+        return None;
     }
     let path = match request.env.get("PATH") {
         Some(Some(path)) => Some(path.into()),
@@ -588,15 +626,25 @@ fn program_file_exists(request: &SpawnRequest) -> bool {
         None if request.clean_env => Some("/bin:/usr/bin".into()),
         None => std::env::var_os("PATH"),
     };
-    path.is_some_and(|path: std::ffi::OsString| {
-        std::env::split_paths(&path).any(|dir| base.join(dir).join(program).is_file())
-    })
+    let path: std::ffi::OsString = path.unwrap_or_default();
+    let base = spawn_base(request);
+    Some(
+        std::env::split_paths(&path)
+            .map(|dir| base.join(dir))
+            .collect(),
+    )
 }
 
 /// Windows names no interpreter in a file, so `NotFound` is the program's.
 #[cfg(not(unix))]
 fn program_file_exists(_request: &SpawnRequest) -> bool {
     false
+}
+
+/// Windows answers "not found" itself, whatever it could not look into.
+#[cfg(not(unix))]
+fn path_directories(_request: &SpawnRequest) -> Option<Vec<std::path::PathBuf>> {
+    None
 }
 
 /// Why `dir` cannot be a child's working directory, if it cannot.

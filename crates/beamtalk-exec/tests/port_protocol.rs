@@ -708,6 +708,66 @@ fn a_start_of_a_file_that_is_not_executable_says_so() {
     assert_eq!(why, atom("not_executable"));
 }
 
+/// A `start` of the bare name `program` with `path` as the child's `PATH`.
+#[cfg(unix)]
+fn start_with_path(program: &str, path: &str) -> Term {
+    let env = Term::from(eetf::Map::from(std::collections::HashMap::from([(
+        beamtalk_etf::binary(b"PATH"),
+        beamtalk_etf::binary(path.as_bytes()),
+    )])));
+    start(1, program, &[], vec![(atom("env"), env)])
+}
+
+/// "Permission denied" for a bare name need not be about a program: a directory
+/// of that name in `PATH` gives it too, also for root (BT-7165).
+#[test]
+#[cfg(unix)]
+fn a_start_of_a_name_that_no_file_in_path_has_is_not_found() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    std::fs::create_dir(dir.path().join("bt7165-program")).expect("create directory");
+    let path = dir.path().to_str().expect("UTF-8 path");
+    let mut port = PortProcess::start();
+    let (why, reason) = start_failure(&mut port, &start_with_path("bt7165-program", path));
+    assert_eq!(
+        (why, reason.as_str()),
+        (atom("not_found"), "program not found")
+    );
+}
+
+/// A file of that name that may not be run is still that.
+#[test]
+#[cfg(unix)]
+fn a_start_of_a_name_in_path_that_is_not_executable_says_so() {
+    let mut port = PortProcess::start();
+    let command = start_with_path("Cargo.toml", env!("CARGO_MANIFEST_DIR"));
+    let (why, _) = start_failure(&mut port, &command);
+    assert_eq!(why, atom("not_executable"));
+}
+
+/// A directory in `PATH` that may not be entered: the program is not found, and
+/// the reason says that not all of `PATH` was searched, without naming it.
+#[test]
+#[cfg(unix)]
+fn a_closed_directory_in_path_does_not_make_a_missing_program_not_executable() {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = tempfile::tempdir().expect("tempdir");
+    let closed = dir.path().join("closed");
+    std::fs::create_dir(&closed).expect("create directory");
+    std::fs::set_permissions(&closed, std::fs::Permissions::from_mode(0o000)).expect("close it");
+    if std::fs::read_dir(&closed).is_ok() {
+        eprintln!("not checked: this user may enter every directory");
+        return;
+    }
+    let path = format!("/usr/bin:{}", closed.to_str().expect("UTF-8 path"));
+    let mut port = PortProcess::start();
+    let (why, reason) = start_failure(&mut port, &start_with_path("bt7165-no-such", &path));
+    assert_eq!(why, atom("not_found"));
+    assert_eq!(
+        reason,
+        "program not found, but a directory in PATH could not be searched: permission denied"
+    );
+}
+
 /// A refused command never repeats an argument or an environment value.
 #[test]
 fn a_refused_start_does_not_repeat_arguments() {
