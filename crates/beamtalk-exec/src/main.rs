@@ -40,7 +40,8 @@
 //! - `{start_failed, ChildId, Why, Reason}` — the program of a `start` was not
 //!   started. `Why` is `not_found`, `not_executable`, `bad_directory` or
 //!   `failed`; `Reason` is a binary with the operating system's message (or
-//!   what was wrong with the command). It never holds an argument or an
+//!   what was wrong with the command). For `not_found` it is this port's own
+//!   text, which Beamtalk shows as it is. It never holds an argument or an
 //!   environment value.
 //! - `{stdin_queued, ChildId}` — a `write_stdin` for `ChildId` was accepted
 //!   into its stdin queue. Every well-formed `write_stdin` (one naming a
@@ -626,7 +627,7 @@ fn path_directories(request: &SpawnRequest) -> Option<Vec<std::path::PathBuf>> {
         None if request.clean_env => Some("/bin:/usr/bin".into()),
         None => std::env::var_os("PATH"),
     };
-    let path: std::ffi::OsString = path.unwrap_or_default();
+    let path: std::ffi::OsString = path.unwrap_or_else(|| "/bin:/usr/bin".into());
     let base = spawn_base(request);
     Some(
         std::env::split_paths(&path)

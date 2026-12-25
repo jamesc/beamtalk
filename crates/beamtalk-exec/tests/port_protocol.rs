@@ -744,6 +744,25 @@ fn a_start_of_a_name_in_path_that_is_not_executable_says_so() {
     assert_eq!(why, atom("not_executable"));
 }
 
+/// Without any `PATH` the operating system searches its default, not the working
+/// directory: a file of the name that lies there is not the program.
+#[test]
+#[cfg(unix)]
+fn a_missing_program_without_any_path_is_not_found_in_the_working_directory() {
+    let mut command = Command::new(exec_binary());
+    command.env_remove("PATH");
+    let mut port = PortProcess::launch(command, Duration::ZERO);
+    let dir = vec![(
+        atom("dir"),
+        beamtalk_etf::binary(env!("CARGO_MANIFEST_DIR").as_bytes()),
+    )];
+    let (why, reason) = start_failure(&mut port, &start(1, "Cargo.toml", &[], dir));
+    assert_eq!(
+        (why, reason.as_str()),
+        (atom("not_found"), "program not found")
+    );
+}
+
 /// A directory in `PATH` that may not be entered: the program is not found, and
 /// the reason says that not all of `PATH` was searched, without naming it.
 #[test]
