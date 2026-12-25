@@ -855,6 +855,7 @@ const INTRODUCTIONS: &[&str] = &[
     "b := #[(a := n), 2]. a := a + b size",
     "(a := n) > 0 ifTrue: [n]",
     "(a := n) match: [b -> b]",
+    "{b, c} := {(a := n), 2}. a := a + b + c",
     "b := [a := n. a := a + 1. a] value. a := b",
     "n > 0 ifTrue: [a := n. a := a + 1]. a := n",
     "n > 0 ifTrue: [{a, b} := {n, 1}. 1 to: 2 do: [:i | a := a + i]]. a := n",
