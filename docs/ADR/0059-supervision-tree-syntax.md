@@ -5,6 +5,8 @@ Implemented (2026-03-07)
 
 **Amended by [ADR 0135](0135-supervisor-instances-and-start-arguments.md) (2026-10-20):** supervisor configuration moves from class-side methods (`class children`, `class strategy`, `class childClass`, …) to instance-side methods read from the supervisor being started (`childSpecs`, `strategy`, `childClass`, …; `self args` holds the start args), `class initialize: sup` becomes instance-side `initialize`, and "one instance per class; define two classes for two topologies" is replaced by the `spawn` family (`spawn`, `spawnWith:`, `spawnAs:`, `spawnWith:as:`, `named:`). The per-setting design of this ADR is kept.
 
+**Amended (2026-12-24, BT-7119):** `supervisionSpec` is no longer synthesized for each actor class. It is an ordinary class method of `Actor` that sends `supervisionPolicy` to the receiver, so a subclass inherits a policy, or a `supervisionSpec`, declared by any class above it. The synthesized method called `Actor`'s own `supervisionPolicy` when the class had none, so a subclass of a `#permanent` actor was not restarted.
+
 ## Context
 
 ### The Problem

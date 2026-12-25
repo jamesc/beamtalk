@@ -505,7 +505,6 @@ impl CoreErlangGenerator {
             class,
             module,
             include_standalone,
-            false, // native actors don't synthesize supervision specs
             native_entries,
             package_name,
             provenance,
@@ -551,7 +550,7 @@ impl CoreErlangGenerator {
             // are indexed like the rest.
             let method_xref_doc =
                 // Native actors don't synthesize supervision specs.
-                self.build_method_xref_list(class, &instance_methods, &class_method_refs, false);
+                self.build_method_xref_list(class, &instance_methods, &class_method_refs);
 
             // Method source
             let mut method_source_docs: Vec<Document<'static>> = Vec::new();

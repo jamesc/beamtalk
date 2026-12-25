@@ -373,15 +373,15 @@ Module:'__beamtalk_meta'() ->
         %% instance-side (a class has no fields, ADR 0153).
         field_kinds           => #{value => eager},
         initialize_assigns    => [],
+        %% An actor's own fields that need a value after `initialize`, as
+        %% `[{port, <<"Integer">>}]`; the key is left out when there are none.
+        %% init_required_fields => [],
         method_info           => #{
             increment => #{arity => 0, is_sealed => false, param_types => [],
                            return_type => 'Integer', visibility => public}
             %% ...
         },
-        class_method_info     => #{
-            supervisionSpec => #{arity => 0, is_sealed => false, param_types => [],
-                                 return_type => 'SupervisionSpec', visibility => public}
-        },
+        class_method_info     => #{},
         process_bound_class_selectors => [new, 'new:', startLink, 'startLink:', spawn %% ...],
         threads_actor_state   => true,
         module_abi            => 7,

@@ -1,8 +1,7 @@
 // Copyright 2026 James Casey
 // SPDX-License-Identifier: Apache-2.0
 
-// An actor with no methods of its own: its only method is the class-side
-// `supervisionSpec` the compiler generates (BT-7092).
+// An actor with no methods of its own.
 // Used by system_navigation_supervision_spec_test.bt.
 
 Actor subclass: BareSupervisedActor

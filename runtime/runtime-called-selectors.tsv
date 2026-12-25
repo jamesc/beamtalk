@@ -19,7 +19,6 @@ maxChildren	runtime/apps/beamtalk_runtime/src/beamtalk_supervisor.erl	read_confi
 childShutdown	runtime/apps/beamtalk_runtime/src/beamtalk_supervisor.erl	read_config(Self, ClassName, childShutdown)
 supervisionSpec	runtime/apps/beamtalk_runtime/src/beamtalk_supervisor_spec.erl	beamtalk_message_dispatch:send(ClassObj, 'supervisionSpec', [])
 equals:	runtime/apps/beamtalk_runtime/src/beamtalk_equality.erl	beamtalk_primitive:send(X, 'equals:', [Y])
-supervisionPolicy	crates/beamtalk-codegen/src/core_erlang/actor_codegen.rs	":'class_supervisionPolicy'(ClassSelf) in\n"
 secretState	crates/beamtalk-core/src/semantic_analysis/actor_secrets.rs	SECRET_STATE_SELECTOR: &str = "secretState"
 secretSelectors	crates/beamtalk-core/src/semantic_analysis/actor_secrets.rs	SECRET_SELECTORS_SELECTOR: &str = "secretSelectors"
 hibernateAfter	crates/beamtalk-core/src/semantic_analysis/actor_hibernation.rs	HIBERNATE_AFTER_SELECTOR: &str = "hibernateAfter"
