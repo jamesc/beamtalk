@@ -33,7 +33,7 @@ A key is never erased.
 
 -include("beamtalk_sentinel_tags.hrl").
 
--export([key/1, note_publish/3, note_gone/2]).
+-export([key/1, has_moved/1, note_publish/3, note_gone/2]).
 
 -define(MAX_ATOM_CHARS, 255).
 
@@ -52,6 +52,12 @@ key(Name) ->
         false -> undefined
     end.
 
+-doc "Whether `Name` ever left its module on this node, or has too long a name to say so.".
+-spec has_moved(atom()) -> boolean().
+has_moved(Name) ->
+    Key = key(Name),
+    Key =:= undefined orelse persistent_term:get(Key, undefined) =/= undefined.
+
 -doc "The row of `Name` names `Module` now, and named `OldModule` before (`undefined`: no row).".
 -spec note_publish(atom(), module() | undefined, module() | undefined) -> ok.
 note_publish(Name, _OldModule, Module) when Module =:= Name; Module =:= undefined ->
@@ -67,8 +73,7 @@ note_publish(Name, OldModule, Module) ->
         beamtalk_class_registry:is_bootstrap_stub_module(OldModule) andalso
             beamtalk_class_registry:is_stdlib_module(Module)
     of
-        %% Each start does this for three classes of the standard library. Were it a move, no node
-        %% would keep the first version of `beamtalk_class_guard`.
+        %% Each start does this for three classes of the standard library, which code may rely on.
         true -> ok;
         false -> put_value(Name, Module)
     end.
@@ -85,6 +90,6 @@ put_value(Name, Value) ->
             ok;
         Key ->
             %% Before the key: compiled code reads no key until then.
-            ok = beamtalk_class_guard_swap:note_change({Name, Value}),
+            ok = beamtalk_class_guard:change(Name, Value),
             persistent_term:put(Key, Value)
     end.

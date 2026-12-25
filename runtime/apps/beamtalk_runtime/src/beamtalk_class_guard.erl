@@ -2,18 +2,21 @@
 %% SPDX-License-Identifier: Apache-2.0
 
 -module(beamtalk_class_guard).
+-compile({parse_transform, beamtalk_class_guard_transform}).
 
 %%% **DDD Context:** Object System Context
 
 -moduledoc """
 Whether anything that compiled code took for granted about a class stopped being so (BT-7120).
 
-Compiled code calls the module of a class directly while the class is in it. It has to ask before
-each call, and nearly always the answer is that no class ever moved. So it calls `changed/0`, which
-costs less than half of the `persistent_term` read that it stands for:
+Each class that loaded code knows something about has a guard: a module of its own,
+`bt_class_guard@<Class>`, with one function. Its `changed/0` answers `false` until something about
+the class changes that code relies on (`beamtalk_class_assumptions`), and `true` from then on.
+Compiled code asks it instead of looking the class up, which costs less than half of a
+`persistent_term` read:
 
 ```erlang
-case case beamtalk_class_guard:changed() of
+case case 'bt_class_guard@Counter':changed() of
          false -> 'bt@app@counter';
          _ -> persistent_term:get('$bt_superclass_module:Counter', 'bt@app@counter')
      end
@@ -23,27 +26,142 @@ of
 end
 ```
 
-The other facts that code leaves the look-up out for are in `beamtalk_class_assumptions`.
+So a change slows down only the code that uses the class that changed.
 
-Before the first class moves, or such a fact breaks, `beamtalk_class_guard_swap:note_change/1` loads another version of this
-module, whose `changed/0` answers `true`. From then on each site makes its look-up. There is
-no way back: that version stays until the node stops.
+**The modules have no file.** They are made here, from a template that is compiled with the runtime
+(`beamtalk_class_guard_transform`): a release has no compiler. So no upgrade and no `l/1` in a shell can
+put an older answer back.
 
-**This module holds nothing else.** No process ever waits in it, so replacing it can stop none. Loading
-the file again must not put `false` back, so `on_load` refuses it on a node where that happened. An `.appup` must not list this module: the instruction would fail there.
+**A guard changes at most once**, and never back until the node stops. Loading a module again makes
+the version before it old, which stops nobody; loading it a second time would purge that version, and
+kill a process which the scheduler stopped at the entry of its `changed/0`.
 """.
 
--export([changed/0]).
--on_load(refuse_after_change/0).
+-export([name/1, has_changed/1, set/1, change/2, change_all/1]).
 
--doc "`false` until something that compiled code relies on changes in this node.".
--spec changed() -> boolean().
-changed() ->
-    false.
+-include("beamtalk_sentinel_tags.hrl").
+-include_lib("kernel/include/logger.hrl").
 
--spec refuse_after_change() -> ok | {error, class_changed}.
-refuse_after_change() ->
-    case persistent_term:get(beamtalk_class_guard_swap, undefined) of
-        undefined -> ok;
-        _ -> {error, class_changed}
+%% The limit on a module's name in the atom chunk of a `.beam`.
+-define(MAX_NAME_BYTES, 255).
+
+-doc """
+The guard module of `Class`; `undefined` when its name would be too long. The compiler spells it the
+same (`class_assumptions.rs`), and relies on nothing about such a class.
+""".
+-spec name(atom()) -> module() | undefined.
+name(Class) ->
+    Name = <<
+        (atom_to_binary(?BT_CLASS_GUARD_PREFIX, utf8))/binary, (atom_to_binary(Class, utf8))/binary
+    >>,
+    case byte_size(Name) =< ?MAX_NAME_BYTES of
+        true -> binary_to_atom(Name, utf8);
+        false -> undefined
     end.
+
+-doc "What the guard of `Class` answers; `none` when no loaded code relies on the class.".
+-spec has_changed(atom()) -> boolean() | none.
+has_changed(Class) ->
+    state(name(Class)).
+
+-spec state(module() | undefined) -> boolean() | none.
+state(Guard) ->
+    case erlang:function_exported(Guard, changed, 0) of
+        true -> Guard:changed();
+        false -> none
+    end.
+
+-doc """
+Each class has a guard when this returns, which answers `true` if the class is given with
+`{changed, Why}`. A guard that is there and answers `true` stays so.
+""".
+-spec set([{atom(), unchanged | {changed, Why :: term()}}]) -> ok.
+set(Classes) ->
+    case wanted(Classes) of
+        [] -> ok;
+        _ -> load(fun() -> wanted(Classes) end)
+    end.
+
+-doc """
+Something about `Class` that code relies on is about to change. When this returns its guard answers
+`true` in every process, so the caller may make the change. Nothing happens for a class without a
+guard.
+""".
+-spec change(atom(), Why :: term()) -> ok.
+change(Class, Why) ->
+    case has_changed(Class) of
+        false -> set([{Class, {changed, Why}}]);
+        _ -> ok
+    end.
+
+-doc "`change/2` for every class that has a guard.".
+-spec change_all(Why :: term()) -> ok.
+change_all(Why) ->
+    Prefix = atom_to_list(?BT_CLASS_GUARD_PREFIX),
+    Classes = [
+        list_to_atom(lists:nthtail(length(Prefix), Name))
+     || {Module, _} <- code:all_loaded(),
+        Name <- [atom_to_list(Module)],
+        lists:prefix(Prefix, Name)
+    ],
+    set([{Class, {changed, Why}} || Class <- Classes]).
+
+%% The guards to load, with what each has to answer.
+-spec wanted([{atom(), unchanged | {changed, term()}}]) -> [{module(), boolean(), term()}].
+wanted(Classes) ->
+    [
+        {Guard, Changed, Why}
+     || {Class, State} <- Classes,
+        Guard <- [name(Class)],
+        Guard =/= undefined,
+        {Changed, Why} <- [
+            case State of
+                unchanged -> {false, none};
+                {changed, Reason} -> {true, Reason}
+            end
+        ],
+        Now <- [state(Guard)],
+        Now =:= none orelse (Changed andalso not Now)
+    ].
+
+%% One at a time, and `Wanted` is asked again then: two processes that both saw `false` would
+%% otherwise load the second version twice.
+-spec load(fun(() -> [{module(), boolean(), term()}])) -> ok.
+load(Wanted) ->
+    global:trans(
+        {?MODULE, self()},
+        fun() ->
+            Guards = Wanted(),
+            ok = code:atomic_load([
+                {Guard, atom_to_list(Guard), beam(Guard, Changed)}
+             || {Guard, Changed, _} <- Guards
+            ]),
+            _ = [
+                ?LOG_DEBUG("A class changed, code that relied on it looks it up from here on", #{
+                    guard => Guard, reason => Why, domain => [beamtalk, runtime]
+                })
+             || {Guard, true, Why} <- Guards
+            ],
+            ok
+        end,
+        [node()]
+    ).
+
+%% The template under the name `Guard`. The atoms are written as OTP did before 28, with a positive
+%% count and one byte for each length, which every OTP reads.
+-spec beam(module(), boolean()) -> binary().
+beam(Guard, Changed) ->
+    {Chunks, Others} = template(Changed),
+    Atoms = [Guard | Others],
+    Table = [
+        <<(byte_size(Name)), Name/binary>>
+     || Atom <- Atoms, Name <- [atom_to_binary(Atom, utf8)]
+    ],
+    AtomChunk = {"AtU8", iolist_to_binary([<<(length(Atoms)):32>> | Table])},
+    {ok, Beam} = beam_lib:build_module([AtomChunk | Chunks]),
+    Beam.
+
+%% The parse transform puts the two templates here.
+-spec template(boolean()) -> {[{string(), binary()}], [atom()]}.
+template(_Changed) ->
+    {[], []}.

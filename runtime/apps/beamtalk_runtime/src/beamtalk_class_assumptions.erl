@@ -6,12 +6,14 @@
 %%% **DDD Context:** Object System Context
 
 -moduledoc """
-What the loaded modules were compiled to rely on, so that the guard changes before it stops being so
-(BT-7120).
+What the loaded modules were compiled to rely on, so that a class's guard changes before it stops
+being so (BT-7120).
 
-While `beamtalk_class_guard:changed/0` answers `false`, compiled code uses three kinds of facts about
-other classes without looking them up:
+While the guard of a class (`beamtalk_class_guard`) answers `false`, compiled code uses these facts
+about the class without looking them up:
 
+- `{module, Class}`: `Class` never left the module that it was in (`beamtalk_superclass_module`),
+  which the facts below say too;
 - `{chain, Class, Chain}`: `Class` has the superclasses that `Chain` names
   (`beamtalk_superclass_chain:encode/1`);
 - `{class_side, Class, Selector, Module, Fun}`: `Selector` sent to the class `Class` runs the
@@ -19,24 +21,25 @@ other classes without looking them up:
 - `{getter, Class, Selector}`: the compiler generated the method `Selector` of `Class` to answer the
   field of that name.
 
-Each module gives its facts in its `-on_load` (`record/1`), before any of its code can run. The
-facts are compared with the class table there, and again whenever a class changes. The first fact
-that doesn't hold swaps the guard (`beamtalk_class_guard_swap`), and from then on compiled code
-looks everything up, as it did before there was a guard.
+Each module gives its facts in its `-on_load` (`record/1`), before any of its code can run. That makes
+the guards which aren't there yet. The facts are compared with the class table there, and again
+whenever a class changes. The first fact about a class that doesn't hold changes the guard of that
+class, and from then on compiled code looks everything about it up.
 
 **No change is missed.** `beamtalk_class_registrar` alone writes classes, and it also runs `record/1`.
 So a module's facts are there either before a write, which then finds them, or after it, when they
-are compared with what it wrote.
+are compared with what it wrote. A write that changes several classes, such as another superclass for
+one that has subclasses, changes the guard of each before it writes that class.
 
-**A class that isn't loaded contradicts nothing**, unlike one that is loaded without a superclass. Its caller can be loaded first, and the first use
-of the class loads it. When there is no such module on the node, the guard is swapped: the send then
-looks the class up and raises `class_not_found`. A module that goes away later, or that is refused when
-it is loaded, leaves `undef` at the call, which `beamtalk_exception_handler` turns into the same error. A class
-that is removed, renamed, or put into another module swaps the guard whatever was recorded
-(`beamtalk_superclass_module`).
+**A class that isn't loaded contradicts nothing**, unlike one that is loaded without a superclass. Its
+caller can be loaded first, and the first use of the class loads it. When there is no such module on
+the node, the guard changes: the send then looks the class up and raises `class_not_found`. A module
+that goes away later, or that is refused when it is loaded, leaves `undef` at the call, which
+`beamtalk_exception_handler` turns into the same error. A class that is removed, renamed, or put into
+another module changes its guard whatever was recorded (`beamtalk_superclass_module`).
 
 The facts of a module stay when it is loaded again, because processes can still run its old code. At
-worst that swaps the guard for a fact that nobody relies on any more.
+worst that changes a guard for a fact that nobody relies on any more.
 """.
 
 -export([
@@ -54,23 +57,25 @@ worst that swaps the guard for a fact that nobody relies on any more.
 -define(TABLE, ?MODULE).
 
 -type assumption() ::
-    {chain, Class :: atom(), Chain :: atom()}
+    {module, Class :: atom()}
+    | {chain, Class :: atom(), Chain :: atom()}
     | {class_side, Class :: atom(), Selector :: atom(), module(), Fun :: atom()}
     | {getter, Class :: atom(), Selector :: atom()}.
 
 -doc """
 The registrar starts. One that was killed between a write and the comparison left facts that nobody
-compared, so all are compared now. Facts that are gone with their table can't be: nobody may rely on them.
+compared, so all are compared now. Facts that are gone with their table can't be: nobody may rely on
+them.
 """.
 -spec start() -> ok.
 start() ->
     Lost = ets:whereis(?TABLE) =:= undefined andalso persistent_term:get(?TABLE, false),
     case Lost of
-        true -> beamtalk_class_guard_swap:note_change(facts_lost);
+        true -> beamtalk_class_guard:change_all(facts_lost);
         false -> ok
     end,
     ok = ensure_table(),
-    lists:foreach(fun({_, _} = Row) -> check(assumption(Row)) end, ets:tab2list(?TABLE)).
+    lists:foreach(fun compare_row/1, ets:tab2list(?TABLE)).
 
 -spec ensure_table() -> ok.
 ensure_table() ->
@@ -84,7 +89,7 @@ record(Assumptions) ->
     case beamtalk_class_registrar:assume(Assumptions) of
         ok -> ok;
         %% The registrar went away. Nobody compares the facts now, so nobody may rely on them.
-        {error, Reason} -> beamtalk_class_guard_swap:note_change({not_recorded, Reason})
+        {error, Reason} -> set_guards([{A, {not_recorded, Reason}} || A <- Assumptions])
     end.
 
 -doc "Keep `Assumptions` and compare them with the classes. Only the registrar calls it.".
@@ -92,8 +97,30 @@ record(Assumptions) ->
 recorded(Assumptions) ->
     ok = ensure_table(),
     persistent_term:get(?TABLE, false) orelse persistent_term:put(?TABLE, true),
-    true = ets:insert(?TABLE, [row(A) || A <- Assumptions]),
-    lists:foreach(fun check/1, Assumptions).
+    true = ets:insert(?TABLE, [row(A) || A <- Assumptions, element(1, A) =/= module]),
+    set_guards([{A, check_new(A)} || A <- Assumptions]).
+
+%% The guard of each class that is mentioned, all loaded at once.
+-spec set_guards([{assumption(), ok | term()}]) -> ok.
+set_guards(Checked) ->
+    States = lists:foldl(
+        fun
+            ({Fact, ok}, Acc) -> maps:merge(#{element(2, Fact) => unchanged}, Acc);
+            ({Fact, Now}, Acc) -> Acc#{element(2, Fact) => {changed, {Fact, Now}}}
+        end,
+        #{},
+        Checked
+    ),
+    beamtalk_class_guard:set(maps:to_list(States)).
+
+%% A class that moved before is looked up, also by code that is compiled against where it is now.
+-spec check_new(assumption()) -> ok | term().
+check_new(Fact) ->
+    case beamtalk_superclass_module:has_moved(element(2, Fact)) of
+        true -> moved;
+        false when element(1, Fact) =:= module -> ok;
+        false -> check(Fact)
+    end.
 
 -spec row(assumption()) -> tuple().
 row({chain, Class, Chain}) -> {{chain, Class}, Chain};
@@ -108,42 +135,43 @@ assumption({{getter, Class}, Selector}) ->
 assumption({{class_side, Class}, {Selector, Module, Fun}}) ->
     {class_side, Class, Selector, Module, Fun}.
 
--spec check(assumption()) -> ok.
-check({chain, Class, Chain} = Assumption) ->
+%% `ok`, or what is so instead.
+-spec check(assumption()) -> ok | term().
+check({chain, Class, Chain}) ->
     case beamtalk_superclass_chain:of_class(Class) of
         Chain ->
             ok;
         undefined ->
             case beamtalk_class_registry:class_exists(Class) of
-                true -> broken(Assumption, superclass_missing);
+                true -> superclass_missing;
                 false -> ok
             end;
         Other ->
-            broken(Assumption, Other)
+            {chain, Other}
     end;
-check({getter, Class, Selector} = Assumption) ->
+check({getter, Class, Selector}) ->
     case
         beamtalk_class_registry:class_exists(Class) andalso
             not lists:member(Selector, beamtalk_class_metadata:lookup_slot_getters(Class))
     of
-        true -> broken(Assumption, no_getter);
+        true -> no_getter;
         false -> ok
     end;
-check({class_side, Class, Selector, Module, Fun} = Assumption) ->
+check({class_side, Class, Selector, Module, Fun}) ->
     case beamtalk_class_shadow_flags:class_side_target(Class, Selector) of
-        unknown -> check_absent(Assumption, Class, Module);
+        unknown -> check_absent(Class, Module);
         {Module, Fun} -> ok;
-        Other -> broken(Assumption, Other)
+        Other -> {class_side, Other}
     end.
 
 %% No class answers before the runtime is ready (`check_class_side/0` asks again then), nor does one
 %% without its superclasses. The first call of a module that isn't loaded loads it, if there is one.
--spec check_absent(assumption(), atom(), module()) -> ok.
-check_absent(Assumption, Class, Module) ->
+-spec check_absent(atom(), module()) -> ok | term().
+check_absent(Class, Module) ->
     case beamtalk_class_registry:class_exists(Class) of
         true ->
             case beamtalk_class_shadow_flags:is_ready() of
-                true -> broken(Assumption, superclass_missing);
+                true -> superclass_missing;
                 false -> ok
             end;
         false ->
@@ -152,7 +180,7 @@ check_absent(Assumption, Class, Module) ->
                     code:where_is_file(atom_to_list(Module) ++ ".beam")
             of
                 Path when is_list(Path) -> ok;
-                _ -> broken(Assumption, no_module)
+                _ -> no_module
             end
     end.
 
@@ -184,16 +212,20 @@ fact is never wrong for longer than a send by a key.
 """.
 -spec class_side_changed(atom()) -> ok.
 class_side_changed(Class) ->
-    lists:foreach(fun check_row/1, rows({class_side, Class})).
+    lists:foreach(fun compare_row/1, rows({class_side, Class})).
 
 -doc "Compare all class-side facts. Before the runtime is ready no class answers for them.".
 -spec check_class_side() -> ok.
 check_class_side() ->
-    lists:foreach(fun check_row/1, rows({class_side, '_'})).
+    lists:foreach(fun compare_row/1, rows({class_side, '_'})).
 
--spec check_row(tuple()) -> ok.
-check_row(Row) ->
-    check(assumption(Row)).
+-spec compare_row(tuple()) -> ok.
+compare_row(Row) ->
+    Fact = assumption(Row),
+    case check(Fact) of
+        ok -> ok;
+        Now -> broken(Fact, Now)
+    end.
 
 -spec rows(term()) -> [tuple()].
 rows(Key) ->
@@ -205,4 +237,4 @@ rows(Key) ->
 
 -spec broken(assumption(), term()) -> ok.
 broken(Assumption, Now) ->
-    beamtalk_class_guard_swap:note_change({Assumption, Now}).
+    beamtalk_class_guard:change(element(2, Assumption), {Assumption, Now}).

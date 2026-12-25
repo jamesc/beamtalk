@@ -5,24 +5,23 @@
 
 %%% **DDD Context:** Runtime Context (test support)
 
--moduledoc "Puts the first version of `beamtalk_class_guard` back, which nothing does in a running system.".
+-moduledoc "Takes the guards of a test's own classes away, which nothing does in a running system.".
 
--export([put_first_version_back/0]).
+-export([forget/1]).
 
 -doc """
-Make `beamtalk_class_guard:changed/0` answer `false` again. Afterwards the test calls
-`beamtalk_class_guard_swap:note_change/1`: another class that moved in this node still needs it.
+The classes have no guard, as before any code relied on them. Only for classes that no compiled module
+of the node relies on: its call of the guard would be undefined.
 """.
--spec put_first_version_back() -> ok.
-put_first_version_back() ->
-    %% Asked of the note, not of `changed/0`: Dialyzer knows only the version that says `false`.
-    case persistent_term:erase(beamtalk_class_guard_swap) of
-        false ->
-            ok;
-        true ->
-            true = code:soft_purge(beamtalk_class_guard),
-            {module, _} = code:load_file(beamtalk_class_guard),
-            true = code:soft_purge(beamtalk_class_guard),
-            false = beamtalk_class_guard:changed(),
-            ok
-    end.
+-spec forget([atom()]) -> ok.
+forget(Classes) ->
+    lists:foreach(
+        fun(Class) ->
+            Guard = beamtalk_class_guard:name(Class),
+            _ = code:purge(Guard),
+            _ = code:delete(Guard),
+            _ = code:purge(Guard),
+            none = beamtalk_class_guard:has_changed(Class)
+        end,
+        Classes
+    ).

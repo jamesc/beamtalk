@@ -31,7 +31,7 @@ fn a_generated_getter_is_read_in_place() {
         "the read, and the send once a class changed",
         &code,
         &[
-            "'beamtalk_class_guard':'changed'() of <'false'> when 'true' -> case _TTaggedRecv",
+            "'bt_class_guard@Shape':'changed'() of <'false'> when 'true' -> case _TTaggedRecv",
             "<~{'side' := _SlotValue",
             "call 'beamtalk_value_shape':'missing_field'('side', ",
             "call 'bt@xf@shape':'dispatch'('side', [], ",
@@ -43,7 +43,7 @@ fn a_generated_getter_is_read_in_place() {
         .expect("the method")
         .0;
     assert_eq!(
-        method.matches("'beamtalk_class_guard':'changed'()").count(),
+        method.matches(":'changed'()").count(),
         1,
         "a node on which a class changed asks once: {method}"
     );
@@ -62,12 +62,16 @@ fn any_other_method_is_called() {
         ),
     ] {
         let code = caller("class side: s :: Shape => s side", other, "shape");
-        assert_eq!(recorded(&code), "", "{label}");
+        assert_eq!(recorded(&code), "{'module', 'Shape'}", "{label}");
         assert_lacks(label, &code, &["_SlotValue"]);
         assert_has(label, &code, &["call 'bt@xf@shape':'dispatch'('side', "]);
     }
     let code = caller("class at: s :: Shape => s withSide: 1", SHAPE, "shape");
-    assert_eq!(recorded(&code), "", "a generated copy method");
+    assert_eq!(
+        recorded(&code),
+        "{'module', 'Shape'}",
+        "a generated copy method"
+    );
 }
 
 #[test]
@@ -82,7 +86,7 @@ fn a_class_side_send_calls_its_function() {
         "the class, and the look-up once a class changed",
         &code,
         &[
-            "'beamtalk_class_guard':'changed'() of <'false'> when 'true' -> \
+            "'bt_class_guard@Helper':'changed'() of <'false'> when 'true' -> \
              {'$beamtalk_class', 'Helper'}",
             "call 'persistent_term':'get'('Helper class static calls', ~{}~)",
         ],
@@ -144,6 +148,6 @@ fn code_without_a_class_relies_on_nothing() {
     assert_lacks(
         "a script",
         &code,
-        &["beamtalk_class_guard", "beamtalk_class_assumptions"],
+        &["bt_class_guard@", "beamtalk_class_assumptions"],
     );
 }

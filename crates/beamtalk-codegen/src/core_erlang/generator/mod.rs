@@ -498,8 +498,9 @@ pub struct CoreErlangGenerator {
         std::collections::HashMap<String, super::patterns::known_class::KnownClass>,
     /// BT-7120: the facts about other classes that the module gives to the runtime when it loads.
     /// `None` when it gives none, and so may rely on none (`class_assumptions`).
-    pub(in crate::core_erlang) class_assumptions:
-        Option<std::collections::BTreeSet<super::class_assumptions::ClassAssumption>>,
+    pub(in crate::core_erlang) class_assumptions: Option<
+        std::cell::RefCell<std::collections::BTreeSet<super::class_assumptions::ClassAssumption>>,
+    >,
     /// BT-4486: the protocols in scope. Filled only on the pre-analysed path;
     /// `None` otherwise, so protocol-typed sends stay dynamic. Conformers are
     /// derived per protocol on demand ([`Self::protocol_conformers_of`]).

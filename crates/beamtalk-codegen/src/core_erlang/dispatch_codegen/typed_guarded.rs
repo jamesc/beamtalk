@@ -16,7 +16,7 @@ use crate::core_erlang::class_assumptions::ClassAssumption;
 use crate::core_erlang::expr_shape::is_character_typed_receiver;
 use crate::core_erlang::routing;
 use crate::core_erlang::sentinel_tags;
-use crate::core_erlang::superclass_module::{unless_class_moved, unless_class_moved_after_change};
+use crate::core_erlang::superclass_module::unless_class_moved;
 use crate::core_erlang::{CodeGenError, CoreErlangGenerator, Result};
 
 use super::{runtime_send_doc, send_arg_list_doc};
@@ -1078,8 +1078,9 @@ impl CoreErlangGenerator {
                 .class_hierarchy
                 .as_ref()
                 .is_some_and(|h| h.is_generated_getter(class, selector_atom));
-        if !is_getter || !self.records_assumptions() {
-            return unless_class_moved(class, module, direct, moved);
+        if !is_getter {
+            let guard = self.class_module_guard(class, module);
+            return unless_class_moved(guard, class, module, direct, moved);
         }
         let read = self.slot_read_doc(selector_atom, receiver_var);
         self.assume(
@@ -1088,7 +1089,8 @@ impl CoreErlangGenerator {
                 selector: selector_atom.to_string(),
             },
             read,
-            unless_class_moved_after_change(class, module, direct, moved),
+            // The same guard, which has answered `true`.
+            unless_class_moved(None, class, module, direct, moved),
         )
     }
 

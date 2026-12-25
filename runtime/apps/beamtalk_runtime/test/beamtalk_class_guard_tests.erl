@@ -6,33 +6,43 @@
 %%% **DDD Context:** Object System Context
 
 -moduledoc """
-`beamtalk_class_guard:changed/0` answers `false` exactly until a class leaves its module (BT-7120).
+The guard of a class answers `false` exactly until the class changes (BT-7120).
 `beamtalk_superclass_module_tests` checks what is written for each kind of change.
 """.
 
 -include_lib("eunit/include/eunit.hrl").
 
 -define(CLASS, 'ClassGuardFx').
+-define(OTHER, 'ClassGuardFxOther').
 -define(MOD, 'bt@class_guard_fx').
 
-%% A node of its own state: another test may have moved a class before.
 guard_test_() ->
-    {foreach, fun beamtalk_test_class_guard:put_first_version_back/0,
-        fun(_) ->
-            persistent_term:erase(beamtalk_superclass_module:key(?CLASS)),
-            %% Any other class that moved in this node still needs the second version.
-            beamtalk_class_guard_swap:note_change(test)
+    {foreach,
+        fun() ->
+            forget(),
+            ok = beamtalk_class_guard:set([{?CLASS, unchanged}, {?OTHER, unchanged}])
         end,
-        [
+        fun(_) -> forget() end, [
             {"a class that stays in its module changes nothing", fun stays/0},
-            {"the first class that moves", fun first_move/0},
-            {"it is swapped before the key can be seen", fun swapped_before_the_key/0},
-            {"many first changes at once load one version", fun concurrent_changes/0},
-            {"the file can't be loaded over the second version", fun file_is_refused/0}
+            {"a class that moves changes its own guard", fun moves/0},
+            {"a class that nobody relies on gets no guard", fun nobody_relies_on_it/0},
+            {"the guard changes before the key can be seen", fun changed_before_the_key/0},
+            {"many changes at once load one version", fun concurrent_changes/0},
+            {"a second change loads nothing", fun second_change/0},
+            {"nothing puts the first version back", fun no_way_back/0},
+            {"all classes at once", fun all_at_once/0},
+            {"names of any length", fun names/0}
         ]}.
 
+forget() ->
+    _ = [
+        persistent_term:erase(beamtalk_superclass_module:key(Class))
+     || Class <- [?CLASS, ?OTHER]
+    ],
+    beamtalk_test_class_guard:forget([?CLASS, ?OTHER]).
+
 %% The bootstrap stubs give way to the modules of the standard library at each start. That is no
-%% move: were it one, no node would keep the first version.
+%% move, and no other class changes either.
 starting_the_standard_library_changes_nothing_test_() ->
     {setup,
         fun() ->
@@ -43,29 +53,49 @@ starting_the_standard_library_changes_nothing_test_() ->
             Peer
         end,
         fun peer:stop/1, fun(Peer) ->
+            Loaded = [
+                atom_to_list(Module)
+             || {Module, _} <- peer:call(Peer, code, all_loaded, [])
+            ],
+            Guards = [Name || "bt_class_guard@" ++ _ = Name <- Loaded],
             [
                 ?_assertEqual(
                     {ok, 'bt@stdlib@class_builder'},
                     peer:call(Peer, beamtalk_class_metadata, lookup_module, ['ClassBuilder'])
                 ),
-                ?_assertNot(peer:call(Peer, beamtalk_class_guard, changed, []))
+                ?_assertNotEqual([], Guards),
+                ?_assertEqual(
+                    [],
+                    [Name || Name <- Guards, peer:call(Peer, list_to_atom(Name), changed, [])]
+                )
             ]
         end}.
+
+changed(Class) -> beamtalk_class_guard:has_changed(Class).
 
 stays() ->
     ok = beamtalk_superclass_module:note_publish(?CLASS, undefined, ?MOD),
     ok = beamtalk_superclass_module:note_publish(?CLASS, ?MOD, ?MOD),
-    ?assertNot(beamtalk_class_guard:changed()).
+    ?assertEqual({false, false}, {changed(?CLASS), changed(?OTHER)}).
 
-first_move() ->
+moves() ->
     ok = beamtalk_superclass_module:note_publish(?CLASS, ?MOD, 'bt@class_guard_fx__2'),
-    ?assert(beamtalk_class_guard:changed()),
+    ?assertEqual({true, false}, {changed(?CLASS), changed(?OTHER)}),
     %% Back in its module: the key says so, and the guard stays as it is.
     ok = beamtalk_superclass_module:note_publish(?CLASS, 'bt@class_guard_fx__2', ?MOD),
-    ?assert(beamtalk_class_guard:changed()).
+    ?assert(changed(?CLASS)).
 
-%% A reader that sees the key also sees the swapped guard.
-swapped_before_the_key() ->
+%% Or each class that `ClassBuilder` makes would leave a module behind. Code that relies on the class
+%% later finds out that it moved.
+nobody_relies_on_it() ->
+    ok = beamtalk_test_class_guard:forget([?CLASS]),
+    ok = beamtalk_superclass_module:note_gone(?CLASS, removed),
+    ?assertEqual(none, changed(?CLASS)),
+    ok = beamtalk_class_assumptions:record([{module, ?CLASS}, {module, ?OTHER}]),
+    ?assertEqual({true, false}, {changed(?CLASS), changed(?OTHER)}).
+
+%% A reader that sees the key also sees the guard changed.
+changed_before_the_key() ->
     Key = beamtalk_superclass_module:key(?CLASS),
     Self = self(),
     Reader = spawn_link(fun() ->
@@ -83,12 +113,14 @@ swapped_before_the_key() ->
 wait_for_key(Key) ->
     case persistent_term:get(Key, undefined) of
         undefined -> wait_for_key(Key);
-        _ -> beamtalk_class_guard:changed()
+        _ -> changed(?CLASS)
     end.
 
 concurrent_changes() ->
+    Guard = beamtalk_class_guard:name(?CLASS),
+    First = Guard:module_info(md5),
     Writers = [
-        spawn_monitor(fun() -> beamtalk_class_guard_swap:note_change(test) end)
+        spawn_monitor(fun() -> beamtalk_class_guard:change(?CLASS, test) end)
      || _ <- lists:seq(1, 20)
     ],
     [
@@ -97,12 +129,74 @@ concurrent_changes() ->
         end
      || {Pid, Ref} <- Writers
     ],
-    ?assert(beamtalk_class_guard:changed()),
+    ?assert(changed(?CLASS)),
+    ?assertNotEqual(First, Guard:module_info(md5)),
     %% The first version is the old code still: a second load would have purged it.
-    ?assert(erlang:check_old_code(beamtalk_class_guard)).
+    ?assert(erlang:check_old_code(Guard)).
 
-file_is_refused() ->
-    ok = beamtalk_class_guard_swap:note_change(test),
-    true = code:soft_purge(beamtalk_class_guard),
-    ?assertMatch({error, on_load_failure}, code:load_file(beamtalk_class_guard)),
-    ?assert(beamtalk_class_guard:changed()).
+%% A process that the scheduler stopped in the guard is not killed, however often the class changes.
+second_change() ->
+    Guard = beamtalk_class_guard:name(?CLASS),
+    Caller = suspended_in(Guard),
+    try
+        ok = beamtalk_class_guard:change(?CLASS, first),
+        ?assertNot(code:soft_purge(Guard)),
+        ok = beamtalk_class_guard:change(?CLASS, second),
+        ok = beamtalk_class_guard:set([{?CLASS, {changed, third}}, {?CLASS, unchanged}]),
+        ok = beamtalk_class_guard:change_all(fourth),
+        ?assert(changed(?CLASS)),
+        ?assert(erlang:check_process_code(Caller, Guard)),
+        ?assert(is_process_alive(Caller))
+    after
+        exit(Caller, kill)
+    end.
+
+suspended_in(Guard) ->
+    Caller = spawn(fun() -> ask_forever(Guard) end),
+    suspended_in(Guard, Caller).
+
+suspended_in(Guard, Caller) ->
+    true = erlang:suspend_process(Caller),
+    case erlang:check_process_code(Caller, Guard) orelse current(Caller) =:= Guard of
+        true ->
+            Caller;
+        false ->
+            true = erlang:resume_process(Caller),
+            suspended_in(Guard, Caller)
+    end.
+
+current(Pid) ->
+    {current_function, {Module, _, _}} = erlang:process_info(Pid, current_function),
+    Module.
+
+ask_forever(Guard) ->
+    Guard:changed(),
+    ask_forever(Guard).
+
+no_way_back() ->
+    Guard = beamtalk_class_guard:name(?CLASS),
+    ok = beamtalk_class_guard:change(?CLASS, test),
+    %% Without the version before it, `l/1` in a shell would load the file, if there were one.
+    _ = code:soft_purge(Guard),
+    ?assertEqual({error, nofile}, code:load_file(Guard)),
+    ok = beamtalk_class_guard:set([{?CLASS, unchanged}]),
+    ?assert(changed(?CLASS)).
+
+all_at_once() ->
+    ok = beamtalk_class_guard:change_all(test),
+    ?assertEqual({true, true}, {changed(?CLASS), changed(?OTHER)}).
+
+names() ->
+    %% `bt_class_guard@` and 240 bytes are the 255 that a module's name can have.
+    Long = list_to_atom("G" ++ lists:duplicate(239, $x)),
+    Wide = list_to_atom("G" ++ lists:duplicate(119, 16#e9)),
+    TooLong = list_to_atom("G" ++ lists:duplicate(120, 16#e9)),
+    try
+        ok = beamtalk_class_guard:set([{Name, unchanged} || Name <- [Long, Wide, TooLong]]),
+        ?assertEqual([false, false, none], [changed(Name) || Name <- [Long, Wide, TooLong]]),
+        ok = beamtalk_class_guard:change(Wide, test),
+        ?assertEqual([false, true], [changed(Name) || Name <- [Long, Wide]]),
+        ok = beamtalk_class_guard:change(TooLong, test)
+    after
+        beamtalk_test_class_guard:forget([Long, Wide])
+    end.

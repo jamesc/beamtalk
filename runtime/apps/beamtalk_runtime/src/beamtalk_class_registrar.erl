@@ -167,7 +167,7 @@ define(Operation, ClassName, ClassInfo) ->
         {error, _} = Refused ->
             %% BT-7120: compiled code may call this module directly. It has to look the class up now,
             %% to say that there is none, and why.
-            ok = beamtalk_class_guard_swap:note_change({refused, ClassName}),
+            ok = beamtalk_class_guard:change(ClassName, refused),
             Refused
     end.
 

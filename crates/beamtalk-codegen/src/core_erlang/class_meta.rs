@@ -64,8 +64,9 @@ use beamtalk_core::semantic_analysis::class_hierarchy::{ClassInfo, DeclaredType}
 /// changed what an actor's callbacks call and kept `7`: no release has `7`
 /// yet, and a development build is rebuilt when the compiler changes.
 ///
-/// `8` asks `beamtalk_class_guard:changed/0` before it reads whether a class
-/// left its module (BT-7120). A runtime of ABI `7` has no such module.
+/// `8` asks a guard module of each class that it knows something about before it
+/// looks that up (BT-7120, `class_assumptions.rs`). A runtime of ABI `7` makes no
+/// such modules.
 pub(super) const MODULE_ABI: i64 = 8;
 
 /// ADR 0098 Phase 3: producing-toolchain identity baked into a module's

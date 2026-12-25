@@ -6,7 +6,7 @@
 %%% **DDD Context:** Runtime Context
 
 -moduledoc """
-What makes the runtime stop relying on recorded facts, case by case, and changes that race with running
+What makes the runtime stop relying on recorded facts about a class, case by case, and changes that race with running
 callers (BT-7120). `beamtalk_class_guard_model_tests` runs the same classes through random histories.
 """.
 
@@ -21,12 +21,16 @@ callers (BT-7120). `beamtalk_class_guard_model_tests` runs the same classes thro
 -define(A, 'BT6614SideA').
 -define(B, 'BT6614SideB').
 -define(FACT, {class_side, ?B, alpha, bt6614_side_a, class_alpha}).
+-define(C, 'BT6614SideC').
 -define(CHAIN, 'BT6614SideA<Object<ProtoObject').
+-define(CHAIN_C, 'BT6614SideB<BT6614SideA<Object<ProtoObject').
 
 facts_test_() ->
     {setup, fun ?MODEL:setup/0, fun ?GUARD_MODEL:teardown/1,
         {foreach, fun two_classes/0, fun(_) -> ok end, [
             {"facts that hold", fun holding/0},
+            {"a change of one class leaves the others", fun only_that_class/0},
+            {"a superclass changes, and each class below it", fun all_below/0},
             {"a new body breaks nothing", fun new_body/0},
             {"a caller compiled against other classes", fun other_classes/0},
             {"a class whose module isn't there", fun no_module/0},
@@ -42,13 +46,32 @@ facts_test_() ->
 %% `B` inherits `alpha` from `A`.
 two_classes() ->
     ok = ?GUARD_MODEL:reset(),
+    ok = beamtalk_test_class_guard:forget(['ClassFactsFx']),
     {ok, []} = ?MODEL:load(?A, 2, 'Object'),
     {ok, []} = ?MODEL:load(?B, 1, ?A),
     ok = beamtalk_class_assumptions:record([?FACT, {chain, ?B, ?CHAIN}]).
 
-changed() -> beamtalk_class_guard:changed().
+changed() -> changed(?B).
+
+changed(Class) -> beamtalk_class_guard:has_changed(Class).
 
 holding() -> ?assertNot(changed()).
+
+%% `A` is above `B`, and nothing about it changes.
+only_that_class() ->
+    ok = beamtalk_class_assumptions:record([
+        {class_side, ?A, alpha, bt6614_side_a, class_alpha}, {module, ?A}
+    ]),
+    {ok, []} = ?MODEL:install_fun(?B, alpha, 1),
+    ?assertEqual({false, true}, {changed(?A), changed(?B)}).
+
+all_below() ->
+    {ok, []} = ?MODEL:load(?C, 1, ?B),
+    ok = beamtalk_class_assumptions:record([{chain, ?C, ?CHAIN_C}, {module, 'ClassFactsFx'}]),
+    ?assertEqual({false, false}, {changed(?B), changed(?C)}),
+    {ok, []} = ?MODEL:load(?B, 1, 'Object'),
+    ?assertEqual({true, true}, {changed(?B), changed(?C)}),
+    ?assertNot(changed('ClassFactsFx')).
 
 new_body() ->
     {ok, []} = ?MODEL:load(?A, 3, 'Object'),
@@ -65,13 +88,13 @@ no_module() ->
     ?assertMatch(
         #{error := #beamtalk_error{kind = class_not_found, selector = make}},
         try
-            call(Fact)
+            'bt@class_facts_fx':class_make(beamtalk_class_object:new('ClassFactsFx'))
         catch
             Type:Why:Stack -> beamtalk_exception_handler:ensure_wrapped(Type, Why, Stack)
         end
     ),
     ok = beamtalk_class_assumptions:record([Fact]),
-    ?assert(changed()),
+    ?assert(changed('ClassFactsFx')),
     ?assertEqual(class_not_found, ?MODEL:outcome(fun() -> call(Fact) end)).
 
 %% The same error on both paths, with the hint of a send that looks the class up.
@@ -127,13 +150,15 @@ text({beamtalk_string, Text}) -> Text;
 text(Other) -> Other.
 
 no_superclass() ->
-    {ok, []} = ?MODEL:load('BT6614SideC', 1, 'BT6614SideR'),
+    {ok, []} = ?MODEL:load(?C, 1, 'BT6614SideR'),
     %% Nobody relies on that class yet.
-    ?assertNot(changed()),
-    ok = beamtalk_class_assumptions:record([{chain, 'BT6614SideC', 'Object<ProtoObject'}]),
-    ?assert(changed()).
+    ?assertEqual(none, changed(?C)),
+    ok = beamtalk_class_assumptions:record([{chain, ?C, 'Object<ProtoObject'}]),
+    ?assertEqual({true, false}, {changed(?C), changed(?B)}).
 
 refused() ->
+    ok = beamtalk_class_assumptions:record([{module, 'ClassFactsFx'}]),
+    ?assertNot(changed('ClassFactsFx')),
     ?assertMatch(
         {error, #beamtalk_error{}},
         beamtalk_class_builder:register(#{
@@ -145,7 +170,7 @@ refused() ->
             }
         })
     ),
-    ?assert(changed()).
+    ?assert(changed('ClassFactsFx')).
 
 registrar_restarts() ->
     %% White-box: what a registrar leaves that is killed after it wrote a row.
@@ -233,7 +258,7 @@ call_until_stopped(State, Old, New, After) ->
 
 %% The compiled send.
 call({class_side, Class, Selector, Module, Function}) ->
-    case beamtalk_class_guard:changed() of
+    case changed(Class) of
         false -> Module:Function(beamtalk_class_object:new(Class));
         true -> ?MODEL:outcome(fun() -> ?MODEL:dynamic(Class, Selector) end)
     end.

@@ -6,16 +6,17 @@
 %%% **DDD Context:** Runtime Context
 
 -moduledoc """
-Model of compiled code that relies on recorded facts while no class has changed (BT-7120, ADR 0162).
+Model of compiled code that relies on recorded facts about a class while its guard says that it has not
+changed (BT-7120, ADR 0162).
 
 The classes, their changes, the sends and the ordinary look-up are those of
 `beamtalk_class_side_model_tests`; each of its commands runs here inside `step/2`. On top of them,
 `caller/2` loads a module that was compiled when a class had some method or some superclasses, now or
 in an earlier state: it records what it relies on (`beamtalk_class_assumptions`) and stays loaded.
 
-After every command each caller runs. While `beamtalk_class_guard:changed/0` answers `false`, its fact
-must be what the class rows say (`broken_facts/0`), and what the call answers must be what the
-ordinary look-up answers. Every case starts with the first version of the guard and without facts.
+After every command each caller runs. While the guard of its class answers `false`, its fact must be
+what the class rows say (`broken_facts/0`), and what the call answers must be what the ordinary look-up
+answers. Every caller's class must have a guard. Every case starts without guards and facts.
 
 In a parallel case the callers race with the changes. They are judged at the end of the case, when
 nothing runs.
@@ -49,8 +50,7 @@ soak_test_() ->
 
 teardown(Setup) ->
     ok = forget_facts(),
-    %% Any class that moved in this node still needs the second version.
-    ok = beamtalk_class_guard_swap:note_change(test),
+    ok = beamtalk_test_class_guard:forget(?POOL),
     ?MODEL:teardown(Setup).
 
 pull_request_enabled() -> true.
@@ -69,7 +69,7 @@ reset() ->
     ok = forget_facts(),
     %% A class that comes back after it was removed has moved.
     _ = [persistent_term:erase(beamtalk_superclass_module:key(Class)) || Class <- ?POOL],
-    beamtalk_test_class_guard:put_first_version_back().
+    beamtalk_test_class_guard:forget(?POOL).
 
 forget_facts() ->
     %% White-box: a case must not see the facts of the one before, and nothing removes a fact.
@@ -145,9 +145,16 @@ broken_facts() ->
     [
         {Fact, Now}
      || Fact <- facts(),
-        not beamtalk_class_guard:changed(),
-        {false, Now} <- [holds(Fact)]
+        {false, Now} <- [
+            case changed(Fact) of
+                true -> true;
+                false -> holds(Fact);
+                none -> {false, no_guard}
+            end
+        ]
     ].
+
+changed({{_Kind, Class}, _}) -> beamtalk_class_guard:has_changed(Class).
 
 holds({{chain, Class}, Chain}) ->
     case chain_of(Class) of
@@ -174,14 +181,14 @@ holds({{class_side, Class}, {Selector, _, _}} = Fact) ->
         Other -> {false, {Other, Expected}}
     end.
 
-%% The compiled send: a direct call while no class has changed.
-run_caller({{class_side, Class}, {Selector, Module, Function}}) ->
-    case beamtalk_class_guard:changed() of
+%% The compiled send: a direct call while the class has not changed.
+run_caller({{class_side, Class}, {Selector, Module, Function}} = Fact) ->
+    case changed(Fact) of
         false -> ?MODEL:outcome(fun() -> Module:Function(beamtalk_class_object:new(Class)) end);
         true -> ?MODEL:dynamic(Class, Selector)
     end;
-run_caller(_ReadsNoCode) ->
-    beamtalk_class_guard:changed().
+run_caller(ReadsNoCode) ->
+    changed(ReadsNoCode).
 
 %%% ===========================================================================
 %%% Model
@@ -191,15 +198,15 @@ run_caller(_ReadsNoCode) ->
 initial_state() -> ?MODEL:initial_state().
 
 %% Few callers rely on something that isn't so, and few commands are changes that always swap the
-%% guard (a class that moves or goes): after either, a case tests nothing more.
+%% guard (a class that moves or goes): after either, a case tests nothing more about that class.
 %%
 %% The draw comes first, so that only the generator that is used is built: that took most of the
 %% time of a case.
 command(State) ->
     beamtalk_test_model:bind(beamtalk_test_model:integer(1, 24), fun
-        (N) when N =< 10 -> steps(?MODEL:loading(State));
-        (N) when N =< 19 -> holding_caller(State);
-        (N) when N =< 21 ->
+        (N) when N =< 9 -> steps(?MODEL:loading(State));
+        (N) when N =< 17 -> holding_caller(State);
+        (N) when N =< 19 ->
             steps(?MODEL:change(install_fun, [?MODEL:known(State), ?MODEL:any_selector(), 1]));
         (N) when N =< 23 -> steps(?MODEL:command(State));
         (_) ->

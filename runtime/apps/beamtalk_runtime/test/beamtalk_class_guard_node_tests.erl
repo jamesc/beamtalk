@@ -6,7 +6,7 @@
 %%% **DDD Context:** Runtime Context
 
 -moduledoc """
-`beamtalk_class_guard` over the life of a node (BT-7120): two connected nodes, a node that starts again,
+The guards of `beamtalk_class_guard` over the life of a node (BT-7120): two connected nodes, a node that starts again,
 and an upgrade of the runtime's modules in a running node.
 """.
 
@@ -14,9 +14,11 @@ and an upgrade of the runtime's modules in a running node.
 
 -export([upgrade/1]).
 
--define(FACT, {class_side, 'ClassGuardNodeFx', make, bt@class_guard_node_fx, class_make}).
+-define(CLASS, 'ClassGuardNodeFx').
+%% There is no such module, so the fact doesn't hold.
+-define(FACT, {class_side, ?CLASS, make, bt@class_guard_node_fx, class_make}).
 
-%% Each node has its own classes, so each has its own guard. The nodes stay connected.
+%% Each node has its own classes, so each has its own guards. The nodes stay connected.
 connected_nodes_test_() ->
     {setup,
         fun() ->
@@ -30,10 +32,12 @@ connected_nodes_test_() ->
         ) ->
             {inorder, [
                 ?_assert(rpc:call(One, net_kernel, connect_node, [Two])),
-                ?_assertEqual({false, false}, {changed(One), changed(Two)}),
+                ?_assertEqual({none, none}, {changed(One), changed(Two)}),
                 ?_assertEqual(ok, rpc:call(One, beamtalk_class_assumptions, record, [[?FACT]])),
+                ?_assertEqual({true, none}, {changed(One), changed(Two)}),
+                ?_assertEqual(ok, guarded(Two)),
                 ?_assertEqual({true, false}, {changed(One), changed(Two)}),
-                ?_assertEqual(ok, rpc:call(Two, beamtalk_class_guard_swap, note_change, [test])),
+                ?_assertEqual(ok, rpc:call(Two, beamtalk_class_guard, change, [?CLASS, test])),
                 ?_assertEqual({true, true}, {changed(One), changed(Two)})
             ]}
         end}.
@@ -46,7 +50,7 @@ restart_test_() ->
             fun(_) ->
                 {Peer, Node} = start(),
                 try
-                    ?assertNot(changed(Node)),
+                    ?assertEqual(none, changed(Node)),
                     ok = rpc:call(Node, beamtalk_class_assumptions, record, [[?FACT]]),
                     ?assert(changed(Node))
                 after
@@ -57,8 +61,8 @@ restart_test_() ->
         )
     end}.
 
-%% What `release_handler` does with the instructions of an `.appup`. After a class changed it can't put
-%% the first version of the guard back: that instruction fails, and the guard still says `true`.
+%% What `release_handler` does with the instructions of an `.appup`. The guards aren't in any
+%% application, so none can list them, and loading what makes them changes no answer.
 upgrade_test_() ->
     {setup,
         fun() ->
@@ -68,17 +72,17 @@ upgrade_test_() ->
             {Peer, Node}
         end,
         fun({Peer, _}) -> beamtalk_dist_test_helper:stop_peer(Peer) end, fun({_, Node}) ->
-            Others = [beamtalk_class_guard_swap, beamtalk_class_assumptions],
+            Modules = [
+                beamtalk_class_guard, beamtalk_class_assumptions, beamtalk_superclass_module
+            ],
             {inorder, [
-                ?_assertEqual({ok, []}, upgrade(Node, [beamtalk_class_guard | Others])),
-                ?_assertNot(changed(Node)),
-                ?_assertEqual(ok, rpc:call(Node, beamtalk_class_guard_swap, note_change, [test])),
-                ?_assertEqual({ok, []}, upgrade(Node, Others)),
+                ?_assertEqual(ok, guarded(Node)),
+                ?_assertEqual({ok, []}, upgrade(Node, Modules)),
+                ?_assertEqual(false, changed(Node)),
+                ?_assertEqual(ok, rpc:call(Node, beamtalk_class_guard, change, [?CLASS, test])),
+                ?_assertEqual({ok, []}, upgrade(Node, Modules)),
                 ?_assert(changed(Node)),
-                ?_assertMatch(
-                    {failed, {badmatch, {error, on_load_failure}}},
-                    upgrade(Node, [beamtalk_class_guard])
-                ),
+                ?_assertEqual(ok, guarded(Node)),
                 ?_assert(changed(Node))
             ]}
         end}.
@@ -87,7 +91,10 @@ start() ->
     {ok, Peer, Node} = beamtalk_dist_test_helper:start_peer("beamtalk_class_guard"),
     {Peer, Node}.
 
-changed(Node) -> rpc:call(Node, beamtalk_class_guard, changed, []).
+changed(Node) -> rpc:call(Node, beamtalk_class_guard, has_changed, [?CLASS]).
+
+%% A module is loaded that relies on where the class is.
+guarded(Node) -> rpc:call(Node, beamtalk_class_assumptions, record, [[{module, ?CLASS}]]).
 
 upgrade(Node, Modules) -> rpc:call(Node, ?MODULE, upgrade, [Modules]).
 
