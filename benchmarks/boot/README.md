@@ -93,7 +93,7 @@ The gate of ADR 0167's stage 2: `ad7388a88`, where each class had a process, aga
 | `start_ms` | 452 / 507 ms | 309 / 353 ms |
 | `load_ms`, Conduit | 1,144 / 1,317 ms | 395 / 457 ms |
 
-The limit was 10% slower; both are faster (-30% and -65%). Part of this is BT-6701's two fixes and BT-6922, described above. `start_ms` ends before the packages load, so it is the bare start too: three earlier runs of 9 without `BOOT_BENCH_LOAD` gave medians of 360, 379 and 386 ms. A started node has 72 processes, against 217.
+The limit was 10% slower; both are faster (-30% and -65%). Part of this is BT-6701's two fixes and BT-6922, described above. `start_ms` ends before the packages load, so it is the bare start too: three earlier runs of 9 without `BOOT_BENCH_LOAD` gave medians of 360, 379 and 386 ms. A started node has 72 processes, against 211.
 
 ## Baseline before the fixes
 
