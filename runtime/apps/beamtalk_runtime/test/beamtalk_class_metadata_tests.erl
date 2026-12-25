@@ -94,6 +94,8 @@ the_helper_restores_the_method_records_of_a_class_test() ->
         ok = beamtalk_test_class_row:insert('Counter', m, [], 'Object', undefined),
         ok = beamtalk_test_class_row:delete('Counter')
     end),
+    %% White-box: the delete marked `Counter` as removed, which no table holds.
+    _ = persistent_term:erase(beamtalk_superclass_module:key('Counter')),
     ?assertEqual({ok, 'bt@counter'}, beamtalk_class_metadata:lookup_module('Counter')),
     ?assertEqual(Records, beamtalk_class_metadata:lookup_method_records('Counter', instance)).
 
