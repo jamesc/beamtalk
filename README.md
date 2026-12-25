@@ -339,7 +339,7 @@ workflow. For AI agent contributors, see **[AGENTS.md](AGENTS.md)**.
 - ✅ **Field assignments** — Actor state mutations via `:=`
 - ✅ **Method dispatch** — Full message routing (unary, binary, keyword)
 - ✅ **Pattern matching** — `match:` expressions with literal, variable, and constructor patterns
-- ✅ **Hot code reloading** — Redefine classes/methods on running actors via `>>`; class crash recovery preserves dispatch tables
+- ✅ **Hot code reloading** — Redefine classes/methods on running actors via `>>`; actors keep their state
 - ✅ **Type system** — `typed` classes, generics, protocols, unions, control-flow narrowing, FFI inference, `Never`, `Self class`, local annotations
 - ✅ **Package manager** — `beamtalk.toml` `[dependencies]` (path/git/hex), `beamtalk.lock`, qualified `pkg@Class` names, `beamtalk deps`
 - ✅ **Native Erlang in packages** — `native/*.erl` compiled via vendored rebar3; `EUnit` runs through `beamtalk test`
