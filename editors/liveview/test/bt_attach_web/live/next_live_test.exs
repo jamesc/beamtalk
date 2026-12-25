@@ -1323,6 +1323,11 @@ defmodule BtAttachWeb.NextLiveTest do
 
       refute has_element?(view, "#name-form")
       assert has_element?(view, ~s|#its-name a[href="/next/objects/w"]|, "w")
+
+      # A system actor is not among the running ones, and has its name all the same.
+      Stub.put_actors([outer_row, %{inner_row | system: true}])
+      view = open(conn, "/next/objects/b/worker")
+      assert has_element?(view, ~s|#its-name a[href="/next/objects/w"]|, "w")
     end
 
     test "actors with something to do come first, and stay in place", %{conn: conn} do
