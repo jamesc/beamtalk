@@ -30,6 +30,7 @@ file and flushed, and must keep these rules:
     load/2,
     methods/2,
     pending_seqs/0,
+    rename_class/2,
     revert/3,
     save/4,
     sequence_name/1,
@@ -734,7 +735,9 @@ edit_during_a_flush(Ctx) ->
             definition,
             rename_class
         ],
-        not (Flush =/= new_method andalso lists:member(Edit, [{remove, bbb}, {rename, bbb, ddd}]))
+        not (Flush =/= new_method andalso lists:member(Edit, [{remove, bbb}, {rename, bbb, ddd}])),
+        %% These change the class, whichever side the flushed method is on.
+        Side =:= instance orelse not lists:member(Edit, [move, definition, rename_class])
     ].
 
 %% Something for a flush to write: a changed method, a new method, a new class, or a
@@ -756,7 +759,7 @@ prepare_flush(Flush, Ctx, Side) ->
     Started.
 
 edit_in_the_gap(rename_class, _Ctx, Class, _Side) ->
-    eval([Class, " renameTo: #Next", Class]);
+    rename_class(Class, "Next" ++ Class);
 edit_in_the_gap(move, #{project := Project}, Class, _Side) ->
     To = filename:join(Project, string:lowercase(Class) ++ "_moved.bt"),
     ok = beamtalk_repl_loader_rewrite:move_class(list_to_atom(Class), list_to_binary(To));
@@ -961,7 +964,7 @@ edit_from_before_the_rename_is_named(Ctx) ->
         {Old, Path} = start(Ctx, instance),
         New = "New" ++ Old,
         with_fault(gone, Path, fun() -> step(Old, instance, {save, aa}, 5) end),
-        eval([Old, " renameTo: #", New]),
+        rename_class(Old, New),
         {ok, #{flushed := 1, skipped := Skipped}} =
             beamtalk_workspace_flush:flush('rename-class', true),
         ?assertMatch([#{reason := <<"not flushable (disk_read_failed)">>}], Skipped),
@@ -1034,7 +1037,7 @@ edits_in_other_files(#{project := Project}) ->
                 )
             end,
             load(SubPath, SubText(Class, [{"own", "1"}, {"names", Class}])),
-            eval([Class, " renameTo: #", New]),
+            rename_class(Class, New),
             save(Sub, instance, Selector, Body(New)),
             #{flushed := Flushed} = accounted(fun beamtalk_workspace_flush:flush/0),
             ?assertEqual(Now, Flushed),
@@ -1132,7 +1135,7 @@ undo_of_a_header_after_a_class_rename(Ctx) ->
         {Old, _} = start(Ctx, instance),
         New = "New" ++ Old,
         redefine(Old, "  field: size = 6"),
-        eval([Old, " renameTo: #", New]),
+        rename_class(Old, New),
         Before = pending_seqs(),
         redefine(New, "  field: size = 7"),
         redefine(New, "  field: size = 8"),
@@ -1173,7 +1176,7 @@ new_header_of_a_subclass(#{project := Project, unique := U}) ->
         end,
         load(Path, Text(Super, "2")),
         eval(Definition(Super, "3")),
-        eval([Super, " renameTo: #New", Super]),
+        rename_class(Super, "New" ++ Super),
         Before = pending_seqs(),
         eval(Definition("New" ++ Super, "4")),
         %% Undoing the later definition keeps the earlier one pending.
@@ -1196,7 +1199,7 @@ new_header_of_a_subclass(#{project := Project, unique := U}) ->
 class_rename_in_declarations(Ctx) ->
     {"uses in declarations", fun() ->
         #{maker := Maker, new := New} = Names = load_makers(Ctx),
-        eval([Maker, " renameTo: #", New]),
+        rename_class(Maker, New),
         makers_answer(Names, New),
         #{flushed := 0} = accounted(fun beamtalk_workspace_flush:flush/0),
         #{flushed := 1, conflicts := [], skipped := []} =
@@ -1209,7 +1212,7 @@ class_rename_in_declarations(Ctx) ->
 undo_of_a_class_rename_in_declarations(Ctx) ->
     {"undo, uses in declarations", fun() ->
         #{maker := Maker, new := New} = Names = load_makers(Ctx),
-        eval([Maker, " renameTo: #", New]),
+        rename_class(Maker, New),
         undo(New, 'rename-class', undefined),
         makers_answer(Names, Maker),
         ?assertEqual([], beamtalk_workspace_changelog:active_entries()),
@@ -1221,7 +1224,7 @@ undo_of_a_class_rename_in_declarations(Ctx) ->
 definition_after_a_class_rename(Ctx) ->
     {"definition after uses in declarations", fun() ->
         #{maker := Maker, new := New, user := User} = Names = load_makers(Ctx),
-        eval([Maker, " renameTo: #", New]),
+        rename_class(Maker, New),
         eval(["Value subclass: ", User, "\n  field: made :: Object = ", New, " one + 1"]),
         ?assertEqual(2, eval([User, " new made"])),
         #{flushed := 0} = accounted(fun beamtalk_workspace_flush:flush/0),
@@ -1268,7 +1271,7 @@ undo_of_a_class_rename_with_uses_outside_classes(Ctx) ->
         {lists:flatten(["undo: ", Text]), fun() ->
             {Class, Path} = start(Ctx, instance),
             New = "New" ++ Class,
-            eval([Class, " renameTo: #", New]),
+            rename_class(Class, New),
             Pending = pending_seqs(),
             {Named, Remove} = use_outside_classes(Ctx, Kind, Word, Text, New, Path),
             {error, Error} = revert(New, 'rename-class', undefined),
@@ -1292,7 +1295,7 @@ undo_of_a_class_rename_with_later_users(#{project := Project} = Ctx) ->
             {Class, _Path} = start(Ctx#{unique := beamtalk_test_unique:id()}, instance),
             New = "New" ++ Class,
             User = "User" ++ Class,
-            eval([Class, " renameTo: #", New]),
+            rename_class(Class, New),
             Named = list_to_binary(fill(Name, New, User)),
             Make = fun(Text) ->
                 case How of
@@ -1314,7 +1317,7 @@ undo_of_a_class_rename_with_later_users(#{project := Project} = Ctx) ->
             ?assertEqual(Pending, pending_seqs()),
             case Then of
                 rename_back ->
-                    _ = eval([New, " renameTo: #", Class]),
+                    _ = rename_class(New, Class),
                     ?assertEqual(Answer, eval(fill(Use, Class, User)));
                 take_it_out ->
                     _ = Make("Value subclass: USER\n  other => 1\n  class other => 1\n"),
@@ -1355,7 +1358,7 @@ undo_of_a_class_rename_with_a_user_renamed_since(#{project := Project} = Ctx) ->
             Text =
                 "CLASS subclass: USER\n  made => CLASS new aa\n\n  class made => CLASS new aa\n",
             load(filename:join(Project, User ++ ".bt"), fill(Text, Class, User)),
-            eval([Class, " renameTo: #", New]),
+            rename_class(Class, New),
             eval(Fill(Then, New)),
             undo(New, 'rename-class', undefined),
             ?assertEqual([{aa, 1}, {sum, 2}], methods(Class, instance)),
@@ -1439,9 +1442,9 @@ class_rename_with_field_after_a_method(#{project := Project}) ->
                 edit_first ->
                     save(Class, instance, "aa", Long),
                     #{flushed := 1} = accounted(fun beamtalk_workspace_flush:flush/0),
-                    eval([Class, " renameTo: #", New]);
+                    rename_class(Class, New);
                 rename_first ->
-                    eval([Class, " renameTo: #", New]),
+                    rename_class(Class, New),
                     save(New, instance, "aa", Long)
             end,
             ?assertEqual(60, eval([New, " new bb"])),
@@ -1579,7 +1582,7 @@ class_rename_after_one_file_failed(#{project := Project}) ->
             end,
             load(Path, start_text(Class, instance)),
             load(SubPath, SubText(Class, [{"names", Class}])),
-            eval([Class, " renameTo: #", New]),
+            rename_class(Class, New),
             step(New, instance, {save, aa}, 5),
             save(Sub, instance, "names", New ++ " new"),
             Live = methods(New, instance),
@@ -1616,7 +1619,7 @@ with_class_rename(#{project := Project, unique := U}, Order, Side, Edit) ->
     Old = "Old" ++ U ++ "x" ++ beamtalk_test_unique:id(),
     New = "New" ++ Old,
     load(filename:join(Project, Old ++ ".bt"), start_text(Old, Side)),
-    Rename = fun() -> eval([Old, " renameTo: #", New]) end,
+    Rename = fun() -> rename_class(Old, New) end,
     case Order of
         edit_first ->
             step(Old, Side, Edit, 5),

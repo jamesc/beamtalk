@@ -351,6 +351,10 @@ Build a class→superclass index from the Beamtalk class hierarchy ETS table.
 
 Used when compiling new source via the REPL to inform the compiler
 which already-loaded classes are value objects vs actors.
+
+The old name of a renamed class is in it as a subclass of the class. A file that was not
+written since the rename still names it, and the registration gives such a subclass the renamed
+class, so it must be compiled as the same kind of class.
 """.
 -spec build_class_superclass_index() -> #{binary() => binary()}.
 build_class_superclass_index() ->
@@ -362,7 +366,8 @@ build_class_superclass_index() ->
         (_, Acc) ->
             Acc
     end,
-    beamtalk_runtime_api:hierarchy_foldl(FoldFun, #{}).
+    Renamed = lists:foldl(FoldFun, #{}, beamtalk_runtime_api:renamed_class_names()),
+    beamtalk_runtime_api:hierarchy_foldl(FoldFun, Renamed).
 
 -doc """
 Build a class→module index from all registered class gen-servers.

@@ -125,10 +125,25 @@ running() ->
     ?assertEqual(?USUAL, module_for(?A, [], undefined)),
     {ok, Pid} = gen_server:start(Module, [], []),
     ?assertEqual(Other, module_for(?A, [], undefined)),
-    InPackage = fun(Usual) ->
-        beamtalk_repl_module_owner:module_for(Usual, [name(?A)], [], undefined)
+    %% A file of the project, and one of a dependency.
+    ok = meck:new(beamtalk_workspace_meta, [passthrough]),
+    try
+        meck:expect(beamtalk_workspace_meta, get_package_name, fun() -> <<"app">> end),
+        In = fun(Usual) ->
+            beamtalk_repl_module_owner:module_for(Usual, [name(?A)], [], undefined)
+        end,
+        ?assertEqual(Other, In(<<"bt@app@bt6614_owner_a">>)),
+        ?assertEqual(<<"bt@dep@bt6614_owner_a">>, In(<<"bt@dep@bt6614_owner_a">>))
+    after
+        meck:unload(beamtalk_workspace_meta)
     end,
-    ?assertEqual(Other, InPackage(<<"bt@app@bt6614_owner_a">>)),
+    %% ClassBuilder redefines it: the actor still runs the module, and no other class gets that.
+    {ok, ?A} = beamtalk_class_builder:register(#{className => ?A, superclassRef => 'Object'}),
+    ?assertEqual(Other, module_for(?A, [], undefined)),
+    ?assertEqual(
+        <<Other/binary, "__2">>,
+        beamtalk_repl_module_owner:module_for(Other, [name(?B)], [], undefined)
+    ),
     beamtalk_test_proc:kill_and_wait(Pid),
     ?assertEqual(?USUAL, module_for(?A, [], undefined)).
 

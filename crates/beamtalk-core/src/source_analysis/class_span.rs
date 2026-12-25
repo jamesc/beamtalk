@@ -77,7 +77,7 @@ use ecow::EcoString;
 
 use crate::ast::{ClassDefinition, SlotKind};
 use crate::source_analysis::method_span::{
-    definition_span, extend_to_line_end, line_start, span_from_expect,
+    definition_span, doc_block_start, extend_to_line_end, line_start, span_from_expect,
 };
 use crate::source_analysis::{Diagnostic, Severity, Span, Token, lex_with_eof, parse};
 
@@ -335,8 +335,7 @@ pub fn replace_class_definition(
     let new = find_class_definition(&new_module, class)?;
 
     let doc_start = |text: &str, class_def: &ClassDefinition| {
-        let header = Span::new(class_def.span.start(), class_def.span.start());
-        definition_span(text, header).start()
+        doc_block_start(text, line_start(text, class_def.span.start()))
     };
     let new_start = doc_start(definition, new);
     let header = class_header_and_state_span(source, old);

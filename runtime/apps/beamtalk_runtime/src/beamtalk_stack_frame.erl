@@ -137,7 +137,7 @@ Convert an Erlang stacktrace (list of tuples) to a list of StackFrame objects.
 
 Resolves the module→class registry map once for the whole
 stacktrace rather than once per frame. `beamtalk_class_registry:module_to_class_map/0`
-is a plain ETS fold (`beamtalk_class_metadata:foldl_modules/2`, a
+is a plain ETS fold (`beamtalk_class_metadata:foldl_code_modules/2`, a
 `read_concurrency: true` table); paying that scan
 once per exception instead of once per frame still keeps a deep stacktrace
 on a many-classes system from turning into O(frames × classes) ETS scans.

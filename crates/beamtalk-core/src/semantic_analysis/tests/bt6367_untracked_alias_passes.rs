@@ -98,9 +98,10 @@ fn construction_site_nil_admission_records_the_missing_fields_alias() {
     assert!(got.contains(&"Req".to_string()), "got {got:?}");
 }
 
-// BT-6370: codegen's init-time nil check (`typed_no_default_fields`) decides whether a field joins the generated
-// `init`'s definite-assignment check by expanding the field's alias, so the
-// class must be recorded as depending on it.
+// BT-6370: whether a field is in the class's list of fields an actor's start
+// checks for a value depends on its alias, so the class must be recorded as
+// depending on it. Only the class that declares the field: a start reads the lists
+// of the superclasses from their own metadata (BT-7119).
 
 #[test]
 fn init_nil_check_records_an_eager_fields_alias() {
@@ -114,64 +115,18 @@ fn init_nil_check_records_an_eager_fields_alias() {
 }
 
 #[test]
-fn init_nil_check_records_an_inherited_fields_alias() {
-    // The subclass declares no field of its own; the nil check codegen runs
-    // for it walks the superclass chain, so the parent's alias counts.
-    let got = referenced(
-        "type Maybe = Integer | Nil\n\n\
-         Actor subclass: Base\n  state: x :: Maybe\n\n\
-         Base subclass: Derived\n  go => 1\n",
-    );
-    assert_eq!(got, vec!["Maybe".to_string()]);
-}
-
-// A cross-file ancestor's slot types are structured `DeclaredType`s in
-// `ClassInfo`; the nil check must read them as such, not re-parse their text.
-
-/// Analyses a source whose `Derived` has a cross-file ancestor `Base`
-/// declaring one default-less slot `x` of `state_type`.
-fn cross_file_analysis(
-    state_type: crate::semantic_analysis::class_hierarchy::DeclaredType,
-) -> (Module, AnalysedModule) {
-    use crate::semantic_analysis::class_hierarchy::ClassInfo;
+fn init_nil_check_leaves_a_superclass_alias_to_the_superclass() {
+    use crate::semantic_analysis::class_hierarchy::{ClassInfo, DeclaredType};
     let mut base = ClassInfo::test("Base", Some("Actor"));
     base.state = vec!["x".into()];
-    base.state_types.insert("x".into(), state_type);
+    base.state_types
+        .insert("x".into(), DeclaredType::Simple("Maybe".into()));
     base.state_has_default.insert("x".into(), false);
     let src = "type Maybe = Integer | Nil\n\nBase subclass: Derived\n  go => 1\n";
     let tokens = crate::source_analysis::lex_with_eof(src);
     let (module, _) = crate::source_analysis::parse(tokens);
     let package = crate::semantic_analysis::PackageContext::new().with_classes(vec![base]);
     let result = analyse_full(&module, AnalysisContext::default().with_package(&package));
-    (module, result)
-}
-
-#[test]
-fn init_nil_check_records_a_cross_file_ancestors_alias() {
-    use crate::semantic_analysis::class_hierarchy::DeclaredType;
-    let (_, result) = cross_file_analysis(DeclaredType::Simple("Maybe".into()));
-    assert_eq!(result.referenced_aliases, vec![EcoString::from("Maybe")]);
-}
-
-#[test]
-fn init_nil_check_reads_a_cross_file_type_structurally() {
-    use crate::semantic_analysis::class_hierarchy::DeclaredType;
-    use crate::semantic_analysis::definite_assignment::typed_no_default_fields;
-    // A class whose *name* is `Maybe | Nil` is one opaque nominal type, not the
-    // union its text spells; re-parsing the rendered string would read it as
-    // `Maybe | Nil`, expand the alias and wrongly treat the slot as nilable.
-    let (module, result) = cross_file_analysis(DeclaredType::Simple("Maybe | Nil".into()));
-    let mut deps = Vec::new();
-    let fields = typed_no_default_fields(
-        &module,
-        Some(&result.class_hierarchy),
-        "Derived",
-        &result.alias_registry,
-        &mut deps,
-    );
-    assert_eq!(fields.len(), 1, "got {fields:?}");
-    assert!(deps.is_empty(), "no alias is expanded: got {deps:?}");
-    // The analysis side of the same walk records nothing either.
     assert!(
         result.referenced_aliases.is_empty(),
         "got {:?}",

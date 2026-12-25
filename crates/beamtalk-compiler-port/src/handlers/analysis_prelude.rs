@@ -56,6 +56,10 @@ pub(super) struct AmbientContext<'a> {
     /// finalized with the rest so `@expect` and the `[diagnostics]` table
     /// apply to them.
     pub(super) extra: Vec<Diagnostic>,
+    /// The request's `class_superclass_index`: every class the workspace has
+    /// loaded, with its superclass. A superclass that is not among them is
+    /// reported as not loaded (BT-7127).
+    pub(super) loaded_superclasses: &'a HashMap<String, String>,
     /// The source `module` was parsed from, when it is a whole file or class
     /// definition (`None` for a synthesised single-method module).
     pub(super) source: Option<&'a str>,
@@ -211,6 +215,7 @@ pub(super) fn analyse_module(
         stdlib_mode: ctx.stdlib_mode,
         allow_primitives: false,
         suppress_warnings: false,
+        loaded_superclasses: Some(ctx.loaded_superclasses.clone()),
         ..Default::default()
     };
     let mut extra = beamtalk_core::semantic_analysis::primitive_validator::validate_primitives(

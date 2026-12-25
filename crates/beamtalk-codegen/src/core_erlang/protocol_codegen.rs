@@ -50,7 +50,7 @@ impl CoreErlangGenerator {
         ];
         let body = docvec![
             "\n",
-            self.generate_register_class(module, false),
+            self.generate_register_class(module),
             protocol_source.unwrap_or(Document::Nil),
         ];
         Ok(super::module_shell::core_module(

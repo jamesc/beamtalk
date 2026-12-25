@@ -746,7 +746,8 @@ moved_meta(Row) ->
             direct_constructors => maps:get(direct_constructors, Row),
             defines_user_class_new1 => maps:get(defines_user_class_new1, Row),
             defines_user_class_new0 => maps:get(defines_user_class_new0, Row),
-            process_bound_class_selectors => maps:get(process_bound_selectors, Row)
+            process_bound_class_selectors => maps:get(process_bound_selectors, Row),
+            left_module => maps:get(left_module, Row)
         }
     ).
 

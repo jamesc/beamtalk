@@ -287,7 +287,7 @@ Compile and load Beamtalk source from an inline string (no file path needed). No
 {"id": "msg-005", "classes": ["Counter"], "status": ["done"]}
 ```
 
-The response carries `warnings` (string[]) when the load has any: class collisions, or a protocol recheck that kept a class on the old provisions (BT-5776), as `load-project` describes.
+The response carries `warnings` (string[]) when the load has any: the compiler's warnings and hints of the source, class collisions, or a protocol recheck that kept a class on the old provisions (BT-5776), as `load-project` describes.
 
 **Error (parse error):**
 ```json

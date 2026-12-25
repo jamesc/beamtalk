@@ -42,7 +42,6 @@ NOT_RUN = {
     "runtime/apps/beamtalk_compiler/test/beamtalk_build_worker_tests.erl":
         "a port only to see the worker's node end: nightly",
     "runtime/apps/beamtalk_compiler/test/beamtalk_compiler_port_tests.erl": "the compiler port: nightly",
-    "runtime/apps/beamtalk_runtime/test/beamtalk_actor_tests.erl": "a port only as a term to send",
     "runtime/apps/beamtalk_runtime/test/beamtalk_constructor_owner_tests.erl": "a port only as a resource with an owner",
     "runtime/apps/beamtalk_runtime/test/beamtalk_dist_failure_class_tests.erl": "distribution: full-env.yml and nightly",
     "runtime/apps/beamtalk_runtime/test/beamtalk_dist_test_helper_tests.erl":

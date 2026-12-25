@@ -6,7 +6,7 @@
 -moduledoc """
 Fault-injection coverage for the `reindent_failed` flushability
 downgrade shared by `new_method_entry/3` (a brand-new method, no prior
-on-disk span) and `store_disk_shaped_entry/4` (a patch to a method that
+on-disk span) and `store_disk_shaped_entry/5` (a patch to a method that
 already has one) in `beamtalk_repl_loader.erl`: when the store-time
 compiler-port reshape (`beamtalk_compiler:reindent_method_source/2`) fails
 on an otherwise-successful method install/patch, the ChangeLog entry must
@@ -140,7 +140,7 @@ new_method_reindent_failed(#{state := State}) ->
     ].
 
 %%====================================================================
-%% store_disk_shaped_entry/4's `reindent_failed` branch: patching a method
+%% store_disk_shaped_entry/5's `reindent_failed` branch: patching a method
 %% that ALREADY has an on-disk span, whose store-time reshape of the
 %% compiler's column-0 canonical body to the span's own on-disk indentation
 %% fails.
