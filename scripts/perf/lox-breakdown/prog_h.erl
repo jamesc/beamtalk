@@ -1,3 +1,6 @@
+%% Copyright 2026 James Casey
+%% SPDX-License-Identifier: Apache-2.0
+
 -module(prog_h).
 -export([main/0]).
 str(B) -> {beamtalk_string, B}.
