@@ -1531,6 +1531,8 @@ Several selectors are compiled inline, so a direct send never asks an actor: `yo
 
 So a class can't define one of them either, nor `ifNotNil:`, `ifNil:ifNotNil:` or `ifNotNil:ifNil:`: the method would only be reached by `perform:`. It is a compile error in the same places as `hash`, and so is a field of a value class that would get such a getter (`field: class`) or constructor (`field: ifNil`). A protocol may still *require* one. A proxy is no exception: `aProxy class` answers the proxy's own class. Give the method its own name, such as `targetClass`.
 
+A unary instance method named `new`, `has_method` or `has_method_local` is a compile error in a class that is not an actor, and so is a field of that name in a value class: the compiler generates a function with that name. A protocol can't provide one either. To make instances your own way, define a class method with a name of its own, such as `class withDefaults => self new: #{…}`.
+
 <!-- btskip: does not run as written: `hash` cannot be defined -->
 ```beamtalk
 Value subclass: Money
@@ -2858,7 +2860,7 @@ A `-> Self class` method must answer the receiver's own class or a subclass of i
 - Data annotations (`field: x :: Integer = 0` on Value, `state: x :: Integer = 0` on Actor) are checked for defaults and assignments. When a type annotation is present, the default value is optional (`field: x :: Integer` / `state: x :: Integer`) — the type annotation is the contract, and `nil` is used internally.
 - Local variable annotations (`name :: Type := expr`) declare the binding's type at type-erasure boundaries. See [Local Variable Type Annotations](#local-variable-type-annotations) below.
 - Complex annotations (e.g., unions/generics) are parsed and accepted; deeper checking is phased in.
-- Block parameter annotations (`[:x :: Integer | ...]`) type the parameter and win over any inferred type (BT-4102); an annotation unrelated to the expected parameter type warns. Without an annotation, parameter types are inferred from the enclosing message signature, from a method's declared `-> Block(P, R)` return type (block literal as the tail expression or a top-level `^`), or from an annotated local (`f :: Block(P, R) := [:x | ...]`). Block literals inside `#{...}`/`#(...)` literals get no push-down; annotate their parameters. A method-local or class-level type variable in a method or block parameter annotation (`foo: x :: E`, `[:y :: E | ...]`) resolves through the enclosing method's substitution, which inside the method body is the identity: `E` is a rigid placeholder, the same type a `-> E` return annotation names, so it flows between parameters, block parameters and the return type without warnings. It is never `Dynamic`, never the callee's binding for a same-named variable, and is treated as compatible with any type in mismatch checks (BT-4210).
+- Block parameter annotations (`[:x :: Integer | ...]`) type the parameter and win over any inferred type (BT-4102); an annotation unrelated to the expected parameter type warns. A union, `&` or `\` type goes in parentheses, `[:x :: (Integer | String) | ...]`, because the first `|` ends the block's parameters; without them it is a compile error that shows how to write it (BT-7098). Without an annotation, parameter types are inferred from the enclosing message signature, from a method's declared `-> Block(P, R)` return type (block literal as the tail expression or a top-level `^`), or from an annotated local (`f :: Block(P, R) := [:x | ...]`). Block literals inside `#{...}`/`#(...)` literals get no push-down; annotate their parameters. A method-local or class-level type variable in a method or block parameter annotation (`foo: x :: E`, `[:y :: E | ...]`) resolves through the enclosing method's substitution, which inside the method body is the identity: `E` is a rigid placeholder, the same type a `-> E` return annotation names, so it flows between parameters, block parameters and the return type without warnings. It is never `Dynamic`, never the callee's binding for a same-named variable, and is treated as compatible with any type in mismatch checks (BT-4210).
 - Override and protocol-conformance return types are checked: a subclass method whose return type is incompatible with the parent's declared return type now warns, and a `uses:` provision whose return type is incompatible with the protocol's declaration now warns (BT-4175). Parameter types were already checked.
 - `Self` in return position resolves to the static receiver class. Using `Self` as a parameter type is an error (unsound with subclassing).
 
@@ -2925,7 +2927,7 @@ Value subclass: Tag
                                      //          (did you mean `String`?)
 ```
 
-A class defined in another file of the package or in a dependency is known. In a package (a directory with a `beamtalk.toml`), a name that none of them declares is reported even when the package has only one class; a file compiled without its project is not checked for unknown names when it sees no other class. The warning belongs to the `unresolved_class` category, so `@expect unresolved_class` suppresses it for a class that exists only at runtime.
+A class defined in another file of the package or in a dependency is known. In a package (a directory with a `beamtalk.toml`), a name that none of them declares is reported even when the package has only one class; a file compiled without its project is not checked for unknown names when it sees no other class. The warning belongs to the `unresolved_class` category, so `@expect unresolved_class` suppresses it for a class that exists only at runtime. A superclass that none of them declares is reported in the same category (``Unknown superclass `Vlaue`, so `Kid` is compiled as an actor``).
 
 ### Typed Class Diagnostics
 
@@ -3977,7 +3979,7 @@ type Direction = #north | #south | #east | #west
 
 **Redefining an alias.** Declaring an alias again at the REPL replaces it, after the same declaration checks a new alias gets: a redefinition that would make an unguarded cycle (`type Nested = Nested | Integer`) is rejected and the old definition stays. A loaded class that uses the alias, directly or through another alias, is checked again against the new definition, and any new warning shows up with the workspace's other findings. That includes a change of parameter count: after `type Opt(T) = T | Nil` becomes `type Opt(T, E) = T | E | Nil`, a method annotated `Opt(Integer)` warns that `Opt` takes 2 type arguments but was given 1. A reference the checker resolved against the old definition is never mixed with the new one: it reads as `Dynamic` ("type alias redefined") until the code that holds it is compiled again.
 
-**Tooling.** The LSP offers completions, go-to-definition, find-references, and hover for alias names in `.bt` files, a recursive alias's references to itself included. Inside a parametric alias's declaration it does the same for the parameters: go-to-definition on the `V` in `Dictionary(String, V)` reaches the `V` of `type Table(V)`, and completion offers `V`. Hover, completion and `:help` show an alias's head with its parameters (`type Table(V) = Dictionary(String, V)`). In the REPL, `type` declarations are accepted as input and persist for the rest of the session; declaring `type Direction = ...` at the prompt echoes the declared name as a String (`"Direction"`) — an alias is erased at compile time and has no runtime value, so the REPL echoes its name (a class definition, by contrast, echoes the class itself); `:help <Alias>` and `Beamtalk help: <Alias>` render the declaration, its expansion, and any doc comment. Stdlib-declared type aliases (e.g. `RestartStrategy`, `Timeout`) are available automatically in a fresh REPL session — `::` typed locals referencing them resolve without a prior declaration, and `Beamtalk help: RestartStrategy` ends with `Declared in: stdlib`. A session-declared `type` with the same name shadows the stdlib alias. The System Browser and the VS Code Workspace Explorer sidebar list declared aliases in a "Type Aliases" section alongside Classes and Protocols; the sidebar shows a parametric alias as `Table(V)` and marks a recursive one. `browse-type-aliases` rows carry `params` and `recursive` for the same purpose. See [`docs/development/surface-parity.md`](development/surface-parity.md) for the full cross-surface matrix.
+**Tooling.** The LSP offers completions, go-to-definition, find-references, and hover for alias names in `.bt` files, a recursive alias's references to itself included. Inside a parametric alias's declaration it does the same for the parameters: go-to-definition on the `V` in `Dictionary(String, V)` reaches the `V` of `type Table(V)`, and completion offers `V`. Hover, completion and `:help` show an alias's head with its parameters (`type Table(V) = Dictionary(String, V)`). In the REPL, `type` declarations are accepted as input and persist for the rest of the session; declaring `type Direction = ...` at the prompt echoes the declared name as a String (`"Direction"`) — an alias is erased at compile time and has no runtime value, so the REPL echoes its name (a class definition, by contrast, echoes the class itself); `:help <Alias>` and `Beamtalk help: <Alias>` render the declaration, its expansion, and any doc comment. Stdlib-declared type aliases (e.g. `RestartStrategy`, `Timeout`) are available automatically in a fresh REPL session — `::` typed locals referencing them resolve without a prior declaration, and `Beamtalk help: RestartStrategy` ends with `Declared in: stdlib`. In a project's workspace, the prompt, the IDE's run box and MCP `evaluate` also know the aliases of the project and those its dependencies export (not their `internal` ones); a changed alias counts once its file is loaded. A session-declared `type` with the same name shadows the stdlib alias. The System Browser and the VS Code Workspace Explorer sidebar list declared aliases in a "Type Aliases" section alongside Classes and Protocols; the sidebar shows a parametric alias as `Table(V)` and marks a recursive one. `browse-type-aliases` rows carry `params` and `recursive` for the same purpose. See [`docs/development/surface-parity.md`](development/surface-parity.md) for the full cross-surface matrix.
 
 ### Shape Types (ADR 0147)
 
@@ -4882,7 +4884,7 @@ For state shared between callers, use an Actor, `AtomicCounter`, `Ets` or `Persi
 
 **Hot-patching and direct calls.** A literal send of a class method the class defines or inherits compiles to a *guarded* direct call: it reads one `persistent_term` key for that call target, holding the class reference the method receives, which the runtime installs only while the class's direct-call flag holds (`beamtalk_class_shadow_flags:direct_call_ok/2`, which a runtime class-method fun on the class turns off: the fun, not the compiled method, answers), a dynamic send would run that same compiled method in the caller and the method is still exported; otherwise it falls back to the ordinary class send, which answers what a dynamic send answers. For an inherited method the call goes to the class that defines it, with the class you named as `self`; when that class, or one between the two, comes to define the selector, the send runs that method instead. A few methods inherited from `Actor`, `Supervisor`, `DynamicSupervisor` and `TestCase` are answered by the runtime, so sends of methods inherited from those four stay ordinary class sends. Reloading a class, re-parenting it, `removeSelector:`, a runtime class-method fun or the removal of the class all erase the flag and those keys, so code compiled earlier follows the change without being recompiled. A reload erases them while the old code is still current, so a static send of a method the reload dropped answers what a dynamic send answers, never `undef`. The key also names the class, so after `renameTo:` (or when a removed class's module name is reused) a call site that still names the old class does not reach the new one. A descendant's flag is erased just after an ancestor's change is written, so for a moment a descendant's static send can still run in the caller: the same window a reload has for its own new code.
 
-The `new`/`new:` direct-construction verdicts of `Value` classes are still baked into each compiled module. If a class gains a class-side `new:`, the runtime logs a warning naming every subclass that still builds `new:` directly and so bypasses the new override (BT-4126). Recompile the code the warning names. A release upgrade recompiles everything, so this only affects targeted hot-patches.
+The `new`/`new:` direct-construction verdicts of `Value` classes are baked into each compiled module, and the runtime checks them against the class's ancestors. If a class gains a class-side `new` or `new:`, also at run time through `ClassBuilder classMethods:`, its subclasses use it from the next send, without being recompiled. For `new:` the runtime also logs a warning that names the subclasses compiled before the change (BT-4126).
 
 **Errors.**
 
@@ -6770,6 +6772,10 @@ none, in the running class (`:help`) and in the file. A comment in the new text 
 the old one: write it inside the source String, or at the prompt on lines of its own
 before `Counter >> increment => ...`. To delete a doc comment, edit the file.
 
+`//` comments inside the method are saved with it: in its header, in its body and after
+its last statement. A `//` comment above the header is not part of the method. The save
+leaves it out and warns, unless the comment already stands there in the file.
+
 #### Canonical patch → changes → flush round trip
 
 <!-- btskip: REPL transcript: lines begin with `> `, so it is not evaluable source -->
@@ -7110,7 +7116,7 @@ that cannot be written, under `#skipped` with the reason in brackets
 | `do: block` | `Nil` | Iterate active entries |
 | `select: block` | `List` | Filter **all** entries (reaches orphans, prior-epoch, and shadowed entries too) |
 | `dirtyMethods` | `Dictionary` | `#{Class => Set(selectors)}` for the active set |
-| `revert: anEntry` | class, or `nil` for a new class | Undo the most recent active change to that entry's method or class: re-install the prior body (itself a durable patch), remove what was added, or restore what was removed, renamed or redefined |
+| `revert: anEntry` | class, or `nil` for a new class | Undo the most recent active change to that entry's method or class: re-install the prior body (itself a durable patch), remove what was added, or restore what was removed, renamed or redefined. Undoing a `tryCompile:source:` throws the trial away: a saved edit under it that is not flushed yet comes back and stays pending |
 | `clear` | `ChangeLog` | Discard every pending entry without writing to disk (memory keeps the patches until restart) |
 | `flushKinds: kinds` | `FlushResult` | Flush only entries matching a Set of `#instance` / `#class` / `#'new-class'` / `#'remove-method'` / `#'remove-class'` / `#'rename-class'` / `#'rename-method'` / `#'class-def'` / `#human` / `#agent` symbols (both dimensions AND together) |
 | `allEntries` | `List(ChangeEntry)` | Every logged entry, including prior-epoch, orphan, shadowed, and clean entries |
@@ -7704,7 +7710,8 @@ Beamtalk codeChangedSince: mark
 
 The mark moves before the load's own call returns: for every class load and removal, including a
 `code:load_file` or release upgrade of a compiled class, and for a native Erlang module that
-`Workspace` loads or removes. A native module loaded by other means does not move it. It may answer
+`Workspace` loads or removes. A native module loaded by other means does not move it.
+Reloading a protocol moves it only through the classes that use it. It may answer
 `true` although nothing you use changed, and is always `true` for a mark taken during a load. A mark
 means nothing on another node or after a restart.
 
@@ -7975,7 +7982,8 @@ raises a structured error instead of silently discarding the external edit —
 the class stays removed and the original entry stays pending (BT-3213). Once
 flushed — the `.bt` file actually deleted — the entry is pruned from the
 active view and `revert:` has nothing left to act on; recovering a flushed
-removal is git's job. `removeSelector:`'s `#'remove-method'` entries are
+removal is git's job. The class's older unsaved edits go with it: they are no
+longer pending, and `revert:` can't undo them. `removeSelector:`'s `#'remove-method'` entries are
 revertable the same way (they re-install the removed method's recorded prior
 body).
 
@@ -10676,7 +10684,7 @@ self assert: someResult unwrap size equals: 10
 
 This is preferred over `@expect dnu` at type-erasure boundaries because it communicates *why* the diagnostic appears: a type-system limitation, not intentional dynamic dispatch.
 
-**Declaration-level `@expect`:** In addition to suppressing diagnostics on expressions, `@expect` can be placed before `state:`/`field:` declarations and method definitions inside a class body. This suppresses diagnostics that fire on the declaration itself:
+**Declaration-level `@expect`:** In addition to suppressing diagnostics on expressions, `@expect` can be placed before `state:`/`field:` declarations and method definitions inside a class body, and above a method written outside it (`Counter >> make => ...`). There it must be alone on its line and indented no deeper than the method; otherwise it belongs to the body above. This suppresses diagnostics that fire on the declaration itself:
 
 <!-- btskip: re-declares a stdlib class for illustration -->
 ```beamtalk
