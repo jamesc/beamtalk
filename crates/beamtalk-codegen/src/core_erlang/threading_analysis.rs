@@ -259,8 +259,8 @@ impl CoreErlangGenerator {
                 &mut cross_scope_writes,
             );
         }
-        // ADR 0131 Phase 2b: a local the body itself introduces with a
-        // top-level assignment and never reads from outside
+        // ADR 0131 Phase 2b: a local the body itself introduces outside its
+        // nested blocks and never reads from outside
         // (`w := 0. [w < 2] whileTrue: [w := w + 1]`) is crossed by the nested
         // loop but is not this construct's to thread: counting it makes the
         // enclosing construct thread an empty set. This filter is decided from
