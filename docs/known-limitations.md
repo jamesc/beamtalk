@@ -85,7 +85,8 @@ A class is compiled as a value or as an actor, and its superclass decides which.
 
 ### Many Stored Blocks in One Prompt Session
 
-About two dozen stored blocks that read a session variable (`f1 := [x]`, `f2 := [x]`, …) use up all memory and end the workspace, because each block keeps all bindings of the session, the earlier blocks included (BT-7153). Store fewer blocks at the prompt, or put the code in a class.
+At the prompt, a block stored in a variable that reads a session variable (`f := [x]`) keeps all of the session's variables, earlier stored blocks included. Each such block can double the memory the session needs, and about two dozen of them can use up all memory and end the workspace.
+Store fewer blocks, set those you no longer need to `nil`, or put the code in a class. BT-7153 tracks this.
 
 ## Concurrency
 

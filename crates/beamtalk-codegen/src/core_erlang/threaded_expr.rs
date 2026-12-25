@@ -39,7 +39,10 @@
 //! method. An actor method lowers in cell mode (ADR 0156) and has no boundary here.
 
 use super::control_flow::ThreadingPlan;
-use super::threaded_ir::{FrameId, RenderCtx, ThreadedStmt, ThreadedValue, render};
+use super::threaded_ir::{
+    FrameId, RebindShape, RenderCtx, ThreadedStmt, ThreadedValue, VerifyError,
+    backfill_opaque_version_gaps, build_method_body, opaque_gap_families, render,
+};
 use super::{CodeGenError, CoreErlangGenerator, Result};
 use beamtalk_cerl_doc::docvec;
 use beamtalk_cerl_doc::{Document, leaf};
@@ -425,6 +428,30 @@ impl CoreErlangGenerator {
             // is in scope for the statements after it.
             let sites = std::mem::take(&mut self.repl_closure_sites);
             self.check_repl_frame_producer_sites(prelude, &sites, span);
+            let frame = self.current_frame();
+            let body = backfill_opaque_version_gaps(
+                prelude,
+                frame,
+                opaque_gap_families(self.threaded_scope()),
+            );
+            let mut errors = self.verify_threaded_ir(&[build_method_body(frame, Vec::new(), body)]);
+            // The node the closure sits in asks for a `Put` of every binding.
+            // The closure's own locals are rebound by the plain `let` that
+            // `ThreadingPlan::closure_rebind_frame` prescribes.
+            errors.retain(|error| {
+                !matches!(
+                    error,
+                    VerifyError::LocalRebindModeMismatch {
+                        lowered_as: RebindShape::Let,
+                        ..
+                    }
+                )
+            });
+            self.report_threaded_ir_verify_errors(
+                &errors,
+                "kept REPL block's local-threading prelude must be well-formed",
+                span,
+            );
             let mut ctx = RenderCtx::new(self);
             return render(prelude, &mut ctx);
         }
