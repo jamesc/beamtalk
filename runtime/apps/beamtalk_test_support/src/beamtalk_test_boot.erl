@@ -42,7 +42,7 @@ can run again, and `beamtalk_stdlib:init/0` is itself idempotent (a normal stdli
     compiler/0,
     without_optimiser/0,
     stop_compiler/1,
-    app_owned_table/1,
+    restart_without_classes/0,
     drop_init_gate_rows/1,
     no_compiler/0,
     with_compiler_script/2,
@@ -110,28 +110,30 @@ drop_init_gate_rows(Sup) ->
     ok.
 
 -doc """
-Make sure the boot table `Table` is owned and heir-protected the way
-`beamtalk_runtime_app:start/2` leaves it. A module that loads stdlib code before
-the runtime app is up creates such tables from a test process with no
-heir (`beamtalk_ets_heir:heir_option/0` is empty then), and starting the app later
-cannot add one (`maybe_set_heir/1` only works for the owner). When that happened
-(a table with no heir), restart the app with the table removed so the app creates
-it, and register the stdlib classes again. A no-op otherwise (BT-4962).
+Stop the runtime and start it again with no class registered, as in a VM without tests,
+where the class tables go with the application. Here an earlier suite may have made some of
+them (`registry/0`), in a process that outlives the stop. They go together: records of a
+class whose row is gone are an unfinished removal to the next registrar. The modules of the
+classes stay loaded.
 """.
--spec app_owned_table(atom()) -> ok.
-app_owned_table(Table) ->
-    case ets:info(Table, heir) of
-        none ->
-            _ = application:stop(beamtalk_runtime),
-            try
-                ets:delete(Table)
-            catch
-                error:badarg -> ok
-            end,
-            boot_real_stdlib('Integer');
-        _ ->
-            ok
-    end.
+-spec restart_without_classes() -> ok.
+restart_without_classes() ->
+    ok = application:stop(beamtalk_runtime),
+    %% White-box: what `beamtalk_class_metadata:new/0` makes; the application is stopped.
+    lists:foreach(
+        fun(Table) -> ets:whereis(Table) =:= undefined orelse ets:delete(Table) end,
+        [
+            beamtalk_class_metadata,
+            beamtalk_class_method_funs,
+            beamtalk_class_subclass_index,
+            beamtalk_backing_module_index,
+            beamtalk_class_method_records,
+            beamtalk_class_xref_inputs,
+            beamtalk_class_derived_cache
+        ]
+    ),
+    {ok, _} = start_app(beamtalk_runtime),
+    ok.
 
 -spec wait_for_class(atom(), non_neg_integer()) -> ok.
 wait_for_class(ClassName, Retries) ->
