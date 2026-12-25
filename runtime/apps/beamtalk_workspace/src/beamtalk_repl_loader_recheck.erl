@@ -825,8 +825,8 @@ spawn_leaf_change_recheck(NewlyNonLeafSuperclasses) ->
     beamtalk_workspace_shape_recheck_worker:enqueue_leaf_change(NewlyNonLeafSuperclasses).
 
 -doc """
-Run the leaf-change re-check for `Superclasses` — the *whole* list one
-reload event produced — and publish each superclass's own findings.
+Run the leaf-change re-check for `Superclasses` — those of every reload that
+waited for it — and publish each superclass's own findings.
 Reached in production only via `beamtalk_workspace_shape_recheck_worker`'s
 queue (mirrors `maybe_trigger_shape_recheck/1` exactly — see its doc — which
 is also why this is exported outside the `-ifdef(TEST)` block, same reason:
