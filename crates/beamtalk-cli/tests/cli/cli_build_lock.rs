@@ -183,6 +183,56 @@ fn stale_lock_file_from_a_dead_process_does_not_block_a_build() {
     );
 }
 
+/// BT-7167, BT-7172: on Windows, OTP's rename over an old `.beam` moves it to
+/// `erl-<pid>-<n>.tmp` first and deletes it last. A build killed in between left that
+/// file in the output for good. Here the old `.beam` is read-only: OTP can move it but
+/// not delete it, which leaves the same file at the same place, without a kill to time.
+/// That build runs without the lock, so it removes no leftovers itself.
+#[cfg(windows)]
+#[test]
+fn the_old_beam_that_a_rename_moved_aside_is_removed_by_the_next_build() {
+    let tmp = tempfile::tempdir().unwrap();
+    let project = tmp.path().join("proj");
+    write_project(&project, "");
+    let ebin = project.join("_build/dev/ebin");
+    let build = |no_lock: &str| {
+        let out = cli_common::beamtalk()
+            .current_dir(&project)
+            .arg("build")
+            .env("BEAMTALK_NO_BUILD_LOCK", no_lock)
+            .output()
+            .unwrap();
+        assert_ok("build", &out);
+    };
+    let names = || -> std::collections::BTreeSet<String> {
+        std::fs::read_dir(&ebin)
+            .unwrap()
+            .map(|entry| entry.unwrap().file_name().into_string().unwrap())
+            .collect()
+    };
+    build("0");
+    let clean = names();
+
+    let beam = ebin.join("bt@proj@c1.beam");
+    let mut permissions = std::fs::metadata(&beam).unwrap().permissions();
+    permissions.set_readonly(true);
+    std::fs::set_permissions(&beam, permissions).unwrap();
+    std::fs::write(
+        project.join("src/c1.bt"),
+        format!("{HEADER}Object subclass: C1\n  run => 11\n"),
+    )
+    .unwrap();
+    build("1");
+    let left: Vec<_> = names().difference(&clean).cloned().collect();
+    assert!(
+        matches!(&left[..], [name] if name.starts_with("erl-")),
+        "{left:?}"
+    );
+
+    build("0");
+    assert_eq!(names(), clean);
+}
+
 /// While one process holds the lock, a build announces the wait and finishes
 /// once the holder lets go.
 #[test]

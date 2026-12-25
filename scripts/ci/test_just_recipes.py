@@ -444,6 +444,32 @@ class DistRecipes(unittest.TestCase):
                 self.assertEqual(scripts, ["install-otp-apps.sh", "install-share.sh"])
                 self.assertEqual(calls[0][0] == "C:/Git/bin/bash.exe", windows)
 
+    def test_check_dist_versions_names_each_app_with_another_version(self):
+        def check(version, vsns):
+            with tempfile.TemporaryDirectory() as d:
+                for app, vsn in vsns.items():
+                    ebin = Path(d) / "dist/lib/beamtalk/lib" / app / "ebin"
+                    ebin.mkdir(parents=True)
+                    (ebin / f"{app}.app").write_text(
+                        "{application,%s,\n  [{description,\"x\"},\n   {vsn,\"%s\"}]}.\n" % (app, vsn))
+                ran = mock.Mock(stdout=version)
+                with mock.patch.object(j, "ROOT", Path(d)), mock.patch.object(j, "out") as out, \
+                        mock.patch.object(j.subprocess, "run", return_value=ran):
+                    rc = j.cmd_check_dist_versions(None)
+            return rc, [c.args[0] for c in out.call_args_list]
+
+        good = {"beamtalk_runtime": "0.11.0-dev+3e8e2a0", "beamtalk_stdlib": "0.11.0-dev+3e8e2a0", "ranch": "2.2.0"}
+        said = "beamtalk 0.11.0-dev+3e8e2a0 (2026-12-25)\n"
+        self.assertEqual(check(said, good)[0], 0)
+        self.assertEqual(check(said.replace(" (", ".dirty ("), good)[0], 0)
+        for cut in ("", "0.11.0-dev+3e8"):
+            rc, lines = check(said, {**good, "beamtalk_stdlib": cut})
+            self.assertEqual((rc, len(lines)), (1, 1))
+            self.assertIn(f"beamtalk_stdlib was built with version {cut!r}", lines[0])
+        # Nothing to compare is not a pass.
+        self.assertEqual(check(said, {"ranch": "2.2.0"})[0], 1)
+        self.assertEqual(check("", good)[0], 1)
+
     def test_install_layout_names_the_missing_binary(self):
         with tempfile.TemporaryDirectory() as d:
             root = Path(d)
