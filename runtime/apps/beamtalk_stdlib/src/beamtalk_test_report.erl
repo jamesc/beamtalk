@@ -76,8 +76,10 @@ start(Mark, Log) when is_binary(Mark) ->
 result(Result) ->
     Profile =
         case Result of
-            #{profile := Report} -> beamtalk_primitive:ensure_utf8(beamtalk_tracing:profile_text(Report));
-            _ -> null
+            #{profile := Report} ->
+                beamtalk_primitive:ensure_utf8(beamtalk_tracing:profile_text(Report));
+            _ ->
+                null
         end,
     _ = emit(#{
         event => result,
@@ -258,7 +260,8 @@ emit(Record) ->
     end.
 
 ascii(Text, _Encode) when is_binary(Text) -> json:encode_binary_escape_all(Text);
-ascii(null, _Encode) -> <<"null">>;
+ascii(null, _Encode) ->
+    <<"null">>;
 ascii(Atom, Encode) when is_atom(Atom), not is_boolean(Atom) ->
     ascii(atom_to_binary(Atom, utf8), Encode);
 ascii(Other, Encode) ->

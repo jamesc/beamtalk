@@ -264,7 +264,11 @@ fn build_beam_test_command(
 /// The `-eval` fragment that starts the node's report to [`monitor`]; it goes
 /// after the one that sends the log to stderr.
 fn start_report_fragment(pipeline: &TestPipeline, mark: &str) -> String {
-    let log = if pipeline.show_logs { "live" } else { "keep" };
+    let log = if pipeline.shown.show_logs {
+        "live"
+    } else {
+        "keep"
+    };
     format!("ok = beamtalk_test_report:start(<<\"{mark}\">>, {log}), ")
 }
 
@@ -446,7 +450,7 @@ fn run_bunit_tests(env: &Env, pipeline: &TestPipeline) -> Result<BunitResult> {
          beamtalk_script_harness:stop_node(case beamtalk_test_runner:hasPassed(Result) of true -> 0; _ -> 1 end).",
         log_to_stderr = beamtalk_cli::repl_startup::LOG_TO_STDERR_FRAGMENT,
         start_report = start_report_fragment(pipeline, &mark),
-        raw_mfa = pipeline.raw_mfa,
+        raw_mfa = pipeline.shown.raw_mfa,
         property_options = pipeline.property.erlang_fragment(),
     );
 
@@ -466,7 +470,7 @@ fn run_bunit_tests(env: &Env, pipeline: &TestPipeline) -> Result<BunitResult> {
 fn reporting(pipeline: &TestPipeline, native: bool) -> Reporting {
     Reporting {
         format: pipeline.format,
-        quiet: pipeline.quiet,
+        quiet: pipeline.shown.quiet,
         native,
     }
 }

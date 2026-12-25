@@ -95,13 +95,12 @@ impl Excerpt {
     fn render(&self, indent: &str, unit: &str) -> String {
         let left_out =
             (self.left_out > 0).then(|| format!("... ({} {unit} left out)", self.left_out));
-        self.head
-            .iter()
-            .chain(left_out.iter())
-            .chain(self.tail.iter())
-            .flat_map(|entry| entry.lines())
-            .map(|line| format!("{indent}{line}\n"))
-            .collect()
+        let entries = self.head.iter().chain(&left_out).chain(&self.tail);
+        let mut shown = String::new();
+        for line in entries.flat_map(|entry| entry.lines()) {
+            shown.extend([indent, line, "\n"]);
+        }
+        shown
     }
 }
 
@@ -218,11 +217,14 @@ impl RunLog {
         };
         let own = format!("  log of {}{outside}:", log.scope);
         let meanwhile = "  logged meanwhile by processes of tests that had passed:";
-        [(own.as_str(), &log.text), (meanwhile, &log.meanwhile)]
-            .into_iter()
-            .filter(|(_, text)| !text.is_empty())
-            .map(|(title, text)| format!("{title}\n{}", text.render("    ", "log messages")))
-            .collect()
+        let mut shown = String::new();
+        for (title, text) in [(own.as_str(), &log.text), (meanwhile, &log.meanwhile)] {
+            if !text.is_empty() {
+                let text = text.render("    ", "log messages");
+                shown.extend([title, "\n", text.as_str()]);
+            }
+        }
+        shown
     }
 }
 
@@ -266,12 +268,15 @@ enum To {
     Stderr,
 }
 
+/// Writes a line of the report.
+type Say<'a> = Box<dyn FnMut(To, &str) + 'a>;
+
 /// What the run has told so far.
 struct Monitor<'a> {
     mark: Vec<u8>,
     quiet: bool,
     native: bool,
-    say: Box<dyn FnMut(To, &str) + 'a>,
+    say: Say<'a>,
     last_said: Instant,
     running: Vec<(Scope, Instant)>,
     tests_ended: usize,
@@ -377,7 +382,7 @@ impl<'a> Monitor<'a> {
                 let failed = count("failed");
                 self.end(&scope, failed == 0);
                 let line = class_line(&scope.class, count("passed"), failed, count("skipped"));
-                self.class_ended(scope.class, line, failed + count("skipped") == 0);
+                self.class_ended(scope.class, &line, failed + count("skipped") == 0);
             }
             "native_end" => {
                 let output = std::mem::take(&mut self.run.unfinished_output);
@@ -395,7 +400,7 @@ impl<'a> Monitor<'a> {
                     counts,
                     output,
                 });
-                self.class_ended(scope.class, line, failed + skipped == 0);
+                self.class_ended(scope.class, &line, failed + skipped == 0);
             }
             "result" => {
                 self.run.result = Some(RunnerResult {
@@ -413,10 +418,10 @@ impl<'a> Monitor<'a> {
         self.run.log.end(scope, passed);
     }
 
-    fn class_ended(&mut self, class: String, line: String, all_passed: bool) {
+    fn class_ended(&mut self, class: String, line: &str, all_passed: bool) {
         self.run.reported.insert(class);
         if !(all_passed && self.quiet) {
-            self.say(To::Report, &line);
+            self.say(To::Report, line);
         }
     }
 
@@ -622,15 +627,15 @@ impl StopSignal {
             let seen = Arc::new(AtomicBool::new(false));
             for signal in [SIGINT, SIGTERM] {
                 // In this order: the first signal arms the default for the second.
-                let _ = signal_hook::flag::register_conditional_default(signal, seen.clone());
-                let _ = signal_hook::flag::register(signal, seen.clone());
+                let _ = signal_hook::flag::register_conditional_default(signal, Arc::clone(&seen));
+                let _ = signal_hook::flag::register(signal, Arc::clone(&seen));
                 let value = usize::try_from(signal).unwrap_or_default();
-                let _ = signal_hook::flag::register_usize(signal, received.clone(), value);
+                let _ = signal_hook::flag::register_usize(signal, Arc::clone(&received), value);
             }
             received
         });
         Self {
-            received: received.clone(),
+            received: Arc::clone(received),
         }
     }
 
@@ -689,8 +694,8 @@ mod tests {
         (said.into_inner(), run)
     }
 
-    fn log(class: &str, test: &str, text: &str) -> String {
-        format!(r#"{MARK}{{"event":"log","class":"{class}","test":"{test}","text":"{text}"}}"#)
+    fn log(class: &str, test: &str, message: &str) -> String {
+        format!(r#"{MARK}{{"event":"log","class":"{class}","test":"{test}","text":"{message}"}}"#)
     }
 
     fn test_end(class: &str, test: &str, status: &str) -> String {
@@ -858,7 +863,7 @@ mod tests {
         });
         let start = format!(r#"{MARK}{{"event":"start","class":"A","test":"slow"}}"#);
         monitor.line(start.as_bytes());
-        monitor.note_silence(Duration::from_secs(3600));
+        monitor.note_silence(Duration::from_hours(1));
         assert!(said.borrow().is_empty());
         monitor.note_silence(Duration::ZERO);
         assert_eq!(

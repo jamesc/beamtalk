@@ -727,6 +727,24 @@ struct CompiledTest {
     test_class: TestCaseClass,
 }
 
+/// How much `beamtalk test` shows of a run.
+#[derive(Debug, Clone, Copy, Default, clap::Args)]
+pub struct ShownFlags {
+    /// Suppress per-class output for passing tests
+    #[arg(long, short)]
+    quiet: bool,
+
+    /// Show the whole log on stderr as it is written. Without this, what a
+    /// test logs is kept, and shown with its failure only if it fails
+    #[arg(long)]
+    show_logs: bool,
+
+    /// Show every stack frame for each failure, hidden ones included, with
+    /// the raw `module:function/arity` beside each display name
+    #[arg(long)]
+    raw_mfa: bool,
+}
+
 /// Shared state threaded through the test pipeline phases.
 ///
 /// Each phase reads from and writes to this struct, avoiding the need to pass
@@ -824,9 +842,8 @@ struct TestPipeline {
     package_ebin_dirs: Vec<Utf8PathBuf>,
     /// Max concurrent test classes (0 = auto, 1 = sequential).
     jobs: usize,
-    /// BT-4821: raw output (`beamtalk test --raw-mfa`): every frame for each
-    /// failure, hidden ones included, with its raw MFA beside the display name.
-    raw_mfa: bool,
+    /// How much of the run is shown.
+    shown: ShownFlags,
     /// BT-6061: `beamtalk test --profile`: the `BUnit` run is profiled
     /// (`beamtalk_test_runner:profile_run/1`) and the report is printed, or
     /// carried in the JSON document.
@@ -838,11 +855,6 @@ struct TestPipeline {
     /// `--property-replay` and `--property-timeout-cap`, resolved with their
     /// variables.
     property: PropertyRun,
-    /// `beamtalk test --quiet`: no line for a class whose tests all passed.
-    quiet: bool,
-    /// `beamtalk test --show-logs`: the log goes to stderr as it is written.
-    /// Otherwise a test's log is kept, and shown if it fails (BT-7169).
-    show_logs: bool,
     /// `beamtalk test --format json`: stdout carries one JSON document, so the
     /// human report moves to stderr.
     format: super::OutputFormat,
@@ -928,9 +940,7 @@ pub fn run_tests(
     warnings: super::WarningFlags,
     optimize: super::OptimizeFlag,
     jobs: usize,
-    quiet: bool,
-    show_logs: bool,
-    raw_mfa: bool,
+    shown: ShownFlags,
     profile: bool,
     junit: Option<Utf8PathBuf>,
     format: super::OutputFormat,
@@ -974,9 +984,7 @@ pub fn run_tests(
         jobs,
     )?;
     pipeline.optimize_beam = optimize.optimize;
-    pipeline.quiet = quiet;
-    pipeline.show_logs = show_logs;
-    pipeline.raw_mfa = raw_mfa;
+    pipeline.shown = shown;
     pipeline.profile = profile;
     pipeline.junit = junit;
     pipeline.property = property;
@@ -1232,9 +1240,7 @@ fn initialize_pipeline(
         package_modules: Vec::new(),
         package_ebin_dirs: Vec::new(),
         jobs,
-        raw_mfa: false,
-        quiet: false,
-        show_logs: false,
+        shown: ShownFlags::default(),
         profile: false,
         junit: None,
         property: PropertyRun::default(),
@@ -2118,7 +2124,7 @@ fn test_report_json(
 
 /// Report one class that the run did not report when it finished.
 fn report_class(pipeline: &TestPipeline, name: &str, passed: usize, failed: usize, skipped: usize) {
-    if failed + skipped > 0 || !pipeline.quiet {
+    if failed + skipped > 0 || !pipeline.shown.quiet {
         super::human_line(
             pipeline.format,
             &monitor::class_line(name, passed, failed, skipped),
@@ -2248,7 +2254,7 @@ fn report_results(
         super::human_line(pipeline.format, &profile.text);
     }
     super::human_line(pipeline.format, "");
-    if logs_of_passed > 0 && !pipeline.quiet {
+    if logs_of_passed > 0 && !pipeline.shown.quiet {
         super::human_line(
             pipeline.format,
             &format!(
