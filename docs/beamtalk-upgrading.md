@@ -238,6 +238,18 @@ Sent to a subclass of `Subprocess` that has its own `native:` backing, `open:arg
 
 If the process that sent `spawn` or `spawnWith:` ends, a `native:` actor it started now lives on. In 0.9.0 it ended too when the class was named in the send. Put both under a supervisor, or send `close` when you are done. A `Subprocess` started with `open:…` still ends when its opener crashes.
 
+### An actor inherits its `supervisionPolicy`
+
+A supervised actor whose superclass declares `class supervisionPolicy => #permanent` or `#transient` is now restarted as that says. In 0.9.0 such an actor stayed down after a crash, because only a policy in the class itself counted. To keep that, declare it in the subclass:
+
+```beamtalk
+Actor subclass: MyPool
+  class supervisionPolicy => #permanent
+
+MyPool subclass: MyScratchPool
+  class supervisionPolicy => #temporary
+```
+
 ### Error kinds in your handlers
 
 An `on:do:` handler for the old class or kind no longer catches these:
