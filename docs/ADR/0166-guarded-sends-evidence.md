@@ -145,6 +145,14 @@ What loading and changing classes costs, against reads in place, on fresh nodes 
 | Reload of a class (ms) | 4.0 | 4.2 |
 | `ClassBuilder`: define / redefine / remove (µs) | 43 / 811 / 52 | 47 / 838 / 58 |
 
+Three real packages, medians of 11 fresh nodes. The start is the same code in each, so its difference is 11 to 21 ms.
+
+| Package | Classes | Load before (ms) | After | Memory before (MB) | After |
+|---|--:|--:|--:|--:|--:|
+| Benchmarks game | 15 | 37 | 40 | 5.1 | 6.5 |
+| MAL | 28 | 62 | 69 | 6.2 | 7.3 |
+| Lox | 67 | 142 | 153 | 10.1 | 10.6 |
+
 The guards themselves are 0.2 of the 1.4 s that 2,000 classes take longer. The rest is each class's own load, which costs more with more modules on the node, and there are now twice as many. If each guard is loaded on its own instead of all of a package in one batch, 200 classes take 492 ms and 2,000 take 13.2 s.
 
 ### One guard per class instead of one per node
