@@ -45,6 +45,7 @@ Every filter fun registered with `logger` is an external fun
     log/3,
     set_domain/1,
     transcript_domain/0,
+    transcript_metadata/0,
     log_to_stderr/0,
     admit_beamtalk_events/0,
     ignore_forwarded_events/0,
@@ -221,6 +222,33 @@ workspace (ADR 0129 §5): `[beamtalk, user, transcript]`.
 -spec transcript_domain() -> [atom()].
 transcript_domain() ->
     ?TRANSCRIPT_DOMAIN.
+
+-doc """
+The metadata for a `Transcript` event of the calling process: its domain, and
+what a group leader on another node needs (BT-7143).
+
+OTP sends every event of such a process to that node through `logger_proxy`,
+one process whose queue drops events when very many wait. So when
+`beamtalk_transcript_handler` prints the transcript, the event does not take
+that route: its `gl` is local, and it names the leader, to which the handler
+writes in the calling process. A transcript handler of another module, which a
+release's `sys.config` can define, leaves OTP's route as it is.
+""".
+-spec transcript_metadata() -> logger:metadata().
+transcript_metadata() ->
+    Metadata = #{domain => ?TRANSCRIPT_DOMAIN},
+    Leader = group_leader(),
+    case node(Leader) =/= node() andalso own_transcript_handler() of
+        true -> Metadata#{gl => self(), beamtalk_transcript_leader => Leader};
+        false -> Metadata
+    end.
+
+-spec own_transcript_handler() -> boolean().
+own_transcript_handler() ->
+    case logger:get_handler_config(?TRANSCRIPT_HANDLER) of
+        {ok, #{module := beamtalk_transcript_handler}} -> true;
+        _ -> false
+    end.
 
 -doc """
 Make `standard_error` the log of a program that runs in the foreground and

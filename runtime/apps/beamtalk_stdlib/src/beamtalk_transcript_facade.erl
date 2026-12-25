@@ -162,5 +162,5 @@ via_stream(Pid, Selector, Args, Fallback) ->
 -doc "The Logger route: one `notice` event in the transcript domain.".
 -spec log(binary()) -> nil.
 log(Text) ->
-    ?LOG_NOTICE("~ts", [Text], #{domain => beamtalk_logging_config:transcript_domain()}),
+    ?LOG_NOTICE("~ts", [Text], beamtalk_logging_config:transcript_metadata()),
     nil.
