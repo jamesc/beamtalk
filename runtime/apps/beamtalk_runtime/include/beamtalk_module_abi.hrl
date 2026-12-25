@@ -16,10 +16,12 @@
 %% module of ABI 5 builds the older one with a pid behind the name.
 %% BT-6714 moved it to 7: a class has no process. A module of ABI 6 asks the VM
 %% for one by its registered name and would take every class for a missing one.
+%% BT-7120 moved it to 8: compiled code asks `beamtalk_class_guard:changed/0`,
+%% which a runtime of ABI 7 does not have.
 
 -ifndef(BEAMTALK_MODULE_ABI_HRL).
 -define(BEAMTALK_MODULE_ABI_HRL, true).
 
--define(BT_MODULE_ABI, 7).
+-define(BT_MODULE_ABI, 8).
 
 -endif.

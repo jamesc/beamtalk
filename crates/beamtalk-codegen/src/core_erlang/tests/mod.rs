@@ -456,7 +456,9 @@ pub(crate) fn assert_parses(src: &str) {
 /// (BT-7099).
 pub(crate) fn guarded_module(class: &str, module: &str) -> String {
     format!(
-        "case call 'persistent_term':'get'('$bt_superclass_module:{class}', '{module}') of \
+        "case case call 'beamtalk_class_guard':'changed'() of \
+         <'false'> when 'true' -> '{module}' <_> when 'true' -> \
+         call 'persistent_term':'get'('$bt_superclass_module:{class}', '{module}') end of \
          <'{module}'> when 'true' -> '{module}' <_> when 'true' -> \
          call 'beamtalk_class_instantiation':"
     )
