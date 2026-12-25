@@ -171,12 +171,14 @@ check_required([{Owner, Field, Type} | Rest], Class, State) ->
             Error = beamtalk_error:with_hint(
                 beamtalk_error:new(uninitialized_state_error, Owner), Hint
             ),
+            %% The exception object: Beamtalk code reads this reason in `onExit:` and
+            %% `#DOWN`.
+            Reason = beamtalk_exception_handler:wrap(Error),
+            ok = beamtalk_actor:ack_init_failed(Reason),
             ?LOG_ERROR(beamtalk_error:format_safe(Error), #{
                 class => Class, reason => Error, domain => [beamtalk, runtime]
             }),
-            %% The exception object: Beamtalk code reads this reason in `onExit:` and
-            %% `#DOWN`.
-            {stop, beamtalk_exception_handler:wrap(Error), State};
+            {stop, Reason, State};
         _ ->
             check_required(Rest, Class, State)
     end.
@@ -204,6 +206,7 @@ run_each([{Owner, Module} | Rest], Self, State) ->
         {reply, _, NewState} ->
             run_each(Rest, Self, NewState);
         {error, {Type, Reason, Stack} = Raised, ErrState} when is_list(Stack) ->
+            ok = beamtalk_actor:ack_init_failed(Raised),
             ?LOG_ERROR(beamtalk_error:format_safe({Type, Reason}, Stack), #{
                 class => Owner,
                 reason => {Type, Reason},
@@ -212,6 +215,7 @@ run_each([{Owner, Module} | Rest], Self, State) ->
             }),
             {stop, Raised, ErrState};
         {error, Error, ErrState} ->
+            ok = beamtalk_actor:ack_init_failed(Error),
             ?LOG_ERROR(beamtalk_error:format_safe(Error), #{
                 class => Owner, reason => Error, domain => [beamtalk, runtime]
             }),
