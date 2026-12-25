@@ -21,6 +21,7 @@ its name, never by a process (ADR 0167). Replaces the per-file `start_class/N`, 
     stop_known/1,
     with_known/3,
     ensure_fixture_loaded/2,
+    fixture/1,
     ensure_counter_loaded/0,
     snapshot_instances/1,
     stop_instances_since/1,
@@ -133,6 +134,17 @@ ensure_fixture_loaded(ClassName, BeamPath) ->
     {module, Module} = code:load_abs(BeamPath),
     ok = beamtalk_test_wait:caching(),
     register_if_needed(ClassName, Module).
+
+-doc """
+The compiled fixture class `Module`, loaded and registered as by
+`ensure_fixture_loaded/2`, for a test that calls the module itself:
+`(beamtalk_test_class:fixture('bt@counter')):spawn()`. An actor of a class that has no
+row does not start.
+""".
+-spec fixture(module()) -> module().
+fixture(Module) ->
+    ok = ensure_fixture_loaded(Module:class_name(), Module),
+    Module.
 
 register_if_needed(ClassName, Module) ->
     case beamtalk_class_registry:class_exists(ClassName) of

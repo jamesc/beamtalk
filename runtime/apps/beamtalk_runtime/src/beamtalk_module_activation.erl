@@ -37,6 +37,7 @@ source text) are handled via the `on_activate` callback in activation options.
     activate_module/1,
     activate_module/2,
     activate_modules/2,
+    activate_loaded/1,
     collect_loaded_app_modules/0,
     find_bt_modules_in_dir/1,
     sort_modules_by_dependency/2,
@@ -233,6 +234,30 @@ Returns `{ok, Errors}` where `Errors` is a (possibly empty) list of
 activate_modules(Modules, Opts) ->
     Sorted = sort_loaded_modules_by_dependency(Modules),
     {ok, do_activate_all(Sorted, Opts)}.
+
+-doc """
+Register the compiled classes and protocols whose modules are loaded already while the
+runtime starts, the standard library's apart.
+
+A module registers what it defines when it is loaded, which needs a running runtime. A
+host that loads the modules before it starts the runtime, or that starts the runtime
+again in the same VM, has them loaded but unregistered:
+their actors would run without `initialize`, and a send would not find the class. A
+class that has a row is left alone, whichever module it is from.
+""".
+-spec activate_loaded(opts()) -> {ok, [{module(), term()}]}.
+activate_loaded(Opts) ->
+    activate_modules(
+        [M || {M, _File} <- code:all_loaded(), is_release_class_module(M), unregistered(M)], Opts
+    ).
+
+%% A module without a class defines protocols: registering one again changes nothing.
+-spec unregistered(module()) -> boolean().
+unregistered(Module) ->
+    lists:all(
+        fun(Name) -> beamtalk_class_metadata:lookup_module(Name) =:= not_found end,
+        extract_class_names(Module)
+    ).
 
 -doc """
 Collect `bt@*` class modules (excluding `bt@stdlib@*`) from every currently

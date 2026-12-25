@@ -102,6 +102,8 @@ do_init() ->
     %% Load protocol-only modules (e.g. Printable) after class modules.
     %% These have no class definition but register protocols via on_load.
     load_protocol_modules(),
+    %% Classes that were loaded before the runtime started.
+    {ok, _Errors} = beamtalk_module_activation:activate_loaded(#{}),
     ok.
 
 -doc "Idle receive loop to keep the stdlib process alive.".
@@ -161,7 +163,9 @@ Protocol-only files (e.g. printable.bt) define structural protocols but
 contain no class definition. They are compiled to BEAM modules with on_load
 callbacks that register the protocol with beamtalk_protocol_registry.
 Since they have no class, they are not in the `classes` env key and must
-be loaded explicitly.
+be loaded explicitly. A runtime started again finds the modules loaded and its
+protocol table empty, so they are activated as the class modules are: loading
+alone runs no on_load then.
 """.
 -spec load_protocol_modules() -> ok.
 load_protocol_modules() ->
@@ -169,25 +173,9 @@ load_protocol_modules() ->
     % elp:fixme W0011 intentional cross-app read
     case application:get_env(beamtalk_stdlib, protocol_modules) of
         {ok, Modules} when is_list(Modules) ->
+            StdlibOpts = #{log_domain => [beamtalk, stdlib]},
             lists:foreach(
-                fun(Mod) ->
-                    case code:ensure_loaded(Mod) of
-                        {module, Mod} ->
-                            ?LOG_DEBUG("Loaded protocol module", #{
-                                module => Mod, domain => [beamtalk, stdlib]
-                            });
-                        {error, Reason} ->
-                            ?LOG_WARNING(
-                                "Failed to load protocol module ~ts: ~p",
-                                [format_bt_module(Mod), Reason],
-                                #{
-                                    module => Mod,
-                                    reason => Reason,
-                                    domain => [beamtalk, stdlib]
-                                }
-                            )
-                    end
-                end,
+                fun(Mod) -> beamtalk_module_activation:activate_module(Mod, StdlibOpts) end,
                 Modules
             );
         _ ->
