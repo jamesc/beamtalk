@@ -293,6 +293,37 @@ Hot loading a module (a dev reload, a `beamtalk` workspace edit, a relup in a re
 
 **Reads in place (BT-7120).** Behind the test for a `List` or a `Tuple`, `first`, `rest`, `isEmpty`, `size` and `at:` are read in the caller instead of through the class's `dispatch/3`. An empty list or an index out of range still makes the call, which raises the method's error. The runtime refuses to load a stdlib module that changes one of these methods, as for each method that compiled code runs in place (BT-7071).
 
+**6b. Facts about other classes (BT-7120; draft amendment, not decided).** The check for a class that moved needs no information from the caller: "no class moved" is one fact for the node. Three other look-ups compare with something that only the caller knows. While no class has changed, compiled code now leaves them out too:
+
+| Fact | What the code does with it |
+|---|---|
+| `{chain, Class, Chain}`: the superclasses of a class named by a `match:` arm | Takes the arm that the compiler chose, without reading the chain |
+| `{class_side, Class, Selector, Module, Function}`: what a class-side send runs | Calls that function, without reading the class's static call keys |
+| `{getter, Class, Selector}`: the method only answers the slot of its name, and the compiler generated it | Reads the slot, without the call of `dispatch/3` |
+
+*Recording.* A module gives its facts to `beamtalk_class_assumptions` in its `-on_load`, after its classes are registered and before its code is current. A module that relies on a fact it doesn't record is a compile error. Code without a class registration (the prompt, scripts) has no `-on_load` to do that in, and keeps every look-up.
+
+*Comparing.* Only the class registrar writes classes, and it is also the one that records. So a fact is recorded either before a change, which then finds it, or after it, and is compared with the result. A fact that doesn't hold makes `beamtalk_class_guard:changed/0` answer `true`, for the whole node and until it stops. Every site then makes the look-ups it makes today. The change waits for this: it becomes visible only after the guard says `true`.
+
+| Event | What happens |
+|---|---|
+| New method bodies in a class | Nothing. The calls are remote and reach the new code |
+| A class loads with another superclass, a class method appears, goes or is overridden, a runtime fun is installed over one, a getter is written by hand | The guard changes, if a loaded module relies on it |
+| A class moves, is renamed or removed | The guard changes |
+| A module loads that was compiled against other classes | The guard changes when it records |
+| A class isn't loaded yet | Nothing, if there is a module file for it: the first call loads it, and it is compared then. Without a file the guard changes |
+| A class that a loaded module relies on loads without its superclass | The guard changes |
+| A class is refused at load | The guard changes |
+| The registrar restarts, doesn't answer, or its table is lost | All facts are compared again; if they can't be, the guard changes |
+
+*A missing module.* A direct call of a module that can't be loaded raises `undef`. The runtime turns it into the `class_not_found` that a send which looks the class up raises, with the same hint.
+
+*Another node.* Each node has its own guard, for its own classes. A value whose class isn't loaded here can come from another node. `match:` then takes the arm that the compiler chose, as on a node that has the class. With the look-up, such a value can miss the arm for its superclass and take a later one.
+
+*A release.* Releases are upgraded by a restart (ADR 0125), so the guard starts afresh. An `.appup` written by hand must not list `beamtalk_class_guard`: on a node where a class has changed, its first version refuses to load, and that instruction fails. The guard keeps answering `true`. Loading it with `code:load_file/1`, `code:atomic_load/1` or `l/1` is refused as well.
+
+*Cost.* One step of `module_abi`, to 8, for this and the check above. A node on which a fact broke runs at today's speed, so the gain is for programs, tests and releases, less for a long session in a workspace. The numbers are in [the evidence](0166-guarded-sends-evidence.md#facts-about-other-classes-bt-7120).
+
 **6a. A removed class method must not raise `undef`.** (The design is here; the work is its own implementation issue, starting with a test that fails on `main`: maintainer decision 9.) Today the derived key does not protect against this: `derive/1` reads readiness and the `runtime_fun` flag only, so after the reload's erase the next send re-derives `true` and calls the export that is gone. The window is small (old code still running a class method across a reload that removed a selector it self-sends) but it is a real gap, found by reading the code. `tests/repl-protocol/cases/class_self_send_removed_reload.btscript` reproduces it: on `main` before the fix the old code's `self foo` raised `undef`. Every compiled class module gets a `'$handle_undefined_function'/2` export: a call to an undefined `class_<sel>` with `[ClassSelf | Args]` (the arity the selector takes) becomes the class-side send it stood for, `beamtalk_class_dispatch:undefined_class_function/4`, which walks the class-method chain from the module's own class with the receiver kept as `self` (as an own-class reference's fallback, `class_self_dispatch_local/4`, does) and finds the inherited method or raises `does_not_understand`. For a self-send's direct call the receiver is that class anyway. The walk must not start at the receiver: every class module exports the handler, so it also catches the runtime's own call into the module after resolving a method there for a subclass receiver (an inherited method, or a subclass's class-side `super`), and a walk from the receiver would find the subclass's override again and, for `super`, re-run the method that sent it. Any other undefined function raises `undef` as before. It costs nothing on the hit path; the error handler calls it only after a miss.
 
 - **It cannot loop.** If resolution comes back to the same missing `Mod:Fun`, the handler raises `does_not_understand` instead of calling it again.
