@@ -28,7 +28,8 @@ DEFAULT_SAVE_IF = "${{ github.event_name == 'push' && github.ref == 'refs/heads/
 
 # shared-key -> (file, job) that saves the entry.
 OWNERS = {
-    "linux-test": ("workflows/ci.yml", "build"),
+    "linux-test": ("workflows/ci.yml", "build-rust-tests"),
+    "linux-plain": ("workflows/ci.yml", "build"),
     "linux-release-check": ("workflows/ci.yml", "check-release-build"),
     "dist": ("workflows/edge.yml", "build"),
     "platform-check": ("workflows/platform-checks.yml", "platform-check"),

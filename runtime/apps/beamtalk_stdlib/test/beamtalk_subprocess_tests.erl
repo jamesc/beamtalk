@@ -730,7 +730,7 @@ confirm_start_started_test() ->
     ?assertEqual(ok, confirm({started, 0})).
 
 confirm_start_failed_names_program_and_reason_test() ->
-    Result = confirm({start_failed, 0, not_found, <<"No such file or directory">>}),
+    Result = confirm({start_failed, 0, not_found, <<"program not found">>}),
     ?assert(contains(message_of(Result), <<"cannot start 'prog': program not found">>)),
     ?assertMatch(
         {error, #beamtalk_error{details = #{program := <<"prog">>, reason := not_found}}},
