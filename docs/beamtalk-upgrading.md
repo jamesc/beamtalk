@@ -136,7 +136,7 @@ Write `uses: JsonMappable overriding: #(#asJson)`. The JSON stays as it was.
 
 ### "`x` is assigned in a block passed to `ifTrue:` …"
 
-If the message says "where a block has a wrong number of parameters", look at the parameters of every block in that send. If both assign a variable, both are marked, also the correct one. `ifTrue:` passes none: write `[x := 1]`, not `[:p | x := 1]`. Where the variable belongs to the block itself, there is no message; the wrong block raises an error when it runs, `stateful_block_dispatch` or `arity_mismatch`.
+If the message says "where a block has a wrong number of parameters", look at the parameters of every block in that send. If both assign a variable, both are marked, also the correct one. `ifTrue:` passes none: write `[x := 1]`, not `[:p | x := 1]`. A literal block with more than one parameter given to `ifNotNil:` is always refused. In the other cases, where the variable belongs to the block itself, there is no message; the wrong block raises an error when it runs, `stateful_block_dispatch` or `arity_mismatch`.
 
 ### "Loop condition `c` never sees the new value of `x`"
 
