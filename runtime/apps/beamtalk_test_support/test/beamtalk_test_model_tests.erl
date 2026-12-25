@@ -215,6 +215,16 @@ soak_gives_each_property_its_own_timeout_test() ->
         )
     end).
 
+%% A model may give each property a module, and so a node, of its own.
+soak_of_one_kind_has_that_property_alone_test() ->
+    Soak = fun(Kinds) ->
+        beamtalk_test_model:soak(Kinds, ?FIXTURE, fun() -> ok end, fun(_) -> ok end)
+    end,
+    with_env([{"BT_MODEL_CASES", "1"}, {"BT_MODEL_SEED", "1,2,3"}], fun() ->
+        ?assertMatch({setup, _, _, [{"sequential property", _}]}, Soak([sequential])),
+        ?assertMatch({setup, _, _, [{"parallel property", _}]}, Soak([parallel]))
+    end).
+
 soak_rejects_a_bad_case_count_test() ->
     with_env([{"BT_MODEL_CASES", "many"}], fun() ->
         ?assertError(
