@@ -30,6 +30,7 @@ facts_test_() ->
             {"a new body breaks nothing", fun new_body/0},
             {"a caller compiled against other classes", fun other_classes/0},
             {"a class whose module isn't there", fun no_module/0},
+            {"a missing module, called in a class method", fun no_module_in_a_method/0},
             {"a class without its superclass", fun no_superclass/0},
             {"a class that is refused", fun refused/0},
             {"the registrar was killed before the comparison", fun registrar_restarts/0},
@@ -72,6 +73,56 @@ no_module() ->
     ok = beamtalk_class_assumptions:record([Fact]),
     ?assert(changed()),
     ?assertEqual(class_not_found, ?MODEL:outcome(fun() -> call(Fact) end)).
+
+%% The same error on both paths, with the hint of a send that looks the class up.
+no_module_in_a_method() ->
+    Name = 'ClassFactsCaller',
+    Missing = fun(Class, Module) ->
+        fun(_ClassSelf) -> Module:class_make(beamtalk_class_object:new(Class)) end
+    end,
+    ok = code_gone(?B, bt6614_side_b),
+    {ok, Name} = beamtalk_class_builder:register(#{
+        className => Name,
+        superclassRef => 'Object',
+        fieldSpecs => #{},
+        methodSpecs => #{},
+        classMethods => #{
+            absent => Missing('ClassFactsFx', 'bt@class_facts_fx'),
+            unloaded => Missing(?B, bt6614_side_b),
+            foreign => fun(_ClassSelf) -> class_facts_no_module:make(1) end
+        }
+    }),
+    try
+        ?assertMatch(
+            {class_not_found, 'ClassFactsFx', make, <<"No class has this name", _/binary>>},
+            raised(Name, absent)
+        ),
+        ?assertMatch(
+            {class_not_found, ?B, make, <<"Class 'BT6614SideB' is not registered", _/binary>>},
+            raised(Name, unloaded)
+        ),
+        ?assertMatch({runtime_error, _, _, _}, raised(Name, foreign))
+    after
+        beamtalk_class_registrar:remove(Name)
+    end.
+
+code_gone(Class, Module) ->
+    true = beamtalk_class_registry:class_exists(Class),
+    _ = code:purge(Module),
+    true = code:delete(Module),
+    _ = code:purge(Module),
+    ok.
+
+raised(Class, Selector) ->
+    try beamtalk_class_dispatch:class_send(Class, Selector, []) of
+        Answer -> {answered, Answer}
+    catch
+        error:#{error := #beamtalk_error{kind = Kind, class = Of, selector = Sel, hint = Hint}} ->
+            {Kind, Of, Sel, text(Hint)}
+    end.
+
+text({beamtalk_string, Text}) -> Text;
+text(Other) -> Other.
 
 no_superclass() ->
     {ok, []} = ?MODEL:load('BT6614SideC', 1, 'BT6614SideR'),

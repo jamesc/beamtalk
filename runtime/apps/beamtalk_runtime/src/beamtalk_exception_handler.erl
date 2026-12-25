@@ -938,17 +938,13 @@ ensure_wrapped(_Type, #{?BT_CLASS_TAG_KEY := _} = Already, Stacktrace) ->
 ensure_wrapped(_Type, #beamtalk_error{} = Error, Stacktrace) ->
     Wrapped = wrap(Error),
     Wrapped#{raw_stacktrace => capture_stacktrace(Stacktrace), erlang_class => error};
-ensure_wrapped(error, undef, [{Mod, Fun, [ClassSelf | _] = Args, _} | _] = Stacktrace) when
-    is_atom(Mod), ?IS_CLASS_OBJECT(ClassSelf)
-->
+ensure_wrapped(error, undef, Stacktrace) ->
     %% BT-7120: compiled code calls the module of a class directly while no class has changed. When
     %% that module can't be loaded, the class isn't there, as a send that looks it up says.
-    case beamtalk_class_dispatch:missing_class_error(Mod, Fun, Args) of
+    case beamtalk_class_dispatch:missing_class_error(Stacktrace) of
         {ok, Error} -> ensure_wrapped(error, Error, Stacktrace);
         none -> wrap_undef(Stacktrace)
     end;
-ensure_wrapped(error, undef, Stacktrace) ->
-    wrap_undef(Stacktrace);
 ensure_wrapped(exit, Reason, Stacktrace) ->
     Error = #beamtalk_error{
         kind = erlang_exit,
