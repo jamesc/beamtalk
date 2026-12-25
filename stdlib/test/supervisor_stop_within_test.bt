@@ -29,8 +29,7 @@ TestCase subclass: SupervisorStopWithinTest
   table => Ets named: #bt4047Shutdown
 
   // Wait for `sup` to die.
-  waitForDeathOf: sup =>
-    Wait until: [sup isAlive not]
+  waitForDeathOf: sup => Wait until: [sup isAlive not]
 
   // === Static Supervisor ===
   testStopWithinTimeoutKeepsShuttingDownInBackground =>
