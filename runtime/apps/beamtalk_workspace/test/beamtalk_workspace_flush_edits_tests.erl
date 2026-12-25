@@ -47,6 +47,9 @@ flush_edits_test_() ->
             fun removed_from_the_file/1,
             fun methods_on_one_line/1,
             fun class_typed_on_one_line/1,
+            fun protocol_on_one_line/1,
+            fun extensions_on_one_line/1,
+            fun a_changed_method_leaves_the_others_on_its_line/1,
             fun edits_of_an_unsaved_class_are_saved_with_it/1,
             fun unsaved_class_with_a_relative_path/1,
             fun unsaved_class_in_a_linked_project/1,
@@ -339,7 +342,7 @@ an_undo_brings_back_the_doc_comment(#{project := Project, unique := U}) ->
     ].
 
 %%====================================================================
-%% Several methods on one line (BT-7129)
+%% Several methods on one line (BT-7129, BT-7141)
 %%====================================================================
 
 %% A removal leaves the rest of the line. A changed method gets lines of its own, so that a
@@ -347,6 +350,7 @@ an_undo_brings_back_the_doc_comment(#{project := Project, unique := U}) ->
 methods_on_one_line(#{project := Project, unique := U}) ->
     Line = " one => 1. class two => 2. three => 3\n",
     Below = " one => 1. class two => 2 // Two.\n  three => 3\n",
+    Own = "\n  one => 1. class two => \"2. x\". three => 3\n  four => 4\n",
     [
         begin
             Class = lists:concat(["FlushLine", N, "x", U]),
@@ -359,28 +363,54 @@ methods_on_one_line(#{project := Project, unique := U}) ->
      || {N, {Members, Edits, Expected}} <- lists:enumerate([
             {Line, [{remove, instance, "one"}], " class two => 2. three => 3\n"},
             {Line, [{remove, class, "two"}], " one => 1. three => 3\n"},
-            {Line, [{remove, instance, "three"}], " one => 1. class two => 2.\n"},
-            {Line, [{remove, instance, "one"}, {remove, instance, "three"}], " class two => 2.\n"},
-            {Below, [{remove, class, "two"}], " one => 1.\n  three => 3\n"},
+            {Line, [{remove, instance, "three"}], " one => 1. class two => 2. \n"},
+            {Line, [{remove, instance, "one"}, {remove, instance, "three"}], " class two => 2. \n"},
+            {Below, [{remove, class, "two"}], " one => 1. \n  three => 3\n"},
             {
                 Line,
                 [{source, instance, "one", "one => 5 // Five."}],
-                "\n  one => 5  // Five.\n class two => 2. three => 3\n"
+                " \n  one => 5  // Five.\n  class two => 2. three => 3\n"
             },
             {
                 Line,
                 [{source, class, "two", "/// Two.\ntwo => 5"}],
-                " one => 1.\n  /// Two.\n  class two => 5\n three => 3\n"
+                " one => 1. \n  /// Two.\n  class two => 5\n  three => 3\n"
             },
+            %% The class of BT-7141: the header has a line of its own.
+            {Own, [{remove, instance, "one"}],
+                "\n  class two => \"2. x\". three => 3\n  four => 4\n"},
+            {Own, [{remove, class, "two"}], "\n  one => 1. three => 3\n  four => 4\n"},
+            {Own, [{remove, instance, "three"}],
+                "\n  one => 1. class two => \"2. x\". \n  four => 4\n"},
+            {
+                Own,
+                [{source, instance, "one", "one => 5"}],
+                "\n  one => 5\n  class two => \"2. x\". three => 3\n  four => 4\n"
+            },
+            {
+                Own,
+                [{source, class, "two", "two => 5"}],
+                "\n  one => 1. \n  class two => 5\n  three => 3\n  four => 4\n"
+            },
+            {
+                Own,
+                [{source, instance, "five", "five => 5"}],
+                "\n  one => 1. class two => \"2. x\". three => 3\n  four => 4\n\n  five => 5\n"
+            },
+            %% An undo before the flush leaves the file as it was.
+            {Own, [{source, instance, "one", "one => 5"}, {undo, instance, "one"}], Own},
+            {Own, [{source, class, "two", "two => 5"}, {undo, class, "two"}], Own},
+            {Own, [{source, instance, "three", "three => 5"}, {undo, instance, "three"}], Own},
+            {Own, [{remove, class, "two"}, {undo, class, "two"}], Own},
             {
                 Line,
                 [{source, instance, "three", "three => 5"}],
-                " one => 1. class two => 2.\n  three => 5\n"
+                " one => 1. class two => 2. \n  three => 5\n"
             },
             {
                 Line,
                 [{source, instance, "three", "three => 5"}, {remove, class, "two"}],
-                " one => 1.\n  three => 5\n"
+                " one => 1. \n  three => 5\n"
             }
         ])
     ].
@@ -403,6 +433,117 @@ class_typed_on_one_line(#{unique := U}) ->
             {{source, instance, "one", "one => 5 // Five."}, [{one, 5}, {three, 3}], [{two, 2}]}
         ])
     ].
+
+protocol_on_one_line(#{project := Project, unique := U}) ->
+    [
+        begin
+            Protocol = lists:concat(["FlushLineProtocol", N, "x", U]),
+            Path = filename:join(Project, Protocol ++ ".bt"),
+            Text = fun(Members) -> iolist_to_binary(["Protocol define: ", Protocol, Members]) end,
+            load(Path, Text(" one => 1. two => 2. three => 3\n")),
+            Edit(Protocol),
+            flush(),
+            {ok, After} = file:read_file(Path),
+            {integer_to_list(N), ?_assertEqual(Text(Expected), After)}
+        end
+     || {N, {Edit, Expected}} <- lists:enumerate([
+            {fun(P) -> eval(P ++ " >> one => 5") end, " \n  one => 5\n  two => 2. three => 3\n"},
+            {fun(P) -> eval(P ++ " >> two => 5") end, " one => 1. \n  two => 5\n  three => 3\n"},
+            {fun(P) -> eval(P ++ " removeSelector: #one") end, " two => 2. three => 3\n"},
+            {fun(P) -> eval(P ++ " removeSelector: #two") end, " one => 1. three => 3\n"},
+            {fun(P) -> eval(P ++ " removeSelector: #three") end, " one => 1. two => 2. \n"}
+        ])
+    ].
+
+%% Methods written outside the class body.
+extensions_on_one_line(#{project := Project, unique := U}) ->
+    [
+        begin
+            Class = lists:concat(["FlushLineExtension", N, "x", U]),
+            Path = filename:join(Project, Class ++ ".bt"),
+            Text = fun(Members) ->
+                class_source(Class, ["  zero => 0\n\n", string:replace(Members, "C", Class, all)])
+            end,
+            load(Path, Text("C >> one => 1. C >> two => 2. C >> three => 3\n")),
+            edit(Class, Edit),
+            check(lists:flatten(io_lib:format("~0p", [Edit])), Class, Path, Text(Expected))
+        end
+     || {N, {Edit, Expected}} <- lists:enumerate([
+            {{remove, instance, "one"}, "C >> two => 2. C >> three => 3\n"},
+            {{remove, instance, "two"}, "C >> one => 1. C >> three => 3\n"},
+            {{remove, instance, "three"}, "C >> one => 1. C >> two => 2. \n"},
+            {
+                {source, instance, "one", "one => 5"},
+                "C >> one => 5\nC >> two => 2. C >> three => 3\n"
+            },
+            {
+                {source, instance, "two", "two => 5"},
+                "C >> one => 1. \nC >> two => 5\nC >> three => 3\n"
+            }
+        ])
+    ].
+
+%% Generated layouts: each method in turn is changed, and the others keep their text.
+a_changed_method_leaves_the_others_on_its_line(_Ctx) ->
+    Methods = [
+        {<<"one">>, instance, "one", "\"1. two => 2 // x\""},
+        {<<"two:">>, class, "class two: n", "n foo. ^n bar"},
+        {<<"three">>, instance, "three", "[:x | x. 3.5]"}
+    ],
+    [One, Two, Three] = [[Header, " => ", Body] || {_, _, Header, Body} <- Methods],
+    News = [
+        fun(Header) -> [Header, " => 5 // n. z => 1"] end,
+        fun(Header) -> ["/// New.\n", Header, " =>\n  a := 1\n  a + 1"] end
+    ],
+    Sources = [
+        iolist_to_binary([
+            "Value subclass: C", Head, One, First, Two, Second, Three, End
+        ])
+     || {Head, Indent} <- [
+            {" ", "  "},
+            {" ", "    "},
+            {"\n  ", "  "},
+            {"\n    ", "    "},
+            {"\n\n  /// Doc.\n  ", "  "}
+        ],
+        Between <- [[". ", " .    ", [".\n\n", Indent], [". // n. z => 1\n", Indent]]],
+        First <- Between,
+        Second <- Between,
+        End <- ["", "\n"]
+    ],
+    Wrong = [
+        {Source, Changed}
+     || Source <- Sources,
+        {Selector, Side, Header, _} = Changing <- Methods,
+        New <- News,
+        Changed <- [change_text(Source, Selector, Side, iolist_to_binary(New(Header)))],
+        not (is_binary(Changed) andalso is_binary(text_of(Changed, Changing)) andalso
+            text_in(Source, Methods -- [Changing]) =:= text_in(Changed, Methods -- [Changing]))
+    ],
+    [?_assertEqual(480, length(Sources) * length(Methods)), ?_assertEqual([], Wrong)].
+
+%% The text of a class with one method changed, as a flush and the live class get it.
+change_text(Source, Selector, Side, Method) ->
+    maybe
+        {ok, #{start := Start, 'end' := End} = Span, Replaced} ?=
+            beamtalk_compiler:resolve_method_span(Source, <<"C">>, Selector, Side),
+        {ok, New} ?=
+            beamtalk_repl_loader_changelog_entries:drop_in(
+                Method, Source, Span, Replaced, undefined
+            ),
+        <<Before:Start/binary, _:(End - Start)/binary, After/binary>> = Source,
+        <<Before/binary, New/binary, After/binary>>
+    end.
+
+text_in(Source, Methods) ->
+    [text_of(Source, Method) || Method <- Methods].
+
+%% A method's text, without the space around it and the `.` that ends it.
+text_of(Source, {Selector, Side, _, _}) ->
+    case beamtalk_compiler:resolve_method_span(Source, <<"C">>, Selector, Side) of
+        {ok, _Span, Text} -> string:trim(Text, both, " .\n");
+        {error, _, _} = Error -> Error
+    end.
 
 %%====================================================================
 %% Files with something after the class body
@@ -1038,6 +1179,11 @@ side_prefix(instance) -> "".
 
 edit(Class, {remove, Side, Selector}) ->
     remove(Class, Side, Selector);
+edit(Class, {undo, Side, Selector}) ->
+    {ok, _} = beamtalk_workspace_revert:revert_method(
+        list_to_binary(Class), list_to_binary(Selector), Side
+    ),
+    ok;
 edit(_Class, flush) ->
     flush();
 edit(Class, {typed, Above, Side, Source}) ->

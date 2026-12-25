@@ -953,8 +953,10 @@ The method in `MethodSource`, laid out to take the place of `Replaced`, the text
 definition at `Span` of `Text`: with its indentation, its `Thing >>` header if it has one,
 and its trailing newline, which only the last line of a file can lack (ADR 0082).
 
-A definition that shares its line with others gets lines of its own (BT-7129). A comment in
-the new text would otherwise take in what follows, or not belong to the method.
+A definition that shares its line with others gets lines of its own (BT-7141). A comment in
+the new text would otherwise take in what follows, or not belong to the method. What follows
+it goes on in a line with the same indentation: with less, the parser would take the line
+after that for a part of it.
 """.
 -spec drop_in(
     binary(),
@@ -965,23 +967,67 @@ the new text would otherwise take in what follows, or not belong to the method.
 ) -> {ok, binary()} | {error, atom(), binary()}.
 drop_in(MethodSource, Text, #{start := Start, 'end' := End}, Replaced, SourceFile) ->
     <<Before:Start/binary, _:(End - Start)/binary, After/binary>> = Text,
-    {Gap, Shape} =
-        case Before =:= <<>> orelse ends_with_newline(Before) of
-            true ->
-                {<<>>, Replaced};
-            false ->
-                {<<"\n">>, <<
-                    (default_method_indent())/binary, (strip_leading_ws(Replaced))/binary
-                >>}
+    LineBefore = lists:last(binary:split(Before, <<"\n">>, [global])),
+    IsFirst = strip_leading_ws(LineBefore) =:= <<>>,
+    Indent =
+        case IsFirst of
+            true -> <<LineBefore/binary, (beamtalk_workspace_reshape:leading_ws(Replaced))/binary>>;
+            false -> shared_line_indent(LineBefore, Replaced, After)
         end,
+    Shape = <<Indent/binary, (strip_leading_ws(Replaced))/binary>>,
+    IsShared = not IsFirst orelse not (ends_with_newline(Replaced) orelse at_line_end(After)),
     maybe
         {ok, Shaped} ?= beamtalk_compiler:reshape_method_source(MethodSource, Shape, SourceFile),
+        %% An undone change leaves the line as it is.
+        false ?= IsShared andalso is_same_method(Shaped, Shape, SourceFile) andalso {ok, Replaced},
         Own =
-            case ends_with_newline(Replaced) orelse not at_line_end(After) of
-                true -> beamtalk_workspace_reshape:ensure_trailing_newline(Shaped);
-                false -> beamtalk_workspace_reshape:strip_trailing_newlines(Shaped)
+            case IsFirst of
+                true ->
+                    binary:part(
+                        Shaped, byte_size(LineBefore), byte_size(Shaped) - byte_size(LineBefore)
+                    );
+                false ->
+                    <<"\n", Shaped/binary>>
             end,
-        {ok, <<Gap/binary, Own/binary>>}
+        {ok,
+            case {ends_with_newline(Replaced), at_line_end(After)} of
+                {true, _} ->
+                    beamtalk_workspace_reshape:ensure_trailing_newline(Own);
+                {false, true} ->
+                    beamtalk_workspace_reshape:strip_trailing_newlines(Own);
+                {false, false} ->
+                    <<
+                        (beamtalk_workspace_reshape:ensure_trailing_newline(Own))/binary,
+                        Indent/binary
+                    >>
+            end}
+    end.
+
+%% Whether two texts of a method differ only in layout.
+-spec is_same_method(binary(), binary(), binary() | undefined) -> boolean().
+is_same_method(A, B, SourceFile) ->
+    case
+        {
+            beamtalk_compiler:reshape_method_source(A, <<>>, SourceFile),
+            beamtalk_compiler:reshape_method_source(B, <<>>, SourceFile)
+        }
+    of
+        {{ok, BareA}, {ok, BareB}} -> string:trim(BareA) =:= string:trim(BareB);
+        _ -> false
+    end.
+
+%% The indentation of a definition that gets a line of its own behind `LineBefore`: that of
+%% the line, or below the header of a class that of its members. A definition written
+%% outside its class (`Thing >> size => ...`) has none, as the line has none.
+-spec shared_line_indent(binary(), binary(), binary()) -> binary().
+shared_line_indent(LineBefore, Replaced, After) ->
+    case {beamtalk_workspace_reshape:leading_ws(LineBefore), strip_leading_ws(Replaced)} of
+        {<<>>, <<C, _/binary>>} when C >= $A, C =< $Z -> <<>>;
+        {<<>>, _} ->
+            [_RestOfLine | Below] = binary:split(After, <<"\n">>),
+            sibling_method_indent(iolist_to_binary(Below));
+        {Indent, _} ->
+            Indent
     end.
 
 -spec at_line_end(binary()) -> boolean().
