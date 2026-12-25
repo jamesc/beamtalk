@@ -93,6 +93,7 @@ created the tables that their `-on_load` writes to. Releases use `-mode interact
     set_doc/2,
     set_method_doc/3,
     remove/1,
+    assume/1,
     sync/1,
     request_error/2
 ]).
@@ -115,6 +116,7 @@ created the tables that their `-on_load` writes to. Releases use `-mode interact
     | {set_doc, class_name(), term()}
     | {set_method_doc, class_name(), selector(), term()}
     | {remove, class_name()}
+    | {assume, [beamtalk_class_assumptions:assumption()]}
     | sync.
 
 %%====================================================================
@@ -237,6 +239,14 @@ remove(ClassName) ->
         Answer ->
             Answer
     end.
+
+-doc """
+Keep what a module relies on (`beamtalk_class_assumptions:record/1`). A request, so that it is made
+before or after each change of a class and never during one.
+""".
+-spec assume([beamtalk_class_assumptions:assumption()]) -> ok | {error, term()}.
+assume(Assumptions) ->
+    call({assume, Assumptions}).
 
 -doc """
 Wait until the requests that were made before this one are done, for at most `Timeout` ms.
@@ -441,6 +451,8 @@ run({remove, Name}) ->
         ok -> announce_removed(Name);
         gone -> gone
     end;
+run({assume, Assumptions}) ->
+    beamtalk_class_assumptions:recorded(Assumptions);
 run(sync) ->
     ok.
 

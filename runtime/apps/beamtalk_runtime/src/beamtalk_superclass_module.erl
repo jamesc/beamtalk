@@ -85,6 +85,6 @@ put_value(Name, Value) ->
             ok;
         Key ->
             %% Before the key: compiled code reads no key until then.
-            ok = beamtalk_class_guard_swap:note_change(),
+            ok = beamtalk_class_guard_swap:note_change({Name, Value}),
             persistent_term:put(Key, Value)
     end.

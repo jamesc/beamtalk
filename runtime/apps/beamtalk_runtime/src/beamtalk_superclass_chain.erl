@@ -28,7 +28,9 @@ superclass writes nothing.
 
 -include("beamtalk.hrl").
 
--export([key/1, encode/1, of_class/1, note_publish/2, set/1, clear/1, sync/1]).
+-export([
+    key/1, encode/1, of_class/1, has_all_superclasses/1, note_publish/2, set/1, clear/1, sync/1
+]).
 
 %% Between two names. A class whose name holds it, or an atom that would be too long, has no chain.
 -define(SEPARATOR, <<"<">>).
@@ -58,6 +60,11 @@ encode(Names) ->
 -spec of_class(atom()) -> chain() | undefined.
 of_class(Name) ->
     persistent_term:get(key(Name), undefined).
+
+-doc "Whether `Name` and every class above it are loaded.".
+-spec has_all_superclasses(atom()) -> boolean().
+has_all_superclasses(Name) ->
+    superclasses_of(Name) =/= unknown.
 
 -doc "`Name` is about to be published with the superclass `Superclass`.".
 -spec note_publish(atom(), atom()) -> ok.
@@ -92,6 +99,7 @@ set_below(Name, Superclasses) ->
         undefined ->
             ok;
         Chain ->
+            ok = beamtalk_class_assumptions:chain_changes(Name, Chain),
             ok = persistent_term:put(key(Name), Chain),
             lists:foreach(
                 fun(Sub) ->
@@ -116,6 +124,7 @@ clear_below([], _Seen) ->
 clear_below([Name | Rest], Seen) when is_map_key(Name, Seen) ->
     clear_below(Rest, Seen);
 clear_below([Name | Rest], Seen) ->
+    ok = beamtalk_class_assumptions:chain_changes(Name, undefined),
     _ = persistent_term:erase(key(Name)),
     clear_below(beamtalk_class_metadata:match_subclasses(Name) ++ Rest, Seen#{Name => true}).
 
@@ -134,10 +143,19 @@ sync(Names) ->
         Chain =/= undefined
     ]),
     lists:foreach(
-        fun(Name) -> persistent_term:erase(key(Name)) end,
+        fun(Name) ->
+            ok = beamtalk_class_assumptions:chain_changes(Name, undefined),
+            persistent_term:erase(key(Name))
+        end,
         [Name || {{?MODULE, Name}, _} <- persistent_term:get(), not is_map_key(Name, Wanted)]
     ),
-    maps:foreach(fun(Name, Chain) -> persistent_term:put(key(Name), Chain) end, Wanted).
+    maps:foreach(
+        fun(Name, Chain) ->
+            ok = beamtalk_class_assumptions:chain_changes(Name, Chain),
+            persistent_term:put(key(Name), Chain)
+        end,
+        Wanted
+    ).
 
 -spec superclasses_of(atom()) -> {ok, [atom()]} | unknown.
 superclasses_of(Name) ->
