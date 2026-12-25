@@ -765,10 +765,10 @@ sort_loaded_modules_by_dependency(Modules) ->
     lists:reverse(WithoutClass, [Mod || {Mod, _, _} <- Sorted]).
 
 -doc """
-Read a module's `beamtalk_class` attribute from its object code
-(escript-friendly).
+Read a module's `beamtalk_class` attribute: from the loaded code, which may have no
+file or an older one, or else from its object code (escript-friendly).
 
-Uses `code:get_object_code/1` (which resolves through the code path, including
+For the object code this uses `code:get_object_code/1` (which resolves through the code path, including
 an escript archive) + `beam_lib`, rather than `Module:module_info/1`. A `bt@`
 class module has an `on_load` (its `register_class/0`); querying it via
 `module_info` before activation would force an early load mid-`on_load`, so we
@@ -776,19 +776,29 @@ read the BEAM binary directly here and let `activate_module/2` do the real load.
 """.
 -spec extract_class_info_from_loaded(module()) -> {ok, atom(), atom()} | error.
 extract_class_info_from_loaded(Module) ->
+    try erlang:get_module_info(Module, attributes) of
+        Attrs -> class_info(Attrs)
+    catch
+        error:badarg -> extract_class_info_from_object_code(Module)
+    end.
+
+-spec extract_class_info_from_object_code(module()) -> {ok, atom(), atom()} | error.
+extract_class_info_from_object_code(Module) ->
     case code:get_object_code(Module) of
         {Module, Beam, _Filename} ->
             case beam_lib:chunks(Beam, [attributes]) of
-                {ok, {_, [{attributes, Attrs}]}} ->
-                    case proplists:get_value(beamtalk_class, Attrs) of
-                        [{ClassName, Superclass} | _] -> {ok, ClassName, Superclass};
-                        _ -> error
-                    end;
-                _ ->
-                    error
+                {ok, {_, [{attributes, Attrs}]}} -> class_info(Attrs);
+                _ -> error
             end;
         error ->
             error
+    end.
+
+-spec class_info([{atom(), term()}]) -> {ok, atom(), atom()} | error.
+class_info(Attrs) ->
+    case proplists:get_value(beamtalk_class, Attrs) of
+        [{ClassName, Superclass} | _] -> {ok, ClassName, Superclass};
+        _ -> error
     end.
 
 -doc "Extract class name and superclass from a BEAM file's attributes.".

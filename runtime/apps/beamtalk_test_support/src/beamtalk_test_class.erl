@@ -143,6 +143,8 @@ row does not start.
 """.
 -spec fixture(module()) -> module().
 fixture(Module) ->
+    %% First: the call below loads the module, which registers its class.
+    {ok, _} = beamtalk_test_boot:start_app(beamtalk_runtime),
     ok = ensure_fixture_loaded(Module:class_name(), Module),
     Module.
 

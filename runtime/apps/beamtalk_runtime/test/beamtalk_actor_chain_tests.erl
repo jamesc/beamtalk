@@ -54,6 +54,42 @@ restarted_runtime() ->
     ?assertEqual(not_found, beamtalk_class_metadata:lookup_module('InitHookCounter')),
     {ok, _} = beamtalk_test_boot:start_app(beamtalk_runtime).
 
+%% Loading a class does not load its superclass. A start loads it before it asks what the
+%% chain decides: a first start skipped the superclass's `initialize`.
+superclass_that_was_never_loaded_is_loaded_test() ->
+    ok = only_the_subclass_is_loaded(),
+    ?assertMatch(#{unregistered := 'Counter'}, beamtalk_actor_chain:facts('LoggingCounter')),
+    {ok, Pid} = start_logging_counter(),
+    ?assertMatch(#{unregistered := none}, beamtalk_actor_chain:facts('LoggingCounter')),
+    ok = beamtalk_test_proc:stop(Pid).
+
+%% A class that was removed is not loaded again for it.
+removed_superclass_is_not_brought_back_test() ->
+    'bt@logging_counter' = beamtalk_test_class:fixture('bt@logging_counter'),
+    'bt@counter' = beamtalk_test_class:fixture('bt@counter'),
+    ok = beamtalk_test_class:stop('Counter'),
+    ?assertMatch(
+        {error, {#{error := #beamtalk_error{kind = class_not_found, class = 'Counter'}}, _}},
+        start_logging_counter()
+    ),
+    'bt@counter' = beamtalk_test_class:fixture('bt@counter').
+
+only_the_subclass_is_loaded() ->
+    'bt@logging_counter' = beamtalk_test_class:fixture('bt@logging_counter'),
+    ok = beamtalk_test_class:stop('LoggingCounter'),
+    ok = beamtalk_test_class:stop('Counter'),
+    ok = beamtalk_test_module:unload('bt@logging_counter'),
+    ok = beamtalk_test_module:unload('bt@counter'),
+    %% White-box: forget that `Counter` was removed, to stand for a class never loaded.
+    _ = persistent_term:erase(beamtalk_superclass_module:key('Counter')),
+    {module, _} = code:ensure_loaded('bt@logging_counter'),
+    ?assertEqual(not_found, beamtalk_class_metadata:lookup_module('Counter')),
+    ok.
+
+%% Not `spawn/0`: its start options happen to load the superclass first.
+start_logging_counter() ->
+    gen_server:start('bt@logging_counter', #{}, []).
+
 linked_exit_without_a_hook_is_handled_as_in_an_actor_test() ->
     State = #{value => 0},
     Exit = fun(Reason) ->

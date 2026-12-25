@@ -25,8 +25,8 @@ invalidates, so a start costs a few cached reads.
 An actor whose class, or a class above it, has no row does not start: nothing says
 which `initialize` it skips. The runtime registers what is loaded when it starts
 (`beamtalk_module_activation:activate_loaded/1`), so this is an actor started without a
-running runtime, or one whose class is being removed. An actor that already runs is not
-stopped for it.
+running runtime, or one whose class is being removed or cannot be loaded. An actor that
+already runs is not stopped for it.
 
 Called by generated code: `enter/1` begins the outermost `init/1` and `init_result/3`
 ends it, `run_initialize/2` is the `initialize` step of `handle_continue/2`, and a
@@ -109,12 +109,40 @@ below_actor(Class) ->
 %% class that is not.
 -spec start_facts(beamtalk_object_class:class_name()) -> {ok, facts()} | {error, #beamtalk_error{}}.
 start_facts(Class) ->
+    start_facts(Class, false).
+
+-spec start_facts(beamtalk_object_class:class_name(), LoadedAbove :: boolean()) ->
+    {ok, facts()} | {error, #beamtalk_error{}}.
+start_facts(Class, LoadedAbove) ->
     case facts(Class) of
         #{unregistered := none} = Facts ->
             {ok, Facts};
-        #{unregistered := Missing} ->
-            Hint = <<"An actor needs its class: is the beamtalk_runtime application started?">>,
-            {error, beamtalk_error:with_hint(beamtalk_error:new(class_not_found, Missing), Hint)}
+        #{unregistered := Missing} when LoadedAbove ->
+            Hint =
+                <<"An actor needs its class: is the beamtalk_runtime application started, and the class's module on the code path?">>,
+            {error, beamtalk_error:with_hint(beamtalk_error:new(class_not_found, Missing), Hint)};
+        #{} ->
+            ok = load_above(Class),
+            start_facts(Class, true)
+    end.
+
+%% Load the modules of the classes above `Class`: loading a class does not load its
+%% superclass, and the start of an actor may be the first use of it. Each compiled actor
+%% names its superclass's module, and `'__beamtalk_secrets'/0` calls that up the chain.
+-spec load_above(beamtalk_object_class:class_name()) -> ok.
+load_above(Class) ->
+    case beamtalk_class_metadata:lookup_module(Class) of
+        {ok, Module} ->
+            try Module:'__beamtalk_secrets'() of
+                _ -> ok
+            catch
+                %% The module is not there, or the superclass was removed: the class
+                %% stays unregistered.
+                error:undef -> ok;
+                error:{secret_metadata_unavailable, _, _} -> ok
+            end;
+        not_found ->
+            ok
     end.
 
 %% Whether `Class` finds `Selector` below `Default`, the class with the method that does
