@@ -236,6 +236,17 @@ a_shape_recheck_of_a_waiting_superclass_keeps_its_place_test_() ->
         )
     end).
 
+%% A crash would lose the superclasses that wait, and the mailbox.
+a_bad_class_entry_does_not_lose_the_sweep_test_() ->
+    recorded(fun(Recorded) ->
+        while_suspended(fun() ->
+            ok = ?WORKER:enqueue_leaf_change([<<"Parent">>]),
+            ok = ?WORKER:enqueue([#{name => {not_a, name}}])
+        end),
+        ok = ?WORKER:sync(5000),
+        ?assertEqual([{shape, [{not_a, name}]}, {leaf, [<<"Parent">>]}], Recorded())
+    end).
+
 %% `sync/1` answers after the sweeps queued before it, not before later ones.
 sync_waits_for_the_sweep_test_() ->
     recorded(fun(Recorded) ->
