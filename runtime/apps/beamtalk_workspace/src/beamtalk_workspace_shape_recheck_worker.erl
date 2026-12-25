@@ -32,14 +32,15 @@ compiler port."
 
 This module is the fix for *that*: a single dedicated `gen_server` whose
 mailbox **is** the queue. `enqueue/1` is a `cast` — it never blocks the
-caller — and `handle_cast/2` runs one reload's recheck to completion before
-looking at the next queued message, so at most one shape re-check is ever
+caller — and the worker runs one re-check to completion before looking at the
+next queued message, so at most one shape re-check is ever
 mid-flight through the compiler port from this path at a time (the same
 order of magnitude as the synchronous method-signature path's own
 footprint), no matter how many class-body installs happen back to back.
-Reloads simply queue and drain in order; nothing here needs to know about
-backpressure or cancellation because there is no unbounded fan-out left to
-bound.
+Shape and alias re-checks drain in order; leaf changes are collected and may
+run after later re-checks (see "One sweep for all waiting leaf changes"
+below). Nothing here needs to know about backpressure or cancellation because
+there is no unbounded fan-out left to bound.
 
 **ADR 0107 Phase A** reuses this same queue for the leaf-change
 re-check (`beamtalk_repl_loader_recheck:maybe_trigger_leaf_change_recheck/1`,
@@ -184,9 +185,8 @@ init([]) ->
 handle_cast({leaf_change, Superclasses}, Pending) ->
     noreply(Pending ++ (lists:uniq(Superclasses) -- Pending));
 handle_cast({recheck, Classes}, Pending) ->
-    Names = [beamtalk_repl_loader_support:normalize_class_source_key(N) || #{name := N} <- Classes],
     Left =
-        case lists:any(fun(Name) -> lists:member(Name, Pending) end, Names) of
+        case lists:any(fun(Class) -> waits(Class, Pending) end, Classes) of
             true -> sweep(Pending);
             false -> Pending
         end,
@@ -247,6 +247,16 @@ terminate(_Reason, _State) ->
 
 code_change(_OldVsn, State, _Extra) ->
     {ok, State}.
+
+%% Whether a sweep for the class of this `{recheck, _}` entry waits. Never raises
+%% (the moduledoc's "Crash isolation"): the re-check itself reports a bad entry.
+-spec waits(map(), [binary()]) -> boolean().
+waits(Class, Pending) ->
+    try beamtalk_repl_loader_support:normalize_class_source_key(maps:get(name, Class)) of
+        Name -> lists:member(Name, Pending)
+    catch
+        _:_ -> false
+    end.
 
 %% With superclasses waiting, the timeout of 0 makes `gen_server` send
 %% `timeout` as soon as the mailbox is empty.
