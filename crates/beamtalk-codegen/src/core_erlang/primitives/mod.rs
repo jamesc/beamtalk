@@ -29,7 +29,7 @@ mod list;
 mod protocol;
 mod reflection;
 mod string;
-mod value_types;
+pub(in crate::core_erlang) mod value_types;
 
 use super::operators::OrderingKind;
 use beamtalk_cerl_doc::Document;

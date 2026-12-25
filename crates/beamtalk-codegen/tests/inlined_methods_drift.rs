@@ -31,9 +31,9 @@ const ARGUMENTS: [(&str, &str); 6] = [
     ("[:e | n := n + 1]", "[n := n + 1]"),
 ];
 
-/// The receivers of each probe: a value of any class, and a block, which the
-/// loops canonicalise.
-const RECEIVERS: [&str; 2] = ["x", "[y]"];
+/// The receivers of each probe: a value of any class, a block, which the loops canonicalise, and
+/// the classes that are read in place when the receiver is known to be of them.
+const RECEIVERS: [&str; 4] = ["x", "[y]", "aList", "aTuple"];
 
 fn is_binary(selector: &str) -> bool {
     !selector.starts_with(char::is_alphabetic)
@@ -66,11 +66,11 @@ fn send(receiver: &str, selector: &str, others: &str, last: &str) -> String {
 /// compiler refuses it.
 fn compiled(send: &str) -> Option<String> {
     let source = format!(
-        "Object subclass: Probe\n  probe: x with: y =>\n    n := 0\n    r := {send}\n    #(r, n)\n"
+        "Object subclass: Probe\n  probe: x with: y list: aList :: List tuple: aTuple :: Tuple =>\n    n := 0\n    r := {send}\n    #(r, n)\n"
     );
     let code = generate_module(&parse_source(&source), CodegenOptions::new("probe")).ok()?;
     let start = code
-        .find("\n'probe:with:'/")
+        .find("\n'probe:with:list:tuple:'/")
         .expect("the method's function");
     let method = &code[start + 1..];
     Some(method[..method.find("\n\n'").unwrap_or(method.len())].to_string())

@@ -9,6 +9,11 @@
 //! its writer, so the next holder of the project build lock can tell a leftover
 //! from a file still being written.
 //!
+//! On Windows the compile worker's rename has a temporary file of its own: OTP
+//! moves the old output aside before it moves the new one in ([`otp_swap_writer`]).
+//! A build that finds an output gone, because its writer was killed between the
+//! two moves, compiles it again.
+//!
 //! A native build's staging directory carries no pid and needs none: only the
 //! holder of the lock uses it, and the `erlc` that writes there ends with that
 //! holder. Not covered is a workspace's
@@ -80,7 +85,10 @@ fn sweep_dir(dir: &Utf8Path) {
     };
     for entry in entries.flatten() {
         let name = entry.file_name();
-        let Some(writer) = beam_temp_writer(name).or_else(|| atomic_temp_writer(name)) else {
+        let Some(writer) = beam_temp_writer(name)
+            .or_else(|| atomic_temp_writer(name))
+            .or_else(|| otp_swap_writer(name))
+        else {
             continue;
         };
         if is_process_alive(writer) || !entry.file_type().is_ok_and(|t| t.is_file()) {
@@ -91,6 +99,24 @@ fn sweep_dir(dir: &Utf8Path) {
             Err(e) => debug!(error = %e, "could not remove '{}'", entry.path()),
         }
     }
+}
+
+/// The pid in `erl-<pid>-<n>.tmp`, both in hexadecimal: the name to which OTP's
+/// `file:rename/2` moves an existing destination on Windows, until the new file
+/// is in place. `None` for any other name. Pinned to
+/// `tests/conformance/otp_swap_name_conformance.json`.
+fn otp_swap_writer(name: &str) -> Option<u32> {
+    let is_hex = |text: &str| {
+        !text.is_empty() && text.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
+    };
+    let (pid, counter) = name
+        .strip_prefix("erl-")?
+        .strip_suffix(".tmp")?
+        .split_once('-')?;
+    if !is_hex(pid) || !is_hex(counter) {
+        return None;
+    }
+    u32::from_str_radix(pid, 16).ok()
 }
 
 fn is_real_dir(dir: &Utf8Path) -> bool {
@@ -154,6 +180,7 @@ mod tests {
             layout
                 .ebin_dir()
                 .join(format!(".beamtalk-cache.{pid}.3.tmp")),
+            layout.ebin_dir().join(format!("erl-{pid:x}-7.tmp")),
             layout
                 .profile_dir()
                 .join(format!(".beamtalk-stamp.{pid}.0.tmp")),
@@ -171,6 +198,9 @@ mod tests {
                 .join(format!("bt@fixture.beam.tmp-{pid}")),
             layout
                 .test_fixtures_ebin_dir()
+                .join(format!("erl-{pid:x}-1f.tmp")),
+            layout
+                .test_fixtures_ebin_dir()
                 .with_file_name(format!(".beamtalk-stamp.{pid}.7.tmp")),
             layout
                 .deps_dir()
@@ -181,6 +211,9 @@ mod tests {
             layout
                 .dep_ebin_dir("dep")
                 .join(format!("bt@dep@b.beam.tmp-{pid}")),
+            layout
+                .dep_ebin_dir("dep")
+                .join(format!("erl-{pid:x}-0.tmp")),
         ];
         for file in &files {
             write(file);
@@ -193,6 +226,26 @@ mod tests {
     }
 
     #[test]
+    fn otp_swap_writer_matches_the_shared_conformance_fixture() {
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../tests/conformance/otp_swap_name_conformance.json");
+        let fixture: serde_json::Value =
+            serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap();
+        let swap = fixture["swap"].as_array().unwrap();
+        let not_swap = fixture["not_swap"].as_array().unwrap();
+        assert!(!swap.is_empty() && !not_swap.is_empty());
+        for case in swap {
+            let name = case["name"].as_str().unwrap();
+            let pid = u32::try_from(case["pid"].as_u64().unwrap()).unwrap();
+            assert_eq!(otp_swap_writer(name), Some(pid), "{name}");
+        }
+        for name in not_swap {
+            let name = name.as_str().unwrap();
+            assert_eq!(otp_swap_writer(name), None, "{name}");
+        }
+    }
+
+    #[test]
     fn the_lock_holder_removes_what_a_dead_process_left() {
         let (_dir, root) = project();
         let files = leftovers(&root, kill(running_child()));
@@ -202,6 +255,7 @@ mod tests {
             "bt@app@a.beam.tmp-",
             "bt@app@a.beam.tmp-12x",
             "notes.tmp",
+            "erl-notes.tmp",
         ]
         .map(|name| ebin.join(name));
         for file in &others {

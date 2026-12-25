@@ -926,12 +926,19 @@ impl CoreErlangGenerator {
                 )
             }
             TypedSendTarget::Builtin(route) => {
-                let direct_doc = self.annotate_current_send_call(Self::dispatch3_call_doc(
+                let send_doc = self.annotate_current_send_call(Self::dispatch3_call_doc(
                     route.target_module.to_string(),
                     selector_atom,
                     args_list_doc,
                     receiver_var,
                 ));
+                let direct_doc = self.read_in_place_doc(
+                    route.target_module,
+                    selector_atom,
+                    receiver_var,
+                    arg_vars,
+                    send_doc,
+                );
                 // BT-4510: a `Binary` receiver that is a `String` at run time
                 // misses the bare-binary guard and tries the `String` route
                 // before the dynamic send.
