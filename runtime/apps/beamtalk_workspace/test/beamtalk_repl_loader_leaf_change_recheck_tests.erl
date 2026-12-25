@@ -145,13 +145,10 @@ superclasses_losing_leaf_status_accepts_binary_superclass_test_() ->
 
 %% Forces the (asynchronous, `beamtalk_workspace_shape_recheck_worker`-queued)
 %% leaf-change re-check to have run to completion before a test asserts on
-%% its outcome — mirrors `beamtalk_repl_loader_shape_recheck_tests.erl`'s own
-%% reliance on the worker's mailbox being strictly FIFO: a `sys:get_state/1`
-%% round trip only returns once every message enqueued ahead of it
-%% (including our `{leaf_change, _}` cast) has already been processed.
+%% its outcome. Not `beamtalk_test_wait:sync/1`: the worker answers that before
+%% the sweep, which it runs when its mailbox is empty or `sync/1` asks for it.
 wait_for_leaf_change_worker() ->
-    ok = beamtalk_test_wait:sync(beamtalk_workspace_shape_recheck_worker),
-    ok.
+    ok = beamtalk_workspace_shape_recheck_worker:sync(20000).
 
 %%====================================================================
 %% Fixtures

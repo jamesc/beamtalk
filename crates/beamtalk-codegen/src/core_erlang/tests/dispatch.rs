@@ -3399,7 +3399,69 @@ fn test_qualified_class_reference_uses_canonical_tag() {
         .generate_expression(&expr)
         .unwrap()
         .to_pretty_string();
-    assert_eq!(output, "{'$beamtalk_class', 'Parser'}");
+    assert!(
+        output.ends_with(" {'$beamtalk_class', 'Parser'}"),
+        "{output}"
+    );
+}
+
+/// What `source`, a unit of the package `app` that depends on `json`, compiles
+/// to. `Ctr` is `app`'s, `Parser` is `json`'s and the package of `Loose` is
+/// unknown.
+fn core_with_package_classes(source: &str) -> String {
+    use beamtalk_core::semantic_analysis::class_hierarchy::ClassInfo;
+    let class = |name: &str, package: Option<&str>| ClassInfo {
+        package: package.map(Into::into),
+        ..ClassInfo::test(name, Some("Object"))
+    };
+    let (module, _) =
+        beamtalk_core::source_analysis::parse(beamtalk_core::source_analysis::lex_with_eof(source));
+    let options = CodegenOptions::new("bt@app@use").with_class_hierarchy(vec![
+        class("Ctr", Some("app")),
+        class("Parser", Some("json")),
+        class("Loose", None),
+    ]);
+    generate_module(&module, options).expect("codegen")
+}
+
+/// BT-7121: a class name with a package is checked at run time in every place
+/// it can stand, unless the compiler knows the class to be the package's.
+#[test]
+fn test_qualified_class_name_is_checked_unless_known() {
+    for (body, selector) in [
+        ("json@Loose k", "k"),
+        ("json@Loose", "undefined"),
+        ("json@Loose new", "new"),
+        ("json@Loose spawn", "spawn"),
+        ("json@Loose class", "class"),
+        ("json@Loose >> #k", ">>"),
+        ("3 isKindOf: json@Loose", "undefined"),
+        ("[1] on: json@Loose do: [:e | e]", "undefined"),
+        ("json@Loose k; j", "undefined"),
+    ] {
+        let code = core_with_package_classes(&format!("Object subclass: Use\n  run => {body}\n"));
+        assert_has(body, &code, &["'require_class_of_package'("]);
+        assert_has(body, &code, &[&format!(", 'Loose', '{selector}')")]);
+    }
+    for body in [
+        "json@Parser k",
+        "json@Parser",
+        "stdlib@Integer",
+        "Loose k",
+        "Ctr k",
+    ] {
+        let code = core_with_package_classes(&format!("Object subclass: Use\n  run => {body}\n"));
+        assert_lacks(body, &code, &["require_class_of_package"]);
+    }
+}
+
+/// BT-7121: another package's class is not taken for the stdlib's `Logger`,
+/// whose sends compile to a log call.
+#[test]
+fn test_qualified_logger_is_checked() {
+    let code =
+        core_with_package_classes("Object subclass: Use\n  run => json@Logger info: \"x\"\n");
+    assert_has("json@Logger", &code, &[", 'Logger', 'info:')"]);
 }
 
 /// BT-4074: an `on: json@ParseError do:` filter takes the name-only fast

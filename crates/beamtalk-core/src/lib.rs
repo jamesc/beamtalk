@@ -164,4 +164,11 @@ pub struct CompilerOptions {
     /// (single files, manifest-less directories, an unreadable manifest)
     /// skips the check, since no package set exists to check against.
     pub known_packages: Option<std::collections::HashSet<String>>,
+
+    /// The classes a workspace has loaded, each with its superclass, for a
+    /// compile whose result is loaded into that workspace. A superclass that
+    /// is neither here nor in the class hierarchy is reported as not loaded
+    /// (BT-7127), also when a file of the project declares it. `None` for
+    /// every other compile.
+    pub loaded_superclasses: Option<std::collections::HashMap<String, String>>,
 }

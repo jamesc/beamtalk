@@ -355,15 +355,15 @@ not_forwarded(_, _) -> ignore.
 Install the `beamtalk_transcript_log` handler and the default-handler filter
 that keeps transcript events off the default handler (ADR 0129 §5).
 
-The handler is a `logger_std_h` on `standard_io` with template
-`[msg, "\\n"]` that accepts only the transcript domain, so the output is plain
+The handler is `beamtalk_transcript_handler`, which writes to stdout in the
+process that prints, so no line is dropped (BT-7140). Its template is
+`[msg, "\\n"]` and it accepts only the transcript domain, so the output is plain
 text, one line per event, with no report header. The default handler stops
 that domain so nothing prints twice. Idempotent.
 """.
 -spec install_transcript_handler() -> ok.
 install_transcript_handler() ->
     HandlerConfig = #{
-        config => #{type => standard_io},
         filter_default => stop,
         filters => [
             {?TRANSCRIPT_DEFAULT_FILTER, {
@@ -372,7 +372,7 @@ install_transcript_handler() ->
         ],
         formatter => {logger_formatter, #{template => [msg, "\n"]}}
     },
-    case logger:add_handler(?TRANSCRIPT_HANDLER, logger_std_h, HandlerConfig) of
+    case logger:add_handler(?TRANSCRIPT_HANDLER, beamtalk_transcript_handler, HandlerConfig) of
         ok ->
             ok;
         {error, {already_exist, _}} ->
@@ -394,7 +394,9 @@ install_transcript_handler() ->
 
 -doc """
 Synchronously flush the transcript handler so no output is lost when the node
-halts (ADR 0129 §5). Best-effort: a missing or busy handler is ignored.
+halts (ADR 0129 §5). `beamtalk_transcript_handler` has nothing to flush: this is
+for a release whose `sys.config` defines the handler itself, as a `logger_std_h`.
+Best-effort: a missing or busy handler is ignored.
 """.
 -spec flush_transcript() -> ok.
 flush_transcript() ->

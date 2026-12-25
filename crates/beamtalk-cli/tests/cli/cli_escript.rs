@@ -124,6 +124,19 @@ fn escript_logs_warnings_and_errors_to_stderr_bt_6934() {
     cli_common::assert_log_main_traced(&run_escript(project.path(), &[]));
 }
 
+/// BT-7140: as under `beamtalk run`.
+#[test]
+fn escript_prints_every_transcript_line_bt_7140() {
+    let project = cli_common::fixture_project();
+    cli_common::add_many_lines_class(project.path());
+    cli_common::beamtalk()
+        .current_dir(project.path())
+        .args(["build", "--escript", "--entry", "ManyLines go", "-o", "out"])
+        .assert()
+        .success();
+    cli_common::assert_many_lines(&run_escript(project.path(), &[]));
+}
+
 /// A path dependency, the one it depends on in turn, and the `native/*.erl`
 /// of the project and of a dependency. `Greeting` inherits from a class of
 /// the transitive package, so registration must order classes across packages.
