@@ -805,15 +805,30 @@ starts_named_category(Categories, Selector, Side) ->
 ) -> {value, map()} | {error, #beamtalk_error{}}.
 do_insert_section(Path, Source, ClassBin, ClassName, NewName, BeforeSelector, Side) ->
     case beamtalk_compiler:resolve_method_span(Source, ClassName, BeforeSelector, Side) of
-        {ok, #{start := Start}, PrevSource} ->
-            Indent = leading_indent(PrevSource),
+        {ok, #{start := Start}, _PrevSource} ->
+            LineStart = definition_line_start(binary:part(Source, 0, Start)),
+            <<Before:LineStart/binary, After/binary>> = Source,
+            Indent = leading_indent(After),
             DividerLine = <<Indent/binary, "// === ", NewName/binary, " ===\n">>,
-            Before = binary:part(Source, 0, Start),
-            After = binary:part(Source, Start, byte_size(Source) - Start),
             NewSource = <<Before/binary, DividerLine/binary, After/binary>>,
             finish_section_write(Path, ClassBin, Source, NewSource);
         {error, Reason, Message} ->
             {error, section_locate_error(ClassBin, Reason, Message)}
+    end.
+
+%% Where the definition that starts behind `Before` can have a divider above it: there, when
+%% it has lines of its own. When it shares its line, above that line and the `///` comment of
+%% the first method on it (BT-7141).
+-spec definition_line_start(binary()) -> non_neg_integer().
+definition_line_start(Before) ->
+    case lists:reverse(binary:split(Before, <<"\n">>, [global])) of
+        [<<>> | _] ->
+            byte_size(Before);
+        [Line | Above] ->
+            Docs = lists:takewhile(
+                fun(L) -> string:prefix(string:trim(L, leading), <<"///">>) =/= nomatch end, Above
+            ),
+            byte_size(Before) - byte_size(Line) - lists:sum([byte_size(L) + 1 || L <- Docs])
     end.
 
 -spec section_collision_error(binary(), binary()) -> #beamtalk_error{}.
@@ -831,10 +846,9 @@ section_collision_error(ClassBin, BeforeSelector) ->
         <<"Pick a method further down, or rename the existing section instead.">>
     ).
 
-%% The leading run of spaces/tabs at the start of `Bin` (a method definition's
-%% own first line, from `resolve_method_span`'s `prev_source`) — the
-%% indentation the new divider line is written at, so it lines up with the
-%% method it precedes.
+%% The leading run of spaces/tabs at the start of `Bin` (the text from a method
+%% definition's own first line on) — the indentation the new divider line is
+%% written at, so it lines up with the method it precedes.
 -spec leading_indent(binary()) -> binary().
 leading_indent(Bin) ->
     leading_indent(Bin, 0).
