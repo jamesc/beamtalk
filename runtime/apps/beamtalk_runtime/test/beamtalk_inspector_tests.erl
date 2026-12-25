@@ -38,6 +38,7 @@ Coverage:
 init({foreign, State}) ->
     {ok, State};
 init(State) ->
+    %% White-box: fakes the `'$beamtalk_actor'` process-dictionary marker of an actor.
     erlang:put('$beamtalk_actor', 'TestActor'),
     {ok, State}.
 handle_call(_Req, _From, State) -> {reply, ok, State}.

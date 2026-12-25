@@ -134,7 +134,8 @@ sealed typed Class subclass: Metaclass
   ///
   /// ## Examples
   /// ```beamtalk
-  /// Counter class class localClassMethods   // => #(#supervisionSpec)
+  /// Reference class class localClassMethods // => #(#new)
+  /// Counter class class localClassMethods   // => #()
   /// ```
   localClassMethods -> List(Symbol) => @primitive "metaclassLocalClassMethods"
 

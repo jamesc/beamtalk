@@ -79,6 +79,7 @@ list_metadata_shape_test() ->
 list_missing_start_time_is_null_test() ->
     Parent = self(),
     Pid = spawn(fun() ->
+        %% White-box: fakes the `'$beamtalk_actor'` process-dictionary marker of an actor.
         erlang:put('$beamtalk_actor', 'NoClock'),
         Parent ! {ready, self()},
         receive

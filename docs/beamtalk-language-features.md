@@ -339,6 +339,8 @@ Server subclass: Connection
 
 **Initialization chaining** — `initialize` methods defined on ancestors run automatically, parent-first, before the child's own `initialize`. State threads through each call so the child sees the parent's mutations. Do **not** write `super initialize` yourself — the compiler warns on redundant `super initialize` sends inside an Actor's `initialize`. After the full chain runs, any typed `state:` field without a default (on the child or any ancestor, including cross-file parents) must have been assigned, or the actor crashes with `UninitializedStateError` naming the owning class. See [ADR 0078](ADR/0078-actor-initialize-inheritance.md).
 
+**When a superclass changes in a running system** (a reload, `>>`, a new superclass), its subclasses follow without being recompiled: each actor start reads which `initialize` methods run and which fields must be assigned, and whether the actor traps exits because a class above it has a `terminate:` or an `onLinkedExit:reason:`. An actor that is already running has done its `initialize`, and keeps trapping exits or not as when it started: a `terminate:` that a superclass gains later runs at `stop`, but at a supervisor's shutdown only for actors started after the change.
+
 ### Secret State and Selectors (BT-4567)
 
 An actor holding secrets (tokens, PKCE verifiers, passwords) can keep them out of OTP status output and crash reports by declaring them with two class-side methods:
@@ -4988,7 +4990,7 @@ By default a `Server` that traps exits (see `Actor>>terminate:`) treats a linked
 - Overriding the hook makes the server trap exits; no `terminate:` override is needed.
 - **Error handling** is the same as `handleInfo:` (ADR 0134): a raise crashes the server. `continueWith:` and `stopWith:` work from the hook.
 - **`source` is a `Pid | Port`**: a trapping server also receives `EXIT` from linked ports (`open_port`, `gen_tcp`/`ssl` sockets), so annotate the parameter `Pid | Port`.
-- **Hot reload**: the server only traps exits from `init/1`, so adding or removing the override by hot reload applies to instances started after the change (same as `terminate:`).
+- **Hot reload**: whether a server traps exits is decided when it starts, so adding the override, in the class or in one above it, applies to servers started after the change (same as `terminate:`). A server that traps exits already, for a `terminate:`, uses the new hook at once. Once the override is removed, exits are handled as in a server without one.
 - **Server-only.** Plain ``Actor`s` keep the default behaviour and never receive the hook.
 
   <!-- btskip: sketch with `...` placeholders instead of method bodies -->
@@ -5448,6 +5450,8 @@ Actor subclass: RequestHandler
 Actor subclass: BackgroundJob
   class supervisionPolicy => #temporary   // never restart (default)
 ```
+
+A subclass inherits the policy: a subclass of `DatabasePool` is restarted too, unless it declares its own. An overridden `class supervisionSpec` is inherited in the same way.
 
 ### SupervisionSpec — Per-Child Overrides
 
