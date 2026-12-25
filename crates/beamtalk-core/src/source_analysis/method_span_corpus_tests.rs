@@ -90,6 +90,22 @@ fn corpus_round_trip_is_byte_identical() {
                 }
             };
 
+            // No file of the corpus has two methods on one line, so each takes whole
+            // lines, whatever ends it (a `.`, the `!` of a cast, a comment).
+            let ends_line = span.end() as usize == source.len()
+                || source[..span.end() as usize].ends_with('\n');
+            if !ends_line || !(span.start() == 0 || source[..span.start() as usize].ends_with('\n'))
+            {
+                failures.push(format!(
+                    "{}: {}.{} ({}): not whole lines: {own:?}",
+                    path.display(),
+                    target.class,
+                    target.selector,
+                    target.side.as_str(),
+                    own = &source[span.as_range()],
+                ));
+            }
+
             // The core no-op identity: splicing the span's own bytes back is a
             // byte-for-byte no-op.
             let own_bytes = &source[span.as_range()];
