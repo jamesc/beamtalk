@@ -123,16 +123,23 @@ Decision 6b's draft, with a guard for each class: the module of a class, the sup
 | The most used class of each engine has changed | 762 (-25 %) | 973 (-32 %) |
 | All 61 classes of the program have changed | 970 (-5 %) | 1525 (+7 %) |
 
-`just bench-dispatch time`, rows that use a fact, against reads in place. Measured with one guard for the node, whose call is the same. The machine alternated between two speeds during these runs, so this is the lowest of 20 medians, one for each layout and run. ns per operation.
+Asking for the look-up arm before the direct one makes a site no faster once its class has changed (976 against 975 and 1524 against 1518), and 2 % slower before that.
+
+`just bench-dispatch time`, against reads in place: the rows that differ by more than 5 % and 1 ns. No row got slower by that much. The lowest of 8 values, 4 layouts in 2 runs. ns per operation.
 
 | Row | Operation | Before | After |
 |---|---|--:|--:|
 | p1 | typed sealed Value getter `p x` | 12.2 | 8.3 |
-| c2 | class method on a sealed class | 19.2 | 7.2 |
-| m2 | `match:` with five class arms, the second | 24.7 | 12.0 |
-| s1 | sealed Value: `self x + self x` | 22.9 | 20.1 |
-| s5 | open Value: a method that does `super helper` | 84.1 | 82.6 |
-| x2 | a class method that does `super double:` | 102.7 | 94.7 |
+| p2 | typed open Value getter `p x` | 12.2 | 8.3 |
+| c1 | `class sealed` method on a sealed class | 15.6 | 7.5 |
+| c2 | class method on a sealed class | 19.4 | 7.4 |
+| c3 | class method on an open class | 15.7 | 7.3 |
+| m2 | `match:` with five class arms, the second | 25.0 | 12.2 |
+| m3 | `match:` with five class arms, the fifth | 24.7 | 11.8 |
+| s1 | sealed Value: `self x + self x` | 22.4 | 20.1 |
+| s2 | sealed Value: `self helper` | 15.2 | 12.3 |
+| s3 | open Value: `self helper` | 14.7 | 12.4 |
+| x2 | a class method that does `super double:` | 103.6 | 94.3 |
 
 What loading and changing classes costs, against reads in place, on fresh nodes in turn. In the packages each class relies on up to four others.
 
