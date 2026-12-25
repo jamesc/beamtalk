@@ -549,7 +549,6 @@ impl CoreErlangGenerator {
             // navigation queries did not see them. Bake the same `methodXref` list here so native classes
             // are indexed like the rest.
             let method_xref_doc =
-                // Native actors don't synthesize supervision specs.
                 self.build_method_xref_list(class, &instance_methods, &class_method_refs);
 
             // Method source

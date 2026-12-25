@@ -933,10 +933,8 @@ exception in `architecture-principles.md` rests on that. A model module exports 
 #### What a model is, and where each property runs
 
 A model is three things: an abstract **state** small enough to read (for the class registry, a map
-from class name to its selectors, plus the set of classes that are `down` and the tables their
-constructors made), generated
-**commands** that call the runtime's public functions by name (a pid changes when a class
-restarts), and a **postcondition** per command that says what the call may answer in the model's
+from class name to its selectors, plus the tables their constructors made), generated
+**commands** that call the runtime's public functions by name, and a **postcondition** per command that says what the call may answer in the model's
 state. `next_state/3` moves the model along; the runtime moves itself; the property fails when an
 answer is not one the model allows.
 
