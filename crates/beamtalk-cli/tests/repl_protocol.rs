@@ -3131,8 +3131,10 @@ fn e2e_sync_reaches_the_users_of_a_changed_protocol() {
         let real = file.clone();
         for (word, file) in [("real", real), ("load", file)] {
             write("src/greets.bt", &protocol("E2eHello", word));
+            // `\` starts an escape in a Beamtalk string.
+            let path = file.to_string_lossy().replace('\\', "/");
             client
-                .eval(&format!("Workspace load: \"{}\"", file.display()))
+                .eval(&format!("Workspace load: \"{path}\""))
                 .expect("load the protocol's file");
             assert_eq!(greetings(&mut client), all(word));
         }
@@ -3412,7 +3414,10 @@ fn e2e_sync_reports_replaced_edits_of_a_dependency() {
 fn e2e_sync_loads_changed_native_package() {
     let tmp_dir = tempfile::tempdir().expect("Failed to create temp directory");
     let app = tmp_dir.path().join("app");
-    let repo = |package: &str| tmp_dir.path().join(package);
+    // rebar3 writes the `~` of a short name (`RUNNER~1`) as `\~` on Windows too, where
+    // git then finds no repository.
+    let root = beamtalk_core::paths::canonicalize(tmp_dir.path()).expect("the long name");
+    let repo = |package: &str| root.join(package);
     let release = |package: &str, version: u32| {
         let repo = repo(package);
         fs::write(

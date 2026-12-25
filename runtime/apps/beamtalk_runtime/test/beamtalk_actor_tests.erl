@@ -1532,6 +1532,33 @@ safe_spawn_monitored_failed_start_cleans_up_test_() ->
         ]
     ].
 
+%% A failed `initialize` is reported as what it is, also when the process then takes
+%% longer than the initialize timeout to exit. The start still answers only when the
+%% process is gone.
+slow_exit_after_failed_initialize_keeps_the_reason_test_() ->
+    Args = #{mode => crash_slow_exit, delay => ?SLOW_INIT_MS},
+    Starts = [
+        {"safe_spawn", fun() -> beamtalk_actor:safe_spawn(test_init_ack_actor, Args) end},
+        {"safe_spawn_monitored", fun() ->
+            beamtalk_actor:safe_spawn_monitored(test_init_ack_actor, Args)
+        end},
+        {"safe_spawn_named", fun() ->
+            beamtalk_actor_start:safe_spawn_named(
+                local, linked, bt_slow_exit, test_init_ack_actor, Args
+            )
+        end}
+    ],
+    [
+        {Label, fun() ->
+            with_short_initialize_timeout(fun() ->
+                ?assertEqual({error, {error, function_clause}}, Start()),
+                ?assertEqual(undefined, whereis(bt_slow_exit)),
+                ?assertEqual(no_stray_ack, stray_ack())
+            end)
+        end}
+     || {Label, Start} <- Starts
+    ].
+
 %% BT-6081: the initialize timeout is 5 s in production. A test of its timeout
 %% path shortens it and uses an `initialize` that outlasts the short one.
 with_short_initialize_timeout(Fun) ->
@@ -1619,9 +1646,17 @@ take_init_ack_test() ->
         end
     ),
     ?assertEqual({self(), Ref}, get('$bt_init_ack')),
-    %% A failed initialize step erases the target without acking.
+    %% A failed initialize step erases the target and tells the starter why, once.
     Stop = {stop, boom, #{}},
     ?assertEqual(Stop, beamtalk_actor:ack_initialized(initialize, Stop)),
+    ?assertEqual(Stop, beamtalk_actor:ack_initialized(initialize, Stop)),
+    ?assertEqual(
+        {failed, boom},
+        receive
+            {Ref, Failed} -> Failed
+        after 0 -> missing
+        end
+    ),
     ?assertEqual(undefined, get('$bt_init_ack')),
     ?assertEqual(no_stray_ack, stray_ack()),
     %% A successful one acks once; later steps are no-ops.
@@ -1648,12 +1683,14 @@ take_init_ack_test() ->
     ?assertEqual(#{value => 1}, beamtalk_actor:take_init_ack(#{value => 1}, initialized)),
     ?assertEqual(no_stray_ack, stray_ack()).
 
-%% Any `{Ref, initializing | initialized}` ack left in the test process's
+%% Any `{Ref, initializing | initialized | {failed, _}}` ack left in the test process's
 %% mailbox.
 stray_ack() ->
     receive
         {Ref, Phase} = Msg when
-            is_reference(Ref), (Phase =:= initializing orelse Phase =:= initialized)
+            is_reference(Ref),
+            (Phase =:= initializing orelse Phase =:= initialized orelse
+                (is_tuple(Phase) andalso element(1, Phase) =:= failed))
         ->
             {stray_ack, Msg}
     after 0 -> no_stray_ack

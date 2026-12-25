@@ -83,6 +83,11 @@ BT-7128 tracks both.
 
 A class is compiled as a value or as an actor, and its superclass decides which. If the superclass isn't loaded, the class is compiled as an actor, with a warning. It stays one when the superclass arrives, so `new` still raises "Use spawn instead". Load the superclass, then load the class again. A project load and `:sync` put superclasses first, so you see this when you load files one by one in the wrong order, or when the superclass's file doesn't compile.
 
+### Many Stored Blocks in One Prompt Session
+
+At the prompt, a block stored in a variable that reads a session variable (`f := [x]`) keeps all of the session's variables, earlier stored blocks included. Each such block can double the memory the session needs, and about two dozen of them can use up all memory and end the workspace.
+Store fewer blocks, set those you no longer need to `nil`, or put the code in a class. BT-7153 tracks this.
+
 ## Concurrency
 
 ### Supervision Trees Are Declared by Subclassing

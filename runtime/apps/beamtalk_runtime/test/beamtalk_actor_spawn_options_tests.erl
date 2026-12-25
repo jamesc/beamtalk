@@ -22,7 +22,7 @@ The tests use a real compiled actor (`bt@box_actor`).
 -define(WORDS, 6000).
 
 setup() ->
-    {ok, _} = beamtalk_test_boot:start_app(beamtalk_runtime),
+    ?CLASS_MOD = beamtalk_test_class:fixture(?CLASS_MOD),
     application:unset_env(beamtalk_runtime, actor_min_heap_size),
     ok = beamtalk_actor:refresh_spawn_options(),
     ok.
