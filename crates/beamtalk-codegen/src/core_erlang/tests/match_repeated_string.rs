@@ -73,3 +73,16 @@ fn only_a_match_with_a_repeated_string_changes() {
         assert_eq!(fixed == before, *repeated == 0, "{arms}\n{fixed}");
     }
 }
+
+/// A large string is written as a call, which a guard doesn't allow, so the
+/// comparison reads it from a variable bound ahead of the `match:`.
+#[test]
+fn a_large_repeated_string_is_bound_ahead_of_the_match() {
+    let text = "a".repeat(beamtalk_cerl_doc::leaf::LARGE_TEXT_BYTES);
+    let code = method(&format!(
+        r#""{text}" when: [n > 3] -> 1; "{text}" -> 2; _ -> 3"#
+    ));
+    assert_eq!(guarded_strings(&code), 1, "{code}");
+    assert!(code.contains("let _GuardText"), "{code}");
+    assert_compiles_through_erlc("test", &code);
+}

@@ -90,10 +90,10 @@ TestCase subclass: MatchRepeatedStringTest
       _ -> 3
     ]
     self assert: first equals: 7
-    text := "a long text, a long text, a long text, a long text, a long text, a long text, a long text, a long text"
+    text := "a longer text, a longer text, a longer text, a longer text"
     second := text match: [
-      "a long text, a long text, a long text, a long text, a long text, a long text, a long text, a long text" when: [limit > 3] -> 7;
-      "a long text, a long text, a long text, a long text, a long text, a long text, a long text, a long text" -> 2;
+      "a longer text, a longer text, a longer text, a longer text" when: [limit > 3] -> 7;
+      "a longer text, a longer text, a longer text, a longer text" -> 2;
       _ -> 3
     ]
     self assert: second equals: 7
