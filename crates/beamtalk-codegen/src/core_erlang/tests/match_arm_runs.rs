@@ -346,8 +346,9 @@ fn one_case_answers_what_one_case_per_arm_answers() {
     }
 }
 
-/// Patterns `erlc` takes for disjoint once their guards are known to hold,
-/// because every segment has a fixed size, and one that is not.
+/// Patterns that hold bytes of a fixed size, which `erlc` takes for disjoint once
+/// their guards are known to hold, beside some that match the same values and are
+/// not of that kind.
 const FIXED: &[&str] = &[
     "<<$a>>",
     "<<97>>",
@@ -363,9 +364,18 @@ const FIXED: &[&str] = &[
     "<<$a, _:k>>",
     "<<c/utf8, _>>",
     "<<_:1/binary, $b>>",
-    "\"ab\"",
-    "{\"ab\", _}",
+    "<<$a, n:8, _:n>>",
+    "<<c, _:(c - 97)/binary, $b>>",
+    "<<\"a\", $b>>",
     "<<$a, _/binary>>",
+    "\"ab\"",
+    "\"a\"",
+    "{\"ab\", _}",
+    "{\"ab\", \"a\"}",
+    "{_, \"a\"}",
+    "#(\"ab\" | _)",
+    "#(_, \"a\")",
+    "#{#k => \"ab\"}",
 ];
 
 /// The first of two arms that match the same bytes wins, whatever their guards
@@ -395,6 +405,10 @@ fn the_first_of_two_fixed_size_arms_wins() {
         "{beamtalk_string,<<\"a\">>}",
         "{beamtalk_string,<<\"ab\">>}",
         "{{beamtalk_string,<<\"ab\">>},1}",
+        "{{beamtalk_string,<<\"ab\">>},{beamtalk_string,<<\"a\">>}}",
+        "[{beamtalk_string,<<\"ab\">>},{beamtalk_string,<<\"a\">>}]",
+        "#{k => {beamtalk_string,<<\"ab\">>}}",
+        "<<\"a\",3,5:3>>",
     ];
     if let Some(distinct) = answers(&matches, &values) {
         assert_eq!(distinct.len(), 3, "{distinct:?}");

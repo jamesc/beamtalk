@@ -35,12 +35,11 @@ use beamtalk_cerl_doc::form::{self, Layout};
 use beamtalk_cerl_doc::leaf;
 use beamtalk_core::ast::{
     BinaryEndianness, BinarySegment, BinarySegmentType, BinarySignedness, Block, Expression,
-    ExpressionStatement, Identifier, Literal, MatchArm, MessageSelector, Pattern,
-    WellKnownSelector, guard_expression_vars, guard_operator_bif,
+    ExpressionStatement, Literal, MatchArm, MessageSelector, Pattern, WellKnownSelector,
+    guard_expression_vars, guard_operator_bif,
 };
 use beamtalk_core::ast_walker::walk_pattern;
 use beamtalk_core::source_analysis::Span;
-use ecow::EcoString;
 use std::collections::{HashMap, HashSet};
 
 /// ADR 0122 Decision 4: the storage families a `match:` arm can carry
@@ -238,6 +237,8 @@ impl CoreErlangGenerator {
         // out and matched (unwrapped) after the outer pattern
         // (`generate_nested_binary_arm`).
         let has_binary_arm = arms.iter().any(|arm| pattern_has_binary(&arm.pattern));
+        // The chain keeps arms that `erlc` might swap in separate `case`s.
+        let has_tying_arms = (1..arms.len()).any(|i| may_tie_with_earlier(&arms[..i], &arms[i]));
 
         // Decide once, for the whole `match:`, whether any arm needs
         // actor state threading (e.g. an arm body that is a state-mutating
@@ -268,23 +269,24 @@ impl CoreErlangGenerator {
         let outer_reads = std::mem::replace(&mut self.guard_session_reads, session_reads);
         let lowered_arms = self.with_hoisted_guard_literals(|this| {
             Ok(
-                if has_array_arm || has_type_arm || has_segmented_binary_arm || has_binary_arm {
+                if has_array_arm
+                    || has_type_arm
+                    || has_segmented_binary_arm
+                    || has_binary_arm
+                    || has_tying_arms
+                {
                     this.generate_match_chain(&match_var, arms, threading)?
                 } else {
                     // All arms use native Core Erlang patterns (literals, variables, tuples, maps).
                     let mut parts: Vec<Document<'static>> = Vec::new();
                     parts.push(docvec!["case ", leaf::var(match_var.clone()), " of "]);
-                    let mut earlier_strings = HashSet::new();
                     for (i, arm) in arms.iter().enumerate() {
                         if i > 0 {
                             parts.push(Document::Str(" "));
                         }
                         let mut nested = Vec::new();
-                        let pattern_doc = this.generate_clause_pattern(
-                            &arm.pattern,
-                            &mut earlier_strings,
-                            &mut nested,
-                        )?;
+                        let pattern_doc =
+                            this.generate_pattern_guarded(&arm.pattern, &mut nested)?;
                         parts.push(Document::Str("<"));
                         parts.push(pattern_doc);
                         parts.push(Document::Str(">"));
@@ -883,8 +885,8 @@ impl CoreErlangGenerator {
     /// the rest (the first byte of a scanner's arms), instead of trying one
     /// arm after the other.
     ///
-    /// `erlc` itself may swap two binary clauses that match the same bytes, so
-    /// such arms do not share a `case` ([`binary_clauses_may_tie`]).
+    /// `erlc` itself may swap two clauses that match the same bytes, so such arms
+    /// do not share a `case` ([`may_tie_with_earlier`]).
     ///
     /// When the match is the method's answer, binary arms that bind the rest of
     /// the bytes match the value first and unwrap a `String` only after that
@@ -902,9 +904,7 @@ impl CoreErlangGenerator {
             .take_while(|(i, arm)| {
                 scrutinee.is_some()
                     && native_scrutinee(&arm.pattern) == scrutinee
-                    && !arms[..*i]
-                        .iter()
-                        .any(|earlier| binary_clauses_may_tie(&earlier.pattern, &arm.pattern))
+                    && !may_tie_with_earlier(&arms[..*i], arm)
             })
             .count()
             .max(1);
@@ -921,13 +921,11 @@ impl CoreErlangGenerator {
         let fallthrough_var = self.fresh_temp_var("NoMatch");
         let mut scrutinee_doc = None;
         let mut clauses = Vec::with_capacity(run.len() + 2);
-        let mut earlier_strings = HashSet::new();
         // In source order: a body's codegen must not see state advanced by
         // later arms.
         for arm in run {
             let mut nested = Vec::new();
-            let pattern_doc =
-                self.generate_clause_pattern(&arm.pattern, &mut earlier_strings, &mut nested)?;
+            let pattern_doc = self.generate_pattern_guarded(&arm.pattern, &mut nested)?;
             // BT-4173: binary arms match against unwrapped bytes (a `String`
             // subject matches like the `Binary` it encodes); every other arm
             // keeps the raw scrutinee.
@@ -986,96 +984,6 @@ impl CoreErlangGenerator {
             Some(retry) => retry.bind_around(match_var, case),
             None => case,
         })
-    }
-
-    /// The pattern of a clause that shares its `case` with the arms whose strings
-    /// are in `earlier_strings`, to which it adds its own
-    /// ([`Self::guard_repeated_strings`]).
-    fn generate_clause_pattern(
-        &mut self,
-        pattern: &Pattern,
-        earlier_strings: &mut HashSet<EcoString>,
-        guards: &mut Vec<Document<'static>>,
-    ) -> Result<Document<'static>> {
-        let mut pattern = pattern.clone();
-        let mut strings = Vec::new();
-        self.guard_repeated_strings(&mut pattern, earlier_strings, &mut strings, guards);
-        earlier_strings.extend(strings);
-        self.generate_pattern_guarded(&pattern, guards)
-    }
-
-    /// Swaps every string literal of `pattern` that an earlier arm of the same
-    /// `case` already names (`earlier`) for a fresh variable, and pushes the
-    /// comparison with the literal onto `guards`. The other strings stay in the
-    /// pattern and are added to `first`.
-    ///
-    /// erlc loses the order of such arms (BT-7135): `reorder_bin_ints` in OTP's
-    /// `beam_core_to_ssa` sorts neighbouring clauses that match bytes once their
-    /// guards have folded to `true`, taking them for disjoint. Two clauses for the
-    /// same string tie, so the later arm could win over an earlier one whose guard
-    /// is always true. A clause with a guard left in it is never reordered.
-    ///
-    /// Two strings overlap only if they are equal, and `<<...>>` arms that may tie
-    /// do not share a `case` ([`binary_clauses_may_tie`]), so no other arms can
-    /// tie.
-    fn guard_repeated_strings(
-        &mut self,
-        pattern: &mut Pattern,
-        earlier: &HashSet<EcoString>,
-        first: &mut Vec<EcoString>,
-        guards: &mut Vec<Document<'static>>,
-    ) {
-        match pattern {
-            Pattern::Literal(literal @ Literal::String(_), span) => {
-                let Literal::String(text) = &*literal else {
-                    return;
-                };
-                if !earlier.contains(text) || fault!(RepeatedStringInPattern) {
-                    first.push(text.clone());
-                    return;
-                }
-                let var = self.fresh_temp_var("SameText");
-                let literal_doc = self.guard_literal_doc(literal);
-                guards.push(form::call(
-                    "erlang",
-                    "=:=",
-                    [leaf::var(var.clone()), literal_doc],
-                ));
-                *pattern = Pattern::Variable(Identifier::new(var.as_str(), *span));
-            }
-            Pattern::Tuple { elements, .. } => {
-                for element in elements {
-                    self.guard_repeated_strings(element, earlier, first, guards);
-                }
-            }
-            Pattern::List { elements, tail, .. } => {
-                for element in elements {
-                    self.guard_repeated_strings(element, earlier, first, guards);
-                }
-                if let Some(tail) = tail {
-                    self.guard_repeated_strings(tail, earlier, first, guards);
-                }
-            }
-            Pattern::Map { pairs, .. } => {
-                for pair in pairs {
-                    self.guard_repeated_strings(&mut pair.value, earlier, first, guards);
-                }
-            }
-            Pattern::Constructor { keywords, .. } => {
-                for (_, binding) in keywords {
-                    self.guard_repeated_strings(binding, earlier, first, guards);
-                }
-            }
-            // An arm with a type or array pattern is a `case` of its own, and a
-            // binary pattern shares one only with other binary patterns.
-            Pattern::Array { .. }
-            | Pattern::Binary { .. }
-            | Pattern::Type { .. }
-            | Pattern::Wildcard(_)
-            | Pattern::Literal(..)
-            | Pattern::Nil(_)
-            | Pattern::Variable(_) => {}
-        }
     }
 
     /// The `when` guard of a native arm over `match_var`: the arm's own
@@ -1782,46 +1690,116 @@ fn binds_rest_of_binary(pattern: &Pattern) -> bool {
     matches!(rest_of_binary(pattern), Some(Pattern::Variable(_)))
 }
 
-/// Whether `erlc` may try the clauses of two binary patterns in the wrong order
-/// when they share a `case`, so that the later arm wins (BT-7110).
+/// Whether `erlc` may try `arm` before one of the arms `earlier`, all of which
+/// come before it in the source, if they are clauses of one `case`. An arm for
+/// which this holds gets a `case` of its own, in the last clause of the one
+/// before, whose order `erlc` keeps.
 ///
 /// `reorder_bin_ints` in OTP's `beam_core_to_ssa` sorts neighbouring clauses that
-/// match the same integer first (`<<$a, c>>` and `<<$a, $b>>`), if all segments
-/// have a fixed size, taking them for disjoint. A pattern that ends in all the
-/// remaining bytes is never sorted. For the others this answers `true` unless
-/// the patterns are known to be disjoint: two different literals at the same
-/// place. (`match:` strings have the same problem, solved by
-/// [`CoreErlangGenerator::guard_repeated_strings`].)
-fn binary_clauses_may_tie(earlier: &Pattern, later: &Pattern) -> bool {
-    let (Pattern::Binary { segments: a, .. }, Pattern::Binary { segments: b, .. }) =
-        (earlier, later)
-    else {
-        return false;
-    };
-    if rest_of_binary(earlier).is_some() || rest_of_binary(later).is_some() {
-        return false;
-    }
-    for (a, b) in a.iter().zip(b) {
-        let (Some(a), Some(b)) = (FixedSegment::of(a), FixedSegment::of(b)) else {
-            return true;
-        };
-        if a.layout != b.layout {
-            return true;
-        }
-        if let (Some(a), Some(b)) = (a.value, b.value)
-            && a != b
-        {
-            return false;
-        }
-    }
-    true
+/// match the same bytes first, taking them for disjoint, when every segment has a
+/// fixed size and the guards have folded to `true`. That is so for
+/// `"list" when: [limit > 3]` and `"list"` with `limit := 5` (a string is a
+/// pattern of fixed size, BT-7135) and for `<<$a, c>>` and `<<$a, $b>>`
+/// (BT-7110): the later arm could win. A pattern that ends in all the remaining
+/// bytes is never sorted, and the order of disjoint patterns doesn't matter.
+fn may_tie_with_earlier(earlier: &[MatchArm], arm: &MatchArm) -> bool {
+    has_fixed_size_bytes(&arm.pattern)
+        && !fault!(TyingArmsShareCase)
+        && earlier.iter().any(|earlier| {
+            has_fixed_size_bytes(&earlier.pattern)
+                && !patterns_are_disjoint(&earlier.pattern, &arm.pattern)
+        })
 }
 
-/// An integer or text segment of a binary pattern, for [`binary_clauses_may_tie`].
+/// Whether `pattern` is or nests a string literal, or a binary pattern that does
+/// not end in all the remaining bytes.
+fn has_fixed_size_bytes(pattern: &Pattern) -> bool {
+    match pattern {
+        Pattern::Literal(literal, _) => matches!(literal, Literal::String(_)),
+        Pattern::Binary { .. } => rest_of_binary(pattern).is_none(),
+        Pattern::Tuple { elements, .. } => elements.iter().any(has_fixed_size_bytes),
+        Pattern::Array { elements, rest, .. } => {
+            elements.iter().any(has_fixed_size_bytes)
+                || rest.as_deref().is_some_and(has_fixed_size_bytes)
+        }
+        Pattern::List { elements, tail, .. } => {
+            elements.iter().any(has_fixed_size_bytes)
+                || tail.as_deref().is_some_and(has_fixed_size_bytes)
+        }
+        Pattern::Map { pairs, .. } => pairs.iter().any(|pair| has_fixed_size_bytes(&pair.value)),
+        Pattern::Constructor { keywords, .. } => keywords
+            .iter()
+            .any(|(_, field)| has_fixed_size_bytes(field)),
+        Pattern::Wildcard(_) | Pattern::Variable(_) | Pattern::Nil(_) | Pattern::Type { .. } => {
+            false
+        }
+    }
+}
+
+/// Whether no value matches both patterns: they have different literals at the
+/// same place. `false` where this does not know.
+fn patterns_are_disjoint(a: &Pattern, b: &Pattern) -> bool {
+    let any_disjoint =
+        |a: &[Pattern], b: &[Pattern]| a.iter().zip(b).any(|(a, b)| patterns_are_disjoint(a, b));
+    match (a, b) {
+        (Pattern::Literal(a, _), Pattern::Literal(b, _)) => {
+            matches!((FixedValue::of(a), FixedValue::of(b)), (Some(a), Some(b)) if a != b)
+        }
+        (Pattern::Tuple { elements: a, .. }, Pattern::Tuple { elements: b, .. }) => {
+            a.len() != b.len() || any_disjoint(a, b)
+        }
+        (Pattern::List { elements: a, .. }, Pattern::List { elements: b, .. }) => {
+            any_disjoint(a, b)
+        }
+        (Pattern::Map { pairs: a, .. }, Pattern::Map { pairs: b, .. }) => a.iter().any(|a| {
+            b.iter()
+                .any(|b| a.key == b.key && patterns_are_disjoint(&a.value, &b.value))
+        }),
+        (
+            Pattern::Constructor {
+                class: a_class,
+                keywords: a,
+                ..
+            },
+            Pattern::Constructor {
+                class: b_class,
+                keywords: b,
+                ..
+            },
+        ) => {
+            a_class.name == b_class.name
+                && a.iter().zip(b).any(|((a_name, a), (b_name, b))| {
+                    a_name.name == b_name.name && patterns_are_disjoint(a, b)
+                })
+        }
+        (Pattern::Binary { segments: a, .. }, Pattern::Binary { segments: b, .. }) => {
+            segments_are_disjoint(a, b)
+        }
+        _ => false,
+    }
+}
+
+/// [`patterns_are_disjoint`] for the segments of two binary patterns.
+fn segments_are_disjoint(a: &[BinarySegment], b: &[BinarySegment]) -> bool {
+    for (a, b) in a.iter().zip(b) {
+        let (Some(a), Some(b)) = (FixedSegment::of(a), FixedSegment::of(b)) else {
+            return false;
+        };
+        if a.layout != b.layout {
+            return false;
+        }
+        if matches!((a.value, b.value), (Some(a), Some(b)) if a != b) {
+            return true;
+        }
+    }
+    false
+}
+
+/// An integer or text segment of a binary pattern, for [`segments_are_disjoint`].
 struct FixedSegment<'p> {
     layout: SegmentLayout,
     /// The literal the segment has to equal.
-    value: Option<SegmentValue<'p>>,
+    value: Option<FixedValue<'p>>,
 }
 
 /// Segments with equal layouts at the same place read the same bits the same way.
@@ -1835,11 +1813,25 @@ struct SegmentLayout {
     text_len: Option<usize>,
 }
 
-/// The value of a literal [`FixedSegment`]; `$a` and `97` are the same.
-#[derive(PartialEq, Eq)]
-enum SegmentValue<'p> {
+/// The value of a literal, as far as [`patterns_are_disjoint`] compares them;
+/// `$a` and `97` are the same.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum FixedValue<'p> {
     Int(i64),
     Text(&'p str),
+    Symbol(&'p str),
+}
+
+impl<'p> FixedValue<'p> {
+    fn of(literal: &'p Literal) -> Option<Self> {
+        match literal {
+            Literal::Integer(n) => Some(Self::Int(*n)),
+            Literal::Character(c) => Some(Self::Int(i64::from(u32::from(*c)))),
+            Literal::String(text) => Some(Self::Text(text)),
+            Literal::Symbol(name) => Some(Self::Symbol(name)),
+            _ => None,
+        }
+    }
 }
 
 impl<'p> FixedSegment<'p> {
@@ -1856,16 +1848,17 @@ impl<'p> FixedSegment<'p> {
             Some(Expression::Literal(Literal::Integer(bits), _)) => Some(*bits),
             Some(_) => return None,
         };
-        let (value, text_len) = match &segment.value {
-            Pattern::Literal(Literal::String(text), _) => {
-                (Some(SegmentValue::Text(text)), Some(text.len()))
-            }
-            Pattern::Literal(Literal::Integer(n), _) => (Some(SegmentValue::Int(*n)), None),
-            Pattern::Literal(Literal::Character(c), _) => {
-                (Some(SegmentValue::Int(i64::from(u32::from(*c)))), None)
-            }
-            Pattern::Variable(_) | Pattern::Wildcard(_) => (None, None),
+        let value = match &segment.value {
+            Pattern::Literal(literal, _) => match FixedValue::of(literal)? {
+                FixedValue::Symbol(_) => return None,
+                value => Some(value),
+            },
+            Pattern::Variable(_) | Pattern::Wildcard(_) => None,
             _ => return None,
+        };
+        let text_len = match value {
+            Some(FixedValue::Text(text)) => Some(text.len()),
+            _ => None,
         };
         Some(Self {
             layout: SegmentLayout {

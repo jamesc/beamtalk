@@ -227,10 +227,10 @@ mod registry {
         /// conditional's own document, as before BT-7135: the frame's chain ends
         /// before it, so a loop hands on the state from before the conditional.
         ConstructStepFromLastVersion,
-        /// BT-7135: a string literal that repeats one of an earlier `match:` arm
-        /// stays in the pattern, as before BT-7135, where erlc may let the later
-        /// arm win over an earlier one that always matches.
-        RepeatedStringInPattern,
+        /// BT-7135, BT-7110: `match:` arms that match the same bytes share a
+        /// `case`, where erlc may let the later arm win over an earlier one that
+        /// always matches.
+        TyingArmsShareCase,
         /// BT-4089: a tuple-acc fold's post-fold repack seeds from the
         /// ambient actor `State`, as before BT-4089, whatever the scope
         /// (`ActorStateInClassMethod` in a scope whose frame has none).
