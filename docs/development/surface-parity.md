@@ -961,8 +961,8 @@ know the class's package, the compiled code checks it before the send or
 reference (`beamtalk_class_dispatch:require_class_of_package/3`), on every
 surface that runs code. All surfaces below report both errors, except that the
 LSP reports a class of another package only when it is the stdlib's or in the
-same file: the project index does not record the package of the project's own
-classes (known gap).
+same file: the project index does not record the package of any other class, the
+project's own or a dependency's (known gap).
 
 | Surface | Wired | How |
 |---|---|---|
