@@ -9,7 +9,7 @@
 -moduledoc """
 Whether anything that compiled code took for granted about a class stopped being so (BT-7120).
 
-Each class that loaded code knows something about has a guard: a module of its own,
+Each class that loaded code knows something about has a guard, and so has every class of a loaded package: a module of its own,
 `bt_class_guard@<Class>`, with one function. Its `changed/0` answers `false` until something about
 the class changes that code relies on (`beamtalk_class_assumptions`), and `true` from then on.
 Compiled code asks it instead of looking the class up, which costs less than half of a
@@ -59,7 +59,8 @@ name(Class) ->
         false -> undefined
     end.
 
--doc "What the guard of `Class` answers; `none` when no loaded code relies on the class.".
+-doc "What the guard of `Class` answers; `none` when the class has no guard, and so no loaded\n"
+"code relies on it.".
 -spec has_changed(atom()) -> boolean() | none.
 has_changed(Class) ->
     state(name(Class)).

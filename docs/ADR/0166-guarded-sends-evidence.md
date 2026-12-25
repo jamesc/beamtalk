@@ -112,19 +112,18 @@ The other programs of that section don't change beyond the noise. On a node on w
 
 ## Facts about other classes (BT-7120)
 
-Decision 6b's draft: the superclasses behind a `match:` arm, the function behind a class-side send and a generated getter, taken without a look-up while no class has changed. "Reads in place" is the section above and has none of it. Same method as there; medians of 13 code layouts, and of 9 for the last row. ns per Lox call.
+Decision 6b's draft, with a guard for each class: the module of a class, the superclasses behind a `match:` arm, the function behind a class-side send and a generated getter, taken without a look-up while the class has not changed. "Reads in place" is the section above and has none of it. Same method as there; medians of 7 code layouts, ns per Lox call. "Changed" is what the runtime does when a fact breaks, done to that class before the run.
 
 | Build | Bytecode VM | Tree-walker |
 |---|--:|--:|
-| `main` at 4e0d8a0 | 1000 | 1382 |
-| Reads in place | 931 (-7 %) | 1452 (+5 %, within the spread of the layouts) |
-| and the check for a class that moved | 865 (-14 %) | 1214 (-12 %) |
-| and the three facts | **714 (-29 %)** | **822 (-41 %)** |
-| The same on a node on which a class has changed | 997 (-1 %) | 1523 (+9 %) |
+| `main` at 4e0d8a0 | 1020 | 1427 |
+| Reads in place | 923 (-10 %) | 1385 (-3 %, within the spread of the layouts) |
+| and the facts | **713 (-30 %)** | **821 (-42 %)** |
+| A little-used class has changed (`LoxCell`) | 722 (-29 %) | 837 (-41 %) |
+| The most used class of each engine has changed | 762 (-25 %) | 973 (-32 %) |
+| All 61 classes of the program have changed | 970 (-5 %) | 1525 (+7 %) |
 
-**A node on which a class has changed is slower than without the guard**: 5 to 7 % slower than reads in place alone, because each site calls `changed/0` and then makes its look-up. Against `main`, the VM is where it was and the tree-walker 9 % slower.
-
-`just bench-dispatch time`, rows that use a fact or the check, against reads in place. The machine alternated between two speeds during these runs, so this is the lowest of 20 medians, one for each layout and run. ns per operation.
+`just bench-dispatch time`, rows that use a fact, against reads in place. Measured with one guard for the node, whose call is the same. The machine alternated between two speeds during these runs, so this is the lowest of 20 medians, one for each layout and run. ns per operation.
 
 | Row | Operation | Before | After |
 |---|---|--:|--:|
@@ -135,20 +134,22 @@ Decision 6b's draft: the superclasses behind a `match:` arm, the function behind
 | s5 | open Value: a method that does `super helper` | 84.1 | 82.6 |
 | x2 | a class method that does `super double:` | 102.7 | 94.7 |
 
-What changing classes costs, with a package of 200 classes; medians of 9 fresh nodes each, in turn.
+What loading and changing classes costs, against reads in place, on fresh nodes in turn. In the packages each class relies on up to four others.
 
 | | Before | After |
 |---|--:|--:|
-| Start of the runtime and the standard library (ms) | 307 | 309 |
-| Load of the 200 classes (ms) | 386 | 396 |
-| Reload of a class (ms) | 4.6 | 4.8 |
-| `ClassBuilder`: define / redefine / remove (µs) | 45 / 737 / 50 | 44 / 719 / 52 |
+| Start of the runtime and the standard library (ms) | 271 | 287 |
+| Load of a package of 200 classes (ms) | 378 | 419 |
+| Load of a package of 2,000 classes (ms) | 8514 | 9955 |
+| Memory for 200 / 2,000 classes (MB) | 11.1 / 128.2 | 12.0 / 136.4 |
+| Reload of a class (ms) | 4.0 | 4.2 |
+| `ClassBuilder`: define / redefine / remove (µs) | 43 / 811 / 52 | 47 / 838 / 58 |
 
-The spread between nodes is 20 to 70 %, so none of these is a difference.
+The guards themselves are 0.2 of the 1.4 s that 2,000 classes take longer. The rest is each class's own load, which costs more with more modules on the node, and there are now twice as many. If each guard is loaded on its own instead of all of a package in one batch, 200 classes take 492 ms and 2,000 take 13.2 s.
 
 ### One guard per class instead of one per node
 
-A prototype, not on the branch: each class that others rely on has a module of its own with a `changed/0`. The "two steps" build keeps the one guard and, once it has switched, reads a `persistent_term` for the class before it makes the look-up. ns per Lox call against reads in place, medians of 9 code layouts (first row) and 5 (the others).
+A prototype that came before the build above, against one guard for the node. The "two steps" build keeps the one guard and, once it has switched, reads a `persistent_term` for the class before it makes the look-up. ns per Lox call against reads in place, medians of 9 code layouts (first row) and 5 (the others).
 
 | What has changed on the node | Guard | Bytecode VM | Tree-walker |
 |---|---|--:|--:|

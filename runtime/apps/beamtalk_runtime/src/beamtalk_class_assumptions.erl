@@ -98,7 +98,38 @@ recorded(Assumptions) ->
     ok = ensure_table(),
     persistent_term:get(?TABLE, false) orelse persistent_term:put(?TABLE, true),
     true = ets:insert(?TABLE, [row(A) || A <- Assumptions, element(1, A) =/= module]),
-    set_guards([{A, check_new(A)} || A <- Assumptions]).
+    Others = [{module, Class} || Class <- package_classes(Assumptions)],
+    set_guards([{A, check_new(A)} || A <- Assumptions ++ Others]).
+
+%% When a class has no guard yet, the classes of each package that is new since the last time get
+%% theirs too. A module costs more to load the more there are, and a hundred in one batch cost
+%% about as much as one: without this a package of 2,000 classes took half as long again to load.
+-spec package_classes([assumption()]) -> [atom()].
+package_classes(Assumptions) ->
+    case lists:any(fun(A) -> is_unguarded(element(2, A)) end, Assumptions) of
+        true ->
+            lists:append([
+                new_package_classes(App)
+             || {App, _, _} <- application:loaded_applications()
+            ]);
+        false ->
+            []
+    end.
+
+-spec is_unguarded(atom()) -> boolean().
+is_unguarded(Class) ->
+    beamtalk_class_guard:has_changed(Class) =:= none.
+
+-spec new_package_classes(atom()) -> [atom()].
+new_package_classes(App) ->
+    Key = {?MODULE, guarded, App},
+    case persistent_term:get(Key, false) of
+        true ->
+            [];
+        false ->
+            ok = persistent_term:put(Key, true),
+            beamtalk_package:declared_classes(App)
+    end.
 
 %% The guard of each class that is mentioned, all loaded at once.
 -spec set_guards([{assumption(), ok | term()}]) -> ok.
