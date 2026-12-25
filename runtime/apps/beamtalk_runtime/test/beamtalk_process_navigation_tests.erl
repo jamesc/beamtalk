@@ -54,6 +54,7 @@ start_worker(ParentPid) ->
 %% Beamtalk actor of class `ClassName`.
 start_actor_worker(ParentPid, ClassName) ->
     Pid = erlang:spawn_link(fun() ->
+        %% White-box: fakes the `'$beamtalk_actor'` process-dictionary marker of an actor.
         erlang:put('$beamtalk_actor', ClassName),
         ParentPid ! {worker_ready, self()},
         idle()

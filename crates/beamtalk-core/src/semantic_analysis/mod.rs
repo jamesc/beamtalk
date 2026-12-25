@@ -112,10 +112,7 @@ pub use collision_checker::{
     check_stdlib_reservation, check_transitive_dep_usage, shadowed_class_names,
     shadowed_class_names_in_scope,
 };
-pub use definite_assignment::{
-    TypedNoDefaultField, is_nilable_type_annotation, requires_definite_assignment,
-    typed_no_default_fields,
-};
+pub use definite_assignment::{is_nilable_type_annotation, requires_definite_assignment};
 pub use facts::{DispatchKind, SemanticFacts, compute_semantic_facts};
 pub use initialize_assigns::{analyze_initialize_assigns, has_dynamic_field_writer};
 pub use lowering::{apply_codegen_writebacks, lower_analysed_module_for_codegen};
@@ -2064,14 +2061,11 @@ fn run_native_and_match_validators(
     );
     result.merge_referenced_aliases(late_slot_aliases);
 
-    // Codegen's init-time nil check (`typed_no_default_fields`, the walk
-    // codegen shares with this pass) expands each default-less typed slot's alias to
-    // decide whether `init` checks it (BT-6370).
-    let init_nil_check_aliases = definite_assignment::init_nil_check_alias_deps(
-        module,
-        &result.class_hierarchy,
-        &result.alias_registry,
-    );
+    // Codegen's list of the fields an actor's start checks for a value
+    // (`requires_definite_assignment`) expands the alias of each default-less
+    // typed slot (BT-6370).
+    let init_nil_check_aliases =
+        definite_assignment::init_nil_check_alias_deps(module, &result.alias_registry);
     result.merge_referenced_aliases(init_nil_check_aliases);
 
     // Warn on an unguarded `late`-slot read reachable from

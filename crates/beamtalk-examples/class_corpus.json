@@ -5795,7 +5795,7 @@
       {
         "selector": "localClassMethods",
         "signature": "localClassMethods",
-        "doc": "Return class-side selectors defined locally in the described class.\n\n## Examples\n```beamtalk\nCounter class class localClassMethods   // => #(#supervisionSpec)\n```"
+        "doc": "Return class-side selectors defined locally in the described class.\n\n## Examples\n```beamtalk\nReference class class localClassMethods // => #(#new)\nCounter class class localClassMethods   // => #()\n```"
       },
       {
         "selector": "packageName",

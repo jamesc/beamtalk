@@ -282,7 +282,7 @@ decode/encode helpers and the pending-action helpers.
 
 %% BT-3596: non-parent 'EXIT' interception for trapping actors — called
 %% from generated handle_info/2 (both Server-subclass and plain-Actor paths)
--export([handle_linked_exit/2, handle_linked_exit/3]).
+-export([handle_linked_exit/2]).
 
 %% Internal dispatch
 -export([make_self/1]).
@@ -1827,10 +1827,9 @@ handle_info(Msg, State) ->
 -doc """
 BT-3596: Non-parent `'EXIT'` handling for an actor that traps exits.
 
-Actors only trap exits (`erlang:process_flag(trap_exit, true)`, set in
-generated `init/1`) when their class, or an ancestor, overrides
-`terminate:` — see `beamtalk_codegen`'s
-`class_or_ancestor_overrides_terminate`. Without trapping, a supervisor's
+Actors only trap exits (`erlang:process_flag(trap_exit, true)`, set when they
+start) when their class, or an ancestor, overrides
+`terminate:` (`beamtalk_actor_chain:enter/1`). Without trapping, a supervisor's
 `exit(Pid, shutdown)` (used by both `supervisor:terminate_child/2` and a
 `rest_for_one`/`one_for_all` cascade) kills the actor immediately and
 `terminate/2` never runs.
@@ -1849,35 +1848,18 @@ trapping), while a `normal` exit is ignored, mirroring how a `normal`
 exit signal is never even delivered to a non-trapping linked process.
 
 Both the generated Server-subclass `handle_info/2` (dispatches
-`handleInfo:`) and the default ignore-all `handle_info/2` above call this
+`handleInfo:`; it comes here through `beamtalk_actor_chain:linked_exit/3`, which
+first looks for an `onLinkedExit:reason:`) and the default ignore-all `handle_info/2` above call this
 first and fall through to their own behavior on `pass` — this is the one
 place BT-3596's EXIT semantics are implemented, so neither codegen nor
 this module duplicates the reason-branching logic.
 """.
 -spec handle_linked_exit(term(), map()) -> {stop, term(), map()} | {noreply, map()} | pass.
-handle_linked_exit(Msg, State) ->
-    handle_linked_exit(Msg, State, false).
-
--doc """
-BT-4052: `handle_linked_exit/2` with a baked hook flag.
-
-`HasHook` is `true` only in a `Server` subclass whose class (or an ancestor
-other than `Server`) defines `onLinkedExit:reason:` — decided at codegen time
-and baked into the generated `handle_info/2`. With the flag set, *every*
-non-parent `'EXIT'` (normal and abnormal) returns `{hook, Pid, Reason}`; the
-generated code dispatches it to `onLinkedExit:reason:` (same error arms and
-state commit as `handleInfo:`) and the EXIT never reaches `handleInfo:`.
-With the flag clear this is exactly `handle_linked_exit/2`.
-""".
--spec handle_linked_exit(term(), map(), boolean()) ->
-    {stop, term(), map()} | {noreply, map()} | {hook, term(), term()} | pass.
-handle_linked_exit({'EXIT', From, Reason}, _State, true) ->
-    {hook, From, Reason};
-handle_linked_exit({'EXIT', _From, normal}, State, false) ->
+handle_linked_exit({'EXIT', _From, normal}, State) ->
     {noreply, State};
-handle_linked_exit({'EXIT', _From, Reason}, State, false) ->
+handle_linked_exit({'EXIT', _From, Reason}, State) ->
     {stop, Reason, State};
-handle_linked_exit(_Msg, _State, _HasHook) ->
+handle_linked_exit(_Msg, _State) ->
     pass.
 
 %%% Helper Functions

@@ -3,6 +3,8 @@
 ## Status
 Implemented (2026-04-12)
 
+**Amended (2026-12-24, BT-7119):** the chain is no longer written into the compiled subclass. `beamtalk_actor_chain` reads it from the class table when an actor starts (memoised until the next class change), so a class in the chain can gain, lose or change its `initialize` while the classes below it stay as they are. The same holds for the typed fields without a default and for trapping exits (`terminate:`, `onLinkedExit:reason:`). The generated code shown below, which calls each `initialize` in turn, is now `beamtalk_actor_chain:run_initialize/2`; the order, the threading of the state and the errors are the same.
+
 ## Context
 
 BT-1947 introduced typed state declarations without defaults (`state: db :: Database`), where the type annotation replaces the need for a `= default`. The compiler stores `nil` internally and trusts the `initialize` method to set the field before use.

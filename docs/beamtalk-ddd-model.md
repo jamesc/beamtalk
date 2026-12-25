@@ -686,7 +686,7 @@ dispatch(Selector, Args, Self, State) ->
 - `MethodArity`: Number of arguments
 
 **Repositories:**
-- `ClassRegistry` (`beamtalk_class_registry`): stateless lookup and hierarchy functions over the ETS class row (`beamtalk_class_metadata`, the single store for class facts, ADR 0158) and `pg`; each class also has one `beamtalk_object_class` process
+- `ClassRegistry` (`beamtalk_class_registry`): stateless lookup and hierarchy functions over the ETS class row (`beamtalk_class_metadata`, the single store for class facts, ADR 0158) and `pg`; a class has no process (ADR 0167)
 - (none for instances: live actors are found by scanning for the process marker, `beamtalk_actor_scan`; ADR 0150)
 
 **Domain Services:**

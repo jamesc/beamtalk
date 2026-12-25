@@ -49,7 +49,7 @@ Two limits remain, because the compiler must accept the send for a `Block` too:
 
 ### Classes Are First-Class Values, Not Actors
 
-Classes are first-class objects — you can store them in variables, send messages to them, and introspect them via the full metaclass tower (ADR 0036). However, class objects are not actors: they are not supervised, have no `state:` declarations, and do not participate in OTP lifecycle. The backing `beamtalk_object_class` gen_server processes are runtime infrastructure, not user-visible actors. See [ADR 0074](ADR/0074-deferred-metaprogramming.md) for rationale.
+Classes are first-class objects — you can store them in variables, send messages to them, and introspect them via the full metaclass tower (ADR 0036). However, class objects are not actors: they are not supervised, have no `state:` declarations, and do not participate in OTP lifecycle. A class has no process of its own: it is a row in a runtime table, and its class methods run in the caller, except some constructors, which run in the class's constructor owner ([ADR 0167](ADR/0167-remove-the-per-class-process.md)). See [ADR 0074](ADR/0074-deferred-metaprogramming.md) for rationale.
 
 <!-- btskip: fragment: uses names or state defined elsewhere (placeholder variables or classes) -->
 ```beamtalk
@@ -69,6 +69,15 @@ A send to a class is answered from the class's table row. A send that overlaps a
 ### `isKindOf:` While a Superclass Is Not Loaded
 
 A class can be loaded while its superclass is not (both were removed and only the subclass was loaded again). Compiled code then answers `true` for `x isKindOf: TheSubclass`, although such an instance does not understand `isKindOf:` when it is sent dynamically. Load the superclass, and both agree.
+
+### A Superclass That Becomes Another Kind of Class
+
+Changing a class in a running system reaches its subclasses without recompiling them, with two exceptions. Reload the subclasses too when you change a superclass in one of these ways:
+
+- **from one kind to another**: from `Actor` to `Server` (the `handleInfo:` it gains is not called in subclasses), or from `Actor` to `Value` or back (a subclass can't be started or built);
+- **an inherited field becomes `late`**: a read of it in a subclass before it is assigned fails with a `badkey` error instead of `UninitializedStateError`.
+
+BT-7128 tracks both.
 
 ### A Class Loaded Before Its Superclass Is an Actor
 
