@@ -69,6 +69,22 @@ const DESTRUCTURES: &[&str] = &[
     "{v, n} := {(n := 4), 5}",
 ];
 
+/// Values that write `n` on the way: assigned to `m` in a stored block, the
+/// write was lost, or the block did not compile, in class and actor methods.
+const ASSIGNED_VALUES: &[&str] = &[
+    "n := 5",
+    "(n := 5)",
+    "(k := (n := 5))",
+    "\"a{(n := 5)}\"",
+    "(n := 5) + 1",
+    "1 max: (n := 5)",
+    "(n := 5) abs",
+    "#[1, (n := 5)]",
+    "{(n := 5), n}",
+    "#(1, (n := 5))",
+    "(n := 5) max: 1; min: 9",
+];
+
 /// Method contexts lowered as a method root: header, and `class ` for a
 /// class-side method.
 const CONTEXTS: &[(&str, &str)] = &[
@@ -166,6 +182,55 @@ fn destructurings_with_an_assignment_in_the_value_compile_in_a_kept_block() {
             .collect();
         let src = format!("{header}{}", methods.concat());
         assert_compiles_through_erlc("test", &codegen(&src));
+    }
+}
+
+/// Stored blocks with `m := <value>` as a statement: directly in the block, over
+/// its parameter, in an arm and in a block inside it.
+fn assigned_value_bodies(value: &str) -> [String; 4] {
+    [
+        format!("b := [n := 0. m := {value}. #[n, m]]\n    b value"),
+        format!("b := [:n | m := {value}. #[n, m]]\n    b value: 1"),
+        format!("b := [n := 0. true ifTrue: [m := {value}. n := n + m size]. n]\n    b value"),
+        format!("b := [c := [n := 0. m := {value}. #[n, m]]. c value]\n    b value"),
+    ]
+}
+
+#[test]
+fn an_assigned_value_that_writes_a_local_of_a_kept_block_compiles() {
+    let bodies: Vec<String> = ASSIGNED_VALUES
+        .iter()
+        .flat_map(|v| assigned_value_bodies(v))
+        .collect();
+    for &(header, side) in CONTEXTS {
+        let methods: Vec<String> = bodies
+            .iter()
+            .enumerate()
+            .map(|(i, body)| format!("  {side}probe{i} =>\n    {body}\n"))
+            .collect();
+        let src = format!("{header}{}", methods.concat());
+        assert_compiles_through_erlc("test", &codegen(&src));
+    }
+}
+
+#[cfg(debug_assertions)]
+#[test]
+fn the_verifier_reports_a_closed_assigned_value_in_a_kept_block() {
+    for (header, side) in [
+        ("Object subclass: LoopOperandProbe\n", "class "),
+        ("Actor subclass: LoopOperandProbe\n  state: g = 0\n", ""),
+    ] {
+        for value in ["n := 5", "(k := (n := 5))", "\"a{(n := 5)}\""] {
+            let [body, ..] = assigned_value_bodies(value);
+            let src = format!("{header}  {side}probe =>\n    {body}\n");
+            let report = super::verifier_report(&src, Some(Fault::KeptBlockAssignedValueClosed));
+            assert!(
+                report
+                    .as_deref()
+                    .is_some_and(|r| r.contains("UnthreadedLocalAssignment")),
+                "{report:?} for\n{src}"
+            );
+        }
     }
 }
 
