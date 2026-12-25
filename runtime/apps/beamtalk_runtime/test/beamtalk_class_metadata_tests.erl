@@ -49,6 +49,19 @@ with_clean_tables(Fun) ->
 %% Table lifecycle
 %%====================================================================
 
+%% The tests here write and delete classes under the names of real ones. What hung off the
+%% real one has to come back with its row.
+the_helper_restores_the_method_records_of_a_class_test() ->
+    'bt@counter' = beamtalk_test_class:fixture('bt@counter'),
+    Records = beamtalk_class_metadata:lookup_method_records('Counter', instance),
+    ?assertMatch(#{increment := #{source := _}}, Records),
+    with_clean_table(fun() ->
+        ok = beamtalk_test_class_row:insert('Counter', m, [], 'Object', undefined),
+        ok = beamtalk_test_class_row:delete('Counter')
+    end),
+    ?assertEqual({ok, 'bt@counter'}, beamtalk_class_metadata:lookup_module('Counter')),
+    ?assertEqual(Records, beamtalk_class_metadata:lookup_method_records('Counter', instance)).
+
 new_is_idempotent_test() ->
     beamtalk_class_metadata:new(),
     ?assertNotEqual(undefined, ets:info(?TABLE, id)),

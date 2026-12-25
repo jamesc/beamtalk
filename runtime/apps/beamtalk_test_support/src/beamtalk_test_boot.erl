@@ -122,15 +122,7 @@ restart_without_classes() ->
     %% White-box: what `beamtalk_class_metadata:new/0` makes; the application is stopped.
     lists:foreach(
         fun(Table) -> ets:whereis(Table) =:= undefined orelse ets:delete(Table) end,
-        [
-            beamtalk_class_metadata,
-            beamtalk_class_method_funs,
-            beamtalk_class_subclass_index,
-            beamtalk_backing_module_index,
-            beamtalk_class_method_records,
-            beamtalk_class_xref_inputs,
-            beamtalk_class_derived_cache
-        ]
+        [beamtalk_class_derived_cache | beamtalk_test_class_row:class_tables()]
     ),
     {ok, _} = start_app(beamtalk_runtime),
     ok.
