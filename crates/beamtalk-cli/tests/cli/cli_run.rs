@@ -70,6 +70,19 @@ fn run_script_mode_logs_warnings_and_errors_to_stderr_bt_6934() {
     assert_eq!(String::from_utf8_lossy(&at_info.stdout).trim_end(), "done");
 }
 
+/// BT-7140: the logger's overload protection dropped all but 500 of them.
+#[test]
+fn run_script_mode_prints_every_transcript_line_bt_7140() {
+    let project = cli_common::fixture_project();
+    cli_common::add_many_lines_class(project.path());
+    let output = cli_common::beamtalk_run_std()
+        .current_dir(project.path())
+        .args(["ManyLines", "go"])
+        .output()
+        .expect("run");
+    cli_common::assert_many_lines(&output);
+}
+
 /// BT-6954: a debug target shows its events in a program's log, once and not
 /// on stdout, whatever the level is; a secret in one is redacted. `logLevel`
 /// answers the node's level, which a debug target does not change.
