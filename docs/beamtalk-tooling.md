@@ -88,13 +88,14 @@ Every generated project includes a `Justfile` with these targets:
 - before or after a statement (a `!` cast included), at the end of a file, after a method's `=>`, and on the first line of a method or block body;
 - before a class, a method or a class method, between methods, at the end of a class, after a method body and after a `state:` declaration;
 - inside an expression: before a keyword part of a send, between a keyword and its argument, around a binary operator, around a cascade `;`, between unary messages, after `(` and before `)`, around a block's parameters, `|` and `]`, after `:=`, `^` or `=` before the value, before `match:`, after `match: [` and after a match arm; inside a match arm, between the pattern and `when:`, before the `->` and between the `->` and the body (BT-6739);
+- inside a method header: between selector parts, before `=>`, and inside a parameter or return type annotation, where it moves to the end of that keyword part (BT-7059);
 - before or after a class's `uses:` clause;
 - between the pairs of a map literal or map pattern and after a literal pair's `=>`, and between the elements of a list, array, tuple literal or tuple pattern.
 
 A comment in one of these places is refused: `fmt` leaves the file unchanged, exits non-zero and names the comment's line (`lost: // c on line 4`; if the same comment text is also written where it is kept, every line holding it is named):
 
-- inside a class header (`Object subclass: Foo`) or a method header (between selector parts, or before `=>`);
-- inside a `state:` declaration before its `=`, and inside any type annotation (`x :: Integer`, `-> Integer`);
+- inside a class header (`Object subclass: Foo`);
+- inside a `state:` declaration before its `=`, and inside a type annotation outside a method header (a `state:` field, a typed local, a block parameter, a protocol's method signature);
 - inside a string interpolation (`"a{x // c\n}"`);
 - inside a map pattern after a pair's `=>` (`#{#a => // c\n v}`);
 - inside a match guard: between `when:` and `[`, just after `[` and just before `]`.
@@ -1378,7 +1379,7 @@ Path arguments of `lint`, `diagnostic_summary`, `load_file`, `load_project`, `te
 | `list_actors` | List live actors (PID and class) |
 | `supervision_tree` | Snapshot the live supervision tree (`scope`: `default` or `system`) |
 | `nodes` | List connected BEAM nodes with their shape-skew counts |
-| `save_method` | Durable live patch (ADR 0082): wraps `aClass compile: #sel source: body`; logs a durable ChangeEntry. Optional `side` (`instance`, the default, or `class`) installs a class-side method (BT-5165). For a keyword or binary selector the body must be the whole method, header included, because only the header names the parameters (BT-6902) |
+| `save_method` | Durable live patch (ADR 0082): wraps `aClass compile: #sel source: body`; logs a durable ChangeEntry. Optional `side` (`instance`, the default, or `class`) installs a class-side method (BT-5165). For a keyword or binary selector the body must be the whole method, header included, because only the header names the parameters (BT-6902). A `///` doc comment or `@expect` that the method has stays when the new text has none (BT-7103) |
 | `try_method` | Ephemeral spike (ADR 0082): wraps `aClass tryCompile: #sel source: body` (`aClass class tryCompile: ...` with `side` `class`, BT-5165); logs an ephemeral ChangeEntry (not flushable — pruned on workspace restart or via `Workspace changes clear`) |
 | `save_class` | Create a new class file (ADR 0082): sends the `save-class` op (`Workspace newClass: source at: path` semantics); logs a `kind: #'new-class'` ChangeEntry (flush writes the file to disk) |
 | `remove_method` | Remove a method from a class (ADR 0112): wraps `Behaviour>>removeSelector:` with optional `if_absent` fallback |
