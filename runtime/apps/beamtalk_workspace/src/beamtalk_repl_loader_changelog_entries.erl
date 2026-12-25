@@ -1026,14 +1026,16 @@ is_same_method(A, B, SourceFile) ->
 shared_line_indent(_Before, <<C, _/binary>>, _After) when C >= $A, C =< $Z ->
     <<>>;
 shared_line_indent(Before, _Replaced, After) ->
-    Lines = lists:takewhile(
-        fun(Line) -> Line =:= <<>> orelse beamtalk_workspace_reshape:leading_ws(Line) =/= <<>> end,
-        lists:reverse(binary:split(Before, <<"\n">>, [global]))
-    ),
+    Lines = [
+        Line
+     || Line <- lists:reverse(binary:split(Before, <<"\n">>, [global])),
+        not is_comment_or_blank(string:trim(Line))
+    ],
     Indents = [
         beamtalk_workspace_reshape:leading_ws(Line)
-     || Line <- Lines,
-        not is_comment_or_blank(strip_leading_ws(Line)),
+     || Line <- lists:takewhile(
+            fun(Line) -> beamtalk_workspace_reshape:leading_ws(Line) =/= <<>> end, Lines
+        ),
         binary:match(Line, <<"=>">>) =/= nomatch
     ],
     case lists:sort(fun(A, B) -> byte_size(A) =< byte_size(B) end, Indents) of

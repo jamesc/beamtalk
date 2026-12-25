@@ -409,6 +409,17 @@ methods_on_one_line(#{project := Project, unique := U}) ->
                 [{source, instance, "two", "two => 5"}],
                 "\n  one =>\n    3. \n  @expect unused\n  two => 5\n  three => 3\n"
             },
+            %% Blank lines and comments in that body do not end the search for a member.
+            {
+                "\n  one =>\n    3\n\r\n// No.\n    4. @expect unused two => 2\n",
+                [{source, instance, "two", "two => 5"}],
+                "\n  one =>\n    3\n\r\n// No.\n    4. \n  @expect unused\n  two => 5\n"
+            },
+            {
+                "\n    one =>\n      3\n\r\n// No.\n      4. two => 2\n",
+                [{source, instance, "two", "two => 5"}],
+                "\n    one =>\n      3\n\r\n// No.\n      4. \n    two => 5\n"
+            },
             {
                 "\n  one => 1\n  poke => self foo!\n  two => 2\n",
                 [{remove, instance, "poke"}],

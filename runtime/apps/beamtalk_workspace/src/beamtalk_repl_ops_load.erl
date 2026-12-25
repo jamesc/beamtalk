@@ -806,12 +806,7 @@ starts_named_category(Categories, Selector, Side) ->
 do_insert_section(Path, Source, ClassBin, ClassName, NewName, BeforeSelector, Side) ->
     case beamtalk_compiler:resolve_method_span(Source, ClassName, BeforeSelector, Side) of
         {ok, #{start := Start}, _PrevSource} ->
-            %% Above the line: the method can stand behind another one (BT-7141).
-            LineStart =
-                case binary:matches(binary:part(Source, 0, Start), <<"\n">>) of
-                    [] -> 0;
-                    Newlines -> element(1, lists:last(Newlines)) + 1
-                end,
+            LineStart = definition_line_start(binary:part(Source, 0, Start)),
             <<Before:LineStart/binary, After/binary>> = Source,
             Indent = leading_indent(After),
             DividerLine = <<Indent/binary, "// === ", NewName/binary, " ===\n">>,
@@ -820,6 +815,24 @@ do_insert_section(Path, Source, ClassBin, ClassName, NewName, BeforeSelector, Si
         {error, Reason, Message} ->
             {error, section_locate_error(ClassBin, Reason, Message)}
     end.
+
+%% Where the line that `Before` ends in starts, with the `///` comment and the `@expect`
+%% above it. The method can stand behind another one, and these belong to the first of the
+%% line (BT-7141).
+-spec definition_line_start(binary()) -> non_neg_integer().
+definition_line_start(Before) ->
+    [Line | Above] = lists:reverse(binary:split(Before, <<"\n">>, [global])),
+    Attached = lists:takewhile(
+        fun(L) ->
+            case string:trim(L, leading) of
+                <<"///", _/binary>> -> true;
+                <<"@expect", _/binary>> -> true;
+                _ -> false
+            end
+        end,
+        Above
+    ),
+    byte_size(Before) - byte_size(Line) - lists:sum([byte_size(L) + 1 || L <- Attached]).
 
 -spec section_collision_error(binary(), binary()) -> #beamtalk_error{}.
 section_collision_error(ClassBin, BeforeSelector) ->

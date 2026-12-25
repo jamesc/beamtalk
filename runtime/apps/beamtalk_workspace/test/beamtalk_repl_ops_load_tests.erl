@@ -2485,11 +2485,11 @@ save_section_inserts_new_divider_before_method_test() ->
         teardown_project_class(Proj)
     end.
 
-%% The divider goes above the line, also for a method behind another one (BT-7141).
+%% The divider goes above the line and its doc comment, also for a method behind another one (BT-7141).
 save_section_before_a_method_on_a_shared_line_test_() ->
     [
         fun() ->
-            Members = <<"  /// One.\n  one => 1. two => 2\n  three => 3\n">>,
+            Members = <<"  /// One.\n  @expect unused\n  one => 1. two => 2\n  three => 3\n">>,
             Header = <<"Object subclass: BtSectionSharedClass\n\n">>,
             {Proj, Path} = setup_project_class(
                 bt_section_shared_class, <<Header/binary, Members/binary>>
@@ -2507,15 +2507,15 @@ save_section_before_a_method_on_a_shared_line_test_() ->
                         <<"save-section">>, Params, undefined, self()
                     )
                 ),
-                ?assertEqual({ok, <<Header/binary, Expected/binary>>}, file:read_file(Path))
+                ?assertEqual(
+                    {ok, <<Header/binary, "  // === Mine ===\n", Members/binary>>},
+                    file:read_file(Path)
+                )
             after
                 teardown_project_class(Proj)
             end
         end
-     || {Selector, Expected} <- [
-            {<<"one">>, <<"  // === Mine ===\n  /// One.\n  one => 1. two => 2\n  three => 3\n">>},
-            {<<"two">>, <<"  /// One.\n  // === Mine ===\n  one => 1. two => 2\n  three => 3\n">>}
-        ]
+     || Selector <- [<<"one">>, <<"two">>]
     ].
 
 %% Inserting a new divider directly above a method that already starts a
