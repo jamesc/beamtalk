@@ -31,6 +31,7 @@ facts_test_() ->
             {"facts that hold", fun holding/0},
             {"a change of one class leaves the others", fun only_that_class/0},
             {"a superclass changes, and each class below it", fun all_below/0},
+            {"a class above goes", fun class_above_goes/0},
             {"a new body breaks nothing", fun new_body/0},
             {"a caller compiled against other classes", fun other_classes/0},
             {"a class whose module isn't there", fun no_module/0},
@@ -73,6 +74,15 @@ all_below() ->
     {ok, []} = ?MODEL:load(?B, 1, 'Object'),
     ?assertEqual({true, true}, {changed(?B), changed(?C)}),
     ?assertNot(changed('ClassFactsFx')).
+
+%% Nothing sets the chain of the class below again, so only clearing it can change the guard.
+class_above_goes() ->
+    {ok, []} = ?MODEL:load(?C, 1, ?B),
+    ok = beamtalk_class_assumptions:record([{chain, ?C, ?CHAIN_C}]),
+    ?assertNot(changed(?C)),
+    ok = beamtalk_class_registrar:remove(?B),
+    ?assertEqual(undefined, beamtalk_superclass_chain:of_class(?C)),
+    ?assert(changed(?C)).
 
 new_body() ->
     {ok, []} = ?MODEL:load(?A, 3, 'Object'),

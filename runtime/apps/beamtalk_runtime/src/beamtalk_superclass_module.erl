@@ -14,8 +14,8 @@ for what it inherits (`new/0`, `init/1`, an inherited method), a send whose rece
 class calls that class's, and so does a `spawn`. The name of that module is fixed when the caller is
 compiled. It is wrong for a class made with `ClassBuilder`, which has no module, and for one that was
 redefined with `ClassBuilder` or loaded into another module since, whose old module still answers
-with the old code. So the compiled code first asks `beamtalk_class_guard:changed/0`, which answers
-`false` while there is no key at all: that is every ordinary program. After that it reads the key of
+with the old code. So the compiled code first asks the guard of the class (`beamtalk_class_guard`), which answers
+`false` as long as nothing about the class changed. After that it reads the key of
 the class (`key/1`) in line and compares the value with the module it was compiled against. The key is
 not there for a class that never moved. When the two differ, the compiled code asks
 the runtime, which reads the class table (`beamtalk_dispatch:inherited_value/4` and

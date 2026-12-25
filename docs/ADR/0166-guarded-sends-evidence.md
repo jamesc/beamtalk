@@ -89,7 +89,7 @@ In s1 to s3 the check is in the typed send that calls the method; the `self` sen
 
 ### With one function for all classes (BT-7120)
 
-`beamtalk_class_guard:changed/0` is asked first, and the key is read only on a node on which a class has moved. Same programs and machine as "Reads in place" below, which is what "Before" already has; medians of 13 code layouts, ns per Lox call.
+An earlier stage, before each class had a guard of its own. One function for the node is asked first, and the key is read only on a node on which a class has moved. Same programs and machine as "Reads in place" below, which is what "Before" already has; medians of 13 code layouts, ns per Lox call.
 
 | Program | Before | After |
 |---|--:|--:|

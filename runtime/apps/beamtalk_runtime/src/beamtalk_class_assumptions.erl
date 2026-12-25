@@ -28,7 +28,8 @@ class, and from then on compiled code looks everything about it up.
 
 **No change is missed.** `beamtalk_class_registrar` alone writes classes, and it also runs `record/1`.
 So a module's facts are there either before a write, which then finds them, or after it, when they
-are compared with what it wrote. A write that changes several classes, such as another superclass for
+are compared with what it wrote. `check_class_side/0` runs in another process. So `recorded/1` makes
+the guards, then the rows, and compares last: whoever finds a fact finds its guard too. A write that changes several classes, such as another superclass for
 one that has subclasses, changes the guard of each before it writes that class.
 
 **A class that isn't loaded contradicts nothing**, unlike one that is loaded without a superclass. Its
