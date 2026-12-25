@@ -50,9 +50,7 @@ restarted_runtime() ->
     lists:foreach(fun beamtalk_test_class:fixture/1, [
         'bt@init_hook_counter', 'bt@counter', 'bt@logging_counter'
     ]),
-    ok = application:stop(beamtalk_runtime),
-    ?assertEqual(not_found, beamtalk_class_metadata:lookup_module('InitHookCounter')),
-    {ok, _} = beamtalk_test_boot:start_app(beamtalk_runtime).
+    ok = beamtalk_test_boot:restart_without_classes().
 
 %% A class that was loaded into another module keeps that one when the runtime starts again,
 %% although its old module is still loaded. Both names, so that the order of the loaded

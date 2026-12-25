@@ -944,7 +944,7 @@ answer is not one the model allows.
 | Property | Runs | What it costs |
 |---|---|---|
 | Sequential (`check(sequential, ?MODULE)`, 100 cases) | Every EUnit job: the pull request's `test-runtime`, the three nightly isolation orders, the OTP window, Windows and cover | The class registry model measured 0.48 s without cover and 0.69 s with it (BT-6426); under the 1 s gate. The class-side model runs 65 cases, 0.6 s without cover (BT-6614). No ADR 0159 budget and no `eunit-timeout-allowlist.txt` line cover it |
-| Parallel (two branches after a sequential prefix) | Nightly only, through `soak/3`, one model per fresh node. Never on a pull request (ADR 0162, decision 4) | `BT_MODEL_CASES` cases, 20000 by default |
+| Parallel (two branches after a sequential prefix) | Nightly only, through `soak/3`, one model per fresh node. The class-side model's parallel property runs through `soak/4` in a module of its own, `beamtalk_class_side_parallel_model_tests`, so that each of its two soaks has a node to itself. Never on a pull request (ADR 0162, decision 4) | `BT_MODEL_CASES` cases, 20000 by default |
 
 A sequential case fails every time or is not a counterexample. A parallel one fails with a
 probability, so it is replayed before it is classified.
