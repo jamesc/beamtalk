@@ -321,7 +321,7 @@ impl CoreErlangGenerator {
     fn statement_catch_boundary_writes(
         &self,
         stmt: &beamtalk_core::ast::ExpressionStatement,
-        body_defined: &std::collections::HashSet<&str>,
+        body_defined: &std::collections::HashSet<ecow::EcoString>,
     ) -> bool {
         use beamtalk_core::semantic_analysis::block_facts::loop_body_operand_sites;
         loop_body_operand_sites(&stmt.expression)

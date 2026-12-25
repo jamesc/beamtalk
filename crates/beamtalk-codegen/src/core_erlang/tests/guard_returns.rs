@@ -837,3 +837,91 @@ fn unchecked_or_narrowed_condition_is_decided_by_the_helper() {
         );
     }
 }
+
+/// The ways the rest of a method can introduce the local `a`.
+const INTRODUCTIONS: &[&str] = &[
+    "a := n",
+    "{a, b} := {n, 2}. a := a + b",
+    "#[a, b] := #[n, 2]. a := a + b",
+    "#(a | b) := #(n, 2). a := a + b size",
+    "a := n match: [a -> a + 1]",
+    "a := n match: [a when: [a > 2] -> a; _ -> 0]",
+    "a := {n, 2} match: [{a, b} -> a + b; _ -> 0]",
+    "{a, b} := n match: [a -> {a, 1}]. a := a + b",
+    "{a, b} := n match: [b -> {b, 1}]. a := a + b",
+];
+
+/// Statements that read, write or shadow `a`, in every frame a statement of
+/// the rest can open.
+const USES: [&str; 16] = [
+    "a := a + 1",
+    "{a, c} := {a, 1}. a := a + c",
+    "a := a match: [a -> a + 1]",
+    "c := a match: [a -> a + 1]. a := a + c",
+    "1 to: 3 do: [:i | a := a + i]",
+    "[a < 9] whileTrue: [a := a + 1]",
+    "#(1, 2) do: [:x | {c, d} := {x, 1}. a := a + c + d]",
+    "#(1, 2) do: [:x | {c, d} := {x, 1}. 1 to: 2 do: [:i | c := c + i]. a := a + c + d]",
+    "#(1, 2) do: [:x | c := x match: [c -> c + 1]. a := a + c]",
+    "c := #(1, 2) collect: [:a | a + 1]. a := a + c size",
+    "a := #(1, 2) inject: a into: [:a :x | a + x]",
+    "a > 2 ifTrue: [a := a + 1]",
+    "a > 2 ifTrue: [{c, d} := {a, 1}. 1 to: 2 do: [:i | c := c + i]. a := c + d]",
+    "a > 2 ifTrue: [c := a match: [c -> c + 1]. a := c] ifFalse: [a := 0]",
+    "a := [a + 1] on: Error do: [:e | 0]",
+    "[a := a + 1] ensure: [n]",
+];
+
+/// Generates, for each kind of method, one with a guard before each
+/// introduction of `a` and each of `uses`, and returns those the generator
+/// refuses.
+fn guards_left_undecided(uses: &[String]) -> Vec<String> {
+    let mut refused = Vec::new();
+    for class in [
+        "Value subclass: G",
+        "Object subclass: G",
+        "Actor subclass: G",
+    ] {
+        for side in ["", "class "] {
+            for introduction in INTRODUCTIONS {
+                for rest in uses {
+                    let source = format!(
+                        "{class}\n  {side}m: n =>\n    n isNil ifTrue: [^0]\n    {}\n",
+                        format!("{introduction}. {rest}. a").replace(". ", "\n    ")
+                    );
+                    let (module, diagnostics) = parse_normalised(&source);
+                    assert!(diagnostics.is_empty(), "{source}\n{diagnostics:?}");
+                    if let Err(error) = crate::core_erlang::generate_module(
+                        &module,
+                        crate::core_erlang::CodegenOptions::new("guards").with_source(&source),
+                    ) {
+                        refused.push(format!("{source}{error}"));
+                    }
+                }
+            }
+        }
+    }
+    refused
+}
+
+/// Whatever the rest of a method does with its own locals, a guard before it
+/// is decided inline: the rest is an arm in the method's own frame, and none of
+/// its names is an outer local that the arm changes. The analyses behind that
+/// decision must see every way a name is bound: by an assignment, by a
+/// destructuring one, and by a `match:` pattern in its own arm.
+#[test]
+fn a_guard_is_inline_whatever_the_rest_does_with_its_locals() {
+    let refused = guards_left_undecided(&USES.map(String::from));
+    assert!(refused.is_empty(), "{}", refused.join("\n"));
+}
+
+/// The same for every pair of uses.
+#[test]
+fn a_guard_is_inline_whatever_the_rest_does_corpus() {
+    let pairs: Vec<String> = USES
+        .iter()
+        .flat_map(|first| USES.iter().map(move |second| format!("{first}. {second}")))
+        .collect();
+    let refused = guards_left_undecided(&pairs);
+    assert!(refused.is_empty(), "{}", refused.join("\n"));
+}

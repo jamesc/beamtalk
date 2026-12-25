@@ -8,6 +8,7 @@
 //!
 //! split out of `control_flow/mod.rs`, no logic changes.
 
+use super::super::guard_returns::for_each_assigned_local;
 use super::super::threaded_ir::{StateAccFallbackReason, VersionPrefix, canonical_families};
 use super::super::{CodeGenContext, CodeGenError, CoreErlangGenerator, Result, block_analysis};
 use super::plan::ThreadingPlan;
@@ -1030,27 +1031,24 @@ impl CoreErlangGenerator {
         nested
     }
 
-    /// The locals `body` introduces with a top-level assignment and never
-    /// reads from outside (`captured_reads` is the body's own profile): decided
+    /// The locals `body` introduces with a top-level assignment (a destructuring
+    /// one included) and never reads from outside (`captured_reads` is the body's own profile): decided
     /// from the body alone, as `analyze_block` decides a "new binding", not
     /// from the live scope, so classification does not depend on how far
     /// lowering has got. The one rule behind "this local is the body's own,
     /// not an outer local the construct threads".
-    pub(in crate::core_erlang) fn body_introduced_locals<'a>(
-        body: &'a beamtalk_core::ast::Block,
+    pub(in crate::core_erlang) fn body_introduced_locals(
+        body: &beamtalk_core::ast::Block,
         captured_reads: &std::collections::HashSet<String>,
-    ) -> std::collections::HashSet<&'a str> {
-        body.body
-            .iter()
-            .filter_map(|stmt| match &stmt.expression {
-                Expression::Assignment { target, .. } => match target.as_ref() {
-                    Expression::Identifier(id) if !captured_reads.contains(id.name.as_str()) => {
-                        Some(id.name.as_str())
-                    }
-                    _ => None,
-                },
-                _ => None,
-            })
-            .collect()
+    ) -> std::collections::HashSet<ecow::EcoString> {
+        let mut introduced = std::collections::HashSet::new();
+        for stmt in &body.body {
+            for_each_assigned_local(&stmt.expression, &mut |name| {
+                if !captured_reads.contains(name.as_str()) {
+                    introduced.insert(name.clone());
+                }
+            });
+        }
+        introduced
     }
 }

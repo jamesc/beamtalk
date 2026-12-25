@@ -288,7 +288,10 @@ fn methods_mut(module: &mut Module) -> impl Iterator<Item = (&str, &mut MethodDe
 
 /// Calls `f` with each local name `expr` itself binds: the target of an
 /// assignment, or every name a destructuring assignment binds.
-fn for_each_assigned_local(expr: &Expression, f: &mut dyn FnMut(&EcoString)) {
+pub(in crate::core_erlang) fn for_each_assigned_local(
+    expr: &Expression,
+    f: &mut dyn FnMut(&EcoString),
+) {
     match expr {
         Expression::Assignment { target, .. } => {
             if let Expression::Identifier(id) = target.as_ref() {
