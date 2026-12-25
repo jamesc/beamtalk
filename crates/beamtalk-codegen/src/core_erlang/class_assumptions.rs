@@ -94,6 +94,12 @@ impl CoreErlangGenerator {
             form::do_prefix(form::call("beamtalk_class_assumptions", "record", [list]))
         ])
     }
+
+    /// The facts that code of this module relies on and that no `-on_load` gives to the runtime.
+    /// Nothing would notice a change of them, so a finished module must have none.
+    pub(in crate::core_erlang) fn unrecorded_assumptions(&self) -> Vec<&ClassAssumption> {
+        self.class_assumptions.iter().flatten().collect()
+    }
 }
 
 /// `unchanged` while `beamtalk_class_guard:changed/0` answers `false`, else `lookup`.

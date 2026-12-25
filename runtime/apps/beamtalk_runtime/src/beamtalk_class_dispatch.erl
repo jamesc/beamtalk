@@ -66,6 +66,7 @@ dispatch falls through to 'Class' instance methods via beamtalk_dispatch:lookup/
     class_reply/1,
     instantiation_call_timeout/1,
     local_session_context/0,
+    missing_class_error/3,
     no_class_error/2,
     raise_undefined_class/1,
     require_class_of_package/3,
@@ -1187,6 +1188,24 @@ no_class_error(Name, Selector) ->
                     <<"No class has this name: it was removed, or it is not loaded on this node">>
                 )
             )
+    end.
+
+-doc """
+The error of a send whose compiled call of `Module:FunName` found no such module (BT-7120): the
+`class_not_found` that a send which looks the class up raises. `none` when there is the class or the module, or when
+`FunName` is no class method.
+""".
+-spec missing_class_error(module(), atom(), [term()]) -> {ok, #beamtalk_error{}} | none.
+missing_class_error(Module, FunName, [ClassSelf | _]) ->
+    Name = beamtalk_class_object:name(ClassSelf),
+    case atom_to_binary(FunName) of
+        <<"class_", Selector/binary>> ->
+            case erlang:module_loaded(Module) orelse beamtalk_class_registry:class_exists(Name) of
+                true -> none;
+                false -> {ok, no_class_error(Name, binary_to_atom(Selector))}
+            end;
+        _ ->
+            none
     end.
 
 -doc """

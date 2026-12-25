@@ -165,6 +165,9 @@ define(Operation, ClassName, ClassInfo) ->
                     {error, beamtalk_late_spawn:no_room_error(ClassName, register)}
             end;
         {error, _} = Refused ->
+            %% BT-7120: compiled code may call this module directly. It has to look the class up now,
+            %% to say that there is none, and why.
+            ok = beamtalk_class_guard_swap:note_change({refused, ClassName}),
             Refused
     end.
 
@@ -313,6 +316,7 @@ init([]) ->
     ok = finish_unfinished(),
     ok = finish_definitions(),
     ok = beamtalk_class_shadow_flags:erase_all_static_call_keys(),
+    ok = beamtalk_class_assumptions:start(),
     ok = beamtalk_constructor_owner:forget_gone_classes(),
     {ok, no_state}.
 

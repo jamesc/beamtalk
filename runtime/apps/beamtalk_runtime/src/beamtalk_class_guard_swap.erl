@@ -18,8 +18,9 @@ slower than it was asks for that first.
 -include_lib("kernel/include/logger.hrl").
 
 -doc """
-A fact that compiled code relies on is about to stop being so, for the reason `Why`. When this returns, `beamtalk_class_guard:changed/0` answers
-`true` in every process, so the caller may make the change.
+A fact that compiled code relies on is about to stop being so, for the reason `Why`. When this
+returns, `beamtalk_class_guard:changed/0` answers `true` in every process, so the caller may make the
+change.
 """.
 -spec note_change(term()) -> ok.
 note_change(Why) ->

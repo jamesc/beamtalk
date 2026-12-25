@@ -27,14 +27,17 @@ So a module's facts are there either before a write, which then finds them, or a
 are compared with what it wrote.
 
 **A class that isn't loaded contradicts nothing.** Its caller can be loaded first, and the first use
-of the class loads it. A class that is removed, renamed, or put into another module swaps the guard
-whatever was recorded (`beamtalk_superclass_module`).
+of the class loads it. When there is no such module on the node, the guard is swapped: the send then
+looks the class up and raises `class_not_found`. A module that goes away later, or that is refused when
+it is loaded, leaves `undef` at the call, which `beamtalk_exception_handler` turns into the same error. A class
+that is removed, renamed, or put into another module swaps the guard whatever was recorded
+(`beamtalk_superclass_module`).
 
 The facts of a module stay when it is loaded again, because processes can still run its old code. At
 worst that swaps the guard for a fact that nobody relies on any more.
 """.
 
--export([record/1, recorded/1, chain_changes/2, class_side_changed/1, check_class_side/0]).
+-export([start/0, record/1, recorded/1, chain_changes/2, class_side_changed/1, check_class_side/0]).
 
 -export_type([assumption/0]).
 
@@ -43,6 +46,26 @@ worst that swaps the guard for a fact that nobody relies on any more.
 -type assumption() ::
     {chain, Class :: atom(), Chain :: atom()}
     | {class_side, Class :: atom(), Selector :: atom(), module(), Fun :: atom()}.
+
+-doc """
+The registrar starts. One that was killed between a write and the comparison left facts that nobody
+compared, so all are compared now. Facts that are gone with their table can't be: nobody may rely on them.
+""".
+-spec start() -> ok.
+start() ->
+    Lost = ets:whereis(?TABLE) =:= undefined andalso persistent_term:get(?TABLE, false),
+    case Lost of
+        true -> beamtalk_class_guard_swap:note_change(facts_lost);
+        false -> ok
+    end,
+    ok = ensure_table(),
+    lists:foreach(fun({_, _} = Row) -> check(assumption(Row)) end, ets:tab2list(?TABLE)).
+
+-spec ensure_table() -> ok.
+ensure_table() ->
+    beamtalk_ets_heir:ensure_shared_table(?TABLE, [
+        bag, public, named_table, {read_concurrency, true}
+    ]).
 
 -doc "Called by a compiled module's `-on_load` with the facts its code relies on.".
 -spec record([assumption()]) -> ok.
@@ -56,15 +79,20 @@ record(Assumptions) ->
 -doc "Keep `Assumptions` and compare them with the classes. Only the registrar calls it.".
 -spec recorded([assumption()]) -> ok.
 recorded(Assumptions) ->
-    ok = beamtalk_ets_heir:ensure_shared_table(?TABLE, [
-        bag, public, named_table, {read_concurrency, true}
-    ]),
+    ok = ensure_table(),
+    persistent_term:get(?TABLE, false) orelse persistent_term:put(?TABLE, true),
     true = ets:insert(?TABLE, [row(A) || A <- Assumptions]),
     lists:foreach(fun check/1, Assumptions).
 
 -spec row(assumption()) -> tuple().
 row({chain, Class, Chain}) -> {{chain, Class}, Chain};
 row({class_side, Class, Selector, Module, Fun}) -> {{class_side, Class}, {Selector, Module, Fun}}.
+
+-spec assumption(tuple()) -> assumption().
+assumption({{chain, Class}, Chain}) ->
+    {chain, Class, Chain};
+assumption({{class_side, Class}, {Selector, Module, Fun}}) ->
+    {class_side, Class, Selector, Module, Fun}.
 
 -spec check(assumption()) -> ok.
 check({chain, Class, Chain} = Assumption) ->
@@ -75,9 +103,22 @@ check({chain, Class, Chain} = Assumption) ->
     end;
 check({class_side, Class, Selector, Module, Fun} = Assumption) ->
     case beamtalk_class_shadow_flags:class_side_target(Class, Selector) of
-        unknown -> ok;
+        unknown -> check_module(Assumption, Class, Module);
         {Module, Fun} -> ok;
         Other -> broken(Assumption, Other)
+    end.
+
+%% The first call of a module that isn't loaded loads it. Only a class that is not there is asked
+%% for: while the runtime starts, no loaded class answers yet.
+-spec check_module(assumption(), atom(), module()) -> ok.
+check_module(Assumption, Class, Module) ->
+    case
+        beamtalk_class_registry:class_exists(Class) orelse
+            erlang:module_loaded(Module) orelse
+            is_list(code:where_is_file(atom_to_list(Module) ++ ".beam"))
+    of
+        true -> ok;
+        false -> broken(Assumption, no_module)
     end.
 
 -doc "The chain of `Class` is about to become `New` (`undefined`: it is about to go).".
@@ -106,8 +147,8 @@ check_class_side() ->
     lists:foreach(fun check_row/1, rows({class_side, '_'})).
 
 -spec check_row(tuple()) -> ok.
-check_row({{class_side, Class}, {Selector, Module, Fun}}) ->
-    check({class_side, Class, Selector, Module, Fun}).
+check_row(Row) ->
+    check(assumption(Row)).
 
 -spec rows(term()) -> [tuple()].
 rows(Key) ->
