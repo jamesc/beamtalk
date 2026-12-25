@@ -963,3 +963,22 @@ fn test_block_param_read_is_not_captured() {
     );
     assert!(analysis.local_reads.contains("x"));
 }
+
+/// A pattern variable is bound in its own arm, its guard included, and nowhere
+/// else: `a` is a local of the block that no arm captures, while `c` is read
+/// in an arm that does not bind it.
+#[test]
+fn match_pattern_variables_are_bound_in_their_own_arm() {
+    let analysis = analyze_block(&parse_block(
+        "[:n | a := n match: [a when: [a > d] -> a + e; _ -> 0]. \
+         b := n match: [c -> c; _ -> c]. a + b]",
+    ));
+    let mut captured: Vec<_> = analysis.captured_reads.iter().map(String::as_str).collect();
+    captured.sort_unstable();
+    assert_eq!(captured, ["c", "d", "e"]);
+
+    // The arm's binding ends with the arm.
+    let analysis = analyze_block(&parse_block("[:n | n match: [c -> c]. c := c + 1]"));
+    assert!(analysis.captured_reads.contains("c"));
+    assert!(analysis.local_writes.contains("c"));
+}
