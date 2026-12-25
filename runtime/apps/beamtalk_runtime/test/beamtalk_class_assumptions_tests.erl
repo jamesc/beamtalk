@@ -117,7 +117,9 @@ raised(Class, Selector) ->
     try beamtalk_class_dispatch:class_send(Class, Selector, []) of
         Answer -> {answered, Answer}
     catch
-        error:#{error := #beamtalk_error{kind = Kind, class = Of, selector = Sel, hint = Hint}} ->
+        Type:Why:Stack ->
+            #{error := Error} = beamtalk_exception_handler:ensure_wrapped(Type, Why, Stack),
+            #beamtalk_error{kind = Kind, class = Of, selector = Sel, hint = Hint} = Error,
             {Kind, Of, Sel, text(Hint)}
     end.
 
