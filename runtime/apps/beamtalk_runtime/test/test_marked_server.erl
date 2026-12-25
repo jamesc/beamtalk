@@ -21,6 +21,7 @@ start_link(Class) ->
     gen_server:start_link(?MODULE, Class, []).
 
 init(Class) ->
+    %% White-box: fakes the `'$beamtalk_actor'` process-dictionary marker of an actor.
     erlang:put('$beamtalk_actor', Class),
     {ok, Class}.
 

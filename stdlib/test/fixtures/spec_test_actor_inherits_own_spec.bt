@@ -1,0 +1,6 @@
+// Copyright 2026 James Casey
+// SPDX-License-Identifier: Apache-2.0
+
+// BT-7119: inherits a `supervisionSpec` a superclass defines, for supervision_spec_test.bt
+
+SpecTestActorOwnSpec subclass: SpecTestActorInheritsOwnSpec

@@ -1299,6 +1299,7 @@ flat_send_cost_with_many_live_actors_test_() ->
 spawn_marked_filler() ->
     Parent = self(),
     F = spawn(fun() ->
+        %% White-box: fakes the `'$beamtalk_actor'` process-dictionary marker of an actor.
         erlang:put('$beamtalk_actor', 'Filler'),
         Parent ! {filler_ready, self()},
         receive

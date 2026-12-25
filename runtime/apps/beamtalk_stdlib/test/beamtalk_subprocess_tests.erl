@@ -779,22 +779,24 @@ helper_dies_before_starting(Mod, How) ->
     Flag = filename:join(beamtalk_test_fs:tmp_dir("bt6883"), "deaf"),
     Nobody = #beamtalk_object{class = 'Nobody', class_mod = nobody, pid = self()},
     Config = base_config(Mod, <<"/bin/cat">>, Nobody),
-    {Body, Ready} =
+    {Body, AwaitReady} =
         case How of
             gone ->
-                {"exit 3", fun(Port) -> erlang:port_info(Port) =:= undefined end};
+                {"exit 3", fun(Port) ->
+                    beamtalk_test_wait:until(fun() -> erlang:port_info(Port) =:= undefined end)
+                end};
             deaf ->
                 {
                     ["exec 0<&-; : > '", Flag, "'; exec sleep 5"],
-                    fun(_Port) -> filelib:is_regular(Flag) end
+                    fun(_Port) -> beamtalk_subprocess_test_helpers:await_deaf(Flag) end
                 };
             reads ->
-                {"head -c 4 >/dev/null; exit 3", fun(_Port) -> true end}
+                {"head -c 4 >/dev/null; exit 3", fun(_Port) -> ok end}
         end,
     %% Holds the command back until the helper is in the state under test.
     meck:new(beamtalk_exec_port, [passthrough]),
     meck:expect(beamtalk_exec_port, start_child, fun(Port, Id, Exe, Args, Options) ->
-        beamtalk_test_wait:until(fun() -> Ready(Port) end),
+        ok = AwaitReady(Port),
         meck:passthrough([Port, Id, Exe, Args, Options])
     end),
     Old = process_flag(trap_exit, true),
@@ -851,7 +853,7 @@ helper_dies_before_a_write(Mod) ->
     try
         beamtalk_subprocess_test_helpers:with_exec_binary(Helper, fun() ->
             {ok, Pid} = Mod:start(base_config(Mod, <<"/bin/cat">>, Nobody)),
-            beamtalk_test_wait:until(fun() -> filelib:is_regular(Flag) end),
+            ok = beamtalk_subprocess_test_helpers:await_deaf(Flag),
             ?assertMatch(
                 {error, #beamtalk_error{kind = port_closed}},
                 gen_server:call(Pid, {'writeLine:', [<<"x">>]})

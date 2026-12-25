@@ -46,6 +46,7 @@ registrar_test_() ->
         {"a change of a class that is not there changes nothing", fun update_absent/0},
         {"a definition that names a renamed superclass gets the renamed class",
             fun renamed_superclass/0},
+        {"no class gets a superclass that is the class or below it", fun no_cycle/0},
         {"a class without a module still has none under its new name", fun module_less_rename/0},
         {"subclasses that have only a row follow a class that was compiled again",
             fun reparented_subclasses/0},
@@ -221,6 +222,38 @@ update_absent() ->
     ?assertEqual(absent, beamtalk_class_registrar:remove_class_method(Name, foo)),
     ?assertEqual(gone, beamtalk_class_registrar:remove(Name)),
     ?assertNot(beamtalk_class_registry:class_exists(Name)).
+
+no_cycle() ->
+    [A, B, C, D, Missing] =
+        Names = [
+            beamtalk_test_unique:atom(P)
+         || P <- ["BT6614A", "BT6614B", "BT6614C", "BT6614D", "BT6614Missing"]
+        ],
+    Under = fun(Super) -> (info())#{superclass => Super} end,
+    {ok, _} = beamtalk_class_registrar:register(A, info()),
+    {ok, _} = beamtalk_class_registrar:register(B, Under(A)),
+    {ok, _} = beamtalk_class_registrar:register(C, Under(B)),
+    Refused = fun(Answer) ->
+        ?assertMatch(
+            {error, #beamtalk_error{kind = type_error, selector = 'superclass:'}}, Answer
+        )
+    end,
+    [Refused(beamtalk_class_registrar:register(A, Under(S))) || S <- [A, B, C]],
+    Refused(beamtalk_class_registrar:update(A, Under(C))),
+    ?assertEqual({ok, none}, beamtalk_class_metadata:lookup_superclass(A)),
+    %% The old name of a renamed class is the class.
+    {ok, _} = beamtalk_class_registrar:rename(A, D),
+    Refused(beamtalk_class_registrar:register(D, Under(A))),
+    ?assertEqual({ok, none}, beamtalk_class_metadata:lookup_superclass(D)),
+    %% The chain ends at a class that is not there: neither a definition nor a rename closes it.
+    {ok, _} = beamtalk_class_registrar:register(D, Under(Missing)),
+    Refused(beamtalk_class_registrar:create(Missing, Under(C))),
+    Refused(beamtalk_class_registrar:rename(C, Missing)),
+    ?assertNot(beamtalk_class_registry:class_exists(Missing)),
+    ?assertEqual({ok, B}, beamtalk_class_metadata:lookup_superclass(C)),
+    %% A class made without a module parks nothing for the loaders.
+    ?assertEqual([], beamtalk_class_registry:drain_pending_load_errors_by_names(Names)),
+    stop([C, B, D]).
 
 module_less_rename() ->
     Old = beamtalk_test_unique:atom("BT7105Built"),

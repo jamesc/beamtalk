@@ -1,0 +1,341 @@
+// Copyright 2026 James Casey
+// SPDX-License-Identifier: Apache-2.0
+
+// What the classes above an actor's class decide about it follows a change of those classes,
+// while the actor's class stays as it was compiled (BT-7119): which `initialize` methods run
+// (each class's current one, once, from the top down), which fields need a value, whether
+// `terminate:` runs at a shutdown, and whether a `Server` is told about linked exits.
+
+Workspace changes clear
+// => _
+
+Actor subclass: IcTop  state: log = #(). log => self.log. add: x => self.log := self.log add: x. initialize => self add: #top
+// => _
+
+IcTop subclass: IcMid  initialize => self add: #mid
+// => _
+
+IcMid subclass: IcLow  initialize => self add: #low
+// => _
+
+IcLow spawn log
+// => ["#top","#mid","#low"]
+
+// === The class in the middle: loses it, gains it, changes it ===
+
+IcTop subclass: IcMid  other => 1
+// => _
+
+IcLow spawn log
+// => ["#top","#low"]
+
+IcMid spawn log
+// => ["#top"]
+
+IcTop subclass: IcMid  initialize => self add: #mid2
+// => _
+
+IcLow spawn log
+// => ["#top","#mid2","#low"]
+
+IcMid >> initialize => self add: #mid3
+// => _
+
+IcLow spawn log
+// => ["#top","#mid3","#low"]
+
+(IcLow spawnWith: #{#log => #(#given)}) log
+// => ["#given","#top","#mid3","#low"]
+
+IcMid removeSelector: #initialize
+// => _
+
+IcLow spawn log
+// => ["#top","#low"]
+
+IcMid >> initialize => self add: #mid4
+// => _
+
+IcLow spawn log
+// => ["#top","#mid4","#low"]
+
+// === The class at the top, and two at once ===
+
+IcTop >> initialize => self add: #top1
+// => _
+
+IcLow spawn log
+// => ["#top1","#mid4","#low"]
+
+IcTop removeSelector: #initialize
+// => _
+
+IcLow spawn log
+// => ["#mid4","#low"]
+
+IcMid removeSelector: #initialize
+// => _
+
+IcLow spawn log
+// => ["#low"]
+
+IcTop >> initialize => self add: #top2
+// => _
+
+IcMid >> initialize => self add: #mid5
+// => _
+
+IcLow spawn log
+// => ["#top2","#mid5","#low"]
+
+// === No class had one when the subclass was compiled ===
+
+Actor subclass: IcBase  state: log = #(). log => self.log. add: x => self.log := self.log add: x
+// => _
+
+IcBase subclass: IcBetween  other => 1
+// => _
+
+IcBetween subclass: IcLeaf  state: x = 1
+// => _
+
+IcLeaf spawn log
+// => []
+
+IcBetween >> initialize => self add: #between
+// => _
+
+IcLeaf spawn log
+// => ["#between"]
+
+IcBase >> initialize => self add: #base
+// => _
+
+IcLeaf spawn log
+// => ["#base","#between"]
+
+IcLeaf >> initialize => self add: #leaf
+// => _
+
+IcLeaf spawn log
+// => ["#base","#between","#leaf"]
+
+// === A failing one names itself, and no later one runs ===
+
+IcBetween >> initialize => self error: "no luck"
+// => _
+
+IcLeaf spawn
+// => ERROR: no luck
+
+// === The class in the middle gets another superclass ===
+
+Actor subclass: IcOther  state: log = #(). log => self.log. add: x => self.log := self.log add: x. initialize => self add: #other
+// => _
+
+IcOther subclass: IcMid  initialize => self add: #moved
+// => _
+
+IcLow spawn log
+// => ["#other","#moved","#low"]
+
+// === A class further up is left out by a change below it, and removed ===
+
+Actor subclass: IcRoot  state: log = #(). log => self.log. add: x => self.log := self.log add: x
+// => _
+
+IcRoot subclass: IcGone  initialize => self add: #gone
+// => _
+
+IcGone subclass: IcStay  other => 1
+// => _
+
+IcStay subclass: IcEnd  initialize => self add: #end
+// => _
+
+IcEnd spawn log
+// => ["#gone","#end"]
+
+IcRoot subclass: IcStay  other => 1
+// => _
+
+IcEnd spawn log
+// => ["#end"]
+
+IcGone removeFromSystem
+// => _
+
+IcEnd spawn log
+// => ["#end"]
+
+// === ClassBuilder: without an `initialize`, and with one ===
+
+Object classBuilder name: #IcMid; superclass: IcTop; methods: #{#built => [:_s | #built]}; register
+// => IcMid
+
+IcLow spawn log
+// => ["#top2","#low"]
+
+IcLow spawn built
+// => #built
+
+Object classBuilder name: #IcMid; superclass: IcTop; methods: #{#initialize => [:me | me add: #built]}; register
+// => IcMid
+
+IcLow spawn log
+// => ["#top2","#built","#low"]
+
+Object classBuilder name: #IcMid; superclass: IcOther; methods: #{#initialize => [:me | me add: #built2]}; register
+// => IcMid
+
+IcLow spawn log
+// => ["#other","#built2","#low"]
+
+IcTop subclass: IcMid  initialize => self add: #source
+// => _
+
+IcLow spawn log
+// => ["#top2","#source","#low"]
+
+// === A Server ===
+
+Server subclass: IcServer  state: log = #(). log => self.log. add: x => self.log := self.log add: x
+// => _
+
+IcServer subclass: IcLowServer  initialize => self add: #low
+// => _
+
+IcServer >> initialize => self add: #server
+// => _
+
+IcLowServer spawn log
+// => ["#server","#low"]
+
+// === A supervisor: its `initialize` is an ordinary message, so the nearest one runs ===
+
+Actor subclass: IcNotes  state: log = #(). log => self.log. add: x => self.log := self.log add: x
+// => _
+
+_notes := IcNotes spawnAs: #icNotes
+// => _
+
+Supervisor subclass: IcSup  childSpecs => #(). initialize => (Actor named: #icNotes) unwrap add: #sup
+// => _
+
+IcSup subclass: IcLowSup  other => 1
+// => _
+
+IcLowSup spawn stop
+// => _
+
+IcSup >> initialize => (Actor named: #icNotes) unwrap add: #sup2
+// => _
+
+IcLowSup spawn stop
+// => _
+
+_notes unwrap log
+// => ["#sup","#sup2"]
+
+// === A field that needs a value: gained, given, assigned, lost ===
+
+Actor subclass: IcField  state: x = 1. x => self.x
+// => _
+
+IcField subclass: IcLowField  other => 1
+// => _
+
+IcLowField spawn x
+// => 1
+
+Actor subclass: IcField  state: x = 1. state: need :: Integer. x => self.need
+// => _
+
+IcLowField spawn
+// => ERROR: IcField field 'need' (:: Integer) was not initialized
+
+(IcLowField spawnWith: #{#need => 2}) x
+// => 2
+
+IcField >> initialize => self.need := 3
+// => _
+
+IcLowField spawn x
+// => 3
+
+Actor subclass: IcField  state: x = 1. x => self.x
+// => _
+
+IcLowField spawn x
+// => 1
+
+// === `terminate:`: a supervisor's shutdown runs it for an actor started after the change ===
+
+Actor subclass: IcTerm  state: x = 1. x => self.x
+// => _
+
+IcTerm subclass: IcLowTerm  other => 1
+// => _
+
+Supervisor subclass: IcTermSup  childSpecs => #(IcLowTerm)
+// => _
+
+_running := IcLowTerm spawn
+// => _
+
+IcTerm >> terminate: _reason => (Actor named: #icNotes) unwrap add: #terminated
+// => _
+
+((Erlang erlang) process_info: _running pid with: #trap_exit) at: 2
+// => false
+
+((Erlang erlang) process_info: IcLowTerm spawn pid with: #trap_exit) at: 2
+// => true
+
+IcTermSup spawn stop
+// => _
+
+_notes unwrap log
+// => ["#sup","#sup2","#terminated"]
+
+IcTerm removeSelector: #terminate:
+// => _
+
+((Erlang erlang) process_info: IcLowTerm spawn pid with: #trap_exit) at: 2
+// => false
+
+_notes unwrap stop
+// => _
+
+// === `onLinkedExit:reason:` of a Server ===
+
+_exit := Tuple withAll: #(#EXIT, ((Erlang erlang) whereis: #init), #normal)
+// => _
+
+IcServer >> onLinkedExit: _pid reason: reason => self add: reason
+// => _
+
+_server := IcLowServer spawn
+// => _
+
+(Erlang erlang) send: _server pid msg: _exit
+// => _
+
+_server log
+// => ["#server","#low","#normal"]
+
+IcServer removeSelector: #onLinkedExit:reason:
+// => _
+
+(Erlang erlang) send: _server pid msg: _exit
+// => _
+
+_server log
+// => ["#server","#low","#normal"]
+
+// A class that stays is re-checked with every later change in this session's image.
+#(IcLow, IcMid, IcTop, IcOther, IcEnd, IcStay, IcRoot, IcLeaf, IcBetween, IcBase, IcLowServer, IcServer, IcLowSup, IcSup, IcNotes, IcLowField, IcField, IcTermSup, IcLowTerm, IcTerm) do: [:each | each removeFromSystem]
+// => _
+
+Workspace changes clear
+// => _

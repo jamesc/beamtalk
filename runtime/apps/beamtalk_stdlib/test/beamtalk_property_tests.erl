@@ -1353,6 +1353,39 @@ isolated_hung_generation_is_marked_test() ->
         ?P:check(G, fun(_) -> true end, #{case_limit_ms => 50, max_evaluations => 2}),
     ?assertMatch(#{kind := timeout, phase := generate}, Failure).
 
+%% The limit counts from the case's first turn, not from its spawn. Here
+%% processes of a higher priority keep every scheduler for longer than the limit,
+%% and the caller is woken before the case is.
+isolated_limit_does_not_count_the_wait_for_a_first_turn_test() ->
+    Limit = 30,
+    Busy = fun Loop(Until) ->
+        erlang:monotonic_time(millisecond) < Until andalso Loop(Until)
+    end,
+    Self = self(),
+    Priority = process_flag(priority, max),
+    try
+        Until = erlang:monotonic_time(millisecond) + 3 * Limit,
+        [
+            spawn_opt(fun() -> Busy(Until) end, [link, {priority, high}])
+         || _ <- lists:seq(1, 2 * erlang:system_info(schedulers_online))
+        ],
+        Hang = fun(_) ->
+            Self ! checking,
+            receive
+                never -> ok
+            end
+        end,
+        #{result := failed, shrunk := #{outcome := {fail, Failure}}} =
+            ?P:check(?P:byte(), Hang, #{case_limit_ms => Limit, max_evaluations => 1}),
+        ?assertMatch(#{kind := timeout, phase := check}, Failure),
+        receive
+            checking -> ok
+        after 0 -> error(the_check_did_not_run)
+        end
+    after
+        process_flag(priority, Priority)
+    end.
+
 %% A check that always hangs, over a generator that hangs on the zero choice:
 %% shrinking must not accept the generation hang in place of the check hang.
 shrink_keeps_a_check_hang_apart_from_a_generation_hang_test() ->

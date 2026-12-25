@@ -1043,7 +1043,6 @@ fails as a raise of that exit.
 evaluate_isolated(G, Check, Source0, LimitMs) when is_integer(LimitMs), LimitMs > 0 ->
     Parent = self(),
     Ref = make_ref(),
-    Deadline = erlang:monotonic_time(millisecond) + LimitMs,
     %% Every process the case starts inherits this group leader, which is how
     %% `after_case/2` knows them (BT-6930).
     Mark = beamtalk_property_cleanup:new_mark(),
@@ -1055,6 +1054,9 @@ evaluate_isolated(G, Check, Source0, LimitMs) when is_integer(LimitMs), LimitMs 
         Self = self(),
         _ = spawn(fun() -> beamtalk_test_case:kill_with_runner(Parent, Self) end),
         Notify = fun(Partial) -> Parent ! {Ref, generated, Partial} end,
+        %% The limit counts from here: on a busy machine the worker can wait
+        %% longer than that for its first turn, and has then hung nowhere.
+        Parent ! {Ref, started},
         Parent ! {Ref, done, evaluate(G, Check, Source0, Notify)},
         %% Wait to be killed rather than exit: a normal exit would not take the
         %% processes the case linked to the worker down with it.
@@ -1062,7 +1064,7 @@ evaluate_isolated(G, Check, Source0, LimitMs) when is_integer(LimitMs), LimitMs 
             {Ref, never} -> ok
         end
     end),
-    {Evaluation, State} = await_worker(Ref, Worker, Mon, Deadline, LimitMs, undefined),
+    {Evaluation, State} = await_worker(Ref, Worker, Mon, not_started, LimitMs, undefined),
     Final =
         case stop_worker(Ref, Worker, Mon, State) of
             %% A result sent as the limit expired beats a timeout (as in
@@ -1073,8 +1075,15 @@ evaluate_isolated(G, Check, Source0, LimitMs) when is_integer(LimitMs), LimitMs 
     Final#{case_mark => Mark}.
 
 await_worker(Ref, Worker, Mon, Deadline, LimitMs, Partial) ->
-    Left = max(0, Deadline - erlang:monotonic_time(millisecond)),
+    Left =
+        case Deadline of
+            not_started -> infinity;
+            _ -> max(0, Deadline - erlang:monotonic_time(millisecond))
+        end,
     receive
+        {Ref, started} ->
+            Started = erlang:monotonic_time(millisecond),
+            await_worker(Ref, Worker, Mon, Started + LimitMs, LimitMs, Partial);
         {Ref, generated, Generated} ->
             await_worker(Ref, Worker, Mon, Deadline, LimitMs, Generated);
         {Ref, done, Done} ->

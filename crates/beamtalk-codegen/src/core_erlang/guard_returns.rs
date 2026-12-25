@@ -123,8 +123,9 @@ use beamtalk_core::ast::{
     Block, Expression, ExpressionStatement, KeywordPart, MessageSelector, MethodDefinition, Module,
 };
 use beamtalk_core::ast_walker::walk_expression;
+use beamtalk_core::semantic_analysis::TypeMap;
+use beamtalk_core::semantic_analysis::block_facts::for_each_local_bound_by;
 use beamtalk_core::semantic_analysis::facts::body_has_block_nlr;
-use beamtalk_core::semantic_analysis::{TypeMap, extract_pattern_bindings};
 use beamtalk_core::source_analysis::Span;
 use beamtalk_core::state_threading_selectors::{
     StructuralBinary, is_inlined_conditional_send, structural_binary,
@@ -286,24 +287,6 @@ fn methods_mut(module: &mut Module) -> impl Iterator<Item = (&str, &mut MethodDe
     })
 }
 
-/// Calls `f` with each local name `expr` itself binds: the target of an
-/// assignment, or every name a destructuring assignment binds.
-fn for_each_assigned_local(expr: &Expression, f: &mut dyn FnMut(&EcoString)) {
-    match expr {
-        Expression::Assignment { target, .. } => {
-            if let Expression::Identifier(id) = target.as_ref() {
-                f(&id.name);
-            }
-        }
-        Expression::DestructureAssignment { pattern, .. } => {
-            for id in extract_pattern_bindings(pattern).0 {
-                f(&id.name);
-            }
-        }
-        _ => {}
-    }
-}
-
 /// One method's rewrite: what it records, and what it needs to know about
 /// the method's locals.
 struct Rewriter<'t> {
@@ -356,7 +339,7 @@ impl<'t> Rewriter<'t> {
                     rw.parameters
                         .extend(block.parameters.iter().map(|p| p.name.clone()));
                 }
-                for_each_assigned_local(e, &mut |name| {
+                for_each_local_bound_by(e, &mut |name| {
                     *rw.assignments.entry(name.clone()).or_default() += 1;
                 });
             });
@@ -537,17 +520,26 @@ impl<'t> Rewriter<'t> {
     /// earlier) would become an outer local of the branch, which a
     /// construct in `rest` then threads where the method as written does
     /// not, and the core recognizer (`block_facts`) would disagree.
+    ///
+    /// The lowering asks the same question of the branch, and inlines it only
+    /// when the answer is no
+    /// ([`CoreErlangGenerator::writes_a_local_from_outside`]). So `rest` is also
+    /// asked that: should the two ever disagree, the guard keeps its frame
+    /// rather than become a conditional the lowering cannot decide.
     fn can_absorb(&self, rest: &[ExpressionStatement]) -> bool {
         let mut in_rest: HashMap<EcoString, usize> = HashMap::new();
         for stmt in rest {
             walk_expression(&stmt.expression, &mut |e| {
-                for_each_assigned_local(e, &mut |name| {
+                for_each_local_bound_by(e, &mut |name| {
                     *in_rest.entry(name.clone()).or_default() += 1;
                 });
             });
         }
         in_rest.iter().all(|(name, n)| {
             !self.parameters.contains(name) && self.assignments.get(name) == Some(n)
+        }) && rest.first().is_none_or(|first| {
+            let branch = Block::new(Vec::new(), rest.to_vec(), first.expression.span());
+            !CoreErlangGenerator::writes_a_local_from_outside(&branch)
         })
     }
 }

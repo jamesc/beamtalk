@@ -1000,9 +1000,21 @@ impl CoreErlangGenerator {
         }
     }
 
+    /// Whether `block` changes a local it does not introduce itself, by its own
+    /// text: directly, or in a loop or fold nested in it. The two scans behind
+    /// [`Self::body_has_list_op_cross_scope_mutations`] and the block analysis,
+    /// for a block that is not in the tree yet and so has no facts.
+    pub(in crate::core_erlang) fn writes_a_local_from_outside(
+        block: &beamtalk_core::ast::Block,
+    ) -> bool {
+        let facts = beamtalk_core::semantic_analysis::SemanticFacts::default();
+        !Self::captured_mutations_for_block(block).is_empty()
+            || !Self::nested_cross_scope_writes_outside(block, &facts).is_empty()
+    }
+
     /// The cross-scope writes found by recursing into `block`'s statements,
     /// minus the names `block` owns: its parameters and the locals it
-    /// introduces with a top-level assignment (`k := 0. [k < 3] whileTrue:
+    /// introduces outside its nested blocks (`k := 0. [k < 3] whileTrue:
     /// [...]` — crossed by the loop nested in it but belonging to neither the
     /// enclosing constructs nor the outer scope). The one rule both the
     /// wrapping-construct and the loop/fold branches of
@@ -1030,27 +1042,25 @@ impl CoreErlangGenerator {
         nested
     }
 
-    /// The locals `body` introduces with a top-level assignment and never
-    /// reads from outside (`captured_reads` is the body's own profile): decided
+    /// The locals `body` introduces with an assignment outside its nested blocks
+    /// (a destructuring one and one used as a value included) and never reads
+    /// from outside (`captured_reads` is the body's own profile): decided
     /// from the body alone, as `analyze_block` decides a "new binding", not
     /// from the live scope, so classification does not depend on how far
     /// lowering has got. The one rule behind "this local is the body's own,
     /// not an outer local the construct threads".
-    pub(in crate::core_erlang) fn body_introduced_locals<'a>(
-        body: &'a beamtalk_core::ast::Block,
+    pub(in crate::core_erlang) fn body_introduced_locals(
+        body: &beamtalk_core::ast::Block,
         captured_reads: &std::collections::HashSet<String>,
-    ) -> std::collections::HashSet<&'a str> {
+    ) -> std::collections::HashSet<ecow::EcoString> {
         body.body
             .iter()
-            .filter_map(|stmt| match &stmt.expression {
-                Expression::Assignment { target, .. } => match target.as_ref() {
-                    Expression::Identifier(id) if !captured_reads.contains(id.name.as_str()) => {
-                        Some(id.name.as_str())
-                    }
-                    _ => None,
-                },
-                _ => None,
+            .flat_map(|stmt| {
+                beamtalk_core::semantic_analysis::block_facts::names_assigned_outside_nested_blocks(
+                    &stmt.expression,
+                )
             })
+            .filter(|name| !captured_reads.contains(name.as_str()))
             .collect()
     }
 }

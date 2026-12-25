@@ -1,21 +1,22 @@
 // Copyright 2026 James Casey
 // SPDX-License-Identifier: Apache-2.0
 
-// BT-7092: the generated class-side `supervisionSpec` of an actor is indexed
-// like the other generated methods.
+// An actor inherits its class-side `supervisionSpec` from `Actor` (BT-7119), and
+// the navigation queries and `help:` say so.
 //
 // Fixture: fixtures/bare_supervised_actor.bt.
 
 TestCase subclass: SystemNavigationSupervisionSpecTest
 
-  testActorWithoutMethodsOfItsOwnIsIndexed =>
+  testActorWithoutMethodsOfItsOwnIsNotMissingFromTheIndex =>
     self deny: ((Erlang beamtalk_xref) loaded_unindexed_classes includes: #BareSupervisedActor)
 
-  testImplementorsIncludeTheGeneratedMethod =>
+  testImplementorsAreTheClassesThatDefineIt =>
     implementors := SystemNavigation implementorsOf: #supervisionSpec
-    self assert: (implementors includes: BareSupervisedActor class)
+    self assert: (implementors includes: Actor class)
+    self assert: (implementors includes: SpecTestActorOwnSpec class)
+    self deny: (implementors includes: BareSupervisedActor class)
 
-  testGeneratedMethodIsDocumented =>
+  testInheritedMethodIsDocumented =>
     help := Beamtalk help: BareSupervisedActor selector: #supervisionSpec
     self assert: (help includesSubstring: "supervisionSpec -> SupervisionSpec")
-    self assert: (help includesSubstring: "Compiler-derived")

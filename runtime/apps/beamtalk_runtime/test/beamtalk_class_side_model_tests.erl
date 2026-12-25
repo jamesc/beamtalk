@@ -77,6 +77,8 @@ after. It does not find an installer that skips its second check under the class
 -export([
     load/3, build/3, install_fun/3, remove_fun/2, remove/1, rename/2, sends/3, self_send/1, kind/2
 ]).
+%% For `beamtalk_class_side_parallel_model_tests`
+-export([setup/0, teardown/1]).
 %% Called by the modules of the pool
 -export([registers/1]).
 
@@ -114,9 +116,10 @@ sequential_test_() ->
         beamtalk_test_model:check(sequential, ?MODULE, #{cases => ?PULL_REQUEST_CASES})
     end}.
 
-%% Only when BT_MODEL_CASES is set (the nightly run and `just test-models-soak`).
+%% Only when BT_MODEL_CASES is set (the nightly run and `just test-models-soak`). The parallel
+%% property is in `beamtalk_class_side_parallel_model_tests`.
 soak_test_() ->
-    beamtalk_test_model:soak(?MODULE, fun setup/0, fun teardown/1).
+    beamtalk_test_model:soak([sequential], ?MODULE, fun setup/0, fun teardown/1).
 
 pull_request_enabled() -> true.
 

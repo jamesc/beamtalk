@@ -1,0 +1,203 @@
+// Copyright 2026 James Casey
+// SPDX-License-Identifier: Apache-2.0
+
+// What a redefinition does to running actors and to the chain of superclasses
+// (BT-7130, BT-7131, BT-7132).
+
+Workspace changes clear
+// => _
+
+// === An actor from before a rename gets what is loaded into the class later ===
+
+Actor subclass: RdcOld  state: b = 1. m => #old
+// => _
+
+rdcX := RdcOld spawn
+// => _
+
+RdcOld renameTo: #RdcNew
+// => RdcNew
+
+Actor subclass: RdcNew  state: b = 1. state: c = 2. beta => #beta. c => self.c
+// => _
+
+rdcX beta
+// => #beta
+
+rdcX c
+// => 2
+
+rdcX m
+// => ERROR: does not understand 'm'
+
+RdcNew spawn beta
+// => #beta
+
+// A new class under the old name has a module of its own.
+Actor subclass: RdcOld  gamma => #gamma
+// => _
+
+RdcOld spawn gamma
+// => #gamma
+
+rdcX gamma
+// => ERROR: does not understand 'gamma'
+
+rdcX beta
+// => #beta
+
+// The same when ClassBuilder redefined the class in between. Its actors belong to it all the time.
+Object classBuilder name: #RdcNew; superclass: Actor; methods: #{#built => [:_s | #built]}; register
+// => RdcNew
+
+Actor subclass: RdcNew  delta => #delta
+// => _
+
+rdcX delta
+// => #delta
+
+RdcNew renameTo: #RdcLast
+// => RdcLast
+
+Object classBuilder name: #RdcLast; superclass: Actor; methods: #{#built => [:_s | #built]}; register
+// => RdcLast
+
+RdcLast renameTo: #RdcNew
+// => RdcNew
+
+Actor subclass: RdcOld  gamma => #gamma2
+// => _
+
+Actor subclass: RdcNew  delta => #delta2
+// => _
+
+rdcX delta
+// => #delta2
+
+RdcOld spawn gamma
+// => #gamma2
+
+// Removing the new class of the old name stops its own actors only.
+Object classBuilder name: #RdcOld; superclass: Actor; register
+// => RdcOld
+
+RdcOld removeFromSystem
+// => _
+
+rdcX delta
+// => #delta2
+
+// === No class is below itself: every such definition is refused, and changes nothing ===
+
+Value subclass: RdcA  a => #a
+// => _
+
+RdcA subclass: RdcB  b => #b
+// => _
+
+RdcB subclass: RdcC  c => #c
+// => _
+
+RdcC subclass: RdcA  a => #changed
+// => ERROR: can't be the superclass of
+
+RdcA superclass
+// => Value
+
+RdcC new a
+// => #a
+
+// The old name of a renamed class stands for the class.
+RdcA renameTo: #RdcD
+// => RdcD
+
+RdcA subclass: RdcD  a => #changed
+// => ERROR: 'RdcA' was renamed to 'RdcD'
+
+RdcD superclass
+// => Value
+
+RdcC new a
+// => #a
+
+// The circle closes at a class that was missing: by a definition, and by a rename.
+RdcF subclass: RdcE  e => #e
+// => _
+
+RdcE subclass: RdcF  f => #f
+// => ERROR: can't be the superclass of
+
+Object classBuilder name: #RdcG; superclass: RdcE; register
+// => RdcG
+
+RdcG renameTo: #RdcF
+// => ERROR: can't be the superclass of
+
+RdcG superclass
+// => RdcE
+
+// === A source that still has the old name of a renamed superclass ===
+
+Value subclass: RdcV  field: n = 1. a => #a
+// => _
+
+RdcV renameTo: #RdcW
+// => RdcW
+
+RdcV subclass: RdcVSub  field: m = 2. sum => self.n + self.m. a => super a
+// => _
+
+RdcVSub superclass
+// => RdcW
+
+RdcVSub new sum
+// => 3
+
+RdcVSub new a
+// => #a
+
+// === ClassBuilder redefines a class that others are two levels below ===
+
+RdcVSub subclass: RdcVLow  field: k = 3. low => self.k. b => #b
+// => _
+
+Object classBuilder name: #RdcW; superclass: Value; fields: #{#n => 5}; register
+// => RdcW
+
+RdcVLow >> b => super a
+// => _
+
+RdcVLow new low
+// => 3
+
+RdcVSub subclass: RdcVNew  field: k = 4. sum => super sum + self.k
+// => _
+
+RdcVNew new sum
+// => 11
+
+// === A running actor gains a field of a ClassBuilder superclass with its default ===
+
+Object classBuilder name: #RdcMid; superclass: Actor; fields: #{#fa => 5}; register
+// => RdcMid
+
+Actor subclass: RdcLow  state: fb = 1. a => #none
+// => _
+
+rdcY := RdcLow spawn
+// => _
+
+RdcMid subclass: RdcLow  state: fb = 1. a => self.fa
+// => _
+
+rdcY a
+// => 5
+
+RdcLow spawn a
+// => 5
+
+#(RdcVNew, RdcVLow, RdcVSub, RdcW, RdcLow, RdcMid, RdcG, RdcE, RdcC, RdcB, RdcD, RdcNew) do: [:c | c removeFromSystem]
+// => _
+
+Workspace changes clear
+// => _
