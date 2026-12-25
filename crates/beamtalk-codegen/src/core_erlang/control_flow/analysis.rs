@@ -1000,9 +1000,21 @@ impl CoreErlangGenerator {
         }
     }
 
+    /// Whether `block` changes a local it does not introduce itself, by its own
+    /// text: directly, or in a loop or fold nested in it. The two scans behind
+    /// [`Self::body_has_list_op_cross_scope_mutations`] and the block analysis,
+    /// for a block that is not in the tree yet and so has no facts.
+    pub(in crate::core_erlang) fn writes_a_local_from_outside(
+        block: &beamtalk_core::ast::Block,
+    ) -> bool {
+        let facts = beamtalk_core::semantic_analysis::SemanticFacts::default();
+        !Self::captured_mutations_for_block(block).is_empty()
+            || !Self::nested_cross_scope_writes_outside(block, &facts).is_empty()
+    }
+
     /// The cross-scope writes found by recursing into `block`'s statements,
     /// minus the names `block` owns: its parameters and the locals it
-    /// introduces with a top-level assignment (`k := 0. [k < 3] whileTrue:
+    /// introduces outside its nested blocks (`k := 0. [k < 3] whileTrue:
     /// [...]` — crossed by the loop nested in it but belonging to neither the
     /// enclosing constructs nor the outer scope). The one rule both the
     /// wrapping-construct and the loop/fold branches of

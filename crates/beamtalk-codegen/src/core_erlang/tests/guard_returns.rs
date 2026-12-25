@@ -887,9 +887,9 @@ const USES: [&str; 16] = [
 
 /// Generates a method of `class` (class-side when `side` is `class `) with a
 /// guard before each introduction of `a` and each of `uses`, and returns those
-/// the generator refuses.
-fn guards_left_undecided(class: &str, side: &str, uses: &[String]) -> Vec<String> {
-    let mut refused = Vec::new();
+/// whose guard the generator refuses or does not compile as a direct return.
+fn guards_not_inlined(class: &str, side: &str, uses: &[String]) -> Vec<String> {
+    let mut failed = Vec::new();
     for introduction in INTRODUCTIONS {
         for rest in uses {
             let source = format!(
@@ -899,15 +899,21 @@ fn guards_left_undecided(class: &str, side: &str, uses: &[String]) -> Vec<String
             );
             let (module, diagnostics) = parse_normalised(&source);
             assert!(diagnostics.is_empty(), "{source}\n{diagnostics:?}");
-            if let Err(error) = crate::core_erlang::generate_module(
+            match crate::core_erlang::generate_module(
                 &module,
                 crate::core_erlang::CodegenOptions::new("guards").with_source(&source),
             ) {
-                refused.push(format!("{source}{error}"));
+                // A block parameter called `a` keeps the guard as written: the
+                // rewrite counts names, and does not tell the two apart.
+                Ok(code) if code.contains("make_ref") != rest.contains("[:a ") => {
+                    failed.push(format!("{source}\nframe: {}", code.contains("make_ref")));
+                }
+                Ok(_) => {}
+                Err(error) => failed.push(format!("{source}{error}")),
             }
         }
     }
-    refused
+    failed
 }
 
 /// Whatever the rest of a method does with its own locals, a guard before it
@@ -919,8 +925,8 @@ fn guards_left_undecided(class: &str, side: &str, uses: &[String]) -> Vec<String
 fn a_guard_is_inline_whatever_the_rest_does_with_its_locals() {
     for class in ["Value", "Object", "Actor"] {
         for side in ["", "class "] {
-            let refused = guards_left_undecided(class, side, &USES.map(String::from));
-            assert!(refused.is_empty(), "{}", refused.join("\n"));
+            let failed = guards_not_inlined(class, side, &USES.map(String::from));
+            assert!(failed.is_empty(), "{}", failed.join("\n"));
         }
     }
 }
@@ -931,8 +937,8 @@ fn check_every_pair_of_uses(class: &str, side: &str) {
         .iter()
         .flat_map(|first| USES.iter().map(move |second| format!("{first}. {second}")))
         .collect();
-    let refused = guards_left_undecided(class, side, &pairs);
-    assert!(refused.is_empty(), "{}", refused.join("\n"));
+    let failed = guards_not_inlined(class, side, &pairs);
+    assert!(failed.is_empty(), "{}", failed.join("\n"));
 }
 
 #[test]

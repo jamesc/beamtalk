@@ -106,23 +106,34 @@ pub fn assignments_outside_blocks(expr: &Expression) -> Vec<(EcoString, Span)> {
     found
 }
 
-/// Every local that `expr` (itself included) binds outside a block literal:
-/// the identifier target of an assignment in any position, and each name of a
-/// destructuring one. In source order; a name bound twice is listed twice.
-#[must_use]
-pub fn locals_bound_outside_blocks(expr: &Expression) -> Vec<EcoString> {
-    let mut found = Vec::new();
-    for_each_expr_outside_blocks(expr, &mut |expr| match expr {
+/// Calls `f` with each local that `expr` itself, not an expression inside it,
+/// binds: the identifier target of an assignment, or each name of a
+/// destructuring one. The one rule for what binds a local; a caller walks the
+/// expressions it asks about.
+pub fn for_each_local_bound_by(expr: &Expression, f: &mut dyn FnMut(&EcoString)) {
+    match expr {
         Expression::Assignment { target, .. } => {
             if let Expression::Identifier(id) = target.as_ref() {
-                found.push(id.name.clone());
+                f(&id.name);
             }
         }
         Expression::DestructureAssignment { pattern, .. } => {
-            let (ids, _) = crate::semantic_analysis::extract_pattern_bindings(pattern);
-            found.extend(ids.into_iter().map(|id| id.name));
+            for id in crate::semantic_analysis::extract_pattern_bindings(pattern).0 {
+                f(&id.name);
+            }
         }
         _ => {}
+    }
+}
+
+/// Every local that `expr` or an expression inside it binds outside a block
+/// literal ([`for_each_local_bound_by`]), in source order. A name bound twice
+/// is listed twice.
+#[must_use]
+pub fn locals_bound_outside_blocks(expr: &Expression) -> Vec<EcoString> {
+    let mut found = Vec::new();
+    for_each_expr_outside_blocks(expr, &mut |expr| {
+        for_each_local_bound_by(expr, &mut |name| found.push(name.clone()));
     });
     found
 }
