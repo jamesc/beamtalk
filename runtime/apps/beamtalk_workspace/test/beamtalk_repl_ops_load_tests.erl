@@ -2485,14 +2485,15 @@ save_section_inserts_new_divider_before_method_test() ->
         teardown_project_class(Proj)
     end.
 
-%% The divider goes above the line and its doc comment, also for a method behind another one (BT-7141).
-save_section_before_a_method_on_a_shared_line_test_() ->
+%% The divider goes directly above the method. When it stands behind another one on its line,
+%% it goes above that line and its doc comment (BT-7141).
+save_section_puts_the_divider_above_the_line_test_() ->
+    Header = <<"Object subclass: BtSectionSharedClass\n\n">>,
+    New = <<"  // === Mine ===\n">>,
     [
         fun() ->
-            Members = <<"  /// One.\n  @expect unused\n  one => 1. two => 2\n  three => 3\n">>,
-            Header = <<"Object subclass: BtSectionSharedClass\n\n">>,
             {Proj, Path} = setup_project_class(
-                bt_section_shared_class, <<Header/binary, Members/binary>>
+                bt_section_shared_class, <<Header/binary, Above/binary, Below/binary>>
             ),
             try
                 Params = #{
@@ -2508,14 +2509,25 @@ save_section_before_a_method_on_a_shared_line_test_() ->
                     )
                 ),
                 ?assertEqual(
-                    {ok, <<Header/binary, "  // === Mine ===\n", Members/binary>>},
+                    {ok, <<Header/binary, Above/binary, New/binary, Below/binary>>},
                     file:read_file(Path)
                 )
             after
                 teardown_project_class(Proj)
             end
         end
-     || Selector <- [<<"one">>, <<"two">>]
+     || {Selector, Above, Below} <- [
+            {<<"one">>, <<>>, <<"  /// One.\n  one => 1. two => 2\n  three => 3\n">>},
+            {<<"two">>, <<>>, <<"  /// One.\n  one => 1. two => 2\n  three => 3\n">>},
+            {<<"three">>, <<"  /// One.\n  one => 1. two => 2\n">>, <<"  three => 3\n">>},
+            {<<"one">>, <<>>,
+                <<"  /// One.\n  @expect unused\n  one => 1. two => 2\n  three => 3\n">>},
+            %% A directive can have its method on the same line: that one stays above.
+            {<<"two">>, <<"  // === Old ===\n  @expect unused one => 1\n">>,
+                <<"  two => 2\n  three => 3\n">>},
+            {<<"three">>, <<"  // === Old ===\n  @expect unused one => 1\n">>,
+                <<"  two => 2. three => 3\n">>}
+        ]
     ].
 
 %% Inserting a new divider directly above a method that already starts a

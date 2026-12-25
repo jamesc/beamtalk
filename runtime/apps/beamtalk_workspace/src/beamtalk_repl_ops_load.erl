@@ -816,23 +816,20 @@ do_insert_section(Path, Source, ClassBin, ClassName, NewName, BeforeSelector, Si
             {error, section_locate_error(ClassBin, Reason, Message)}
     end.
 
-%% Where the line that `Before` ends in starts, with the `///` comment and the `@expect`
-%% above it. The method can stand behind another one, and these belong to the first of the
-%% line (BT-7141).
+%% Where the definition that starts behind `Before` can have a divider above it: there, when
+%% it has lines of its own. When it shares its line, above that line and the `///` comment of
+%% the first method on it (BT-7141).
 -spec definition_line_start(binary()) -> non_neg_integer().
 definition_line_start(Before) ->
-    [Line | Above] = lists:reverse(binary:split(Before, <<"\n">>, [global])),
-    Attached = lists:takewhile(
-        fun(L) ->
-            case string:trim(L, leading) of
-                <<"///", _/binary>> -> true;
-                <<"@expect", _/binary>> -> true;
-                _ -> false
-            end
-        end,
-        Above
-    ),
-    byte_size(Before) - byte_size(Line) - lists:sum([byte_size(L) + 1 || L <- Attached]).
+    case lists:reverse(binary:split(Before, <<"\n">>, [global])) of
+        [<<>> | _] ->
+            byte_size(Before);
+        [Line | Above] ->
+            Docs = lists:takewhile(
+                fun(L) -> string:prefix(string:trim(L, leading), <<"///">>) =/= nomatch end, Above
+            ),
+            byte_size(Before) - byte_size(Line) - lists:sum([byte_size(L) + 1 || L <- Docs])
+    end.
 
 -spec section_collision_error(binary(), binary()) -> #beamtalk_error{}.
 section_collision_error(ClassBin, BeforeSelector) ->
