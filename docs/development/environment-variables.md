@@ -66,6 +66,7 @@ Read by shipped binaries and the runtime. Unset means the default behaviour.
 | `BT_CORPUS_SEED` | Tests only. Runs one seed of that corpus, to reproduce a failure it named. |
 | `BT6313_PRINT` | Tests only (`type_checker/tests/bt6313_assignable_snapshot.rs`, BT-6313). Set to any value to print the snapshot's group table, with each group's first pair, for re-baselining `EXPECTED` on purpose. |
 | `BEAMTALK_PROPTEST_RANDOM` | Tests only (`test_support::proptest_config_default`, `crates/beamtalk-core/src/test_helpers.rs`, BT-6464). Set to any value to give Rust proptest a random seed each run; unset, every property draws from the fixed `PROPTEST_FIXED_SEED`, so a commit generates the same cases on every run. The nightly extended run (`fuzz.yml`) sets it. `PROPTEST_RNG_SEED=<u64>` picks a seed explicitly and wins over the fixed one. |
+| `PROPTEST_CASES` | Tests only. proptest's own count of cases per property; the nightly extended run sets it. `line_break_property_tests` (BT-7122) runs 256 without it. |
 | `BEAMTALK_CODEGEN_DIAGNOSTICS` | `1` enables codegen diagnostics. |
 | `BEAMTALK_WARN_STATEACC` | `1` enables the state-accumulator warning. |
 | `BEAMTALK_CORE_SNAPSHOT_DIR` | When set, `build-stdlib` writes `.core` snapshots there and skips incremental reuse (`just core-diff`). |
