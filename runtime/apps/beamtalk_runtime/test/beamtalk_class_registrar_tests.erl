@@ -46,6 +46,10 @@ registrar_test_() ->
         {"a change of a class that is not there changes nothing", fun update_absent/0},
         {"a definition that names a renamed superclass gets the renamed class",
             fun renamed_superclass/0},
+        {"no class gets a superclass that is the class or below it", fun no_cycle/0},
+        {"a class without a module still has none under its new name", fun module_less_rename/0},
+        {"subclasses that have only a row follow a class that was compiled again",
+            fun reparented_subclasses/0},
         {"an in-place rename keeps the class's facts and its explicit constructible",
             fun rename_keeps_facts/0},
         {"a class redefined by its module's own reload takes the new module's metadata",
@@ -73,6 +77,8 @@ registrar_test_() ->
             fun() -> killed_in_a_removal(before) end},
         {"a class whose registrar is killed before its row is dropped exists until it is removed",
             fun() -> killed_in_a_removal('after') end},
+        {"a class whose move to another superclass was killed is a subclass of one class only",
+            fun killed_while_it_moved/0},
         {"a class defined right after its predecessor was removed gets none of its owners",
             fun removal_takes_constructed/0},
         {"an index that dies during a definition does not undo it", fun index_dies/0},
@@ -217,6 +223,63 @@ update_absent() ->
     ?assertEqual(gone, beamtalk_class_registrar:remove(Name)),
     ?assertNot(beamtalk_class_registry:class_exists(Name)).
 
+no_cycle() ->
+    [A, B, C, D, Missing] =
+        Names = [
+            beamtalk_test_unique:atom(P)
+         || P <- ["BT6614A", "BT6614B", "BT6614C", "BT6614D", "BT6614Missing"]
+        ],
+    Under = fun(Super) -> (info())#{superclass => Super} end,
+    {ok, _} = beamtalk_class_registrar:register(A, info()),
+    {ok, _} = beamtalk_class_registrar:register(B, Under(A)),
+    {ok, _} = beamtalk_class_registrar:register(C, Under(B)),
+    Refused = fun(Answer) ->
+        ?assertMatch(
+            {error, #beamtalk_error{kind = type_error, selector = 'superclass:'}}, Answer
+        )
+    end,
+    [Refused(beamtalk_class_registrar:register(A, Under(S))) || S <- [A, B, C]],
+    Refused(beamtalk_class_registrar:update(A, Under(C))),
+    ?assertEqual({ok, none}, beamtalk_class_metadata:lookup_superclass(A)),
+    %% The old name of a renamed class is the class.
+    {ok, _} = beamtalk_class_registrar:rename(A, D),
+    Refused(beamtalk_class_registrar:register(D, Under(A))),
+    ?assertEqual({ok, none}, beamtalk_class_metadata:lookup_superclass(D)),
+    %% The chain ends at a class that is not there: neither a definition nor a rename closes it.
+    {ok, _} = beamtalk_class_registrar:register(D, Under(Missing)),
+    Refused(beamtalk_class_registrar:create(Missing, Under(C))),
+    Refused(beamtalk_class_registrar:rename(C, Missing)),
+    ?assertNot(beamtalk_class_registry:class_exists(Missing)),
+    ?assertEqual({ok, B}, beamtalk_class_metadata:lookup_superclass(C)),
+    %% A class made without a module parks nothing for the loaders.
+    ?assertEqual([], beamtalk_class_registry:drain_pending_load_errors_by_names(Names)),
+    stop([C, B, D]).
+
+module_less_rename() ->
+    Old = beamtalk_test_unique:atom("BT7105Built"),
+    New = beamtalk_test_unique:atom("BT7105BuiltNow"),
+    {ok, _} = beamtalk_class_registrar:register(Old, info()),
+    ?assert(beamtalk_class_metadata:is_module_less(Old)),
+    {ok, _} = beamtalk_class_registrar:rename(Old, New),
+    ?assert(beamtalk_class_metadata:is_module_less(New)),
+    stop([New]).
+
+reparented_subclasses() ->
+    Old = beamtalk_test_unique:atom("BT7105Super"),
+    New = beamtalk_test_unique:atom("BT7105SuperNow"),
+    Other = beamtalk_test_unique:atom("BT7105Other"),
+    Sub = beamtalk_test_unique:atom("BT7105Sub"),
+    Apart = beamtalk_test_unique:atom("BT7105Apart"),
+    [{ok, _} = beamtalk_class_registrar:register(C, info()) || C <- [Old, New, Other]],
+    {ok, _} = beamtalk_class_registrar:register(Sub, (info())#{superclass => Old}),
+    {ok, _} = beamtalk_class_registrar:register(Apart, (info())#{superclass => Other}),
+    ?assertEqual(ok, beamtalk_class_registrar:reparent_subclasses_of(Old, New)),
+    ?assertEqual({ok, New}, beamtalk_class_metadata:lookup_superclass(Sub)),
+    ?assertEqual({ok, Other}, beamtalk_class_metadata:lookup_superclass(Apart)),
+    ?assertEqual([Sub], beamtalk_class_metadata:match_subclasses(New)),
+    ?assertEqual([], beamtalk_class_metadata:match_subclasses(Old)),
+    stop([Sub, Apart, Old, New, Other]).
+
 renamed_superclass() ->
     Old = beamtalk_test_unique:atom("BT5940Super"),
     New = beamtalk_test_unique:atom("BT5940SuperNow"),
@@ -227,9 +290,7 @@ renamed_superclass() ->
     ?assertEqual({ok, New}, beamtalk_class_metadata:lookup_superclass(Sub)),
     %% A class that took the name since is the superclass.
     {ok, _} = beamtalk_class_registrar:register(Old, info()),
-    {ok, _} = beamtalk_class_registrar:register(Sub, (info())#{superclass => Old}),
     ?assertEqual({ok, New}, beamtalk_class_metadata:lookup_superclass(Sub)),
-    stop([Sub]),
     {ok, _} = beamtalk_class_registrar:register(Sub, (info())#{superclass => Old}),
     ?assertEqual({ok, Old}, beamtalk_class_metadata:lookup_superclass(Sub)),
     stop([Sub, Old, New]).
@@ -253,8 +314,9 @@ rename_keeps_facts() ->
     ?assertEqual({ok, New}, beamtalk_class_registrar:rename(Old, New)),
     {ok, After} = beamtalk_class_facts:current_view(New),
     {ok, RowAfter} = beamtalk_class_metadata:snapshot(New),
-    ?assertEqual(Before#{name := New}, After),
-    ?assertEqual(maps:remove(name, RowBefore), maps:remove(name, RowAfter)),
+    %% A class without a module has its own name for one.
+    ?assertEqual(Before#{name := New, module := New}, After),
+    ?assertEqual(maps:without([name, module], RowBefore), maps:without([name, module], RowAfter)),
     ?assertEqual(not_found, beamtalk_class_facts:current_view(Old)),
     ?assertEqual(made, call_method(New)),
     stop([New]).
@@ -462,6 +524,30 @@ killed_in_a_removal(Point) ->
     ?assertEqual(ok, beamtalk_class_registrar:remove(Name)),
     ?assertNot(beamtalk_class_exists_flag:is_set(Name)),
     ?assertNot(beamtalk_class_registry:class_exists(Name)),
+    beamtalk_test_boot:stop_server(Next).
+
+%% A class that gets another superclass has an edge to both for a moment. The one its row does not
+%% name must go, or that superclass could never be removed.
+killed_while_it_moved() ->
+    [Named, Other, Sub] =
+        [beamtalk_test_unique:atom(Prefix) || Prefix <- ["MovedNamed", "MovedOther", "MovedSub"]],
+    [{ok, Name} = beamtalk_class_registrar:register(Name, info()) || Name <- [Named, Other]],
+    {ok, Sub} = beamtalk_class_registrar:register(Sub, (info())#{superclass => Named}),
+    ok = beamtalk_test_proc:kill_and_wait(whereis(beamtalk_class_registrar)),
+    %% The row changes right after its chain is cleared.
+    ok = meck:new(beamtalk_superclass_chain, [passthrough]),
+    ok = meck:expect(beamtalk_superclass_chain, clear, fun(_) -> exit(self(), kill) end),
+    {Mover, Ref} = spawn_monitor(fun() -> beamtalk_class_metadata:reparent(Sub, Named, Other) end),
+    receive
+        {'DOWN', Ref, process, Mover, Reason} -> ?assertEqual(killed, Reason)
+    after 4000 -> error(mover_not_killed)
+    end,
+    ok = meck:unload(beamtalk_superclass_chain),
+    ?assertEqual([Sub], beamtalk_class_registry:direct_subclasses(Other)),
+    Next = next_registrar(),
+    ?assertEqual([], beamtalk_class_registry:direct_subclasses(Other)),
+    ?assertEqual([Sub], beamtalk_class_registry:direct_subclasses(Named)),
+    stop([Named, Other, Sub]),
     beamtalk_test_boot:stop_server(Next).
 
 %% Kills the registrar when it is about to write the flag of `Name`, or has just written it.

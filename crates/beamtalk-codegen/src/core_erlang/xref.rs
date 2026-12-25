@@ -227,6 +227,7 @@ impl CoreErlangGenerator {
         class: &ClassDefinition,
         instance_methods: &[&MethodDefinition],
         class_methods: &[&MethodDefinition],
+        synthesized_supervision_spec: bool,
     ) -> Document<'static> {
         let class_name = class.name.name.as_str();
         let mut entries: Vec<Document<'static>> = Vec::new();
@@ -238,6 +239,10 @@ impl CoreErlangGenerator {
         }
         // ADR 0087 Phase 6: synthetic auto-accessor rows.
         entries.extend(self.build_synthetic_accessor_xref_entries(class));
+        // An actor's synthesized `supervisionSpec` is a generated method too.
+        if synthesized_supervision_spec {
+            entries.push(self.build_supervision_spec_xref_entry(class));
+        }
         // Actor class-side `new`/`new:`/`spawn`/`spawnWith:` no longer
         // get synthetic per-subclass rows here — a later change lifted their
         // bodies into real, source-backed class methods on `Actor` itself

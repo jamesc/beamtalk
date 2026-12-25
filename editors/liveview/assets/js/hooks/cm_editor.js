@@ -133,12 +133,17 @@ export const CmEditor = {
     }
     if (this.inlineResults) extensions.push(inlineResultsField)
     // Where the text is a message to an object, what is asked about it is asked with
-    // the object's name in front (data-receiver).
+    // the object's name in front of its first line (data-receiver). What is asked
+    // is about one line: `before` has the lines above it, and a completion, which
+    // has none, is for the line of the cursor.
     const receiver = this.el.dataset.receiver
-    const ask = receiver
-      ? (event, payload, reply) =>
-          this.pushEvent(event, { ...payload, code: `${receiver} ${payload.code}` }, reply)
-      : this.pushEvent.bind(this)
+    const ask = (event, payload, reply) => {
+      const { doc, selection } = this.view.state
+      const first = "before" in payload || doc.lineAt(selection.main.head).number === 1
+      const part = payload.before ? "before" : "code"
+      const named = receiver && first ? { [part]: `${receiver} ${payload[part]}` } : {}
+      this.pushEvent(event, { ...payload, ...named }, reply)
+    }
     // The boxes of /next that run what is written: Enter and ⌘/Ctrl-Enter run, and
     // the default keymap makes a new line on Shift-Enter. Ahead of the completion
     // list's own Enter, which `takeCompletion` stands in for.
@@ -164,6 +169,8 @@ export const CmEditor = {
           keymap.of([
             { key: "Enter", run: enter },
             { key: "Mod-Enter", run },
+            // Mod is Command on Apple devices, and the label says Control.
+            { key: "Ctrl-Enter", run },
           ]),
         ),
       )
@@ -200,6 +207,11 @@ export const CmEditor = {
         this.view.focus()
       })
     }
+    // A message picked from the list beside the box of an object.
+    this.el.addEventListener("bt:write", ({ detail }) => {
+      this.setText(detail.text, detail.at)
+      this.view.focus()
+    })
     // Backend-driven autocomplete (BT-2544): candidates come from the live image
     // via the `complete` LiveView event. Read-only editors never complete.
     if (autocomplete && !readOnly) {
@@ -280,10 +292,10 @@ export const CmEditor = {
     }
   },
 
-  setText(text) {
+  setText(text, at = text.length) {
     this.view.dispatch({
       changes: { from: 0, to: this.view.state.doc.length, insert: text },
-      selection: { anchor: text.length },
+      selection: { anchor: at },
       scrollIntoView: true,
     })
   },

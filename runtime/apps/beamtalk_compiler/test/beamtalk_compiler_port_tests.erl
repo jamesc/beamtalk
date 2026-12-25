@@ -130,7 +130,9 @@ expression_info_defaults_when_absent_test() ->
 complete_method_source_missing_header_test() ->
     with_port(fun(Port) ->
         {error, missing_header, Message} =
-            beamtalk_compiler_port:complete_method_source(Port, <<"self foo">>, <<"at:put:">>),
+            beamtalk_compiler_port:complete_method_source(
+                Port, <<"self foo">>, <<"at:put:">>, undefined
+            ),
         ?assertNotEqual(nomatch, binary:match(Message, <<"at: arg1 put: arg2 => ...">>))
     end).
 
@@ -148,15 +150,17 @@ complete_method_source_test() ->
     with_port(fun(Port) ->
         ?assertEqual(
             {ok, <<"inc => 1 + 1">>},
-            beamtalk_compiler_port:complete_method_source(Port, <<"1 + 1">>, <<"inc">>)
+            beamtalk_compiler_port:complete_method_source(Port, <<"1 + 1">>, <<"inc">>, undefined)
         ),
         ?assertEqual(
             {ok, <<"inc => 1 + 1">>},
-            beamtalk_compiler_port:complete_method_source(Port, <<"inc => 1 + 1">>, <<"inc">>)
+            beamtalk_compiler_port:complete_method_source(
+                Port, <<"inc => 1 + 1">>, <<"inc">>, undefined
+            )
         ),
         ?assertMatch(
             {error, bad_argument, _},
-            beamtalk_compiler_port:complete_method_source(Port, not_binary, <<"inc">>)
+            beamtalk_compiler_port:complete_method_source(Port, not_binary, <<"inc">>, undefined)
         )
     end).
 
@@ -454,12 +458,13 @@ class_module_index_used_for_spawn_expression_test() ->
                 Port, <<"Counter spawn">>, <<"repl_test">>, [], Options
             ),
         ?assert(
-            binary:match(CoreErlang, <<"'bt@getting_started@counter':'spawn'">>) =/= nomatch
+            binary:match(CoreErlang, <<"<'bt@getting_started@counter'> when 'true' ->">>) =/=
+                nomatch
         ),
         %% Must NOT contain the heuristic fallback module name
         ?assertEqual(
             nomatch,
-            binary:match(CoreErlang, <<"'bt@counter':'spawn'">>)
+            binary:match(CoreErlang, <<"'bt@counter'">>)
         )
     end).
 
@@ -476,12 +481,13 @@ class_module_index_used_for_spawn_with_args_expression_test() ->
                 Port, <<"Counter spawnWith: #{#value => 10}">>, <<"repl_test">>, [], Options
             ),
         ?assert(
-            binary:match(CoreErlang, <<"'bt@getting_started@counter':'spawn'">>) =/= nomatch
+            binary:match(CoreErlang, <<"<'bt@getting_started@counter'> when 'true' ->">>) =/=
+                nomatch
         ),
         %% Must NOT contain the heuristic fallback module name
         ?assertEqual(
             nomatch,
-            binary:match(CoreErlang, <<"'bt@counter':'spawn'">>)
+            binary:match(CoreErlang, <<"'bt@counter'">>)
         )
     end).
 

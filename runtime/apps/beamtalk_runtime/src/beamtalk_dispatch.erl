@@ -88,6 +88,8 @@ never an `{error, _}` result: it propagates unchanged.
     super/5,
     super_reply/5,
     super_value/4,
+    inherited_value/4,
+    inherits_method/2,
     inherited_target/2,
     invoke_resolved/6,
     invoke_stateless/5,
@@ -556,6 +558,52 @@ super_value(Selector, Args, Self, CurrentClass) ->
             end;
         _ ->
             super_value_walk(Selector, Args, Self, CurrentClass)
+    end.
+
+-doc """
+The send of `Selector`, which `ClassName` does not define, to a value of it or of a class below
+it. The compiled default arm of `ClassName` calls this when its superclass is not in the module it
+was compiled against (`beamtalk_superclass_module`, BT-7099), and otherwise that module. Both
+answer the same, a miss included.
+""".
+-spec inherited_value(selector(), args(), bt_self(), class_name()) -> term().
+inherited_value(Selector, Args, Self, ClassName) ->
+    case inherited_target(ClassName, Selector) of
+        {value, _Owner, Module} ->
+            Module:dispatch(Selector, Args, Self);
+        _ ->
+            case beamtalk_class_metadata:lookup_superclass(ClassName) of
+                {ok, Super} ->
+                    inherited_value_walk(Selector, Args, Self, Super);
+                not_found ->
+                    %% The class went while one of its methods runs.
+                    beamtalk_exception_handler:reraise(
+                        beamtalk_error:new(class_not_found, ClassName, Selector)
+                    )
+            end
+    end.
+
+-spec inherited_value_walk(selector(), args(), bt_self(), class_name()) -> term().
+inherited_value_walk(Selector, Args, Self, Super) ->
+    case resolve_owner(Super, Selector) of
+        {no_method, _Root} ->
+            value_not_understood(Selector, Args, Self);
+        Outcome ->
+            case act_on_outcome(Outcome, Selector, Args, Self, #{}, Super) of
+                {reply, Result, _State} -> Result;
+                {error, Error} -> beamtalk_exception_handler:reraise(Error)
+            end
+    end.
+
+-doc """
+Whether a superclass of `ClassName` has an instance method `Selector`: the compiled
+`has_method/1`, under the same condition as `inherited_value/4`.
+""".
+-spec inherits_method(selector(), class_name()) -> boolean().
+inherits_method(Selector, ClassName) ->
+    case beamtalk_class_metadata:lookup_superclass(ClassName) of
+        {ok, Super} when Super =/= none -> responds_to(Selector, Super);
+        _ -> false
     end.
 
 -spec super_value_walk(selector(), args(), bt_self(), class_name()) -> term().

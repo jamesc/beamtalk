@@ -15,6 +15,7 @@ use crate::core_erlang::carrier::Lowered;
 use crate::core_erlang::expr_shape::is_character_typed_receiver;
 use crate::core_erlang::routing;
 use crate::core_erlang::sentinel_tags;
+use crate::core_erlang::superclass_module::unless_class_moved;
 use crate::core_erlang::{CodeGenError, CoreErlangGenerator, Result};
 
 use super::{runtime_send_doc, send_arg_list_doc};
@@ -217,6 +218,24 @@ pub(in crate::core_erlang) enum TypedSendTarget {
     Union(Vec<TypedSendTarget>),
 }
 
+/// The class `type_map` records for `expr` with a provenance dispatch trusts:
+/// the rule behind [`CoreErlangGenerator::trusted_static_class`], for a pass
+/// that runs before generation (`guard_returns`).
+pub(in crate::core_erlang) fn trusted_instance_class<'t>(
+    type_map: &'t beamtalk_core::semantic_analysis::TypeMap,
+    expr: &Expression,
+) -> Option<&'t ecow::EcoString> {
+    let (class_name, provenance) = type_map.get(expr.span())?.instance_class()?;
+    matches!(
+        provenance,
+        TypeProvenance::Declared(_)
+            | TypeProvenance::Inferred(_)
+            | TypeProvenance::Substituted(_)
+            | TypeProvenance::Aliased { .. }
+    )
+    .then_some(class_name)
+}
+
 impl CoreErlangGenerator {
     /// Character-typed-receiver dispatch —
     /// `HANDLERS`' first (and only) entry that ever fires on
@@ -376,22 +395,7 @@ impl CoreErlangGenerator {
         &self,
         receiver: &Expression,
     ) -> std::result::Result<&ecow::EcoString, StaysDynamic> {
-        let (class_name, provenance) = self
-            .type_map
-            .get(receiver.span())
-            .ok_or(StaysDynamic::Untyped)?
-            .instance_class()
-            .ok_or(StaysDynamic::Untyped)?;
-        if !matches!(
-            provenance,
-            TypeProvenance::Declared(_)
-                | TypeProvenance::Inferred(_)
-                | TypeProvenance::Substituted(_)
-                | TypeProvenance::Aliased { .. }
-        ) {
-            return Err(StaysDynamic::Untyped);
-        }
-        Ok(class_name)
+        trusted_instance_class(&self.type_map, receiver).ok_or(StaysDynamic::Untyped)
     }
 
     /// BT-4069, BT-4293: resolves a receiver's trusted static class that is
@@ -1026,7 +1030,10 @@ impl CoreErlangGenerator {
 
     /// BT-4473: the direct call for a receiver known to be tagged `tagged`:
     /// the own-class method arm when this unit's own class answers the
-    /// selector, else the class module's `dispatch/3`.
+    /// selector, else the class module's `dispatch/3`. For another class than
+    /// this unit's, that is guarded by the note that the runtime keeps for a
+    /// class that left its module (BT-7099): its old module would still answer,
+    /// with the old code.
     fn tagged_direct_call(
         &self,
         tagged: &TypedTaggedTarget,
@@ -1035,15 +1042,30 @@ impl CoreErlangGenerator {
         arg_vars: &[String],
         args_list_doc: &Document<'static>,
     ) -> Document<'static> {
-        match self.own_dispatch_arm(&tagged.class_name, selector_atom, arg_vars.len()) {
-            Some(arm) => Self::own_arm_call_doc(selector_atom, arm, receiver_var, arg_vars),
-            None => Self::dispatch3_call_doc(
-                tagged.module_name.clone(),
-                selector_atom,
-                args_list_doc,
-                receiver_var,
-            ),
+        if let Some(arm) = self.own_dispatch_arm(&tagged.class_name, selector_atom, arg_vars.len())
+        {
+            return Self::own_arm_call_doc(selector_atom, arm, receiver_var, arg_vars);
         }
+        let direct = Self::dispatch3_call_doc(
+            tagged.module_name.clone(),
+            selector_atom,
+            args_list_doc,
+            receiver_var,
+        );
+        if !self.is_guarded_class_module(&tagged.class_name, &tagged.module_name) {
+            return direct;
+        }
+        unless_class_moved(
+            &tagged.class_name,
+            &tagged.module_name,
+            direct,
+            runtime_send_doc(
+                leaf::var(receiver_var.to_string()),
+                leaf::atom(selector_atom.to_string()),
+                docvec!["[", args_list_doc.clone(), "]"],
+                None,
+            ),
+        )
     }
 
     /// `call 'Module':'dispatch'('sel', [Args], Recv)` — the remote

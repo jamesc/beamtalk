@@ -62,6 +62,59 @@ compiled_actor_found_test() ->
         beamtalk_test_proc:kill_and_wait(Pid)
     end.
 
+%% `test_counter` as a compiled class module: started as `Bt6614Old`, it runs the module that is
+%% `Bt6614New`'s now, and a new `Bt6614Old` has another one.
+actor_of_a_renamed_class_test_() ->
+    {setup,
+        fun() ->
+            Stop = beamtalk_test_boot:registry(),
+            Module = 'bt@bt6614_old',
+            {Module, Beam} = beamtalk_test_module:compile([
+                "-module('bt@bt6614_old').\n-behaviour(gen_server).\n",
+                "-export([init/1, handle_call/3, handle_cast/2]).\n",
+                "init(_) -> put('$beamtalk_actor', 'Bt6614Old'), {ok, none}.\n",
+                "handle_call(_, _, S) -> {reply, ok, S}.\nhandle_cast(_, S) -> {noreply, S}.\n"
+            ]),
+            ok = beamtalk_test_module:load_binary(Module, Beam),
+            {ok, Pid} = gen_server:start(Module, [], []),
+            {Pid, Stop}
+        end,
+        fun({Pid, Stop}) ->
+            beamtalk_test_proc:kill_and_wait(Pid),
+            [beamtalk_class_registrar:remove(C) || C <- ['Bt6614Old', 'Bt6614New']],
+            beamtalk_test_module:unload('bt@bt6614_old'),
+            Stop()
+        end,
+        fun({Pid, _Stop}) ->
+            fun() ->
+                {ok, _} = register_in('Bt6614New', 'bt@bt6614_old'),
+                ?assertMatch([{Pid, 'Bt6614New', _}], beamtalk_actor_scan:info(Pid)),
+                {ok, _} = register_in('Bt6614Old', 'bt@bt6614_old__2'),
+                #{'Bt6614Old' := Old, 'Bt6614New' := New} =
+                    beamtalk_actor_scan:scan_marked_classes(['Bt6614Old', 'Bt6614New']),
+                ?assertEqual([], Old),
+                ?assertMatch([{Pid, _}], New),
+                %% ClassBuilder redefines both: neither has a module now.
+                [
+                    {ok, C} = beamtalk_class_builder:register(#{
+                        className => C, superclassRef => 'Actor'
+                    })
+                 || C <- ['Bt6614Old', 'Bt6614New']
+                ],
+                ?assertMatch([{Pid, 'Bt6614New', _}], beamtalk_actor_scan:info(Pid)),
+                ?assert(beamtalk_actor_scan:is_running('bt@bt6614_old')),
+                ?assertNot(beamtalk_actor_scan:is_running('bt@bt6614_old__2'))
+            end
+        end}.
+
+register_in(Class, Module) ->
+    beamtalk_class_builder:register(#{
+        className => Class,
+        superclassRef => 'Actor',
+        moduleName => Module,
+        meta => #{module_abi => beamtalk_module_abi:abi(), superclass => 'Actor'}
+    }).
+
 named_actor_found_test() ->
     Name = bt4944_named_counter,
     {ok, Pid} = beamtalk_actor_registry:'spawnAs'(Name, test_counter, 0),

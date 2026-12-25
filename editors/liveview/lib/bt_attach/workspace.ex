@@ -414,7 +414,8 @@ defmodule BtAttach.Workspace do
   actor (`pid`, `class`, `module`, `spawned_at`, and `system` for a
   runtime-started one), plus `pid_text`, the pid as the workspace node prints
   it (`<0.123.0>`, the form every other surface shows; the operation supplies
-  it). Answers `{:ok, actors}` or `{:error, reason}`.
+  it), `queue_depth`, the messages that wait for it, and `doing`, the function
+  it is in, or `null` while it only waits for a message. Answers `{:ok, actors}` or `{:error, reason}`.
   """
   def actors do
     case dispatch_simple("actors", %{}) do
@@ -597,18 +598,26 @@ defmodule BtAttach.Workspace do
   `source_origin`, `editable` (`project` ⇒ `true`), `content` (`null` =
   "source not available"), and a best-effort `handle_call` clause line-map
   (`clauses`). When `selector` is given, `selected_clause` points at the matching
-  clause (or `null` — the delegate's work may live in `handle_info`). A non-native
+  clause (or `null` — the delegate's work may live in `handle_info`), and
+  `selected_function` (`name`, `arity`, `line`, `end_line`) at the Erlang code that the
+  method on `side` runs, a `handle_call` clause or not. A non-native
   class comes back as a structured `#beamtalk_error{}` (`{:error, reason}`).
   """
-  @spec browse_native_source(String.t(), String.t() | nil) ::
+  @spec browse_native_source(String.t(), String.t() | nil, String.t()) ::
           {:value, term()} | {:error, term()}
-  def browse_native_source(class, selector \\ nil)
+  def browse_native_source(class, selector \\ nil, side \\ "instance")
 
-  def browse_native_source(class, nil) when is_binary(class),
+  def browse_native_source(class, nil, _side) when is_binary(class),
     do: dispatch_browse("browse-native-source", %{"class" => class})
 
-  def browse_native_source(class, selector) when is_binary(class) and is_binary(selector),
-    do: dispatch_browse("browse-native-source", %{"class" => class, "selector" => selector})
+  def browse_native_source(class, selector, side)
+      when is_binary(class) and is_binary(selector) and is_binary(side),
+      do:
+        dispatch_browse("browse-native-source", %{
+          "class" => class,
+          "selector" => selector,
+          "side" => side
+        })
 
   @doc """
   Return the Erlang source of a standalone native `module` for the System
@@ -1391,6 +1400,19 @@ defmodule BtAttach.Workspace do
     end
   end
 
+  @doc """
+  The names of the classes of `terms`, in order, or `nil` for each when the
+  workspace does not answer. `term_class/1` tells the kinds that this side can see.
+  """
+  def class_names([]), do: []
+
+  def class_names(terms) when is_list(terms) do
+    case rpc(:beamtalk_repl_ops, :render, [:classes, terms]) do
+      names when is_list(names) and length(names) == length(terms) -> names
+      _failed -> Enum.map(terms, fn _ -> nil end)
+    end
+  end
+
   # BT-5129: the per-term fallback used to cost up to one full RPC timeout per
   # binding. Bound the whole fallback by one `@rpc_timeout` budget: once spent
   # (an unreachable workspace), the rest degrade to `render_locally/1`.
@@ -1602,6 +1624,20 @@ defmodule BtAttach.Workspace do
   end
 
   def pid_stats(_term), do: {:error, :not_inspectable}
+
+  @doc """
+  Give `term` the name `name` in the session, as `name := term` does, without
+  evaluating anything. `:ok`, or `{:error, reason}` for text that is no name and
+  for a session that is busy or gone.
+  """
+  def name_term(session_pid, name, term) when is_pid(session_pid) and is_binary(name) do
+    case rpc(:beamtalk_repl_ops, :session_bind, [session_pid, name, term]) do
+      :ok -> :ok
+      {:error, reason} -> {:error, reason}
+      {:badrpc, reason} -> {:error, {:unreachable, reason}}
+      other -> {:error, {:unexpected_reply, other}}
+    end
+  end
 
   @doc """
   List the current workspace bindings for `session_pid` as `{name, term}` pairs.

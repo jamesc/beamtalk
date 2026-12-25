@@ -212,6 +212,14 @@ render_values_preserves_order_test() ->
     ),
     ?assertEqual([], beamtalk_repl_ops:render(values, [])).
 
+render_classes_names_the_class_of_each_term_test() ->
+    ?assertEqual(
+        [<<"Integer">>, <<"String">>, <<"Set">>],
+        beamtalk_repl_ops:render(classes, [
+            1, beamtalk_primitive:string_from_binary(<<"a">>), #{'$beamtalk_class' => 'Set'}
+        ])
+    ).
+
 render_error_structures_and_formats_test() ->
     %% A raw reason is wrapped into a #beamtalk_error{} and rendered to text.
     {Structured, Message} = beamtalk_repl_ops:render(error, empty_expression),

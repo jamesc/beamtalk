@@ -351,6 +351,10 @@ Build a class→superclass index from the Beamtalk class hierarchy ETS table.
 
 Used when compiling new source via the REPL to inform the compiler
 which already-loaded classes are value objects vs actors.
+
+The old name of a renamed class is in it as a subclass of the class. A file that was not
+written since the rename still names it, and the registration gives such a subclass the renamed
+class, so it must be compiled as the same kind of class.
 """.
 -spec build_class_superclass_index() -> #{binary() => binary()}.
 build_class_superclass_index() ->
@@ -362,7 +366,8 @@ build_class_superclass_index() ->
         (_, Acc) ->
             Acc
     end,
-    beamtalk_runtime_api:hierarchy_foldl(FoldFun, #{}).
+    Renamed = lists:foldl(FoldFun, #{}, beamtalk_runtime_api:renamed_class_names()),
+    beamtalk_runtime_api:hierarchy_foldl(FoldFun, Renamed).
 
 -doc """
 Build a class→module index from all registered class gen-servers.
@@ -543,7 +548,10 @@ compile_expression_via_port(Mode, Expression, ModuleName, Bindings, KnownTypeAli
         end,
     wrap_compiler_errors(
         fun() ->
-            case compile_expression_command(Mode, SourceBin, ModNameBin, KnownVars, CompileOpts) of
+            Compile = fun(Opts) ->
+                compile_expression_command(Mode, SourceBin, ModNameBin, KnownVars, Opts)
+            end,
+            case compile_in_own_module(Compile, CompileOpts, [], undefined) of
                 {ok, class_definition, ClassInfo} ->
                     compile_class_definition_result(ClassInfo, ModuleName);
                 {ok, method_definition, MethodInfo} ->
@@ -839,15 +847,21 @@ compile_file_with_warnings(Source, Path, StdlibMode, ModuleNameOverride, Prebuil
     Options0 = #{stdlib_mode => StdlibMode},
     Options1 = apply_module_name_override(Options0, ModuleNameOverride),
     Options2 = apply_source_path(Options1, Path),
-    Options3 =
+    {Replaces, Indexes} =
         case PrebuiltIndexes of
+            #{replaces := Classes0} -> {Classes0, maps:remove(replaces, PrebuiltIndexes)};
+            _ -> {[], PrebuiltIndexes}
+        end,
+    Options3 =
+        case Indexes of
             use_runtime_indexes -> add_class_indexes(Options2);
-            _ -> maps:merge(Options2, PrebuiltIndexes)
+            _ -> maps:merge(Options2, Indexes)
         end,
     Options = with_image_context(Options3),
     wrap_compiler_errors(
         fun() ->
-            case beamtalk_compiler:compile(SourceBin, Options) of
+            Compile = fun(Opts) -> beamtalk_compiler:compile(SourceBin, Opts) end,
+            case compile_in_own_module(Compile, Options, Replaces, Path) of
                 {ok,
                     #{
                         core_erlang := CoreErlang,
@@ -879,6 +893,30 @@ compile_file_with_warnings(Source, Path, StdlibMode, ModuleNameOverride, Prebuil
         end,
         wrapped
     ).
+
+%% `Compile`, and again under another module name when the first one belongs to a class that
+%% the source does not define (`beamtalk_repl_module_owner:module_for/4`).
+-spec compile_in_own_module(fun((map()) -> Result), map(), [binary()], string() | undefined) ->
+    Result.
+compile_in_own_module(Compile, Options, Replaces, Path) ->
+    case Compile(Options) of
+        {ok, #{module_name := Usual, classes := Classes}} = Compiled ->
+            in_module(Compile, Options, Usual, Classes, Replaces, Path, Compiled);
+        {ok, class_definition, #{module_name := Usual, classes := Classes}} = Compiled ->
+            in_module(Compile, Options, Usual, Classes, Replaces, Path, Compiled);
+        {ok, protocol_definition, #{module_name := Usual, protocols := Protocols}} = Compiled ->
+            Names = [#{name => Protocol} || Protocol <- Protocols],
+            in_module(Compile, Options, Usual, Names, Replaces, Path, Compiled);
+        Other ->
+            Other
+    end.
+
+in_module(Compile, Options, Usual, Classes, Replaces, Path, Compiled) ->
+    Defined = beamtalk_repl_loader_support:class_keys(Classes),
+    case beamtalk_repl_module_owner:module_for(Usual, Defined, Replaces, Path) of
+        Usual -> Compiled;
+        Module -> Compile(Options#{module_name => Module})
+    end.
 
 %% Compile the Core Erlang generated for a file and extract class metadata.
 %%

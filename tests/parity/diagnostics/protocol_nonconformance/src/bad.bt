@@ -1,0 +1,7 @@
+// Copyright 2026 James Casey
+// SPDX-License-Identifier: Apache-2.0
+
+/// Lacks `start:`.
+typed Value subclass: Bad
+
+  other: n :: Integer -> Integer => n

@@ -754,19 +754,11 @@ defmodule BtAttachWeb.WorkspaceLiveTest do
     # exists).
     refute remove_html =~ "def:#{class}"
 
-    # The class is really gone: a fresh spawn attempt fails. `removeFromSystem`
-    # fully purges the class's BEAM module (BT-785/BT-3105), so referencing the
-    # now-dangling identifier doesn't reach ordinary object dispatch at all —
-    # it surfaces as a raw "Undefined function: ...:spawn/0" from the purged
-    # module, not a structured does_not_understand/beamtalk_error (that shape
-    # gap is itself a candidate follow-up, not this issue's job to fix). Either
-    # way, the class is provably gone — no shape of "it still works" is possible.
+    # The class is really gone: a spawn is refused with an error that names it.
     name2 = "rc2_#{suffix}"
-    dnu_html = submit_and_settle(view, "#eval-form", %{expr: "#{name2} := #{class} spawn"})
+    gone_html = submit_and_settle(view, "#eval-form", %{expr: "#{name2} := #{class} spawn"})
 
-    assert dnu_html =~ "does_not_understand" or dnu_html =~ "does not understand" or
-             dnu_html =~ "beamtalk_error" or dnu_html =~ "{:error" or
-             dnu_html =~ "Undefined function"
+    assert gone_html =~ "Class &#39;#{class}&#39; not found (while resolving &#39;spawn&#39;)"
 
     # The LiveView is still live and interactive after the removal (no crash /
     # disconnect): a follow-up eval still round-trips.

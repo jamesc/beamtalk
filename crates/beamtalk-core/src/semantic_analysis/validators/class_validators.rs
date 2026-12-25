@@ -25,6 +25,7 @@ use crate::ast::{
 };
 use crate::ast_walker::{for_each_child, later_cascade_sends, walk_expression, walk_module};
 use crate::semantic_analysis::ClassHierarchy;
+use crate::semantic_analysis::class_hierarchy::DeclaredType;
 use crate::semantic_analysis::string_utils::edit_distance;
 use crate::semantic_analysis::type_checker::well_known::WellKnownClass;
 use crate::source_analysis::{Diagnostic, DiagnosticCategory, MethodSide, Span};
@@ -206,7 +207,7 @@ fn visit_abstract_instantiation(
     hierarchy: &ClassHierarchy,
     diagnostics: &mut Vec<Diagnostic>,
 ) {
-    for_each_class_send(expr, |name, selector, _, span| {
+    for_each_class_send(expr, hierarchy, |name, selector, _, span| {
         if is_instantiation_selector(&selector.name()) && hierarchy.is_abstract(name) {
             diagnostics.push(abstract_class_error(name, span));
         }
@@ -216,10 +217,20 @@ fn visit_abstract_instantiation(
 // ── Class-aware diagnostics ───────────────────────────────────────────────────
 
 /// Extracts a class name from a receiver expression (`Identifier` or `ClassReference`).
-fn receiver_class_name(receiver: &Expression) -> Option<&str> {
+///
+/// `None` for `json@Object` when `Object` is another package's: what `hierarchy`
+/// knows of the bare name is not about that class (BT-7121).
+fn receiver_class_name<'a>(
+    receiver: &'a Expression,
+    hierarchy: &ClassHierarchy,
+) -> Option<&'a str> {
     match receiver {
         Expression::Identifier(Identifier { name, .. }) => Some(name.as_str()),
-        Expression::ClassReference { name, .. } => Some(name.name.as_str()),
+        Expression::ClassReference { name, package, .. } => {
+            let package = package.as_ref().map(|p| p.name.as_str());
+            (!hierarchy.qualified_ref_names_other_class(&name.name, package))
+                .then_some(name.name.as_str())
+        }
         _ => None,
     }
 }
@@ -231,6 +242,7 @@ fn receiver_class_name(receiver: &Expression) -> Option<&str> {
 /// about that send is reported.
 fn for_each_class_send<'a>(
     expr: &'a Expression,
+    hierarchy: &ClassHierarchy,
     mut f: impl FnMut(&'a str, &'a MessageSelector, &'a [Expression], Span),
 ) {
     if let Expression::MessageSend {
@@ -240,12 +252,12 @@ fn for_each_class_send<'a>(
         span,
         ..
     } = expr
-        && let Some(class_name) = receiver_class_name(receiver)
+        && let Some(class_name) = receiver_class_name(receiver, hierarchy)
     {
         f(class_name, selector, arguments, *span);
     }
     for send in later_cascade_sends(expr) {
-        if let Some(class_name) = receiver_class_name(send.receiver) {
+        if let Some(class_name) = receiver_class_name(send.receiver, hierarchy) {
             f(class_name, send.selector, send.arguments, send.span);
         }
     }
@@ -292,12 +304,32 @@ fn actor_must_spawn_error(class_name: &str, selector: &str, span: Span) -> Diagn
 const OBJECT_KIND_NEW_HINT: &str = "Object subclasses are not instantiable. For a stateless service, use class-side methods; for data or a scoped query object, use `Value subclass:`.";
 
 /// Creates a diagnostic for using `new`/`new:` on an Object-kind class.
-fn object_kind_new_error(class_name: &str, selector: &str, span: Span) -> Diagnostic {
+///
+/// A class with a `new` of its own (`Reference`) is instantiable, only not with
+/// `new:`, so the hint names the constructor it has. Not for a `new` declared
+/// `-> Never` (`SystemAnnouncer`), which only raises.
+fn object_kind_new_error(
+    class_name: &str,
+    selector: &str,
+    hierarchy: &ClassHierarchy,
+    span: Span,
+) -> Diagnostic {
+    let has_new = selector == "new:"
+        && (hierarchy.has_own_class_method(class_name, "new")
+            || hierarchy.chain_has_user_new0(class_name))
+        && hierarchy
+            .find_class_method(class_name, "new")
+            .is_none_or(|m| m.return_type != Some(DeclaredType::simple("Never")));
+    let hint = if has_new {
+        format!("Use `{class_name} new` to make one; it takes no initial values")
+    } else {
+        OBJECT_KIND_NEW_HINT.to_string()
+    };
     Diagnostic::error(
         format!("Object-kind class `{class_name}` cannot be instantiated with `{selector}`"),
         span,
     )
-    .with_hint(OBJECT_KIND_NEW_HINT)
+    .with_hint(hint)
     .with_category(DiagnosticCategory::Type)
 }
 
@@ -387,7 +419,7 @@ fn visit_actor_new(
     hierarchy: &ClassHierarchy,
     diagnostics: &mut Vec<Diagnostic>,
 ) {
-    for_each_class_send(expr, |class_name, selector, _, span| {
+    for_each_class_send(expr, hierarchy, |class_name, selector, _, span| {
         let sel = selector.name();
         if (sel == "new" || sel == "new:")
             && !WellKnownClass::Actor.is(class_name)
@@ -452,7 +484,8 @@ fn check_object_new_in_class_methods(
                             // none of its own.
                             && !(sel == "new" && hierarchy.chain_has_user_new0(class_name))
                         {
-                            diagnostics.push(object_kind_new_error(class_name, sel, span));
+                            diagnostics
+                                .push(object_kind_new_error(class_name, sel, hierarchy, span));
                         }
                     };
                     match expr {
@@ -546,7 +579,9 @@ fn uninstantiable_new_error(
     span: Span,
 ) -> Diagnostic {
     match kind {
-        UninstantiableNew::ObjectKind => object_kind_new_error(class_name, selector, span),
+        UninstantiableNew::ObjectKind => {
+            object_kind_new_error(class_name, selector, hierarchy, span)
+        }
         UninstantiableNew::OpaqueNative => {
             opaque_native_new_error(class_name, selector, hierarchy, span)
         }
@@ -558,7 +593,7 @@ fn visit_uninstantiable_new(
     hierarchy: &ClassHierarchy,
     diagnostics: &mut Vec<Diagnostic>,
 ) {
-    for_each_class_send(expr, |class_name, selector, _, span| {
+    for_each_class_send(expr, hierarchy, |class_name, selector, _, span| {
         let sel = selector.name();
         if let Some(kind) = uninstantiable_new(class_name, &sel, hierarchy) {
             diagnostics.push(uninstantiable_new_error(
@@ -582,7 +617,7 @@ fn visit_new_field_names(
     hierarchy: &ClassHierarchy,
     diagnostics: &mut Vec<Diagnostic>,
 ) {
-    for_each_class_send(expr, |class_name, selector, arguments, _| {
+    for_each_class_send(expr, hierarchy, |class_name, selector, arguments, _| {
         let sel = selector.name();
         if (sel == "new:" || sel == "spawn:")
             && let Some(Expression::MapLiteral { pairs, .. }) = arguments.first()
@@ -901,7 +936,7 @@ fn visit_cast_on_value_type(
         if !is_cast {
             return;
         }
-        if let Some(class_name) = receiver_class_name(receiver)
+        if let Some(class_name) = receiver_class_name(receiver, hierarchy)
             && hierarchy.has_class(class_name)
             && hierarchy.is_value_subclass(class_name)
         {
@@ -1045,18 +1080,11 @@ pub(crate) fn check_data_keyword_class_kind(
         let class_name = class.name.name.as_str();
         let resolved_kind = hierarchy.resolve_class_kind(class_name);
 
-        // For Object kind, only error if the superclass is actually known in
-        // the hierarchy. When the superclass is unknown (e.g. cross-file class
-        // not loaded via pre_loaded_classes), resolve_class_kind defaults to
-        // Object — producing false positives.
-        if resolved_kind == ClassKind::Object {
-            let superclass_known = class
-                .superclass
-                .as_ref()
-                .is_some_and(|s| hierarchy.has_class(s.name.as_str()));
-            if !superclass_known {
-                continue;
-            }
+        // For Object kind, only error if the whole superclass chain is known.
+        // resolve_class_kind defaults to Object when a class on it is unknown
+        // (a cross-file class, or one that ClassBuilder redefined at run time).
+        if resolved_kind == ClassKind::Object && hierarchy.has_cross_file_parent(class_name) {
+            continue;
         }
 
         for decl in &class.state {
@@ -2006,6 +2034,21 @@ mod tests {
         );
         assert!(diagnostics[0].severity == Severity::Error);
         assert!(diagnostics[0].message.contains("cannot have instance data"));
+    }
+
+    /// The kind of a class is unknown while any class on its chain is, not
+    /// only its direct superclass.
+    #[test]
+    fn field_below_an_unknown_ancestor_no_error() {
+        let src = "Unknown subclass: Middle\n\nMiddle subclass: Low\n  field: x = 0";
+        let module = parse_ok(src);
+        let (hierarchy, _) = ClassHierarchy::build(&module);
+        let mut diagnostics = Vec::new();
+        check_data_keyword_class_kind(&module, &hierarchy, &mut diagnostics);
+        assert!(
+            diagnostics.is_empty(),
+            "Expected no errors below an unknown class, got: {diagnostics:?}"
+        );
     }
 
     #[test]

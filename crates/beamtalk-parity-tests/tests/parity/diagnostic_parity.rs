@@ -21,6 +21,7 @@
 //! | `sealed_subclass`            | Sealed subclass error |
 //! | `stdlib_mode`                | package-mode cross-file lookup |
 //! | `protocol_cross_file`        | cross-file Protocol use |
+//! | `protocol_nonconformance`    | cross-file protocol conformance (BT-7111) |
 //! | `mixed_diagnostics`          | type / dnu / lint mix |
 //! | `unreadable_target`          | unreadable target file (Unix only) |
 //! | `unreadable_package`         | unreadable extraction file (Unix only) |
@@ -28,6 +29,7 @@
 //! | `escaping_block_assignment`  | ADR 0133 escaping-block assignment |
 //! | `lint_verdict_parity`        | CLI/MCP lint verdict parity (BT-4585) |
 //! | `lint_verdict_erl`           | `.erl` lint counted on both lint surfaces (BT-4585) |
+//! | `lint_verdict_nested`        | a package below the linted one (BT-7096) |
 //! | `stdlib_shadow`              | stdlib-name shadowing reported by lint too (BT-5911) |
 //!
 //! Each fixture is checked four ways. A minimum diagnostic count is
@@ -275,6 +277,21 @@ fn corpus_cases() -> Vec<CorpusCase> {
             why: "BT-1950: cross-file Protocol use must resolve on every surface",
         },
         CorpusCase {
+            name: "protocol_nonconformance",
+            lsp_target: "src/engine_user.bt",
+            lint_target: "",
+            // One per line of `engine_user.bt` marked `reported`.
+            expected: ExpectedCounts {
+                cli_lint: 12,
+                mcp_lint: 12,
+                mcp_summary: 12,
+                lsp: 12,
+            },
+            unreadable_files: &[],
+            why: "BT-7111: a class that misses a protocol of another file is reported on \
+                  every surface, in every position the protocol is named",
+        },
+        CorpusCase {
             name: "mixed_diagnostics",
             lsp_target: "src/mixer.bt",
             lint_target: "",
@@ -430,6 +447,18 @@ fn lint_verdict_cases() -> Vec<LintVerdictCase> {
         LintVerdictCase {
             name: "lint_verdict_dep_cycle",
             total: 2,
+            lint: 0,
+            live_recheck: 1,
+            fails: false,
+            fails_warnings_as_errors: true,
+        },
+        // A package in `bench/node` with a dependency of its own. Its one
+        // finding is a send its dependency's class does not understand. Both
+        // surfaces checked it as part of the outer package, so that class was
+        // an unknown type (BT-7096).
+        LintVerdictCase {
+            name: "lint_verdict_nested",
+            total: 1,
             lint: 0,
             live_recheck: 1,
             fails: false,

@@ -858,6 +858,7 @@ fn release_launcher_eval_adopts_program_exit_code_test() {
     make_releasable(project.path());
     add_exiter_class(project.path());
     cli_common::add_log_main_class(project.path());
+    cli_common::add_many_lines_class(project.path());
     cli_common::beamtalk()
         .current_dir(project.path())
         .args(["release", "--output"])
@@ -885,6 +886,13 @@ fn release_launcher_eval_adopts_program_exit_code_test() {
         .output()
         .expect("spawn bin/<name> eval");
     cli_common::assert_log_main_output(&logged);
+
+    // BT-7140
+    let many = isolated_launcher(&output_dir, "cli_subprocess_fixture", "l1many")
+        .args(["eval", "ManyLines go"])
+        .output()
+        .expect("spawn bin/<name> eval");
+    cli_common::assert_many_lines(&many);
 
     // BT-7004: with no stdin the entry reads end of input, and what it prints
     // after that is not lost.
@@ -1924,11 +1932,79 @@ fn release_output_in_place_after_stop_test() {
     );
 }
 
+/// The actor of `release_upgrade_reads_a_value_older_than_its_field_test`, in the old release.
+const METER_OLD: &str = "\
+Actor subclass: Meter
+  state: count = 0
+
+  step => self.count := self.count + 1
+  reading => self.count
+  dropped => #dropped
+";
+
+/// In the new release `step` adds ten, `reading` is now `total`, `doubled` is new and `dropped`
+/// is gone.
+const METER_NEW: &str = "\
+Actor subclass: Meter
+  state: count = 0
+
+  step => self.count := self.count + 10
+  total => self.count
+  doubled => self.count * 2
+";
+
+/// Sends every selector of both versions to one actor, before and after the new module is loaded.
+const METER_PROBE: &str = "\
+Object subclass: MeterProbe
+
+  class upgraded =>
+    meter := Meter spawn
+    before := self ask: meter
+    (Erlang code) load_abs: #'bt@cli_subprocess_fixture@meter'
+    after := self ask: meter
+    (File writeAll: \"meter.txt\" contents: #(before, after) printString) unwrap
+
+  class ask: meter =>
+    #(#step, #reading, #total, #doubled, #dropped) collect: [:selector |
+      [meter perform: selector] on: Error do: [:e | e kind]
+    ]
+";
+
+/// Builds a release of `project` in its directory `dir`.
+fn release_into(project: &std::path::Path, dir: &str) -> std::path::PathBuf {
+    let output_dir = project.join(dir);
+    cli_common::beamtalk()
+        .current_dir(project)
+        .args(["release", "--output"])
+        .arg(&output_dir)
+        .timeout(std::time::Duration::from_mins(3))
+        .assert()
+        .success();
+    output_dir
+}
+
+/// Copies `module` of a release into `dir`.
+fn copy_module(release: &std::path::Path, module: &str, dir: &std::path::Path) {
+    let beam = format!("{module}.beam");
+    let path = walk_files(release)
+        .into_iter()
+        .find(|path| path.ends_with(&beam))
+        .unwrap_or_else(|| panic!("the release holds {beam}"));
+    std::fs::copy(release.join(path), dir.join(&beam)).expect("copy a module of the release");
+}
+
 /// BT-6773: a `Value` built by one release is read by the next, which added
 /// fields to its class. A release upgrades by restart, so the instance gets
 /// there through whatever stored it (here a file). A module of the new release
 /// loaded into the running old one meets an instance already in memory. Both
 /// read the added field's default, through a getter, a method and `fieldAt:`.
+///
+/// BT-6715: the same with an actor that is running when its module of the new
+/// release is loaded. That release changed, renamed, added and removed a method.
+/// Each method is a function of its own, so the module's functions differ. The
+/// actor keeps its state, answers with the new methods, and does not understand
+/// the two old names. The two releases take most of this test's time, so the
+/// case shares them.
 #[test]
 fn release_upgrade_reads_a_value_older_than_its_field_test() {
     const HEADER: &str =
@@ -1943,17 +2019,6 @@ fn release_upgrade_reads_a_value_older_than_its_field_test() {
     let write = |file: &str, body: &str| {
         std::fs::write(root.join("src").join(file), format!("{HEADER}{body}"))
             .expect("write a fixture class");
-    };
-    let release = |dir: &str| {
-        let output_dir = root.join(dir);
-        cli_common::beamtalk()
-            .current_dir(root)
-            .args(["release", "--output"])
-            .arg(&output_dir)
-            .timeout(std::time::Duration::from_mins(3))
-            .assert()
-            .success();
-        output_dir
     };
     // Runs `entry`, which writes `<report>`, and answers what it wrote.
     let eval = |release_dir: &std::path::Path, tag: &str, entry: &str, report: &str| {
@@ -2001,7 +2066,9 @@ fn release_upgrade_reads_a_value_older_than_its_field_test() {
         "typed Value subclass: Setting\n\
          \x20\x20field: name :: String = \"a\"\n",
     );
-    let old_release = release("dist-old");
+    write("MeterProbe.bt", METER_PROBE);
+    write("Meter.bt", METER_OLD);
+    let old_release = release_into(root, "dist-old");
     eval(&old_release, "value_save", "ValueProbe save", "old.bin");
 
     write(
@@ -2013,7 +2080,8 @@ fn release_upgrade_reads_a_value_older_than_its_field_test() {
          \n\
          \x20\x20twice -> Integer => self.retries * 2\n",
     );
-    let new_release = release("dist-new");
+    write("Meter.bt", METER_NEW);
+    let new_release = release_into(root, "dist-new");
     let restored = eval(
         &new_release,
         "value_restored",
@@ -2022,18 +2090,22 @@ fn release_upgrade_reads_a_value_older_than_its_field_test() {
     );
     assert_eq!(String::from_utf8_lossy(&restored), EXPECTED);
 
-    let beam = format!("{MODULE}.beam");
-    let new_module = walk_files(&new_release)
-        .into_iter()
-        .find(|path| path.ends_with(&beam))
-        .expect("the new release holds Setting's module");
-    std::fs::copy(new_release.join(new_module), root.join(&beam)).expect("copy the new module");
+    for module in [MODULE, "bt@cli_subprocess_fixture@meter"] {
+        copy_module(&new_release, module, root);
+    }
     let hot = eval(&old_release, "value_hot", "ValueProbe hotLoaded", "hot.txt");
     assert_eq!(String::from_utf8_lossy(&hot), EXPECTED);
     // BT-6758: the hot load moved the code mark before it returned.
     assert_eq!(
         std::fs::read_to_string(root.join("mark.txt")).expect("the mark report"),
         "#(false, true)"
+    );
+
+    let meter = eval(&old_release, "meter", "MeterProbe upgraded", "meter.txt");
+    assert_eq!(
+        String::from_utf8_lossy(&meter),
+        "#(#(1, 1, #does_not_understand, #does_not_understand, #dropped), \
+         #(11, #does_not_understand, 11, 22, #does_not_understand))"
     );
 }
 

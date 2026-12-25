@@ -295,7 +295,16 @@ pub fn parse_method(tokens: Vec<Token>) -> (Option<crate::ast::MethodDefinition>
     let header_expect = expect_on_header_line(&tokens);
     let mut parser = Parser::new(tokens);
     parser.input = ParserInput::Method;
-    let method = parser.parse_method_definition();
+    // An `@expect` above the header is part of the method, as in a class body.
+    let pending = parser.parse_pending_declaration_expect();
+    let method = parser.parse_method_definition().map(|mut method| {
+        pending.apply_to(
+            &mut method.expect,
+            &mut method.doc_comment,
+            &mut method.comments,
+        );
+        method
+    });
 
     // The method is an edit unit of a class body, where an `@expect` on the
     // `=>` line is a declaration-level directive in the wrong place. Outside a
@@ -371,6 +380,8 @@ fn drop_cascaded_errors(diagnostics: Vec<Diagnostic>) -> Vec<Diagnostic> {
 /// - The last token is a keyword (`at:`), binary operator (`+`), assignment
 ///   (`:=`), cascade (`;`), return (`^`), or pipeline (`|>`) — all of which
 ///   expect a following expression
+/// - There is only a `///` comment or an `@expect`, which belong to the
+///   definition after them
 ///
 /// Extra closing delimiters (e.g., `]` alone) are treated as complete so
 /// the evaluator can report the syntax error rather than waiting forever.
@@ -399,9 +410,40 @@ enum InputScan {
     /// mid-expression: only more input can finish it.
     Incomplete,
     /// Balanced and not mid-expression, but kept incomplete only by a class
-    /// definition without methods or a protocol definition: a blank line
-    /// submits it.
+    /// definition without methods, a protocol definition, or a `///` comment or
+    /// `@expect` with nothing after it: a blank line submits it.
     IncompleteUntilBlankLine,
+}
+
+/// The number of tokens of the `@expect` that `tokens` start with, when it is whole and has
+/// its line to itself. `None` for anything else on the line, as in `@expect type. self foo`.
+pub(crate) fn expect_line_length(tokens: &[Token]) -> Option<usize> {
+    let (first, rest) = tokens.split_first()?;
+    if *first.kind() != TokenKind::AtExpect {
+        return None;
+    }
+    let line = rest
+        .iter()
+        .take_while(|token| !token.has_leading_newline() && !token.kind().is_eof())
+        .map(Token::kind);
+    let mut length = 1;
+    let mut category_expected = true;
+    let mut reason_seen = false;
+    for kind in line {
+        category_expected = match kind {
+            _ if reason_seen => return None,
+            TokenKind::Identifier(_) if category_expected => false,
+            _ if category_expected => return None,
+            TokenKind::String(_) => {
+                reason_seen = true;
+                false
+            }
+            kind if declarations::is_comma(kind) => true,
+            _ => return None,
+        };
+        length += 1;
+    }
+    (!category_expected).then_some(length)
 }
 
 fn scan_input(source: &str) -> InputScan {
@@ -410,6 +452,18 @@ fn scan_input(source: &str) -> InputScan {
     }
 
     let tokens = lex_with_eof(source);
+
+    // Only a `///` comment or an `@expect` so far: both belong to what follows (BT-7103).
+    let after_expect = &tokens[expect_line_length(&tokens).unwrap_or(0)..];
+    if let [end] = after_expect
+        && (after_expect.len() < tokens.len()
+            || end
+                .leading_trivia()
+                .iter()
+                .any(super::Trivia::is_doc_comment))
+    {
+        return InputScan::IncompleteUntilBlankLine;
+    }
 
     let mut bracket_depth: i32 = 0; // [ ]
     let mut paren_depth: i32 = 0; // ( )
@@ -1210,6 +1264,19 @@ pub(crate) const MAX_EXPRESSION_DEPTH: usize = 512;
 const STACK_RED_ZONE: usize = 128 * 1024;
 const STACK_SEGMENT: usize = 1024 * 1024;
 
+/// How far [`Parser::close_bracket_group`] looks for the `]` of a broken group.
+/// A scan that finds none is made again for the next broken group, so without a
+/// limit a file full of them takes time quadratic in its length.
+const MAX_CLOSER_SCAN_TOKENS: usize = 4096;
+
+/// What [`Parser::scan_group`] found.
+struct GroupScan {
+    /// The number of tokens up to the end of the group, or of the scan.
+    tokens: usize,
+    /// Whether the end is the group's closer.
+    closed: bool,
+}
+
 /// Whether `closer` closes a group opened by `opener`.
 fn closes(opener: &TokenKind, closer: &TokenKind) -> bool {
     matches!(
@@ -1266,6 +1333,13 @@ pub(super) struct Parser {
     /// operand (`:=`, `^`, a keyword, a binary selector, `(` or `;`).
     /// [`Self::advance`] records it, because it takes the token's kind.
     pub(super) operand_at: Option<usize>,
+    /// How many blocks and `match:` groups are open around the current token.
+    /// A `]` ends the innermost one, so an expression that is missing before it
+    /// must not take it for itself (BT-7098).
+    pub(super) open_bracket_groups: usize,
+    /// The index of the token that starts the map key being parsed. `Integer =>`
+    /// there is an entry of the map, not the header of the next method.
+    pub(super) map_key_at: Option<usize>,
     /// Whether the parser is currently inside a method body.
     pub(super) in_method_body: bool,
     /// The selector of the method whose body is currently being parsed.
@@ -1443,6 +1517,8 @@ impl Parser {
             current: 0,
             diagnostics: Vec::new(),
             operand_at: None,
+            open_bracket_groups: 0,
+            map_key_at: None,
             in_method_body: false,
             current_method_selector: None,
             in_class_body: false,
@@ -2080,41 +2156,112 @@ impl Parser {
         self.skip_group_tokens(Vec::new(), false)
     }
 
-    /// The scan behind [`Self::skip_bracketed_group`], starting inside the
-    /// groups already `open`. With `stop_at_outer_closer` it stops before
-    /// the closer of the outermost of those groups, leaving it unconsumed;
-    /// otherwise it consumes that closer too. Answers the span of the last
-    /// token consumed (the current token's, when none is).
-    fn skip_group_tokens(&mut self, mut open: Vec<TokenKind>, stop_at_outer_closer: bool) -> Span {
+    /// Consumes the tokens [`Self::scan_group`] answers. Answers the span of
+    /// the last one (the current token's, when there is none).
+    fn skip_group_tokens(&mut self, open: Vec<TokenKind>, stop_at_outer_closer: bool) -> Span {
         let mut last = self.current_token().span();
+        for _ in 0..self
+            .scan_group(open, stop_at_outer_closer, usize::MAX)
+            .tokens
+        {
+            last = self.advance().span();
+        }
+        last
+    }
+
+    /// The scan behind [`Self::skip_bracketed_group`], from the current token
+    /// and inside the groups already `open`: how many tokens there are up to the
+    /// end of the outermost group, but no more than `limit`. With
+    /// `stop_at_outer_closer` its closer is not one of them.
+    fn scan_group(
+        &self,
+        mut open: Vec<TokenKind>,
+        stop_at_outer_closer: bool,
+        limit: usize,
+    ) -> GroupScan {
         let mut previous_is_operand = false;
+        let mut tokens = 0;
         loop {
-            if self.is_at_end() {
-                return last;
-            }
-            let kind = self.current_kind().clone();
+            let unclosed = GroupScan {
+                tokens,
+                closed: false,
+            };
+            let kind = match self.peek_at(tokens) {
+                None | Some(TokenKind::Eof) => return unclosed,
+                Some(_) if tokens >= limit => return unclosed,
+                Some(kind) => kind,
+            };
             if !open.is_empty()
-                && self.current_token().has_leading_newline()
-                && self.is_at_method_definition()
+                && self
+                    .peek_token_at(tokens)
+                    .is_some_and(Token::has_leading_newline)
+                && self.is_method_definition_at(tokens)
             {
-                return last;
+                return unclosed;
             }
-            if kind.is_opening_bracket() || (kind == TokenKind::LtLt && !previous_is_operand) {
+            if kind.is_opening_bracket() || (*kind == TokenKind::LtLt && !previous_is_operand) {
                 open.push(kind.clone());
-            } else if (kind.is_closing_bracket() || kind == TokenKind::GtGt)
-                && let Some(at) = open.iter().rposition(|opener| closes(opener, &kind))
+            } else if (kind.is_closing_bracket() || *kind == TokenKind::GtGt)
+                && let Some(at) = open.iter().rposition(|opener| closes(opener, kind))
             {
                 if at == 0 && stop_at_outer_closer {
-                    return last;
+                    return GroupScan {
+                        tokens,
+                        closed: true,
+                    };
                 }
                 open.truncate(at);
             }
-            last = self.advance().span();
+            tokens += 1;
             if open.is_empty() {
-                return last;
+                return GroupScan {
+                    tokens,
+                    closed: true,
+                };
             }
-            previous_is_operand = ends_operand(&kind);
+            previous_is_operand = ends_operand(kind);
         }
+    }
+
+    /// Consumes the `]` of the block or `match:` that `opener` opened. When
+    /// something else is there, the rest of the group is skipped up to its `]`,
+    /// so what comes after the group is parsed as if it were whole (BT-7098).
+    /// That is reported with `message`, unless the statement before it was
+    /// (`reported`). A group without a `]` is always reported, and ends where
+    /// the parser is.
+    pub(super) fn close_bracket_group(
+        &mut self,
+        opener: Span,
+        message: &str,
+        reported: bool,
+    ) -> Option<Span> {
+        if self.check(&TokenKind::RightBracket) {
+            return Some(self.advance().span());
+        }
+        let rest = self.scan_group(vec![TokenKind::LeftBracket], true, MAX_CLOSER_SCAN_TOKENS);
+        if !(reported && rest.closed) {
+            if self.is_at_next_member_line() {
+                // The next member of the class is not what is wrong.
+                self.diagnostics.push(Diagnostic::error(message, opener));
+            } else {
+                self.error_at_token(message);
+            }
+        }
+        if !rest.closed {
+            return None;
+        }
+        for _ in 0..rest.tokens {
+            self.advance();
+        }
+        Some(self.advance().span())
+    }
+
+    /// Whether an error was reported since `mark`, an earlier length of
+    /// [`Self::diagnostics`].
+    pub(super) fn has_error_since(&self, mark: usize) -> bool {
+        self.diagnostics[mark..]
+            .iter()
+            .any(|d| d.severity == Severity::Error)
     }
 
     /// Counts one more link of a flat chain in `links` and answers whether
@@ -2307,6 +2454,18 @@ impl Parser {
         self.type_depths
             .close(mark, span, std::mem::discriminant(&error), 1);
         error
+    }
+
+    /// Reports `message` at the current token. A `=` there is most likely
+    /// meant as a comparison, and gets the hint that says how to write one.
+    pub(super) fn error_at_token(&mut self, message: impl Into<EcoString>) {
+        let mut diagnostic = Diagnostic::error(message, self.current_token().span());
+        if matches!(self.current_kind(), TokenKind::BinarySelector(s) if s == "=") {
+            diagnostic = diagnostic.with_hint(
+                "'=' is not an operator in Beamtalk; use '=:=' for strict equality or '==' for loose (numeric-coercing) equality",
+            );
+        }
+        self.diagnostics.push(diagnostic);
     }
 
     /// Reports `token`, just consumed, as unexpected where `expected` was
@@ -2702,9 +2861,30 @@ impl Parser {
     /// - `ClassName >> selector => body` (instance method)
     /// - `ClassName class >> selector => body` (class method)
     ///
+    /// either with an `@expect` on a line of its own above it, indented no deeper.
+    ///
     /// We look ahead to detect `Identifier >>` followed by a method selector and `=>`.
     pub(super) fn is_at_standalone_method_definition(&self) -> bool {
         let mut offset = 0;
+        if matches!(self.current_kind(), TokenKind::AtExpect) {
+            match expect_line_length(&self.tokens[self.current..]) {
+                Some(length) => offset += length,
+                None => return false,
+            }
+            // Behind other code, or deeper than the method below, it is the end of the body
+            // above.
+            let column = |token: &Token| token.indentation_after_newline();
+            let expect_column = match column(self.current_token()) {
+                None if self.current > 0 => return false,
+                column => column,
+            };
+            if self
+                .peek_token_at(offset)
+                .is_none_or(|header| expect_column > column(header))
+            {
+                return false;
+            }
+        }
 
         // Must start with an uppercase identifier (class name) or a lowercase
         // identifier followed by `@` and an uppercase identifier (package-qualified,

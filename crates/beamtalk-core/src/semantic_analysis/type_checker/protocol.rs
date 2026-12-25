@@ -12,7 +12,7 @@
 
 use std::collections::{HashMap, HashSet};
 
-use crate::ast::{Module, TypeAnnotation};
+use crate::ast::{Expression, Module, TypeAnnotation};
 use crate::semantic_analysis::class_hierarchy::{ClassHierarchy, DeclaredType};
 use crate::semantic_analysis::protocol_registry::ProtocolRegistry;
 use crate::source_analysis::{Diagnostic, DiagnosticCategory};
@@ -35,25 +35,23 @@ impl TypeChecker {
         hierarchy: &ClassHierarchy,
         protocol_registry: &ProtocolRegistry,
     ) {
-        // Walk all expressions looking for message sends with protocol-typed parameters
-        for method in module.all_methods() {
-            for stmt in &method.body {
-                self.check_protocol_conformance_in_expr(
-                    &stmt.expression,
+        // Every message send, nested sends included (match arms and guards,
+        // collection literals, string interpolation, cascade messages —
+        // whatever `walk_sends` reaches).
+        for (expr, in_class_method) in checked_expressions(module) {
+            crate::ast_walker::walk_sends(expr, &mut |send| {
+                self.check_protocol_conformance_for_send(
+                    &send,
+                    in_class_method,
                     hierarchy,
                     protocol_registry,
                 );
-            }
-        }
-
-        for stmt in &module.expressions {
-            self.check_protocol_conformance_in_expr(&stmt.expression, hierarchy, protocol_registry);
+            });
         }
     }
 
-    /// Check protocol conformance for every message send in `expr`, nested
-    /// sends included (match arms and guards, collection literals, string
-    /// interpolation, cascade messages — whatever `walk_sends` reaches).
+    /// The declared parameter types of the method that `send` calls, `None`
+    /// when the receiver's inferred type names no one method.
     ///
     /// **Receiver resolution:** the target method whose parameter
     /// annotations drive the check is resolved from the receiver's inferred
@@ -61,51 +59,68 @@ impl TypeChecker {
     /// - `Known{C}` (instance-side receiver) → `C`'s *instance* methods;
     /// - `Meta{C}` (class-object receiver, ADR 0083 — e.g. `Json generate: x`)
     ///   → `C`'s *class-side* methods, so protocol-typed parameters of class
-    ///   methods are conformance-checked too.
+    ///   methods are conformance-checked too;
+    /// - `self` or `super` in a class method (`in_class_method`) is recorded
+    ///   as the *instance* type (`infer_send_receiver`), but the send goes to
+    ///   the class side;
+    /// - `Known{P}` for a protocol `P` → `P`'s entry for the selector. A
+    ///   selector only `Object` answers needs no check: none of its methods takes
+    ///   a protocol, and only its own file can add one (ADR 0152).
     ///
     /// Other receiver types (`Dynamic`, `Union`, …) are skipped conservatively
     /// per the checker's open-world gating conventions.
-    fn check_protocol_conformance_in_expr(
-        &mut self,
-        expr: &crate::ast::Expression,
+    fn param_types_of_send(
+        &self,
+        send: &crate::ast_walker::SendRef<'_>,
+        in_class_method: bool,
         hierarchy: &ClassHierarchy,
         protocol_registry: &ProtocolRegistry,
-    ) {
-        crate::ast_walker::walk_sends(expr, &mut |send| {
-            self.check_protocol_conformance_for_send(&send, hierarchy, protocol_registry);
-        });
+    ) -> Option<Vec<Option<DeclaredType>>> {
+        let sel_name = send.selector.name();
+        match self.type_map.get(send.receiver.span())? {
+            InferredType::Known { class_name, .. }
+                if in_class_method && send.receiver.is_self_or_super() =>
+            {
+                hierarchy
+                    .find_class_method(class_name, &sel_name)
+                    .map(|m| m.param_types.clone())
+            }
+            InferredType::Known { class_name, .. }
+                if Self::is_protocol_type(class_name, hierarchy, protocol_registry) =>
+            {
+                protocol_registry
+                    .get(class_name)?
+                    .find_instance_entry(&sel_name)
+                    .map(|entry| entry.param_types.clone())
+            }
+            InferredType::Known { class_name, .. } => hierarchy
+                .find_method(class_name, &sel_name)
+                .map(|m| m.param_types.clone()),
+            InferredType::Meta { class_name, .. } => hierarchy
+                .find_class_method(class_name, &sel_name)
+                .map(|m| m.param_types.clone()),
+            // ADR 0144: a `P class` receiver's parameters come
+            // from `P`'s matching `class` requirement.
+            InferredType::ProtocolMeta { protocol_name, .. } => protocol_registry
+                .get(protocol_name)
+                .and_then(|info| info.find_class_requirement(&sel_name))
+                .map(|req| req.param_types.clone()),
+            _ => None,
+        }
     }
 
-    /// The per-send body of [`Self::check_protocol_conformance_in_expr`].
+    /// Checks the protocol-typed parameters of one send
+    /// ([`Self::check_protocol_conformance_in_module`]).
     fn check_protocol_conformance_for_send(
         &mut self,
         send: &crate::ast_walker::SendRef<'_>,
+        in_class_method: bool,
         hierarchy: &ClassHierarchy,
         protocol_registry: &ProtocolRegistry,
     ) {
-        let receiver = send.receiver;
-        let selector = send.selector;
         let arguments = send.arguments;
-        // Check if the receiver's method has protocol-typed params.
-        // Instance-side receivers resolve against instance methods;
-        // Meta (class object) receivers against class-side methods.
-        let sel_name = selector.name();
-        let param_types: Option<Vec<Option<DeclaredType>>> =
-            match self.type_map.get(receiver.span()) {
-                Some(InferredType::Known { class_name, .. }) => hierarchy
-                    .find_method(class_name, &sel_name)
-                    .map(|m| m.param_types.clone()),
-                Some(InferredType::Meta { class_name, .. }) => hierarchy
-                    .find_class_method(class_name, &sel_name)
-                    .map(|m| m.param_types.clone()),
-                // ADR 0144: a `P class` receiver's parameters come
-                // from `P`'s matching `class` requirement.
-                Some(InferredType::ProtocolMeta { protocol_name, .. }) => protocol_registry
-                    .get(protocol_name)
-                    .and_then(|info| info.find_class_requirement(&sel_name))
-                    .map(|req| req.param_types.clone()),
-                _ => None,
-            };
+        let param_types =
+            self.param_types_of_send(send, in_class_method, hierarchy, protocol_registry);
         if let Some(param_types) = param_types {
             for (i, arg) in arguments.iter().enumerate() {
                 if let Some(Some(expected_ty)) = param_types.get(i) {
@@ -709,14 +724,11 @@ impl TypeChecker {
         }
 
         // Check message send arguments with generic parameter types
-        for method in module.all_methods() {
-            for stmt in &method.body {
-                self.check_variance_in_expr(&stmt.expression, hierarchy, protocol_registry);
-            }
-        }
-
-        for stmt in &module.expressions {
-            self.check_variance_in_expr(&stmt.expression, hierarchy, protocol_registry);
+        // (nested sends included, as in the conformance pass).
+        for (expr, in_class_method) in checked_expressions(module) {
+            crate::ast_walker::walk_sends(expr, &mut |send| {
+                self.check_variance_for_send(&send, in_class_method, hierarchy, protocol_registry);
+            });
         }
     }
 
@@ -806,20 +818,6 @@ impl TypeChecker {
         }
     }
 
-    /// Check generic variance for every message send in `expr`, nested sends
-    /// included (match arms and guards, collection literals, string
-    /// interpolation, cascade messages — whatever `walk_sends` reaches).
-    fn check_variance_in_expr(
-        &mut self,
-        expr: &crate::ast::Expression,
-        hierarchy: &ClassHierarchy,
-        protocol_registry: &ProtocolRegistry,
-    ) {
-        crate::ast_walker::walk_sends(expr, &mut |send| {
-            self.check_variance_for_send(&send, hierarchy, protocol_registry);
-        });
-    }
-
     /// The declared parameter `declared` as a structured type: with the
     /// receiver's class type parameters substituted when it names any, else read
     /// through the boundary.
@@ -837,10 +835,12 @@ impl TypeChecker {
         }
     }
 
-    /// The per-send body of [`Self::check_variance_in_expr`].
+    /// Checks one send's generic arguments
+    /// ([`Self::check_generic_variance_in_module`]).
     fn check_variance_for_send(
         &mut self,
         send: &crate::ast_walker::SendRef<'_>,
+        in_class_method: bool,
         hierarchy: &ClassHierarchy,
         protocol_registry: &ProtocolRegistry,
     ) {
@@ -856,7 +856,12 @@ impl TypeChecker {
             } = receiver_type.clone()
         {
             let sel_name = selector.name();
-            let method = hierarchy.find_method(&class_name, &sel_name);
+            // `self` in a class method is recorded as the instance type.
+            let method = if in_class_method && receiver.is_self_or_super() {
+                hierarchy.find_class_method(&class_name, &sel_name)
+            } else {
+                hierarchy.find_method(&class_name, &sel_name)
+            };
             if let Some(method) = method {
                 // Substitution map from the receiver's own
                 // class-level generic type-param names (e.g. `E` in
@@ -974,6 +979,36 @@ impl TypeChecker {
             }
         }
     }
+}
+
+/// Every expression of `module` whose sends the module-walking passes check,
+/// with whether it stands in a class method, where a send to `self` or `super`
+/// goes to the class side: method bodies, slot defaults and top-level
+/// statements.
+fn checked_expressions(module: &Module) -> impl Iterator<Item = (&Expression, bool)> {
+    let class_methods = module.classes.iter().flat_map(|class| {
+        let instance_side = class.methods.iter().map(|method| (method, false));
+        instance_side.chain(class.class_methods.iter().map(|method| (method, true)))
+    });
+    let standalone = module
+        .method_definitions
+        .iter()
+        .map(|definition| (&definition.method, definition.is_class_method));
+    class_methods
+        .chain(standalone)
+        .flat_map(|(method, in_class_method)| {
+            method
+                .body
+                .iter()
+                .map(move |stmt| (&stmt.expression, in_class_method))
+        })
+        .chain(module.state_default_exprs().map(|expr| (expr, false)))
+        .chain(
+            module
+                .expressions
+                .iter()
+                .map(|stmt| (&stmt.expression, false)),
+        )
 }
 
 /// Whether `ty` carries type arguments anywhere at its top level: a generic

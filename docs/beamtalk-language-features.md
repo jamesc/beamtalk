@@ -1678,7 +1678,7 @@ items do: [:each |
 
 `refused` is `String | Nil` at the early return, and `notNil` narrows it to `String`, so the method type-checks as `-> Result(Integer, String)`. Two repeatable blocks of one send run interleaved, so each also sees the other's writes: a `whileTrue:` condition sees its body's, a `do:separatedBy:` separator sees the body's. If a chain of dependent locals (`p := a. a := b. b := c. c := each`) is too long for the checker to follow in three passes, the locals still changing enter the block as `Dynamic`, never narrower than a later run could see. A block that runs at most once per send keeps its plain entry types: the arms of `ifTrue:`, `ifFalse:`, `ifNil:`, `ifNotNil:` and their two-armed forms, `and:`, `or:`, `ifOk:`, `ifError:`, `ifOk:ifError:`, `then:`, an `on:do:` or `ensure:` block and its handler or cleanup, the blocks of the lookups (`at:ifAbsent:`, `at:ifAbsentPut:`, `at:ifPresent:`, `at:ifPresent:ifAbsent:`, `removeKey:ifAbsent:`), `Result tryDo:`, and a block literal receiving `value`, `value:` and the rest of that family. A cascade on a block literal (`[...] value; value`) runs it once per message, so it is repeatable. Annotating the local (`refused :: String | Nil := nil`) is still allowed and states the same type.
 
-Guard clauses like `Validator>>validate:` above compile to plain branches, with no non-local-return frame. A method whose only block `^`s are early returns from inlined conditionals at its top level (`ifTrue:`, `ifFalse:`, `ifNil:`, `ifNotNil:` and their two-branch forms) compiles them as if written `x isNil ifTrue: ["missing"] ifFalse: [...]`. A receiver that turns out not to be a Boolean is still sent `ifTrue:` with a block that returns from the method. For an `ifTrue:`/`ifFalse:` guard whose receiver might not be a Boolean, this holds when the block is just `^` and a literal, a variable or a field of `self`. Other guard blocks compile this way only when the receiver is a Boolean by construction: `true`, `false`, an `==`/`=:=`/`/=`/`=/=` comparison, or a `<`/`>`/`<=`/`>=` comparison whose left operand is a number, string or character literal or a parameter typed `:: Integer`, `Float`, `Number`, `Character` or `String` that the method never rebinds (codegen compiles that comparison to the bare Erlang comparison, which never sends). Any other block `^`, including one inside a real closure (`do:`, `detect:`, a stored block), needs the non-local-return throw/catch, and the method then compiles every `^` that way.
+Guard clauses like `Validator>>validate:` above compile to plain branches, with no non-local-return frame. A method whose only block `^`s are early returns from inlined conditionals at its top level (`ifTrue:`, `ifFalse:`, `ifNil:`, `ifNotNil:` and their two-branch forms) compiles them as if written `x isNil ifTrue: ["missing"] ifFalse: [...]`. A receiver that turns out not to be a Boolean is still sent `ifTrue:` with a block that returns from the method. For an `ifTrue:`/`ifFalse:` guard whose receiver might not be a Boolean, this holds when the block is just `^` and a literal, a variable or a field of `self`. Other guard blocks compile this way only when the receiver is a Boolean by construction: `true`, `false`, an `==`/`=:=`/`/=`/`=/=` comparison, or a `<`/`>`/`<=`/`>=` comparison whose left operand is a number, string or character literal or a parameter typed `:: Integer`, `Float`, `Number`, `Character` or `String` that the method never rebinds (codegen compiles that comparison to the bare Erlang comparison, which never sends). A one-branch guard may also have any other condition the type checker types `Boolean`, such as `(self isDone: n) ifTrue: [^self finish: n]` with `isDone: n -> Boolean`, or `m >= 0` on a local inferred `Integer`. The type must rest on declared return types: a method without `-> Type` may be overridden to answer anything, so annotate the methods a condition uses. The returned send is then a tail call, so a method that ends in `^self again: m` recurses in constant stack. As after any tail call, the method is then missing from a stack trace taken in the one it called. Any other block `^`, including one inside a real closure (`do:`, `detect:`, a stored block), needs the non-local-return throw/catch, and the method then compiles every `^` that way.
 
 ### Abstract and Stub Methods
 
@@ -1728,15 +1728,15 @@ Common uses:
   **Where a class method runs (ADR 0142, ADR 0153).** A class has no state of its own, so a class method runs in the *caller's* process, like a function in an Erlang module. Only a process-bound selector, a constructor, runs elsewhere: in the class's *constructor owner* (below). A class method installed as a runtime fun (ADR 0084, such as one from `ClassBuilder classMethods:`) follows the same rule: it runs in the caller too. The process-bound selectors:
   - `new`, `new:`, `startLink` and `startLink:`. These keep their routing whatever the class declares, even when a class defines a class method of that name. (`spawn`, `spawnWith:`, `spawnAs:` and `spawnWith:as:` start the actor in the caller, not linked to it, whether the class is written literally or held in a variable. The `TestCase` run selectors `runAll`, `run:` and `run:replay:` run the tests in a process of their own, which the caller waits for: up to 5 minutes by default, then a `timeout` error. ADR 0167.) A `Value`'s synthesized `new`/`new:` builds in the caller anyway. So does a class-side `new`, `new:`, `startLink` or `startLink:` that the compiler can prove creates nothing tied to the process that runs it (ADR 0167 §4). All of these must hold:
     - The class is concrete, is not an actor, and its whole superclass chain is known to the compiler.
-    - The whole body is one FFI call with only literals or the method's own parameters as arguments (`class new => (Erlang erlang) make_ref`), or `self delegate` on a `native:` class. For `new:`, `startLink` and `startLink:` it can also forward to one of the class's own class methods, whose body is such a call or its selector primitive (`class new: elements => self withAll: elements`).
+    - The whole body is one FFI call with only literals, `self` or the method's own parameters as arguments (`class new => (Erlang erlang) make_ref`), or `self delegate` on a `native:` class. For `new:`, `startLink` and `startLink:` it can also forward to one of the class's own class methods, whose body is such a call or its selector primitive (`class new: elements => self withAll: elements`).
     - The Erlang function is on the compiler's list of functions known to create nothing (`make_ref`, some of `lists` and `maps`, and the functions behind the stdlib constructors below). An Erlang function that is not on the list, one of your own included, keeps the constructor in the constructor owner.
 
-    In the stdlib these are `Reference new`, `Random new`, `Queue new`, `List new:`, `Set new`, `Set new:`, `Array new`, `Array new:`, `Tuple new:` and `AtomicCounter new:`. A constructor that the compiler cannot prove only costs a message to the constructor owner.
+    In the stdlib these are `Announcer new`, `Reference new`, `Random new`, `Queue new`, `List new:`, `Set new`, `Set new:`, `Array new`, `Array new:`, `Tuple new:` and `AtomicCounter new:`. A constructor that the compiler cannot prove only costs a message to the constructor owner.
 
     **The development check.** The proof rests on a list that can be wrong, and code that a proven constructor reaches (the `asList` of its argument, or a field default of a `Value`) can still create something. So a build without `--optimize`, and a class compiled in the REPL's workspace, checks each constructor that runs in the caller, and a `Value`'s generated `new` whose field defaults run code. When one leaves a link, a port, a monitor or an ETS table with the calling process, a warning is logged with the class, the selector and what was left; in a workspace it is in `workspace.log`. The fix is the same as for `class-method-process-resource` below: create the resource in an Actor. `beamtalk release`, an escript and `--optimize` builds contain no check. Timers are not checked, and because the ETS count is of the whole node, a table made by another process at the same moment can make the check name a table that the caller already owned.
 
   **The constructor owner (ADR 0167 §4).** Every other user-written `new`, `new:`, `startLink` or `startLink:` runs in a process that the class gets the first time one of them runs, one per class. That process owns what the constructor creates, so an ETS table, a port or a linked process outlives the caller:
-    - The owner lives until the class is removed (or the node stops); removing the class stops it and deletes the ETS tables its constructors made. A reload or a redefinition keeps it, and the next constructor runs the new code. A rename takes it along to the new name.
+    - The owner lives until the class is removed (or the node stops); removing the class stops it and deletes the ETS tables its constructors made. (A table that names an heir goes to that heir instead. `Ets new:type:` names the session when it runs at the REPL.) A reload or a redefinition keeps it, and the next constructor runs the new code. A rename takes it along to the new name.
     - An error in a constructor is raised in the caller, and the owner goes on. A linked process that exits is logged and does not stop it.
     - Constructors of one class run one at a time. A caller waits for its turn and its result together for at most 7 seconds (`new`, `new:`) or 60 seconds (`startLink`, `startLink:`), and then gets a `timeout` error. Different classes do not wait for each other. Two classes whose constructors each construct the other can wait for one another until that timeout.
     - `Console`, `Session current` and `File` ownership are the caller's, as if the constructor ran there.
@@ -1855,6 +1855,15 @@ with `new` / `new:`, exactly like a compiled value type:
 point := Object classBuilder name: #P; superclass: Object; fields: #{ #x => 0, #y => 0 }; register
 point new: #{ #x => 3, #y => 4 }     // => P  // fields seeded from the map
 ```
+
+**Redefining a class.** `register` with the name of an existing class replaces it, also for
+code that is compiled already: its subclasses, and callers that name the class or have a parameter
+of its type, run the new methods from then on. `superclass:` can name another superclass than the
+class had; its subclasses then inherit from there. A superclass that is missing, or that is the class
+itself or below it, is refused and nothing changes. Loading the class from source takes it back.
+
+**Actors.** A `ClassBuilder` class below `Actor` or `Supervisor` can't be started, since it has no
+code to run a process: `spawn` raises an error. Define a class in source below it and spawn that one.
 
 **Metadata parity.** Optional setters bring a builder-defined class to `:help`
 parity with a file-defined one — `methodSignatures:` / `classMethodSignatures:`,
@@ -3222,6 +3231,8 @@ display: 42                // Integer conforms to Printable
 ```
 
 Classes that override `doesNotUnderstand:args:` conform to every protocol (they can respond to any message).
+
+The checker tests conformance wherever a protocol, or a union with one such as `Printable | Nil`, is the declared type of a place a value goes to: a method argument (on either side of the class, including sends to `self` and `super`), a method's return value, a slot and its default, and a typed local. The warning names the missing methods. It is the same for a protocol of the same file, of another file of the package, of a dependency and of the standard library. A value whose class the checker cannot know completely (a `Dynamic` value, a class with an unknown parent) is not reported.
 
 ### Protocol Composition
 
@@ -4858,8 +4869,11 @@ Collection subclass: Batch
 **When there is a hop.** Only a process-bound selector runs in another process: `new`, `new:`, `startLink` and `startLink:` in the class's constructor owner (unless proven to run in the caller, see [Class-Side Methods](#class-side-methods-adr-0048)). A class method installed as a runtime fun runs in the caller like any other. A block passed *into* such a method runs there too, not where it was written ([BT-3022](https://linear.app/beamtalk/issue/BT-3022)). Arguments and return values cross that boundary as copies, so blocks that compute answers work normally. Two things do *not* survive the hop:
 
 - **Process-local side effects.** A block that writes to the process dictionary (`Erlang erlang put:value:`), reads `self()`, or otherwise depends on running in a particular process affects the process that runs the method. The caller sees none of it.
-- **Removing the class from its own constructor.** `removeFromSystem` stops the class's constructor owner, so from a constructor of that class it raises a structured `dispatch_error`. Any other send to the class works there, a nested `new` included: it runs in place.
-- **Re-entrant class sends.** A class method runs in its caller, so a block can message the class whose method it was passed to, and a class method can message its own class: no process waits for itself. The exception is removing a class from one of its own constructors: `removeFromSystem` then raises a structured `dispatch_error` before it does anything.
+- **Removing the class from its own constructor.** `removeFromSystem` stops the class's constructor owner, so from a constructor of that class it raises a structured `dispatch_error` before it does anything.
+
+Sends to a class from its own methods:
+
+- **Re-entrant class sends.** A class method runs in its caller, so a block can message the class whose method it was passed to, and a class method can message its own class: no process waits for itself. A constructor can too, a nested `new` included: it runs in place.
 - **Own-class sends from an inherited method are cross-class sends.** `Base foo` inside a class method that a subclass `C` inherits goes to `Base`, not to the process running the method ([BT-4317](https://linear.app/beamtalk/issue/BT-4317)). If `Base` and `C` both have a constructor that runs in their constructor owners, a `Base new:` that sends `C new:`, which then sends `Base new:`, is a cycle between two owners, like any other: `Base` waits on `C` while `C` waits on `Base`, and the send fails when the call times out.
 
 Non-local return (`^`) *does* cross the boundary: the signal is relayed back and unwinds the enclosing method as it would without the hop.
@@ -6751,6 +6765,11 @@ successful in-memory mutation logs unconditionally, including spikes and
 patches against dependency classes (which are not flushable). The
 audit trail is exhaustive on purpose.
 
+A method keeps the `///` doc comment and the `@expect` above it when the new text has
+none, in the running class (`:help`) and in the file. A comment in the new text replaces
+the old one: write it inside the source String, or at the prompt on lines of its own
+before `Counter >> increment => ...`. To delete a doc comment, edit the file.
+
 #### Canonical patch → changes → flush round trip
 
 <!-- btskip: REPL transcript: lines begin with `> `, so it is not evaluable source -->
@@ -6899,10 +6918,10 @@ class). Reads through a class object (`name`, `superclass`, `allSuperclasses`,
 `includesSelector:`, `instVarNames`, `doc`, `sourceFile`, ...) answer for the class that
 holds the name. A read already under way when the class is removed answers `[]` / `false` /
 `nil` (`Counter class superclass` answers `Class`, as for a root class); a message sent after
-the removal is covered below. A reflection read may restart a class that crashed.
+the removal is covered below.
 `shapeVersion` needs the class itself and raises `class_not_found` when none holds the name.
 A class object holds its name and nothing else ([ADR 0167](ADR/0167-remove-the-per-class-process.md) §2),
-so an object kept from before a reload, a crash or a removal and redefinition is `==` to a
+so an object kept from before a reload or a removal and redefinition is `==` to a
 fresh one and has the same `hash`.
 
 A message sent through a class object after its class has been removed (one held in a
@@ -7826,9 +7845,13 @@ Transcript recent
 ```
 
 Outside a workspace the Logger route prints plain text, one line per event, so two
-consecutive `show:` sends are two events, not one line, and ordering relative to
-`Console` (which writes synchronously) is not guaranteed. Silencing or redirecting
-the output is ordinary Logger configuration on the transcript domain.
+consecutive `show:` sends are two events, not one line. Each send writes to stdout
+before it returns, as `Console` does: no line is dropped, what one process prints
+through the two stays in order, and a reader that doesn't keep up slows the program
+down. A process started from another node prints here in the same way. Its lines are
+also sent to that node, through a queue that can drop some when very many wait.
+Silencing or redirecting the output is ordinary Logger configuration on the
+transcript domain.
 
 **Guidance:** `Transcript` exists for newcomers and REPL use. Programs should use
 `Logger` (structured logging, ADR 0064) for diagnostics and `Console` for plain
@@ -8023,6 +8046,37 @@ The new name is checked again once the rename holds its locks, so a class
 another session loads under that name while the rename waits is refused
 rather than overwritten (BT-5829). Reverting a `rename-class` entry likewise
 refuses when a class already has the name it would restore.
+
+**A rename is complete or refused.** A class with a source is compiled again under its new name,
+also when it has no file because it was typed at the prompt. A class made with
+`Object classBuilder` has no source, and its definition moves to the new name as it is. When a
+compiled class's source isn't available, `renameTo:` raises an error and nothing changes. Undoing
+a rename follows the same rule: it is refused when the class was redefined the other way since.
+
+**ClassBuilder replaces the source too.** When `Object classBuilder … register` redefines a class
+that was loaded or typed, that class no longer has a source: `Counter >> increment => …` is then
+refused, since patching the old source would undo the redefinition. Load the file again to go
+back to it.
+
+**The old name is free after a rename.** A new class under it shares no code with the renamed
+one: load a file that defines `Counter` after `Counter renameTo: #Accumulator`, and there are
+two classes, each with its own methods, actors and unsaved edits. This is so in either order,
+after a flush and after a restart. Two things made before the rename still go by the old name:
+
+- a value (an instance of a `Value` class) holds the name of its class: what it answers is not
+  defined until there is a new `Counter`, and then it is one;
+- an actor goes on running, belongs to the renamed class and is removed and updated with it
+  (also when the class is loaded again, from any file),
+  but a reference to it from before the rename answers the old name to `class`.
+
+**No class is its own superclass.** A definition or a rename that would put a class below itself
+is refused with an error, and nothing changes. This counts the old name of a renamed class: after
+`Counter renameTo: #Tally`, `Counter subclass: Tally` names `Tally` itself.
+
+**A class that its file no longer defines stays.** When you change `Counter` to `Tally` in
+`counter.bt` and load the file, `Tally` is new and `Counter` is still there, unchanged. The load
+warns: `Counter is no longer defined in src/counter.bt; it stays in this workspace until you
+remove it (Counter removeFromSystem)`. To keep the actors, use `renameTo:` instead.
 
 `renameSelector:to:` renames the definition and every `self`/`super` send it
 can prove reaches it, or nothing. When one of those sends cannot be rewritten
@@ -9522,8 +9576,9 @@ The qualified name is the same class as the short name (`stdlib@Integer == Integ
 the subclass inherits exactly as it would from the short name. In a package
 (a directory with a `beamtalk.toml`), a qualifier that is neither the current package,
 `stdlib` nor a declared dependency is a compile error (`Unknown package 'json' in
-superclass reference 'json@Parser'`). A single file compiled with no manifest has no package
-set to check against, so the qualifier is not validated there.
+superclass reference 'json@Parser'`), and so is a class of another package (`Class
+'json@Parser' not found`). A single file compiled with no manifest has no package set, so an
+undeclared qualifier is not reported there.
 
 ### Visibility and Access Control (ADR 0071)
 

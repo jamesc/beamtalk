@@ -1,0 +1,5 @@
+// Copyright 2026 James Casey
+// SPDX-License-Identifier: Apache-2.0
+
+// BT-7097: a sealed class, loaded again below under another superclass.
+sealed Value subclass: Bt7097Green

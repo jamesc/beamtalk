@@ -8,13 +8,15 @@
 //! Validators that check structural consistency of class references, FFI
 //! module names, and Erlang function arities at compile time:
 //! - Unresolved class references — classes not in the hierarchy
+//! - Unknown superclasses — a class is then compiled as an actor
 //! - Unknown type names — annotation names that are no class, protocol,
 //!   alias or type parameter
 //! - Unresolved FFI modules — `Erlang <module>` with unknown module
 //! - Arity mismatches — known Erlang functions called with wrong argument count
 
 use crate::ast::{
-    Expression, ExpressionStatement, MessageSelector, MethodDefinition, Module, TypeAnnotation,
+    ClassKind, Expression, ExpressionStatement, MessageSelector, MethodDefinition, Module,
+    TypeAnnotation,
 };
 use crate::ast_walker::{
     for_each_expr_type_annotation, for_each_type_child, walk_expression, walk_module,
@@ -23,12 +25,14 @@ use crate::semantic_analysis::ClassHierarchy;
 use crate::semantic_analysis::alias_registry::AliasRegistry;
 use crate::semantic_analysis::class_hierarchy::ClassInfo;
 use crate::semantic_analysis::protocol_registry::ProtocolRegistry;
+use crate::semantic_analysis::removed_names::{RemovedClass, removed_class};
 use crate::semantic_analysis::string_utils::edit_distance;
 use crate::semantic_analysis::type_checker::is_generic_type_param;
 use crate::semantic_analysis::type_checker::type_keyword_class;
 use crate::semantic_analysis::type_checker::well_known::WellKnownClass;
 use crate::source_analysis::{Diagnostic, DiagnosticCategory, DiagnosticSubject, Span};
 use ecow::EcoString;
+use std::collections::HashMap;
 
 // ── Unresolved class references ──────────────────────────────────────────────
 
@@ -187,12 +191,106 @@ fn visit_unresolved_class(
 /// spelled; every unresolved-class check builds it here.
 pub(super) fn unresolved_class_diagnostic(class_name: &str, span: Span) -> Diagnostic {
     Diagnostic::warning(format!("Unresolved class `{class_name}`"), span)
-        .with_hint(
-            "This class is not defined in the current compilation unit or standard library. \
-             Suppress with @expect unresolved_class if it exists at runtime.",
-        )
+        .with_hint(removed_class(class_name).map_or_else(
+            || {
+                "This class is not defined in the current compilation unit or standard library. \
+                 Suppress with @expect unresolved_class if it exists at runtime."
+                    .to_string()
+            },
+            RemovedClass::hint,
+        ))
         .with_category(DiagnosticCategory::UnresolvedClass)
         .with_subject(DiagnosticSubject::UnresolvedClass(class_name.into()))
+}
+
+// ── Unknown superclasses (BT-7127) ──────────────────────────────────────────
+
+/// Warn when a class is compiled as an actor only because a class above it is
+/// unknown ([`ClassHierarchy::compiles_as_actor`]'s default for a chain it
+/// cannot follow). It stays an actor when that class arrives.
+///
+/// `loaded` is what the workspace has loaded, each class with its superclass,
+/// when the result is loaded there: then the question is whether the class
+/// above is loaded, not whether some file declares it. `None` for a build,
+/// which knows every class of the package and its dependencies.
+pub(crate) fn check_superclass_known(
+    module: &Module,
+    hierarchy: &ClassHierarchy,
+    loaded: Option<&HashMap<String, String>>,
+    diagnostics: &mut Vec<Diagnostic>,
+) {
+    for class in &module.classes {
+        let class_name = class.name.name.as_str();
+        let Some(superclass) = &class.superclass else {
+            continue;
+        };
+        if hierarchy.resolve_class_kind(class_name) != ClassKind::Object {
+            continue;
+        }
+        let Some((unknown, between)) = first_unknown_ancestor(class_name, hierarchy, loaded) else {
+            continue;
+        };
+        if loaded.is_none() && hierarchy.is_declared(&unknown) {
+            continue;
+        }
+        let (message, hint) = if loaded.is_some() {
+            // The classes between are actors for the same reason.
+            let again: Vec<String> = between
+                .iter()
+                .rev()
+                .map(EcoString::as_str)
+                .chain([class_name])
+                .map(|name| format!("`{name}`"))
+                .collect();
+            (
+                format!(
+                    "Superclass `{unknown}` is not loaded, so `{class_name}` is compiled as an actor"
+                ),
+                format!(
+                    "Load `{unknown}`, then load {} again.",
+                    again.join(", then ")
+                ),
+            )
+        } else {
+            (
+                format!(
+                    "Unknown superclass `{unknown}`, so `{class_name}` is compiled as an actor"
+                ),
+                "No class of this name is defined in this package, its dependencies or the \
+                 standard library."
+                    .to_string(),
+            )
+        };
+        diagnostics.push(
+            Diagnostic::warning(message, superclass.span)
+                .with_hint(removed_class(&unknown).map_or(hint, RemovedClass::hint))
+                .with_category(DiagnosticCategory::UnresolvedClass)
+                .with_subject(DiagnosticSubject::UnresolvedClass(unknown)),
+        );
+    }
+}
+
+/// The first class above `class_name` that is unknown, and the known ones
+/// between the two, nearest first. `None` when the chain reaches a root.
+fn first_unknown_ancestor(
+    class_name: &str,
+    hierarchy: &ClassHierarchy,
+    loaded: Option<&HashMap<String, String>>,
+) -> Option<(EcoString, Vec<EcoString>)> {
+    let superclass_of = |name: &str| match hierarchy.get_class(name) {
+        Some(info) => Some(info.superclass.clone()),
+        None => loaded?.get(name).map(|superclass| Some(superclass.into())),
+    };
+    let mut between: Vec<EcoString> = Vec::new();
+    let mut current = superclass_of(class_name)??;
+    while let Some(superclass) = superclass_of(&current) {
+        if current == class_name || between.contains(&current) {
+            return None; // a cycle has its own error
+        }
+        between.push(current);
+        current = superclass?;
+    }
+    Some((current, between))
 }
 
 // ── Unresolved type-annotation names (BT-6523) ──────────────────────────────
@@ -411,13 +509,18 @@ impl AnnotationChecker<'_> {
         {
             return;
         }
-        let suggestion = closest_name(
-            name,
-            self.hierarchy
-                .class_names()
-                .chain(self.protocol_registry.protocol_names())
-                .chain(self.alias_registry.alias_names()),
-        );
+        let suggestion = match name {
+            // What other languages call the gradual top.
+            "Any" => Some(WellKnownClass::Dynamic.as_str().into()),
+            _ if removed_class(name).is_some() => None,
+            _ => closest_name(
+                name,
+                self.hierarchy
+                    .class_names()
+                    .chain(self.protocol_registry.protocol_names())
+                    .chain(self.alias_registry.alias_names()),
+            ),
+        };
         self.diagnostics
             .push(unknown_type_diagnostic(name, suggestion.as_deref(), span));
     }
@@ -433,11 +536,15 @@ fn unknown_type_diagnostic(name: &str, suggestion: Option<&str>, span: Span) -> 
         None => format!("unknown type `{name}`"),
     };
     Diagnostic::warning(message, span)
-        .with_hint(
-            "No class, protocol, or type alias with this name is defined in the current \
-             compilation unit, its package or its dependencies. Suppress with \
-             @expect unresolved_class if it exists elsewhere.",
-        )
+        .with_hint(removed_class(name).map_or_else(
+            || {
+                "No class, protocol, or type alias with this name is defined in the current \
+                 compilation unit, its package or its dependencies. Suppress with \
+                 @expect unresolved_class if it exists elsewhere."
+                    .to_string()
+            },
+            RemovedClass::hint,
+        ))
         .with_category(DiagnosticCategory::UnresolvedClass)
         .with_subject(DiagnosticSubject::UnresolvedClass(name.into()))
 }
@@ -734,6 +841,107 @@ mod tests {
         }
     }
 
+    // ── Unknown superclass tests (BT-7127) ──────────────────────────────────
+
+    /// The warnings for `source`, each with its hint, in a workspace that has
+    /// loaded `loaded` (class, superclass), or in a build for `None`.
+    fn superclass_warnings(source: &str, loaded: Option<&[(&str, &str)]>) -> Vec<String> {
+        let (module, hierarchy) = parse_and_build(source);
+        let loaded = loaded.map(|classes| {
+            classes
+                .iter()
+                .map(|(class, superclass)| ((*class).to_string(), (*superclass).to_string()))
+                .collect::<HashMap<String, String>>()
+        });
+        let mut diags = Vec::new();
+        check_superclass_known(&module, &hierarchy, loaded.as_ref(), &mut diags);
+        for diag in &diags {
+            assert_eq!(diag.severity, Severity::Warning);
+            assert_eq!(diag.category, Some(DiagnosticCategory::UnresolvedClass));
+        }
+        diags
+            .iter()
+            .map(|d| format!("{} | {}", d.message, d.hint.as_deref().unwrap_or("")))
+            .collect()
+    }
+
+    #[test]
+    fn a_superclass_that_is_not_loaded_is_reported() {
+        assert_eq!(
+            superclass_warnings("Top subclass: Kid\n  a => 1\n", Some(&[])),
+            [
+                "Superclass `Top` is not loaded, so `Kid` is compiled as an actor | \
+              Load `Top`, then load `Kid` again."
+            ]
+        );
+    }
+
+    #[test]
+    fn a_missing_class_further_up_names_every_class_to_load_again() {
+        let loaded = [("Low", "Mid"), ("Mid", "Top")];
+        assert_eq!(
+            superclass_warnings("Low subclass: Kid\n  a => 1\n", Some(&loaded)),
+            [
+                "Superclass `Top` is not loaded, so `Kid` is compiled as an actor | \
+              Load `Top`, then load `Mid`, then `Low`, then `Kid` again."
+            ]
+        );
+    }
+
+    #[test]
+    fn a_loaded_chain_is_not_reported() {
+        let loaded = [("Mid", "Top"), ("Top", "Value")];
+        for source in [
+            "Mid subclass: Kid\n  a => 1\n",
+            "Value subclass: Kid\n  a => 1\n",
+            "Actor subclass: Kid\n  a => 1\n",
+            "Supervisor subclass: Kid\n  childSpecs => #()\n",
+            // A loaded chain that goes round has its own error.
+            "Kid subclass: Kid\n  a => 1\n",
+        ] {
+            assert!(
+                superclass_warnings(source, Some(&loaded)).is_empty(),
+                "{source}"
+            );
+        }
+    }
+
+    #[test]
+    fn an_unknown_superclass_in_a_build_is_reported() {
+        assert_eq!(
+            superclass_warnings("Vlaue subclass: Kid\n  a => 1\n", None),
+            [
+                "Unknown superclass `Vlaue`, so `Kid` is compiled as an actor | \
+              No class of this name is defined in this package, its dependencies or the \
+              standard library."
+            ]
+        );
+    }
+
+    /// A file checked by itself says nothing: its superclass can be in any
+    /// other file.
+    #[test]
+    fn a_superclass_is_unknown_only_when_the_whole_package_was_read() {
+        use crate::semantic_analysis::{AnalysisContext, KnowledgeScope, analyse_full};
+        let (module, _) = parse_and_build("Top subclass: Kid\n  a => 1\n");
+        for (knowledge_scope, expected) in [
+            (KnowledgeScope::ProjectComplete, 1),
+            (KnowledgeScope::ModuleOnly, 0),
+            (KnowledgeScope::Incomplete, 0),
+        ] {
+            let context = AnalysisContext {
+                knowledge_scope,
+                ..AnalysisContext::default()
+            };
+            let found = analyse_full(&module, context)
+                .diagnostics
+                .iter()
+                .filter(|d| d.message.starts_with("Unknown superclass"))
+                .count();
+            assert_eq!(found, expected, "{knowledge_scope:?}");
+        }
+    }
+
     // ── Unresolved class tests ──────────────────────────────────────────────
 
     #[test]
@@ -1011,6 +1219,38 @@ mod tests {
                 "unknown type `Integr` (did you mean `Integer`?)".to_string(),
             ]
         );
+    }
+
+    /// BT-7096: the name other languages use for it, too far away for the
+    /// edit distance.
+    #[test]
+    fn test_unknown_type_any_suggests_dynamic() {
+        assert_eq!(
+            unknown_type_messages("Object subclass: Bar\n  m: x :: Any -> Integer => 3\n"),
+            vec!["unknown type `Any` (did you mean `Dynamic`?)".to_string()]
+        );
+        assert_eq!(
+            unknown_type_messages(
+                "Value subclass: Any\nObject subclass: Bar\n  m: x :: Any -> Integer => 3\n"
+            ),
+            Vec::<String>::new()
+        );
+    }
+
+    /// BT-7096: the name of a removed class says what replaced it, in an
+    /// expression and in a type.
+    #[test]
+    fn test_removed_class_says_what_to_use() {
+        let hint = removed_class("Future").unwrap().hint();
+        let span = Span::new(0, 6);
+        for diag in [
+            unresolved_class_diagnostic("Future", span),
+            unknown_type_diagnostic("Future", None, span),
+        ] {
+            assert_eq!(diag.hint.as_deref(), Some(hint.as_str()));
+        }
+        let other = unresolved_class_diagnostic("Futur", span).hint.unwrap();
+        assert!(!other.contains("removed"), "{other}");
     }
 
     /// BT-6523: state, class-side, return and standalone-method positions.

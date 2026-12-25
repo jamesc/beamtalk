@@ -147,6 +147,8 @@ String to number:
 ```beamtalk
 "42" asInteger   // => 42
 "3.14" asFloat   // => 3.14
+"42" asFloat     // => 42.0
+"4 2" asInteger  // => ERROR: Cannot read "4 2" as an Integer
 ```
 
 Number to string:

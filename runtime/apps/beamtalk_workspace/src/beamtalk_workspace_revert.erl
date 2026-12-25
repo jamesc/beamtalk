@@ -1531,7 +1531,7 @@ install_revert_patch(ClassNameBin, SelectorAtom, PrevBody, Side, AuthorKind) ->
         beamtalk_repl_eval:compile_method(
             ClassNameBin,
             SelectorAtom,
-            bare_method(ClassNameBin, SelectorAtom, PrevBody),
+            {whole, bare_method(ClassNameBin, SelectorAtom, PrevBody)},
             durable,
             <<"repl/revert">>,
             AuthorKind,

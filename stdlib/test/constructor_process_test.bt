@@ -54,6 +54,35 @@ TestCase subclass: ConstructorProcessTest
         [self assert: counter increment equals: 1] ensure: [counter delete]
       ]
 
+  testAnnouncerNewRunsInTheCaller =>
+    self
+      withoutConstructorOwner: #Announcer
+      do: [
+        cls := Announcer
+        self assert: Announcer new class equals: Announcer
+        self assert: cls new class equals: Announcer
+        self deny: Announcer new =:= Announcer new
+      ]
+
+  testNewWithArgumentsOnAReferenceSaysToUseNew =>
+    cls := Reference
+    self assertNoNewWithArguments: [cls new: #{}] for: "Reference"
+    self assertNoNewWithArguments: [cls new: 5] for: "Reference"
+
+  testNewWithArgumentsOnAClassWhoseNewAnswersNoDictionarySaysToUseNew =>
+    cls := NonMapConstructorProbe
+    self assertNoNewWithArguments: [cls new: #{}] for: "NonMapConstructorProbe"
+    self assertNoNewWithArguments: [cls new: 5] for: "NonMapConstructorProbe"
+
+  assertNoNewWithArguments: block :: Block for: className :: String =>
+    caught := [
+      block value
+      nil
+    ] on: Error do: [:e | e]
+    self assert: caught kind equals: #instantiation_error
+    self assert: (caught message includesSubstring: "{className} new: cannot be used")
+    self assert: (caught hint includesSubstring: "Use `{className} new`")
+
   testUnprovenConstructorsRunInTheConstructorOwner =>
     owner := UnprovenConstructorProbe new: #()
     self deny: owner =:= (Erlang erlang) self

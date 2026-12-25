@@ -22,6 +22,7 @@ defmodule BtAttachWeb.Live.Next.Code do
   alias BtAttachWeb.ClassTree
   alias BtAttachWeb.Live.FacadeError
   alias BtAttachWeb.Live.MethodEditor.Signature
+  alias BtAttachWeb.Live.Next.Native
   alias BtAttachWeb.Live.Next.Paths
   alias BtAttachWeb.Live.Next.SourceLines
   alias BtAttachWeb.Live.RequestContext
@@ -45,6 +46,8 @@ defmodule BtAttachWeb.Live.Next.Code do
       recent: [],
       page: nil,
       method: nil,
+      # The page of the Erlang file behind a class (`Native.show_file/3`).
+      erlang: nil,
       method_filter: "",
       inherited: false,
       uses: nil,
@@ -203,6 +206,8 @@ defmodule BtAttachWeb.Live.Next.Code do
       doc: definition |> text("comment") |> DocFormat.to_html(),
       definition: SourceLines.split(text(definition, "definition") || ""),
       definition_note: ClassDefinition.note(definition),
+      # The Erlang module that does the work of a `native:` class.
+      erlang: text(definition, "backing_module"),
       origin: origin(row),
       package: text(row, "package"),
       protocol?: definition["is_protocol"] == true,
@@ -245,6 +250,25 @@ defmodule BtAttachWeb.Live.Next.Code do
         ])
         |> Enum.reject(&(&1.methods == []))
     end
+  end
+
+  @doc """
+  The messages an instance of `class` understands, as `{class, selectors}` groups:
+  its own, then those of each superclass that has any the ones before it have not.
+  """
+  def messages(rows, class, ctx) do
+    {groups, _known} =
+      Enum.map_reduce([class | Enum.reverse(ancestors(rows, class))], MapSet.new(), fn from,
+                                                                                       known ->
+        own =
+          for(s <- protocol_sections(from, "instance", ctx), m <- s.methods, do: m.selector)
+          |> Enum.reject(&(&1 in known))
+          |> Enum.sort()
+
+        {{from, own}, MapSet.union(known, MapSet.new(own))}
+      end)
+
+    Enum.reject(groups, fn {_class, selectors} -> selectors == [] end)
   end
 
   defp headings(class, ctx) do
@@ -328,8 +352,11 @@ defmodule BtAttachWeb.Live.Next.Code do
 
     method =
       case Facade.dispatch(:browse_method_source, params, ctx) do
-        {:value, info} when is_map(info) -> method(class, side, selector, info)
-        other -> Map.put(method(class, side, selector, %{}), :error, error_text(other))
+        {:value, info} when is_map(info) ->
+          class |> method(side, selector, info) |> with_erlang(info, ctx)
+
+        other ->
+          Map.put(method(class, side, selector, %{}), :error, error_text(other))
       end
 
     assign(
@@ -341,6 +368,12 @@ defmodule BtAttachWeb.Live.Next.Code do
       })
     )
   end
+
+  # A `self delegate` method says nothing about what it does: its Erlang does.
+  defp with_erlang(method, %{"native_delegate" => true}, ctx),
+    do: %{method | erlang: Native.behind(method.class, method.side, method.selector, ctx)}
+
+  defp with_erlang(method, _info, _ctx), do: method
 
   defp method(class, side, selector, info) do
     source = text(info, "source")
@@ -357,7 +390,7 @@ defmodule BtAttachWeb.Live.Next.Code do
       lines: SourceLines.drop_doc(lines),
       signature: text(info, "signature"),
       doc: info |> text("doc") |> DocFormat.to_html(),
-      native: Map.get(info, "native_delegate") == true,
+      erlang: nil,
       derived: Map.get(info, "source_status") == "synthetic",
       error: nil
     }

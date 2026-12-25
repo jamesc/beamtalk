@@ -403,7 +403,7 @@ pub fn run(
 
         // The node prints "BEAMTALK_PORT:<port>" once it has started, also for a
         // port that was asked for.
-        let actual_port = read_port_from_child(&mut guard.child)?;
+        let actual_port = read_port_from_child(&mut guard.child, &fg_cookie)?;
 
         // Foreground: compute connect host from bind_addr
         let fg_host = if bind_addr == std::net::Ipv4Addr::UNSPECIFIED {
@@ -1055,6 +1055,19 @@ mod tests {
         let mut buffer = Vec::new();
         add_entry_line(&mut buffer, "c := $   ");
         assert_eq!(buffer, ["c := $ "]);
+        assert!(is_input_complete(&buffer.join("\n")));
+    }
+
+    /// A comment and an `@expect` typed above a method are sent with it (BT-7103).
+    #[test]
+    fn a_comment_and_an_expect_are_entered_with_their_method() {
+        let mut buffer = Vec::new();
+        for line in ["/// Doc.", "@expect unused"] {
+            add_entry_line(&mut buffer, line);
+            assert!(!is_input_complete(&buffer.join("\n")), "{buffer:?}");
+            assert!(needs_blank_line_to_complete(&buffer.join("\n")));
+        }
+        add_entry_line(&mut buffer, "Cart >> one => 1");
         assert!(is_input_complete(&buffer.join("\n")));
     }
 

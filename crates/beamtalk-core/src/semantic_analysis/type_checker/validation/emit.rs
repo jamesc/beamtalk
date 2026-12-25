@@ -6,15 +6,16 @@
 //! **DDD Context:** Semantic Analysis
 
 use crate::semantic_analysis::class_hierarchy::ClassHierarchy;
+use crate::semantic_analysis::removed_names;
 use crate::semantic_analysis::string_utils::edit_distance;
 use crate::source_analysis::{Diagnostic, DiagnosticCategory, DiagnosticSubject, Severity, Span};
 use ecow::EcoString;
 
-use super::super::TypeChecker;
 use super::super::diagnostic_facts::{
     AssignmentTypeMismatch, CrossObjectFieldMutation, DynamicInTypedClass,
 };
 use super::super::shape_assignability::ShapeMismatch;
+use super::super::{InferredType, TypeChecker};
 
 impl TypeChecker {
     /// Render an [`AssignmentTypeMismatch`] detected by
@@ -22,6 +23,9 @@ impl TypeChecker {
     pub(in super::super) fn emit_assignment_type_mismatch(
         &mut self,
         mismatch: &AssignmentTypeMismatch,
+        inferred: &InferredType,
+        declared: &InferredType,
+        hierarchy: &ClassHierarchy,
         span: Span,
     ) {
         if let Some(nonconformance) = &mismatch.nonconformance {
@@ -33,32 +37,32 @@ impl TypeChecker {
                 ));
             return;
         }
-        self.diagnostics.push(
-            Diagnostic::warning(
-                format!(
-                    "Type mismatch: declared as {}, got {}",
-                    mismatch.declared_display, mismatch.inferred_display
-                ),
-                span,
-            )
-            .with_category(DiagnosticCategory::Type)
-            .with_hint(
-                match mismatch
-                    .shape_mismatch
-                    .as_ref()
-                    .map(ShapeMismatch::describe)
-                {
-                    Some(detail) => format!(
-                        "The right-hand side has type {} which is not assignable to {}: {detail}",
-                        mismatch.inferred_display, mismatch.declared_display
-                    ),
-                    None => format!(
-                        "The right-hand side has type {} which is not assignable to {}",
-                        mismatch.inferred_display, mismatch.declared_display
-                    ),
-                },
+        let diag = Diagnostic::warning(
+            format!(
+                "Type mismatch: declared as {}, got {}",
+                mismatch.declared_display, mismatch.inferred_display
             ),
+            span,
+        )
+        .with_category(DiagnosticCategory::Type)
+        .with_hint(
+            match mismatch
+                .shape_mismatch
+                .as_ref()
+                .map(ShapeMismatch::describe)
+            {
+                Some(detail) => format!(
+                    "The right-hand side has type {} which is not assignable to {}: {detail}",
+                    mismatch.inferred_display, mismatch.declared_display
+                ),
+                None => format!(
+                    "The right-hand side has type {} which is not assignable to {}",
+                    mismatch.inferred_display, mismatch.declared_display
+                ),
+            },
         );
+        self.diagnostics
+            .push(self.with_missing_protocol_methods(diag, inferred, declared, hierarchy));
     }
 
     /// Render a [`CrossObjectFieldMutation`] detected by
@@ -196,9 +200,18 @@ impl TypeChecker {
             selector: selector.into(),
         });
 
-        // Try to suggest similar selectors; fall back to the caller-supplied
-        // generic hint, if any, when no suggestion was found.
-        if let Some(suggestion) =
+        // A removed method, or a String method sent to a Binary, has an answer
+        // better than a guess (BT-7096). Otherwise try to suggest similar
+        // selectors; fall back to the caller-supplied generic hint, if any, when
+        // no suggestion was found.
+        if let Some(removed) = removed_names::removed_method(class_name, selector) {
+            diag = diag.with_hint(removed.hint());
+        } else if !is_class_side
+            && class_name == "Binary"
+            && hierarchy.resolves_selector("String", selector)
+        {
+            diag = diag.with_hint(removed_names::BINARY_IS_NOT_A_STRING);
+        } else if let Some(suggestion) =
             Self::find_similar_selector(class_name, selector, hierarchy, is_class_side)
         {
             diag = diag.with_hint(format!("Did you mean '{suggestion}'?"));
@@ -207,6 +220,21 @@ impl TypeChecker {
         }
 
         self.diagnostics.push(diag);
+    }
+
+    /// The severity of the "does not understand" for a send to one class: a
+    /// warning for a removed method (BT-7096) when the receiver's class is
+    /// certain, else a hint.
+    pub(in super::super) fn unknown_selector_severity(
+        class_name: &str,
+        selector: &str,
+        certain: bool,
+    ) -> Severity {
+        if certain && removed_names::removed_method(class_name, selector).is_some() {
+            Severity::Warning
+        } else {
+            Severity::Hint
+        }
     }
 
     /// Find a similar selector for "did you mean" hints.

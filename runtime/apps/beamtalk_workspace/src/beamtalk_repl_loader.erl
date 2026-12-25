@@ -350,7 +350,13 @@ load_compiled_module(Binary, ClassNames, ModuleName, Source, SourcePath, State) 
     beamtalk_repl_loader_support:run_edit(
         beamtalk_repl_loader_support:class_keys(ClassNames),
         fun() ->
-            load_compiled_module_locked(Binary, ClassNames, ModuleName, Source, SourcePath, State)
+            beamtalk_repl_module_owner:loading_file(
+                SourcePath, beamtalk_repl_loader_support:class_keys(ClassNames), fun() ->
+                    load_compiled_module_locked(
+                        Binary, ClassNames, ModuleName, Source, SourcePath, State
+                    )
+                end
+            )
         end,
         fun(Refusal) -> {error, Refusal, State} end
     ).

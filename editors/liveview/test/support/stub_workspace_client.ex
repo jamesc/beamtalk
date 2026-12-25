@@ -217,7 +217,11 @@ defmodule BtAttachWeb.StubWorkspaceClient do
 
   @doc "Test helper: seed what `supervision/1` answers."
   def set_supervision(result), do: put(:supervision, result)
-  def actors, do: {:ok, get(:actors) || []}
+
+  def actors do
+    record(:actors)
+    {:ok, get(:actors) || []}
+  end
 
   # BT-5825: the Processes pane's supervision tree (per scope) and node list.
   def supervision_tree, do: tree("default")
@@ -308,6 +312,22 @@ defmodule BtAttachWeb.StubWorkspaceClient do
   def list_bindings(pid) when is_pid(pid) do
     if get(:fail_bindings), do: {:error, :unreachable}, else: get(:bindings) || []
   end
+
+  def name_term(pid, name, term) when is_pid(pid) do
+    record({:name_term, name, term})
+
+    case get(:name_term_result) || :ok do
+      :ok ->
+        update(:bindings, &List.keystore(&1 || [], name, 0, {name, term}))
+        :ok
+
+      refused ->
+        refused
+    end
+  end
+
+  @doc "Test helper: what `name_term/3` answers instead of naming the term."
+  def put_name_term_result(result), do: put(:name_term_result, result)
 
   @doc "Test helper (BT-2634): seed the workspace bindings the bindings pane reads."
   def put_bindings(pairs) when is_list(pairs), do: put(:bindings, pairs)
@@ -1240,9 +1260,9 @@ defmodule BtAttachWeb.StubWorkspaceClient do
   # BT-2578: the backing Erlang source of a native: class. `Subprocess` returns a
   # readable stdlib module + a `handle_call` clause map; `Headless` exercises the
   # "source not available" empty state (a `.beam`-only build, `content: nil`).
-  def browse_native_source(class, selector \\ nil)
+  def browse_native_source(class, selector \\ nil, side \\ "instance")
 
-  def browse_native_source("Subprocess", selector) do
+  def browse_native_source("Subprocess", selector, side) do
     {:value,
      %{
        "class" => "Subprocess",
@@ -1256,11 +1276,22 @@ defmodule BtAttachWeb.StubWorkspaceClient do
        # arrives over distribution as `:null` — NOT `nil`. The stub must mirror
        # that so the LiveView's normalisation is actually exercised (BT-2578).
        "selected_clause" =>
-         if(selector == "readLine", do: %{"selector" => "readLine", "line" => 1}, else: :null)
+         if(selector == "readLine", do: %{"selector" => "readLine", "line" => 1}, else: :null),
+       "selected_function" =>
+         case {side, selector} do
+           {"instance", "readLine"} ->
+             %{"name" => "handle_call", "arity" => 3, "line" => 1, "end_line" => 2}
+
+           {"class", "run:"} ->
+             %{"name" => "run", "arity" => 1, "line" => 1, "end_line" => 1}
+
+           _ ->
+             :null
+         end
      }}
   end
 
-  def browse_native_source("Headless", _selector) do
+  def browse_native_source("Headless", _selector, _side) do
     # `.beam`-only build: the Erlang op returns the `null` atom for the absent
     # source path / content / clause, delivered as `:null` over distribution —
     # mirror it so the empty-state path is exercised on the real wire shape.
@@ -1273,11 +1304,12 @@ defmodule BtAttachWeb.StubWorkspaceClient do
        "editable" => false,
        "content" => :null,
        "clauses" => [],
-       "selected_clause" => :null
+       "selected_clause" => :null,
+       "selected_function" => :null
      }}
   end
 
-  def browse_native_source(class, _selector),
+  def browse_native_source(class, _selector, _side),
     do: {:error, "class `#{class}` is not native-backed"}
 
   # BT-2648: a loaded package's hand-written native Erlang modules. Returns a

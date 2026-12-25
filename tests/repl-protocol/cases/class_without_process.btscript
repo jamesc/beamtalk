@@ -1,0 +1,163 @@
+// Copyright 2026 James Casey
+// SPDX-License-Identifier: Apache-2.0
+
+// E2E for ADR 0167 (BT-6715): a class has no process. A class reference is the
+// class's name, so one held across inputs works after a reload; what a
+// constructor creates lives with the class's constructor owner, not with the
+// input that ran it.
+//
+// Needs the REPL: each input may run in a process of its own, and a variable
+// holds the class from one input to the next. The rules inside one program are
+// covered by stdlib/test/constructor_process_test.bt, removed_class_handle_test.bt
+// and rename_to_test.bt. Class names are prefixed Cwp* to stay unique in the
+// shared workspace.
+
+// ===========================================================================
+// A HELD CLASS REFERENCE SURVIVES A RELOAD AND ANSWERS NEW METHODS
+// ===========================================================================
+
+Object subclass: CwpHeld
+  class answer => 1
+// => "CwpHeld"
+
+held := CwpHeld
+// => CwpHeld
+
+heldHash := held hash
+// => _
+
+held answer
+// => 1
+
+Object subclass: CwpHeld
+  class answer => 2
+// => "CwpHeld"
+
+CwpHeld class >> added => #added
+// => "CwpHeld>>added"
+
+held answer
+// => 2
+
+held added
+// => #added
+
+held == CwpHeld
+// => true
+
+CwpHeld == CwpHeld
+// => true
+
+heldHash == CwpHeld hash
+// => true
+
+// ===========================================================================
+// AN OWNER-PATH CONSTRUCTOR'S TABLE OUTLIVES THE INPUT THAT CREATED IT
+// ===========================================================================
+
+Object subclass: CwpTable
+  class new: aName => Ets new: aName type: #set
+// => "CwpTable"
+
+table := CwpTable new: #cwpTable
+// => _
+
+table at: #a put: 1
+// => _
+
+table at: #a
+// => 1
+
+(Ets named: #cwpTable) at: #a
+// => 1
+
+// The table belongs to the owner, not to the process of this input.
+((Erlang ets) info: #cwpTable item: #owner) == (Erlang erlang) self
+// => false
+
+// A reload keeps the owner and its table.
+Object subclass: CwpTable
+  class new: aName => (Ets new: aName type: #set) size
+// => "CwpTable"
+
+CwpTable new: #cwpTable2
+// => 0
+
+(Ets named: #cwpTable) size
+// => 1
+
+// The session is the heir of a table made with `Ets` at the prompt (ADR 0081), so
+// it keeps the table when the class goes.
+CwpTable removeFromSystem
+// => _
+
+(Ets named: #cwpTable) at: #a
+// => 1
+
+// Removing the class takes a table with it that has no heir.
+Object subclass: CwpRawTable
+  class new: aName => (Erlang ets) new: aName options: #(#named_table, #public)
+// => "CwpRawTable"
+
+CwpRawTable new: #cwpRawTable
+// => #cwpRawTable
+
+(Erlang ets) info: #cwpRawTable item: #size
+// => 0
+
+CwpRawTable removeFromSystem
+// => _
+
+(Erlang ets) info: #cwpRawTable item: #size
+// => #undefined
+
+// ===========================================================================
+// spawn WORKS WITH NO CLASS PROCESS
+// ===========================================================================
+
+Actor subclass: CwpCounter
+  state: count = 0
+  bump => self.count := self.count + 1
+// => "CwpCounter"
+
+// No process is registered for the class.
+(Erlang erlang) whereis: #beamtalk_class_CwpCounter
+// => #undefined
+
+counterClass := CwpCounter
+// => CwpCounter
+
+CwpCounter spawn bump
+// => 1
+
+counterClass spawn bump
+// => 1
+
+// ===========================================================================
+// A REFERENCE TO A RENAMED CLASS RAISES class_not_found
+// ===========================================================================
+
+Object subclass: CwpOld
+  class answer => 1
+// => "CwpOld"
+
+old := CwpOld
+// => CwpOld
+
+renamed := CwpOld renameTo: #CwpNew
+// => _
+
+[old answer] on: Error do: [:e | e kind]
+// => #class_not_found
+
+[old new] on: Error do: [:e | e kind]
+// => #class_not_found
+
+old answer
+// => ERROR: CwpNew
+
+renamed answer
+// => 1
+
+old == renamed
+// => false

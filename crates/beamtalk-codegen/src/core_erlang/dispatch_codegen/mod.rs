@@ -62,7 +62,7 @@ mod field_assignment;
 mod self_dispatch;
 mod spawn;
 mod super_send;
-mod typed_guarded;
+pub(in crate::core_erlang) mod typed_guarded;
 
 pub(in crate::core_erlang) use spawn::SpawnTargetKind;
 pub(in crate::core_erlang) use typed_guarded::{
@@ -304,7 +304,26 @@ impl CoreErlangGenerator {
     /// Generates code for a message send: the **main entry point** for message
     /// compilation, answering a [`Lowered::Value`], or the carrier a state-threading
     /// construct produces as a [`Lowered::Carrier`] (BT-5913).
+    ///
+    /// Every lowering of a send to a class name uses the bare name, so the
+    /// check that `json@Ctr` is `json`'s class goes in front of all of them
+    /// here ([`Self::package_check_doc`]).
     pub(in crate::core_erlang) fn lower_message_send(
+        &mut self,
+        receiver: &Expression,
+        selector: &MessageSelector,
+        arguments: &[Expression],
+    ) -> Result<Lowered> {
+        let package_check = self.package_check_doc(receiver, Some(&selector.name()));
+        let lowered = self.lower_checked_message_send(receiver, selector, arguments)?;
+        Ok(match package_check {
+            Some(check) => lowered.map(|doc| docvec![form::do_prefix(check), doc]),
+            None => lowered,
+        })
+    }
+
+    /// [`Self::lower_message_send`] after the package check of its receiver.
+    fn lower_checked_message_send(
         &mut self,
         receiver: &Expression,
         selector: &MessageSelector,

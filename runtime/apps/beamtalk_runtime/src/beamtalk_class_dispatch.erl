@@ -68,6 +68,8 @@ dispatch falls through to 'Class' instance methods via beamtalk_dispatch:lookup/
     local_session_context/0,
     no_class_error/2,
     raise_undefined_class/1,
+    require_class_of_package/3,
+    no_class_hint/2,
     process_bound_selectors/1,
     raise_class_gone/2,
     raise_class_loading/3,
@@ -240,7 +242,7 @@ class_send_plain(ClassName, 'new:', [Arg], Timeout) ->
             end)
     end;
 %% ADR 0167 §3: the actor is started by the caller, as a static `Counter spawn` is, and is not
-%% linked to it. (A static spawn of a `native:` class does link its actor to the caller.)
+%% linked to it. The same holds for a `native:` class (BT-6743).
 class_send_plain(ClassName, spawn, [], Timeout) ->
     beamtalk_class_dispatch_caller:spawn_actor(ClassName, spawn, [], Timeout);
 class_send_plain(ClassName, 'spawnWith:', [Map], Timeout) ->
@@ -1075,7 +1077,10 @@ class_chain_send(ClassName, Selector, Args) ->
                         Selector,
                         <<"Class does not understand this message">>
                     ),
-                    beamtalk_error:raise(Error)
+                    %% `class` alone reads like an instance of it was the receiver.
+                    beamtalk_error:raise(
+                        beamtalk_error:with_details(Error, #{side => class})
+                    )
             end
     end.
 
@@ -1198,8 +1203,66 @@ raise_undefined_class(Name) ->
         )
     ).
 
-%% `Otherwise`, unless the module of `Name` was refused at load.
--spec no_class_hint(atom(), binary()) -> binary().
+-doc """
+Raises `class_not_found` for `Package@Name` when the loaded class `Name` is not `Package`'s
+(BT-7121). A node has one class per name, so a send to the bare name would reach the other
+package's class.
+""".
+-spec require_class_of_package(binary(), atom(), atom()) -> ok.
+require_class_of_package(Package, Name, Selector) ->
+    case is_class_of_package(Name, Package) of
+        true ->
+            ok;
+        false ->
+            NotFound = beamtalk_error:format_text("Class '~ts@~ts' not found", [Package, Name]),
+            Message =
+                case Selector of
+                    undefined ->
+                        NotFound;
+                    _ ->
+                        beamtalk_error:format_text(
+                            "~ts (while resolving '~ts')", [NotFound, Selector]
+                        )
+                end,
+            Hint = beamtalk_error:format_text(
+                "The loaded class ~ts is not from package '~ts'", [Name, Package]
+            ),
+            Error = beamtalk_error:with_message(
+                beamtalk_error:new(class_not_found, Name, Selector), Message
+            ),
+            beamtalk_error:raise(beamtalk_error:with_hint(Error, Hint))
+    end.
+
+-doc """
+Whether the class `Name` is `Package`'s.
+
+A class whose module names no package was typed at the prompt or redefined with `ClassBuilder`: it
+is the root package's, or that of the package whose class it replaced. A dependency's protocol
+that is redefined at the prompt counts as the root package's. A name no class has is left to the
+send or reference that follows, which reports it.
+""".
+-spec is_class_of_package(atom(), binary()) -> boolean().
+is_class_of_package(Name, Package) ->
+    case beamtalk_class_metadata:lookup_module(Name) of
+        {ok, Module} ->
+            %% All protocols share one module, which names no package.
+            Defining = beamtalk_protocol_registry:defining_module(Name, Module),
+            case beamtalk_module_name:package_of(Defining) of
+                undefined ->
+                    beamtalk_package:root_package_name() =:= Package orelse
+                        lists:member(Name, beamtalk_package:classes(Package));
+                Owner ->
+                    Owner =:= Package
+            end;
+        not_found ->
+            true
+    end.
+
+-doc """
+The hint for a class name that no class has: `Otherwise`, unless its module was refused at load
+or a release removed the class.
+""".
+-spec no_class_hint(atom(), binary()) -> term().
 no_class_hint(Name, Otherwise) ->
     case beamtalk_class_registry:pending_load_error(Name) of
         {ok, #beamtalk_error{kind = abi_mismatch, message = Message, hint = Hint}} ->
@@ -1207,7 +1270,7 @@ no_class_hint(Name, Otherwise) ->
                 beamtalk_error:render_text(Message), beamtalk_error:render_text(Hint)
             ]);
         _ ->
-            Otherwise
+            beamtalk_error:removed_class_hint(Name, Otherwise)
     end.
 
 -doc """
@@ -1327,7 +1390,9 @@ metaclass_chain_send(ClassName, Selector, Args) ->
                 does_not_understand,
                 ClassName,
                 Selector,
-                <<"Metaclass does not understand this message">>
+                beamtalk_error:removed_method_hint(
+                    'Metaclass', Selector, <<"Metaclass does not understand this message">>
+                )
             ),
             beamtalk_error:raise(Error);
         {error, #beamtalk_error{kind = class_not_found}} ->

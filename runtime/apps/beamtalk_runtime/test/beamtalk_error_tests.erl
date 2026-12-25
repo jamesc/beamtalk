@@ -10,6 +10,7 @@ EUnit tests for beamtalk_error module.
 Tests error construction, field access, and formatted message generation.
 """.
 -include_lib("eunit/include/eunit.hrl").
+-include("beamtalk_removed_names.hrl").
 -include("beamtalk.hrl").
 
 %%% Test: Create basic error with new/2
@@ -749,6 +750,60 @@ concat_dnu_hint_test_() ->
             {'Symbol', <<"send it 'displayString' or use string interpolation">>},
             {'UndefinedObject', <<"send it 'displayString' or use string interpolation">>}
         ]
+    ].
+
+%%% BT-7096: a method or class that a release removed says so, and what to do.
+%%% The table is generated from the compiler's (`beamtalk_removed_names.hrl`).
+removed_method_hint_test_() ->
+    [
+        ?_assertEqual(
+            <<"Float does not understand 'isNaN'\nHint: ",
+                (maps:get({'Float', isNaN}, ?BT_REMOVED_METHODS))/binary>>,
+            beamtalk_error:format(beamtalk_error:does_not_understand('Float', isNaN))
+        ),
+        %% The same name on another class is not the removed method.
+        ?_assertEqual(
+            nomatch,
+            binary:match(
+                beamtalk_error:format(beamtalk_error:does_not_understand('Integer', isNaN)),
+                <<"was removed">>
+            )
+        )
+    ].
+
+removed_class_hint_test() ->
+    #{'Future' := Hint} = ?BT_REMOVED_CLASSES,
+    Format = fun() ->
+        beamtalk_error:format(beamtalk_class_dispatch:no_class_error('Future', new))
+    end,
+    ?assertEqual(
+        <<"Class 'Future' not found (while resolving 'new')\nHint: ", Hint/binary>>, Format()
+    ),
+    %% A class of that name of the user's own, whose module was refused at load.
+    Refused = beamtalk_error:new(abi_mismatch, 'Future', undefined, <<"rebuild it">>),
+    beamtalk_class_registry:record_pending_load_error('Future', Refused),
+    try
+        Text = Format(),
+        {error, Named} = beamtalk_native_api:class_named('Future'),
+        [
+            begin
+                ?assertNotEqual(nomatch, binary:match(T, <<"rebuild it">>)),
+                ?assertEqual(nomatch, binary:match(T, Hint))
+            end
+         || T <- [Text, beamtalk_error:format(Named)]
+        ]
+    after
+        beamtalk_class_registry:drain_pending_load_errors_by_names(['Future'])
+    end.
+
+%%% BT-7096: any String method sent to a Binary, not only `++`.
+string_method_on_a_binary_hint_test_() ->
+    Format = fun(Selector) ->
+        beamtalk_error:format(beamtalk_error:does_not_understand('Binary', Selector))
+    end,
+    [
+        ?_assertNotEqual(nomatch, binary:match(Format(uppercase), ?BT_BINARY_IS_NOT_A_STRING)),
+        ?_assertEqual(nomatch, binary:match(Format(noSuchMethod), <<"asString">>))
     ].
 
 %%% BT-5973: other selectors keep the shared `respondsTo:` hint.

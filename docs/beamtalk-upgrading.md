@@ -92,6 +92,10 @@ UpgradePoint atOrigin x      // => 0
 
 `-> Self class` means the receiver's own class. If the method always answers another class, declare that one: `species -> List class => List`.
 
+### "`…` does not conform to protocol `…`", "Missing required method(s) of …"
+
+A value without a protocol's methods is now also reported where 0.9.0 said nothing: passed to `self` or `super` in a class method, returned from a method that declares the protocol, or passed for a parameter such as `Engine | Nil`. Add the methods the message names, or correct the declared type. It is a warning, but **it stops the build of a package with `type = "error"`** under `[diagnostics]`. The setting of a dependency does not count when you build your own package.
+
 ### "does not define `class withAll:`, which `Collection` declares abstract"
 
 `collect:`, `select:` and `reject:` on your own `Collection` subclass now answer your class, and need to know how to build it. This is only a warning, but these messages fail at run time until you add it:
@@ -118,7 +122,7 @@ Write `uses: JsonMappable overriding: #(#asJson)`. The JSON stays as it was.
 
 ### "Float does not understand 'isNaN'"
 
-`isNaN`, `isInfinite` and `Float infinity` are removed, because a `Float` has neither value. Delete the call: `isNaN` and `isInfinite` always answered `false`. This is only a hint at build time and an error at run time. Do not use `isNil`, which the hint may suggest.
+`isNaN`, `isInfinite` and `Float infinity` are removed, because a `Float` has neither value. Delete the call: `isNaN` and `isInfinite` always answered `false`. The build warns where it knows that the receiver is a `Float`; elsewhere the call is an error at run time. Both messages say what to do.
 
 ### "`x` is assigned in a block passed to `ifTrue:` …"
 
@@ -134,6 +138,10 @@ A condition kept in a variable does not see what the loop body assigns. Write it
 - "empty type parameter list": drop the `()`.
 - "type alias `My_type` maps to the same Erlang type name …": rename one of the two aliases.
 - "body returns Number" for `3 + n`: the type of arithmetic now comes from both operands. Declare `n :: Integer`, or the result `-> Number`.
+
+### "expected end of statement, found …"
+
+A method body has something left on a line after a complete statement, such as `a => 1 2`. In the last method of a class, and in a standalone method (`Foo >> a => 1 2`), this was accepted before, and what was left over was not part of the method. Remove what is left over, or put `.` or a new line between two statements.
 
 ### "This project needs a newer Beamtalk than the one running"
 
@@ -237,6 +245,8 @@ An `on:do:` handler for the old class or kind no longer catches these:
 | What happens | 0.9 | 0.10 |
 |--------------|-----|------|
 | `nil ++ "a"`, `nil % 2`, `2.5 % 2`, `nil ** 2`, `42 >> #foo` | `type_error` (a `TypeError`) | `does_not_understand` (a `RuntimeError`) |
+| `"12a" asInteger`, `asFloat` or `asIntegerRadix:`: the text is no number | `argument_error` (a `RuntimeError`) | `parse_error` (an `Error`) |
+| `asIntegerRadix:` with a radix outside 2 to 36 | `argument_error` (a `RuntimeError`) | `invalid_argument` (an `Error`) |
 | A block with the wrong number of parameters given to `sort:`, `detect:`, `groupBy:` and others | `type_error` | `arity_mismatch` |
 | A block that assigns an outer variable, sent with `keysAndValuesDo:`, `doWithKey:`, `at:ifAbsent:`, `at:ifPresent:` or `at:ifPresent:ifAbsent:` to something that isn't a `Dictionary` | `type_error` | `stateful_block_dispatch` or `does_not_understand` |
 | A `throw` or an exit in a class method, sent to a class held in a variable or with `perform:` | `RuntimeError` | `ThrowError`, `ExitError` |
@@ -277,6 +287,7 @@ In a source file, `x class == Foo` answers `false` where no class `Foo` exists, 
 
 - Output to a pipe or a file is UTF-8. Remove any conversion from Latin-1.
 - `beamtalk run Class selector`, `beamtalk test`, escripts and a release's `eval` write log events of `warning` and above to stderr.
+- `"1,5" asFloat` raises an error; it answered `1.5`. Write `"1.5"`.
 - `DateTime now asString` has milliseconds: `…T10:15:30.123Z`.
 - `OS run:` runs the whole command line. It ran only the first command.
 - `File deleteAll: "link/"` is refused for a symbolic link. Write `"link"`.
@@ -313,7 +324,7 @@ If you kept the output of `bin/<name> rpc` or `remote_console` calls, look throu
 
 ## Your own Erlang code
 
-- **A class object is `{'$beamtalk_class', Name}`,** and a metaclass `{'$beamtalk_metaclass', Name}`. Both had a pid as a third element. A clause that matches the old tuple is skipped silently, so search your `.erl` files for `$beamtalk_class`.
+- **A class object is `{'$beamtalk_class', Name}`,** and a metaclass `{'$beamtalk_metaclass', Name}`. Both had a pid as a third element. A clause that matches the old tuple is skipped silently, so search your `.erl` files for `$beamtalk_class`. `beamtalk build` and `beamtalk check` warn about such tuples in the package's `native/*.erl`.
 - **A class has no process.** You can't `link` or monitor one. Subscribe to `ClassLoaded` and `ClassRemoved` on `SystemAnnouncer current`, and send to a class with `beamtalk_native_api`.
 - **`binary_to_term` of data that holds a `Set` with more than 32 elements, or with both `1` and `1.0`:** call `beamtalk_set:upgrade/1` on the result.
 - **Rejecting options in the `init/1` of a `native:` actor:** mark the error with `beamtalk_error:as_config_rejection/1`. Otherwise the caller gets an `InstantiationError`.

@@ -76,7 +76,9 @@
 use ecow::EcoString;
 
 use crate::ast::{ClassDefinition, SlotKind};
-use crate::source_analysis::method_span::{definition_span, extend_to_line_end, line_start};
+use crate::source_analysis::method_span::{
+    definition_span, extend_to_line_end, line_start, span_from_expect,
+};
 use crate::source_analysis::{Diagnostic, Severity, Span, Token, lex_with_eof, parse};
 
 /// Why a class span could not be resolved. Never panics on well-formed or
@@ -576,11 +578,7 @@ fn state_spans_below_a_method(source: &str, class_def: &ClassDefinition) -> Vec<
         .state
         .iter()
         .filter(|s| s.span.start() > method_start)
-        .map(|s| {
-            // An `@expect` line stands above the span, its doc comment above that.
-            let start = s.expect.as_ref().map_or(s.span, |(_, _, span)| *span);
-            definition_span(source, start.merge(s.span))
-        })
+        .map(|s| definition_span(source, span_from_expect(s.expect.as_ref(), s.span)))
         .collect();
     spans.sort_by_key(|span| span.start());
     spans

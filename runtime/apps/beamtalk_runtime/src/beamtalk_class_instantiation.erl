@@ -41,6 +41,9 @@ Called by `beamtalk_object_class` gen_server handle_call clauses.
 
 -export([
     handle_spawn/4,
+    parent_new/1,
+    parent_init/2,
+    nearest_compiled_superclass/1,
     handle_named_spawn/4,
     named_spawn_result/3,
     declared_fields/2,
@@ -62,6 +65,7 @@ Called by `beamtalk_object_class` gen_server handle_call clauses.
     resolve_is_abstract_or_raise/2,
     resolve_module_or_raise/2,
     resolve_spawn_module_or_raise/3,
+    resolve_qualified_spawn_module_or_raise/4,
     check_init_args/5,
     check_spawn_args/5,
     %% ADR 0123 §3: shared with beamtalk_shape_migration's reconcile step —
@@ -152,7 +156,12 @@ do_handle_spawn(Variant, Args, ClassName, Module, IsAbstract) ->
         none ->
             {error, not_spawnable_error(ClassName, spawn_selector(Variant, Args))};
         _ ->
-            do_handle_spawn_checked(Variant, Args, ClassName, Module, IsAbstract)
+            case beamtalk_class_metadata:is_module_less(ClassName) of
+                true ->
+                    {error, module_less_spawn_error(ClassName, spawn_selector(Variant, Args))};
+                false ->
+                    do_handle_spawn_checked(Variant, Args, ClassName, Module, IsAbstract)
+            end
     end.
 
 -spec do_handle_spawn_checked(spawn_variant(), list(), class_name(), atom(), boolean()) ->
@@ -359,8 +368,11 @@ leaf's keys and skip), and `build_generic_instance/3`.
 Non-map `InitArgs` passes through untouched — each caller already handles
 that shape itself (`spawn/1` and `handle_new_generic/2` raise `type_error`;
 `new/1` lets `maps:merge/2` fail as before).
+
+A `BaseState` that is not a map means the class's own `new` answers a value
+with no fields to set (`Reference`), so `new:` raises `instantiation_error`.
 """.
--spec check_init_args(class_name(), atom(), map(), term(), [atom()]) -> term().
+-spec check_init_args(class_name(), atom(), term(), term(), [atom()]) -> term().
 check_init_args(Class, Selector, BaseState, InitArgs, ExtraAllowed) when
     is_map(BaseState), is_map(InitArgs)
 ->
@@ -405,8 +417,24 @@ check_init_args(Class, Selector, BaseState, InitArgs, ExtraAllowed) when
             ),
             beamtalk_error:raise(Error3)
     end;
+check_init_args(Class, 'new:', BaseState, _InitArgs, _ExtraAllowed) when not is_map(BaseState) ->
+    beamtalk_error:raise(no_new_with_args_error(Class));
 check_init_args(_Class, _Selector, _BaseState, InitArgs, _ExtraAllowed) ->
     InitArgs.
+
+-spec no_new_with_args_error(class_name()) -> #beamtalk_error{}.
+no_new_with_args_error(Class) ->
+    Error0 = beamtalk_error:new(instantiation_error, Class, 'new:'),
+    Error1 = beamtalk_error:with_message(
+        Error0,
+        beamtalk_error:format_text(
+            "~ts new: cannot be used: ~ts new answers a value with no fields to set",
+            [Class, Class]
+        )
+    ),
+    beamtalk_error:with_hint(
+        Error1, beamtalk_error:format_text("Use `~ts new` to make one", [Class])
+    ).
 
 -doc """
 `check_init_args/5` for a generated actor's `init/1`: an undeclared key ends the
@@ -593,6 +621,84 @@ generic_field_defaults(ClassName) ->
     Inherited = inherited_field_defaults(ClassName),
     maps:merge(Inherited, Own).
 
+-doc """
+What the compiled `new/0` of `ClassName` starts from when its superclass is not in the module it
+was compiled against (`beamtalk_superclass_module`, BT-7099): the inherited fields with their
+defaults. A superclass that has a module is asked for its `new/0`, as the compiled code does.
+""".
+-spec parent_new(class_name()) -> map().
+parent_new(ClassName) ->
+    {Super, Module} = superclass_with_module(ClassName),
+    case is_module_loaded_with_new(Super, Module) of
+        true ->
+            Module:new();
+        false ->
+            %% The caller matches a tagged map, and puts its own tag.
+            (inherited_field_defaults(ClassName))#{?BT_CLASS_TAG_KEY => Super}
+    end.
+
+-doc """
+What the compiled `init/1` of the actor class `ClassName` starts from, under the same condition:
+the state of the nearest superclass that has an `init/1`, with the fields of the `ClassBuilder`
+classes below that one. `InitArgs` holds `?BT_SKIP_INITIALIZE_KEY`, so no `initialize` runs.
+""".
+-spec parent_init(class_name(), map()) -> {ok, map()} | {error, term()}.
+parent_init(ClassName, InitArgs) ->
+    case superclass_with_module(ClassName) of
+        {none, _} ->
+            {ok, #{}};
+        {'Actor', _} ->
+            {ok, #{}};
+        {Super, Module} ->
+            HasInit =
+                beamtalk_primitive:ensure_class_module_loaded(Super, Module) andalso
+                    erlang:function_exported(Module, init, 1),
+            case HasInit of
+                true ->
+                    Module:init(InitArgs);
+                false ->
+                    maybe
+                        {ok, State} ?= parent_init(Super, InitArgs),
+                        {ok, maps:merge(State, ancestor_builder_defaults(Super))}
+                    end
+            end
+    end.
+
+-doc """
+The module of the nearest class above `ClassName` that has one, loaded, and the classes made with
+`ClassBuilder` below it. `none` when a class on the way is gone or its module can't be loaded.
+""".
+-spec nearest_compiled_superclass(class_name()) -> {ok, module(), [class_name()]} | none.
+nearest_compiled_superclass(ClassName) ->
+    nearest_compiled_superclass(ClassName, []).
+
+-spec nearest_compiled_superclass(class_name(), [class_name()]) ->
+    {ok, module(), [class_name()]} | none.
+nearest_compiled_superclass(ClassName, ModuleLess) ->
+    maybe
+        {ok, Super} ?= beamtalk_class_metadata:lookup_superclass(ClassName),
+        {ok, Module} ?= beamtalk_class_metadata:lookup_module(Super),
+        case beamtalk_primitive:ensure_class_module_loaded(Super, Module) of
+            true -> {ok, Module, ModuleLess};
+            false when Module =:= Super -> nearest_compiled_superclass(Super, [Super | ModuleLess]);
+            false -> none
+        end
+    else
+        _ -> none
+    end.
+
+-spec superclass_with_module(class_name()) -> {class_name() | none, module()}.
+superclass_with_module(ClassName) ->
+    Super =
+        case beamtalk_class_metadata:lookup_superclass(ClassName) of
+            {ok, S} -> S;
+            not_found -> none
+        end,
+    case beamtalk_class_metadata:lookup_module(Super) of
+        {ok, Module} -> {Super, Module};
+        not_found -> {Super, Super}
+    end.
+
 -doc "Gather inherited field defaults by walking the superclass chain.".
 -spec inherited_field_defaults(class_name()) -> map().
 inherited_field_defaults(ClassName) ->
@@ -698,17 +804,28 @@ handle_new_compiled(Args, ClassName, Module) ->
                         false ->
                             erlang:apply(Module, new, []);
                         true ->
-                            Error1 = beamtalk_error:new(type_error, ClassName, 'new:'),
-                            Error2 = beamtalk_error:with_hint(
-                                Error1, <<"new: expects a Dictionary argument">>
-                            ),
-                            beamtalk_error:raise(Error2)
+                            refuse_non_map_init(ClassName, Module)
                     end
             end,
         {ok, Result}
     catch
         error:Error ->
             {error, Error}
+    end.
+
+%% `new:` with a non-map argument, on a class that `new` can build: either the
+%% argument is wrong, or no argument would do (`check_init_args/5`).
+-spec refuse_non_map_init(class_name(), module()) -> no_return().
+refuse_non_map_init(ClassName, Module) ->
+    case erlang:apply(Module, new, []) of
+        Default when is_map(Default) ->
+            Error1 = beamtalk_error:new(type_error, ClassName, 'new:'),
+            Error2 = beamtalk_error:with_hint(
+                Error1, <<"new: expects a Dictionary argument">>
+            ),
+            beamtalk_error:raise(Error2);
+        _ ->
+            beamtalk_error:raise(no_new_with_args_error(ClassName))
     end.
 
 %%====================================================================
@@ -1302,7 +1419,10 @@ resolve_spawn_module_or_raise(ClassName, Selector, Kind) ->
         {ok, Module} ->
             case beamtalk_supervisor:spawn_kind(ClassName) of
                 Kind ->
-                    Module;
+                    case beamtalk_class_metadata:is_module_less(ClassName) of
+                        true -> raise_wrapped(module_less_spawn_error(ClassName, Selector));
+                        false -> Module
+                    end;
                 unknown ->
                     %% An incomplete ancestor chain (an ancestor row removed,
                     %% renamed or not loaded yet) decides nothing: keep the
@@ -1322,6 +1442,18 @@ resolve_spawn_module_or_raise(ClassName, Selector, Kind) ->
             )
     end.
 
+-doc """
+As `resolve_spawn_module_or_raise/3`, for a spawn that names the package of the class
+(`json@Counter spawn`). One name has one class in a node, so the loaded `Counter` can be
+another package's, and that one must not be started: `class_not_found` names `json@Counter`.
+""".
+-spec resolve_qualified_spawn_module_or_raise(
+    binary(), class_name(), atom(), actor | supervisor
+) -> module().
+resolve_qualified_spawn_module_or_raise(Package, ClassName, Selector, Kind) ->
+    ok = beamtalk_class_dispatch:require_class_of_package(Package, ClassName, Selector),
+    resolve_spawn_module_or_raise(ClassName, Selector, Kind).
+
 %% The structured error for a spawn-family send to a class that is neither an
 %% Actor nor a Supervisor (`beamtalk_supervisor:spawn_kind/1` answers `none`),
 %% shared by every spawn route (BT-4404, BT-4443).
@@ -1330,6 +1462,26 @@ not_spawnable_error(ClassName, Selector) ->
     beamtalk_error:with_hint(
         beamtalk_error:new(does_not_understand, ClassName, Selector),
         <<"Only Actor and Supervisor classes can be spawned">>
+    ).
+
+%% An actor or a supervisor is a process that runs the class's module, and a class made with
+%% ClassBuilder has none.
+-spec module_less_spawn_error(class_name(), atom()) -> #beamtalk_error{}.
+module_less_spawn_error(ClassName, Selector) ->
+    beamtalk_error:with_hint(
+        beamtalk_error:with_message(
+            beamtalk_error:new(instantiation_error, ClassName, Selector),
+            beamtalk_error:format_text(
+                "~ts can't be started: an actor or supervisor class made with ClassBuilder "
+                "has no code to run a process",
+                [ClassName]
+            )
+        ),
+        beamtalk_error:format_text(
+            "Define it in source instead: `Actor subclass: ~ts`. A class in source can have a "
+            "ClassBuilder class as its superclass",
+            [ClassName]
+        )
     ).
 
 -spec spawn_kind_mismatch_error(

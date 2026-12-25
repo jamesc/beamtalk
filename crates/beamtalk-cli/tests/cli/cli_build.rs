@@ -638,6 +638,53 @@ fn build_does_not_show_a_dependencys_warnings() {
         .stderr(contains("definitely_unknown_xyz").not());
 }
 
+/// BT-7111: a dependency's own `[diagnostics]` table does not apply when it is
+/// built for another package. A library with `type = "error"` that gets a new
+/// type warning from a newer compiler fails its own build, but not the builds
+/// of the packages that depend on it: they cannot change its source.
+#[test]
+fn a_dependencys_diagnostics_table_does_not_fail_its_users_builds() {
+    let root = tempfile::tempdir().expect("create tempdir");
+    let package = |name: &str, manifest: &str, file: &str, source: &str| {
+        let dir = root.path().join(name);
+        std::fs::create_dir_all(dir.join("src")).unwrap();
+        std::fs::write(
+            dir.join("beamtalk.toml"),
+            format!("[package]\nname = \"{name}\"\nversion = \"0.1.0\"\n\n{manifest}"),
+        )
+        .unwrap();
+        std::fs::write(dir.join("src").join(file), source).unwrap();
+        dir
+    };
+    let library = package(
+        "strictlib",
+        "[diagnostics]\ntype = \"error\"\n",
+        "chooser.bt",
+        "typed Value subclass: Chooser\n  \
+           class first -> Comparable => Chooser new\n",
+    );
+    let consumer = package(
+        "consumer",
+        "[dependencies]\nstrictlib = { path = \"../strictlib\" }\n",
+        "main.bt",
+        "Object subclass: Main\n  run => 1\n",
+    );
+    let mismatch = "declares return type Comparable";
+
+    cli_common::beamtalk()
+        .current_dir(&library)
+        .arg("build")
+        .assert()
+        .failure()
+        .stderr(contains(mismatch));
+    cli_common::beamtalk()
+        .current_dir(&consumer)
+        .args(["build", "--warnings-as-errors"])
+        .assert()
+        .success()
+        .stderr(contains(mismatch).not());
+}
+
 /// BT-4387: the root package's `class_corpus.json` lists only the root's own
 /// classes. MCP loads it alongside every `_build/deps/*/class_corpus.json`,
 /// so a dependency class listed by the root too would appear twice.
@@ -1579,4 +1626,66 @@ fn build_shows_the_replayed_provision_warning_that_fails_it() {
     build(&["build", "--warnings-as-errors"])
         .failure()
         .stderr(predicates::str::contains("declares return type Integer"));
+}
+
+/// BT-7096: a build that stops at the first of several files says which command
+/// lists the errors of all.
+#[test]
+fn build_that_stops_at_a_file_names_check() {
+    let project = cli_common::fixture_project();
+    let source = |class: &str| format!("Object subclass: {class}\n  run => [1 + ]\n");
+    for class in ["Bad1", "Bad2"] {
+        std::fs::write(
+            project.path().join("src").join(format!("{class}.bt")),
+            source(class),
+        )
+        .unwrap();
+    }
+    cli_common::beamtalk()
+        .current_dir(project.path())
+        .arg("build")
+        .assert()
+        .failure()
+        .stderr(contains("Failed to compile").and(contains("`beamtalk check`")));
+}
+
+/// BT-7096: the summary counts lints, which a build does not print; it says what
+/// does. And a class tuple of 0.9.0 in native code, which compiles but matches
+/// nothing, is a warning in `build` and in `check`.
+#[test]
+fn build_names_lint_for_its_lints_and_warns_about_old_class_tuples() {
+    let project = cli_common::fixture_project();
+    let write = |path: &str, text: &str| {
+        let path = project.path().join(path);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, text).unwrap();
+    };
+    write(
+        "src/Lints.bt",
+        "Object subclass: Lints\n  run -> Integer =>\n    42\n    7\n",
+    );
+    write(
+        "native/old_tuple.erl",
+        "-module(old_tuple).\n-export([name/1]).\n\
+         name({'$beamtalk_class', Name, _}) -> Name;\nname(_) -> none.\n",
+    );
+    let run = |command: &str| {
+        let output = cli_common::beamtalk()
+            .current_dir(project.path())
+            .arg(command)
+            .output()
+            .unwrap();
+        let stderr = String::from_utf8(output.stderr).unwrap();
+        assert!(output.status.success(), "{stderr}");
+        stderr
+    };
+    let build = run("build");
+    assert!(build.contains("1 lint"), "{build}");
+    assert!(build.contains("`beamtalk lint` shows"), "{build}");
+    for stderr in [build, run("check")] {
+        assert!(
+            stderr.contains("old_tuple.erl:3:6: this tuple matches no class"),
+            "{stderr}"
+        );
+    }
 }

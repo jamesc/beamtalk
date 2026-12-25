@@ -114,3 +114,16 @@ type HelpTestDirection = #north | #south
 // @load tests/repl-protocol/fixtures/class_no_doc_help_fixture.bt
 :help HelpTestNoDoc
 // => "== HelpTestNoDoc < Object ==_"
+
+// BT-7103: a method that is changed without a doc comment keeps the one it has.
+HelpTestWidget class >> create: aName :: String -> HelpTestWidget => self error: aName
+// => _
+
+:help HelpTestWidget class create:
+// => "== HelpTestWidget >> create: ==_  create: aName :: String -> HelpTestWidget__Create a new widget with the given name."
+
+HelpTestWidget class compile: #create: source: "/// Another text.\ncreate: aName :: String -> HelpTestWidget => self error: aName"
+// => _
+
+:help HelpTestWidget class create:
+// => "== HelpTestWidget >> create: ==_  create: aName :: String -> HelpTestWidget__Another text."

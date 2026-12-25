@@ -1,0 +1,5 @@
+// Copyright 2026 James Casey
+// SPDX-License-Identifier: Apache-2.0
+
+// BT-7097: the class of `bt7097_red_v1.bt`, no longer sealed.
+Value subclass: Bt7097Red

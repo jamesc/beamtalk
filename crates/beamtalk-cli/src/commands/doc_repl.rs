@@ -123,7 +123,7 @@ impl DocNode {
             child,
             _tether: tether,
         };
-        let port = read_port_from_child(&mut guard.child)?;
+        let port = read_port_from_child(&mut guard.child, &cookie)?;
         Ok(Self {
             _guard: guard,
             port,

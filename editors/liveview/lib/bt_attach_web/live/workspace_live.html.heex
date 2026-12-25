@@ -177,18 +177,18 @@
       <% else %>
         <div class="attach"><span class="att-sess">connecting…</span></div>
       <% end %>
-      <%!-- Logout (BT-5108): only when an auth gate is active. A real form so the
-           CSRF token rides a DELETE (`/logout`); a plain link cannot. --%>
-      <.form
-        :if={assigns[:current_user] && BtAttachWeb.Auth.auth_required?()}
-        for={%{}}
-        action={~p"/logout"}
-        method="delete"
-        id="logout-form"
-        class="logout-form"
+      <a
+        class="panel-toggle"
+        href={~p"/next"}
+        title="A preview of the new screen"
+        data-confirm={
+          Enum.any?(assigns[:tabs] || [], & &1.dirty) &&
+            "What you changed here and did not compile is lost. Go to the new screen?"
+        }
       >
-        <button type="submit" class="logout-btn" title="End this session">Log out</button>
-      </.form>
+        New screen
+      </a>
+      <.logout current_user={assigns[:current_user]} class="panel-toggle" />
     </div>
 
     <div
@@ -1724,6 +1724,7 @@
                       class="native-toggle"
                       phx-click="browser_jump_native"
                       phx-value-class={doc_tab.class}
+                      phx-value-side={doc_tab.side}
                       phx-value-selector={doc_tab.selector}
                     >
                       → Erlang source

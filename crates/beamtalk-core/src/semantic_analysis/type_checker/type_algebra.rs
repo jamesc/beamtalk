@@ -11,6 +11,7 @@ use crate::semantic_analysis::protocol_registry::ProtocolRegistry;
 use crate::source_analysis::Span;
 use ecow::{EcoString, eco_format};
 
+use super::assignability::{Mode, assignable_in};
 use super::class_order::{Instance, class_is_below};
 use super::types::{DynamicReason, InferredType, TypeProvenance};
 use crate::semantic_analysis::type_checker::TypeCx;
@@ -635,6 +636,19 @@ impl InferredType {
                 if Self::admits_symbol_singletons(b, hierarchy) =>
             {
                 a.clone()
+            }
+            // A singleton is one value, so a protocol either admits it (symbols
+            // conform) or excludes it: never an irreducible `P & #foo`.
+            (Self::Known { class_name, .. }, singleton @ Self::Singleton { .. })
+            | (singleton @ Self::Singleton { .. }, Self::Known { class_name, .. })
+                if protocol_registry.is_some_and(|r| r.has_protocol(class_name)) =>
+            {
+                let protocol = Self::known(class_name.clone());
+                if assignable_in(singleton, &protocol, cx, Mode::Lenient) {
+                    singleton.clone()
+                } else {
+                    Self::Never
+                }
             }
             // `T ∩ T = T` (exact structural equality, generics included).
             _ if a == b => a.clone(),

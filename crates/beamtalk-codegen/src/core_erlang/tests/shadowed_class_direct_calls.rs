@@ -12,6 +12,7 @@
 //! negative has an unshadowed positive control so it cannot pass vacuously.
 
 use super::super::{CodegenOptions, CoreErlangGenerator, DirectCallClassInfo, generate_module};
+use super::guarded_module;
 use beamtalk_core::ast::{Expression, Identifier, KeywordPart, Literal, MessageSelector};
 use beamtalk_core::semantic_analysis::class_hierarchy::{ClassInfo, MethodInfo};
 use beamtalk_core::source_analysis::Span;
@@ -271,6 +272,8 @@ fn own_class_sibling_call_is_unaffected_by_shadowing() {
 // BT-4404: the lookup also names the call shape it was lowered to, so the
 // runtime can raise a structured error when the winning class is a
 // different kind.
+const QUALIFIED_MODULE_LOOKUP: &str =
+    "call 'beamtalk_class_instantiation':'resolve_qualified_spawn_module_or_raise'(";
 const RUNTIME_MODULE_LOOKUP: &str =
     "call 'beamtalk_class_instantiation':'resolve_spawn_module_or_raise'(";
 
@@ -316,11 +319,11 @@ fn spawn_family_on_shadowed_class_resolves_module_at_runtime() {
     ] {
         let control = send_spawn(selector, false, None, false);
         assert!(
-            control.contains(&format!("call 'bt@test@counter':{function}(")),
+            control.contains(&guarded_module("Counter", "bt@test@counter"))
+                && control.contains(&format!(":{function}(")),
             "control: unshadowed `Counter {selector}` should call the compile-time module. \
              Got:\n{control}"
         );
-        assert!(!control.contains(RUNTIME_MODULE_LOOKUP), "Got:\n{control}");
 
         let output = send_spawn(selector, true, None, false);
         assert!(
@@ -345,7 +348,7 @@ fn qualified_spawn_on_shadowed_class_keeps_its_named_module() {
     // `json@Counter spawn` names its package's module explicitly.
     let output = send_spawn("spawn", true, Some("json"), false);
     assert!(
-        output.contains("call 'bt@json@counter':'spawn'(")
+        output.contains(&guarded_module("Counter", "bt@json@counter"))
             && !output.contains(RUNTIME_MODULE_LOOKUP),
         "a package-qualified spawn keeps its named module. Got:\n{output}"
     );
@@ -355,9 +358,10 @@ fn qualified_spawn_on_shadowed_class_keeps_its_named_module() {
 fn supervisor_start_on_shadowed_class_resolves_module_at_runtime() {
     let control = send_spawn("spawn", false, None, true);
     assert!(
-        control.contains(
-            "call 'beamtalk_supervisor':'class_start'('Counter', 'bt@test@counter', 'spawn', [])"
-        ),
+        control.contains(&format!(
+            "call 'beamtalk_supervisor':'class_start'('Counter', {}",
+            guarded_module("Counter", "bt@test@counter")
+        )),
         "control: unshadowed supervisor start passes the compile-time module. Got:\n{control}"
     );
     let output = send_spawn("spawnWith:", true, None, true);
@@ -490,9 +494,9 @@ fn spawn_family_on_actor_or_unprovable_class_keeps_the_pinned_module() {
     for superclass in ["Actor", "NotInScopeBase"] {
         let code = spawn_sends_to(target_class(superclass, false), "");
         assert!(
-            code.contains("call 'bt@target':'spawn'(")
-                && code.contains("call 'bt@target':'spawn_monitored'(")
-                && !code.contains(RUNTIME_MODULE_LOOKUP),
+            code.matches(&guarded_module("Target", "bt@target")).count() == SPAWN_SELECTORS.len()
+                && code.contains(":'spawn'(")
+                && code.contains(":'spawn_monitored'("),
             "`Target` under {superclass} must keep its pinned spawn call. Got:\n{code}"
         );
     }
@@ -504,7 +508,8 @@ fn qualified_spawn_on_known_non_spawnable_class_keeps_its_named_module() {
     // class a package-qualified reference names.
     let code = spawn_sends_to(target_class("Value", true), "json@");
     assert!(
-        code.contains("call 'bt@json@target':'spawn'(") && !code.contains(RUNTIME_MODULE_LOOKUP),
+        code.contains(&guarded_module("Target", "bt@json@target"))
+            && !code.contains(RUNTIME_MODULE_LOOKUP),
         "a package-qualified spawn keeps its named module. Got:\n{code}"
     );
 }
@@ -603,5 +608,126 @@ fn class_methods_the_runtime_answers_itself_stay_class_sends_when_inherited() {
             !code.contains(&format!("'{function}'")),
             "`{send}` inherited from {superclass} must not call the body. Got:\n{code}"
         );
+    }
+}
+
+// --- a class that is not in the module its name gives (BT-6614) -----------
+
+/// The spawn of `RnX` in a unit whose index holds `entries`.
+fn rn_x_spawn(entries: &[(&str, &str)]) -> String {
+    rn_x_spawn_in("bt@main", None, entries)
+}
+
+/// The spawn of `RnX`, or `package@RnX`, in the unit `module`.
+fn rn_x_spawn_in(module: &str, package: Option<&str>, entries: &[(&str, &str)]) -> String {
+    let mut generator = CoreErlangGenerator::new(module);
+    generator.set_class_module_index(
+        entries
+            .iter()
+            .map(|(class, module)| ((*class).to_string(), (*module).to_string()))
+            .collect(),
+    );
+    let receiver = Expression::ClassReference {
+        name: Identifier::new("RnX", Span::new(0, 3)),
+        package: package.map(|name| Identifier::new(name, Span::new(0, 3))),
+        span: Span::new(0, 3),
+    };
+    generator
+        .generate_message_send(&receiver, &MessageSelector::Unary("spawn".into()), &[])
+        .expect("codegen should succeed")
+        .to_pretty_string()
+}
+
+#[test]
+fn spawn_pins_only_the_usual_module_of_a_known_class() {
+    let usual = rn_x_spawn(&[("RnX", "bt@rn_x")]);
+    assert!(
+        usual.contains(&guarded_module("RnX", "bt@rn_x")),
+        "Got:\n{usual}"
+    );
+
+    // `bt@rn_x` may be the module of another class, a renamed one.
+    for entries in [
+        &[("RnY", "bt@rn_x")][..],
+        &[("RnY", "bt@rn_x"), ("RnX", "bt@rn_x__2")],
+        &[("RnX", "bt@other")],
+    ] {
+        let looked_up = rn_x_spawn(entries);
+        assert!(
+            looked_up.contains(&format!("{RUNTIME_MODULE_LOOKUP}'RnX', 'spawn', 'actor')"))
+                && !looked_up.contains("persistent_term"),
+            "{entries:?} must look the module up. Got:\n{looked_up}"
+        );
+    }
+}
+
+/// At the prompt every class is filed under the unit's own key, not the package's.
+#[test]
+fn qualified_spawn_pins_only_the_usual_module_of_a_known_class() {
+    const PROMPT: &str = "beamtalk_repl_eval_1";
+    // With the package, so that another package's class is refused.
+    let lookup = format!("{QUALIFIED_MODULE_LOOKUP}{}, 'RnX', 'spawn', 'actor')", {
+        beamtalk_cerl_doc::leaf::binary_lit("pkg").to_pretty_string()
+    });
+    for unit in [PROMPT, "bt@pkg@main"] {
+        let usual = rn_x_spawn_in(unit, Some("pkg"), &[("RnX", "bt@pkg@rn_x")]);
+        assert!(
+            usual.contains(&guarded_module("RnX", "bt@pkg@rn_x")),
+            "Got:\n{usual}"
+        );
+        for entries in [
+            &[("RnY", "bt@pkg@rn_x")][..],
+            &[("RnY", "bt@pkg@rn_x"), ("RnX", "bt@pkg@rn_x__2")],
+        ] {
+            let looked_up = rn_x_spawn_in(unit, Some("pkg"), entries);
+            assert!(
+                looked_up.contains(&lookup) && !looked_up.contains("persistent_term"),
+                "{unit}, {entries:?} must look the module up. Got:\n{looked_up}"
+            );
+        }
+    }
+    // The renamed class may have the module of the package's name, whatever module the class
+    // itself is in.
+    for module in ["bt@rn_x", "bt@pkg@sub@rn_x"] {
+        let looked_up = rn_x_spawn_in(PROMPT, Some("pkg"), &[("RnX", module)]);
+        assert!(looked_up.contains(&lookup), "{module}. Got:\n{looked_up}");
+    }
+    let other = rn_x_spawn_in(PROMPT, Some("pkg"), &[("RnX", "bt@other@rn_x")]);
+    assert!(other.contains(&lookup), "Got:\n{other}");
+    // A class in a subdirectory of a dependency is in the module that the index has.
+    let nested = rn_x_spawn_in("bt@other@main", Some("pkg"), &[("RnX", "bt@pkg@sub@rn_x")]);
+    assert!(
+        nested.contains(&guarded_module("RnX", "bt@pkg@sub@rn_x")),
+        "Got:\n{nested}"
+    );
+    // A class of a dependency that the index of a build does not cover.
+    let pinned = rn_x_spawn_in("bt@other@main", Some("pkg"), &[("RnY", "bt@other@rn_y")]);
+    assert!(
+        pinned.contains(&guarded_module("RnX", "bt@pkg@rn_x")),
+        "Got:\n{pinned}"
+    );
+}
+
+/// `RnY` compiled into the module it had as `RnX`: everything the class says
+/// about itself goes to that module, the `initialize` of a new actor too.
+#[test]
+fn renamed_class_calls_its_own_module() {
+    let source = "Actor subclass: RnY\n  state: n = 0\n  initialize => self.n := 1\n  \
+                  class make => RnY spawn\n";
+    let (module, diagnostics) =
+        beamtalk_core::source_analysis::parse(beamtalk_core::source_analysis::lex_with_eof(source));
+    assert!(diagnostics.is_empty(), "{diagnostics:?}");
+    for entries in [vec![], vec![("RnX", "bt@rn_x")]] {
+        let index = entries
+            .into_iter()
+            .map(|(class, module): (&str, &str)| (class.to_string(), module.to_string()))
+            .collect();
+        let code = generate_module(
+            &module,
+            CodegenOptions::new("bt@rn_x").with_class_module_index(index),
+        )
+        .expect("codegen should succeed");
+        assert!(!code.contains("'bt@rn_y'"), "Got:\n{code}");
+        assert!(code.contains("call 'bt@rn_x':'spawn'("), "Got:\n{code}");
     }
 }

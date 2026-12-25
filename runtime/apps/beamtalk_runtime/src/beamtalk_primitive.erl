@@ -1711,17 +1711,18 @@ Convert a CamelCase class name atom to a module name atom (ADR 0016).
 Resolves, in order (BT-4053 — this runs on every dynamic send to a Value
 instance, so the common case must not touch `code_server`):
 
-1. The static naming convention (`bt@{snake_case}`), if that module is
-   already loaded — `erlang:module_loaded/1`, a BIF.
-2. The class's registered module from `beamtalk_class_metadata` — one ETS
-   read. This is how package-qualified (`bt@{package}@{snake_case}`) and
-   stdlib (`bt@stdlib@{snake_case}`) classes resolve. The row is maintained
-   by `beamtalk_class_registrar` (written at registration, replaced on
-   hot reload or redefinition, deleted with the class), so there is no separate cache to invalidate.
-3. Cold path, for a class with no metadata row: `code:ensure_loaded/1` on
-   the static name, then the class registry, then the static name as a
-   last resort (the caller's `function_exported/3` checks then fail and it
-   falls through to the Object protocol / `does_not_understand`).
+1. The class's registered module from `beamtalk_class_metadata` — one ETS
+   read. It comes before the name: after `Foo renameTo: #Bar` the module
+   `bt@foo` is `Bar`'s, and a new `Foo` has another one. This is also how
+   package-qualified (`bt@{package}@{snake_case}`) and stdlib
+   (`bt@stdlib@{snake_case}`) classes resolve. The row is maintained by
+   `beamtalk_class_registrar` (written at registration, replaced on hot reload
+   or redefinition, deleted with the class), so there is no separate cache to
+   invalidate.
+2. For a class with no metadata row, the static naming convention
+   (`bt@{snake_case}`), loaded if there is such a module. If there is none, the
+   caller's `function_exported/3` checks fail and it falls through to the
+   Object protocol / `does_not_understand`.
 
 The returned module is loaded if it is loadable at all, so callers need no
 `code:ensure_loaded/1` of their own. A module-less (builder-built) class
@@ -1731,19 +1732,14 @@ attempt.
 """.
 -spec class_name_to_module(atom()) -> atom().
 class_name_to_module(Class) when is_atom(Class) ->
-    StaticModule = static_class_module_name(Class),
-    case erlang:module_loaded(StaticModule) of
-        true ->
-            StaticModule;
-        false ->
-            case beamtalk_class_metadata:lookup_module(Class) of
-                {ok, Module} ->
-                    ensure_registered_module_loaded(Class, Module);
-                not_found ->
-                    %% No row: the module the name gives, loaded when there is one.
-                    _ = code:ensure_loaded(StaticModule),
-                    StaticModule
-            end
+    case beamtalk_class_metadata:lookup_module(Class) of
+        {ok, Module} ->
+            ensure_registered_module_loaded(Class, Module);
+        not_found ->
+            %% No row: the module the name gives, loaded when there is one.
+            StaticModule = static_class_module_name(Class),
+            _ = ensure_class_module_loaded(Class, StaticModule),
+            StaticModule
     end.
 
 -doc """

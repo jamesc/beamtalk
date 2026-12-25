@@ -24,8 +24,10 @@ use crate::respond::{
 
 use beamtalk_core::ast::{Comment, CommentAttachment, CommentKind, MethodDefinition};
 use beamtalk_core::semantic_analysis::ProtocolSourceMap;
-use beamtalk_core::source_analysis::{Diagnostic, Span, Token, TokenKind, is_binary_selector};
-use beamtalk_core::unparse::unwritten_comments;
+use beamtalk_core::source_analysis::{
+    Diagnostic, Span, Token, TokenKind, is_binary_selector, lex_with_eof, parse_method,
+};
+use beamtalk_core::unparse::{unparse_method_with_leading_comments, unwritten_comments};
 
 use super::inline_definitions::derive_class_module_name;
 
@@ -36,8 +38,51 @@ struct ResolvedMethodSource {
     /// body) with the `selector => ` header synthesised. Diagnostic spans and
     /// every later stage index into this text.
     source: String,
+    /// `source` was a bare body, and its header is synthesised.
+    bare_body: bool,
     method: Option<beamtalk_core::ast::MethodDefinition>,
     diagnostics: Vec<beamtalk_core::source_analysis::Diagnostic>,
+}
+
+/// The `whole_method` field of `request`: whether the sender edited the whole text of the
+/// method (see [`keep_unmentioned`]).
+fn whole_method(request: &Map) -> bool {
+    map_get(request, "whole_method")
+        .and_then(term_to_bool)
+        .unwrap_or(false)
+}
+
+/// Give `method`, a new text for `standing`, what it says nothing about (BT-7103):
+/// without a `///` comment or an `@expect` of its own it keeps the one that stands above
+/// the method. A bare body names no header either, so it keeps the return type and the
+/// modifiers. `whole` says that the sender edited the whole text of the method: what a
+/// full definition leaves out is then deleted.
+///
+/// Returns whether anything was kept.
+fn keep_unmentioned(
+    method: &mut MethodDefinition,
+    standing: &MethodDefinition,
+    bare_body: bool,
+    whole: bool,
+) -> bool {
+    let mut kept = false;
+    if bare_body {
+        kept |= standing.return_type.is_some() || standing.is_sealed || standing.is_internal;
+        method.return_type.clone_from(&standing.return_type);
+        method.is_sealed = standing.is_sealed;
+        method.is_internal = standing.is_internal;
+    } else if whole {
+        return false;
+    }
+    if method.doc_comment.is_none() && standing.doc_comment.is_some() {
+        method.doc_comment.clone_from(&standing.doc_comment);
+        kept = true;
+    }
+    if method.expect.is_none() && standing.expect.is_some() {
+        method.expect.clone_from(&standing.expect);
+        kept = true;
+    }
+    kept
 }
 
 /// Resolve `method_source` to exactly one method definition, synthesising the
@@ -63,8 +108,6 @@ fn resolve_method_source(
     method_source: String,
     selector: Option<&str>,
 ) -> Result<ResolvedMethodSource, String> {
-    use beamtalk_core::source_analysis::{lex_with_eof, parse_method};
-
     let (method, diagnostics) = parse_method(lex_with_eof(&method_source));
     let selector = selector.filter(|s| !s.is_empty());
     let needs_header = match selector {
@@ -80,6 +123,7 @@ fn resolve_method_source(
     let Some(selector) = selector.filter(|_| needs_header) else {
         return Ok(ResolvedMethodSource {
             source: method_source,
+            bare_body: false,
             method,
             diagnostics,
         });
@@ -89,6 +133,7 @@ fn resolve_method_source(
         return if starts_with_header(&method_source, selector) {
             Ok(ResolvedMethodSource {
                 source: method_source,
+                bare_body: false,
                 method,
                 diagnostics,
             })
@@ -100,6 +145,7 @@ fn resolve_method_source(
     let (method, diagnostics) = parse_method(lex_with_eof(&source));
     Ok(ResolvedMethodSource {
         source,
+        bare_body: true,
         method,
         diagnostics,
     })
@@ -206,7 +252,7 @@ fn missing_header_message(selector: &str) -> String {
 fn parse_method_source(
     method_source: String,
     selector: Option<&str>,
-) -> Result<(MethodDefinition, String), Term> {
+) -> Result<(MethodDefinition, String, bool), Term> {
     let resolved = resolve_method_source(method_source, selector).map_err(|message| {
         // About the text as a whole: the empty span reports line 1.
         let diagnostic = Diagnostic::error(message, Span::default());
@@ -220,10 +266,10 @@ fn parse_method_source(
             &ProtocolSourceMap::new(),
         ));
     }
-    let source = resolved.source;
+    let (source, bare_body) = (resolved.source, resolved.bare_body);
     resolved
         .method
-        .map(|method| (method, source))
+        .map(|method| (method, source, bare_body))
         .ok_or_else(|| {
             error_response(&["method_source is not a single method definition".to_string()])
         })
@@ -237,7 +283,11 @@ fn parse_method_source(
 /// text themselves (a protocol provision patch) and so need the complete
 /// definition rather than a compile.
 ///
-/// Request fields: `source` (binary), `selector` (binary).
+/// With `standing`, the text of the method that `source` replaces, the result also has
+/// what `source` leaves out of it (see [`keep_unmentioned`]).
+///
+/// Request fields: `source` (binary), `selector` (binary), `standing` (optional binary),
+/// `whole_method` (as for `compile_method`).
 /// Response: `#{status => ok, source => <<...>>}`; parse problems are NOT
 /// reported here — the caller's own compile/splice step surfaces them. The one
 /// exception is a keyword or binary method without its header, which there is
@@ -247,10 +297,19 @@ pub(crate) fn handle_complete_method_source(request: &Map) -> Term {
         return error_response(&["Missing or invalid 'source' field".to_string()]);
     };
     let selector = map_get(request, "selector").and_then(term_to_string);
-    let resolved = match resolve_method_source(source, selector.as_deref()) {
+    let mut resolved = match resolve_method_source(source, selector.as_deref()) {
         Ok(resolved) => resolved,
         Err(message) => return missing_header_response(message),
     };
+    let standing = map_get(request, "standing")
+        .and_then(term_to_string)
+        .and_then(|text| parse_method(lex_with_eof(&text)).0);
+    if let (Some(method), Some(standing)) = (&mut resolved.method, &standing)
+        && filter_error_diagnostics(&resolved.diagnostics).is_empty()
+        && keep_unmentioned(method, standing, resolved.bare_body, whole_method(request))
+    {
+        resolved.source = unparse_method_with_leading_comments(method);
+    }
     Term::from(Map::from([
         (atom("status"), atom("ok")),
         (atom("source"), binary(&resolved.source)),
@@ -321,6 +380,8 @@ fn with_synthesised_header(source: &str, selector: &str) -> String {
 ///     `method_source` does not parse as a method definition, the
 ///     `selector => ` header is synthesised in front of it (BT-4911),
 ///   - `is_class_method`: instance-side vs class-side,
+///   - `whole_method` (optional): `method_source` is all there is to the method, so a
+///     `///` comment or `@expect` it does not have is deleted, not kept,
 ///   - plus the usual `module_name` override, `source_path`, and class indexes.
 ///
 /// The method is parsed standalone (so its source round-trips byte-for-byte),
@@ -369,7 +430,7 @@ pub(crate) fn handle_compile_method(request: &Map) -> Term {
     //    `selector` and the source is a bare body (no `selector =>` header),
     //    the header is synthesised first (BT-4911) — see `parse_method_source`.
     let selector_hint = map_get(request, "selector").and_then(term_to_string);
-    let (mut method, parsed_source) =
+    let (mut method, parsed_source, bare_body) =
         match parse_method_source(method_source, selector_hint.as_deref()) {
             Ok(parsed) => parsed,
             Err(resp) => return resp,
@@ -390,13 +451,6 @@ pub(crate) fn handle_compile_method(request: &Map) -> Term {
     // needs: a flush writes that text as it is (BT-6900).
     method.is_class_method = is_class_method;
 
-    // The recorded form + selector come straight from the parsed AST, so the
-    // source the workspace records is exactly what `unparse_method` re-emits.
-    // This text goes to the `ChangeLog` and is written back on flush, so it keeps
-    // the operand parentheses the user wrote — as does reflection
-    // (`methodSource`) from the compiled module, where codegen restores the
-    // parentheses its peel removed (BT-4059).
-    let recorded_method_source = beamtalk_core::unparse::unparse_method(&method);
     let selector = method.selector.name().to_string();
 
     // 2. Parse the existing class. Initial parse diagnostics are intentionally
@@ -426,6 +480,7 @@ pub(crate) fn handle_compile_method(request: &Map) -> Term {
     // 3. Merge the method into the target class (replace-or-add) via the shared path.
     // What stands above the method in the file is not part of an edit of it, so
     // it stays in the class source as it was; a new method has nothing there.
+    let recorded_method_source;
     let unsaved_comments;
     {
         let class = &mut module.classes[target_idx];
@@ -434,11 +489,20 @@ pub(crate) fn handle_compile_method(request: &Map) -> Term {
         } else {
             &mut class.methods
         };
-        let standing = methods
-            .iter()
-            .find(|m| m.selector.name() == selector)
+        let standing_method = methods.iter().find(|m| m.selector.name() == selector);
+        if let Some(standing) = standing_method {
+            keep_unmentioned(&mut method, standing, bare_body, whole_method(request));
+        }
+        let standing = standing_method
             .map(|m| m.comments.clone())
             .unwrap_or_default();
+        // The recorded form comes straight from the AST, so the source the
+        // workspace records is exactly what `unparse_method` re-emits.
+        // This text goes to the `ChangeLog` and is written back on flush, so it keeps
+        // the operand parentheses the user wrote — as does reflection
+        // (`methodSource`) from the compiled module, where codegen restores the
+        // parentheses its peel removed (BT-4059).
+        recorded_method_source = beamtalk_core::unparse::unparse_method(&method);
         unsaved_comments = unsaved_comment_warnings(
             &selector,
             &parsed_source,
@@ -514,6 +578,11 @@ pub(crate) fn handle_compile_method(request: &Map) -> Term {
         method_signature_terms,
     );
 
+    let (class_module_index, class_superclass_index) = match extract_class_indexes(request) {
+        Ok(indexes) => indexes,
+        Err(resp) => return resp,
+    };
+
     // 4. Full semantic analysis on the MERGED module — catches method errors in
     //    class context (undefined fields, type errors). Every diagnostic span
     //    indexes into `merged_class_source`; method-body errors are then reported
@@ -533,6 +602,7 @@ pub(crate) fn handle_compile_method(request: &Map) -> Term {
             stdlib_mode,
             stdlib_shadowing: false,
             extra: Vec::new(),
+            loaded_superclasses: &class_superclass_index,
             // Lines of warnings, like those of the other class-context ones,
             // are the merged source's.
             source: Some(&merged_class_source),
@@ -555,10 +625,6 @@ pub(crate) fn handle_compile_method(request: &Map) -> Term {
     let module_name_override = map_get(request, "module_name").and_then(term_to_string);
     let module_name =
         derive_class_module_name(&class_name, module_name_override.as_deref(), stdlib_mode);
-    let (class_module_index, class_superclass_index) = match extract_class_indexes(request) {
-        Ok(indexes) => indexes,
-        Err(resp) => return resp,
-    };
     let classes = class_name_pairs(&merged_module);
     let mut warning_msgs = save_warnings(&warnings, &class_name, patched_method_span);
     warning_msgs.extend(near_miss_divider_warnings(&recorded_method_source));

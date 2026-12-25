@@ -32,6 +32,11 @@ flush_edits_test_() ->
             fun new_method_keeps_its_side/1,
             fun one_selector_on_both_sides/1,
             fun modifiers_and_comments_stay_with_a_class_side_method/1,
+            fun a_changed_method_keeps_its_doc_comment/1,
+            fun a_doc_comment_is_replaced_or_deleted_on_request/1,
+            fun a_whole_text_from_the_editor_keeps_what_it_shows/1,
+            fun a_provided_method_keeps_its_doc_comment/1,
+            fun an_undo_brings_back_the_doc_comment/1,
             fun new_method_goes_to_the_end_of_the_class_body/1,
             fun new_methods_keep_their_order/1,
             fun new_method_in_a_protocol/1,
@@ -51,18 +56,17 @@ flush_edits_test_() ->
         ]}}.
 
 suite_setup() ->
-    beamtalk_test_boot:compiler(),
+    ok = beamtalk_test_boot:compiler(),
     ok = beamtalk_test_boot:boot_real_stdlib('Value'),
     ok = beamtalk_test_wait:class('Value'),
     ok = beamtalk_capability:set(#{mode => workspace, include_compiler => true}),
     ok = beamtalk_workspace_callback:register(beamtalk_workspace_callback_impl),
-    ok.
+    beamtalk_test_boot:without_optimiser().
 
-suite_teardown(_) ->
+suite_teardown(Options) ->
     ok = beamtalk_workspace_callback:unregister(),
     ok = beamtalk_capability:clear(),
-    _ = application:stop(beamtalk_compiler),
-    ok.
+    ok = beamtalk_test_boot:stop_compiler(Options).
 
 case_setup() ->
     {WorkspaceId, _Home, _OldHome} = Handle = beamtalk_test_fs:start_changelog_workspace(),
@@ -153,6 +157,184 @@ modifiers_and_comments_stay_with_a_class_side_method(Ctx) ->
             "  class build: n :: Integer => n + 4\n"
         ]
     ).
+
+%% A new text without a `///` comment or an `@expect` says nothing about those that stand
+%% above the method (BT-7103). They stay, in the class as well, and with a flush after
+%% each change. A bare body says nothing about the header either.
+a_changed_method_keeps_its_doc_comment(Ctx) ->
+    Above = "  // A note.\n  /// Make one.\n  ///\n  /// It is new.\n  @expect unused\n",
+    Before = ["  /// One.\n  one => 1\n\n"],
+    After = ["\n  /// Two.\n  two => 2\n"],
+    [
+        begin
+            Header = [
+                "  ",
+                side_prefix(Side),
+                case Form of
+                    bare -> "sealed make -> Integer => ";
+                    _ -> "make => "
+                end
+            ],
+            Text = fun(Body) -> [Before, Above, Header, Body, "\n", After] end,
+            edit_case(
+                Ctx,
+                {documented, Door, Side, Form},
+                Text("2"),
+                [{Door, Side, "make", Form, "3"}, flush, {Door, Side, "make", Form, "4"}],
+                Text("4")
+            )
+        end
+     || {Door, Side, Form} <- doors(),
+        %% One text for the compiler, as `header`.
+        Form =/= sided_header
+    ] ++
+        [
+            file_case(
+                Ctx,
+                {documented_extension, Side},
+                ["  one => 1\n\n/// Make one.\n", Header, " >> make => 2\n"],
+                [{compile_source, Side, "make", header, "3"}],
+                ["  one => 1\n\n/// Make one.\n", Header, " >> make => 3\n"]
+            )
+         || Side <- [instance, class],
+            Header <- [string:trim("CLASS " ++ side_prefix(Side))]
+        ] ++
+        [
+            file_case(
+                Ctx,
+                {extension_with_an_expect, Side},
+                ["  one => 1\n\n/// Make one.\n", Header, " >> make => 2\n"],
+                [
+                    {compile_source, Side, "make", header, "3"},
+                    {source, Side, "make", "@expect unused\nmake => 4"},
+                    flush,
+                    {compile_source, Side, "make", header, "5"},
+                    flush,
+                    {compile_source, Side, "make", header, "6"}
+                ],
+                ["  one => 1\n\n/// Make one.\n@expect unused\n", Header, " >> make => 6\n"]
+            )
+         || Side <- [instance, class],
+            Header <- [string:trim("CLASS " ++ side_prefix(Side))]
+        ] ++
+        [
+            edit_case(
+                Ctx,
+                removed_with_its_expect,
+                [Before, Above, "  make => 2\n", After],
+                [{remove, instance, "make"}],
+                [Before, "  // A note.\n", After]
+            ),
+            edit_case(
+                Ctx,
+                comments_at_the_expect,
+                ["  /// One.\n  @expect unused // Why.\n  // A note.\n  make => 2\n"],
+                [{compile_source, instance, "make", header, "3"}],
+                ["  // Why.\n  // A note.\n\n  /// One.\n  @expect unused\n  make => 3\n"]
+            )
+        ].
+
+%% A new comment replaces the old one. Only a sender that started from the whole text of
+%% the method, and says so with its version, deletes a comment by leaving it out.
+a_doc_comment_is_replaced_or_deleted_on_request(Ctx) ->
+    Old = "  /// Old.\n",
+    [
+        [
+            edit_case(
+                Ctx,
+                {Label, Side},
+                [Old, "  ", side_prefix(Side), "make => 2\n"],
+                Edits,
+                [Doc, "  ", side_prefix(Side), "make => 3\n"]
+            )
+         || {Label, Edits, Doc} <- [
+                {replaced, [{source, Side, "make", "/// New.\nmake => 3"}], "  /// New.\n"},
+                {replaced_over_a_bare_body, [{source, Side, "make", "/// New.\n3"}],
+                    "  /// New.\n"},
+                {replaced_then_kept,
+                    [
+                        {source, Side, "make", "/// New.\nmake => 1"},
+                        {source, Side, "make", "make => 3"}
+                    ],
+                    "  /// New.\n"},
+                {typed_above, [{typed, "/// New.\n", Side, "make => 3"}], "  /// New.\n"},
+                {deleted, [{whole, Side, "make", "make => 3"}], ""},
+                {whole_text_with_comment, [{whole, Side, "make", "/// New.\nmake => 3"}],
+                    "  /// New.\n"}
+            ]
+        ]
+     || Side <- [instance, class]
+    ].
+
+%% An editor deletes what it leaves out, so the text it starts from must have it all: from
+%% the file, and after a change.
+a_whole_text_from_the_editor_keeps_what_it_shows(Ctx) ->
+    Text = fun(Side, Body) ->
+        ["  /// Make.\n  @expect unused\n  ", side_prefix(Side), "make => ", Body, "\n"]
+    end,
+    [
+        edit_case(
+            Ctx,
+            {edited_as_shown, Side},
+            Text(Side, "2"),
+            [
+                {as_shown, Side, "make", "2", "3"},
+                {compile_source, Side, "make", bare, "4"},
+                {as_shown, Side, "make", "4", "5"}
+            ],
+            Text(Side, "5")
+        )
+     || Side <- [instance, class]
+    ].
+
+%% The provided methods of a protocol follow the same rule.
+a_provided_method_keeps_its_doc_comment(#{project := Project, unique := U}) ->
+    [
+        begin
+            Protocol = "FlushDocProtocol" ++ Label ++ U,
+            Path = filename:join(Project, Protocol ++ ".bt"),
+            Text = fun(Doc, Body) ->
+                iolist_to_binary([
+                    "Protocol define: ", Protocol, "\n\n", Doc, "  one => ", Body, "\n"
+                ])
+            end,
+            load(Path, Text("  /// One.\n", "1")),
+            Edit(Protocol),
+            flush(),
+            {ok, After} = file:read_file(Path),
+            [
+                {Label, ?_assertEqual(Text(Doc, "2"), After)},
+                ?_assertEqual(ok, reload(Path))
+            ]
+        end
+     || {Label, Edit, Doc} <- [
+            {"Kept", fun(P) -> eval(P ++ " >> one => 2") end, "  /// One.\n"},
+            {"Bare", fun(P) -> save(save_op, P, instance, "one", "2") end, "  /// One.\n"},
+            {"Replaced", fun(P) -> eval("/// New.\n" ++ P ++ " >> one => 2") end, "  /// New.\n"}
+        ]
+    ].
+
+%% An undo installs the text that was there, comment included or not.
+an_undo_brings_back_the_doc_comment(#{project := Project, unique := U}) ->
+    [
+        begin
+            Class = "FlushDocUndo" ++ Label ++ atom_to_list(Side) ++ U,
+            Path = filename:join(Project, Class ++ ".bt"),
+            Source = class_source(Class, [Doc, "  ", side_prefix(Side), "make => 2\n"]),
+            load(Path, Source),
+            save(compile_source, Class, Side, "make", Edit),
+            {ok, _} = beamtalk_workspace_revert:revert_method(
+                list_to_binary(Class), <<"make">>, Side
+            ),
+            check("undo " ++ Label, Class, Path, Source)
+        end
+     || Side <- [instance, class],
+        {Label, Doc, Edit} <- [
+            {"Kept", "  /// Old.\n", "make => 3"},
+            {"Replaced", "  /// Old.\n", "/// New.\nmake => 3"},
+            {"Added", "", "/// New.\nmake => 3"}
+        ]
+    ].
 
 %%====================================================================
 %% Files with something after the class body
@@ -788,10 +970,34 @@ side_prefix(instance) -> "".
 
 edit(Class, {remove, Side, Selector}) ->
     remove(Class, Side, Selector);
+edit(_Class, flush) ->
+    flush();
+edit(Class, {typed, Above, Side, Source}) ->
+    eval(Above ++ receiver(Class, Side) ++ " >> " ++ Source);
+edit(Class, {whole, Side, Selector, Source}) ->
+    edit_shown(Class, Side, Selector, fun(_Shown) -> list_to_binary(Source) end);
+edit(Class, {as_shown, Side, Selector, Old, New}) ->
+    edit_shown(Class, Side, Selector, fun(Shown) ->
+        [Before, After] = binary:split(Shown, list_to_binary("=> " ++ Old)),
+        iolist_to_binary([Before, "=> ", New, After])
+    end);
 edit(Class, {source, Side, Selector, Source}) ->
     save(compile_source, Class, Side, Selector, Source);
 edit(Class, {Door, Side, Selector, Form, Body}) ->
     save(Door, Class, Side, Selector, source(Form, Side, Selector, Body)).
+
+%% What a method editor does: ask for the text, save the edited one with its version.
+edit_shown(Class, Side, Selector, Edited) ->
+    Request = #{
+        <<"class">> => list_to_binary(Class),
+        <<"selector">> => list_to_binary(Selector),
+        <<"side">> => atom_to_binary(Side)
+    },
+    {value, #{<<"version">> := Version, <<"source">> := Shown}} =
+        beamtalk_repl_ops_browse:handle_term(
+            <<"browse-method-source">>, Request, undefined, self()
+        ),
+    save_op(Request#{<<"base_version">> => Version, <<"source">> => Edited(Shown)}).
 
 source(bare, _Side, _Selector, Body) -> Body;
 source(header, _Side, Selector, Body) -> Selector ++ " => " ++ Body;
@@ -806,16 +1012,16 @@ save(compile_source, Class, Side, Selector, Source) ->
         Self, list_to_atom(Selector), list_to_binary(Source)
     );
 save(save_op, Class, Side, Selector, Source) ->
+    save_op(#{
+        <<"class">> => list_to_binary(Class),
+        <<"selector">> => list_to_binary(Selector),
+        <<"source">> => list_to_binary(Source),
+        <<"side">> => atom_to_binary(Side)
+    }).
+
+save_op(Request) ->
     {value, _} = beamtalk_repl_ops_edit:handle_term(
-        <<"save-method">>,
-        #{
-            <<"class">> => list_to_binary(Class),
-            <<"selector">> => list_to_binary(Selector),
-            <<"source">> => list_to_binary(Source),
-            <<"side">> => atom_to_binary(Side)
-        },
-        undefined,
-        self()
+        <<"save-method">>, Request, undefined, self()
     ).
 
 %% `removeSelector:` is the one way to remove a method; every surface sends it.
@@ -860,18 +1066,20 @@ reload(Path) ->
 %% The class's own methods on each side with the answers of the unary ones.
 methods(Class) ->
     ClassName = list_to_atom(Class),
+    ClassObject = beamtalk_class_registry:resolve_class_object(ClassName),
     #{
         instance => answers(
-            Class ++ " new ", beamtalk_runtime_api:local_instance_methods(ClassName)
+            beamtalk_message_dispatch:send(ClassObject, new, []),
+            beamtalk_runtime_api:local_instance_methods(ClassName)
         ),
-        class => answers(Class ++ " ", beamtalk_runtime_api:local_class_methods(ClassName))
+        class => answers(ClassObject, beamtalk_runtime_api:local_class_methods(ClassName))
     }.
 
 answers(Receiver, Selectors) ->
     lists:sort([
         case lists:member($:, atom_to_list(Selector)) of
             true -> {Selector, keyword};
-            false -> {Selector, eval(Receiver ++ atom_to_list(Selector))}
+            false -> {Selector, beamtalk_message_dispatch:send(Receiver, Selector, [])}
         end
      || Selector <- Selectors
     ]).

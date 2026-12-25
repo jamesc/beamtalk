@@ -564,3 +564,37 @@ Value subclass: Caller
         errors[0].message
     );
 }
+
+#[test]
+fn test_new_with_args_on_an_object_class_with_its_own_new_names_it() {
+    let errors = uninstantiable_new_errors(
+        "
+Object subclass: Token
+  class new => (Erlang erlang) make_ref
+
+Value subclass: Caller
+  test => Token new: #{}
+",
+    );
+    assert_eq!(errors.len(), 1, "{errors:?}");
+    assert_eq!(
+        errors[0].hint.as_deref(),
+        Some("Use `Token new` to make one; it takes no initial values")
+    );
+}
+
+#[test]
+fn test_new_with_args_does_not_name_a_new_that_only_raises() {
+    let errors = uninstantiable_new_errors(
+        "
+Object subclass: Closed
+  class new -> Never => self error: \"use current\"
+
+Value subclass: Caller
+  test => Closed new: #{}
+",
+    );
+    assert_eq!(errors.len(), 1, "{errors:?}");
+    let hint = errors[0].hint.as_deref().unwrap_or_default();
+    assert!(!hint.contains("Closed new"), "{hint}");
+}

@@ -272,8 +272,21 @@ fn check_clauses(case: &str, core: &Core) -> bool {
         "class_definition" => class_definition(core),
         "empty_blocks" => empty_blocks(core),
         // Batch 4 (BT-6050).
-        "ws_list_ops_mutations" | "ws_list_ops_simple" | "ws_stdlib_list" => {
-            numbers_method(core, &[]);
+        "ws_list_ops_mutations" => numbers_method(
+            core,
+            &[
+                "'seenCount'=0",
+                "'flatSeen'=0",
+                "'takeSeen'=0",
+                "'dropSeen'=0",
+                "'partSeen'=0",
+                "'groupSeen'=0",
+            ],
+        ),
+        "ws_list_ops_simple" => numbers_method(core, &[]),
+        "ws_stdlib_list" => {
+            module_shape(core, &[], "~{'numbers' => 0, 'empty' => 0}~");
+            numbers_reply(core);
         }
         "ws_list_ops_search" => numbers_method(
             core,
@@ -344,6 +357,11 @@ fn check_shapes(case: &str, core: &Core) -> bool {
                 "'total'=0",
                 "'arraySum'=0",
                 "'evenCount'=0",
+                "'matchCount'=0",
+                "'maxSeen'=0",
+                "'outerSum'=0",
+                "'innerSum'=0",
+                "'x'=1",
             ],
             "~{}~",
         ),
@@ -786,7 +804,7 @@ fn logging_counter(core: &Core) {
         init,
         &[
             "let _ParentArgs = call 'maps':'put'('__skip_initialize__', 'true', InitArgs)",
-            "case call 'bt@counter':'init'(_ParentArgs) of",
+            "call 'bt@counter':'init'(_ParentArgs)",
             "let ChildFields = ~{",
             "call 'maps':'merge'(ParentState, ChildFields)",
             "{'ok', AckState}",
@@ -812,7 +830,7 @@ fn logging_init_counter(core: &Core) {
     assert_in_order(
         init,
         &[
-            "case call 'bt@counter':'init'(_ParentArgs) of",
+            "call 'bt@counter':'init'(_ParentArgs)",
             "call 'maps':'merge'(ParentState, ChildFields)",
             "{'ok', AckState, {'continue', 'initialize'}}",
             "{'error', Reason}",
@@ -1430,6 +1448,10 @@ fn empty_blocks(core: &Core) {
 /// just this method and any literal fields.
 fn numbers_method(core: &Core, fields: &[&str]) {
     module_shape(core, fields, "~{'numbers' => 0}~");
+    numbers_reply(core);
+}
+
+fn numbers_reply(core: &Core) {
     assert_has(
         core.actor_method("numbers"),
         "let _CellReply = 1 in {'reply', _CellReply, call 'beamtalk_actor_state':'take'()}",

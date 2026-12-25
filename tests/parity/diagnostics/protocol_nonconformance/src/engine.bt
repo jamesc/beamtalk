@@ -1,0 +1,6 @@
+// Copyright 2026 James Casey
+// SPDX-License-Identifier: Apache-2.0
+
+/// The protocol `engine_user.bt` names in every position a type can stand.
+Protocol define: Engine
+  start: n :: Integer -> Integer

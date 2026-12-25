@@ -61,7 +61,7 @@ crypto_utils = { git = "https://github.com/someone/bt-crypto", rev = "abc1234" }
 
 Each dependency must point to a directory containing its own `beamtalk.toml`. Dependencies are resolved transitively — if `json` depends on `utils`, both are compiled and available.
 
-**Dependency diagnostics:** A dependency is compiled as its own package, with Erlang FFI type information from the OTP specs, the distribution stubs, its own `stubs/`, and the compiled modules and bundled stubs of the dependencies compiled before it — nothing else from `_build/`, so a clean build and a rebuild compile it the same way. Its OTP calls therefore type-check as in a standalone build; calls into native Erlang modules (its own `native/`, or hex dependencies) type as `Dynamic` unless its `stubs/` declare them. Its warnings and hints are not shown when it is built as someone else's dependency, as with cargo: the downstream package can't act on them, and `--warnings-as-errors` does not apply to them. Errors in its source files still fail the build and are reported against the dependency's own file, as is an `InternalVerifier` warning (a compiler bug to report). Problems in a dependency's `stubs/` files are not shown downstream either. To see a dependency's warnings, build it on its own.
+**Dependency diagnostics:** A dependency is compiled as its own package, with Erlang FFI type information from the OTP specs, the distribution stubs, its own `stubs/`, and the compiled modules and bundled stubs of the dependencies compiled before it — nothing else from `_build/`, so a clean build and a rebuild compile it the same way. Its OTP calls therefore type-check as in a standalone build; calls into native Erlang modules (its own `native/`, or hex dependencies) type as `Dynamic` unless its `stubs/` declare them. Its warnings and hints are not shown when it is built as someone else's dependency, as with cargo: the downstream package can't act on them, and `--warnings-as-errors` does not apply to them. Its own `[diagnostics]` table does not apply either, so a library with `type = "error"` cannot stop your build over a type warning. Errors in its source files still fail the build and are reported against the dependency's own file, as is an `InternalVerifier` warning (a compiler bug to report). Problems in a dependency's `stubs/` files are not shown downstream either. To see a dependency's warnings, build it on its own.
 
 **Git references:** Exactly one of `tag`, `branch`, or `rev` must be specified for git dependencies. Tags are recommended for stable releases; branches track a moving target; revs pin an exact commit.
 
@@ -693,7 +693,16 @@ error: Unknown package 'foo' in qualified reference 'foo@Bar'
    = help: Add 'foo' to [dependencies] in beamtalk.toml
 ```
 
-A transitive dependency must be declared directly to be named in a qualifier. Single files and directories with no `beamtalk.toml` have no package set and are not checked. The language server does not check qualifiers yet.
+A transitive dependency must be declared directly to be named in a qualifier. Single files and directories with no `beamtalk.toml` have no package set, so an undeclared qualifier is not reported there. The language server reports an undeclared qualifier too, but a class of another package (below) only when that class is the stdlib's or is in the same file.
+
+The class must also be that package's. If `json` has no `Ctr` and your package has one, `json@Ctr` is an error, not your `Ctr`:
+
+```text
+error: Class 'json@Ctr' not found
+   = help: The class Ctr is from package 'app', not 'json'. Write Ctr or app@Ctr for it
+```
+
+Where the compiler does not know which package a class is from, such as at the prompt, the check is made when the code runs and raises the same error (`class_not_found`).
 
 ## Collision Detection
 

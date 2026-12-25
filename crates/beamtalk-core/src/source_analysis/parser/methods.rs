@@ -10,7 +10,9 @@ use crate::ast::{
 };
 use crate::source_analysis::{Span, TokenKind, Trivia};
 
-use super::declarations::{SelectorContext, is_state_like_declaration_keyword, is_uses_keyword};
+use super::declarations::{
+    SelectorContext, is_comma, is_state_like_declaration_keyword, is_uses_keyword,
+};
 use super::{Diagnostic, DiagnosticCategory, Parser, ParserInput, comment_from_trivia};
 use crate::source_analysis::Token;
 
@@ -480,6 +482,98 @@ impl Parser {
             || self.is_at_late_modifier()
     }
 
+    /// Whether the current token starts a line that is the next member of the
+    /// class (or the next definition of the file) while an expression of a
+    /// method body is parsed. No expression goes on there, so a block or
+    /// `match:` that is still open has lost its `]` (BT-7098). As in
+    /// [`Self::parse_method_body`], a line indented deeper than the method's
+    /// own header is part of the body.
+    ///
+    /// Unlike [`Self::is_at_member_boundary`] this answers `true` only for what
+    /// cannot be an expression, because a valid one may have line breaks and
+    /// any indentation between its brackets: `Object subclass: Foo`, `late
+    /// state: 1` and `declare native: x` are sends as well. The caller rules
+    /// out a map key, where `Integer =>` is valid.
+    pub(super) fn is_at_next_member_line(&self) -> bool {
+        self.in_method_body
+            && self
+                .current_token()
+                .indentation_after_newline()
+                .is_some_and(|col| col <= self.current_method_header_indent.unwrap_or(2))
+            && (self.is_at_type_alias_boundary()
+                || self.is_at_method_definition()
+                || self.is_at_standalone_method_definition()
+                || is_state_like_declaration_keyword(self.current_kind())
+                || is_uses_keyword(self.current_kind())
+                || self.is_at_class_definition_with_body())
+    }
+
+    /// Whether a class definition starts here whose header is followed by a
+    /// method, by a `state:` or `field:` with a type or a default, or by the
+    /// end of the file. None of them can follow the send `Object subclass: Foo`.
+    fn is_at_class_definition_with_body(&self) -> bool {
+        if !self.is_at_class_definition() {
+            return false;
+        }
+        let Some(keyword) = self.tokens[self.current..]
+            .iter()
+            .position(|token| matches!(token.kind(), TokenKind::Keyword(_)))
+        else {
+            return false;
+        };
+        if !matches!(self.peek_at(keyword + 1), Some(TokenKind::Identifier(_))) {
+            return false;
+        }
+        let mut body = keyword + 2;
+        if matches!(self.peek_at(body), Some(TokenKind::LeftParen)) {
+            body = self.skip_paren_type_params(body).unwrap_or(body);
+        }
+        match self.peek_token_at(body) {
+            None => true,
+            Some(token) if matches!(token.kind(), TokenKind::Eof) => true,
+            Some(token) if !token.has_leading_newline() => false,
+            Some(token) if is_state_like_declaration_keyword(token.kind()) => {
+                match self.peek_at(body + 2) {
+                    Some(TokenKind::DoubleColon) => true,
+                    Some(TokenKind::BinarySelector(op)) => op == "=",
+                    _ => false,
+                }
+            }
+            // In a map, `, String =>` starts the entry after the send.
+            Some(token) => !is_comma(token.kind()) && self.is_method_definition_at(body),
+        }
+    }
+
+    /// Whether the current token starts a line without indentation, which is
+    /// outside any method body.
+    fn is_at_column_0(&self) -> bool {
+        self.current_token().leading_indent() == Some(0)
+    }
+
+    /// Skips what is left on the line after a statement of a method body that
+    /// nothing can follow, with the groups it opens (BT-7098). Reports its first
+    /// token, unless the statement was `reported`. A line of the body after it
+    /// is parsed as usual.
+    fn skip_rest_of_statement(&mut self, reported: bool) {
+        if !reported {
+            if matches!(self.current_kind(), TokenKind::Error(_)) {
+                let token = self.advance();
+                self.report_unexpected_token(token, "end of statement");
+            } else {
+                self.error_at_token(format!(
+                    "Unexpected token: expected end of statement, found {}",
+                    self.current_kind()
+                ));
+            }
+        }
+        while !self.is_at_end()
+            && !self.current_token().has_leading_newline()
+            && !matches!(self.current_kind(), TokenKind::Period | TokenKind::Bang)
+        {
+            self.skip_bracketed_group();
+        }
+    }
+
     /// `is_at_type_alias_definition()`, gated by the same indentation guard
     /// `is_at_method_definition()` uses in `parse_method_body`.
     ///
@@ -583,6 +677,7 @@ impl Parser {
                     .is_some_and(|col| col <= self.current_method_header_indent.unwrap_or(2)))
         {
             let pos_before = self.current;
+            let errors_mark = self.diagnostics.len();
             // Detect blank lines (2+ newlines) before this statement
             let has_blank_line =
                 !body.is_empty() && self.current_token().has_blank_line_before_first_comment();
@@ -613,6 +708,14 @@ impl Parser {
                 // After synchronization, check if we can continue parsing
                 // If synchronize stopped at a method/class/state boundary, break
                 if self.is_at_member_boundary() {
+                    break;
+                }
+                // A closer or a `;` it stopped at belongs to the broken
+                // statement; the rest of the line goes with it.
+                if self.current_kind().is_closing_bracket() || self.check(&TokenKind::Semicolon) {
+                    self.skip_rest_of_statement(true);
+                }
+                if self.is_at_column_0() {
                     break;
                 }
                 // Otherwise, synchronize stopped at a newline or period, so continue parsing
@@ -655,14 +758,27 @@ impl Parser {
                 // If the next token is at column 0 (no indentation), it's a
                 // top-level expression, not part of this method body. This allows
                 // trailing expressions after inline class definitions.
-                if self.current_token().leading_indent() == Some(0) {
+                if self.is_at_column_0() {
                     break;
                 }
                 // Newline acts as implicit statement separator
                 // Continue parsing — the while-loop guard handles method/class boundaries
-            } else {
-                // No period and no newline — end of body
+            } else if self.is_at_member_boundary() {
+                // The next member on the same line
                 break;
+            } else {
+                // Something is left on the line that no statement ends with.
+                // The body goes on after it: were it to end here, the class
+                // would end with it, and every member after it would be read as
+                // an expression (BT-7098).
+                let reported = self.has_error_since(errors_mark);
+                self.skip_rest_of_statement(reported);
+                if !self.match_token(&TokenKind::Period) {
+                    self.match_token(&TokenKind::Bang);
+                }
+                if self.is_at_column_0() {
+                    break;
+                }
             }
         }
 
@@ -680,6 +796,7 @@ impl Parser {
     /// error: package-qualified extension methods were removed (ADR 0152).
     pub(super) fn parse_standalone_method_definition(&mut self) -> StandaloneMethodDefinition {
         let start = self.current_token().span();
+        let pending = self.parse_pending_declaration_expect();
 
         // Collect leading comments from the class-name token's leading trivia.
         // parse_identifier() advances past the class name without reading trivia,
@@ -798,6 +915,14 @@ impl Parser {
         // internally-computed `leading_blank_line` describes a different gap
         // that nothing renders).
         method.comments.leading_blank_line = leading_blank_line;
+
+        if pending.expect.is_some() {
+            pending.apply_to(
+                &mut method.expect,
+                &mut method.doc_comment,
+                &mut method.comments,
+            );
+        }
 
         let span = start.merge(method.span);
 

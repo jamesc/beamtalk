@@ -29,24 +29,19 @@ reads_end_and_output_goes_on_test() ->
         "beamtalk_null_stdin:end_input(), "
         "io:format(\"~p ~p ~p after\", "
         "[io:get_line(\"\"), io:get_chars(\"\", 10), io:get_line(\"\")]), halt(3).",
-    Port = open_port(
-        {spawn_executable, os:find_executable("erl")},
-        [
-            {args, [
-                "-noshell",
-                "-pa",
-                filename:join(code:lib_dir(beamtalk_runtime), "ebin"),
-                "-eval",
-                Eval
-            ]},
-            exit_status,
-            binary
-        ]
-    ),
-    ?assertEqual({3, <<"eof eof eof after">>}, collect(Port, <<>>)).
-
-collect(Port, Output) ->
-    receive
-        {Port, {data, Data}} -> collect(Port, <<Output/binary, Data/binary>>);
-        {Port, {exit_status, Status}} -> {Status, Output}
-    end.
+    Args = [
+        "-noshell",
+        "-pa",
+        filename:join(code:lib_dir(beamtalk_runtime), "ebin"),
+        "-eval",
+        Eval
+    ],
+    %% Not a port of its own, which can lose the output on Windows (BT-7118).
+    ?assertMatch(
+        {ok, 3, <<"eof eof eof after">>, _},
+        beamtalk_exec_port:run(
+            unicode:characters_to_binary(os:find_executable("erl")),
+            [unicode:characters_to_binary(Arg) || Arg <- Args],
+            #{}
+        )
+    ).

@@ -591,6 +591,34 @@ mod tests {
         }
     }
 
+    /// BT-7118: git's output could be lost on Windows, which gave `0.2.0-nightly+`.
+    /// A stand-in `git` that succeeds and prints nothing is that case.
+    #[cfg(unix)]
+    #[test]
+    fn runtime_vsn_never_has_an_empty_commit() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let root = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .parent()
+            .and_then(Path::parent)
+            .expect("workspace root");
+        let dir = tempfile::tempdir().expect("tempdir");
+        let git = dir.path().join("git");
+        fs::write(&git, "#!/bin/sh\nexit 0\n").expect("write git");
+        fs::set_permissions(&git, fs::Permissions::from_mode(0o755)).expect("chmod");
+        let path = std::env::var("PATH").expect("PATH");
+        let out = Command::new("escript")
+            .arg(root.join("scripts/version.escript"))
+            .current_dir(root)
+            .env("PATH", format!("{}:{path}", dir.path().display()))
+            .env(ENV_BUILD_CHANNEL, "nightly")
+            .env_remove(ENV_BUILD_COMMIT)
+            .output()
+            .expect("run `escript scripts/version.escript`");
+        let base = fs::read_to_string(root.join("VERSION")).expect("read VERSION");
+        assert_eq!(String::from_utf8_lossy(&out.stdout), base.trim());
+    }
+
     #[test]
     #[should_panic(expected = "BEAMTALK_BUILD_CHANNEL")]
     fn rejects_channel_with_invalid_characters() {

@@ -444,6 +444,44 @@ pub fn assert_log_main_traced(output: &std::process::Output) {
     assert_eq!(stderr.matches("[debug]").count(), 1, "{shown}");
 }
 
+/// Add a `ManyLines` class whose `go` prints 3,000 `Transcript` lines at once
+/// and then ends the program with status 3 (BT-7140).
+#[allow(dead_code)]
+pub fn add_many_lines_class(root: &Path) {
+    std::fs::write(
+        root.join("src/ManyLines.bt"),
+        "// Copyright 2026 James Casey\n\
+         // SPDX-License-Identifier: Apache-2.0\n\
+         \n\
+         Object subclass: ManyLines\n\
+         \n\
+         \x20\x20class go -> Nil =>\n\
+         \x20\x20\x20\x201 to: 3000 do: [:i | Transcript showCr: \"line {i}\"]\n\
+         \x20\x20\x20\x20Console printLine: \"done\"\n\
+         \x20\x20\x20\x20Program exit: 3\n",
+    )
+    .expect("write src/ManyLines.bt");
+}
+
+/// Assert that every line of one `ManyLines go` arrived, in order.
+#[allow(dead_code)]
+pub fn assert_many_lines(output: &std::process::Output) {
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    let expected: Vec<String> = (1..=3000)
+        .map(|n| format!("line {n}"))
+        .chain(["done".to_string()])
+        .collect();
+    let printed: Vec<&str> = stdout.lines().collect();
+    assert!(
+        printed == expected,
+        "{} of {} lines, or out of order\nstderr:\n{stderr}",
+        printed.len(),
+        expected.len()
+    );
+    assert_eq!(output.status.code(), Some(3), "stderr:\n{stderr}");
+}
+
 /// Add an actor and a test that sends it three messages, for `beamtalk test
 /// --profile` (BT-6061): the profile has a `Pinger>>ping` row with 3 calls.
 #[allow(dead_code)]

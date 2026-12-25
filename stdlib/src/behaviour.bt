@@ -537,6 +537,9 @@ abstract Object subclass: Behaviour
   /// directly with the body value so a quote char or multi-line body never has
   /// to be escaped back into source.
   ///
+  /// A `///` doc comment or an `@expect` that the method has now stays when
+  /// `aSource` has none; one in `aSource` replaces it.
+  ///
   /// The patch recompiles this class from the source the workspace holds for
   /// it, so it needs a class with stored source. A stdlib class is refused
   /// ("built-in methods are read-only in the workspace"), and a class with no
@@ -719,6 +722,10 @@ abstract Object subclass: Behaviour
   /// A class that a protocol or a `type` alias uses is refused too, and the
   /// error names the place: this rewrites classes only. Protocols and type
   /// aliases themselves are renamed in their source file for now.
+  ///
+  /// The old name is free afterwards: a new class under it shares no code with
+  /// the renamed one. A value made before the rename still goes by the old
+  /// name, and so does `class` of an older reference to an actor.
   ///
   /// ## Examples
   /// <!-- btskip: illustrative: a loaded fixture class is a dependency and cannot be renamed -->

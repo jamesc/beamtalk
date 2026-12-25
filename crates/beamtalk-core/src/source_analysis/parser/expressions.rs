@@ -1345,6 +1345,17 @@ impl Parser {
     /// parentheses and string interpolations reach the guard through their
     /// own bodies.
     pub(super) fn parse_primary(&mut self) -> Expression {
+        // The line before ended without its last operand (`x foo:`). The next
+        // member of the class is not that operand, and stays to be parsed
+        // (BT-7098).
+        if self.map_key_at != Some(self.current) && self.is_at_next_member_line() {
+            let span = self.tokens[self.current.saturating_sub(1)].span();
+            let message: EcoString =
+                "Unexpected end of method: expected expression after this".into();
+            self.diagnostics
+                .push(Diagnostic::error(message.clone(), span));
+            return Expression::Error { message, span };
+        }
         match self.current_kind() {
             // Literals
             TokenKind::Integer(_)
@@ -1406,14 +1417,9 @@ impl Parser {
             // (value) or `==` (reference); give a targeted hint instead of
             // the generic "expected expression" fallback below.
             TokenKind::BinarySelector(s) if s == "=" => {
-                let bad_token = self.advance();
-                let span = bad_token.span();
                 let message: EcoString = "Unexpected token: expected expression, found =".into();
-                self.diagnostics.push(
-                    Diagnostic::error(message.clone(), span).with_hint(
-                        "'=' is not an operator in Beamtalk; use '=:=' for strict equality or '==' for loose (numeric-coercing) equality",
-                    ),
-                );
+                self.error_at_token(message.clone());
+                let span = self.advance().span();
                 Expression::Error { message, span }
             }
 
@@ -1432,15 +1438,20 @@ impl Parser {
                 Expression::Error { message, span }
             }
 
-            // Unexpected token - consume it to avoid getting stuck
+            // Unexpected token - consume it to avoid getting stuck, unless it
+            // is the `]` of an open block, which its loop stops at (BT-7098).
             _ => {
-                let bad_token = self.advance();
-                let span = bad_token.span();
+                let span = self.current_token().span();
                 let message: EcoString = format!(
                     "Unexpected token: expected expression, found {}",
-                    bad_token.kind()
+                    self.current_kind()
                 )
                 .into();
+                let closes_group =
+                    self.open_bracket_groups > 0 && self.check(&TokenKind::RightBracket);
+                if !closes_group {
+                    self.advance();
+                }
                 self.diagnostics
                     .push(Diagnostic::error(message.clone(), span));
                 Expression::Error { message, span }
@@ -1744,6 +1755,8 @@ impl Parser {
             .expect(&TokenKind::LeftBracket, "Expected '['")
             .map_or_else(|| self.current_token().span(), |t: Token| t.span());
 
+        // Where the diagnostics of the header, then of each statement, start.
+        let mut errors_mark = self.diagnostics.len();
         let (parameters, bar_gap, mut open_gap) = self.parse_block_header();
         // The opener's same-line comments also lead the first statement
         // (below); keep a copy for the `AfterBlockOpen` gap (BT-6310).
@@ -1751,8 +1764,13 @@ impl Parser {
 
         // Parse block body — statements separated by periods or newlines
         let mut body = Vec::new();
-        while !self.check(&TokenKind::RightBracket) && !self.is_at_end() {
+        self.open_bracket_groups += 1;
+        while !self.check(&TokenKind::RightBracket)
+            && !self.is_at_end()
+            && !self.is_at_next_member_line()
+        {
             let pos_before = self.current;
+            errors_mark = self.diagnostics.len();
             // Detect blank lines (2+ newlines) before this statement
             let has_blank_line =
                 !body.is_empty() && self.current_token().has_blank_line_before_first_comment();
@@ -1822,6 +1840,8 @@ impl Parser {
             }
         }
 
+        self.open_bracket_groups -= 1;
+
         // Own-line comments before the `]`, after the last statement
         // (BT-5183); for an empty block, also the opener's same-line ones.
         let mut close_gap = open_gap;
@@ -1831,9 +1851,10 @@ impl Parser {
                 .extend(self.gap_before_current().own_line);
         }
 
+        let reported = self.has_error_since(errors_mark);
         let end = self
-            .expect(&TokenKind::RightBracket, "Expected ']' to close block")
-            .map_or(start, |t: Token| t.span());
+            .close_bracket_group(start, "Expected ']' to close block", reported)
+            .unwrap_or(start);
 
         let span = start.merge(end);
         self.record_gap(span.start(), GapSlot::BeforeBlockBar, bar_gap);
@@ -1868,10 +1889,9 @@ impl Parser {
         // for BT-2042 / BT-2043 to avoid cascading parse errors and false
         // "Unused variable" warnings) loses no information.
         //
-        // Use `parse_single_type_annotation` — not `parse_type_annotation` —
-        // because union `|` would otherwise swallow the block's `|` separator.
-        // Callers that need a union type on a block parameter can wrap the
-        // type in grouping parentheses, e.g. `:x :: (Integer | String)`.
+        // The type is a single one, because the `|` of a union would swallow
+        // the block's `|` separator. A union goes in grouping parentheses, e.g.
+        // `:x :: (Integer | String)`; `parse_block_parameter_type` says so.
         while self.check(&TokenKind::Colon) {
             // Comments before this parameter: after the `[` or the previous
             // parameter (BT-5183).
@@ -1885,7 +1905,7 @@ impl Parser {
 
                 // Optional `:: Type` annotation.
                 if self.match_token(&TokenKind::DoubleColon) {
-                    let annotation = self.parse_single_type_annotation();
+                    let annotation = self.parse_block_parameter_type(&name);
                     parameters.push(BlockParameter::with_type(name, annotation, span));
                 } else {
                     parameters.push(BlockParameter::new(name, span));
@@ -1956,7 +1976,13 @@ impl Parser {
 
         let mut arms = Vec::new();
 
-        while !self.check(&TokenKind::RightBracket) && !self.is_at_end() {
+        let mut errors_mark = self.diagnostics.len();
+        self.open_bracket_groups += 1;
+        while !self.check(&TokenKind::RightBracket)
+            && !self.is_at_end()
+            && !self.is_at_next_member_line()
+        {
+            errors_mark = self.diagnostics.len();
             let arm = self.parse_match_arm();
             // End-of-line comments after the arm's body or its `;`, and for
             // the last arm the own-line comments before the `]` (BT-5183).
@@ -1990,9 +2016,12 @@ impl Parser {
             }
         }
 
+        self.open_bracket_groups -= 1;
+
+        let reported = self.has_error_since(errors_mark);
         let end = self
-            .expect(&TokenKind::RightBracket, "Expected ']' to close match")
-            .map_or(bracket_start, |t: Token| t.span());
+            .close_bracket_group(bracket_start, "Expected ']' to close match", reported)
+            .unwrap_or(bracket_start);
 
         let span = receiver.span().merge(end);
 

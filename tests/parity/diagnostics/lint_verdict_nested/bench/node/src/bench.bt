@@ -1,0 +1,11 @@
+// Copyright 2026 James Casey
+// SPDX-License-Identifier: Apache-2.0
+
+/// Uses the class of the nested package's own dependency.
+Object subclass: Bench
+
+  /// Lints clean: `Widget` is known here.
+  keep: widget :: Widget -> Widget => widget
+
+  /// Does-not-understand, which needs all of `Widget`'s methods.
+  wrong: widget :: Widget => widget frobnicate

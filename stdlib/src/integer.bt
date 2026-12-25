@@ -336,6 +336,8 @@ sealed typed Number subclass: Integer
   to: end :: Integer do: block :: Block(Integer, Object) -> Nil @unchecked(end) =>
     (end isKindOf: Number) ifFalse: [^TypeError signal: "Interval limit must be a number"]
     self runTo: end do: block
+    // Not the last expression, so that a stack trace names this method and not only its loop.
+    nil
 
   /// The recursive loop of `to:do:`. The limit is validated once by `to:do:`
   /// (BT-5175).
@@ -384,6 +386,8 @@ sealed typed Number subclass: Integer
     (end isKindOf: Number) ifFalse: [^TypeError signal: "Interval limit must be a number"]
     step == 0 ifTrue: [self error: "Interval step cannot be zero"]
     self runToBy: end step: step do: block
+    // Not the last expression, so that a stack trace names this method and not only its loop.
+    nil
 
   // === Interval construction ===
 

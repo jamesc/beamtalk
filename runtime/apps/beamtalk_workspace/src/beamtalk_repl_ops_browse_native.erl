@@ -15,10 +15,11 @@ Native-module browsing for the system browser (ADR 0096, ADR 0056): native modul
 -export([
     browse_native_module_source/2,
     browse_native_modules/0,
-    browse_native_source/2,
-    is_native_delegate/3,
+    browse_native_source/3,
+    is_native_delegate/4,
     meta_is_native/1,
     native_meta_of/1,
+    native_module/1,
     optional_selector/1
 ]).
 
@@ -61,15 +62,18 @@ Native-module browsing for the system browser (ADR 0096, ADR 0056): native modul
 %% — e.g. `Subprocess>>readLine` replies from `handle_info`, not its `handle_call`
 %% clause). Read-only; `editable` reflects `source_origin` (project-owned native
 %% is editable in a future R/W phase, stdlib/dependency never).
--spec browse_native_source(atom(), atom() | undefined) -> beamtalk_repl_ops:op_result().
-browse_native_source(ClassName, Selector) ->
+%% `selected_function` is the code of the method itself, wherever it is in the
+%% file (`selected_function/5`).
+-spec browse_native_source(atom(), boolean(), atom() | undefined) ->
+    beamtalk_repl_ops:op_result().
+browse_native_source(ClassName, ClassSide, Selector) ->
     case beamtalk_runtime_api:class_exists(ClassName) of
         false ->
             beamtalk_repl_ops_browse_support:not_found_error(<<"browse-native-source">>, ClassName);
         true ->
             ModName = beamtalk_runtime_api:module_name(ClassName),
             NativeMeta = native_meta_of(ModName),
-            case beamtalk_class_registry:meta_backing_module(NativeMeta) of
+            case native_module(NativeMeta) of
                 none ->
                     beamtalk_repl_ops_browse_support:arg_error(
                         <<"browse-native-source">>,
@@ -80,13 +84,13 @@ browse_native_source(ClassName, Selector) ->
                         ])
                     );
                 Backing when is_atom(Backing) ->
-                    native_source_value(ClassName, ModName, Backing, Selector)
+                    native_source_value(ClassName, ModName, Backing, {ClassSide, Selector})
             end
     end.
 
--spec native_source_value(atom(), atom(), atom(), atom() | undefined) ->
+-spec native_source_value(atom(), atom(), atom(), {boolean(), atom() | undefined}) ->
     beamtalk_repl_ops:op_result().
-native_source_value(ClassName, ModName, Backing, Selector) ->
+native_source_value(ClassName, ModName, Backing, {ClassSide, Selector}) ->
     {BackingFile, Content} = backing_source(Backing),
     %% `source_origin` keys editability off where the .erl lives: stdlib and
     %% dependency native are read-only; project-owned native is the seam where a
@@ -96,6 +100,14 @@ native_source_value(ClassName, ModName, Backing, Selector) ->
     %% though its build-time path is known, so it must not advertise `editable`.
     SourceOrigin = beamtalk_repl_ops_browse_origin:source_origin_of(ModName, BackingFile),
     Clauses = handle_call_clause_lines(Content),
+    %% Only an actor's method runs a `handle_call` clause. Another class's module
+    %% can be a server too, with a clause of the same name for a message of its own.
+    Clause =
+        case Selector =/= undefined andalso actor_delegate(ModName, ClassSide, Selector) of
+            true -> selected_clause(Clauses, Selector);
+            false -> null
+        end,
+    Function = selected_function(ClassName, ModName, ClassSide, Selector, Content),
     {value, #{
         <<"class">> => atom_to_binary(ClassName, utf8),
         <<"backing_module">> => atom_to_binary(Backing, utf8),
@@ -104,7 +116,8 @@ native_source_value(ClassName, ModName, Backing, Selector) ->
         <<"editable">> => SourceOrigin =:= <<"project">> andalso Content =/= null,
         <<"content">> => Content,
         <<"clauses">> => Clauses,
-        <<"selected_clause">> => selected_clause(Clauses, Selector)
+        <<"selected_clause">> => Clause,
+        <<"selected_function">> => Function
     }}.
 
 %% The read-only native pane keyed directly by a standalone native
@@ -137,7 +150,9 @@ browse_native_module_source(Module, Selector) ->
             SourceOrigin =:= <<"project">> andalso SourceFile =/= null andalso Content =/= null,
         <<"content">> => Content,
         <<"clauses">> => Clauses,
-        <<"selected_clause">> => selected_clause(Clauses, Selector)
+        <<"selected_clause">> => selected_clause(Clauses, Selector),
+        %% A module on its own has no methods to find the code of.
+        <<"selected_function">> => null
     }}.
 
 -doc """
@@ -329,7 +344,7 @@ backing_source(Backing) ->
             PathBin =
                 beamtalk_native_text:from_native(Path),
             case file:read_file(Path) of
-                {ok, Bin} -> {PathBin, Bin};
+                {ok, Bytes} -> {PathBin, beamtalk_native_function:read_text(Bytes)};
                 {error, _} -> {PathBin, null}
             end
     end.
@@ -421,21 +436,100 @@ native_meta_of(ModName) when is_atom(ModName) ->
         not_available -> #{}
     end.
 
+%% As for every FFI call, but a delegate can be an operator too: `Duration + other`
+%% calls `'+'/2`.
+-spec delegate_function(atom()) -> {binary(), arity()}.
+delegate_function(Selector) ->
+    case beamtalk_xref:ffi_function(Selector) of
+        none -> {atom_to_binary(Selector), 1};
+        Function -> Function
+    end.
+
+%% The Erlang module that does the work of a `native:` class, or `none`: the backing
+%% gen_server of an actor, or the module that any other class's methods call.
+-spec native_module(map()) -> atom().
+native_module(Meta) ->
+    case beamtalk_class_registry:meta_backing_module(Meta) of
+        none -> maps:get(native_module, Meta, none);
+        Backing -> Backing
+    end.
+
 -spec meta_is_native(map()) -> boolean().
 meta_is_native(Meta) ->
     maps:get(native, Meta, false) =:= true.
 
-%% True when `Selector` (instance side) is a `self delegate` method on the native
-%% facade `ModName`. The compiler emits a `dispatch_<selector>` function ONLY for
-%% a `self delegate` method (native_facade.rs collects `is_self_delegate()` methods
-%% and generates one dispatch fun each), so the presence of that export is the
-%% compiler's own decision surfaced at runtime — not a body-text guess. Class-side
-%% selectors are never delegated this way, so they are always `false`.
--spec is_native_delegate(atom(), boolean(), atom()) -> boolean().
-is_native_delegate(ModName, false, Selector) when is_atom(ModName) ->
+%% True when `Selector` is a `self delegate` method of the native class `ClassName`,
+%% whose facade is `ModName`. Both signals are the compiler's own, not a guess from
+%% the body text:
+%%
+%% * An actor's instance method: the compiler emits a `dispatch_<selector>` function
+%%   ONLY for a `self delegate` method (native_facade.rs), so the export marks it.
+%% * Any other method, and the class side (ADR 0101): the body is a plain call of the
+%%   backing module, with no export of its own. The xref index has the method's
+%%   `delegate` send to `self`.
+-spec is_native_delegate(atom(), atom(), boolean(), atom()) -> boolean().
+is_native_delegate(ClassName, ModName, ClassSide, Selector) when is_atom(ModName) ->
+    actor_delegate(ModName, ClassSide, Selector) orelse
+        (native_module(native_meta_of(ModName)) =/= none andalso
+            sends_delegate(ClassName, ClassSide, Selector)).
+
+-spec actor_delegate(atom(), boolean(), atom()) -> boolean().
+actor_delegate(ModName, false, Selector) ->
     delegate_exported(beamtalk_module_activation:safe_module_exports(ModName), Selector);
-is_native_delegate(_ModName, _ClassSide, _Selector) ->
+actor_delegate(_ModName, true, _Selector) ->
     false.
+
+-spec sends_delegate(atom(), boolean(), atom()) -> boolean().
+sends_delegate(ClassName, ClassSide, Selector) ->
+    lists:any(
+        fun(Site) ->
+            maps:get(recv_kind, Site, other) =:= self_recv andalso
+                #{owner => ClassName, class_side => ClassSide, method => Selector} =:=
+                    maps:with([owner, class_side, method], Site)
+        end,
+        beamtalk_xref:senders_of(delegate)
+    ).
+
+%% The Erlang that runs for a `self delegate` method: `name`, `arity`, `line` and
+%% `end_line` in the backing module's text. `null` when no method is asked for, it
+%% is not a delegate, the text is not there, or the code is not found in it.
+%%
+%% An actor's method is a message to its backing gen_server. Any other delegate calls
+%% the function the selector names (`delegate_function/1`), with the receiver as the
+%% first argument on the instance side (ADR 0101).
+-spec selected_function(atom(), atom(), boolean(), atom() | undefined, binary() | null) ->
+    map() | null.
+selected_function(_ClassName, _ModName, _ClassSide, undefined, _Content) ->
+    null;
+selected_function(_ClassName, _ModName, _ClassSide, _Selector, null) ->
+    null;
+selected_function(ClassName, ModName, ClassSide, Selector, Content) ->
+    Place =
+        case
+            {
+                actor_delegate(ModName, ClassSide, Selector),
+                is_native_delegate(ClassName, ModName, ClassSide, Selector)
+            }
+        of
+            {true, _} ->
+                beamtalk_native_function:clause(Content, atom_to_binary(Selector));
+            {false, true} ->
+                {Name, Arguments} = delegate_function(Selector),
+                Arity =
+                    case ClassSide of
+                        true -> Arguments;
+                        false -> Arguments + 1
+                    end,
+                beamtalk_native_function:function(Content, Name, Arity);
+            {false, false} ->
+                none
+        end,
+    case Place of
+        none ->
+            null;
+        #{name := N, arity := A, line := From, end_line := To} ->
+            #{<<"name">> => N, <<"arity">> => A, <<"line">> => From, <<"end_line">> => To}
+    end.
 
 %% Pure: does `Exports` contain a `dispatch_<Selector>` function (any arity)? The
 %% dispatch fun name embeds the selector verbatim, keyword colon included

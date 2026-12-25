@@ -31,8 +31,9 @@ use beamtalk_core::compilation::project_diagnostics::ProjectDiagnosticContext;
 use beamtalk_core::source_analysis::{lex_with_eof, parse};
 #[cfg(test)]
 use beamtalk_package::lint_pipeline::analyse_file;
-use beamtalk_package::lint_pipeline::{self, DependencyMetadata, LintGate};
+use beamtalk_package::lint_pipeline::{self, DependencyMetadata, LintGate, PackageTargets};
 use beamtalk_process::{errln, outln};
+use beamtalk_project::package::try_canonicalize;
 use camino::{Utf8Path, Utf8PathBuf};
 use miette::Result;
 use tracing::warn;
@@ -56,94 +57,30 @@ pub fn run_lint(
     warnings_as_errors: bool,
 ) -> Result<()> {
     let source_path = Utf8PathBuf::from(path);
-    let (source_files, erl_files) = lint_pipeline::collect_lint_files(&source_path, path)?;
-
-    // Pass 1: parse the full package source set — not only the targets —
-    // so cross-file type/DNU diagnostics in Pass 2 match what `build` emits.
-    // Without this, `@expect` annotations that suppress real cross-file
-    // diagnostics during build would be reported as stale by lint, and a
-    // test file referencing a `src/` class would report it unresolved.
-    let mut unreadable: Option<miette::Report> = None;
-    let sources =
-        lint_pipeline::parse_package_sources(&source_path, &source_files, |file, _, e| {
-            unreadable.get_or_insert_with(|| miette::miette!("Failed to read '{file}': {e}"));
-        });
-    if let Some(e) = unreadable {
-        return Err(e);
-    }
-
-    // BT-6344: an invalid `[format] line-length` stops the run, as it does
-    // `build` and `fmt`; the shared pipeline would otherwise fall back to the
-    // default width and check lines against a limit the project did not set.
-    if let Some(root) = sources.package_root.as_deref() {
-        beamtalk_core::compilation::format_settings::read_line_length_for_root(root.as_std_path())
-            .map_err(|e| miette::miette!("{e}"))?;
-    }
-
-    // Merge dependency class/protocol/alias metadata so lint sees the same
-    // cross-package picture as build. The resolved deps are also needed
-    // below for their `stubs_dir`s (ADR 0075 layer 2).
-    let (dependency_stubs, dependencies) = match sources.package_root.as_deref() {
-        Some(project_root) => merge_dependency_infos(env, project_root),
-        None => (Vec::new(), DependencyMetadata::default()),
-    };
-
-    // The FFI type registry, built by the function MCP `lint` uses too
-    // (BT-4643); its stub-tier diagnostics stream in `format` as they
-    // always have, outside the lint gate.
-    let resolved_registry = beamtalk_package::ffi_type_registry::lint_type_registry(
-        sources.package_root.as_deref(),
-        &source_files,
-        &dependency_stubs,
-    );
-    super::build::render_stub_reports(&resolved_registry.reports, Some(format));
-    // Without some types, `lint` reports calls that are fine and misses ones
-    // that are not, so there is no verdict to give.
-    resolved_registry
-        .require_complete()
-        .map_err(|message| miette::miette!("{message}\nNothing was checked."))?;
-    let native_type_registry = resolved_registry.registry.map(std::sync::Arc::new);
-
-    // Pass 2: analyse each file with cross-file class context.
-    let mut gate = LintGate::default();
-    let mut all_diags: Vec<beamtalk_core::source_analysis::Diagnostic> = Vec::new();
-    let exempt_dirs = load_lint_exemptions(&source_path);
-    let provision_diags = lint_pipeline::analyse_package(
-        sources,
-        dependencies,
-        native_type_registry.as_ref(),
-        |file| {
-            // Exempt files stay in the Pass 1 context above; only their own
-            // diagnostics are dropped.
-            if is_lint_exempt(&exempt_dirs, file.path) {
-                return;
-            }
-            for diag in &file.diagnostics {
-                print_diagnostic(format, file.path.as_str(), file.source, diag);
-                gate.count(diag);
-            }
-            all_diags.extend(file.diagnostics);
-        },
-    );
-
-    // Each flattened-provision diagnostic once, in its protocol's file.
-    for routed in provision_diags {
-        if is_lint_exempt(&exempt_dirs, Utf8Path::new(&routed.path)) {
-            continue;
-        }
-        print_diagnostic(format, &routed.path, &routed.source, &routed.diagnostic);
-        gate.count(&routed.diagnostic);
-        all_diags.push(routed.diagnostic);
-    }
-
-    // Lint native .erl files.
-    gate.count_erlang(lint_erl_files(&erl_files, format)?);
-
-    // Build and print diagnostic summary.
+    let (source_files, mut erl_files) = lint_pipeline::collect_lint_files(&source_path, path)?;
     // `all_diags` only contains `.bt` diagnostics, so `files_checked` must
     // count only `.bt` files to keep the ratio consistent.
     let bt_files_checked = source_files.len();
     let total_files_checked = bt_files_checked + erl_files.len();
+
+    let mut gate = LintGate::default();
+    let mut all_diags: Vec<beamtalk_core::source_analysis::Diagnostic> = Vec::new();
+    let exempt_dirs = load_lint_exemptions(&source_path);
+    for package in lint_pipeline::split_by_package(&source_path, source_files) {
+        all_diags.extend(lint_package(
+            env,
+            &package,
+            format,
+            &exempt_dirs,
+            &mut gate,
+        )?);
+    }
+
+    // Lint native .erl files.
+    erl_files.retain(|file| !is_lint_exempt(&exempt_dirs, file));
+    gate.count_erlang(lint_erl_files(&erl_files, format)?);
+
+    // Build and print diagnostic summary.
     let summary = beamtalk_core::source_analysis::DiagnosticSummary::from_diagnostics(
         &all_diags,
         bt_files_checked,
@@ -194,6 +131,102 @@ pub fn run_lint(
     Ok(())
 }
 
+/// Check the `.bt` files of one package: print their diagnostics, count them in
+/// `gate` and return them.
+fn lint_package(
+    env: &Env,
+    package: &PackageTargets,
+    format: OutputFormat,
+    exempt_dirs: &[Utf8PathBuf],
+    gate: &mut LintGate,
+) -> Result<Vec<beamtalk_core::source_analysis::Diagnostic>> {
+    // Pass 1: parse the full package source set — not only the targets —
+    // so cross-file type/DNU diagnostics in Pass 2 match what `build` emits.
+    // Without this, `@expect` annotations that suppress real cross-file
+    // diagnostics during build would be reported as stale by lint, and a
+    // test file referencing a `src/` class would report it unresolved.
+    let mut unreadable: Option<miette::Report> = None;
+    let sources = lint_pipeline::parse_package_sources(
+        &package.lint_path,
+        &package.source_files,
+        |file, _, e| {
+            unreadable.get_or_insert_with(|| miette::miette!("Failed to read '{file}': {e}"));
+        },
+    );
+    if let Some(e) = unreadable {
+        return Err(e);
+    }
+
+    // BT-6344: an invalid `[format] line-length` stops the run, as it does
+    // `build` and `fmt`; the shared pipeline would otherwise fall back to the
+    // default width and check lines against a limit the project did not set.
+    if let Some(root) = sources.package_root.as_deref() {
+        beamtalk_core::compilation::format_settings::read_line_length_for_root(root.as_std_path())
+            .map_err(|e| miette::miette!("{e}"))?;
+    }
+
+    // Merge dependency class/protocol/alias metadata so lint sees the same
+    // cross-package picture as build. The resolved deps are also needed
+    // below for their `stubs_dir`s (ADR 0075 layer 2).
+    let (dependency_stubs, dependencies) = match sources.package_root.as_deref() {
+        Some(project_root) if package.nested => dependency_infos_on_disk(project_root),
+        Some(project_root) => merge_dependency_infos(env, project_root),
+        None => (Vec::new(), DependencyMetadata::default()),
+    };
+
+    // The FFI type registry, built by the function MCP `lint` uses too
+    // (BT-4643); its stub-tier diagnostics stream in `format` as they
+    // always have, outside the lint gate.
+    let resolved_registry = beamtalk_package::ffi_type_registry::lint_type_registry(
+        sources.package_root.as_deref(),
+        &package.source_files,
+        &dependency_stubs,
+    );
+    super::build::render_stub_reports(&resolved_registry.reports, Some(format));
+    // Without some types, `lint` reports calls that are fine and misses ones
+    // that are not, so there is no verdict to give.
+    resolved_registry.require_complete().map_err(|message| {
+        let place = if package.nested {
+            format!(" in '{}'", package.lint_path)
+        } else {
+            String::new()
+        };
+        miette::miette!("{message}\nNothing was checked{place}.")
+    })?;
+    let native_type_registry = resolved_registry.registry.map(std::sync::Arc::new);
+
+    // Pass 2: analyse each file with cross-file class context.
+    let mut all_diags: Vec<beamtalk_core::source_analysis::Diagnostic> = Vec::new();
+    let provision_diags = lint_pipeline::analyse_package(
+        sources,
+        dependencies,
+        native_type_registry.as_ref(),
+        |file| {
+            // Exempt files stay in the Pass 1 context above; only their own
+            // diagnostics are dropped.
+            if is_lint_exempt(exempt_dirs, file.path) {
+                return;
+            }
+            for diag in &file.diagnostics {
+                print_diagnostic(format, file.path.as_str(), file.source, diag);
+                gate.count(diag);
+            }
+            all_diags.extend(file.diagnostics);
+        },
+    );
+
+    // Each flattened-provision diagnostic once, in its protocol's file.
+    for routed in provision_diags {
+        if is_lint_exempt(exempt_dirs, Utf8Path::new(&routed.path)) {
+            continue;
+        }
+        print_diagnostic(format, &routed.path, &routed.source, &routed.diagnostic);
+        gate.count(&routed.diagnostic);
+        all_diags.push(routed.diagnostic);
+    }
+    Ok(all_diags)
+}
+
 /// Name of the optional exemption file read from the linted directory.
 const LINT_EXEMPT_FILE: &str = ".beamtalk-lint-exempt";
 
@@ -213,9 +246,12 @@ fn load_lint_exemptions(dir: &Utf8Path) -> Vec<Utf8PathBuf> {
         .collect()
 }
 
-/// Whether `file` lies under one of the exempt directories.
+/// Whether `file` lies under one of the exempt directories. The pipeline spells
+/// a package's files by their canonical path, whatever the linted path is.
 fn is_lint_exempt(exempt_dirs: &[Utf8PathBuf], file: &Utf8Path) -> bool {
-    exempt_dirs.iter().any(|d| file.starts_with(d))
+    exempt_dirs.iter().any(|d| {
+        try_canonicalize(file.as_std_path()).starts_with(try_canonicalize(d.as_std_path()))
+    })
 }
 
 /// Print one `.bt` diagnostic: miette-rendered for text, one JSON line for
@@ -320,13 +356,23 @@ pub(crate) fn merge_dependency_infos(
                 "Failed to resolve dependencies for lint; \
                  using the dependency checkouts already on disk"
             );
-            let mut scan =
-                beamtalk_package::dependency_classes::resolve_dependency_class_infos_with_sources(
-                    project_root,
-                );
-            (std::mem::take(&mut scan.stub_dirs), scan.into())
+            dependency_infos_on_disk(project_root)
         }
     }
+}
+
+/// [`merge_dependency_infos`] from the dependency checkouts already on disk.
+pub(crate) fn dependency_infos_on_disk(
+    project_root: &Utf8Path,
+) -> (
+    Vec<beamtalk_package::ffi_type_registry::DependencyStubsDir>,
+    DependencyMetadata,
+) {
+    let mut scan =
+        beamtalk_package::dependency_classes::resolve_dependency_class_infos_with_sources(
+            project_root,
+        );
+    (std::mem::take(&mut scan.stub_dirs), scan.into())
 }
 
 /// Convert a `DiagnosticSummary` into a `serde_json::Value` for the `--format json`
@@ -2095,5 +2141,37 @@ mod tests {
             msg.contains("type/DNU"),
             "failure must name the parity gate, got: {msg}"
         );
+    }
+    /// BT-7096: a directory with its own `beamtalk.toml` is a package of its
+    /// own, checked with its own settings, and not with those around it.
+    /// That it sees its own dependencies is in the parity corpus
+    /// (`lint_verdict_nested`), for the CLI and MCP.
+    #[test]
+    fn lint_checks_a_nested_package_with_its_own_manifest() {
+        let env = &beamtalk_cli::env::Env::from_process();
+        let source = "Value subclass: RecheckProbe\n\n  probe => 42 foo\n";
+        let (_temp, path) = write_probe_package("", "Object subclass: RecheckProbe\n");
+        let nested = Utf8Path::new(&path).join("bench").join("node");
+        std::fs::create_dir_all(nested.join("src")).unwrap();
+        std::fs::write(nested.join("src").join("recheck_probe.bt"), source).unwrap();
+        let manifest = "[package]\nname = \"node\"\nversion = \"0.1.0\"\n";
+        std::fs::write(nested.join("beamtalk.toml"), manifest).unwrap();
+        assert!(run_lint(env, &path, OutputFormat::Text, true).is_err());
+        std::fs::create_dir(nested.join("native")).unwrap();
+        let erl = nested.join("native").join("n.erl");
+        std::fs::write(&erl, "-module(n).\n").unwrap();
+        run_lint(env, &path, OutputFormat::Text, false).expect_err("no `-moduledoc`");
+
+        std::fs::write(Utf8Path::new(&path).join(LINT_EXEMPT_FILE), "bench/\n").unwrap();
+        run_lint(env, &path, OutputFormat::Text, true).expect("the nested package is exempt");
+        std::fs::remove_file(Utf8Path::new(&path).join(LINT_EXEMPT_FILE)).unwrap();
+        std::fs::remove_file(erl).unwrap();
+
+        std::fs::write(
+            nested.join("beamtalk.toml"),
+            format!("{manifest}\n[diagnostics]\ndnu = \"off\"\n"),
+        )
+        .unwrap();
+        run_lint(env, &path, OutputFormat::Text, true).expect("its own table turns `dnu` off");
     }
 }
