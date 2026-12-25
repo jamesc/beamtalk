@@ -34,11 +34,12 @@ use beamtalk_cerl_doc::docvec;
 use beamtalk_cerl_doc::form::{self, Layout};
 use beamtalk_cerl_doc::leaf;
 use beamtalk_core::ast::{
-    Block, Expression, ExpressionStatement, Literal, MatchArm, MessageSelector, Pattern,
-    WellKnownSelector, guard_expression_vars, guard_operator_bif,
+    Block, Expression, ExpressionStatement, Identifier, Literal, MatchArm, MessageSelector,
+    Pattern, WellKnownSelector, guard_expression_vars, guard_operator_bif,
 };
 use beamtalk_core::ast_walker::walk_pattern;
 use beamtalk_core::source_analysis::Span;
+use ecow::EcoString;
 use std::collections::{HashMap, HashSet};
 
 /// ADR 0122 Decision 4: the storage families a `match:` arm can carry
@@ -272,13 +273,22 @@ impl CoreErlangGenerator {
                     // All arms use native Core Erlang patterns (literals, variables, tuples, maps).
                     let mut parts: Vec<Document<'static>> = Vec::new();
                     parts.push(docvec!["case ", leaf::var(match_var.clone()), " of "]);
+                    let mut earlier_strings = HashSet::new();
                     for (i, arm) in arms.iter().enumerate() {
                         if i > 0 {
                             parts.push(Document::Str(" "));
                         }
                         let mut nested = Vec::new();
-                        let pattern_doc =
-                            this.generate_pattern_guarded(&arm.pattern, &mut nested)?;
+                        let mut pattern = arm.pattern.clone();
+                        let mut arm_strings = Vec::new();
+                        this.guard_repeated_strings(
+                            &mut pattern,
+                            &earlier_strings,
+                            &mut arm_strings,
+                            &mut nested,
+                        );
+                        earlier_strings.extend(arm_strings);
+                        let pattern_doc = this.generate_pattern_guarded(&pattern, &mut nested)?;
                         parts.push(Document::Str("<"));
                         parts.push(pattern_doc);
                         parts.push(Document::Str(">"));
@@ -898,6 +908,79 @@ impl CoreErlangGenerator {
             rest_doc,
             " end"
         ])
+    }
+
+    /// Swaps every string literal of `pattern` that an earlier arm of the same
+    /// `case` already names (`earlier`) for a fresh variable, and pushes the
+    /// comparison with the literal onto `guards`. The other strings stay in the
+    /// pattern and are added to `first`.
+    ///
+    /// erlc loses the order of such arms (BT-7135): `reorder_bin_ints` in OTP's
+    /// `beam_core_to_ssa` sorts neighbouring clauses that match bytes once their
+    /// guards have folded to `true`, taking them for disjoint. Two clauses for the
+    /// same string tie, so the later arm could win over an earlier one whose guard
+    /// is always true. A clause with a guard left in it is never reordered.
+    ///
+    /// Two strings overlap only if they are equal, and an arm with a `<<...>>`
+    /// pattern never shares a `case` with another arm ([`Self::generate_match_chain`]),
+    /// so no other arms can tie.
+    fn guard_repeated_strings(
+        &mut self,
+        pattern: &mut Pattern,
+        earlier: &HashSet<EcoString>,
+        first: &mut Vec<EcoString>,
+        guards: &mut Vec<Document<'static>>,
+    ) {
+        match pattern {
+            Pattern::Literal(literal @ Literal::String(_), span) => {
+                let Literal::String(text) = &*literal else {
+                    return;
+                };
+                if !earlier.contains(text) || fault!(RepeatedStringInPattern) {
+                    first.push(text.clone());
+                    return;
+                }
+                let var = self.fresh_temp_var("SameText");
+                let literal_doc = self.guard_literal_doc(literal);
+                guards.push(form::call(
+                    "erlang",
+                    "=:=",
+                    [leaf::var(var.clone()), literal_doc],
+                ));
+                *pattern = Pattern::Variable(Identifier::new(var.as_str(), *span));
+            }
+            Pattern::Tuple { elements, .. } => {
+                for element in elements {
+                    self.guard_repeated_strings(element, earlier, first, guards);
+                }
+            }
+            Pattern::List { elements, tail, .. } => {
+                for element in elements {
+                    self.guard_repeated_strings(element, earlier, first, guards);
+                }
+                if let Some(tail) = tail {
+                    self.guard_repeated_strings(tail, earlier, first, guards);
+                }
+            }
+            Pattern::Map { pairs, .. } => {
+                for pair in pairs {
+                    self.guard_repeated_strings(&mut pair.value, earlier, first, guards);
+                }
+            }
+            Pattern::Constructor { keywords, .. } => {
+                for (_, binding) in keywords {
+                    self.guard_repeated_strings(binding, earlier, first, guards);
+                }
+            }
+            // An arm with a type, array or binary pattern is a `case` of its own.
+            Pattern::Array { .. }
+            | Pattern::Binary { .. }
+            | Pattern::Type { .. }
+            | Pattern::Wildcard(_)
+            | Pattern::Literal(..)
+            | Pattern::Nil(_)
+            | Pattern::Variable(_) => {}
+        }
     }
 
     /// The `when` guard of a native arm over `match_var`: the arm's own
