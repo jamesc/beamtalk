@@ -133,6 +133,13 @@ jobs:
   # needed because a skipped `otp-window` would otherwise skip this job; the
   # condition then names exactly what lets it run, and a failed gate, a failed
   # window or a skipped-without-green gate all leave it skipped.
+  #
+  # EVERY job after this one needs a condition of its own with `!cancelled()` too. Without one
+  # GitHub adds `success()`, which looks at all ancestors and not only at `needs`: with the
+  # window already green, `otp-window` is skipped, `prepare` runs, and a job with a bare
+  # `needs: prepare` is skipped. The first v0.10.0 run built nothing that way and was green. The
+  # same goes for the jobs of the workflows called below. `test_skipped_ancestors.py` checks
+  # it in every workflow, and `release-complete` turns a run red that left a job out.
   prepare:
     needs: [window-gate, otp-window]
     if: ${{ !cancelled() && needs.window-gate.result == 'success' && (needs.window-gate.outputs.green == 'true' || needs.otp-window.result == 'success') }}
@@ -228,6 +235,7 @@ jobs:
   # installed with the installer that ships with it (beamtalk-uat J1).
   installer:
     needs: prepare
+    if: ${{ !cancelled() && needs.prepare.result == 'success' }}
     permissions:
       contents: write # gh release upload
     # Pinned, not floating: ADR 0154 § 3.
@@ -256,6 +264,7 @@ jobs:
   unix:
     name: unix (${{ matrix.target }})
     needs: prepare
+    if: ${{ !cancelled() && needs.prepare.result == 'success' }}
     permissions:
       contents: write # gh release upload
     # Pinned, not floating: uat tests each target on the image that built it (ADR 0154 § 3).
@@ -353,6 +362,7 @@ jobs:
   # ─── Full distribution (Windows x86_64) ────────────────────────────────
   windows-x86_64:
     needs: prepare
+    if: ${{ !cancelled() && needs.prepare.result == 'success' }}
     permissions:
       contents: write # gh release upload
     # Pin to 2022: erlef/setup-beam@v1 doesn't support win25 (windows-2025) yet
@@ -439,6 +449,7 @@ jobs:
   # ─── VS Code extension: build-and-attach (release-vscode.yml) ───────────
   vscode-extension:
     needs: prepare
+    if: ${{ !cancelled() && needs.prepare.result == 'success' }}
     permissions:
       contents: write # attach the .vsix
     uses: ./.github/workflows/release-vscode.yml
@@ -453,6 +464,7 @@ jobs:
   # toolchain is never added to it.
   liveview-ide:
     needs: prepare
+    if: ${{ !cancelled() && needs.prepare.result == 'success' }}
     permissions:
       contents: write # attach the archives
     uses: ./.github/workflows/liveview-release.yml
@@ -465,6 +477,7 @@ jobs:
   # Its `image` output (pinned by digest) is the payload's `ide_image`.
   ide-image:
     needs: prepare
+    if: ${{ !cancelled() && needs.prepare.result == 'success' }}
     permissions:
       contents: read
       packages: write # push rc-<sha>
@@ -481,6 +494,7 @@ jobs:
   # installers instead of failing.
   desktop-app:
     needs: prepare
+    if: ${{ !cancelled() && needs.prepare.result == 'success' }}
     permissions:
       contents: write # attach the installers
     uses: ./.github/workflows/desktop-release.yml
@@ -557,6 +571,29 @@ jobs:
           repository: jamesc/beamtalk-uat
           event-type: beamtalk-artifact
           client-payload: ${{ steps.uat.outputs.payload }}
+
+  # ─── Nothing was left out ───────────────────────────────────────────────
+  # A skipped job does not fail a run, so a run that built nothing ends green. This fails it
+  # unless every job of a release succeeded. `otp-window` is not in the list: it is
+  # skipped when the window is green already, and `prepare` does not run when it failed.
+  release-complete:
+    needs: [prepare, installer, unix, windows-x86_64, vscode-extension, liveview-ide, ide-image, desktop-app, notify-uat]
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions: {}
+    steps:
+      - name: Every job of the release succeeded
+        env:
+          NEEDS: ${{ toJSON(needs) }}
+        run: |
+          set -euo pipefail
+          missing="$(jq -r 'to_entries[] | select(.value.result != "success") | "\(.key): \(.value.result)"' <<< "$NEEDS")"
+          if [ -n "$missing" ]; then
+            echo "::error::the release is not complete: ${missing//$'\n'/, }"
+            exit 1
+          fi
+          echo "Every job of the release succeeded."
 
   # ═══ Dry-run cleanup ════════════════════════════════════════════════════
   # `discard` on a test tag: record what the pre-release held, then delete it,

@@ -117,7 +117,8 @@ jobs:
   # Skipped only for a publish of an already-attached .vsix (publish + tag,
   # no attach): that publish must not rebuild what uat tested.
   package-vscode:
-    if: ${{ inputs.tag == '' || inputs.attach_to_release || !inputs.publish }}
+    # `!cancelled()`: release.yml calls this after a job it may skip (test_skipped_ancestors.py).
+    if: ${{ !cancelled() && (inputs.tag == '' || inputs.attach_to_release || !inputs.publish) }}
     # Pinned, not floating (ADR 0154 § 3): uat tests this exact .vsix.
     runs-on: ubuntu-24.04
     timeout-minutes: 15
@@ -161,7 +162,7 @@ jobs:
   # ─── Build-and-attach: the .vsix onto the GitHub (pre-)release ────────
   attach-vscode:
     needs: package-vscode
-    if: ${{ inputs.attach_to_release }}
+    if: ${{ !cancelled() && inputs.attach_to_release && needs.package-vscode.result == 'success' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions:
@@ -192,7 +193,7 @@ jobs:
   # misspelt value fails this job, so the Marketplace publish does not run.
   # It reads the repository-level variable (this job has no Environment).
   marketplace-switch:
-    if: ${{ inputs.publish }}
+    if: ${{ !cancelled() && inputs.publish }}
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions:
