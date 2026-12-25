@@ -190,6 +190,12 @@ Only affect test, coverage, bless and benchmark runs. None changes shipped behav
 | `VS_BENCH_DEBUG` | Benchmarks (vs-elixir): debug output. |
 | `VS_BENCH_NO_TRACE` | Benchmarks (vs-elixir): run the counting pass without the GC trace (heap words not meaningful). ns/op always comes from an untraced pass. |
 | `VD_BENCH_BT_EBIN` | Benchmarks (dispatch-overhead): Beamtalk ebin directory. |
+| `LOX_CALMAX` | Benchmarks (`scripts/perf/lox-breakdown/`): the time in µs of the calibration loop above which a repetition counts as disturbed and is made again; default `2250.0`. |
+| `LOX_EBIN` | Benchmarks (`scripts/perf/lox-breakdown/`): the ebin directory of the measured package. `run.py` sets it. |
+| `LOX_N` | Benchmarks (`scripts/perf/lox-breakdown/`): the argument of the measured `fib`; default 25. |
+| `LOX_REPS` | Benchmarks (`scripts/perf/lox-breakdown/`): undisturbed repetitions of each program; default 5. |
+| `LOX_VAR` | Benchmarks (`scripts/perf/lox-breakdown/`): another directory whose modules are loaded over those of `LOX_EBIN`. |
+| `LOX_WHICH` | Benchmarks (`scripts/perf/lox-breakdown/`): the programs to measure, separated by spaces. |
 | `BENCHEE_SAVE` | Benchmarks (Elixir): Benchee save tag. |
 | `BENCHEE_LOAD` | Benchmarks (Elixir): Benchee load tag. |
 | `BENCHEE_OVERHEAD` | Benchmarks (Elixir): `1` prints the overhead report. |
