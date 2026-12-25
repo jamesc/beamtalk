@@ -108,8 +108,8 @@ def render(n, F=()):
     if k == "list": return "#(" + ", ".join(map(a, n[1])) + ")"
     if k == "cons": return "#(" + a(n[1]) + " | " + a(n[2]) + ")"
     if k == "dict": return "#{" + ", ".join(lit(x) + " => " + a(y) for x, y in n[1]) + "}"
-    if k == "interp": return '"' + "".join(x if isinstance(x, str) else "{" + (a(x) if x[0] == "asg" else r(x)) + "}" for x in n[1]) + '"'
-    if k == "destr": return pat(n[1]) + " := " + r(n[2])
+    if k == "interp": return '"' + "".join(x if isinstance(x, str) else "{ " + (a(x) if x[0] == "asg" else r(x)) + " }" for x in n[1]) + '"'
+    if k == "destr": return pat(n[1]) + " := " + (f"({r(n[2])})" if n[2][0] == "asg" else r(n[2]))
     if k == "match":
         return a(n[1]) + " match: [" + "; ".join(
             pat(p) + (" when: [" + r(g) + "]" if g else "") + " -> " + a(b) for p, g, b in n[2]) + "]"

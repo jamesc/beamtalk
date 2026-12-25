@@ -397,7 +397,7 @@ class Gen:
             m = R.randrange(1, 4)
             ns = [s.new("v") for _ in range(m)]
             ps = [("pv", "_" if R.random() < .2 else n, None) for n in ns]
-            vs = [s.ex("int", d - 1, c) for _ in ns]
+            vs = [s.assign_expr("int", max(d, 1), c) if R.random() < .25 else s.ex("int", d - 1, c) for _ in ns]
             rest = None
             if k == "pmap":
                 m = min(m, 3)
@@ -411,6 +411,13 @@ class Gen:
             for q in ps:
                 if q[1] != "_" and R.random() < .6: c.scope[q[1]] = "int"
             if rest and rest != "_" and k == "plist" and R.random() < .6: c.scope[rest] = "list"
+            if R.random() < .3:  # the value is an assignment itself: `{v, w} := (n := {1, 2})`
+                ls = [n for n in c.names("list") if n in c.wr]
+                if k == "plist" and ls and R.random() < .7: n = R.choice(ls)
+                else:
+                    n = s.new("w"); c.wr = c.wr | {n}
+                    c.scope[n] = "list" if k == "plist" else k
+                e = ("asg", n, e)
             return ("destr", p, e)
         top = not c.loop
         return s.pick(
@@ -426,11 +433,17 @@ class Gen:
 
     def keep(s, d, c):
         """A block held in a variable."""
-        k = c.kept()
-        if s.R.random() < .5:
-            n, b = s.new("f"), s.block([], "int", d, k); c.scope[n] = "f"
-        else:
-            e, n = s.new("e"), s.new("g"); b = s.block([e], "int", d, k, {e: "int"}); c.scope[n] = "g"
+        k, R = c.kept(), s.R
+        ps = [s.new("e")] if R.random() < .5 else []
+        new, own = {p: "int" for p in ps}, {}
+        if R.random() < .6:  # locals of its own, read at the end, so that a lost write shows
+            own = {s.new("w"): "int", s.new("w"): "list"}
+        b = s.block(ps, "int", d + R.randrange(2), k, {**new, **own}, R.choice([1, 2]) if own else None)
+        if own:
+            i, l = own
+            b[2][:0] = [("asg", i, L(R.randrange(3))), ("asg", l, L([1, 2]))]
+            if b[2][-1][0] != "ret": b[2].append(("bin", "+", V(i), ("bin", "*", L(10), ("un", "size", V(l)))))
+        n = s.new("g" if ps else "f"); c.scope[n] = n[0]
         return ("asg", n, b)
 
     def program(s):

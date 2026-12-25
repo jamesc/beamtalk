@@ -140,11 +140,26 @@ class Batch:
                     t = next((l for l in e.split("\n") if "verify found" in l), "panic")
                     for a, b, key in ms:
                         if a <= ln <= b: s.live.discard(key); s.rejected[key] = t; bad += 1
+            m = re.search(r"'\./src/([^']*\.bt)'(?s:.*)╰─▶ ([^\n]*)", err)
+            if not bad and m:  # an error that names only the file
+                key = s.isolate([k for _, _, k in s.lines.get(m[1], ())])
+                if key: s.rejected[key] = m[2]; s.live.discard(key); bad = 1
             if not bad:
                 open(s.dir + "/build.err", "w").write(out + "\n" + err)
                 print(f"{s.dir}: build fails without a place in a program, see build.err", file=sys.stderr)
                 return False
         return False
+
+    def isolate(s, keys):
+        """One of `keys` (programs of one class) that does not build without the others, by halving."""
+        live = s.live
+        while len(keys) > 1:
+            for half in (keys[:len(keys) // 2], keys[len(keys) // 2:]):
+                s.live = set(half); s.write()
+                if s.sh(["build", "--no-warnings"], s.dir + "/d")[0]: keys = half; break
+            else: keys = []
+        s.live = live
+        return keys[0] if keys else None
 
     def run_built(s, opt):
         d = s.dir + ("/o" if opt else "/d")
@@ -207,6 +222,7 @@ def norm(v):
 # Documented restrictions of the language: a program that hits one is counted, not reported.
 REJECT = re.compile(r"is assigned in a block|writes outer local|arm writes outer|bound multiple times|when:. guard|Non-exhaustive|returns non-locally|ends the input with its value|"
                     r"not threaded|cleanup|cannot return the write|is written in the guard|BT-4003")
+BROKEN = re.compile(r"Code generation|Compiler port|Compile error|Core Erlang|verify found|carrier|interpolation")
 
 
 def job(a):
@@ -252,8 +268,14 @@ def compare(out, bt, progs, prompt, typed, kinds):
             if len(groups) > 1: wrong = {" ".join(w): v for v, w in groups.items()}
             if wrong: diffs.append((i, j, ex[False], ex[True], wrong))
     for (k, i), m in b.rejected.items():
-        if not REJECT.search(m): diffs.append((i, 0, "", "", {k: ("rejected", None, m[:150])}))
-    return progs, res, b.rejected, diffs
+        # The prompt raised where the reference expects an error or has no answer, and no built way is left to name its kind.
+        raised = k in "PS" and not BROKEN.search(m) and any((e or "! ").startswith("! ") for e in (expected(progs[i], x) for x in INPUTS))
+        if not REJECT.search(m) and not raised: diffs.append((i, 0, "", "", {k: ("rejected", None, m[:150])}))
+    count = collections.Counter()
+    for (w, i, j) in res:
+        e = expected(progs[i], INPUTS[j], LOCALS) if w[0] == "F" else expected(progs[i], INPUTS[j])
+        count[w, "all"] += 1; count[w, "reference"] += e is not None
+    return progs, count, b.rejected, diffs
 
 
 def main():
@@ -268,10 +290,10 @@ def main():
     ids = list(range(o.seed, o.seed + o.count))
     jobs = [(f"{o.out}/{n}", o.bt, ids[n * o.batch:(n + 1) * o.batch], o.size, not o.no_prompt and o.kinds != "F", n % 2 == 1, o.kinds)
             for n in range((o.count + o.batch - 1) // o.batch)]
-    np = nr = nd = 0; rej = collections.Counter(); ex_rej = {}; seen = set()
+    np = nd = 0; tally = collections.Counter(); rej = collections.Counter(); ex_rej = {}; seen = set()
     with cf.ProcessPoolExecutor(o.jobs) as ex:
-        for progs, res, rejected, diffs in ex.map(job, jobs):
-            np += len(progs); nr += len(res)
+        for progs, count, rejected, diffs in ex.map(job, jobs):
+            np += len(progs); tally += count
             for (k, i), m in rejected.items():
                 t = re.sub(r"`[^`]*`|'[^']*'|\d+", "_", m)[:110]
                 rej[k, t] += 1; ex_rej.setdefault((k, t), i)
@@ -281,7 +303,8 @@ def main():
                 if nd <= o.show:
                     print(f"\nDIFF program {i} input {j}\n  {'. '.join(render(x) for x in progs[i])}\n  expected {e}" + (f" (fields: {f})" if f != e else ""))
                     for w, v in wrong.items(): print(f"  {w}: {v}")
-    print(f"\n{np} programs, {nr} results, {nd} programs differ")
+    print(f"\n{np} programs, {sum(c for (_, t), c in tally.items() if t == 'all')} results, {nd} programs differ")
+    for w in sorted({w for w, _ in tally}): print(f"  results {w:2} {tally[w, 'all']:7}, of which the reference answers {tally[w, 'reference']}")
     for (k, t), c in rej.most_common(40): print(f"  rejected {c:4} {k} e.g. {ex_rej[k, t]}: {t}")
 
 
