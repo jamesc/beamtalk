@@ -904,7 +904,8 @@ exception in `architecture-principles.md` rests on that. A model module exports 
   start, 9.7 ms after 8,000), and 20,000 cases outran the 900 s per-module limit (BT-6507).
   A model whose two properties need too long for one node gives each a module of its own with
   `soak/4`: `beamtalk_class_side_parallel_model_tests` holds only the parallel soak of
-  `beamtalk_class_side_model_tests`.
+  `beamtalk_class_side_model_tests`, and `beamtalk_class_guard_parallel_model_tests` that of
+  `beamtalk_class_guard_model_tests`.
 - **Property soak (ADR 0163 phase 4).** `just test-properties-soak` runs the BUnit properties of
   `stdlib/test` with `--property-seed random --property-cases 10000 --property-timeout-cap 300`.
   The seed is printed first; a failing property prints its name, case and replay token in the log

@@ -34,7 +34,7 @@ nothing runs.
 -export([reset/0, around_case/1, real_time_order/0, pull_request_enabled/0]).
 %% Commands
 -export([step/2, caller/2]).
-%% For `beamtalk_class_assumptions_tests`
+%% For `beamtalk_class_assumptions_tests` and `beamtalk_class_guard_parallel_model_tests`
 -export([teardown/1]).
 
 sequential_test_() ->
@@ -42,9 +42,10 @@ sequential_test_() ->
         beamtalk_test_model:check(sequential, ?MODULE, #{cases => 65})
     end}.
 
-%% Only when BT_MODEL_CASES is set (the nightly run and `just test-models-soak`).
+%% Only when BT_MODEL_CASES is set (the nightly run and `just test-models-soak`). The parallel
+%% property is in `beamtalk_class_guard_parallel_model_tests`.
 soak_test_() ->
-    beamtalk_test_model:soak(?MODULE, fun ?MODEL:setup/0, fun teardown/1).
+    beamtalk_test_model:soak([sequential], ?MODULE, fun ?MODEL:setup/0, fun teardown/1).
 
 teardown(Setup) ->
     ok = forget_facts(),
@@ -188,14 +189,19 @@ initial_state() -> ?MODEL:initial_state().
 
 %% Few callers rely on something that isn't so, and few commands are changes that always swap the
 %% guard (a class that moves or goes): after either, a case tests nothing more.
+%%
+%% The draw comes first, so that only the generator that is used is built: that took most of the
+%% time of a case.
 command(State) ->
-    beamtalk_test_model:frequency([
-        {10, steps(?MODEL:loading(State))},
-        {2, steps(?MODEL:change(install_fun, [?MODEL:known(State), ?MODEL:any_selector(), 1]))},
-        {2, steps(?MODEL:command(State))},
-        {9, holding_caller(State)},
-        {1, any_caller(State)}
-    ]).
+    beamtalk_test_model:bind(beamtalk_test_model:integer(1, 24), fun
+        (N) when N =< 10 -> steps(?MODEL:loading(State));
+        (N) when N =< 19 -> holding_caller(State);
+        (N) when N =< 21 ->
+            steps(?MODEL:change(install_fun, [?MODEL:known(State), ?MODEL:any_selector(), 1]));
+        (N) when N =< 23 -> steps(?MODEL:command(State));
+        (_) ->
+            any_caller(State)
+    end).
 
 steps(Command) ->
     beamtalk_test_model:bind(Command, fun({call, ?MODEL, Name, Args}) ->
@@ -220,8 +226,14 @@ holding_caller(State) ->
      || Class := #{built := false, methods := #{alpha := {method, _}}} <- State
     ],
     case Sends ++ Sends ++ Chains ++ Getters of
-        [] -> any_caller(State);
-        Facts -> caller_of(beamtalk_test_model:elements(Facts))
+        [] ->
+            any_caller(State);
+        %% By index: PropEr makes a type of each element.
+        Facts ->
+            beamtalk_test_model:bind(
+                beamtalk_test_model:integer(1, length(Facts)),
+                fun(Index) -> {call, ?MODULE, caller, lists:nth(Index, Facts)} end
+            )
     end.
 
 definer([], _Selector, _State) ->
@@ -245,9 +257,6 @@ any_caller(State) ->
         ]),
         fun({Kind, Args}) -> {call, ?MODULE, caller, [Kind, Args]} end
     ).
-
-caller_of(Fact) ->
-    beamtalk_test_model:bind(Fact, fun(Args) -> {call, ?MODULE, caller, Args} end).
 
 precondition(State, {call, ?MODULE, step, [Command, Args]}) ->
     ?MODEL:precondition(State, {call, ?MODEL, Command, Args});
