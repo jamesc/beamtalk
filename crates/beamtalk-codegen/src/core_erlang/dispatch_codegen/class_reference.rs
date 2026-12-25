@@ -167,9 +167,8 @@ impl CoreErlangGenerator {
                 return Ok(Some(doc));
             }
             // ADR 0070 Phase 2: Class method calls always go through the class
-            // registry using the short class name. The package qualifier doesn't
-            // affect dispatch — it's used for module name resolution in spawns and
-            // standalone references, not for class method calls.
+            // registry using the short class name. The package qualifier is
+            // checked ahead of the send (`package_check_doc`).
             let doc = self.generate_class_method_call(
                 &name.name,
                 selector,

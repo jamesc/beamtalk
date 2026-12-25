@@ -18,6 +18,8 @@ output, the `no_workspace` refusal of `recent`/`clear`, and the runtime's
 
 %% logger handler callback (the capture handler below)
 -export([log/2]).
+%% run in the peer node of `stdout_test_/0`
+-export([print_many/1, print_past_failures/0]).
 
 -define(CAPTURE, beamtalk_transcript_facade_capture).
 
@@ -233,8 +235,7 @@ dead_stream_falls_back() ->
 
 handler_installed() ->
     {ok, Config} = logger:get_handler_config(beamtalk_transcript_log),
-    ?assertEqual(logger_std_h, maps:get(module, Config)),
-    ?assertEqual(#{type => standard_io}, maps:with([type], maps:get(config, Config))),
+    ?assertEqual(beamtalk_transcript_handler, maps:get(module, Config)),
     ?assertEqual(stop, maps:get(filter_default, Config)),
     ?assertMatch(
         {logger_formatter, #{template := [msg, "\n"]}}, maps:get(formatter, Config)
@@ -259,3 +260,125 @@ flush_returns_ok() ->
     %% The harness flushes every std handler, including the transcript one,
     %% before it halts the node.
     ?assertEqual(ok, beamtalk_script_harness:flush_loggers()).
+
+%%% ============================================================================
+%%% What reaches stdout (BT-7140)
+%%%
+%%% In a node of its own, where a process of the test takes the place of `user`:
+%%% it decides when a write is answered and how, on every platform.
+%%% ============================================================================
+
+-define(LINES, 3000).
+
+stdout_test_() ->
+    {setup, fun start_peer/0, fun peer:stop/1, fun(Peer) ->
+        [
+            {"every line arrives in order, each written before the next is printed", fun() ->
+                Expected = [line(N) || N <- lists:seq(1, ?LINES)],
+                ?assertEqual({Expected, 0}, peer:call(Peer, ?MODULE, print_many, [?LINES]))
+            end},
+            {"a write that fails loses only its own line", fun() ->
+                ?assertEqual(
+                    [<<"refused\n">>, <<"unanswered\n">>, <<"after\n">>],
+                    peer:call(Peer, ?MODULE, print_past_failures, [])
+                )
+            end},
+            {"ordinary log messages keep their overload protection", fun() ->
+                {ok, #{module := Module, config := Config}} =
+                    peer:call(Peer, logger, get_handler_config, [default]),
+                ?assertEqual(logger_std_h, Module),
+                ?assertMatch(#{burst_limit_enable := true, drop_mode_qlen := 200}, Config)
+            end}
+        ]
+    end}.
+
+start_peer() ->
+    {ok, Peer, _Node} = peer:start_link(#{
+        name => peer:random_name("bt7140"),
+        connection => standard_io,
+        args => lists:append([["-pa", P] || P <- code:get_path()]),
+        wait_boot => 60000
+    }),
+    ok = peer:call(Peer, beamtalk_logging_config, install_transcript_handler, []),
+    Peer.
+
+line(N) ->
+    <<"line ", (integer_to_binary(N))/binary, "\n">>.
+
+%% Prints `Count` lines from another process. Answers what `user` was asked to
+%% write, and the most requests that waited behind the one it was answering.
+print_many(Count) ->
+    as_user(fun() ->
+        {_, Ref} = spawn_monitor(fun() ->
+            [beamtalk_transcript_facade:showCr(string:trim(line(N))) || N <- lists:seq(1, Count)]
+        end),
+        answer_until_down(Ref, [], 0)
+    end).
+
+answer_until_down(Ref, Written, MaxWaiting) ->
+    receive
+        {io_request, From, ReplyAs, Request} ->
+            {message_queue_len, Waiting} = process_info(self(), message_queue_len),
+            From ! {io_reply, ReplyAs, ok},
+            answer_until_down(Ref, [text(Request) | Written], max(Waiting, MaxWaiting));
+        {'DOWN', Ref, process, _, normal} ->
+            {lists:reverse(Written), MaxWaiting}
+    end.
+
+%% One line for each way a write can fail, then one that can be written.
+print_past_failures() ->
+    %% There is no `user`.
+    as_user(fun() ->
+        unregister(user),
+        nil = beamtalk_transcript_facade:showCr(<<"nowhere">>)
+    end),
+    [
+        %% It refuses the text.
+        show_to_user({error, {no_translation, unicode, latin1}}, <<"refused">>),
+        %% It ends before it answers.
+        show_to_user(none, <<"unanswered">>),
+        show_to_user(ok, <<"after">>)
+    ].
+
+%% Prints `Text` while `user` is a process that handles one write with `Reply`.
+%% Answers what that process was asked to write.
+show_to_user(Reply, Text) ->
+    as_user(fun() ->
+        {_, Ref} = spawn_monitor(fun() -> nil = beamtalk_transcript_facade:showCr(Text) end),
+        receive
+            {io_request, _From, _ReplyAs, Request} when Reply =:= none ->
+                text(Request);
+            {io_request, From, ReplyAs, Request} ->
+                From ! {io_reply, ReplyAs, Reply},
+                receive
+                    {'DOWN', Ref, process, _, normal} -> text(Request)
+                end;
+            {'DOWN', Ref, process, _, _} ->
+                nothing_written
+        end
+    end).
+
+text({put_chars, unicode, Chars}) ->
+    unicode:characters_to_binary(Chars).
+
+%% Runs `Fun` in a process that is registered as `user` meanwhile.
+as_user(Fun) ->
+    Self = self(),
+    User = whereis(user),
+    unregister(user),
+    {Pid, Ref} = spawn_monitor(fun() ->
+        register(user, self()),
+        Self ! {self(), Fun()}
+    end),
+    Result =
+        receive
+            {Pid, Answer} ->
+                erlang:demonitor(Ref, [flush]),
+                {ok, Answer};
+            {'DOWN', Ref, process, _, Reason} ->
+                {error, Reason}
+        end,
+    beamtalk_test_wait:until(fun() -> whereis(user) =:= undefined end),
+    register(user, User),
+    {ok, Value} = Result,
+    Value.

@@ -207,7 +207,7 @@ fn visit_abstract_instantiation(
     hierarchy: &ClassHierarchy,
     diagnostics: &mut Vec<Diagnostic>,
 ) {
-    for_each_class_send(expr, |name, selector, _, span| {
+    for_each_class_send(expr, hierarchy, |name, selector, _, span| {
         if is_instantiation_selector(&selector.name()) && hierarchy.is_abstract(name) {
             diagnostics.push(abstract_class_error(name, span));
         }
@@ -217,10 +217,20 @@ fn visit_abstract_instantiation(
 // ── Class-aware diagnostics ───────────────────────────────────────────────────
 
 /// Extracts a class name from a receiver expression (`Identifier` or `ClassReference`).
-fn receiver_class_name(receiver: &Expression) -> Option<&str> {
+///
+/// `None` for `json@Object` when `Object` is another package's: what `hierarchy`
+/// knows of the bare name is not about that class (BT-7121).
+fn receiver_class_name<'a>(
+    receiver: &'a Expression,
+    hierarchy: &ClassHierarchy,
+) -> Option<&'a str> {
     match receiver {
         Expression::Identifier(Identifier { name, .. }) => Some(name.as_str()),
-        Expression::ClassReference { name, .. } => Some(name.name.as_str()),
+        Expression::ClassReference { name, package, .. } => {
+            let package = package.as_ref().map(|p| p.name.as_str());
+            (!hierarchy.qualified_ref_names_other_class(&name.name, package))
+                .then_some(name.name.as_str())
+        }
         _ => None,
     }
 }
@@ -232,6 +242,7 @@ fn receiver_class_name(receiver: &Expression) -> Option<&str> {
 /// about that send is reported.
 fn for_each_class_send<'a>(
     expr: &'a Expression,
+    hierarchy: &ClassHierarchy,
     mut f: impl FnMut(&'a str, &'a MessageSelector, &'a [Expression], Span),
 ) {
     if let Expression::MessageSend {
@@ -241,12 +252,12 @@ fn for_each_class_send<'a>(
         span,
         ..
     } = expr
-        && let Some(class_name) = receiver_class_name(receiver)
+        && let Some(class_name) = receiver_class_name(receiver, hierarchy)
     {
         f(class_name, selector, arguments, *span);
     }
     for send in later_cascade_sends(expr) {
-        if let Some(class_name) = receiver_class_name(send.receiver) {
+        if let Some(class_name) = receiver_class_name(send.receiver, hierarchy) {
             f(class_name, send.selector, send.arguments, send.span);
         }
     }
@@ -408,7 +419,7 @@ fn visit_actor_new(
     hierarchy: &ClassHierarchy,
     diagnostics: &mut Vec<Diagnostic>,
 ) {
-    for_each_class_send(expr, |class_name, selector, _, span| {
+    for_each_class_send(expr, hierarchy, |class_name, selector, _, span| {
         let sel = selector.name();
         if (sel == "new" || sel == "new:")
             && !WellKnownClass::Actor.is(class_name)
@@ -582,7 +593,7 @@ fn visit_uninstantiable_new(
     hierarchy: &ClassHierarchy,
     diagnostics: &mut Vec<Diagnostic>,
 ) {
-    for_each_class_send(expr, |class_name, selector, _, span| {
+    for_each_class_send(expr, hierarchy, |class_name, selector, _, span| {
         let sel = selector.name();
         if let Some(kind) = uninstantiable_new(class_name, &sel, hierarchy) {
             diagnostics.push(uninstantiable_new_error(
@@ -606,7 +617,7 @@ fn visit_new_field_names(
     hierarchy: &ClassHierarchy,
     diagnostics: &mut Vec<Diagnostic>,
 ) {
-    for_each_class_send(expr, |class_name, selector, arguments, _| {
+    for_each_class_send(expr, hierarchy, |class_name, selector, arguments, _| {
         let sel = selector.name();
         if (sel == "new:" || sel == "spawn:")
             && let Some(Expression::MapLiteral { pairs, .. }) = arguments.first()
@@ -925,7 +936,7 @@ fn visit_cast_on_value_type(
         if !is_cast {
             return;
         }
-        if let Some(class_name) = receiver_class_name(receiver)
+        if let Some(class_name) = receiver_class_name(receiver, hierarchy)
             && hierarchy.has_class(class_name)
             && hierarchy.is_value_subclass(class_name)
         {

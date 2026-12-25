@@ -166,6 +166,7 @@ impl FixtureCompiler<'_> {
                     knowledge_scope: beamtalk_core::semantic_analysis::KnowledgeScope::default(),
                     // No manifest, so no package set to validate against.
                     known_packages: None,
+                    loaded_superclasses: None,
                     // No project on disk whose dependency/native modules could
                     // be collected (BT-4022), but the installed OTP applies.
                     known_erlang_modules:

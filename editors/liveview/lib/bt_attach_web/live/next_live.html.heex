@@ -516,8 +516,8 @@
             <span :if={actor.doing} class="mute">in <span class="mono">{actor.doing}</span></span>
             <span :if={@object.about.supervisor} class="mute">{@object.about.supervisor}</span>
           </p>
-          <p :if={@object.busy and @object.rows != []} class="mute small">
-            It is busy. This is what it held before.
+          <p :if={@object.busy && @object.rows != []} class="mute small">
+            {Objects.from_before(@object)}
           </p>
           <p :if={@object.printed} class="printed mono">{@object.printed}</p>
           <div :if={@object.rows != []} class="rows">
@@ -574,8 +574,21 @@
             :if={@object.actor and @object.receiver == nil and @role == :owner}
             class="send"
           >
-            <h2 class="part">Name it to send it messages</h2>
-            <form phx-submit="name_object" class="line" id="name-form">
+            <p :if={name = Objects.name_of(@actors, @object.term)} id="its-name">
+              Send it messages on the page of <.link
+                patch={Paths.object([name])}
+                class="link mono"
+              >{name}</.link>, its name.
+            </p>
+            <h2 :if={!Objects.name_of(@actors, @object.term)} class="part">
+              Name it to send it messages
+            </h2>
+            <form
+              :if={!Objects.name_of(@actors, @object.term)}
+              phx-submit="name_object"
+              class="line"
+              id="name-form"
+            >
               <input
                 type="text"
                 name="name"

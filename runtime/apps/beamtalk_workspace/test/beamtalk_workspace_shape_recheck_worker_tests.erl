@@ -33,6 +33,8 @@ the moduledoc's "Crash isolation" section) swallows any exception and returns
 
 -include_lib("eunit/include/eunit.hrl").
 
+-define(WORKER, beamtalk_workspace_shape_recheck_worker).
+
 %%====================================================================
 %% Minimal fixture: just the worker process, no compiler stack
 %%====================================================================
@@ -65,7 +67,7 @@ handle_call_returns_error_for_unknown_request_test_() ->
 %% handle_info/2: unexpected messages are silently ignored
 %%====================================================================
 
-%% White-box: reads the worker's gen_server state to pin that the message left it `undefined`; the state is private and also serves as the barrier.
+%% White-box: reads the worker's gen_server state to pin that the message left it `[]`; the state is private and also serves as the barrier.
 handle_info_ignores_unexpected_messages_test_() ->
     {setup, fun worker_setup/0, fun worker_teardown/1, fun(_) ->
         [
@@ -75,7 +77,7 @@ handle_info_ignores_unexpected_messages_test_() ->
                 %% messages enqueued ahead of it (our info message) have been
                 %% processed — confirming the worker is still alive and the
                 %% message did not crash it.
-                ?assertEqual(undefined, sys:get_state(beamtalk_workspace_shape_recheck_worker))
+                ?assertEqual([], sys:get_state(beamtalk_workspace_shape_recheck_worker))
             end)
         ]
     end}.
@@ -85,14 +87,14 @@ handle_info_ignores_unexpected_messages_test_() ->
 %%====================================================================
 
 terminate_returns_ok_test() ->
-    ?assertEqual(ok, beamtalk_workspace_shape_recheck_worker:terminate(normal, undefined)).
+    ?assertEqual(ok, beamtalk_workspace_shape_recheck_worker:terminate(normal, [])).
 
 %%====================================================================
 %% code_change/3: returns {ok, State} (OTP hot-reload callback)
 %%====================================================================
 
 code_change_returns_ok_test() ->
-    State = undefined,
+    State = [<<"Waiting">>],
     ?assertEqual(
         {ok, State},
         beamtalk_workspace_shape_recheck_worker:code_change(<<"1.0">>, State, [])
@@ -102,7 +104,6 @@ code_change_returns_ok_test() ->
 %% handle_cast: leaf_change — worker survives even without the compiler stack
 %%====================================================================
 
-%% White-box: reads the worker's gen_server state to pin that the cast left it `undefined`; the state is private and also serves as the barrier.
 leaf_change_cast_worker_survives_test_() ->
     {setup, fun worker_setup/0, fun worker_teardown/1, fun(_) ->
         [
@@ -115,9 +116,7 @@ leaf_change_cast_worker_survives_test_() ->
                 ok = beamtalk_workspace_shape_recheck_worker:enqueue_leaf_change([
                     <<"SomeParentClass">>
                 ]),
-                %% Synchronous round trip forces the cast to drain before the
-                %% assertion below.
-                ?assertEqual(undefined, sys:get_state(beamtalk_workspace_shape_recheck_worker))
+                ?assertEqual(ok, beamtalk_workspace_shape_recheck_worker:sync(5000))
             end)
         ]
     end}.
@@ -126,7 +125,7 @@ leaf_change_cast_worker_survives_test_() ->
 %% handle_cast: alias_change — worker survives even without the compiler stack
 %%====================================================================
 
-%% White-box: reads the worker's gen_server state to pin that the cast left it `undefined`; the state is private and also serves as the barrier.
+%% White-box: reads the worker's gen_server state to pin that the cast left it `[]`; the state is private and also serves as the barrier.
 alias_change_cast_worker_survives_test_() ->
     {setup, fun worker_setup/0, fun worker_teardown/1, fun(_) ->
         [
@@ -136,7 +135,7 @@ alias_change_cast_worker_survives_test_() ->
                 ok = beamtalk_workspace_shape_recheck_worker:enqueue_alias_change([
                     <<"SomeAliasName">>
                 ]),
-                ?assertEqual(undefined, sys:get_state(beamtalk_workspace_shape_recheck_worker))
+                ?assertEqual([], sys:get_state(beamtalk_workspace_shape_recheck_worker))
             end)
         ]
     end}.
@@ -145,7 +144,7 @@ alias_change_cast_worker_survives_test_() ->
 %% handle_cast: catch-all — unknown casts are silently dropped
 %%====================================================================
 
-%% White-box: reads the worker's gen_server state to pin that the cast left it `undefined`; the state is private and also serves as the barrier.
+%% White-box: reads the worker's gen_server state to pin that the cast left it `[]`; the state is private and also serves as the barrier.
 unknown_cast_is_silently_dropped_test_() ->
     {setup, fun worker_setup/0, fun worker_teardown/1, fun(_) ->
         [
@@ -153,7 +152,138 @@ unknown_cast_is_silently_dropped_test_() ->
                 gen_server:cast(
                     beamtalk_workspace_shape_recheck_worker, {totally_unknown, payload}
                 ),
-                ?assertEqual(undefined, sys:get_state(beamtalk_workspace_shape_recheck_worker))
+                ?assertEqual([], sys:get_state(beamtalk_workspace_shape_recheck_worker))
             end)
         ]
     end}.
+
+%%====================================================================
+%% One leaf-change sweep for all that wait, and what may not overtake it
+%%====================================================================
+
+many_waiting_leaf_changes_are_one_sweep_test_() ->
+    recorded(fun(Recorded) ->
+        while_suspended(fun() ->
+            [
+                begin
+                    Name = <<"Parent", (integer_to_binary(N))/binary>>,
+                    ok = ?WORKER:enqueue([#{name => <<"Child">>}]),
+                    ok = ?WORKER:enqueue_leaf_change([Name, <<"Shared">>])
+                end
+             || N <- lists:seq(1, 50)
+            ],
+            ok = ?WORKER:enqueue_alias_change([<<"SomeAlias">>])
+        end),
+        ok = ?WORKER:sync(5000),
+        Calls = Recorded(),
+        [Sweep] = [Names || {leaf, Names} <- Calls],
+        ?assertEqual(
+            lists:sort([
+                <<"Shared">>
+                | [<<"Parent", (integer_to_binary(N))/binary>> || N <- lists:seq(1, 50)]
+            ]),
+            lists:sort(Sweep)
+        ),
+        ?assertEqual(50, length([x || {shape, _} <- Calls])),
+        %% The cheap re-checks queued behind a leaf change don't wait for the sweep.
+        ?assertEqual([{alias, [<<"SomeAlias">>]}, {leaf, Sweep}], lists:nthtail(50, Calls))
+    end).
+
+an_idle_worker_sweeps_without_being_asked_test_() ->
+    recorded(fun(Recorded) ->
+        ok = ?WORKER:enqueue_leaf_change([<<"Parent">>]),
+        ok = beamtalk_test_wait:until(fun() -> Recorded() =:= [{leaf, [<<"Parent">>]}] end)
+    end).
+
+%% A message that is none of the re-checks must not cancel the waiting sweep.
+other_messages_do_not_cancel_the_sweep_test_() ->
+    recorded(fun(Recorded) ->
+        while_suspended(fun() ->
+            ok = ?WORKER:enqueue_leaf_change([<<"Parent">>]),
+            ?WORKER ! unexpected_info,
+            ok = gen_server:cast(?WORKER, unexpected_cast),
+            ReqId = gen_server:send_request(?WORKER, unexpected_call),
+            put(req_id, ReqId)
+        end),
+        ?assertEqual(
+            {reply, {error, unknown_request}}, gen_server:receive_response(erase(req_id), 5000)
+        ),
+        ok = beamtalk_test_wait:until(fun() -> Recorded() =:= [{leaf, [<<"Parent">>]}] end)
+    end).
+
+%% Both write the findings of the origin `Parent`, and the later one replaces
+%% the earlier one's, so their order must stay the queue's.
+a_shape_recheck_of_a_waiting_superclass_keeps_its_place_test_() ->
+    recorded(fun(Recorded) ->
+        while_suspended(fun() ->
+            ok = ?WORKER:enqueue([#{name => "Parent"}]),
+            ok = ?WORKER:enqueue_leaf_change([<<"Parent">>]),
+            ok = ?WORKER:enqueue([#{name => "Other"}]),
+            ok = ?WORKER:enqueue_leaf_change([<<"Second">>]),
+            ok = ?WORKER:enqueue([#{name => "Parent"}]),
+            ok = ?WORKER:enqueue_leaf_change([<<"Third">>])
+        end),
+        ok = ?WORKER:sync(5000),
+        ?assertEqual(
+            [
+                {shape, ["Parent"]},
+                {shape, ["Other"]},
+                {leaf, [<<"Parent">>, <<"Second">>]},
+                {shape, ["Parent"]},
+                {leaf, [<<"Third">>]}
+            ],
+            Recorded()
+        )
+    end).
+
+%% `sync/1` answers after the sweeps queued before it, not before later ones.
+sync_waits_for_the_sweep_test_() ->
+    recorded(fun(Recorded) ->
+        while_suspended(fun() ->
+            ok = ?WORKER:enqueue_leaf_change([<<"Before">>]),
+            put(req_id, gen_server:send_request(?WORKER, sync)),
+            ok = ?WORKER:enqueue_leaf_change([<<"After">>])
+        end),
+        ?assertEqual({reply, ok}, gen_server:receive_response(erase(req_id), 5000)),
+        ?assertMatch([{leaf, [<<"Before">>]} | _], Recorded()),
+        ok = ?WORKER:sync(5000),
+        ?assertEqual([{leaf, [<<"Before">>]}, {leaf, [<<"After">>]}], Recorded())
+    end).
+
+%% Run `Test` with the worker's three re-checks replaced by ones that only record
+%% that they were called. `Recorded()` answers the calls so far, in order.
+recorded(Test) ->
+    Module = beamtalk_repl_loader_recheck,
+    {setup,
+        fun() ->
+            ok = meck:new(Module, [passthrough]),
+            ok = meck:expect(Module, maybe_trigger_leaf_change_recheck, fun(_) -> ok end),
+            ok = meck:expect(Module, maybe_trigger_shape_recheck, fun(_) -> ok end),
+            ok = meck:expect(Module, maybe_trigger_alias_change_recheck, fun(_) -> ok end),
+            worker_setup()
+        end,
+        fun(Started) ->
+            worker_teardown(Started),
+            meck:unload(Module)
+        end,
+        fun(_) -> ?_test(Test(fun recorded_calls/0)) end}.
+
+recorded_calls() ->
+    lists:append([
+        case Call of
+            {_, maybe_trigger_leaf_change_recheck, [Names]} ->
+                [{leaf, Names}];
+            {_, maybe_trigger_shape_recheck, [Classes]} ->
+                [{shape, [N || #{name := N} <- Classes]}];
+            {_, maybe_trigger_alias_change_recheck, [Names]} ->
+                [{alias, Names}];
+            _ ->
+                []
+        end
+     || {_, Call, _} <- meck:history(beamtalk_repl_loader_recheck)
+    ]).
+
+while_suspended(Enqueue) ->
+    ok = sys:suspend(?WORKER),
+    Enqueue(),
+    ok = sys:resume(?WORKER).

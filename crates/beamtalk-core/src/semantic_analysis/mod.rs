@@ -397,6 +397,8 @@ pub struct AnalysisContext<'a> {
     /// sessions, single-expression compiles) emit no unresolved-module
     /// warnings.
     pub known_erlang_modules: crate::ffi_type_specs::KnownErlangModules,
+    /// See [`crate::CompilerOptions::loaded_superclasses`].
+    pub loaded_superclasses: Option<&'a HashMap<String, String>>,
 }
 
 impl<'a> AnalysisContext<'a> {
@@ -412,7 +414,7 @@ impl<'a> AnalysisContext<'a> {
     /// Applies the subset of [`crate::CompilerOptions`] that semantic
     /// analysis cares about: `stdlib_mode`, `skip_module_expression_lint`,
     /// `current_package`, `knowledge_scope`,
-    /// `known_erlang_modules`, `known_packages`.
+    /// `known_erlang_modules`, `known_packages`, `loaded_superclasses`.
     #[must_use]
     pub fn with_options(mut self, options: &'a crate::CompilerOptions) -> Self {
         self.stdlib_mode = options.stdlib_mode;
@@ -422,6 +424,7 @@ impl<'a> AnalysisContext<'a> {
         self.known_erlang_modules
             .clone_from(&options.known_erlang_modules);
         self.known_packages.clone_from(&options.known_packages);
+        self.loaded_superclasses = options.loaded_superclasses.as_ref();
         self
     }
 
@@ -656,6 +659,7 @@ pub fn analyse_full(module: &Module, ctx: AnalysisContext<'_>) -> AnalysedModule
         knowledge_scope,
         is_stub_file,
         known_erlang_modules,
+        loaded_superclasses,
     } = ctx;
 
     let mut result = AnalysisResult::new();
@@ -769,6 +773,7 @@ pub fn analyse_full(module: &Module, ctx: AnalysisContext<'_>) -> AnalysedModule
                 known_packages: known_packages.as_ref(),
                 current_package,
                 provision_packages: &provision_packages,
+                loaded_superclasses,
             },
             report_unknown_names,
         );
@@ -1733,6 +1738,8 @@ struct ValidatorContext<'a> {
     known_packages: Option<&'a std::collections::HashSet<String>>,
     current_package: Option<&'a str>,
     provision_packages: &'a HashMap<EcoString, EcoString>,
+    /// See [`crate::CompilerOptions::loaded_superclasses`].
+    loaded_superclasses: Option<&'a HashMap<String, String>>,
 }
 
 /// Runs every `validators::check_*` pass over `module` in phase order
@@ -2137,6 +2144,17 @@ fn run_structural_validators(
             &mut result.diagnostics,
         );
     }
+    // BT-7127: warn when a class is compiled as an actor only because its
+    // superclass is unknown. What a workspace has loaded is known exactly, so
+    // such a compile needs no other knowledge.
+    if report_unknown_names || cx.loaded_superclasses.is_some() {
+        validators::check_superclass_known(
+            module,
+            &result.class_hierarchy,
+            cx.loaded_superclasses,
+            &mut result.diagnostics,
+        );
+    }
     // BT-6523 (and ADR 0108's alias typos): warn when a type annotation
     // names no class, protocol, alias or type parameter. Gated on
     // `report_unknown_names` for the same open-world reason as the
@@ -2184,7 +2202,18 @@ fn run_structural_validators(
 
     // Phase 7: Package qualifier validation (ADR 0070 Phase 2)
     if let Some(packages) = cx.known_packages {
-        validators::check_package_qualifiers(cx.written_module, packages, &mut result.diagnostics);
+        validators::check_package_qualifiers(
+            cx.written_module,
+            packages,
+            &result.class_hierarchy,
+            &mut result.diagnostics,
+        );
+    } else {
+        validators::check_superclass_packages(
+            cx.written_module,
+            &result.class_hierarchy,
+            &mut result.diagnostics,
+        );
     }
 }
 
