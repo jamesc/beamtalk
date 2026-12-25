@@ -142,7 +142,7 @@ node_down(Peer, Node) ->
 %%% Helpers
 %%% ----------------------------------------------------------------------
 
-vault() -> 'bt@secret_vault_actor':spawn().
+vault() -> (beamtalk_test_class:fixture('bt@secret_vault_actor')):spawn().
 
 %% Not linked to a process of this call: the actor outlives it.
 remote_vault(Node) -> rpc:call(Node, 'bt@secret_vault_actor', spawn, []).

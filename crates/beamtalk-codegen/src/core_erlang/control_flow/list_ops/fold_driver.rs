@@ -635,7 +635,7 @@ impl CoreErlangGenerator {
     ) -> Result<Document<'static>> {
         match sequenced {
             Some(value) => Ok(value),
-            None => self.lower_expression(receiver)?.into_value("fold receiver"),
+            None => self.lower_value(receiver, "fold receiver"),
         }
     }
 

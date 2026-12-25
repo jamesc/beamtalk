@@ -440,7 +440,14 @@ impl CoreErlangGenerator {
         prelude: &mut Vec<ThreadedStmt>,
     ) -> Result<ValueRef> {
         self.loop_mode.direct_params_do_open_chain = false;
-        let doc = self.lower_expression(expr).map(Lowered::into_doc)?;
+        // BT-7135: only the input itself is left for the REPL's assembler to
+        // unpack.
+        let doc = if self.is_repl_mode() && !self.is_repl_unpack_site(Self::repl_unpack_span(expr))
+        {
+            self.repl_value_expression(expr)?
+        } else {
+            self.lower_expression(expr).map(Lowered::into_doc)?
+        };
         if self.loop_mode.direct_params_do_open_chain {
             self.loop_mode.direct_params_do_open_chain = false;
             prelude.push(ThreadedStmt::Statement(doc, span));

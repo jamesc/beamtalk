@@ -85,6 +85,50 @@ impl CoreErlangGenerator {
         self.repl_context_mut().repl_loop_mutated = value;
     }
 
+    /// Records the names that `stmt`, a statement of the REPL input, assigned
+    /// ([`ReplContext::assigned_names`]): its target or its pattern's names, the
+    /// targets of assignments inside it, and the names a construct that is the
+    /// statement or its value writes.
+    pub fn note_repl_assigned_names(&mut self, stmt: &beamtalk_core::ast::Expression) {
+        use beamtalk_core::ast::Expression;
+        let mut names = self.contained_local_assignment_targets(stmt);
+        let value = match stmt {
+            Expression::Assignment { target, value, .. } => {
+                if let Expression::Identifier(id) = target.as_ref() {
+                    names.push(id.name.to_string());
+                }
+                value
+            }
+            Expression::DestructureAssignment { pattern, value, .. } => {
+                let (bound, _) =
+                    beamtalk_core::semantic_analysis::extract_pattern_bindings(pattern);
+                names.extend(bound.into_iter().map(|id| id.name.to_string()));
+                value
+            }
+            other => other,
+        };
+        names.extend(
+            self.threaded_locals_of(value)
+                .into_iter()
+                .flat_map(|locals| locals.names),
+        );
+        self.repl_context_mut().assigned_names.extend(names);
+    }
+
+    /// The name `expr`, a construct, writes that an earlier statement of the REPL
+    /// input assigned.
+    pub(in crate::core_erlang) fn repl_assigned_name_written_by(
+        &self,
+        expr: &beamtalk_core::ast::Expression,
+    ) -> Option<String> {
+        let assigned = &self.repl_context.as_ref()?.assigned_names;
+        if assigned.is_empty() {
+            return None;
+        }
+        let locals = self.threaded_locals_of(expr)?;
+        locals.names.into_iter().find(|n| assigned.contains(n))
+    }
+
     /// Marks `site` as the expression the REPL root unpacks a construct tuple
     /// from ([`ReplContext::repl_unpack_site`]), returning the previous mark.
     pub(in crate::core_erlang) fn set_repl_unpack_site(

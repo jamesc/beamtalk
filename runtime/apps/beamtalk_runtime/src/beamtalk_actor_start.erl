@@ -151,9 +151,12 @@ actor's `init/1` (take_init_ack/2) has then already sent, before
 - `{AckRef, initialized}` — no `initialize` step is pending; done.
 - `{AckRef, initializing}` — `initialize` is pending in `handle_continue/2`;
   wait for `{AckRef, initialized}` (sent by ack_initialized/2 after it
-  succeeded and passed the post-initialize uninitialized-state check) or
-  the `'DOWN'` for `MonRef` (`{error, Reason}`), at most 5 s
-  (`{error, timeout}`; the caller kills the actor).
+  succeeded and passed the post-initialize uninitialized-state check),
+  `{AckRef, {failed, Reason}}` (ack_init_failed/1) or the `'DOWN'` for
+  `MonRef` (`{error, Reason}`), at most 5 s (`{error, timeout}`; the caller
+  kills the actor). After `failed` it waits for the `'DOWN'` too, for what is
+  left of the same 5 s, so that the actor can run `terminate:`; one that is not
+  gone by then is the caller's to kill, and the answer is still `Reason`.
 - neither — the process never consumed the ack target (a hand-written
   gen_server, or an actor module compiled before BT-3992): fall back to the
   sys-based wait, which also strips the target from a map state.
@@ -182,12 +185,16 @@ await_initialize(Pid, MonRef, AckRef, Mode) ->
         {AckRef, initialized} ->
             settle_monitor(Mode, MonRef);
         {AckRef, initializing} ->
+            Timeout = initialize_timeout(),
+            Deadline = erlang:monotonic_time(millisecond) + Timeout,
             receive
                 {AckRef, initialized} ->
                     settle_monitor(Mode, MonRef);
+                {AckRef, {failed, Reason}} ->
+                    await_failed_actor(Pid, MonRef, Reason, Deadline);
                 {'DOWN', MonRef, process, Pid, Reason} ->
                     {error, Reason}
-            after initialize_timeout() ->
+            after Timeout ->
                 erlang:demonitor(MonRef, [flush]),
                 {error, timeout}
             end
@@ -204,6 +211,17 @@ await_initialize(Pid, MonRef, AckRef, Mode) ->
             end,
             Mode
         )
+    end.
+
+%% `initialize` failed with `Failure`; the actor is stopping. Its exit reason is
+%% the answer when it comes: `terminate:` can have changed it.
+-spec await_failed_actor(pid(), reference(), term(), integer()) -> {error, term()}.
+await_failed_actor(Pid, MonRef, Failure, Deadline) ->
+    receive
+        {'DOWN', MonRef, process, Pid, Reason} -> {error, Reason}
+    after max(0, Deadline - erlang:monotonic_time(millisecond)) ->
+        erlang:demonitor(MonRef, [flush]),
+        {error, Failure}
     end.
 
 %% The success side of an initialize wait: `release` drops the start monitor,

@@ -1,0 +1,9 @@
+// Copyright 2026 James Casey
+// SPDX-License-Identifier: Apache-2.0
+
+// An actor whose `initialize` fails with an error (beamtalk_codegen_simulation_tests).
+
+Actor subclass: RaisingInitializeActor
+  state: port = 0
+
+  initialize => self.port := self.port / 0

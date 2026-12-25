@@ -20,7 +20,7 @@
 
 use super::super::control_flow::ArmFrame;
 use super::super::threaded_ir::{ThreadedValue, VersionPrefix};
-use super::super::{CodeGenError, CoreErlangGenerator, Result};
+use super::super::{CodeGenContext, CodeGenError, CoreErlangGenerator, Result};
 use super::binary_patterns::{binary_needs_segmented, nested_split_span, pattern_has_binary};
 use super::optional_map_keys::pattern_has_optional_key;
 use super::type_tests::{NON_SYMBOL_ATOMS, pattern_has_nested_type};
@@ -34,10 +34,13 @@ use beamtalk_cerl_doc::docvec;
 use beamtalk_cerl_doc::form::{self, Layout};
 use beamtalk_cerl_doc::leaf;
 use beamtalk_core::ast::{
-    Block, Expression, ExpressionStatement, Literal, MatchArm, MessageSelector, Pattern,
-    WellKnownSelector, guard_operator_bif,
+    Block, Expression, ExpressionStatement, Identifier, Literal, MatchArm, MessageSelector,
+    Pattern, WellKnownSelector, guard_expression_vars, guard_operator_bif,
 };
+use beamtalk_core::ast_walker::walk_pattern;
 use beamtalk_core::source_analysis::Span;
+use ecow::EcoString;
+use std::collections::{HashMap, HashSet};
 
 /// ADR 0122 Decision 4: the storage families a `match:` arm can carry
 /// through [`CoreErlangGenerator::generate_match_arm_body`]'s merge —
@@ -260,7 +263,9 @@ impl CoreErlangGenerator {
             });
         let threading = producer.or(state_threading.as_ref());
 
-        let (guard_literals, inner_doc) = self.with_hoisted_guard_literals(|this| {
+        let (guard_reads, session_reads) = self.hoist_guard_session_reads(arms)?;
+        let outer_reads = std::mem::replace(&mut self.guard_session_reads, session_reads);
+        let lowered_arms = self.with_hoisted_guard_literals(|this| {
             Ok(
                 if has_array_arm || has_type_arm || has_segmented_binary_arm || has_binary_arm {
                     this.generate_match_chain(&match_var, arms, threading)?
@@ -268,13 +273,22 @@ impl CoreErlangGenerator {
                     // All arms use native Core Erlang patterns (literals, variables, tuples, maps).
                     let mut parts: Vec<Document<'static>> = Vec::new();
                     parts.push(docvec!["case ", leaf::var(match_var.clone()), " of "]);
+                    let mut earlier_strings = HashSet::new();
                     for (i, arm) in arms.iter().enumerate() {
                         if i > 0 {
                             parts.push(Document::Str(" "));
                         }
                         let mut nested = Vec::new();
-                        let pattern_doc =
-                            this.generate_pattern_guarded(&arm.pattern, &mut nested)?;
+                        let mut pattern = arm.pattern.clone();
+                        let mut arm_strings = Vec::new();
+                        this.guard_repeated_strings(
+                            &mut pattern,
+                            &earlier_strings,
+                            &mut arm_strings,
+                            &mut nested,
+                        );
+                        earlier_strings.extend(arm_strings);
+                        let pattern_doc = this.generate_pattern_guarded(&pattern, &mut nested)?;
                         parts.push(Document::Str("<"));
                         parts.push(pattern_doc);
                         parts.push(Document::Str(">"));
@@ -312,7 +326,9 @@ impl CoreErlangGenerator {
                     Document::Vec(parts)
                 },
             )
-        })?;
+        });
+        self.guard_session_reads = outer_reads;
+        let (guard_literals, inner_doc) = lowered_arms?;
 
         let doc = docvec![
             base_seed,
@@ -321,10 +337,17 @@ impl CoreErlangGenerator {
             " = ",
             value_doc.clone(),
             " in ",
+            guard_reads,
             guard_literals,
             inner_doc
         ];
         Ok(if threading.is_some() {
+            // BT-7135: marked like every other construct's `{Value, Bindings}`
+            // tuple, so the REPL's assembler unpacks a `match:` that is the
+            // whole input. Set last: lowering an arm restores its own mark.
+            if self.is_repl_mode() && !fault!(ReplMatchTupleUnmarked) {
+                self.set_repl_loop_mutated(true);
+            }
             ThreadedCarrier::new(doc).into()
         } else {
             doc.into()
@@ -887,6 +910,79 @@ impl CoreErlangGenerator {
         ])
     }
 
+    /// Swaps every string literal of `pattern` that an earlier arm of the same
+    /// `case` already names (`earlier`) for a fresh variable, and pushes the
+    /// comparison with the literal onto `guards`. The other strings stay in the
+    /// pattern and are added to `first`.
+    ///
+    /// erlc loses the order of such arms (BT-7135): `reorder_bin_ints` in OTP's
+    /// `beam_core_to_ssa` sorts neighbouring clauses that match bytes once their
+    /// guards have folded to `true`, taking them for disjoint. Two clauses for the
+    /// same string tie, so the later arm could win over an earlier one whose guard
+    /// is always true. A clause with a guard left in it is never reordered.
+    ///
+    /// Two strings overlap only if they are equal, and an arm with a `<<...>>`
+    /// pattern never shares a `case` with another arm ([`Self::generate_match_chain`]),
+    /// so no other arms can tie.
+    fn guard_repeated_strings(
+        &mut self,
+        pattern: &mut Pattern,
+        earlier: &HashSet<EcoString>,
+        first: &mut Vec<EcoString>,
+        guards: &mut Vec<Document<'static>>,
+    ) {
+        match pattern {
+            Pattern::Literal(literal @ Literal::String(_), span) => {
+                let Literal::String(text) = &*literal else {
+                    return;
+                };
+                if !earlier.contains(text) || fault!(RepeatedStringInPattern) {
+                    first.push(text.clone());
+                    return;
+                }
+                let var = self.fresh_temp_var("SameText");
+                let literal_doc = self.guard_literal_doc(literal);
+                guards.push(form::call(
+                    "erlang",
+                    "=:=",
+                    [leaf::var(var.clone()), literal_doc],
+                ));
+                *pattern = Pattern::Variable(Identifier::new(var.as_str(), *span));
+            }
+            Pattern::Tuple { elements, .. } => {
+                for element in elements {
+                    self.guard_repeated_strings(element, earlier, first, guards);
+                }
+            }
+            Pattern::List { elements, tail, .. } => {
+                for element in elements {
+                    self.guard_repeated_strings(element, earlier, first, guards);
+                }
+                if let Some(tail) = tail {
+                    self.guard_repeated_strings(tail, earlier, first, guards);
+                }
+            }
+            Pattern::Map { pairs, .. } => {
+                for pair in pairs {
+                    self.guard_repeated_strings(&mut pair.value, earlier, first, guards);
+                }
+            }
+            Pattern::Constructor { keywords, .. } => {
+                for (_, binding) in keywords {
+                    self.guard_repeated_strings(binding, earlier, first, guards);
+                }
+            }
+            // An arm with a type, array or binary pattern is a `case` of its own.
+            Pattern::Array { .. }
+            | Pattern::Binary { .. }
+            | Pattern::Type { .. }
+            | Pattern::Wildcard(_)
+            | Pattern::Literal(..)
+            | Pattern::Nil(_)
+            | Pattern::Variable(_) => {}
+        }
+    }
+
     /// The `when` guard of a native arm over `match_var`: the arm's own
     /// `when:` guard, `and`ed with the unreserved-tuple guard when its whole
     /// pattern is a tuple (BT-5853: a tuple pattern must not match an actor
@@ -1184,6 +1280,55 @@ impl CoreErlangGenerator {
         Ok((Document::Vec(hoisted.unwrap_or_default()), result?))
     }
 
+    /// BT-7135: the `let`s that read, ahead of a `match:`'s arms, each session
+    /// variable the arms' guards and binary segment sizes name, and the Core
+    /// variable each is held in.
+    ///
+    /// At the prompt a session variable has no Core variable: it is read from
+    /// the bindings map by a call, which a guard does not allow. The reads are
+    /// one per name and before every arm, so an arm that writes the variable
+    /// changes nothing for the guards. A name an arm's own pattern binds is
+    /// that arm's variable; if no other guard reads it from the session, it
+    /// is not read here. Both answers are empty outside the REPL.
+    fn hoist_guard_session_reads(
+        &mut self,
+        arms: &[MatchArm],
+    ) -> Result<(Document<'static>, HashMap<String, String>)> {
+        let mut lets = Vec::new();
+        let mut reads = HashMap::new();
+        if self.context != CodeGenContext::Repl {
+            return Ok((Document::Nil, reads));
+        }
+        for arm in arms {
+            let mut read_vars = Vec::new();
+            walk_pattern(&arm.pattern, &mut |size| {
+                read_vars.extend(guard_expression_vars(size).into_iter().cloned());
+            });
+            if let Some(guard) = &arm.guard {
+                read_vars.extend(guard_expression_vars(guard).into_iter().cloned());
+            }
+            let mut bound = HashSet::new();
+            Self::collect_pattern_variables(&arm.pattern, |name, _| {
+                bound.insert(name.to_string());
+            });
+            for id in read_vars {
+                let name = id.name.as_str();
+                if bound.contains(name)
+                    || reads.contains_key(name)
+                    || Self::pseudo_variable_doc(name).is_some()
+                    || self.lookup_var(name).is_some()
+                {
+                    continue;
+                }
+                let read = self.generate_identifier(&id)?;
+                let var = self.fresh_temp_var("GuardRead");
+                lets.push(form::let_prefix(leaf::var(var.clone()), read));
+                reads.insert(name.to_string(), var);
+            }
+        }
+        Ok((Document::Vec(lets), reads))
+    }
+
     /// A literal in a guard: a variable bound ahead of the `match:` for one
     /// that holds a large string, the literal itself for any other.
     fn guard_literal_doc(&mut self, lit: &Literal) -> Document<'static> {
@@ -1215,6 +1360,11 @@ impl CoreErlangGenerator {
             }
             Expression::Identifier(id) => match id.name.as_str() {
                 name if let Some(doc) = Self::pseudo_variable_doc(name) => Ok(doc),
+                name if self.lookup_var(name).is_none()
+                    && let Some(var) = self.guard_session_reads.get(name) =>
+                {
+                    Ok(leaf::var(var.clone()))
+                }
                 "self" => Ok(leaf::var(self.receiver_var())),
                 _ => {
                     if let Some(var_name) = self.lookup_var(&id.name) {

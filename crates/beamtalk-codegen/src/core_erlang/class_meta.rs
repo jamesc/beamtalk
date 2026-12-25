@@ -60,7 +60,9 @@ use beamtalk_core::semantic_analysis::class_hierarchy::{ClassInfo, DeclaredType}
 ///
 /// `7` is a class without a process (BT-6714). A module of ABI `6` asks
 /// `erlang:whereis/1` for one in its `on:do:` filters, `isKindOf:` tests and
-/// typed `class` sends, and would take every class for a missing one.
+/// typed `class` sends, and would take every class for a missing one. BT-7119
+/// changed what an actor's callbacks call and kept `7`: no release has `7`
+/// yet, and a development build is rebuilt when the compiler changes.
 pub(super) const MODULE_ABI: i64 = 7;
 
 /// ADR 0098 Phase 3: producing-toolchain identity baked into a module's

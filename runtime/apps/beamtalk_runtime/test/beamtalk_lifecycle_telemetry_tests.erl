@@ -262,7 +262,7 @@ retired_ids_stay_reserved() ->
 %%% Helpers
 
 spawn_box() ->
-    element(4, 'bt@box_actor':spawn()).
+    element(4, (beamtalk_test_class:fixture('bt@box_actor')):spawn()).
 
 attach_start_stop() ->
     Self = self(),

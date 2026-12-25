@@ -159,9 +159,7 @@ impl CoreErlangGenerator {
                 .iter()
                 .all(|b| !self.precompiled_subexprs_contains(b) && !self.subexpr_needs_prelude(b));
         if !countable {
-            let value = self
-                .lower_expression(receiver)?
-                .into_value("Interval receiver")?;
+            let value = self.lower_value(receiver, "Interval receiver")?;
             return self
                 .listed_interval_loop(value, body, &plan)
                 .map(ThreadedCarrier::new);
@@ -289,9 +287,7 @@ impl CoreErlangGenerator {
                 )?;
             }
         }
-        let value = self
-            .lower_expression(receiver)?
-            .into_value("Interval receiver")?;
+        let value = self.lower_value(receiver, "Interval receiver")?;
         self.finish_precompiled_scope(scope)?;
         Ok(value)
     }

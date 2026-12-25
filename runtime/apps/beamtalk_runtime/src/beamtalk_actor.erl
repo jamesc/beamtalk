@@ -264,7 +264,7 @@ decode/encode helpers and the pending-action helpers.
 
 %% BT-3992: initialize acknowledgement, called from generated init/1 and
 %% handle_continue/2.
--export([take_init_ack/2, ack_initialized/2]).
+-export([take_init_ack/2, ack_initialized/2, ack_init_failed/1]).
 
 %% Message send helpers (lifecycle-aware wrappers)
 -export([sync_send/3, sync_send/4, cast_send/3]).
@@ -476,11 +476,14 @@ the post-initialize uninitialized-state check passed, and no
 `self stopWith:` was requested — i.e. the result is a `{noreply, ...}`,
 possibly carrying the `{continue, _}` action for the continuations
 `initialize` requested. Those run after this callback returns, so the
-starter is released before them. A failing step sends nothing: the actor
-stops, and the starter sees its `'DOWN'`. The ack target is erased either
-way. Returns `Result` unchanged.
+starter is released before them. A step that stops the actor sends
+`{AckRef, {failed, Reason}}` (ack_init_failed/1). The ack target is erased
+either way. Returns `Result` unchanged.
 """.
 -spec ack_initialized(term(), Result) -> Result when Result :: term().
+ack_initialized(initialize, {stop, Reason, _State} = Result) ->
+    ok = ack_init_failed(Reason),
+    Result;
 ack_initialized(initialize, Result) ->
     case erase(?BT_INIT_ACK_KEY) of
         {From, AckRef} when
@@ -495,6 +498,22 @@ ack_initialized(initialize, Result) ->
     Result;
 ack_initialized(_Continue, Result) ->
     Result.
+
+-doc """
+Tell the starter that `initialize` failed and that this actor stops with `Reason`.
+
+Called as soon as that is known, before anything is logged. The starter's `'DOWN'`
+comes only after the actor has run `terminate:` and logged its crash, and either can
+take long: without this message the starter would then report that `initialize` did
+not return. The first call erases the ack target, so a later one does nothing.
+""".
+-spec ack_init_failed(term()) -> ok.
+ack_init_failed(Reason) ->
+    case erase(?BT_INIT_ACK_KEY) of
+        {From, AckRef} -> From ! {AckRef, {failed, Reason}};
+        undefined -> ok
+    end,
+    ok.
 
 -doc """
 Spawn an actor, with initialize synchronization.

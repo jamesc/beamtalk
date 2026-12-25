@@ -122,7 +122,8 @@ permissions:
 jobs:
   # ─── Build (and, with push_rc, push rc-<sha>) ──────────────────────────
   docker:
-    if: ${{ !inputs.publish }}
+    # `!cancelled()`: release.yml calls this after a job it may skip (test_skipped_ancestors.py).
+    if: ${{ !cancelled() && !inputs.publish }}
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     permissions:
@@ -209,7 +210,7 @@ jobs:
 
   # ─── Publish: retag a tested digest as <version> and latest ────────────
   publish:
-    if: ${{ inputs.publish }}
+    if: ${{ !cancelled() && inputs.publish }}
     # promote.yml passes `release-promotion` (BT-5315): the retag then needs
     # that Environment's approval and runs only from main. Empty means none.
     environment: ${{ inputs.environment }}
