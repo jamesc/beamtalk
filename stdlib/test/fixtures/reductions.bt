@@ -1,0 +1,22 @@
+// Copyright 2026 James Casey
+// SPDX-License-Identifier: Apache-2.0
+
+/// Test fixture (BT-7168): what a block costs, in reductions, the VM's measure of the work
+/// a process does. A test that limits a cost counts it like this and not in time, which
+/// also measures how busy the machine is.
+///
+/// ```text
+/// self assert: (Reductions of: [Json parse: bytes]) < 5000000
+/// ```
+sealed typed Object subclass: Reductions
+
+  /// The reductions the calling process spends on evaluating `block`. Work that `block`
+  /// leaves to another process is not counted.
+  class of: block :: Block -> Integer =>
+    before := self soFar
+    block value
+    self soFar - before
+
+  class internal soFar -> Integer =>
+    @expect class_method_process_resource "counts the work of the process that asks"
+    ((Erlang erlang) process_info: (Erlang erlang) self with: #reductions) at: 2

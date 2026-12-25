@@ -10,6 +10,10 @@ first release run of v0.10.0 built nothing that way.
 
 A job in the workflow another job calls is checked as if it needed the calling job: whether
 GitHub looks past the call is not documented, so nothing here depends on it.
+
+The other direction is assumed: a job skipped INSIDE a call that succeeded does not skip the
+caller's later jobs. `promote.yml` relies on it, and the v0.9.0 promotion shows it (run
+50135812785: the inner `build` jobs were skipped, `make-latest` ran).
 """
 
 import re
