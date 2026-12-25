@@ -150,6 +150,40 @@ spawn_with_multiple_overrides_test() ->
     ?assertBtError(unknown_field, 'bt@counter':spawn(InitArgs)).
 
 %%% ===========================================================================
+%%% A failed `initialize` is told to the starter before it is logged: logging can
+%%% take long, and the starter has a limit. The capture handler runs in the actor,
+%%% so both messages come from one process, in the order it did them.
+%%% ===========================================================================
+
+failed_initialize_is_told_before_it_is_logged_test_() ->
+    [
+        {atom_to_list(Class), fun() ->
+            ?assertMatch({failed, _}, first_after_start(Class, Module))
+        end}
+     || {Class, Module} <- [
+            {'RaisingInitializeActor', 'bt@raising_initialize_actor'},
+            {'UnsetFieldActor', 'bt@unset_field_actor'}
+        ]
+    ].
+
+first_after_start(Class, Module) ->
+    ok = beamtalk_test_class:ensure_fixture_loaded(Class, Module),
+    Ref = make_ref(),
+    beamtalk_test_log:with_capture(error, fun() ->
+        {ok, Pid} = gen_server:start(Module, #{'$bt_init_ack' => {self(), Ref}}, []),
+        receive
+            {Ref, initializing} -> ok
+        after 5000 -> error(not_started)
+        end,
+        receive
+            {Ref, Answer} -> Answer;
+            %% Of this actor: the one before it can still be logging its crash.
+            {beamtalk_test_log, #{msg := Msg, meta := #{pid := Pid}}} -> {logged_first, Msg}
+        after 5000 -> error(nothing_heard)
+        end
+    end).
+
+%%% ===========================================================================
 %%% `late` slot tests (BT-3548, ADR 0124 §2/B2)
 %%%
 %%% Tests use 'bt@late_slot_actor':spawn/0,1 from compiled

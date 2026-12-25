@@ -19,6 +19,8 @@ the `initialize` step passes its result through
   `initialize`).
 - `slow_initialize` — `initialize` itself sleeps `delay` ms.
 - `crash` — `initialize` fails (`{stop, {error, function_clause}, _}`).
+- `crash_slow_exit` — as `crash`, and `terminate/2` sleeps `delay` ms, so the
+  process is still there long after `initialize` failed.
 - `{raise, Class, Error}` (BT-6835) — `initialize` raises: it fails with the stop
   reason of a generated actor, `{Class, Error, Stacktrace}`.
 - `stop_continue` — `initialize` succeeds and requests a `{continue, die}`
@@ -59,6 +61,8 @@ handle_continue(initialize = Continue, #{mode := fail_after_first, starts := Sta
     end;
 handle_continue(initialize = Continue, #{mode := crash} = State) ->
     beamtalk_actor:ack_initialized(Continue, {stop, {error, function_clause}, State});
+handle_continue(initialize = Continue, #{mode := crash_slow_exit} = State) ->
+    beamtalk_actor:ack_initialized(Continue, {stop, {error, function_clause}, State});
 handle_continue(initialize = Continue, #{mode := {raise, Class, Error}} = State) ->
     Stack = [{?MODULE, initialize, 2, [{file, "test_init_ack_actor.erl"}, {line, 1}]}],
     beamtalk_actor:ack_initialized(Continue, {stop, {Class, Error, Stack}, State});
@@ -73,5 +77,8 @@ handle_call(get_state, _From, State) ->
 handle_cast(_Msg, State) ->
     {noreply, State}.
 
+terminate(_Reason, #{mode := crash_slow_exit, delay := Delay}) ->
+    %% sleep: simulates an exit that takes longer than the starter's limit
+    timer:sleep(Delay);
 terminate(_Reason, _State) ->
     ok.
