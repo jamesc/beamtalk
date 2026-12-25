@@ -1,0 +1,8 @@
+// Copyright 2026 James Casey
+// SPDX-License-Identifier: Apache-2.0
+
+/// Loaded before its superclass by superclass_not_loaded_warning.btscript.
+Bt7127FileTop subclass: Bt7127FileKid
+  field: f = 1
+
+  a => self.f

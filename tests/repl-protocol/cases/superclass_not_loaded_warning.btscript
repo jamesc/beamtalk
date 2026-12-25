@@ -1,0 +1,62 @@
+// Copyright 2026 James Casey
+// SPDX-License-Identifier: Apache-2.0
+
+// E2E tests for a class whose superclass is not loaded (BT-7127): it is
+// compiled as an actor, whatever the superclass turns out to be, and says so.
+//
+// REPL-protocol cases share one workspace session, so every name here is
+// prefixed `Bt7127`.
+
+// ===========================================================================
+// AT THE PROMPT
+// ===========================================================================
+
+Bt7127Top subclass: Bt7127Kid
+  field: f = 1
+  a => self.f
+// => WARNING: Superclass `Bt7127Top` is not loaded, so `Bt7127Kid` is compiled as an actor HINT: Load `Bt7127Top`, then load `Bt7127Kid` again.
+
+// The class below knows its superclass, but not what is above that.
+Bt7127Kid subclass: Bt7127Grandkid
+  b => 2
+// => WARNING: Superclass `Bt7127Top` is not loaded, so `Bt7127Grandkid` is compiled as an actor HINT: Load `Bt7127Top`, then load `Bt7127Kid`, then `Bt7127Grandkid` again.
+
+// A method save compiles the class again and says it too.
+Bt7127Kid >> b => 2
+// => WARNING: Superclass `Bt7127Top` is not loaded, so `Bt7127Kid` is compiled as an actor
+
+Value subclass: Bt7127Top
+  t => #t
+// => NO-WARNING: is not loaded
+
+// What the hint says is what helps.
+Bt7127Kid new a
+// => ERROR: Use spawn instead
+
+Bt7127Top subclass: Bt7127Kid
+  field: f = 1
+  a => self.f
+// => NO-WARNING: is not loaded
+
+Bt7127Kid new a
+// => 1
+
+// A new method compiles the whole class again: nothing to say now.
+Bt7127Kid >> c => 3
+// => NO-WARNING: is not loaded
+
+// ===========================================================================
+// FROM A FILE
+// ===========================================================================
+
+Workspace load: "tests/repl-protocol/fixtures/bt7127_file_kid.bt"
+// => WARNING: Superclass `Bt7127FileTop` is not loaded, so `Bt7127FileKid` is compiled as an actor
+
+Workspace load: "tests/repl-protocol/fixtures/bt7127_file_top.bt"
+// => NO-WARNING: is not loaded
+
+Workspace load: "tests/repl-protocol/fixtures/bt7127_file_kid.bt"
+// => NO-WARNING: is not loaded
+
+Bt7127FileKid new a
+// => 1

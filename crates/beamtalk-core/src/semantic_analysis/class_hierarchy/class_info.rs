@@ -435,9 +435,7 @@ pub struct ClassInfo {
     ///
     /// This is a per-class summary, not the flattened chain: use
     /// [`ClassHierarchy::all_initialize_assigns`](super::ClassHierarchy::all_initialize_assigns)
-    /// to compose it parent-first across the ADR 0078 inheritance chain the
-    /// same way [`Self::state_has_default`] is composed by
-    /// `inherited_typed_no_default_fields` (`beamtalk-codegen`).
+    /// to compose it parent-first across the ADR 0078 inheritance chain.
     pub initialize_assigns: BTreeSet<EcoString>,
     /// `true` when some instance method on this class (any method, not only
     /// `initialize`) sends `fieldAt:put:` or `perform:` anywhere in its

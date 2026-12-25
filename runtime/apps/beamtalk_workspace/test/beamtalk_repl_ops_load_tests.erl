@@ -2485,6 +2485,51 @@ save_section_inserts_new_divider_before_method_test() ->
         teardown_project_class(Proj)
     end.
 
+%% The divider goes directly above the method. When it stands behind another one on its line,
+%% it goes above that line and its doc comment (BT-7141).
+save_section_puts_the_divider_above_the_line_test_() ->
+    Header = <<"Object subclass: BtSectionSharedClass\n\n">>,
+    New = <<"  // === Mine ===\n">>,
+    [
+        fun() ->
+            {Proj, Path} = setup_project_class(
+                bt_section_shared_class, <<Header/binary, Above/binary, Below/binary>>
+            ),
+            try
+                Params = #{
+                    <<"class">> => <<"BtSectionSharedClass">>,
+                    <<"new_name">> => <<"Mine">>,
+                    <<"before_selector">> => Selector,
+                    <<"before_side">> => <<"instance">>
+                },
+                ?assertMatch(
+                    {value, #{<<"ok">> := true}},
+                    beamtalk_repl_ops_load:handle_term(
+                        <<"save-section">>, Params, undefined, self()
+                    )
+                ),
+                ?assertEqual(
+                    {ok, <<Header/binary, Above/binary, New/binary, Below/binary>>},
+                    file:read_file(Path)
+                )
+            after
+                teardown_project_class(Proj)
+            end
+        end
+     || {Selector, Above, Below} <- [
+            {<<"one">>, <<>>, <<"  /// One.\n  one => 1. two => 2\n  three => 3\n">>},
+            {<<"two">>, <<>>, <<"  /// One.\n  one => 1. two => 2\n  three => 3\n">>},
+            {<<"three">>, <<"  /// One.\n  one => 1. two => 2\n">>, <<"  three => 3\n">>},
+            {<<"one">>, <<>>,
+                <<"  /// One.\n  @expect unused\n  one => 1. two => 2\n  three => 3\n">>},
+            %% A directive can have its method on the same line: that one stays above.
+            {<<"two">>, <<"  // === Old ===\n  @expect unused one => 1\n">>,
+                <<"  two => 2\n  three => 3\n">>},
+            {<<"three">>, <<"  // === Old ===\n  @expect unused one => 1\n">>,
+                <<"  two => 2. three => 3\n">>}
+        ]
+    ].
+
 %% Inserting a new divider directly above a method that already starts a
 %% NAMED category would write two divider lines back-to-back with nothing
 %% between them — `find_divider_span` keeps only the nearer one, so the

@@ -1531,6 +1531,27 @@ bt6486_a_rename_moves_only_the_records_that_led_to_it_test() ->
     ?assertEqual(not_found, beamtalk_class_registry:current_name(Earlier)),
     lists:foreach(fun beamtalk_test_class:stop/1, [Old, New]).
 
+%% The old names that stand for a renamed class: all of them, until a class takes one of them or
+%% the renamed class is gone.
+renamed_names_are_those_no_class_has_test() ->
+    First = 'RenamedNamesFirst',
+    Second = 'RenamedNamesSecond',
+    Last = 'RenamedNamesLast',
+    Ours = fun() ->
+        Names = beamtalk_class_registry:renamed_names(),
+        lists:sort([P || {N, _} = P <- Names, lists:member(N, [First, Second])])
+    end,
+    First = bt4808_builder_class(First, 'Object'),
+    ?assertEqual([], Ours()),
+    {ok, Second} = beamtalk_object_class:rename(First, Second),
+    ?assertEqual([{First, Second}], Ours()),
+    {ok, Last} = beamtalk_object_class:rename(Second, Last),
+    ?assertEqual([{First, Last}, {Second, Last}], Ours()),
+    First = bt4808_builder_class(First, 'Object'),
+    ?assertEqual([{Second, Last}], Ours()),
+    lists:foreach(fun beamtalk_test_class:stop/1, [First, Last]),
+    ?assertEqual([], Ours()).
+
 %% BT-6492: an `update_class/2` of the class a rename is moving waits for the rename, which is
 %% held at `publish_class`, and answers as if it ran after: there is no class `Old` any more.
 bt6492_update_class_waits_for_rename_test() ->

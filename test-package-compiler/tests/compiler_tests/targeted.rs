@@ -747,37 +747,51 @@ fn workspace_binding_cascade(core: &Core) {
     }
 }
 
-/// BT-1417 / BT-1541: an actor with `initialize` defers it to
-/// `handle_continue`; `init/1` returns `{ok, State, {continue, initialize}}`.
+/// BT-7119: what the superclass chain decides (which `initialize` methods run) is read from the
+/// class table when the actor starts. So the generated callbacks are the same whether or not the
+/// class or a superclass has an `initialize`, and name no other class's one.
 #[track_caller]
-fn assert_initialize_deferred(core: &Core, module: &str) {
+fn assert_initialize_from_chain(core: &Core, class: &str) {
     let init = core.function("'init'/1");
-    assert_has(
+    assert_in_order(
         init,
-        "{'ok', AckState, {'continue', 'initialize'}}",
-        "init/1 defers `initialize` to handle_continue",
+        &[
+            &format!("call 'beamtalk_actor_chain':'enter'('{class}')"),
+            "{'ok', CleanState}",
+            &format!(
+                "call 'beamtalk_actor_chain':'init_result'('{class}', FinalState, _ChainFacts)"
+            ),
+        ],
+        "init/1 reads the chain first; a parent-helper init (`__skip_initialize__`) returns \
+         only the state, and the actor's own asks the runtime what to do next",
     );
-    assert_has(
+    assert_lacks(
         init,
-        "{'ok', CleanState}",
-        "a parent-helper init (`__skip_initialize__`) returns without deferring",
+        "{'continue', 'initialize'}",
+        "init/1 does not decide whether an `initialize` runs",
     );
     let cont = core.function("'handle_continue'/2");
     assert_in_order(
         cont,
         &[
             "<'initialize'> when 'true' ->",
-            &format!("call 'bt@{module}':'safe_dispatch'('initialize', [], State)"),
+            &format!("call 'beamtalk_actor_chain':'run_initialize'('{class}', State)"),
             "{'noreply', InitCleanState}",
-            "{'stop', {_InitType0, _InitReason0, _InitStack0}, _InitErrState0}",
+            "<InitStop> when 'true' -> InitStop",
         ],
-        "handle_continue runs `initialize`, keeps its state, and stops the actor on failure",
+        "handle_continue runs the chain's current `initialize` methods, keeps their state, and \
+         stops the actor on failure",
+    );
+    assert_lacks(
+        cont,
+        "'safe_dispatch'('initialize'",
+        "handle_continue names no `initialize` found at compile time",
     );
 }
 
 /// An actor that is a direct `Actor subclass:` with its own `initialize`.
 fn initializing_counter(core: &Core) {
-    assert_initialize_deferred(core, "initializing_counter");
+    assert_initialize_from_chain(core, "InitializingCounter");
     let init = core.function("'init'/1");
     assert_has(
         init,
@@ -797,7 +811,7 @@ fn initializing_counter(core: &Core) {
 }
 
 /// An actor under a non-Actor parent merges the parent's `init/1` state and
-/// has no `initialize` of its own, so `init/1` returns directly.
+/// has no `initialize` of its own; its callbacks still ask the chain, which may gain one.
 fn logging_counter(core: &Core) {
     let init = core.function("'init'/1");
     assert_in_order(
@@ -807,7 +821,6 @@ fn logging_counter(core: &Core) {
             "call 'bt@counter':'init'(_ParentArgs)",
             "let ChildFields = ~{",
             "call 'maps':'merge'(ParentState, ChildFields)",
-            "{'ok', AckState}",
             "<{'error', Reason}> when 'true' ->",
         ],
         "parent init: call it with __skip_initialize__, merge child fields over it, propagate its error",
@@ -817,11 +830,7 @@ fn logging_counter(core: &Core) {
         "'logCount' => 0",
         "the child's own field is in ChildFields",
     );
-    assert_lacks(
-        init,
-        "{'continue', 'initialize'}",
-        "no own `initialize`, so nothing is deferred to handle_continue",
-    );
+    assert_initialize_from_chain(core, "LoggingCounter");
 }
 
 /// BT-1417: parent-init merge combined with the class's own `initialize`.
@@ -832,12 +841,12 @@ fn logging_init_counter(core: &Core) {
         &[
             "call 'bt@counter':'init'(_ParentArgs)",
             "call 'maps':'merge'(ParentState, ChildFields)",
-            "{'ok', AckState, {'continue', 'initialize'}}",
+            "call 'beamtalk_actor_chain':'init_result'(",
             "{'error', Reason}",
         ],
-        "parent-init merge still defers the child's `initialize`",
+        "the child's fields are merged before the chain decides about `initialize`",
     );
-    assert_initialize_deferred(core, "logging_init_counter");
+    assert_initialize_from_chain(core, "LoggingInitCounter");
 }
 
 /// BT-3131: after `self.total := 1`, a read of `self.total` inside a later

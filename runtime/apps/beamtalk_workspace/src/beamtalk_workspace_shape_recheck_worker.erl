@@ -32,14 +32,15 @@ compiler port."
 
 This module is the fix for *that*: a single dedicated `gen_server` whose
 mailbox **is** the queue. `enqueue/1` is a `cast` — it never blocks the
-caller — and `handle_cast/2` runs one reload's recheck to completion before
-looking at the next queued message, so at most one shape re-check is ever
+caller — and the worker runs one re-check to completion before looking at the
+next queued message, so at most one shape re-check is ever
 mid-flight through the compiler port from this path at a time (the same
 order of magnitude as the synchronous method-signature path's own
 footprint), no matter how many class-body installs happen back to back.
-Reloads simply queue and drain in order; nothing here needs to know about
-backpressure or cancellation because there is no unbounded fan-out left to
-bound.
+Shape and alias re-checks drain in order; leaf changes are collected and may
+run after later re-checks (see "One sweep for all waiting leaf changes"
+below). Nothing here needs to know about backpressure or cancellation because
+there is no unbounded fan-out left to bound.
 
 **ADR 0107 Phase A** reuses this same queue for the leaf-change
 re-check (`beamtalk_repl_loader_recheck:maybe_trigger_leaf_change_recheck/1`,
@@ -51,6 +52,23 @@ it (a class gaining its first subclass) is rarer still than an ordinary
 shape-changing reload — sharing one mailbox/queue is strictly simpler than
 running two independent single-worker queues for two ADR 0105 mechanisms
 with the identical contention concern.
+
+## One sweep for all waiting leaf changes
+
+A leaf-change re-check recompiles the whole image, however many superclasses
+it is for. So `{leaf_change, _}` only adds its superclasses to the state, and
+the sweep runs for all of them once no other message waits (`noreply/1`'s
+timeout of 0). Loading a directory of classes queues one leaf change for each
+class that gets its first subclass; a sweep for each would keep every other
+re-check behind it waiting for minutes.
+
+The sweep reads the image when it runs, so a later one judges the newest
+classes. Two things must not overtake it:
+
+* a shape re-check of one of its superclasses: both write the findings of the
+  same `{owner, changed class}` origin, and the later one replaces the
+  earlier one's. `{recheck, _}` for such a class runs the sweep first.
+* `sync/1`, which promises that everything queued before it is done.
 
 ## Crash isolation
 
@@ -69,7 +87,7 @@ that path.
 
 ## Session-only, never persisted
 
-No state beyond OTP's own gen_server bookkeeping — mirrors every other
+The state is only the superclasses that wait for a sweep — mirrors every other
 ADR 0105 store (`beamtalk_workspace_signature_store`,
 `beamtalk_workspace_shape_store`, `beamtalk_workspace_findings_store`),
 supervised under `beamtalk_workspace_sup`, REPL-mode only (there is no live
@@ -162,28 +180,16 @@ sync(Timeout) ->
 
 init([]) ->
     beamtalk_logging_config:set_domain(runtime),
-    {ok, undefined}.
+    {ok, []}.
 
-handle_cast({leaf_change, Superclasses}, State) ->
-    try
-        beamtalk_repl_loader_recheck:maybe_trigger_leaf_change_recheck(Superclasses)
-    catch
-        %% Defensive only — see the moduledoc's "Crash isolation" section.
-        %% maybe_trigger_leaf_change_recheck/1 is already self-swallowing, so
-        %% this should be unreachable in practice.
-        Class:Reason:Stack ->
-            ?LOG_WARNING(
-                "Leaf-change re-check worker: unexpected crash swallowed (queue continues)",
-                #{
-                    error_class => Class,
-                    reason => Reason,
-                    stack => Stack,
-                    domain => [beamtalk, runtime]
-                }
-            )
-    end,
-    {noreply, State};
-handle_cast({recheck, Classes}, State) ->
+handle_cast({leaf_change, Superclasses}, Pending) ->
+    noreply(Pending ++ (lists:uniq(Superclasses) -- Pending));
+handle_cast({recheck, Classes}, Pending) ->
+    Left =
+        case lists:any(fun(Class) -> waits(Class, Pending) end, Classes) of
+            true -> sweep(Pending);
+            false -> Pending
+        end,
     try
         beamtalk_repl_loader_recheck:maybe_trigger_shape_recheck(Classes)
     catch
@@ -201,8 +207,8 @@ handle_cast({recheck, Classes}, State) ->
                 }
             )
     end,
-    {noreply, State};
-handle_cast({alias_change, AliasNameBins}, State) ->
+    noreply(Left);
+handle_cast({alias_change, AliasNameBins}, Pending) ->
     try
         beamtalk_repl_loader_recheck:maybe_trigger_alias_change_recheck(AliasNameBins)
     catch
@@ -220,20 +226,64 @@ handle_cast({alias_change, AliasNameBins}, State) ->
                 }
             )
     end,
-    {noreply, State};
-handle_cast(_Msg, State) ->
-    {noreply, State}.
+    noreply(Pending);
+handle_cast(_Msg, Pending) ->
+    noreply(Pending).
 
-handle_call(sync, _From, State) ->
-    {reply, ok, State};
-handle_call(_Request, _From, State) ->
-    {reply, {error, unknown_request}, State}.
+handle_call(sync, _From, Pending) ->
+    {reply, ok, sweep(Pending)};
+handle_call(_Request, _From, []) ->
+    {reply, {error, unknown_request}, []};
+handle_call(_Request, _From, Pending) ->
+    {reply, {error, unknown_request}, Pending, 0}.
 
-handle_info(_Info, State) ->
-    {noreply, State}.
+handle_info(timeout, Pending) ->
+    {noreply, sweep(Pending)};
+handle_info(_Info, Pending) ->
+    noreply(Pending).
 
 terminate(_Reason, _State) ->
     ok.
 
 code_change(_OldVsn, State, _Extra) ->
     {ok, State}.
+
+%% Whether a sweep for the class of this `{recheck, _}` entry waits. Never raises
+%% (the moduledoc's "Crash isolation"): the re-check itself reports a bad entry.
+-spec waits(map(), [binary()]) -> boolean().
+waits(Class, Pending) ->
+    try beamtalk_repl_loader_support:normalize_class_source_key(maps:get(name, Class)) of
+        Name -> lists:member(Name, Pending)
+    catch
+        _:_ -> false
+    end.
+
+%% With superclasses waiting, the timeout of 0 makes `gen_server` send
+%% `timeout` as soon as the mailbox is empty.
+-spec noreply([binary()]) -> {noreply, [binary()]} | {noreply, [binary()], 0}.
+noreply([]) -> {noreply, []};
+noreply(Pending) -> {noreply, Pending, 0}.
+
+%% One leaf-change re-check for all of `Superclasses`; answers what waits then.
+-spec sweep([binary()]) -> [].
+sweep([]) ->
+    [];
+sweep(Superclasses) ->
+    try
+        beamtalk_repl_loader_recheck:maybe_trigger_leaf_change_recheck(Superclasses)
+    catch
+        %% Defensive only — see the moduledoc's "Crash isolation" section.
+        %% maybe_trigger_leaf_change_recheck/1 is already self-swallowing, so
+        %% this should be unreachable in practice.
+        Class:Reason:Stack ->
+            ?LOG_WARNING(
+                "Leaf-change re-check worker: unexpected crash swallowed (queue continues)",
+                #{
+                    error_class => Class,
+                    reason => Reason,
+                    stack => Stack,
+                    domain => [beamtalk, runtime]
+                }
+            )
+    end,
+    [].

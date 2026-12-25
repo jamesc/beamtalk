@@ -605,6 +605,28 @@ fn analyze_expression(
             collect_pattern_bindings(pattern, analysis, ctx);
         }
 
+        Expression::Match { value, arms, .. } => {
+            // A pattern variable is bound in its own arm only: a read of it
+            // there captures nothing, whatever the block calls a local of its
+            // own.
+            analyze_expression(value, analysis, ctx);
+            for arm in arms {
+                let (ids, _) = crate::semantic_analysis::extract_match_arm_bindings(&arm.pattern);
+                let bound: Vec<String> = ids
+                    .into_iter()
+                    .map(|id| id.name.to_string())
+                    .filter(|name| ctx.local_bindings.insert(name.clone()))
+                    .collect();
+                if let Some(guard) = &arm.guard {
+                    analyze_expression(guard, analysis, ctx);
+                }
+                analyze_expression(&arm.body, analysis, ctx);
+                for name in &bound {
+                    ctx.local_bindings.remove(name);
+                }
+            }
+        }
+
         // Every other variant only fans out to its child expressions. The
         // leaves (a `ClassReference` resolves at compile time, a `Primitive`
         // is a pragma) access no variable.
