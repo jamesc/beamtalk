@@ -547,25 +547,32 @@ impl SpawnError {
 
     /// Classify the error of a spawn: the operating system reports a directory
     /// it cannot enter, and an interpreter that is missing, the same way as a
-    /// program it cannot run. One closed directory in `PATH` turns "not found"
-    /// into "permission denied". So all three are looked at after the failure.
+    /// program it cannot run. A closed directory in `PATH` makes Linux answer
+    /// "permission denied" for a program that is nowhere; macOS passes over it.
+    /// So all three are looked at after the failure.
     fn from_spawn(error: io::Error, request: &SpawnRequest) -> Self {
-        match request.dir.as_deref().map(directory_error) {
-            Some(Err(dir_error)) => Self::Directory(dir_error),
-            _ if error.kind() == io::ErrorKind::NotFound && program_file_exists(request) => {
-                Self::Interpreter
+        if let Some(Err(dir_error)) = request.dir.as_deref().map(directory_error) {
+            return Self::Directory(dir_error);
+        }
+        let missing = error.kind() == io::ErrorKind::NotFound;
+        if !missing && error.kind() != io::ErrorKind::PermissionDenied {
+            return Self::Program(error);
+        }
+        match path_directories(request) {
+            _ if program_file_exists(request) => {
+                if missing {
+                    Self::Interpreter
+                } else {
+                    Self::Program(error)
+                }
             }
-            _ if error.kind() == io::ErrorKind::PermissionDenied => match path_directories(request)
-            {
-                Some(directories) if !program_file_exists(request) => Self::NotInPath {
-                    unsearched: directories.iter().any(|dir| {
-                        directory_error(&dir.to_string_lossy())
-                            .is_err_and(|e| e.kind() == io::ErrorKind::PermissionDenied)
-                    }),
-                },
-                _ => Self::Program(error),
+            Some(directories) => Self::NotInPath {
+                unsearched: directories.iter().any(|dir| {
+                    directory_error(&dir.to_string_lossy())
+                        .is_err_and(|e| e.kind() == io::ErrorKind::PermissionDenied)
+                }),
             },
-            _ => Self::Program(error),
+            None => Self::Program(error),
         }
     }
 }
@@ -1764,6 +1771,40 @@ mod tests {
     // NOTE: Packet framing tests are in beamtalk-etf.
 
     // ── Test harness ────────────────────────────────────────────
+
+    /// A closed directory in `PATH`: Linux answers "permission denied" for a
+    /// program that is nowhere, macOS "not found". Both are reported the same.
+    #[test]
+    #[cfg(unix)]
+    fn a_closed_path_directory_is_reported_alike_whatever_the_system_answered() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().expect("tempdir");
+        let closed = dir.path().join("closed");
+        std::fs::create_dir(&closed).expect("create directory");
+        std::fs::set_permissions(&closed, std::fs::Permissions::from_mode(0o000))
+            .expect("close it");
+        if std::fs::read_dir(&closed).is_ok() {
+            eprintln!("not checked: this user may enter every directory");
+            return;
+        }
+        let path = closed.to_str().expect("UTF-8 path").to_string();
+        let request = SpawnRequest {
+            child_id: 1,
+            executable: "bt7165-no-such".to_string(),
+            args: Vec::new(),
+            env: HashMap::from([("PATH".to_string(), Some(path))]),
+            clean_env: false,
+            dir: None,
+            report_start: true,
+        };
+        for kind in [io::ErrorKind::PermissionDenied, io::ErrorKind::NotFound] {
+            let failure = SpawnError::from_spawn(kind.into(), &request);
+            assert!(
+                matches!(failure, SpawnError::NotInPath { unsearched: true }),
+                "{kind:?}: {failure:?}"
+            );
+        }
+    }
 
     /// A writer that keeps every byte the port writes.
     #[derive(Clone, Default)]
