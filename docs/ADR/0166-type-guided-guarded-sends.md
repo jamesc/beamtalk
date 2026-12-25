@@ -293,7 +293,7 @@ Hot loading a module (a dev reload, a `beamtalk` workspace edit, a relup in a re
 
 **Reads in place (BT-7120).** Behind the test for a `List` or a `Tuple`, `first`, `rest`, `isEmpty`, `size` and `at:` are read in the caller instead of through the class's `dispatch/3`. An empty list or an index out of range still makes the call, which raises the method's error. The runtime refuses to load a stdlib module that changes one of these methods, as for each method that compiled code runs in place (BT-7071).
 
-**6b. Facts about other classes (BT-7120; draft amendment, not decided).** Four look-ups in compiled code only confirm what the compiler knew. While the class they are about has not changed, the code now leaves them out:
+**6b. Facts about other classes (BT-7120, BT-7125; amendment accepted by the maintainer on 2026-12-25).** Four look-ups in compiled code only confirm what the compiler knew. While the class they are about has not changed, the code now leaves them out:
 
 | Fact | What the code does with it |
 |---|---|

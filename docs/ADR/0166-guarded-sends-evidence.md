@@ -112,7 +112,7 @@ The other programs of that section don't change beyond the noise. On a node on w
 
 ## Facts about other classes (BT-7120)
 
-Decision 6b's draft, with a guard for each class: the module of a class, the superclasses behind a `match:` arm, the function behind a class-side send and a generated getter, taken without a look-up while the class has not changed. "Reads in place" is the section above and has none of it. Same method as there; medians of 7 code layouts, ns per Lox call. "Changed" is what the runtime does when a fact breaks, done to that class before the run.
+Decision 6b, with a guard for each class: the module of a class, the superclasses behind a `match:` arm, the function behind a class-side send and a generated getter, taken without a look-up while the class has not changed. "Reads in place" is the section above and has none of it. Same method as there; medians of 7 code layouts, ns per Lox call. "Changed" is what the runtime does when a fact breaks, done to that class before the run.
 
 | Build | Bytecode VM | Tree-walker |
 |---|--:|--:|
