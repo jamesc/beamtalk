@@ -5795,7 +5795,7 @@
       {
         "selector": "localClassMethods",
         "signature": "localClassMethods",
-        "doc": "Return class-side selectors defined locally in the described class.\n\n## Examples\n```beamtalk\nCounter class class localClassMethods   // => #(#supervisionSpec)\n```"
+        "doc": "Return class-side selectors defined locally in the described class.\n\n## Examples\n```beamtalk\nReference class class localClassMethods // => #(#new)\nCounter class class localClassMethods   // => #()\n```"
       },
       {
         "selector": "packageName",
@@ -9908,7 +9908,7 @@
   {
     "name": "Transcript",
     "superclass": "Object",
-    "doc": "Transcript — the REPL's shared log, and a day-0 convenience elsewhere (ADR 0129 §5).\n\n`Transcript` is a sealed, stateless class whose API is entirely class-side.\nIt has no instance, no stream protocol and no capture API.\n\nPrograms should use `Logger` (ADR 0064), or `Console` for plain\nstdout/stderr. `Transcript` exists for newcomers and REPL use:\n\n| Selector | In an interactive workspace | Elsewhere |\n|---|---|---|\n| `show:` | Appends the value's text to the workspace's `TranscriptStream` | One Logger `notice` event, domain `[beamtalk, user, transcript]` |\n| `cr` | Appends a newline | No-op |\n| `showCr:` | `show:` then `cr` | One Logger event |\n| `recent` | The buffered lines | Raises `no_workspace` |\n| `clear` | Empties the buffer | Raises `no_workspace` |\n\nThe Logger route prints plain text, one line per event, under `beamtalk run`,\n`beamtalk test` and in releases. Two consecutive `show:` sends are two\nevents, not one line. Ordering relative to `Console`, which writes\nsynchronously, is not guaranteed. Capturing, silencing or redirecting the\noutput is ordinary Logger configuration on the transcript domain.\n\n## Examples\n```beamtalk\nTranscript showCr: \"Hello\"\nTranscript show: \"a\"; cr; show: \"b\"\nTranscript recent\n```",
+    "doc": "Transcript — the REPL's shared log, and a day-0 convenience elsewhere (ADR 0129 §5).\n\n`Transcript` is a sealed, stateless class whose API is entirely class-side.\nIt has no instance, no stream protocol and no capture API.\n\nPrograms should use `Logger` (ADR 0064), or `Console` for plain\nstdout/stderr. `Transcript` exists for newcomers and REPL use:\n\n| Selector | In an interactive workspace | Elsewhere |\n|---|---|---|\n| `show:` | Appends the value's text to the workspace's `TranscriptStream` | One Logger `notice` event, domain `[beamtalk, user, transcript]` |\n| `cr` | Appends a newline | No-op |\n| `showCr:` | `show:` then `cr` | One Logger event |\n| `recent` | The buffered lines | Raises `no_workspace` |\n| `clear` | Empties the buffer | Raises `no_workspace` |\n\nThe Logger route prints plain text, one line per event, under `beamtalk run`,\n`beamtalk test` and in releases. Two consecutive `show:` sends are two\nevents, not one line. Each is written before the send returns, as with\n`Console`, so what one process prints through the two stays in order. A\nprocess started from another node prints here in the same way. Its lines are\nalso sent to that node, through a queue that can drop some when very many wait.\nCapturing, silencing or redirecting the output is ordinary Logger\nconfiguration on the transcript domain.\n\n## Examples\n```beamtalk\nTranscript showCr: \"Hello\"\nTranscript show: \"a\"; cr; show: \"b\"\nTranscript recent\n```",
     "methods": [
       "show:",
       "cr",

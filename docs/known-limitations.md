@@ -10,6 +10,8 @@ Beamtalk has a package namespace and dependency system ([ADR 0070](ADR/0070-pack
 
 Registry dependencies pin an exact `major.minor.patch` version; version ranges are not supported (use a `git` dependency for a moving target).
 
+`json@Late subclass: X` is accepted although `Late` is not a class of `json`, when `Late` was defined at the prompt or in a file outside a package: the compiler does not know which package such a class is from. In an expression, `json@Late` is refused when it runs. BT-7134 tracks this.
+
 **References:** [ADR 0070](ADR/0070-package-namespaces-and-dependencies.md) (package namespaces + dependencies), [ADR 0031](ADR/0031-flat-namespace-for-v01.md) (superseded — the original v0.1 flat-namespace decision), [Package Management guide](beamtalk-packages.md)
 
 ### No `try`/`catch` Keywords
@@ -47,7 +49,7 @@ Two limits remain, because the compiler must accept the send for a `Block` too:
 
 ### Classes Are First-Class Values, Not Actors
 
-Classes are first-class objects — you can store them in variables, send messages to them, and introspect them via the full metaclass tower (ADR 0036). However, class objects are not actors: they are not supervised, have no `state:` declarations, and do not participate in OTP lifecycle. The backing `beamtalk_object_class` gen_server processes are runtime infrastructure, not user-visible actors. See [ADR 0074](ADR/0074-deferred-metaprogramming.md) for rationale.
+Classes are first-class objects — you can store them in variables, send messages to them, and introspect them via the full metaclass tower (ADR 0036). However, class objects are not actors: they are not supervised, have no `state:` declarations, and do not participate in OTP lifecycle. A class has no process of its own: it is a row in a runtime table, and its class methods run in the caller, except some constructors, which run in the class's constructor owner ([ADR 0167](ADR/0167-remove-the-per-class-process.md)). See [ADR 0074](ADR/0074-deferred-metaprogramming.md) for rationale.
 
 <!-- btskip: fragment: uses names or state defined elsewhere (placeholder variables or classes) -->
 ```beamtalk
@@ -67,6 +69,24 @@ A send to a class is answered from the class's table row. A send that overlaps a
 ### `isKindOf:` While a Superclass Is Not Loaded
 
 A class can be loaded while its superclass is not (both were removed and only the subclass was loaded again). Compiled code then answers `true` for `x isKindOf: TheSubclass`, although such an instance does not understand `isKindOf:` when it is sent dynamically. Load the superclass, and both agree.
+
+### A Superclass That Becomes Another Kind of Class
+
+Changing a class in a running system reaches its subclasses without recompiling them, with two exceptions. Reload the subclasses too when you change a superclass in one of these ways:
+
+- **from one kind to another**: from `Actor` to `Server` (the `handleInfo:` it gains is not called in subclasses), or from `Actor` to `Value` or back (a subclass can't be started or built);
+- **an inherited field becomes `late`**: a read of it in a subclass before it is assigned fails with a `badkey` error instead of `UninitializedStateError`.
+
+BT-7128 tracks both.
+
+### A Class Loaded Before Its Superclass Is an Actor
+
+A class is compiled as a value or as an actor, and its superclass decides which. If the superclass isn't loaded, the class is compiled as an actor, with a warning. It stays one when the superclass arrives, so `new` still raises "Use spawn instead". Load the superclass, then load the class again. A project load and `:sync` put superclasses first, so you see this when you load files one by one in the wrong order, or when the superclass's file doesn't compile.
+
+### Many Stored Blocks in One Prompt Session
+
+At the prompt, a block stored in a variable that reads a session variable (`f := [x]`) keeps all of the session's variables, earlier stored blocks included. Each such block can double the memory the session needs, and about two dozen of them can use up all memory and end the workspace.
+Store fewer blocks, set those you no longer need to `nil`, or put the code in a class. BT-7153 tracks this.
 
 ## Concurrency
 

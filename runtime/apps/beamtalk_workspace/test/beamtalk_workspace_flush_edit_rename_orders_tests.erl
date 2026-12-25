@@ -21,11 +21,11 @@ and must keep the rules `beamtalk_workspace_flush_renamed_edits_tests` lists.
 
 -import(beamtalk_workspace_flush_test_helpers, [
     accounted/1,
-    eval/1,
     fixture/1,
     in_steps/0,
     load/2,
     methods/2,
+    rename_class/2,
     sequence_name/1,
     start_text/2,
     step/4,
@@ -158,7 +158,7 @@ written(#{project := Project, unique := U}, Side, Sequence, Flush) ->
         fun
             ({_, rename_class}, Name) ->
                 New = "New" ++ Name,
-                eval([Name, " renameTo: #", New]),
+                rename_class(Name, New),
                 New;
             ({N, Step}, Name) ->
                 step(Name, Side, Step, 10 + N),

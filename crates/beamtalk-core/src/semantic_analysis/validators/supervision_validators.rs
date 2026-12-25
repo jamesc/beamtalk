@@ -203,7 +203,7 @@ fn check_instance_side_migration(method: &MethodDefinition, diagnostics: &mut Ve
 }
 
 /// Warn when an Actor subclass in a static `childSpecs` list/array literal
-/// has no explicit `supervisionPolicy` override.
+/// neither overrides `supervisionPolicy` nor inherits an override.
 ///
 /// The default policy is `#temporary` (not restarted on crash). Developers often
 /// want `#permanent` for long-lived actors. The warning nudges them to be explicit.
@@ -255,12 +255,10 @@ fn check_children_literal_for_policy(
         if !hierarchy.is_actor_subclass(class_name) {
             continue;
         }
-        // Check if the class has an explicit supervisionPolicy class method
-        let has_explicit_policy = hierarchy.get_class(class_name).is_some_and(|info| {
-            info.class_methods
-                .iter()
-                .any(|m| m.selector == "supervisionPolicy")
-        });
+        // The policy can come from any class below `Actor`, which holds the default.
+        let has_explicit_policy = hierarchy
+            .find_class_method(class_name, "supervisionPolicy")
+            .is_some_and(|m| m.defined_in != "Actor");
         if !has_explicit_policy {
             diagnostics.push(
                 Diagnostic::warning(
@@ -396,6 +394,20 @@ mod tests {
         assert!(
             diagnostics.is_empty(),
             "Expected no warning for Worker with #permanent policy, got: {diagnostics:?}"
+        );
+    }
+
+    /// BT-7119: a policy inherited over one or two classes is an explicit one.
+    #[test]
+    fn children_actor_with_inherited_policy_no_warning() {
+        let src = "Actor subclass: Base\n  class supervisionPolicy -> Symbol => #permanent\nBase subclass: Mid\nMid subclass: Low\nSupervisor subclass: MySup\n  childSpecs => #(Mid, Low)";
+        let module = parse_ok(src);
+        let (hierarchy, _) = ClassHierarchy::build_with_options(&module, true);
+        let mut diagnostics = Vec::new();
+        check_children_supervision_policy(&module, &hierarchy, &mut diagnostics);
+        assert!(
+            diagnostics.is_empty(),
+            "an inherited policy needs no warning, got: {diagnostics:?}"
         );
     }
 

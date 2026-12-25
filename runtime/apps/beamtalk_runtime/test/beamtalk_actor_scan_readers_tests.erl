@@ -247,6 +247,7 @@ remove_from_system_refuses_from_own_instance_test() ->
     }),
     Parent = self(),
     Instance = spawn(fun() ->
+        %% White-box: fakes the `'$beamtalk_actor'` process-dictionary marker of an actor.
         erlang:put('$beamtalk_actor', Class),
         Result =
             try

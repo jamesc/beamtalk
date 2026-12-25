@@ -29,6 +29,7 @@ Extracted from `beamtalk_object_class` for single-responsibility.
     class_exists/1,
     all_class_names/0,
     live_class_entries/0,
+    live_code_entries/0,
     user_classes/0,
     resolve_class_object/1,
     backing_module/1,
@@ -67,6 +68,7 @@ Extracted from `beamtalk_object_class` for single-responsibility.
     rename_in_flight/1,
     record_rename/2,
     current_name/1,
+    renamed_names/0,
     forget_renames_from/1,
     forget_renames_to_gone/0,
     meta_backing_module/1,
@@ -171,6 +173,11 @@ so it is safe anywhere (BT-3820).
 -spec live_class_entries() -> [class_entry()].
 live_class_entries() ->
     beamtalk_class_metadata:foldl_modules(fun(Entry, Acc) -> [Entry | Acc] end, []).
+
+-doc "`live_class_entries/0` with the module that the older actors of a class run (BT-7130).".
+-spec live_code_entries() -> [class_entry()].
+live_code_entries() ->
+    beamtalk_class_metadata:foldl_code_modules(fun(Entry, Acc) -> [Entry | Acc] end, []).
 
 -doc """
 The class objects of the classes that have a source file, so without the standard library and
@@ -514,14 +521,15 @@ module flushes it, so a reload or new class is seen on the next call).
 `class_name_for_module/1` is a lookup in this map; use the map directly to
 resolve many modules at once (e.g. `beamtalk_stack_frame:wrap/1`).
 
-Backed by `beamtalk_class_metadata:foldl_modules/2`, a plain
+A class that `ClassBuilder` redefined has the module it had, which its older actors run.
+Backed by `beamtalk_class_metadata:foldl_code_modules/2`, a plain
 `read_concurrency: true` ETS fold.
 """.
 -spec module_to_class_map() -> #{atom() => class_name()}.
 module_to_class_map() ->
     beamtalk_class_derived_cache:fetch(module_to_class_map, fun() ->
         {cache,
-            beamtalk_class_metadata:foldl_modules(
+            beamtalk_class_metadata:foldl_code_modules(
                 fun({Name, Mod}, Acc) -> Acc#{Mod => Name} end,
                 #{}
             )}
@@ -609,9 +617,8 @@ Return sorted list of all subclass names recursively.
 Walks the hierarchy tree depth-first, collecting all transitive
 subclasses. Returns sorted atom list for deterministic output.
 
-Each class is visited once, so a superclass cycle in the metadata (nothing
-stops a reload from re-parenting a class under its own descendant)
-terminates instead of looping forever. That matters because the walk also
+Each class is visited once, so a superclass cycle in the metadata, which the registrar
+refuses to make (BT-7131), would end the walk and not loop. That matters because it also
 runs inside the registrar, from the reload-time stale-verdict warning
 (BT-4126).
 """.
@@ -900,6 +907,23 @@ follow_rename(Name, Held, Depth) ->
                 _ -> not_found
             end
     end.
+
+-doc """
+The old names of renamed classes that no class has now, each with the class it stands for
+(`current_name/1`).
+""".
+-spec renamed_names() -> [{class_name(), class_name()}].
+renamed_names() ->
+    Old =
+        try
+            ets:select(beamtalk_class_renames, [{{'$1', '_', '_'}, [], ['$1']}])
+        catch
+            error:badarg -> []
+        end,
+    [
+        {Name, Current}
+     || Name <- Old, {ok, Current} <- [current_name(Name)], Current =/= Name
+    ].
 
 -spec rename_target(class_name()) -> {ok, class_name()} | not_found.
 rename_target(Name) ->

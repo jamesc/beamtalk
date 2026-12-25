@@ -21,6 +21,10 @@ of a file in a package whose class header was changed. The rule is:
 - So does a class that is loaded again from the file its module came from. A renamed class
   whose rename was written to disk has a file that gives another module than the one its
   actors run.
+- So does a class whose module a running actor runs (BT-7130). A process can't change to another module,
+  so the actor would keep the old code. This is a class that was typed at the prompt and is
+  loaded from a file now, or whose file is in another directory. A class typed at the prompt
+  does not get the module of a dependency's class.
 - `check/3` is the same rule at the install, for a source compiled before the edit began.
 
 The names exist in a running workspace only. `beamtalk build` compiles each file into its usual
@@ -129,12 +133,12 @@ left_warning(Class, Path) ->
         <<" removeFromSystem)">>
     ]).
 
-%% Every live class with its module.
+%% Every live class with its module, or with the one it had before `ClassBuilder` redefined it.
 -spec entries() -> [{binary(), binary()}].
 entries() ->
     [
         {atom_to_binary(Class, utf8), atom_to_binary(Module, utf8)}
-     || {Class, Module} <- beamtalk_class_registry:live_class_entries(), is_atom(Module)
+     || {Class, Module} <- beamtalk_class_registry:live_code_entries(), is_atom(Module)
     ].
 
 %% The module that `Name`, a class or a protocol, was compiled into.
@@ -158,7 +162,17 @@ stays(Usual, Usual, _Path) ->
 stays(Module, Usual, Path) ->
     is_numbered(Module, Usual) orelse
         (Path =/= undefined andalso Path =/= "" andalso
-            same_package(Module, Usual) andalso source_file(Module) =:= absolute(Path)).
+            same_package(Module, Usual) andalso source_file(Module) =:= absolute(Path)) orelse
+        (project_package(Module) =:= project_package(Usual) andalso
+            % elp:fixme W0023 intentional atom creation
+            beamtalk_actor_scan:is_running(binary_to_atom(Module, utf8))).
+
+%% The module of a class typed at the prompt names no package. The class is one of the project's.
+project_package(Module) ->
+    case package(Module) of
+        undefined -> beamtalk_workspace_meta:get_package_name();
+        Package -> Package
+    end.
 
 is_numbered(Module, Usual) ->
     Size = byte_size(Usual),
