@@ -795,7 +795,7 @@ def cmd_run_archived(args):
     nextest runs each test in its own process, which would boot a workspace per test; these
     suites share one per process and two of them need `--test-threads=1`, so they run the
     binary with the libtest flags `cargo test ... -- --ignored` gave them. Doctests are the
-    build job's (`doctests`): running a binary does not run them.
+    `build-rust-tests` job's (`doctests`): running a binary does not run them.
     """
     what, done, pick, flags, summary = ARCHIVED[args.suite]
     recipe = f"run-test-{args.suite}"
@@ -1003,7 +1003,7 @@ def cmd_run_examples(args):
 
 def cmd_doctests(args):
     """`test-doctests`: `cargo test --doc` over the workspace. nextest cannot run doctests and
-    running a test binary does not either, so they are the build job's (they need the full
+    running a test binary does not either, so they are the `build-rust-tests` job's (they need the full
     target directory). With `--shard N`, only shard 1 runs them (what `test-rust-shard` did)."""
     if args.shard and args.shard != "1":
         return 0

@@ -1836,7 +1836,7 @@ run-only form, since the plain recipe would build what the job downloaded):
 
 **Doctests are a build step.** nextest and a directly run test binary do not run them, and `cargo test
 --doc` needs the full target directory. `just test-doctests` runs them for every package (so the
-integration packages too). The CI `build` job runs it; `test-rust-shard 1` still runs it for a local run.
+integration packages too). The CI `build-rust-tests` job runs it; `test-rust-shard 1` still runs it for a local run.
 
 **One commit throughout.** The client, the workspace node and the test binaries each carry the
 commit they were built from, and the node refuses a client of another one (BT-6937). So:
