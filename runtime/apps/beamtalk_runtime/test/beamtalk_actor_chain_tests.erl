@@ -50,9 +50,7 @@ restarted_runtime() ->
     lists:foreach(fun beamtalk_test_class:fixture/1, [
         'bt@init_hook_counter', 'bt@counter', 'bt@logging_counter'
     ]),
-    ok = application:stop(beamtalk_runtime),
-    ?assertEqual(not_found, beamtalk_class_metadata:lookup_module('InitHookCounter')),
-    {ok, _} = beamtalk_test_boot:start_app(beamtalk_runtime).
+    ok = beamtalk_test_boot:restart_without_classes().
 
 %% Loading a class does not load its superclass. A start loads it before it asks what the
 %% chain decides: a first start skipped the superclass's `initialize`.
