@@ -735,9 +735,12 @@ impl CoreErlangGenerator {
         // whose fold block writes a local this closure binds) packs the locals
         // it threads into its carrier, so it lowers through `threaded_expression`
         // below, which unpacks them, in a cell closure as in any other frame.
+        // So does one that assigns a local in value position (`b := a := n`,
+        // `b := (a := n) + 1`): the later statements read that local.
         if self.threads_no_actor_state()
             && !self.in_method_cell_mode()
             && self.local_producer_locals(value).is_none()
+            && self.contained_local_assignment_targets(value).is_empty()
         {
             let val_doc = self.lower_expression(value).map(Lowered::into_doc)?;
             self.bind_var(var_name, &core_var);

@@ -83,6 +83,13 @@ Actor subclass: TypedGuardReturnActor
     ]
     a + b
 
+  nestRest: n =>
+    n isNil ifTrue: [^self tag: #tagged]
+    b := a := n
+    c := (a := a + 1) + b
+    1 to: 3 do: [:i | a := a + i]
+    #[a, b, c]
+
   splitThenLoop: n =>
     n isNil ifTrue: [^self tag: #tagged]
     {a, b} := {n, 1}

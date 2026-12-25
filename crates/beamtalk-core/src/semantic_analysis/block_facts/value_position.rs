@@ -95,22 +95,50 @@ pub fn value_position_assignment_spans<'a>(
 /// a sequencing pass or a snapshot rule must see in `expr`.
 #[must_use]
 pub fn assignments_outside_blocks(expr: &Expression) -> Vec<(EcoString, Span)> {
-    use crate::ast::visitor::Visitor;
-    #[derive(Default)]
-    struct Found(Vec<(EcoString, Span)>);
-    impl<'ast> Visitor<'ast> for Found {
-        fn visit_expr(&mut self, expr: &'ast Expression) {
-            if let Expression::Assignment { target, .. } = expr
-                && let Expression::Identifier(id) = target.as_ref()
-            {
-                self.0.push((id.name.clone(), expr.span()));
+    let mut found = Vec::new();
+    for_each_expr_outside_blocks(expr, &mut |expr| {
+        if let Expression::Assignment { target, .. } = expr
+            && let Expression::Identifier(id) = target.as_ref()
+        {
+            found.push((id.name.clone(), expr.span()));
+        }
+    });
+    found
+}
+
+/// Every local that `expr` (itself included) binds outside a block literal:
+/// the identifier target of an assignment in any position, and each name of a
+/// destructuring one. In source order; a name bound twice is listed twice.
+#[must_use]
+pub fn locals_bound_outside_blocks(expr: &Expression) -> Vec<EcoString> {
+    let mut found = Vec::new();
+    for_each_expr_outside_blocks(expr, &mut |expr| match expr {
+        Expression::Assignment { target, .. } => {
+            if let Expression::Identifier(id) = target.as_ref() {
+                found.push(id.name.clone());
             }
+        }
+        Expression::DestructureAssignment { pattern, .. } => {
+            let (ids, _) = crate::semantic_analysis::extract_pattern_bindings(pattern);
+            found.extend(ids.into_iter().map(|id| id.name));
+        }
+        _ => {}
+    });
+    found
+}
+
+/// Calls `f` with `expr` and each expression inside it that is not in a block
+/// literal, in source order.
+fn for_each_expr_outside_blocks(expr: &Expression, f: &mut dyn FnMut(&Expression)) {
+    use crate::ast::visitor::Visitor;
+    struct Walk<'f>(&'f mut dyn FnMut(&Expression));
+    impl<'ast> Visitor<'ast> for Walk<'_> {
+        fn visit_expr(&mut self, expr: &'ast Expression) {
+            (self.0)(expr);
             crate::ast::visitor::walk_expr(self, expr);
         }
     }
-    let mut found = Found::default();
-    found.visit_expr(expr);
-    found.0
+    Walk(f).visit_expr(expr);
 }
 
 /// One local assignment [`value_position_local_assignments`] names.

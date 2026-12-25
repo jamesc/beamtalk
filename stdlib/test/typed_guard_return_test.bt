@@ -45,7 +45,7 @@ TestCase subclass: TypedGuardReturnTest
     ]
 
   // The rest of the method names a local like a `match:` pattern variable, or
-  // changes a destructured local in a loop.
+  // changes in a loop a local bound by a destructuring or a nested assignment.
   testRestThatRebindsItsLocals =>
     self receivers do: [:r |
       self assert: (r assignRest: nil) equals: #tagged
@@ -53,6 +53,8 @@ TestCase subclass: TypedGuardReturnTest
       self assert: (r splitRest: nil) equals: #tagged
       self assert: (r splitRest: 4) equals: 14
       self assert: (r splitRest: 1) equals: 20
+      self assert: (r nestRest: nil) equals: #tagged
+      self assert: (r nestRest: 4) equals: #[11, 4, 9]
       self assert: (r splitThenLoop: nil) equals: #tagged
       self assert: (r splitThenLoop: 4) equals: 11
     ]

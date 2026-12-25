@@ -849,6 +849,19 @@ const INTRODUCTIONS: &[&str] = &[
     "a := {n, 2} match: [{a, b} -> a + b; _ -> 0]",
     "{a, b} := n match: [a -> {a, 1}]. a := a + b",
     "{a, b} := n match: [b -> {b, 1}]. a := a + b",
+    "b := a := n",
+    "b := (a := n) + 1. a := a + b",
+    "b := n max: (a := n). a := a + b",
+    "b := #[(a := n), 2]. a := a + b size",
+    "(a := n) > 0 ifTrue: [n]",
+    "(a := n) match: [b -> b]",
+    "b := [a := n. a := a + 1. a] value. a := b",
+    "n > 0 ifTrue: [a := n. a := a + 1]. a := n",
+    "n > 0 ifTrue: [{a, b} := {n, 1}. 1 to: 2 do: [:i | a := a + i]]. a := n",
+    "#(1, 2) do: [:x | a := x. 1 to: 2 do: [:i | a := a + i]]. a := n",
+    "[a := n. a := a + 1] ensure: [n]. a := n",
+    "b := c := (a := n). a := a + b + c",
+    "b := self max: n with: (a := n). a := a + 1",
 ];
 
 /// Statements that read, write or shadow `a`, in every frame a statement of
@@ -872,32 +885,25 @@ const USES: [&str; 16] = [
     "[a := a + 1] ensure: [n]",
 ];
 
-/// Generates, for each kind of method, one with a guard before each
-/// introduction of `a` and each of `uses`, and returns those the generator
-/// refuses.
-fn guards_left_undecided(uses: &[String]) -> Vec<String> {
+/// Generates a method of `class` (class-side when `side` is `class `) with a
+/// guard before each introduction of `a` and each of `uses`, and returns those
+/// the generator refuses.
+fn guards_left_undecided(class: &str, side: &str, uses: &[String]) -> Vec<String> {
     let mut refused = Vec::new();
-    for class in [
-        "Value subclass: G",
-        "Object subclass: G",
-        "Actor subclass: G",
-    ] {
-        for side in ["", "class "] {
-            for introduction in INTRODUCTIONS {
-                for rest in uses {
-                    let source = format!(
-                        "{class}\n  {side}m: n =>\n    n isNil ifTrue: [^0]\n    {}\n",
-                        format!("{introduction}. {rest}. a").replace(". ", "\n    ")
-                    );
-                    let (module, diagnostics) = parse_normalised(&source);
-                    assert!(diagnostics.is_empty(), "{source}\n{diagnostics:?}");
-                    if let Err(error) = crate::core_erlang::generate_module(
-                        &module,
-                        crate::core_erlang::CodegenOptions::new("guards").with_source(&source),
-                    ) {
-                        refused.push(format!("{source}{error}"));
-                    }
-                }
+    for introduction in INTRODUCTIONS {
+        for rest in uses {
+            let source = format!(
+                "{class} subclass: G\n  {side}max: x with: y => x\n  \
+                 {side}m: n =>\n    n isNil ifTrue: [^0]\n    {}\n",
+                format!("{introduction}. {rest}. a").replace(". ", "\n    ")
+            );
+            let (module, diagnostics) = parse_normalised(&source);
+            assert!(diagnostics.is_empty(), "{source}\n{diagnostics:?}");
+            if let Err(error) = crate::core_erlang::generate_module(
+                &module,
+                crate::core_erlang::CodegenOptions::new("guards").with_source(&source),
+            ) {
+                refused.push(format!("{source}{error}"));
             }
         }
     }
@@ -907,21 +913,44 @@ fn guards_left_undecided(uses: &[String]) -> Vec<String> {
 /// Whatever the rest of a method does with its own locals, a guard before it
 /// is decided inline: the rest is an arm in the method's own frame, and none of
 /// its names is an outer local that the arm changes. The analyses behind that
-/// decision must see every way a name is bound: by an assignment, by a
-/// destructuring one, and by a `match:` pattern in its own arm.
+/// decision must see every way a name is bound: by an assignment in any
+/// position, by a destructuring one, and by a `match:` pattern in its own arm.
 #[test]
 fn a_guard_is_inline_whatever_the_rest_does_with_its_locals() {
-    let refused = guards_left_undecided(&USES.map(String::from));
-    assert!(refused.is_empty(), "{}", refused.join("\n"));
+    for class in ["Value", "Object", "Actor"] {
+        for side in ["", "class "] {
+            let refused = guards_left_undecided(class, side, &USES.map(String::from));
+            assert!(refused.is_empty(), "{}", refused.join("\n"));
+        }
+    }
 }
 
-/// The same for every pair of uses.
-#[test]
-fn a_guard_is_inline_whatever_the_rest_does_corpus() {
+/// The same for every pair of uses, one test for each kind of method.
+fn check_every_pair_of_uses(class: &str, side: &str) {
     let pairs: Vec<String> = USES
         .iter()
         .flat_map(|first| USES.iter().map(move |second| format!("{first}. {second}")))
         .collect();
-    let refused = guards_left_undecided(&pairs);
+    let refused = guards_left_undecided(class, side, &pairs);
     assert!(refused.is_empty(), "{}", refused.join("\n"));
+}
+
+#[test]
+fn a_guard_is_inline_in_a_value_method_corpus() {
+    check_every_pair_of_uses("Value", "");
+}
+
+#[test]
+fn a_guard_is_inline_in_an_object_method_corpus() {
+    check_every_pair_of_uses("Object", "");
+}
+
+#[test]
+fn a_guard_is_inline_in_an_actor_method_corpus() {
+    check_every_pair_of_uses("Actor", "");
+}
+
+#[test]
+fn a_guard_is_inline_in_a_class_method_corpus() {
+    check_every_pair_of_uses("Object", "class ");
 }
