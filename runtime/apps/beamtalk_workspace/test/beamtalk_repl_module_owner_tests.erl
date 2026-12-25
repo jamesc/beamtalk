@@ -28,6 +28,7 @@ owner_test_() ->
         case_("a class stays in its numbered module", fun stays/0),
         case_("a class called like a numbered module", fun looks_numbered/0),
         case_("a renamed class loaded from its own file stays", fun same_file/0),
+        case_("a class stays in the module that an actor runs", fun running/0),
         case_("an install into another class's module is refused", fun refused/0),
         case_("the classes that a file no longer defines", fun left/0)
     ]}.
@@ -39,7 +40,7 @@ clean() ->
     [beamtalk_class_registrar:remove(C) || C <- [?A, ?B]],
     [
         beamtalk_test_module:unload(binary_to_atom(M))
-     || M <- [?USUAL, ?SECOND]
+     || M <- [?USUAL, ?SECOND, <<"bt@bt6614_owner_b">>]
     ].
 
 in(Class, Module) ->
@@ -111,6 +112,40 @@ same_file() ->
         <<"bt@other">>,
         beamtalk_repl_module_owner:module_for(<<"bt@other">>, [name(?A)], [], File ++ "x")
     ).
+
+%% `A` was renamed and has no file, or it was typed and its file is loaded now.
+running() ->
+    Other = <<"bt@bt6614_owner_b">>,
+    Module = binary_to_atom(Other),
+    ok = beamtalk_test_module:load(Module, [
+        "-module('bt@bt6614_owner_b').\n-export([init/1]).\n"
+        "init(_) -> put('$beamtalk_actor', 'Bt6614OwnerA'), {ok, none}.\n"
+    ]),
+    in(?A, Other),
+    ?assertEqual(?USUAL, module_for(?A, [], undefined)),
+    {ok, Pid} = gen_server:start(Module, [], []),
+    ?assertEqual(Other, module_for(?A, [], undefined)),
+    %% A file of the project, and one of a dependency.
+    ok = meck:new(beamtalk_workspace_meta, [passthrough]),
+    try
+        meck:expect(beamtalk_workspace_meta, get_package_name, fun() -> <<"app">> end),
+        In = fun(Usual) ->
+            beamtalk_repl_module_owner:module_for(Usual, [name(?A)], [], undefined)
+        end,
+        ?assertEqual(Other, In(<<"bt@app@bt6614_owner_a">>)),
+        ?assertEqual(<<"bt@dep@bt6614_owner_a">>, In(<<"bt@dep@bt6614_owner_a">>))
+    after
+        meck:unload(beamtalk_workspace_meta)
+    end,
+    %% ClassBuilder redefines it: the actor still runs the module, and no other class gets that.
+    {ok, ?A} = beamtalk_class_builder:register(#{className => ?A, superclassRef => 'Object'}),
+    ?assertEqual(Other, module_for(?A, [], undefined)),
+    ?assertEqual(
+        <<Other/binary, "__2">>,
+        beamtalk_repl_module_owner:module_for(Other, [name(?B)], [], undefined)
+    ),
+    beamtalk_test_proc:kill_and_wait(Pid),
+    ?assertEqual(?USUAL, module_for(?A, [], undefined)).
 
 refused() ->
     in(?B, ?USUAL),

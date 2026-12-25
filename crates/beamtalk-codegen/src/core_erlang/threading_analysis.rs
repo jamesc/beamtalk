@@ -259,8 +259,8 @@ impl CoreErlangGenerator {
                 &mut cross_scope_writes,
             );
         }
-        // ADR 0131 Phase 2b: a local the body itself introduces with a
-        // top-level assignment and never reads from outside
+        // ADR 0131 Phase 2b: a local the body itself introduces outside its
+        // nested blocks and never reads from outside
         // (`w := 0. [w < 2] whileTrue: [w := w + 1]`) is crossed by the nested
         // loop but is not this construct's to thread: counting it makes the
         // enclosing construct thread an empty set. This filter is decided from
@@ -321,7 +321,7 @@ impl CoreErlangGenerator {
     fn statement_catch_boundary_writes(
         &self,
         stmt: &beamtalk_core::ast::ExpressionStatement,
-        body_defined: &std::collections::HashSet<&str>,
+        body_defined: &std::collections::HashSet<ecow::EcoString>,
     ) -> bool {
         use beamtalk_core::semantic_analysis::block_facts::loop_body_operand_sites;
         loop_body_operand_sites(&stmt.expression)

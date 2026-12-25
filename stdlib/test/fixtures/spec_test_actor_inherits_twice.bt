@@ -1,0 +1,6 @@
+// Copyright 2026 James Casey
+// SPDX-License-Identifier: Apache-2.0
+
+// BT-7119: inherits #permanent over two classes, for supervision_spec_test.bt
+
+SpecTestActorInherits subclass: SpecTestActorInheritsTwice

@@ -54,9 +54,8 @@ fixture_opts() ->
 
 %% Forces the (asynchronous, `beamtalk_workspace_shape_recheck_worker`-queued)
 %% alias-change re-check to have run to completion before a test asserts on
-%% its outcome — mirrors `beamtalk_repl_loader_leaf_change_recheck_tests`'s
-%% own reliance on the worker's mailbox being strictly FIFO. Alias-change
-%% shares the same worker/queue as leaf-change and shape re-checks (see
+%% its outcome: the worker handles alias changes in the order of its mailbox.
+%% It shares that queue with leaf-change and shape re-checks (see
 %% `beamtalk_workspace_shape_recheck_worker`'s moduledoc).
 wait_for_alias_change_worker() ->
     ok = beamtalk_test_wait:sync(beamtalk_workspace_shape_recheck_worker),

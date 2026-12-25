@@ -758,7 +758,8 @@ impl<'a> ReplAssembler<'a> {
     ) -> Result<Document<'static>> {
         // DestructureAssignment: generate binding chain + state updates, then build module.
         if let Expression::DestructureAssignment { pattern, value, .. } = expression {
-            let (binding_docs, rhs_var) = self.generate_repl_destructure(pattern, value)?;
+            let (binding_docs, rhs_var) =
+                self.generate_repl_destructure(expression, pattern, value)?;
             let final_state = self.generator.current_state_var();
             let mut parts: Vec<Document<'static>> = binding_docs;
             parts.push(docvec!["    let Result = ", var(rhs_var), " in\n",]);
@@ -839,6 +840,7 @@ impl<'a> ReplAssembler<'a> {
         for (i, expr) in expressions[..n - 1].iter().enumerate() {
             let result_var = self.generator.fresh_temp_var("R");
             let (part, repl_mutated) = self.generate_repl_intermediate_expr(expr, &result_var)?;
+            self.generator.note_repl_assigned_names(expr);
             body_parts.push(part);
             let step_val: Document<'static> = if repl_mutated {
                 docvec!["call 'erlang':'element'(1, ", leaf::var(result_var), ")",]
@@ -872,7 +874,7 @@ impl<'a> ReplAssembler<'a> {
     ) -> Result<(Vec<Document<'static>>, Document<'static>, Document<'static>)> {
         // DestructureAssignment: generate binding chain + state updates.
         if let Expression::DestructureAssignment { pattern, value, .. } = expr {
-            let (binding_docs, rhs_var) = self.generate_repl_destructure(pattern, value)?;
+            let (binding_docs, rhs_var) = self.generate_repl_destructure(expr, pattern, value)?;
             let final_state = self.generator.current_state_var();
             let mut all_steps = prev_steps;
             all_steps.push((source_text.to_string(), Document::Str("Result")));
@@ -1020,7 +1022,8 @@ impl<'a> ReplAssembler<'a> {
     ) -> Result<Document<'static>> {
         // DestructureAssignment: generate binding chain + state updates, then build module.
         if let Expression::DestructureAssignment { pattern, value, .. } = expression {
-            let (binding_docs, rhs_var) = self.generate_repl_destructure(pattern, value)?;
+            let (binding_docs, rhs_var) =
+                self.generate_repl_destructure(expression, pattern, value)?;
             let final_state = self.generator.current_state_var();
             let mut parts: Vec<Document<'static>> = binding_docs;
             parts.push(docvec!["    let Result = ", var(rhs_var), " in\n",]);
@@ -1090,6 +1093,7 @@ impl<'a> ReplAssembler<'a> {
         for expr in &expressions[..n - 1] {
             let result_var = self.generator.fresh_temp_var("R");
             let (part, _repl_mutated) = self.generate_repl_intermediate_expr(expr, &result_var)?;
+            self.generator.note_repl_assigned_names(expr);
             body_parts.push(part);
         }
 
@@ -1117,7 +1121,7 @@ impl<'a> ReplAssembler<'a> {
         result_var: &str,
     ) -> Result<(Document<'static>, bool)> {
         if let Expression::DestructureAssignment { pattern, value, .. } = expr {
-            let (binding_docs, rhs_var) = self.generate_repl_destructure(pattern, value)?;
+            let (binding_docs, rhs_var) = self.generate_repl_destructure(expr, pattern, value)?;
             let mut result: Vec<Document<'static>> = binding_docs;
             result.push(docvec![
                 "    let ",
@@ -1200,7 +1204,7 @@ impl<'a> ReplAssembler<'a> {
         expr: &Expression,
     ) -> Result<(Vec<Document<'static>>, Document<'static>, Document<'static>)> {
         if let Expression::DestructureAssignment { pattern, value, .. } = expr {
-            let (binding_docs, rhs_var) = self.generate_repl_destructure(pattern, value)?;
+            let (binding_docs, rhs_var) = self.generate_repl_destructure(expr, pattern, value)?;
             let final_state = self.generator.current_state_var();
             let return_tuple = docvec!["{Result, ", var(final_state), "}"];
             return Ok((binding_docs, var(rhs_var), return_tuple));
@@ -1250,6 +1254,7 @@ impl<'a> ReplAssembler<'a> {
     /// - `rhs_var` is the temp variable holding the plain RHS value (used as display result)
     fn generate_repl_destructure(
         &mut self,
+        stmt: &Expression,
         pattern: &Pattern,
         value: &Expression,
     ) -> Result<(Vec<Document<'static>>, String)> {
@@ -1258,10 +1263,11 @@ impl<'a> ReplAssembler<'a> {
         // Pre-evaluate the RHS with mutation tracking so we can detect and unwrap
         // mutation-threaded results ({Result, StateAcc}) before extraction.
         let raw_var = self.generator.fresh_temp_var("Rhs");
-        let (val_doc, repl_mutated) = self
-            .generator
-            .expression_doc_with_repl_mutation_tracking(value)?;
+        // BT-7135: a producer in the RHS (`{a, b} := {1, (x := 2)}`) puts its
+        // bindings in its prelude, like any other statement's.
+        let (prelude, val_doc, repl_mutated) = self.repl_expression_doc(stmt, value)?;
         docs.push(docvec![
+            prelude,
             "    let ",
             var(raw_var.clone()),
             " = ",

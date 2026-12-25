@@ -1277,6 +1277,29 @@ fn a_rebind_the_frame_does_not_read_back_fails_and_one_it_does_passes() {
     assert_eq!(verify_rebinds_visible(&nested, |_| None), Vec::new());
 }
 
+/// BT-7135: at the REPL root a binding is held in the bindings map, so a rebind
+/// `Put` there is visible with no variable bound, and not with a stale one.
+#[test]
+fn a_rebind_put_in_the_repl_roots_map_is_visible_without_a_variable() {
+    use crate::core_erlang::threaded_ir::verify::verify_rebinds_visible;
+    let stale = "T".to_string();
+    let mut prelude = on_do_rebinding_t();
+    for stmt in &mut prelude {
+        if let ThreadedStmt::LocalRebind { lowering, .. } = stmt {
+            *lowering = RebindLowering::MapPut {
+                key: "t".to_string(),
+                source: state(0, FrameId::ROOT),
+                target: state(1, FrameId::ROOT),
+            };
+        }
+    }
+    assert_eq!(verify_rebinds_visible(&prelude, |_| None), Vec::new());
+    assert!(matches!(
+        verify_rebinds_visible(&prelude, |_| Some(&stale)).as_slice(),
+        [VerifyError::RebindNotVisible { .. }]
+    ));
+}
+
 // ── BT-3835: the identity `Put` of a rebind read through the frame's map ──
 
 /// A `StateAcc` loop node threading `names`.

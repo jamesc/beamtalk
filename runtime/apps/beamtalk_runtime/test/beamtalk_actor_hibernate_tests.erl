@@ -56,6 +56,7 @@ setup() ->
     ok = beamtalk_test_class:ensure_fixture_loaded('HibernatingNativeActor', ?NATIVE),
     ok = beamtalk_test_class:ensure_fixture_loaded('HibernatingNativeRefused', ?NATIVE_REFUSED),
     ok = beamtalk_test_class:ensure_fixture_loaded('HibernatingNativeHeir', ?NATIVE_HEIR),
+    ?PLAIN = beamtalk_test_class:fixture(?PLAIN),
     ok.
 
 hibernate_test_() ->

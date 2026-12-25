@@ -337,7 +337,7 @@ an_inspected_secret_field_reads_as_redacted_test() ->
 
 holder() ->
     ok = beamtalk_test_class:ensure_fixture_loaded('SecretKeyHolder', 'bt@secret_key_holder'),
-    element(4, 'bt@secret_key_holder':spawn()).
+    element(4, (beamtalk_test_class:fixture('bt@secret_key_holder')):spawn()).
 
 status_of_an_actor_without_secrets_hides_the_value_test() ->
     {ok, _} = beamtalk_test_boot:start_app(beamtalk_runtime),

@@ -446,10 +446,10 @@ pub fn is_guard_operator(op: &str) -> bool {
     guard_operator_bif(op).is_some()
 }
 
-/// Every variable named in a binary segment size expression, in source
+/// Every variable named in a `when:` guard or a binary segment size, in source
 /// order, through parentheses and the receiver and arguments of any send.
 #[must_use]
-pub fn binary_size_vars(size: &Expression) -> Vec<&Identifier> {
+pub fn guard_expression_vars(size: &Expression) -> Vec<&Identifier> {
     fn inner<'a>(size: &'a Expression, vars: &mut Vec<&'a Identifier>) {
         match size {
             Expression::Identifier(id) => vars.push(id),

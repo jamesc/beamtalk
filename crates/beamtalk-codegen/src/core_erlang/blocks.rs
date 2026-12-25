@@ -36,7 +36,6 @@
 
 use super::generator::BuilderInstanceSuper;
 use super::{CodeGenError, CoreErlangGenerator, Result};
-use crate::core_erlang::carrier::Lowered;
 use crate::core_erlang::threading_analysis::ThreadedLocals;
 use beamtalk_cerl_doc::Document;
 use beamtalk_cerl_doc::docvec;
@@ -536,7 +535,19 @@ impl CoreErlangGenerator {
             // block's value and `threaded_expression` unwraps it itself.
             let expr = if is_last { *expr } else { expr.unwrap_parens() };
             let kind = Self::classify_block_expr(self, expr, is_last);
+            // BT-7135: at the prompt each construct of a kept block must hand
+            // the block's own locals back (`closure_prelude_doc` checks it).
+            let outer_sites = if self.repl_closure_frame.is_some() {
+                let sites = self.repl_closure_producer_sites(expr);
+                Some(std::mem::replace(&mut self.repl_closure_sites, sites))
+            } else {
+                None
+            };
             let doc = self.generate_block_expr(expr, &kind)?;
+            if let Some(outer) = outer_sites {
+                let unchecked = std::mem::replace(&mut self.repl_closure_sites, outer);
+                self.check_repl_frame_producer_sites(&[], &unchecked, expr.span());
+            }
             docs.push(doc);
         }
 
@@ -698,7 +709,12 @@ impl CoreErlangGenerator {
         let Expression::DestructureAssignment { pattern, value, .. } = expr else {
             unreachable!("caller guarantees DestructureAssignment");
         };
-        let (mut docs, rhs_var) = self.generate_destructure_bindings_with_value(pattern, value)?;
+        let frame = self.current_frame();
+        let mut prelude = Vec::new();
+        let (extraction, rhs_var) =
+            self.lower_plain_destructure(pattern, value, frame, &mut prelude)?;
+        let mut docs = vec![self.closure_prelude_doc(&prelude, expr.span())];
+        docs.extend(extraction);
         if is_last {
             docs.push(leaf::var(rhs_var));
         }
@@ -726,23 +742,18 @@ impl CoreErlangGenerator {
         // Important: capture BEFORE updating the mapping,
         // so that any uses of the variable in the RHS see the previous binding.
         //
-        // A class method threads nothing (ADR 0130 §3): `value` is compiled as
-        // an ordinary expression and bound, with no prelude of its own,
-        // unless it is a producer (below).
-        // (A cell-mode actor method body, ADR 0156 Phase 1, is not a closure: its
-        // root sites sequence their producers ahead, like an actor method's.)
-        // BT-5980: a producer right-hand side (`s := xs inject: 0 into: [...]`
-        // whose fold block writes a local this closure binds) packs the locals
-        // it threads into its carrier, so it lowers through `threaded_expression`
-        // below, which unpacks them, in a cell closure as in any other frame.
-        if self.threads_no_actor_state()
+        if fault!(KeptBlockAssignedValueClosed)
+            && self.threads_no_actor_state()
             && !self.in_method_cell_mode()
             && self.local_producer_locals(value).is_none()
         {
-            let val_doc = self.lower_expression(value).map(Lowered::into_doc)?;
+            let val_doc = self.operand_doc(value)?;
             self.bind_var(var_name, &core_var);
-            return Ok(docvec!["let ", leaf::var(core_var), " = ", val_doc, " in ",]);
+            return Ok(docvec!["let ", leaf::var(core_var), " = ", val_doc, " in "]);
         }
+        // Every kind of method lowers `value` through `threaded_expression`: a
+        // write inside it (BT-7135: `m := n := 5`) or a producer (BT-5980) is a
+        // prelude of this statement, in scope for the ones after it.
         let frame = self.current_frame();
         let tv = self.threaded_expression(value, frame)?;
         let prelude_doc = self.closure_prelude_doc(&tv.prelude, expr.span());

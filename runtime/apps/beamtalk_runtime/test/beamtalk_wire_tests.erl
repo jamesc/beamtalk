@@ -195,7 +195,7 @@ test_unknown_tier_raw_term() ->
 %%====================================================================
 
 test_actor_ref_kept() ->
-    Worker = 'bt@shape_hazard_worker':spawn(),
+    Worker = (beamtalk_test_class:fixture('bt@shape_hazard_worker')):spawn(),
     try
         ?assertMatch(#beamtalk_object{}, Worker),
 
@@ -209,7 +209,7 @@ test_actor_ref_kept() ->
     end.
 
 test_registered_ref_rewrite() ->
-    Worker0 = 'bt@shape_hazard_worker':spawn(),
+    Worker0 = (beamtalk_test_class:fixture('bt@shape_hazard_worker')):spawn(),
     try
         Worker = Worker0#beamtalk_object{pid = {registered, bt_3600_wire_test_worker}},
 

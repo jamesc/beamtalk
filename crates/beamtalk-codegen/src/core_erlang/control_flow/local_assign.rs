@@ -289,6 +289,24 @@ impl CoreErlangGenerator {
         Ok((rhs_var, wrote))
     }
 
+    /// BT-7135: a destructuring whose names are plain `let`s of the body they
+    /// are in (a method root, a kept block): the right-hand side's prelude is
+    /// pushed to `stmts` first, so that a write in it (`{v, w} := {1, (x := 2)}`)
+    /// is in scope for what follows. Answers the extraction and the variable
+    /// holding the right-hand side.
+    pub(in crate::core_erlang) fn lower_plain_destructure(
+        &mut self,
+        pattern: &Pattern,
+        value: &Expression,
+        frame: FrameId,
+        stmts: &mut Vec<ThreadedStmt>,
+    ) -> Result<(Vec<beamtalk_cerl_doc::Document<'static>>, String)> {
+        let scope = self.thread_ahead(value, stmts, frame)?;
+        let extracted = self.generate_destructure_bindings_with_value(pattern, value)?;
+        self.finish_precompiled_scope(scope)?;
+        Ok(extracted)
+    }
+
     /// [`Self::lower_destructure_bind`] for a right-hand side already
     /// evaluated into `rhs_var` (an arm's `#(a, b) := (self.x := ...)`,
     /// whose field write is lowered first).

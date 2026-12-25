@@ -1,0 +1,10 @@
+// Copyright 2026 James Casey
+// SPDX-License-Identifier: Apache-2.0
+
+// An actor whose `initialize` leaves a required field unset
+// (beamtalk_codegen_simulation_tests).
+
+typed Actor subclass: UnsetFieldActor
+  state: connection :: String
+
+  initialize -> Nil => nil

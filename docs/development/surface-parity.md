@@ -56,10 +56,11 @@ not change op output:
   (`surface-specific`). See [`docs/security/threat-model.md`](../security/threat-model.md).
 
 The app has two screens over that one facade: the original at `/`, and `/next`
-(Phase 1 of ADR 0169: Code, Objects and Changes, no agent), which is to replace
+(Phase 1 of ADR 0169: Code, Inspector and Changes, no agent), which is to replace
 it. `/next` adds no op and no access rule; it dispatches a subset of the same
 `@ops`, so nothing below differs between the two. What only `/` offers so far
-includes new classes, native Erlang source and undoing a change.
+includes editing native Erlang source, type aliases and running one test class; the full list
+is in [the IDE guide](../deployment/remote-liveview-ide.md#the-new-screen-at-next-preview).
 
 The **MCP server** adds one access control that does not change op output
 (BT-5070): the path arguments of `lint`, `diagnostic_summary`, `load_file`,
@@ -404,7 +405,7 @@ The git ops are **`surface-specific` to the LiveView cockpit** — the human-fac
 | `export-traces` | -- | `surface-specific: agent-only workflow (BT-1606)` | `export_traces` | -- | Export traces to JSON file |
 | `pid-stats` | -- | `surface-specific: LiveView IDE Inspector` | *(via LiveView IDE)* | -- | Live process metrics (queue depth, memory, reductions, status, current function) for one actor pid — the read companion to the live-Inspector per-object change stream (ADR 0095 §5, BT-2489). Read-only `process_info` reflection (the `:observer`/LiveDashboard primitive set), guarded so a dead pid degrades to `status: dead`. The Cockpit Inspector pane re-issues it on each `{object_changed, …}` push (or a refresh timer). |
 | `children` | -- | `surface-specific: LiveView IDE Inspector` | *(via LiveView IDE)* | -- | List one supervisor's direct children as drillable rows (`label`, `className`, `kind`, `pid`, `registeredName`, `childCount`, `isSupervisor`, `handle`), at most 500, with `truncated: true` when it cuts; the Inspector then shows "Showing the first N children; the list is cut." with N counted from the rows (BT-5293) (BT-5205, over `beamtalk_process_navigation:child_handles/1`). Param `supervisor`: the node-local pid text, or the live pid from a client attached over Erlang distribution. Over distribution each `handle` is the live `{beamtalk_supervisor \| beamtalk_object, Class, Module, Pid}` the Inspector follows (`null` for a foreign or restarting child); on the WebSocket it is the stable id `{kind, class, pid}`. A dead supervisor is a `stale_handle` error. `always` capability; `:read` in the Facade is the Inspector's supervisor view (`supervisor_children/1`). |
-| `process-info` | -- | `surface-specific: LiveView IDE Inspector` | *(via LiveView IDE)* | -- | Status, message-queue length, memory and reductions of any local pid (a future or a bare pid, which `pid-stats` refuses because it is not an actor) (BT-5205, `erlang:process_info/2`). Param `pid`, as for `children`. A dead pid is `alive: false`, never an error. `supervision: true` adds the registered name, the supervisor and whether it starts the process again, which `/next` says before it stops an object. `always` capability. |
+| `process-info` | -- | `surface-specific: LiveView IDE Inspector` | *(via LiveView IDE)* | -- | Status, message-queue length, memory and reductions of any local pid (a bare pid, which `pid-stats` refuses because it is not an actor) (BT-5205, `erlang:process_info/2`). Param `pid`, as for `children`. A dead pid is `alive: false`, never an error. `supervision: true` adds the registered name, the supervisor and whether it starts the process again, which `/next` says before it stops an object. `always` capability. |
 
 ## Server Operations
 
@@ -954,6 +955,15 @@ A `pkg@Class` qualifier must name a package in the known set
 `beamtalk_core::semantic_analysis::known_qualifier_packages`: the manifest's
 `[dependencies]`, the package itself and `stdlib`. An unknown one is the
 error "Unknown package 'pkg' in qualified reference …".
+
+A class that is known to be another package's is the error "Class 'pkg@Class'
+not found" (`Qualifiers::class_name_error`, BT-7121). When the compiler does not
+know the class's package, the compiled code checks it before the send or
+reference (`beamtalk_class_dispatch:require_class_of_package/3`), on every
+surface that runs code. All surfaces below report both errors, except that the
+LSP reports a class of another package only when it is the stdlib's or in the
+same file: the project index does not record the package of any other class, the
+project's own or a dependency's (known gap).
 
 | Surface | Wired | How |
 |---|---|---|

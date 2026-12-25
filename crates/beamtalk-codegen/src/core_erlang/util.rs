@@ -273,12 +273,29 @@ impl CoreErlangGenerator {
     ) -> Result<(beamtalk_cerl_doc::Document<'static>, bool)> {
         self.set_repl_loop_mutated(false);
         let previous = self.set_repl_unpack_site(Some(Self::repl_unpack_span(expr)));
-        let doc = self.lower_expression(expr).map(Lowered::into_doc);
+        let version = self.state_version();
+        let lowered = self.lower_expression(expr);
         self.set_repl_unpack_site(previous);
-        let doc = doc?;
+        // BT-7135: the document is closed, so a bindings map bound in it is out of
+        // scope after it; the caller reads the tuple's.
+        self.set_state_version(version);
+        let lowered = lowered?;
         let mutated = self.repl_loop_mutated();
         self.set_repl_loop_mutated(false);
-        Ok((doc, mutated))
+        // BT-7135: a construct's tuple the caller is not told of is taken for the
+        // value, and the bindings in it are dropped. (`lower_expression` answers
+        // a `match:`'s tuple as a plain document.)
+        let writing_match = beamtalk_core::semantic_analysis::block_facts::match_arms(expr)
+            .is_some()
+            && self.repl_producer_locals(expr).is_some();
+        if (writing_match || matches!(lowered, Lowered::Carrier(_))) && !mutated {
+            self.report_threaded_ir_verify_errors(
+                &[super::threaded_ir::VerifyError::ConstructCarrierInPlace { at: expr.span() }],
+                "REPL input whose construct tuple is not marked for unpacking",
+                expr.span(),
+            );
+        }
+        Ok((lowered.into_doc(), mutated))
     }
 
     /// Generates a fresh variable name and binds it in the current scope.

@@ -70,6 +70,32 @@ Actor subclass: TypedGuardReturnActor
     {a, b} := n
     a + b
 
+  assignRest: n =>
+    n isNil ifTrue: [^self tag: #tagged]
+    a := n match: [a -> a + 1]
+    a
+
+  splitRest: n =>
+    n isNil ifTrue: [^self tag: #tagged]
+    {a, b} := n match: [
+      a when: [a > 2] -> {a, 10};
+      _ -> {0, 20}
+    ]
+    a + b
+
+  nestRest: n =>
+    n isNil ifTrue: [^self tag: #tagged]
+    b := a := n
+    c := (a := a + 1) + b
+    1 to: 3 do: [:i | a := a + i]
+    #[a, b, c]
+
+  splitThenLoop: n =>
+    n isNil ifTrue: [^self tag: #tagged]
+    {a, b} := {n, 1}
+    1 to: 3 do: [:i | a := a + i]
+    a + b
+
   /// Claims `-> Boolean` and answers whatever it is given.
   claim: x -> Boolean => x
 

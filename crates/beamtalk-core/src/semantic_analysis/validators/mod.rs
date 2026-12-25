@@ -103,7 +103,7 @@ pub(crate) use native_validators::{
 pub(crate) use operator_validators::{
     check_compiler_answered_methods, check_non_overridable_operator_methods,
 };
-pub(crate) use package_validators::check_package_qualifiers;
+pub(crate) use package_validators::{check_package_qualifiers, check_superclass_packages};
 pub(crate) use pending_call_validators::check_pending_call_receiver;
 pub use reserved_name_validators::{MODULE_INFO_FUNCTION, RESERVED_CLASS_MODULE_FUNCTIONS};
 pub(crate) use reserved_name_validators::{
@@ -113,8 +113,8 @@ pub(crate) use sendability_validators::{
     check_block_capture_sendability, check_undeclared_handle_class,
 };
 pub(crate) use structural_validators::{
-    check_ffi_arity, check_native_declaration_location, check_unresolved_classes,
-    check_unresolved_ffi_modules, check_unresolved_type_annotations,
+    check_ffi_arity, check_native_declaration_location, check_superclass_known,
+    check_unresolved_classes, check_unresolved_ffi_modules, check_unresolved_type_annotations,
 };
 // `pub`, not `pub(crate)`: `queries::ffi_sites_query`
 // (Language Service) reaches these from the standalone
