@@ -146,6 +146,31 @@ What changing classes costs, with a package of 200 classes; medians of 9 fresh n
 
 The spread between nodes is 20 to 70 %, so none of these is a difference.
 
+### One guard per class instead of one per node
+
+A prototype, not on the branch: each class that others rely on has a module of its own with a `changed/0`. The "two steps" build keeps the one guard and, once it has switched, reads a `persistent_term` for the class before it makes the look-up. ns per Lox call against reads in place, medians of 9 code layouts (first row) and 5 (the others).
+
+| What has changed on the node | Guard | Bytecode VM | Tree-walker |
+|---|---|--:|--:|
+| Nothing | one per node / per class / two steps | -22 % / -21 % / -22 % | -44 % / -43 % / -43 % |
+| One little-used class (`LoxCell`) | one per node | +7 % | +6 % |
+| | per class | **-22 %** | **-42 %** |
+| | two steps | -6 % | -15 % |
+| The most used class of each engine | per class | -18 % | -31 % |
+| | two steps | 0 % | -6 % |
+| All classes of the package (what one guard per package, or the standard library apart, comes to) | per class | +5 % | +3 % |
+| | two steps | +22 % | +31 % |
+
+Guard modules of 272 bytes, made from a template by replacing the module's name:
+
+| | 200 classes | 2,000 classes |
+|---|--:|--:|
+| Load, one at a time (ms) | 36 to 58 | 640 to 710 |
+| Load in one batch (ms) | 3 to 4 | 33 to 38 |
+| Code memory (batch / one at a time) | 0.3 / 0.4 MB | 2.9 / 3.9 MB |
+
+Swapping one guard takes 0.7 to 0.8 ms, 1.1 ms with 8 busy callers, and 200 guards in one batch 27 ms. The first swap can't stop a caller, because the version before it is only made old. A second swap purges that version. 8,000 such swaps under 8 callers killed none, but a process that was suspended at the entry of the guard was killed; `code:soft_purge/1` refuses there. So a guard may be swapped once, and not back.
+
 ## The type checker already flows element types
 
 Compiling these into the harness package and reading the `.core`:
