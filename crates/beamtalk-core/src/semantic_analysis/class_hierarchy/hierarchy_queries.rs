@@ -495,11 +495,13 @@ impl ClassHierarchy {
                     if anchored {
                         info.synthesize_value_surface(class);
                     } else {
+                        let written = info.methods.len();
                         let _ = Self::add_value_auto_methods(
                             class,
                             &mut info.methods,
                             &mut info.class_methods,
                         );
+                        info.record_slot_getters(written);
                     }
                 }
             }
@@ -575,6 +577,7 @@ impl ClassHierarchy {
                 (slot_data, existing_instance, existing_class)
             {
                 let info = self.classes.get_mut(class_name.as_str()).unwrap();
+                let written = info.methods.len();
                 let keyword_decision = Self::synthesize_auto_methods_from_state(
                     class_name,
                     &slots,
@@ -583,6 +586,7 @@ impl ClassHierarchy {
                     &mut info.methods,
                     &mut info.class_methods,
                 );
+                info.record_slot_getters(written);
                 // BT-4132: anchor only where the stored state determines the
                 // keyword decision, and never over an anchor the info already
                 // carries (e.g. a generated stdlib builtin's, decided from its
@@ -1018,19 +1022,12 @@ impl ClassHierarchy {
         })
     }
 
-    /// Whether `selector` is a getter that the compiler generated for a slot of `class` itself, as far
-    /// as is known here. A class that was read from a loaded module says less than its source does.
+    /// Whether `selector` is a getter that the compiler generated for a slot of `class` itself
+    /// ([`ClassInfo::slot_getters`]).
     #[must_use]
     pub fn is_generated_getter(&self, class: &str, selector: &str) -> bool {
-        self.get_class(class).is_some_and(|info| {
-            info.state.iter().any(|slot| slot == selector)
-                && info.methods.iter().any(|m| {
-                    m.selector == selector
-                        && m.doc.as_deref().is_some_and(|doc| {
-                            doc.ends_with(crate::synthetic_selectors::GENERATED_DOC_MARK)
-                        })
-                })
-        })
+        self.get_class(class)
+            .is_some_and(|info| info.slot_getters.iter().any(|slot| slot == selector))
     }
 
     /// Synthesize auto-generated slot methods from `ClassInfo` state fields.
@@ -1059,7 +1056,7 @@ impl ClassHierarchy {
                     class_name.clone(),
                     slot_type.clone(),
                     vec![],
-                    Some(crate::synthetic_selectors::GENERATED_DOC_MARK.into()),
+                    Some(EcoString::from("*(compiler-generated)*")),
                 ));
             }
 
@@ -1072,7 +1069,7 @@ impl ClassHierarchy {
                     class_name.clone(),
                     Some(crate::synthetic_selectors::synthesized_copy_return_type()),
                     vec![slot_type.clone()],
-                    Some(crate::synthetic_selectors::GENERATED_DOC_MARK.into()),
+                    Some(EcoString::from("*(compiler-generated)*")),
                 ));
             }
         }
@@ -1095,7 +1092,7 @@ impl ClassHierarchy {
             class_name.clone(),
             Some(crate::synthetic_selectors::synthesized_constructor_return_type()),
             slots.iter().map(|(_, ty)| ty.clone()).collect(),
-            Some(crate::synthetic_selectors::GENERATED_DOC_MARK.into()),
+            Some(EcoString::from("*(compiler-generated)*")),
         ));
         KeywordDecision::Known(Some(kw_sel))
     }
