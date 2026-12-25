@@ -77,6 +77,8 @@ Changing a class in a running system reaches its subclasses without recompiling 
 - **from one kind to another**: from `Actor` to `Server` (the `handleInfo:` it gains is not called in subclasses), or from `Actor` to `Value` or back (a subclass can't be started or built);
 - **an inherited field becomes `late`**: a read of it in a subclass before it is assigned fails with a `badkey` error instead of `UninitializedStateError`.
 
+BT-7128 tracks both.
+
 ### A Class Loaded Before Its Superclass Is an Actor
 
 A class is compiled as a value or as an actor, and its superclass decides which. If the superclass isn't loaded, the class is compiled as an actor, with a warning. It stays one when the superclass arrives, so `new` still raises "Use spawn instead". Load the superclass, then load the class again. A project load and `:sync` put superclasses first, so you see this when you load files one by one in the wrong order, or when the superclass's file doesn't compile.

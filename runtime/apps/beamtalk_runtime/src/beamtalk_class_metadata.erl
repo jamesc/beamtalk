@@ -1413,8 +1413,7 @@ foldl(Fun, Acc0) ->
 -doc """
 Fold over `{ClassName, Module}` pairs for every row with a known module.
 
-`beamtalk_class_registry:module_to_class_map/0` builds its map with it. Rows whose module field
-is unset (`undefined`) are skipped. Returns `Acc0` if the table does not exist.
+Rows whose module field is unset (`undefined`) are skipped. Returns `Acc0` if the table does not exist.
 """.
 -spec foldl_modules(fun(({class_name(), module()}, Acc) -> Acc), Acc) -> Acc.
 foldl_modules(Fun, Acc0) ->
@@ -1428,7 +1427,8 @@ foldl_modules(Fun, Acc0) ->
 
 -doc """
 `foldl_modules/2` with the module that the class's older actors run (BT-7130): for a class that
-`ClassBuilder` redefined, the one it had.
+`ClassBuilder` redefined, the one it had. `beamtalk_class_registry:module_to_class_map/0` builds
+its map with it.
 """.
 -spec foldl_code_modules(fun(({class_name(), module()}, Acc) -> Acc), Acc) -> Acc.
 foldl_code_modules(Fun, Acc0) ->
