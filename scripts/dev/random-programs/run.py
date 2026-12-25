@@ -225,6 +225,15 @@ REJECT = re.compile(r"is assigned in a block|writes outer local|arm writes outer
 BROKEN = re.compile(r"Code generation|Compiler port|Compile error|Core Erlang|verify found|carrier|interpolation")
 
 
+def closure_return(n, inside=False):
+    """Whether a block that is not run where it is written holds a `^`: at the prompt it answers from that block only."""
+    if not isinstance(n, (tuple, list)): return False
+    if n and n[0] == "ret" and inside: return True
+    if n and n[0] == "asg" and n[2][0] == "blk": inside = True
+    if n and n[0] == "kw" and n[1] in (["then"], ["ap"], ["ap", "with"], ["twice"]): inside = True
+    return any(closure_return(x, inside) for x in n)
+
+
 def job(a):
     out, bt, ids, size, prompt, typed, kinds = a
     progs = {}
@@ -261,6 +270,7 @@ def compare(out, bt, progs, prompt, typed, kinds):
                     if v[2] in msgs: continue
                     if w in "PS" and not (e and not e.startswith("!")) and not msgs: b.rejected.setdefault((w, i), v[2]); continue
                     if REJECT.search(v[2]): b.rejected[(w, i)] = v[2]; continue
+                if w in "PS" and closure_return(p): continue
                 if e is None: groups[v].append(w)
                 elif e.startswith("! "):
                     if not (type(v) is tuple and (v[0] == "?" or v[1] == e[2:])): wrong[w] = v
@@ -285,9 +295,10 @@ def main():
     ap.add_argument("--batch", type=int, default=100); ap.add_argument("--bt", default="beamtalk")
     ap.add_argument("--no-prompt", action="store_true"); ap.add_argument("--out", help="a new directory by default; an old one can hold a workspace of an older build, which the prompt then connects to")
     ap.add_argument("--kinds", default="VCAF", help="F alone: kept blocks may write the fields"); ap.add_argument("--show", type=int, default=15)
+    ap.add_argument("--ids", help="a file of program numbers, one a line, instead of --seed and --count")
     o = ap.parse_args()
     o.out = o.out or tempfile.mkdtemp(prefix="random-programs-")
-    ids = list(range(o.seed, o.seed + o.count))
+    ids = [int(x) for x in open(o.ids)] if o.ids else list(range(o.seed, o.seed + o.count)); o.count = len(ids)
     jobs = [(f"{o.out}/{n}", o.bt, ids[n * o.batch:(n + 1) * o.batch], o.size, not o.no_prompt and o.kinds != "F", n % 2 == 1, o.kinds)
             for n in range((o.count + o.batch - 1) // o.batch)]
     np = nd = 0; tally = collections.Counter(); rej = collections.Counter(); ex_rej = {}; seen = set()
