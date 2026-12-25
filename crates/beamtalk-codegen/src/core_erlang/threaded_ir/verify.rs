@@ -2495,28 +2495,38 @@ pub(in crate::core_erlang) fn verify_sibling_reads(
 /// [`ThreadedStmt::LocalRebind`]'s `value_var` must be what `lookup` (the
 /// generator's variable scope at the hand-off) answers for the local, so the
 /// frame's later code reads the rebound value. A rebind nested inside a frame
-/// node belongs to the inner frame, as in [`verify_sibling_reads`]. Reached in
+/// node belongs to the inner frame, as in [`verify_sibling_reads`]. At the REPL
+/// root a binding is read from the bindings map and held in no variable
+/// (`lower_local_assignment_producer`), so a rebind `Put` in the root frame's
+/// map is visible when `lookup` answers no variable for it. Reached in
 /// production through [`CoreErlangGenerator::report_rebinds_visible`].
 pub(in crate::core_erlang) fn verify_rebinds_visible<'a>(
     prelude: &[ThreadedStmt],
     lookup: impl Fn(&str) -> Option<&'a String>,
 ) -> Vec<VerifyError> {
-    let mut last: Vec<(&str, &str, Span)> = Vec::new();
+    let mut last: Vec<(&str, &str, bool, Span)> = Vec::new();
     for stmt in prelude {
         if let ThreadedStmt::LocalRebind {
             local,
             value_var,
+            frame,
+            lowering,
             span,
             ..
         } = stmt
         {
-            last.retain(|(l, _, _)| *l != local.as_str());
-            last.push((local.as_str(), value_var.as_str(), *span));
+            let in_root_map =
+                *frame == FrameId::ROOT && matches!(lowering, RebindLowering::MapPut { .. });
+            last.retain(|(l, ..)| *l != local.as_str());
+            last.push((local.as_str(), value_var.as_str(), in_root_map, *span));
         }
     }
     last.into_iter()
-        .filter_map(|(local, value_var, at)| {
+        .filter_map(|(local, value_var, in_root_map, at)| {
             let bound = lookup(local);
+            if bound.is_none() && in_root_map {
+                return None;
+            }
             (bound.map(String::as_str) != Some(value_var)).then(|| VerifyError::RebindNotVisible {
                 local: local.to_string(),
                 value_var: value_var.to_string(),

@@ -194,6 +194,30 @@ mod registry {
         /// closed argument list and its `LocalRebind`s are scoped there
         /// (`ProducerSiteNotThreaded` at the method root).
         ClassSendOperandsInPlace,
+        /// BT-7135: a loop or fold that is a method-root statement itself is not
+        /// a producer site when an assignment in one of its operands sends the
+        /// statement through the producer path, as before BT-7135, so the
+        /// locals its block writes are dropped (`ProducerSiteNotThreaded`).
+        StatementConstructNotASite,
+        /// BT-7135: an inline control-flow producer at the prompt leaves its
+        /// value marked as a `{Value, Bindings}` tuple after unpacking it, as
+        /// before BT-7135 (`ConstructCarrierInPlace`).
+        ReplTupleMarkKept,
+        /// BT-7135: at the prompt a construct that is the value of a
+        /// value-position assignment is not a producer site, as before BT-7135,
+        /// so the binding holds its tuple (`ConstructCarrierInPlace`).
+        ReplAssignedConstructNotASite,
+        /// BT-7135: a REPL `match:` leaves its `{Value, Bindings}` tuple unmarked,
+        /// as before BT-7135, so an input that is one answers the tuple and
+        /// drops the writes (`ConstructCarrierInPlace`).
+        ReplMatchTupleUnmarked,
+        /// BT-7135: at the prompt a construct read as a value answers its
+        /// `{Value, Bindings}` tuple, as before BT-7135
+        /// (`ConstructCarrierInPlace`).
+        ReplValueKeepsTuple,
+        /// BT-7135: the constructs of a block kept at the prompt are not producer
+        /// sites, so they drop their writes to the block's locals.
+        ReplClosureSitesNotRegistered,
         /// BT-4089: a tuple-acc fold's post-fold repack seeds from the
         /// ambient actor `State`, as before BT-4089, whatever the scope
         /// (`ActorStateInClassMethod` in a scope whose frame has none).
