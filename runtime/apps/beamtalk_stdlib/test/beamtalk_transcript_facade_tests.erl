@@ -427,7 +427,7 @@ remote_leader_test_() ->
                             ok = logger:remove_handler(beamtalk_transcript_log),
                             ok = logger:add_handler(beamtalk_transcript_log, logger_std_h, #{}),
                             try
-                                beamtalk_logging_config:transcript_metadata()
+                                beamtalk_logging_config:transcript_leader_metadata()
                             after
                                 ok = logger:remove_handler(beamtalk_transcript_log),
                                 ok = beamtalk_logging_config:install_transcript_handler()
@@ -435,7 +435,7 @@ remote_leader_test_() ->
                         end,
                         []
                     ]),
-                    ?assertEqual([domain], maps:keys(Metadata))
+                    ?assertEqual(#{}, Metadata)
                 end}
             ]
         end}.

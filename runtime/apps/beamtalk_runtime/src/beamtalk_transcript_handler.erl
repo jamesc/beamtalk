@@ -19,7 +19,7 @@ that ends while a writer waits ends the wait with an error.
 
 A process whose group leader is on another node, one started from there, say,
 also writes the line to that leader, as `Console` does, and waits in the same
-way (BT-7143). `beamtalk_logging_config:transcript_metadata/0` names the leader.
+way (BT-7143). `beamtalk_logging_config:transcript_leader_metadata/0` names the leader.
 The other node's Logger configuration does not apply to the line.
 """.
 

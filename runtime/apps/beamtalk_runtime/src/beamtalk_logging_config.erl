@@ -45,7 +45,7 @@ Every filter fun registered with `logger` is an external fun
     log/3,
     set_domain/1,
     transcript_domain/0,
-    transcript_metadata/0,
+    transcript_leader_metadata/0,
     log_to_stderr/0,
     admit_beamtalk_events/0,
     ignore_forwarded_events/0,
@@ -224,8 +224,8 @@ transcript_domain() ->
     ?TRANSCRIPT_DOMAIN.
 
 -doc """
-The metadata for a `Transcript` event of the calling process: its domain, and
-what a group leader on another node needs (BT-7143).
+What a `Transcript` event of the calling process needs, beside its domain, when
+the process's group leader is on another node (BT-7143); else an empty map.
 
 OTP sends every event of such a process to that node through `logger_proxy`,
 one process whose queue drops events when very many wait. So when
@@ -234,13 +234,12 @@ that route: its `gl` is local, and it names the leader, to which the handler
 writes in the calling process. A transcript handler of another module, which a
 release's `sys.config` can define, leaves OTP's route as it is.
 """.
--spec transcript_metadata() -> logger:metadata().
-transcript_metadata() ->
-    Metadata = #{domain => ?TRANSCRIPT_DOMAIN},
+-spec transcript_leader_metadata() -> logger:metadata().
+transcript_leader_metadata() ->
     Leader = group_leader(),
     case node(Leader) =/= node() andalso own_transcript_handler() of
-        true -> Metadata#{gl => self(), beamtalk_transcript_leader => Leader};
-        false -> Metadata
+        true -> #{gl => self(), beamtalk_transcript_leader => Leader};
+        false -> #{}
     end.
 
 -spec own_transcript_handler() -> boolean().
