@@ -11,7 +11,7 @@
 use crate::ast::{
     BinaryEndianness, BinarySegment, BinarySegmentType, BinarySegmentValue, BinarySignedness,
     Expression, Identifier, Literal, MessageSelector, Pattern, binary_literal_size,
-    binary_size_vars, first_invalid_pattern_size_expr,
+    first_invalid_pattern_size_expr, guard_expression_vars,
 };
 use crate::source_analysis::{Span, Token, TokenKind};
 use ecow::EcoString;
@@ -462,7 +462,7 @@ impl Parser {
                     Expression::Cascade { .. } => "a cascade".to_string(),
                     _ => "this expression".to_string(),
                 };
-                let pattern_var = binary_size_vars(bad)
+                let pattern_var = guard_expression_vars(bad)
                     .into_iter()
                     .map(|id| id.name.as_str())
                     .find(|name| bound_here.contains(name));

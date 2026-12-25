@@ -150,8 +150,15 @@ impl CoreErlangGenerator {
         };
         let frame = self.current_frame();
         let (seed_prelude, seeds) = self.seed_repl_params(&params, frame, expr.span())?;
+        let enclosing_mark = self.repl_loop_mutated();
         let mut lowered =
             self.lower_inline_control_flow(expr, tail, root_producer_locals.is_some())?;
+        // BT-7135: the tuple is unpacked in the prelude, so the value answered is
+        // not one, whatever the construct or one nested in it marked. Left
+        // marked, the REPL assembler took the value apart again.
+        if lowered.is_some() && !fault!(ReplTupleMarkKept) {
+            self.set_repl_loop_mutated(enclosing_mark);
+        }
         if !seeds.is_empty() {
             let Some(tv) = lowered.as_mut() else {
                 return Err(CodeGenError::Internal(

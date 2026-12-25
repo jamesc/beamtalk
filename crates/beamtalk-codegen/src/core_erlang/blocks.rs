@@ -36,7 +36,6 @@
 
 use super::generator::BuilderInstanceSuper;
 use super::{CodeGenError, CoreErlangGenerator, Result};
-use crate::core_erlang::carrier::Lowered;
 use crate::core_erlang::threading_analysis::ThreadedLocals;
 use beamtalk_cerl_doc::Document;
 use beamtalk_cerl_doc::docvec;
@@ -536,7 +535,19 @@ impl CoreErlangGenerator {
             // block's value and `threaded_expression` unwraps it itself.
             let expr = if is_last { *expr } else { expr.unwrap_parens() };
             let kind = Self::classify_block_expr(self, expr, is_last);
+            // BT-7135: at the prompt each construct of a kept block must hand
+            // the block's own locals back (`closure_prelude_doc` checks it).
+            let outer_sites = if self.repl_closure_frame.is_some() {
+                let sites = self.repl_closure_producer_sites(expr);
+                Some(std::mem::replace(&mut self.repl_closure_sites, sites))
+            } else {
+                None
+            };
             let doc = self.generate_block_expr(expr, &kind)?;
+            if let Some(outer) = outer_sites {
+                let unchecked = std::mem::replace(&mut self.repl_closure_sites, outer);
+                self.check_repl_frame_producer_sites(&[], &unchecked, expr.span());
+            }
             docs.push(doc);
         }
 
@@ -698,7 +709,12 @@ impl CoreErlangGenerator {
         let Expression::DestructureAssignment { pattern, value, .. } = expr else {
             unreachable!("caller guarantees DestructureAssignment");
         };
-        let (mut docs, rhs_var) = self.generate_destructure_bindings_with_value(pattern, value)?;
+        let frame = self.current_frame();
+        let mut prelude = Vec::new();
+        let (extraction, rhs_var) =
+            self.lower_plain_destructure(pattern, value, frame, &mut prelude)?;
+        let mut docs = vec![self.closure_prelude_doc(&prelude, expr.span())];
+        docs.extend(extraction);
         if is_last {
             docs.push(leaf::var(rhs_var));
         }
@@ -742,7 +758,7 @@ impl CoreErlangGenerator {
             && self.local_producer_locals(value).is_none()
             && self.contained_local_assignment_targets(value).is_empty()
         {
-            let val_doc = self.lower_expression(value).map(Lowered::into_doc)?;
+            let val_doc = self.operand_doc(value)?;
             self.bind_var(var_name, &core_var);
             return Ok(docvec!["let ", leaf::var(core_var), " = ", val_doc, " in ",]);
         }

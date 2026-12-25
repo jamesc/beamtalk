@@ -17,3 +17,176 @@ val := 42
 
 val match: [42 -> "found"; _ -> "not found"]
 // => "found"
+
+// ===========================================================================
+// GUARD THAT READS A SESSION VARIABLE (BT-7135)
+// ===========================================================================
+
+limit := 10
+// => 10
+
+12 match: [v when: [v > limit] -> "over"; _ -> "within"]
+// => "over"
+
+7 match: [v when: [v > limit] -> "over"; _ -> "within"]
+// => "within"
+
+// In parentheses, in arithmetic, and beside a pattern variable of an earlier arm
+{12, 1} match: [{v, 0} -> v; {v, w} when: [(v + w) > (limit + 2)] -> "over"; _ -> "within"]
+// => "over"
+
+// A type arm, an array arm and a binary arm lower their guards elsewhere
+12 match: [v :: Integer when: [v > limit] -> "over"; _ -> "within"]
+// => "over"
+
+#[12] match: [#[v] when: [v > limit] -> "over"; _ -> "within"]
+// => "over"
+
+"abc" match: [<<b:8, _/binary>> when: [b > limit] -> "over"; _ -> "within"]
+// => "over"
+
+// A pattern variable of the same name is the arm's own
+3 match: [limit when: [limit > 5] -> "over"; _ -> "within"]
+// => "within"
+
+// The guard reads what the scrutinee wrote; a write in an arm is kept
+(limit := 20) match: [v when: [v > limit] -> 1; v when: [v =:= limit] -> limit := 30; _ -> 0]
+// => 30
+
+limit
+// => 30
+
+// In a block, for each element
+#(29, 31) collect: [:e | e match: [v when: [v > limit] -> "over"; _ -> "within"]]
+// => ["\"within\"","\"over\""]
+
+5 match: [v when: [v > noSuchLimit] -> 1; _ -> 0]
+// => ERROR: Undefined variable
+
+// ===========================================================================
+// CONSTRUCT WITH AN ASSIGNMENT IN AN OPERAND, OR ASSIGNED IN VALUE POSITION
+// (BT-7135): its value and its writes both arrive
+// ===========================================================================
+
+hit := 5
+// => 5
+
+(found := nil) ifNil: [hit := 1]
+// => 1
+
+#[found, hit]
+// => #[nil, 1]
+
+answer := (found := 3) ifNotNil: [:e | hit := e. {e, 4}]
+// => {3, 4}
+
+#[found, hit]
+// => #[3, 3]
+
+#[(n := #(1, 2) count: [:e | hit := e. true]), hit]
+// => #[2, 2]
+
+(n := #(1, 2, 3) inject: 0 into: [:a :e | hit := e. a + e]) + hit
+// => 9
+
+n
+// => 6
+
+// A `match:` whose arm is itself a loop or an evaluated block
+3 match: [3 -> #(1, 2) do: [:e | hit := e]; _ -> 0]
+// => nil
+
+hit
+// => 2
+
+answer := 3 match: [3 -> [hit := 7. hit + 1] value; _ -> 0]
+// => 8
+
+#[answer, hit]
+// => #[8, 7]
+
+// A destructuring whose value holds an assignment
+{first, second} := (hit := {1, 2})
+// => {1, 2}
+
+#[first, second, hit]
+// => #[1, 2, {1, 2}]
+
+{first, second} := {([own0 := 1. 3] value), 4}
+// => {3, 4}
+
+#[first, second]
+// => #[3, 4]
+
+// A kept block with a loop in it is a function, not the loop's result
+keeper := [#(1, 2) do: [:e | seen := e]. 5]
+// => _
+
+keeper value
+// => 5
+
+// A block or loop that assigns a name of its own, read as a value
+(3 =:= ([own1 := 1. 3] value)) ifFalse: [^2]. 7
+// => 7
+
+((#(1) inject: 3 into: [:sum :e | own2 := e. sum]) =:= 3) ifTrue: ["yes"] ifFalse: ["no"]
+// => "yes"
+
+"{([own3 := 1. 3] value) + 1}"
+// => "4"
+
+(3 =:= (#(3) detect: [:e | own4 := e. true])) and: [true]
+// => true
+
+([own5 := #(1, 2). own5] value) do: [:e | hit := e]
+// => nil
+
+hit
+// => 2
+
+// A binary segment size that names a session variable
+bits := 8
+// => 8
+
+"AB" match: [<<first:bits, _/binary>> -> first; _ -> 0]
+// => 65
+
+{1, "AB"} match: [{1, <<first:bits, _/binary>>} -> first; _ -> 0]
+// => 65
+
+// A destructuring in a kept block whose value holds an assignment
+kept := [own6 := 0. {own7, own8} := (own6 := {1, 2}). own6]
+// => _
+
+kept value
+// => {1, 2}
+
+// A write that would be lost is an error, not a stale value
+#(1) do: [:e | own9 := e]. "{[own9 := 5. 3] value}"
+// => ERROR: assigning `own9`, a variable of this input
+
+// An assignment inside an expression, to a variable of the kept block itself
+bump := [:own10 | #[own10, (own10 := own10 + 1)]. own10]
+// => _
+
+bump value: 4
+// => 5
+
+mixed := [own11 := 0. #(1) do: [:e | own11 := e]. own12 := #[(own11 := own11 + 1), own11]. own12]
+// => _
+
+mixed value
+// => #[2, 2]
+
+// A construct in a kept block that writes the block's own variable
+looped := [:own13 | #(1, 2) do: [:e | own13 := own13 + e]. true ifTrue: [own13 := own13 * 2]. own13]
+// => _
+
+looped value: 1
+// => 8
+
+guarded := [own14 := 0. [own14 := 2. 1 / 0] on: Error do: [:e | own14 := own14 + 1]. own14]
+// => _
+
+guarded value
+// => 1

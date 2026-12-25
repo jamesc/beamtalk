@@ -226,8 +226,83 @@ impl CoreErlangGenerator {
         &mut self,
         expr: &Expression,
     ) -> Result<Document<'static>> {
-        self.lower_expression(expr)?
-            .into_value("generate_expression")
+        self.lower_value(expr, "generate_expression")
+    }
+
+    /// `expr` lowered as a value: in a method an internal error naming `what`
+    /// when it answers a carrier, at the prompt
+    /// [`Self::repl_value_expression`].
+    pub(in crate::core_erlang) fn lower_value(
+        &mut self,
+        expr: &Expression,
+        what: &str,
+    ) -> Result<Document<'static>> {
+        if self.is_repl_mode() {
+            return self.repl_value_expression(expr);
+        }
+        self.lower_expression(expr)?.into_value(what)
+    }
+
+    /// The document of `expr`, an operand or a segment whose value is read
+    /// where it stands: [`Self::repl_value_expression`] at the prompt, and in a
+    /// method whichever shape its lowering answers (BT-7135).
+    pub(in crate::core_erlang) fn operand_doc(
+        &mut self,
+        expr: &Expression,
+    ) -> Result<Document<'static>> {
+        if self.is_repl_mode() {
+            return self.repl_value_expression(expr);
+        }
+        self.lower_expression(expr).map(carrier::Lowered::into_doc)
+    }
+
+    /// `expr` where the REPL reads its value (BT-7135). Every name a block of
+    /// `expr` assigns is a key of the bindings map there, so a construct answers
+    /// its `{Value, Bindings}` tuple even when all it writes is its own
+    /// (`"{[w := 1. 3] value}"`); semantic analysis rejects one that writes a
+    /// binding from outside where no producer adopts the map. The tuple is taken
+    /// apart here, and its mark (`repl_loop_mutated`) goes with it: what encloses
+    /// `expr` is not a tuple because `expr` was. A write to a name that an earlier
+    /// statement of the input assigned would be dropped, so that is an error.
+    /// Semantic analysis rejects most of them first, and alone knows the names of
+    /// earlier inputs.
+    pub(in crate::core_erlang) fn repl_value_expression(
+        &mut self,
+        expr: &Expression,
+    ) -> Result<Document<'static>> {
+        let enclosing_mark = self.repl_loop_mutated();
+        self.set_repl_loop_mutated(false);
+        let version = self.state_version();
+        let lowered = self.lower_expression(expr);
+        // A bindings map bound inside `expr` is out of scope after it.
+        self.set_state_version(version);
+        let marked = self.repl_loop_mutated();
+        self.set_repl_loop_mutated(enclosing_mark);
+        let carrier = match lowered? {
+            carrier::Lowered::Value(doc) if !marked => return Ok(doc),
+            carrier::Lowered::Value(doc) => carrier::ThreadedCarrier::new(doc),
+            carrier::Lowered::Carrier(carrier) => carrier,
+        };
+        if let Some(name) = self.repl_assigned_name_written_by(expr) {
+            return Err(CodeGenError::UnsupportedFeature {
+                feature: format!(
+                    "assigning `{name}`, a variable of this input, in a block whose value is \
+                     read here; assign the value to a variable first ({})",
+                    carrier::CARRIER_IN_VALUE_POSITION
+                ),
+                span: Some(expr.span()),
+            });
+        }
+        if fault!(ReplValueKeepsTuple) {
+            self.set_repl_loop_mutated(marked);
+            self.report_threaded_ir_verify_errors(
+                &[threaded_ir::VerifyError::ConstructCarrierInPlace { at: expr.span() }],
+                "a REPL expression read as a value answers a construct's tuple",
+                expr.span(),
+            );
+            return Ok(carrier.into_doc());
+        }
+        Ok(carrier.into_value_doc())
     }
 
     /// [`Self::generate_expression`] for a position that unpacks a threading

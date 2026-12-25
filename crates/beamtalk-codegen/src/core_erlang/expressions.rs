@@ -22,7 +22,6 @@ use super::control_flow::{Closure, FieldWriteSite};
 use super::dispatch_codegen::{runtime_send_doc, send_arg_list_doc};
 use super::threaded_ir::{self, ThreadedStmt, ValueRef};
 use super::{CodeGenError, CoreErlangGenerator, Result};
-use crate::core_erlang::carrier::Lowered;
 use beamtalk_cerl_doc::Document;
 use beamtalk_cerl_doc::docvec;
 use beamtalk_cerl_doc::form;
@@ -156,7 +155,7 @@ impl CoreErlangGenerator {
                     }
                 }
                 StringSegment::Interpolation(expr) => {
-                    let expr_doc = self.lower_expression(expr).map(Lowered::into_doc)?;
+                    let expr_doc = self.operand_doc(expr)?;
                     let (chain_prefix, reference) =
                         self.interpolation_segment_chain(expr_doc, expr);
                     let_bindings.push(chain_prefix);
