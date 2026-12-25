@@ -171,15 +171,23 @@ class Batch:
                 if j == 0 and not has_ret(prog):
                     ls = [". ".join(pre)] + body
                     lines += ls; tags += [None] * (len(ls) - 1) + [("S", i, j)]
+            # A kept block holds every binding of the session, earlier blocks included, and some 24 of
+            # them exhaust the workspace's memory.
+            kept = sorted(set(re.findall(r"\b([a-z]\d+_\d+) := \[", " ".join(body))))
+            lines += [f"{k} := nil" for k in kept]; tags += ["skip"] * len(kept)
         os.makedirs(s.dir + "/p", exist_ok=True)
         rc, out, err = s.sh(["repl", "--ephemeral", "--no-color"], s.dir + "/p", "\n".join(lines) + "\n")
         open(s.dir + "/p.out", "w").write(out + "\n--- stderr\n" + err)
         chunks = re.split(r"(?m)^> ?$\n?", out)[1:]
-        if len(chunks) < len(lines): print(f"{s.dir}/p: {len(chunks)} answers for {len(lines)} inputs", file=sys.stderr)
+        if "Reconnect failed" in out:
+            del chunks[-1]
+            print(f"DIFF the workspace died in this input\n  {lines[len(chunks)]}", flush=True)
+        elif len(chunks) < len(lines): print(f"{s.dir}/p: {len(chunks)} answers for {len(lines)} inputs", file=sys.stderr)
         r, bad = {}, False
         for t, ch in zip(tags, chunks):
             ls = [l for l in ch.split("\n") if l]
             e = [l for l in ls if l.startswith("Error: ")]
+            if t == "skip": continue
             if t is None:
                 if e: bad = bad or e[0]
                 continue
@@ -198,7 +206,7 @@ def norm(v):
 
 # Documented restrictions of the language: a program that hits one is counted, not reported.
 REJECT = re.compile(r"is assigned in a block|writes outer local|arm writes outer|bound multiple times|when:. guard|Non-exhaustive|returns non-locally|ends the input with its value|"
-                    r"not threaded|cleanup|cannot return the write|is written in the guard")
+                    r"not threaded|cleanup|cannot return the write|is written in the guard|BT-4003")
 
 
 def job(a):
