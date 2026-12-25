@@ -556,10 +556,17 @@ def cmd_pack_build(args):
     d = Path(args.dir)
     d.mkdir(parents=True, exist_ok=True)
     rc = cmd_pack_rust_tests(argparse.Namespace(archive=str(d / RUST_ARCHIVE)))
-    if rc != 0:
-        return rc
     # After the archive: its build leaves the binaries with the test features on, and
     # `bins` must hold the ones that ship.
+    return rc or cmd_pack_plain(args)
+
+
+def cmd_pack_plain(args):
+    """`pack-plain DIR`: `bins` and `beam`, from a finished `just build` or `just build-plain`."""
+    if not require_build("pack-plain"):
+        return 1
+    d = Path(args.dir)
+    d.mkdir(parents=True, exist_ok=True)
     out("📦 Packing bins (a plain `cargo build --bins`) and beam...")
     rc = cmd_build_bins(None)
     if rc != 0:
@@ -569,7 +576,7 @@ def cmd_pack_build(args):
     share = ["target/share"] if (ROOT / "target/share").is_dir() else []
     tar_pack(d / BINS_TAR, [f"target/debug/{b}{EXE}" for b in BUNDLE_BINS] + [WORKSPACE_MARK] + share)
     tar_pack(d / BEAM_TAR, BEAM_PATHS)
-    for name in (RUST_ARCHIVE, BINS_TAR, BEAM_TAR):
+    for name in (BINS_TAR, BEAM_TAR):
         out(f"   {name}: {(d / name).stat().st_size / 1e6:.0f} MB")
     out(f"✅ Build packed into {d}")
     return 0
@@ -1499,6 +1506,9 @@ def main(argv=None):
     s = sub.add_parser("pack-build")
     s.add_argument("dir")
     s.set_defaults(fn=cmd_pack_build)
+    s = sub.add_parser("pack-plain")
+    s.add_argument("dir")
+    s.set_defaults(fn=cmd_pack_plain)
     s = sub.add_parser("unpack-build")
     s.add_argument("dir")
     s.set_defaults(fn=cmd_unpack_build)
