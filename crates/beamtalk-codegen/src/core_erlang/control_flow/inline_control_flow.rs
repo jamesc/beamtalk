@@ -207,13 +207,14 @@ impl CoreErlangGenerator {
             // (`repl_adoption_prelude`).
             let cached = self.repl_producer_cached_bindings(expr);
             if !cached.is_empty() {
-                let frame = self.current_frame();
+                let entry = self.construct_entry();
+                let frame = entry.frame;
                 let _ = self.drop_cached_repl_bindings(&cached);
                 let tuple = self
                     .generate_match(value, arms)?
                     .into_carrier("a REPL match: that adopts bindings")?;
                 let carrier = self.fresh_temp_var("CF");
-                let adopt = self.extract_state_family(&carrier, frame, span);
+                let adopt = self.extract_state_family(&carrier, entry, span);
                 let prelude =
                     self.repl_adoption_prelude(&carrier, tuple, &cached, adopt, frame, span)?;
                 return Ok(Some(ThreadedValue {
@@ -221,12 +222,12 @@ impl CoreErlangGenerator {
                     value: ValueRef::CarrierValue(carrier),
                 }));
             }
-            let frame = self.current_frame();
+            let entry = self.construct_entry();
             let tuple = self
                 .generate_match(value, arms)?
                 .into_carrier("a match: that threads")?;
             return Ok(Some(
-                self.control_flow_tuple_to_threaded_value(tuple, frame, span)?,
+                self.control_flow_tuple_to_threaded_value(tuple, entry, span)?,
             ));
         }
         // ADR 0131 Phase 2d (BT-3798): a `Dictionary` lookup whose handler

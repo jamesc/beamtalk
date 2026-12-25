@@ -222,6 +222,11 @@ mod registry {
         /// a class method or an actor's method, as it was before BT-7135:
         /// compiled closed, so `m := n := 5` drops the write to `n`.
         KeptBlockAssignedValueClosed,
+        /// The step that adopts a conditional's `State` starts from the version
+        /// minted last, one its receiver's construct bound inside the
+        /// conditional's own document, as before BT-7135: the frame's chain ends
+        /// before it, so a loop hands on the state from before the conditional.
+        ConstructStepFromLastVersion,
         /// BT-4089: a tuple-acc fold's post-fold repack seeds from the
         /// ambient actor `State`, as before BT-4089, whatever the scope
         /// (`ActorStateInClassMethod` in a scope whose frame has none).

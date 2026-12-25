@@ -168,6 +168,16 @@ impl FieldWriteSite {
     }
 }
 
+/// Where a construct that answers a `{Value, State}` tuple starts: the frame it
+/// is built in and the `State` version live there. Both change while the tuple's
+/// document is built, so they are captured before it
+/// ([`CoreErlangGenerator::construct_entry`]).
+#[derive(Clone, Copy)]
+pub(in crate::core_erlang::control_flow) struct ConstructEntry {
+    pub(in crate::core_erlang::control_flow) frame: FrameId,
+    state_version: usize,
+}
+
 impl CoreErlangGenerator {
     /// builds the real, un-rendered `Bind` (plus its `"let Val =
     /// <value> in "` preamble) for an `Actor`/`ValueType` field write.
@@ -885,8 +895,8 @@ impl CoreErlangGenerator {
     /// `State` `Bind` comes first and each rebind reads through it. A
     /// conditional that is not a producer gets the legacy prelude.
     ///
-    /// `frame` MUST be captured by the caller via
-    /// [`CoreErlangGenerator::current_frame`] BEFORE building `tuple_doc` —
+    /// `entry` MUST be captured by the caller via
+    /// [`CoreErlangGenerator::construct_entry`] BEFORE building `tuple_doc` —
     /// never recomputed here. Building `tuple_doc` calls
     /// `generate_conditional_branch_inline` for the construct's own
     /// branch(es), each via `with_branch_context`, which mints a fresh
@@ -900,12 +910,13 @@ impl CoreErlangGenerator {
     pub(in crate::core_erlang::control_flow) fn conditional_tuple_to_threaded_value(
         &mut self,
         tuple_doc: ThreadedCarrier,
-        frame: FrameId,
+        entry: ConstructEntry,
         span: Span,
         arms: &[&Block],
         tail: ProducerTail,
         producer: bool,
     ) -> Result<ThreadedValue> {
+        let frame = entry.frame;
         let carrier = self.fresh_temp_var("CF");
         let value = ValueRef::CarrierValue(carrier.clone());
         // The method root and a registered frame (a `BranchArm`, a loop or fold
@@ -916,7 +927,7 @@ impl CoreErlangGenerator {
         } else {
             Vec::new()
         };
-        let family_binds = self.extract_state_family(&carrier, frame, span);
+        let family_binds = self.extract_state_family(&carrier, entry, span);
         // BT-4461: in the REPL the construct adopts the bindings map whole; the
         // bindings its frame holds in variables that it writes are read back
         // out of that map (`repl_adoption_prelude`).
@@ -964,6 +975,14 @@ impl CoreErlangGenerator {
         Ok(ThreadedValue { prelude, value })
     }
 
+    /// The [`ConstructEntry`] of a construct about to be built here.
+    pub(in crate::core_erlang::control_flow) fn construct_entry(&self) -> ConstructEntry {
+        ConstructEntry {
+            frame: self.current_frame(),
+            state_version: self.state_version(),
+        }
+    }
+
     /// [`Self::conditional_tuple_to_threaded_value`] for a `match:` that
     /// threads no outer local of its own but whose arms thread the actor's
     /// `State` (`match_needs_state_threading`).
@@ -980,12 +999,12 @@ impl CoreErlangGenerator {
     pub(super) fn control_flow_tuple_to_threaded_value(
         &mut self,
         tuple_doc: ThreadedCarrier,
-        frame: FrameId,
+        entry: ConstructEntry,
         span: Span,
     ) -> Result<ThreadedValue> {
         self.conditional_tuple_to_threaded_value(
             tuple_doc,
-            frame,
+            entry,
             span,
             &[],
             ProducerTail::Rebind,
@@ -1009,17 +1028,33 @@ impl CoreErlangGenerator {
     /// The families come from context ([`Self::conditional_families`]): none
     /// at the root of a class or value-type method, where no `State` version
     /// is minted at all.
+    ///
+    /// The step's source is the version live where the construct starts
+    /// ([`ConstructEntry`]), never the latest one minted: a receiver that is
+    /// itself a construct mints versions inside the tuple's own document, and
+    /// they end with it. A step from one of those would cut the frame's chain,
+    /// so a loop would hand its next iteration the state from before the step.
     pub(super) fn extract_state_family(
         &mut self,
         tuple_var: &str,
-        frame: FrameId,
+        entry: ConstructEntry,
         span: Span,
     ) -> Vec<ThreadedStmt> {
+        let ConstructEntry {
+            frame,
+            state_version: source_version,
+        } = entry;
+        // Test-only fault injection: the source from before BT-7135
+        // (`tests/conditional_step_corpus.rs`).
+        let source_version = if fault!(ConstructStepFromLastVersion) {
+            self.state_version()
+        } else {
+            source_version
+        };
         let families = self.conditional_families(frame);
         if families.as_slice().is_empty() {
             return Vec::new();
         }
-        let source_version = self.state_version();
         let _ = self.next_state_var();
         let target_version = self.state_version();
         family_slots::extract_family_slots(
