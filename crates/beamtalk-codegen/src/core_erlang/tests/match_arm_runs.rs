@@ -8,6 +8,7 @@
 //! [`one_case_answers_what_one_case_per_arm_answers`] compares the two forms
 //! over generated matches; the other tests pin the shape.
 
+use std::collections::BTreeSet;
 use std::fmt::Write as _;
 
 use super::codegen;
@@ -257,29 +258,18 @@ const VALUES: &[&str] = &[
 /// Never matches one of [`VALUES`], and is no clause of a shared `case`.
 const APART: &str = "#[p, q] -> {0, p, q}";
 
-/// A match with its arms next to each other answers, for every value, what
-/// the same match with every arm in a `case` of its own does. The latter has
-/// an `Array` arm, which no value matches, between every two arms. Both end
-/// their method; a third match is a value the method goes on to use, which
-/// unwraps a `String` before its arms and not after them.
-#[test]
-fn one_case_answers_what_one_case_per_arm_answers() {
-    const MATCHES: usize = 120;
-    // Numerical Recipes' LCG: the same matches on every run.
-    let mut seed: u32 = 7110;
-    let mut pick = |n: usize| {
-        seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
-        (seed >> 16) as usize % n
-    };
+/// Runs every match of `matches`, each a list of arms, with every value of
+/// `values` in three forms, asserts that they answer the same, and answers the
+/// distinct answers; `None` without an Erlang toolchain.
+///
+/// The match with every arm in a `case` of its own has an `Array` arm, which no
+/// value matches, between every two arms. The match with its arms next to each
+/// other ends its method, as that one does; in the third form it is a value the
+/// method goes on to use, which unwraps a `String` before its arms and not
+/// after them.
+fn answers(matches: &[Vec<String>], values: &[&str]) -> Option<BTreeSet<String>> {
     let mut src = "Object subclass: Foo\n".to_string();
-    for m in 0..MATCHES {
-        let mut arms: Vec<String> = Vec::new();
-        for i in 1..=(3 + pick(8)) {
-            // Half of the matches have binary arms only.
-            let arm = ARMS[pick(if m % 2 == 0 { 30 } else { ARMS.len() })];
-            arms.push(arm.replace("{N}", &i.to_string()));
-        }
-        arms.push("_ -> #none".to_string());
+    for (m, arms) in matches.iter().enumerate() {
         for (name, separator) in [
             ("value", ";\n      ".to_string()),
             ("together", ";\n      ".to_string()),
@@ -295,36 +285,142 @@ fn one_case_answers_what_one_case_per_arm_answers() {
         }
     }
     let core = codegen(&src);
-    let names: Vec<(String, &str)> = ["value", "together", "apart"]
-        .iter()
+    let names: Vec<(&str, usize, &str)> = ["value", "together", "apart"]
+        .into_iter()
         .flat_map(|name| {
-            (0..MATCHES).flat_map(move |m| VALUES.iter().map(move |v| (format!("{name}{m}:"), *v)))
+            (0..matches.len()).flat_map(move |m| values.iter().map(move |v| (name, m, *v)))
         })
+        .collect();
+    let selectors: Vec<String> = names
+        .iter()
+        .map(|(name, m, _)| format!("{name}{m}:"))
         .collect();
     let probes: Vec<(&str, String)> = names
         .iter()
-        .map(|(name, value)| (name.as_str(), format!("[#{{}}, {value}]")))
+        .zip(&selectors)
+        .map(|((_, _, value), selector)| (selector.as_str(), format!("[#{{}}, {value}]")))
         .collect();
-    let Some(results) = probe_results("test", &core, &probes) else {
-        return;
-    };
+    let results = probe_results("test", &core, &probes)?;
     assert_eq!(results.len(), names.len());
     let (value, others) = results.split_at(results.len() / 3);
     let (together, apart) = others.split_at(value.len());
-    let mut arms_taken = std::collections::BTreeSet::new();
-    for (i, one) in value.iter().enumerate() {
-        assert_eq!(one, &together[i], "{} of {}\n{src}", names[i].0, names[i].1);
-        assert_eq!(one, &apart[i], "{} of {}\n{src}", names[i].0, names[i].1);
-        assert!(
-            !one.contains("EXIT"),
-            "{} of {}: {one}",
-            names[i].0,
-            names[i].1
-        );
-        arms_taken.insert(one.clone());
+    let mut distinct = BTreeSet::new();
+    for (i, expected) in apart.iter().enumerate() {
+        let (_, m, of) = names[i];
+        let arms = matches[m].join(";\n");
+        assert_eq!(&value[i], expected, "as a value, {of} of\n{arms}");
+        assert_eq!(&together[i], expected, "as the answer, {of} of\n{arms}");
+        assert!(!expected.contains("EXIT"), "{of}: {expected} of\n{arms}");
+        distinct.insert(expected.clone());
     }
-    assert!(
-        arms_taken.len() > 100,
-        "the matches have thinned out: {arms_taken:?}"
-    );
+    Some(distinct)
+}
+
+/// A match with its arms next to each other answers, for every value, what
+/// the same match with every arm in a `case` of its own does.
+#[test]
+fn one_case_answers_what_one_case_per_arm_answers() {
+    // Numerical Recipes' LCG: the same matches on every run.
+    let mut seed: u32 = 7110;
+    let mut pick = |n: usize| {
+        seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+        (seed >> 16) as usize % n
+    };
+    let matches: Vec<Vec<String>> = (0..120)
+        .map(|m| {
+            let mut arms: Vec<String> = Vec::new();
+            for i in 1..=(3 + pick(8)) {
+                // Half of the matches have binary arms only.
+                let arm = ARMS[pick(if m % 2 == 0 { 30 } else { ARMS.len() })];
+                arms.push(arm.replace("{N}", &i.to_string()));
+            }
+            arms.push("_ -> #none".to_string());
+            arms
+        })
+        .collect();
+    if let Some(distinct) = answers(&matches, VALUES) {
+        assert!(
+            distinct.len() > 100,
+            "the matches have thinned out: {distinct:?}"
+        );
+    }
+}
+
+/// Patterns `erlc` takes for disjoint once their guards are known to hold,
+/// because every segment has a fixed size, and one that is not.
+const FIXED: &[&str] = &[
+    "<<$a>>",
+    "<<97>>",
+    "<<$a, _:0>>",
+    "<<$a, _>>",
+    "<<$a, $b>>",
+    "<<_, $b>>",
+    "<<\"ab\">>",
+    "<<24930:16>>",
+    "<<25185:16/little>>",
+    "<<$a, _:4, 2:4>>",
+    "<<6:4, 1:4, _>>",
+    "<<$a, _:k>>",
+    "<<c/utf8, _>>",
+    "<<_:1/binary, $b>>",
+    "\"ab\"",
+    "{\"ab\", _}",
+    "<<$a, _/binary>>",
+];
+
+/// The first of two arms that match the same bytes wins, whatever their guards
+/// fold to: `erlc` sorts such clauses when they share a `case`.
+#[test]
+fn the_first_of_two_fixed_size_arms_wins() {
+    let mut matches = Vec::new();
+    for (i, first) in FIXED.iter().enumerate() {
+        for (j, second) in FIXED.iter().enumerate() {
+            let guard = if (i + j) % 2 == 0 {
+                " when: [k > 3]"
+            } else {
+                ""
+            };
+            matches.push(vec![
+                format!("{first}{guard} -> 1"),
+                format!("{second} -> 2"),
+                "_ -> 3".to_string(),
+            ]);
+        }
+    }
+    let values = [
+        "<<\"a\">>",
+        "<<\"ab\">>",
+        "<<\"xb\">>",
+        "<<\"ab\",0:4>>",
+        "{beamtalk_string,<<\"a\">>}",
+        "{beamtalk_string,<<\"ab\">>}",
+        "{{beamtalk_string,<<\"ab\">>},1}",
+    ];
+    if let Some(distinct) = answers(&matches, &values) {
+        assert_eq!(distinct.len(), 3, "{distinct:?}");
+    }
+}
+
+/// Arms known to be disjoint, or with all the remaining bytes at the end, still
+/// share a `case`.
+#[test]
+fn only_fixed_size_arms_that_may_overlap_are_kept_apart() {
+    for (arms, cases) in [
+        ("<<$a>> -> 1; <<$b>> -> 2; <<99>> -> 3", 1),
+        ("<<\"ab\">> -> 1; <<\"cd\">> -> 2", 1),
+        ("<<_, $a>> -> 1; <<_, $b>> -> 2", 1),
+        (
+            "<<$a, r/binary>> -> r; <<$a, _>> -> 2; <<$a, _/binary>> -> 3",
+            1,
+        ),
+        ("<<$a, _>> -> 1; <<$a, $b>> -> 2", 2),
+        ("<<$a>> -> 1; <<97>> -> 2", 2),
+    ] {
+        let core = sealed_run_core(&format!("t := x match: [{arms}; _ -> 0]\n    t"));
+        assert_eq!(
+            core.matches("case _BinMatch").count(),
+            cases,
+            "{arms}\n{core}"
+        );
+    }
 }

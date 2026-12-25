@@ -94,6 +94,32 @@ Value subclass: TypedGuardReturnValue
     s =:= #left ifTrue: [^self tag: #isLeft]
     s
 
+  class assignRest: n =>
+    n isNil ifTrue: [^self tag: #tagged]
+    a := n match: [a -> a + 1]
+    a
+
+  class splitRest: n =>
+    n isNil ifTrue: [^self tag: #tagged]
+    {a, b} := n match: [
+      a when: [a > 2] -> {a, 10};
+      _ -> {0, 20}
+    ]
+    a + b
+
+  class nestRest: n =>
+    n isNil ifTrue: [^self tag: #tagged]
+    b := a := n
+    c := (a := a + 1) + b
+    1 to: 3 do: [:i | a := a + i]
+    #[a, b, c]
+
+  class splitThenLoop: n =>
+    n isNil ifTrue: [^self tag: #tagged]
+    {a, b} := {n, 1}
+    1 to: 3 do: [:i | a := a + i]
+    a + b
+
   countDown: n :: Integer =>
     m := n - 1
     m >= 0 ifTrue: [^self countDown: m]
@@ -131,6 +157,32 @@ Value subclass: TypedGuardReturnValue
   splitWrong: n :: Integer =>
     n > 0 ifTrue: [^self tag: #tagged]
     {a, b} := n
+    a + b
+
+  assignRest: n =>
+    n isNil ifTrue: [^self tag: #tagged]
+    a := n match: [a -> a + 1]
+    a
+
+  splitRest: n =>
+    n isNil ifTrue: [^self tag: #tagged]
+    {a, b} := n match: [
+      a when: [a > 2] -> {a, 10};
+      _ -> {0, 20}
+    ]
+    a + b
+
+  nestRest: n =>
+    n isNil ifTrue: [^self tag: #tagged]
+    b := a := n
+    c := (a := a + 1) + b
+    1 to: 3 do: [:i | a := a + i]
+    #[a, b, c]
+
+  splitThenLoop: n =>
+    n isNil ifTrue: [^self tag: #tagged]
+    {a, b} := {n, 1}
+    1 to: 3 do: [:i | a := a + i]
     a + b
 
   /// Claims `-> Boolean` and answers whatever it is given.

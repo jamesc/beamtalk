@@ -1,0 +1,24 @@
+// Copyright 2026 James Casey
+// SPDX-License-Identifier: Apache-2.0
+
+// BT-7135: `match:` arms that repeat a string literal, in an actor's method
+// and in a class method. Used by match_repeated_string_test.bt.
+
+Actor subclass: RepeatedStringArmActor
+  state: seen = 0
+
+  class run: command =>
+    limit := 5
+    command match: [
+      "list" when: [limit > 3] -> 7;
+      "list" -> 2;
+      _ -> 3
+    ]
+
+  run: command =>
+    limit := 5
+    command match: [
+      "list" when: [limit > 3] -> (self.seen := 7);
+      "list" -> (self.seen := 2);
+      _ -> 3
+    ]

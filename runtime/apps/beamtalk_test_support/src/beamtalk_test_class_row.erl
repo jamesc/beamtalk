@@ -51,6 +51,7 @@ through the whole-row writer the old `put_class_method` ended in).
     shadow_class_method/3,
     drop_rows/0,
     drop_row/1,
+    class_tables/0,
     snapshot_tables/0,
     restore_tables/1,
     save_metadata_rows/0,
@@ -230,36 +231,52 @@ drop_row(Name) ->
     beamtalk_class_metadata:sync_exists_flags().
 
 -doc """
-Save the class-metadata tables (rows, class-method funs, subclass index) so a
-test that rewrites them can put them back with `restore_tables/1`.
+Save the class tables so a test that rewrites them can put them back with
+`restore_tables/1`. All of them, because they belong together: a stdlib class that is left
+with its row and without its method records can't be loaded again, since every method seems
+changed (`beamtalk_inlined_method:check_load/2`).
 
 White-box: reads the tables directly. For tests of the tables themselves and
 of registry code that reads them; a test that only needs a class row should use
 the public `beamtalk_class_metadata` / `beamtalk_class_registry` API.
 """.
--spec snapshot_tables() -> {list(), list(), list()}.
+-spec snapshot_tables() -> #{atom() => list()}.
 snapshot_tables() ->
     beamtalk_class_metadata:new(),
-    {
-        ets:tab2list(beamtalk_class_metadata),
-        ets:tab2list(?FUN_TABLE),
-        ets:tab2list(beamtalk_class_subclass_index)
-    }.
+    #{Table => ets:tab2list(Table) || Table <- class_tables()}.
+
+-doc """
+The tables that hold the classes: what `beamtalk_class_metadata:new/0` makes, without the
+derived cache. The one list for every helper that saves, restores or drops them.
+""".
+-spec class_tables() -> [atom()].
+class_tables() ->
+    [
+        beamtalk_class_metadata,
+        ?FUN_TABLE,
+        beamtalk_class_subclass_index,
+        beamtalk_backing_module_index,
+        beamtalk_class_method_records,
+        beamtalk_class_xref_inputs
+    ].
 
 -doc """
 Put the tables back as `snapshot_tables/0` saw them (recreating any a test
 dropped) and drop derived facts cached against the test's rows, which a raw
 restore bypasses (BT-4064).
 """.
--spec restore_tables({list(), list(), list()}) -> ok.
+-spec restore_tables(#{atom() => list()}) -> ok.
 %% White-box: restore plumbing: puts back the class tables a test rewrote (allowlisted under BT-6141).
-restore_tables({Meta, Funs, Index}) ->
+restore_tables(Saved) ->
     beamtalk_class_metadata:new(),
-    ets:delete_all_objects(?FUN_TABLE),
-    ets:delete_all_objects(beamtalk_class_subclass_index),
-    ets:insert(?FUN_TABLE, Funs),
-    ets:insert(beamtalk_class_subclass_index, Index),
-    restore_metadata_rows({exists, Meta}).
+    lists:foreach(
+        fun(Table) ->
+            ets:delete_all_objects(Table),
+            ets:insert(Table, maps:get(Table, Saved))
+        end,
+        class_tables() -- [beamtalk_class_metadata]
+    ),
+    restore_metadata_rows({exists, maps:get(beamtalk_class_metadata, Saved)}).
 
 -doc """
 Save the class-metadata rows without creating the table, for a test of

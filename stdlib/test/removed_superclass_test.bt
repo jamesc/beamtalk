@@ -1,0 +1,19 @@
+// Copyright 2026 James Casey
+// SPDX-License-Identifier: Apache-2.0
+
+// BT-7119: a class that was above an actor's class, and is removed, stays removed
+// when the actor starts. Its compiled module is still on the code path, so a call
+// into it would load it and bring the class back.
+
+TestCase subclass: RemovedSuperclassTest
+
+  testAnActorStartDoesNotBringARemovedClassBack =>
+    self assert: RemovedSuperLow spawn log equals: #(#top)
+    Object classBuilder name: #RemovedSuperMid;
+      superclass: Actor;
+      methods: #{#answer => [:_self | 2]};
+      register
+    (Beamtalk classNamed: #RemovedSuperTop) removeFromSystem
+    self assert: (Beamtalk classNamed: #RemovedSuperTop) isNil
+    self assert: (RemovedSuperLow spawn perform: #answer) equals: 2
+    self assert: (Beamtalk classNamed: #RemovedSuperTop) isNil

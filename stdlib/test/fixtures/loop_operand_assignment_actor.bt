@@ -1,0 +1,14 @@
+// Copyright 2026 James Casey
+// SPDX-License-Identifier: Apache-2.0
+
+// BT-7135: a chained assignment in a block stored in an actor's method.
+Actor subclass: LoopOperandAssignmentActor
+
+  chainedInAKeptBlock =>
+    b := [
+      n := 0
+      m := n := 5
+      s := "a{(n := n + 1)}"
+      #[n, m, s]
+    ]
+    b value

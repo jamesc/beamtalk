@@ -28,3 +28,19 @@ sealed Value subclass: BinaryMatchAnswer
       <<$a, rest/binary>> -> rest
     ]
     #[t]
+
+  /// Two arms for the same two bytes; the first one wins.
+  first: x =>
+    x match: [
+      <<$a, c>> -> {#first, c};
+      <<$a, $b>> -> #second;
+      _ -> #none
+    ]
+
+  constant: x =>
+    limit := 5
+    x match: [
+      <<$a, _:0>> when: [limit > 3] -> #first;
+      <<$a>> -> #second;
+      _ -> #none
+    ]

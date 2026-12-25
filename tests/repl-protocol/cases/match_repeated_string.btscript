@@ -1,0 +1,20 @@
+// Copyright 2026 James Casey
+// SPDX-License-Identifier: Apache-2.0
+
+// BT-7135: at the prompt too, the first of two `match:` arms with the same
+// string wins when its guard is known to hold.
+
+[:s :n | s match: ["list" when: [n > 3] -> 7; "list" -> 2; _ -> 3]] value: "list" value: 5
+// => 7
+
+[:s :n | s match: ["list" when: [n > 3] -> 7; "list" -> 2; _ -> 3]] value: "list" value: 1
+// => 2
+
+"list" match: ["list" -> 7; "list" -> 2; _ -> 3]
+// => 7
+
+limit := 5
+// => 5
+
+"list" match: ["list" when: [limit > 3] -> 7; "list" -> 2; _ -> 3]
+// => 7

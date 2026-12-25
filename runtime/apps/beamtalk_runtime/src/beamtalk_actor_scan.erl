@@ -55,7 +55,8 @@ each of them while `scan_actors/0` lists the pid once per class.
     one_per_pid/1,
     scan_class/1,
     scan_classes/1,
-    scan_marked_classes/1
+    scan_marked_classes/1,
+    is_running/1
 ]).
 
 -export_type([entry/0]).
@@ -141,6 +142,24 @@ scan_classes(Classes, Mode) ->
         Mode
     ).
 
+-doc "Whether a live actor runs `Module`, the module of a class.".
+-spec is_running(module()) -> boolean().
+is_running(Module) ->
+    is_running(Module, erlang:processes_iterator()).
+
+is_running(Module, Iter0) ->
+    case erlang:processes_next(Iter0) of
+        none ->
+            false;
+        {Pid, Iter} ->
+            case erlang:process_info(Pid, ?INFO_ITEMS) of
+                [{_, Class}, _, {_, {Module, init, 1}}] when is_atom(Class), Class =/= undefined ->
+                    true;
+                _ ->
+                    is_running(Module, Iter)
+            end
+    end.
+
 -doc """
 The entries of one local pid, without a scan: `process_info/2` on the pid plus
 the marker check. `[]` for a dead process or a non-actor; more than one entry
@@ -193,17 +212,17 @@ entries(Pid, Mode) ->
 %% The class of an actor that was started as a `Class`. A rename leaves the class in its
 %% module, and the actor runs that module, so the module says which class it is now: after
 %% `Foo renameTo: #Bar` the old name is free, or a new class that has another module.
+%% A class that `ClassBuilder` redefined counts with the module it had (BT-7130).
 -spec current_class(atom(), term()) -> atom().
 current_class(Class, {Module, init, 1}) ->
     case beamtalk_class_metadata:lookup_module(Class) of
         {ok, Module} ->
             Class;
-        Row ->
-            Moved =
+        _ ->
+            case
                 beamtalk_module_name:is_class_module(Module) andalso
-                    (Row =:= not_found orelse
-                        beamtalk_module_name:is_class_module(element(2, Row))),
-            case Moved andalso beamtalk_class_registry:class_name_for_module(Module) of
+                    beamtalk_class_registry:class_name_for_module(Module)
+            of
                 {ok, Current} -> Current;
                 _ -> Class
             end

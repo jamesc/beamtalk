@@ -17,6 +17,7 @@ mod repl_loop_body_conditional_receiver;
 mod repl_loop_body_return;
 mod repl_nested_assign_pin;
 mod repl_nested_conditional_size;
+mod repl_operand_assignment;
 mod repl_repeat_binding;
 mod repl_return_taken_marker;
 mod repl_while_condition_binding;

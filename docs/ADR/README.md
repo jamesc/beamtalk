@@ -193,7 +193,7 @@ Each ADR follows the structure in [TEMPLATE.md](TEMPLATE.md). Key sections:
 | [0164](0164-recursive-and-parametric-type-aliases.md) | Recursive and Parametric Type Aliases | Accepted (2026-12-20) | 2026-12-20 |
 | [0165](0165-ssh-transport-for-remote-workspaces.md) | SSH Transport for Remote Workspaces ([evidence](0165-ssh-wire-check-evidence.md)) | Accepted (2026-12-20) | 2026-12-20 |
 | [0166](0166-type-guided-guarded-sends.md) | Type-Guided Guarded Sends: Widen Coverage, Keep the Shape, Collapse the Class-Side Guard ([evidence](0166-guarded-sends-evidence.md)) | Accepted (2026-12-21) | 2026-12-21 |
-| [0167](0167-remove-the-per-class-process.md) | Remove the Per-Class Process (reopens ADR 0158 D3-D5) | Accepted (2026-12-21) | 2026-12-21 |
+| [0167](0167-remove-the-per-class-process.md) | Remove the Per-Class Process (reopens ADR 0158 D3-D5) | Implemented (2026-12-25), stage 3 open | 2026-12-21 |
 | [0168](0168-pending-calls.md) | Pending Calls: a Send Whose Answer Arrives as a Message | Implemented (2026-12-22) | 2026-12-22 |
 | [0169](0169-agent-centred-ide.md) | An Agent-Centred LiveView IDE That Hosts the User's Own Agent ([evidence](0169-agent-trial-evidence.md)) | Accepted (2026-12-23, parts provisional) | 2026-12-22 |
 | [0170](0170-constructors-by-ordinary-look-up.md) | Constructors Found by the Ordinary Look-up, and One Spawn Function | Accepted (2026-12-24) | 2026-12-23 |

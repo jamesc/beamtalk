@@ -150,8 +150,15 @@ impl CoreErlangGenerator {
         };
         let frame = self.current_frame();
         let (seed_prelude, seeds) = self.seed_repl_params(&params, frame, expr.span())?;
+        let enclosing_mark = self.repl_loop_mutated();
         let mut lowered =
             self.lower_inline_control_flow(expr, tail, root_producer_locals.is_some())?;
+        // BT-7135: the tuple is unpacked in the prelude, so the value answered is
+        // not one, whatever the construct or one nested in it marked. Left
+        // marked, the REPL assembler took the value apart again.
+        if lowered.is_some() && !fault!(ReplTupleMarkKept) {
+            self.set_repl_loop_mutated(enclosing_mark);
+        }
         if !seeds.is_empty() {
             let Some(tv) = lowered.as_mut() else {
                 return Err(CodeGenError::Internal(
@@ -200,13 +207,14 @@ impl CoreErlangGenerator {
             // (`repl_adoption_prelude`).
             let cached = self.repl_producer_cached_bindings(expr);
             if !cached.is_empty() {
-                let frame = self.current_frame();
+                let entry = self.construct_entry();
+                let frame = entry.frame;
                 let _ = self.drop_cached_repl_bindings(&cached);
                 let tuple = self
                     .generate_match(value, arms)?
                     .into_carrier("a REPL match: that adopts bindings")?;
                 let carrier = self.fresh_temp_var("CF");
-                let adopt = self.extract_state_family(&carrier, frame, span);
+                let adopt = self.extract_state_family(&carrier, entry, span);
                 let prelude =
                     self.repl_adoption_prelude(&carrier, tuple, &cached, adopt, frame, span)?;
                 return Ok(Some(ThreadedValue {
@@ -214,12 +222,12 @@ impl CoreErlangGenerator {
                     value: ValueRef::CarrierValue(carrier),
                 }));
             }
-            let frame = self.current_frame();
+            let entry = self.construct_entry();
             let tuple = self
                 .generate_match(value, arms)?
                 .into_carrier("a match: that threads")?;
             return Ok(Some(
-                self.control_flow_tuple_to_threaded_value(tuple, frame, span)?,
+                self.control_flow_tuple_to_threaded_value(tuple, entry, span)?,
             ));
         }
         // ADR 0131 Phase 2d (BT-3798): a `Dictionary` lookup whose handler

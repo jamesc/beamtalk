@@ -26,6 +26,13 @@ TestCase subclass: BinaryMatchAnswerTest
     self assert: (m sum: "" to: 1) equals: {1, #other, ""}
     self assert: (m sum: (self bytes: "") to: 1) equals: {1, #other, self bytes: ""}
 
+  // `erlc` sorts clauses like these when they share a `case`.
+  testTheFirstOfTwoArmsForTheSameBytesWins =>
+    m := BinaryMatchAnswer new
+    self assert: (m first: "ab") equals: {#first, 98}
+    self assert: (m first: (self bytes: "ab")) equals: {#first, 98}
+    self assert: (m constant: "a") equals: #first
+
   testNoArmMatches =>
     m := BinaryMatchAnswer new
     self should: [m answer: "b"] raise: #pattern_mismatch

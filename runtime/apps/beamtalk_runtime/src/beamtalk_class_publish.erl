@@ -306,6 +306,7 @@ publish_class(
     {DefinesNew1, DefinesNew0} = defines_user_class_new_facts(Meta),
     beamtalk_class_metadata:publish(ClassName, Mode, #{
         module => Module,
+        left_module => maps:get(left_module, Meta, undefined),
         selectors => maps:keys(ClassMethods),
         superclass => Superclass,
         is_abstract => IsAbstract,

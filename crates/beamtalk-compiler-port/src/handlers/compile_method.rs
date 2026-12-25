@@ -578,6 +578,11 @@ pub(crate) fn handle_compile_method(request: &Map) -> Term {
         method_signature_terms,
     );
 
+    let (class_module_index, class_superclass_index) = match extract_class_indexes(request) {
+        Ok(indexes) => indexes,
+        Err(resp) => return resp,
+    };
+
     // 4. Full semantic analysis on the MERGED module — catches method errors in
     //    class context (undefined fields, type errors). Every diagnostic span
     //    indexes into `merged_class_source`; method-body errors are then reported
@@ -597,6 +602,7 @@ pub(crate) fn handle_compile_method(request: &Map) -> Term {
             stdlib_mode,
             stdlib_shadowing: false,
             extra: Vec::new(),
+            loaded_superclasses: &class_superclass_index,
             // Lines of warnings, like those of the other class-context ones,
             // are the merged source's.
             source: Some(&merged_class_source),
@@ -619,10 +625,6 @@ pub(crate) fn handle_compile_method(request: &Map) -> Term {
     let module_name_override = map_get(request, "module_name").and_then(term_to_string);
     let module_name =
         derive_class_module_name(&class_name, module_name_override.as_deref(), stdlib_mode);
-    let (class_module_index, class_superclass_index) = match extract_class_indexes(request) {
-        Ok(indexes) => indexes,
-        Err(resp) => return resp,
-    };
     let classes = class_name_pairs(&merged_module);
     let mut warning_msgs = save_warnings(&warnings, &class_name, patched_method_span);
     warning_msgs.extend(near_miss_divider_warnings(&recorded_method_source));

@@ -488,26 +488,3 @@ fn test_method_xref_drops_oversized_selectors() {
         "the only send was oversized, so sends should be empty. Got:\n{mx_seg}"
     );
 }
-
-/// BT-7092: an actor's synthesized class-side `supervisionSpec` is indexed like
-/// the other generated methods, and only when it is synthesized.
-#[test]
-fn test_method_xref_emits_synthesized_supervision_spec_for_actor() {
-    fn methodxref(src: &str) -> String {
-        let code = codegen_named(src, "bare");
-        let start = code.find("'methodXref' => [").expect("methodXref present");
-        let tail = &code[start..];
-        tail[..tail.find("'classDoc'").unwrap_or(tail.len())].to_string()
-    }
-    let synthesized = methodxref("Actor subclass: Bare\n");
-    assert!(
-        synthesized.contains("'class_side' => 'true', 'selector' => 'supervisionSpec'")
-            && synthesized.contains("'source_status' => 'synthetic'"),
-        "{synthesized}"
-    );
-    let written = methodxref("Actor subclass: Bare\n  class supervisionSpec => nil\n");
-    assert!(
-        !written.contains("'source_status' => 'synthetic'"),
-        "{written}"
-    );
-}

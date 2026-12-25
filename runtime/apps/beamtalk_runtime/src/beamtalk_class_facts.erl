@@ -153,8 +153,9 @@ view(#{name := Name, module := Module} = Facts) ->
 
 -doc """
 The view of a class that is redefined over `Current`. What the definition does not give is
-kept. The superclass is the compiled module's, else the current one: a bootstrap stub names
-a placeholder superclass, which its compiled module corrects (ADR 0057).
+kept. The superclass is the compiled module's, else the one the definition gives, else the
+current one: a bootstrap stub names a placeholder superclass, which its compiled module
+corrects (ADR 0057).
 """.
 -spec view(facts(), view()) -> view().
 view(#{given := Given} = Facts, #{superclass := CurrentSuperclass} = Current) ->

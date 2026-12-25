@@ -19,9 +19,12 @@
 ///
 /// The Logger route prints plain text, one line per event, under `beamtalk run`,
 /// `beamtalk test` and in releases. Two consecutive `show:` sends are two
-/// events, not one line. Ordering relative to `Console`, which writes
-/// synchronously, is not guaranteed. Capturing, silencing or redirecting the
-/// output is ordinary Logger configuration on the transcript domain.
+/// events, not one line. Each is written before the send returns, as with
+/// `Console`, so what one process prints through the two stays in order. A
+/// process started from another node prints here in the same way. Its lines are
+/// also sent to that node, through a queue that can drop some when very many wait.
+/// Capturing, silencing or redirecting the output is ordinary Logger
+/// configuration on the transcript domain.
 ///
 /// ## Examples
 /// ```beamtalk

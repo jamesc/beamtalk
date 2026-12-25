@@ -225,12 +225,15 @@ handle_term_inspect_redacts_a_value_in_an_open_slot_test() ->
 '__beamtalk_secrets'() -> {[token], []}.
 
 init({held, Term}) ->
+    %% White-box: fakes the `'$beamtalk_actor'` process-dictionary marker of an actor.
     erlang:put('$beamtalk_actor', 'Bt6762Secret'),
     {ok, #{?BT_CLASS_TAG_KEY => 'Bt6762Secret', ?BT_CLASS_MOD_KEY => ?MODULE, held => Term}};
 init(native) ->
+    %% White-box: fakes the `'$beamtalk_actor'` process-dictionary marker of an actor.
     erlang:put('$beamtalk_actor', 'Bt6798Native'),
     {ok, #{token => <<"tok-s3cret">>, count => 7}};
 init([]) ->
+    %% White-box: fakes the `'$beamtalk_actor'` process-dictionary marker of an actor.
     erlang:put('$beamtalk_actor', 'Bt6762Secret'),
     {ok, #{
         '$beamtalk_class' => 'Bt6762Secret',

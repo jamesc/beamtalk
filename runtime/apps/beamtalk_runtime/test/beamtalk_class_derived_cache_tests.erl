@@ -385,13 +385,11 @@ generation_moves_on_invalidate_test() ->
     ?assertNotEqual(Gen0, beamtalk_class_derived_cache:generation()).
 
 %% A writer that found no pause, and puts its generation only after one has begun, leaves none
-%% (BT-6956). Other puts make the writer wait for its turn, and it is suspended there. Without
-%% the writer's second look at the pauses about three rounds in four end with a generation.
+%% (BT-6956). Another put makes the writer wait for its turn, and it is suspended there. Without
+%% the writer's second look at the pauses half of the rounds or more end with a generation.
 pause_overtakes_a_write_test_() ->
-    {setup, fun() -> spawn_link(fun() -> keep_putting(0) end) end,
-        fun(Busy) ->
-            unlink(Busy),
-            exit(Busy, kill),
+    {setup, fun() -> ok end,
+        fun(_) ->
             persistent_term:erase({?MODULE, busy}),
             %% A round that was cut off leaves its pause, and nothing is cached after it.
             beamtalk_class_derived_cache:is_paused() andalso beamtalk_class_derived_cache:resume()
@@ -406,12 +404,20 @@ pause_overtakes_a_write_test_() ->
 %% Whether the writer was suspended while it waited to put its generation.
 pause_overtakes_a_write() ->
     Before = beamtalk_class_derived_cache:generation(),
+    %% One put a round. The node wakes all who wait for their turn at once, and a process that
+    %% puts in a loop is nearly always first again: a round could then take seconds.
+    {Other, OtherRef} = spawn_monitor(fun() ->
+        persistent_term:put({?MODULE, busy}, {make_ref()})
+    end),
     {Writer, Ref} = spawn_monitor(fun beamtalk_class_derived_cache:invalidate/0),
     Suspended = suspend_waiting(put_helper(Writer)),
     ok = beamtalk_class_derived_cache:pause(),
     [erlang:resume_process(Pid) || Pid <- Suspended],
     receive
         {'DOWN', Ref, process, Writer, Reason} -> ?assertEqual(normal, Reason)
+    end,
+    receive
+        {'DOWN', OtherRef, process, Other, OtherReason} -> ?assertEqual(normal, OtherReason)
     end,
     ?assertEqual(undefined, beamtalk_class_derived_cache:generation()),
     ok = beamtalk_class_derived_cache:resume(),
@@ -445,10 +451,6 @@ suspended(Pid) ->
     catch
         error:Reason when Reason =:= badarg; Reason =:= exited -> []
     end.
-
-keep_putting(N) ->
-    persistent_term:put({?MODULE, busy}, {N}),
-    keep_putting(N + 1).
 
 %% BT-6608, BT-6917: writers advance the memo generation without a lock, so no value
 %% may ever come back: a reader sampling it throughout sees each value over one

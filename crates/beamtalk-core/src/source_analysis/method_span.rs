@@ -41,6 +41,11 @@
 //!   newline"). If the body's last line is the final line of the file with no
 //!   trailing newline, the end is clamped to the file length.
 //!
+//! Definitions can share a line, with a `.` between them: `Object subclass: P x => 1. y => 2`.
+//! Then the span is only the method's own part of the line (BT-7141): from its text, or that
+//! of its doc comment, to where the next one begins, or to the line's newline. So the spans
+//! of two methods never overlap, and one flush can write both.
+//!
 //! Splicing `source[span]` back into `source` at `span` is therefore an exact
 //! no-op: `source[..start] ++ source[span] ++ source[end..] == source`.
 
@@ -354,16 +359,53 @@ pub(crate) fn span_from_expect<A, B>(expect: Option<&(A, B, Span)>, span: Span) 
 ///
 /// The start backs up to the beginning of the method's own line (including its
 /// indentation) and then across any contiguous preceding `///` doc-comment lines
-/// (the method's doc block), so the span includes the doc comment and indentation
+/// (the method's doc block), so the span includes the doc comment and indentation.
 /// The doc comment lives in `MethodDefinition::doc_comment` without a
 /// span, so it is located here from the source text rather than the AST. The end
 /// extends past the trailing newline of the last body line (ADR 0082). The result
-/// is a verbatim, full-line slice: splicing it back is an exact no-op.
+/// is a verbatim slice: splicing it back is an exact no-op. Of a line that it shares,
+/// only the method's own part is in it (see the module docs).
 pub(crate) fn definition_span(source: &str, method_span: Span) -> Span {
     let method_line_start = line_start(source, method_span.start());
-    let start = doc_block_start(source, method_line_start);
-    let end = extend_to_line_end(source, method_span.end());
-    Span::new(start, end)
+    let starts_line = source[method_line_start as usize..method_span.start() as usize]
+        .trim()
+        .is_empty();
+    let block_start = doc_block_start(source, method_line_start);
+
+    let line_end = extend_to_line_end(source, method_span.end());
+    let rest = &source[method_span.end() as usize..line_end as usize];
+    let after = rest.trim_start();
+    // The span of a method does not include the `.` or, for a cast, the `!` that ends it.
+    let after = after
+        .strip_prefix(['.', '!'])
+        .map_or(after, str::trim_start);
+    let ends_line = after.is_empty() || after.starts_with("//");
+    if starts_line && ends_line {
+        return Span::new(block_start, line_end);
+    }
+
+    let start = if starts_line {
+        // What follows takes this one's place. With less indentation, the parser would
+        // take the line below for a part of it.
+        let block = &source[block_start as usize..];
+        block_start + byte_len(&block[..block.len() - block.trim_start().len()])
+    } else {
+        method_span.start()
+    };
+    let left = if ends_line {
+        &rest[rest.trim_end_matches(['\n', '\r']).len()..]
+    } else {
+        after
+    };
+    Span::new(start, line_end - byte_len(left))
+}
+
+#[expect(
+    clippy::cast_possible_truncation,
+    reason = "source files over 4GB are not supported (Span uses u32)"
+)]
+fn byte_len(text: &str) -> u32 {
+    text.len() as u32
 }
 
 /// Returns the byte offset of the start of the line containing `offset` — the
@@ -392,7 +434,7 @@ pub(crate) fn line_start(source: &str, offset: u32) -> u32 {
 /// doc block. Stops at the first line that is not a `///` comment (a blank line,
 /// a regular `//` comment, or another definition), so only the doc comment
 /// directly attached to the method is pulled in.
-fn doc_block_start(source: &str, method_line_start: u32) -> u32 {
+pub(crate) fn doc_block_start(source: &str, method_line_start: u32) -> u32 {
     let mut start = method_line_start;
     while start > 0 {
         // The line immediately above: from its start up to `start`.
@@ -514,6 +556,201 @@ Protocol define: Greetable
             resolve(src, "Greetable", "greetingPlusOne", MethodSide::Class),
             Err(SpanResolveError::SelectorNotFound { .. })
         ));
+    }
+
+    /// BT-7141: what is left of a source without the method.
+    #[test]
+    fn a_method_on_a_shared_line_is_only_its_own_part() {
+        use MethodSide::{Class, Instance};
+        let line = "Object subclass: P x => 1. class y => (2). z: a => a foo: 3";
+        let cases = [
+            (
+                line,
+                "x",
+                Instance,
+                "Object subclass: P class y => (2). z: a => a foo: 3",
+            ),
+            (
+                line,
+                "y",
+                Class,
+                "Object subclass: P x => 1. z: a => a foo: 3",
+            ),
+            (
+                line,
+                "z:",
+                Instance,
+                "Object subclass: P x => 1. class y => (2). ",
+            ),
+            (
+                "Object subclass: P x => 1",
+                "x",
+                Instance,
+                "Object subclass: P ",
+            ),
+            // The rest of the file keeps its lines, also with Windows line ends.
+            (
+                "Object subclass: P x => 1. y => 2 // Two.\r\n  z => 3\r\n",
+                "y",
+                Instance,
+                "Object subclass: P x => 1. \r\n  z => 3\r\n",
+            ),
+            (
+                "Object subclass: P\n\n  /// One.\n  x => 1. y => 2.\n  z => 3\n",
+                "x",
+                Instance,
+                "Object subclass: P\n\n  y => 2.\n  z => 3\n",
+            ),
+            (
+                "Object subclass: P\n  x => 1. y =>\n    2\n  z => 3\n",
+                "y",
+                Instance,
+                "Object subclass: P\n  x => 1. \n  z => 3\n",
+            ),
+            // On a line of its own it takes the whole line, with its `.` and comment.
+            (
+                "Object subclass: P\n  x => 1. // One.\n  y => 2\n",
+                "x",
+                Instance,
+                "Object subclass: P\n  y => 2\n",
+            ),
+        ];
+        for (source, selector, side, left) in cases {
+            let span = resolve_method_span(source, "P", selector, side)
+                .0
+                .unwrap_or_else(|e| panic!("{selector} of {source:?}: {e}"));
+            assert_eq!(splice(source, span, ""), left, "{selector} of {source:?}");
+            let methods = |text: &str| {
+                let (module, _) = parse(lex_with_eof(text));
+                module.classes[0].methods.len() + module.classes[0].class_methods.len()
+            };
+            assert_eq!(methods(left), methods(source) - 1, "{left:?}");
+        }
+    }
+
+    /// The texts of the methods of `text` in their order, or `None` with a syntax error.
+    fn method_texts(text: &str) -> Option<Vec<String>> {
+        let (module, diagnostics) = parse(lex_with_eof(text));
+        if diagnostics
+            .iter()
+            .any(|d| d.severity == crate::source_analysis::Severity::Error)
+        {
+            return None;
+        }
+        let mut found: Vec<(u32, String)> = module
+            .classes
+            .iter()
+            .flat_map(|c| c.methods.iter().chain(&c.class_methods))
+            .chain(module.protocols.iter().flat_map(|p| &p.provided_methods))
+            .map(|m| {
+                (
+                    m.span.start(),
+                    text[m.span.start() as usize..m.span.end() as usize].to_string(),
+                )
+            })
+            .collect();
+        found.sort();
+        Some(found.into_iter().map(|(_, m)| m).collect::<Vec<_>>())
+    }
+
+    /// `method` and what separates it from the next. The `!` of a cast stands for the `.`.
+    fn ended(method: &str, by: &str) -> String {
+        let by = if method.ends_with('!') && by.trim_start().starts_with('.') {
+            by.replacen('.', "", 1)
+        } else {
+            by.to_string()
+        };
+        format!("{method}{by}")
+    }
+
+    /// BT-7141: generated layouts of three methods. Whichever one is taken out, the text of
+    /// everything else is still there, and still means the same.
+    #[test]
+    fn a_removed_method_takes_nothing_else_with_it() {
+        const METHODS: [(&str, &str, MethodSide); 10] = [
+            ("a1 => self foo; bar: 1; + 2", "a1", MethodSide::Instance),
+            ("class b1 => \"b. b2 => 2 // no\"", "b1", MethodSide::Class),
+            ("c1: x => x foo. ^x bar", "c1:", MethodSide::Instance),
+            ("d1 => [:x | x. 3.5]", "d1", MethodSide::Instance),
+            ("+ other => other", "+", MethodSide::Instance),
+            ("e1 => #(1, $.)", "e1", MethodSide::Instance),
+            ("@expect dnu class f1 => 1 nope", "f1", MethodSide::Class),
+            ("g1 =>\n    3 foo.\n    4", "g1", MethodSide::Instance),
+            ("h1 => self foo: 1!", "h1", MethodSide::Instance),
+            (
+                "i1 =>\n    3 foo!\n    self poke: 4!",
+                "i1",
+                MethodSide::Instance,
+            ),
+        ];
+        const BETWEEN: [&str; 5] = [". ", " .    ", ".\n  ", "\n\n  ", " // n. z => 1\n  "];
+        const HEADS: [&str; 4] = [
+            "Value subclass: P ",
+            "Value subclass: P\n  ",
+            "Value subclass: P\n\n  /// Doc. z => 1\n  ",
+            "Protocol define: P\n  ",
+        ];
+        const TAILS: [&str; 4] = ["", ".", "\n", "\n\nValue subclass: Q a1 => 9. b1 => 8\n"];
+
+        let mut removals = 0;
+        let mut wrong = Vec::new();
+        for (n, head) in HEADS.iter().enumerate() {
+            for case in 0..TAILS.len() * BETWEEN.len() * BETWEEN.len() * METHODS.len() * 2 {
+                let mut rest = case;
+                let mut pick = |len: usize| {
+                    let picked = rest % len;
+                    rest /= len;
+                    picked
+                };
+                let (tail, first, second) = (
+                    TAILS[pick(TAILS.len())],
+                    BETWEEN[pick(BETWEEN.len())],
+                    BETWEEN[pick(BETWEEN.len())],
+                );
+                let shift = pick(METHODS.len());
+                let eol = ["\n", "\r\n"][pick(2)];
+                let members = [0, 1, 2 + n].map(|i| METHODS[(shift + i) % METHODS.len()]);
+                if head.starts_with("Protocol")
+                    && members.iter().any(|(.., side)| *side == MethodSide::Class)
+                {
+                    continue;
+                }
+                let [a, b, c] = members.map(|(text, ..)| text);
+                let (a, b, c) = (ended(a, first), ended(b, second), ended(c, tail));
+                let source = format!("{head}{a}{b}{c}").replace('\n', eol);
+                let Some(all) = method_texts(&source) else {
+                    wrong.push(format!("does not parse: {source:?}"));
+                    continue;
+                };
+                for (i, (text, selector, side)) in members.iter().enumerate() {
+                    removals += 1;
+                    let (span, _) = resolve_method_span(&source, "P", selector, *side);
+                    let Ok(span) = span else {
+                        wrong.push(format!("{selector} is not found: {source:?}"));
+                        continue;
+                    };
+                    let left = splice(&source, span, "");
+                    let mut others = all.clone();
+                    others.remove(i);
+                    let class = head.lines().next().unwrap().trim_end();
+                    let end = tail.trim_start_matches(['.', '\n']).replace('\n', eol);
+                    let is_right = method_texts(&left) == Some(others)
+                        && !left.contains(&text.replace('\n', eol))
+                        && left.starts_with(class)
+                        && left.ends_with(&end);
+                    if !is_right {
+                        wrong.push(format!("{selector}: {source:?} -> {left:?}"));
+                    }
+                }
+            }
+        }
+        assert!(
+            wrong.is_empty(),
+            "{} of {removals}:\n{}",
+            wrong.len(),
+            wrong[..wrong.len().min(20)].join("\n")
+        );
+        assert!(removals > 5_000, "{removals}");
     }
 
     #[test]

@@ -3131,8 +3131,10 @@ fn e2e_sync_reaches_the_users_of_a_changed_protocol() {
         let real = file.clone();
         for (word, file) in [("real", real), ("load", file)] {
             write("src/greets.bt", &protocol("E2eHello", word));
+            // `\` starts an escape in a Beamtalk string.
+            let path = file.to_string_lossy().replace('\\', "/");
             client
-                .eval(&format!("Workspace load: \"{}\"", file.display()))
+                .eval(&format!("Workspace load: \"{path}\""))
                 .expect("load the protocol's file");
             assert_eq!(greetings(&mut client), all(word));
         }
@@ -3412,7 +3414,10 @@ fn e2e_sync_reports_replaced_edits_of_a_dependency() {
 fn e2e_sync_loads_changed_native_package() {
     let tmp_dir = tempfile::tempdir().expect("Failed to create temp directory");
     let app = tmp_dir.path().join("app");
-    let repo = |package: &str| tmp_dir.path().join(package);
+    // rebar3 writes the `~` of a short name (`RUNNER~1`) as `\~` on Windows too, where
+    // git then finds no repository.
+    let root = beamtalk_core::paths::canonicalize(tmp_dir.path()).expect("the long name");
+    let repo = |package: &str| root.join(package);
     let release = |package: &str, version: u32| {
         let repo = repo(package);
         fs::write(
@@ -3536,6 +3541,46 @@ fn e2e_load_project_accepts_alias_only_file() {
         "3",
         "the class that uses the aliases loads and runs"
     );
+}
+
+/// BT-7127: a project load, and a sync after it, load a superclass first,
+/// whatever its file is called. So no class is compiled as an actor for want of
+/// its superclass, and none is reported.
+#[test]
+#[ignore = "slow test - run with `just test-repl-protocol`"]
+#[serial(e2e)]
+fn e2e_load_project_is_silent_about_a_superclass_that_sorts_later() {
+    let tmp_dir = tempfile::tempdir().expect("Failed to create temp directory");
+    let app = tmp_dir.path().join("app");
+    let kid =
+        |kid: &str, top: &str| format!("{top} subclass: {kid}\n  field: f = 1\n  a => self.f\n");
+    let top = |top: &str| format!("Value subclass: {top}\n  t => 1\n");
+    let manager = ProcessManager::start();
+    let mut client = ReplClient::connect(manager.port).expect("Could not connect to REPL");
+    for (kid_name, top_name, files) in [
+        ("OrderKid", "OrderTop", ["src/a_kid.bt", "src/z_top.bt"]),
+        ("OrderLate", "OrderLast", ["src/b_late.bt", "src/y_last.bt"]),
+    ] {
+        write_package(
+            &app,
+            "e2e_order",
+            "",
+            &[
+                (files[0], kid(kid_name, top_name)),
+                (files[1], top(top_name)),
+            ],
+        );
+        let response = client
+            .send_op(&RequestBuilder::load_project(&app.to_string_lossy(), false))
+            .expect("load-project");
+        assert!(response.errors.is_empty(), "{:?}", response.errors);
+        assert!(
+            response.warnings.as_deref().unwrap_or_default().is_empty(),
+            "{:?}",
+            response.warnings
+        );
+        assert_eq!(client.eval(&format!("{kid_name} new a")).expect("new"), "1");
+    }
 }
 
 /// BT-6837: a project, or a dependency on disk, that needs a newer Beamtalk is

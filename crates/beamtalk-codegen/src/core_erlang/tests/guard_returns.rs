@@ -872,3 +872,127 @@ fn unchecked_or_narrowed_condition_is_decided_by_the_helper() {
         );
     }
 }
+
+/// The ways the rest of a method can introduce the local `a`.
+const INTRODUCTIONS: &[&str] = &[
+    "a := n",
+    "{a, b} := {n, 2}. a := a + b",
+    "#[a, b] := #[n, 2]. a := a + b",
+    "#(a | b) := #(n, 2). a := a + b size",
+    "a := n match: [a -> a + 1]",
+    "a := n match: [a when: [a > 2] -> a; _ -> 0]",
+    "a := {n, 2} match: [{a, b} -> a + b; _ -> 0]",
+    "{a, b} := n match: [a -> {a, 1}]. a := a + b",
+    "{a, b} := n match: [b -> {b, 1}]. a := a + b",
+    "b := a := n",
+    "b := (a := n) + 1. a := a + b",
+    "b := n max: (a := n). a := a + b",
+    "b := #[(a := n), 2]. a := a + b size",
+    "(a := n) > 0 ifTrue: [n]",
+    "(a := n) match: [b -> b]",
+    "{b, c} := {(a := n), 2}. a := a + b + c",
+    "b := [a := n. a := a + 1. a] value. a := b",
+    "n > 0 ifTrue: [a := n. a := a + 1]. a := n",
+    "n > 0 ifTrue: [{a, b} := {n, 1}. 1 to: 2 do: [:i | a := a + i]]. a := n",
+    "#(1, 2) do: [:x | a := x. 1 to: 2 do: [:i | a := a + i]]. a := n",
+    "[a := n. a := a + 1] ensure: [n]. a := n",
+    "b := c := (a := n). a := a + b + c",
+    "b := self max: n with: (a := n). a := a + 1",
+];
+
+/// Statements that read, write or shadow `a`, in every frame a statement of
+/// the rest can open.
+const USES: [&str; 16] = [
+    "a := a + 1",
+    "{a, c} := {a, 1}. a := a + c",
+    "a := a match: [a -> a + 1]",
+    "c := a match: [a -> a + 1]. a := a + c",
+    "1 to: 3 do: [:i | a := a + i]",
+    "[a < 9] whileTrue: [a := a + 1]",
+    "#(1, 2) do: [:x | {c, d} := {x, 1}. a := a + c + d]",
+    "#(1, 2) do: [:x | {c, d} := {x, 1}. 1 to: 2 do: [:i | c := c + i]. a := a + c + d]",
+    "#(1, 2) do: [:x | c := x match: [c -> c + 1]. a := a + c]",
+    "c := #(1, 2) collect: [:a | a + 1]. a := a + c size",
+    "a := #(1, 2) inject: a into: [:a :x | a + x]",
+    "a > 2 ifTrue: [a := a + 1]",
+    "a > 2 ifTrue: [{c, d} := {a, 1}. 1 to: 2 do: [:i | c := c + i]. a := c + d]",
+    "a > 2 ifTrue: [c := a match: [c -> c + 1]. a := c] ifFalse: [a := 0]",
+    "a := [a + 1] on: Error do: [:e | 0]",
+    "[a := a + 1] ensure: [n]",
+];
+
+/// Generates a method of `class` (class-side when `side` is `class `) with a
+/// guard before each introduction of `a` and each of `uses`, and returns those
+/// whose guard the generator refuses or does not compile as a direct return.
+fn guards_not_inlined(class: &str, side: &str, uses: &[String]) -> Vec<String> {
+    let mut failed = Vec::new();
+    for introduction in INTRODUCTIONS {
+        for rest in uses {
+            let source = format!(
+                "{class} subclass: G\n  {side}max: x with: y => x\n  \
+                 {side}m: n =>\n    n isNil ifTrue: [^0]\n    {}\n",
+                format!("{introduction}. {rest}. a").replace(". ", "\n    ")
+            );
+            let (module, diagnostics) = parse_normalised(&source);
+            assert!(diagnostics.is_empty(), "{source}\n{diagnostics:?}");
+            match crate::core_erlang::generate_module(
+                &module,
+                crate::core_erlang::CodegenOptions::new("guards").with_source(&source),
+            ) {
+                // A block parameter called `a` keeps the guard as written: the
+                // rewrite counts names, and does not tell the two apart.
+                Ok(code) if code.contains("make_ref") != rest.contains("[:a ") => {
+                    failed.push(format!("{source}\nframe: {}", code.contains("make_ref")));
+                }
+                Ok(_) => {}
+                Err(error) => failed.push(format!("{source}{error}")),
+            }
+        }
+    }
+    failed
+}
+
+/// Whatever the rest of a method does with its own locals, a guard before it
+/// is decided inline: the rest is an arm in the method's own frame, and none of
+/// its names is an outer local that the arm changes. The analyses behind that
+/// decision must see every way a name is bound: by an assignment in any
+/// position, by a destructuring one, and by a `match:` pattern in its own arm.
+#[test]
+fn a_guard_is_inline_whatever_the_rest_does_with_its_locals() {
+    for class in ["Value", "Object", "Actor"] {
+        for side in ["", "class "] {
+            let failed = guards_not_inlined(class, side, &USES.map(String::from));
+            assert!(failed.is_empty(), "{}", failed.join("\n"));
+        }
+    }
+}
+
+/// The same for every pair of uses, one test for each kind of method.
+fn check_every_pair_of_uses(class: &str, side: &str) {
+    let pairs: Vec<String> = USES
+        .iter()
+        .flat_map(|first| USES.iter().map(move |second| format!("{first}. {second}")))
+        .collect();
+    let failed = guards_not_inlined(class, side, &pairs);
+    assert!(failed.is_empty(), "{}", failed.join("\n"));
+}
+
+#[test]
+fn a_guard_is_inline_in_a_value_method_corpus() {
+    check_every_pair_of_uses("Value", "");
+}
+
+#[test]
+fn a_guard_is_inline_in_an_object_method_corpus() {
+    check_every_pair_of_uses("Object", "");
+}
+
+#[test]
+fn a_guard_is_inline_in_an_actor_method_corpus() {
+    check_every_pair_of_uses("Actor", "");
+}
+
+#[test]
+fn a_guard_is_inline_in_a_class_method_corpus() {
+    check_every_pair_of_uses("Object", "class ");
+}

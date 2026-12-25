@@ -126,8 +126,9 @@ use beamtalk_core::ast::{
     Block, Expression, ExpressionStatement, KeywordPart, MessageSelector, MethodDefinition, Module,
 };
 use beamtalk_core::ast_walker::walk_expression;
+use beamtalk_core::semantic_analysis::TypeMap;
+use beamtalk_core::semantic_analysis::block_facts::for_each_local_bound_by;
 use beamtalk_core::semantic_analysis::facts::body_has_block_nlr;
-use beamtalk_core::semantic_analysis::{TypeMap, extract_pattern_bindings};
 use beamtalk_core::source_analysis::Span;
 use beamtalk_core::state_threading_selectors::{
     StructuralBinary, is_inlined_conditional_send, structural_binary,
@@ -287,24 +288,6 @@ fn methods_mut(module: &mut Module) -> impl Iterator<Item = (&str, &mut MethodDe
             .chain(class.class_methods.iter_mut())
             .map(move |method| (name, method))
     })
-}
-
-/// Calls `f` with each local name `expr` itself binds: the target of an
-/// assignment, or every name a destructuring assignment binds.
-fn for_each_assigned_local(expr: &Expression, f: &mut dyn FnMut(&EcoString)) {
-    match expr {
-        Expression::Assignment { target, .. } => {
-            if let Expression::Identifier(id) = target.as_ref() {
-                f(&id.name);
-            }
-        }
-        Expression::DestructureAssignment { pattern, .. } => {
-            for id in extract_pattern_bindings(pattern).0 {
-                f(&id.name);
-            }
-        }
-        _ => {}
-    }
 }
 
 /// One method's rewrite: what it records, and what it needs to know about
@@ -558,6 +541,12 @@ impl<'t> Rewriter<'t> {
     /// ```
     ///
     /// So every assignment of the name must be in `rest` or in such a branch.
+    ///
+    /// The lowering asks the same question of the branch, and inlines it only
+    /// when the answer is no
+    /// ([`CoreErlangGenerator::writes_a_local_from_outside`]). So `rest` is also
+    /// asked that: should the two ever disagree, the guard keeps its frame
+    /// rather than become a conditional the lowering cannot decide.
     fn can_absorb(&self, guard: &Expression, rest: &[ExpressionStatement]) -> bool {
         let mut in_rest = HashMap::new();
         count_assignments(rest, &mut in_rest);
@@ -568,6 +557,9 @@ impl<'t> Rewriter<'t> {
         in_rest.iter().all(|(name, n)| {
             !self.parameters.contains(name)
                 && self.assignments.get(name) == Some(&(n + apart.get(name).unwrap_or(&0)))
+        }) && rest.first().is_none_or(|first| {
+            let branch = Block::new(Vec::new(), rest.to_vec(), first.expression.span());
+            !CoreErlangGenerator::writes_a_local_from_outside(&branch)
         })
     }
 }
@@ -577,7 +569,7 @@ impl<'t> Rewriter<'t> {
 fn count_assignments(body: &[ExpressionStatement], counts: &mut HashMap<EcoString, usize>) {
     for stmt in body {
         walk_expression(&stmt.expression, &mut |e| {
-            for_each_assigned_local(e, &mut |name| {
+            for_each_local_bound_by(e, &mut |name| {
                 *counts.entry(name.clone()).or_default() += 1;
             });
         });
