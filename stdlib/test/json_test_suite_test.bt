@@ -61,14 +61,10 @@ TestCase subclass: JsonTestSuiteTest
     self assert: (Json parse: deep) isOk equals: true
 
   // Counted in reductions, the VM's measure of work done by this process: in time, a busy
-  // machine takes longer to read the 318 files than to parse them. All of it is about 730,000;
+  // machine takes longer to read the files than to parse them. All of it is about 730,000;
   // the two longest inputs, of 100,000 and 250,001 bytes, are most of that.
   testNoSuiteInputIsSlow =>
     inputs := (self suiteFiles: "")
       collect: [:n | (File readBinary: "test/fixtures/json_test_suite/{n}") unwrap]
-    before := self reductions
-    inputs do: [:bytes | Json parse: bytes]
-    self assert: self reductions - before < 5000000
-
-  internal reductions -> Integer =>
-    ((Erlang erlang) process_info: (Erlang erlang) self with: #reductions) at: 2
+    cost := Reductions of: [inputs do: [:bytes | Json parse: bytes]]
+    self assert: cost < 5000000
