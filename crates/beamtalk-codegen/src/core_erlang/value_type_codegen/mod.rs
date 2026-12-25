@@ -437,12 +437,11 @@ impl CoreErlangGenerator {
         }
 
         // Register value type class with the class system for dynamic dispatch
-        // Value types never need supervisionSpec synthesis (they are not actors).
-        docs.push(self.generate_register_class(module, false));
+        docs.push(self.generate_register_class(module));
         docs.push(Document::Str("\n"));
 
         // Generate __beamtalk_meta/0 for zero-process reflection
-        docs.push(self.generate_meta_function(module, false));
+        docs.push(self.generate_meta_function(module));
 
         let (name, body) = (self.module_name.clone(), Document::Vec(docs));
         Ok(core_module(name, exports, attributes, body))

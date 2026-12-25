@@ -35,6 +35,7 @@ A `v*` tag push runs `release.yml`, which **builds and attaches** but does not p
 2. Every target is built from the tagged commit and attached to it: the four platform bundles and their `.sha256` files, `install.sh` and `install.sh.sha256` (the tagged commit's installer, staged by `scripts/ci/stage-installer.sh`, the same step `edge.yml` and `nightly.yml` use; beamtalk-uat J1 fetches it from the release under test), the `.vsix` (`release-vscode.yml`), the LiveView IDE archives (`liveview-release.yml`) and the desktop installers (`desktop-release.yml`).
 3. The IDE image is pushed as `ghcr.io/jamesc/beamtalk-ide:rc-<full sha>` (`liveview-docker.yml`). Its digest is recorded in the job summary and sent as `ide_image`.
 4. `notify-uat` (which waits for the `installer` job) dispatches the payload below to beamtalk-uat.
+5. `release-complete` fails the run when any of these jobs failed or was skipped. GitHub shows a run whose jobs were all skipped as green, so without it a release that built nothing looks done. A new job in `release.yml` must be in its `needs`, and needs an `if:` with `!cancelled()` (`test_skipped_ancestors.py` checks both).
 
 Each channel workflow has two entry points, as inputs:
 

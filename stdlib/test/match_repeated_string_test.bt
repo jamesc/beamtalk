@@ -1,0 +1,152 @@
+// Copyright 2026 James Casey
+// SPDX-License-Identifier: Apache-2.0
+
+// BT-7135: the arms of a `match:` are tried in order, also when two arms name
+// the same string and the guard of the first is known to hold when the method is
+// compiled. erlc sorts such clauses; which one it put first depended on the arms'
+// bodies, so each case has the larger answer first and last.
+
+TestCase subclass: MatchRepeatedStringTest
+
+  testConstantGuardThenSameString =>
+    limit := 5
+    first := "list" match: [
+      "list" when: [limit > 3] -> 7;
+      "list" -> 2;
+      _ -> 3
+    ]
+    self assert: first equals: 7
+    second := "list" match: [
+      "list" when: [limit > 3] -> 2;
+      "list" -> 7;
+      _ -> 3
+    ]
+    self assert: second equals: 2
+
+  testFalseConstantGuardFallsThrough =>
+    limit := 5
+    first := "list" match: [
+      "list" when: [limit < 3] -> 7;
+      "list" -> 2;
+      _ -> 3
+    ]
+    self assert: first equals: 2
+    second := "list" match: [
+      "list" when: [limit < 3] -> 2;
+      "list" -> 7;
+      _ -> 3
+    ]
+    self assert: second equals: 7
+
+  testThreeArmsOfTheSameString =>
+    limit := 5
+    first := "list" match: [
+      "list" when: [limit > 9] -> 1;
+      "list" when: [limit > 3] -> 7;
+      "list" -> 2;
+      _ -> 3
+    ]
+    self assert: first equals: 7
+    second := "list" match: [
+      "list" when: [limit > 3] -> 7;
+      "help" -> 1;
+      #list -> 1;
+      "list" when: [limit > 4] -> 2;
+      "list" -> 4;
+      _ -> 3
+    ]
+    self assert: second equals: 7
+
+  testGuardReadAtRunTime =>
+    choose := [:text :n |
+      text match: [
+        "list" when: [n > 3] -> 7;
+        "list" when: [n > 1] -> 2;
+        "list" -> 4;
+        _ -> 3
+      ]
+    ]
+    self assert: (choose value: "list" value: 5) equals: 7
+    self assert: (choose value: "list" value: 2) equals: 2
+    self assert: (choose value: "list" value: 0) equals: 4
+    self assert: (choose value: "list" value: #none) equals: 4
+    self assert: (choose value: "lisa" value: 5) equals: 3
+
+  testUnguardedArmWithAssignment =>
+    y := 1
+    answer := "list" match: [
+      "list" -> (y := 7);
+      "list" -> (y := 2);
+      _ -> 3
+    ]
+    self assert: answer equals: 7
+    self assert: y equals: 7
+
+  testNonAsciiAndLongStrings =>
+    limit := 5
+    first := "x😀" match: [
+      "x😀" when: [limit > 3] -> 7;
+      "x😀" -> 2;
+      _ -> 3
+    ]
+    self assert: first equals: 7
+    text := "a longer text, a longer text, a longer text, a longer text"
+    second := text match: [
+      "a longer text, a longer text, a longer text, a longer text" when: [limit > 3] -> 7;
+      "a longer text, a longer text, a longer text, a longer text" -> 2;
+      _ -> 3
+    ]
+    self assert: second equals: 7
+
+  testStringInsideAnotherPattern =>
+    limit := 5
+    tuple := {"list", 1} match: [
+      {"list", a} when: [limit > 3] -> 7;
+      {"list", b} -> 2;
+      _ -> 3
+    ]
+    self assert: tuple equals: 7
+    map := #{#k => "list"} match: [
+      #{#k => "list"} when: [limit > 3] -> 7;
+      #{#k => "list"} -> 2;
+      _ -> 3
+    ]
+    self assert: map equals: 7
+    result := (Result ok: "list") match: [
+      Result ok: "list" when: [limit > 3] -> 7;
+      Result ok: "list" -> 2;
+      _ -> 3
+    ]
+    self assert: result equals: 7
+    array := #["list", 1] match: [
+      #["list", a] when: [limit > 3] -> 7;
+      #["list", b] -> 2;
+      _ -> 3
+    ]
+    self assert: array equals: 7
+
+  testStringAndBinaryPatternThatOverlap =>
+    limit := 5
+    first := "xa" match: [
+      <<120:8, v:8>> when: [limit > 3] -> 7;
+      "xa" -> 2;
+      _ -> 3
+    ]
+    self assert: first equals: 7
+    second := "xa" match: [
+      "xa" when: [limit > 3] -> 7;
+      <<120:8, v:8>> -> 2;
+      _ -> 3
+    ]
+    self assert: second equals: 7
+    third := "xa" match: [
+      <<120:8, v:8>> when: [limit > 3] -> 7;
+      <<120:8, 97:8>> -> 2;
+      _ -> 3
+    ]
+    self assert: third equals: 7
+
+  testActorAndClassMethod =>
+    self assert: (RepeatedStringArmActor spawn run: "list") equals: 7
+    self assert: (RepeatedStringArmActor run: "list") equals: 7
+    self assert: (RepeatedStringArmActor run: "help") equals: 3

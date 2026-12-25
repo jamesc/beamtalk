@@ -1,0 +1,12 @@
+// Copyright 2026 James Casey
+// SPDX-License-Identifier: Apache-2.0
+
+// BT-7119: for removed_superclass_test.bt, which replaces or removes the classes above
+// `RemovedSuperLow`.
+
+Actor subclass: RemovedSuperTop
+  state: log = #()
+
+  log => self.log
+
+  initialize => self.log := self.log add: #top

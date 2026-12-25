@@ -507,6 +507,7 @@ start_link_handles_unknown_message_test() ->
 load_protocol_modules_test_() ->
     {setup, fun stdlib_setup/0, fun stdlib_teardown/1, [
         fun load_protocol_modules_idempotent_test/0,
+        fun load_protocol_modules_registers_loaded_modules_test/0,
         fun load_protocol_modules_missing_module_test/0,
         fun load_protocol_modules_unset_env_test/0
     ]}.
@@ -515,6 +516,15 @@ load_protocol_modules_idempotent_test() ->
     %% Calling load_protocol_modules/0 after stdlib init should be a no-op
     %% that successfully re-loads the already-loaded protocol modules.
     ?assertEqual(ok, beamtalk_stdlib:load_protocol_modules()).
+
+%% What a runtime that is started again finds: the module loaded, its protocol gone.
+load_protocol_modules_registers_loaded_modules_test() ->
+    ok = beamtalk_stdlib:load_protocol_modules(),
+    ?assert(beamtalk_protocol_registry:is_protocol('Printable')),
+    ok = beamtalk_protocol_registry:unregister_protocol('bt@stdlib@printable'),
+    ?assertNot(beamtalk_protocol_registry:is_protocol('Printable')),
+    ok = beamtalk_stdlib:load_protocol_modules(),
+    ?assert(beamtalk_protocol_registry:is_protocol('Printable')).
 
 load_protocol_modules_missing_module_test() ->
     %% Inject a non-existent module name and verify the warning path runs

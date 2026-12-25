@@ -1,0 +1,8 @@
+// Copyright 2026 James Casey
+// SPDX-License-Identifier: Apache-2.0
+
+// BT-7119: replaces the #permanent it would inherit, for supervision_spec_test.bt
+
+SpecTestActorInherits subclass: SpecTestActorOwnPolicy
+
+  class supervisionPolicy -> #permanent | #transient | #temporary => #transient

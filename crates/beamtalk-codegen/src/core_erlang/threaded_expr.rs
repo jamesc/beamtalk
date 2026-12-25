@@ -39,7 +39,10 @@
 //! method. An actor method lowers in cell mode (ADR 0156) and has no boundary here.
 
 use super::control_flow::ThreadingPlan;
-use super::threaded_ir::{FrameId, ThreadedStmt, ThreadedValue};
+use super::threaded_ir::{
+    FrameId, RebindShape, RenderCtx, ThreadedStmt, ThreadedValue, VerifyError,
+    backfill_opaque_version_gaps, build_method_body, opaque_gap_families, render,
+};
 use super::{CodeGenError, CoreErlangGenerator, Result};
 use beamtalk_cerl_doc::docvec;
 use beamtalk_cerl_doc::{Document, leaf};
@@ -362,14 +365,26 @@ impl CoreErlangGenerator {
     /// written in is not the one its locals are rebound in.
     ///
     /// Outside the REPL only: the REPL root adopts its bindings map whole
-    /// (BT-3876), so a closure there keeps its enclosing arm's frame.
+    /// (BT-3876), so a closure there keeps its enclosing arm's frame, recorded
+    /// as [`Self::repl_closure_frame`]. Its statements are producer sites like
+    /// an arm's ([`Self::with_repl_arm_producer_sites`]): a construct in it
+    /// adopts the map the closure captured, and hands the closure's locals back.
     pub(super) fn with_closure_body_frame<T>(
         &mut self,
         body: &[&Expression],
         f: impl FnOnce(&mut Self) -> Result<T>,
     ) -> Result<T> {
         if self.is_repl_mode() {
-            return f(self);
+            let frame = self.current_frame();
+            let saved = self.repl_closure_frame.replace(frame);
+            let sites = if fault!(ReplClosureSitesNotRegistered) {
+                &[]
+            } else {
+                body
+            };
+            let out = self.with_repl_arm_producer_sites(sites, f);
+            self.repl_closure_frame = saved;
+            return out;
         }
         self.branch_frame_counter += 1;
         let frame = FrameId::new(self.branch_frame_counter);
@@ -408,6 +423,38 @@ impl CoreErlangGenerator {
         prelude: &[ThreadedStmt],
         span: Span,
     ) -> Document<'static> {
+        if self.repl_closure_frame == Some(self.current_frame()) {
+            // BT-7135: the closure's own sequence, so a step of its bindings map
+            // is in scope for the statements after it.
+            let sites = std::mem::take(&mut self.repl_closure_sites);
+            self.check_repl_frame_producer_sites(prelude, &sites, span);
+            let frame = self.current_frame();
+            let body = backfill_opaque_version_gaps(
+                prelude,
+                frame,
+                opaque_gap_families(self.threaded_scope()),
+            );
+            let mut errors = self.verify_threaded_ir(&[build_method_body(frame, Vec::new(), body)]);
+            // The node the closure sits in asks for a `Put` of every binding.
+            // The closure's own locals are rebound by the plain `let` that
+            // `ThreadingPlan::closure_rebind_frame` prescribes.
+            errors.retain(|error| {
+                !matches!(
+                    error,
+                    VerifyError::LocalRebindModeMismatch {
+                        lowered_as: RebindShape::Let,
+                        ..
+                    }
+                )
+            });
+            self.report_threaded_ir_verify_errors(
+                &errors,
+                "kept REPL block's local-threading prelude must be well-formed",
+                span,
+            );
+            let mut ctx = RenderCtx::new(self);
+            return render(prelude, &mut ctx);
+        }
         let Some(frame) = self.closure_frame else {
             return self.threaded_prelude_doc(prelude);
         };
@@ -583,7 +630,7 @@ impl CoreErlangGenerator {
     /// reads too (`beamtalk_core`'s `repl_producer_writes`): none, since every
     /// family adopts the bindings map whole (`lower_repl_construct_tuple`)
     /// and threads no local of its own; `None` when it is not one.
-    fn repl_producer_locals(&self, expr: &Expression) -> Option<Vec<String>> {
+    pub(super) fn repl_producer_locals(&self, expr: &Expression) -> Option<Vec<String>> {
         beamtalk_core::semantic_analysis::block_facts::repl_producer_writes(expr, &|name| {
             self.binds_threadable_local(name)
         })?;

@@ -627,6 +627,12 @@ impl CoreErlangGenerator {
     /// Tier 2 block body and the arm and loop frames apply to their own
     /// statements.
     ///
+    /// The same holds for a loop or fold that is the statement itself
+    /// (BT-7135): with a producer in one of its operands (`(w := xs) do: [:e |
+    /// t := t + e]`) the statement is lowered here and not by its open-chain
+    /// builder, so its own construct is a site too
+    /// ([`Self::construct_statement_site`]).
+    ///
     /// [`VerifyError::ProducerSiteNotThreaded`]: threaded_ir::VerifyError::ProducerSiteNotThreaded
     pub(in crate::core_erlang) fn lower_root_statement_with_producer(
         &mut self,
@@ -713,8 +719,18 @@ impl CoreErlangGenerator {
         {
             return Ok(None);
         }
+        // BT-7135: `{a, b} := V` with a producer in `V` (`{1, (x := 2)}`): `V`'s
+        // prelude first, then the names are bound from its value.
+        if let Expression::DestructureAssignment { pattern, value, .. } = expr {
+            let (docs, rhs_var) = self.lower_plain_destructure(pattern, value, frame, stmts)?;
+            stmts.push(ThreadedStmt::Statement(Document::Vec(docs), span));
+            return Ok(Some(threaded_ir::ValueRef::Var(rhs_var)));
+        }
         let Some((var_name, value)) = assign else {
-            let own_site = self.construct_statement_site(expr).map(|(span, _)| span);
+            let own_site = self
+                .construct_statement_site(expr)
+                .map(|(span, _)| span)
+                .filter(|_| !fault!(StatementConstructNotASite));
             let tv = self
                 .with_added_producer_site(own_site, |this| this.threaded_expression(expr, frame))?;
             stmts.extend(tv.prelude);

@@ -186,8 +186,8 @@ class Batch:
                 if j == 0 and not has_ret(prog):
                     ls = [". ".join(pre)] + body
                     lines += ls; tags += [None] * (len(ls) - 1) + [("S", i, j)]
-            # A kept block holds every binding of the session, earlier blocks included, and some 24 of
-            # them exhaust the workspace's memory.
+            # Before BT-7153 a kept block held every binding of the session, earlier blocks included, and
+            # some 24 of them exhausted the workspace's memory; an older build can be checked too.
             kept = sorted(set(re.findall(r"\b([a-z]\d+_\d+) := \[", " ".join(body))))
             lines += [f"{k} := nil" for k in kept]; tags += ["skip"] * len(kept)
         os.makedirs(s.dir + "/p", exist_ok=True)

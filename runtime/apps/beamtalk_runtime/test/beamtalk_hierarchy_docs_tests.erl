@@ -189,9 +189,11 @@ setup() ->
     %% CycleX carries a method so the partial accumulator on cycle is non-empty,
     %% making the collect_flattened_methods cycle-detection assertion non-trivial.
     ClassX = beamtalk_test_class:start_or_get(
-        ?CYCLE_X, class_info(?CYCLE_X, ?CYCLE_Y, #{cycleMethod => #{arity => 0}}, #{})
+        ?CYCLE_X, class_info(?CYCLE_X, none, #{cycleMethod => #{arity => 0}}, #{})
     ),
     ClassY = beamtalk_test_class:start_or_get(?CYCLE_Y, class_info(?CYCLE_Y, ?CYCLE_X, #{}, #{})),
+    %% No definition can close the circle (BT-7131).
+    ok = beamtalk_test_class_row:put_facts(?CYCLE_X, #{superclass => ?CYCLE_Y}),
     {ClassA, ClassB, ClassC, ClassD, ClassE, ClassF, ClassG, ClassH, ClassX, ClassY}.
 
 teardown({ClassA, ClassB, ClassC, ClassD, ClassE, ClassF, ClassG, ClassH, ClassX, ClassY}) ->

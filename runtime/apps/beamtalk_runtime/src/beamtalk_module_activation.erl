@@ -37,6 +37,7 @@ source text) are handled via the `on_activate` callback in activation options.
     activate_module/1,
     activate_module/2,
     activate_modules/2,
+    activate_loaded/1,
     collect_loaded_app_modules/0,
     find_bt_modules_in_dir/1,
     sort_modules_by_dependency/2,
@@ -233,6 +234,30 @@ Returns `{ok, Errors}` where `Errors` is a (possibly empty) list of
 activate_modules(Modules, Opts) ->
     Sorted = sort_loaded_modules_by_dependency(Modules),
     {ok, do_activate_all(Sorted, Opts)}.
+
+-doc """
+Register the compiled classes and protocols whose modules are loaded already while the
+runtime starts, the standard library's apart.
+
+A module registers what it defines when it is loaded, which needs a running runtime. A
+host that loads the modules before it starts the runtime, or that starts the runtime
+again in the same VM, has them loaded but unregistered:
+their actors would run without `initialize`, and a send would not find the class. A
+class that has a row is left alone, whichever module it is from.
+""".
+-spec activate_loaded(opts()) -> {ok, [{module(), term()}]}.
+activate_loaded(Opts) ->
+    activate_modules(
+        [M || {M, _File} <- code:all_loaded(), is_release_class_module(M), unregistered(M)], Opts
+    ).
+
+%% A module without a class defines protocols: registering one again changes nothing.
+-spec unregistered(module()) -> boolean().
+unregistered(Module) ->
+    lists:all(
+        fun(Name) -> beamtalk_class_metadata:lookup_module(Name) =:= not_found end,
+        extract_class_names(Module)
+    ).
 
 -doc """
 Collect `bt@*` class modules (excluding `bt@stdlib@*`) from every currently
@@ -740,10 +765,10 @@ sort_loaded_modules_by_dependency(Modules) ->
     lists:reverse(WithoutClass, [Mod || {Mod, _, _} <- Sorted]).
 
 -doc """
-Read a module's `beamtalk_class` attribute from its object code
-(escript-friendly).
+Read a module's `beamtalk_class` attribute: from the loaded code, which may have no
+file or an older one, or else from its object code (escript-friendly).
 
-Uses `code:get_object_code/1` (which resolves through the code path, including
+For the object code this uses `code:get_object_code/1` (which resolves through the code path, including
 an escript archive) + `beam_lib`, rather than `Module:module_info/1`. A `bt@`
 class module has an `on_load` (its `register_class/0`); querying it via
 `module_info` before activation would force an early load mid-`on_load`, so we
@@ -751,19 +776,29 @@ read the BEAM binary directly here and let `activate_module/2` do the real load.
 """.
 -spec extract_class_info_from_loaded(module()) -> {ok, atom(), atom()} | error.
 extract_class_info_from_loaded(Module) ->
+    try erlang:get_module_info(Module, attributes) of
+        Attrs -> class_info(Attrs)
+    catch
+        error:badarg -> extract_class_info_from_object_code(Module)
+    end.
+
+-spec extract_class_info_from_object_code(module()) -> {ok, atom(), atom()} | error.
+extract_class_info_from_object_code(Module) ->
     case code:get_object_code(Module) of
         {Module, Beam, _Filename} ->
             case beam_lib:chunks(Beam, [attributes]) of
-                {ok, {_, [{attributes, Attrs}]}} ->
-                    case proplists:get_value(beamtalk_class, Attrs) of
-                        [{ClassName, Superclass} | _] -> {ok, ClassName, Superclass};
-                        _ -> error
-                    end;
-                _ ->
-                    error
+                {ok, {_, [{attributes, Attrs}]}} -> class_info(Attrs);
+                _ -> error
             end;
         error ->
             error
+    end.
+
+-spec class_info([{atom(), term()}]) -> {ok, atom(), atom()} | error.
+class_info(Attrs) ->
+    case proplists:get_value(beamtalk_class, Attrs) of
+        [{ClassName, Superclass} | _] -> {ok, ClassName, Superclass};
+        _ -> error
     end.
 
 -doc "Extract class name and superclass from a BEAM file's attributes.".

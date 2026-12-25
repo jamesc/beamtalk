@@ -312,9 +312,8 @@ with_method(ClassNameBin, Source, SelectorBin, Side, MethodSource) ->
     case beamtalk_compiler:resolve_method_span(Source, ClassNameBin, SelectorBin, Side) of
         {ok, Span, PrevSource} ->
             maybe
-                {ok, Shaped} ?=
-                    beamtalk_compiler:reshape_method_source(MethodSource, PrevSource, undefined),
-                New = ?ENTRIES:match_trailing_newline(Shaped, PrevSource),
+                {ok, New} ?=
+                    ?ENTRIES:drop_in(MethodSource, Source, Span, PrevSource, undefined),
                 {ok, beamtalk_workspace_span:splice(Source, Span, New)}
             end;
         {error, _, _} ->

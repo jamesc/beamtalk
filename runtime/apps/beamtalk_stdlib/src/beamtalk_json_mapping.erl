@@ -44,7 +44,8 @@ secretSlots(#beamtalk_object{class = Class, class_mod = Module}) when is_atom(Mo
     catch
         %% Fail closed, as a structured error: without the metadata we cannot
         %% tell which mapped slots are secret, so nothing is encoded.
-        error:{Why, Module, _} = Raw when
+        %% The second element is the module, or the class whose superclass can't be read.
+        error:{Why, _, _} = Raw when
             Why =:= secret_metadata_unavailable; Why =:= malformed_secret_metadata
         ->
             beamtalk_error:raise(

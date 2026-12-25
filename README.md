@@ -55,12 +55,16 @@ live method editing, and a workspace eval pane (the *[LiveView IDE](#liveview-id
 
 ---
 
-## What's New in 0.9
+## What's New in 0.10
 
-- **Formatter at 100 columns.** `beamtalk fmt` wraps long method headers one keyword per line, reflows over-long `///` paragraphs and reads `[format] line-length` from `beamtalk.toml`. Run `beamtalk fmt` once per package after upgrading, or `fmt-check` fails.
-- **Stricter type checking.** An override may widen a parameter type but not narrow it, generic type arguments are compared on class-side calls, and a type alias is expanded before a block literal's parameters are inferred. These can add warnings.
-- **Bounded type parameters are removed.** `Logger(T :: Printable)` is a parse error; annotate the value with the protocol instead.
-- **`long-line` lint.** `beamtalk lint` warns about a line the formatter cannot shorten.
+- **An upgrade guide.** [Upgrading from 0.9 to 0.10](docs/beamtalk-upgrading.md) has the steps and what to do about each message. Before you install, flush the edits in your workspaces and stop them.
+- **Every package is compiled again (`module_abi` 7).** The first build does it by itself. A release is upgraded by a restart, not by loading new modules into a running node.
+- **Wrong results fixed.** A default build of 0.9.0 could compute a wrong value when a variable bound by a pattern was not used, and an assignment in a conditional was lost when the other branch was a block held in a variable.
+- **The compiler finds more mistakes.** An undeclared `self.field`, an override of a `sealed` method in another file, and a method that the compiler answers itself are errors; an unknown type name warns. A block with the wrong number of parameters in a conditional never runs: it is an error when you compile or when the program gets there.
+- **Collections.** `Json generate:` writes every collection as an array, a large `Set` is much faster and promises no order, and a condition must answer `true` or `false`.
+- **Live edits are kept.** Many cases in which `Workspace flush`, a rename or an undo lost an edit are fixed.
+- **Preview: a new screen in the LiveView IDE, at `/next`.** Browse and edit code, try things out, and review and commit your changes; the screen at `/` stays the default. [How to open it](docs/deployment/remote-liveview-ide.md#the-new-screen-at-next-preview).
+- **Also new:** property tests (`forAll:check:`), recursive and parametric `type` aliases, `PendingCall`, secret fields of a `Value`, and `ssh://` workspaces.
 
 See [CHANGELOG.md](CHANGELOG.md) for the full list and the migration notes for each breaking change.
 
@@ -277,7 +281,7 @@ Docker image (`ghcr.io/jamesc/beamtalk-ide`) — separate from the toolchain bun
 **New to Beamtalk?** See the [REPL Tutorial](examples/repl-tutorial.md) for a complete beginner's guide!
 
 ```text
-Beamtalk v0.9.0
+Beamtalk v0.10.0
 Type :help for available commands, :exit to quit.
 
 > message := "Hello, Beamtalk!"
@@ -335,7 +339,7 @@ workflow. For AI agent contributors, see **[AGENTS.md](AGENTS.md)**.
 - ✅ **Field assignments** — Actor state mutations via `:=`
 - ✅ **Method dispatch** — Full message routing (unary, binary, keyword)
 - ✅ **Pattern matching** — `match:` expressions with literal, variable, and constructor patterns
-- ✅ **Hot code reloading** — Redefine classes/methods on running actors via `>>`; class crash recovery preserves dispatch tables
+- ✅ **Hot code reloading** — Redefine classes/methods on running actors via `>>`; actors keep their state
 - ✅ **Type system** — `typed` classes, generics, protocols, unions, control-flow narrowing, FFI inference, `Never`, `Self class`, local annotations
 - ✅ **Package manager** — `beamtalk.toml` `[dependencies]` (path/git/hex), `beamtalk.lock`, qualified `pkg@Class` names, `beamtalk deps`
 - ✅ **Native Erlang in packages** — `native/*.erl` compiled via vendored rebar3; `EUnit` runs through `beamtalk test`

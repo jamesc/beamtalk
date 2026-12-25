@@ -41,7 +41,8 @@ impl CoreErlangGenerator {
         span: Span,
         tail: ProducerTail,
     ) -> Result<ThreadedValue> {
-        let frame = self.current_frame();
+        let entry = self.construct_entry();
+        let frame = entry.frame;
         let scratch = self.conditional_scratch(frame);
         let blocks: Vec<Block> = arms.iter().map(match_arm_block).collect();
         let block_refs: Vec<&Block> = blocks.iter().collect();
@@ -65,7 +66,7 @@ impl CoreErlangGenerator {
         let tuple_doc = docvec![inline_prelude, seed.doc, match_doc];
         let tv = self.conditional_tuple_to_threaded_value(
             ThreadedCarrier::new(tuple_doc),
-            frame,
+            entry,
             span,
             &block_refs,
             tail,
@@ -94,11 +95,12 @@ impl CoreErlangGenerator {
         producer: bool,
     ) -> Result<ThreadedValue> {
         let span = block.span;
-        let frame = self.current_frame();
+        let entry = self.construct_entry();
+        let frame = entry.frame;
         let scratch = self.conditional_scratch(frame);
         let tuple_doc = self
             .generate_solo_boolean_with_mutations_tuple(sel, receiver, block, scratch, producer)?;
-        self.conditional_tuple_to_threaded_value(tuple_doc, frame, span, &[block], tail, producer)
+        self.conditional_tuple_to_threaded_value(tuple_doc, entry, span, &[block], tail, producer)
     }
 
     /// Generates inline code for a single-block boolean conditional
@@ -268,10 +270,11 @@ impl CoreErlangGenerator {
         producer: bool,
     ) -> Result<ThreadedValue> {
         let span = block.span;
-        let frame = self.current_frame();
+        let entry = self.construct_entry();
+        let frame = entry.frame;
         let scratch = self.conditional_scratch(frame);
         let tuple_doc = self.generate_block_value_with_mutations_tuple(block, scratch, producer)?;
-        self.conditional_tuple_to_threaded_value(tuple_doc, frame, span, &[block], tail, producer)
+        self.conditional_tuple_to_threaded_value(tuple_doc, entry, span, &[block], tail, producer)
     }
 
     /// The `{Result, NewState}` tuple of [`Self::generate_block_value_with_mutations`]:
@@ -310,7 +313,8 @@ impl CoreErlangGenerator {
         producer: bool,
     ) -> Result<ThreadedValue> {
         let span = false_block.span;
-        let frame = self.current_frame();
+        let entry = self.construct_entry();
+        let frame = entry.frame;
         let scratch = self.conditional_scratch(frame);
         let tuple_doc = self.generate_if_true_if_false_with_mutations_tuple(
             receiver,
@@ -321,7 +325,7 @@ impl CoreErlangGenerator {
         )?;
         self.conditional_tuple_to_threaded_value(
             tuple_doc,
-            frame,
+            entry,
             span,
             &[true_block, false_block],
             tail,
@@ -434,7 +438,8 @@ impl CoreErlangGenerator {
         let span = not_nil_block
             .or(nil_block)
             .map_or_else(|| receiver.span(), |b| b.span);
-        let frame = self.current_frame();
+        let entry = self.construct_entry();
+        let frame = entry.frame;
         let scratch = self.conditional_scratch(frame);
         let tuple_doc = self.generate_nil_conditional_with_mutations_tuple(
             receiver,
@@ -444,7 +449,7 @@ impl CoreErlangGenerator {
             producer,
         )?;
         let arms: Vec<&Block> = nil_block.into_iter().chain(not_nil_block).collect();
-        self.conditional_tuple_to_threaded_value(tuple_doc, frame, span, &arms, tail, producer)
+        self.conditional_tuple_to_threaded_value(tuple_doc, entry, span, &arms, tail, producer)
     }
 
     /// Generates inline code for the nil-testing conditional family in
