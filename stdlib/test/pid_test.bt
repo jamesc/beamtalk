@@ -16,7 +16,7 @@ TestCase subclass: PidTest
   tearDown => self.pid isAlive ifTrue: [self.pid kill]
 
   waitForPidDeath =>
-    50 timesRepeat: [self.pid isAlive ifTrue: [Timer sleep: 10]]
+    Wait until: [self.pid isAlive not]
 
   testKillTerminatesProcess =>
     self assert: self.pid isAlive

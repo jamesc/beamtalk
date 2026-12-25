@@ -125,7 +125,7 @@ TestCase subclass: ReactiveSubprocessTest
     // Poll up to 5 s (500 × 10 ms) for cat to echo back; early-returns
     // as soon as the line arrives so the fast path stays fast under
     // no load (BT-4205: 500 ms ceiling flaked under load ~30).
-    500 timesRepeat: [(delegate stdoutLines includes: "hello") ifFalse: [Timer sleep: 10]]
+    Wait until: [(delegate stdoutLines includes: "hello")]
     self assert: (delegate stdoutLines includes: "hello")
     proc close
     self assert: delegate stop equals: #ok
@@ -207,7 +207,7 @@ TestCase subclass: ReactiveSubprocessTest
   // Uses timesRepeat: to work around mutable locals not threading across block
   // boundaries (BT-2308).
   waitForExit: delegate from: _proc =>
-    500 timesRepeat: [delegate exitReceived ifFalse: [Timer sleep: 10]]
+    Wait until: [delegate exitReceived]
     delegate exitReceived ifFalse: [self fail: "Timed out waiting for subprocess exit notification"]
 
   // BT-6730: cleanEnv: is the child's whole environment.

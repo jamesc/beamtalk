@@ -30,7 +30,7 @@ TestCase subclass: ActorMonitorTest
     self.counter onExit: [:_reason | exitCounter increment]
     self.counter stop
     // Poll with bounded wait instead of fixed sleep (avoids timing flakiness)
-    50 timesRepeat: [exitCounter value < 1 ifTrue: [Timer sleep: 10]]
+    Wait until: [exitCounter value >= 1]
     self assert: exitCounter value equals: 1
     exitCounter delete
 
@@ -41,7 +41,7 @@ TestCase subclass: ActorMonitorTest
     self.counter onExit: [:_reason | exitCounter increment]
     self.counter stop
     // Poll with bounded wait instead of fixed sleep
-    50 timesRepeat: [exitCounter value < 2 ifTrue: [Timer sleep: 10]]
+    Wait until: [exitCounter value >= 2]
     self assert: exitCounter value equals: 2
     exitCounter delete
 

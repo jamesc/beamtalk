@@ -43,25 +43,27 @@ TestCase subclass: ParallelTest
 
   testAllTimeoutReturnsRealResultsWhenNotExceeded =>
     // A generous timeout that every block finishes within: normal results.
-    results := Parallel all: #([1 + 1], [2 + 2]) timeout: 5000
+    results := Parallel all: #([1 + 1], [2 + 2]) timeout: 30000
     self assert: (results collect: [:r | r value]) equals: #(2, 4)
 
   testAllTimeoutKillsRemainingAndMarksThemAsErrors =>
-    // The overall deadline fires while block 1 is still sleeping; block 1's
+    // The overall deadline fires while block 1 is still sleeping, for ever; block 1's
     // process is killed and its slot becomes `Result error:` (timeout),
     // while block 2 (already finished) keeps its real result.
+    // Both blocks must get that far before the deadline, which is wall-clock time, so
+    // it is far above what starting two processes takes on a busy machine.
     cache := Ets new: #bt2974AllTimeoutTest type: #set
     [
       results := Parallel
         all: #(
           [
             cache at: #slowPid put: (Erlang erlang self)
-            Timer sleep: 5000
+            (Erlang timer) sleep: #infinity
             #neverSeen
           ],
           [#fast]
         )
-        timeout: 50
+        timeout: 2000
       self assert: (results at: 2) value equals: #fast
       self assert: (results at: 1) isError
       // `:: Dynamic`: the cache is a `V | Nil` lookup, `is_process_alive/1` wants a Pid.
@@ -71,14 +73,14 @@ TestCase subclass: ParallelTest
 
   testAllTimeoutAcceptsDuration =>
     // `all:timeout:` also accepts a Duration, matching Timer's convention.
-    results := Parallel all: #([1 + 1]) timeout: (Duration milliseconds: 500)
+    results := Parallel all: #([1 + 1]) timeout: (Duration seconds: 30)
     self assert: (results at: 1) value equals: 2
 
   testAnyReturnsFirstSuccess =>
     // The fast block wins even though the slow block was spawned first.
     result := Parallel any: #(
       [
-        Timer sleep: 200
+        (Erlang timer) sleep: #infinity
         #slow
       ],
       [#fast]
@@ -87,33 +89,24 @@ TestCase subclass: ParallelTest
 
   testAnyKillsLosingCompetitors =>
     // Once a winner is found, every still-running competitor is killed.
-    // Block 1 registers its own pid before sleeping so the test can verify
-    // it; block 2 waits just long enough for that registration to land
-    // before "winning".
+    // Block 1 registers its own pid before sleeping, for ever, so the test can
+    // verify it; block 2 waits for that registration before "winning".
     cache := Ets new: #bt2974AnyLoserTest type: #set
     [
       result := Parallel any: #(
         [
           cache at: #loserPid put: (Erlang erlang self)
-          Timer sleep: 5000
+          (Erlang timer) sleep: #infinity
           #slow
         ],
         [
-          Timer sleep: 20
+          Wait until: [(cache at: #loserPid) notNil]
           #fast
         ]
       )
       self assert: result value equals: #fast
       loserPid :: Dynamic := cache at: #loserPid
-      // Poll for the kill signal to land instead of a single fixed sleep —
-      // a short fixed sleep can be too brief for the scheduler to actually
-      // run the kill through on a loaded CI node.
-      attemptsLeft := 20
-      [attemptsLeft > 0 ifTrue: [(Erlang erlang) is_process_alive: loserPid] ifFalse: [false]]
-        whileTrue: [
-          Timer sleep: 10
-          attemptsLeft := attemptsLeft - 1
-        ]
+      Wait until: [((Erlang erlang) is_process_alive: loserPid) not]
       self assert: ((Erlang erlang) is_process_alive: loserPid) not
     ] ensure: [cache delete]
 

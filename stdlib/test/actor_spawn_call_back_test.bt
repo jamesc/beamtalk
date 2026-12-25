@@ -14,7 +14,7 @@ TestCase subclass: ActorSpawnCallBackTest
 
   // Poll the child's `outcome` until the continuation has recorded one.
   waitOutcome: child =>
-    200 timesRepeat: [child outcome isNil ifTrue: [Timer sleep: 10]]
+    Wait until: [child outcome notNil]
     child outcome
 
   testAsyncSpawnWithContinueCallsBackIdleParent =>
