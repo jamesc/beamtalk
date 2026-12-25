@@ -461,6 +461,7 @@ class DistRecipes(unittest.TestCase):
         good = {"beamtalk_runtime": "0.11.0-dev+3e8e2a0", "beamtalk_stdlib": "0.11.0-dev+3e8e2a0", "ranch": "2.2.0"}
         said = "beamtalk 0.11.0-dev+3e8e2a0 (2026-12-25)\n"
         self.assertEqual(check(said, good)[0], 0)
+        self.assertEqual(check(said.replace(" (", ".dirty ("), good)[0], 0)
         for cut in ("", "0.11.0-dev+3e8"):
             rc, lines = check(said, {**good, "beamtalk_stdlib": cut})
             self.assertEqual((rc, len(lines)), (1, 1))

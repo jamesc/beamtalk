@@ -1412,7 +1412,8 @@ def cmd_check_dist_versions(_args):
     exe = ROOT / "dist/bin" / ("beamtalk.exe" if IS_WINDOWS else "beamtalk")
     words = subprocess.run([str(exe), "--version"], check=True, capture_output=True,
                            encoding="utf-8").stdout.split()
-    want = words[1] if len(words) > 1 else None
+    # `--version` marks a build with uncommitted changes (`compose_build_id`), a `vsn` doesn't.
+    want = words[1].removesuffix(".dirty") if len(words) > 1 else None
     apps = sorted((ROOT / "dist/lib/beamtalk/lib").glob("beamtalk_*/ebin/beamtalk_*.app"))
     if not want or not apps:
         out(f"❌ Nothing to compare in dist/: `beamtalk --version` says {want!r}, {len(apps)} Beamtalk apps.")
