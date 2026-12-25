@@ -375,7 +375,10 @@ pub(crate) fn definition_span(source: &str, method_span: Span) -> Span {
     let line_end = extend_to_line_end(source, method_span.end());
     let rest = &source[method_span.end() as usize..line_end as usize];
     let after = rest.trim_start();
-    let after = after.strip_prefix('.').map_or(after, str::trim_start);
+    // The span of a method does not include the `.` or, for a cast, the `!` that ends it.
+    let after = after
+        .strip_prefix(['.', '!'])
+        .map_or(after, str::trim_start);
     let ends_line = after.is_empty() || after.starts_with("//");
     if starts_line && ends_line {
         return Span::new(block_start, line_end);
@@ -625,12 +628,47 @@ Protocol define: Greetable
         }
     }
 
+    /// The texts of the methods of `text` in their order, or `None` with a syntax error.
+    fn method_texts(text: &str) -> Option<Vec<String>> {
+        let (module, diagnostics) = parse(lex_with_eof(text));
+        if diagnostics
+            .iter()
+            .any(|d| d.severity == crate::source_analysis::Severity::Error)
+        {
+            return None;
+        }
+        let mut found: Vec<(u32, String)> = module
+            .classes
+            .iter()
+            .flat_map(|c| c.methods.iter().chain(&c.class_methods))
+            .chain(module.protocols.iter().flat_map(|p| &p.provided_methods))
+            .map(|m| {
+                (
+                    m.span.start(),
+                    text[m.span.start() as usize..m.span.end() as usize].to_string(),
+                )
+            })
+            .collect();
+        found.sort();
+        Some(found.into_iter().map(|(_, m)| m).collect::<Vec<_>>())
+    }
+
+    /// `method` and what separates it from the next. The `!` of a cast stands for the `.`.
+    fn ended(method: &str, by: &str) -> String {
+        let by = if method.ends_with('!') && by.trim_start().starts_with('.') {
+            by.replacen('.', "", 1)
+        } else {
+            by.to_string()
+        };
+        format!("{method}{by}")
+    }
+
     /// BT-7141: generated layouts of three methods. Whichever one is taken out, the text of
     /// everything else is still there, and still means the same.
     #[test]
     fn a_removed_method_takes_nothing_else_with_it() {
-        const METHODS: [(&str, &str, MethodSide); 8] = [
-            ("a1 => 1", "a1", MethodSide::Instance),
+        const METHODS: [(&str, &str, MethodSide); 10] = [
+            ("a1 => self foo; bar: 1; + 2", "a1", MethodSide::Instance),
             ("class b1 => \"b. b2 => 2 // no\"", "b1", MethodSide::Class),
             ("c1: x => x foo. ^x bar", "c1:", MethodSide::Instance),
             ("d1 => [:x | x. 3.5]", "d1", MethodSide::Instance),
@@ -638,6 +676,12 @@ Protocol define: Greetable
             ("e1 => #(1, $.)", "e1", MethodSide::Instance),
             ("@expect dnu class f1 => 1 nope", "f1", MethodSide::Class),
             ("g1 =>\n    3 foo.\n    4", "g1", MethodSide::Instance),
+            ("h1 => self foo: 1!", "h1", MethodSide::Instance),
+            (
+                "i1 =>\n    3 foo!\n    self poke: 4!",
+                "i1",
+                MethodSide::Instance,
+            ),
         ];
         const BETWEEN: [&str; 5] = [". ", " .    ", ".\n  ", "\n\n  ", " // n. z => 1\n  "];
         const HEADS: [&str; 4] = [
@@ -647,30 +691,6 @@ Protocol define: Greetable
             "Protocol define: P\n  ",
         ];
         const TAILS: [&str; 4] = ["", ".", "\n", "\n\nValue subclass: Q a1 => 9. b1 => 8\n"];
-
-        let methods = |text: &str| {
-            let (module, diagnostics) = parse(lex_with_eof(text));
-            if diagnostics
-                .iter()
-                .any(|d| d.severity == crate::source_analysis::Severity::Error)
-            {
-                return None;
-            }
-            let mut found: Vec<(u32, String)> = module
-                .classes
-                .iter()
-                .flat_map(|c| c.methods.iter().chain(&c.class_methods))
-                .chain(module.protocols.iter().flat_map(|p| &p.provided_methods))
-                .map(|m| {
-                    (
-                        m.span.start(),
-                        text[m.span.start() as usize..m.span.end() as usize].to_string(),
-                    )
-                })
-                .collect();
-            found.sort();
-            Some(found.into_iter().map(|(_, m)| m).collect::<Vec<_>>())
-        };
 
         let mut removals = 0;
         let mut wrong = Vec::new();
@@ -696,8 +716,9 @@ Protocol define: Greetable
                     continue;
                 }
                 let [a, b, c] = members.map(|(text, ..)| text);
-                let source = format!("{head}{a}{first}{b}{second}{c}{tail}").replace('\n', eol);
-                let Some(all) = methods(&source) else {
+                let (a, b, c) = (ended(a, first), ended(b, second), ended(c, tail));
+                let source = format!("{head}{a}{b}{c}").replace('\n', eol);
+                let Some(all) = method_texts(&source) else {
                     wrong.push(format!("does not parse: {source:?}"));
                     continue;
                 };
@@ -713,7 +734,7 @@ Protocol define: Greetable
                     others.remove(i);
                     let class = head.lines().next().unwrap().trim_end();
                     let end = tail.trim_start_matches(['.', '\n']).replace('\n', eol);
-                    let is_right = methods(&left) == Some(others)
+                    let is_right = method_texts(&left) == Some(others)
                         && !left.contains(&text.replace('\n', eol))
                         && left.starts_with(class)
                         && left.ends_with(&end);

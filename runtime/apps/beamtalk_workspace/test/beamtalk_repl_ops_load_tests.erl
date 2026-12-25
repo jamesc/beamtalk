@@ -2485,6 +2485,39 @@ save_section_inserts_new_divider_before_method_test() ->
         teardown_project_class(Proj)
     end.
 
+%% The divider goes above the line, also for a method behind another one (BT-7141).
+save_section_before_a_method_on_a_shared_line_test_() ->
+    [
+        fun() ->
+            Members = <<"  /// One.\n  one => 1. two => 2\n  three => 3\n">>,
+            Header = <<"Object subclass: BtSectionSharedClass\n\n">>,
+            {Proj, Path} = setup_project_class(
+                bt_section_shared_class, <<Header/binary, Members/binary>>
+            ),
+            try
+                Params = #{
+                    <<"class">> => <<"BtSectionSharedClass">>,
+                    <<"new_name">> => <<"Mine">>,
+                    <<"before_selector">> => Selector,
+                    <<"before_side">> => <<"instance">>
+                },
+                ?assertMatch(
+                    {value, #{<<"ok">> := true}},
+                    beamtalk_repl_ops_load:handle_term(
+                        <<"save-section">>, Params, undefined, self()
+                    )
+                ),
+                ?assertEqual({ok, <<Header/binary, Expected/binary>>}, file:read_file(Path))
+            after
+                teardown_project_class(Proj)
+            end
+        end
+     || {Selector, Expected} <- [
+            {<<"one">>, <<"  // === Mine ===\n  /// One.\n  one => 1. two => 2\n  three => 3\n">>},
+            {<<"two">>, <<"  /// One.\n  // === Mine ===\n  one => 1. two => 2\n  three => 3\n">>}
+        ]
+    ].
+
 %% Inserting a new divider directly above a method that already starts a
 %% NAMED category would write two divider lines back-to-back with nothing
 %% between them — `find_divider_span` keeps only the nearer one, so the

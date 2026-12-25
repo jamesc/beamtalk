@@ -972,7 +972,7 @@ drop_in(MethodSource, Text, #{start := Start, 'end' := End}, Replaced, SourceFil
     Indent =
         case IsFirst of
             true -> <<LineBefore/binary, (beamtalk_workspace_reshape:leading_ws(Replaced))/binary>>;
-            false -> shared_line_indent(LineBefore, Replaced, After)
+            false -> shared_line_indent(Before, Replaced, After)
         end,
     Shape = <<Indent/binary, (strip_leading_ws(Replaced))/binary>>,
     IsShared = not IsFirst orelse not (ends_with_newline(Replaced) orelse at_line_end(After)),
@@ -1016,18 +1016,32 @@ is_same_method(A, B, SourceFile) ->
         _ -> false
     end.
 
-%% The indentation of a definition that gets a line of its own behind `LineBefore`: that of
-%% the line, or below the header of a class that of its members. A definition written
-%% outside its class (`Thing >> size => ...`) has none, as the line has none.
+%% The indentation of a definition that gets a line of its own between `Before` and `After`:
+%% that of the members of its class. The line that it stood on can be one of a long body,
+%% which is indented deeper, and there the parser takes an `@expect` for a part of the body.
+%% So it is the least indented line with a `=>` since the last line without indentation (a
+%% header). When the members before it are all on the header's line, the lines below have it.
+%% A definition written outside its class (`Thing >> size => ...`) has none.
 -spec shared_line_indent(binary(), binary(), binary()) -> binary().
-shared_line_indent(LineBefore, Replaced, After) ->
-    case {beamtalk_workspace_reshape:leading_ws(LineBefore), strip_leading_ws(Replaced)} of
-        {<<>>, <<C, _/binary>>} when C >= $A, C =< $Z -> <<>>;
-        {<<>>, _} ->
+shared_line_indent(_Before, <<C, _/binary>>, _After) when C >= $A, C =< $Z ->
+    <<>>;
+shared_line_indent(Before, _Replaced, After) ->
+    Lines = lists:takewhile(
+        fun(Line) -> Line =:= <<>> orelse beamtalk_workspace_reshape:leading_ws(Line) =/= <<>> end,
+        lists:reverse(binary:split(Before, <<"\n">>, [global]))
+    ),
+    Indents = [
+        beamtalk_workspace_reshape:leading_ws(Line)
+     || Line <- Lines,
+        not is_comment_or_blank(strip_leading_ws(Line)),
+        binary:match(Line, <<"=>">>) =/= nomatch
+    ],
+    case lists:sort(fun(A, B) -> byte_size(A) =< byte_size(B) end, Indents) of
+        [Least | _] ->
+            Least;
+        [] ->
             [_RestOfLine | Below] = binary:split(After, <<"\n">>),
-            sibling_method_indent(iolist_to_binary(Below));
-        {Indent, _} ->
-            Indent
+            sibling_method_indent(iolist_to_binary(Below))
     end.
 
 -spec at_line_end(binary()) -> boolean().

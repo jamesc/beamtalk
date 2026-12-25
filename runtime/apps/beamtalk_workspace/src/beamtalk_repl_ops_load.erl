@@ -805,11 +805,16 @@ starts_named_category(Categories, Selector, Side) ->
 ) -> {value, map()} | {error, #beamtalk_error{}}.
 do_insert_section(Path, Source, ClassBin, ClassName, NewName, BeforeSelector, Side) ->
     case beamtalk_compiler:resolve_method_span(Source, ClassName, BeforeSelector, Side) of
-        {ok, #{start := Start}, PrevSource} ->
-            Indent = leading_indent(PrevSource),
+        {ok, #{start := Start}, _PrevSource} ->
+            %% Above the line: the method can stand behind another one (BT-7141).
+            LineStart =
+                case binary:matches(binary:part(Source, 0, Start), <<"\n">>) of
+                    [] -> 0;
+                    Newlines -> element(1, lists:last(Newlines)) + 1
+                end,
+            <<Before:LineStart/binary, After/binary>> = Source,
+            Indent = leading_indent(After),
             DividerLine = <<Indent/binary, "// === ", NewName/binary, " ===\n">>,
-            Before = binary:part(Source, 0, Start),
-            After = binary:part(Source, Start, byte_size(Source) - Start),
             NewSource = <<Before/binary, DividerLine/binary, After/binary>>,
             finish_section_write(Path, ClassBin, Source, NewSource);
         {error, Reason, Message} ->
@@ -831,10 +836,9 @@ section_collision_error(ClassBin, BeforeSelector) ->
         <<"Pick a method further down, or rename the existing section instead.">>
     ).
 
-%% The leading run of spaces/tabs at the start of `Bin` (a method definition's
-%% own first line, from `resolve_method_span`'s `prev_source`) — the
-%% indentation the new divider line is written at, so it lines up with the
-%% method it precedes.
+%% The leading run of spaces/tabs at the start of `Bin` (the text from a method
+%% definition's own first line on) — the indentation the new divider line is
+%% written at, so it lines up with the method it precedes.
 -spec leading_indent(binary()) -> binary().
 leading_indent(Bin) ->
     leading_indent(Bin, 0).

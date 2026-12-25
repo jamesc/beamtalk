@@ -48,6 +48,7 @@ flush_edits_test_() ->
             fun methods_on_one_line/1,
             fun class_typed_on_one_line/1,
             fun protocol_on_one_line/1,
+            fun rename_on_a_shared_line/1,
             fun extensions_on_one_line/1,
             fun a_changed_method_leaves_the_others_on_its_line/1,
             fun edits_of_an_unsaved_class_are_saved_with_it/1,
@@ -397,6 +398,27 @@ methods_on_one_line(#{project := Project, unique := U}) ->
                 [{source, instance, "five", "five => 5"}],
                 "\n  one => 1. class two => \"2. x\". three => 3\n  four => 4\n\n  five => 5\n"
             },
+            %% The line can be the last one of a long body, or end in a cast.
+            {
+                "\n  one =>\n    3. two => 2\n  three => 3\n",
+                [{source, instance, "two", "two => 5"}],
+                "\n  one =>\n    3. \n  two => 5\n  three => 3\n"
+            },
+            {
+                "\n  one =>\n    3. @expect unused two => 2\n  three => 3\n",
+                [{source, instance, "two", "two => 5"}],
+                "\n  one =>\n    3. \n  @expect unused\n  two => 5\n  three => 3\n"
+            },
+            {
+                "\n  one => 1\n  poke => self foo!\n  two => 2\n",
+                [{remove, instance, "poke"}],
+                "\n  one => 1\n  two => 2\n"
+            },
+            {
+                "\n  one => 1\n  poke: x =>\n    x foo!  // Go.\n  two => 2\n",
+                [{source, instance, "poke:", "poke: x => x bar!"}],
+                "\n  one => 1\n  poke: x => x bar!\n  two => 2\n"
+            },
             %% An undo before the flush leaves the file as it was.
             {Own, [{source, instance, "one", "one => 5"}, {undo, instance, "one"}], Own},
             {Own, [{source, class, "two", "two => 5"}, {undo, class, "two"}], Own},
@@ -431,6 +453,57 @@ class_typed_on_one_line(#{unique := U}) ->
             {{remove, class, "two"}, [{one, 1}, {three, 3}], []},
             {{remove, instance, "three"}, [{one, 1}], [{two, 2}]},
             {{source, instance, "one", "one => 5 // Five."}, [{one, 5}, {three, 3}], [{two, 2}]}
+        ])
+    ].
+
+%% The sites of a rename keep their place when a method before them on the line goes.
+rename_on_a_shared_line(#{project := Project, unique := U}) ->
+    Line = "\n  one => 1. two => self uno. uno => 3\n  four => self uno\n",
+    [
+        begin
+            Class = lists:concat(["FlushLineRename", N, "x", U]),
+            Path = filename:join(Project, Class ++ ".bt"),
+            Text = fun(Members) -> iolist_to_binary(["Value subclass: ", Class, Members]) end,
+            load(Path, Text(Line)),
+            [edit(Class, Edit) || Edit <- Before],
+            _ = beamtalk_selector_refactor:classRenameSelector(
+                class_object(Class, instance), uno, tre
+            ),
+            [edit(Class, Edit) || Edit <- After],
+            %% A flush with a rename takes no other edit of the file, so these go first.
+            {ok, #{conflicts := []}} = beamtalk_workspace_flush:flush(),
+            {ok, #{conflicts := Conflicts}} =
+                beamtalk_workspace_flush:flush_including_destructive(),
+            {ok, Written} = file:read_file(Path),
+            {integer_to_list(N), ?_assertEqual({[], Text(Expected)}, {Conflicts, Written})}
+        end
+     || {N, {Before, After, Expected}} <- lists:enumerate([
+            {[], [], "\n  one => 1. two => self tre. tre => 3\n  four => self tre\n"},
+            {
+                [],
+                [{remove, instance, "one"}],
+                "\n  two => self tre. tre => 3\n  four => self tre\n"
+            },
+            {
+                [{remove, instance, "one"}],
+                [],
+                "\n  two => self tre. tre => 3\n  four => self tre\n"
+            },
+            {
+                [],
+                [{remove, instance, "one"}, {remove, instance, "two"}],
+                "\n  tre => 3\n  four => self tre\n"
+            },
+            {
+                [],
+                [{source, instance, "one", "one => 5"}],
+                "\n  one => 5\n  two => self tre. tre => 3\n  four => self tre\n"
+            },
+            {
+                [],
+                [{source, instance, "two", "two => 5"}],
+                "\n  one => 1. \n  two => 5\n  tre => 3\n  four => self tre\n"
+            }
         ])
     ].
 
@@ -485,42 +558,71 @@ extensions_on_one_line(#{project := Project, unique := U}) ->
 
 %% Generated layouts: each method in turn is changed, and the others keep their text.
 a_changed_method_leaves_the_others_on_its_line(_Ctx) ->
-    Methods = [
-        {<<"one">>, instance, "one", "\"1. two => 2 // x\""},
-        {<<"two:">>, class, "class two: n", "n foo. ^n bar"},
-        {<<"three">>, instance, "three", "[:x | x. 3.5]"}
-    ],
-    [One, Two, Three] = [[Header, " => ", Body] || {_, _, Header, Body} <- Methods],
+    One = {<<"one">>, instance, "one", "\"1. two => 2 // x\""},
+    Long = {<<"one">>, instance, "one", "\n    3 foo.\n    4"},
+    Cascade = {<<"one">>, instance, "one", "self foo; bar"},
+    Two = {<<"two:">>, class, "class two: n", "n foo. ^n bar"},
+    Expecting = {<<"two:">>, class, "@expect dnu class two: n", "n foo"},
+    Three = {<<"three">>, instance, "three", "[:x | x. 3.5]"},
+    Poke = {<<"three">>, instance, "three", "self foo!"},
     News = [
         fun(Header) -> [Header, " => 5 // n. z => 1"] end,
-        fun(Header) -> ["/// New.\n", Header, " =>\n  a := 1\n  a + 1"] end
+        fun(Header) -> ["/// New.\n", Header, " =>\n  a := 1\n  self foo: a!"] end
     ],
     Sources = [
-        iolist_to_binary([
-            "Value subclass: C", Head, One, First, Two, Second, Three, End
-        ])
-     || {Head, Indent} <- [
+        {Methods, layout(Head, Methods, First, Second, End)}
+     || Methods <- [
+            [One, Two, Three],
+            [Long, Two, Three],
+            [Cascade, Two, Poke],
+            [Long, Expecting, Poke],
+            [{<<"one">>, instance, "one", "self foo: 1!"}, Two, Poke],
+            [Expecting, Cascade, Three]
+        ],
+        {Head, Indent} <- [
             {" ", "  "},
             {" ", "    "},
             {"\n  ", "  "},
             {"\n    ", "    "},
             {"\n\n  /// Doc.\n  ", "  "}
         ],
-        Between <- [[". ", " .    ", [".\n\n", Indent], [". // n. z => 1\n", Indent]]],
+        %% A long body in a class with members at four spaces has to be deeper than them.
+        not (lists:member(Long, Methods) andalso Indent =:= "    "),
+        Between <- [["", "    ", ["\n\n", Indent], [" // n. z => 1\n", Indent]]],
         First <- Between,
         Second <- Between,
         End <- ["", "\n"]
     ],
     Wrong = [
-        {Source, Changed}
-     || Source <- Sources,
-        {Selector, Side, Header, _} = Changing <- Methods,
+        {Selector, Source, Changed}
+     || {Methods, Source} <- Sources,
+        {Selector, Side, Header, Body} = Changing <- Methods,
         New <- News,
-        Changed <- [change_text(Source, Selector, Side, iolist_to_binary(New(Header)))],
+        Changed <- [
+            change_text(Source, Selector, Side, iolist_to_binary(New(Header))),
+            %% And changed back, as an undo does.
+            change_text(
+                change_text(Source, Selector, Side, iolist_to_binary(New(Header))),
+                Selector,
+                Side,
+                iolist_to_binary([Header, " => ", Body])
+            )
+        ],
         not (is_binary(Changed) andalso is_binary(text_of(Changed, Changing)) andalso
             text_in(Source, Methods -- [Changing]) =:= text_in(Changed, Methods -- [Changing]))
     ],
-    [?_assertEqual(480, length(Sources) * length(Methods)), ?_assertEqual([], Wrong)].
+    [?_assertEqual(832, length(Sources)), ?_assertEqual([], Wrong)].
+
+layout(Head, Methods, First, Second, End) ->
+    [A, B, C] = [[Header, " => ", Body, ends(Body)] || {_, _, Header, Body} <- Methods],
+    iolist_to_binary(["Value subclass: C", Head, A, First, B, Second, C, End]).
+
+%% What ends a method before the next one on the line: a cast has its own `!`.
+ends(Body) ->
+    case lists:last(Body) of
+        $! -> " ";
+        _ -> ". "
+    end.
 
 %% The text of a class with one method changed, as a flush and the live class get it.
 change_text(Source, Selector, Side, Method) ->
