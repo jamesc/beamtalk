@@ -88,6 +88,9 @@ impl CoreErlangGenerator {
     /// `do <the call that gives the module's facts to the runtime>`, if it has any. Send sites that are
     /// compiled after this rely on nothing.
     pub(in crate::core_erlang) fn take_assumptions_doc(&mut self) -> Option<Document<'static>> {
+        if fault!(DropRecordedAssumptions) {
+            return None;
+        }
         let facts = self.class_assumptions.take().filter(|f| !f.is_empty())?;
         let list = docvec![
             "[",

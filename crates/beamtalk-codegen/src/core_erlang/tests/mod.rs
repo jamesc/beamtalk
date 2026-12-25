@@ -606,6 +606,7 @@ mod block_value_arity_agreement;
 mod branch_context;
 mod call_site_lines;
 mod cascade_operand_state_corpus;
+mod class_assumptions;
 mod class_literal_signal;
 mod class_side_operand_producer_corpus;
 mod closed_fun_state_version;
