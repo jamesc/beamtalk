@@ -11,14 +11,16 @@
 //! in the parent module renders. Moved out of `commands/test.rs` (BT-4700);
 //! behaviour is unchanged.
 
+use super::monitor::{self, NativeModule, Reporting, RunLog, RunnerResult};
 use super::{TestPipeline, util};
 use beamtalk_cli::env::Env;
 use beamtalk_codegen::core_erlang::escape_atom_chars;
 use beamtalk_process::errln;
 use camino::Utf8Path;
 use miette::{Context, IntoDiagnostic, Result};
+use std::collections::HashSet;
 use std::fs;
-use tracing::{debug, info, warn};
+use tracing::{debug, info};
 
 // ──────────────────────────────────────────────────────────────────────────
 // BUnit runner
@@ -27,7 +29,7 @@ use tracing::{debug, info, warn};
 /// Result from running `BUnit` tests via `beamtalk_test_runner:runAll/1`.
 ///
 /// Holds the parsed JSON result containing aggregated test metrics and per-test details.
-#[derive(Debug)]
+#[derive(Debug, Default)]
 pub(super) struct BunitResult {
     /// Total number of tests across all classes.
     pub(super) total: usize,
@@ -39,6 +41,10 @@ pub(super) struct BunitResult {
     pub(super) tests: Vec<TestResultDetail>,
     /// What the run cost, for `beamtalk test --profile` (BT-6061).
     pub(super) profile: Option<RunProfile>,
+    /// What the tests logged, to show with those that failed (BT-7169).
+    pub(super) log: RunLog,
+    /// The classes reported while the tests ran.
+    pub(super) reported: HashSet<String>,
 }
 
 /// The report of a profiled run (BT-6061), as the runtime renders it: the
@@ -68,20 +74,6 @@ pub(super) struct TestResultDetail {
     pub(super) duration: Option<f64>,
 }
 
-/// Parsed per-module `EUnit` output sections, split by `NATIVE_EUNIT_DONE` markers.
-pub(super) struct EunitModuleSections {
-    /// Per-module results: `(module_name, passed, failed, skipped)`.
-    pub(super) modules: Vec<(String, usize, usize, usize)>,
-    /// Total passing tests across all modules.
-    pub(super) total_passed: usize,
-    /// Total failing tests across all modules.
-    pub(super) total_failed: usize,
-    /// Total skipped tests across all modules.
-    pub(super) total_skipped: usize,
-    /// Captured `EUnit` output from failing modules.
-    pub(super) eunit_output: String,
-}
-
 /// Result from running native `EUnit` tests.
 #[derive(Debug, Default)]
 pub(super) struct NativeEunitResult {
@@ -95,6 +87,10 @@ pub(super) struct NativeEunitResult {
     pub(super) modules: Vec<(String, usize, usize, usize)>,
     /// Captured `EUnit` output (failures, errors).
     pub(super) output: String,
+    /// What the modules logged, to show with those that failed (BT-7169).
+    pub(super) log: RunLog,
+    /// The modules reported while the tests ran.
+    pub(super) reported: HashSet<String>,
 }
 
 /// Combined test results from `BUnit` and native `EUnit` runs.
@@ -240,8 +236,9 @@ fn build_beam_test_command(
         cmd.current_dir(cwd);
     }
     cmd.arg("-noshell");
-    // Stderr is the node's log (BT-6934) and `Console errorLine:`. It is for
-    // the person running the tests, so it is passed on as it is written.
+    // Stderr is `Console errorLine:` and the log of what belongs to no test
+    // (all of the log with `--show-logs`; BT-6934, BT-7169). It is for the person
+    // running the tests, so it is passed on as it is written.
     cmd.stderr(std::process::Stdio::inherit());
 
     // The build dir, then every package ebin directory, on the code path
@@ -264,27 +261,23 @@ fn build_beam_test_command(
     cmd
 }
 
-/// Parse `BUnit` runner JSON output into a `BunitResult`.
-///
-/// Extracts the JSON line from stdout (skipping Erlang error/info reports),
-/// deserializes the summary fields (`total`, `passed`, `failed`, `skipped`,
-/// `duration`) and the `tests` array into structured results.
-/// With `profiled` the run's `profile` is also read from the result, and its
-/// text table from the lines after [`PROFILE_TEXT_MARKER`] (BT-6061).
-fn parse_bunit_result_json(stdout: &str, profiled: bool) -> Result<BunitResult> {
-    // Extract JSON from stdout -- skip any Erlang error/info reports that may precede it.
-    // The JSON line starts with `{"` (a JSON object key). Using `{"` instead of just `{`
-    // avoids matching Erlang error tuples like `{error, {beamtalk_error,...}}` which also
-    // start with `{` but are not valid JSON.
-    let json_line = stdout
-        .lines()
-        .find(|line| line.starts_with("{\""))
-        .ok_or_else(|| miette::miette!("No JSON output from BUnit runner:\n{stdout}"))?;
+/// The `-eval` fragment that starts the node's report to [`monitor`]; it goes
+/// after the one that sends the log to stderr.
+fn start_report_fragment(pipeline: &TestPipeline, mark: &str) -> String {
+    let log = if pipeline.show_logs { "live" } else { "keep" };
+    format!("ok = beamtalk_test_report:start(<<\"{mark}\">>, {log}), ")
+}
 
-    // Parse JSON result
-    let result_json: serde_json::Value = serde_json::from_str(json_line)
+/// Parse the `BUnit` runner's result into a `BunitResult`.
+///
+/// Deserializes the summary fields (`total`, `passed`, `failed`, `skipped`,
+/// `duration`) and the `tests` array into structured results. With `profiled` the
+/// run's `profile` is also read (BT-6061).
+fn parse_bunit_result(result: RunnerResult, profiled: bool) -> Result<BunitResult> {
+    let RunnerResult { json, profile_text } = result;
+    let result_json: serde_json::Value = serde_json::from_str(&json)
         .into_diagnostic()
-        .wrap_err_with(|| format!("Failed to parse BUnit JSON result: {json_line}"))?;
+        .wrap_err_with(|| format!("Failed to parse BUnit JSON result: {json}"))?;
 
     // Deserialize into BunitResult
     let parse_usize = |key: &str| -> Result<usize> {
@@ -333,11 +326,7 @@ fn parse_bunit_result_json(stdout: &str, profiled: bool) -> Result<BunitResult> 
     // runner falls back to counts only, and the run's counts still matter more.
     let profile = if profiled {
         let json = result_json.get("profile").cloned();
-        let text = stdout
-            .split_once(PROFILE_TEXT_MARKER)
-            .and_then(|(_, rest)| rest.split_once(PROFILE_TEXT_END))
-            .map(|(text, _)| text.trim_matches('\n').to_string());
-        if let (Some(json), Some(text)) = (json, text) {
+        if let (Some(json), Some(text)) = (json, profile_text) {
             Some(RunProfile { json, text })
         } else {
             errln!("warning: the runner returned no profile; showing the results only");
@@ -353,15 +342,9 @@ fn parse_bunit_result_json(stdout: &str, profiled: bool) -> Result<BunitResult> 
         failed,
         tests,
         profile,
+        ..BunitResult::default()
     })
 }
-
-/// The line before the profile's text table in the runner's stdout (BT-6061).
-const PROFILE_TEXT_MARKER: &str = "@@beamtalk-profile@@";
-
-/// The line after it, so later stdout (cover output, late logger reports) is
-/// not taken for the table.
-const PROFILE_TEXT_END: &str = "@@beamtalk-profile-end@@";
 
 /// Build cover instrumentation preamble/epilogue for the `BUnit` eval command.
 ///
@@ -431,21 +414,14 @@ fn run_bunit_tests(env: &Env, pipeline: &TestPipeline) -> Result<BunitResult> {
     // up by `just coverage-all`'s wildcard merge.
     let (cover_preamble, cover_epilogue) = bunit_cover_fragments(env, &beam_paths, &runtime_dir);
 
-    // BT-6061: `--profile` runs the same call under a profile window. The
-    // runtime renders the table text; this prints it after a marker line.
-    let jobs = pipeline.jobs;
-    let run_classes_expr = pipeline.property.run_expression(jobs);
-    let (run_expr, profile_text_cmd) = if pipeline.profile {
-        (
-            format!("beamtalk_test_runner:profile_run(fun() -> {run_classes_expr} end)"),
-            format!(
-                "io:format(\"{PROFILE_TEXT_MARKER}~n~ts~n{PROFILE_TEXT_END}~n\", \
-                 [beamtalk_tracing:profile_text(maps:get(profile, Result))]), "
-            ),
-        )
+    // BT-6061: `--profile` runs the same call under a profile window.
+    let run_classes_expr = pipeline.property.run_expression(pipeline.jobs);
+    let run_expr = if pipeline.profile {
+        format!("beamtalk_test_runner:profile_run(fun() -> {run_classes_expr} end)")
     } else {
-        (run_classes_expr, String::new())
+        run_classes_expr
     };
+    let mark = monitor::new_mark();
     // `beamtalk test` runs no workspace supervisor, so nothing registers the
     // workspace callback. Register `beamtalk_workspace_callback_impl` when its code is loadable so
     // the runtime's pure classification/compile calls answer as they did before they
@@ -454,6 +430,7 @@ fn run_bunit_tests(env: &Env, pipeline: &TestPipeline) -> Result<BunitResult> {
     // workspace supervisor started and stopped by a test restores it when it stops.
     let eval_cmd = format!(
         "{log_to_stderr}\
+         {start_report}\
          {cover_preamble}\
          {{ok, _}} = application:ensure_all_started(beamtalk_stdlib), \
          application:set_env(beamtalk_stdlib, raw_mfa, {raw_mfa}), \
@@ -464,27 +441,34 @@ fn run_bunit_tests(env: &Env, pipeline: &TestPipeline) -> Result<BunitResult> {
          {load_cmd}\
          {class_list_cmd}\
          Result = {run_expr}, \
-         JSON = beamtalk_test_runner:result_to_json(Result), \
-         io:format(\"~ts~n\", [JSON]), \
-         {profile_text_cmd}\
+         ok = beamtalk_test_report:result(Result), \
          {cover_epilogue}\
          beamtalk_script_harness:stop_node(case beamtalk_test_runner:hasPassed(Result) of true -> 0; _ -> 1 end).",
         log_to_stderr = beamtalk_cli::repl_startup::LOG_TO_STDERR_FRAGMENT,
+        start_report = start_report_fragment(pipeline, &mark),
         raw_mfa = pipeline.raw_mfa,
         property_options = pipeline.property.erlang_fragment(),
     );
 
     let mut cmd = build_beam_test_command(env, pipeline, &pa_args, &eval_cmd);
 
-    let output = beamtalk_process::tether::node_output(&mut cmd)
-        .into_diagnostic()
+    let run = monitor::run_node(&mut cmd, &mark, reporting(pipeline, false))
         .wrap_err("Failed to run BUnit tests")?;
+    let result = run
+        .result
+        .ok_or_else(|| miette::miette!("No result from the BUnit runner"))?;
+    let mut parsed = parse_bunit_result(result, pipeline.profile)?;
+    parsed.log = run.log;
+    parsed.reported = run.reported;
+    Ok(parsed)
+}
 
-    let stdout = String::from_utf8_lossy(&output.stdout);
-
-    debug!("BUnit stdout: {}", stdout);
-
-    parse_bunit_result_json(&stdout, pipeline.profile)
+fn reporting(pipeline: &TestPipeline, native: bool) -> Reporting {
+    Reporting {
+        format: pipeline.format,
+        quiet: pipeline.quiet,
+        native,
+    }
 }
 
 /// Parse `EUnit`'s summary line from verbose output to extract test counts.
@@ -533,108 +517,46 @@ fn parse_eunit_summary(output: &str) -> (usize, usize, usize) {
     (0, 0, 0)
 }
 
-/// Parse `EUnit` verbose output into per-module results using `NATIVE_EUNIT_DONE` markers.
-///
-/// Splits stdout by marker lines to attribute each `EUnit` summary to the correct
-/// module. Falls back to counting modules as all-passed or all-failed if no
-/// markers are found (e.g. `EUnit` crashed before emitting any output).
-///
-fn parse_eunit_module_sections(
-    stdout: &str,
-    success: bool,
-    native_test_modules: &[String],
-) -> EunitModuleSections {
-    let mut modules = Vec::new();
-    let mut total_passed: usize = 0;
-    let mut total_failed: usize = 0;
-    let mut total_skipped: usize = 0;
-    let mut eunit_output = String::new();
+/// `(passed, failed, skipped)` of a native module, from the output it left and
+/// whether `EUnit` answered `ok`. A module that stopped before its summary has
+/// failed.
+pub(super) fn eunit_counts(output: &str, ok: bool) -> (usize, usize, usize) {
+    match parse_eunit_summary(output) {
+        (passed, 0, skipped) if !ok => (passed, 1, skipped),
+        counts => counts,
+    }
+}
 
-    // Split output into per-module sections using the marker lines
-    let mut current_section = String::new();
-    let mut module_idx = 0;
-    for line in stdout.lines() {
-        if let Some(module_name) = line.strip_prefix("NATIVE_EUNIT_DONE:") {
-            // Parse the section for this module's EUnit summary
-            let (passed, mut failed, skipped) = parse_eunit_summary(&current_section);
-
-            // If EUnit crashed before printing a summary (e.g. {error, Reason}),
-            // parse_eunit_summary returns (0, 0, 0). Detect this by checking the
-            // exit status -- if the process failed and no tests were counted, treat
-            // the module as having 1 failure.
-            if passed == 0 && failed == 0 && skipped == 0 && !success {
-                // Check if the section contains EUnit error indicators
-                if current_section.contains("*failed*")
-                    || current_section.contains("Error in")
-                    || current_section.contains("{error,")
-                {
-                    failed = 1;
-                }
-            }
-
-            modules.push((module_name.to_string(), passed, failed, skipped));
-            total_passed += passed;
-            total_failed += failed;
-            total_skipped += skipped;
-
-            if failed > 0 {
-                eunit_output.push_str(&current_section);
-            }
-
-            current_section.clear();
-            module_idx += 1;
-        } else {
-            current_section.push_str(line);
-            current_section.push('\n');
+/// The outcome of a native run: the modules that ended, and those among
+/// `native_test_modules` that did not because the node ended first. These failed;
+/// what was printed last belongs to the first of them.
+fn native_result(run: monitor::Run, native_test_modules: &[String]) -> NativeEunitResult {
+    let mut ended = run.native;
+    let mut last_output = run.unfinished_output;
+    for name in &native_test_modules[ended.len().min(native_test_modules.len())..] {
+        let output = std::mem::take(&mut last_output);
+        ended.push(NativeModule {
+            name: name.clone(),
+            counts: eunit_counts(&output, false),
+            output: format!("{output}{name}: the test node ended before this module did\n"),
+        });
+    }
+    let mut result = NativeEunitResult {
+        log: run.log,
+        reported: run.reported,
+        ..NativeEunitResult::default()
+    };
+    for module in ended {
+        let (passed, failed, skipped) = module.counts;
+        result.total += passed + failed + skipped;
+        result.passed += passed;
+        result.failed += failed;
+        if failed > 0 {
+            result.output.push_str(&module.output);
         }
+        result.modules.push((module.name, passed, failed, skipped));
     }
-
-    // If the stream ended with accumulated output but no DONE marker (e.g. BEAM crash),
-    // flush the last module's section as a failure so results aren't silently dropped.
-    if !current_section.is_empty() && module_idx > 0 && module_idx < native_test_modules.len() {
-        let module_name = &native_test_modules[module_idx];
-        warn!(
-            module = %module_name,
-            "BEAM output ended without NATIVE_EUNIT_DONE marker — reporting partial results"
-        );
-
-        let (passed, mut failed, skipped) = parse_eunit_summary(&current_section);
-        // If the BEAM process failed (non-zero exit), ensure at least 1 failure
-        // is reported — even if a partial summary showed "All tests passed" for
-        // this module before the crash.
-        if failed == 0 && !success {
-            failed = 1;
-        }
-
-        eunit_output.push_str(&current_section);
-        modules.push((module_name.clone(), passed, failed, skipped));
-        total_passed += passed;
-        total_failed += failed;
-        total_skipped += skipped;
-    }
-
-    // If no markers found at all, fall back to counting test modules as all-passed or all-failed
-    if module_idx == 0 && !native_test_modules.is_empty() {
-        warn!("No NATIVE_EUNIT_DONE markers found in EUnit output");
-        for module_name in native_test_modules {
-            if success {
-                modules.push((module_name.clone(), 1, 0, 0));
-                total_passed += 1;
-            } else {
-                modules.push((module_name.clone(), 0, 1, 0));
-                total_failed += 1;
-            }
-        }
-        eunit_output = stdout.to_string();
-    }
-
-    EunitModuleSections {
-        modules,
-        total_passed,
-        total_failed,
-        total_skipped,
-        eunit_output,
-    }
+    result
 }
 
 /// Run native `EUnit` test modules in a BEAM process.
@@ -669,52 +591,44 @@ fn run_native_eunit_tests(env: &Env, pipeline: &TestPipeline) -> Result<NativeEu
         .join(", ");
 
     // Inline Erlang: run EUnit per module with `verbose` so per-test
-    // pass/fail output is printed to stdout. After each module completes,
-    // emit a `NATIVE_EUNIT_DONE:<module>` marker line. The Rust side
-    // parses EUnit's own summary lines to get exact pass/fail counts
+    // pass/fail output is printed to stdout, and report the end of each. The
+    // Rust side parses EUnit's own summary lines to get exact pass/fail counts
     // (e.g. "  2 tests passed." or "  Failed: 1.  Skipped: 0.  Passed: 2.")
     // rather than relying on the coarse ok/error return value.
     // The workspace callback is registered here for the same reason as in
     // `run_bunit_tests`.
+    let mark = monitor::new_mark();
     let eval_cmd = format!(
         "{log_to_stderr}\
+         {start_report}\
          {{ok, _}} = application:ensure_all_started(beamtalk_stdlib), \
          ok = beamtalk_workspace_callback:register_if_loaded(beamtalk_workspace_callback_impl), \
          {root_package_start}\
          {hex_deps_start_cmd}\
          Mods = [{module_list}], \
          HasFailed = lists:foldl(fun(M, Acc) -> \
-             Res = eunit:test(M, [verbose]), \
-             io:format(\"NATIVE_EUNIT_DONE:~ts~n\", [M]), \
-             case Res of ok -> Acc; _ -> true end \
+             Passed = beamtalk_test_report:in_native_module( \
+                 M, fun() -> eunit:test(M, [verbose]) end), \
+             Acc orelse not Passed \
          end, false, Mods), \
          beamtalk_script_harness:stop_node(case HasFailed of true -> 1; false -> 0 end).",
         log_to_stderr = beamtalk_cli::repl_startup::LOG_TO_STDERR_FRAGMENT,
+        start_report = start_report_fragment(pipeline, &mark),
     );
 
     let mut cmd = build_beam_test_command(env, pipeline, &pa_args, &eval_cmd);
 
-    let output = beamtalk_process::tether::node_output(&mut cmd)
-        .into_diagnostic()
+    let run = monitor::run_node(&mut cmd, &mark, reporting(pipeline, true))
         .wrap_err("Failed to run native EUnit tests")?;
+    Ok(native_result(run, &pipeline.native_test_modules))
+}
 
-    let stdout = String::from_utf8_lossy(&output.stdout);
-
-    debug!("Native EUnit stdout: {}", stdout);
-
-    let sections = parse_eunit_module_sections(
-        &stdout,
-        output.status.success(),
-        &pipeline.native_test_modules,
-    );
-
-    Ok(NativeEunitResult {
-        total: sections.total_passed + sections.total_failed + sections.total_skipped,
-        passed: sections.total_passed,
-        failed: sections.total_failed,
-        modules: sections.modules,
-        output: sections.eunit_output,
-    })
+/// Format one failing-test detail line, followed by the test's `log` (as
+/// [`RunLog::take_for_failure`] gives it).
+pub(super) fn failure_line(display_name: &str, error: &str, log: &str) -> String {
+    let log = log.trim_end();
+    let separator = if log.is_empty() { "" } else { "\n" };
+    format!("FAIL {display_name}: {error}{separator}{log}")
 }
 
 #[cfg(test)]
@@ -764,80 +678,82 @@ mod tests {
         assert_eq!(parse_eunit_summary(output), (61, 0, 0));
     }
 
-    #[test]
-    fn test_parse_eunit_module_sections_normal() {
-        let stdout = "module 'foo_tests'\n\
-                      foo_tests: bar_test...ok\n\
-                        All 2 tests passed.\n\
-                      NATIVE_EUNIT_DONE:foo_tests\n\
-                      module 'baz_tests'\n\
-                      baz_tests: qux_test...ok\n\
-                        Test passed.\n\
-                      NATIVE_EUNIT_DONE:baz_tests\n";
-        let modules = vec!["foo_tests".to_string(), "baz_tests".to_string()];
-        let sections = parse_eunit_module_sections(stdout, true, &modules);
-        assert_eq!(sections.modules.len(), 2);
-        assert_eq!(sections.modules[0], ("foo_tests".to_string(), 2, 0, 0));
-        assert_eq!(sections.modules[1], ("baz_tests".to_string(), 1, 0, 0));
-        assert_eq!(sections.total_passed, 3);
-        assert_eq!(sections.total_failed, 0);
+    fn run_of(native: Vec<NativeModule>, unfinished_output: &str) -> monitor::Run {
+        monitor::Run {
+            result: None,
+            native,
+            unfinished_output: unfinished_output.to_string(),
+            log: RunLog::default(),
+            reported: HashSet::new(),
+        }
+    }
+
+    fn ended(name: &str, counts: (usize, usize, usize), output: &str) -> NativeModule {
+        NativeModule {
+            name: name.to_string(),
+            counts,
+            output: output.to_string(),
+        }
     }
 
     #[test]
-    fn test_parse_eunit_module_sections_truncated_crash() {
-        // Simulate BEAM crash: first module completes, second module's output
-        // is cut off without a NATIVE_EUNIT_DONE marker.
-        let stdout = "module 'foo_tests'\n\
-                        All 2 tests passed.\n\
-                      NATIVE_EUNIT_DONE:foo_tests\n\
-                      module 'bar_tests'\n\
-                      bar_tests: crash_test...{error,beam_crashed}\n";
-        let modules = vec!["foo_tests".to_string(), "bar_tests".to_string()];
-        let sections = parse_eunit_module_sections(stdout, false, &modules);
+    fn eunit_counts_of_a_module_that_stopped_before_its_summary_is_a_failure() {
+        assert_eq!(eunit_counts("  Test passed.\n", true), (1, 0, 0));
+        assert_eq!(eunit_counts("no tests here\n", true), (0, 0, 0));
         assert_eq!(
-            sections.modules.len(),
-            2,
-            "should include the truncated module"
+            eunit_counts("foo_tests: a_test...*failed*\n", false),
+            (0, 1, 0)
         );
-        assert_eq!(sections.modules[0], ("foo_tests".to_string(), 2, 0, 0));
-        // The second module has no summary and process failed → 1 failure
-        assert_eq!(sections.modules[1], ("bar_tests".to_string(), 0, 1, 0));
-        assert_eq!(sections.total_passed, 2);
-        assert_eq!(sections.total_failed, 1);
-        assert!(
-            !sections.eunit_output.is_empty(),
-            "truncated module output should be captured"
+        let failed = "  Failed: 2.  Skipped: 0.  Passed: 3.\n";
+        assert_eq!(eunit_counts(failed, false), (3, 2, 0));
+    }
+
+    #[test]
+    fn native_result_adds_up_the_modules_and_keeps_the_output_of_failed_ones() {
+        let modules = ["foo_tests".to_string(), "bar_tests".to_string()];
+        let run = run_of(
+            vec![
+                ended("foo_tests", (2, 0, 0), "fine\n"),
+                ended("bar_tests", (3, 1, 1), "broken\n"),
+            ],
+            "",
         );
+        let result = native_result(run, &modules);
+        assert_eq!((result.total, result.passed, result.failed), (7, 5, 1));
+        assert_eq!(result.output, "broken\n");
     }
 
     #[test]
-    fn test_parse_eunit_module_sections_truncated_with_partial_summary() {
-        // BEAM crash after printing a partial EUnit summary for the last module
-        let stdout = "NATIVE_EUNIT_DONE:foo_tests\n\
-                      module 'bar_tests'\n\
-                        Failed: 1.  Skipped: 0.  Passed: 3.\n";
-        let modules = vec!["foo_tests".to_string(), "bar_tests".to_string()];
-        let sections = parse_eunit_module_sections(stdout, false, &modules);
-        assert_eq!(sections.modules.len(), 2);
-        // First module had empty section with DONE marker → (0, 0, 0)
-        assert_eq!(sections.modules[0], ("foo_tests".to_string(), 0, 0, 0));
-        // Second module has a parsed summary and was flushed by the crash handler
-        assert_eq!(sections.modules[1], ("bar_tests".to_string(), 3, 1, 0));
+    fn native_result_fails_the_modules_a_dead_node_did_not_finish() {
+        let modules = ["foo", "bar", "baz"].map(String::from);
+        let run = run_of(
+            vec![ended("foo", (2, 0, 0), "")],
+            "  Failed: 1.  Skipped: 0.  Passed: 3.\nbar: crash_test...",
+        );
+        let result = native_result(run, &modules);
+        assert_eq!(
+            result.modules,
+            [
+                ("foo".to_string(), 2, 0, 0),
+                ("bar".to_string(), 3, 1, 0),
+                ("baz".to_string(), 0, 1, 0),
+            ]
+        );
+        assert!(result.output.contains("bar: crash_test..."));
+        assert!(result.output.contains("baz: the test node ended before"));
+    }
+
+    fn result_of(json: &str, profile_text: Option<&str>) -> RunnerResult {
+        RunnerResult {
+            json: json.to_string(),
+            profile_text: profile_text.map(String::from),
+        }
     }
 
     #[test]
-    fn test_parse_eunit_module_sections_no_markers() {
-        let stdout = "some output\n";
-        let modules = vec!["foo_tests".to_string()];
-        let sections = parse_eunit_module_sections(stdout, false, &modules);
-        assert_eq!(sections.modules.len(), 1);
-        assert_eq!(sections.modules[0], ("foo_tests".to_string(), 0, 1, 0));
-    }
-
-    #[test]
-    fn test_parse_bunit_result_json_with_class_field() {
+    fn test_parse_bunit_result_with_class_field() {
         let json = r#"{"total":3,"passed":2,"failed":1,"skipped":0,"duration":0.5,"tests":[{"name":"testAdd","class":"MathTest","status":"pass"},{"name":"testSub","class":"MathTest","status":"fail","error":"expected 1 got 2"},{"name":"testConcat","class":"StringTest","status":"pass"}]}"#;
-        let result = parse_bunit_result_json(json, false).unwrap();
+        let result = parse_bunit_result(result_of(json, None), false).unwrap();
         assert_eq!(result.total, 3);
         assert_eq!(result.passed, 2);
         assert_eq!(result.failed, 1);
@@ -851,10 +767,10 @@ mod tests {
     }
 
     #[test]
-    fn test_parse_bunit_result_json_keeps_a_timed_out_propertys_progress() {
+    fn test_parse_bunit_result_keeps_a_timed_out_propertys_progress() {
         // BT-6453: `property` is passed through for the one test that has it.
         let json = r#"{"total":2,"passed":0,"failed":2,"skipped":0,"duration":30.0,"tests":[{"name":"testProp","class":"PTest","status":"fail","error":"timed out","property":{"name":"PTest>>testProp#1","case":37,"shrunk":false,"token":null,"shrinkSteps":0,"baseSeed":0}},{"name":"testPlain","class":"PTest","status":"fail","error":"slow"}]}"#;
-        let result = parse_bunit_result_json(json, false).unwrap();
+        let result = parse_bunit_result(result_of(json, None), false).unwrap();
         let property = result.tests[0].property.as_ref().expect("property");
         assert_eq!(property["case"], 37);
         assert_eq!(property["name"], "PTest>>testProp#1");
@@ -863,22 +779,20 @@ mod tests {
     }
 
     #[test]
-    fn test_parse_bunit_result_json_without_class_field() {
+    fn test_parse_bunit_result_without_class_field() {
         // Older runners may omit the class field — name-only fallback
         let json = r#"{"total":1,"passed":1,"failed":0,"skipped":0,"duration":0.1,"tests":[{"name":"testFoo","status":"pass"}]}"#;
-        let result = parse_bunit_result_json(json, false).unwrap();
+        let result = parse_bunit_result(result_of(json, None), false).unwrap();
         assert_eq!(result.tests[0].class, None);
         assert_eq!(result.tests[0].name, "testFoo");
     }
 
     #[test]
-    fn test_parse_profiled_result_reads_the_table_between_the_markers() {
-        let stdout = format!(
-            "{{\"total\":1,\"passed\":1,\"failed\":0,\"skipped\":0,\"duration\":0.1,\"tests\":[],\"profile\":{{\"wall_ms\":1.0,\"methods\":[]}}}}\n\
-             {PROFILE_TEXT_MARKER}\nProfile: 1.000 ms wall\n{PROFILE_TEXT_END}\nlater output\n"
-        );
-        let result = parse_bunit_result_json(&stdout, true).unwrap();
-        let profile = result.profile.expect("profile");
+    fn test_parse_profiled_result_has_the_table() {
+        let json = r#"{"total":1,"passed":1,"failed":0,"skipped":0,"duration":0.1,"tests":[],"profile":{"wall_ms":1.0,"methods":[]}}"#;
+        let result = result_of(json, Some("Profile: 1.000 ms wall"));
+        let profile = parse_bunit_result(result, true).unwrap().profile;
+        let profile = profile.expect("profile");
         assert_eq!(profile.text, "Profile: 1.000 ms wall");
         assert_eq!(profile.json["wall_ms"], 1.0);
     }
@@ -887,7 +801,7 @@ mod tests {
     fn test_parse_profiled_result_without_a_profile_keeps_the_counts() {
         // The runner's degraded counts-only document has no `profile`.
         let json = r#"{"total":2,"passed":2,"failed":0,"skipped":0,"duration":0.1,"tests":[]}"#;
-        let result = parse_bunit_result_json(json, true).unwrap();
+        let result = parse_bunit_result(result_of(json, None), true).unwrap();
         assert_eq!(result.total, 2);
         assert!(result.profile.is_none());
     }

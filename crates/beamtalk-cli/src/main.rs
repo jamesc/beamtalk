@@ -439,6 +439,11 @@ enum Command {
         #[arg(long, short)]
         quiet: bool,
 
+        /// Show the whole log on stderr as it is written. Without this, what a
+        /// test logs is kept, and shown with its failure only if it fails
+        #[arg(long)]
+        show_logs: bool,
+
         /// Show every stack frame for each failure, hidden ones included, with
         /// the raw `module:function/arity` beside each display name
         #[arg(long)]
@@ -1035,13 +1040,15 @@ fn dispatch_command(
             optimize,
             jobs,
             quiet,
+            show_logs,
             raw_mfa,
             profile,
             junit,
             format,
             property,
         } => commands::test::run_tests(
-            env, &path, warnings, optimize, jobs, quiet, raw_mfa, profile, junit, format, &property,
+            env, &path, warnings, optimize, jobs, quiet, show_logs, raw_mfa, profile, junit,
+            format, &property,
         ),
         Command::Generate { action } => commands::generate::cli::run(env, action),
         Command::Deps { action } => commands::deps::cli::run(env, action),

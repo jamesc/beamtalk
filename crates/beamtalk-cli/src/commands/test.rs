@@ -44,9 +44,10 @@ mod base_classes;
 mod execution;
 mod fixture_cache;
 mod junit;
+mod monitor;
 mod property;
 pub(crate) use execution::load_modules_fragment;
-use execution::{TestResults, execute_tests};
+use execution::{TestResults, execute_tests, failure_line};
 use fixture_cache::{FixtureSources, spelled_from_cwd};
 pub use property::{PropertyFlags, PropertyRun};
 
@@ -837,6 +838,11 @@ struct TestPipeline {
     /// `--property-replay` and `--property-timeout-cap`, resolved with their
     /// variables.
     property: PropertyRun,
+    /// `beamtalk test --quiet`: no line for a class whose tests all passed.
+    quiet: bool,
+    /// `beamtalk test --show-logs`: the log goes to stderr as it is written.
+    /// Otherwise a test's log is kept, and shown if it fails (BT-7169).
+    show_logs: bool,
     /// `beamtalk test --format json`: stdout carries one JSON document, so the
     /// human report moves to stderr.
     format: super::OutputFormat,
@@ -923,6 +929,7 @@ pub fn run_tests(
     optimize: super::OptimizeFlag,
     jobs: usize,
     quiet: bool,
+    show_logs: bool,
     raw_mfa: bool,
     profile: bool,
     junit: Option<Utf8PathBuf>,
@@ -967,6 +974,8 @@ pub fn run_tests(
         jobs,
     )?;
     pipeline.optimize_beam = optimize.optimize;
+    pipeline.quiet = quiet;
+    pipeline.show_logs = show_logs;
     pipeline.raw_mfa = raw_mfa;
     pipeline.profile = profile;
     pipeline.junit = junit;
@@ -1024,8 +1033,8 @@ pub fn run_tests(
         return Ok(());
     }
 
-    let results = execute_tests(env, &pipeline)?;
-    report_results(&pipeline, &results, start_time, quiet)
+    let mut results = execute_tests(env, &pipeline)?;
+    report_results(&pipeline, &mut results, start_time)
 }
 
 /// Discover unique package roots and load their manifests.
@@ -1224,6 +1233,8 @@ fn initialize_pipeline(
         package_ebin_dirs: Vec::new(),
         jobs,
         raw_mfa: false,
+        quiet: false,
+        show_logs: false,
         profile: false,
         junit: None,
         property: PropertyRun::default(),
@@ -1970,19 +1981,12 @@ fn compile_native_test_erlang(
     Ok(ebin_dir)
 }
 
-/// Format one failing-test detail line.
-///
-/// See [`summary_line`] for the format's history and the tests that pin it.
-fn fail_detail_line(display_name: &str, error: &str) -> String {
-    format!("FAIL {display_name}: {error}")
-}
-
 /// Format the final one-line run summary.
 ///
 /// Nothing parses the failure count out of this line (a CI workflow once did,
 /// to tell a known `beamtalk-http` network flake from a real regression, but
 /// that test is now hermetic by default). `summary_line_format` and
-/// `fail_detail_line_format` keep pinning both formats anyway, since they're
+/// `failure_line_format` keep pinning both formats anyway, since they're
 /// still user-facing display text worth a regression test.
 fn summary_line(
     file_count: usize,
@@ -2112,17 +2116,33 @@ fn test_report_json(
     report
 }
 
+/// Report one class that the run did not report when it finished.
+fn report_class(pipeline: &TestPipeline, name: &str, passed: usize, failed: usize, skipped: usize) {
+    if failed + skipped > 0 || !pipeline.quiet {
+        super::human_line(
+            pipeline.format,
+            &monitor::class_line(name, passed, failed, skipped),
+        );
+    }
+}
+
+/// The log that no failure took: of a native module that failed, or of a test
+/// whose class was killed.
+fn unfinished_log(log: &mut monitor::RunLog) -> Option<String> {
+    let rest = log.take_rest();
+    (!rest.is_empty()).then(|| rest.trim_end().to_string())
+}
+
 /// Phase 4: Aggregate and report test results.
 ///
-/// Displays results from `beamtalk_test_runner:run_classes/2` with
-/// Beamtalk class names (not Erlang module names) and per-class summary.
-/// Also reports native `EUnit` test results when present.
+/// Displays the failures, each with what the test logged, and the summary of the
+/// `BUnit` and native `EUnit` runs. The classes were reported as they finished
+/// ([`monitor`]); one that was not (its process was killed) is reported here.
 #[allow(clippy::too_many_lines)] // one linear report: BUnit, native, summary
 fn report_results(
     pipeline: &TestPipeline,
-    results: &TestResults,
+    results: &mut TestResults,
     start_time: Instant,
-    quiet: bool,
 ) -> Result<()> {
     // BT-6080: written before any failure bails, so a failed run still reports.
     if let (Some(path), Some(bunit)) = (&pipeline.junit, &results.bunit) {
@@ -2135,9 +2155,10 @@ fn report_results(
     let mut total_tests: usize = 0;
     let mut total_passed: usize = 0;
     let mut total_failed: usize = 0;
+    let mut logs_of_passed: usize = 0;
 
     // Report BUnit results
-    if let Some(result) = &results.bunit {
+    if let Some(result) = &mut results.bunit {
         // Group test results by class name from the JSON "class" field.
         let mut class_results: HashMap<String, (usize, usize, usize)> = HashMap::new();
 
@@ -2155,7 +2176,9 @@ fn report_results(
                         .as_ref()
                         .map_or(test.name.clone(), |c| format!("{c} {}", test.name));
                     if let Some(error) = &test.error {
-                        failed_details.push(fail_detail_line(&display_name, error));
+                        let class = test.class.as_ref().unwrap_or(&test.name);
+                        let log = result.log.take_for_failure(class, &test.name);
+                        failed_details.push(failure_line(&display_name, error, &log));
                     }
                 }
                 "skip" => *skipped += 1,
@@ -2163,69 +2186,37 @@ fn report_results(
             }
         }
 
-        // Print results per class in deterministic compile order (not JSON result
-        // order, which varies when jobs > 1 due to concurrent class execution).
         for compiled in &pipeline.compiled_tests {
             let class_name = &compiled.test_class.class_name;
+            if result.reported.contains(class_name) {
+                continue;
+            }
             if let Some(&(passed, failed, skipped)) = class_results.get(class_name) {
-                let total = passed + failed + skipped;
-                if failed > 0 {
-                    super::human_line(
-                        pipeline.format,
-                        &format!(
-                            "  {class_name}: {total} tests, {passed} passed, {failed} failed \u{2717}"
-                        ),
-                    );
-                } else if skipped > 0 {
-                    super::human_line(
-                        pipeline.format,
-                        &format!(
-                            "  {class_name}: {total} tests, {passed} passed, {skipped} skipped \u{2713}"
-                        ),
-                    );
-                } else if !quiet {
-                    super::human_line(
-                        pipeline.format,
-                        &format!("  {class_name}: {total} tests, {total} passed \u{2713}"),
-                    );
-                }
+                report_class(pipeline, class_name, passed, failed, skipped);
             }
         }
 
+        failed_details.extend(unfinished_log(&mut result.log));
+        logs_of_passed += result.log.of_passed();
         total_tests += result.total;
         total_passed += result.passed;
         total_failed += result.failed;
     }
 
     // Report native EUnit results
-    if let Some(native) = &results.native {
+    if let Some(native) = &mut results.native {
         for (module, passed, failed, skipped) in &native.modules {
-            let total = passed + failed + skipped;
-            if *failed > 0 {
-                super::human_line(
-                    pipeline.format,
-                    &format!(
-                        "  {module} (native): {total} tests, {passed} passed, {failed} failed \u{2717}"
-                    ),
-                );
-            } else if *skipped > 0 {
-                super::human_line(
-                    pipeline.format,
-                    &format!(
-                        "  {module} (native): {total} tests, {passed} passed, {skipped} skipped \u{2713}"
-                    ),
-                );
-            } else if !quiet {
-                super::human_line(
-                    pipeline.format,
-                    &format!("  {module} (native): {total} tests, {total} passed \u{2713}"),
-                );
+            if !native.reported.contains(module) {
+                let name = format!("{module} (native)");
+                report_class(pipeline, &name, *passed, *failed, *skipped);
             }
         }
 
         if native.failed > 0 && !native.output.is_empty() {
             failed_details.push(native.output.clone());
         }
+        failed_details.extend(unfinished_log(&mut native.log));
+        logs_of_passed += native.log.of_passed();
 
         total_tests += native.total;
         total_passed += native.passed;
@@ -2257,6 +2248,14 @@ fn report_results(
         super::human_line(pipeline.format, &profile.text);
     }
     super::human_line(pipeline.format, "");
+    if logs_of_passed > 0 && !pipeline.quiet {
+        super::human_line(
+            pipeline.format,
+            &format!(
+                "{logs_of_passed} log message(s) of passing tests were kept back; --show-logs shows them"
+            ),
+        );
+    }
     if total_failed == 0 {
         super::human_line(pipeline.format, &summary);
     } else {
@@ -2344,9 +2343,14 @@ mod tests {
     /// Pins the failing-test detail line's display format, including the
     /// leading `FAIL ` marker.
     #[test]
-    fn fail_detail_line_format() {
-        let line = fail_detail_line("HTTPTest testFoo", "assertion failed");
+    fn failure_line_format() {
+        let line = failure_line("HTTPTest testFoo", "assertion failed", "");
         assert_eq!(line, "FAIL HTTPTest testFoo: assertion failed");
+        let line = failure_line("HTTPTest testFoo", "assertion failed", "  log:\n    a\n");
+        assert_eq!(
+            line,
+            "FAIL HTTPTest testFoo: assertion failed\n  log:\n    a"
+        );
     }
 
     fn write_bt_file(name: &str, content: &str) -> (tempfile::TempDir, Utf8PathBuf) {
