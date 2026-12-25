@@ -70,6 +70,11 @@ impl CoreErlangGenerator {
         self.class_assumptions = Some(BTreeSet::new());
     }
 
+    /// Whether [`Self::assume`] makes a site that relies on its fact.
+    pub(in crate::core_erlang) fn records_assumptions(&self) -> bool {
+        self.class_assumptions.is_some()
+    }
+
     /// `unchanged` while the guard says that no class has changed, else `lookup`. Only `lookup` in a
     /// module that gives no facts to the runtime.
     pub(in crate::core_erlang) fn assume(

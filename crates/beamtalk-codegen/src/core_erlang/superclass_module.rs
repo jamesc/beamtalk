@@ -38,6 +38,30 @@ pub(in crate::core_erlang) fn unless_class_moved(
     direct: Document<'static>,
     moved: Document<'static>,
 ) -> Document<'static> {
+    while_class_in_module(class, module, direct, moved, |read| {
+        unless_any_class_changed(leaf::atom(module.to_string()), read)
+    })
+}
+
+/// [`unless_class_moved`] for code that only runs once `beamtalk_class_guard:changed/0` answered
+/// `true`: it doesn't ask that again.
+pub(in crate::core_erlang) fn unless_class_moved_after_change(
+    class: &str,
+    module: &str,
+    direct: Document<'static>,
+    moved: Document<'static>,
+) -> Document<'static> {
+    while_class_in_module(class, module, direct, moved, |read| read)
+}
+
+/// `current` makes the module that the class is in from the read of its key.
+fn while_class_in_module(
+    class: &str,
+    module: &str,
+    direct: Document<'static>,
+    moved: Document<'static>,
+    current: impl FnOnce(Document<'static>) -> Document<'static>,
+) -> Document<'static> {
     if is_fixed_module(module) {
         return direct;
     }
@@ -48,7 +72,7 @@ pub(in crate::core_erlang) fn unless_class_moved(
         return moved;
     }
     form::case_of(
-        current_module_doc(key, module),
+        current(module_read_doc(key, module)),
         [
             form::clause(
                 [leaf::atom(module.to_string())],
@@ -65,15 +89,15 @@ pub(in crate::core_erlang) fn unless_class_moved(
 /// The module that the class of `key` is in, for code compiled while it was in `module`.
 ///
 /// No class has a key until one leaves its module, and `beamtalk_class_guard:changed/0` answers
-/// `false` until then. That call costs less than half of the read (BT-7120), so it comes first.
-/// The answer is `module` itself on that path, so `erlc` goes from it straight to the direct call.
-fn current_module_doc(key: String, module: &str) -> Document<'static> {
-    let read = form::call(
+/// `false` until then. That call costs less than half of the read (BT-7120), so it comes first
+/// ([`unless_class_moved`]). The answer is `module` itself on that path, so `erlc` goes from it
+/// straight to the direct call.
+fn module_read_doc(key: String, module: &str) -> Document<'static> {
+    form::call(
         "persistent_term",
         "get",
         [leaf::atom(key), leaf::atom(module.to_string())],
-    );
-    unless_any_class_changed(leaf::atom(module.to_string()), read)
+    )
 }
 
 /// The superclass of a class, as the class is compiled against it.

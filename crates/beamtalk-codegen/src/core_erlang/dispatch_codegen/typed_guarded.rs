@@ -16,7 +16,7 @@ use crate::core_erlang::class_assumptions::ClassAssumption;
 use crate::core_erlang::expr_shape::is_character_typed_receiver;
 use crate::core_erlang::routing;
 use crate::core_erlang::sentinel_tags;
-use crate::core_erlang::superclass_module::unless_class_moved;
+use crate::core_erlang::superclass_module::{unless_class_moved, unless_class_moved_after_change};
 use crate::core_erlang::{CodeGenError, CoreErlangGenerator, Result};
 
 use super::{runtime_send_doc, send_arg_list_doc};
@@ -1066,33 +1066,29 @@ impl CoreErlangGenerator {
         if !self.is_guarded_class_module(&tagged.class_name, &tagged.module_name) {
             return direct;
         }
-        let call = unless_class_moved(
-            &tagged.class_name,
-            &tagged.module_name,
-            direct,
-            runtime_send_doc(
-                leaf::var(receiver_var.to_string()),
-                leaf::atom(selector_atom.to_string()),
-                docvec!["[", args_list_doc.clone(), "]"],
-                None,
-            ),
+        let moved = runtime_send_doc(
+            leaf::var(receiver_var.to_string()),
+            leaf::atom(selector_atom.to_string()),
+            docvec!["[", args_list_doc.clone(), "]"],
+            None,
         );
+        let (class, module) = (&tagged.class_name, &tagged.module_name);
         let is_getter = arg_vars.is_empty()
             && self
                 .class_hierarchy
                 .as_ref()
-                .is_some_and(|h| h.is_generated_getter(&tagged.class_name, selector_atom));
-        if !is_getter {
-            return call;
+                .is_some_and(|h| h.is_generated_getter(class, selector_atom));
+        if !is_getter || !self.records_assumptions() {
+            return unless_class_moved(class, module, direct, moved);
         }
         let read = self.slot_read_doc(selector_atom, receiver_var);
         self.assume(
             ClassAssumption::Getter {
-                class: tagged.class_name.clone(),
+                class: class.clone(),
                 selector: selector_atom.to_string(),
             },
             read,
-            call,
+            unless_class_moved_after_change(class, module, direct, moved),
         )
     }
 

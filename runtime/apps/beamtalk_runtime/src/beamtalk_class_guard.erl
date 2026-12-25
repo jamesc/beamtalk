@@ -6,7 +6,7 @@
 %%% **DDD Context:** Object System Context
 
 -moduledoc """
-Whether a class of this node ever left the module it was first in (BT-7120).
+Whether anything that compiled code took for granted about a class stopped being so (BT-7120).
 
 Compiled code calls the module of a class directly while the class is in it. It has to ask before
 each call, and nearly always the answer is that no class ever moved. So it calls `changed/0`, which
@@ -23,18 +23,20 @@ of
 end
 ```
 
-Before the first class moves, `beamtalk_class_guard_swap:note_change/0` loads another version of this
-module, whose `changed/0` answers `true`. From then on each site reads the key of its class. There is
+The other facts that code leaves the look-up out for are in `beamtalk_class_assumptions`.
+
+Before the first class moves, or such a fact breaks, `beamtalk_class_guard_swap:note_change/1` loads another version of this
+module, whose `changed/0` answers `true`. From then on each site makes its look-up. There is
 no way back: that version stays until the node stops.
 
 **This module holds nothing else.** No process ever waits in it, so replacing it can stop none. Loading
-the file again must not put `false` back, so `on_load` refuses it on a node where a class has moved.
+the file again must not put `false` back, so `on_load` refuses it on a node where that happened. An `.appup` must not list this module: the instruction would fail there.
 """.
 
 -export([changed/0]).
 -on_load(refuse_after_change/0).
 
--doc "`false` until the first class of this node leaves its module.".
+-doc "`false` until something that compiled code relies on changes in this node.".
 -spec changed() -> boolean().
 changed() ->
     false.

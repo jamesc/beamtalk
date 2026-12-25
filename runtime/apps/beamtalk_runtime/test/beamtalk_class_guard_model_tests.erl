@@ -31,7 +31,7 @@ nothing runs.
 
 %% PropEr callbacks
 -export([initial_state/0, command/1, precondition/2, next_state/3, postcondition/3]).
--export([reset/0, around_case/1, real_time_order/0, pull_request_enabled/0]).
+-export([reset/0, around_case/1, real_time_order/0, pull_request_enabled/0, soak_divisor/0]).
 %% Commands
 -export([step/2, caller/2]).
 %% For `beamtalk_class_assumptions_tests` and `beamtalk_class_guard_parallel_model_tests`
@@ -56,6 +56,9 @@ teardown(Setup) ->
 pull_request_enabled() -> true.
 
 real_time_order() -> true.
+
+%% A case loads about ten modules, 2 ms each: 20,000 would take 7 to 11 minutes on a quiet machine.
+soak_divisor() -> 2.
 
 %%% ===========================================================================
 %%% Cases

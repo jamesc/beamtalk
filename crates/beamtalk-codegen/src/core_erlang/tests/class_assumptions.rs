@@ -37,6 +37,16 @@ fn a_generated_getter_is_read_in_place() {
             "call 'bt@xf@shape':'dispatch'('side', [], ",
         ],
     );
+    let method = code
+        .split_once("'class_side:'/2 = fun")
+        .and_then(|(_, rest)| rest.split_once("\n\n"))
+        .expect("the method")
+        .0;
+    assert_eq!(
+        method.matches("'beamtalk_class_guard':'changed'()").count(),
+        1,
+        "a node on which a class changed asks once: {method}"
+    );
 }
 
 #[test]

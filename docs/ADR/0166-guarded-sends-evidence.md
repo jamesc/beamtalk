@@ -110,6 +110,42 @@ The other programs of that section don't change beyond the noise. On a node on w
 | binary trees (µs) | 2133 | 1613 | about -25 % |
 | mal, nbody, spectral norm, fannkuch | | | none |
 
+## Facts about other classes (BT-7120)
+
+Decision 6b's draft: the superclasses behind a `match:` arm, the function behind a class-side send and a generated getter, taken without a look-up while no class has changed. "Reads in place" is the section above and has none of it. Same method as there; medians of 13 code layouts, and of 9 for the last row. ns per Lox call.
+
+| Build | Bytecode VM | Tree-walker |
+|---|--:|--:|
+| `main` at 4e0d8a0 | 1000 | 1382 |
+| Reads in place | 931 (-7 %) | 1452 (+5 %, within the spread of the layouts) |
+| and the check for a class that moved | 865 (-14 %) | 1214 (-12 %) |
+| and the three facts | **714 (-29 %)** | **822 (-41 %)** |
+| The same on a node on which a class has changed | 997 (-1 %) | 1523 (+9 %) |
+
+**A node on which a class has changed is slower than without the guard**: 5 to 7 % slower than reads in place alone, because each site calls `changed/0` and then makes its look-up. Against `main`, the VM is where it was and the tree-walker 9 % slower.
+
+`just bench-dispatch time`, rows that use a fact or the check, against reads in place. The machine alternated between two speeds during these runs, so this is the lowest of 20 medians, one for each layout and run. ns per operation.
+
+| Row | Operation | Before | After |
+|---|---|--:|--:|
+| p1 | typed sealed Value getter `p x` | 12.2 | 8.3 |
+| c2 | class method on a sealed class | 19.2 | 7.2 |
+| m2 | `match:` with five class arms, the second | 24.7 | 12.0 |
+| s1 | sealed Value: `self x + self x` | 22.9 | 20.1 |
+| s5 | open Value: a method that does `super helper` | 84.1 | 82.6 |
+| x2 | a class method that does `super double:` | 102.7 | 94.7 |
+
+What changing classes costs, with a package of 200 classes; medians of 9 fresh nodes each, in turn.
+
+| | Before | After |
+|---|--:|--:|
+| Start of the runtime and the standard library (ms) | 307 | 309 |
+| Load of the 200 classes (ms) | 386 | 396 |
+| Reload of a class (ms) | 4.6 | 4.8 |
+| `ClassBuilder`: define / redefine / remove (µs) | 45 / 737 / 50 | 44 / 719 / 52 |
+
+The spread between nodes is 20 to 70 %, so none of these is a difference.
+
 ## The type checker already flows element types
 
 Compiling these into the harness package and reading the `.core`:
