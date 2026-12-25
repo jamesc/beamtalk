@@ -1066,18 +1066,20 @@ reload(Path) ->
 %% The class's own methods on each side with the answers of the unary ones.
 methods(Class) ->
     ClassName = list_to_atom(Class),
+    ClassObject = beamtalk_class_registry:resolve_class_object(ClassName),
     #{
         instance => answers(
-            Class ++ " new ", beamtalk_runtime_api:local_instance_methods(ClassName)
+            beamtalk_message_dispatch:send(ClassObject, new, []),
+            beamtalk_runtime_api:local_instance_methods(ClassName)
         ),
-        class => answers(Class ++ " ", beamtalk_runtime_api:local_class_methods(ClassName))
+        class => answers(ClassObject, beamtalk_runtime_api:local_class_methods(ClassName))
     }.
 
 answers(Receiver, Selectors) ->
     lists:sort([
         case lists:member($:, atom_to_list(Selector)) of
             true -> {Selector, keyword};
-            false -> {Selector, eval(Receiver ++ atom_to_list(Selector))}
+            false -> {Selector, beamtalk_message_dispatch:send(Receiver, Selector, [])}
         end
      || Selector <- Selectors
     ]).

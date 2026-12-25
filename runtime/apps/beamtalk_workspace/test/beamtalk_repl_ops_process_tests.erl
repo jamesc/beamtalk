@@ -18,15 +18,27 @@ LiveView uses over distribution.
 -include_lib("beamtalk_runtime/include/beamtalk.hrl").
 
 -export([init/1, start_idle/0, idle_loop/0, handle_call/3, handle_cast/2]).
+-export([callback_mode/0, handle_event/4]).
 
 %% gen_server callbacks of the crash-on-unexpected-call fixture. The supervisor
 %% and the gen_server share `init/1`, told apart by their argument.
 handle_call(known, _From, State) -> {reply, ok, State}.
 handle_cast(_Msg, State) -> {noreply, State}.
 
+%% gen_statem callbacks of an actor whose backing module is one.
+callback_mode() -> handle_event_function.
+handle_event(cast, {hibernate, Hibernate}, idle, _Data) ->
+    {keep_state_and_data, [{hibernate, Hibernate}]};
+handle_event({call, From}, known, idle, _Data) ->
+    {keep_state_and_data, [{reply, From, ok}]}.
+
 %% supervisor: one foreign worker child, or (`many`) a pool started on demand.
 init(crash_on_call) ->
     {ok, undefined};
+init(statem) ->
+    %% White-box: the marker that a native actor's process carries.
+    put('$beamtalk_actor', 'IdleStatem'),
+    {ok, idle, undefined};
 init(many) ->
     {ok,
         {#{strategy => simple_one_for_one, intensity => 1, period => 5}, [
@@ -312,10 +324,41 @@ actors_carry_the_workspace_pid_text_test() ->
         {actors, Actors} = request(<<"actors">>, #{}),
         [Listed] = [A || #{pid := P} = A <- Actors, P =:= Actor],
         ?assertEqual(pid_text(Actor), maps:get(pid_text, Listed)),
+        ?assertMatch(#{queue_depth := 0, doing := null}, Listed),
+        %% Suspended, it runs `sys`'s loop: it takes no message, and one waits.
+        ok = sys:suspend(Actor),
+        gen_server:cast(Actor, anything),
+        {actors, Later} = request(<<"actors">>, #{}),
+        [Busy] = [A || #{pid := P} = A <- Later, P =:= Actor],
+        ?assertMatch(#{queue_depth := 1, doing := <<"sys:suspend_loop", _/binary>>}, Busy),
         %% The wire encoder picks its own fields: `pid_text` is not on it.
         Msg = {protocol_msg, <<"actors">>, <<"m1">>, <<"s1">>, #{}},
         Json = beamtalk_repl_ops_actors:handle(<<"actors">>, #{}, Msg, self()),
         ?assertEqual(nomatch, binary:match(Json, <<"pid_text">>))
+    after
+        unlink(Actor),
+        exit(Actor, kill)
+    end.
+
+%% A `native:` actor may be a gen_statem, which waits in functions of its own.
+an_idle_statem_is_doing_nothing_test() ->
+    {ok, _} = beamtalk_test_boot:start_app(beamtalk_runtime),
+    {ok, Actor} = gen_statem:start_link(?MODULE, statem, []),
+    Listed = fun() ->
+        {actors, Actors} = request(<<"actors">>, #{}),
+        [A] = [A || #{pid := P} = A <- Actors, P =:= Actor],
+        A
+    end,
+    Idle = fun() -> maps:get(doing, Listed()) =:= null end,
+    try
+        ok = gen_statem:call(Actor, known),
+        ok = beamtalk_test_wait:until(Idle),
+        gen_statem:cast(Actor, {hibernate, true}),
+        ok = beamtalk_test_wait:until(fun() ->
+            {current_function, {_, F, _}} = erlang:process_info(Actor, current_function),
+            F =:= loop_hibernate orelse F =:= hibernate
+        end),
+        ?assertMatch(#{doing := null}, Listed())
     after
         unlink(Actor),
         exit(Actor, kill)

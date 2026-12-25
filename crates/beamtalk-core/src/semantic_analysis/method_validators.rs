@@ -238,7 +238,14 @@ pub(crate) fn validate_primitive_instantiation(
     }
 
     let class_name = match receiver {
-        Expression::ClassReference { name, .. } => &name.name,
+        // `json@Integer` is not the primitive, which is the stdlib's (BT-7121).
+        Expression::ClassReference { name, package, .. }
+            if package.as_ref().is_none_or(|p| {
+                p.name == crate::semantic_analysis::stdlib_protocols::STDLIB_PACKAGE
+            }) =>
+        {
+            &name.name
+        }
         _ => return None,
     };
 

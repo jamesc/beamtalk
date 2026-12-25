@@ -9,8 +9,8 @@
 EUnit tests for `beamtalk_supervisor_pool` error paths that lacked coverage
 per the nightly erlang-coverage-reports artifact (53% / 22 of 41 lines).
 
-No Beamtalk runtime is started: `beamtalk_class_metadata:foldl_modules/2`
-returns its empty accumulator when the ETS table is undefined, and
+No Beamtalk runtime is started: `beamtalk_class_registry:module_to_class_map/0`
+is empty when the ETS table is undefined, and
 `beamtalk_class_derived_cache:fetch/2` computes directly when no generation
 counter exists in `persistent_term`.  This keeps the tests fast and avoids
 the application-start overhead for paths that require no runtime.

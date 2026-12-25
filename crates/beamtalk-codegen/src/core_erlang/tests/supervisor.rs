@@ -644,7 +644,8 @@ fn test_class_ref_spawn_family_on_supervisor_lowers_to_class_start() {
     for selector in ["'spawn'", "'spawnWith:'", "'spawnAs:'", "'spawnWith:as:'"] {
         assert!(
             code.contains(&format!(
-                "call 'beamtalk_supervisor':'class_start'('Leaf', 'bt@leaf', {selector}, ["
+                "{}'resolve_spawn_module_or_raise'('Leaf', {selector}, 'supervisor') end, {selector}, [",
+                guarded_module("Leaf", "bt@leaf")
             )),
             "Leaf {selector} must lower to class_start. Got:\n{code}"
         );
@@ -652,12 +653,18 @@ fn test_class_ref_spawn_family_on_supervisor_lowers_to_class_start() {
     assert_has(
         "a DynamicSupervisor receiver takes the same carve-out",
         &code,
-        &["call 'beamtalk_supervisor':'class_start'('Pool', 'bt@pool', 'spawn', [])"],
+        &[
+            &format!(
+                "call 'beamtalk_supervisor':'class_start'('Pool', {}",
+                guarded_module("Pool", "bt@pool")
+            ),
+            "'supervisor') end, 'spawn', [])",
+        ],
     );
     assert_lacks(
         "must not call the actor spawn intrinsic on a supervisor module",
         &code,
-        &["'bt@leaf':'spawn'"],
+        &["'bt@leaf':'spawn'", "_SpawnMod"],
     );
 }
 
@@ -669,10 +676,11 @@ fn test_spawn_monitored_on_supervisor_lowers_to_class_start() {
     // unsupported error.
     let src = "Object subclass: Foo\n  a => Leaf spawnMonitored\n  b => Leaf spawnMonitoredWith: #{#n => 1}\n\nSupervisor subclass: Leaf\n  childSpecs => #()\n";
     let code = codegen_named(src, "foo");
-    for selector in ["'spawnMonitored', []", "'spawnMonitoredWith:', ["] {
+    for (selector, args) in [("'spawnMonitored'", "[]"), ("'spawnMonitoredWith:'", "[")] {
         assert!(
             code.contains(&format!(
-                "call 'beamtalk_supervisor':'class_start'('Leaf', 'bt@leaf', {selector}"
+                "{}'resolve_spawn_module_or_raise'('Leaf', {selector}, 'supervisor') end, {selector}, {args}",
+                guarded_module("Leaf", "bt@leaf")
             )),
             "Leaf {selector} must lower to class_start. Got:\n{code}"
         );
@@ -705,8 +713,22 @@ fn test_spawn_monitored_on_actor_keeps_actor_intrinsics() {
     // class_self_spawn_monitored.
     let src = "Object subclass: Foo\n  a => Counter spawnMonitored\n  b => Counter spawnMonitoredWith: #{#n => 1}\n\nActor subclass: Counter\n  state: n = 0\n";
     let code = codegen_named(src, "foo");
-    assert_has("Got", &code, &["call 'bt@counter':'spawn_monitored'()"]);
-    assert_has("Got", &code, &["call 'bt@counter':'spawn_monitored'(~{"]);
+    assert_has(
+        "Got",
+        &code,
+        &[
+            &guarded_module("Counter", "bt@counter"),
+            ":'spawn_monitored'()",
+        ],
+    );
+    assert_has(
+        "Got",
+        &code,
+        &[
+            &guarded_module("Counter", "bt@counter"),
+            ":'spawn_monitored'(~{",
+        ],
+    );
     assert!(!code.contains("'class_start'"), "Got:\n{code}");
 
     let src = "Actor subclass: Counter\n  state: n = 0\n  class make => self spawnMonitored\n  class makeWith: m => self spawnMonitoredWith: m\n";
@@ -731,7 +753,7 @@ fn test_class_ref_spawn_on_actor_keeps_actor_intrinsic() {
     assert_has(
         "an actor receiver keeps the spawn intrinsic",
         &code,
-        &["call 'bt@counter':'spawn'()"],
+        &[&guarded_module("Counter", "bt@counter"), ":'spawn'()"],
     );
     assert!(!code.contains("'class_start'"), "Got:\n{code}");
 }
@@ -764,10 +786,14 @@ fn test_spawn_monitored_async_on_supervisor_lowers_to_class_start() {
     // error instead of a `spawn_monitored_async` export it does not have.
     let src = "Object subclass: Foo\n  a => Leaf spawnMonitoredAsync\n  b => Leaf spawnMonitoredAsyncWith: #{#n => 1}\n\nSupervisor subclass: Leaf\n  childSpecs => #()\n";
     let code = codegen_named(src, "foo");
-    for selector in ["'spawnMonitoredAsync', []", "'spawnMonitoredAsyncWith:', ["] {
+    for (selector, args) in [
+        ("'spawnMonitoredAsync'", "[]"),
+        ("'spawnMonitoredAsyncWith:'", "["),
+    ] {
         assert!(
             code.contains(&format!(
-                "call 'beamtalk_supervisor':'class_start'('Leaf', 'bt@leaf', {selector}"
+                "{}'resolve_spawn_module_or_raise'('Leaf', {selector}, 'supervisor') end, {selector}, {args}",
+                guarded_module("Leaf", "bt@leaf")
             )),
             "Leaf {selector} must lower to class_start. Got:\n{code}"
         );
@@ -789,12 +815,18 @@ fn test_spawn_monitored_async_on_actor_keeps_actor_intrinsics() {
     assert_has(
         "Got",
         &code,
-        &["call 'bt@counter':'spawn_monitored_async'()"],
+        &[
+            &guarded_module("Counter", "bt@counter"),
+            ":'spawn_monitored_async'()",
+        ],
     );
     assert_has(
         "Got",
         &code,
-        &["call 'bt@counter':'spawn_monitored_async'(~{"],
+        &[
+            &guarded_module("Counter", "bt@counter"),
+            ":'spawn_monitored_async'(~{",
+        ],
     );
     assert!(!code.contains("'class_start'"), "Got:\n{code}");
 

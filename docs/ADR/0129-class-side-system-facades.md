@@ -458,7 +458,9 @@ comment and the `beamtalk new` template all say this.
     `beamtalk run`, in tests and in releases.
   - The runtime installs a dedicated handler, `beamtalk_transcript_log`: a
     `logger_std_h` on `standard_io` with template `[msg, "\n"]`, accepting
-    only the transcript domain.
+    only the transcript domain. *(Since BT-7140 its module is
+    `beamtalk_transcript_handler`, which writes in the process that prints:
+    `logger_std_h`'s overload protection dropped lines.)*
   - The default handler filters that domain out. The output is plain text,
     one line per event, with no report header.
   - Capturing, silencing or redirecting it is ordinary Logger
@@ -469,7 +471,8 @@ comment and the `beamtalk new` template all say this.
   - The Logger route is stateless: `show:` followed by `show:` produces two
     events, not one line.
   - Ordering relative to `Console`, which writes synchronously, is not
-    guaranteed.
+    guaranteed. *(Since BT-7140 what one process prints through both stays
+    in order.)*
 - **`Object>>show:` / `showCr:`** delegate to `Transcript`.
 - **`TranscriptStream`** remains as the REPL stream's actor class, without
   `current`, `current:` or `resetCurrent`.
@@ -893,7 +896,8 @@ names but aren't". It leaves two names per concept.
   are qualified accordingly.
 - **Transcript caveats.**
   - The Logger route is not line-exact.
-  - Its ordering relative to `Console` is not guaranteed.
+  - Its ordering relative to `Console` is not guaranteed. *(Since BT-7140 it
+    is, for one process.)*
   - Capturing it depends on context: Logger configuration outside a
     workspace, the stream inside one.
 - **New output in `run` mode and tests.** Transcript output now appears at

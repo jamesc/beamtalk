@@ -27,9 +27,9 @@ You need not delete `_build/`. The first build with 0.10 compiles the project an
 
 If you renamed or removed classes or methods, use `Workspace flushIncludingDestructive`. Look at the result with `git diff` before you commit it. **A flush deletes the `///` comment above each method you edited at the prompt:** put the removed lines back. 0.9.0 has bugs in this area that 0.10 fixes: a class-side method can lose its `class`, and an edit made after a rename can be missing.
 
-Do not install over 0.9.0 while a workspace runs. The running workspace then loads parts of the new version, and `Workspace flush` can fail with `Undefined function`.
+Do not install over 0.9.0 while a workspace runs. The running workspace then loads parts of the new version, and `Workspace flush` can fail with `Undefined function`. `install.sh` checks this: it lists the running workspaces and changes nothing. If you unpack a release archive yourself, nothing checks it for you.
 
-**If you have already stopped the workspace,** the text of your edits is still on disk, one file for each edit: `~/.beamtalk/workspaces/<id>/changes/sources/*-source.bt`. `beamtalk workspace list` shows the `<id>`. Copy what you need into your source files. Do not run `beamtalk workspace prune` before that; it deletes these files.
+**If you have already stopped the workspace,** the text of your edits is still on disk, one file for each edit: `~/.beamtalk/workspaces/<id>/changes/sources/*-source.bt`. `beamtalk workspace list` shows the `<id>`. Copy what you need into your source files. Do not run the `beamtalk workspace prune` of 0.9.0 before that; it deletes these files. From 0.10 on, `prune` keeps a workspace with such edits unless you give `--discard-edits`.
 
 ## Messages you may see
 
@@ -45,7 +45,15 @@ Write the missing one: `Result(Integer, Error)`. The same holds for any class wi
 
 ### "unknown type `…`"
 
-An annotation names a class that does not exist. In 0.9.0 this was accepted and checked nothing. Correct the name. For "any type", write `Dynamic`.
+An annotation names a class that does not exist. In 0.9.0 this was accepted and checked nothing. Correct the name. For "any type", write `Dynamic`. ``Unknown superclass `…` `` is the same for the class after which yours is made: correct the name, or your class is compiled as an actor.
+
+### "Class 'json@Ctr' not found"
+
+A class name with a package now means that package's class. In 0.9.0 `json@Ctr` silently meant whatever class was called `Ctr`. The hint names the package the class is from: write that one, or leave the package out.
+
+### "The types of some Erlang functions could not be read"
+
+`beamtalk lint` and `beamtalk type-coverage` now stop when they cannot read these types, most often because `erl` does not start. In 0.9.0 they went on and gave wrong warnings. The message names the program and what it printed. Make `erl` run where you lint (with mise: `mise trust`).
 
 ### "Redundant type annotation: `:: Binary`" and "Binary does not understand …"
 
@@ -123,6 +131,8 @@ Write `uses: JsonMappable overriding: #(#asJson)`. The JSON stays as it was.
 ### "Float does not understand 'isNaN'"
 
 `isNaN`, `isInfinite` and `Float infinity` are removed, because a `Float` has neither value. Delete the call: `isNaN` and `isInfinite` always answered `false`. The build warns where it knows that the receiver is a `Float`; elsewhere the call is an error at run time. Both messages say what to do.
+
+`classIncludesSelector:`, sent to a metaclass, is removed too. Send `includesSelector:` instead.
 
 ### "`x` is assigned in a block passed to `ifTrue:` …"
 
@@ -243,7 +253,7 @@ An `on:do:` handler for the old class or kind no longer catches these:
 | `nil ++ "a"`, `nil % 2` | `type_error` (a `TypeError`) | `does_not_understand` (a `RuntimeError`) |
 | `"12a" asInteger`, `asFloat` or `asIntegerRadix:`: the text is no number | `argument_error` (a `RuntimeError`) | `parse_error` (an `Error`) |
 | `asIntegerRadix:` with a radix outside 2 to 36 | `argument_error` (a `RuntimeError`) | `invalid_argument` (an `Error`) |
-| A block with the wrong number of parameters given to `sort:`, `detect:`, `groupBy:` and others | `type_error` | `arity_mismatch` |
+| A block with too few parameters given to `sort:`, `detect:`, `groupBy:` and others | `type_error` | `arity_mismatch` |
 | A block that assigns an outer variable, sent with `keysAndValuesDo:`, `doWithKey:`, `at:ifAbsent:`, `at:ifPresent:` or `at:ifPresent:ifAbsent:` to something that isn't a `Dictionary` | `type_error` | `stateful_block_dispatch` or `does_not_understand` |
 | A `throw` or an exit in a class method, sent to a class held in a variable | `RuntimeError` | `ThrowError`, `ExitError` |
 | Bad options for `Subprocess spawnWith:` or `open:…` | `instantiation_error` | `argument_error` or `type_error` |

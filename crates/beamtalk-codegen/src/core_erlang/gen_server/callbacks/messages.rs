@@ -718,11 +718,11 @@ impl CoreErlangGenerator {
     /// Generates the `handle_info/2` callback (ADR 0065).
     ///
     /// BT-3596: In both branches, a non-parent `'EXIT'` message is
-    /// intercepted first via `beamtalk_actor:handle_linked_exit/2`, before
+    /// intercepted first via `beamtalk_actor_chain:linked_exit/3`, before
     /// the Server-subclass `handleInfo:` dispatch and before the default
     /// ignore-all delegate — mirroring the crash-propagation semantics an
     /// *untrapped* link already has (this only ever fires for an actor that
-    /// traps exits; see `generate_init_function`'s `trap_exit` gating). The
+    /// traps exits; see `beamtalk_actor_chain:enter/1`). The
     /// `gen_server` loop's own parent-EXIT handling already calls
     /// `terminate/2` and exits before `handle_info/2` runs at all, so any
     /// `'EXIT'` reaching here is from some other link (e.g. a child the
@@ -746,7 +746,7 @@ impl CoreErlangGenerator {
     /// 'handle_info'/2 = fun (Msg, State) ->
     ///     let _AuthorCleared = call 'beamtalk_actor':'clear_propagated_author'() in
     ///     %% (pending-actions wrap elided)
-    ///     case call 'beamtalk_actor':'handle_linked_exit'(Msg, State) of
+    ///     case call 'beamtalk_actor_chain':'linked_exit'(Msg, State, 'Module') of
     ///         <'pass'> when 'true' ->
     ///             case call 'Module':'safe_dispatch'('handleInfo:', [Msg], State) of
     ///                 <{'reply', _Result, NewState}> when 'true' -> {'noreply', NewState}
@@ -758,6 +758,7 @@ impl CoreErlangGenerator {
     ///                     call 'beamtalk_exception_handler':'reraise'(InfoError)
     ///                 <_Other> when 'true' -> {'noreply', State}
     ///             end
+    ///         <{'hook', HookPid, HookReason}> when 'true' -> (the same for onLinkedExit:reason:)
     ///         <_ExitResult> when 'true' -> _ExitResult
     ///     end
     /// ```
@@ -773,41 +774,34 @@ impl CoreErlangGenerator {
         module: &Module,
     ) -> Document<'static> {
         if self.is_server_subclass {
-            // BT-4052: baked flag - true when the class (or an ancestor other
-            // than `Server`) defines `onLinkedExit:reason:`.
-            let has_hook = self.current_class(module).is_some_and(|c| {
-                self.class_or_ancestor_defines_linked_exit_hook(module, &c.name.name)
-            });
             let state_keys_owned = self.committed_state_keys(module);
             let state_keys = state_keys_owned.as_ref();
             let dispatch_body = self.info_dispatch_doc("handleInfo:", "[Msg]", state_keys);
-            let hook_arm = has_hook.then(|| {
-                arm(
-                    [form::tuple([
-                        leaf::atom("hook"),
-                        leaf::var("HookPid"),
-                        leaf::var("HookReason"),
-                    ])],
-                    // The leading `line()` is the blank line this arm has
-                    // always had (see `linked_exit_intercept_doc`).
-                    docvec![
-                        line(),
-                        self.info_dispatch_doc(
-                            "onLinkedExit:reason:",
-                            "[HookPid, HookReason]",
-                            state_keys,
-                        ),
-                    ],
-                )
-            });
+            let hook_arm = arm(
+                [form::tuple([
+                    leaf::atom("hook"),
+                    leaf::var("HookPid"),
+                    leaf::var("HookReason"),
+                ])],
+                // The leading `line()` is the blank line this arm has
+                // always had (see `linked_exit_intercept_doc`).
+                docvec![
+                    line(),
+                    self.info_dispatch_doc(
+                        "onLinkedExit:reason:",
+                        "[HookPid, HookReason]",
+                        state_keys,
+                    ),
+                ],
+            );
             let doc = docvec![
                 form::fun_def(
                     "handle_info",
                     [leaf::var("Msg"), leaf::var("State")],
                     Self::message_callback_wrap(Self::linked_exit_intercept_doc(
                         dispatch_body,
+                        &self.class_name(),
                         hook_arm,
-                        has_hook,
                     )),
                     Layout::Block,
                 ),
@@ -892,38 +886,38 @@ impl CoreErlangGenerator {
         )
     }
 
-    /// BT-3596: Wraps a `handle_info/2` body in a `beamtalk_actor:handle_linked_exit/3`
-    /// interception `case`. That runtime helper only ever produces a non-`'pass'`
-    /// result for a trapping actor's non-parent `'EXIT'` message (see its own doc
-    /// comment) - for every other message, and for any actor not trapping exits at
-    /// all, it returns `'pass'` and `inner_body` runs exactly as before.
+    /// BT-3596: Wraps a `Server`'s `handle_info/2` body in a
+    /// `beamtalk_actor_chain:linked_exit/3` interception `case`. That runtime
+    /// helper only ever produces a non-`'pass'` result for a trapping actor's
+    /// non-parent `'EXIT'` message - for every other message, and for any actor
+    /// not trapping exits at all, it returns `'pass'` and `inner_body` runs
+    /// exactly as before.
     ///
-    /// BT-4052: the third argument is the baked hook flag; when true the helper
-    /// returns `{'hook', Pid, Reason}` for every non-parent `'EXIT'`, which
-    /// `hook_arm` dispatches to `onLinkedExit:reason:`.
+    /// BT-4052: it returns `{'hook', Pid, Reason}` for such an exit when the
+    /// superclass chain, read at run time (BT-7119), has an
+    /// `onLinkedExit:reason:`; `hook_arm` dispatches it there.
     fn linked_exit_intercept_doc(
         inner_body: Document<'static>,
-        hook_arm: Option<Document<'static>>,
-        has_hook: bool,
+        class_name: &str,
+        hook_arm: Document<'static>,
     ) -> Document<'static> {
         // The leading `line()` in both arm bodies is the blank line the
         // generated `handle_info/2` has always had after each arm head
         // (the body, which starts with its own line break, sits under the
-        // arm's); kept so the generated Core Erlang stays byte-identical.
-        let clauses = std::iter::once(arm([leaf::atom("pass")], docvec![line(), inner_body]))
-            .chain(hook_arm)
-            .chain(std::iter::once(arm_inline(
-                [leaf::var("_ExitResult")],
-                leaf::var("_ExitResult"),
-            )));
+        // arm's).
+        let clauses = [
+            arm([leaf::atom("pass")], docvec![line(), inner_body]),
+            hook_arm,
+            arm_inline([leaf::var("_ExitResult")], leaf::var("_ExitResult")),
+        ];
         case_block(
             form::call(
-                "beamtalk_actor",
-                "handle_linked_exit",
+                "beamtalk_actor_chain",
+                "linked_exit",
                 [
                     leaf::var("Msg"),
                     leaf::var("State"),
-                    leaf::atom(if has_hook { "true" } else { "false" }.to_string()),
+                    leaf::atom(class_name.to_owned()),
                 ],
             ),
             clauses,

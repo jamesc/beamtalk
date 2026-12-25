@@ -30,6 +30,7 @@ use super::util::ClassIdentity;
 use super::{CodeGenContext, CodeGenError, CoreErlangGenerator, Result, spec_codegen};
 use beamtalk_cerl_doc::Document;
 use beamtalk_cerl_doc::docvec;
+use beamtalk_cerl_doc::form;
 use beamtalk_cerl_doc::leaf::{self, atom};
 use beamtalk_core::ast::{ClassDefinition, Module, SupervisorKind};
 
@@ -160,8 +161,8 @@ impl CoreErlangGenerator {
         // superclass/0, __beamtalk_meta/0, register_class/0
         docs.push(self.generate_superclass_function(module));
         docs.push(Document::Str("\n"));
-        docs.push(self.generate_meta_function(module, false));
-        docs.push(self.generate_register_class(module, false));
+        docs.push(self.generate_meta_function(module));
+        docs.push(self.generate_register_class(module));
 
         Ok(super::module_shell::core_module(
             module_name.to_string(),
@@ -211,11 +212,9 @@ impl CoreErlangGenerator {
         class: &ClassDefinition,
     ) -> Result<Document<'static>> {
         let mod_name = self.module_name.clone();
-        let super_mod = self
-            .superclass_module_name(class.superclass_name())
-            .ok_or_else(|| {
-                CodeGenError::Internal("supervisor class must have a superclass".to_string())
-            })?;
+        let super_mod = self.superclass_module(class).ok_or_else(|| {
+            CodeGenError::Internal("supervisor class must have a superclass".to_string())
+        })?;
 
         let mut docs: Vec<Document<'static>> = Vec::new();
         for method in &class.methods {
@@ -230,9 +229,13 @@ impl CoreErlangGenerator {
             Document::Vec(method_branches),
             // Default: the superclass.
             "        <_Other> when 'true' ->\n",
-            "            call ",
-            atom(super_mod.clone()),
-            ":'dispatch'(Selector, Args, Self)\n",
+            "            ",
+            super_mod.inherited_send(form::call(
+                super_mod.module.clone(),
+                "dispatch",
+                [leaf::var("Selector"), leaf::var("Args"), leaf::var("Self"),],
+            )),
+            "\n",
             "    end\n",
             "\n",
         ]);

@@ -135,6 +135,7 @@ a table deleted between an existence check and the op (teardown/shutdown).
     match_subclasses/1,
     foldl/2,
     foldl_modules/2,
+    foldl_code_modules/2,
     all_builtins/0,
     %% ADR 0084: runtime class-method fun retrieval store + gate flag.
     put_class_method_fun/3,
@@ -316,7 +317,10 @@ a table deleted between an existence check and the op (teardown/shutdown).
     %% (ADR 0153 §5), builds with them without a `gen_server:call` into the
     %% class. Written only by `publish/3`; `#{}` for a compiled
     %% class (its defaults are baked into its module's `new/0`).
-    field_defaults = #{} :: map()
+    field_defaults = #{} :: map(),
+    %% BT-7130: the module that a class without one had before `ClassBuilder` redefined it. Actors
+    %% started before that run it. `undefined` for a class that has a module or never had one.
+    left_module :: module() | undefined
 }).
 
 -type side() :: instance | class.
@@ -332,6 +336,8 @@ a table deleted between an existence check and the op (teardown/shutdown).
 %% side tables ordered around it.
 -type publish_facts() :: #{
     module := module() | undefined,
+    %% The one a renamed class had (`left_module` of the row).
+    left_module => module() | undefined,
     selectors := [selector()],
     superclass := superclass(),
     is_abstract := boolean(),
@@ -497,9 +503,13 @@ publish(Name, Mode, Facts) ->
         Name, maps:get(method_xref, Facts, []), maps:get(state_var_xref, Facts, [])
     }),
     OldSuperclass = field(Name, #class_metadata.superclass),
+    OldModule = field(Name, #class_metadata.module),
     %% Before the row can be seen: compiled code answers `isKindOf:` in line unless this is noted.
     ok = beamtalk_class_outside_object:note_publish(Name, maps:get(superclass, Facts)),
     ok = beamtalk_superclass_chain:note_publish(Name, maps:get(superclass, Facts)),
+    %% The same for a class that moves to another module: until the row lands, the note only makes
+    %% compiled code ask the runtime. A later load can't tell that it is missing.
+    ok = beamtalk_superclass_module:note_publish(Name, OldModule, maps:get(module, Facts)),
     publish_with(
         Name,
         Facts,
@@ -722,6 +732,7 @@ publish_row(Base, Facts, HasFuns) ->
     put_reflection_facts(
         Base#class_metadata{
             module = maps:get(module, Facts),
+            left_module = left_module(Base, Facts),
             superclass = maps:get(superclass, Facts),
             is_abstract = maps:get(is_abstract, Facts),
             direct_constructors = maps:get(direct_constructors, Facts),
@@ -736,6 +747,17 @@ publish_row(Base, Facts, HasFuns) ->
         Facts,
         HasFuns
     ).
+
+-spec left_module(#class_metadata{}, publish_facts()) -> module() | undefined.
+left_module(_Base, #{left_module := Module}) when Module =/= undefined ->
+    Module;
+left_module(#class_metadata{name = Name, module = Old, left_module = Left}, #{module := Name}) ->
+    case Old of
+        _ when Old =:= Name; Old =:= undefined -> Left;
+        _ -> Old
+    end;
+left_module(_Base, _Facts) ->
+    undefined.
 
 %% The facts `publish/3` and `publish_update/2` both write: the class-method
 %% selectors, the runtime-fun gate, the reflection state, the flags and the doc.
@@ -844,6 +866,8 @@ delete(Name) ->
     ok = beamtalk_class_exists_flag:clear(Name),
     %% The same for its chain, and its subclasses lose a superclass.
     ok = beamtalk_superclass_chain:clear(Name),
+    %% Also when a removal that was cut short is finished, and the row is gone already.
+    ok = beamtalk_superclass_module:note_gone(Name, removed),
     Existed =
         try
             ets:take(?TABLE, Name) =/= []
@@ -1323,6 +1347,7 @@ reparent(Name, OldSuper, NewSuper) ->
         case Replaced of
             1 ->
                 ok = delete_subclass_edge(OldSuper, Name),
+                ok = beamtalk_superclass_module:note_gone(OldSuper, renamed),
                 invalidate_derived({class, Name});
             0 ->
                 %% Not re-pointed: drop the new edge again unless the row names `NewSuper`.
@@ -1388,24 +1413,45 @@ foldl(Fun, Acc0) ->
 -doc """
 Fold over `{ClassName, Module}` pairs for every row with a known module.
 
-`beamtalk_class_registry:module_to_class_map/0` builds its map with it. Rows whose module field
-is unset (`undefined`) are skipped. Returns `Acc0` if the table does not exist.
+Rows whose module field is unset (`undefined`) are skipped. Returns `Acc0` if the table does not exist.
 """.
 -spec foldl_modules(fun(({class_name(), module()}, Acc) -> Acc), Acc) -> Acc.
 foldl_modules(Fun, Acc0) ->
+    fold_rows(
+        fun
+            (#class_metadata{module = undefined}, Acc) -> Acc;
+            (#class_metadata{name = N, module = M}, Acc) -> Fun({N, M}, Acc)
+        end,
+        Acc0
+    ).
+
+-doc """
+`foldl_modules/2` with the module that the class's older actors run (BT-7130): for a class that
+`ClassBuilder` redefined, the one it had. `beamtalk_class_registry:module_to_class_map/0` builds
+its map with it.
+""".
+-spec foldl_code_modules(fun(({class_name(), module()}, Acc) -> Acc), Acc) -> Acc.
+foldl_code_modules(Fun, Acc0) ->
+    fold_rows(
+        fun
+            (#class_metadata{module = undefined}, Acc) ->
+                Acc;
+            (#class_metadata{name = N, module = M, left_module = undefined}, Acc) ->
+                Fun({N, M}, Acc);
+            (#class_metadata{name = N, left_module = M}, Acc) ->
+                Fun({N, M}, Acc)
+        end,
+        Acc0
+    ).
+
+-spec fold_rows(fun((#class_metadata{}, Acc) -> Acc), Acc) -> Acc.
+fold_rows(Fun, Acc0) ->
     case ets:info(?TABLE) of
         undefined ->
             Acc0;
         _ ->
             try
-                ets:foldl(
-                    fun
-                        (#class_metadata{module = undefined}, Acc) -> Acc;
-                        (#class_metadata{name = N, module = M}, Acc) -> Fun({N, M}, Acc)
-                    end,
-                    Acc0,
-                    ?TABLE
-                )
+                ets:foldl(Fun, Acc0, ?TABLE)
             catch
                 error:badarg -> Acc0
             end

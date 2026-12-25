@@ -46,8 +46,8 @@ class map lookup is safe without a full runtime.
 %% and returns the module atom itself.  `actor_child_start_error/2` with `timeout`
 %% exercises that path and builds an `instantiation_error` for the atom.
 %%
-%% No ETS or runtime setup required: `beamtalk_class_metadata:foldl_modules/2`
-%% returns its empty accumulator when the ETS table is absent, and
+%% No ETS or runtime setup required: `beamtalk_class_registry:module_to_class_map/0`
+%% is empty when the ETS table is absent, and
 %% `beamtalk_class_derived_cache:fetch/2` computes directly (no generation counter).
 actor_child_start_error_timeout_uses_module_as_class_name_test() ->
     Module = bt_unregistered_module_bt5099,

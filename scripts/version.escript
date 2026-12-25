@@ -46,7 +46,7 @@ maybe_append_git_suffix(BaseVersion) ->
     %% An explicit channel beats the tag check, as in the CLI.
     OnTag =
         HasGit andalso Channel =:= none andalso
-            run_git(["describe", "--exact-match", "--tags", "HEAD"]) =/= error,
+            git_succeeds(["describe", "--exact-match", "--tags", "HEAD"]),
     case {OnTag, build_commit(HasGit)} of
         {false, {ok, ShortSha}} ->
             Label =
@@ -63,7 +63,7 @@ maybe_append_git_suffix(BaseVersion) ->
 %% `git rev-parse --short HEAD` — the CLI's `build_commit()`.
 build_commit(HasGit) ->
     case string:trim(os:getenv("BEAMTALK_BUILD_COMMIT", "")) of
-        "" when HasGit -> run_git(["rev-parse", "--short", "HEAD"]);
+        "" when HasGit -> git_commit(["rev-parse", "--short", "HEAD"]);
         "" -> error;
         Commit -> {ok, lists:sublist(Commit, 7)}
     end.
@@ -96,22 +96,31 @@ build_channel() ->
             end
     end.
 
-run_git(Args) ->
-    Cmd = "git " ++ string:join(Args, " "),
-    Port = open_port({spawn, Cmd}, [exit_status, stderr_to_stdout, {line, 256}]),
-    collect_port_output(Port, []).
-
-collect_port_output(Port, Acc) ->
+%% One port answers either git's exit status or its output, never both: on Windows
+%% a port with `exit_status` can end before its output has been read, which gave
+%% a version without its commit (BT-7118; see `beamtalk_exec_port`).
+git_succeeds(Args) ->
+    Port = open_git(Args, exit_status),
     receive
-        {Port, {data, {eol, Line}}} ->
-            collect_port_output(Port, [Line | Acc]);
-        {Port, {data, {noeol, Line}}} ->
-            collect_port_output(Port, [Line | Acc]);
-        {Port, {exit_status, 0}} ->
-            case Acc of
-                [] -> {ok, ""};
-                _ -> {ok, string:trim(lists:last(lists:reverse(Acc)))}
-            end;
-        {Port, {exit_status, _}} ->
-            error
+        {Port, {exit_status, Status}} -> Status =:= 0
     end.
+
+%% The commit id git prints. Anything else (an error, no output) is no commit.
+git_commit(Args) ->
+    Port = open_git(Args, eof),
+    case lists:search(fun is_commit/1, lines(Port, [])) of
+        {value, Sha} -> {ok, Sha};
+        false -> error
+    end.
+
+open_git(Args, End) ->
+    open_port({spawn, "git " ++ string:join(Args, " ")}, [End, stderr_to_stdout, {line, 256}]).
+
+lines(Port, Acc) ->
+    receive
+        {Port, {data, {_, Line}}} -> lines(Port, [string:trim(Line) | Acc]);
+        {Port, eof} -> lists:reverse(Acc)
+    end.
+
+is_commit(Line) ->
+    re:run(Line, "^[0-9a-f]{4,64}$", [{capture, none}]) =:= match.

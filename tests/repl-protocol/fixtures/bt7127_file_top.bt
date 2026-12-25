@@ -1,0 +1,7 @@
+// Copyright 2026 James Casey
+// SPDX-License-Identifier: Apache-2.0
+
+/// The superclass of `Bt7127FileKid`.
+Value subclass: Bt7127FileTop
+
+  t => #t

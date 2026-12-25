@@ -287,7 +287,7 @@ Compile and load Beamtalk source from an inline string (no file path needed). No
 {"id": "msg-005", "classes": ["Counter"], "status": ["done"]}
 ```
 
-The response carries `warnings` (string[]) when the load has any: class collisions, or a protocol recheck that kept a class on the old provisions (BT-5776), as `load-project` describes.
+The response carries `warnings` (string[]) when the load has any: the compiler's warnings and hints of the source, class collisions, or a protocol recheck that kept a class on the old provisions (BT-5776), as `load-project` describes.
 
 **Error (parse error):**
 ```json
@@ -1128,6 +1128,7 @@ distribution-attached caller never calls it and never sees JSON.
 | `beamtalk_repl_ops:dispatch(Op, Params, Msg, SessionPid)` | What `request/3` calls, and what the WebSocket handlers call with the `protocol_msg()` they decoded from a frame. Not for a remote caller: it needs the `protocol_msg()` record. |
 | `beamtalk_repl_ops:start_session(SessionId, Meta)` | **Start a session** (BT-5202): the one implementation behind a WebSocket auth and a LiveView mount. Starts the shell under `beamtalk_session_sup`; returns `{ok, SessionPid}` or `{error, #beamtalk_error{}}`. It does **not** register the id in `beamtalk_session_table`, the table `resume`, `close` with a `session` field and `Session withId:` look ids up in: the WebSocket handler inserts that row itself once the session has started (`beamtalk_ws_handler:create_session/3`). Nothing registers a distribution-attached caller's session, so a LiveView session is private to its front (which keeps its own id → pid registry) and those lookups do not find it. A session is not an op: it exists before any op can run in it. |
 | `beamtalk_repl_ops:attach_session(SessionPid, OwnerPid)` | **Attach an owner** (BT-5202): the shell monitors `OwnerPid` and never idles out while one is attached. Returns `ok`, `gone` (the shell stopped first) or `timeout` (a busy shell did not answer in 5 s; it is alive, keep it). |
+| `beamtalk_repl_ops:session_bind(SessionPid, Name, Value)` | **Name a live term** in the session, as `name := value` does, without evaluating anything: `ok` or `{error, #beamtalk_error{}}` (`type_error` for text that is no name, `session_busy` while the session evaluates). Term-only, like `session_bindings/1`; other surfaces assign with `eval`. |
 | `beamtalk_repl_ops:session_bindings(SessionPid)` | **Read the live bindings** (BT-5202): `{ok, #{atom() => term()}}` or `{error, #beamtalk_error{}}`. A term-only API, not a wire op (BT-2369 removed the `bindings` op; other surfaces read them with `eval`). |
 | `beamtalk_repl_ops:render(Kind, Term)` | The one rendering function: display text for a live term or an error (see below). |
 | `beamtalk_repl_subscriptions:*` | Push streams (see Push Messages). |
@@ -1185,7 +1186,7 @@ contract; the table gives the shape per operation family.
 |--------|------------|--------------|
 | Evaluation | `eval` | `{ok, Value, Output, Warnings}` · `{trace, Steps, Output, Warnings}` · `{script_exit, Code, Output, Warnings}` |
 | Evaluation (other) | `unload`, tracing read ops | `{ok, Value, Output, Warnings}` |
-| Actors | `actors`, `inspect`, `kill`, `interrupt`, `pid-stats` | `{actors, [ActorMeta]}` (over distribution each also has `pid_text`; the wire does not) · `{inspect, FieldMap \| binary()}` · `{status, ok}` · `{value, StatsMap}` |
+| Actors | `actors`, `inspect`, `kill`, `interrupt`, `pid-stats` | `{actors, [ActorMeta]}` (over distribution each also has `pid_text`, `queue_depth` and `doing`; the wire does not) · `{inspect, FieldMap \| binary()}` · `{status, ok}` · `{value, StatsMap}` |
 | Sessions | `sessions`, `close`, `health`, `shutdown` | `{sessions, [SessionMeta]}` (`#{id, connections}`, sorted: every live session registered in `beamtalk_session_table`, the ids `resume`, `join` and `close` can act on; a LiveView session is not listed (BT-5807); the wire carries the same `id` and `connections`) · `{status, ok}` · `{health, WorkspaceId, Nonce}` |
 | Loading | `load-source`, `load-project`, `save-section`, `save-native-source`, `save-method`, `save-class`, `revert-method`, `revert-entries`, `reload-file`, `remove-method`, `remove-class`, `rename-class`, `rename-method` | `{loaded, [LoadedClass], Warnings}` · `{load_project, Classes, Errors, Summary, Warnings}` · `{value, Map}` |
 | Workspace state | `flush`, `changes`, `info` | `{value, Map}`: a `FlushResult` summary · `#{entries, truncated, pending_truncated, dirty}` (at most 500 ChangeLog entries, oldest first; past 500 pending entries are kept first, then the newest others, and `truncated` is `true`; `pending_truncated` is `true` when a pending one may be missing; `dirty` lists every changed selector by class) · `#{version, node, workspace_id, settings, project}`, wire-shaped (binary keys, `null` for absent); `project` is `#{name}`, or `null` without a package |
@@ -1210,7 +1211,8 @@ type. Three rules hold across families:
 The tag and arity say which term an op returns; this table says what is inside
 the maps a client pattern-matches: `SessionMeta`, `ActorMeta`, `LoadedClass`,
 `TestResult` and its `TestEntry` rows (the LiveView front matches `ActorMeta`'s
-`class` and `pid_text`, and reads every `TestResult` and `TestEntry` key below).
+`class` and `pid_text`, reads its `queue_depth` and `doing`, and reads every
+`TestResult` and `TestEntry` key below).
 Keys are atoms. A key whose *Present* column starts with "always" is in every
 map of that shape; any other key is present only in the case the row names. A
 client ignores a key it does not know. Where the wire differs, the row says so.
@@ -1231,6 +1233,8 @@ every value has the listed type.
 | `ActorMeta` | `spawned_at` | `integer() \| null` | always: seconds since the epoch, `null` for an actor that never wrote a start time (a `native:` actor) |
 | `ActorMeta` | `system` | `boolean()` | always: `true` for an actor the runtime started (`Transcript`); the wire carries the key only when `true` |
 | `ActorMeta` | `pid_text` | `binary()` | always: the pid as the workspace node prints it (`<0.123.0>`); not on the wire, whose `pid` is this text |
+| `ActorMeta` | `queue_depth` | `non_neg_integer()` | always: how many messages wait for the actor; not on the wire |
+| `ActorMeta` | `doing` | `binary() \| null` | always: the function that its process runs or waits in (`gen:do_call/4`), `null` while it only waits for a message; not on the wire |
 | `LoadedClass` | `name` | `string()` | always: a charlist; the wire's `classes` list carries it as a string |
 | `LoadedClass` | `superclass` | `string()` | always: a charlist; not on the wire |
 | `TestResult` | `'$beamtalk_class'` | `'TestResult'` | always: the value-object tag; not on the wire |
@@ -1268,7 +1272,7 @@ details}` in Elixir.
 | `message` | `{beamtalk_string, binary()}`: the human-readable text | Stable position and type; the wording is not. |
 | `hint` | `{beamtalk_string, binary()}` or `undefined` | Stable position and type; the wording is not. |
 | `details` | map: extra context for that `kind` | **Internal**, except `formatted`. Other keys differ per kind and may change; display them, do not match on them. |
-| `details.formatted` | `binary()`: the error's full display text, `beamtalk_error:format/1` of the record | **Stable** (BT-5801). Set on every error that `request/3,4`, `start_session/2` and `session_bindings/1` return. |
+| `details.formatted` | `binary()`: the error's full display text, `beamtalk_error:format/1` of the record | **Stable** (BT-5801). Set on every error that `request/3,4`, `start_session/2`, `session_bindings/1` and `session_bind/3` return. |
 
 `details.formatted` is the text a client shows. The workspace computes it when it builds the reply, so it includes what only the workspace can work out: the class-side hint for a `does_not_understand` ("'superclass' is a class-side message; …") and the `Reason:` line for `signal:reason:`. A client renders it with no remote call (LiveView's `BtAttach.ErrorMessage`). The WebSocket wire does not carry `details`: its `error` field is already the same text. For any other record, render with `beamtalk_error:format/1`, or
 `beamtalk_repl_ops:render(error, Reason)`. A crash inside a handler is a bug, not
@@ -1285,6 +1289,7 @@ it calls `beamtalk_repl_ops:render/2`, the one rendering function:
 |------|--------|
 | `render(value, Term)` | The display value of one term, the JSON-ready value the WebSocket would send (`beamtalk_repl_json:term_to_json/1`). |
 | `render(values, Terms)` | The same for a list, in order, in one round-trip. |
+| `render(classes, Terms)` | The name of the class of each term, in order. |
 | `render(error, Reason)` | `{Structured, Message}`: the `#beamtalk_error{}` for any error reason (a structured one passes through) and its message text. |
 
 The remote helpers LiveView used before (`beamtalk_repl_protocol:decode/get_params`,

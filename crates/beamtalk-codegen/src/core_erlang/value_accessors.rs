@@ -15,6 +15,7 @@
 //! (metadata + xref), which is what created the `methods.rs` ↔
 //! `value_type_codegen.rs` import cycle.
 
+use super::superclass_module::SuperclassModule;
 use super::{CoreErlangGenerator, selector_mangler::MAX_ATOM_BYTES};
 use crate::core_erlang::sentinel_tags;
 use beamtalk_cerl_doc::docvec;
@@ -43,7 +44,7 @@ pub(super) enum KeywordInheritance {
     /// From the parent's `new/0`. `fields` is every field the parent has as of
     /// this compilation, `None` when the parent class is not known.
     Parent {
-        module: String,
+        module: SuperclassModule,
         fields: Option<Vec<String>>,
     },
     /// From the class's own user-written class-side `new`, through
@@ -136,9 +137,6 @@ pub(super) fn compute_auto_slot_methods(class: &ClassDefinition) -> Option<AutoS
 pub(in crate::core_erlang) fn has_opaque_native_representation(class: &ClassDefinition) -> bool {
     class.backing_module.is_some() && class.state.is_empty()
 }
-
-/// The selector of the class-side method synthesized for an actor class.
-pub(in crate::core_erlang) const SUPERVISION_SPEC: &str = "supervisionSpec";
 
 /// Compiler-derived `__signature__` / `__doc__` selector-map entries
 /// for a value class's auto-generated accessors, split by dispatch side.
@@ -275,10 +273,7 @@ impl CoreErlangGenerator {
         let own_instance = match inheritance {
             None => Self::tagged_map_doc(class_name, &own),
             Some(KeywordInheritance::Parent { module, fields }) => docvec![
-                form::let_header(
-                    leaf::var("ParentState"),
-                    form::call(module.clone(), "new", []),
-                ),
+                form::let_header(leaf::var("ParentState"), module.new_call()),
                 "\n    ",
                 Self::inheriting_instance_doc(class_name, fields.as_deref(), &own),
             ],
@@ -528,24 +523,6 @@ impl CoreErlangGenerator {
         md
     }
 
-    /// The `__signature__` / `__doc__` selector-map entries of the class-side
-    /// `supervisionSpec` synthesized for an actor class (`class_name`).
-    pub(in crate::core_erlang) fn synthetic_supervision_spec_metadata(
-        class_name: &str,
-    ) -> (Document<'static>, Document<'static>) {
-        let doc = format!(
-            "Compiler-derived. Returns a SupervisionSpec for `{class_name}`, with `restart` \
-             taken from `supervisionPolicy`."
-        );
-        (
-            Self::synthetic_selector_map_entry(
-                SUPERVISION_SPEC,
-                "supervisionSpec -> SupervisionSpec",
-            ),
-            Self::synthetic_selector_map_entry(SUPERVISION_SPEC, &doc),
-        )
-    }
-
     /// Computes the readable `(selector, signature, doc)` triples for a
     /// value class's compiler-generated accessors — the pure, unit-testable core
     /// of [`Self::build_synthetic_value_accessor_metadata`].
@@ -757,16 +734,6 @@ impl CoreErlangGenerator {
         };
 
         Self::synthetic_xref_row(selector, class_side, origin_line, refs_doc)
-    }
-
-    /// The `method_xref` row of an actor's synthesized class-side
-    /// `supervisionSpec`, attributed to the class header.
-    pub(in crate::core_erlang) fn build_supervision_spec_xref_entry(
-        &self,
-        class: &ClassDefinition,
-    ) -> Document<'static> {
-        let origin_line = self.span_to_line(class.span).unwrap_or(1);
-        Self::synthetic_xref_row(SUPERVISION_SPEC, true, origin_line, Document::Str("[]"))
     }
 
     /// A `method_xref` row for a method the compiler generates: no sends, and

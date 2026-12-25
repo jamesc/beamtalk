@@ -1248,12 +1248,261 @@ defmodule BtAttachWeb.NextLiveTest do
       refute {:kill_actor, term} in Stub.calls()
     end
 
-    test "an actor without a name can be looked at, not written to", %{conn: conn} do
-      {_, row} = actor("Counter")
+    test "an actor without a name gets one before it is written to", %{conn: conn} do
+      {term, row} = actor("Counter")
       Stub.put_actors([row])
       view = open(conn, "/next/objects/0.901.0")
       assert has_element?(view, "h1", "0.901.0")
       refute has_element?(view, "#send-form")
+      # Without a box, a message leads to its code.
+      assert has_element?(view, ".messages a", "increment")
+
+      Stub.put_name_term_result({:error, "Not a name: X"})
+      view |> form("#name-form", name: "X") |> render_submit()
+      assert has_element?(view, ".send", "Not a name: X")
+
+      Stub.put_name_term_result(:ok)
+      view |> form("#name-form", name: " c ") |> render_submit()
+      assert {:name_term, "c", term} in Stub.calls()
+      assert_patch(view, "/next/objects/c")
+      assert has_element?(view, "#send-form")
+    end
+
+    test "an actor inside another one is named as well, but takes no name from another object",
+         %{conn: conn} do
+      {outer, outer_row} = actor("Bank")
+      {inner, inner_row} = actor("Counter", 2)
+      Stub.put_actors([outer_row, inner_row])
+      Stub.put_bindings([{"b", outer}, {"n", 41}])
+      Stub.seed_inspect_value("Bank", %{"worker" => inner})
+      view = open(conn, "/next/objects/b/worker")
+
+      view |> form("#name-form", name: "n") |> render_submit()
+      assert has_element?(view, ".send", "n already means something else here.")
+      refute Enum.any?(Stub.calls(), &match?({:name_term, _, _}, &1))
+
+      view |> form("#name-form", name: "w") |> render_submit()
+      assert {:name_term, "w", inner} in Stub.calls()
+      assert_patch(view, "/next/objects/w")
+      assert has_element?(view, "#send-form")
+    end
+
+    test "every name is listed: a second one, and one of a stopped actor", %{conn: conn} do
+      {term, row} = actor("Counter")
+      {stopped, _row} = actor("Clock", 2)
+      Stub.put_actors([row])
+      Stub.put_bindings([{"a", term}, {"b", term}, {"old", stopped}])
+      view = open(conn, "/next/objects")
+      assert [running] = code(view, "#running .slot")
+      assert running =~ "a"
+      assert [_, _] = code(view, "#named .slot")
+      assert has_element?(view, ~s|#named a[href="/next/objects/b"]|)
+      assert has_element?(view, ~s|#named a[href="/next/objects/old"]|)
+    end
+
+    test "an actor that stops while the first page is open keeps its text", %{conn: conn} do
+      {term, row} = actor("Counter")
+      Stub.put_actors([row])
+      Stub.put_bindings([{"c", term}])
+      view = open(conn, "/next/objects")
+      refute has_element?(view, "#named")
+
+      Stub.put_actors([])
+      send(view.pid, :next_actors)
+      assert has_element?(view, "#named .slot .short", "Counter")
+    end
+
+    test "an actor with a name, reached another way, leads to the page of its name",
+         %{conn: conn} do
+      {outer, outer_row} = actor("Bank")
+      {inner, inner_row} = actor("Counter", 2)
+      Stub.put_actors([outer_row, inner_row])
+      Stub.put_bindings([{"b", outer}, {"w", inner}])
+      Stub.seed_inspect_value("Bank", %{"worker" => inner})
+      view = open(conn, "/next/objects/b/worker")
+
+      refute has_element?(view, "#name-form")
+      assert has_element?(view, ~s|#its-name a[href="/next/objects/w"]|, "w")
+    end
+
+    test "actors with something to do come first, and stay in place", %{conn: conn} do
+      {_, idle} = actor("Counter")
+      {busy_term, busy} = actor("Clock", 2)
+      busy = Map.merge(busy, %{queue_depth: 3, doing: "gen:do_call/4"})
+      Stub.put_actors([idle, busy])
+      Stub.put_bindings([{"n", 41}])
+      Stub.set_supervision({:ok, %{name: nil, supervisor: "Shop", starts_again: true}})
+      view = open(conn, "/next/objects")
+
+      assert [first, second] = code(view, "#running .slot")
+      assert first =~ "Clock" and first =~ "Busy, 3 messages waiting"
+      assert second =~ "Counter" and second =~ "Idle"
+      assert has_element?(view, "#named .slot", "41")
+      refute has_element?(view, "#named .slot", "Counter")
+
+      # Read again while it is on the page: what each does changes, not the order.
+      Stub.put_actors([
+        Map.merge(idle, %{queue_depth: 1, doing: :null}),
+        Map.merge(busy, %{queue_depth: 0, doing: :null})
+      ])
+
+      send(view.pid, :next_actors)
+      assert [first, second] = code(view, "#running .slot")
+      assert first =~ "Clock" and first =~ "Idle"
+      assert second =~ "Counter" and second =~ "1 message waiting"
+
+      Stub.put_actors([idle, busy])
+      Stub.put_bindings([{"c", busy_term}])
+      view = open(conn, "/next/objects/c")
+      assert has_element?(view, ".does", "Busy, 3 messages waiting")
+      assert has_element?(view, ".does", "gen:do_call/4")
+      assert has_element?(view, ".does", "Supervised by Shop.")
+    end
+
+    test "a value that gets its name while the page is open is shown", %{conn: conn} do
+      view = open(conn, "/next/objects")
+      refute has_element?(view, "#named")
+      Stub.put_bindings([{"n", 41}])
+      send(view.pid, {:beamtalk_announcement, nil, :BindingChanged, nil, %{}})
+      assert has_element?(view, "#named .slot .short", "41")
+    end
+
+    test "a busy actor is not asked what it holds until it is free", %{conn: conn} do
+      {term, row} = actor("Counter")
+      Stub.put_bindings([{"c", term}])
+      Stub.seed_inspect_value("Counter", %{"value" => 3})
+      asked = fn -> Enum.count(Stub.calls(), &match?({:inspect, _}, &1)) end
+      busy = Map.merge(row, %{queue_depth: 0, doing: "timer:sleep/1"})
+      Stub.put_actors([busy])
+
+      view = open(conn, "/next/objects/c")
+      assert has_element?(view, "section", "cannot be read yet")
+      assert has_element?(view, ".does", "Busy")
+      refute has_element?(view, ".slot")
+      assert has_element?(open(conn, "/next/objects/c/value"), "p", "c is busy")
+      assert asked.() == 0
+
+      Stub.put_actors([row])
+      send(view.pid, :next_actors)
+      assert has_element?(view, ".slot", "3")
+
+      # Busy again: what it held stays, and says that it is from before.
+      Stub.put_actors([busy])
+      before = asked.()
+      send(view.pid, :next_object)
+      assert has_element?(view, ".slot", "3")
+      assert has_element?(view, "p", "This is what it held before")
+      assert asked.() == before
+    end
+
+    test "a busy actor inside another one is not asked either", %{conn: conn} do
+      {outer, outer_row} = actor("Bank")
+      {inner, inner_row} = actor("Counter", 2)
+      busy = Map.merge(inner_row, %{queue_depth: 0, doing: "timer:sleep/1"})
+      Stub.put_bindings([{"b", outer}])
+      Stub.seed_inspect_value("Bank", %{"worker" => inner})
+      Stub.seed_inspect_value("Counter", %{"value" => 3})
+      asked = fn -> Enum.count(Stub.calls(), &(&1 == {:inspect, inner})) end
+      Stub.put_actors([outer_row, busy])
+
+      view = open(conn, "/next/objects/b/worker")
+      assert has_element?(view, "section", "cannot be read yet")
+      assert has_element?(view, ".does", "Busy")
+      assert has_element?(open(conn, "/next/objects/b/worker/value"), "p", "worker is busy")
+      assert asked.() == 0
+
+      Stub.put_actors([outer_row, inner_row])
+      send(view.pid, :next_actors)
+      assert has_element?(view, ".slot", "3")
+
+      Stub.put_actors([outer_row, busy])
+      before = asked.()
+      send(view.pid, :next_object)
+      assert has_element?(view, "p", "It is busy. This is what it held before.")
+      assert asked.() == before
+
+      # Now the outer one is: the page names it, and does not call this one busy.
+      Stub.put_actors([
+        Map.merge(outer_row, %{queue_depth: 0, doing: "timer:sleep/1"}),
+        inner_row
+      ])
+
+      send(view.pid, :next_actors)
+      assert has_element?(view, "p", "b is busy. This is what worker held before.")
+      assert has_element?(view, ".does", "Idle")
+    end
+
+    test "what the actors do is not read on another page", %{conn: conn} do
+      view = open(conn, "/next")
+      before = Enum.count(Stub.calls(), &(&1 == :actors))
+      send(view.pid, :next_actors)
+      render(view)
+      assert Enum.count(Stub.calls(), &(&1 == :actors)) == before
+    end
+
+    test "the messages an object understands are written into its box", %{conn: conn} do
+      {term, row} = actor("Counter")
+      Stub.put_bindings([{"c", term}])
+      Stub.put_actors([row])
+      view = open(conn, "/next/objects/c")
+
+      assert view |> element(".messages .sel", "withValue:") |> render() =~
+               ~s(&quot;detail&quot;:{&quot;at&quot;:11,&quot;text&quot;:&quot;withValue: &quot;})
+
+      assert view |> element(".messages .sel", "increment") |> render() =~
+               ~s(&quot;text&quot;:&quot;increment&quot;)
+    end
+
+    test "a new value can take the name of the object it came from", %{conn: conn} do
+      Stub.put_bindings([{"n", 5}])
+      Stub.put_eval_results(%{"n + 1" => {:ok, 6, "", []}, "n printString" => {:ok, "5", "", []}})
+      view = open(conn, "/next/objects/n")
+
+      send_message = fn message ->
+        view |> form("#send-form", message: message) |> render_submit()
+        render_async(view)
+      end
+
+      send_message.("printString")
+      refute has_element?(view, "#new-value")
+
+      send_message.("+ 1")
+      assert has_element?(view, "#new-value", "is as it was")
+      view |> element("#new-value button", "Keep as n") |> render_click()
+      # The answer itself: the message is not sent again.
+      assert {:name_term, "n", 6} in Stub.calls()
+      assert Enum.count(Stub.calls(), &(&1 == {:eval, "n + 1"})) == 1
+      refute has_element?(view, "#new-value")
+      assert has_element?(view, ".printed", "6")
+    end
+
+    test "an answer is not kept over what the name means since", %{conn: conn} do
+      Stub.put_bindings([{"n", 5}])
+      Stub.put_eval_results(%{"n + 1" => {:ok, 6, "", []}})
+      view = open(conn, "/next/objects/n")
+      view |> form("#send-form", message: "+ 1") |> render_submit()
+      render_async(view)
+      assert has_element?(view, "#new-value")
+
+      Stub.put_bindings([{"n", 50}])
+      send(view.pid, :next_object)
+      refute has_element?(view, "#new-value")
+      render_click(view, "keep_answer")
+      refute Enum.any?(Stub.calls(), &match?({:name_term, _, _}, &1))
+    end
+
+    test "a result that has a name leads to its page", %{conn: conn} do
+      Stub.put_bindings([{"n", 5}])
+      view = open(conn, "/next")
+      run_code(view, "n := 5\nn\nn + 1\ntrue")
+      assert has_element?(view, ~s|.entry:nth-child(1) .value a[href="/next/objects/n"]|)
+      assert has_element?(view, ~s|.entry:nth-child(2) .value a[href="/next/objects/n"]|)
+      refute has_element?(view, ".entry:nth-child(3) .value a")
+      refute has_element?(view, ".entry:nth-child(4) .value a")
+
+      # Statements that ran as one: the value is the last one's.
+      assert Work.object(1.5, "n := 1.5") == "/next/objects/n"
+      assert Work.object(2, "n := 1. m := 2") == nil
     end
 
     test "what is run is listed with its value, or the error", %{conn: conn} do

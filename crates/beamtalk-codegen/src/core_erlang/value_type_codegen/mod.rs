@@ -23,6 +23,7 @@ use std::fmt::Write as FmtWrite;
 
 use super::module_shell::core_module;
 use super::spec_codegen;
+use super::superclass_module::SuperclassModule;
 use super::threaded_ir::{ThreadedStmt, ValueRef, VersionPrefix};
 use super::util::ClassIdentity;
 use super::value_accessors::{
@@ -436,12 +437,11 @@ impl CoreErlangGenerator {
         }
 
         // Register value type class with the class system for dynamic dispatch
-        // Value types never need supervisionSpec synthesis (they are not actors).
-        docs.push(self.generate_register_class(module, false));
+        docs.push(self.generate_register_class(module));
         docs.push(Document::Str("\n"));
 
         // Generate __beamtalk_meta/0 for zero-process reflection
-        docs.push(self.generate_meta_function(module, false));
+        docs.push(self.generate_meta_function(module));
 
         let (name, body) = (self.module_name.clone(), Document::Vec(docs));
         Ok(core_module(name, exports, attributes, body))
@@ -602,12 +602,12 @@ impl CoreErlangGenerator {
     /// The module of the parent whose `new/0` supplies `class`'s inherited
     /// fields: `Some` for a Value class whose superclass is not `Value` itself.
     /// Object subclasses don't chain.
-    fn value_parent_module(&self, class: &ClassDefinition) -> Option<String> {
+    fn value_parent_module(&self, class: &ClassDefinition) -> Option<SuperclassModule> {
         let superclass = class.superclass_name();
         if class.class_kind != ClassKind::Value || superclass == "Value" {
             return None;
         }
-        self.superclass_module_name(superclass)
+        self.superclass_module(class)
     }
 
     /// Every field of `class_name`, inherited ones included, as far as this
@@ -667,7 +667,7 @@ impl CoreErlangGenerator {
             ];
             return Ok(docvec![
                 "'new'/0 = fun () ->\n    ",
-                form::let_header(leaf::var("ParentState"), form::call(super_mod, "new", [])),
+                form::let_header(leaf::var("ParentState"), super_mod.new_call()),
                 "\n    ",
                 self.checked_value_new_body(class, body),
                 "\n\n",
@@ -1078,7 +1078,9 @@ impl CoreErlangGenerator {
     /// first queries the registry under the *referenced* package's `PackageId` —
     /// closing the divergence where a qualified reference to a class in a
     /// package subdirectory used to disagree with the same class's unqualified
-    /// resolution (ADR 0119 Context item 5). On a registry miss, falls back to
+    /// resolution (ADR 0119 Context item 5). The index of a build files the
+    /// classes of a dependency under the unit's own package, so an entry there
+    /// counts when its module is one of the named package. On a registry miss, falls back to
     /// `resolve_qualified_module_name`'s deterministic `bt@{package}@{snake_case}`
     /// composition — `resolve_qualified_module_name` itself is unchanged; its
     /// `None`-arm contract is deliberate and tested (ADR 0119 Decision).
@@ -1093,8 +1095,21 @@ impl CoreErlangGenerator {
         match package {
             Some(pkg) => {
                 let target = beamtalk_core::semantic_analysis::PackageId::Package(pkg.to_string());
-                self.class_module_registry()
+                let registry = self.class_module_registry();
+                let in_package = |module: &&beamtalk_core::semantic_analysis::ModuleName| {
+                    module
+                        .as_str()
+                        .strip_prefix("bt@")
+                        .and_then(|rest| rest.split_once('@'))
+                        .is_some_and(|(package, _)| package == pkg)
+                };
+                registry
                     .module_for_class(&target, class_name)
+                    .or_else(|| {
+                        registry
+                            .module_for_class(&self.own_package_id(), class_name)
+                            .filter(in_package)
+                    })
                     .map_or_else(
                         || beamtalk_core::ast::resolve_qualified_module_name(class_name, Some(pkg)),
                         |module| module.as_str().to_string(),

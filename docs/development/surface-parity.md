@@ -140,6 +140,7 @@ entry is permanent and names the operation layer or the subscription facade.
 | `beamtalk_repl_ops:start_session` | operation layer | Start a workspace-supervised REPL session for a LiveView mount; the WebSocket handler calls the same function at auth and also registers the id for `resume`, which LiveView sessions deliberately do not (BT-5202). | itself: the shared session API | permanent |
 | `beamtalk_repl_ops:attach_session` | operation layer | Make the LiveView pid the session's owner; the WebSocket handler calls it at create and resume (BT-5202). | itself: the shared session API | permanent |
 | `beamtalk_repl_ops:session_bindings` | operation layer | Read the session's live bindings as terms for the Inspector; a term-only API, not a wire op (BT-2369 removed `bindings`, so other surfaces use `eval`) (BT-5202). | itself: the shared session API | permanent |
+| `beamtalk_repl_ops:session_bind` | operation layer | Give a live term a name in the session (Inspector: keep an answer, name a running actor); a term-only API, not a wire op, since other surfaces assign with `eval` (BT-7090). | itself: the shared session API | permanent |
 | `beamtalk_repl_ops:session_alive` | operation layer | Probe whether a session pid is alive before a reconnecting tab re-binds to it: one supervisor-children check, independent of other sessions (BT-5202). | itself: the shared session API | permanent |
 | `beamtalk_repl_subscriptions:subscribe` | subscription | Subscribe the LiveView pid to the `transcript`, `bindings`, `actors`, `classes` or `reload_check` push stream. | the facade (not an op) | permanent |
 | `beamtalk_repl_subscriptions:unsubscribe` | subscription | Unsubscribe the LiveView pid from one of those streams. | the facade (not an op) | permanent |
@@ -403,7 +404,7 @@ The git ops are **`surface-specific` to the LiveView cockpit** — the human-fac
 | `export-traces` | -- | `surface-specific: agent-only workflow (BT-1606)` | `export_traces` | -- | Export traces to JSON file |
 | `pid-stats` | -- | `surface-specific: LiveView IDE Inspector` | *(via LiveView IDE)* | -- | Live process metrics (queue depth, memory, reductions, status, current function) for one actor pid — the read companion to the live-Inspector per-object change stream (ADR 0095 §5, BT-2489). Read-only `process_info` reflection (the `:observer`/LiveDashboard primitive set), guarded so a dead pid degrades to `status: dead`. The Cockpit Inspector pane re-issues it on each `{object_changed, …}` push (or a refresh timer). |
 | `children` | -- | `surface-specific: LiveView IDE Inspector` | *(via LiveView IDE)* | -- | List one supervisor's direct children as drillable rows (`label`, `className`, `kind`, `pid`, `registeredName`, `childCount`, `isSupervisor`, `handle`), at most 500, with `truncated: true` when it cuts; the Inspector then shows "Showing the first N children; the list is cut." with N counted from the rows (BT-5293) (BT-5205, over `beamtalk_process_navigation:child_handles/1`). Param `supervisor`: the node-local pid text, or the live pid from a client attached over Erlang distribution. Over distribution each `handle` is the live `{beamtalk_supervisor \| beamtalk_object, Class, Module, Pid}` the Inspector follows (`null` for a foreign or restarting child); on the WebSocket it is the stable id `{kind, class, pid}`. A dead supervisor is a `stale_handle` error. `always` capability; `:read` in the Facade is the Inspector's supervisor view (`supervisor_children/1`). |
-| `process-info` | -- | `surface-specific: LiveView IDE Inspector` | *(via LiveView IDE)* | -- | Status, message-queue length, memory and reductions of any local pid (a future or a bare pid, which `pid-stats` refuses because it is not an actor) (BT-5205, `erlang:process_info/2`). Param `pid`, as for `children`. A dead pid is `alive: false`, never an error. `supervision: true` adds the registered name, the supervisor and whether it starts the process again, which `/next` says before it stops an object. `always` capability. |
+| `process-info` | -- | `surface-specific: LiveView IDE Inspector` | *(via LiveView IDE)* | -- | Status, message-queue length, memory and reductions of any local pid (a bare pid, which `pid-stats` refuses because it is not an actor) (BT-5205, `erlang:process_info/2`). Param `pid`, as for `children`. A dead pid is `alive: false`, never an error. `supervision: true` adds the registered name, the supervisor and whether it starts the process again, which `/next` says before it stops an object. `always` capability. |
 
 ## Server Operations
 
@@ -953,6 +954,15 @@ A `pkg@Class` qualifier must name a package in the known set
 `beamtalk_core::semantic_analysis::known_qualifier_packages`: the manifest's
 `[dependencies]`, the package itself and `stdlib`. An unknown one is the
 error "Unknown package 'pkg' in qualified reference …".
+
+A class that is known to be another package's is the error "Class 'pkg@Class'
+not found" (`Qualifiers::class_name_error`, BT-7121). When the compiler does not
+know the class's package, the compiled code checks it before the send or
+reference (`beamtalk_class_dispatch:require_class_of_package/3`), on every
+surface that runs code. All surfaces below report both errors, except that the
+LSP reports a class of another package only when it is the stdlib's or in the
+same file: the project index does not record the package of any other class, the
+project's own or a dependency's (known gap).
 
 | Surface | Wired | How |
 |---|---|---|

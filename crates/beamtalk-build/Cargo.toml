@@ -24,5 +24,9 @@ path = "src/lib.rs"
 # the build-script compile graph (architecture-principles.md §6).
 beamtalk-cerl-doc.workspace = true
 
+[dev-dependencies]
+# why: a directory for the stand-in `git` of the version test.
+tempfile.workspace = true
+
 [lints]
 workspace = true
