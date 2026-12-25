@@ -146,9 +146,11 @@ impl PendingDeclarationExpect {
             // The declaration has its own, below the `@expect`: the block above
             // it documents nothing, and stays as a comment (BT-7123).
             (false, Some(orphan)) => {
-                pending_comments
-                    .leading
-                    .extend(orphan.lines().map(|line| Comment::doc(line, expect_span)));
+                pending_comments.leading.extend(
+                    orphan
+                        .split('\n')
+                        .map(|line| Comment::doc(line, expect_span)),
+                );
             }
             (false, None) => {}
         }
@@ -774,6 +776,7 @@ impl Parser {
             offset += 1;
         }
         self.peek_at(offset).is_some_and(is_uses_keyword)
+            && !self.is_method_header_at(offset, MethodHeaderMode::Definition)
     }
 
     /// Parses the body of a class (`uses:` lines, state declarations, and

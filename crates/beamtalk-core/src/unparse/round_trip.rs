@@ -311,8 +311,7 @@ pub(crate) fn comment_multiset_by_word(source: &str) -> Vec<String> {
 /// together in one trivia list with no blank line between them, as its words (`///word`) in order with one
 /// `///` entry per blank doc line, the blocks sorted. A reflow keeps every
 /// block's word sequence exactly; the printer may legitimately move a whole
-/// block (a top-level statement is printed after the classes), so the blocks
-/// are compared as a set.
+/// block, so the blocks are compared as a set.
 pub(crate) fn doc_word_blocks(source: &str) -> Vec<Vec<String>> {
     let mut blocks: Vec<Vec<String>> = Vec::new();
     for comments in comments_by_token(&lex_with_eof(source))

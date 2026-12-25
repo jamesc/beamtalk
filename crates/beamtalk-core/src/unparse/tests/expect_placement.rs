@@ -67,3 +67,20 @@ fn doc_block_above_an_expect_is_kept_beside_the_declarations_own() {
     }
     formatted("/// a\n@expect type\n/// b\nFoo >> c => 2\n");
 }
+
+#[test]
+fn a_method_named_uses_under_an_expect_keeps_its_doc_comment() {
+    let source = "Object subclass: A\n  /// d\n  @expect type\n  uses: x => 1\n";
+    let out = formatted(source);
+    let (module, _) = parse(lex_with_eof(&out));
+    assert_eq!(
+        module.classes[0].methods[0].doc_comment.as_deref(),
+        Some("d")
+    );
+}
+
+#[test]
+fn a_blank_last_line_of_a_doc_block_above_an_expect_is_kept() {
+    let out = formatted("Object subclass: A\n  /// a\n  ///\n  @expect type\n  /// b\n  b => 2\n");
+    assert!(out.contains("/// a\n  ///\n"), "{out}");
+}
