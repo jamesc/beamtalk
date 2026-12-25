@@ -742,26 +742,18 @@ impl CoreErlangGenerator {
         // Important: capture BEFORE updating the mapping,
         // so that any uses of the variable in the RHS see the previous binding.
         //
-        // A class method threads nothing (ADR 0130 §3): `value` is compiled as
-        // an ordinary expression and bound, with no prelude of its own,
-        // unless it is a producer (below).
-        // (A cell-mode actor method body, ADR 0156 Phase 1, is not a closure: its
-        // root sites sequence their producers ahead, like an actor method's.)
-        // BT-5980: a producer right-hand side (`s := xs inject: 0 into: [...]`
-        // whose fold block writes a local this closure binds) packs the locals
-        // it threads into its carrier, so it lowers through `threaded_expression`
-        // below, which unpacks them, in a cell closure as in any other frame.
-        // So does one that assigns a local in value position (`b := a := n`,
-        // `b := (a := n) + 1`): the later statements read that local.
-        if self.threads_no_actor_state()
+        if fault!(KeptBlockAssignedValueClosed)
+            && self.threads_no_actor_state()
             && !self.in_method_cell_mode()
             && self.local_producer_locals(value).is_none()
-            && self.contained_local_assignment_targets(value).is_empty()
         {
             let val_doc = self.operand_doc(value)?;
             self.bind_var(var_name, &core_var);
-            return Ok(docvec!["let ", leaf::var(core_var), " = ", val_doc, " in ",]);
+            return Ok(docvec!["let ", leaf::var(core_var), " = ", val_doc, " in "]);
         }
+        // Every kind of method lowers `value` through `threaded_expression`: a
+        // write inside it (BT-7135: `m := n := 5`) or a producer (BT-5980) is a
+        // prelude of this statement, in scope for the ones after it.
         let frame = self.current_frame();
         let tv = self.threaded_expression(value, frame)?;
         let prelude_doc = self.closure_prelude_doc(&tv.prelude, expr.span());

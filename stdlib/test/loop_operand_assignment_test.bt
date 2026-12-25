@@ -50,6 +50,16 @@ TestCase subclass: LoopOperandAssignmentTest
     #(c, d) := (x := #(x, 7))
     #[a, b, c, d, x]
 
+  // `n` kept its old value in a class method and in an actor's method.
+  class chainedInAKeptBlock =>
+    b := [
+      n := 0
+      m := n := 5
+      s := "a{(n := n + 1)}"
+      #[n, m, s]
+    ]
+    b value
+
   testClassMethod =>
     self assert: LoopOperandAssignmentTest answers equals: #[3, 9, 11, 14, 17, 23, 26, 39, #(1, 2)]
 
@@ -92,6 +102,18 @@ TestCase subclass: LoopOperandAssignmentTest
       {_, _} := {n, (n := 2)}
     ]
     self assert: last value equals: {0, 2}
+
+  testChainedAssignmentInAKeptBlock =>
+    expected := #[6, 5, "a6"]
+    self assert: LoopOperandAssignmentTest chainedInAKeptBlock equals: expected
+    self assert: LoopOperandAssignmentActor spawn chainedInAKeptBlock equals: expected
+    b := [
+      n := 0
+      m := n := 5
+      s := "a{(n := n + 1)}"
+      #[n, m, s]
+    ]
+    self assert: b value equals: expected
 
   testFieldAndLocalWrittenInTheLoop =>
     t := 0

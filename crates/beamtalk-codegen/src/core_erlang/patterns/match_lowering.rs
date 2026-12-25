@@ -1198,7 +1198,8 @@ impl CoreErlangGenerator {
     }
 
     /// BT-7135: the `let`s that read, ahead of a `match:`'s arms, each session
-    /// variable the arms' guards and binary segment sizes name, and the Core variable each is held in.
+    /// variable the arms' guards and binary segment sizes name, and the Core
+    /// variable each is held in.
     ///
     /// At the prompt a session variable has no Core variable: it is read from
     /// the bindings map by a call, which a guard does not allow. The reads are

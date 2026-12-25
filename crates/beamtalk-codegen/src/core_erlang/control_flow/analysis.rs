@@ -1056,7 +1056,7 @@ impl CoreErlangGenerator {
         body.body
             .iter()
             .flat_map(|stmt| {
-                beamtalk_core::semantic_analysis::block_facts::locals_bound_outside_blocks(
+                beamtalk_core::semantic_analysis::block_facts::names_assigned_outside_nested_blocks(
                     &stmt.expression,
                 )
             })

@@ -218,6 +218,10 @@ mod registry {
         /// BT-7135: the constructs of a block kept at the prompt are not producer
         /// sites, so they drop their writes to the block's locals.
         ReplClosureSitesNotRegistered,
+        /// The value of an assignment that is a statement of a stored block, in
+        /// a class method or an actor's method, as it was before BT-7135:
+        /// compiled closed, so `m := n := 5` drops the write to `n`.
+        KeptBlockAssignedValueClosed,
         /// BT-4089: a tuple-acc fold's post-fold repack seeds from the
         /// ambient actor `State`, as before BT-4089, whatever the scope
         /// (`ActorStateInClassMethod` in a scope whose frame has none).
