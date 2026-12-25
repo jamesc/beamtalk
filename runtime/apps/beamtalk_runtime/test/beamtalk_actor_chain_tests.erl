@@ -85,6 +85,21 @@ moved_class_after_a_restart(Old, Current) ->
         lists:foreach(fun beamtalk_test_module:unload/1, [Old, Current])
     end.
 
+%% A class that was removed stays removed, although its module is still loaded.
+removed_class_stays_removed_after_a_restart_test() ->
+    {ok, _} = beamtalk_test_boot:start_app(beamtalk_runtime),
+    Module = beamtalk_test_module:load(moved_class_source('bt@moved_a')),
+    try
+        ok = Module:register_class(),
+        ok = beamtalk_test_class:stop('MovedClass'),
+        ok = application:stop(beamtalk_runtime),
+        {ok, _} = beamtalk_test_boot:start_app(beamtalk_runtime),
+        ?assertEqual(not_found, beamtalk_class_metadata:lookup_module('MovedClass'))
+    after
+        ok = beamtalk_test_class:stop('MovedClass'),
+        ok = beamtalk_test_module:unload(Module)
+    end.
+
 moved_class_source(Module) ->
     io_lib:format(
         "-module('~ts').\n"
