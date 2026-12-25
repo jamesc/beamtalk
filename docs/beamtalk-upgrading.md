@@ -248,6 +248,10 @@ Sent to a subclass of `Subprocess` that has its own `native:` backing, `open:arg
 
 If the process that sent `spawn` or `spawnWith:` ends, a `native:` actor it started now lives on. In 0.9.0 it ended too when the class was named in the send. Put both under a supervisor, or send `close` when you are done. A `Subprocess` started with `open:…` still ends when its opener crashes.
 
+### An actor needs a running runtime
+
+This is only about Erlang or Elixir code that starts a compiled actor itself. If the `beamtalk_runtime` application is not running, the start now fails, with `class_not_found` as the cause in the error; in 0.9.0 the actor ran. Start the runtime first, for example with `application:ensure_all_started(beamtalk_stdlib)`.
+
 ### An actor inherits its `supervisionPolicy`
 
 A supervised actor whose superclass declares `class supervisionPolicy => #permanent` or `#transient` is now restarted as that says. In 0.9.0 such an actor stayed down after a crash, because only a policy in the class itself counted. To keep that, declare it in the subclass:
