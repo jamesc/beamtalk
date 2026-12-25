@@ -28,3 +28,9 @@ Against the 0.9.0 release, `run.py --no-prompt --seed 0 --count 600` finds both 
 
 * BT-7052: `--optimize` answers differently from the default build.
 * BT-7062: a conditional loses the write of its literal arm when the other arm is a block variable (program 558).
+
+## A nightly run (proposal, not set up)
+
+400 programs, prompt included, take about a minute with `--jobs 3` on a 4-core container, on top of `just build`. 5,000 programs with a new seed each night would take about a quarter of an hour, plus the build. Use the date as the seed, so that a run can be repeated.
+
+A difference needs a person to reduce it and to say whether it is a bug, so the run should report and never block a merge. It would also need a list of known loud errors (BT-7155), or it reports those every night.
