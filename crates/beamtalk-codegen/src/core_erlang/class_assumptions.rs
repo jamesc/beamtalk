@@ -33,6 +33,8 @@ pub(in crate::core_erlang) enum ClassAssumption {
         module: String,
         function: String,
     },
+    /// `selector` sent to an instance of `class` answers the field of that name, and does nothing else.
+    Getter { class: String, selector: String },
 }
 
 impl ClassAssumption {
@@ -54,6 +56,9 @@ impl ClassAssumption {
                 atom(module),
                 atom(function),
             ]),
+            Self::Getter { class, selector } => {
+                form::tuple([leaf::atom("getter"), atom(class), atom(selector)])
+            }
         }
     }
 }

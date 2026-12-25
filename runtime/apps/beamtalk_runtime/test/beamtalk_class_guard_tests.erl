@@ -17,7 +17,7 @@
 
 %% A node of its own state: another test may have moved a class before.
 guard_test_() ->
-    {foreach, fun put_first_version_back/0,
+    {foreach, fun beamtalk_test_class_guard:put_first_version_back/0,
         fun(_) ->
             persistent_term:erase(beamtalk_superclass_module:key(?CLASS)),
             %% Any other class that moved in this node still needs the second version.
@@ -51,13 +51,6 @@ starting_the_standard_library_changes_nothing_test_() ->
                 ?_assertNot(peer:call(Peer, beamtalk_class_guard, changed, []))
             ]
         end}.
-
-put_first_version_back() ->
-    _ = persistent_term:erase(beamtalk_class_guard_swap),
-    true = code:soft_purge(beamtalk_class_guard),
-    {module, _} = code:load_file(beamtalk_class_guard),
-    true = code:soft_purge(beamtalk_class_guard),
-    false = beamtalk_class_guard:changed().
 
 stays() ->
     ok = beamtalk_superclass_module:note_publish(?CLASS, undefined, ?MOD),

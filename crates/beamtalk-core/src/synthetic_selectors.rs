@@ -24,6 +24,9 @@
 use crate::ast::{ClassDefinition, StateDeclaration};
 use crate::semantic_analysis::class_hierarchy::{DeclaredType, format_default_value};
 
+/// How the doc of a generated method ends.
+pub const GENERATED_DOC_MARK: &str = "*(compiler-generated)*";
+
 /// Computes the `with*:` copy-setter selector name for a slot field.
 ///
 /// Capitalises the first letter of the field name and prepends `"with"`:
@@ -225,7 +228,7 @@ pub fn synthesized_value_methods(
                 return_type: synthesized_getter_return_type(slot),
                 param_types: vec![],
                 doc: format!(
-                    "Returns the `{slot_name}` field value. Default: `{default_str}`.\n\n*(compiler-generated)*"
+                    "Returns the `{slot_name}` field value. Default: `{default_str}`.\n\n{GENERATED_DOC_MARK}"
                 ),
             });
         }
@@ -238,7 +241,7 @@ pub fn synthesized_value_methods(
                 return_type: Some(synthesized_copy_return_type()),
                 param_types: vec![synthesized_copy_param_type(slot)],
                 doc: format!(
-                    "Returns a new `{class_name}` with `{slot_name}` set to the given value.\n\n*(compiler-generated)*"
+                    "Returns a new `{class_name}` with `{slot_name}` set to the given value.\n\n{GENERATED_DOC_MARK}"
                 ),
             });
         }
@@ -271,7 +274,7 @@ pub fn synthesized_value_methods(
                 .map(synthesized_constructor_param_type)
                 .collect(),
             doc: format!(
-                "Creates a new `{class_name}`. Args: {args_desc}.\n\n*(compiler-generated)*"
+                "Creates a new `{class_name}`. Args: {args_desc}.\n\n{GENERATED_DOC_MARK}"
             ),
         }
     });

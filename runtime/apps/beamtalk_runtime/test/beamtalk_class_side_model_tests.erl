@@ -79,6 +79,22 @@ after. It does not find an installer that skips its second check under the class
 ]).
 %% For `beamtalk_class_side_parallel_model_tests`
 -export([setup/0, teardown/1]).
+%% For `beamtalk_class_guard_model_tests`, which runs these commands too
+-export([
+    ancestors/1,
+    any_selector/0,
+    chain/2,
+    change/2,
+    dynamic/2,
+    ending/2,
+    function/1,
+    known/1,
+    loading/1,
+    module_of/1,
+    ordinary/2,
+    outcome/1,
+    run/3
+]).
 %% Called by the modules of the pool
 -export([registers/1]).
 
@@ -179,6 +195,8 @@ compile_variant(Name, Module, Methods) ->
         method_info => #{},
         class_method_info => maps:map(fun(_, _) -> #{arity => 0} end, Methods#{viaSelf => self}),
         constant_class_methods => Literals,
+        %% For `beamtalk_class_guard_model_tests`: some variants have a generated getter.
+        slot_getters => [value || #{alpha := {method, _}} <- [Methods]],
         process_bound_class_selectors => [new, spawn]
     },
     ViaSelf =

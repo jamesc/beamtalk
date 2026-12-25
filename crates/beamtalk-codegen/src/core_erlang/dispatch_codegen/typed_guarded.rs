@@ -12,6 +12,7 @@
 //! **DDD Context:** Compilation — Code Generation
 
 use crate::core_erlang::carrier::Lowered;
+use crate::core_erlang::class_assumptions::ClassAssumption;
 use crate::core_erlang::expr_shape::is_character_typed_receiver;
 use crate::core_erlang::routing;
 use crate::core_erlang::sentinel_tags;
@@ -1041,8 +1042,11 @@ impl CoreErlangGenerator {
     /// this unit's, that is guarded by the note that the runtime keeps for a
     /// class that left its module (BT-7099): its old module would still answer,
     /// with the old code.
+    ///
+    /// A generated getter of another class is read from the instance while no class has changed
+    /// ([`Self::slot_read_doc`]).
     fn tagged_direct_call(
-        &self,
+        &mut self,
         tagged: &TypedTaggedTarget,
         selector_atom: &str,
         receiver_var: &str,
@@ -1062,7 +1066,7 @@ impl CoreErlangGenerator {
         if !self.is_guarded_class_module(&tagged.class_name, &tagged.module_name) {
             return direct;
         }
-        unless_class_moved(
+        let call = unless_class_moved(
             &tagged.class_name,
             &tagged.module_name,
             direct,
@@ -1072,6 +1076,23 @@ impl CoreErlangGenerator {
                 docvec!["[", args_list_doc.clone(), "]"],
                 None,
             ),
+        );
+        let is_getter = arg_vars.is_empty()
+            && self
+                .class_hierarchy
+                .as_ref()
+                .is_some_and(|h| h.is_generated_getter(&tagged.class_name, selector_atom));
+        if !is_getter {
+            return call;
+        }
+        let read = self.slot_read_doc(selector_atom, receiver_var);
+        self.assume(
+            ClassAssumption::Getter {
+                class: tagged.class_name.clone(),
+                selector: selector_atom.to_string(),
+            },
+            read,
+            call,
         )
     }
 

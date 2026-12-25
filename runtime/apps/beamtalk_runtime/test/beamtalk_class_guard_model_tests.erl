@@ -1,0 +1,267 @@
+%% Copyright 2026 James Casey
+%% SPDX-License-Identifier: Apache-2.0
+
+-module(beamtalk_class_guard_model_tests).
+
+%%% **DDD Context:** Runtime Context
+
+-moduledoc """
+Model of compiled code that relies on recorded facts while no class has changed (BT-7120, ADR 0162).
+
+The classes, their changes, the sends and the ordinary look-up are those of
+`beamtalk_class_side_model_tests`; each of its commands runs here inside `step/2`. On top of them,
+`caller/2` loads a module that was compiled when a class had some method or some superclasses, now or
+in an earlier state: it records what it relies on (`beamtalk_class_assumptions`) and stays loaded.
+
+After every command each caller runs. While `beamtalk_class_guard:changed/0` answers `false`, its fact
+must be what the class rows say (`broken_facts/0`), and what the call answers must be what the
+ordinary look-up answers. Every case starts with the first version of the guard and without facts.
+
+In a parallel case the callers race with the changes. They are judged at the end of the case, when
+nothing runs.
+""".
+
+-include_lib("eunit/include/eunit.hrl").
+
+-define(MODEL, beamtalk_class_side_model_tests).
+-define(FACTS, beamtalk_class_assumptions).
+-define(POOL, ['BT6614SideR' | ?COMPILED]).
+-define(COMPILED, ['BT6614SideA', 'BT6614SideB', 'BT6614SideC']).
+-define(CHAINS, [['Object', 'ProtoObject'], ['BT6614SideA', 'Object', 'ProtoObject']]).
+
+%% PropEr callbacks
+-export([initial_state/0, command/1, precondition/2, next_state/3, postcondition/3]).
+-export([reset/0, around_case/1, real_time_order/0, pull_request_enabled/0]).
+%% Commands
+-export([step/2, caller/2]).
+%% For `beamtalk_class_assumptions_tests`
+-export([teardown/1]).
+
+sequential_test_() ->
+    {setup, fun ?MODEL:setup/0, fun teardown/1, fun() ->
+        beamtalk_test_model:check(sequential, ?MODULE, #{cases => 65})
+    end}.
+
+%% Only when BT_MODEL_CASES is set (the nightly run and `just test-models-soak`).
+soak_test_() ->
+    beamtalk_test_model:soak(?MODULE, fun ?MODEL:setup/0, fun teardown/1).
+
+teardown(Setup) ->
+    ok = forget_facts(),
+    %% Any class that moved in this node still needs the second version.
+    ok = beamtalk_class_guard_swap:note_change(test),
+    ?MODEL:teardown(Setup).
+
+pull_request_enabled() -> true.
+
+real_time_order() -> true.
+
+%%% ===========================================================================
+%%% Cases
+%%% ===========================================================================
+
+reset() ->
+    ok = ?MODEL:reset(),
+    ok = forget_facts(),
+    %% A class that comes back after it was removed has moved.
+    _ = [persistent_term:erase(beamtalk_superclass_module:key(Class)) || Class <- ?POOL],
+    beamtalk_test_class_guard:put_first_version_back().
+
+forget_facts() ->
+    %% White-box: a case must not see the facts of the one before, and nothing removes a fact.
+    _ = [ets:delete_all_objects(?FACTS) || ets:whereis(?FACTS) =/= undefined],
+    ok.
+
+around_case(Fun) ->
+    ?MODEL:around_case(fun() ->
+        Result = Fun(),
+        case {Result, broken_facts()} of
+            {_, []} -> Result;
+            {{History, State, ok}, Found} -> {History, State, {broken, Found}};
+            {{ok, History}, Found} -> {{broken, Found}, History};
+            _ -> Result
+        end
+    end).
+
+%%% ===========================================================================
+%%% Commands
+%%% ===========================================================================
+
+%% A command of the class-side model, and the callers after it.
+step(Command, Args) ->
+    {apply(?MODEL, Command, Args), after_command()}.
+
+%% A module is loaded that relies on `Fact`.
+caller(Kind, Args) ->
+    ok = beamtalk_class_assumptions:record([fact(Kind, Args)]),
+    after_command().
+
+after_command() ->
+    case beamtalk_test_model:concurrent() of
+        true ->
+            _ = [run_caller(Fact) || Fact <- facts()],
+            [];
+        false ->
+            broken_facts()
+    end.
+
+fact(class_side, [Class, Selector, Owner]) ->
+    {class_side, Class, Selector, ?MODEL:module_of(Owner), ?MODEL:function(Selector)};
+fact(getter, [Class]) ->
+    {getter, Class, value};
+%% The superclasses that the class has now.
+fact(chain, [Class, now]) ->
+    {chain, Class, chain_of(Class)};
+fact(chain, [Class, Supers]) ->
+    {chain, Class, beamtalk_superclass_chain:encode(Supers)}.
+
+%% What the rows say, without the key that `beamtalk_superclass_chain` keeps.
+chain_of(Class) ->
+    case ?MODEL:ancestors(Class) of
+        {Above, object} ->
+            Names = lists:reverse(Above) ++ ['Object', 'ProtoObject'],
+            beamtalk_superclass_chain:encode(tl(Names));
+        {Above, outside} ->
+            beamtalk_superclass_chain:encode(tl(lists:reverse(Above)) ++ ['ProtoObject']);
+        {_, missing} ->
+            missing;
+        {_, gone} ->
+            gone
+    end.
+
+%% White-box: the facts are what the callers of a case are.
+facts() ->
+    case ets:whereis(?FACTS) of
+        undefined -> [];
+        _ -> ets:tab2list(?FACTS)
+    end.
+
+%% The callers that rely on something that isn't so, or whose call goes wrong.
+broken_facts() ->
+    [
+        {Fact, Now}
+     || Fact <- facts(),
+        not beamtalk_class_guard:changed(),
+        {false, Now} <- [holds(Fact)]
+    ].
+
+holds({{chain, Class}, Chain}) ->
+    case chain_of(Class) of
+        Chain -> true;
+        %% There is no value of the class.
+        gone -> true;
+        Other -> {false, Other}
+    end;
+%% From the module that is loaded, not from the row.
+holds({{getter, Class}, Selector}) ->
+    case beamtalk_class_metadata:lookup_module(Class) of
+        not_found ->
+            true;
+        {ok, Class} ->
+            {false, no_module};
+        {ok, Module} ->
+            #{slot_getters := Getters} = Module:'__beamtalk_meta'(),
+            lists:member(Selector, Getters) orelse {false, Getters}
+    end;
+holds({{class_side, Class}, {Selector, _, _}} = Fact) ->
+    Expected = ?MODEL:run(?MODEL:ordinary(Class, Selector), Class, Selector),
+    case run_caller(Fact) of
+        Expected -> true;
+        Other -> {false, {Other, Expected}}
+    end.
+
+%% The compiled send: a direct call while no class has changed.
+run_caller({{class_side, Class}, {Selector, Module, Function}}) ->
+    case beamtalk_class_guard:changed() of
+        false -> ?MODEL:outcome(fun() -> Module:Function(beamtalk_class_object:new(Class)) end);
+        true -> ?MODEL:dynamic(Class, Selector)
+    end;
+run_caller(_ReadsNoCode) ->
+    beamtalk_class_guard:changed().
+
+%%% ===========================================================================
+%%% Model
+%%% ===========================================================================
+
+%% The state is that of the class-side model: a caller changes no class.
+initial_state() -> ?MODEL:initial_state().
+
+%% Few callers rely on something that isn't so, and few commands are changes that always swap the
+%% guard (a class that moves or goes): after either, a case tests nothing more.
+command(State) ->
+    beamtalk_test_model:frequency([
+        {10, steps(?MODEL:loading(State))},
+        {2, steps(?MODEL:change(install_fun, [?MODEL:known(State), ?MODEL:any_selector(), 1]))},
+        {2, steps(?MODEL:command(State))},
+        {9, holding_caller(State)},
+        {1, any_caller(State)}
+    ]).
+
+steps(Command) ->
+    beamtalk_test_model:bind(Command, fun({call, ?MODEL, Name, Args}) ->
+        {call, ?MODULE, step, [Name, Args]}
+    end).
+
+%% A caller that relies on what is so in this state, if there is such a fact.
+holding_caller(State) ->
+    Known = [
+        Class
+     || Class <- lists:sort(maps:keys(State)), ?MODEL:ending(Class, State) =/= missing
+    ],
+    Sends = [
+        [class_side, [Class, Selector, Definer]]
+     || Class <- Known,
+        Selector <- [alpha, beta],
+        {Definer, compiled} <- [definer(?MODEL:chain(Class, State), Selector, State)]
+    ],
+    Chains = [[chain, [Class, now]] || Class <- Known],
+    Getters = [
+        [getter, [Class]]
+     || Class := #{built := false, methods := #{alpha := {method, _}}} <- State
+    ],
+    case Sends ++ Sends ++ Chains ++ Getters of
+        [] -> any_caller(State);
+        Facts -> caller_of(beamtalk_test_model:elements(Facts))
+    end.
+
+definer([], _Selector, _State) ->
+    none;
+definer([Class | Above], Selector, State) ->
+    case State of
+        #{Class := #{funs := #{Selector := _}}} -> {Class, 'fun'};
+        #{Class := #{built := false, methods := #{Selector := _}}} -> {Class, compiled};
+        #{Class := #{methods := #{Selector := _}}} -> {Class, 'fun'};
+        #{} -> definer(Above, Selector, State)
+    end.
+
+any_caller(State) ->
+    Class = ?MODEL:known(State),
+    Owner = beamtalk_test_model:elements(?COMPILED),
+    beamtalk_test_model:bind(
+        beamtalk_test_model:oneof([
+            {class_side, [Class, ?MODEL:any_selector(), Owner]},
+            {chain, [Class, beamtalk_test_model:elements(?CHAINS)]},
+            {getter, [Class]}
+        ]),
+        fun({Kind, Args}) -> {call, ?MODULE, caller, [Kind, Args]} end
+    ).
+
+caller_of(Fact) ->
+    beamtalk_test_model:bind(Fact, fun(Args) -> {call, ?MODULE, caller, Args} end).
+
+precondition(State, {call, ?MODULE, step, [Command, Args]}) ->
+    ?MODEL:precondition(State, {call, ?MODEL, Command, Args});
+precondition(State, {call, ?MODULE, caller, [chain, [Class, now]]}) ->
+    is_map_key(Class, State) andalso ?MODEL:ending(Class, State) =/= missing;
+precondition(_State, _Caller) ->
+    true.
+
+next_state(State, Result, {call, ?MODULE, step, [Command, Args]}) ->
+    ?MODEL:next_state(State, Result, {call, ?MODEL, Command, Args});
+next_state(State, _Result, _Caller) ->
+    State.
+
+postcondition(State, {call, ?MODULE, step, [Command, Args]}, {Answer, Broken}) ->
+    Broken =:= [] andalso ?MODEL:postcondition(State, {call, ?MODEL, Command, Args}, Answer);
+postcondition(_State, _Caller, Broken) ->
+    Broken =:= [].

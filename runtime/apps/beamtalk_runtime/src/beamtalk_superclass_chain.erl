@@ -90,7 +90,9 @@ note_publish(Name, Superclass) ->
 set(Name) ->
     case of_class(Name) =:= undefined andalso superclasses_of(Name) of
         {ok, Names} -> set_below(Name, Names);
-        _ -> ok
+        %% A class without one of its superclasses is not what anybody was compiled against.
+        unknown -> beamtalk_class_assumptions:chain_changes(Name, undefined);
+        false -> ok
     end.
 
 -spec set_below(atom(), [atom()]) -> ok.

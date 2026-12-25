@@ -96,6 +96,7 @@ insert(Name, Module, Selectors, Superclass, IsAbstract) ->
         process_bound_selectors => undefined,
         constant_class_methods => #{},
         caller_safe_primitives => #{},
+        slot_getters => [],
         doc => undefined,
         field_defaults => #{},
         is_constructible => undefined,
@@ -160,6 +161,7 @@ put_facts(Name, Changes) ->
                     process_bound_selectors,
                     constant_class_methods,
                     caller_safe_primitives,
+                    slot_getters,
                     doc,
                     field_defaults,
                     is_constructible

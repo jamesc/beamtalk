@@ -1018,6 +1018,21 @@ impl ClassHierarchy {
         })
     }
 
+    /// Whether `selector` is a getter that the compiler generated for a slot of `class` itself, as far
+    /// as is known here. A class that was read from a loaded module says less than its source does.
+    #[must_use]
+    pub fn is_generated_getter(&self, class: &str, selector: &str) -> bool {
+        self.get_class(class).is_some_and(|info| {
+            info.state.iter().any(|slot| slot == selector)
+                && info.methods.iter().any(|m| {
+                    m.selector == selector
+                        && m.doc.as_deref().is_some_and(|doc| {
+                            doc.ends_with(crate::synthetic_selectors::GENERATED_DOC_MARK)
+                        })
+                })
+        })
+    }
+
     /// Synthesize auto-generated slot methods from `ClassInfo` state fields.
     ///
     /// This is the `ClassInfo`-only equivalent of `add_value_auto_methods` which
@@ -1044,7 +1059,7 @@ impl ClassHierarchy {
                     class_name.clone(),
                     slot_type.clone(),
                     vec![],
-                    Some(EcoString::from("*(compiler-generated)*")),
+                    Some(crate::synthetic_selectors::GENERATED_DOC_MARK.into()),
                 ));
             }
 
@@ -1057,7 +1072,7 @@ impl ClassHierarchy {
                     class_name.clone(),
                     Some(crate::synthetic_selectors::synthesized_copy_return_type()),
                     vec![slot_type.clone()],
-                    Some(EcoString::from("*(compiler-generated)*")),
+                    Some(crate::synthetic_selectors::GENERATED_DOC_MARK.into()),
                 ));
             }
         }
@@ -1080,7 +1095,7 @@ impl ClassHierarchy {
             class_name.clone(),
             Some(crate::synthetic_selectors::synthesized_constructor_return_type()),
             slots.iter().map(|(_, ty)| ty.clone()).collect(),
-            Some(EcoString::from("*(compiler-generated)*")),
+            Some(crate::synthetic_selectors::GENERATED_DOC_MARK.into()),
         ));
         KeywordDecision::Known(Some(kw_sel))
     }
