@@ -84,6 +84,17 @@ Conduit's 132 class modules, recompiled from their `.core` files, 9 alternating 
 | No `on_load`, one load per module, then register each class | 225 / 321 ms | 137 / 197 ms | 363 / 584 ms |
 | No `on_load`, one `code:atomic_load/1`, then register each class | 97 / 116 ms | 124 / 187 ms | 244 / 329 ms |
 
+## After removing the class processes
+
+The gate of ADR 0167's stage 2: `ad7388a88`, where each class had a process, against main at `cbd8cdcc1`. The two builds in turn, 30 fresh nodes each, 4-vCPU cloud container, OTP 28, best / median. Both activate Conduit and its five dependencies (132 class modules):
+
+| Measure | `ad7388a88` | `cbd8cdcc1` |
+|---|--:|--:|
+| `start_ms` | 452 / 507 ms | 309 / 353 ms |
+| `load_ms`, Conduit | 1,144 / 1,317 ms | 395 / 457 ms |
+
+The limit was 10% slower; both are faster (-30% and -65%). Part of this is BT-6701's two fixes and BT-6922, described above. `start_ms` ends before the packages load, so it is the bare start too: three earlier runs of 9 without `BOOT_BENCH_LOAD` gave medians of 360, 379 and 386 ms. A started node has 72 processes, against 217.
+
 ## Baseline before the fixes
 
 Main at `ad7388a88`, `dist/` build, OTP 28, Apple Silicon, 5 runs each:

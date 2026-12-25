@@ -1,7 +1,7 @@
 # ADR 0167: Remove the Per-Class Process
 
 ## Status
-Accepted (2026-12-21)
+Implemented (2026-12-25), stages 1 and 2 — Epic BT-6705. Accepted 2026-12-21. Stage 3 is a separate decision (BT-6716). See [Implementation Tracking](#implementation-tracking).
 
 > **To be amended by [ADR 0170](0170-constructors-by-ordinary-look-up.md) (Accepted 2026-12-24, not built yet), §4.** The special case for `new` / `new:` (the `instantiate` kind) goes: they will need the owner by the same rule as `startLink`, when the constructor found is not proven safe. The owner, the proof and stage 3 are unchanged.
 
@@ -303,7 +303,7 @@ Epic to be planned with `/plan-adr`; BT-5940 (parked "Remove the per-class proce
 ## Implementation Tracking
 
 **Epic:** BT-6705
-**Status:** Planned (2026-12-21)
+**Status:** Implemented (2026-12-25), stages 1 and 2. Stage 3 (BT-6716) is open: the owner decides it with the data of the owners' counters.
 
 | Issue | Stage | What | Blocked by |
 |---|---|---|---|
@@ -321,6 +321,23 @@ Epic to be planned with `/plan-adr`; BT-5940 (parked "Remove the per-class proce
 | BT-6716 | 3 | Decision on dropping owners (needs-spec) | BT-6709, BT-6710 |
 
 Related outside the epic: BT-6690 (row 3e cache bug), BT-6701 (boot profile, before BT-5940).
+
+**The stage 2 gate (BT-6715, measured 2026-12-25).** Main at `cbd8cdcc1` against `ad7388a88`, in turn on one machine; every row is in [`bench-main-cbd8cdcc1.md`](../../benchmarks/vs-elixir/results/bench-main-cbd8cdcc1.md), the start in [`benchmarks/boot/README.md`](../../benchmarks/boot/README.md). Medians:
+
+| | Before | After |
+|---|--:|--:|
+| 14b class reference | 21 ns, 1 reduction | 0.1 ns, 0 reductions |
+| 3e inherited class method | 362 ns, 25.1 reductions | 21.5 ns, 3 reductions |
+| 12b `isKindOf:` | 202 ns, 14.1 reductions | 56 ns, 9 reductions |
+| 3d class in a variable | 255 ns, 27 reductions | 229 ns, 20.1 reductions |
+| `bench-dispatch` c5 | 27.0 reductions | 20.1 reductions |
+| 16c actor `spawn` and `stop` | 7.6 µs | 7.5 µs |
+| Runtime start | 507 ms | 353 ms |
+| Conduit and its dependencies | 1,317 ms | 457 ms |
+
+Rows c5 and 3e are below the first figures of §2 (27.1 and 25 reductions), and the start is inside its limit of 10%. These are differences between two states of main, so they include other work of those days; 3e owes most of its gain to BT-6690.
+
+**One cost was accepted: the class check on typed sends.** A typed send to a class outside the standard library reads one `persistent_term` to see that the class is still in the module it was compiled against (BT-7099, [ADR 0166](0166-type-guided-guarded-sends.md)). It costs about 3 to 5 ns per check: a getter (row 1a) takes 12.6 ns at best, before 9.6. A method inherited from a superclass is checked twice (row 5a: 20.0 ns at best, before 10.5). Without the check, a class that had moved to another module was answered by its old code. This is not a regression to remove.
 
 ## Migration Path
 
