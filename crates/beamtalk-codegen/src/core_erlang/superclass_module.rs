@@ -13,7 +13,8 @@
 //! redefined with `ClassBuilder` or loaded into another module leaves its old
 //! code behind. So each such call is guarded by the note that the runtime keeps
 //! for a class that moved (`beamtalk_superclass_module`), and asks the runtime
-//! instead when the note names another module.
+//! instead when the note names another module. Until a first class moves there is
+//! no note to read, which `beamtalk_class_guard` answers (BT-7120).
 
 use beamtalk_core::ast::ClassDefinition;
 
@@ -46,11 +47,7 @@ pub(in crate::core_erlang) fn unless_class_moved(
         return moved;
     }
     form::case_of(
-        form::call(
-            "persistent_term",
-            "get",
-            [leaf::atom(key), leaf::atom(module.to_string())],
-        ),
+        current_module_doc(key, module),
         [
             form::clause(
                 [leaf::atom(module.to_string())],
@@ -61,6 +58,33 @@ pub(in crate::core_erlang) fn unless_class_moved(
             form::clause([leaf::var("_")], None, moved, form::Layout::Flat),
         ],
         form::Layout::Flat,
+    )
+}
+
+/// The module that the class of `key` is in, for code compiled while it was in `module`.
+///
+/// No class has a key until one leaves its module, and `beamtalk_class_guard:changed/0` answers
+/// `false` until then. That call costs less than half of the read (BT-7120), so it comes first.
+/// The answer is `module` itself on that path, so `erlc` goes from it straight to the direct call.
+fn current_module_doc(key: String, module: &str) -> Document<'static> {
+    let layout = form::Layout::Flat;
+    let read = form::call(
+        "persistent_term",
+        "get",
+        [leaf::atom(key), leaf::atom(module.to_string())],
+    );
+    form::case_of(
+        form::call("beamtalk_class_guard", "changed", []),
+        [
+            form::clause(
+                [leaf::atom("false")],
+                None,
+                leaf::atom(module.to_string()),
+                layout,
+            ),
+            form::clause([leaf::var("_")], None, read, layout),
+        ],
+        layout,
     )
 }
 
@@ -78,7 +102,11 @@ impl SuperclassModule {
     /// `direct` while the superclass is in `module`, else `moved`.
     ///
     /// ```erlang
-    /// case call 'persistent_term':'get'('$bt_superclass_module:Counter', 'bt@app@counter') of
+    /// case case call 'beamtalk_class_guard':'changed'() of
+    ///        <'false'> when 'true' -> 'bt@app@counter'
+    ///        <_> when 'true' ->
+    ///          call 'persistent_term':'get'('$bt_superclass_module:Counter', 'bt@app@counter')
+    ///      end of
     ///   <'bt@app@counter'> when 'true' -> Direct
     ///   <_> when 'true' -> Moved
     /// end

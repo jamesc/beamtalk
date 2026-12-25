@@ -87,6 +87,17 @@ p3 untyped receiver getter: o x                      x1 class-side self-send: se
 
 In s1 to s3 the check is in the typed send that calls the method; the `self` sends in it have none. A layout in which the key shares its hash bucket with others costs more: up to 20 ns more in the worst of the 20.
 
+### With one function for all classes (BT-7120)
+
+`beamtalk_class_guard:changed/0` is asked first, and the key is read only on a node on which a class has moved. Same programs and machine as "Reads in place" below, which is what "Before" already has; medians of 13 code layouts, ns per Lox call.
+
+| Program | Before | After |
+|---|--:|--:|
+| Bytecode VM | 930 | 868 |
+| Tree-walker | 1445 | 1220 |
+
+The other programs of that section don't change beyond the noise. On a node on which a class has moved, the VM took 1004 and the tree-walker 1429, against 1012 and 1428 without both changes (2 layouts, an earlier build).
+
 ## Reads in place (BT-7120)
 
 `first`, `rest`, `isEmpty` and `size` of a `List`, `at:` and `size` of a `Tuple`, read in the caller behind the class test instead of through the class's `dispatch/3`. Whole builds of beamtalk-examples' programs against `main` at 4e0d8a0, on one 4-core cloud machine; medians of 2 to 13 code layouts (`scripts/perf/lox-breakdown/run.py`, all runs in its `results/g2.txt`). The machine was noisy, so a difference of 3 % or less is not one.

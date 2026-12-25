@@ -61,7 +61,10 @@ use beamtalk_core::semantic_analysis::class_hierarchy::{ClassInfo, DeclaredType}
 /// `7` is a class without a process (BT-6714). A module of ABI `6` asks
 /// `erlang:whereis/1` for one in its `on:do:` filters, `isKindOf:` tests and
 /// typed `class` sends, and would take every class for a missing one.
-pub(super) const MODULE_ABI: i64 = 7;
+///
+/// `8` asks `beamtalk_class_guard:changed/0` before it reads whether a class
+/// left its module (BT-7120). A runtime of ABI `7` has no such module.
+pub(super) const MODULE_ABI: i64 = 8;
 
 /// ADR 0098 Phase 3: producing-toolchain identity baked into a module's
 /// `__beamtalk_meta/0` map so a *loaded* module is self-describing — consumers
