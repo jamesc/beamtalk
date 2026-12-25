@@ -74,7 +74,7 @@ See also: beamtalk_actor for the runtime implementation
 
 spawn_zero_uses_default_state_test() ->
     %% spawn/0 passes empty map to init, which merges with defaults
-    Object = 'bt@counter':spawn(),
+    Object = (beamtalk_test_class:fixture('bt@counter')):spawn(),
     ?assertMatch({beamtalk_object, 'Counter', 'bt@counter', _Pid}, Object),
 
     %% Extract pid from #beamtalk_object{} record (element 4, 1-indexed)
@@ -87,7 +87,7 @@ spawn_zero_uses_default_state_test() ->
     gen_server:stop(Pid).
 
 spawn_zero_methods_work_test() ->
-    Object = 'bt@counter':spawn(),
+    Object = (beamtalk_test_class:fixture('bt@counter')):spawn(),
     Pid = element(4, Object),
 
     %% Increment several times
@@ -109,7 +109,7 @@ spawn_zero_methods_work_test() ->
 spawn_with_overrides_default_value_test() ->
     %% spawnWith: #{value => 42} passes InitArgs to init
     InitArgs = #{value => 42},
-    Object = 'bt@counter':spawn(InitArgs),
+    Object = (beamtalk_test_class:fixture('bt@counter')):spawn(InitArgs),
     Pid = element(4, Object),
 
     %% Verify initial value was overridden
@@ -121,7 +121,7 @@ spawn_with_overrides_default_value_test() ->
 spawn_with_methods_still_work_test() ->
     %% spawnWith: #{value => 100}
     InitArgs = #{value => 100},
-    Object = 'bt@counter':spawn(InitArgs),
+    Object = (beamtalk_test_class:fixture('bt@counter')):spawn(InitArgs),
     Pid = element(4, Object),
 
     %% Increment from 100
@@ -133,7 +133,7 @@ spawn_with_methods_still_work_test() ->
 spawn_with_preserves_unspecified_defaults_test() ->
     %% spawnWith: #{} - should preserve value default
     InitArgs = #{},
-    Object = 'bt@counter':spawn(InitArgs),
+    Object = (beamtalk_test_class:fixture('bt@counter')):spawn(InitArgs),
     Pid = element(4, Object),
 
     %% Value should still be default (0)
@@ -147,7 +147,7 @@ spawn_with_preserves_unspecified_defaults_test() ->
 spawn_with_multiple_overrides_test() ->
     %% spawnWith: #{value => 10, extra => bar}
     InitArgs = #{value => 10, extra => bar},
-    ?assertBtError(unknown_field, 'bt@counter':spawn(InitArgs)).
+    ?assertBtError(unknown_field, (beamtalk_test_class:fixture('bt@counter')):spawn(InitArgs)).
 
 %%% ===========================================================================
 %%% A failed `initialize` is told to the starter before it is logged: logging can
@@ -197,7 +197,7 @@ late_slot_spawns_without_uninitialized_state_error_test() ->
     %% A `late` slot opts out of the post-initialize definite-assignment
     %% check (ADR 0124 A1/B2), so this must not raise UninitializedStateError
     %% the way an eager typed-no-default field left unset would.
-    Object = 'bt@late_slot_actor':spawn(),
+    Object = (beamtalk_test_class:fixture('bt@late_slot_actor')):spawn(),
     ?assertMatch({beamtalk_object, 'LateSlotActor', 'bt@late_slot_actor', _Pid}, Object),
     Pid = element(4, Object),
 
@@ -210,7 +210,7 @@ late_slot_absent_from_state_when_unassigned_test() ->
     ok = beamtalk_test_class:ensure_fixture_loaded('LateSlotActor', 'bt@late_slot_actor'),
     %% The unassigned `late` slot's key is entirely absent from state — not
     %% present as `proc => nil` — so a plain `spawn` never puts it there.
-    Object = 'bt@late_slot_actor':spawn(),
+    Object = (beamtalk_test_class:fixture('bt@late_slot_actor')):spawn(),
     Pid = element(4, Object),
 
     ActorState = sys:get_state(Pid),
@@ -227,7 +227,7 @@ late_slot_spawn_with_supplies_the_slot_test() ->
     %% for a `late` slot — so it shows up in state afterward even though
     %% DefaultState itself never carried the key.
     InitArgs = #{proc => a_fake_subprocess},
-    Object = 'bt@late_slot_actor':spawn(InitArgs),
+    Object = (beamtalk_test_class:fixture('bt@late_slot_actor')):spawn(InitArgs),
     Pid = element(4, Object),
 
     ActorState = sys:get_state(Pid),
@@ -242,7 +242,7 @@ late_slot_spawn_with_supplies_the_slot_test() ->
 
 spawn_with_nil_values_override_test() ->
     %% spawnWith: #{value => nil} should set value to nil
-    Object = 'bt@counter':spawn(#{value => nil}),
+    Object = (beamtalk_test_class:fixture('bt@counter')):spawn(#{value => nil}),
     Pid = element(4, Object),
 
     Result = gen_server:call(Pid, {getValue, []}),
@@ -634,7 +634,7 @@ chained_block_evaluation_test() ->
 %% Test: Cascade - multiple messages to same actor
 %% Simulates: counter increment; increment; getValue
 cascade_multiple_messages_test() ->
-    Object = 'bt@counter':spawn(),
+    Object = (beamtalk_test_class:fixture('bt@counter')):spawn(),
     Pid = element(4, Object),
 
     %% Send cascade of messages to same actor
@@ -648,7 +648,7 @@ cascade_multiple_messages_test() ->
 %% Test: Cascade with mixed message types
 %% Simulates: counter increment; getValue; increment
 cascade_mixed_operations_test() ->
-    Object = 'bt@counter':spawn(),
+    Object = (beamtalk_test_class:fixture('bt@counter')):spawn(),
     Pid = element(4, Object),
 
     gen_server:call(Pid, {increment, []}),
@@ -663,7 +663,7 @@ cascade_mixed_operations_test() ->
 %% Test: Cascade returns last message result
 %% Simulates: counter increment; increment; increment
 cascade_returns_last_result_test() ->
-    Object = 'bt@counter':spawn(),
+    Object = (beamtalk_test_class:fixture('bt@counter')):spawn(),
     Pid = element(4, Object),
 
     gen_server:call(Pid, {increment, []}),
@@ -685,7 +685,7 @@ cascade_returns_last_result_test() ->
 %% Test: Multi-keyword message with two arguments
 %% Simulates: rect width: 5 height: 3
 multi_keyword_two_args_test() ->
-    Object = 'bt@rectangle_actor':spawn(),
+    Object = (beamtalk_test_class:fixture('bt@rectangle_actor')):spawn(),
     Pid = element(4, Object),
 
     gen_server:call(Pid, {'width:height:', [5, 3]}),
@@ -697,7 +697,7 @@ multi_keyword_two_args_test() ->
 %% Test: Multi-keyword message with three arguments
 %% Simulates: box width: 2 height: 3 depth: 4
 multi_keyword_three_args_test() ->
-    Object = 'bt@box_actor':spawn(),
+    Object = (beamtalk_test_class:fixture('bt@box_actor')):spawn(),
     Pid = element(4, Object),
 
     gen_server:call(Pid, {'width:height:depth:', [2, 3, 4]}),
@@ -717,7 +717,9 @@ multi_keyword_three_args_test() ->
 
 %% Test: Actor A spawns Actor B
 actor_spawns_another_actor_test() ->
-    Object = 'bt@spawner_actor':spawn(),
+    %% The class `spawnChild` starts an actor of.
+    _ = beamtalk_test_class:fixture('bt@arithmetic_actor'),
+    Object = (beamtalk_test_class:fixture('bt@spawner_actor')):spawn(),
     Spawner = element(4, Object),
 
     try
@@ -741,8 +743,8 @@ actor_spawns_another_actor_test() ->
 %% Test: Actors communicating via messages
 actors_communicate_test() ->
     %% Create two actors
-    Object1 = 'bt@arithmetic_actor':spawn(),
-    Object2 = 'bt@arithmetic_actor':spawn(),
+    Object1 = (beamtalk_test_class:fixture('bt@arithmetic_actor')):spawn(),
+    Object2 = (beamtalk_test_class:fixture('bt@arithmetic_actor')):spawn(),
     Actor1 = element(4, Object1),
     Actor2 = element(4, Object2),
 
@@ -766,11 +768,13 @@ actors_communicate_test() ->
 
 %% Test: Actor chain - A spawns B, B spawns C
 actor_spawn_chain_test() ->
-    Object1 = 'bt@spawner_actor':spawn(),
+    %% The class `spawnChild` starts an actor of.
+    _ = beamtalk_test_class:fixture('bt@arithmetic_actor'),
+    Object1 = (beamtalk_test_class:fixture('bt@spawner_actor')):spawn(),
     Spawner1 = element(4, Object1),
 
     %% Spawner1's sibling Spawner2 creates the child actor
-    Object2 = 'bt@spawner_actor':spawn(),
+    Object2 = (beamtalk_test_class:fixture('bt@spawner_actor')):spawn(),
     Spawner2 = element(4, Object2),
 
     try
@@ -823,7 +827,7 @@ method_not_found_error() ->
     %% The error names the `Counter` class, so it must be registered; an earlier
     %% suite may have removed it (BT-4934).
     ok = beamtalk_test_class:ensure_counter_loaded(),
-    Object = 'bt@counter':spawn(),
+    Object = (beamtalk_test_class:fixture('bt@counter')):spawn(),
     Pid = element(4, Object),
 
     %% Try to call non-existent method
@@ -848,7 +852,7 @@ method_not_found_error() ->
 %% generate_safe_dispatch: `catch <Type, Error, Stacktrace> -> {'error',
 %% {Type, Error, Stacktrace}, State}`).
 division_by_zero_error_test() ->
-    Object = 'bt@arithmetic_actor':spawn(),
+    Object = (beamtalk_test_class:fixture('bt@arithmetic_actor')):spawn(),
     Pid = element(4, Object),
 
     %% Try to divide by zero
@@ -864,7 +868,7 @@ division_by_zero_error_test() ->
 %% mismatch — it's a normal (successful) call reply carrying an error value,
 %% not a raised #beamtalk_error{} exception.
 wrong_arg_count_error_test() ->
-    Object = 'bt@arithmetic_actor':spawn(),
+    Object = (beamtalk_test_class:fixture('bt@arithmetic_actor')):spawn(),
     Pid = element(4, Object),
 
     %% divide: expects 1 arg, give it 2
@@ -877,7 +881,7 @@ wrong_arg_count_error_test() ->
 %% Test: Actor crash and recovery simulation
 actor_crash_simulation_test() ->
     %% Create an actor
-    Object = 'bt@arithmetic_actor':spawn(),
+    Object = (beamtalk_test_class:fixture('bt@arithmetic_actor')):spawn(),
     Pid = element(4, Object),
 
     %% Use it normally
@@ -889,7 +893,7 @@ actor_crash_simulation_test() ->
     gen_server:stop(Pid),
 
     %% Create a new one (simulates restart) with fresh default state
-    NewObject = 'bt@arithmetic_actor':spawn(),
+    NewObject = (beamtalk_test_class:fixture('bt@arithmetic_actor')):spawn(),
     NewPid = element(4, NewObject),
     Value2 = gen_server:call(NewPid, {getValue, []}),
 
@@ -910,7 +914,7 @@ actor_crash_simulation_test() ->
 %% Test: Instance variable shadowing
 %% When a method param has same name as instance var, param takes precedence
 instance_var_shadowing_test() ->
-    Object = 'bt@shadow_actor':spawn(),
+    Object = (beamtalk_test_class:fixture('bt@shadow_actor')):spawn(),
     Pid = element(4, Object),
 
     %% Instance var value is 42
@@ -929,7 +933,7 @@ instance_var_shadowing_test() ->
 
 %% Test: Multiple instance variables
 multiple_instance_vars_test() ->
-    Object = 'bt@coordinate_actor':spawn(),
+    Object = (beamtalk_test_class:fixture('bt@coordinate_actor')):spawn(),
     Pid = element(4, Object),
 
     gen_server:call(Pid, {'setX:y:', [10, 20]}),
@@ -941,7 +945,7 @@ multiple_instance_vars_test() ->
 
 %% Test: Instance variable persistence across method calls
 instance_var_persistence_test() ->
-    Object = 'bt@arithmetic_actor':spawn(),
+    Object = (beamtalk_test_class:fixture('bt@arithmetic_actor')):spawn(),
     Pid = element(4, Object),
 
     %% Increment modifies instance var
@@ -970,7 +974,7 @@ instance_var_persistence_test() ->
 %% Exercises the real compiled 'bt@counter' module.
 nested_message_sends_simulation_test() ->
     %% This simulates the pattern, not actual nesting since getValue returns int
-    Object = 'bt@counter':spawn(),
+    Object = (beamtalk_test_class:fixture('bt@counter')):spawn(),
     Pid = element(4, Object),
 
     gen_server:call(Pid, {increment, []}),
@@ -1064,7 +1068,7 @@ super_calls_parent_method_test() ->
     setup_super_test_classes(),
 
     %% Create logging counter with initial state
-    Object = 'bt@logging_counter':spawn(),
+    Object = (beamtalk_test_class:fixture('bt@logging_counter')):spawn(),
     ?assertMatch({beamtalk_object, 'LoggingCounter', 'bt@logging_counter', _Pid}, Object),
 
     Pid = element(4, Object),
@@ -1086,7 +1090,7 @@ super_calls_parent_method_test() ->
 super_multiple_calls_test() ->
     setup_super_test_classes(),
 
-    Object = 'bt@logging_counter':spawn(),
+    Object = (beamtalk_test_class:fixture('bt@logging_counter')):spawn(),
     Pid = element(4, Object),
 
     %% Call increment 3 times
@@ -1108,7 +1112,7 @@ super_with_different_method_test() ->
     setup_super_test_classes(),
 
     InitArgs = #{value => 42},
-    Object = 'bt@logging_counter':spawn(InitArgs),
+    Object = (beamtalk_test_class:fixture('bt@logging_counter')):spawn(InitArgs),
     Pid = element(4, Object),
 
     %% getValue calls super getValue (Counter's version)
@@ -1121,7 +1125,7 @@ super_with_different_method_test() ->
 super_with_new_methods_test() ->
     setup_super_test_classes(),
 
-    Object = 'bt@logging_counter':spawn(),
+    Object = (beamtalk_test_class:fixture('bt@logging_counter')):spawn(),
     Pid = element(4, Object),
 
     %% getLogCount is new to LoggingCounter
@@ -1143,7 +1147,7 @@ super_with_new_methods_test() ->
 super_maintains_state_test() ->
     setup_super_test_classes(),
 
-    Object = 'bt@logging_counter':spawn(),
+    Object = (beamtalk_test_class:fixture('bt@logging_counter')):spawn(),
     Pid = element(4, Object),
 
     %% Mix calls to overridden and non-overridden methods
@@ -1168,7 +1172,7 @@ super_with_init_args_test() ->
     setup_super_test_classes(),
 
     InitArgs = #{value => 100, logCount => 5},
-    Object = 'bt@logging_counter':spawn(InitArgs),
+    Object = (beamtalk_test_class:fixture('bt@logging_counter')):spawn(InitArgs),
     Pid = element(4, Object),
 
     %% Starting values should be overridden
@@ -1200,7 +1204,7 @@ unknown_selector_gives_dnu_test_() ->
 unknown_selector_gives_dnu() ->
     {ok, _} = beamtalk_test_boot:start_app(beamtalk_runtime),
     beamtalk_test_wait:class('Actor', ?ACTOR_WAIT_MS),
-    Object = 'bt@counter':spawn(),
+    Object = (beamtalk_test_class:fixture('bt@counter')):spawn(),
     Pid = element(4, Object),
     try
         Result = gen_server:call(Pid, {nonExistentMethod, []}),

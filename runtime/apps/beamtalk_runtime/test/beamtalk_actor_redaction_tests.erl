@@ -259,7 +259,7 @@ compiled_secrets_metadata_test() ->
     ).
 
 compiled_actor_get_status_redacts_test() ->
-    {ok, _} = beamtalk_test_boot:start_app(beamtalk_runtime),
+    ok = start_runtime(),
     Pid = element(4, 'bt@secret_vault_actor':spawn()),
     try
         ok = sys:log(Pid, true),
@@ -281,7 +281,7 @@ compiled_actor_get_status_redacts_test() ->
     end.
 
 compiled_actor_crash_report_redacts_test() ->
-    {ok, _} = beamtalk_test_boot:start_app(beamtalk_runtime),
+    ok = start_runtime(),
     Capture = beamtalk_test_log:start_capture(error),
     Pid = element(4, 'bt@secret_vault_actor':spawn()),
     MRef = monitor(process, Pid),
@@ -355,7 +355,7 @@ crash_filter_fails_closed_test() ->
     end).
 
 compiled_actor_proc_lib_report_redacts_queued_send_test() ->
-    {ok, _} = beamtalk_test_boot:start_app(beamtalk_runtime),
+    ok = start_runtime(),
     Capture = beamtalk_test_log:start_capture(error),
     Pid = element(4, 'bt@secret_vault_actor':spawn()),
     MRef = monitor(process, Pid),
@@ -380,7 +380,7 @@ compiled_actor_proc_lib_report_redacts_queued_send_test() ->
 %% BT-4477: an actor started by `safe_spawn_monitored_async/2` (a `proc_lib`
 %% fun, not `gen_server:start*`) is redacted in the crash report like any other.
 async_spawned_actor_proc_lib_report_redacts_queued_send_test() ->
-    {ok, _} = beamtalk_test_boot:start_app(beamtalk_runtime),
+    ok = start_runtime(),
     Capture = beamtalk_test_log:start_capture(error),
     {ok, {Pid, MonRef}} =
         beamtalk_actor:safe_spawn_monitored_async('bt@secret_vault_actor', #{}),
@@ -529,17 +529,21 @@ assert_nothing_planted(Term) ->
     ],
     Text.
 
+%% The runtime with the classes of the actors that the tests start. An earlier suite may
+%% have started the runtime again, or loaded their modules before it: they have no row then.
+start_runtime() ->
+    lists:foreach(fun beamtalk_test_class:fixture/1, [
+        'bt@secret_vault_actor',
+        'bt@secret_inbox_server',
+        'bt@secret_worker',
+        'bt@secret_native_actor',
+        'bt@arithmetic_actor'
+    ]).
+
 %% A SecretInboxServer with `sys:log` on that holds a planted value in its
 %% secret slot, and logged one as a secret argument and in plain messages.
 start_planted_inbox() ->
-    {ok, _} = beamtalk_test_boot:start_app(beamtalk_runtime),
-    %% `inspect` is inherited, so it is resolved through the class. The module's
-    %% `on_load` registered it once; an earlier suite may have cleared it.
-    {module, _} = code:ensure_loaded('bt@secret_inbox_server'),
-    case beamtalk_class_registry:class_exists('SecretInboxServer') of
-        false -> ok = 'bt@secret_inbox_server':register_class();
-        true -> ok
-    end,
+    ok = start_runtime(),
     Pid = element(4, 'bt@secret_inbox_server':spawn()),
     ok = sys:log(Pid, true),
     {ok, ?UNLOCK_REPLY} = gen_server:call(Pid, {'unlock:', [?UNLOCK_ARG], #{}}),
@@ -636,7 +640,7 @@ only_the_answer_is_hidden_without_secrets_test() ->
 %% A compiled actor that declares nothing: the answer is in its log, and still in
 %% its mailbox when it crashes.
 pending_answer_hidden_in_a_compiled_actors_reports_test() ->
-    {ok, _} = beamtalk_test_boot:start_app(beamtalk_runtime),
+    ok = start_runtime(),
     Capture = beamtalk_test_log:start_capture(error),
     Pid = element(4, 'bt@arithmetic_actor':spawn()),
     MRef = monitor(process, Pid),
@@ -662,7 +666,7 @@ pending_answer_hidden_in_a_compiled_actors_reports_test() ->
 
 %% An actor that declares no secrets shows its log and its slots as they are.
 actor_without_secrets_shows_everything_test() ->
-    {ok, _} = beamtalk_test_boot:start_app(beamtalk_runtime),
+    ok = start_runtime(),
     Pid = element(4, 'bt@arithmetic_actor':spawn()),
     try
         ok = sys:log(Pid, true),
@@ -738,7 +742,7 @@ stop_reported_sup(Sup) ->
 %% In a process of its own: `Fun` traps exits, and EUnit runs later tests in
 %% the process that runs this one.
 logged(Fun) ->
-    {ok, _} = beamtalk_test_boot:start_app(beamtalk_runtime),
+    ok = start_runtime(),
     {Pid, MRef} = spawn_monitor(fun() ->
         Result =
             try
@@ -942,7 +946,7 @@ redact_supervisor_state_leaves_others_unchanged_test_() ->
 
 %% The reason a failed `native:` start answers its caller is printed too.
 native_start_failure_hides_start_args_test() ->
-    {ok, _} = beamtalk_test_boot:start_app(beamtalk_runtime),
+    ok = start_runtime(),
     Args = #{token => ?START_ARG, count => 1, mode => fail},
     {error, Reason} = beamtalk_test_log:quietly(fun() ->
         beamtalk_actor:safe_spawn('bt@secret_native_actor', Args)
@@ -1085,7 +1089,7 @@ native_actor_state_is_redacted_test() ->
 
 %% A backing module that does not mark its process gets the view of a foreign one.
 unmarked_native_actor_state_is_redacted_test() ->
-    {ok, _} = beamtalk_test_boot:start_app(beamtalk_runtime),
+    ok = start_runtime(),
     Args = #{token => ?START_ARG, count => 7},
     {ok, Pid} = beamtalk_actor:safe_spawn('bt@secret_native_actor', Args),
     try

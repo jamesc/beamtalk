@@ -22,6 +22,12 @@ a method or field, or get another superclass, while the classes below it stay as
 are. The answer is memoised in `beamtalk_class_derived_cache`, which every class write
 invalidates, so a start costs a few cached reads.
 
+An actor whose class, or a class above it, has no row does not start: nothing says
+which `initialize` it skips. The runtime registers what is loaded when it starts
+(`beamtalk_module_activation:activate_loaded/1`), so this is an actor started without a
+running runtime, or one whose class is being removed or cannot be loaded. An actor that
+already runs is not stopped for it.
+
 Called by generated code: `enter/1` begins the outermost `init/1` and `init_result/3`
 ends it, `run_initialize/2` is the `initialize` step of `handle_continue/2`, and a
 `Server`'s `handle_info/2` asks `linked_exit/3`.
@@ -40,6 +46,9 @@ ends it, `run_initialize/2` is the `initialize` step of `handle_continue/2`, and
 -type required_field() ::
     {beamtalk_object_class:class_name(), Field :: atom(), Type :: binary()}.
 -type facts() :: #{
+    %% The class of the chain that has no row, or `none`: the other facts then miss
+    %% what it and the classes above it decide.
+    unregistered := none | beamtalk_object_class:class_name(),
     initializers := [initializer()],
     required := [required_field()],
     traps_exit := boolean(),
@@ -59,11 +68,12 @@ facts(Class) ->
 
 -spec compute(beamtalk_object_class:class_name()) -> facts().
 compute(Class) ->
-    Chain = below_actor(Class),
+    {Chain, Unregistered} = below_actor(Class),
     ExitHook =
         lists:member('Server', Chain) andalso
             overrides(Class, 'onLinkedExit:reason:', 'Server'),
     #{
+        unregistered => Unregistered,
         initializers => [
             {Name, Module}
          || Name <- Chain,
@@ -75,21 +85,64 @@ compute(Class) ->
         exit_hook => ExitHook
     }.
 
-%% `Class` and the classes above it, up to but without `Actor`, topmost first.
--spec below_actor(beamtalk_object_class:class_name()) -> [beamtalk_object_class:class_name()].
+%% `Class` and the classes above it, up to but without `Actor`, topmost first, and the
+%% class without a row that the walk ended at, or `none`.
+-spec below_actor(beamtalk_object_class:class_name()) ->
+    {[beamtalk_object_class:class_name()], none | beamtalk_object_class:class_name()}.
 below_actor(Class) ->
     Step = fun
         ({'Actor', Below}, _Depth) ->
-            {found, Below};
+            {found, {Below, none}};
         ({Name, Below}, _Depth) ->
             case beamtalk_class_metadata:lookup_superclass(Name) of
-                {ok, Super} when Super =/= none -> {next, {Super, [Name | Below]}};
-                _ -> {found, [Name | Below]}
+                {ok, none} -> {found, {[Name | Below], none}};
+                {ok, Super} -> {next, {Super, [Name | Below]}};
+                not_found -> {found, {[Name | Below], Name}}
             end
     end,
     case beamtalk_hierarchy:walk_or_warn({Class, []}, Step, "beamtalk_actor_chain", #{}) of
-        {found, Names} -> Names;
-        {cycle, {_Name, Names}} -> Names
+        {found, Answer} -> Answer;
+        {cycle, {_Name, Names}} -> {Names, none}
+    end.
+
+%% The facts of a chain that is wholly registered, or a `class_not_found` that names the
+%% class that is not.
+-spec start_facts(beamtalk_object_class:class_name()) -> {ok, facts()} | {error, #beamtalk_error{}}.
+start_facts(Class) ->
+    start_facts(Class, false).
+
+-spec start_facts(beamtalk_object_class:class_name(), LoadedAbove :: boolean()) ->
+    {ok, facts()} | {error, #beamtalk_error{}}.
+start_facts(Class, LoadedAbove) ->
+    case facts(Class) of
+        #{unregistered := none} = Facts ->
+            {ok, Facts};
+        #{unregistered := Missing} when LoadedAbove ->
+            Hint =
+                <<"An actor needs its class: is the beamtalk_runtime application started, and the class's module on the code path?">>,
+            {error, beamtalk_error:with_hint(beamtalk_error:new(class_not_found, Missing), Hint)};
+        #{} ->
+            ok = load_above(Class),
+            start_facts(Class, true)
+    end.
+
+%% Load the modules of the classes above `Class`: loading a class does not load its
+%% superclass, and the start of an actor may be the first use of it. Each compiled actor
+%% names its superclass's module, and `'__beamtalk_secrets'/0` calls that up the chain.
+-spec load_above(beamtalk_object_class:class_name()) -> ok.
+load_above(Class) ->
+    case beamtalk_class_metadata:lookup_module(Class) of
+        {ok, Module} ->
+            try Module:'__beamtalk_secrets'() of
+                _ -> ok
+            catch
+                %% The module is not there, or the superclass was removed: the class
+                %% stays unregistered.
+                error:undef -> ok;
+                error:{secret_metadata_unavailable, _, _} -> ok
+            end;
+        not_found ->
+            ok
     end.
 
 %% Whether `Class` finds `Selector` below `Default`, the class with the method that does
@@ -115,11 +168,17 @@ own_required_fields(Class) ->
 -doc """
 The start of an actor's own `init/1` (never of one called as the helper of a
 subclass): mark the process as an actor of `Class`, and let it trap exits if its chain
-has something to run at an exit. The answer is for `init_result/3`.
+has something to run at an exit. The answer is for `init_result/3`. Raises
+`class_not_found` when a class of the chain is not registered.
 """.
 -spec enter(beamtalk_object_class:class_name()) -> facts().
 enter(Class) ->
-    #{traps_exit := TrapsExit} = Facts = facts(Class),
+    #{traps_exit := TrapsExit} =
+        Facts =
+        case start_facts(Class) of
+            {ok, Found} -> Found;
+            {error, Error} -> beamtalk_error:raise(Error)
+        end,
     _ = TrapsExit andalso process_flag(trap_exit, true),
     _ = put('$beamtalk_actor', Class),
     %% Its presence is what `beamtalk_actor_registry:resolve_global_conflict/3` checks;
@@ -152,11 +211,27 @@ is logged and stops the actor.
 -spec run_initialize(beamtalk_object_class:class_name(), map()) ->
     {ok, map()} | {stop, term(), map()}.
 run_initialize(Class, State) ->
-    #{initializers := Initializers, required := Required} = facts(Class),
-    case run_each(Initializers, beamtalk_actor:make_self(State), State) of
-        {ok, NewState} -> check_required(Required, Class, NewState);
-        Stop -> Stop
+    case start_facts(Class) of
+        {ok, #{initializers := Initializers, required := Required}} ->
+            case run_each(Initializers, beamtalk_actor:make_self(State), State) of
+                {ok, NewState} -> check_required(Required, Class, NewState);
+                Stop -> Stop
+            end;
+        {error, Error} ->
+            stop_failed(Error, Class, State)
     end.
+
+%% Stop an actor for `Error`. The exception object is the reason: Beamtalk code reads it in
+%% `onExit:` and `#DOWN`.
+-spec stop_failed(#beamtalk_error{}, beamtalk_object_class:class_name(), map()) ->
+    {stop, term(), map()}.
+stop_failed(Error, Class, State) ->
+    Reason = beamtalk_exception_handler:wrap(Error),
+    ok = beamtalk_actor:ack_init_failed(Reason),
+    ?LOG_ERROR(beamtalk_error:format_safe(Error), #{
+        class => Class, reason => Error, domain => [beamtalk, runtime]
+    }),
+    {stop, Reason, State}.
 
 -spec check_required([required_field()], beamtalk_object_class:class_name(), map()) ->
     {ok, map()} | {stop, term(), map()}.
@@ -171,14 +246,7 @@ check_required([{Owner, Field, Type} | Rest], Class, State) ->
             Error = beamtalk_error:with_hint(
                 beamtalk_error:new(uninitialized_state_error, Owner), Hint
             ),
-            %% The exception object: Beamtalk code reads this reason in `onExit:` and
-            %% `#DOWN`.
-            Reason = beamtalk_exception_handler:wrap(Error),
-            ok = beamtalk_actor:ack_init_failed(Reason),
-            ?LOG_ERROR(beamtalk_error:format_safe(Error), #{
-                class => Class, reason => Error, domain => [beamtalk, runtime]
-            }),
-            {stop, Reason, State};
+            stop_failed(Error, Class, State);
         _ ->
             check_required(Rest, Class, State)
     end.
