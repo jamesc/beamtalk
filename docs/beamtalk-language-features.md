@@ -6774,7 +6774,7 @@ before `Counter >> increment => ...`. To delete a doc comment, edit the file.
 
 `//` comments inside the method are saved with it: in its header, in its body and after
 its last statement. A `//` comment above the header is not part of the method. The save
-leaves it out and warns.
+leaves it out and warns, unless the comment already stands there in the file.
 
 #### Canonical patch → changes → flush round trip
 
