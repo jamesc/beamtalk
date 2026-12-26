@@ -195,17 +195,12 @@ impl Analyser {
                     return;
                 }
                 // Handle assignment target
-                let is_self_field_target = match target.as_ref() {
-                    FieldAccess { receiver, .. } => {
-                        // For field access, analyze the target (especially the receiver)
-                        self.analyse_expression(target, None);
-                        receiver.is_self()
-                    }
-                    _ => {
-                        self.analyse_expression(target, None);
-                        false
-                    }
-                };
+                // For field access, analyze the target (especially the receiver)
+                self.analyse_expression(target, None);
+                let is_self_field_target = matches!(
+                    target.as_ref(),
+                    FieldAccess { receiver, .. } if receiver.is_self()
+                );
                 // `self.field := [block]` gets a distinct context so a stored
                 // block's captured-mutation diagnostic can single it out (see
                 // block_analyzer.rs).
