@@ -18,21 +18,30 @@ macro_rules! fixture {
     ($file:literal) => {
         include_str!(concat!(
             env!("CARGO_MANIFEST_DIR"),
-            "/../../tests/parity/diagnostics/protocol_nonconformance/src/",
+            "/../../tests/parity/diagnostics/protocol_nonconformance/",
             $file
         ))
     };
 }
 
 const OTHER_FILES: [&str; 6] = [
-    fixture!("engine.bt"),
-    fixture!("good.bt"),
-    fixture!("bad.bt"),
-    fixture!("proxy.bt"),
-    fixture!("other.bt"),
-    fixture!("engine_holder.bt"),
+    fixture!("src/engine.bt"),
+    fixture!("src/good.bt"),
+    fixture!("src/bad.bt"),
+    fixture!("src/proxy.bt"),
+    fixture!("src/other.bt"),
+    fixture!("src/engine_holder.bt"),
 ];
-const ENGINE_USER: &str = fixture!("engine_user.bt");
+const ENGINE_USER: &str = fixture!("src/engine_user.bt");
+const ENGINE_STUB: &str = fixture!("stubs/parity_engine_ffi.bt");
+
+/// The types a `declare native:` `stub` gives Erlang functions.
+pub(super) fn natives(stub: &str) -> NativeTypeRegistry {
+    let mut natives = NativeTypeRegistry::new();
+    let skipped = load_native_declarations(&parse_ok(stub).native_declarations, &mut natives);
+    assert!(skipped.is_empty(), "{skipped:?}");
+    natives
+}
 
 /// The type diagnostics of `source` in a package that also holds `others`. As
 /// `beamtalk build` hands them in: classes and protocols apart; with
@@ -130,20 +139,20 @@ pub(super) fn assert_marked_lines_reported(source: &str, diags: &[Diagnostic]) {
 
 #[test]
 fn a_protocol_of_another_file_is_checked_in_every_position() {
-    let diags = diags_beside(&OTHER_FILES, ENGINE_USER, false);
+    let diags = diags_with_natives(&OTHER_FILES, natives(ENGINE_STUB), ENGINE_USER, false);
     assert_marked_lines_reported(ENGINE_USER, &diags);
 }
 
 #[test]
 fn the_language_server_view_of_the_package_gives_the_same_reports() {
-    let diags = diags_beside(&OTHER_FILES, ENGINE_USER, true);
+    let diags = diags_with_natives(&OTHER_FILES, natives(ENGINE_STUB), ENGINE_USER, true);
     assert_marked_lines_reported(ENGINE_USER, &diags);
 }
 
 #[test]
 fn a_protocol_of_the_same_file_is_checked_in_every_position() {
     let source = format!("{}\n{ENGINE_USER}", OTHER_FILES.join("\n"));
-    let diags = diags_beside(&[], &source, false);
+    let diags = diags_with_natives(&[], natives(ENGINE_STUB), &source, false);
     assert_marked_lines_reported(&source, &diags);
 }
 

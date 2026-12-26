@@ -23,7 +23,7 @@ use super::super::known_remote;
 use super::super::sendability;
 use super::super::type_resolver;
 use super::super::well_known::WellKnownClass;
-use super::super::{DynamicReason, InferredType, TypeChecker};
+use super::super::{DynamicReason, InferredType, TypeChecker, TypeCx};
 use super::UnionArgCompat;
 use super::compat::AliasReference;
 
@@ -661,7 +661,25 @@ impl TypeChecker {
         // protocols of a distributed intersection included.
         let distributed = self.intersection_has_union_operand(expected_declared);
         if let Some(expected_resolved) = expected_resolved {
-            self.check_shape_arg(site, arg_ty, &expected_resolved, distributed, hierarchy);
+            // The protocols the parameter declares are the conformance pass's,
+            // as in [`Self::set_operator_accepts`], unless it leaves this
+            // argument or a distributed intersection alone.
+            let reported_elsewhere = if distributed || Self::is_or_has_shape(arg_ty, &cx) {
+                Vec::new()
+            } else {
+                self.protocol_registry
+                    .clone()
+                    .map_or_else(Vec::new, |registry| {
+                        self.protocol_operands(expected_declared, hierarchy, &registry)
+                    })
+            };
+            self.check_shape_arg(
+                site,
+                arg_ty,
+                &expected_resolved,
+                &reported_elsewhere,
+                hierarchy,
+            );
             return true;
         }
         let judged =
@@ -670,6 +688,20 @@ impl TypeChecker {
             self.check_distributed_protocols(site, arg_ty, expected_declared, hierarchy);
         }
         judged
+    }
+
+    /// Whether a value of type `ty` may itself be a map shape, not only hold
+    /// one: a shape, or a union with one. The protocol-conformance pass judges
+    /// no such argument (`check_protocol_argument_conformance`).
+    fn is_or_has_shape(ty: &InferredType, cx: &TypeCx<'_>) -> bool {
+        let normal = cx.head_normal_if_alias(ty);
+        match normal.as_ref().unwrap_or(ty) {
+            InferredType::Shape { .. } => true,
+            InferredType::Union { members, .. } => members
+                .iter()
+                .any(|m| matches!(m, InferredType::Shape { .. })),
+            _ => false,
+        }
     }
 
     /// The protocol operands of an intersection with a union operand
@@ -955,16 +987,15 @@ impl TypeChecker {
 
     /// A shape argument or parameter, judged structurally (ADR 0147).
     /// `expected_resolved` is the parameter type with the receiver's generic
-    /// params substituted. The protocols of a plain `A & P` are the
-    /// conformance pass's, as in [`Self::set_operator_accepts`]; those of a
-    /// `distributed` one (`(A | B) & P`) are judged here. One argument of
+    /// params substituted, `reported_elsewhere` its protocols that the
+    /// conformance pass judges for this argument. One argument of
     /// [`Self::check_args_against_param_types`].
     fn check_shape_arg(
         &mut self,
         site: &ArgSite<'_>,
         arg_ty: &InferredType,
         expected_resolved: &InferredType,
-        distributed: bool,
+        reported_elsewhere: &[EcoString],
         hierarchy: &ClassHierarchy,
     ) {
         let ArgSite {
@@ -977,13 +1008,15 @@ impl TypeChecker {
         } = *site;
         let parts = self.cx_parts();
         let cx = parts.cx(hierarchy);
+        let elsewhere = |ty: &InferredType| {
+            matches!(ty, InferredType::Known { class_name, .. }
+                if reported_elsewhere.contains(class_name))
+        };
         let verdict = match expected_resolved {
-            InferredType::Intersection { members, .. } if !distributed => members
+            ty if elsewhere(ty) => return,
+            InferredType::Intersection { members, .. } => members
                 .iter()
-                .filter(|m| {
-                    !matches!(m, InferredType::Known { class_name, .. }
-                        if cx.names_protocol(class_name))
-                })
+                .filter(|m| !elsewhere(m))
                 .try_for_each(|m| Self::shape_assignable(arg_ty, m, &cx)),
             _ => Self::shape_assignable(arg_ty, expected_resolved, &cx),
         };

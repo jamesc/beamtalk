@@ -249,11 +249,9 @@ pub(super) fn assignable_in(
         | (Known { .. }, Singleton { .. })
         | (Singleton { .. }, Meta { .. } | ProtocolMeta { .. }) => false,
         (Union { members, .. }, _) => members.iter().all(|m| assignable_in(m, expected, cx, mode)),
-        (_, Union { members, .. }) => {
-            let fits =
-                |value: &InferredType| members.iter().any(|m| assignable_in(value, m, cx, mode));
-            fits(actual) || boolean_values(actual).is_some_and(|values| values.iter().all(fits))
-        }
+        (_, Union { members, .. }) => fits_a_member(actual, members, |value, member| {
+            assignable_in(value, member, cx, mode)
+        }),
         (Shape { .. }, _) | (_, Shape { .. }) => shape_arm(actual, expected, cx),
         (Negation { .. } | Intersection { .. }, _) | (_, Negation { .. } | Intersection { .. }) => {
             set_operator_arm(actual, expected, cx, mode)
@@ -303,6 +301,18 @@ pub(super) fn assignable_in(
             mode,
         ),
     }
+}
+
+/// Whether `value`, itself no union, fits a union of `members` where `fits`
+/// judges it against one: some member takes it, or it is `Boolean` and each of
+/// its two values has a member.
+pub(super) fn fits_a_member(
+    value: &InferredType,
+    members: &[InferredType],
+    fits: impl Fn(&InferredType, &InferredType) -> bool,
+) -> bool {
+    let some_member = |value: &InferredType| members.iter().any(|member| fits(value, member));
+    some_member(value) || boolean_values(value).is_some_and(|values| values.iter().all(some_member))
 }
 
 /// `Boolean` split into the classes of its only two values: a union that takes
@@ -912,8 +922,7 @@ pub(super) fn assignable_with_variance(
 /// context: a type variable, `Dynamic` (so `Self`) or a class object, anywhere
 /// inside either type. A protocol is judged by conformance, and a set operator
 /// by its operands, when `cx` has the protocols; without them both are left
-/// unjudged too. Otherwise a union actual needs every member, a union expected
-/// some member, and the rest is the lenient rule.
+/// unjudged too. The rest is the lenient rule of [`assignable_in`].
 pub(super) fn return_refinement(
     actual: &InferredType,
     expected: &InferredType,
@@ -949,15 +958,7 @@ pub(super) fn return_refinement(
     if opaque(actual, cx) || opaque(expected, cx) {
         return true;
     }
-    match (actual, expected) {
-        (InferredType::Union { members, .. }, _) => {
-            members.iter().all(|m| return_refinement(m, expected, cx))
-        }
-        (_, InferredType::Union { members, .. }) => {
-            members.iter().any(|m| return_refinement(actual, m, cx))
-        }
-        _ => assignable_in(actual, expected, cx, Mode::Lenient),
-    }
+    assignable_in(actual, expected, cx, Mode::Lenient)
 }
 
 /// How well a union's members match `expected` (`classify_union_members` with

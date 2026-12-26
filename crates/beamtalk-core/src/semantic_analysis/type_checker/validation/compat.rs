@@ -15,7 +15,7 @@ use crate::source_analysis::{Diagnostic, DiagnosticCategory, Span};
 use ecow::{EcoString, eco_format};
 
 use super::super::assignability::{
-    Mode, assignable_in, resolve_declared_boundary, return_refinement,
+    Mode, assignable_in, fits_a_member, resolve_declared_boundary, return_refinement,
 };
 use super::super::diagnostic_facts::{ClassObjectType, MetatypeNonconformance};
 use super::super::type_resolver;
@@ -594,7 +594,7 @@ impl TypeChecker {
             return Some(true);
         }
         Some(value_members.iter().all(|v| {
-            members.iter().any(|d| {
+            fits_a_member(v, members, |v, d| {
                 // A class object is judged against a `\` member by its base.
                 let d = match d {
                     InferredType::Negation { base, .. } if ClassObjectType::of(v).is_some() => {

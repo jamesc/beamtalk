@@ -10,7 +10,7 @@ use crate::semantic_analysis::class_hierarchy::ClassHierarchy;
 use crate::source_analysis::{Diagnostic, DiagnosticCategory, Span};
 use ecow::{EcoString, eco_format};
 
-use super::super::assignability::{Mode, assignable_in};
+use super::super::assignability::{Mode, assignable_in, fits_a_member};
 use super::super::diagnostic_facts::ClassObjectType;
 use super::super::type_resolver;
 use super::super::{DynamicReason, InferredType, TypeChecker, TypeCx};
@@ -315,17 +315,14 @@ impl TypeChecker {
                     ));
                 }
             }
-            InferredType::Union { members, .. } => {
+            InferredType::Union { .. } => {
                 // Body type must be compatible with at least one union member.
                 // Delegates to `assignable`,
                 // which also compares generic type args — otherwise a body like
                 // `Result(Integer, Error)` is wrongly treated as compatible with
                 // a declared `Result(String, Error) | Nil` just because the
                 // `Result` base class matches.
-                let compatible = members
-                    .iter()
-                    .any(|member| Self::body_fits_union_member(body_type, member, &self.cx(hierarchy)));
-                if !compatible {
+                if !Self::body_fits_expected(body_type, &expected, &self.cx(hierarchy)) {
                     let selector = method.selector.name();
                     let union_display = expected
                         .display_for_diagnostic()
@@ -538,9 +535,9 @@ impl TypeChecker {
             | InferredType::Intersection { .. } => {
                 assignable_in(body, expected, cx, Mode::Lenient)
             }
-            InferredType::Union { members, .. } => members
-                .iter()
-                .any(|member| Self::body_fits_union_member(body, member, cx)),
+            InferredType::Union { members, .. } => fits_a_member(body, members, |body, member| {
+                Self::body_fits_union_member(body, member, cx)
+            }),
             // A recursive alias reference is judged by its unfolding (ADR
             // 0164 §4), which has no reference at its top.
             InferredType::AliasRef { .. } => {

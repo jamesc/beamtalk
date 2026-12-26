@@ -189,3 +189,62 @@ fn an_intersection_equal_to_a_symbol_is_that_symbol() {
         assert_marked_lines(source, &diags);
     }
 }
+
+/// `Boolean` has two values, so a union of `True` and `False` takes it, in
+/// whatever position the union stands.
+#[test]
+fn boolean_fits_a_union_of_its_two_values() {
+    let source = "type Flag = True | False | Nil\n\
+         typed Value subclass: Base\n  \
+           flag -> Flag => nil\n  \
+           half -> True | Nil => nil\n  \
+           take: f :: Flag -> Integer => 1\n  \
+           either: f :: (Engine & Named) | True | False -> Integer => 1\n\
+         typed Base subclass: Sub\n  \
+           flag -> Boolean => true\n  \
+           half -> Boolean => true // reported\n\
+         typed Object subclass: User\n  \
+           body: b :: Boolean -> True | False => b\n  \
+           orNil: b :: Boolean | Nil -> Flag => b\n  \
+           wrong: b :: Boolean -> True | Nil => b // reported\n  \
+           pass: b :: Boolean -> Integer => Base new take: b\n  \
+           passEither: b :: Boolean -> Integer => Base new either: b\n";
+    for protocol_entries in [false, true] {
+        assert_marked_lines(source, &diags_beside(&OTHERS, source, protocol_entries));
+    }
+}
+
+/// A map shape, alone or inside a container, passed where protocols are
+/// expected: exactly one check reports it.
+#[test]
+fn a_map_shape_for_a_protocol_parameter_is_reported_once() {
+    let counted = "Protocol define: Counted\n  size -> Integer\n";
+    let others = [ENGINE, NAMED, GOOD, BAD, counted];
+    let source = "typed Value subclass: User\n  \
+           take: e :: Engine -> Integer => 1\n  \
+           both: e :: Engine & Named -> Integer => 1\n  \
+           count: e :: Counted -> Integer => 1\n  \
+           list: xs :: List(#{#a => Integer}) -> Integer => self take: xs // reported\n  \
+           shape: s :: #{#a => Integer} -> Integer => self take: s // reported\n  \
+           shapeBoth: s :: #{#a => Integer} -> Integer => self both: s // reported\n  \
+           maybe: s :: #{#a => Integer} | Nil -> Integer => self take: s // reported\n  \
+           okList: xs :: List(#{#a => Integer}) -> Integer => self count: xs\n  \
+           okShape: s :: #{#a => Integer} -> Integer => self count: s\n  \
+           bound: es :: List(Engine) with: xs :: List(#{#a => Integer}) => es add: xs // reported\n";
+    for protocol_entries in [false, true] {
+        assert_marked_lines(source, &diags_beside(&others, source, protocol_entries));
+    }
+    // Each protocol of `P1 & P2` that the container misses has its own report.
+    let source = "typed Value subclass: User\n  \
+           both: e :: Engine & Named -> Integer => 1\n  \
+           list: xs :: List(#{#a => Integer}) -> Integer => self both: xs\n";
+    let diags = diags_beside(&others, source, false);
+    let messages: Vec<_> = diags.iter().map(|d| d.message.as_str()).collect();
+    assert_eq!(
+        messages,
+        [
+            "List does not conform to protocol Engine",
+            "List does not conform to protocol Named"
+        ]
+    );
+}

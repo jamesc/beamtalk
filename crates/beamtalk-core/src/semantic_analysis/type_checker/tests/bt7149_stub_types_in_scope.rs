@@ -5,9 +5,8 @@
 //! aliases, and mean what they mean in a method's signature. The stub is read
 //! before either is known, so the checker resolves its types at the call.
 
-use super::super::native_types::load_native_declarations;
 use super::bt7111_package_protocol_conformance::{
-    assert_marked_lines, assert_marked_lines_reported, diags_with_natives,
+    assert_marked_lines, assert_marked_lines_reported, diags_with_natives, natives,
 };
 use super::common::*;
 
@@ -17,13 +16,6 @@ const GOOD: &str = "Value subclass: Good\n  start: n :: Integer -> Integer => n\
                     name -> String => \"good\"\n";
 const BAD: &str = "Value subclass: Bad\n  name -> String => \"bad\"\n";
 const OTHERS: [&str; 4] = [ENGINE, NAMED, GOOD, BAD];
-
-fn natives(stub: &str) -> NativeTypeRegistry {
-    let mut natives = NativeTypeRegistry::new();
-    let skipped = load_native_declarations(&parse_ok(stub).native_declarations, &mut natives);
-    assert!(skipped.is_empty(), "{skipped:?}");
-    natives
-}
 
 /// What `source` reports with `stub` in view, as `build` and as the language
 /// server hand the protocols in.
