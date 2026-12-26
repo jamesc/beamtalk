@@ -474,17 +474,24 @@ fn a_release_whose_tag_holds_another_version_is_not_taken() {
 }
 
 #[test]
-fn a_locked_version_is_read_from_its_commit_when_its_tag_is_gone() {
-    for checked_out in [true, false] {
-        let mut registry = Registry::new();
-        registry.publish("a", "1.0.0", &[]);
-        registry.publish("b", "1.0.0", &[]);
-        let (_dir, root) = real_project(&registry, &[("a", "1.0.0"), ("b", "1.0.0")]);
-        registry.publish("b", "1.1.0", &[]);
-        registry.delete_tag("a", "1.0.0");
-        if !checked_out {
-            fs::remove_dir_all(root.join("_build/deps")).unwrap();
-        }
-        upgrade(&root, &[], true).unwrap();
+fn a_locked_version_whose_tag_is_gone_is_usable_while_it_is_checked_out() {
+    let mut registry = Registry::new();
+    registry.publish("a", "0.9.0", &[]);
+    registry.publish("a", "1.0.0", &[]);
+    registry.publish("b", "1.0.0", &[]);
+    registry.publish("c", "1.0.0", &[]);
+    let (_dir, root) = real_project(&registry, &[("a", "1.0.0"), ("b", "1.0.0"), ("c", "1.0.0")]);
+    registry.publish("b", "1.1.0", &[]);
+    registry.delete_tag("a", "1.0.0");
+    upgrade(&root, &[], false).unwrap();
+    let manifest = fs::read_to_string(root.join("beamtalk.toml")).unwrap();
+    assert!(manifest.contains("1.1.0"), "{manifest}");
+
+    // Without the checkout a build can't have it either, and a dry run says so.
+    registry.publish("c", "1.1.0", &[]);
+    fs::remove_dir_all(root.join("_build/deps")).unwrap();
+    for dry_run in [true, false] {
+        let error = upgrade(&root, &[], dry_run).unwrap_err();
+        assert!(format!("{error:?}").contains("a 1.0.0"), "{error:?}");
     }
 }

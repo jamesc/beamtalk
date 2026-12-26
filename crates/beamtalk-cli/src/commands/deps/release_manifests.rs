@@ -36,8 +36,7 @@ const PARALLEL_FETCHES: usize = 8;
 enum Fetch {
     /// The tip of every tag, for a package of the registry.
     Tags(String),
-    /// Everything, for a git dependency or a locked commit: that can be any
-    /// commit.
+    /// Everything, for a git dependency: it can name any commit.
     All(String),
 }
 
@@ -150,18 +149,14 @@ impl<'a> ReleaseManifests<'a> {
         location: &Location,
     ) -> Result<Result<Option<InRepository>, String>> {
         let (fetch, reference, revision) = match location {
+            // As a build does it: the locked commit if it is checked out, whatever
+            // became of its tag, and otherwise the tag.
             Location::Registry { version }
-                if let Some(entry) = self.locked_release(name, version) =>
+                if self
+                    .locked_release(name, version)
+                    .is_some_and(|entry| self.is_checked_out(name, entry)) =>
             {
-                if self.is_checked_out(name, entry) {
-                    return Ok(Ok(None));
-                }
-                // The commit, not the tag: that may have moved or be gone.
-                (
-                    Fetch::All(entry.url.clone()),
-                    entry.reference.clone(),
-                    entry.resolved_sha.clone(),
-                )
+                return Ok(Ok(None));
             }
             Location::Registry { version } => {
                 let Some(release) = self.release(name, version)? else {
