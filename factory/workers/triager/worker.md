@@ -17,6 +17,16 @@ If the task names an issue (`BT-1234`), read it with the `linear` tools: the des
 comments, its relations and its links. A later comment can replace what the description says.
 Search Linear for other issues about the same thing. If the task is only a text, take that.
 
+Another worker writes to Linear after you, and sees only what you say. Propose for the issue:
+
+- **Status:** the one it has, and In Progress if the work goes on.
+- **Labels:** all it has and all it should have. `docs/agents/expanded.md`, "Work Tracking", lists them:
+  one each for state, area, type and size. Keep one that fits, and any that isn't in those lists.
+- **Duplicate:** only if the other issue asks for the same, so that doing one does all of both. One that
+  is related or covers a part is none: name it and go on. Give the number and title of both, why they are
+  the same, and what this issue says that the other doesn't. The owner decides, and sees only the reason
+  you give when you choose that gate: put all of this in there.
+
 Then look whether it is done already: search the code, and `git log --grep` for the issue's number
 and for words of the task. Look at what the code does now, not only at a commit's title.
 

@@ -19,24 +19,70 @@ blueprint:
   stages:
     triage:
       worker: triager
-      prompt: >-
-        Find out whether this is one clear task that still needs doing. Change nothing.
+      # Later stages see only this, not what look and record said, nor the answers at look's gates.
       outputs: >-
         What is asked for, in your own words, and how to tell that it is done. Whether
         main has it already (with the commit), another issue or open pull request covers
-        it, or it is too large for one pull request. What is unclear.
-      gates:
-        clarify:
-          when: It is unclear what is wanted, or the task is too large for one pull request.
-          prompt: The task needs an answer before the work can start.
-          outputs: The answers, or that the task is dropped or split.
+        it, or it is too large for one pull request. What is still unclear. Each answer of
+        the owner, word for word. What was changed in Linear, from which value to which,
+        or what could not be changed and why.
+      start:
+        to: look
+      stages:
+        look:
+          worker: triager
+          prompt: >-
+            Find out whether this is one clear task that still needs doing, and what should
+            change on its issue in Linear. Change nothing.
+          outputs: >-
+            What is asked for, in your own words, and how to tell that it is done. Whether
+            main has it already (with the commit), another issue or open pull request covers
+            it, or it is too large for one pull request. What is unclear. For the issue: its
+            number, and the status and labels it has and should have. If it is a duplicate:
+            the number and title of both issues, why they are the same, and what this one
+            says that the other doesn't.
+          # Once one gate was answered, only those after it can still open.
+          gates:
+            duplicate:
+              when: Another issue in Linear asks for the same.
+              prompt: >-
+                Is this issue a duplicate? If you say yes, it is closed in Linear as a duplicate
+                of the other one, and the task ends. If you say no, the work goes on.
+              outputs: Yes, or no and what is different.
+            clarify:
+              when: It is unclear what is wanted, or the task is too large for one pull request.
+              prompt: The task needs an answer before the work can start.
+              outputs: The answers, or that the task is dropped or split.
+          to:
+            - stage: end
+              when: >-
+                There is nothing to write: the task names no issue in Linear, main or an open pull
+                request has it already, or the owner drops or splits it.
+            - stage: record
+              when: >-
+                The task names an issue, and either it goes on or the owner said yes to the duplicate.
+        # Only this worker can write to Linear. It comes after the owner's answers.
+        record:
+          worker: clerk
+          prompt: >-
+            Write to the task's issue in Linear. If the owner said yes to the duplicate, mark it as
+            a duplicate of the other issue and change nothing else. If not, set it to In Progress and
+            give it the labels that look proposed. If Linear refuses or can't be reached, say so and
+            stop.
+          inputs: What look proposed, and what the owner answered.
+          outputs: >-
+            The issue, and each thing you changed, from which value to which. Or what could not
+            be changed, with the error.
+          to: end
       to:
         - stage: end
-          when: Main has it already, something else covers it, or the owner drops or splits it.
+          when: >-
+            Main or an open pull request has it already, the owner said yes to the duplicate, also
+            if Linear could not be changed, or the owner drops or splits it.
         - stage: plan
-          when: Anything else.
-    # What a person answers at a gate reaches all later stages here, as each has inputs or is the
-    # foreman's own. What is said when asked about a push only reaches code, so code and build repeat it.
+          when: Anything else, also if Linear could not be changed.
+    # What a person answers at a gate from here on reaches all later stages, as each has inputs or is
+    # the foreman's own. What is said when asked about a push only reaches code, so code and build repeat it.
     plan:
       worker: planner
       prompt: Find out what has to change and how to test it. Change nothing.

@@ -9,7 +9,7 @@
 default:
   level: edit
 workers:
-  # These three only read, so that nothing changes what the coder then runs. Claude Code refuses even
+  # Triager, planner and reviewer only read, so that nothing changes what the coder then runs. Claude Code refuses even
   # `git log` in the clone unless it is listed. With `--output=<file>` some of these could still write a
   # file: the level is a guard against accidents, not a sandbox.
   #
@@ -43,6 +43,14 @@ workers:
       - git diff *
       - git show *
       - git blame *
+  # The only one that can write to Linear. This is the tool that updates issues; list no others. Linear's
+  # documentation doesn't name its tools, and nobody has checked this name yet: if it is wrong, `factory
+  # status` shows the name that was refused. The tool can change every field of every issue that the key
+  # reaches. That only status, labels and duplicates change is an instruction, no guarantee.
+  clerk:
+    level: read
+    tools:
+      - mcp__linear__save_issue
   # This is no sandbox. The coder can change the Justfile or a test and then run it, and that code can
   # do whatever your user can, also outside the workspace and on the network.
   coder:
