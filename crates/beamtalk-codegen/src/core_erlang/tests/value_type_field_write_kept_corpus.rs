@@ -160,7 +160,7 @@ fn accepted() -> (Vec<(String, String)>, usize) {
 fn a_field_written_in_a_construct_is_kept_or_refused_in_every_place() {
     let (programs, refused) = accepted();
     assert!(
-        programs.len() >= 170,
+        programs.len() >= 270,
         "only {} programs compile, {refused} are refused",
         programs.len()
     );

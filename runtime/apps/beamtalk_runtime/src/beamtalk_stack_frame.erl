@@ -683,7 +683,7 @@ display_of(#{file := File, line := Line} = Parts) ->
 
 -doc """
 `format_frame/1` with the raw MFA beside the display name:
-`Counter>>increment (counter.bt:12)  [bt@counter:increment/1]`. The text
+`Counter>>increment (counter.bt:12)  [bt@counter:__method_increment/1]`. The text
 renderer behind `--raw-mfa` (ADR 0139, decision 4); a render option chosen by
 the consumer, never a node setting. A frame with no module or function shows
 the display form alone.

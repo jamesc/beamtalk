@@ -494,7 +494,7 @@ impl StackFrameInfo {
     }
 
     /// The raw-output line for this frame: the display name with the raw MFA
-    /// beside it, `Counter>>increment (counter.bt:12)  [bt@counter:increment/1]`
+    /// beside it, `Counter>>increment (counter.bt:12)  [bt@counter:__method_increment/1]`
     /// (the text the Erlang `beamtalk_stack_frame:format_frame_raw/1` renders;
     /// both are checked against `tests/repl-protocol/raw_frame_lines.json`).
     /// A frame with no raw MFA shows the display name alone.

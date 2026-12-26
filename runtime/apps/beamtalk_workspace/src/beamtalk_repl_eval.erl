@@ -267,9 +267,13 @@ log_lost_bindings(_Expression, Result) ->
 log_if_lost(Error, Input) ->
     case beamtalk_eval_bindings:is_lost(Error) of
         true ->
-            ?LOG_ERROR("The compiled input lost its variables", #{
-                input => Input, domain => [beamtalk, runtime]
-            });
+            ?LOG_ERROR(
+                "The compiled input lost its variables; this entry holds the input, "
+                "check it for secrets before you share it",
+                #{
+                    input => Input, domain => [beamtalk, runtime]
+                }
+            );
         false ->
             ok
     end.

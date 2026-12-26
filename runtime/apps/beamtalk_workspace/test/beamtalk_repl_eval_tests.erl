@@ -2733,7 +2733,7 @@ lost_bindings_are_logged_with_the_input_test_() ->
                     fun(#{meta := Meta}) -> maps:get(input, Meta, none) =:= Input end, 1000
                 ),
                 %% Not in the text: the input may hold a secret.
-                ?assertEqual({string, "The compiled input lost its variables"}, Message)
+                ?assertMatch({string, "The compiled input lost its variables;" ++ _}, Message)
             end)
         end}
      || {Name, Log, Source, Result} <- Logs
