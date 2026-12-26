@@ -351,3 +351,39 @@ fn list_valued_and_beamtalk_mode_results_keep_native_call_only() {
     let body = function_body(&code, "class_found:");
     assert!(!body.contains("try "), "{body}");
 }
+
+/// BT-7108: a delegate to a module that returns raw results is direct for any
+/// parameter but a block, and keeps the delegate's `{Class, Selector}` and its
+/// `native_call/5` fallback.
+#[test]
+fn raw_results_delegate_is_direct_for_any_type() {
+    let mut reg = NativeTypeRegistry::new();
+    reg.register_module(
+        "beamtalk_probe",
+        vec![
+            sig("beamtalk_ffi_raw_results", &[], "True"),
+            sig("fetch", &["Dynamic"], "Dynamic"),
+            sig("each", &["Block"], "Dynamic"),
+        ],
+    );
+    reg.trust_all_modules();
+    let code = compile_with_registry(
+        "sealed typed Object subclass: Probe native: beamtalk_probe\n  \
+         class fetch: key :: Object -> Object => self delegate\n  \
+         class each: b :: Block(Object, Object) -> Object => self delegate\n",
+        reg,
+    );
+    let body = function_body(&code, "class_fetch:");
+    for part in [
+        "= call 'beamtalk_probe':'fetch'(",
+        "call 'beamtalk_class_object':'normalise'(_FfiRaw",
+        "case <> of <> when call 'erlang':'not'(call 'erlang':'is_function'(",
+        "<> when 'true' -> call 'beamtalk_erlang_proxy':'native_call'('beamtalk_probe', 'fetch', [",
+        ", {'Probe', 'fetch:'}",
+    ] {
+        assert!(body.contains(part), "expected `{part}` in:\n{body}");
+    }
+    let body = function_body(&code, "class_each:");
+    assert!(body.contains("'native_call'("), "{body}");
+    assert!(!body.contains("try "), "{body}");
+}

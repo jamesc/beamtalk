@@ -21,6 +21,25 @@ Actor subclass: MatchConstructArmActor
       l
     ]
 
+  asStartValue =>
+    l := 0
+    #(1, 2) do: [:e |
+      l := #(0)
+        inject: (e match: [
+          1 -> 5;
+          _ -> (e > 0
+            ifTrue: [
+              w := e + 1
+              w
+            ]
+            ifFalse: [e]
+          )
+        ]
+        )
+        into: [:sum :each | sum + each]
+    ]
+    l
+
   handled =>
     l := 0
     #(1, 2) do: [:e |

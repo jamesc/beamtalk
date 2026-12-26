@@ -49,8 +49,10 @@ struct FoldlStmtCx<'a> {
     pred_var: Option<&'a String>,
 }
 
-/// What the statements lowered so far did to the fold body, read by the
-/// statements after them and by the epilogue.
+/// What the statements lowered so far did to the fold body, read by the last
+/// one: a body with `let`s before it must close it with one. Which bindings map
+/// a map accumulator hands on is never read off these flags but off the map
+/// itself (`current_state_var`), which every write advances (BT-7181).
 #[derive(Default)]
 struct FoldlFlags {
     has_mutations: bool,
@@ -915,7 +917,6 @@ impl CoreErlangGenerator {
                 selector: kind.condition_selector().unwrap_or_default(),
                 pv,
                 plan,
-                has_mutations: flags.has_mutations,
                 span: epilogue_span,
             };
             kind.lower_epilogue(self, cx, &mut stmts);
@@ -1116,22 +1117,10 @@ impl CoreErlangGenerator {
         // BT-4439: each name is written as the local-var assignment
         // branch above writes `name := ...`.
         let write_of = self.loop_body_local_write(plan, plan.use_tuple_acc);
-        let version_before = self.state_version();
-        let (rhs_var, wrote) =
+        let (rhs_var, _) =
             self.lower_destructure_bind(pattern, value, frame, span, stmts, &write_of)?;
-        // BT-7181: a write in the right-hand side advances the map even when the
-        // pattern binds no name (`{_, _} := {(x := 0), 2}`).
-        flags.has_mutations |= wrote || self.state_version() != version_before;
         if is_last {
-            self.lower_destructure_last_expr(
-                stmts,
-                kind,
-                pred_var,
-                flags.has_mutations,
-                &rhs_var,
-                plan,
-                span,
-            );
+            self.lower_destructure_last_expr(stmts, kind, pred_var, &rhs_var, plan, span);
         }
         Ok(())
     }
@@ -1485,7 +1474,6 @@ impl CoreErlangGenerator {
         stmts: &mut Vec<ThreadedStmt>,
         kind: &BodyKind,
         pred_var: Option<&String>,
-        has_mutations: bool,
         rhs_var: &str,
         plan: &ThreadingPlan,
         span: Span,
@@ -1503,11 +1491,7 @@ impl CoreErlangGenerator {
                 ));
             }
             BodyKind::FoldlCollect => {
-                let fs = if has_mutations {
-                    self.current_state_var()
-                } else {
-                    "StateAcc".to_string()
-                };
+                let fs = self.current_state_var();
                 stmts.push(Self::fold_accumulator(
                     FoldCarry::StateMap,
                     FoldAccValue::tuple(vec![AccSlot::cons(rhs_var, ACC_LIST)], leaf::var(fs)),
@@ -1533,11 +1517,7 @@ impl CoreErlangGenerator {
                 }
             }
             BodyKind::FoldlInject => {
-                let fs = if has_mutations {
-                    self.current_state_var()
-                } else {
-                    "StateAcc".to_string()
-                };
+                let fs = self.current_state_var();
                 stmts.push(Self::fold_accumulator(
                     FoldCarry::StateMap,
                     FoldAccValue::opaque(docvec![form::tuple([
@@ -1676,11 +1656,7 @@ impl CoreErlangGenerator {
                                 span,
                             ));
                         } else {
-                            let fs = if has_mutations {
-                                self.current_state_var()
-                            } else {
-                                "StateAcc".to_string()
-                            };
+                            let fs = self.current_state_var();
                             stmts.push(Self::fold_accumulator(
                                 FoldCarry::StateMap,
                                 FoldAccValue::opaque(leaf::var(fs)),
@@ -1714,11 +1690,7 @@ impl CoreErlangGenerator {
                             span,
                         ));
                     } else {
-                        let fs = if has_mutations {
-                            self.current_state_var()
-                        } else {
-                            "StateAcc".to_string()
-                        };
+                        let fs = self.current_state_var();
                         stmts.push(Self::fold_accumulator(
                             FoldCarry::StateMap,
                             FoldAccValue::tuple(
@@ -1776,11 +1748,7 @@ impl CoreErlangGenerator {
                             span,
                         ));
                     } else {
-                        let fs = if has_mutations {
-                            self.current_state_var()
-                        } else {
-                            "StateAcc".to_string()
-                        };
+                        let fs = self.current_state_var();
                         stmts.push(Self::fold_accumulator(
                             FoldCarry::StateMap,
                             FoldAccValue::opaque(docvec![form::tuple([

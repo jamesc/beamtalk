@@ -23,6 +23,25 @@ TestCase subclass: MatchConstructArmTest
       l
     ]
 
+  class asStartValue =>
+    l := 0
+    #(1, 2) do: [:e |
+      l := #(0)
+        inject: (e match: [
+          1 -> 5;
+          _ -> (e > 0
+            ifTrue: [
+              w := e + 1
+              w
+            ]
+            ifFalse: [e]
+          )
+        ]
+        )
+        into: [:sum :each | sum + each]
+    ]
+    l
+
   class handled =>
     l := 0
     #(1, 2) do: [:e |
@@ -57,6 +76,10 @@ TestCase subclass: MatchConstructArmTest
     self assert: self class inLoop equals: #(5, 2, 8)
     self assert: self inLoop equals: #(5, 2, 8)
     self assert: MatchConstructArmActor spawn inLoop equals: #(5, 2, 8)
+
+  testValueOfTheArmAsAStartValue =>
+    self assert: self class asStartValue equals: 3
+    self assert: MatchConstructArmActor spawn asStartValue equals: 3
 
   testValueOfAHandledArm =>
     self assert: self class handled equals: 3

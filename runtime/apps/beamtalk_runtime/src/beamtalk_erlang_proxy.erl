@@ -1359,6 +1359,15 @@ results passed through unchanged: no ADR 0076 `ok`/`{ok, _}`/`{error, _}` →
 `#ok` must come back as `#ok`, not as `Result ok: nil`. Only modules whose
 functions never signal success or failure through `ok`/`{error, _}` returns may
 opt out, since opting out also removes the coercion for their own returns.
+
+The marker needs the spec `-> true`: compiled code reads it at compile time
+(`NativeTypeRegistry::returns_raw_results`, BT-7108) and calls such a module
+directly, without this proxy, unless an argument is a fun. So a function of a
+raw-results module that runs caller code must take it as a fun argument, not
+inside a list, map or tuple: `callee_frames/2` cannot tell that code's errors
+from the callee's when it calls the calling method again. The
+`raw_result_samples` of `ffi_passthrough_conformance.json` pin the direct call
+to `coerce_ffi_result/3`.
 """.
 -spec returns_raw_results(atom()) -> boolean().
 returns_raw_results(Module) ->

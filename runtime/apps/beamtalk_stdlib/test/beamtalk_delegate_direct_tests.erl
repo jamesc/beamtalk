@@ -153,7 +153,6 @@ exempt() ->
             {'bt@stdlib@system', 'class_setEnv:value:'},
             {'bt@stdlib@system', 'class_unsetEnv:'},
             {'bt@stdlib@system', 'class_getEnv:default:'},
-            {'bt@stdlib@telemetry', 'class_detach:'},
             {'bt@stdlib@tracing', class_clear},
             {'bt@stdlib@tracing', class_clearContext},
             {'bt@stdlib@tracing', class_context},
@@ -174,11 +173,69 @@ exempt() ->
             {'bt@stdlib@beamtalk', 'class_erlangHelp:'},
             {'bt@stdlib@beamtalk', 'class_erlangHelp:selector:'},
             {'bt@stdlib@beamtalk', class_version},
-            {'bt@stdlib@ets', 'class_exists:'},
             {'bt@stdlib@package', 'class_packageNameFor:'},
             {'bt@stdlib@program', class_commandName}
         ]
     }.
+
+%% Delegates to a module that returns raw results (BT-7108), run against a live
+%% `Ets` table and a missing one. Same columns as `rows/0`; the atoms `live` and
+%% `gone` in an argument set stand for the two tables.
+raw_rows() ->
+    Tagged = {beamtalk_string, <<"x">>},
+    EtsRow = fun(Fun, BFun, Sel, Kind, ArgSets) ->
+        {'bt@stdlib@ets', Fun, beamtalk_ets, BFun, 'Ets', Sel, Kind, ArgSets}
+    end,
+    TelemetryRow = fun(Fun, BFun, Sel, ArgSets) ->
+        {'bt@stdlib@telemetry', Fun, beamtalk_telemetry, BFun, 'Telemetry', Sel, class, ArgSets}
+    end,
+    Keys = [
+        nil_key,
+        ok_value,
+        ok_tuple,
+        error_tuple,
+        old_class,
+        Tagged,
+        <<"x">>,
+        missing,
+        '_',
+        [1],
+        {a, b, c},
+        fun lists:reverse/1
+    ],
+    PerKey = [[live, K] || K <- Keys] ++ [[gone, k], [not_a_table, k]],
+    Whole = [[live], [gone], [not_a_table]],
+    Name = bt7108_named,
+    [
+        EtsRow('at:', at, 'at:', instance, PerKey),
+        EtsRow('includesKey:', includesKey, 'includesKey:', instance, PerKey),
+        EtsRow('removeKey:', removeKey, 'removeKey:', instance, PerKey),
+        EtsRow(keys, keys, keys, instance, Whole),
+        EtsRow(values, values, values, instance, Whole),
+        EtsRow(asDictionary, asDictionary, asDictionary, instance, Whole),
+        EtsRow(removeAll, removeAll, removeAll, instance, Whole),
+        EtsRow('class_new:type:', new, 'new:type:', class, [
+            [Name, set], [Name, no_such_type], [42, set], [Name, fun lists:reverse/1]
+        ]),
+        EtsRow('class_newOrExisting:type:', newOrExisting, 'newOrExisting:type:', class, [
+            [Name, set], [Name, no_such_type], [42, set]
+        ]),
+        EtsRow('class_private:', private, 'private:', class, [[set], [no_such_type], [42]]),
+        EtsRow('class_protected:', protected, 'protected:', class, [[set], [no_such_type], [42]]),
+        EtsRow('class_named:', named, 'named:', class, [[bt7108_no_such_table], [42], [Tagged]]),
+        EtsRow('class_exists:', exists, 'exists:', class, [
+            [bt7108_no_such_table], [beamtalk_no_table], [42]
+        ]),
+        TelemetryRow(
+            'class_execute:measurements:metadata:', execute, 'execute:measurements:metadata:', [
+                [[bt7108, event], #{}, #{}], [not_a_list, #{}, #{}], [[bt7108], not_a_map, #{}]
+            ]
+        ),
+        TelemetryRow('class_hasHandlers:', hasHandlers, 'hasHandlers:', [
+            [[bt7108, event]], [not_a_list]
+        ]),
+        TelemetryRow('class_detach:', detach, 'detach:', [[bt7108_no_such_handler], [42]])
+    ].
 
 %% Outcome of a call, with a wrapped error reduced to its `#beamtalk_error{}`;
 %% the recorded `erlang_stacktrace` differs by construction (the proxy's frame
@@ -219,6 +276,79 @@ delegate_matches_native_call_test_() ->
      || {CMod, CFun, BMod, BFun, Class, Sel, Kind, ArgSets} <- rows(), Args <- ArgSets
     ].
 
+%% BT-7108: the compiled delegate and `native_call/5` agree on raw results (a
+%% stored `ok`, `{ok, _}` or class object of an earlier release) and on errors.
+raw_delegate_matches_native_call_test_() ->
+    [
+        {lists:flatten(io_lib:format("~p:~p ~p", [CMod, CFun, Args])), fun() ->
+            ?assertMatch({module, CMod}, code:ensure_loaded(CMod)),
+            Self = [{?BT_CLASS_OBJECT_TAG, Class} || Kind =:= class],
+            ?assertEqual(
+                raw_outcome(Args, fun(A) ->
+                    beamtalk_erlang_proxy:native_call(BMod, BFun, A, {Class, Sel}, beamtalk)
+                end),
+                raw_outcome(Args, fun(A) -> erlang:apply(CMod, CFun, Self ++ A) end)
+            )
+        end}
+     || {CMod, CFun, BMod, BFun, Class, Sel, Kind, ArgSets} <- raw_rows(), Args <- ArgSets
+    ].
+
+%% The comparison above cannot be vacuous: this is what the live table holds.
+raw_delegate_hands_values_back_as_stored_test() ->
+    At = fun(Key) ->
+        {Outcome, _Contents} = raw_outcome([live, Key], fun(A) ->
+            erlang:apply('bt@stdlib@ets', 'at:', A)
+        end),
+        Outcome
+    end,
+    ?assertEqual({ok, ok}, At(ok_value)),
+    ?assertEqual({ok, {ok, 1}}, At(ok_tuple)),
+    ?assertEqual({ok, {error, "why"}}, At(error_tuple)),
+    ?assertEqual({ok, {?BT_CLASS_OBJECT_TAG, 'Counter'}}, At(old_class)),
+    ?assertEqual({ok, nil}, At(missing)).
+
+%% Run `Fun` on `Args` with `live` standing for a freshly filled table; answers
+%% the outcome and what the table holds afterwards. The tables made on the way
+%% are dropped, so two runs start alike.
+raw_outcome(Args, Fun) ->
+    Table = ets:new(bt7108_live, [set, private]),
+    try
+        ets:insert(Table, [
+            {nil_key, nil},
+            {ok_value, ok},
+            {ok_tuple, {ok, 1}},
+            {error_tuple, {error, "why"}},
+            {old_class, {?BT_CLASS_OBJECT_TAG, 'Counter', self()}},
+            {{a, b, c}, {a, b, c}},
+            {<<"x">>, [1, 2, 3]}
+        ]),
+        Facade = fun(T) -> #{?BT_CLASS_TAG_KEY => 'Ets', table => T} end,
+        Real = fun
+            (live) -> Facade(Table);
+            (gone) -> Facade(bt7108_no_such_table);
+            (Arg) -> Arg
+        end,
+        Outcome =
+            case outcome(fun() -> Fun(lists:map(Real, Args)) end) of
+                {ok, #{table := New} = Made} ->
+                    true = ets:delete(New),
+                    {ok, Made#{table := is_reference(New) orelse New}};
+                Other ->
+                    without_table_id(Other)
+            end,
+        {Outcome, lists:sort(ets:tab2list(Table))}
+    after
+        ets:delete(Table)
+    end.
+
+%% An error names an unnamed table by its reference, which differs per run.
+without_table_id({beamtalk_error, #beamtalk_error{details = #{table := T} = D} = E}) when
+    is_reference(T)
+->
+    {beamtalk_error, E#beamtalk_error{details = D#{table := table}}};
+without_table_id(Outcome) ->
+    Outcome.
+
 %% Every compiled stdlib method that calls `ffi_call_raised/9` (a switched
 %% delegate) has a row above, so a delegate that becomes provable has to come
 %% with a differential. Class-side methods are matched by name, since the
@@ -226,7 +356,7 @@ delegate_matches_native_call_test_() ->
 switched_delegates_are_covered_test() ->
     Exempt = lists:append(maps:values(exempt())),
     Covered = ordsets:from_list(
-        [{CMod, CFun} || {CMod, CFun, _, _, _, _, _, _} <- rows()] ++ Exempt
+        [{CMod, CFun} || {CMod, CFun, _, _, _, _, _, _} <- rows() ++ raw_rows()] ++ Exempt
     ),
     Switched = ordsets:from_list(switched_delegates()),
     ?assert(ordsets:size(Switched) > 0),
