@@ -548,7 +548,7 @@ stopped_error() ->
 lost_error() ->
     queue_error(
         <<"The edit queue stopped before the edit finished">>,
-        <<"The edit may have started, and then it still finishes. Check the class before you try again.">>
+        <<"The edit may have started, and then it still finishes. Check what it changes before you try again.">>
     ).
 
 -spec queue_error(binary()) -> #beamtalk_error{}.
