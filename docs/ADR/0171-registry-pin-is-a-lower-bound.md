@@ -34,7 +34,7 @@ This was computed from the manifests, dating a release by its tagged commit; it 
 
 **The version a package names is the lowest it accepts. The graph uses the highest version that any manifest in it names, if all of them are in one compatible series. Otherwise it is today's error.**
 
-The manifest looks as it does now (`http = "0.4.0"`). There are no ranges and no `"latest"`. A version that nobody in the graph names is never taken, so a release published today changes no build until someone writes it down. The result depends only on the manifests, with or without a lockfile. Go calls this [minimal version selection](https://research.swtch.com/vgo-mvs).
+The manifest looks as it does now (`http = "0.4.0"`). There are no ranges and no `"latest"`. A version that nobody in the graph names is never taken, so a release published today changes no build until someone writes it down. The result depends only on the manifests, with or without a lockfile. This is close to what Go calls [minimal version selection](https://research.swtch.com/vgo-mvs); the difference is below.
 
 For a project with `http = "0.3.11"` and `linear = "0.1.4"` (which names `http` 0.3.6):
 
@@ -54,7 +54,11 @@ With `linear = "0.1.5"`, which names `http` 0.4.0, it is still an error, because
   │   These series are not compatible. `beamtalk deps upgrade http` moves your own pin.
 ```
 
-**How it is computed.** Start with the project's own versions. Walk the graph with the versions chosen so far, and for each package take the highest version named on that walk. A choice never goes down. Repeat until nothing changes, then check the series. Only packages that are in the final graph can cause a conflict. This matters: `http` 0.3.2 names `mint` 0.1.0 and 0.3.3 names 0.2.1, so when 0.3.3 wins, 0.3.2's choice must not count. None of the 2245 pairs above needed more than three rounds.
+**How it is computed.** Start with the project's own versions. Walk the graph with the versions chosen so far, and for each package take the highest version named on that walk. Repeat, each time from scratch, until a walk gives the versions it started with, then check the series.
+
+A version that lost has no say, in either direction. `http` 0.3.2 names `mint` 0.1.0 and 0.3.3 names 0.2.1; when 0.3.3 wins, 0.1.0 must not cause a conflict. And if a release goes back to an older dependency because the newer one was bad, the newer one must not stay chosen. Go differs here: it also counts what the losing versions name, and has no conflict to avoid, because there the highest version simply wins.
+
+This ends as long as packages do not depend on each other in a circle, which is an error already. Only if one version of `a` uses `b` and another version of `b` uses `a` could the choice go back and forth; the resolver then stops with an error that names the packages. None of the 2245 pairs above did that or needed more than four rounds, counting the last one that changes nothing.
 
 ### What a compatible series is
 
@@ -111,7 +115,11 @@ http = "0.4.0"                      # not 0.4.1, although linear asks for it
 buccaneer = { path = "../buccaneer" }  # or a local copy, for the whole graph
 ```
 
-`deps list` marks an overridden package. Go ([`replace` and `exclude`](https://go.dev/ref/mod#go-mod-file-replace)) and Cargo ([`[patch]`](https://doc.rust-lang.org/cargo/reference/overriding-dependencies.html#the-patch-section)) have the same restriction to the main project. The second line also gives something that is impossible today: trying a local change of `http` in a project that also uses `linear`.
+`deps list` marks an overridden package. Go ([`replace` and `exclude`](https://go.dev/ref/mod#go-mod-file-replace)) and Cargo ([`[patch]`](https://doc.rust-lang.org/cargo/reference/overriding-dependencies.html#the-patch-section)) have the same restriction to the main project.
+
+An override replaces everything the graph says about that package, so it also gets past a conflict: `http = "0.3.11"` would win over a `linear` that needs 0.4. That is deliberate, since it is the user's own decision, but it can build something that does not work. `min-beamtalk` is still checked, as it says that the package does not run at all.
+
+The second line also gives something that is impossible today: trying a local change of `http` in a project that also uses `linear`.
 
 ### Existing projects and lockfiles
 
@@ -142,7 +150,7 @@ So none of the broken promises above hurt our own packages. That is three sample
 
 | | Which version | Two incompatible versions |
 |---|---|---|
-| [Go](https://go.dev/ref/mod#minimal-version-selection) | the highest that any manifest names, as here | Allowed from v2 on, because the major version is part of the import path. For v0 there is no promise, and the highest wins without an error |
+| [Go](https://go.dev/ref/mod#minimal-version-selection) | the highest that any manifest names, also one of a version that lost | Allowed from v2 on, because the major version is part of the import path. For v0 there is no promise, and the highest wins without an error |
 | [Cargo](https://doc.rust-lang.org/cargo/reference/resolver.html) | usually the newest published one that fits, kept by the lockfile | Both are built into the program |
 | [Hex and Mix](https://hex.pm/docs/usage) | the newest that fits the ranges, kept by the lockfile | An error; the project can set [`override: true`](https://hexdocs.pm/mix/Mix.Tasks.Deps.html) |
 | [Gleam](https://gleam.run/documentation/gleam-toml-reference) | ranges in Hex's format, kept in `manifest.toml` | The pages read do not say |
@@ -174,7 +182,7 @@ If accepted, in this order. Each step can be merged on its own.
 
 1. **Read a release's manifest without checking it out.** The resolver now fetches a package into `_build/deps/<name>` and reads it there, so it cannot look at two versions of one package. `deps upgrade` (BT-7220) needs the same and is built first, under today's rule. Its check of whether versions fit together sits in one function that the resolver also uses.
 2. **Choose versions before fetching.** The resolver computes all versions first, then fetches each package once. No visible change yet.
-3. **Change the rule** in that one function, with the new error text, the line about a raised version, `deps list` and the documentation. The commands that work offline (language server, MCP) read what is in `_build/deps` and need no new rule, only a test.
+3. **Change the rule** in that one function, with the new error text, the line about a raised version, `deps list` and the documentation. Two places compare the lockfile with the version a manifest names, and have to compare it with the *chosen* version instead: the check whether the dependencies are up to date (`locked_deps_match`), which would otherwise find every build with a raised version out of date, and the shortcut that takes a locked commit without asking the registry (`resolve_registry_dep`), which would otherwise drop the locked commit. The language server and MCP read what is in `_build/deps` and need only a test.
 4. **`[overrides]`.**
 5. **Checks in `publish`**: a patch that moves a dependency to a new series, and a missing `min-beamtalk`.
 
@@ -183,7 +191,7 @@ If accepted, in this order. Each step can be merged on its own.
 1. **Is the rule itself right**, given that packages are then built with versions their authors never tested? *Suggestion: yes. Keep exact pins only if tested combinations matter more than quick fixes.*
 2. **Is a series `0.4.x` before 1.0**, with the author's promise as written, also for our own packages from now on? *Suggestion: yes. `linear` 0.1.5 would then have been 0.2.0.*
 3. **May the project's own pin be raised silently except for one line and `deps list`**, or should the build stop and ask for an edit? *Suggestion: raise it and say so. Stopping would bring back an edit for each patch.*
-4. **Does `[overrides]` come together with the rule, or later when someone needs it?** *Suggestion: together, in the same release, since otherwise there is no way back from a bad patch.*
+4. **Does `[overrides]` come together with the rule, or later when someone needs it?** *Suggestion: together, in the same release, since otherwise there is no way back from a bad patch. It also lets a project force versions of different series together, at its own risk.*
 
 ## References
 - Issues: BT-7219 (this), BT-7220 (`deps upgrade`), BT-2977 (registry), BT-6217 (bump workflow), BT-6837 (`min-beamtalk`)
