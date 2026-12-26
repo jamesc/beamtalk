@@ -1,13 +1,13 @@
 #!/usr/bin/env python3
 # Copyright 2026 James Casey
 # SPDX-License-Identifier: Apache-2.0
-"""Nightly vs-elixir subset (BT-4844): parse a bench report, compare two nights.
+"""Nightly vs-elixir subset (BT-4844): parse a bench report, compare it with earlier nights.
 
   vs_elixir_nightly.py parse   REPORT.md --out results.json [--meta k=v ...] [--expect ID ...]
-  vs_elixir_nightly.py compare results.json [--baseline base.json]
+  vs_elixir_nightly.py compare results.json [--baseline base.json ...]
                                [--threshold 35] [--summary FILE]
                                [--defer --over-out FILE]
-  vs_elixir_nightly.py confirm second.json --first first.json [--baseline base.json]
+  vs_elixir_nightly.py confirm second.json --first first.json [--baseline base.json ...]
                                [--threshold 35] [--summary FILE] [--merged-out FILE]
 
 `parse` reads the "Results" table `benchmarks/vs-elixir/run.sh bench` prints
@@ -26,6 +26,13 @@ move both. Exit status 1 when any row is over; reductions and words are shown
 but never gate (BT-4842: reductions stayed flat while latency rose 5x). With no
 baseline it prints the current figures and exits 0. A baseline stored from one
 layout has that one figure as both its best and its median.
+
+`--baseline` takes the results of several earlier nights, newest first, and
+compares with the median of their bests and the median of their medians. One
+night is not a baseline: row 7c's BT/EX is anywhere from 1.9 to 3.6 for the same
+code, depending on the runner, so a single lucky night made the next ones look
+like regressions, and the second measurement below could not help, since it
+compares with that same night.
 
 Two measurements (BT-4853): runner speed is the noise source, so one slow
 reading is not enough to fail a night. `compare --defer` reports the rows over
@@ -110,10 +117,39 @@ def stats(row):
 
     BT/EX is taken per layout first, since a layout's two sides share a node
     (and so whatever speed the runner had while it ran)."""
+    if "stats" in row:  # a row of `pool_baselines`
+        return {name: tuple(pair) for name, pair in row["stats"].items()}
     samples = row.get("layouts") or [row]
     ratios = [rel(s["bt_ns"], s["ex_ns"]) for s in samples]
     return {name: (pick(s["bt_ns"] for s in samples), None if None in ratios else pick(ratios))
             for name, pick in (("best", min), ("median", statistics.median))}
+
+
+def median_or_none(values):
+    values = [x for x in values if x is not None]
+    return statistics.median(values) if values else None
+
+
+def pool_baselines(nights):
+    """Join earlier nights' results, newest first, into one baseline (None for none).
+
+    A row's best and median, and its reductions and words, are the medians of the
+    nights that have it. The rows are the newest night's, so a row that was
+    retired is not looked for."""
+    if len(nights) <= 1:
+        return nights[0] if nights else None
+    rows = {}
+    for rid, newest in nights[0]["rows"].items():
+        same = [n["rows"][rid] for n in nights if rid in n["rows"]]
+        per_night = [stats(row) for row in same]
+        row = {c: statistics.median(x[c] for x in same) for c in COLS}
+        row["label"] = newest["label"]
+        row["stats"] = {name: [median_or_none(s[name][i] for s in per_night) for i in (0, 1)]
+                        for name in per_night[0]}
+        rows[rid] = row
+    metas = [n.get("meta", {}) for n in nights]
+    return {"meta": {**metas[0], "nights": [f"{m.get('sha', '?')} ({m.get('date', '?')})" for m in metas]},
+            "rows": rows}
 
 
 def pct(cur, base):
@@ -243,7 +279,7 @@ def cmd_parse(args):
 
 def cmd_compare(args):
     current = load(args.current)
-    baseline = load(args.baseline) if args.baseline else None
+    baseline = pool_baselines([load(path) for path in args.baseline])
     lines, regressed = compare(current, baseline, args.threshold)
     out = ["## vs-elixir nightly subset (time-gated: BT ns/op relative to the Elixir control)", ""]
     if baseline is None:
@@ -251,8 +287,12 @@ def cmd_compare(args):
                    "nothing to compare, the check passes. Tonight's figures become the baseline.")
     else:
         bm, cm = baseline.get("meta", {}), current.get("meta", {})
-        out.append(f"Baseline: `{bm.get('sha', '?')}` ({bm.get('date', '?')}, {bm.get('layouts', '1')} layout(s)); "
-                   f"current: `{cm.get('sha', '?')}` ({cm.get('date', '?')}, {cm.get('layouts', '1')} layout(s)). "
+        nights = bm.get("nights")
+        base = (f"the median of the last {len(nights)} stored nights, {', '.join(nights)}" if nights
+                else f"`{bm.get('sha', '?')}` ({bm.get('date', '?')}, {bm.get('layouts', '1')} layout(s))")
+        out.append(f"Baseline: {base}; "
+                   f"current: `{cm.get('sha', '?')}` ({cm.get('date', '?')}, {cm.get('layouts', '1')} layout(s), "
+                   f"CPU: {cm.get('cpu', '?')}). "
                    f"A row fails when Beamtalk ns/op relative to the Elixir control (BT/EX) is more than "
                    f"{args.threshold:g}% above the baseline both at its best and at its median over the code "
                    "layouts (`ok (layout)`: only one of the two is); "
@@ -265,7 +305,7 @@ def cmd_compare(args):
                    f"(more than {args.threshold:g}% above the baseline, or missing). "
                    "Not failing yet: a second job measures again on a fresh runner.")
     elif regressed:
-        out.append(f"**FAIL:** {', '.join(regressed)}: more than {args.threshold:g}% slower than the previous night, "
+        out.append(f"**FAIL:** {', '.join(regressed)}: more than {args.threshold:g}% slower than the baseline, "
                    "or missing from tonight's results.")
     else:
         out.append("**PASS**")
@@ -291,7 +331,7 @@ def load(path):
 
 def cmd_confirm(args):
     first, second = load(args.first), load(args.current)
-    baseline = load(args.baseline) if args.baseline else None
+    baseline = pool_baselines([load(path) for path in args.baseline])
     confirmed, unconfirmed, merged = confirm_rows(first, second, baseline, args.threshold)
     lines, _ = compare(second, baseline, args.threshold)
     fm, sm = first.get("meta", {}), second.get("meta", {})
@@ -326,7 +366,7 @@ def main(argv=None):
     pp.set_defaults(fn=cmd_parse)
     pc = sub.add_parser("compare")
     pc.add_argument("current")
-    pc.add_argument("--baseline")
+    pc.add_argument("--baseline", nargs="+", default=[], help="earlier nights' results, newest first")
     pc.add_argument("--threshold", type=float, default=THRESHOLD_DEFAULT)
     pc.add_argument("--summary")
     pc.add_argument("--defer", action="store_true",
@@ -336,7 +376,7 @@ def main(argv=None):
     pf = sub.add_parser("confirm")
     pf.add_argument("current", help="the second measurement")
     pf.add_argument("--first", required=True, help="results.json of the first measurement")
-    pf.add_argument("--baseline")
+    pf.add_argument("--baseline", nargs="+", default=[], help="as for compare")
     pf.add_argument("--threshold", type=float, default=THRESHOLD_DEFAULT)
     pf.add_argument("--summary")
     pf.add_argument("--merged-out", help="write the results to store as the next baseline")
