@@ -187,21 +187,24 @@ refused() ->
     ),
     ?assert(changed('ClassFactsFx')).
 
-%% Before the registrar is asked.
+%% Before the registrar is asked. Only a compiled module is missing then; a definition by
+%% `ClassBuilder` that is refused leaves the class as it was.
 refused_by_builder() ->
+    Compiled = #{moduleName => bt6614_side_b},
+    OtherPackage = #{superclassRef => 'Object', superclassPackage => <<"no_such_package">>},
     Refusals = [
-        {other_package, #{superclassRef => 'Object', superclassPackage => <<"no_such_package">>}},
-        {missing_superclass, #{superclassRef => 'NoSuchClassFactsFx'}}
+        {compiled, maps:merge(Compiled, OtherPackage), true},
+        {other_package, OtherPackage, false},
+        {missing_superclass, #{superclassRef => 'NoSuchClassFactsFx'}, false}
     ],
-    %% `B` is there, so it is not moved below a missing class.
     [
         begin
             ok = two_classes(),
             {Name, {error, #beamtalk_error{}}} =
                 {Name, beamtalk_class_builder:register(State#{className => ?B})},
-            ?assertEqual({Name, true}, {Name, changed()})
+            ?assertEqual({Name, Changed}, {Name, changed()})
         end
-     || {Name, State} <- Refusals
+     || {Name, State, Changed} <- Refusals
     ].
 
 register_compiled(ModuleAbi, Superclass) ->

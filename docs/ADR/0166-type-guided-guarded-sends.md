@@ -333,7 +333,7 @@ This is every write that a look-up reads for one of the four facts, with the gua
 | A module loads that was compiled against another version of a class | The guard of that class changes when the module records |
 | A class isn't loaded yet | Nothing, if there is a module file for it: the first call loads it, and it is compared then. Without a file its guard changes |
 | A class that a loaded module relies on loads without its superclass | Its guard changes |
-| A class is refused at load, by the registrar or before it (`beamtalk_class_builder:register/1`: a superclass from another package, a missing one, a sealed method) | Its guard changes |
+| A class is refused at load, by the registrar or before it (`beamtalk_class_builder:register/1`: a superclass from another package, or one whose rename doesn't end in time) | Its guard changes. A `ClassBuilder` definition that is refused changes nothing |
 | The registrar restarts | All facts are compared again |
 | A guard can't be changed, because somebody else loaded it and a process still runs the version before | The registrar ends, and the next one compares all facts. If the guard still can't be changed, the runtime stops |
 | The table of the facts is lost | Every guard changes |

@@ -113,9 +113,10 @@ register(BuilderState) when is_map(BuilderState) ->
             {error, _} = NotFound -> NotFound
         end,
     case {Answer, BuilderState} of
-        {{error, _}, #{className := ClassName}} when is_atom(ClassName) ->
+        {{error, _}, #{className := ClassName, moduleName := _}} when is_atom(ClassName) ->
             %% BT-7120: as for a refusal by the registrar. Compiled code that may call the module
-            %% directly has to look the class up now, to say that there is none, and why.
+            %% directly has to look the class up now, to say that there is none, and why. A refused
+            %% definition without a module (`ClassBuilder`) leaves the class as it was.
             ok = beamtalk_class_guard:change(ClassName, refused),
             Answer;
         _ ->
