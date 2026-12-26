@@ -70,7 +70,10 @@
     class := binary(),
     selector := binary() | undefined,
     side := side() | undefined,
-    start := non_neg_integer()
+    start := non_neg_integer(),
+    %% How much of the method's span is indentation (BT-7154). Not in older entries and for
+    %% a class header.
+    indent => non_neg_integer()
 }.
 
 %% ADR 0114: one reported-but-never-rewritten sender in a

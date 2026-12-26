@@ -248,9 +248,10 @@ site_from_json(Map) when is_map(Map) ->
             <<"selector">> := Selector,
             <<"side">> := Side,
             <<"start">> := Start
-        } ->
+        } = Method ->
+            Indent = maps:from_list([{indent, I} || #{<<"indent">> := I} <- [Method]]),
             Site#{
-                method => #{
+                method => Indent#{
                     class => Class,
                     selector => from_null(Selector),
                     side => decode_side(Side),
@@ -264,8 +265,11 @@ site_from_json(Map) when is_map(Map) ->
 -spec site_method_to_json(site_method() | undefined) -> map() | null.
 site_method_to_json(undefined) ->
     null;
-site_method_to_json(#{class := Class, selector := Selector, side := Side, start := Start}) ->
-    #{
+site_method_to_json(
+    #{class := Class, selector := Selector, side := Side, start := Start} = Method
+) ->
+    Indent = maps:from_list([{<<"indent">>, I} || #{indent := I} <- [Method]]),
+    Indent#{
         <<"class">> => Class,
         <<"selector">> => null_or(Selector),
         <<"side">> => side_json(Side),
