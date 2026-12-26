@@ -35,6 +35,7 @@ fn sig(name: &str, params: &[&str], ret: &str) -> FunctionSignature {
         return_type: extracted(ret),
         provenance: TypeProvenance::Extracted,
         line: None,
+        declared: None,
     }
 }
 

@@ -23,7 +23,7 @@ use super::super::known_remote;
 use super::super::sendability;
 use super::super::type_resolver;
 use super::super::well_known::WellKnownClass;
-use super::super::{DynamicReason, InferredType, TypeChecker};
+use super::super::{DynamicReason, InferredType, TypeChecker, TypeCx};
 use super::UnionArgCompat;
 use super::compat::AliasReference;
 
@@ -506,30 +506,6 @@ impl TypeChecker {
                     AliasReference::Declared(expected_declared),
                 )
             };
-            // A protocol-typed parameter is registered as a synthetic
-            // sealed-abstract class entry by `register_protocol_classes`,
-            // so `hierarchy.has_class` sees it and the nominal
-            // walk below no longer takes the "unknown type → compatible"
-            // escape hatch. Nominal subtyping doesn't apply to protocols —
-            // conformance is structural — so defer entirely to
-            // `check_protocol_conformance_in_module` /
-            // `check_protocol_argument_conformance` (which run later in
-            // `check_module_with_protocols` and consult the protocol
-            // registry) rather than flagging a false "expects P, got C"
-            // mismatch here for an argument that structurally conforms.
-            // Applies to both class-side and instance-side params — the
-            // nominal walk has no protocol awareness on either path.
-            let names_protocol = match &alias_reference {
-                AliasReference::Declared(declared) => declared
-                    .base_name()
-                    .is_some_and(|base| hierarchy.is_protocol_class(base)),
-                AliasReference::Resolved(resolved) => resolved
-                    .as_known()
-                    .is_some_and(|base| hierarchy.is_protocol_class(base)),
-            };
-            if names_protocol {
-                continue;
-            }
             // `method.param_types` predates ADR 0108 and stores a
             // bare `EcoString` with no alias provenance — unlike an
             // `InferredType`, which tags via
@@ -539,9 +515,8 @@ impl TypeChecker {
             // registered alias so this diagnostic renders `AliasName
             // (expansion)` just like a mismatched alias-typed local/return
             // type already does; fall back to the existing `UndefinedObject`
-            // -> `Nil` display otherwise. Computed once here
-            // (after the protocol-type early-continue above, which never
-            // needs it) and reused by every `arg_ty` arm below.
+            // -> `Nil` display otherwise. Computed once here and reused by
+            // every `arg_ty` arm below.
             let expected_display = self
                 .alias_registry
                 .as_ref()
@@ -558,6 +533,7 @@ impl TypeChecker {
             // type read once through the boundary, a substituted type as
             // resolved. `expected_structural` is its spelling for the metatype
             // rules, which still read text (ADR 0161 step 4c).
+            let declared_here = matches!(alias_reference, AliasReference::Declared(_));
             let expanded = Self::expand_alias_structural(
                 alias_reference,
                 self.alias_registry.as_deref(),
@@ -575,6 +551,17 @@ impl TypeChecker {
                     ),
                 });
             self.referenced_aliases.extend(alias_deps);
+            // A parameter declared as a protocol, or as an alias of one, is
+            // the conformance pass's (`check_protocol_argument_conformance`,
+            // which runs later and words the finding as conformance). It
+            // reads the declaration, so a class type parameter bound to a
+            // protocol (`add:` on a `List(Engine)`) is judged here.
+            if declared_here
+                && matches!(&expected_resolved, InferredType::Known { class_name, .. }
+                    if self.cx(hierarchy).names_protocol(class_name))
+            {
+                continue;
+            }
             // A class literal and a class-method `self` infer `Meta` and take
             // the metatype path; this flag is the fallback for a class-literal
             // expression whose inferred type is still an instance (a caller
@@ -664,38 +651,63 @@ impl TypeChecker {
         // ADR 0147: a shape on either side (an alias to one included) is
         // judged structurally; the nominal rules know no `#{...}` class.
         let parts = self.cx_parts();
-        let cx = parts.cx(hierarchy, None);
+        let cx = parts.cx(hierarchy);
         let expected_resolved = (arg_ty.contains_shape(&cx)
             || class_subst.values().any(|t| t.contains_shape(&cx))
             || self.declared_may_be_shape(expected_declared))
         .then(|| self.resolve_declared_recording_aliases(expected_declared, class_subst))
         .filter(|resolved| resolved.contains_shape(&cx) || arg_ty.contains_shape(&cx));
-        // `handled`: the shape or set-operator rules took the argument;
-        // `set_operator_verdict`: `union_accepts` judged it, protocols
-        // included.
-        let (handled, set_operator_verdict) = if let Some(expected_resolved) = expected_resolved {
-            self.check_shape_arg(site, arg_ty, &expected_resolved, hierarchy);
-            (true, false)
-        } else {
-            let judged = self.check_set_operator_arg(
+        // Whether the shape or set-operator rules took the argument, the
+        // protocols of a distributed intersection included.
+        let distributed = self.intersection_has_union_operand(expected_declared);
+        if let Some(expected_resolved) = expected_resolved {
+            // The protocols the parameter declares are the conformance pass's,
+            // as in [`Self::set_operator_accepts`], unless it leaves this
+            // argument or a distributed intersection alone.
+            let reported_elsewhere = if distributed || Self::is_or_has_shape(arg_ty, &cx) {
+                Vec::new()
+            } else {
+                self.protocol_registry
+                    .clone()
+                    .map_or_else(Vec::new, |registry| {
+                        self.protocol_operands(expected_declared, hierarchy, &registry)
+                    })
+            };
+            self.check_shape_arg(
                 site,
                 arg_ty,
-                expected_declared,
-                class_subst,
+                &expected_resolved,
+                &reported_elsewhere,
                 hierarchy,
             );
-            (judged, judged)
-        };
-        if !set_operator_verdict && self.intersection_has_union_operand(expected_declared) {
+            return true;
+        }
+        let judged =
+            self.check_set_operator_arg(site, arg_ty, expected_declared, class_subst, hierarchy);
+        if !judged && distributed {
             self.check_distributed_protocols(site, arg_ty, expected_declared, hierarchy);
         }
-        handled
+        judged
+    }
+
+    /// Whether a value of type `ty` may itself be a map shape, not only hold
+    /// one: a shape, or a union with one. The protocol-conformance pass judges
+    /// no such argument (`check_protocol_argument_conformance`).
+    fn is_or_has_shape(ty: &InferredType, cx: &TypeCx<'_>) -> bool {
+        let normal = cx.head_normal_if_alias(ty);
+        match normal.as_ref().unwrap_or(ty) {
+            InferredType::Shape { .. } => true,
+            InferredType::Union { members, .. } => members
+                .iter()
+                .any(|m| matches!(m, InferredType::Shape { .. })),
+            _ => false,
+        }
     }
 
     /// The protocol operands of an intersection with a union operand
     /// (`(A | B) & P`), checked by structural conformance when the argument
-    /// check reached no verdict on it (the shape rules took the argument, or
-    /// the distributed union could not be judged). The protocol-conformance
+    /// check reached no verdict on it (the distributed union could not be
+    /// judged). The protocol-conformance
     /// pass always leaves such a parameter to this check (BT-5363), so this
     /// is the one place its protocols are reported in that case.
     fn check_distributed_protocols(
@@ -747,7 +759,7 @@ impl TypeChecker {
         // its protocols out and leaves it alone; judge them here. Any other
         // `&` keeps its protocol operands for that pass (BT-5360).
         let distributed_intersection = if self.intersection_has_union_operand(expected_declared) {
-            let cx = self.cx_with_protocols(hierarchy, self.protocol_registry.as_deref());
+            let cx = self.cx(hierarchy);
             match &expected_resolved {
                 InferredType::Union { members, .. } => Self::union_accepts(arg_ty, members, &cx),
                 resolved @ (InferredType::Known { .. }
@@ -760,7 +772,7 @@ impl TypeChecker {
         } else {
             None
         };
-        let cx = self.cx_with_protocols(hierarchy, self.protocol_registry.as_deref());
+        let cx = self.cx(hierarchy);
         let Some(fits) = distributed_intersection
             .or_else(|| Self::set_operator_accepts(arg_ty, &expected_resolved, &cx))
             .or_else(|| {
@@ -863,13 +875,7 @@ impl TypeChecker {
             DeclaredType::Intersection { left, right } => {
                 let left = self.resolve_set_operator_operands(left, class_subst, hierarchy);
                 let right = self.resolve_set_operator_operands(right, class_subst, hierarchy);
-                let protocol_registry = self.protocol_registry.clone();
-                InferredType::intersect(
-                    &left,
-                    &right,
-                    provenance,
-                    &self.cx_with_protocols(hierarchy, protocol_registry.as_deref()),
-                )
+                InferredType::intersect(&left, &right, provenance, &self.cx(hierarchy))
             }
             DeclaredType::Difference { base, excluded } => {
                 let base = self.resolve_set_operator_operands(base, class_subst, hierarchy);
@@ -981,13 +987,15 @@ impl TypeChecker {
 
     /// A shape argument or parameter, judged structurally (ADR 0147).
     /// `expected_resolved` is the parameter type with the receiver's generic
-    /// params substituted. One argument of
+    /// params substituted, `reported_elsewhere` its protocols that the
+    /// conformance pass judges for this argument. One argument of
     /// [`Self::check_args_against_param_types`].
     fn check_shape_arg(
         &mut self,
         site: &ArgSite<'_>,
         arg_ty: &InferredType,
         expected_resolved: &InferredType,
+        reported_elsewhere: &[EcoString],
         hierarchy: &ClassHierarchy,
     ) {
         let ArgSite {
@@ -999,8 +1007,20 @@ impl TypeChecker {
             ..
         } = *site;
         let parts = self.cx_parts();
-        let cx = parts.cx(hierarchy, None);
-        if let Err(mismatch) = Self::shape_assignable(arg_ty, expected_resolved, &cx) {
+        let cx = parts.cx(hierarchy);
+        let elsewhere = |ty: &InferredType| {
+            matches!(ty, InferredType::Known { class_name, .. }
+                if reported_elsewhere.contains(class_name))
+        };
+        let verdict = match expected_resolved {
+            ty if elsewhere(ty) => return,
+            InferredType::Intersection { members, .. } => members
+                .iter()
+                .filter(|m| !elsewhere(m))
+                .try_for_each(|m| Self::shape_assignable(arg_ty, m, &cx)),
+            _ => Self::shape_assignable(arg_ty, expected_resolved, &cx),
+        };
+        if let Err(mismatch) = verdict {
             let param_pos = i + 1;
             let actual_display = arg_ty
                 .display_for_diagnostic()
@@ -1023,6 +1043,7 @@ impl TypeChecker {
                     .and_then(|arg| mismatch.key_span_in(arg, expected_resolved))
                     .unwrap_or(span),
             );
+            diag = self.with_missing_protocol_methods(diag, arg_ty, expected_resolved, hierarchy);
             diag = Self::with_arg_origin_note(diag, site);
             self.diagnostics.push(diag);
         }
@@ -1072,21 +1093,8 @@ impl TypeChecker {
         } else {
             arg_ty.clone()
         };
-        // A protocol in a type argument or in a union parameter (`P | Nil`) is
-        // judged structurally, with the registry. A bare argument against a
-        // protocol parameter is judged by `check_protocol_argument_conformance`,
-        // so the registry only joins in for the other two.
-        let has_type_args = matches!(
-            arg_ty,
-            InferredType::Known { type_args, .. } if !type_args.is_empty()
-        );
         let parts = self.cx_parts();
-        let judge = parts.cx(
-            hierarchy,
-            self.protocol_registry
-                .as_deref()
-                .filter(|_| has_type_args || matches!(expected, InferredType::Union { .. })),
-        );
+        let judge = parts.cx(hierarchy);
         // D13: a `Symbol` type argument fits a symbol-literal one at a call.
         let expected_args_widened = widen_symbol_literal_slots(expected, &[arg_ty]);
         let instance_compat = assignable_in(&judged, &expected_args_widened, &judge, Mode::Lenient);
@@ -1184,12 +1192,8 @@ impl TypeChecker {
         let Some(class_object) = ClassObjectType::of(arg_ty) else {
             return;
         };
-        let compat = Self::metatype_assignable(
-            arg_ty,
-            expected,
-            &self.cx_with_protocols(hierarchy, self.protocol_registry.as_deref()),
-            Mode::Lenient,
-        );
+        let compat =
+            Self::metatype_assignable(arg_ty, expected, &self.cx(hierarchy), Mode::Lenient);
         // A class whose superclass chain leaves the hierarchy cannot be shown to
         // miss a class-object type (`class_object_fits_through_unknown_parent`).
         let compat = compat
@@ -1272,17 +1276,11 @@ impl TypeChecker {
         // Check every other union member against the
         // expected type via the shared classification.
         let instance_members = Self::non_class_object_members(members);
-        // A union parameter's protocols are judged here, as in
-        // `check_known_arg`; a bare protocol by the conformance pass.
-        let registry = self
-            .protocol_registry
-            .as_deref()
-            .filter(|_| matches!(expected, InferredType::Union { .. }));
         // D13 applies to a union argument's members too, one member at a time.
         let (compat, incompatible) = match classify_union_arg_assignable_each(
             &instance_members,
             |member| widen_symbol_literal_slots(expected, &[member]),
-            &self.cx_with_protocols(hierarchy, registry),
+            &self.cx(hierarchy),
         ) {
             UnionArgCompat::AllCompatible | UnionArgCompat::Unclassifiable => return,
             UnionArgCompat::SomeIncompatible {
@@ -1509,7 +1507,7 @@ impl TypeChecker {
             let Some(mismatch) = Self::detect_assignment_type_mismatch(
                 &element_ty,
                 element_declared,
-                &self.cx_with_protocols(hierarchy, self.protocol_registry.as_deref()),
+                &self.cx(hierarchy),
             ) else {
                 continue;
             };

@@ -134,6 +134,7 @@ fn resolve_completion_type_response_resolves_ffi_call_with_populated_registry() 
             return_type: InferredType::known("List"),
             provenance: TypeProvenance::Extracted,
             line: None,
+            declared: None,
         }],
     );
 

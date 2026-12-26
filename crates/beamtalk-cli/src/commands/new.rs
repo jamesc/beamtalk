@@ -213,7 +213,7 @@ fn write_application_sources(path: &Utf8Path, name: &str) -> Result<()> {
 /// `beamtalk run` starts this automatically as an OTP application.
 Supervisor subclass: {sup_name}
 
-  strategy -> Symbol => #oneForOne
+  strategy -> SupervisionStrategy => #oneForOne
 
   childSpecs => #()
 "

@@ -1149,7 +1149,12 @@ impl InferredType {
     ) -> Option<EcoString> {
         if let Self::AliasRef { name, .. } = self
             && let Some(aliases) = aliases
-            && let Some(unfolded) = super::TypeCx::detached(hierarchy, Some(aliases)).unfold(self)
+            && let Some(unfolded) = super::TypeCx::detached_without_protocols(
+                hierarchy,
+                Some(aliases),
+                "a display: it unfolds one level and judges nothing",
+            )
+            .unfold(self)
             && unfolded.alias_display_name() == Some(name)
         {
             return unfolded.display_for_diagnostic();

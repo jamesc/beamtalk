@@ -245,6 +245,7 @@ fn lists_reverse_registry() -> NativeTypeRegistry {
             },
             provenance: TypeProvenance::Extracted,
             line: None,
+            declared: None,
         }],
     );
     reg

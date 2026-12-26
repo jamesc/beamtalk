@@ -294,15 +294,17 @@ do_revert(ClassNameBin, SelectorAtom, TargetSide) ->
         'changes revert:', 'Workspace', <<"Workspace changes revert:">>
     ),
     %% The author is the caller's: resolved outside the job the edit runs in.
-    {_Author, AuthorKind} = beamtalk_refactor_support:current_author_context(),
+    Author = beamtalk_refactor_support:current_author_context(),
     %% One edit: a rename that runs or waits when the undo is asked for is in the
     %% ChangeLog by the time the change is looked up and checked.
     beamtalk_repl_loader_support:edit_module_classes([ClassNameBin], fun() ->
-        revert_in_edit(ClassNameBin, SelectorAtom, TargetSide, AuthorKind)
+        revert_in_edit(ClassNameBin, SelectorAtom, TargetSide, Author)
     end).
 
--spec revert_in_edit(binary(), atom(), instance | class | undefined, human | agent) -> term().
-revert_in_edit(ClassNameBin, SelectorAtom, TargetSide, AuthorKind) ->
+-spec revert_in_edit(
+    binary(), atom(), instance | class | undefined, beamtalk_refactor_support:author()
+) -> term().
+revert_in_edit(ClassNameBin, SelectorAtom, TargetSide, {_, AuthorKind} = Author) ->
     case beamtalk_workspace_changelog:find_revert_target(ClassNameBin, SelectorAtom, TargetSide) of
         {ok, PrevBody, Entry} ->
             %% A *modify* revert: re-install the recorded prior body on the
@@ -349,6 +351,7 @@ revert_in_edit(ClassNameBin, SelectorAtom, TargetSide, AuthorKind) ->
             %% prior source — a class-level target, not a single-method patch.
             %% `revertAll:` undoes a removal the same way.
             ok = beamtalk_workspace_revert_set:undo_removal(ClassNameBin, PrevBody, Entry),
+            ok = beamtalk_repl_loader_renamed:after_undone_removal(ClassNameBin, Author),
             class_object_for(ClassNameBin);
         restore_class ->
             restore_replaced_class(ClassNameBin);
@@ -1245,7 +1248,7 @@ class_def_target(ClassNameBin, SelectorAtom, TargetSide) ->
 -spec retire_reverted_remove_class_entry(binary(), beamtalk_workspace_changelog:entry()) ->
     term().
 retire_reverted_remove_class_entry(ClassNameBin, Entry) ->
-    retire_reverted_entries(
+    Class = retire_reverted_entries(
         ClassNameBin,
         [beamtalk_workspace_changelog:entry_seq(Entry)],
         <<
@@ -1253,7 +1256,9 @@ retire_reverted_remove_class_entry(ClassNameBin, Entry) ->
             "retired (ChangeLog unreachable); it may still show as "
             "pending until a future flush or manual cleanup"
         >>
-    ).
+    ),
+    ok = beamtalk_repl_loader_renamed:restore_records(),
+    Class.
 
 %% Retire the ChangeLog entries `Seqs` of a revert that is already live and answer
 %% the class object. `Failure` completes the message `revert: <class>...`.
@@ -1328,6 +1333,9 @@ revert_rename_entry(ClassNameBin, Entry) ->
     end,
     case beamtalk_repl_loader_rewrite:revert_rename_sites(Entry, Retire) of
         {ok, RevertedClassBin} ->
+            %% The class can have had the old name of another renamed class, which now leads
+            %% to it and not to that one.
+            ok = beamtalk_repl_loader_renamed:restore_records(),
             class_object_for(RevertedClassBin);
         {error, Reason} ->
             beamtalk_error:raise(ensure_revert_error(Reason, ClassNameBin, undefined))
@@ -1344,15 +1352,17 @@ refuse_uses_of_undone_name(Entry) ->
     of
         true ->
             ok = beamtalk_class_refactor:refuse_uses_outside_classes('revert:', Class),
-            refuse_uses_since_rename(Entry, Class);
+            refuse_uses_not_renamed(Entry, Class);
         false ->
             ok
     end.
 
 %% The undo changes back what the rename changed. A class that was loaded or edited since,
-%% and uses the present name, is not part of that: its use would name no class.
--spec refuse_uses_since_rename(beamtalk_workspace_changelog:entry(), binary()) -> ok.
-refuse_uses_since_rename(Rename, Class) ->
+%% and uses the present name, is not part of that: its use would name no class. Nor is a use
+%% from before the rename, left by an earlier class of that name (BT-7190). A load leaves no
+%% entry, so the two can't be told apart, and the message is one that holds for both.
+-spec refuse_uses_not_renamed(beamtalk_workspace_changelog:entry(), binary()) -> ok.
+refuse_uses_not_renamed(Rename, Class) ->
     Old = beamtalk_workspace_changelog:entry_old_class(Rename),
     [_Definition | Sites] = beamtalk_workspace_changelog:entry_sites(Rename),
     %% The sites have the names from before the rename, and a use the present ones.
@@ -1370,24 +1380,24 @@ refuse_uses_since_rename(Rename, Class) ->
             ok;
         [] ->
             ok;
-        Since ->
+        Others ->
             beamtalk_error:raise(
                 beamtalk_error:with_hint(
                     revert_state_error(
                         iolist_to_binary([
                             <<"Cannot undo the rename: ">>,
                             Class,
-                            <<" is used since by ">>,
-                            lists:join(<<", ">>, [use_text(Use) || Use <- Since]),
-                            <<". Nothing was changed.">>
+                            <<" is also used by ">>,
+                            lists:join(<<", ">>, [use_text(Use) || Use <- Others]),
+                            <<", which the rename did not change. Nothing was changed.">>
                         ])
                     ),
                     iolist_to_binary([
-                        <<"Rename it back instead, which changes them too: `">>,
+                        <<"If they mean this class, rename it back, which changes them too: `">>,
                         Class,
                         <<" renameTo: #">>,
                         Old,
-                        <<"`. Or take the class out of them first.">>
+                        <<"`. If not, take the name out of them first.">>
                     ])
                 )
             )

@@ -109,13 +109,20 @@ pub(crate) fn current_otp_version() -> Option<&'static str> {
 /// major cannot be probed, matching every other consumer of
 /// [`current_otp_version`]; above the window is only a warning
 /// (`build::warn_if_otp_out_of_window`), since newer releases load older code.
-pub(crate) fn require_supported_otp() -> miette::Result<()> {
+///
+/// The same paths must not start on an install whose old modules cannot be
+/// removed (BT-5877), so that error is raised here too: later steps of a build
+/// treat a runtime they cannot find as optional and would hide it.
+pub(crate) fn require_usable_toolchain() -> miette::Result<()> {
     match super::build::current_otp_major().and_then(beamtalk_cli::otp_support::below_floor_message)
     {
         Some(msg) => Err(miette::miette!(
             "{msg}\n\n  Install a supported Erlang/OTP and run `beamtalk doctor` to check."
         )),
-        None => Ok(()),
+        None => match beamtalk_cli::repl_startup::find_runtime_dir() {
+            Err(e) if e.is::<beamtalk_core::install_modules::ShadowingModules>() => Err(e),
+            _ => Ok(()),
+        },
     }
 }
 

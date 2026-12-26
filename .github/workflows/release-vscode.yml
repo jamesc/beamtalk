@@ -8,7 +8,10 @@
 #
 #   build-and-attach  (`attach_to_release` + `tag`) package the .vsix and attach
 #                     it to the GitHub (pre-)release named by `tag`. release.yml's
-#                     tag flow runs this, so uat tests the exact .vsix.
+#                     tag flow runs this, so uat tests the exact .vsix. nightly.yml
+#                     runs it with `tag: nightly` and `rolling: true` (BT-7006): the
+#                     `nightly` release has no promotion step, so attaching there is
+#                     publishing, and publish-guard.sh (`rolling`) runs before the upload.
 #   publish           (`publish`) push a .vsix to the VS Code Marketplace. With
 #                     `tag` it publishes the .vsix ATTACHED to that release (the
 #                     tested bytes) and does not rebuild; without `tag` it
@@ -33,7 +36,7 @@
 #   3. LSP-only bugfixes can ship without a full compiler release
 #
 # Trigger modes:
-#   - workflow_call: release.yml (build-and-attach) and
+#   - workflow_call: release.yml and nightly.yml (build-and-attach) and
 #     promote.yml (publish, with `vsix_sha256` and `environment:
 #     release-promotion`, BT-5315)
 #   - workflow_dispatch: manual build or attach. A manual publish is refused
@@ -89,6 +92,11 @@ on:
         required: false
         type: string
         default: ''
+      rolling:
+        description: '`tag` is a rolling channel release (nightly): attaching publishes, so the publish guard runs first'
+        required: false
+        type: boolean
+        default: false
       vsix_sha256:
         description: 'With publish + tag: the sha256 the attached .vsix must have (the bytes uat tested); refused if it differs'
         required: false
@@ -105,8 +113,9 @@ on:
 
 concurrency:
   # Keyed by tag/commit too: two release.yml runs from one branch must not
-  # cancel each other's lane and leave a half-attached pre-release.
-  group: release-vscode-${{ inputs.tag || inputs.ref || github.ref }}-${{ inputs.publish && 'publish' || 'build' }}
+  # cancel each other's lane and leave a half-attached pre-release. A rolling
+  # caller (nightly) adds its run id, as in liveview-release.yml.
+  group: release-vscode-${{ inputs.tag || inputs.ref || github.ref }}-${{ inputs.publish && 'publish' || 'build' }}${{ inputs.rolling && format('-{0}', github.run_id) || '' }}
   cancel-in-progress: true
 
 permissions:
@@ -168,6 +177,28 @@ jobs:
     permissions:
       contents: write # gh release upload
     steps:
+      # As in liveview-release.yml: attaching to a rolling release publishes, and a
+      # re-run must not put its file on a newer build's release (BT-5325, BT-7065).
+      # Before the download: a checkout empties the workspace.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        if: ${{ inputs.rolling }}
+        with:
+          ref: ${{ inputs.ref }}
+          persist-credentials: false
+
+      - name: Check this caller may publish to the rolling release
+        if: ${{ inputs.rolling }}
+        env:
+          RELEASE_PUBLISH_MODE: ${{ vars.RELEASE_PUBLISH_MODE }}
+        run: scripts/ci/publish-guard.sh "VS Code extension nightly publish" rolling
+
+      - name: Check the rolling release still has this commit
+        if: ${{ inputs.rolling }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ inputs.tag }}
+        run: python3 scripts/ci/bt-ci rolling-not-older --repo "${GITHUB_REPOSITORY}" --tag "${RELEASE_TAG}" --sha "$(git rev-parse HEAD)" --same
+
       - name: Download VSIX
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with:

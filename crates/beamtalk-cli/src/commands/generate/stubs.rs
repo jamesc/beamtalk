@@ -346,6 +346,7 @@ mod tests {
             return_type,
             provenance: TypeProvenance::Extracted,
             line: None,
+            declared: None,
         }
     }
 

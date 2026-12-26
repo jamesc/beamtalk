@@ -1,0 +1,6 @@
+// Copyright 2026 James Casey
+// SPDX-License-Identifier: Apache-2.0
+
+/// `Good` and `Bad` conform to this one.
+Protocol define: Other
+  other: n :: Integer -> Integer

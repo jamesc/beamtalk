@@ -31,6 +31,7 @@ without) and three selectors. Collisions are where the bugs are.
 | `rename/2` | `beamtalk_object_class:rename/2`: the class at one name takes another; the old name then answers `undefined`, a held class object fails as the old name does, and a read already under way follows the move (BT-6486, BT-6712) |
 | `resolve/1`, then `class_methods/1`, `class_local_methods/1`, `class_includes/2` | readers that take a class **object**, which stands for its name: resolve, then use, with a removal allowed between the two (BT-6432) |
 | `send/3` | a message sent to the class by the normal dispatch path, `dynamic` (`beamtalk_message_dispatch:send/3`) or `static` (a compiled class-literal send: the static-call map, else `static_call_target/4`, else dynamic); BT-6441 |
+| `restore_rename/2` | `beamtalk_class_registrar:restore_rename/2`: the old name of an earlier rename leads to the class at the new one again, unless a class has the old name (BT-7189) |
 | `send_held/2`, `construct_held/1` | a message, and a constructor, sent to a class object from an earlier `resolve`, with a removal, redefinition or rename allowed between the two: answered by the class that has the object's name now, also after a rename (ADR 0167 §2, BT-6712) |
 | `patch/2` | an ADR 0084 live patch: a runtime fun shadows a compiled class-side method of a backed class (`beamtalk_test_class_row:install_class_fun/3`) |
 | `row/1` | reads of the class's row, 50 in a row (`beamtalk_class_metadata:snapshot/1`): `{row, Sels, Doc}`, or `torn` when its columns do not come from one write |
@@ -154,7 +155,8 @@ the name it was resolved under and follows the rename record (`renames` in the s
 of `beamtalk_class_renames`): its held name first, when a class holds it, else the record, hop
 by hop, and nothing when the chain ends at no class. A `define` of the old name that overlaps
 the rename answers after it (BT-6520): the registrar runs one change at a time. A `define` of a name drops the record
-that leaves it; a `remove` drops the records that lead to it (`forget_renames_to/1`). The
+that leaves it; a `remove` drops the records that lead to it (`forget_renames_to/1`). A `restore_rename` writes a record without
+a rename: a held object follows it as it follows one from a rename (BT-7189). The
 old name answers `undefined`, `false` and `[]` until another class takes it.
 
 ## A held class object follows its name (BT-6439)
@@ -193,6 +195,7 @@ contract change: it must fail `held_object_follows_name_test_/0` and the postcon
     define/2,
     redefine/2,
     rename/2,
+    restore_rename/2,
     remove/1,
     lookup/1,
     responds/2,
@@ -1877,6 +1880,7 @@ command(S = #{handles := Handles, made := Made}) ->
             {2, ?M:call(?MODULE, remove, [There])},
             {1, ?M:call(?MODULE, set_doc, [There])},
             {1, ?M:call(?MODULE, kill_registrar, [])},
+            {2, ?M:call(?MODULE, restore_rename, [free_name(), free_name()])},
             {3, ?M:call(?MODULE, construct, [There])},
             {1, ?M:call(?MODULE, kill_owner, [There])}
         ] ++ Renames ++ Readers ++ HeldReaders ++ MadeReaders
@@ -2011,6 +2015,10 @@ note_made(Old, Step, S = #{made := Made}) ->
 moves(#{classes := C}, O, N) ->
     is_map_key(O, C) andalso not is_map_key(N, C).
 
+%% Whether the old name `O` can lead to `N`: no class has the one, and one has the other.
+is_restored(#{classes := C}, O, N) ->
+    is_map_key(N, C) andalso not is_map_key(O, C).
+
 %% What each class has held so far in the case (`hist`), absent as `[]`: a read that
 %% spans several classes may answer from different instants, so the parallel form checks
 %% it against everything a class held (BT-6437), the sequential form against `classes`.
@@ -2054,6 +2062,14 @@ next_state_up(S = #{classes := C, renames := Rn}, _R, {call, _, rename, [O, N]})
                 maps:remove(N, Rn)
             ),
             S#{classes := maps:remove(O, C#{N => maps:get(O, C)}), renames := Moved#{O => N}};
+        false ->
+            S
+    end;
+next_state_up(S = #{renames := Rn}, _R, {call, _, restore_rename, [O, N]}) ->
+    case is_restored(S, O, N) of
+        true ->
+            %% No record can lead to `O`: no class has it (`remove`), or a rename moved them on.
+            S#{renames := (maps:remove(N, Rn))#{O => N}};
         false ->
             S
     end;
@@ -2119,6 +2135,11 @@ postcondition(S, {call, _, rename, [O, N]}, R) ->
     case moves(S, O, N) of
         true -> R =:= ok;
         false -> R =:= not_renamed
+    end;
+postcondition(S, {call, _, restore_rename, [O, N]}, R) ->
+    case is_restored(S, O, N) of
+        true -> R =:= ok;
+        false -> R =:= not_recorded
     end;
 %% A write that was running when the registrar died answers a structured error, whether or not
 %% it took effect.
@@ -2742,6 +2763,17 @@ rename_answer(Old, New, Answer) ->
         registrar_down -> registrar_down;
         {error, {already_registered, New}} -> not_renamed;
         Other -> rename_answer(unavailable(Old, Other))
+    end.
+
+%% Made again when another command kills the registrar: writing the record twice is writing it once.
+restore_rename(Old, New) ->
+    Answer = beamtalk_class_registrar:restore_rename(Old, New),
+    case is_registrar_down(Answer) of
+        true ->
+            ok = await_registrar(),
+            restore_rename(Old, New);
+        false ->
+            Answer
     end.
 
 %% A rename whose registrar is killed right before, or right after, it writes the new row.

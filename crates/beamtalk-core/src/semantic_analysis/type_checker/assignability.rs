@@ -59,34 +59,86 @@ use ecow::EcoString;
 use crate::semantic_analysis::alias_registry::AliasRegistry;
 use crate::semantic_analysis::class_hierarchy::{ClassHierarchy, DeclaredType};
 use crate::semantic_analysis::protocol_registry::ProtocolRegistry;
+use crate::source_analysis::Diagnostic;
 
 use super::class_order::{Instance, class_is_below, classes_disjoint, instance_class_known};
 use super::diagnostic_facts::ClassObjectType;
 use super::shape_assignability::ShapeMismatch;
 use super::validation::UnionArgCompat;
+use super::well_known::WellKnownClass;
 use super::{InferredType, TypeChecker, TypeStringContext, type_resolver};
 use crate::semantic_analysis::type_checker::TypeCx;
 use crate::semantic_analysis::type_checker::type_context::{Assumed, Judgement};
 
 impl TypeChecker {
     /// Is a value declared `actual` accepted where `expected` is declared?
-    /// Both are read once through [`resolve_declared_boundary`] (no alias or
-    /// protocol registry: an alias or protocol name is judged as any class
-    /// name) and judged by [`assignable_alias_free`] leniently. For the callers outside
-    /// the type checker that hold declared types only, e.g. trait expansion.
+    /// Both are read once through [`resolve_declared_boundary`] (no alias
+    /// table: an alias name is judged as any class name) and judged by
+    /// [`assignable_in`] leniently, a protocol by conformance. For the callers
+    /// outside the type checker that hold declared types only, e.g. trait
+    /// expansion.
     pub(crate) fn declared_assignable(
         actual: &DeclaredType,
         expected: &DeclaredType,
         hierarchy: &ClassHierarchy,
+        protocols: &ProtocolRegistry,
     ) -> bool {
         let read = |declared: &DeclaredType| {
-            resolve_declared_boundary(declared, hierarchy, None, None, None).0
+            resolve_declared_boundary(declared, hierarchy, None, Some(protocols), None).0
         };
-        assignable_alias_free(&read(actual), &read(expected), hierarchy, Mode::Lenient)
+        assignable_in(
+            &read(actual),
+            &read(expected),
+            &TypeCx::alias_free(hierarchy, protocols),
+            Mode::Lenient,
+        )
     }
 }
 
-/// Which unknown-class rule [`assignable_alias_free`] applies.
+impl TypeChecker {
+    /// [`Self::declared_assignable`]'s counterpart for a declared return type:
+    /// does `actual` refine `expected` ([`return_refinement`]), a protocol
+    /// judged by conformance?
+    pub(crate) fn declared_return_refines(
+        actual: &DeclaredType,
+        expected: &DeclaredType,
+        hierarchy: &ClassHierarchy,
+        protocols: &ProtocolRegistry,
+    ) -> bool {
+        let read = |declared: &DeclaredType| {
+            resolve_declared_boundary(declared, hierarchy, None, Some(protocols), None).0
+        };
+        return_refinement(
+            &read(actual),
+            &read(expected),
+            &TypeCx::alias_free(hierarchy, protocols),
+        )
+    }
+
+    /// `diag`, which says that a value declared `actual` does not fit
+    /// `expected`, with the protocol methods it lacks named in the hint
+    /// (`with_missing_protocol_methods`), for the callers of
+    /// [`Self::declared_assignable`].
+    pub(crate) fn with_missing_declared_methods(
+        diag: Diagnostic,
+        actual: &DeclaredType,
+        expected: &DeclaredType,
+        hierarchy: &ClassHierarchy,
+        protocols: &ProtocolRegistry,
+    ) -> Diagnostic {
+        let read = |declared: &DeclaredType| {
+            resolve_declared_boundary(declared, hierarchy, None, Some(protocols), None).0
+        };
+        Self::with_missing_methods_in(
+            diag,
+            &read(actual),
+            &read(expected),
+            &TypeCx::alias_free(hierarchy, protocols),
+        )
+    }
+}
+
+/// Which unknown-class rule [`assignable_in`] applies.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Mode {
     /// Argument and return rule: a class unknown to the hierarchy is
@@ -136,30 +188,26 @@ pub(super) fn resolve_declared_boundary(
     )
 }
 
-/// [`assignable_in`] for types read without an alias table: one that holds a
-/// recursive alias reference judges it gradually, never by its unfolding.
-/// The checker judges its own types with `assignable_in` and its
-/// [`TypeChecker::cx`](super::TypeChecker), which lends the table.
-///
-/// See the module doc for the modes and the decisions this applies. Protocols
-/// are judged nominally; use [`assignable_in`] with a registry to judge them
-/// structurally.
+/// [`assignable_in`] for the tests that need neither an alias table nor
+/// protocols. The checker judges with `assignable_in` and its
+/// [`TypeChecker::cx`](super::TypeChecker), which lends both.
+#[cfg(test)]
 pub(super) fn assignable_alias_free(
     actual: &InferredType,
     expected: &InferredType,
     hierarchy: &ClassHierarchy,
     mode: Mode,
 ) -> bool {
-    assignable_in(actual, expected, &TypeCx::alias_free(hierarchy, None), mode)
+    assignable_in(actual, expected, &TypeCx::new(hierarchy, None), mode)
 }
 
 /// The coinductive step of [`assignable_in`] for a pair with an alias
 /// reference on either side (ADR 0164 §4, Amadio–Cardelli): equal references
-/// are assignable; a pair assumed on the current derivation path holds; a
-/// pair proven false earlier in the query fails; otherwise the pair is
-/// assumed while both sides are head-normalised and judged. The assumption is
-/// popped on the way out, so a branch of a union that fails leaves nothing
-/// behind for a later branch, and only a `false` is remembered.
+/// are assignable; a pair assumed on the current derivation path, or judged
+/// `true` under it, holds; a pair proven false earlier in the query fails;
+/// otherwise the pair is assumed while both sides are head-normalised and
+/// judged. A pair that turns out false takes along every `true` reached since
+/// it was assumed, so an assumption that failed answers nothing later.
 fn alias_arm(actual: &InferredType, expected: &InferredType, cx: &TypeCx<'_>, mode: Mode) -> bool {
     if actual == expected {
         return true;
@@ -175,7 +223,9 @@ fn alias_arm(actual: &InferredType, expected: &InferredType, cx: &TypeCx<'_>, mo
     }
 }
 
-/// [`assignable_alias_free`] with the registries in a [`TypeCx`].
+/// Is a value of type `actual` accepted where `expected` is declared? See the
+/// module doc for the modes and the decisions this applies; the [`TypeCx`]
+/// holds the hierarchy, the protocols and the alias table it reads.
 pub(super) fn assignable_in(
     actual: &InferredType,
     expected: &InferredType,
@@ -199,7 +249,9 @@ pub(super) fn assignable_in(
         | (Known { .. }, Singleton { .. })
         | (Singleton { .. }, Meta { .. } | ProtocolMeta { .. }) => false,
         (Union { members, .. }, _) => members.iter().all(|m| assignable_in(m, expected, cx, mode)),
-        (_, Union { members, .. }) => members.iter().any(|m| assignable_in(actual, m, cx, mode)),
+        (_, Union { members, .. }) => fits_a_member(actual, members, |value, member| {
+            assignable_in(value, member, cx, mode)
+        }),
         (Shape { .. }, _) | (_, Shape { .. }) => shape_arm(actual, expected, cx),
         (Negation { .. } | Intersection { .. }, _) | (_, Negation { .. } | Intersection { .. }) => {
             set_operator_arm(actual, expected, cx, mode)
@@ -248,6 +300,31 @@ pub(super) fn assignable_in(
             cx,
             mode,
         ),
+    }
+}
+
+/// Whether `value`, itself no union, fits a union of `members` where `fits`
+/// judges it against one: some member takes it, or it is `Boolean` and each of
+/// its two values has a member.
+pub(super) fn fits_a_member(
+    value: &InferredType,
+    members: &[InferredType],
+    fits: impl Fn(&InferredType, &InferredType) -> bool,
+) -> bool {
+    let some_member = |value: &InferredType| members.iter().any(|member| fits(value, member));
+    some_member(value) || boolean_values(value).is_some_and(|values| values.iter().all(some_member))
+}
+
+/// `Boolean` split into the classes of its only two values: a union that takes
+/// each (`True | False | Symbol`, as an Erlang spec spells them) takes it.
+pub(super) fn boolean_values(ty: &InferredType) -> Option<[InferredType; 2]> {
+    match ty {
+        InferredType::Known { class_name, .. }
+            if WellKnownClass::from_str(class_name) == Some(WellKnownClass::Boolean) =>
+        {
+            Some([InferredType::known("True"), InferredType::known("False")])
+        }
+        _ => None,
     }
 }
 
@@ -384,15 +461,11 @@ pub(super) fn class_only(ty: &InferredType) -> InferredType {
 /// `actual` accepted where the class named `expected` is declared, leniently?
 /// What `shape_assignable` asks for a `Known` pair and `Dictionary` against a
 /// shape, with the type arguments judged by the caller.
-pub(super) fn class_slot_assignable(
-    actual: &str,
-    expected: &str,
-    hierarchy: &ClassHierarchy,
-) -> bool {
-    assignable_alias_free(
+pub(super) fn class_slot_assignable(actual: &str, expected: &str, cx: &TypeCx<'_>) -> bool {
+    assignable_in(
         &InferredType::known(actual),
         &InferredType::known(expected),
-        hierarchy,
+        cx,
         Mode::Lenient,
     )
 }
@@ -414,6 +487,7 @@ pub(super) fn argument_slot_assignable(
                 m,
                 InferredType::Known { .. }
                     | InferredType::Singleton { .. }
+                    | InferredType::Negation { .. }
                     | InferredType::TypeVar { .. }
                     | InferredType::AliasRef { .. }
             )
@@ -426,8 +500,8 @@ pub(super) fn argument_slot_assignable(
 
 /// `expected` with each symbol-literal type argument (`#a`, `#a | #b`, a
 /// symbol-union alias) widened to `Symbol` where the matching type argument of
-/// an `actuals` member is exactly `Symbol` (D13). Only a call's argument check
-/// asks for it: a `List(Symbol)` value may be passed where a `List(#a | #b)` is
+/// an `actuals` member is `Symbol`, or what an arm left of it (D13). Only a
+/// call's argument check asks for it: a `List(Symbol)` value may be passed where a `List(#a | #b)` is
 /// declared, as a bare `Symbol` is for a symbol-union parameter, while a
 /// declared return, a local or a shape slot judge the slots as written, and a
 /// slot that is itself a wrong literal (`List(#c)`) is still judged.
@@ -442,9 +516,30 @@ pub(super) fn widen_symbol_literal_slots(
             _ => false,
         }
     }
-    fn is_bare_symbol(ty: &InferredType) -> bool {
-        matches!(ty, InferredType::Known { class_name, type_args, .. }
-            if class_name == "Symbol" && type_args.is_empty())
+    /// Whether `actual` is a `Symbol` that may be one of the `literals`: the
+    /// bare class, or what is left of it (`Symbol \ #a`) unless every literal
+    /// was taken off.
+    fn may_be_a_literal(actual: &InferredType, literals: &InferredType) -> bool {
+        fn members(ty: &InferredType) -> &[InferredType] {
+            match ty {
+                InferredType::Union { members, .. } => members,
+                other => std::slice::from_ref(other),
+            }
+        }
+        match actual {
+            InferredType::Known {
+                class_name,
+                type_args,
+                ..
+            } => class_name == "Symbol" && type_args.is_empty(),
+            InferredType::Negation { base, excluded, .. } => {
+                may_be_a_literal(base, literals)
+                    && members(literals)
+                        .iter()
+                        .any(|literal| !members(excluded).contains(literal))
+            }
+            _ => false,
+        }
     }
     fn widen(ty: &InferredType, actuals: &[&InferredType]) -> InferredType {
         match ty {
@@ -474,7 +569,7 @@ pub(super) fn widen_symbol_literal_slots(
                         let slot_actuals: Vec<&InferredType> =
                             aligned.iter().map(|a| &a[i]).collect();
                         if is_symbol_literal_type(arg) {
-                            if slot_actuals.iter().any(|a| is_bare_symbol(a)) {
+                            if slot_actuals.iter().any(|a| may_be_a_literal(a, arg)) {
                                 InferredType::known("Symbol")
                             } else {
                                 arg.clone()
@@ -535,6 +630,12 @@ pub(super) fn erase_union_type_args(ty: &InferredType) -> InferredType {
                 provenance: provenance.clone(),
             }
         }
+        InferredType::Union { members, .. } => InferredType::union_of(
+            &members
+                .iter()
+                .map(erase_union_type_args)
+                .collect::<Vec<_>>(),
+        ),
         other => other.clone(),
     }
 }
@@ -576,13 +677,9 @@ fn shape_arm(actual: &InferredType, expected: &InferredType, cx: &TypeCx<'_>) ->
         .is_ok(),
         (Shape { .. }, InferredType::TypeVar { .. })
         | (InferredType::TypeVar { .. }, Shape { .. }) => true,
-        (Shape { .. }, Known { class_name, .. }) => {
-            // A protocol is judged by the conformance checks, not here.
-            hierarchy.is_protocol_class(class_name)
-                || actual.dictionary_view().is_some_and(|view| {
-                    assignable_in(&view, &erase_union_type_args(expected), cx, Mode::Lenient)
-                })
-        }
+        (Shape { .. }, Known { .. }) => actual.dictionary_view().is_some_and(|view| {
+            assignable_in(&view, &erase_union_type_args(expected), cx, Mode::Lenient)
+        }),
         (
             Known {
                 class_name,
@@ -622,7 +719,7 @@ fn shape_arm(actual: &InferredType, expected: &InferredType, cx: &TypeCx<'_>) ->
 /// `value ∩ other = ∅`: no instance is of both. A union is disjoint when every
 /// member is; a `\` by its base or by what it removed; an `&` when any member
 /// is; two classes by the [`class_order`](super::class_order) leaf.
-fn disjoint(value: &InferredType, other: &InferredType, cx: &TypeCx<'_>) -> bool {
+pub(super) fn disjoint(value: &InferredType, other: &InferredType, cx: &TypeCx<'_>) -> bool {
     use InferredType::{Intersection, Negation, Union};
     match (value, other) {
         (Union { members, .. }, _) => members.iter().all(|m| disjoint(m, other, cx)),
@@ -793,6 +890,19 @@ fn class_object_arm(
                 {
                     "Protocol"
                 }
+                // A class object conforms to a protocol by its class side, the
+                // rule for an argument (`check_protocol_argument_conformance`).
+                // Which class a `P class` value is, is unknown: not refused.
+                _ if cx.names_protocol(class_name)
+                    && let Some(registry) = cx.protocols() =>
+                {
+                    return match value {
+                        ClassObjectType::Class(name) => registry
+                            .check_class_side_conformance(name, class_name, cx.hierarchy())
+                            .is_ok(),
+                        ClassObjectType::Protocol(_) => true,
+                    };
+                }
                 _ => "Class",
             };
             known_in(runtime_class, &[], class_name, type_args, cx, mode)
@@ -801,7 +911,7 @@ fn class_object_arm(
     }
 }
 
-/// [`assignable_alias_free`] in [`Mode::Strict`] with variance (ADR 0068 Phase 2f,
+/// [`assignable_in`] in [`Mode::Strict`] with variance (ADR 0068 Phase 2f,
 /// `assignable_with_variance`): a covariant class (a sealed value
 /// class) compares its arguments covariantly, a protocol-typed argument by
 /// conformance; anything else is the strict rule.
@@ -842,11 +952,11 @@ pub(super) fn assignable_with_variance(
 /// declared return type `expected` (BT-4175)? The structured form of
 /// `is_return_type_refinement`.
 ///
-/// Conservative (`true`) for what the nominal walk cannot judge without a
-/// substitution context: a type variable, `Dynamic` (so `Self`), a protocol, a
-/// set operator or class object, anywhere inside either type. Otherwise a union actual needs
-/// every member, a union expected some member, and the rest is the lenient
-/// rule.
+/// Conservative (`true`) for what cannot be judged without a substitution
+/// context: a type variable, `Dynamic` (so `Self`) or a class object, anywhere
+/// inside either type. A protocol is judged by conformance, and a set operator
+/// by its operands, when `cx` has the protocols; without them both are left
+/// unjudged too. The rest is the lenient rule of [`assignable_in`].
 pub(super) fn return_refinement(
     actual: &InferredType,
     expected: &InferredType,
@@ -858,15 +968,22 @@ pub(super) fn return_refinement(
                 class_name,
                 type_args,
                 ..
-            } => cx.names_protocol(class_name) || type_args.iter().any(|a| opaque(a, cx)),
+            } => {
+                (cx.protocols().is_none() && cx.names_protocol(class_name))
+                    || type_args.iter().any(|a| opaque(a, cx))
+            }
             InferredType::Union { members, .. } => members.iter().any(|m| opaque(m, cx)),
+            InferredType::Intersection { members, .. } => {
+                cx.protocols().is_none() || members.iter().any(|m| opaque(m, cx))
+            }
+            InferredType::Negation { base, excluded, .. } => {
+                cx.protocols().is_none() || opaque(base, cx) || opaque(excluded, cx)
+            }
             // `Self`/`Self class` resolve to `Dynamic`; a class object (`X class`)
             // is left to the callers' metatype rule, as the string rule's contract
             // says ("`X class` ... answers `true`").
             InferredType::TypeVar { .. }
             | InferredType::Dynamic(_)
-            | InferredType::Negation { .. }
-            | InferredType::Intersection { .. }
             | InferredType::Meta { .. }
             | InferredType::ProtocolMeta { .. } => true,
             _ => false,
@@ -875,15 +992,7 @@ pub(super) fn return_refinement(
     if opaque(actual, cx) || opaque(expected, cx) {
         return true;
     }
-    match (actual, expected) {
-        (InferredType::Union { members, .. }, _) => {
-            members.iter().all(|m| return_refinement(m, expected, cx))
-        }
-        (_, InferredType::Union { members, .. }) => {
-            members.iter().any(|m| return_refinement(actual, m, cx))
-        }
-        _ => assignable_in(actual, expected, cx, Mode::Lenient),
-    }
+    assignable_in(actual, expected, cx, Mode::Lenient)
 }
 
 /// How well a union's members match `expected` (`classify_union_members` with

@@ -15,7 +15,7 @@ use crate::source_analysis::{Diagnostic, DiagnosticCategory, Span};
 use ecow::{EcoString, eco_format};
 
 use super::super::assignability::{
-    Mode, assignable_in, resolve_declared_boundary, return_refinement,
+    Mode, assignable_in, fits_a_member, resolve_declared_boundary, return_refinement,
 };
 use super::super::diagnostic_facts::{ClassObjectType, MetatypeNonconformance};
 use super::super::type_resolver;
@@ -34,11 +34,11 @@ impl TypeChecker {
     /// Is a *declared* return type `actual` an acceptable refinement of a
     /// *declared* return type `expected` (BT-4175)?
     ///
-    /// The one covariance rule shared by every "a method stands in for another
-    /// signature" check: an instance method overriding an inherited one
-    /// (`check_override_return_compatibility`) and a class satisfying a
-    /// protocol requirement
-    /// ([`ProtocolRegistry::conformance_return_type_mismatches`]). Return
+    /// What a class satisfying a protocol requirement is judged by
+    /// ([`ProtocolRegistry::conformance_return_type_mismatches`]). An override
+    /// of an inherited method follows the same rule ([`return_refinement`])
+    /// with the checker's protocols and aliases in view
+    /// (`check_override_return_compatibility`). Return
     /// types are covariant, so `actual` must be assignable to `expected`:
     ///
     /// - a union `actual` is compatible iff *every* member is (so
@@ -68,7 +68,11 @@ impl TypeChecker {
         return_refinement(
             &read(actual),
             &read(expected),
-            &TypeCx::alias_free(hierarchy, None),
+            &TypeCx::alias_free_without_protocols(
+                hierarchy,
+                "`return_refinement` leaves every type that mentions a protocol unjudged; \
+                 judging one here would recurse through protocols that name each other",
+            ),
         )
     }
 
@@ -590,7 +594,7 @@ impl TypeChecker {
             return Some(true);
         }
         Some(value_members.iter().all(|v| {
-            members.iter().any(|d| {
+            fits_a_member(v, members, |v, d| {
                 // A class object is judged against a `\` member by its base.
                 let d = match d {
                     InferredType::Negation { base, .. } if ClassObjectType::of(v).is_some() => {

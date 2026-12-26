@@ -395,7 +395,11 @@ impl TypeChecker {
         class_name: &str,
         aliases: Option<&AliasRegistry>,
     ) -> HashMap<EcoString, InferredType> {
-        let cx = TypeCx::detached(Some(hierarchy), aliases);
+        let cx = TypeCx::detached_without_protocols(
+            Some(hierarchy),
+            aliases,
+            "only subtracts a union's named members from the argument, which conformance has no part in",
+        );
         let mut method_subst = HashMap::new();
         // Bindings observed in a `Block(..., R)` param's *result* slot, kept
         // apart from argument-position bindings so alternative arms sharing
