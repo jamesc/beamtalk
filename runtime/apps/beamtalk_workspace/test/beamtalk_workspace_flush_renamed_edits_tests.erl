@@ -87,6 +87,7 @@ renamed_edits_test_() ->
         fun class_that_says_the_old_name/1,
         fun new_class_of_the_old_name_below_the_renamed_one/1,
         fun old_name_after_another_class_had_it/1,
+        fun removal_undone_after_a_rename_is_written/1,
         fun old_name_of_a_written_class_stays_its_own/1,
         fun compiler_started_again_before_the_rename_is_written/1,
         fun class_without_a_file_that_says_the_old_name/1,
@@ -1730,6 +1731,78 @@ old_name_after_another_class_had_it(#{project := Project, unique := U}) ->
      || Kind <- ["Value", "Actor"],
         Between <- [undone, removed, renamed_twice, gone],
         Way <- [load, undo_removal]
+    ].
+
+%% BT-7189: a class is removed, its superclass gets another name, and the removal is undone.
+%% The rename did not change the class, so its file is written by an edit of its own. Undoing the
+%% rename together with the removal leaves nothing to write.
+removal_undone_after_a_rename_is_written(#{project := Project, unique := U}) ->
+    [
+        {lists:concat([Edit, " ", Rename, " ", Undo]), fun() ->
+            ok = beamtalk_workspace_changelog:clear(),
+            Tag = lists:concat([Edit, Rename, Undo, U]),
+            [Old, New, Sub] = [Name ++ Tag || Name <- ["GoneOld", "GoneNew", "GoneSub"]],
+            File = fun(Class) -> filename:join(Project, Class ++ ".bt") end,
+            Text = fun(Super, Field) ->
+                iolist_to_binary([Super, " subclass: ", Sub, "\n", Field, "\n  bb => self one\n"])
+            end,
+            load(File(Old), ["Value subclass: ", Old, "\n\n  one => 1\n"]),
+            load(File(Sub), Text(Old, "")),
+            Field =
+                case Edit of
+                    none ->
+                        "";
+                    definition ->
+                        {ok, _} = beamtalk_repl_loader_redefine:redefine(
+                            list_to_binary(Sub),
+                            iolist_to_binary([Old, " subclass: ", Sub, "\n  field: n = 3"])
+                        ),
+                        "  field: n = 3\n"
+                end,
+            remove(Sub),
+            rename_class(Old, New),
+            Rename =:= written andalso
+                beamtalk_workspace_flush:flush('rename-class', true),
+            Seqs = fun(Kinds) ->
+                [
+                    beamtalk_workspace_changelog:entry_seq(E)
+                 || E <- beamtalk_workspace_changelog:active_entries(),
+                    lists:member(beamtalk_workspace_changelog:entry_kind(E), Kinds)
+                ]
+            end,
+            RevertAll = fun(Kinds) ->
+                ?assertMatch(
+                    {ok, #{left := []}},
+                    beamtalk_workspace_revert_set:revert_entries(Seqs(Kinds))
+                )
+            end,
+            Super =
+                case Undo of
+                    one ->
+                        undo(Sub, 'remove-class', undefined),
+                        New;
+                    all ->
+                        RevertAll(['remove-class']),
+                        New;
+                    with_rename ->
+                        RevertAll(['remove-class', 'rename-class']),
+                        Old
+                end,
+            ?assertEqual(true, eval([Sub, " superclass == ", Super])),
+            in_steps(),
+            ?assertEqual([], beamtalk_workspace_changelog:active_entries()),
+            ?assertEqual({ok, Text(Super, Field)}, file:read_file(File(Sub))),
+            load(File(Sub), read(File(Sub))),
+            ?assertEqual(1, eval([Sub, " new bb"]))
+        end}
+     || Edit <- [none, definition],
+        {Rename, Undo} <- [
+            {pending, one},
+            {pending, all},
+            {pending, with_rename},
+            {written, one},
+            {written, all}
+        ]
     ].
 
 remove(Class) ->

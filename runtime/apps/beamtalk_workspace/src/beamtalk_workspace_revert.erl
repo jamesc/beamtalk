@@ -294,15 +294,17 @@ do_revert(ClassNameBin, SelectorAtom, TargetSide) ->
         'changes revert:', 'Workspace', <<"Workspace changes revert:">>
     ),
     %% The author is the caller's: resolved outside the job the edit runs in.
-    {_Author, AuthorKind} = beamtalk_refactor_support:current_author_context(),
+    Author = beamtalk_refactor_support:current_author_context(),
     %% One edit: a rename that runs or waits when the undo is asked for is in the
     %% ChangeLog by the time the change is looked up and checked.
     beamtalk_repl_loader_support:edit_module_classes([ClassNameBin], fun() ->
-        revert_in_edit(ClassNameBin, SelectorAtom, TargetSide, AuthorKind)
+        revert_in_edit(ClassNameBin, SelectorAtom, TargetSide, Author)
     end).
 
--spec revert_in_edit(binary(), atom(), instance | class | undefined, human | agent) -> term().
-revert_in_edit(ClassNameBin, SelectorAtom, TargetSide, AuthorKind) ->
+-spec revert_in_edit(
+    binary(), atom(), instance | class | undefined, beamtalk_refactor_support:author()
+) -> term().
+revert_in_edit(ClassNameBin, SelectorAtom, TargetSide, {_, AuthorKind} = Author) ->
     case beamtalk_workspace_changelog:find_revert_target(ClassNameBin, SelectorAtom, TargetSide) of
         {ok, PrevBody, Entry} ->
             %% A *modify* revert: re-install the recorded prior body on the
@@ -349,6 +351,7 @@ revert_in_edit(ClassNameBin, SelectorAtom, TargetSide, AuthorKind) ->
             %% prior source — a class-level target, not a single-method patch.
             %% `revertAll:` undoes a removal the same way.
             ok = beamtalk_workspace_revert_set:undo_removal(ClassNameBin, PrevBody, Entry),
+            ok = beamtalk_repl_loader_renamed:after_undone_removal(ClassNameBin, Author),
             class_object_for(ClassNameBin);
         restore_class ->
             restore_replaced_class(ClassNameBin);
