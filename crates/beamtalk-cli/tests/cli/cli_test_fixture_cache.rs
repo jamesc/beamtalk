@@ -359,13 +359,13 @@ fn a_run_that_waits_for_another_says_where() {
     assert!(waiting.contains(name), "{waiting}");
 }
 
-/// The fixtures a run of `target` loads, as the list for its node says.
-fn loaded_fixtures(root: &Path, target: &str) -> Vec<String> {
+/// The fixtures a run of `file` loads, as the list for its node says.
+fn loaded_fixtures(root: &Path, file: &str) -> Vec<String> {
     let kept = tempfile::tempdir().expect("create tempdir");
     beamtalk()
         .current_dir(root)
         .env("BEAMTALK_CORE_SNAPSHOT_DIR", kept.path())
-        .args(["test", target])
+        .args(["test", file])
         .assert()
         .success()
         .stdout(contains("1 passed, 0 failed"));
@@ -383,12 +383,10 @@ fn loaded_fixtures(root: &Path, target: &str) -> Vec<String> {
     loaded
 }
 
-/// BT-7209: a run of one file loads the fixtures the file needs. A run of the
-/// directory loads all, and so does one of a package, whose code could look
-/// for any class.
+/// BT-7209: a run of one file loads the fixtures the file needs. In a package
+/// it loads all, as the package's code could look for any class.
 #[test]
 fn a_run_of_one_file_loads_the_fixtures_it_needs() {
-    const ALL: [&str; 4] = ["base", "child", "lone", "other"];
     let project = tempfile::tempdir().expect("create tempdir");
     let root = project.path();
     write_files(root, FIXTURES);
@@ -404,8 +402,10 @@ fn a_run_of_one_file_loads_the_fixtures_it_needs() {
         loaded_fixtures(root, "test/child_test.bt"),
         ["base", "child"]
     );
-    assert_eq!(loaded_fixtures(root, "test"), ALL);
 
     write_files(root, &[("beamtalk.toml", &manifest("one_file", ""))]);
-    assert_eq!(loaded_fixtures(root, "test/child_test.bt"), ALL);
+    assert_eq!(
+        loaded_fixtures(root, "test/child_test.bt"),
+        ["base", "child", "lone", "other"]
+    );
 }

@@ -240,9 +240,11 @@ mod tests {
         }
     }
 
-    /// `ASKS_RUNTIME` is closed over the standard library: a class of it that
-    /// writes one of the words is listed itself, or listed by the selectors
-    /// through which a caller reaches it.
+    /// `ASKS_RUNTIME` covers the `.bt` source of the standard library: a class
+    /// of it that writes one of the words is listed itself, or listed by the
+    /// selectors through which a caller reaches it. This does not read the
+    /// Erlang behind primitives and native classes: a new one that reads the
+    /// class tables is listed by hand.
     #[test]
     fn stdlib_classes_that_ask_the_runtime_are_listed() {
         const LISTED_BY_SELECTOR: &[&str] = &["Behaviour", "Class", "Metaclass", "Protocol"];
