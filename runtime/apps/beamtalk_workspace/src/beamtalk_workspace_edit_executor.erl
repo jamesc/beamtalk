@@ -32,7 +32,8 @@ The executor adds the queue:
   registration runs inside a 5 s call and must not wait behind a long edit,
   BT-5844).
 * **A restarted executor does not overlap a surviving install job.** `init/1`
-  waits for the install jobs still running under the job supervisor, and for the
+  waits for the install jobs still running under the job supervisor (which starts no
+  job for a dead executor), and for the
   wrappers that recover dead ones, and has what is then left in the journal
   recovered (ADR 0157, "Recovery rule") before it admits an edit.
 * **A killed wrapper is noticed (BT-6965).** Its job may still run, and can answer
@@ -61,8 +62,8 @@ supervisor) the edit runs inline in the caller.
 
 **Restart gap.** While the executor is not registered but the job supervisor
 runs (the executor crashed and is being restarted), `run/2` waits up to two
-seconds for it and then refuses with the structured `load_error` ("nothing
-changed, try again"), so no edit runs unqueued.
+seconds for it (`edit_executor_restart_wait_ms`) and then refuses with the structured
+`load_error` ("nothing changed, try again"), so no edit runs unqueued.
 
 **Warnings.** The ChangeLog warnings an edit queues stay on the caller's
 process-dictionary queue, as with `beamtalk_workspace_install_job`. The ADR's
@@ -142,9 +143,12 @@ as is a job that died without answering (memory bound, deadline, killed).
 `{error, #beamtalk_error{}}` is a refusal where nothing ran: the `wait` was
 `no_wait` and the executor busy, the `{deadline, Ms}` passed in the queue, or
 the executor was gone when the edit was submitted (or not registered yet
-while its supervisor restarts it: `run/2` waits two seconds for it). An executor that stops after
-accepting the edit raises the structured `load_error` of a stopped job instead:
+while its supervisor restarts it: `run/2` waits two seconds for it). An executor that stops once
+it has been handed the edit raises the structured `load_error` of a stopped queue instead:
 whether the edit started is not known, and a started edit still finishes.
+
+An edit is over a moment after its submitter has the answer: a `no_wait` or `{deadline, Ms}` edit
+submitted at once after another may still find the executor busy with that one.
 
 `Edit.keys` names the classes the edit touches (class names as atoms, binaries
 or strings). They are for the queue's refusal message and for logging; they
@@ -164,7 +168,7 @@ run(Edit, Fun) ->
                     %% workspace supervisor): nothing to hand the edit to.
                     {ok, Fun()};
                 restarting ->
-                    {error, stopped_error(Ctx)};
+                    {error, stopped_error()};
                 Executor ->
                     submit(Executor, Ctx, Fun)
             end
@@ -216,6 +220,8 @@ submit(Executor, Ctx, Fun) ->
         try
             gen_server:call(Executor, {submit, Job, Ctx}, infinity)
         catch
+            exit:{noproc, _} -> {refused, stopped_error()};
+            %% It died with the edit in hand, and may have started it (BT-7198).
             exit:_ -> stopped
         end,
     case Answer of
@@ -228,18 +234,19 @@ submit(Executor, Ctx, Fun) ->
         stopped ->
             erlang:demonitor(Mon, [flush]),
             beamtalk_workspace_install_job:untrack_caller(self()),
-            {error, stopped_error(Ctx)}
+            erlang:error(lost_error())
     end.
 
 %% The executor going down while the edit waits means it never started, or it
 %% started and its wrapper (which the executor does not own) still finishes it:
-%% either way this caller stops waiting, with the job-died error.
+%% either way this caller stops waiting, with the error of a stopped queue.
 -spec await(beamtalk_workspace_install_job:job(), reference(), pid()) ->
     {ok, term()} | {error, #beamtalk_error{}}.
 await(Job, Mon, Executor) ->
     case beamtalk_workspace_install_job:await(Job, Mon, Executor) of
         {done, Value} -> {ok, Value};
-        {refused, Error} -> {error, Error}
+        {refused, Error} -> {error, Error};
+        down -> erlang:error(lost_error())
     end.
 
 %% The executor, `undefined` when this node runs no workspace (no job supervisor
@@ -248,10 +255,11 @@ await(Job, Mon, Executor) ->
 %% restarted, and an edit run unqueued meanwhile could overlap another.
 -spec executor() -> pid() | undefined | restarting.
 executor() ->
-    executor(20).
+    Wait = application:get_env(beamtalk_workspace, edit_executor_restart_wait_ms, 2000),
+    executor(erlang:monotonic_time(millisecond) + Wait, max(1, Wait div 20)).
 
--spec executor(non_neg_integer()) -> pid() | undefined | restarting.
-executor(Tries) ->
+-spec executor(integer(), pos_integer()) -> pid() | undefined | restarting.
+executor(Deadline, Poll) ->
     case whereis(?MODULE) of
         Pid when is_pid(Pid) ->
             Pid;
@@ -259,12 +267,15 @@ executor(Tries) ->
             case whereis(beamtalk_workspace_install_job_sup) of
                 undefined ->
                     undefined;
-                _ when Tries =:= 0 ->
-                    restarting;
                 _ ->
-                    %% sleep: waiting for the supervisor to register the restarted executor.
-                    timer:sleep(100),
-                    executor(Tries - 1)
+                    case erlang:monotonic_time(millisecond) >= Deadline of
+                        true ->
+                            restarting;
+                        false ->
+                            %% sleep: waiting for the supervisor to register the restarted executor.
+                            timer:sleep(Poll),
+                            executor(Deadline, Poll)
+                    end
             end
     end.
 
@@ -528,13 +539,24 @@ busy_error(#{keys := [Key | _]}) ->
 busy_error(#{keys := []}) ->
     queue_error(<<"The workspace is busy with another edit">>).
 
--spec stopped_error(edit_ctx()) -> #beamtalk_error{}.
-stopped_error(_Ctx) ->
-    queue_error(<<"The edit queue stopped before the edit finished">>).
+-spec stopped_error() -> #beamtalk_error{}.
+stopped_error() ->
+    queue_error(<<"The edit queue stopped before the edit started">>).
+
+%% The executor died with the edit in hand: nobody knows whether it had started it.
+-spec lost_error() -> #beamtalk_error{}.
+lost_error() ->
+    queue_error(
+        <<"The edit queue stopped before the edit finished">>,
+        <<"The edit may have started, and then it still finishes. Check what it changes before you try again.">>
+    ).
 
 -spec queue_error(binary()) -> #beamtalk_error{}.
 queue_error(Message) ->
+    queue_error(Message, <<"Nothing changed. Try again.">>).
+
+-spec queue_error(binary(), binary()) -> #beamtalk_error{}.
+queue_error(Message, Hint) ->
     beamtalk_error:with_hint(
-        beamtalk_error:with_message(beamtalk_error:new(load_error, 'Workspace'), Message),
-        <<"If the edit had not started, nothing changed. Try again.">>
+        beamtalk_error:with_message(beamtalk_error:new(load_error, 'Workspace'), Message), Hint
     ).
