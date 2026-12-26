@@ -1418,7 +1418,6 @@ impl CoreErlangGenerator {
     /// `StateAcc` parameter, causing a badarity crash when called with `value`).
     ///
     /// Returns a `{Result, NewState}` tuple (same contract as `generate_solo_boolean_with_mutations`).
-    /// Callers must unpack via `is_inline_tier2_block_value` / `repl_loop_mutated`.
     ///
     /// For `value:` variants, block parameters are bound to the provided arguments
     /// before inlining the body.
@@ -1519,10 +1518,6 @@ impl CoreErlangGenerator {
         // `check_branch_frame_linearity` scaffolding check that used to run
         // here is gone.
         let (branch_doc, _branch_final) = self.with_branch_context(|this| {
-            // Set repl_loop_mutated so the REPL module unpacks the {Result, State} tuple
-            if this.is_repl_mode() {
-                this.set_repl_loop_mutated(true);
-            }
             // BT-3823: in the REPL the block is a REPL arm, whose producers
             // adopt the bindings map (`generate_repl_arm_inline`).
             this.generate_repl_arm_inline(block)

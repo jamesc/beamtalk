@@ -2712,18 +2712,30 @@ lost_bindings_leave_the_session_its_variables_test_() ->
      || Statements <- [{result, none, [], []}, {steps, [], []}]
     ].
 
-lost_bindings_are_logged_with_the_input_test() ->
-    State = beamtalk_repl_state:new(),
+lost_bindings_are_logged_with_the_input_test_() ->
+    Input = <<"x := \"é\""/utf8>>,
     Lost = beamtalk_error:with_details(
         beamtalk_error:new(internal_error, 'REPL'), #{reason => bindings_lost}
     ),
-    Result = {error, {eval_error, error, #{error => Lost}}, <<>>, [], State},
-    beamtalk_test_log:with_capture(error, fun() ->
-        ?assertEqual(Result, beamtalk_repl_eval:log_lost_bindings("x := 5", Result)),
-        ?assertMatch(
-            {ok, _},
-            beamtalk_test_log:await(
-                fun(#{meta := Meta}) -> maps:get(input, Meta, none) =:= "x := 5" end, 1000
-            )
-        )
-    end).
+    AtPrompt =
+        {error, {eval_error, error, #{error => Lost}}, <<>>, [], beamtalk_repl_state:new()},
+    Logs = [
+        {"prompt", log_lost_bindings, binary_to_list(Input), AtPrompt},
+        {"evaluate:", log_lost_self_input, Input, {error, Lost}},
+        {"evaluate: with a string", log_lost_self_input, unicode:characters_to_list(Input),
+            {error, Lost}}
+    ],
+    [
+        {Name, fun() ->
+            beamtalk_test_log:with_capture(error, fun() ->
+                ?assertEqual(Result, beamtalk_repl_eval:Log(Source, Result)),
+                ?assertMatch(
+                    {ok, #{msg := {_, [Input]}}},
+                    beamtalk_test_log:await(
+                        fun(#{meta := Meta}) -> maps:get(input, Meta, none) =:= Input end, 1000
+                    )
+                )
+            end)
+        end}
+     || {Name, Log, Source, Result} <- Logs
+    ].

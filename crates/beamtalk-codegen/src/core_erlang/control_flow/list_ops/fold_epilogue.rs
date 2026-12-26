@@ -28,8 +28,8 @@ use beamtalk_core::construct_descriptors::Construct;
 use beamtalk_core::source_analysis::Span;
 
 /// What every fold epilogue reads beyond its own `BodyKind` fields: the
-/// predicate variable the statements bound, the threading plan, whether the
-/// body mutated state, and the span the accumulator is tagged with.
+/// predicate variable the statements bound, the threading plan, the span the
+/// accumulator is tagged with and the message's selector.
 #[derive(Clone, Copy)]
 pub(in crate::core_erlang::control_flow) struct EpilogueCx<'a> {
     pub(in crate::core_erlang::control_flow) pv: &'a str,

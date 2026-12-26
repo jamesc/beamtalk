@@ -684,6 +684,18 @@ pub(super) fn is_fold_writing_position(template: &str) -> bool {
     .any(|fold| template.contains(fold))
 }
 
+/// Positions whose field-writing loop is an operand where nothing reads the `Self` it hands on,
+/// so it must be refused (BT-7162). Each compiled until then, with every `maps:put` in place, and
+/// lost the writes when run: `[c := 2 timesRepeat: [self.m := self.m + 1]. c] value` left `m`
+/// at 0.
+const VT_LOOP_WRITE_REFUSED: &[&str] = &[
+    "block_value / assigned_loop_receiver",
+    "block_value / loop_as_send_argument",
+    "block_value / assigned_to_do_loop",
+    "block_value / assigned_while_loop_then_operand",
+    "conditional_condition / loop_as_send_argument",
+];
+
 pub(super) enum VtOutcome {
     /// Compiled through `erlc`; carries the generated Core Erlang.
     Compiles(String),
@@ -858,11 +870,19 @@ fn value_type_field_assignment_value_position_corpus(
                 || (is_fold_writing_position(position)
                     && VT_FOLD_REJECTING_SHAPES.contains(shape_name));
             let name = format!("{shape_name} / {position_name}");
+            let refused = VT_LOOP_WRITE_REFUSED.contains(&name.as_str());
+            let may_reject = may_reject || refused;
             let pinned = VT_PINNED_FAILURES.contains(&name.as_str());
             if !may_reject && !pinned {
                 must_compile += 1;
             }
             match vt_outcome(&src) {
+                VtOutcome::Compiles(_) if refused => {
+                    failing.push(name.clone());
+                    details.push(format!(
+                        "{name}: compiled, but its loop's write is lost\n{src}"
+                    ));
+                }
                 VtOutcome::Compiles(_)
                     if fold_writing_position_must_be_rejected(
                         shape_name,

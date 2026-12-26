@@ -28,7 +28,6 @@ use super::LocalWrite;
 use super::list_ops::{BodyKind, EpilogueCx};
 use super::plan::ThreadingPlan;
 use crate::core_erlang::carrier::CarrierRef;
-use crate::core_erlang::carrier::Lowered;
 use crate::core_erlang::threading_analysis::ThreadedLocals;
 use beamtalk_cerl_doc::docvec;
 use beamtalk_cerl_doc::{Document, form, leaf};
@@ -688,7 +687,7 @@ impl CoreErlangGenerator {
             // `generate_dict_do_with_mutations` sets) instead of assuming
             // every statement in this branch is an open chain.
             self.loop_mode.direct_params_do_open_chain = false;
-            let expr_code = self.lower_expression(expr)?.into_discarded();
+            let expr_code = self.lower_dropping_state(expr)?.into_discarded();
             if self.loop_mode.direct_params_do_open_chain {
                 self.loop_mode.direct_params_do_open_chain = false;
                 stmts.push(ThreadedStmt::Statement(expr_code, span));
@@ -730,7 +729,7 @@ impl CoreErlangGenerator {
                 ));
             }
         } else {
-            let expr_code = self.lower_expression(expr)?.into_discarded();
+            let expr_code = self.lower_dropping_state(expr)?.into_discarded();
             stmts.push(ThreadedStmt::Statement(
                 form::let_header(leaf::var("_"), expr_code),
                 span,
@@ -1640,7 +1639,7 @@ impl CoreErlangGenerator {
                         // carries nothing: `FoldLocalsNotCarried` (BT-3839: a
                         // nested loop the statement classifier missed answered
                         // its raw value).
-                        let doc = self.lower_expression(expr).map(Lowered::into_doc)?;
+                        let doc = self.generate_expression(expr)?;
                         stmts.push(Self::fold_accumulator(
                             FoldCarry::Value,
                             FoldAccValue::opaque(doc),
@@ -1704,7 +1703,7 @@ impl CoreErlangGenerator {
                     // close a non-last statement so the surrounding sequencing
                     // does not dangle a second `in`.
                     stmts.push(ThreadedStmt::Statement(
-                        form::let_discard(self.lower_expression(expr)?.into_discarded()),
+                        form::let_discard(self.lower_dropping_state(expr)?.into_discarded()),
                         span,
                     ));
                 }
@@ -1761,7 +1760,7 @@ impl CoreErlangGenerator {
                 } else {
                     // see FoldlCollect — close a non-last statement.
                     stmts.push(ThreadedStmt::Statement(
-                        form::let_discard(self.lower_expression(expr)?.into_discarded()),
+                        form::let_discard(self.lower_dropping_state(expr)?.into_discarded()),
                         span,
                     ));
                 }

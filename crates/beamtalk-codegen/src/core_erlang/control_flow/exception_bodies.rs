@@ -613,7 +613,7 @@ impl CoreErlangGenerator {
                 // open scope to propagate.
                 // ADR 0118 phase 2a: see the E6 sub-branch above.
                 if let Some(hoist_scope) = self.thread_ahead_discarded(expr, &mut stmts, frame)? {
-                    let expr_doc = self.lower_expression(expr)?.into_discarded();
+                    let expr_doc = self.lower_dropping_state(expr)?.into_discarded();
                     self.finish_precompiled_scope(hoist_scope)?;
                     stmts.push(ThreadedStmt::Statement(
                         form::let_header(leaf::var("_"), expr_doc),

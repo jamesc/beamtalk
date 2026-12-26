@@ -156,3 +156,22 @@ TestCase subclass: ValueTypeFieldAssignmentValuePositionTest
 
   testLastFieldWriteThenValueAnswersTheValue =>
     self assert: self lastFieldWriteThenValue equals: 5
+
+  // BT-7162: a local of an evaluated block that takes a field write's value.
+  testFieldWriteAssignedToALocalOfAnEvaluatedBlock =>
+    r := [
+      local := self.m := 7
+      local + 1
+    ] value
+    self assert: r equals: 8
+    self assert: self.m equals: 7
+
+  testFieldWriteInARunHandlerIsKept =>
+    r := [Error signal: "x"]
+      on: Error
+      do: [:e |
+        self.m := 7
+        4
+      ]
+    self assert: r equals: 4
+    self assert: self.m equals: 7

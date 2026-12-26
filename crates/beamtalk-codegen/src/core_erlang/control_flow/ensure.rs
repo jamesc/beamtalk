@@ -293,9 +293,6 @@ impl CoreErlangGenerator {
         cleanup_block: &Block,
         producer: bool,
     ) -> Result<ThreadedCarrier> {
-        if self.is_repl_mode() {
-            self.set_repl_loop_mutated(true);
-        }
         // ADR 0131 §2 (Phase 3b): see `generate_on_do_with_mutations`. The try
         // body and both cleanup runs are `BranchArm` frames.
         let arm = self.exception_arm_frame(&[receiver_block, cleanup_block], producer);

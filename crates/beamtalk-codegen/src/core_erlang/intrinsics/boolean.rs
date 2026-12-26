@@ -96,9 +96,6 @@ impl CoreErlangGenerator {
                 // `and_or_needs_mutation_threading`'s doc comment.
                 let needs_threading = self.and_or_needs_mutation_threading(receiver, block);
                 if needs_threading {
-                    if self.is_repl_mode() {
-                        self.set_repl_loop_mutated(true);
-                    }
                     let sel = if kw == Construct::And.selector() {
                         SoloBoolean::And
                     } else {
@@ -140,10 +137,6 @@ impl CoreErlangGenerator {
                         &[block],
                     );
                     if needs_threading {
-                        // Set repl_loop_mutated so the REPL unpacks {Result, State}
-                        if self.is_repl_mode() {
-                            self.set_repl_loop_mutated(true);
-                        }
                         let doc = self.generate_solo_boolean_with_mutations_tuple(
                             SoloBoolean::IfTrue,
                             receiver,
@@ -166,9 +159,6 @@ impl CoreErlangGenerator {
                         &[block],
                     );
                     if needs_threading {
-                        if self.is_repl_mode() {
-                            self.set_repl_loop_mutated(true);
-                        }
                         let doc = self.generate_solo_boolean_with_mutations_tuple(
                             SoloBoolean::IfFalse,
                             receiver,
@@ -194,9 +184,6 @@ impl CoreErlangGenerator {
                         &[true_block, false_block],
                     );
                     if needs_threading {
-                        if self.is_repl_mode() {
-                            self.set_repl_loop_mutated(true);
-                        }
                         let doc = self.generate_if_true_if_false_with_mutations_tuple(
                             receiver,
                             true_block,
@@ -371,9 +358,7 @@ impl CoreErlangGenerator {
     /// forms) whose block needs threading compiles inline to a
     /// `{Result, NewState}` tuple rather than to a closure: in an actor
     /// method, in a loop body and (ADR 0131 Phase 3, BT-3738) at the REPL,
-    /// whose bindings map is the threaded state
-    /// (`generate_nil_conditional_with_mutations_tuple` sets
-    /// `repl_loop_mutated` there, as the boolean family does).
+    /// whose bindings map is the threaded state.
     pub(super) fn nil_conditional_inlines(&self) -> bool {
         self.context == CodeGenContext::Actor || self.in_loop_body || self.is_repl_mode()
     }

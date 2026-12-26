@@ -10,7 +10,6 @@
 
 use super::super::method_frame::{MethodBoundary, MethodFrame};
 use super::super::{CodeGenError, CoreErlangGenerator, Result, threaded_ir};
-use crate::core_erlang::carrier::Lowered;
 use crate::core_erlang::selector_mangler::{actor_method_fn_name, sealed_fn_name};
 use beamtalk_cerl_doc::docvec;
 use beamtalk_cerl_doc::form::{self, Layout};
@@ -329,7 +328,7 @@ impl CoreErlangGenerator {
                         kind,
                         super::super::blocks::BlockExprKind::ThreadedConstructNotAProducer
                     ) {
-                        let value = this.lower_expression(expr).map(Lowered::into_doc)?;
+                        let value = this.generate_expression(expr)?;
                         if is_last {
                             value
                         } else {

@@ -35,7 +35,7 @@ const SELF_SLOT: usize = 3;
 
 /// A construct's answer tuple expression, not yet bound to a variable.
 #[must_use = "a carrier carries state; bind it with `CarrierRef` or splice it"]
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub(in crate::core_erlang) struct ThreadedCarrier {
     doc: Document<'static>,
 }
@@ -133,22 +133,20 @@ impl Lowered {
         }
     }
 
-    /// The document in whichever shape lowering produced, for a caller that
-    /// already decided the shape with its own predicate (an open-chain loop
-    /// or a conditional arm's statement walker). Prefer [`Self::into_value`]
-    /// or [`Self::into_carrier`]; each remaining caller is listed in
-    /// `docs/agents/expanded.md` § State-Threading Codegen.
-    pub(in crate::core_erlang) fn into_doc(self) -> Document<'static> {
+    /// The document and whether it is a carrier's tuple, for the REPL's
+    /// assembler, which lives in another crate and unpacks a tuple itself.
+    /// There is no way to get the document without its shape.
+    pub(in crate::core_erlang) fn into_tagged(self) -> (Document<'static>, bool) {
         match self {
-            Self::Value(doc) => doc,
-            Self::Carrier(carrier) => carrier.into_doc(),
+            Self::Value(doc) => (doc, false),
+            Self::Carrier(carrier) => (carrier.into_doc(), true),
         }
     }
 
     /// The document of a statement whose result is thrown away. A carrier's
-    /// state is dropped too: the caller's own predicate has decided that
-    /// nothing the construct threads is read afterwards (a construct that
-    /// threads a local of the body is a producer and never reaches here).
+    /// state is dropped too: nothing the construct threads is read afterwards
+    /// (one that threads a local of the body is a producer and never reaches
+    /// here; `lower_dropping_state` refuses a field write).
     pub(in crate::core_erlang) fn into_discarded(self) -> Document<'static> {
         match self {
             Self::Value(doc) => doc,

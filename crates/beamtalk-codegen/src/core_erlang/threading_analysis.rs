@@ -197,7 +197,7 @@ impl CoreErlangGenerator {
     /// local-threading producer's (`block_value_producer_in_frame`, BT-3841),
     /// or, as a statement, the Tier 2 inline call that rebinds it.
     ///
-    /// Not in the REPL (the bindings map is unpacked by `repl_loop_mutated`),
+    /// Not in the REPL (the bindings map is unpacked from the construct's tuple),
     /// a value-type method (`vt_inline_block_value_producer` splices `Self`),
     /// a class method or an actor closure (ADR 0137 §3: no `State` there;
     /// fields are written in place, so only the block's locals thread). In a

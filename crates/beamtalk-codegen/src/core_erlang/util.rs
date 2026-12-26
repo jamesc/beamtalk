@@ -10,7 +10,6 @@
 //! - Name conversions (class names, module names)
 //! - Class identity (DDD Value Object bundling module + class names)
 
-use crate::core_erlang::carrier::Lowered;
 use std::fmt::Write as _;
 
 use super::{CoreErlangGenerator, Result};
@@ -254,13 +253,9 @@ impl CoreErlangGenerator {
         self.generate_expression(expr)
     }
 
-    /// Generates an expression and returns whether it set `repl_loop_mutated`.
-    ///
-    /// Replaces the manual reset-before/read-after pattern on `repl_loop_mutated`.
-    /// Mutation-threaded control flow (loops, conditionals, exception handlers) and inline
-    /// value calls set `repl_loop_mutated` deep in the call stack. REPL codegen needs to
-    /// know whether the expression returned a `{Result, State}` tuple that must be unpacked.
-    /// This method encapsulates the side-channel into an explicit return value.
+    /// `expr`, the whole of a REPL statement or of an assignment's value, and
+    /// whether it is a construct's `{Value, Bindings}` tuple, which the caller
+    /// must unpack ([`Lowered`](super::carrier::Lowered)'s answer, BT-7162).
     ///
     /// # Errors
     ///
@@ -271,7 +266,6 @@ impl CoreErlangGenerator {
         &mut self,
         expr: &beamtalk_core::ast::Expression,
     ) -> Result<(beamtalk_cerl_doc::Document<'static>, bool)> {
-        self.set_repl_loop_mutated(false);
         let previous = self.set_repl_unpack_site(Some(Self::repl_unpack_span(expr)));
         let version = self.state_version();
         let lowered = self.lower_expression(expr);
@@ -279,19 +273,7 @@ impl CoreErlangGenerator {
         // BT-7135: the document is closed, so a bindings map bound in it is out of
         // scope after it; the caller reads the tuple's.
         self.set_state_version(version);
-        let lowered = lowered?;
-        let mutated = self.repl_loop_mutated();
-        self.set_repl_loop_mutated(false);
-        // BT-7135: a construct's tuple the caller is not told of is taken for the
-        // value, and the bindings in it are dropped.
-        if matches!(lowered, Lowered::Carrier(_)) && !mutated {
-            self.report_threaded_ir_verify_errors(
-                &[super::threaded_ir::VerifyError::ConstructCarrierInPlace { at: expr.span() }],
-                "REPL input whose construct tuple is not marked for unpacking",
-                expr.span(),
-            );
-        }
-        Ok((lowered.into_doc(), mutated))
+        Ok(lowered?.into_tagged())
     }
 
     /// Generates a fresh variable name and binds it in the current scope.

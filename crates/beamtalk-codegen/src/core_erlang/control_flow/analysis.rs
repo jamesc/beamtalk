@@ -537,7 +537,7 @@ impl CoreErlangGenerator {
         expr: &Expression,
         threads_value_self: bool,
     ) -> Result<()> {
-        self.reject_unthreadable_value_self_field_write_outside(expr, threads_value_self, &[])
+        self.reject_value_self_field_write_outside(expr, threads_value_self, &[])
     }
 
     /// BT-3912 (BT-3854): [`Self::reject_unthreadable_value_self_field_write`]
@@ -560,16 +560,12 @@ impl CoreErlangGenerator {
                         .map(|(_, body)| body.span)
                 })
                 .collect();
-        self.reject_unthreadable_value_self_field_write_outside(
-            stmt,
-            self.is_field_assignment(stmt),
-            &carried,
-        )
+        self.reject_value_self_field_write_outside(stmt, self.is_field_assignment(stmt), &carried)
     }
 
     /// The walk behind both: a field write inside one of the `carried` spans
     /// (block bodies whose lowering threads `Self` itself) is not a finding.
-    fn reject_unthreadable_value_self_field_write_outside(
+    pub(in crate::core_erlang) fn reject_value_self_field_write_outside(
         &self,
         expr: &Expression,
         threads_value_self: bool,

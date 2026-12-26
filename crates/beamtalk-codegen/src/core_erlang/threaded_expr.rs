@@ -74,8 +74,7 @@ pub struct ReplProducerDoc {
     pub prelude: Document<'static>,
     /// The statement's value, compiled after the prelude.
     pub value: Document<'static>,
-    /// Whether `value` is a `{Value, Bindings}` tuple
-    /// (`repl_loop_mutated`).
+    /// Whether `value` is a `{Value, Bindings}` tuple.
     pub mutated: bool,
 }
 
@@ -574,8 +573,8 @@ impl CoreErlangGenerator {
     ///
     /// Invariant (BT-3800): every REPL construct for which this answers
     /// `Some` (one with a non-empty threaded set) compiles to a
-    /// `{Value, Bindings}` tuple and so sets `repl_loop_mutated`; the same flag
-    /// is what makes the assembler unpack a construct that is a statement or an
+    /// `{Value, Bindings}` tuple, a `Lowered::Carrier`; that shape is also what
+    /// makes the assembler unpack a construct that is a statement or an
     /// assignment's whole value. It is enforced over a generated corpus of
     /// every producer selector, with and without a producer in the receiver,
     /// by `beamtalk-repl`'s `repl_local_producer.rs`

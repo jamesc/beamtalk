@@ -223,7 +223,7 @@ const CONSTRUCTS: &[&str] = &[
     "1 to: 3 do: [:i | t := t + i]",
     "3 timesRepeat: [t := t + 1]",
     "[t < 9] whileTrue: [t := t + 3]",
-    // Other state-threading constructs that set `repl_loop_mutated`: a
+    // Other state-threading constructs that answer a carrier: a
     // mutating conditional, an inline block `value`, and (reaching codegen
     // only without the analyser, which rejects them, BT-3743) `on:do:` and
     // `ensure:`.
@@ -275,7 +275,7 @@ fn both_outputs(name: &str, src: &str, compile: bool) -> [(&'static str, String)
 /// whole value of an assignment in a multi-statement input is always
 /// unpacked -- as an intermediate and as the last statement, with and without
 /// a producer in the construct's receiver, in the eval and the trace module.
-/// A construct that does not set `repl_loop_mutated` shows up here as a
+/// A construct that answers a plain value shows up here as a
 /// missing `_AssignTuple` (and, at a producer site, a missing carrier). Over
 /// one family of [`CONSTRUCTS`]: the whole proof is the per-family tests
 /// below.
@@ -409,8 +409,8 @@ const ARM_SITE_CONSTRUCT_FAMILIES: &[std::ops::Range<usize>] = &[
 
 /// BT-3823: every construct at a REPL arm site (the statement itself, an
 /// operand and an assignment's value) compiles to a `{Value, Bindings}`
-/// carrier the arm adopts: a family that reached the producer without setting
-/// `repl_loop_mutated` would leave no carrier and drop its write. Every family
+/// carrier the arm adopts: a family that reached the producer as a plain value
+/// would drop its write. Every family
 /// of [`CONSTRUCTS`] plus `tryDo:`, in every arm kind, in the eval and the
 /// trace module, `erlc`-checked. Over one family of [`arm_site_constructs`]:
 /// the whole proof is the per-family tests below.

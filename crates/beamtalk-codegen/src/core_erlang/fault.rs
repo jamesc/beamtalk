@@ -202,22 +202,18 @@ mod registry {
         /// statement through the producer path, as before BT-7135, so the
         /// locals its block writes are dropped (`ProducerSiteNotThreaded`).
         StatementConstructNotASite,
-        /// BT-7135: an inline control-flow producer at the prompt leaves its
-        /// value marked as a `{Value, Bindings}` tuple after unpacking it, as
-        /// before BT-7135 (`ConstructCarrierInPlace`).
-        ReplTupleMarkKept,
         /// BT-7135: at the prompt a construct that is the value of a
         /// value-position assignment is not a producer site, as before BT-7135,
         /// so the binding holds its tuple (`ConstructCarrierInPlace`).
         ReplAssignedConstructNotASite,
-        /// BT-7135: a REPL `match:` leaves its `{Value, Bindings}` tuple unmarked,
-        /// as before BT-7135, so an input that is one answers the tuple and
-        /// drops the writes (`ConstructCarrierInPlace`).
-        ReplMatchTupleUnmarked,
         /// BT-7162: a conditional, `on:do:` or `ensure:` with a block that is a
         /// variable counts as a construct that hands on state, and lowers to a
         /// plain value.
         ConstructOnBlockVariableThreads,
+        /// BT-7162: a construct whose value alone is read, or nothing of it, may
+        /// write a field of a value-type object: the write is dropped with the
+        /// construct's state.
+        FieldWriteDroppedWithState,
         /// BT-7135: at the prompt a construct read as a value answers its
         /// `{Value, Bindings}` tuple, as before BT-7135
         /// (`ConstructCarrierInPlace`).

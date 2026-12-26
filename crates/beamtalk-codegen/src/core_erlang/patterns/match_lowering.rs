@@ -340,12 +340,6 @@ impl CoreErlangGenerator {
             inner_doc
         ];
         Ok(if threading.is_some() {
-            // BT-7135: marked like every other construct's `{Value, Bindings}`
-            // tuple, so the REPL's assembler unpacks a `match:` that is the
-            // whole input. Set last: lowering an arm restores its own mark.
-            if self.is_repl_mode() && !fault!(ReplMatchTupleUnmarked) {
-                self.set_repl_loop_mutated(true);
-            }
             ThreadedCarrier::new(doc).into()
         } else {
             doc.into()
@@ -477,22 +471,15 @@ impl CoreErlangGenerator {
         let bare = arm.body.unwrap_parens();
         // BT-3495: a field write nested inside a `[...] value` block's own
         // statements (bare, or local-assign-wrapped) — `arm.body` alone is
-        // a `MessageSend` (`value`, zero args) here, not the field write
+        // a `MessageSend` (`value`, `value:`, …) here, not the field write
         // itself, so the checks below never see it; `match_needs_state_threading`
         // is unconditionally `false` for a value-type instance method (this
         // function's only caller), so nothing downstream catches this shape
         // either. Every statement is checked, not just the block's last one —
         // a field write buried earlier in the block is still a state
         // mutation with no way to thread through this context.
-        if let Expression::MessageSend {
-            receiver,
-            selector,
-            arguments,
-            ..
-        } = bare
-            && arguments.is_empty()
-            && matches!(selector.well_known(), Some(WellKnownSelector::Value))
-            && let Expression::Block(block) = receiver.as_ref()
+        if let Some((block, _)) =
+            beamtalk_core::semantic_analysis::block_facts::literal_block_value_send(bare)
         {
             return block
                 .body
@@ -651,7 +638,7 @@ impl CoreErlangGenerator {
             // `match:`), so the arm's value is the construct's.
             if !self.is_repl_mode() {
                 return self
-                    .lower_expression(body)
+                    .lower_dropping_state(body)
                     .map(Lowered::into_unwrapped_value);
             }
             return self.expression_doc(body);

@@ -127,7 +127,10 @@ impl CoreErlangGenerator {
             | VtBodyExprKind::EarlyReturn => true,
             VtBodyExprKind::LocalAssignment => match stmt {
                 Expression::Assignment { value, .. } => {
-                    matches!(self.classify_vt_body_expr(value), VtBodyExprKind::Pure)
+                    matches!(
+                        self.classify_vt_body_expr(value),
+                        VtBodyExprKind::Pure | VtBodyExprKind::FieldAssignment
+                    )
                 }
                 _ => false,
             },
@@ -381,7 +384,7 @@ impl CoreErlangGenerator {
         // ADR 0089: splice the expression Document directly. The typed
         // leaves the expression is built from carry the Core Erlang structure, so
         // there is no raw rendered fragment to re-wrap in `leaf::var`.
-        let expr_doc = self.lower_expression(expr)?.into_doc();
+        let expr_doc = self.operand_doc(expr)?;
         if index > 0 {
             body_parts.push(Document::Str("    "));
         }
@@ -638,7 +641,7 @@ impl CoreErlangGenerator {
                     {
                         let var_name = &id.name;
                         let core_var = self.resolve_local_core_var(var_name);
-                        let val_doc = self.lower_expression(value)?.into_unwrapped_value();
+                        let val_doc = self.lower_dropping_state(value)?.into_unwrapped_value();
                         self.bind_var(var_name, &core_var);
                         body_parts.push(docvec![
                             "    let ",
@@ -770,7 +773,7 @@ impl CoreErlangGenerator {
                 } else {
                     // Non-last expressions: wrap in let to sequence side effects
                     let tmp_var = self.fresh_temp_var("seq");
-                    let expr_doc = self.lower_expression(expr)?.into_discarded();
+                    let expr_doc = self.lower_dropping_state(expr)?.into_discarded();
                     body_parts.push(docvec![
                         "    let ",
                         leaf::var(tmp_var),

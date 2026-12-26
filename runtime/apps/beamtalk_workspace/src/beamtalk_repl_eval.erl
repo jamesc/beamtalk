@@ -65,6 +65,7 @@ module loading to beamtalk_repl_loader.
     apply_output_limit/3,
     eval_loaded_module/6,
     log_lost_bindings/2,
+    log_lost_self_input/2,
     with_changelog_warnings/1,
     announce_binding_changed/2,
     rebuild_bindings_from_steps/3,
@@ -251,19 +252,25 @@ do_eval_expression(Mode, Expression, State, Subscriber) ->
 
 %% BT-7162: an input whose compiled code mixed up its result with the session's
 %% variables is a compiler bug: the log keeps the input for the report.
+%% `Expression` is a list of the input's UTF-8 bytes (see `as_mode/3`).
 -spec log_lost_bindings(string(), eval_result()) -> eval_result().
 log_lost_bindings(Expression, {error, {eval_error, _, Error}, _, _, _} = Result) ->
-    case beamtalk_eval_bindings:is_lost(Error) of
-        true ->
-            ?LOG_ERROR("The compiled input lost the session's variables", #{
-                input => Expression, domain => [beamtalk, runtime]
-            });
-        false ->
-            ok
-    end,
+    ok = log_if_lost(Error, list_to_binary(Expression)),
     Result;
 log_lost_bindings(_Expression, Result) ->
     Result.
+
+%% The input is in the message as well: the text format prints no metadata.
+-spec log_if_lost(term(), binary()) -> ok.
+log_if_lost(Error, Input) ->
+    case beamtalk_eval_bindings:is_lost(Error) of
+        true ->
+            ?LOG_ERROR("The compiled input lost its variables: ~ts", [Input], #{
+                input => Input, domain => [beamtalk, runtime]
+            });
+        false ->
+            ok
+    end.
 
 %% The header and fields of a class that has a file are not compiled here: they
 %% make a class only together with the methods it keeps (BT-6973).
@@ -890,10 +897,19 @@ do_eval_with_self(Self, Source) ->
         {ok, type_alias_definition, _Info, _Warnings} ->
             eval_not_an_expression_error();
         {ok, Binary, _ResultExpr, _Warnings} ->
-            run_self_eval_module(ModuleName, Binary, Bindings);
+            log_lost_self_input(Source, run_self_eval_module(ModuleName, Binary, Bindings));
         {error, Reason} ->
             {error, eval_with_self_error(Reason)}
     end.
+
+%% `log_lost_bindings/2` for `evaluate:`.
+-spec log_lost_self_input(binary() | string(), Result) -> Result when
+    Result :: {ok, term()} | {error, #beamtalk_error{}}.
+log_lost_self_input(Source, {error, Error} = Result) ->
+    ok = log_if_lost(Error, unicode:characters_to_binary(Source)),
+    Result;
+log_lost_self_input(_Source, Result) ->
+    Result.
 
 %% The error for `evaluate:` given a class/method/protocol definition rather than
 %% a value expression.

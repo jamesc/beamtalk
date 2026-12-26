@@ -23,15 +23,6 @@ pub(crate) struct ReplContext {
     /// Whether we're generating REPL code (vs module code).
     /// In REPL mode, local variable assignments should update bindings.
     pub is_repl_mode: bool,
-    /// Internal flag for REPL mutation-threaded expressions.
-    ///
-    /// Set deep inside `generate_expression` when mutation-threaded control flow
-    /// (loops, conditionals, exception handlers, inline value calls) produces a
-    /// `{Result, State}` tuple that the REPL must unpack.
-    ///
-    /// External callers should use `expression_doc_with_repl_mutation_tracking()`
-    /// instead of reading this field directly.
-    pub repl_loop_mutated: bool,
     /// ADR 0131 Phase 4 (BT-3750): the span of the one expression whose
     /// `{Value, Bindings}` tuple the REPL root unpacks (a statement or an
     /// assignment's value compiled by `expression_doc_with_repl_mutation_tracking`,
@@ -52,7 +43,6 @@ impl ReplContext {
     pub(crate) fn new() -> Self {
         Self {
             is_repl_mode: false,
-            repl_loop_mutated: false,
             repl_unpack_site: None,
             assigned_names: std::collections::HashSet::new(),
             eval_boundary: crate::core_erlang::repl_nlr::ReplEvalBoundary::default(),
