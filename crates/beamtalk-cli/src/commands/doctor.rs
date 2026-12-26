@@ -19,6 +19,7 @@ use std::time::Duration;
 use miette::Result;
 
 use crate::commands::deps::toolchain::{is_allowed, on_disk_message};
+use beamtalk_core::install_modules::{self, InstalledModules, ShadowingModules};
 use beamtalk_cli::repl_startup::{self, RuntimeLayout, beam_paths_for_layout, has_beam_files};
 
 /// Run all doctor checks and print results.
@@ -43,6 +44,8 @@ pub fn run(env: &Env, dev: bool) -> Result<()> {
         check_stdlib(runtime_info),
         check_runtime_apps(runtime_info),
     ];
+
+    checks.extend(check_installed_modules(runtime_info));
 
     if dev {
         checks.push(check_tool(env, "rebar3"));
@@ -168,6 +171,10 @@ fn check_erlc(env: &Env) -> CheckResult {
 /// Check that the Beamtalk runtime directory can be found.
 fn check_runtime(info: Option<&RuntimeInfo>, err: Option<&miette::Report>) -> CheckResult {
     let Some((path, layout)) = info else {
+        if let Some(old) = err.and_then(|e| e.downcast_ref::<ShadowingModules>()) {
+            let help = miette::Diagnostic::help(old).map_or_else(String::new, |h| h.to_string());
+            return CheckResult::Fail(format!("{old}\n  {help}"));
+        }
         let detail = err.map_or_else(
             || "run from the repo root or set BEAMTALK_RUNTIME_DIR".into(),
             |e| format!("{e}"),
@@ -231,6 +238,30 @@ fn check_runtime_apps(info: Option<&RuntimeInfo>) -> CheckResult {
         CheckResult::Pass(format!("Runtime: {}", present.join(", ")))
     } else {
         CheckResult::Fail(format!("Runtime: missing apps: {}", missing.join(", ")))
+    }
+}
+
+/// What finding the runtime left in an installed layout: it has already
+/// removed the modules of an older version that it could (BT-5877). Says
+/// nothing about a good install.
+fn check_installed_modules(info: Option<&RuntimeInfo>) -> Option<CheckResult> {
+    let (path, RuntimeLayout::Installed) = info? else {
+        return None;
+    };
+    let version = super::build_stamp::current_beamtalk_version();
+    match install_modules::inspect(path, version) {
+        InstalledModules::OtherVersion(other) => Some(CheckResult::Warn(format!(
+            "This is Beamtalk {version}, but the modules in {} are from {other}. Delete the \
+             install folder and install Beamtalk again.",
+            path.display()
+        ))),
+        InstalledModules::Listed(old) if !old.is_empty() => Some(CheckResult::Warn(format!(
+            "{} old module file(s) from an earlier version could not be removed from {}. They \
+             are not used. To clean up, delete the install folder and install Beamtalk again.",
+            old.len(),
+            path.display()
+        ))),
+        InstalledModules::Listed(_) | InstalledModules::Unlisted => None,
     }
 }
 

@@ -30,4 +30,10 @@ actual=$(find "${ROOT}/share/beamtalk/stdlib/src" -type f -name '*.bt' | wc -l)
 [ "${actual}" -eq "${expected}" ] ||
     fail "expected ${expected} stdlib sources in the archive, found ${actual}"
 
+# The module list with which the CLI removes an older version's modules (BT-5877).
+listed=$(sed -n 's/^modules //p' "${ROOT}/lib/beamtalk/modules.txt" | tr -d '\r')
+beams=$(find "${ROOT}/lib/beamtalk/lib" -type f -name '*.beam' | wc -l)
+[ -n "${listed}" ] && [ "${beams}" -eq "${listed}" ] ||
+    fail "lib/beamtalk/modules.txt lists '${listed}' modules, the archive has ${beams}"
+
 echo "✅ share/ data present: corpus.json and ${actual} stdlib sources"

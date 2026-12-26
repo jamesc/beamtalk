@@ -151,10 +151,14 @@ pub fn find_runtime_dir() -> Result<PathBuf> {
 
 /// Like [`find_runtime_dir`] but also returns the detected [`RuntimeLayout`].
 ///
+/// For an installed layout this also removes the modules an older version left
+/// there ([`crate::install_modules`]), so no caller can put them on a code path.
+///
 /// # Errors
 ///
-/// Returns an error if no valid runtime directory is found, or if
-/// `BEAMTALK_RUNTIME_DIR` is set but doesn't contain a valid runtime.
+/// Returns an error if no valid runtime directory is found, if
+/// `BEAMTALK_RUNTIME_DIR` is set but doesn't contain a valid runtime, or if an
+/// old module that would load in place of a current one cannot be removed.
 pub fn find_runtime_dir_with_layout() -> Result<(PathBuf, RuntimeLayout)> {
     // Check explicit env var first
     if let Ok(dir) = std::env::var("BEAMTALK_RUNTIME_DIR") {
@@ -217,6 +221,7 @@ pub fn find_runtime_dir_with_layout() -> Result<(PathBuf, RuntimeLayout)> {
         .and_then(|p| crate::paths::canonicalize(p).ok())
         && has_beam_files(&installed_root.join("lib/beamtalk_runtime/ebin"))
     {
+        crate::install_modules::ensure_no_leftovers(&installed_root)?;
         return Ok((installed_root, RuntimeLayout::Installed));
     }
 
