@@ -93,6 +93,18 @@ fn a_paren_at_column_0_is_not_type_parameters() {
         let module = accepted(&format!("{header}\n\n// c\n\n(1 + 2) printString\n"));
         assert_eq!(module.expressions.len(), 1, "{header}");
     }
+    for body in [
+        "Object subclass: A\n  field: x :: Integer",
+        "Object subclass: A\n  state: x :: List(Integer)\n  state: y :: Integer",
+        "Protocol define: R\n  two -> Integer",
+        "Protocol define: R\n  at: i :: Integer",
+    ] {
+        let module = accepted(&format!("{body}\n\n(1 + 2) printString\n"));
+        assert_eq!(module.expressions.len(), 1, "{body}");
+    }
+    accepted("Collection\n(E) subclass: Foo\n");
+    accepted("type Num = (List\n(Integer))\nx := 1\n");
+    accepted("type Num = #{#a => List\n(Integer)}\nx := 1\n");
     accepted("type Num = List(\nInteger)\nx := 1\n");
     accepted("Foo >> a => [:y :: List\n(Integer) | y]\n");
 }
@@ -108,5 +120,17 @@ fn a_comment_inside_an_expression_is_refused_with_what_to_do() {
         error.to_string(),
         "cannot keep a comment written inside an expression (// c on line 1): \
          move it to a line above the statement; the file was left unchanged"
+    );
+}
+
+#[test]
+fn a_refused_comment_names_every_line_it_may_be_on() {
+    let error = FormatError::CommentInsideExpression {
+        comment: "// c".into(),
+        lines: vec![1, 2],
+    };
+    assert!(
+        error.to_string().contains("(// c on one of lines 1 or 2)"),
+        "{error}"
     );
 }

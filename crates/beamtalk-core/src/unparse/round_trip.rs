@@ -78,6 +78,18 @@ pub enum FormatError {
     },
 }
 
+/// Writes where a comment is: ` on line 4`, or every line it may be on.
+fn write_lines(f: &mut std::fmt::Formatter<'_>, lines: &[usize]) -> std::fmt::Result {
+    match lines {
+        [] => Ok(()),
+        [line] => write!(f, " on line {line}"),
+        [rest @ .., last] => {
+            let rest: Vec<String> = rest.iter().map(usize::to_string).collect();
+            write!(f, " on one of lines {} or {last}", rest.join(", "))
+        }
+    }
+}
+
 impl std::fmt::Display for FormatError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
@@ -97,14 +109,7 @@ impl std::fmt::Display for FormatError {
                 )?;
                 if let Some(first) = missing.first() {
                     write!(f, " (lost: {first}")?;
-                    match lines.as_slice() {
-                        [] => {}
-                        [line] => write!(f, " on line {line}")?,
-                        [rest @ .., last] => {
-                            let rest: Vec<String> = rest.iter().map(usize::to_string).collect();
-                            write!(f, " on one of lines {} or {last}", rest.join(", "))?;
-                        }
-                    }
+                    write_lines(f, lines)?;
                     if missing.len() > 1 {
                         write!(f, " and {} more", missing.len() - 1)?;
                     }
@@ -120,9 +125,7 @@ impl std::fmt::Display for FormatError {
                     f,
                     "cannot keep a comment written inside an expression ({comment}"
                 )?;
-                if let Some(line) = lines.first() {
-                    write!(f, " on line {line}")?;
-                }
+                write_lines(f, lines)?;
                 write!(
                     f,
                     "): move it to a line above the statement; the file was left unchanged"

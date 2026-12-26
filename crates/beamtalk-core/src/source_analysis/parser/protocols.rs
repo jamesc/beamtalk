@@ -92,9 +92,8 @@ impl Parser {
         // (BT-6375). The bar is not part of the type.
         self.match_token(&TokenKind::Pipe);
 
-        self.type_context = TypeContext::Alias;
-        let annotation = self.parse_type_annotation();
-        self.type_context = TypeContext::Annotation;
+        let annotation =
+            self.in_type_context(TypeContext::DeclarationEnd, Self::parse_type_annotation);
         let span = start.merge(annotation.span());
 
         // Collect a trailing end-of-line comment on the declaration line
@@ -576,10 +575,15 @@ impl Parser {
         let doc_comment = pre_doc.or_else(|| self.collect_doc_comment());
         let comments = pre_comments;
 
-        let (selector, parameters) = self.parse_selector_and_params(SelectorContext::Protocol)?;
-
-        // Parse optional return type: `-> Type`
-        let return_type = self.parse_optional_return_type();
+        let (header, return_type) = self.in_type_context(TypeContext::DeclarationEnd, |parser| {
+            let header = parser.parse_selector_and_params(SelectorContext::Protocol);
+            // Parse optional return type: `-> Type`
+            let return_type = header
+                .as_ref()
+                .and_then(|_| parser.parse_optional_return_type());
+            (header, return_type)
+        });
+        let (selector, parameters) = header?;
 
         // Protocol signatures must NOT have `=>`; if we see one, that's
         // a user error — they probably meant a class method.

@@ -20,7 +20,7 @@ use crate::source_analysis::{Span, TokenKind};
 use ecow::EcoString;
 
 use super::types::DoubleColonSkip;
-use super::{Diagnostic, Parser};
+use super::{Diagnostic, Parser, TypeContext};
 
 /// Returns `true` if the token kind is a comma binary selector.
 pub(super) fn is_comma(kind: &TokenKind) -> bool {
@@ -692,7 +692,7 @@ impl Parser {
     /// this produces `TypeAnnotation`s since the arguments may be concrete types,
     /// type param references, or even nested generics.
     fn parse_optional_superclass_type_args(&mut self) -> Vec<TypeAnnotation> {
-        if !matches!(self.current_kind(), TokenKind::LeftParen) || self.is_at_column_0_paren() {
+        if !matches!(self.current_kind(), TokenKind::LeftParen) {
             return Vec::new();
         }
         self.advance(); // consume `(`
@@ -1101,7 +1101,11 @@ impl Parser {
         // Optional type arguments: `Enumerable(Worker)`. Reuses the same
         // `(TypeArgs)` parser as a class's `Collection(E) subclass: ...`
         // superclass type arguments — identical grammar.
-        let type_args = self.parse_optional_superclass_type_args();
+        let type_args = if self.is_at_column_0_paren() {
+            Vec::new()
+        } else {
+            self.parse_optional_superclass_type_args()
+        };
 
         let mut end = type_args.last().map_or(protocol.span, TypeAnnotation::span);
         let mut excluding = Vec::new();
@@ -1637,10 +1641,10 @@ impl Parser {
 
             // Check for optional type annotation (:: TypeName)
             let type_ann = if self.match_token(&TokenKind::DoubleColon) {
-                Some(self.parse_type_annotation())
+                Some(self.in_type_context(TypeContext::DeclarationEnd, Self::parse_type_annotation))
             } else if matches!(self.current_kind(), TokenKind::Colon) {
                 self.type_annotation_colon_error();
-                Some(self.parse_type_annotation())
+                Some(self.in_type_context(TypeContext::DeclarationEnd, Self::parse_type_annotation))
             } else {
                 None
             };

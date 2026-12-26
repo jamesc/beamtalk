@@ -726,19 +726,34 @@ impl Parser {
         ty
     }
 
+    /// Runs `parse` with `context` as the place its types are written.
+    pub(super) fn in_type_context<T>(
+        &mut self,
+        context: TypeContext,
+        parse: impl FnOnce(&mut Self) -> T,
+    ) -> T {
+        let outer = std::mem::replace(&mut self.type_context, context);
+        let parsed = parse(self);
+        self.type_context = outer;
+        parsed
+    }
+
+    /// A type written inside brackets, where no statement can follow it.
+    fn parse_bracketed_type(&mut self) -> TypeAnnotation {
+        self.in_type_context(TypeContext::Annotation, Self::parse_type_annotation)
+    }
+
     /// Parses a parenthesised, comma-separated type-argument list starting
     /// at the current `(`: `(T1, …, Tn)`. Answers the arguments and the span
     /// of the closing `)` (or of the token where it was expected).
     fn parse_generic_argument_list(&mut self) -> (Vec<TypeAnnotation>, Span) {
         self.advance(); // consume `(`
-        // Inside the parentheses no statement can follow.
-        let context = std::mem::replace(&mut self.type_context, TypeContext::Annotation);
         let mut parameters = Vec::new();
         if !matches!(self.current_kind(), TokenKind::RightParen) {
-            parameters.push(self.parse_type_annotation());
+            parameters.push(self.parse_bracketed_type());
             while is_comma(self.current_kind()) {
                 self.advance(); // consume `,`
-                parameters.push(self.parse_type_annotation());
+                parameters.push(self.parse_bracketed_type());
             }
         }
         let end_span = self.current_token().span();
@@ -747,7 +762,6 @@ impl Parser {
         } else {
             self.error("Expected ')' after generic type parameters");
         }
-        self.type_context = context;
         (parameters, end_span)
     }
 
@@ -785,7 +799,7 @@ impl Parser {
             // inside the parens is independent of the chain outside it.
             let start = self.current_token().span();
             self.advance(); // consume `(`
-            let inner = self.parse_type_annotation();
+            let inner = self.parse_bracketed_type();
             let end = if matches!(self.current_kind(), TokenKind::RightParen) {
                 let end = self.current_token().span();
                 self.advance(); // consume `)`
@@ -835,7 +849,8 @@ impl Parser {
 
                 // Check for generic type parameters: `Name(Type, Type)`
                 if matches!(self.current_kind(), TokenKind::LeftParen)
-                    && !(self.type_context == TypeContext::Alias && self.is_at_column_0_paren())
+                    && !(self.type_context == TypeContext::DeclarationEnd
+                        && self.is_at_column_0_paren())
                 {
                     let (parameters, end_span) = self.parse_generic_argument_list();
                     TypeAnnotation::Generic {
@@ -961,7 +976,7 @@ impl Parser {
             }
             self.advance(); // consume `=>`
 
-            let value = self.parse_type_annotation();
+            let value = self.parse_bracketed_type();
             let span = field_start.merge(value.span());
             self.push_shape_field(
                 &mut fields,

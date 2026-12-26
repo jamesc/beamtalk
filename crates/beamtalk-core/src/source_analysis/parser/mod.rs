@@ -1297,10 +1297,11 @@ enum ParserInput {
 /// Where a type is written, which decides what may follow it.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum TypeContext {
-    /// Inside a declaration or an expression, which goes on after the type.
+    /// Where the text goes on after the type, or inside brackets.
     Annotation,
-    /// A type alias, which the type ends: a `(` in column 0 starts a statement.
-    Alias,
+    /// Where the type may end a declaration (a type alias, a `state:` field, a
+    /// protocol signature): a `(` in column 0 starts a statement.
+    DeclarationEnd,
 }
 
 /// The parser state.
