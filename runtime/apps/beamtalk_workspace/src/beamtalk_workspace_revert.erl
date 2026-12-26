@@ -1333,6 +1333,9 @@ revert_rename_entry(ClassNameBin, Entry) ->
     end,
     case beamtalk_repl_loader_rewrite:revert_rename_sites(Entry, Retire) of
         {ok, RevertedClassBin} ->
+            %% The class can have had the old name of another renamed class, which now leads
+            %% to it and not to that one.
+            ok = beamtalk_repl_loader_renamed:restore_records(),
             class_object_for(RevertedClassBin);
         {error, Reason} ->
             beamtalk_error:raise(ensure_revert_error(Reason, ClassNameBin, undefined))

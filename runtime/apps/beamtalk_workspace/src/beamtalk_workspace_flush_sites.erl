@@ -380,7 +380,7 @@ place_of_new_method(Body, Entry) ->
 
 -spec is_same_text(binary(), {ok, binary()} | {error, term()}) -> boolean().
 is_same_text(InFile, {ok, New}) ->
-    element(1, beamtalk_workspace_changelog_views:body_delta(InFile, New));
+    beamtalk_workspace_changelog_views:is_same_body(InFile, New);
 is_same_text(_InFile, {error, _}) ->
     false.
 

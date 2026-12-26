@@ -88,6 +88,7 @@ renamed_edits_test_() ->
         fun new_class_of_the_old_name_below_the_renamed_one/1,
         fun old_name_after_another_class_had_it/1,
         fun removal_undone_after_a_rename_is_written/1,
+        fun method_added_after_a_rename_and_in_the_file/1,
         fun old_name_of_a_written_class_stays_its_own/1,
         fun compiler_started_again_before_the_rename_is_written/1,
         fun class_without_a_file_that_says_the_old_name/1,
@@ -1712,6 +1713,11 @@ old_name_after_another_class_had_it(#{project := Project, unique := U}) ->
                 undone ->
                     NewClass(Old),
                     undo(Old, 'new-class', undefined);
+                rename_undone ->
+                    Other = "BackOther" ++ Tag,
+                    load(File(Other), ["Value subclass: ", Other, "\n\n  one => 3\n"]),
+                    rename_class(Other, Old),
+                    undo(Old, 'rename-class', undefined);
                 _ ->
                     NewClass(Old),
                     remove(Old)
@@ -1729,7 +1735,7 @@ old_name_after_another_class_had_it(#{project := Project, unique := U}) ->
             ?assertEqual(1, eval(["(", Sub, Make, ") bb"]))
         end}
      || Kind <- ["Value", "Actor"],
-        Between <- [undone, removed, renamed_twice, gone],
+        Between <- [undone, rename_undone, removed, renamed_twice, gone],
         Way <- [load, undo_removal]
     ].
 
@@ -1803,6 +1809,35 @@ removal_undone_after_a_rename_is_written(#{project := Project, unique := U}) ->
             {written, one},
             {written, all}
         ]
+    ].
+
+%% BT-7192: the method was added after a rename that is not written yet, and someone added one
+%% of that name in the file, which still says the old class name.
+method_added_after_a_rename_and_in_the_file(#{project := Project, unique := U}) ->
+    [
+        {lists:concat([Side, " ", InFile]), fun() ->
+            ok = beamtalk_workspace_changelog:clear(),
+            Tag = lists:concat([Side, InFile, U]),
+            [Old, New] = [Name ++ Tag || Name <- ["AddedOld", "AddedNew"]],
+            Path = filename:join(Project, Old ++ ".bt"),
+            load(Path, text(Old, Side, [{"aa", "1"}])),
+            rename_class(Old, New),
+            step(New, Side, {save, bbb}, 5),
+            Text = fun(Class) -> text(Class, Side, [{"aa", "1"}, {"bbb", InFile}]) end,
+            ok = file:write_file(Path, Text(Old)),
+            {ok, #{conflicts := Conflicts}} =
+                beamtalk_workspace_flush:flush_including_destructive(),
+            case InFile of
+                "5" ->
+                    ?assertEqual([], Conflicts),
+                    ?assertEqual([], beamtalk_workspace_changelog:active_entries()),
+                    ?assertEqual(Text(New), read(filename:join(Project, New ++ ".bt")));
+                "6" ->
+                    ?assertMatch([#{reason := <<"external_edit">>}], Conflicts),
+                    ?assertEqual(Text(Old), read(Path))
+            end
+        end}
+     || Side <- [instance, class], InFile <- ["5", "6"]
     ].
 
 remove(Class) ->

@@ -29,8 +29,8 @@ gets a ChangeLog entry, unless the pending renames write the new names in that f
 
 -doc """
 Have the old names of renamed classes lead to these again, where no class has the name now
-(BT-7189). A class that takes an old name ends that, and so does the removal of the renamed
-class. To be called once either is taken back: a file that was not written since the rename
+(BT-7189). A class that takes an old name ends that, also by a rename, and so does the
+removal of the renamed class. To be called once any of these is taken back: a file that was not written since the rename
 still says the old name.
 """.
 -spec restore_records() -> ok.
