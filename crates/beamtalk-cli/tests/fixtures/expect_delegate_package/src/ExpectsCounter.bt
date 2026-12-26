@@ -1,0 +1,17 @@
+// Copyright 2026 James Casey
+// SPDX-License-Identifier: Apache-2.0
+
+Actor subclass: ExpectsCounter native: expects_counter
+
+  class hibernateAfter -> Integer =>
+    @expect all
+    250
+
+  increment -> Integer =>
+    @expect all
+    self delegate
+
+  add: n :: Integer -> Integer =>
+    @expect all
+    @expect type
+    self delegate

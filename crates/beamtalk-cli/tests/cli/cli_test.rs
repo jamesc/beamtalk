@@ -504,6 +504,28 @@ fn test_knows_own_native_module_but_warns_on_unknown() {
         .stderr(contains("Unknown Erlang module `my_nif`").not());
 }
 
+/// BT-7218: a method whose body is `self delegate` below `@expect` directives
+/// still runs its backing function, on both sides of a `native:` Object and in
+/// a `native:` Actor. Its parameters are not reported unused, the constructor
+/// warning is suppressed, and a directive that matches nothing is stale.
+#[test]
+fn test_delegates_below_an_expect_directive_bt_7218() {
+    let project = cli_common::copied_fixture_project(
+        "crates/beamtalk-cli/tests/fixtures/expect_delegate_package",
+    );
+    cli_common::beamtalk()
+        .current_dir(project.path())
+        .arg("test")
+        .assert()
+        .success()
+        .stdout(contains("4 passed").and(contains("0 failed")))
+        .stderr(contains("stale @expect type \"matches nothing\""))
+        .stderr(contains("class_method_process_resource").not())
+        .stderr(contains("ends with the caller").not())
+        .stderr(contains("creates a resource").not())
+        .stderr(contains("Unused parameter").not());
+}
+
 /// BT-4723: `beamtalk test <file>` / `<dir>` for a test nested below `test/`
 /// must compile the package's `test/fixtures/`, as a full run does, including
 /// when the test still carries the deprecated `// @load test/fixtures/...`

@@ -181,7 +181,7 @@ pub(crate) fn compile_expression_to_core(
     }
 
     // Get the first expression from the parsed module; `@expect` is none
-    let expr = beamtalk_core::semantic_analysis::block_facts::body_exprs(&module.expressions)
+    let expr = beamtalk_core::ast::body_exprs(&module.expressions)
         .next()
         .ok_or_else(|| "No expression found in parsed source".to_string())?;
 

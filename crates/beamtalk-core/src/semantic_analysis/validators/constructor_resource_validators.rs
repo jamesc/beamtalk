@@ -498,9 +498,9 @@ impl<'a> ConstructorCheck<'a> {
             });
         }
         let delegated = body.delegate_calls(method);
-        if let (false, Some(statement)) = (delegated.is_empty(), method.body.first()) {
+        if let (false, Some(expr)) = (delegated.is_empty(), method.sole_expr()) {
             findings.push(Finding {
-                expr: &statement.expression,
+                expr,
                 name: "self delegate".into(),
                 calls: delegated,
             });

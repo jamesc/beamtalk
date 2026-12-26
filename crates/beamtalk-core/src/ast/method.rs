@@ -234,24 +234,55 @@ pub struct MethodDefinition {
     pub span: Span,
 }
 
+/// The statements of `body` that compile to code: every one but the
+/// compile-time-only `@expect` directives. The one filter codegen's
+/// `collect_body_exprs`, the type checker's `ends_with_self_field_write` and
+/// [`sole_body_expr`] share, so they always agree on what a body holds.
+pub fn body_exprs(body: &[ExpressionStatement]) -> impl DoubleEndedIterator<Item = &Expression> {
+    body.iter()
+        .map(|stmt| &stmt.expression)
+        .filter(|expr| !matches!(expr, Expression::ExpectDirective { .. }))
+}
+
+/// The expression of a body that is exactly one expression, not counting
+/// `@expect` directives (BT-7218); `None` for any other body.
+///
+/// A check of the form "the body is exactly this" asks this, never
+/// `body.len() == 1`: a directive must not change what a body means.
+#[must_use]
+pub fn sole_body_expr(body: &[ExpressionStatement]) -> Option<&Expression> {
+    let mut exprs = body_exprs(body);
+    exprs.next().filter(|_| exprs.next().is_none())
+}
+
 impl MethodDefinition {
+    /// The expression this method's body consists of ([`sole_body_expr`]).
+    #[must_use]
+    pub fn sole_expr(&self) -> Option<&Expression> {
+        sole_body_expr(&self.body)
+    }
+
+    /// Whether the method body is exactly one `@primitive` / `@intrinsic`
+    /// pragma, of any kind.
+    #[must_use]
+    pub fn is_primitive_body(&self) -> bool {
+        matches!(self.sole_expr(), Some(Expression::Primitive { .. }))
+    }
+
     /// Returns `true` if the method body is exactly `self delegate`.
     ///
     /// This is the marker pattern for native facade classes (ADR 0056): the method
     /// body delegates to the backing `gen_server` rather than containing Beamtalk logic.
     #[must_use]
     pub fn is_self_delegate(&self) -> bool {
-        if self.body.len() != 1 {
-            return false;
-        }
         matches!(
-            &self.body[0].expression,
-            Expression::MessageSend {
+            self.sole_expr(),
+            Some(Expression::MessageSend {
                 receiver,
                 selector: MessageSelector::Unary(sel),
                 arguments,
                 ..
-            } if arguments.is_empty()
+            }) if arguments.is_empty()
                 && sel.as_str() == "delegate"
                 && receiver.is_self()
         )
@@ -278,15 +309,12 @@ impl MethodDefinition {
     /// a quoted name identifies a selector-keyed runtime primitive.
     #[must_use]
     pub fn quoted_primitive_name(&self) -> Option<&EcoString> {
-        match self.body.as_slice() {
-            [stmt] => match &stmt.expression {
-                Expression::Primitive {
-                    name,
-                    is_quoted: true,
-                    ..
-                } => Some(name),
-                _ => None,
-            },
+        match self.sole_expr() {
+            Some(Expression::Primitive {
+                name,
+                is_quoted: true,
+                ..
+            }) => Some(name),
             _ => None,
         }
     }
@@ -309,10 +337,7 @@ impl MethodDefinition {
                 _ => false,
             }
         }
-        match self.body.as_slice() {
-            [stmt] => is_subclass_responsibility(&stmt.expression),
-            _ => false,
-        }
+        self.sole_expr().is_some_and(is_subclass_responsibility)
     }
 
     /// The literal when the method body is exactly one literal of a kind
@@ -329,19 +354,16 @@ impl MethodDefinition {
     /// is not one.
     #[must_use]
     pub fn literal_constant_body(&self) -> Option<ConstantValue> {
-        match self.body.as_slice() {
-            [stmt] => match &stmt.expression {
-                // A large string is no constant: the term would sit in the
-                // module's metadata, a segment per byte (BT-6786).
-                Expression::Literal(Literal::String(text), _)
-                    if text.len() >= beamtalk_cerl_doc::leaf::LARGE_TEXT_BYTES =>
-                {
-                    None
-                }
-                Expression::Literal(literal, _) => ConstantValue::from_literal(literal),
-                Expression::Identifier(id) => ConstantValue::from_pseudo_variable(&id.name),
-                _ => None,
-            },
+        match self.sole_expr()? {
+            // A large string is no constant: the term would sit in the
+            // module's metadata, a segment per byte (BT-6786).
+            Expression::Literal(Literal::String(text), _)
+                if text.len() >= beamtalk_cerl_doc::leaf::LARGE_TEXT_BYTES =>
+            {
+                None
+            }
+            Expression::Literal(literal, _) => ConstantValue::from_literal(literal),
+            Expression::Identifier(id) => ConstantValue::from_pseudo_variable(&id.name),
             _ => None,
         }
     }
@@ -508,7 +530,7 @@ impl MethodDefinition {
 
 #[cfg(test)]
 mod tests {
-    use super::ConstantValue;
+    use super::{ConstantValue, EcoString};
     use crate::source_analysis::{lex_with_eof, parse};
 
     /// `literal_constant_body` of the class-side `selector` of the one class in `src`.
@@ -521,6 +543,51 @@ mod tests {
             .find(|m| m.selector.name() == selector)
             .expect("method")
             .literal_constant_body()
+    }
+
+    /// BT-7218: a body that is one expression stays that below any number of
+    /// `@expect`s, for every question asked of such a body.
+    #[test]
+    fn expect_directives_are_no_part_of_a_one_expression_body() {
+        for above in [
+            "",
+            "@expect all\n    ",
+            "@expect all\n    @expect type \"why\"\n    ",
+        ] {
+            let src = format!(
+                "Object subclass: D native: m\n  \
+                 a =>\n    {above}self delegate\n  \
+                 b =>\n    {above}@primitive \"b\"\n  \
+                 c =>\n    {above}self subclassResponsibility\n  \
+                 d =>\n    {above}7\n  \
+                 e =>\n    {above}self delegate\n    1\n"
+            );
+            let (module, diagnostics) = parse(lex_with_eof(&src));
+            assert!(diagnostics.is_empty(), "{diagnostics:?}");
+            let [delegate, primitive, abstract_body, constant, two] =
+                module.classes[0].methods.as_slice()
+            else {
+                panic!("five methods: {src}");
+            };
+            assert!(delegate.is_self_delegate(), "{src}");
+            assert_eq!(
+                primitive.quoted_primitive_name().map(EcoString::as_str),
+                Some("b")
+            );
+            assert!(
+                primitive.is_primitive_body() && !delegate.is_primitive_body(),
+                "{src}"
+            );
+            assert!(abstract_body.is_abstract_body(), "{src}");
+            assert_eq!(
+                constant.literal_constant_body(),
+                Some(ConstantValue::Integer(7))
+            );
+            assert!(
+                !two.is_self_delegate() && two.sole_expr().is_none(),
+                "{src}"
+            );
+        }
     }
 
     /// BT-6786: a string up to the size the metadata holds, none from there on.

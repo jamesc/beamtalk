@@ -29,7 +29,7 @@
 //! that builds a [`CondFacts`]; a new consumer calls it as `loop_body_facts`
 //! does.
 
-use crate::ast::{Expression, ExpressionStatement};
+use crate::ast::{Expression, sole_body_expr};
 use crate::semantic_analysis::class_hierarchy::ClassHierarchy;
 use crate::source_analysis::Span;
 
@@ -240,10 +240,10 @@ fn connective_kind(selector_name: &str) -> Option<bool> {
     }
 }
 
-/// A block statement's expression, parentheses peeled. Statement positions are
+/// `expr`, a block statement's expression, parentheses peeled. Statement positions are
 /// not touched by `ast::normalize`, so the one peel lives here.
-fn statement_expression(stmt: &ExpressionStatement) -> &Expression {
-    stmt.expression.unwrap_parens()
+fn statement_expression(expr: &Expression) -> &Expression {
+    expr.unwrap_parens()
 }
 
 /// The sole expression of a parameterless block literal; `None` for anything
@@ -252,10 +252,10 @@ fn single_expression_block_body(arg: &Expression) -> Option<&Expression> {
     let Expression::Block(block) = arg else {
         return None;
     };
-    match (block.parameters.as_slice(), block.body.as_slice()) {
-        ([], [stmt]) => Some(statement_expression(stmt)),
-        _ => None,
+    if !block.parameters.is_empty() {
+        return None;
     }
+    sole_body_expr(&block.body).map(statement_expression)
 }
 
 impl TypeChecker {
@@ -442,7 +442,7 @@ impl TypeChecker {
         if !cond_block.parameters.is_empty() {
             return None;
         }
-        let last = statement_expression(cond_block.body.last()?);
+        let last = statement_expression(&cond_block.body.last()?.expression);
         let facts = self.condition_facts(last, env, hierarchy, FactsCtx::arm(span).nested());
         let mut facts = if on_true {
             facts.when_true

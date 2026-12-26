@@ -653,7 +653,6 @@ mod tests {
     ///   (e.g. `Actor`'s `actorPid`, `ReactiveSubprocess`'s `open:args:notify:`).
     #[test]
     fn test_every_quoted_primitive_resolves_to_a_bif() {
-        use beamtalk_core::ast::Expression;
         use std::collections::{HashMap, HashSet};
 
         let lib_dir = crate::core_erlang::tests::repo_root().join("stdlib/src");
@@ -721,18 +720,9 @@ mod tests {
                 let is_concrete_supervisor = class.supervisor_kind.is_some() && !class.is_abstract;
                 let actor_backed = is_concrete_supervisor || is_actor_backed(class_name);
                 for method in class.methods.iter().chain(class.class_methods.iter()) {
-                    if method.body.len() != 1 {
-                        continue;
-                    }
-                    let Expression::Primitive {
-                        name, is_quoted, ..
-                    } = &method.body[0].expression
-                    else {
+                    let Some(name) = method.quoted_primitive_name() else {
                         continue;
                     };
-                    if !is_quoted {
-                        continue;
-                    }
                     all_quoted.insert((class_name.to_string(), name.to_string()));
                     if actor_backed || is_runtime_dispatched_primitive(class_name, name.as_str()) {
                         continue;

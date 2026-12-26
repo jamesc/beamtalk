@@ -13,7 +13,7 @@ use super::{
     LocalThreadingFamily, conditional_arm_blocks, exception_arm_blocks, local_threading_construct,
     match_arms, producer_body_block,
 };
-use crate::ast::{Block, Expression, ExpressionStatement, MessageSelector};
+use crate::ast::{Block, Expression, ExpressionStatement, MessageSelector, body_exprs};
 use crate::ast_walker::for_each_child;
 use crate::source_analysis::Span;
 
@@ -491,17 +491,6 @@ fn operand_sites_of_statement(stmt: &Expression, construct_operands: bool) -> Ve
         other => operands(other, &mut out),
     }
     out
-}
-
-/// The statements of `body` that compile to code: every one but the
-/// compile-time-only `@expect` directives. The one filter codegen's
-/// `collect_body_exprs` and the type checker's
-/// [`ends_with_self_field_write`] share, so the two always agree on which
-/// statement is a body's last.
-pub fn body_exprs(body: &[ExpressionStatement]) -> impl DoubleEndedIterator<Item = &Expression> {
-    body.iter()
-        .map(|stmt| &stmt.expression)
-        .filter(|expr| !matches!(expr, Expression::ExpectDirective { .. }))
 }
 
 /// BT-4235: whether `body`'s last statement ([`body_exprs`]), seen through

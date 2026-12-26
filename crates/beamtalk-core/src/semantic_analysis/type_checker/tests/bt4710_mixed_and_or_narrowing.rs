@@ -98,6 +98,11 @@ const CLEAN: &[(&str, &str)] = &[
         "and_block_with_mixed_receiver",
         "    ((p and: [x notNil]) and: [x > 0]) ifTrue: [^x]\n    0",
     ),
+    // BT-7218: a directive in the block is no part of the condition.
+    (
+        "and_block_below_an_expect",
+        "    (p and: [\n      @expect all\n      x notNil]) ifTrue: [^self need: x]\n    0",
+    ),
     (
         "pure_chains_still_narrow#1",
         "    (x isNil or: [y isNil]) ifTrue: [^0]\n    self need: x and: y",

@@ -125,13 +125,12 @@ impl PrimitiveBindingTable {
             for method in class.methods.iter().chain(class.class_methods.iter()) {
                 // A primitive method has exactly one expression in its body:
                 // an Expression::Primitive node.
-                if method.body.len() == 1
-                    && let Expression::Primitive {
-                        name,
-                        is_quoted,
-                        no_user_code,
-                        ..
-                    } = &method.body[0].expression
+                if let Some(Expression::Primitive {
+                    name,
+                    is_quoted,
+                    no_user_code,
+                    ..
+                }) = method.sole_expr()
                 {
                     let selector = method.selector.name().to_string();
                     if *no_user_code {
