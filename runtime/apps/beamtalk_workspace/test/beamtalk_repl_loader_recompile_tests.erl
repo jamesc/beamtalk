@@ -127,14 +127,43 @@ live_instance_of_a_value(Ctx = #{a := A, c := C}) ->
         #beamtalk_object{pid = Pid} =
             Live = beamtalk_message_dispatch:send(class_object(C), spawn, []),
         ?assertEqual(1, beamtalk_message_dispatch:send(Live, one, [])),
-        {ok, _} = beamtalk_test_log:quietly(fun() ->
-            load_file(write(Ctx, A, ["Value subclass: ", A, "\n  one => 1\n"]))
+        #beamtalk_object{pid = Top} = beamtalk_message_dispatch:send(class_object(A), spawn, []),
+        #beamtalk_object{pid = Top2} = beamtalk_message_dispatch:send(class_object(A), spawn, []),
+        {{ok, _}, Warnings} = beamtalk_test_log:quietly(fun() ->
+            beamtalk_refactor_support:collect_changelog_warnings(fun() ->
+                load_file(write(Ctx, A, ["Value subclass: ", A, "\n  one => 1\n"]))
+            end)
         end),
         ?assertMatch({status, Pid, _, [_, suspended | _]}, sys:get_status(Pid)),
+        %% The reply says so, and a call that got no answer (BT-7179).
+        [ABin, CBin] = [list_to_binary(Name) || Name <- [A, C]],
+        Suspended = lists:sort([W || W <- Warnings, binary:match(W, <<"suspended">>) =/= nomatch]),
+        ?assertEqual(
+            [
+                <<"1 live instance of ", CBin/binary, " is suspended, because ", CBin/binary,
+                    " is no longer an actor class. It resumes once ", CBin/binary,
+                    " is one again. To end it, use 'kill'">>,
+                <<"2 live instances of ", ABin/binary, " are suspended, because ", ABin/binary,
+                    " is no longer an actor class. They resume once ", ABin/binary,
+                    " is one again. To end them, use 'kill'">>
+            ],
+            Suspended
+        ),
+        [
+            ?assertBtErrorHintContains(
+                timeout,
+                ClassName,
+                one,
+                <<" is suspended because ", Name/binary, " is no longer an actor class">>,
+                beamtalk_actor:sync_send(Actor, one, [], 20)
+            )
+         || {Actor, Name} <- [{Pid, CBin}, {Top, ABin}],
+            ClassName <- [binary_to_atom(Name)]
+        ],
         {ok, _} = load_file(write(Ctx, A, ["Actor subclass: ", A, "\n  one => 11\n"])),
         ?assertEqual(11, beamtalk_message_dispatch:send(Live, one, [])),
         ?assertEqual(2, beamtalk_message_dispatch:send(Live, two, [])),
-        ok = beamtalk_test_proc:stop(Pid)
+        [ok = beamtalk_test_proc:stop(Actor) || Actor <- [Pid, Top, Top2]]
     end}.
 
 subclass_without_a_source(Ctx = #{a := A, b := B, c := C}) ->
