@@ -17,6 +17,11 @@
 #                     dry run, so it never moves a real candidate's tag). The `image` output is that push
 #                     pinned by digest (…/beamtalk-ide@sha256:<digest>); it goes
 #                     into the uat dispatch payload as `ide_image`.
+#                     nightly.yml pushes `nightly-<sha>` (`tag_prefix: nightly`,
+#                     BT-7006) for uat alone: promote.yml resolves only `rc-<sha>`,
+#                     so it can't become a release. publish-guard.sh (`rolling`)
+#                     lets only nightly.yml on main push one, and the newest 14 are
+#                     kept (`bt-ci prune-nightly-images`).
 #   publish           (`publish` + `image` + `version`) retags the given digest
 #                     as :<version> and :latest. No build. Callable only from
 #                     promote.yml, and only while RELEASE_PUBLISH_MODE=promote
@@ -26,7 +31,7 @@
 # Trigger modes:
 #   - pull_request (Dockerfile-related paths): build only, verifies the image
 #     builds. No registry push.
-#   - workflow_call: release.yml (build-and-attach) and
+#   - workflow_call: release.yml and nightly.yml (build-and-attach) and
 #     promote.yml (publish, with `environment: release-promotion`, BT-5315).
 #   - workflow_dispatch: build, and push rc-<sha> only when `push_rc`; or
 #     publish a digest when `publish`.
@@ -80,7 +85,7 @@ on:
         type: boolean
         default: false
       tag_prefix:
-        description: 'With push_rc: rc for a release candidate, dryrun for a release.yml dry run'
+        description: 'With push_rc: rc for a release candidate, dryrun for a release.yml dry run, nightly for nightly.yml'
         required: false
         type: string
         default: rc
@@ -106,7 +111,7 @@ on:
         default: ''
     outputs:
       image:
-        description: 'With push_rc: the pushed rc-<sha> image pinned by digest'
+        description: 'With push_rc: the pushed <tag_prefix>-<sha> image pinned by digest'
         value: ${{ jobs.docker.outputs.image }}
 
 concurrency:
@@ -137,6 +142,13 @@ jobs:
           ref: ${{ inputs.ref }}
           persist-credentials: false
 
+      # The nightly image has no promotion step, like the nightly IDE archives.
+      - name: Check this caller may publish a nightly image
+        if: ${{ inputs.tag_prefix == 'nightly' }}
+        env:
+          RELEASE_PUBLISH_MODE: ${{ vars.RELEASE_PUBLISH_MODE }}
+        run: scripts/ci/publish-guard.sh "IDE nightly image push" rolling
+
       # PRs always build only (verifies the Dockerfile) and never push.
       - name: Resolve build parameters
         id: params
@@ -148,9 +160,15 @@ jobs:
         run: |
           push=false
           [ "${PUSH_RC}" = "true" ] && push=true
-          case "${PREFIX}" in rc | dryrun) ;; *) echo "::error::tag_prefix must be rc or dryrun"; exit 1 ;; esac
+          version="$(tr -d '[:space:]' < VERSION)"
+          case "${PREFIX}" in
+            rc | dryrun) ;;
+            # The version the nightly toolchain and its uat payload report (BT-5767).
+            nightly) version="${version}-nightly+$(git rev-parse --short HEAD)" ;;
+            *) echo "::error::tag_prefix must be rc, dryrun or nightly"; exit 1 ;;
+          esac
           {
-            echo "version=$(tr -d '[:space:]' < VERSION)"
+            echo "version=${version}"
             # ghcr image refs must be lowercase.
             echo "image=ghcr.io/$(echo "${OWNER}" | tr '[:upper:]' '[:lower:]')/beamtalk-ide"
             echo "sha=$(git rev-parse HEAD)"
@@ -201,12 +219,21 @@ jobs:
           pinned="${IMAGE}@${digest}"
           echo "image=${pinned}" >> "$GITHUB_OUTPUT"
           {
-            echo "## IDE image (release candidate)"
+            echo "## IDE image (${HANDLE%%-*})"
             echo ""
             echo "| Tag | Digest |"
             echo "|---|---|"
             echo "| \`${IMAGE}:${HANDLE}\` | \`${pinned##*@}\` |"
           } >> "$GITHUB_STEP_SUMMARY"
+
+      # Never fails the job: uat gets tonight's image either way.
+      - name: Delete old nightly images
+        if: ${{ inputs.tag_prefix == 'nightly' && steps.push.outputs.image != '' }}
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+          OWNER: ${{ github.repository_owner }}
+        run: python3 scripts/ci/bt-ci prune-nightly-images --owner "${OWNER}" --package beamtalk-ide
 
   # ─── Publish: retag a tested digest as <version> and latest ────────────
   publish:

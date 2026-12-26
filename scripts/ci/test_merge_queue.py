@@ -255,7 +255,7 @@ class NewestMergeOnMain(unittest.TestCase):
         self.assertNotIn("needs", jobs["check-activity"])
         # Who may write to the repository, and nobody else.
         writers = {name for name, job in jobs.items() if (job.get("permissions") or {}).get("contents") == "write"}
-        self.assertEqual(writers, {"check-activity", "publish-nightly", "liveview-ide"})
+        self.assertEqual(writers, {"check-activity", "publish-nightly", "liveview-ide", "vscode-extension"})
 
     def test_a_nightly_on_main_runs_to_its_end_and_adds_only_to_its_own_release(self):
         nightly = yaml.safe_load((WORKFLOWS / "nightly.yml").read_text())
@@ -272,11 +272,45 @@ class NewestMergeOnMain(unittest.TestCase):
         self.assertIn("--tag nightly --sha \"${GITHUB_SHA}\" --same", payload)
         self.assertLess(payload.index("--same"), payload.index("uat-dispatch-payload.sh"))
 
-        steps = yaml.safe_load((WORKFLOWS / "liveview-release.yml").read_text())["jobs"]["build"]["steps"]
-        check, = (i for i, s in enumerate(steps) if "--same" in s.get("run", ""))
-        upload, = (i for i, s in enumerate(steps) if "gh release upload" in s.get("run", ""))
-        self.assertLess(check, upload)
-        self.assertIn("inputs.rolling", steps[check]["if"])
+        for name, job in (("liveview-release.yml", "build"), ("release-vscode.yml", "attach-vscode")):
+            with self.subTest(name):
+                steps = yaml.safe_load((WORKFLOWS / name).read_text())["jobs"][job]["steps"]
+                guard, = (i for i, s in enumerate(steps) if s.get("run", "").endswith(" rolling"))
+                check, = (i for i, s in enumerate(steps) if "--same" in s.get("run", ""))
+                upload, = (i for i, s in enumerate(steps) if "gh release upload" in s.get("run", ""))
+                self.assertLess(guard, check)
+                self.assertLess(check, upload)
+                for i in (guard, check):
+                    self.assertIn("inputs.rolling", steps[i]["if"])
+
+    def test_the_nightly_extras_hold_nothing_back_and_cannot_pass_for_a_release(self):
+        jobs = yaml.safe_load((WORKFLOWS / "nightly.yml").read_text())["jobs"]
+        extras = ["liveview-ide", "vscode-extension", "ide-image"]
+        # Only the dispatch waits for them, and it runs whether or not they succeed.
+        for name, job in jobs.items():
+            needs = job.get("needs", [])
+            waits = set(extras) & set([needs] if isinstance(needs, str) else needs)
+            self.assertEqual(waits, set(extras) if name == "notify-uat" else set(), name)
+        self.assertIn("!cancelled()", jobs["notify-uat"]["if"])
+        self.assertNotIn("ide-image", jobs["notify-uat"]["if"])
+        payload = next(s for s in jobs["notify-uat"]["steps"] if s.get("id") == "uat")
+        self.assertEqual(payload["env"]["IDE_IMAGE"], "${{ needs.ide-image.outputs.image }}")
+        for name in extras:
+            self.assertEqual(jobs[name]["needs"], "publish-nightly")
+            self.assertIn("github.ref == 'refs/heads/main'", jobs[name]["if"])
+            self.assertNotIn("publish", jobs[name]["with"])
+            self.assertNotIn("secrets", jobs[name])
+        self.assertEqual(jobs["ide-image"]["with"]["tag_prefix"], "nightly")
+
+        # The guard comes before the login, build and push of a nightly image.
+        doc = yaml.safe_load((WORKFLOWS / "liveview-docker.yml").read_text())
+        steps = doc["jobs"]["docker"]["steps"]
+        guard, = (i for i, s in enumerate(steps) if s.get("run", "").endswith(" rolling"))
+        self.assertIn("inputs.tag_prefix == 'nightly'", steps[guard]["if"])
+        self.assertLess(guard, min(i for i, s in enumerate(steps) if "docker " in s.get("run", "")))
+        prune, = (s for s in steps if "prune-nightly-images" in s.get("run", ""))
+        self.assertIs(prune["continue-on-error"], True)
+        self.assertIn("inputs.tag_prefix == 'nightly'", prune["if"])
 
     def test_edge_publishes_one_at_a_time_and_nothing_older(self):
         job = yaml.safe_load((WORKFLOWS / "edge.yml").read_text())["jobs"]["edge"]

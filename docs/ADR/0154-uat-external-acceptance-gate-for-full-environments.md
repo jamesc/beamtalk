@@ -885,6 +885,11 @@ Feasible, with beamtalk changes in Phases 2 and 7:
     (S-sized).
   - Edge does not carry the IDE, so J7 is not in the edge layers.
 
+> **Note (2026-12-26, BT-7006):** owner decision: the nightly also attaches the
+> `.vsix` to the `nightly` release and pushes the IDE image as `nightly-<sha>`,
+> sent as `ide_image`, so uat's `.vsix` and image tests run every night. Neither
+> is published further (§ 10 is unchanged). See `docs/development/releasing.md`.
+
 ### 14. What happens to the 16 current scenarios
 
 - `cli_*` contracts move into Layer 1, now schema-checked where JSON exists.

@@ -7,7 +7,8 @@ from types import ModuleType
 from typing import Sequence
 
 from . import (cache_keys, ci_budget, ci_ok, ci_recipes, ci_table, code_filter, core, dependabot, hold_workflow_files,
-               nextest_partition, otp_window_green, promote_verify, rolling_not_older, tag_can_move, version_ahead, workflow_paths)
+               nextest_partition, otp_window_green, promote_verify, prune_nightly_images, rolling_not_older, tag_can_move, version_ahead,
+               workflow_paths)
 
 SUBCOMMANDS: dict[str, tuple[ModuleType, str]] = {
     "cache-keys": (cache_keys, "every cache restore-keys entry is a prefix of its key"),
@@ -21,6 +22,7 @@ SUBCOMMANDS: dict[str, tuple[ModuleType, str]] = {
     "nextest-partition": (nextest_partition, "nextest shards cover every test exactly once"),
     "otp-window-green": (otp_window_green, "has a commit passed the BEAM suites on every OTP in the window"),
     "promote-verify": (promote_verify, "verify a release candidate before promote.yml promotes it"),
+    "prune-nightly-images": (prune_nightly_images, "delete the oldest nightly IDE images from ghcr"),
     "rolling-not-older": (rolling_not_older, "a rolling release is not replaced by an older build"),
     "tag-can-move": (tag_can_move, "GitHub will let a rolling release's tag move to the commit"),
     "version-ahead": (version_ahead, "main's VERSION is ahead of every published release"),
