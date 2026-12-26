@@ -46,4 +46,4 @@ On main before #7311, `run.py --kinds constructors --seed 100 --count 12` finds 
 
 More than one class in a file, protocols, extensions, `tryCompile:source:`, class variables, edits from two sessions at once, sends during a change, and more than one node.
 
-A class that `sends.py` loads while its superclass is missing is compiled as an actor. It is compiled again when a superclass with a source is loaded, not when `ClassBuilder` makes it or another class takes its name; what it answers until then is not compared.
+A class that `sends.py` loads while its superclass is missing is compiled as an actor. It is compiled again when a superclass with a source is loaded. When `ClassBuilder` makes the superclass or another class takes its name, that waits for the next `:sync`, or for a load of the superclass or of a class below it. What it answers until then is not compared.

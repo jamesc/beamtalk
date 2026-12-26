@@ -24,7 +24,8 @@ Class-file reload for the loader: `reload_class_file/1,2,3`, compiling a source 
     compile_reload_source/5,
     compile_reload_source_by_path/3,
     compile_reload_source_by_path/4,
-    install_reload_result/2
+    install_reload_result/2,
+    install_subclass/2
 ]).
 
 %% Exported for tests only (BT-4903): no production caller.
@@ -351,8 +352,13 @@ install_reload_result({with_source, Source, Compiled, Opts}, Path) ->
 install_reload_result(Compiled, Path) ->
     install_compiled(Compiled, Path, #{}).
 
+-doc "Install a class that was compiled again because of a class above it, and only that class.".
+-spec install_subclass(compiled_reload(), string()) -> {ok, [map()]} | {error, term()}.
+install_subclass(Compiled, Path) ->
+    install_compiled(Compiled, Path, #{subclasses => later}).
+
 -spec install_compiled(compiled_reload(), string(), #{
-    source => string(), replaces => [binary()]
+    source => string(), replaces => [binary()], subclasses => later
 }) ->
     {ok, [map()]} | {error, term()}.
 install_compiled({ok, protocol_definition, ProtocolInfo}, Path, Opts) ->
@@ -378,7 +384,7 @@ install_compiled({ok, compiled, Binary, ClassNames, ModuleName}, Path, Opts) ->
             {ok, Source} <- [maps:find(source, Opts)]
         ]
     },
-    case beamtalk_repl_loader_support:install_step(Step, maps:with([replaces], Opts)) of
+    case beamtalk_repl_loader_support:install_step(Step, maps:with([replaces, subclasses], Opts)) of
         {ok, _Warnings} ->
             ok =
                 case Opts of
@@ -389,7 +395,7 @@ install_compiled({ok, compiled, Binary, ClassNames, ModuleName}, Path, Opts) ->
                     _ ->
                         ok
                 end,
-            {ok, ClassNames};
+            {ok, beamtalk_repl_compiler:without_start(ClassNames)};
         {error, _} = Error ->
             Error
     end.

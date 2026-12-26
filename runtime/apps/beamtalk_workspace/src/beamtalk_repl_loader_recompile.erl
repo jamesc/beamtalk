@@ -12,16 +12,16 @@ protocol they use (`beamtalk_repl_loader_protocol`), or their superclass.
 The text is the one the workspace has of the class, unsaved edits included. It does not
 change, so nothing is written to the ChangeLog.
 
-## Subclasses (BT-7127, BT-7128)
+## Subclasses (BT-7127, BT-7128, BT-7196)
 
-`beamtalk_class_heritage` answers what the code of a subclass fixes about the classes above
-it. The one install of a class (`beamtalk_repl_loader_support:install_step/2`) runs in
-`with_subclasses/2`, which compares that for the classes it loads. Where it differs, all their
-loaded subclasses are compiled again, superclasses first and each module once. A load that
-changes nothing of it costs two walks up the chain, however many subclasses there are.
+`beamtalk_class_heritage` answers what the code of a subclass fixes about the classes above it,
+and keeps what each class was compiled for. The one install of a class
+(`beamtalk_repl_loader_support:install_step/2`) runs in `with_subclasses/2`, which then compiles the
+classes again that were compiled for something else, superclasses first and each module once. That is
+because of this load, or because `ClassBuilder` changed a class before, which compiles nothing.
 
-A project load does this once at its end (`subclasses_of_batch/1`), for the subclasses that it
-has not loaded itself. One that is stopped before leaves it to the next.
+A project load does this once at its end (`stale_subclasses/0`). What one that is stopped before
+leaves is compiled by the next.
 
 A subclass that can't be compiled again goes on with its old code, and the reply says so. The
 next project load that covers its file tries it again.
@@ -36,7 +36,8 @@ names the subclasses that are left.
     compile/2,
     recompile/2,
     with_subclasses/2,
-    subclasses_of_batch/1,
+    stale_subclasses/0,
+    compiled/1,
     not_recompiled/2
 ]).
 
@@ -85,13 +86,18 @@ class_file(Class) ->
 -doc "`compile/2` and install, as one edit.".
 -spec recompile(class_name(), map()) -> {string(), {ok, [map()]} | {error, term()}}.
 recompile(Class, Opts) ->
+    recompile(Class, Opts, fun beamtalk_repl_loader_reload:install_reload_result/2).
+
+-spec recompile(class_name(), map(), fun((term(), string()) -> Result)) -> {string(), Result} when
+    Result :: {ok, [map()]} | {error, term()}.
+recompile(Class, Opts, Install) ->
     beamtalk_repl_loader_support:run_edit(
         [atom_to_binary(Class)],
         fun() ->
             {Path, Compiled} = compile(Class, Opts),
             case Compiled of
                 {error, _} -> {Path, Compiled};
-                _ -> {Path, beamtalk_repl_loader_reload:install_reload_result(Compiled, Path)}
+                _ -> {Path, Install(Compiled, Path)}
             end
         end,
         fun(Refusal) -> {"", {error, Refusal}} end
@@ -100,34 +106,41 @@ recompile(Class, Opts) ->
 %%% Subclasses
 
 -doc """
-Run `Install`, which loads `Classes`, and compile their subclasses again if they need it.
-Inside a project load that is put off to its end.
+Run `Install`, which loads `Classes`, and compile the `beamtalk_class_heritage:stale/0` ones again
+that have to do with these: one of them is above, or it is or is below the class whose change they
+have not followed. Inside a project load that is put off to its end.
 """.
 -spec with_subclasses([class_name()], fun(() -> Result)) -> Result when
     Result :: {ok, term()} | {error, term()}.
 with_subclasses(Classes, Install) ->
-    Before = [
-        {Class, Heritage}
-     || Class <- Classes,
-        Heritage <- [beamtalk_class_heritage:before_change(Class)],
-        Heritage =/= no_subclasses
-    ],
-    case {Install(), Before} of
-        {{ok, _} = Installed, [_ | _]} ->
-            PutOff =
-                beamtalk_repl_loader_support:in_project_load() andalso
-                    beamtalk_workspace_meta:put_off_subclasses(Before),
-            case PutOff of
+    Before = [{Class, beamtalk_class_heritage:before_change(Class)} || Class <- Classes],
+    Result = Install(),
+    case Result of
+        {ok, _} ->
+            [ok = beamtalk_class_heritage:arrived(Class, H, Classes) || {Class, H} <- Before],
+            case beamtalk_repl_loader_support:in_project_load() of
                 true ->
                     ok;
                 false ->
-                    Changed = changed(Before),
-                    ok = warn(not_recompiled(Changed, recompile_all(Changed, Classes, stop_at())))
-            end,
-            Installed;
-        {Result, _} ->
-            Result
-    end.
+                    Stale = [S || S <- beamtalk_class_heritage:stale(), concerns(S, Classes)],
+                    {Changed, Left} = recompile_all(Stale, stop_at()),
+                    ok = warn(not_recompiled(Changed, Left))
+            end;
+        {error, _} ->
+            ok
+    end,
+    Result.
+
+-spec concerns({class_name(), class_name()}, [class_name()]) -> boolean().
+concerns({Stale, Changed}, Classes) ->
+    Below = beamtalk_class_heritage:subclasses([Changed]),
+    lists:any(
+        fun(Class) ->
+            Class =:= Changed orelse lists:member(Class, Below) orelse
+                lists:member(Stale, beamtalk_class_registry:all_subclasses(Class))
+        end,
+        Classes
+    ).
 
 -spec stop_at() -> integer() | infinity.
 stop_at() ->
@@ -137,43 +150,32 @@ stop_at() ->
     end.
 
 -doc """
-The end of a project load: compile the subclasses again that need it and that the load has not
-loaded. Answers the changed superclasses and what was not compiled.
+The end of a project load: compile all classes again that were compiled for something else than
+their superclass is now. Answers the changed superclasses and what was not compiled.
 """.
--spec subclasses_of_batch(beamtalk_repl_loader_support:load_wait()) ->
+-spec stale_subclasses() -> {[class_name()], left()}.
+stale_subclasses() ->
+    recompile_all(beamtalk_class_heritage:stale(), infinity).
+
+-doc "The workspace has installed these classes, as the compiler or a loader answered them.".
+-spec compiled([map()]) -> ok.
+compiled(Classes) ->
+    beamtalk_class_heritage:compiled([
+        {Name, Started}
+     || #{compile_started := Started} = Class <- Classes,
+        Name <- beamtalk_repl_loader_support:class_name_atoms([Class])
+    ]).
+
+%% One that can't be compiled is given up until its file is loaded again or a class above it
+%% changes. One that there is no time for stays stale.
+-spec recompile_all([{class_name(), class_name()}], integer() | infinity) ->
     {[class_name()], left()}.
-subclasses_of_batch(LoadWait) ->
-    Before = beamtalk_workspace_meta:superclasses_before(),
-    Changed = changed(Before),
-    Loaded =
-        case Changed of
-            [] ->
-                [];
-            _ ->
-                lists:flatmap(
-                    fun beamtalk_module_activation:extract_class_names/1,
-                    beamtalk_repl_loader_support:loaded_modules(LoadWait)
-                )
-        end,
-    Left = recompile_all(Changed, Loaded, infinity),
-    %% The loads above have noted classes too, which hand down the same as before.
-    Noted = beamtalk_workspace_meta:superclasses_before(),
-    ok = beamtalk_workspace_meta:subclasses_done(
-        [Class || {Class, _} <- Before] ++ ([Class || {Class, _} <- Noted] -- changed(Noted))
-    ),
-    {Changed, Left}.
-
--spec changed([{class_name(), beamtalk_class_heritage:heritage()}]) -> [class_name()].
-changed(Before) ->
-    [Class || {Class, Old} <- Before, beamtalk_class_heritage:of_class(Class) =/= Old].
-
-%% `Loaded` are the classes that were compiled from what the superclasses are now.
--spec recompile_all([class_name()], [class_name()], integer() | infinity) -> left().
-recompile_all([], _Loaded, _StopAt) ->
-    #{failed => [], no_source => [], no_time => []};
-recompile_all(Changed, Loaded, StopAt) ->
-    Affected = beamtalk_class_heritage:subclasses(Changed) -- Loaded,
-    {Targets, NoSource} = partition_by_source(Affected),
+recompile_all([], _StopAt) ->
+    {[], #{failed => [], no_source => [], no_time => []}};
+recompile_all(Stale, StopAt) ->
+    Started = beamtalk_class_heritage:stamp(),
+    {Classes, Changed} = lists:unzip(Stale),
+    {Targets, NoSource} = partition_by_source(Classes),
     {Failed, NoTime} = recompile_each(one_per_module(Targets), StopAt, []),
     lists:foreach(
         fun(Class) ->
@@ -186,7 +188,14 @@ recompile_all(Changed, Loaded, StopAt) ->
         end,
         [Class || {Class, _, _} <- Failed] ++ NoTime
     ),
-    #{failed => Failed, no_source => NoSource, no_time => NoTime}.
+    FailedModules = [module_of(Class) || {Class, _, _} <- Failed],
+    GivenUp = [
+        Class
+     || Class <- Classes,
+        not lists:member(Class, Targets) orelse lists:member(module_of(Class), FailedModules)
+    ],
+    ok = beamtalk_class_heritage:given_up(GivenUp, Started),
+    {lists:usort(Changed), #{failed => Failed, no_source => NoSource, no_time => NoTime}}.
 
 -spec recompile_each([class_name()], integer() | infinity, [failure()]) ->
     {[failure()], [class_name()]}.
@@ -198,7 +207,7 @@ recompile_each([Class | Rest] = Classes, StopAt, Failed) ->
         false ->
             {lists:reverse(Failed), Classes};
         true ->
-            case recompile(Class, #{}) of
+            case recompile(Class, #{}, fun beamtalk_repl_loader_reload:install_subclass/2) of
                 {_, {ok, _}} -> recompile_each(Rest, StopAt, Failed);
                 {Path, {error, Why}} -> recompile_each(Rest, StopAt, [{Class, Path, Why} | Failed])
             end
@@ -207,15 +216,14 @@ recompile_each([Class | Rest] = Classes, StopAt, Failed) ->
 %% The first class of each module: loading a module replaces all of its classes.
 -spec one_per_module([class_name()]) -> [class_name()].
 one_per_module(Classes) ->
-    lists:uniq(
-        fun(Class) ->
-            case beamtalk_class_metadata:lookup_module(Class) of
-                {ok, Module} -> Module;
-                not_found -> {no_module, Class}
-            end
-        end,
-        Classes
-    ).
+    lists:uniq(fun module_of/1, Classes).
+
+-spec module_of(class_name()) -> module() | {no_module, class_name()}.
+module_of(Class) ->
+    case beamtalk_class_metadata:lookup_module(Class) of
+        {ok, Module} -> Module;
+        not_found -> {no_module, Class}
+    end.
 
 -spec warn([binary()]) -> ok.
 warn(Texts) ->

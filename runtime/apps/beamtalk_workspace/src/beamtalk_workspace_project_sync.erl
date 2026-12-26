@@ -834,7 +834,7 @@ reload_other_users(Uses, LoadWait) ->
 -spec recompile_subclasses(beamtalk_repl_loader_support:load_wait()) -> {[map()], [binary()]}.
 recompile_subclasses(LoadWait) ->
     {Changed, #{failed := Failed} = Left} = beamtalk_repl_loader_support:with_load_wait(
-        LoadWait, fun() -> beamtalk_repl_loader_recompile:subclasses_of_batch(LoadWait) end
+        LoadWait, fun beamtalk_repl_loader_recompile:stale_subclasses/0
     ),
     Errors = [
         begin

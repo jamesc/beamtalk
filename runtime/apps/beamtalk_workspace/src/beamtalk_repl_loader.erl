@@ -404,7 +404,7 @@ load_compiled_module_locked(Binary, ClassNames, ModuleName, Source, SourcePath, 
             ok = beamtalk_repl_loader_support:track_declared_protocols(
                 ModuleName, Source, SourcePath
             ),
-            {ok, ClassNames, State};
+            {ok, beamtalk_repl_compiler:without_start(ClassNames), State};
         {error, Reason} ->
             {error, Reason, State}
     end.
