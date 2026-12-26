@@ -231,13 +231,13 @@ undo_unit([First | _] = Unit) ->
 -spec undo_rename(entry()) -> outcome().
 undo_rename(Rename) ->
     ClassNameBin = ?LOG:entry_class(Rename),
-    case {later_than(Rename, ClassNameBin, [Rename]), ?REVERT:check_name_not_taken(Rename, [])} of
-        {[], ok} ->
+    case {?REVERT:check_name_not_taken(Rename, []), later_than(Rename, ClassNameBin, [Rename])} of
+        {{error, Error}, _} ->
+            leave([Rename], message(Error));
+        {ok, []} ->
             _ = ?REVERT:revert_rename_entry(ClassNameBin, Rename),
             {[Rename], []};
-        {[], {error, Error}} ->
-            leave([Rename], message(Error));
-        {[_ | _], _} ->
+        {ok, [_ | _]} ->
             leave([Rename], <<"the class was edited after it">>)
     end.
 
@@ -833,7 +833,7 @@ message(#beamtalk_error{message = {beamtalk_string, Message}}) ->
 
 -spec saved_error([entry()]) -> #beamtalk_error{}.
 saved_error(Saved) ->
-    Names = lists:uniq([target(E) || E <- by_seq(Saved)]),
+    Names = lists:uniq([?LOG:entry_name(E) || E <- by_seq(Saved)]),
     ?REVERT:revert_state_error(
         iolist_to_binary([
             <<"revertAll: nothing was undone, because some of it is saved already: ">>,
@@ -841,13 +841,6 @@ saved_error(Saved) ->
             <<". Undo what is saved with Git, and the others one by one">>
         ])
     ).
-
--spec target(entry()) -> binary().
-target(Entry) ->
-    case ?LOG:entry_selector(Entry) of
-        undefined -> ?LOG:entry_class(Entry);
-        Selector -> <<(?LOG:entry_class(Entry))/binary, ">>", Selector/binary>>
-    end.
 
 -spec not_entries_error() -> #beamtalk_error{}.
 not_entries_error() ->

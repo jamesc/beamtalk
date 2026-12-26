@@ -61,6 +61,7 @@ mod cli_ssh;
 mod cli_test;
 mod cli_test_docs_package;
 mod cli_test_fixture_cache;
+mod cli_test_log;
 mod cli_test_metamorphic;
 mod cli_transcript;
 mod cli_utf8_locale;

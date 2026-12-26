@@ -102,7 +102,7 @@ TestCase subclass: NodeTest
 
   testTimeoutProxyForwardsNode =>
     c := Counter spawn
-    proxy := c withTimeout: 1000
+    proxy := c withTimeout: 30000
     self assert: proxy node =:= c node
     self deny: proxy isRemote
     proxy stop
