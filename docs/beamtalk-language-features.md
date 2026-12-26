@@ -7870,10 +7870,16 @@ Outside a workspace the Logger route prints plain text, one line per event, so t
 consecutive `show:` sends are two events, not one line. Each send writes to stdout
 before it returns, as `Console` does: no line is dropped, what one process prints
 through the two stays in order, and a reader that doesn't keep up slows the program
-down. A process started from another node prints here in the same way. Its lines are
-also sent to that node, through a queue that can drop some when very many wait.
-Silencing or redirecting the output is ordinary Logger configuration on the
-transcript domain.
+down. A process started from another node (from a remote shell, say) prints here in
+the same way, and also sends each line to that node, to the process's group leader, so
+it appears where `Console` output does. So `bin/<name> rpc` prints on its stdout what
+the entry, and the processes it starts, print through `Transcript`. The printing
+process does not wait for that node: a reader there that has stopped, or gone, does not
+hold up the program, and what it has not yet read waits on that node. Silencing or redirecting the output is
+ordinary Logger configuration on the transcript domain, on the node that prints; it
+covers both copies. (A release whose `sys.config` gives `beamtalk_transcript_log`
+another handler module sends the other node's copy through OTP's `logger_proxy`, whose
+queue drops events when very many wait.)
 
 **Guidance:** `Transcript` exists for newcomers and REPL use. Programs should use
 `Logger` (structured logging, ADR 0064) for diagnostics and `Console` for plain
