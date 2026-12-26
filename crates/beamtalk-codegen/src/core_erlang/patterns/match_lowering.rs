@@ -35,8 +35,8 @@ use beamtalk_cerl_doc::form::{self, Layout};
 use beamtalk_cerl_doc::leaf;
 use beamtalk_core::ast::{
     BinaryEndianness, BinarySegment, BinarySegmentType, BinarySignedness, Block, Expression,
-    ExpressionStatement, Literal, MatchArm, MessageSelector, Pattern, WellKnownSelector,
-    guard_expression_vars, guard_operator_bif,
+    ExpressionStatement, Literal, MatchArm, MessageSelector, Pattern, guard_expression_vars,
+    guard_operator_bif,
 };
 use beamtalk_core::ast_walker::walk_pattern;
 use beamtalk_core::source_analysis::Span;

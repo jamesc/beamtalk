@@ -158,7 +158,7 @@ fn a_field_written_in_a_construct_is_kept_or_refused_in_every_place() {
     };
     let lost: Vec<String> = programs
         .iter()
-        .filter(|(name, _)| !observed.get(name).is_some_and(|got| got == "7"))
+        .filter(|(name, _)| observed.get(name).is_none_or(|got| got != "7"))
         .map(|(name, method)| format!("{:?}\n{method}", observed.get(name)))
         .collect();
     assert!(
