@@ -162,7 +162,7 @@ TestCase subclass: ProcessPrimitivesTest
     // The block waits on an Ets gate so the monitor below is established
     // before the `^` fires; otherwise the DOWN could carry `noproc`.
     // `watch:` is a synchronous call, so the monitor exists once it returns.
-    // The fork's gate bound (30 s) is far longer than any plausible delay
+    // The fork's gate bound (`Wait`'s 20 s) is far longer than any plausible delay
     // before the gate opens, so under load it never gives up early and
     // fires `^` before the monitor is in place (BT-4425). It stays bounded
     // so a failed test does not leave the fork polling forever.

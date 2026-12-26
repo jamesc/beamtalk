@@ -29,7 +29,7 @@ TestCase subclass: ActorTerminateOnSupervisorShutdownTest
     self assert: trigger isAlive
     self assert: victim isAlive
     trigger kill
-    // Poll until the cascade has settled: the trigger's death propagates
+    // Wait until the cascade has settled: the trigger's death propagates
     // as a rest_for_one restart of both children.
     Wait until: [(table at: #called) notNil]
     self assert: (table at: #called) equals: true

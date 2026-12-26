@@ -25,7 +25,7 @@ TestCase subclass: ActorIntrinsicDispatchTest
     self.actor := cls spawnWith: #{#tableName => self.tableName}
     self.actor
 
-  /// Wait until `key` is in the table (or about half a second passed).
+  /// Wait until `key` is in the table, then answer its value.
   seen: key =>
     Wait until: [(self.table at: key) notNil]
     self.table at: key

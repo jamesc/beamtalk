@@ -43,7 +43,7 @@ TestCase subclass: SupervisionShutdownTest
 
   table => Ets named: #bt3965Shutdown
 
-  // Watch `child`, run `stopBlock`, and wait (up to ~2 s) for the child's
+  // Watch `child`, run `stopBlock`, and wait for the child's
   // exit reason.
   exitReasonOf: child stoppingWith: stopBlock =>
     t := self table

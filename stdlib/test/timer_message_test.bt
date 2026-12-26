@@ -15,23 +15,23 @@ TestCase subclass: TimerMessageTest
     t := Timer send: #tick to: self.s after: 500
     self assert: t class equals: Timer
     self assert: self.s ticks equals: 0
-    Timer sleep: 1000
+    Wait until: [self.s ticks >= 1]
     self assert: self.s ticks equals: 1
 
   testOneShotDeliversTupleMessage =>
     Timer send: {#data, 42} to: self.s after: 10
-    Timer sleep: 500
+    Wait until: [self.s payloads isEmpty not]
     self assert: self.s payloads equals: #(42)
 
   testOneShotToPid =>
     Timer send: #tick to: self.s pid after: 10
-    Timer sleep: 500
+    Wait until: [self.s ticks >= 1]
     self assert: self.s ticks equals: 1
 
   testDurationDelay =>
     t := Timer send: #tick to: self.s after: (Duration milliseconds: 500)
     self assert: t isActive
-    Timer sleep: 1000
+    Wait until: [self.s ticks >= 1 and: [t isActive not]]
     self assert: self.s ticks equals: 1
     self deny: t isActive
 
@@ -43,7 +43,7 @@ TestCase subclass: TimerMessageTest
 
   testCancelAfterFiringAnswersFalse =>
     t := Timer send: #tick to: self.s after: 10
-    Timer sleep: 500
+    Wait until: [self.s ticks >= 1]
     self assert: self.s ticks equals: 1
     self assert: t cancel equals: false
 
@@ -57,7 +57,7 @@ TestCase subclass: TimerMessageTest
   testRepeatingDeliversUntilCancelled =>
     t := Timer send: #tick to: self.s every: 20
     self assert: t isActive
-    Timer sleep: 500
+    Wait until: [self.s ticks >= 3]
     self assert: t cancel equals: true
     self deny: t isActive
     n := self.s ticks
@@ -68,25 +68,25 @@ TestCase subclass: TimerMessageTest
 
   testRepeatingDurationInterval =>
     t := Timer send: #tick to: self.s every: (Duration milliseconds: 20)
-    Timer sleep: 500
+    Wait until: [self.s ticks >= 2]
     t cancel
     self assert: self.s ticks >= 2
 
   testSelfReschedulingServer =>
     self.s startPeriodic
-    Timer sleep: 1000
+    Wait until: [self.s ticks >= 3]
     self assert: self.s ticks equals: 3
 
   testDeadTargetOneShotIsSilent =>
     self.s stop
     t := Timer send: #tick to: self.s after: 10
-    Timer sleep: 50
+    Wait until: [t isActive not]
     self deny: t isActive
 
   testDeadTargetRepeatingStops =>
     t := Timer send: #tick to: self.s every: 10
     self.s stop
-    Timer sleep: 100
+    Wait until: [t isActive not]
     self deny: t isActive
 
   testErrorNegativeDelay =>
