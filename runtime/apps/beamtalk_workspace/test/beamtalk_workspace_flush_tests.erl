@@ -966,7 +966,9 @@ mark_flushed_failure_is_reported(#{proj_dir := ProjDir, pid := Pid}) ->
     process_flag(trap_exit, true),
     Result =
         try
-            beamtalk_workspace_flush:complete_flush(Files, Renamed, Failed, Seqs, #{}, Skipped)
+            beamtalk_workspace_flush:complete_flush(
+                Files, Renamed, Failed, Seqs, {#{}, #{}}, Skipped
+            )
         catch
             exit:_ -> caller_did_not_handle
         end,

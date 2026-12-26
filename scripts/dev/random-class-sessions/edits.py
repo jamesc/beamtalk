@@ -360,9 +360,11 @@ class Session:
 
     def flush_all(s, line):
         c = s.conflicts(line)
-        if "mixed_rename" in c and "Destructive" in line:  # it says what to flush first
-            s.count["flush in steps"] += 1
-            for l in ("Workspace flush", "Workspace changes flushKinds: #(#'rename-method') confirmDestructive: true", "Workspace flush", line): c = s.conflicts(l)
+        if "mixed_rename" in c and "Destructive" in line: s.count["flush in steps"] += 1
+        for _ in range(9):  # it says what to flush first, and doing just that has to work
+            says = [l for d in re.findall(r'#detail => "([^"]*)"', c) if "Undo the" not in d for l in re.findall(r"`(Workspace [^`]*)`", d)]
+            if "Destructive" not in line or not says: break
+            c = s.conflicts(says[0]) or s.conflicts(line)
         if c: raise Found(f"{line}: conflicts: {c[:900]}")
 
     def conflicts(s, line):

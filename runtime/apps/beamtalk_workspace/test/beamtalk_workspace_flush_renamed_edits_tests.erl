@@ -63,6 +63,9 @@ renamed_edits_test_() ->
         fun save_again_after_the_rename_alone/1,
         fun edits_after_a_class_rename/1,
         fun filtered_class_rename_keeps_live_edits/1,
+        fun filtered_class_rename_leaves_a_method_rename/1,
+        fun an_edit_held_back_moves_with_its_file/1,
+        fun undo_after_the_file_has_moved/1,
         fun unwritten_edit_stays_live/1,
         fun flush_waits_for_a_save/1,
         fun edit_during_a_flush/1,
@@ -627,8 +630,73 @@ filtered_class_rename_keeps_live_edits(Ctx) ->
         end}
      || Order <- [edit_first, rename_first],
         Side <- [instance, class],
-        Edit <- [{save, aa}, {save, bbb}, {remove, aa}, {rename, aa, bbb}]
+        Edit <- [{save, aa}, {save, bbb}, {remove, aa}, {rename, aa, bbb}],
+        {Order, Edit} =/= {rename_first, {rename, aa, bbb}}
     ].
+
+%% A later method rename may stay behind: it is written to the moved file afterwards.
+filtered_class_rename_leaves_a_method_rename(Ctx) ->
+    [
+        {atom_to_list(Side), fun() ->
+            {New, NewPath} = with_class_rename(Ctx, rename_first, Side, {rename, aa, bbb}),
+            Live = methods(New, Side),
+            {ok, #{files := [_], conflicts := []}} =
+                beamtalk_workspace_flush:flush('rename-class', true),
+            ?assertEqual(Live, methods(New, Side)),
+            ?assertMatch([_], pending_seqs()),
+            {ok, #{files := [_], conflicts := []}} =
+                beamtalk_workspace_flush:flush('rename-method', true),
+            ?assertEqual([], beamtalk_workspace_changelog:active_entries()),
+            {ok, Text} = file:read_file(NewPath),
+            load(NewPath, Text),
+            ?assertEqual(Live, methods(New, Side))
+        end}
+     || Side <- [instance, class]
+    ].
+
+%% The filter takes the edit, but not the method rename that it waits for.
+an_edit_held_back_moves_with_its_file(Ctx) ->
+    [
+        {lists:flatten(io_lib:format("~p ~p", [Side, Edit])), fun() ->
+            {New, NewPath} = with_class_rename(Ctx, rename_first, Side, {rename, aa, bbb}),
+            step(New, Side, {Edit, bbb}, 7),
+            Live = methods(New, Side),
+            {ok, #{files := [_], conflicts := [], skipped := [_]}} =
+                beamtalk_workspace_flush:flush_kinds(
+                    ['rename-class', 'remove-method', Side], true
+                ),
+            ?assertEqual(Live, methods(New, Side)),
+            ?assertMatch([_, _], pending_seqs()),
+            #{conflicts := [], skipped := []} =
+                accounted(fun beamtalk_workspace_flush:flush_including_destructive/0),
+            ?assertEqual([], beamtalk_workspace_changelog:active_entries()),
+            {ok, Text} = file:read_file(NewPath),
+            load(NewPath, Text),
+            ?assertEqual(Live, methods(New, Side))
+        end}
+     || Side <- [instance, class], Edit <- [save, remove]
+    ].
+
+%% A flush can move the file of a class that has a new definition without one. Undoing that
+%% definition once that file is loaded, as the refusal says, needs the path it has now.
+undo_after_the_file_has_moved(Ctx) ->
+    {"undo after the file moved", fun() ->
+        {New, NewPath} = with_class_rename(Ctx, edit_first, instance, {rename, aa, bbb}),
+        {ok, #{conflicts := []}} = beamtalk_workspace_flush:flush_kinds(['rename-method'], true),
+        Live = methods(New, instance),
+        _ = define(New, "  other => 9"),
+        {ok, #{conflicts := []}} = beamtalk_workspace_flush:flush_kinds(['rename-class'], true),
+        ?assert(filelib:is_regular(NewPath)),
+        Class = list_to_binary(New),
+        File = fun() -> beamtalk_repl_loader_changelog_entries:class_source_file(Class) end,
+        {error, #beamtalk_error{kind = revert_not_possible}} = revert(New, 'class-def', undefined),
+        {ok, Text} = file:read_file(NewPath),
+        load(NewPath, Text),
+        undo(New, 'class-def', undefined),
+        ?assertEqual(list_to_binary(NewPath), File()),
+        ?assertEqual(Live, methods(New, instance)),
+        ?assertEqual([], beamtalk_workspace_changelog:active_entries())
+    end}.
 
 %% An edit that no flush can write (its method was changed in the file by hand) stays
 %% live after the file has moved, and the flush names it.

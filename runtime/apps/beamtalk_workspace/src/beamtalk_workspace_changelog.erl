@@ -113,6 +113,7 @@ release nodes do not start a workspace, so this code is a no-op there.
     pending_new_class_source/1,
     mark_flushed/1,
     mark_flushed/2,
+    mark_flushed/3,
     entry_open_sites/1,
     retire_entries/1,
     retire_new_class_or_append/2,
@@ -229,6 +230,8 @@ release nodes do not start a workspace, so this code is a no-op there.
 %% to store — omitting it leaves `source_ref` (and therefore the on-disk
 %% `sources/<seq>-source.bt` file) absent, matching the ADR's `source_ref:
 %% null` schema bullet.
+-type moved_files() :: #{non_neg_integer() => {Old :: binary(), New :: binary()}}.
+
 -type append_input() :: #{
     class := binary(),
     kind := kind(),
@@ -468,10 +471,20 @@ be written to or undone in, so they are retired with it (BT-7087).
 """.
 -spec mark_flushed([non_neg_integer()], #{non_neg_integer() => [binary()]}) ->
     ok | {error, term()}.
-mark_flushed([], Written) when map_size(Written) =:= 0 ->
+mark_flushed(Seqs, Written) ->
+    mark_flushed(Seqs, Written, #{}).
+
+-doc """
+`mark_flushed/2`, after the class renames in `Moved` (by seq) have moved a file from the first
+path to the second. What was made later and is still pending has the first one for its places in
+that file, so it gets the second.
+""".
+-spec mark_flushed([non_neg_integer()], #{non_neg_integer() => [binary()]}, moved_files()) ->
+    ok | {error, term()}.
+mark_flushed([], Written, _Moved) when map_size(Written) =:= 0 ->
     ok;
-mark_flushed(Seqs, Written) when is_list(Seqs), is_map(Written) ->
-    gen_server:call(?MODULE, {mark_flushed, Seqs, Written}).
+mark_flushed(Seqs, Written, Moved) when is_list(Seqs), is_map(Written), is_map(Moved) ->
+    gen_server:call(?MODULE, {mark_flushed, Seqs, Written, Moved}).
 
 -doc """
 Retire the entries with the given sequence numbers without writing anything to
@@ -1882,11 +1895,11 @@ handle_call({retire_added_method_or_append, Input}, _From, State) ->
     retire_or_append(Seqs, Input, State);
 handle_call(epoch, _From, State) ->
     {reply, State#state.epoch, State};
-handle_call({mark_flushed, Seqs, Written}, _From, State) ->
-    Reply = do_mark_flushed(Seqs, Written, false, State),
+handle_call({mark_flushed, Seqs, Written, Moved}, _From, State) ->
+    Reply = do_mark_flushed(Seqs, Written, Moved, false, State),
     {reply, Reply, State#state{rotation_stuck = false}};
 handle_call({retire_entries, Seqs}, _From, State) ->
-    Reply = do_mark_flushed(Seqs, #{}, true, State),
+    Reply = do_mark_flushed(Seqs, #{}, #{}, true, State),
     {reply, Reply, State#state{rotation_stuck = false}};
 handle_call(get_sources_dir, _From, State) ->
     case State#state.changes_dir of
@@ -2017,7 +2030,7 @@ normalize_append_input(Input) ->
 retire_or_append([], Input, State) ->
     append_removal(Input, State);
 retire_or_append(Seqs, Input, State) ->
-    case do_mark_flushed(Seqs, #{}, true, State) of
+    case do_mark_flushed(Seqs, #{}, #{}, true, State) of
         ok ->
             {reply, {ok, cancelled}, State#state{rotation_stuck = false}};
         {error, Reason} ->
@@ -2072,9 +2085,9 @@ pending_new_class_seqs(ClassNameBin) ->
 %% diverging the live view from disk, we only flip the ETS flag *after* the
 %% log rewrite returns ok.
 -spec do_mark_flushed(
-    [non_neg_integer()], #{non_neg_integer() => [binary()]}, boolean(), #state{}
+    [non_neg_integer()], #{non_neg_integer() => [binary()]}, moved_files(), boolean(), #state{}
 ) -> ok | {error, term()}.
-do_mark_flushed(Seqs, Written, Cancelled, State) ->
+do_mark_flushed(Seqs, Written, Moved, Cancelled, State) ->
     SeqSet = sets:from_list(Seqs, [{version, 2}]),
     All = entries(),
     Marked = [E || E <- All, sets:is_element(E#entry.seq, SeqSet)],
@@ -2094,7 +2107,9 @@ do_mark_flushed(Seqs, Written, Cancelled, State) ->
                 true ->
                     E#entry{flushed = true};
                 false ->
-                    Open = written_sites(E, maps:get(E#entry.seq, Written, [])),
+                    Open = after_moves(
+                        written_sites(E, maps:get(E#entry.seq, Written, [])), Moved
+                    ),
                     case is_active(E) andalso gone_with(Open, Gone, All) of
                         false -> Open;
                         %% What a flush wrote of it stays known as written.
@@ -2206,6 +2221,32 @@ written_sites(#entry{sites = Sites} = Entry, Files) ->
          || S <- Sites
         ]
     }.
+
+%% A pending entry with the present path of each file that an earlier rename has moved.
+-spec after_moves(entry(), moved_files()) -> entry().
+after_moves(#entry{flushed = false, seq = Seq} = Entry, Moved) ->
+    Paths = maps:from_list([Move || Mover := Move <- Moved, Mover < Seq]),
+    Now = fun(Path) -> maps:get(Path, Paths, Path) end,
+    Entry#entry{
+        source_file = Now(Entry#entry.source_file),
+        old_path = Now(Entry#entry.old_path),
+        undo_source_file = Now(Entry#entry.undo_source_file),
+        sites =
+            case Entry#entry.sites of
+                undefined ->
+                    undefined;
+                Sites ->
+                    [
+                        case S of
+                            #{source_file := F} -> S#{source_file := Now(F)};
+                            undefined -> undefined
+                        end
+                     || S <- Sites
+                    ]
+            end
+    };
+after_moves(Entry, _Moved) ->
+    Entry.
 
 %% Tell whoever shows the ChangeLog that it changed, once a reader can see the change (BT-6951).
 %% The `ClassLoaded` of the same edit is no such sign: it comes before the entry is written.
