@@ -585,6 +585,9 @@ pub struct ProtocolUse {
     /// method (`overriding: #(#sel, …)`, ADR 0127 §3a). Same shape as
     /// [`Self::excluding`]. Empty when no `overriding:` clause was written.
     pub overriding: Vec<Identifier>,
+    /// Optional `@expect` directive above the line, as on a
+    /// [`StateDeclaration::expect`].
+    pub expect: Option<(Vec<ExpectCategory>, Option<EcoString>, Span)>,
     /// Source location of the entire `uses:` line.
     pub span: Span,
     /// Comments before the line and the end-of-line comment after it
