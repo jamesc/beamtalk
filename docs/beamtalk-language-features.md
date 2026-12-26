@@ -7512,6 +7512,11 @@ error is a `#timeout` like any other, and its hint says why there is no answer:
 Cart <0.412.0> is suspended because its migration failed during a reload: Cart class >> migrateFromV1: raised Dictionary does not understand 'item'. Fix it and reload Cart, or end the actor with 'kill'
 ```
 
+Instances also stay suspended when their class is redefined as one that is no
+actor, such as a `Value`, or when a superclass is: there is no code that could run
+them. They go on when the class is an actor again. The reply to the redefinition
+says how many there are, and the hint of the `#timeout` gives this reason.
+
 A registered actor is shown by its name. What the hook raised can quote field
 values, so for a class with `secretState` the hint and the finding name the hook
 only, and the error log names the class, the hook and the kind of error. Finding the reason adds at most 0.2 seconds to a call that has already timed
