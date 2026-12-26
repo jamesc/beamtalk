@@ -45,10 +45,11 @@ workers:
       - git diff *
       - git show *
       - git blame *
-  # The only one that is given the key that can write to Linear. This is the tool that updates issues; list no others. Linear's
-  # documentation doesn't name its tools, and nobody has checked this name yet: if it is wrong, `factory
-  # status` shows the name that was refused. The tool can change every field of every issue that the key
-  # reaches. That only status, labels and duplicates change is an instruction, no guarantee.
+  # The only one that is given the key that can write to Linear. This is the tool that updates issues;
+  # list no others. Linear's documentation doesn't name its tools, and nobody has checked this name yet:
+  # if it is wrong, `factory status` shows the name that was refused. The tool can change every field of
+  # every issue that the key reaches. That only status, labels and duplicates change is an instruction, no
+  # guarantee.
   clerk:
     level: read
     tools:
