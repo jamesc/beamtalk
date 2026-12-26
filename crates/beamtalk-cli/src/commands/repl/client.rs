@@ -946,15 +946,14 @@ mod tests {
         let mut client =
             ReplClient::connect(&empty_root(), "127.0.0.1", port, "cookie").expect("connect");
         client.last_eval_id = Some("msg-ab12cd34-001".to_string());
-        // Resumed (the fake node keeps one session id): the id still names our eval.
+        // Resumed (the fake node gives the session back): the id still names our eval.
         assert!(client.reconnect().expect("reconnect"));
         assert!(client.last_eval_id.is_some());
     }
 
     #[test]
     fn reconnect_resumes_previous_session() {
-        // The fake server always assigns "sess-test", so a reconnect that
-        // requests that same session id back reports `resumed == true`.
+        // The fake server gives the session back that the client asks to resume.
         let port = spawn_auth_ok_server(|_req, _ws| {});
         let mut client =
             ReplClient::connect(&empty_root(), "127.0.0.1", port, "cookie").expect("connect");

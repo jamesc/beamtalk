@@ -256,6 +256,15 @@ pub(crate) fn read_auth_frame(
 pub(crate) fn fake_node_handshake(
     ws: &mut WebSocket<std::net::TcpStream>,
 ) -> Option<serde_json::Value> {
+    fake_node_handshake_as(ws, "sess-test")
+}
+
+/// [`fake_node_handshake`] that starts the session `new_session`, unless the
+/// client asks to resume one.
+fn fake_node_handshake_as(
+    ws: &mut WebSocket<std::net::TcpStream>,
+    new_session: &str,
+) -> Option<serde_json::Value> {
     send_json(ws, &serde_json::json!({"op": "auth-required"}));
     let auth = read_auth_frame(ws)?;
     let claimed = |key: &str| auth.get(key).cloned().unwrap_or_default();
@@ -264,9 +273,10 @@ pub(crate) fn fake_node_handshake(
         "protocol": claimed("protocol_version"),
     });
     send_json(ws, &serde_json::json!({"type": "auth_ok"}));
+    let session = auth["resume"].as_str().unwrap_or(new_session);
     send_json(
         ws,
-        &serde_json::json!({"op": "session-started", "session": "sess-test"}),
+        &serde_json::json!({"op": "session-started", "session": session}),
     );
     Some(versions)
 }
@@ -311,7 +321,9 @@ pub(crate) fn read_json(ws: &mut WebSocket<std::net::TcpStream>) -> Option<serde
 /// connection alongside the main one). Each connection completes the real
 /// auth handshake (`auth-required` -> read `auth` -> `auth_ok` ->
 /// `session-started`) before handing subsequent parsed request frames to
-/// `handler`, which may reply on the same socket. Returns the bound port.
+/// `handler`, which may reply on the same socket. The first connection's session
+/// is `sess-test`, the next new ones' `sess-test-2` and so on. Returns the bound
+/// port.
 pub(crate) fn spawn_auth_ok_server(
     handler: impl Fn(serde_json::Value, &mut WebSocket<std::net::TcpStream>) + Send + Sync + 'static,
 ) -> u16 {
@@ -319,14 +331,18 @@ pub(crate) fn spawn_auth_ok_server(
     let port = listener.local_addr().expect("local_addr").port();
     let handler = std::sync::Arc::new(handler);
     std::thread::spawn(move || {
-        for stream in listener.incoming().flatten() {
+        for (nth, stream) in listener.incoming().flatten().enumerate() {
             let handler = std::sync::Arc::clone(&handler);
             std::thread::spawn(move || {
+                let session = match nth {
+                    0 => "sess-test".to_string(),
+                    _ => format!("sess-test-{}", nth + 1),
+                };
                 let Ok(mut ws) = tungstenite::accept(stream) else {
                     return;
                 };
                 // This fake models a version-matching node (BT-4327).
-                let Some(versions) = fake_node_handshake(&mut ws) else {
+                let Some(versions) = fake_node_handshake_as(&mut ws, &session) else {
                     return;
                 };
                 while let Some(req) = read_json(&mut ws) {

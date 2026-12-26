@@ -399,7 +399,7 @@ Close the current session. Terminates the shell process, removes the session fro
 
 With a `session` field, `close` ends that session instead of the sender's own (BT-5199). VS Code uses this to end the session of a REPL terminal it started once the terminal is gone; the sender's own connection stays open. A `session` that names no live session `sessions` lists closes nothing and is refused with a `session_not_found` error (BT-5807) whose `details.session` is the id — it never falls back to the sender's session. Like `interrupt` with a `session` field, this gives every client that holds the workspace cookie authority over every session of that workspace (`sessions` lists their ids); the cookie is the workspace's single trust boundary.
 
-Senders: the CLI REPL on `:exit` / Ctrl-D, VS Code when its workspace client is disposed (its own session) and when its REPL terminal ends (that REPL's session), and the LiveView IDE when a tab's session is torn down (dispatched through `beamtalk_repl_ops:dispatch/4` with the session as its SessionPid).
+Senders: the CLI REPL on `:exit` / Ctrl-D and once it has the supervision tree for its start banner (the session of the extra connection it asked on), VS Code when its workspace client is disposed (its own session) and when its REPL terminal ends (that REPL's session), and the LiveView IDE when a tab's session is torn down (dispatched through `beamtalk_repl_ops:dispatch/4` with the session as its SessionPid).
 
 **Request:**
 ```json
