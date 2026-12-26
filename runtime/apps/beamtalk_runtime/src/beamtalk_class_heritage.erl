@@ -135,7 +135,8 @@ another superclass by then.
 compiled_for(Class, Before) ->
     [
         {Name, Before}
-     || Name <- [Class | subclasses([Class])], beamtalk_class_registry:direct_subclasses(Name) =/= []
+     || Name <- [Class | subclasses([Class])],
+        beamtalk_class_registry:direct_subclasses(Name) =/= []
     ].
 
 -doc """

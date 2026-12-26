@@ -197,7 +197,10 @@ subclasses_of_batch(LoadWait) ->
     Left = recompile_all(Changed, Loaded, infinity),
     %% The loads above have noted classes too, which hand down the same as before. Anything else is
     %% a change since then, by `ClassBuilder` say, and stays for the next load or sync.
-    Same = [Entry || Entry <- beamtalk_workspace_meta:superclasses_before(), changed([Entry]) =:= []],
+    Same = [
+        Entry
+     || Entry <- beamtalk_workspace_meta:superclasses_before(), changed([Entry]) =:= []
+    ],
     ok = beamtalk_workspace_meta:subclasses_done(Before ++ Same),
     {Changed, Left}.
 
