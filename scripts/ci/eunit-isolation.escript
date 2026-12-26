@@ -18,7 +18,7 @@
 %%   eunit-isolation.escript random  [--seed S] [--part P] [--shard I/N] [--only M1,M2]
 %%   eunit-isolation.escript forward [--only M1,M2]       (control: sorted order)
 %%   eunit-isolation.escript culprit VICTIM [--jobs N]    (who pollutes VICTIM?)
-%%   eunit-isolation.escript groups  [--groups N] [--group I] [--check-cases DIR]
+%%   eunit-isolation.escript groups  [--groups N] [--group I] [--check-cases DIR] [--cover DIR]
 %%                                                         (node groups, BT-6078)
 %%
 %% `--part runtime|stdlib` (reverse, random, forward, alone) runs one of the two
@@ -61,7 +61,10 @@
 %%            `--group I` runs only group I of N. `--check-cases DIR` compares the
 %%            test cases the nodes ran with the surefire XML of a `rebar3 eunit` run
 %%            made with BEAMTALK_EUNIT_SUREFIRE_DIR=DIR (same count, same names),
-%%            and a mismatch fails the run. The result and times are also written to
+%%            and a mismatch fails the run. `--cover DIR` instruments, in every node, the
+%%            modules `rebar3 eunit --cover` does, and writes each node's data to
+%%            `DIR/eunit_group_I.coverdata`, for the caller to merge (`just
+%%            coverage-runtime`, BT-7231). The result and times are also written to
 %%            `_build/isolation/groups-summary.md` for the CI job summary, and each
 %%            node's output to `_build/isolation/group_I/node.log`. This is
 %%            `just test-runtime` on Linux and macOS (BT-6084); the nightly also
@@ -76,7 +79,7 @@
 %% `--only` takes a suite name or a `M_tests` companion of one.
 %%
 %% Each node gets the environment `just test-runtime` uses
-%% (BEAMTALK_NO_FILE_LOG=1, BEAMTALK_NO_FOREGROUND_PRUNE=1, cover off), the
+%% (BEAMTALK_NO_FILE_LOG=1, BEAMTALK_NO_FOREGROUND_PRUNE=1, cover off without `--cover`), the
 %% rebar3 `test` profile's code paths and the EUnit `sys.config`. rebar3 is run
 %% once up front only to compile the test profile and the test fixtures (a
 %% rebar3 invocation costs ~45s, far too much to pay per module).
@@ -177,7 +180,7 @@ parse_args([ModeStr | Rest]) when
 ->
     {list_to_atom(ModeStr), parse_opts(Rest, #{})};
 parse_args(_) ->
-    fail("usage: eunit-isolation.escript alone|reverse|random|forward|groups|culprit VICTIM [--jobs N] [--groups N] [--group I] [--check-cases DIR] [--skip-prepare] [--seed S] [--part runtime|stdlib] [--shard I/N] [--only M1,M2] [--module-limit SECONDS]").
+    fail("usage: eunit-isolation.escript alone|reverse|random|forward|groups|culprit VICTIM [--jobs N] [--groups N] [--group I] [--check-cases DIR] [--cover DIR] [--skip-prepare] [--seed S] [--part runtime|stdlib] [--shard I/N] [--only M1,M2] [--module-limit SECONDS]").
 
 parse_opts([], Acc) ->
     Acc;
@@ -199,6 +202,8 @@ parse_opts(["--group", I | Rest], Acc) ->
     parse_opts(Rest, Acc#{group => list_to_integer(I)});
 parse_opts(["--check-cases", Dir | Rest], Acc) ->
     parse_opts(Rest, Acc#{check_cases => filename:absname(Dir)});
+parse_opts(["--cover", Dir | Rest], Acc) ->
+    parse_opts(Rest, Acc#{cover => filename:absname(Dir)});
 parse_opts(["--part", P | Rest], Acc) when P =:= "runtime"; P =:= "stdlib"; P =:= "all" ->
     parse_opts(Rest, Acc#{part => list_to_atom(P)});
 parse_opts(["--shard", Spec | Rest], Acc) ->
@@ -257,17 +262,20 @@ runtime_root() ->
 %% it (CONFIG and SCRIPT bound), so rebar3 does not start to learn the list and
 %% there is no second copy of the discovery rule.
 module_set() ->
+    case proplists:get_value(beamtalk_eunit_modules, rebar_config()) of
+        #{runtime := R, stdlib := S} ->
+            {[atom_to_list(M) || M <- R], [atom_to_list(M) || M <- S]};
+        Other ->
+            fail(io_lib:format("rebar.config.script gave no beamtalk_eunit_modules: ~p", [Other]))
+    end.
+
+rebar_config() ->
     ConfigFile = filename:join(runtime_root(), "rebar.config"),
     Script = ConfigFile ++ ".script",
     {ok, Config} = file:consult(ConfigFile),
     case file:script(Script, [{'CONFIG', Config}, {'SCRIPT', Script}]) of
         {ok, Evaluated} ->
-            case proplists:get_value(beamtalk_eunit_modules, Evaluated) of
-                #{runtime := R, stdlib := S} ->
-                    {[atom_to_list(M) || M <- R], [atom_to_list(M) || M <- S]};
-                Other ->
-                    fail(io_lib:format("rebar.config.script gave no beamtalk_eunit_modules: ~p", [Other]))
-            end;
+            Evaluated;
         {error, Reason} ->
             fail(io_lib:format("cannot evaluate rebar.config.script: ~p", [Reason]))
     end.
@@ -316,6 +324,16 @@ code_paths() ->
     ],
     Ebins ++ Tests.
 
+%% What `rebar3 eunit --cover` instruments: the modules of the project's own apps, without
+%% `cover_excl_mods` (the compiled Beamtalk modules, which cover cannot read).
+cover_beams() ->
+    Excluded = proplists:get_value(cover_excl_mods, rebar_config(), []),
+    [
+        filename:absname(Beam)
+     || Beam <- filelib:wildcard("_build/test/lib/beamtalk_*/ebin/*.beam"),
+        not lists:member(list_to_atom(filename:basename(Beam, ".beam")), Excluded)
+    ].
+
 %%% ── ordering ─────────────────────────────────────────────────────────────
 
 order(forward, Mods, _) ->
@@ -350,7 +368,17 @@ main_groups(Opts) ->
     io:format("Mode: groups, ~b modules in ~b node groups at once~n", [Total, length(Groups)]),
     [io:format("  group ~b/~b: ~b modules~n", [I, N, length(Mods)]) || {I, Mods} <- Groups],
     Start = erlang:monotonic_time(millisecond),
-    Results = run_groups(Groups, N, Paths),
+    Cover =
+        case Opts of
+            #{cover := CoverDir} ->
+                ok = filelib:ensure_dir(filename:join(CoverDir, "x")),
+                %% Of a run with more groups: the caller merges whatever is there.
+                [ok = file:delete(F) || F <- filelib:wildcard(cover_file(CoverDir, "*"))],
+                {CoverDir, cover_beams()};
+            #{} ->
+                none
+        end,
+    Results = run_groups(Groups, N, Paths, Cover),
     Elapsed = erlang:monotonic_time(millisecond) - Start,
     Check =
         case maps:get(check_cases, Opts, undefined) of
@@ -359,6 +387,8 @@ main_groups(Opts) ->
         end,
     write_summary(N, Groups, Results, Elapsed, PrepMs, Check),
     report(groups, undefined, Results, Elapsed, Check).
+
+cover_file(Dir, Group) -> filename:join(Dir, "eunit_group_" ++ Group ++ ".coverdata").
 
 %% The module name decides the group, nothing else: erlang:phash2/2 is portable
 %% across OTP versions and runs, so a module keeps its group until N changes.
@@ -377,12 +407,12 @@ default_groups() ->
 
 %% One fresh node per group, all at once. Each result carries its group; the
 %% results come in group order, the progress lines as each group ends.
-run_groups(Groups, N, Paths) ->
+run_groups(Groups, N, Paths, Cover) ->
     Parent = self(),
     Running = maps:from_list([
         {
             spawn_monitor(fun() ->
-                Parent ! {group_done, self(), run_group(I, N, Mods, Paths)}
+                Parent ! {group_done, self(), run_group(I, N, Mods, Paths, Cover)}
             end),
             I
         }
@@ -405,9 +435,25 @@ await_groups(Running, N) ->
             fail(io_lib:format("node group ~b runner died: ~p", [I, Why]))
     end.
 
-run_group(I, N, Mods, Paths) ->
+run_group(I, N, Mods, Paths, Cover) ->
     Tag = "group_" ++ integer_to_list(I),
-    Rs = run_node(Mods, Paths, Tag, #{cwd => true, timeout_ms => group_timeout_ms(N)}),
+    Opts = #{cwd => true, timeout_ms => group_timeout_ms(N)},
+    Rs =
+        case Cover of
+            none ->
+                run_node(Mods, Paths, Tag, Opts);
+            {Dir, Beams} ->
+                File = cover_file(Dir, integer_to_list(I)),
+                Rs0 = run_node(Mods, Paths, Tag, Opts#{cover => {File, Beams}}),
+                %% The node exports last, so without the file it stopped early. Failed tests
+                %% are reported as such; passed ones must not hide that data is missing.
+                filelib:is_regular(File) orelse
+                    lists:any(fun(#{failures := F}) -> F > 0 end, Rs0) orelse
+                    fail(io_lib:format("node group ~b wrote no cover data; see ~ts", [
+                        I, filename:join(report_dir(Tag), "node.log")
+                    ])),
+                Rs0
+        end,
     leak_report(report_dir(Tag), Mods),
     [R#{group => I, groups => N} || R <- Rs].
 
@@ -659,7 +705,8 @@ leak_report(Dir, [Mod | Rest], Prev) ->
 run_node(Mods, Paths, Tag) ->
     run_node(Mods, Paths, Tag, #{}).
 
-%% Opts: `cwd` (a per-node working directory, created under the report
+%% Opts: `cover` (`{File, Beams}`: instrument Beams before the first suite, export to File
+%% after the last), `cwd` (a per-node working directory, created under the report
 %% directory; default the runtime root, as in a rebar3 run), and either `timeout_ms`
 %% for the whole node or `module_limit` for each module. With `module_limit` EUnit also
 %% prints every test as it starts, so the report can name the one that did not end.
@@ -685,9 +732,23 @@ run_node(Mods, Paths, Tag, Opts) ->
             none -> "";
             _ -> "verbose, "
         end,
+    {CoverStart, CoverEnd} =
+        case maps:get(cover, Opts, none) of
+            none ->
+                {"", ""};
+            {File, Beams} ->
+                {
+                    io_lib:format(
+                        "{ok, _} = cover:start(), "
+                        "[] = [E || E <- cover:compile_beam(~p), element(1, E) =/= ok], ",
+                        [Beams]
+                    ),
+                    io_lib:format("ok = cover:export(~p), ", [File])
+                }
+        end,
     Eval = lists:flatten(
         io_lib:format(
-            "Dir = ~p, Mods = ~p, ~s, "
+            "Dir = ~p, Mods = ~p, ~s, ~s"
             "lists:foreach(fun(M) -> "
             "  io:format(user, \"~~n===== ~~s =====~~n\", [M]), "
             "  T0 = erlang:monotonic_time(millisecond), "
@@ -702,8 +763,8 @@ run_node(Mods, Paths, Tag, Opts) ->
             %% Last: with it the module has finished, scans included.
             "  ok = file:write_file(filename:join(Dir, atom_to_list(M) ++ \".status\"), "
             "         io_lib:format(\"~~p.~~n~~p.~~n\", [R, T1 - T0])) "
-            "end, Mods), halt(0).",
-            [Dir, [list_to_atom(M) || M <- Mods], PROBE, Verbose]
+            "end, Mods), ~shalt(0).",
+            [Dir, [list_to_atom(M) || M <- Mods], PROBE, CoverStart, Verbose, CoverEnd]
         )
     ),
     Args = lists:append([["-pa", P] || P <- Paths]) ++

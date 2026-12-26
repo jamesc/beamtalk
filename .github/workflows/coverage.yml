@@ -229,6 +229,8 @@ jobs:
     # Measured ~24 min on 2026-11-26 (run 45842761744) and 26.7 min on the
     # BT-5356 dispatch (run 46011136633): setup + build ~4, eunit ~9, E2E ~6,
     # BUnit ~4, merge + report ~1. That was 96% of the old 25-minute limit.
+    # By 2026-12-26 the EUnit pass, in one node, took 22 min (run 51995121152) and the
+    # step ran into its cap; it runs in node groups since, one per core (BT-7231).
     # Only coverage-all's last step needs all four coverdata files together, so
     # splitting would add an artifact handoff and a second ~4 min build to
     # save wall-clock a nightly job does not need; 50 leaves 47% headroom, and is
