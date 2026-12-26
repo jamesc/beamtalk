@@ -581,6 +581,7 @@ a_killed_executor_does_not_blame_the_edits_memory(#{exec := Exec}) ->
         ok = beamtalk_test_proc:kill_and_wait(Killable),
         {raised, #beamtalk_error{kind = load_error} = Error} = await_result(Survivor),
         ?assertNotEqual(nomatch, string:find(message_text(Error), "queue stopped")),
+        ?assertNotEqual(nomatch, string:find(hint_text(Error), "may have started")),
         SurvivorJob ! release
     end.
 
