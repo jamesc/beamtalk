@@ -632,7 +632,7 @@ replace(#{name := Name, meta := Meta, uses := Uses} = Facts, Old, New) ->
     ok = beamtalk_class_publish:publish_class(
         reload, New, Meta, maps:get(is_constructible, Facts), XrefInputs
     ),
-    ok = warn_about_subclasses(Name, Old, New),
+    ok = warn_newly_sealed(Name, Old, New),
     ok = beamtalk_class_heritage:warn_changed(Name, Heritage, Meta),
     ok = notify_compiler(Meta, New),
     ok = index(Name, fun() -> beamtalk_class_publish:refresh_xref(Name, MethodXref) end),
@@ -643,14 +643,13 @@ replace(#{name := Name, meta := Meta, uses := Uses} = Facts, Old, New) ->
     ok = beamtalk_protocol_registry:register_uses(Name, Uses),
     announce_loaded(Name).
 
-%% What a loaded subclass was compiled against, and this change has changed (BT-4126, BT-6769).
--spec warn_about_subclasses(class_name(), view(), view()) -> ok.
-warn_about_subclasses(
+%% What a loaded subclass was compiled against, and this change has changed (BT-6769).
+-spec warn_newly_sealed(class_name(), view(), view()) -> ok.
+warn_newly_sealed(
     Name,
     #{class_methods := OldClass, instance_methods := OldInstance},
     #{class_methods := NewClass, instance_methods := NewInstance}
 ) ->
-    beamtalk_class_publish:warn_stale_subclass_constructors(Name, OldClass, NewClass),
     beamtalk_sealed_methods:warn_newly_sealed(Name, class, OldClass, NewClass),
     beamtalk_sealed_methods:warn_newly_sealed(Name, instance, OldInstance, NewInstance).
 
@@ -730,14 +729,19 @@ move_class(OldName, NewName) ->
     {ok, View} = beamtalk_class_facts:current_view(OldName),
     {ok, Row} = beamtalk_class_metadata:snapshot(OldName),
     Uses = beamtalk_protocol_registry:used_protocols(OldName),
+    Meta = moved_meta(Row),
+    Heritage = beamtalk_class_heritage:before_change(NewName),
     ok = beamtalk_class_publish:publish_class(
         create,
         moved_view(View, OldName, NewName),
-        moved_meta(Row),
+        Meta,
         maps:get(is_constructible, Row),
         %% The index keeps no rows under the new name, so the row holds none to rebuild.
         {[], []}
     ),
+    %% Classes can wait for a superclass `NewName`. Before the subclasses of `OldName` follow the
+    %% rename: nothing changes for those.
+    ok = beamtalk_class_heritage:warn_changed(NewName, Heritage, Meta),
     ok = beamtalk_class_registry:forget_renames_from(NewName),
     %% BT-6479: a class object that holds `OldName` follows the rename by name.
     ok = beamtalk_class_registry:record_rename(OldName, NewName),
