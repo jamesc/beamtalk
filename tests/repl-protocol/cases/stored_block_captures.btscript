@@ -1,0 +1,112 @@
+// Copyright 2026 James Casey
+// SPDX-License-Identifier: Apache-2.0
+
+// BT-7153: a block stored at the prompt keeps the variables it reads, as they
+// were when it was made, and nothing else of the session. It kept the whole
+// session, earlier blocks included, so each stored block doubled the memory.
+
+x := 1
+// => 1
+
+f1 := [x]
+// => _
+
+size := Erlang erts_debug flat_size: f1
+// => _
+
+f2 := [x]. f3 := [x]. f4 := [x]
+// => _
+
+f5 := [x]
+// => _
+
+f6 := [x]
+// => _
+
+(Erlang erts_debug flat_size: f6) =:= size
+// => true
+
+// A loop that writes only the block's own parameter keeps nothing either.
+c1 := [:m | [m < 5] whileTrue: [m := m + 1]. m]
+// => _
+
+size := Erlang erts_debug flat_size: c1
+// => _
+
+c2 := [:m | [m < 5] whileTrue: [m := m + 1]. m]
+// => _
+
+c3 := [:m | [m < 5] whileTrue: [m := m + 1]. m]
+// => _
+
+(Erlang erts_debug flat_size: c3) =:= size
+// => true
+
+c3 value: 0
+// => 5
+
+x := 5
+// => 5
+
+f1 value
+// => 1
+
+f6 value
+// => 1
+
+// A block that uses a stored block keeps that one, with its own snapshot.
+g := [f1 value + x]
+// => _
+
+x := 7
+// => 7
+
+g value
+// => 6
+
+// Names read in a nested block, a guard, a binary segment size and a string.
+n := 2
+// => 2
+
+adder := [:a | [:b | a + b + n]]
+// => _
+
+pick := [:v | v match: [w when: [w > n] -> #big; <<z:n/binary, _/binary>> -> z; _ -> n]]
+// => _
+
+text := [:t | "{t}-{n}"]
+// => _
+
+sum := [y := 0. #(1, 2) do: [:e | y := y + e + n]. y]
+// => _
+
+n := 100
+// => 100
+
+(adder value: 1) value: 2
+// => 5
+
+pick value: 9
+// => #big
+
+pick value: "abc"
+// => "ab"
+
+pick value: 1
+// => 2
+
+text value: "a"
+// => "a-2"
+
+sum value
+// => 7
+
+// A `^` in a block that runs in place still hands on the whole session.
+kept := 3. #(1, 2) do: [:e | e > 1 ifTrue: [^e * n]]
+// => 200
+
+kept
+// => 3
+
+n
+// => 100

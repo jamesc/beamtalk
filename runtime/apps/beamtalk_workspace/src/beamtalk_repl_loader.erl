@@ -73,7 +73,9 @@ handle_load(Path, State, Indexes) ->
                                 Source, Path, StdlibMode, PrebuiltIndexes
                             ),
                             Install = fun() ->
-                                install_compiled(Compiled, Source, Path, UsersLater, State)
+                                ?ENTRIES:loading_from_file(Path, fun() ->
+                                    install_compiled(Compiled, Source, Path, UsersLater, State)
+                                end)
                             end,
                             beamtalk_repl_loader_support:with_load_wait(LoadWait, fun() ->
                                 case UsersLater of

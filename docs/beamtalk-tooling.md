@@ -112,12 +112,13 @@ Each position has a test in `crates/beamtalk-core/src/unparse/tests/format_comme
 
 | Command | Log | Shown by default |
 |---|---|---|
-| `beamtalk run Class selector`, `beamtalk test`, an escript, a release's `bin/<name> eval` | stderr | `warning` and above |
+| `beamtalk run Class selector`, an escript, a release's `bin/<name> eval` | stderr | `warning` and above |
+| `beamtalk test` | stderr, with the failure of the test that logged it; see [What a test logs](#what-a-test-logs) | `warning` and above |
 | `beamtalk run .`, `beamtalk repl`, `beamtalk workspace start` | the workspace's `workspace.log` (`beamtalk workspace logs`) | `info` and above (`beamtalk repl --log-level`) |
 | `beamtalk run Class selector --connect`, `bin/<name> rpc` | the log of the node it connects to | that node's level |
 | a release's `bin/<name> foreground` | OTP's `default` handler: stdout, or what the release's `sys.config` says | `notice` and above |
 
-`Logger logLevel: #info` in the program shows more (or less). Until it is sent, a log on stderr starts at `#warning` although `Logger logLevel` answers `#notice`, the level of the node. `Transcript` output outside a workspace is a notice, so `Logger logLevel: #warning` or above silences it. `Logger logFormat: #json` switches the log to one JSON object per event, which also carries the `metadata:`. Under `bin/<name> foreground` the release's `sys.config` chooses the format; `logFormat:` changes nothing there. Log lines never go to the stdout of the commands in the first row, so piped output and `--format json` stay clean. A closed stderr (`beamtalk run … 2>&1 | head`) ends the log, not the program. Secrets are redacted in the same way in all of them. A release in the foreground logs to stdout because container platforms collect a service's log there.
+`Logger logLevel: #info` in the program shows more (or less). Until it is sent, a log on stderr starts at `#warning` although `Logger logLevel` answers `#notice`, the level of the node. `Transcript` output outside a workspace is a notice, so `Logger logLevel: #warning` or above silences it. `Logger logFormat: #json` switches the log to one JSON object per event, which also carries the `metadata:`. Under `bin/<name> foreground` the release's `sys.config` chooses the format; `logFormat:` changes nothing there. Log lines never go to the stdout of the commands in the first two rows, so piped output and `--format json` stay clean. A closed stderr (`beamtalk run … 2>&1 | head`) ends the log, not the program. Secrets are redacted in the same way in all of them. A release in the foreground logs to stdout because container platforms collect a service's log there.
 
 **Debug targets:** `Logger enableDebug:` shows the events of one part of the node in that log, whatever the level is, and leaves `Logger logLevel` as it is:
 
@@ -1503,6 +1504,7 @@ By default, `beamtalk test` runs test classes concurrently using the BEAM schedu
 beamtalk test              # Auto parallelism (default)
 beamtalk test --jobs 4     # Up to 4 classes concurrently
 beamtalk test -j 1         # Sequential (backward-compatible)
+beamtalk test --show-logs  # The whole log as it is written, not only that of tests that fail
 beamtalk test --raw-mfa    # Every stack frame per failure (hidden ones too), raw module:function/arity beside each name
 beamtalk test --profile    # After the results, the methods the run spent its time in (BT-6061)
 beamtalk test --junit PATH # Also write the BUnit run as JUnit XML, one case per test with its time (BT-6080; CI's slowest-test summary)
@@ -1522,6 +1524,31 @@ beamtalk test --property-replay "Class>>testSelector#1=p1.AAoA"                 
 A flag beats its variable. The same options are the `test` operation's `propertySeed`, `propertyCases` and `propertyReplay` parameters (the REPL protocol and MCP's `test` tool), and `TestCase class run:replay:` replays a token from Beamtalk: `CounterTest run: #testRoundTrip replay: "CounterTest>>testRoundTrip#1=p1.AAoA"`. `--format json` carries the base seed as `property_seed` and each failing property's `property` object, with its `token` and `baseSeed` ([CLI machine-readable output](cli-json-output.md)); the `test` operation's entries and MCP's `test` tool carry the same object. The LiveView Tests pane has no control for them and runs the defaults.
 
 `--profile` answers "why are my tests slow?": it prints the wall time and the top 10 actor methods by total time (calls, total and mean microseconds, errors), the same table `Tracing profile:` prints at the REPL. With `--format json` the report is the document's `profile` ([CLI machine-readable output](cli-json-output.md)). Native `EUnit` modules are not profiled.
+
+Each class is reported when it finishes, so with parallel classes the order varies from run to run; failures and the summary come at the end. When nothing was reported for 30 seconds, a line on stderr says how many tests are done and which are running.
+
+#### What a test logs
+
+What a test logs is kept, and shown below its failure if it fails:
+
+```text
+FAIL TransferTest testRetries: Expected 3, got 2
+  at TransferTest>>testRetries (test/transfer_test.bt:14)
+  log of TransferTest>>testRetries:
+    2026-12-25T10:15:30.123456+00:00 [warning] connection refused, trying again
+```
+
+The log of tests that pass is only counted. `--show-logs` shows everything on stderr as it is written instead.
+
+- **Processes:** a line belongs to the test that started the process it comes from, also through other processes, and while other classes run at the same time.
+- **After the test:** a process may log after its test has ended. If that test failed, the line is shown with it, below `logged after it had ended`. If it passed, the line is shown with each test that fails and was running then, below `logged meanwhile by processes of tests that had passed`: a server that one test started may serve the next.
+- **`setUpOnce` and `tearDownOnce`:** what they log is shown with the first failure of the class.
+- **Belongs to no test:** a line of a process that no test started, such as one of the application under test, goes to stderr at once.
+- **Long logs:** at most 64 KB are kept per test, half from the start and half from the end, with a note of how much was left out.
+- **Native `EUnit` modules:** the log is kept per module.
+- **A run that does not finish:** if the test node dies, or the run is stopped with Ctrl-C or `SIGTERM`, the failures so far, the tests that were running and their logs are shown on stderr.
+
+`Console errorLine:` is a program's output, not its log, and is always shown.
 
 From code: `TestRunner runAll: 0` (auto), `TestRunner runAll: 4` (bounded), `TestRunner runAll` (sequential).
 

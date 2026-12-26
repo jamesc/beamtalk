@@ -651,11 +651,18 @@ run_class_by_name(ClassName) ->
         [] ->
             make_test_result(0, 0, 0, 0, 0.0, []);
         _ ->
-            {Timed, Duration} =
-                beamtalk_test_case:run_timed(ClassName, Module, FlatMethods, TestMethods),
-            Structured = beamtalk_test_case:structure_timed_results(ClassName, Timed, Duration),
-            structured_to_test_result(Structured)
+            run_methods(ClassName, Module, FlatMethods, TestMethods)
     end.
+
+-spec run_methods(atom(), atom(), map(), [atom()]) -> test_result().
+run_methods(ClassName, Module, FlatMethods, TestMethods) ->
+    beamtalk_test_report:in_class(ClassName, fun() ->
+        {Timed, Duration} =
+            beamtalk_test_case:run_timed(ClassName, Module, FlatMethods, TestMethods),
+        structured_to_test_result(
+            beamtalk_test_case:structure_timed_results(ClassName, Timed, Duration)
+        )
+    end).
 
 -doc """
 Replay a property failure by its token (ADR 0163 decision 3): runs the one
@@ -726,10 +733,7 @@ raise_bad_replay_token(Message) ->
 -spec run_method_by_name(atom(), atom()) -> map().
 run_method_by_name(ClassName, TestName) ->
     {_TestMethods, FlatMethods, Module} = discover_methods_via_registry(ClassName),
-    {Timed, Duration} =
-        beamtalk_test_case:run_timed(ClassName, Module, FlatMethods, [TestName]),
-    Structured = beamtalk_test_case:structure_timed_results(ClassName, Timed, Duration),
-    structured_to_test_result(Structured).
+    run_methods(ClassName, Module, FlatMethods, [TestName]).
 
 -doc """
 Discover methods and module via class registry gen_server.

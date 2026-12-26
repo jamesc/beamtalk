@@ -159,6 +159,7 @@ release nodes do not start a workspace, so this code is a no-op there.
     entry_span/1,
     %% The `remove-class` op reports whether its entry can be flushed (BT-5728).
     entry_flushable/1,
+    entry_name/1,
     entry_flushed/1,
     entry_cancelled/1,
     entry_is_prior_epoch/1,
@@ -1388,6 +1389,11 @@ entry_side(#entry{}) -> undefined.
 
 -spec entry_intent(entry()) -> intent().
 entry_intent(#entry{intent = V}) -> V.
+
+-doc "What an entry changed, for a message: `Class>>selector`, or the class.".
+-spec entry_name(entry()) -> binary().
+entry_name(#entry{class = Class, selector = undefined}) -> Class;
+entry_name(#entry{class = Class, selector = Selector}) -> <<Class/binary, ">>", Selector/binary>>.
 
 -spec entry_flushable(entry()) -> boolean().
 entry_flushable(#entry{flushable = V}) -> V.

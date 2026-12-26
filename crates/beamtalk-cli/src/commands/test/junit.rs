@@ -106,7 +106,7 @@ mod tests {
                 detail("ATest", "testA", "pass", Some(1.5)),
                 detail("ATest", "testBad", "fail", None),
             ],
-            profile: None,
+            ..BunitResult::default()
         };
         let xml = render(&result);
         let a = xml.find("<testsuite name=\"ATest\"").expect("ATest suite");
@@ -133,7 +133,7 @@ mod tests {
             passed: 0,
             failed: 1,
             tests: vec![test],
-            profile: None,
+            ..BunitResult::default()
         };
         let xml = render(&result);
         assert!(xml.contains("timed out at case 37 of 100&#10;"), "{xml}");

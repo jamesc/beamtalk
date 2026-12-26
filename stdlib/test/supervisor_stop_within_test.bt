@@ -28,9 +28,8 @@ TestCase subclass: SupervisorStopWithinTest
 
   table => Ets named: #bt4047Shutdown
 
-  // Wait (up to ~5 s) for `sup` to die.
-  waitForDeathOf: sup =>
-    250 timesRepeat: [sup isAlive ifTrue: [Timer sleep: 20]]
+  // Wait for `sup` to die.
+  waitForDeathOf: sup => Wait until: [sup isAlive not]
 
   // === Static Supervisor ===
   testStopWithinTimeoutKeepsShuttingDownInBackground =>
@@ -53,7 +52,7 @@ TestCase subclass: SupervisorStopWithinTest
     child onExit: [:reason | t at: #exitReason put: reason]
     result := sup stopWithin: 50
     self assert: result error kind equals: #timeout
-    100 timesRepeat: [(t at: #exitReason) isNil ifTrue: [Timer sleep: 20]]
+    Wait until: [(t at: #exitReason) notNil]
     self assert: (t at: #exitReason) equals: #shutdown
     self assert: (t at: #terminated) equals: #shutdown
 

@@ -1,0 +1,22 @@
+{
+  "description": "Name of the file that OTP's file:rename/2 moves an existing destination to on Windows (efile_rename in erts/emulator/nifs/win32/win_prim_file.c): `erl-<pid>-<n>.tmp` beside the destination, both numbers in lower-case hexadecimal. A process killed before it deletes that file leaves it behind. `swap`: such names, with the pid. `not_swap`: names that must not be taken for one. Rust otp_swap_writer and Erlang beamtalk_workspace_file:is_otp_swap_name/1 both read this file.",
+  "swap": [
+    { "name": "erl-ca0-7.tmp", "pid": 3232 },
+    { "name": "erl-125c-7.tmp", "pid": 4700 },
+    { "name": "erl-12-ff.tmp", "pid": 18 },
+    { "name": "erl-1ab0-1.tmp", "pid": 6832 }
+  ],
+  "not_swap": [
+    "erl-1ab0.tmp",
+    "erl--1.tmp",
+    "erl-1ab0-.tmp",
+    "erl-xyz-1.tmp",
+    "erl-+12-1.tmp",
+    "erl-1AB0-1.tmp",
+    "erl-1-2-3.tmp",
+    "erl-1-2.tmp.bak",
+    "erl-notes.tmp",
+    "big.bt",
+    "xerl-1-2.tmp"
+  ]
+}

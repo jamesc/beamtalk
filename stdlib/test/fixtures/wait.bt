@@ -1,0 +1,21 @@
+// Copyright 2026 James Casey
+// SPDX-License-Identifier: Apache-2.0
+
+/// Test fixture (BT-7174): waits until a condition holds. The limit is far above what a
+/// busy machine needs, so only a hang reaches it. Where there is an event to wait for, a
+/// reply or an actor's exit (`ExitWatch`), wait for that instead.
+///
+/// ```text
+/// Wait until: [(table at: #called) notNil]
+/// ```
+sealed typed Object subclass: Wait
+
+  /// Return once `condition` answers `true`. Raises after 20 s, before the test's own
+  /// 30 s timeout, so that the failure names the wait.
+  class until: condition :: Block(Boolean) -> Nil =>
+    deadline := (Time monotonic: #millisecond) + 20000
+    [condition value] whileFalse: [
+      (Time monotonic: #millisecond) > deadline ifTrue: [self error: "gave up waiting"]
+      Timer sleep: 5
+    ]
+    nil
