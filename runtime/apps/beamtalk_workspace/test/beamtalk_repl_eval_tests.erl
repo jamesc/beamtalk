@@ -2729,12 +2729,11 @@ lost_bindings_are_logged_with_the_input_test_() ->
         {Name, fun() ->
             beamtalk_test_log:with_capture(error, fun() ->
                 ?assertEqual(Result, beamtalk_repl_eval:Log(Source, Result)),
-                ?assertMatch(
-                    {ok, #{msg := {_, [Input]}}},
-                    beamtalk_test_log:await(
-                        fun(#{meta := Meta}) -> maps:get(input, Meta, none) =:= Input end, 1000
-                    )
-                )
+                {ok, #{msg := Message}} = beamtalk_test_log:await(
+                    fun(#{meta := Meta}) -> maps:get(input, Meta, none) =:= Input end, 1000
+                ),
+                %% Not in the text: the input may hold a secret.
+                ?assertEqual({string, "The compiled input lost its variables"}, Message)
             end)
         end}
      || {Name, Log, Source, Result} <- Logs

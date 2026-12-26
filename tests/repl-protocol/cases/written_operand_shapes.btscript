@@ -35,7 +35,7 @@ g value: 1
 ([wd := 1. true] value) ifTrue: []
 // => nil
 
-([wd := 1. true] value) match: [true -> 8; _ -> 0]
+([wd := 1. 5] value) match: [5 -> 8; _ -> 0]
 // => 8
 
 // List operations whose block writes, as an assigned value and nested.

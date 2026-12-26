@@ -260,12 +260,13 @@ log_lost_bindings(Expression, {error, {eval_error, _, Error}, _, _, _} = Result)
 log_lost_bindings(_Expression, Result) ->
     Result.
 
-%% The input is in the message as well: the text format prints no metadata.
+%% The input is in the metadata only: it may hold a secret as a literal, which a
+%% plain-text log must not show, and redaction works on values, not on source.
 -spec log_if_lost(term(), binary()) -> ok.
 log_if_lost(Error, Input) ->
     case beamtalk_eval_bindings:is_lost(Error) of
         true ->
-            ?LOG_ERROR("The compiled input lost its variables: ~ts", [Input], #{
+            ?LOG_ERROR("The compiled input lost its variables", #{
                 input => Input, domain => [beamtalk, runtime]
             });
         false ->
