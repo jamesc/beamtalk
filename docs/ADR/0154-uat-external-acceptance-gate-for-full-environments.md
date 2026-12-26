@@ -713,6 +713,8 @@ them, which breaks the documented install path. Exposure is the smaller cost.
 - any perf ratio over the limit on a gated target, in a blocking test;
 - a blocking perf test with no ratio to judge: the run is `inconclusive`, and
   promotion needs `success` (amended 2026-12-26, BT-5407);
+- private security tests (§ 7) that did not run for the candidate, whatever
+  their status (amended 2026-12-26, BT-7006);
 - a J9 **build error or test failure** on a package's latest **tag** (owner
   decision 1, amended after review). A new warning, meaning a red only under
   `--warnings-as-errors`, files a Bug and does not block. Consumers don't build
@@ -1232,6 +1234,7 @@ These are the owner decisions of 2026-12-02, as merged in beamtalk-uat #134. The
 - **Windows.** A Windows red on a test that is blocking elsewhere blocks a release like any other target. A test stays `incubating` on Windows only while it links an open issue for the failure.
 - **Security.** A red `blocking` security test fails the handshake by sha (BT-5433), and an unlisted or missing ID fails `security-results`. The IDs graduate by the 10-night count of BT-5433, not yet the release-candidate rule. The details stay private, and exceptions go through the audited waiver.
 - **Ceiling.** An incubating test with no open linked issue for more than 14 days must graduate or be deleted, and a red incubating test must link an open issue. A step of `linked-issues.yml` enforces both on `main` and daily, because Linear is not reachable from a PR's checks. The clock runs from the commit that added the test, or from the day its last linked issue closed, and never before 2026-12-07, the day the check landed, so the first overdue is 2026-12-22.
+- **Later changes.** The amendment of 2026-12-26 (BT-7006) says which targets and channels the ceiling and the bar count, and makes missing security results a failure.
 - **Perf** stays report-only until BT-5407 calibrates the thresholds. (Replaced by the amendment of 2026-12-26.)
 - **Visibility.** Each gate run's step summary ends with a tally of (test, target) observations: blocking and incubating, green and red, with the incubating reds listed, so a red that cannot fail the gate is still visible at promotion time.
 
@@ -1255,3 +1258,17 @@ median(candidate[i] / previous[i]) ≤ ratio_limit
 **Why.** The original method gated p75 against a fixed limit per benchmark and target, and only reported the ratio. Replayed over 22 nightlies, limits set at the observed p75 × 1.25 gave 20 breaches on `macos-arm64` and 1 on `linux-x86_64`. The 1.5x ratio gave 2 and 0 on the newest 19 nights. On the 3 oldest it gave 10 and 9, in `release.start`, `registry.resolve.*` and (macOS only) `lifecycle.new_build_test`; beamtalk-uat #227 puts most of these down to behaviour changes in 0.7.0.
 
 Every perf test is still `incubating`, so a breach files a Bug and does not yet block a release.
+
+## Amendment (2026-12-26, BT-7006): missing security results fail a candidate, and what counts where
+
+Owner decisions of 2026-12-26, merged in beamtalk-uat #233, #234 and #235, and a fix to the ceiling check in #237. They add to § 10 and to the amendment of 2026-12-08.
+
+- **Missing security results fail a release candidate.** If the private security tests (§ 7) did not run for a candidate, its result is `failure`, whatever the tests' status and whatever the reason.
+  - *The private run was not started* (the dispatch secret is missing, the dispatch was refused, or its job died): the Gate run itself fails and names the reason.
+  - *It was started but recorded no results:* `uat-gate` is sent as `failure`. When the results arrive, a fresh `uat-gate` is sent.
+  - *It ran and a test was red:* that is a different case. An `incubating` security red still holds nothing back, and a `blocking` one fails the candidate (BT-5433).
+  - A nightly never fails on missing results. Its report says plainly that there are none.
+- **J7 and the `.vsix` test do not count on edge runs.** Edge publishes neither the IDE nor the extension, so an edge run does not count these tests, for its result or for graduation. The nightly now publishes both (§ 13).
+- **J1 unflagged is `advisory`.** It runs after the promotion and blocks nothing, so it never graduates. Its red still files a priority-2 Bug.
+- **J3 runs on release candidates too**, as "all four layers" in § 10 already said. The gate had left it out.
+- **The 14-day ceiling counts only targets where a test can graduate.** It skips a perf test on a target where perf is report-only by design (`macos-x86_64` and `windows-x86_64`), and any test on a target it is excluded on. Its other targets still count. A test excluded on every target still counts, so it is flagged. The limit and its start date are unchanged.

@@ -2481,7 +2481,9 @@ red is triaged by uat's `triage.yml`, which files a Linear `BT` Bug by failure c
 (`toolchain`, `performance`, `security`, `docs`), or files in the package's own repo
 for a J9 `downstream` red with a `BT` Bug linking it. `harness` reds are uat issues.
 Only `blocking` tests count toward a result; `incubating` and `advisory` reds are
-filed but never block.
+filed but never block. One exception: a release candidate whose private security
+tests did not run is a `failure`, whatever their status (ADR 0154, amendment of
+2026-12-26, BT-7006).
 
 **How it relates to the in-repo suites.** The in-repo suites stay the place to pin a
 behaviour precisely and fast, before merge. uat does not re-assert at finer grain what
