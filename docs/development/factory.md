@@ -67,7 +67,8 @@ A foreman decides after each stage how it goes on. Your answers go to the agents
      soon, and add two rulesets in the repository's settings that nobody can bypass: one that requires
      checks for `main`, and one for the tags `v*` that restricts creations, updates and deletions. That one
      also refuses your own release tag ([releasing](releasing.md)): turn it off for that push. Neither
-     keeps the token from replacing the files of a release.
+     keeps the token from replacing the files of a release, or from merging a pull request whose checks
+     pass.
 
    Run each line alone, paste the key and press Enter. Nothing shows:
 
