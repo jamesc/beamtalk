@@ -15,6 +15,9 @@ notes its progress in the actor's process dictionary (`track/2`), where it dies
 with the actor. A send that timed out reads it (`timeout_error/2`). Nothing here
 runs on a send that is answered.
 
+An actor whose class is no actor any more is suspended too, and nothing of the reload ran in
+it that could leave a note. Its module says so (BT-7179).
+
 The note holds texts only, never the actor's state. An error a migration method
 raises can quote field values, so its text is left out for a class with
 `secretState`.
@@ -31,6 +34,7 @@ old failure.
     track/2,
     timeout_error/2,
     failure_text/1,
+    is_not_an_actor/1,
     log_reason/2
 ]).
 
@@ -46,7 +50,8 @@ old failure.
 %% A reason can quote the failure of another actor's migration, and so on.
 -define(MAX_REASON_CHARS, 600).
 
--type status() :: none | {upgrading | {failed, binary()}, Class :: atom(), Name :: atom()}.
+-type status() ::
+    none | {upgrading | not_an_actor | {failed, binary()}, Class :: atom(), Name :: atom()}.
 
 -doc "Run the migration `Migrate` of an instance of `Class` in the actor, noting how it goes.".
 -spec track(atom(), fun(() -> {ok, State} | {error, term()})) -> {ok, State} | {error, term()}.
@@ -68,8 +73,8 @@ track(Class, Migrate) ->
 -doc """
 The error for a send of `Selector` that `Dest` did not answer in time. Its kind is
 `timeout` in every case. It names the cause when that is a reload: the actor is
-suspended by a failed migration or still being migrated, or the send came from a
-migration method.
+suspended by a failed migration or because its class is no actor any more, it is still being
+migrated, or the send came from a migration method.
 
 Asking takes ?LOOK_MS at most and never fails: a dead actor, an unreachable node,
 or one whose runtime does not know the question all give the plain error.
@@ -95,6 +100,18 @@ timeout_error(Dest, Selector) ->
                     <<", or end the actor with 'kill'">>
                 ],
                 #{cause => migration_failed, reason => Reason, actor => Dest}
+            );
+        {not_an_actor, Class, Name} ->
+            ClassText = atom_to_binary(Class),
+            explained(
+                Selector,
+                Class,
+                [
+                    [actor_text(Class, Name, Dest), <<" is suspended because ">>, ClassText],
+                    [<<" is no longer an actor class. It resumes once ">>, ClassText],
+                    <<" is one again. To end it, use 'kill'">>
+                ],
+                #{cause => not_an_actor, actor => Dest}
             );
         {upgrading, Class, Name} ->
             explained(
@@ -158,6 +175,23 @@ failure_text(_Reason) ->
     <<"migration failed (the reason is in the log)">>.
 
 -doc """
+Whether a state change failed with `Reason` (in any wrapper, as for `failure_text/1`) because
+the actor's class is no actor any more, and so has no code for it.
+""".
+-spec is_not_an_actor(term()) -> boolean().
+is_not_an_actor({error, Reason}) -> is_not_an_actor(Reason);
+is_not_an_actor({left_suspended, Reason}) -> is_not_an_actor(Reason);
+is_not_an_actor({'EXIT', {undef, [{Module, code_change, _, _} | _]}}) -> has_no_actor_code(Module);
+is_not_an_actor(_) -> false.
+
+%% The compiler gives each actor class a `code_change/3`. A `native:` module may leave it out.
+-spec has_no_actor_code(module()) -> boolean().
+has_no_actor_code(Module) ->
+    beamtalk_module_name:is_class_module(Module) andalso
+        erlang:module_loaded(Module) andalso
+        not erlang:function_exported(Module, code_change, 3).
+
+-doc """
 `Reason`, why the state change of an actor of `Module` failed, for a log. It can
 quote field values, so for a class with secret slots only the class, the migration
 method and the kind of error are kept (BT-6798). Never raises.
@@ -200,26 +234,46 @@ read(Name) when is_atom(Name) ->
         _ -> none
     end;
 read(Pid) when is_pid(Pid) ->
-    case process_info(Pid, [{dictionary, ?STATUS_KEY}, registered_name]) of
-        [{_, {Status, Class}}, {registered_name, Registered}] ->
+    Items = [{dictionary, ?STATUS_KEY}, {dictionary, '$initial_call'}, registered_name],
+    case process_info(Pid, Items) of
+        [{_, Note}, {_, InitialCall}, {registered_name, Registered}] ->
             Name =
                 case Registered of
                     [] -> nil;
                     _ -> Registered
                 end,
-            case Status of
-                upgrading ->
-                    {upgrading, Class, Name};
-                {failed, _} ->
-                    %% Someone may have resumed it by hand.
-                    case is_suspended(Pid) of
-                        true -> {Status, Class, Name};
-                        false -> none
-                    end
+            case left_without_code(Pid, InitialCall) of
+                {true, Class} -> {not_an_actor, Class, Name};
+                false -> read_note(Pid, Note, Name)
             end;
         _ ->
             none
     end.
+
+-spec left_without_code(pid(), term()) -> {true, Class :: atom()} | false.
+left_without_code(Pid, {Module, init, 1}) ->
+    maybe
+        true ?= has_no_actor_code(Module),
+        [{_, Class, _}] ?= beamtalk_actor_scan:info(Pid),
+        true ?= is_suspended(Pid),
+        {true, Class}
+    else
+        _ -> false
+    end;
+left_without_code(_Pid, _InitialCall) ->
+    false.
+
+-spec read_note(pid(), term(), atom()) -> status().
+read_note(_Pid, {upgrading, Class}, Name) ->
+    {upgrading, Class, Name};
+read_note(Pid, {{failed, _} = Failed, Class}, Name) ->
+    %% Someone may have resumed it by hand.
+    case is_suspended(Pid) of
+        true -> {Failed, Class, Name};
+        false -> none
+    end;
+read_note(_Pid, _Note, _Name) ->
+    none.
 
 %%====================================================================
 %% Internal functions
@@ -233,7 +287,9 @@ look(Dest) ->
             Pid -> {node(Pid), Pid}
         end,
     try beamtalk_call_failure:erpc(Node, ?MODULE, read, [Target], ?LOOK_MS) of
-        {ok, {upgrading, Class, Name} = Status} when is_atom(Class), is_atom(Name) ->
+        {ok, {Kind, Class, Name} = Status} when
+            Kind =:= upgrading orelse Kind =:= not_an_actor, is_atom(Class), is_atom(Name)
+        ->
             Status;
         {ok, {{failed, Text}, Class, Name} = Status} when
             is_binary(Text), is_atom(Class), is_atom(Name)
