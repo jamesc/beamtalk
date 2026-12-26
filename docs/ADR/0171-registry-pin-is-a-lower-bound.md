@@ -19,7 +19,7 @@ Our packages are stacked: `catalina` and `hpack` are used by `buccaneer`, `bucca
 
 How often that matters, from the manifests of all 97 releases in the registry on 2026-12-26, 19:44 UTC:
 
-| | Exact pins (today) | This proposal |
+| | Exact pins (today) | The new rule |
 |---|---|---|
 | Days from 9 November to 26 December on which the newest releases of all packages did **not** fit together | 34.8 of 47.8 | 2.9 of 47.8 |
 | Projects with two of `linear`, `oauth`, `exdura`, `http`, `buccaneer`, `mint`, `catalina`, `hpack`, in any two published versions, that resolve | 782 of 2295 | 1985 of 2295 |
@@ -56,7 +56,7 @@ With `linear = "0.1.5"`, which names `http` 0.4.0, it is still an error, because
 
 So a fix in `catalina` reaches a user of `linear` once *somebody* in the graph names it. That can be the user, with one line for a package they do not use themselves (`catalina = "0.2.12"`), on the day of the release. Without that line they wait for the packages in between, as today. The line gets old: when `buccaneer` later moves to `catalina` 0.3, it causes a conflict. `deps list` therefore says when another package in the graph names the same or a higher version, so that the line no longer changes anything: `catalina  0.2.12  (also needed by buccaneer 0.1.15)`. Whether to remove it is up to the user, who may use the package directly.
 
-**With a lockfile**, only the locked versions are read. If the highest version named for every package is the locked one, that is the answer. This keeps today's promise that a project with a complete lockfile builds without the index and, once the locked commits are there, without a network. A version that lost is not in the lockfile and is not needed: deleting its tag breaks no locked build. The price is that a circle (see below) through a version that is not locked goes unnoticed until the project is resolved anew, for example by `deps update`, and is an error only then. That is accepted: the locked versions do meet every requirement.
+**With a lockfile**, only the locked versions are read. If, for every package, the highest version named is the locked one and all versions named are in the same series, that is the answer. This keeps today's promise that a project with a complete lockfile builds without the index and, once the locked commits are there, without a network. A version that lost is not in the lockfile and is not needed: deleting its tag breaks no locked build. The price is that a circle (see below) through a version that is not locked goes unnoticed until the project is resolved anew, for example by `deps update`, and is an error only then. That is accepted: the locked versions do meet every requirement.
 
 **Without one, or when it does not match**, start with the project's own versions. Walk the graph with the versions chosen so far, and for each package take the highest version named on that walk. Repeat, each time from scratch, until a walk gives the versions it started with, then check the series.
 
@@ -121,7 +121,7 @@ It may be lower than what a dependency asks for, and is then raised like any oth
 
 The normal way is forward: the author publishes a fix, and the project names it, without waiting for the packages in between.
 
-Until then the project needs a way to say "exactly this one". The proposal is a table that only counts in the project being built, not in its dependencies:
+Until then the project needs a way to say "exactly this one". That is a table that only counts in the project being built, not in its dependencies:
 
 ```toml
 [overrides]
@@ -204,7 +204,7 @@ We take Go's choice of version and Cargo's idea of a series. Building two versio
 |---|---|
 | Exact pins (today) | 782 |
 | Your own pin decides | 1208 |
-| This proposal | 1985 |
+| The new rule | 1985 |
 
 Where both resolve, the versions are the same. The other 777 pairs all resolve too after one line in the project is added or changed: in 610 the project's own pin is too low, in 167 two libraries disagree about a package that the project does not name. `deps upgrade` could write that line. Its weakness is those 167: a library cannot settle the disagreement for its users, so each application above it carries a line for a package it does not use, and has to keep it up to date.
 
@@ -229,7 +229,7 @@ Where both resolve, the versions are the same. The other 777 pairs all resolve t
 In this order (BT-7221). Each step can be merged on its own; steps 3 and 4 have to be in the same release.
 
 1. **Read a release's manifest without checking it out.** The resolver fetches a package into `_build/deps/<name>` and reads it there, so it cannot look at two versions of one package. `deps upgrade` (BT-7220) needs the same and is built first, under today's rule. Its check of whether versions fit together sits in one function that the resolver also uses. *Tests: with BT-7220.*
-2. **Choose versions before fetching.** The resolver computes all versions first, the lockfile first as described, then fetches each package once. The check for circles moves here. No visible change yet. *Tests: the existing resolver tests; a locked project builds without index and network, also when the tag of an unused version is gone, or when a fresh resolve would find a circle.*
+2. **Choose versions before fetching.** The resolver computes all versions first, the lockfile first as described, then fetches each package once. The check for circles moves here. No visible change yet. *Tests: the existing resolver tests; a locked project builds without index and network, also when the tag of an unused version is gone, or when a fresh resolve would find a circle; a pin changed to an older series is an error although the lockfile has the highest version.*
 3. **Change the rule** in that one function, with the new error text and the line about a raised version. *Tests: own pin too low and too high; two libraries that disagree; another series; a version that lost and named something higher, lower, in another series, or for a newer Beamtalk; the circle above; the same result for every order of the walk, over generated graphs; the pairs of this ADR as a fixture.* What has to change with it:
    - The offline walk (`walk_dependencies` in `beamtalk-project`), which the CLI, the language server and the MCP server share, visits each name once, through the first manifest that names it. It has to collect every requirement.
    - Two places compare the lockfile with the version that a manifest names, and have to compare it with the chosen one: `locked_deps_match`, which would otherwise find every build with a raised version out of date, and the shortcut in `resolve_registry_dep`, which would otherwise drop the locked commit.
