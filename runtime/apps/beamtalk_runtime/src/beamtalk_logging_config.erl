@@ -139,15 +139,21 @@ subsystem_modules(_) ->
     unknown.
 
 %% The modules that must make their debug events for a target. User code needs
-%% none: `log/3` asks for each send.
+%% none: `log/3` asks for each send. Never the `Transcript` facade: its module
+%% level is `install_transcript_handler/0`'s (BT-7186), and turning a target off
+%% would take it away.
 -spec traced_modules(atom()) -> [module()].
-traced_modules(runtime) ->
+traced_modules(Target) ->
+    lists:delete(beamtalk_transcript_facade, target_modules(Target)).
+
+-spec target_modules(atom()) -> [module()].
+target_modules(runtime) ->
     lists:append([
         Modules
      || App <- [beamtalk_runtime, beamtalk_compiler, beamtalk_stdlib, beamtalk_workspace],
         {ok, Modules} <- [application:get_key(App, modules)]
     ]);
-traced_modules(Target) ->
+target_modules(Target) ->
     case subsystem_modules(Target) of
         {module_level, Modules} -> Modules;
         _ -> []
@@ -300,8 +306,8 @@ log_to_stderr() ->
     end.
 
 %% The level of a program's log: `warning`, unless `ERL_FLAGS` chose one, for the
-%% handler or for the node. The primary level stays, because `Transcript` output
-%% is a `notice` event on its way to stdout.
+%% handler or for the node. Only the handler's: the primary level is the node's
+%% own, and what other handlers get follows it.
 -spec program_log_level(logger:handler_config()) -> logger:handler_config().
 program_log_level(#{level := all} = Config) ->
     case logger:get_primary_config() of

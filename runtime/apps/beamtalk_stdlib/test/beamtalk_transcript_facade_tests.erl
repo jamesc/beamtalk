@@ -47,6 +47,7 @@ facade_test_() ->
             t("show: renders non-strings", fun show_renders_printstring/0),
             t("showCr: logs one event", fun show_cr_logs_one_event/0),
             t("the node's log level does not drop it", fun show_ignores_log_level/0),
+            t("turning a debug target off does not drop it", fun show_survives_debug_off/0),
             t("cr is a no-op on the Logger route", fun cr_is_noop_without_stream/0),
             t("recent raises no_workspace", fun recent_raises_no_workspace/0),
             t("clear raises no_workspace", fun clear_raises_no_workspace/0),
@@ -173,6 +174,18 @@ show_ignores_log_level() ->
         end,
         [warning, none]
     ).
+
+%% `#runtime` traces every module of the stdlib application, and turning it off
+%% takes their module levels away.
+show_survives_debug_off() ->
+    _ = application:load(beamtalk_stdlib),
+    {ok, Modules} = application:get_key(beamtalk_stdlib, modules),
+    ?assert(lists:member(beamtalk_transcript_facade, Modules)),
+    ok = logger:set_primary_config(level, warning),
+    nil = beamtalk_logging_config:'enableDebug'(runtime),
+    nil = beamtalk_logging_config:'disableDebug'(runtime),
+    beamtalk_transcript_facade:show(<<"still printed">>),
+    ?assertMatch({notice, _, <<"still printed">>}, next_event()).
 
 show_renders_printstring() ->
     beamtalk_transcript_facade:show(42),
