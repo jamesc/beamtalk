@@ -572,6 +572,13 @@ impl ProjectIndex {
             self.remerge_classes(&old_names);
         }
 
+        // Stamp the file's package on its classes, as the build does, so a
+        // `pkg@Class` of another package is told apart (BT-7144).
+        let mut hierarchy = hierarchy.clone();
+        if let Some(package) = self.known_package_for_file(&file) {
+            hierarchy.stamp_package(&package);
+        }
+
         // Track new class names from this file
         let new_names: Vec<EcoString> = hierarchy
             .class_names()
@@ -580,8 +587,8 @@ impl ProjectIndex {
             .collect();
 
         self.file_classes.insert(file.clone(), new_names.clone());
-        self.file_hierarchies.insert(file, hierarchy.clone());
-        self.merged_hierarchy.merge(hierarchy);
+        self.merged_hierarchy.merge(&hierarchy);
+        self.file_hierarchies.insert(file, hierarchy);
 
         // BT-5080: `merge` is last-writer-wins, but `remerge_classes` (run when
         // a file is removed or edited) picks the sorted-first path, so the
@@ -1225,7 +1232,44 @@ impl ProjectIndex {
     pub fn set_root_packages(&mut self, root_packages: Vec<(Utf8PathBuf, EcoString)>) {
         self.invalidate_derived();
         self.root_packages = root_packages;
+        let files = self.file_hierarchies.keys().cloned().collect();
+        self.restamp_file_classes(files);
         self.restamp_file_aliases();
+    }
+
+    /// The package `file`'s classes belong to, if it is known: the
+    /// dependency's, the stdlib's or the workspace root's.
+    fn known_package_for_file(&self, file: &Utf8PathBuf) -> Option<EcoString> {
+        let package = self.alias_package_for_file(file);
+        (package != CURRENT_PROJECT_PACKAGE_MARKER).then_some(package)
+    }
+
+    /// The class counterpart of [`Self::restamp_file_aliases`]. It overwrites:
+    /// a more specific root may have been registered since a file was first
+    /// stamped.
+    fn restamp_file_classes(&mut self, files: Vec<Utf8PathBuf>) {
+        let mut restamped: Vec<EcoString> = Vec::new();
+        for file in files {
+            let package = self.known_package_for_file(&file);
+            let Some(names) = self.file_classes.get(&file) else {
+                continue;
+            };
+            let Some(hierarchy) = self.file_hierarchies.get_mut(&file) else {
+                continue;
+            };
+            let stale = names.iter().any(|name| {
+                hierarchy
+                    .get_class(name)
+                    .is_some_and(|info| info.package != package)
+            });
+            if stale {
+                hierarchy.map_class_infos(|info| info.package.clone_from(&package));
+                restamped.extend(names.iter().cloned());
+            }
+        }
+        if !restamped.is_empty() {
+            self.remerge_classes(&restamped);
+        }
     }
 
     /// Re-derives the package stamp for every tracked alias entry and
@@ -1299,9 +1343,13 @@ impl ProjectIndex {
     pub fn mark_stdlib_file(&mut self, file: Utf8PathBuf) {
         self.invalidate_derived();
         let had_aliases = self.file_aliases.contains_key(&file);
-        let newly_marked = self.stdlib_files.insert(file);
-        if newly_marked && had_aliases {
-            self.restamp_file_aliases();
+        let newly_marked = self.stdlib_files.insert(file.clone());
+        if newly_marked {
+            // Only this file's package can have changed.
+            self.restamp_file_classes(vec![file]);
+            if had_aliases {
+                self.restamp_file_aliases();
+            }
         }
     }
 

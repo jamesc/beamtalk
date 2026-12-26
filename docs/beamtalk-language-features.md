@@ -3649,7 +3649,7 @@ The related display methods on `Object` are:
 | `show: value` | Write `value` to `Transcript` (returns `self`) |
 | `showCr: value` | Write `value` to `Transcript` followed by newline (returns `self`) |
 
-`show:` and `showCr:` are convenience methods on `Object` that delegate to the `Transcript` class-side facade (ADR 0129). Inside an interactive workspace the output goes to the REPL's transcript; everywhere else (`beamtalk run`, `beamtalk test`, releases) it is one plain `Logger` notice per call in the `[beamtalk, user, transcript]` domain, so they are always safe to call and return `self`. Programs should prefer `Logger` or `Console`; `Transcript recent` and `Transcript clear` are workspace-only and raise `no_workspace` elsewhere:
+`show:` and `showCr:` are convenience methods on `Object` that delegate to the `Transcript` class-side facade (ADR 0129). Inside an interactive workspace the output goes to the REPL's transcript; everywhere else (`beamtalk run`, `beamtalk test`, releases) it is one plain `Logger` notice per call in the `[beamtalk, user, transcript]` domain, so they are always safe to call and return `self`. It is the program's output, not a log message: the node's log level (`Logger logLevel:`, `logger_level` in `sys.config`) does not drop it. Programs should prefer `Logger` or `Console`; `Transcript recent` and `Transcript clear` are workspace-only and raise `no_workspace` elsewhere:
 
 ```beamtalk
 // Cascaded output
@@ -7512,6 +7512,11 @@ error is a `#timeout` like any other, and its hint says why there is no answer:
 Cart <0.412.0> is suspended because its migration failed during a reload: Cart class >> migrateFromV1: raised Dictionary does not understand 'item'. Fix it and reload Cart, or end the actor with 'kill'
 ```
 
+Instances also stay suspended when their class is redefined as one that is no
+actor, such as a `Value`, or when a superclass is: there is no code that could run
+them. They go on when the class is an actor again. The reply to the redefinition
+says how many there are, and the hint of the `#timeout` gives this reason.
+
 A registered actor is shown by its name. What the hook raised can quote field
 values, so for a class with `secretState` the hint and the finding name the hook
 only, and the error log names the class, the hook and the kind of error. Finding the reason adds at most 0.2 seconds to a call that has already timed
@@ -9606,9 +9611,11 @@ the subclass inherits exactly as it would from the short name. In a package
 (a directory with a `beamtalk.toml`), a qualifier that is neither the current package,
 `stdlib` nor a declared dependency is a compile error (`Unknown package 'json' in
 superclass reference 'json@Parser'`), and so is a class of another package (`Class
-'json@Parser' not found`). When the compiler doesn't know which package the class is from,
-as for one defined at the prompt, it is checked when the subclass is loaded. A single file compiled with no manifest has no package set, so an
-undeclared qualifier is not reported there.
+'json@Parser' not found`). When the compiler doesn't know which package the superclass is
+from, as for one defined at the prompt, its package is checked when the subclass is loaded. A
+superclass that isn't loaded yet is accepted, and its package is checked when it arrives. A
+single file compiled with no manifest has no package set, so an undeclared qualifier is not
+reported there.
 
 ### Visibility and Access Control (ADR 0071)
 
@@ -10706,7 +10713,7 @@ self assert: someResult unwrap size equals: 10
 
 This is preferred over `@expect dnu` at type-erasure boundaries because it communicates *why* the diagnostic appears: a type-system limitation, not intentional dynamic dispatch.
 
-**Declaration-level `@expect`:** In addition to suppressing diagnostics on expressions, `@expect` can be placed before `uses:` lines, `state:`/`field:` declarations and method definitions inside a class body, and above a method written outside it (`Counter >> make => ...`). There it must be alone on its line and indented no deeper than the method; otherwise it belongs to the body above. An `@expect` at column 0 ends the class or protocol body above it when a definition follows: above a `Foo >> m` it is that method's, and above a class, protocol or `type` definition it is read as at the top of a file (it covers the next top-level statement, not the definition). Below a class, but not a protocol, it can also cover a statement at column 0. On a method's header line, `a => @expect type. n foo` covers the statement that follows it. A `(` at column 0 below a class or protocol header, a `uses:` line, a `type` alias, a `state:` field or a protocol signature starts a statement; type parameters are written on the line of the name. This suppresses diagnostics that fire on the declaration itself:
+**Declaration-level `@expect`:** In addition to suppressing diagnostics on expressions, `@expect` can be placed before `uses:` lines, `state:`/`field:` declarations and method definitions inside a class body, and above a method written outside it (`Counter >> make => ...`). There it must be alone on its line and indented no deeper than the method; otherwise it belongs to the body above. An `@expect` at column 0 ends the class or protocol body above it when a definition follows: above a `Foo >> m` it is that method's, and above a class, protocol or `type` definition it covers that definition. A directive at the top of a file always covers whatever comes next, never something further down. For a class or protocol that is the header line and what is reported about the definition as a whole, not its members (put an `@expect` on each member that needs one); for a `type` alias it is the whole declaration. Below a class, but not a protocol, it can also cover a statement at column 0. On a method's header line, `a => @expect type. n foo` covers the statement that follows it. A `(` at column 0 below a class or protocol header, a `uses:` line, a `type` alias, a `state:` field or a protocol signature starts a statement; type parameters are written on the line of the name. This suppresses diagnostics that fire on the declaration itself:
 
 <!-- btskip: re-declares a stdlib class for illustration -->
 ```beamtalk

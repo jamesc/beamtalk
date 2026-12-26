@@ -420,7 +420,7 @@ retire_replaced_edits(Names, Path) ->
     Replaced = [
         E
      || E <- beamtalk_workspace_changelog:active_entries(),
-        lists:member(beamtalk_workspace_changelog:entry_class(E), Names),
+        lists:any(fun(Name) -> beamtalk_workspace_changelog:is_of_class(E, Name) end, Names),
         not beamtalk_workspace_changelog:entry_flushable(E),
         not lists:member(
             beamtalk_workspace_changelog:entry_kind(E), ['rename-class', 'rename-method']
@@ -450,7 +450,7 @@ retire_replaced_edits(Names, Path) ->
 -spec note_replaced([beamtalk_workspace_changelog:entry()], string(), binary()) -> ok.
 note_replaced(Replaced, Path, Outcome) ->
     %% The newest edit of each method or class says what there was.
-    Newest = maps:from_list([{beamtalk_workspace_changelog:shadow_key(E), E} || E <- Replaced]),
+    Newest = maps:from_list(beamtalk_workspace_changelog:with_shadow_keys(Replaced)),
     Names = lists:usort([
         beamtalk_workspace_changelog:entry_name(E)
      || E <- maps:values(Newest), not is_undone(E)
@@ -653,7 +653,7 @@ is_known_definition(DiskDefinition, ClassNameBin, LiveSource, Current) ->
     Pending = [
         Definition
      || E <- beamtalk_workspace_changelog:active_entries(),
-        beamtalk_workspace_changelog:entry_class(E) =:= ClassNameBin,
+        beamtalk_workspace_changelog:is_of_class(E, ClassNameBin),
         beamtalk_workspace_changelog:entry_kind(E) =:= 'class-def',
         beamtalk_workspace_changelog:entry_flushable(E),
         {ok, Definition} <- [beamtalk_workspace_changelog:read_prev_source_body(E)]
@@ -1429,7 +1429,7 @@ protocol_removed(NameBin, Snapshot) ->
     Unsaved = [
         beamtalk_workspace_changelog:entry_seq(E)
      || E <- beamtalk_workspace_changelog:active_entries(),
-        beamtalk_workspace_changelog:entry_class(E) =:= NameBin,
+        beamtalk_workspace_changelog:is_of_class(E, NameBin),
         beamtalk_workspace_kinds:rename(beamtalk_workspace_changelog:entry_kind(E)) =:= none
     ],
     case {Snapshot, beamtalk_workspace_changelog:retire_entries(Unsaved)} of

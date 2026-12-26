@@ -35,7 +35,7 @@ class Cls:
 
 
 # ---------------------------------------------------------------- texts
-def slot(name): return "f" + name[-1].lower()  # keeps its name when the class is renamed
+def slot(name): return "f" + name[-1].lower()  # the field a definition gives a class; it keeps its name when the class is renamed
 def snake(name): return re.sub(r"(?<=[a-z])([A-Z])", r"_\1", name).lower()
 
 
@@ -104,7 +104,9 @@ class Model:
         return "!#does_not_understand"
 
     def answers(s, name):
-        return [s.classes[name].sup] + [s.answer(name, "class ", q) for q in SELECTORS] + [s.answer(name, "", q) for q in [slot(name)] + SELECTORS]
+        return [s.classes[name].sup] + [s.answer(name, "class ", q) for q in SELECTORS] + [s.answer(name, "", q) for q in [s.slot(name)] + SELECTORS]
+
+    def slot(s, name): return next(iter(s.classes[name].field))
 
     def rename_class(s, a, b):
         s.classes = {b if n == a else n: c for n, c in s.classes.items()}
@@ -235,7 +237,7 @@ class Session:
     def pick(s, outside=.15):
         """A class, or None if there is none (without `outside`: none of the project)."""
         ns = [n for n in s.model.classes if n != OUTSIDE]
-        return OUTSIDE if OUTSIDE in s.model.classes and (not ns or s.R.random() < outside) else s.R.choice(ns) if ns else None
+        return OUTSIDE if OUTSIDE in s.model.classes and (s.R.random() < outside if ns else outside) else s.R.choice(ns) if ns else None
 
     def steps(s):
         """(weight, step). A step answers (prompt line, model after it), or None when it does not apply."""
@@ -319,11 +321,11 @@ class Session:
 
     def check(s, after):
         for n in s.model.classes:
-            a = s.repl.ask(f"FzS of: (Beamtalk classNamed: #{n}) new: #{slot(n)}")
+            a = s.repl.ask(f"FzS of: (Beamtalk classNamed: #{n}) new: #{s.model.slot(n)}")
             a = next((l for l in reversed(a.split("\n")) if l[:1] == '"'), a).strip('"').split()  # warnings of an earlier step can come late
             w = s.model.answers(n); s.count["answers"] += len(w)
             if a != w:
-                names = ["superclass"] + ["class " + q for q in SELECTORS] + [slot(n)] + SELECTORS
+                names = ["superclass"] + ["class " + q for q in SELECTORS] + [s.model.slot(n)] + SELECTORS
                 raise Found(f"after {after!r}, {n}: " + ("; ".join(f"{q} is {x}, not {y}" for q, x, y in zip(names, a, w) if x != y) if len(a) == len(w) else f"answers {a}"))
         gone = [n for n in NAMES if n not in s.model.classes]
         a = s.repl.ask("#(" + ", ".join(f"(Beamtalk classNamed: #{n}) isNil" for n in gone) + ")").split("\n")[-1] if gone else "#()"

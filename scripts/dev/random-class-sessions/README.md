@@ -41,4 +41,4 @@ Against commit b41a34a7f, the last one without the fix, `run.py --kinds edits --
 
 More than one class in a file, protocols, extensions, `tryCompile:source:`, class variables, edits from two sessions at once, sends during a change, and more than one node.
 
-A class that `sends.py` loads while its superclass is missing is compiled as an actor until it is loaded again (BT-7127); what it answers until then is not compared.
+A class that `sends.py` loads while its superclass is missing is compiled as an actor. It is compiled again when a superclass with a source is loaded, not when `ClassBuilder` makes it or another class takes its name; what it answers until then is not compared.

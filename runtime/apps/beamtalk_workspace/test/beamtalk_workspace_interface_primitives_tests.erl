@@ -1248,7 +1248,7 @@ existing_selector_atom_true_branch_test() ->
 %%====================================================================
 %% check_no_external_drift/3 — file-read error arms
 %%
-%% This private function is reached via do_revert → reinstall_reverted_class/3
+%% This private function is reached via do_revert → reinstall_reverted_class/5
 %% when find_revert_target/3 returns {reinstall_class, PrevBody, Entry}.
 %% Triggering that path requires a live changelog with a pending remove-class
 %% entry, which is an integration-level concern exercised by the repl-protocol

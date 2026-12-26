@@ -822,10 +822,8 @@ impl TypeChecker {
             // be captured by a same-named class in the user's package) names a
             // class this hierarchy cannot describe — treat it as unknown.
             Expression::ClassReference { name, package, .. }
-                if hierarchy.qualified_ref_names_other_class(
-                    &name.name,
-                    package.as_ref().map(|p| p.name.as_str()),
-                ) =>
+                if !hierarchy
+                    .describes_reference(&name.name, package.as_ref().map(|p| p.name.as_str())) =>
             {
                 InferredType::Dynamic(DynamicReason::Unknown)
             }

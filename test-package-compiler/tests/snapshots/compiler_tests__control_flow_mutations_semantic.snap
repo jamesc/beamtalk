@@ -2,17 +2,21 @@
 source: test-package-compiler/tests/compiler_tests.rs
 expression: output
 ---
-Semantic errors (13):
+Semantic errors (17):
   - self can only be used inside a method body
   - self can only be used inside a method body
   - self can only be used inside a method body
   - self can only be used inside a method body
   - Undefined variable: multiplyFieldWithLoop
+  - Undefined variable: result
   - self can only be used inside a method body
   - Undefined variable: result
   - Undefined variable: result
   - Undefined variable: complexMutation
   - self can only be used inside a method body
   - self can only be used inside a method body
+  - Undefined variable: temp
   - self can only be used inside a method body
   - Undefined variable: temp
+  - Undefined variable: a
+  - Undefined variable: b

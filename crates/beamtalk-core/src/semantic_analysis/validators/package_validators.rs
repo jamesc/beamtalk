@@ -500,6 +500,81 @@ mod tests {
         }
     }
 
+    /// BT-7180: the checks of `new` are about `pkg@Name` only when the class
+    /// called `Name` is known to be `pkg`'s: not one of another package, or one
+    /// with no package, as at the prompt.
+    #[test]
+    fn new_is_judged_only_for_a_class_known_to_be_of_the_package() {
+        let classes = parse_bt(
+            "Object subclass: Obj\nActor subclass: Act\nValue subclass: Val\n\
+             abstract Value subclass: Abs\n",
+        );
+        let errors = |src: &str, package: Option<&str>| {
+            let mut infos = ClassHierarchy::extract_class_infos(&classes);
+            if let Some(package) = package {
+                ClassHierarchy::stamp_package_on_infos(&mut infos, package);
+            }
+            let context = crate::semantic_analysis::PackageContext::new().with_classes(infos);
+            crate::semantic_analysis::analyse_full(
+                &parse_bt(src),
+                crate::semantic_analysis::AnalysisContext::default().with_package(&context),
+            )
+            .diagnostics
+            .iter()
+            .filter(|d| d.severity == Severity::Error)
+            .map(|d| d.message.to_string())
+            .collect::<Vec<_>>()
+        };
+        for class in ["Obj", "Act", "Abs"] {
+            let send = format!("json@{class} new");
+            assert_eq!(errors(&send, None), [""; 0], "{send} at the prompt");
+            assert_eq!(
+                errors(&send, Some("dep")),
+                [""; 0],
+                "{send} of another package"
+            );
+            assert_eq!(errors(&send, Some("json")).len(), 1, "{send} of json");
+            assert_eq!(errors(&format!("{class} new"), None).len(), 1, "{class}");
+        }
+        for package in [None, Some("dep"), Some("json")] {
+            assert_eq!(errors("json@Val new", package), [""; 0]);
+        }
+    }
+
+    /// BT-7180: nor do the type checker and the other checks of a class name
+    /// say anything about `pkg@Name` from a class not known to be `pkg`'s.
+    #[test]
+    fn nothing_is_said_about_a_class_not_known_to_be_of_the_package() {
+        let classes = parse_bt(
+            "Actor subclass: Act\n  class ping: n :: Integer -> Nil => nil\n\
+             Object subclass: Obj\n  class ping: n :: Integer -> Nil => nil\n",
+        );
+        let findings = |src: &str| {
+            let infos = ClassHierarchy::extract_class_infos(&classes);
+            let context = crate::semantic_analysis::PackageContext::new().with_classes(infos);
+            crate::semantic_analysis::analyse_full(
+                &parse_bt(src),
+                crate::semantic_analysis::AnalysisContext::default().with_package(&context),
+            )
+            .diagnostics
+            .iter()
+            .map(|d| d.message.to_string())
+            .collect::<Vec<_>>()
+        };
+        for send in [
+            "Obj frobnicate",
+            "Obj ping: \"x\"",
+            "Object subclass: N\n  class f: x => (x asType: Obj) frobnicate",
+            "Object subclass: N\n  class f: x => (x isKindOf: Obj) ifTrue: [x frobnicate]",
+        ] {
+            assert_ne!(findings(send), [""; 0], "{send}");
+            let qualified = send
+                .replace("Obj ", "json@Obj ")
+                .replace("Obj)", "json@Obj)");
+            assert_eq!(findings(&qualified), [""; 0], "{qualified}");
+        }
+    }
+
     #[test]
     fn the_hint_names_the_package_the_class_is_from() {
         let mut diags = Vec::new();

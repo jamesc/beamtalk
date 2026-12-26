@@ -292,20 +292,6 @@ fn rejected_value_type_closure(cell: &Cell, why: &str) -> bool {
     cell.scope == Scope::ValueTypeMethod && why.contains("Cannot assign to field 'k'")
 }
 
-/// The REPL cells the typed statement walkers reject (BT-5974): a stored
-/// receiver (`r0 := [^1]. r0 ensure: [w := 9]`) at the end of a conditional arm,
-/// a loop body or a protected block. The analyzer rejects the same source for real input (`w` is
-/// assigned in a block of an `ensure:` whose blocks are not all written in
-/// place), so the cell is no program; before BT-5974 the arm walker unpacked
-/// the plain value it lowered to as a carrier.
-const REPL_STORED_RECEIVER_REJECTED: usize = 3;
-
-fn rejected_repl_stored_receiver(cell: &Cell, why: &str) -> bool {
-    cell.scope == Scope::Repl
-        && cell.stmt.contains("r0 ensure:")
-        && why.contains("expected a state-threading carrier, got a plain value")
-}
-
 struct Cell {
     scope: Scope,
     thrower: Thrower,
@@ -450,7 +436,6 @@ fn compiled_cells() -> (Vec<(Cell, String)>, Vec<String>) {
         match cell.compile() {
             Ok(code) => compiled.push((cell, code)),
             Err(why) if rejected_value_type_closure(&cell, &why) => {}
-            Err(why) if rejected_repl_stored_receiver(&cell, &why) => {}
             Err(why) => failures.push(format!("{}: {why}\n{}", cell.label, cell.source())),
         }
     }
@@ -550,7 +535,7 @@ fn ensure_relay_corpus_compiles_and_relays() {
         .collect::<Vec<_>>();
     assert_eq!(
         repl.len(),
-        POSITIONS.len() * SHAPES.len() - REPL_STORED_RECEIVER_REJECTED,
+        POSITIONS.len() * SHAPES.len(),
         "a REPL cell does not compile"
     );
     assert!(

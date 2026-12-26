@@ -17,7 +17,11 @@ def session(kind, seed, o):
                          stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, start_new_session=True)
     RUNNING[p.pid] = p
     try: text = p.communicate(timeout=1800)[0]
-    except subprocess.TimeoutExpired: os.killpg(p.pid, signal.SIGKILL); text = p.communicate()[0] + "\nFOUND the session hangs"
+    except subprocess.TimeoutExpired:
+        os.killpg(p.pid, signal.SIGINT)  # a session stops its workspace
+        try: text = p.communicate(timeout=120)[0]
+        except subprocess.TimeoutExpired: os.killpg(p.pid, signal.SIGKILL); text = p.communicate()[0]
+        text += "\nFOUND the session hangs"
     finally: RUNNING.pop(p.pid, None)
     return kind, seed, out, p.returncode, text
 
