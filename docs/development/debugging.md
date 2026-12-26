@@ -277,7 +277,7 @@ An actor that crashes (a failed `initialize`, or an error in a `!` cast,
 `gen_server` terminate report, a `proc_lib` crash report, and a supervisor
 `child_terminated` report. `beamtalk_crash_report_filter` (a logger primary
 filter installed when the runtime starts) shows Beamtalk names in their text:
-`Counter>>handleInfo:` instead of `bt@pkg@counter:'handleInfo:'/2`. It
+`Counter>>handleInfo:` instead of `bt@pkg@counter:'__method_handleInfo:'/3`. It
 translates stacktrace frames, `initial_call` and the supervisor offender's
 `mfargs`. State, last message, mailbox and dictionary are printed as terms,
 and a report it does not recognise is printed unchanged.

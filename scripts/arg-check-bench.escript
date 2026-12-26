@@ -12,7 +12,7 @@
 %%   just arg-check-bench --rows 'List `at:`,Set'  only rows whose name contains one of these
 %%
 %% Method. Each row calls the generated stdlib function directly (for example
-%% `bt@stdlib@list:'at:'/2`), the same code `dispatch/3` reaches, from an
+%% `bt@stdlib@list:'__method_at:'/2`), the same code `dispatch/3` reaches, from an
 %% exported loop. The receiver and every argument are read out of a tuple at
 %% a run-time index, so the BEAM type pass cannot prove an argument's type and
 %% delete the guard (ADR 0160, "Caveat found in review"). Blocks are variables,
