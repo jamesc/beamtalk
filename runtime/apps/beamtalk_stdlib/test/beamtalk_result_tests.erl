@@ -377,6 +377,24 @@ try_do_2_raise_discards_local_writes_and_answers_entry_state_test() ->
     ?assertMatch(#{'$beamtalk_class' := _}, ExObj),
     ?assertEqual(Entry, Acc1).
 
+%% BT-7175: both arities undo the writes to the actor-state cell on a raise.
+try_do_raise_restores_the_actor_state_cell_test() ->
+    Entry = #{x => 0},
+    Old = beamtalk_actor_state:install(Entry),
+    try
+        Write = fun() ->
+            _ = beamtalk_actor_state:install(#{x => 5}),
+            error(boom)
+        end,
+        #{'isOk' := false} = beamtalk_result:tryDo(Write),
+        ?assertEqual(Entry, beamtalk_actor_state:take()),
+        _ = beamtalk_actor_state:install(Entry),
+        {#{'isOk' := false}, #{}} = beamtalk_result:tryDo(fun(_Acc) -> Write() end, #{}),
+        ?assertEqual(Entry, beamtalk_actor_state:take())
+    after
+        beamtalk_actor_state:uninstall(Old)
+    end.
+
 try_do_2_nlr_passes_through_test() ->
     Nlr = {'$bt_nlr', make_ref(), done},
     ?assertThrow(

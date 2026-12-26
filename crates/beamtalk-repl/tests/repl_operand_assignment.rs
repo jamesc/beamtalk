@@ -66,6 +66,23 @@ const VALUE_POSITIONS: &[&str] = &[
     "(4 - 1) max: #",
 ];
 
+/// List operations core's producer table does not list, writing `x`: a producer
+/// as the value of an assignment like any other construct.
+const LIST_OPS: &[&str] = &[
+    "#(1, 2) dropWhile: [:e | x := e. false]",
+    "#(1, 2) takeWhile: [:e | x := e. true]",
+    "#(1, 2) partition: [:e | x := e. true]",
+    "#(1, 2) flatMap: [:e | x := e. #(e)]",
+];
+
+/// Where a list operation (`#`) is assigned within an expression.
+const LIST_OP_ASSIGNMENTS: &[&str] = &[
+    "a := b := #",
+    "a := (b := #)",
+    "a := b := (#)",
+    "{(a := #) size, x}",
+];
+
 /// Constructs that answer 3 and write a name of their own, `n`.
 const OWN_WRITES: &[&str] = &[
     "([n := 1. 3] value)",
@@ -258,6 +275,20 @@ fn kept_blocks_with_a_construct_in_them_compile() {
     check("kept", &inputs);
 }
 
+fn assigned_list_ops() -> impl Iterator<Item = String> {
+    LIST_OP_ASSIGNMENTS
+        .iter()
+        .flat_map(|shape| LIST_OPS.iter().map(move |op| shape.replacen('#', op, 1)))
+}
+
+#[test]
+fn assigned_list_operations_compile() {
+    let inputs: Vec<String> = assigned_list_ops()
+        .flat_map(|input| [format!("{input}\n"), format!("{input}. x\n")])
+        .collect();
+    check("list_op", &inputs);
+}
+
 /// The verifier, not only a wrong answer, catches the lowerings from before the
 /// fix.
 #[cfg(debug_assertions)]
@@ -267,7 +298,8 @@ fn the_verifier_reports_the_pre_fix_lowerings() {
     let assigned = CONSTRUCTS
         .iter()
         .filter(|c| c.contains("[:e | x := e") && !c.contains("il"))
-        .map(|c| format!("#[(y := {c}), x]"));
+        .map(|c| format!("#[(y := {c}), x]"))
+        .chain(assigned_list_ops());
     let rows = marked
         .map(|c| (Fault::ReplTupleMarkKept, (*c).to_string()))
         .chain(assigned.map(|c| (Fault::ReplAssignedConstructNotASite, c)))

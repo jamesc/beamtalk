@@ -132,6 +132,52 @@ Actor subclass: Bt5946Pin
     ]
     self.x
 
+  tryDoWithLocalWrite =>
+    t := 0
+    r := Result tryDo: [
+      t := 1
+      self.x := 5
+      1 / 0
+    ]
+    #[self.x, t, r isError]
+
+  // The first round fails, the second one's writes stay.
+  tryDoWithLocalWriteInLoop =>
+    t := 0
+    #(0, 1) do: [:e |
+      Result tryDo: [
+        t := t + 1
+        self.x := self.x + 1
+        1 / e
+      ]
+    ]
+    #[self.x, t]
+
+  tryDoWithLocalWriteInArm =>
+    t := 0
+    self.x =:= 0 ifTrue: [
+      Result tryDo: [
+        t := 1
+        self.x := 5
+        1 / 0
+      ]
+    ]
+    #[self.x, t]
+
+  // Only the inner block's writes are undone.
+  tryDoWithLocalWriteNested =>
+    t := 0
+    Result tryDo: [
+      t := 1
+      self.x := 1
+      Result tryDo: [
+        t := 2
+        self.x := 2
+        1 / 0
+      ]
+    ]
+    #[self.x, t]
+
   tryDoPassesCallerReturnThrough =>
     Result tryDo: [^7]
     self.x := 99
