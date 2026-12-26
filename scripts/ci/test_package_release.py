@@ -343,6 +343,40 @@ class CheckCommand(Scratch):
         )
 
 
+class WarningsCommand(Scratch):
+    def publish(self, script):
+        """Run `warnings` with a `beamtalk` that is the shell script `script`."""
+        program = self.tmp / "beamtalk"
+        program.write_text(f"#!/bin/sh\n{script}\n")
+        program.chmod(0o755)
+        code, out = run_cli("warnings", "--beamtalk", str(program))
+        self.assertEqual(code, 0)
+        return out
+
+    def test_each_warning_is_an_annotation(self):
+        out = self.publish(
+            '[ "$*" = "publish --dry-run" ] || exit 9\n'
+            "git config user.name >/dev/null && git config user.email >/dev/null || exit 8\n"
+            "echo 'warning: 100% sure' >&2; echo other >&2; echo 'warning: two' >&2\n"
+            "echo 'Would create tag: v0.1.1'"
+        )
+        self.assertEqual(
+            out,
+            "::warning title=beamtalk publish::100%25 sure\n"
+            "::warning title=beamtalk publish::two\n",
+        )
+
+    def test_no_warnings(self):
+        self.assertNotIn("::", self.publish("echo 'Would create tag: v0.1.1'"))
+
+    def test_a_failure_is_shown_and_does_not_stop_the_release(self):
+        out = self.publish("echo first >&2; echo second >&2; exit 1")
+        self.assertIn("did not run: first%0Asecond\n", out)
+        code, out = run_cli("warnings", "--beamtalk", str(self.tmp / "missing"))
+        self.assertEqual(code, 0)
+        self.assertIn("::warning title=beamtalk publish::The checks", out)
+
+
 class DetectCommand(Scratch):
     def git(self, *args):
         subprocess.run(
@@ -453,6 +487,21 @@ class WorkflowShape(unittest.TestCase):
             self.assertTrue(
                 "has_token" in cond or "steps.registry.outputs" in cond, step["name"]
             )
+
+    def test_the_warnings_come_first_and_never_hold_a_release_back(self):
+        warnings, release = (self.wf["jobs"][name] for name in ("warnings", "release"))
+        self.assertEqual(release["needs"], "warnings")
+        self.assertEqual(release["if"], "${{ !cancelled() }}")
+        self.assertTrue(warnings["continue-on-error"])
+        # The installed toolchain gets no token that can write.
+        self.assertEqual(warnings["permissions"], {"contents": "read"})
+        self.assertNotIn("secrets.", str(warnings))
+        self.assertNotIn("github.token", str(warnings))
+        self.assertNotIn("install.sh", str(release))
+        # Compared with the index that the release goes to.
+        show = warnings["steps"][-1]
+        self.assertEqual(show["env"]["REGISTRY"], "${{ inputs.registry-repository }}")
+        self.assertIn('BEAMTALK_REGISTRY="https://github.com/$REGISTRY.git"', show["run"])
 
     def test_token_is_not_written_into_git_config(self):
         self.assertNotRegex(self.text, r"x-access-token:\$\{\{")
