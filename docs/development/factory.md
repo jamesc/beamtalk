@@ -31,9 +31,11 @@ triage's output says what was not changed.
   network, answer the questions meant for you, and read the GitHub token in the service's environment.
   If that is too much, run the service as a user of its own or in a container, with only what it needs.
 - **Triager, planner and reviewer only read** (`level: read`): they have no tools that write files, and
-  a command that would write one is refused. That too prevents accidents and is no sandbox. The git
-  commands listed for them can write a file with `--output=`, and they can read whatever your user can.
-  Triager and planner read issues, so don't start a task on an issue with text you don't trust.
+  a command that would write one is refused. That too prevents accidents and is no sandbox. The listed
+  `git log`, `git diff` and `git show` can write any text to any file with `--output=`, also one that git
+  or the coder runs later. So an agent that is talked into it can run anything as your user, and it can
+  read whatever your user can. Triager and planner read issues: don't start a task on an issue with text
+  you don't trust.
 - **Only the clerk can write to Linear**, and it runs after your answers. It gets the task, what triage
   proposed and what you said, not the issue itself. But triage has read the issue, so text in there can
   still reach it. That it changes only the status, the labels and the duplicate, and only on the task's
@@ -47,7 +49,9 @@ triage's output says what was not changed.
 ## Start it
 
 1. **Set up the factory** as "Try it" and "The command `factory`" in
-   [its README](https://github.com/jamesc/beamtalk-factory#try-it) say, up to a finished task. The
+   [its README](https://github.com/jamesc/beamtalk-factory#try-it) say, up to a finished task. It
+   has to include [#83](https://github.com/jamesc/beamtalk-factory/pull/83): an older one refuses the
+   permissions below, or doesn't pass on your answers. The
    machine also needs what `just ci-changed` needs here, see
    [CONTRIBUTING.md](../../CONTRIBUTING.md#getting-started). With `mise`, trust the directory of the
    workspaces once, since each has a `mise.toml`:
@@ -150,5 +154,7 @@ beamtalk run OfsCheck main: /absolute/path/to/beamtalk/factory
 ```
 
 After the merge, `git pull` in `~/beamtalk-definition`. New tasks use the new definition, open ones keep
-their stages. A worker with another name, another command or another MCP server also needs a change in
-your permissions, and those are only read when the service starts.
+their stages. Your copy of the permissions doesn't change with it: if
+`factory-permissions.example.yaml` changed, copy it again or take the changes over, and restart the
+service, which only reads it when it starts. A worker with another name, another command or another MCP
+server also needs a change there.
