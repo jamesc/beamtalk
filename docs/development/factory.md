@@ -40,11 +40,9 @@ triage's output says what was not changed.
   write, which are in the service's environment. If that is too much, run the service as a user of its
   own or in a container, with only what it needs.
 - **Triager, planner and reviewer only read** (`level: read`): they have no tools that write files, and
-  a command that would write one is refused. That too prevents accidents and is no sandbox. The listed
-  `git log`, `git diff` and `git show` can write any text to any file with `--output=`, also one that git
-  or the coder runs later. So an agent that is talked into it can run anything as your user, and it can
-  read whatever your user can. Triager and planner read issues: don't start a task on an issue with text
-  you don't trust.
+  a command that would write one is refused, also a listed `git log`, `git diff` or `git show` with
+  `--output`. That too prevents accidents and is no sandbox, and such an agent can read whatever your
+  user can. Triager and planner read issues: don't start a task on an issue with text you don't trust.
 - **Only the clerk is given the key that can write to Linear**, and it runs after your answers. It gets
   the task, what triage proposed and what you said, not the issue itself. But triage has read the issue,
   so text in there can still reach it. That it changes only the status, the labels and the duplicate,
@@ -59,8 +57,9 @@ triage's output says what was not changed.
 
 1. **Set up the factory** as "Try it" and "The command `factory`" in
    [its README](https://github.com/jamesc/beamtalk-factory#try-it) say, up to a finished task. It
-   has to include [#83](https://github.com/jamesc/beamtalk-factory/pull/83): an older one refuses the
-   permissions below, or doesn't pass on your answers. The
+   has to include [#90](https://github.com/jamesc/beamtalk-factory/pull/90): an older one refuses the
+   permissions below, doesn't pass on your answers, or lets the agents that only read write any file with
+   `git log --output`. The
    machine also needs what `just ci-changed` needs here, see
    [CONTRIBUTING.md](../../CONTRIBUTING.md#getting-started). With `mise`, trust the directory of the
    workspaces once, since each has a `mise.toml`:
