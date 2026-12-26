@@ -102,7 +102,7 @@ def patch(mod,s):
     if 'binctx' in sw:
         s=sub('binctx',r"let (_BinMatch@\d+) = case (_Match@\d+) of <\{'beamtalk_string', (_BinInner@\d+)\}> when 'true' -> \3 <(_BinOther@\d+)> when 'true' -> \4 end in case \1 of","case \\2 of",s)
     if 'valinl' in sw:
-        s=sub('valinl',r"\( apply 'value:'/2\((_TTaggedRecv@\d+), (_TTaggedArg@\d+)\) -\| \[[^\]]*\] \)",r"\2",s)
+        s=sub('valinl',r"\( apply '__method_value:'/2\((_TTaggedRecv@\d+), (_TTaggedArg@\d+)\) -\| \[[^\]]*\] \)",r"\2",s)
     def disp(pred,k):
         def f(a,whole):
             m=re.match(r"call ('bt@[^']*'):",whole)
