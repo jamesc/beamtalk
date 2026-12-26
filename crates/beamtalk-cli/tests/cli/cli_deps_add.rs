@@ -402,6 +402,65 @@ fn a_refresh_that_times_out_uses_the_cached_copy_without_cloning_again() {
         ],
     );
     assert!(stderr.contains(STALE), "{stderr}");
+    assert!(stderr.contains("BEAMTALK_GIT_TIMEOUT_SECS"), "{stderr}");
     // A clone from the registry's real address would have found 0.2.0.
     assert!(!page.contains("0.2.0"), "{page}");
+}
+
+/// A commit in the cached clone that never reached the registry (a `publish`
+/// whose push was rejected) survives the clone being replaced (BT-7185).
+#[test]
+fn an_unpushed_commit_is_kept_when_the_clone_is_replaced() {
+    let mut registry = Registry::with_releases(&["0.1.0"]);
+    let cache = tempfile::tempdir().unwrap();
+    let envs = [(
+        "BEAMTALK_REGISTRY_CACHE_DIR",
+        cache.path().to_str().unwrap(),
+    )];
+    site(&registry, &envs);
+    let clone = cached_clone(cache.path());
+    cli_common::write_files(&clone, &[("unpushed.txt", "mine\n")]);
+    commit(&clone, "unpushed");
+    // The registry moves on, so the clone can't be fast-forwarded.
+    registry.publish("0.2.0");
+
+    let (stderr, page) = site(&registry, &envs);
+
+    assert!(page.contains("0.2.0"), "{page}");
+    let kept = clone.with_file_name("index.kept-1");
+    assert!(stderr.contains("index.kept-1"), "{stderr}");
+    assert!(kept.join("unpushed.txt").is_file(), "{stderr}");
+}
+
+/// A clone with nothing of its own is replaced without keeping a copy.
+#[test]
+fn a_rewritten_registry_keeps_no_copy_of_an_untouched_clone() {
+    let registry = Registry::with_releases(&["0.1.0"]);
+    let cache = tempfile::tempdir().unwrap();
+    let envs = [(
+        "BEAMTALK_REGISTRY_CACHE_DIR",
+        cache.path().to_str().unwrap(),
+    )];
+    site(&registry, &envs);
+    cli_common::git(
+        &registry.index(),
+        &[
+            "-c",
+            "commit.gpgsign=false",
+            "commit",
+            "--quiet",
+            "--amend",
+            "-m",
+            "rewritten",
+        ],
+    );
+
+    let (stderr, _) = site(&registry, &envs);
+
+    assert!(!stderr.contains("kept"), "{stderr}");
+    assert!(
+        !cached_clone(cache.path())
+            .with_file_name("index.kept-1")
+            .exists()
+    );
 }

@@ -94,7 +94,7 @@ pub fn run(env: &Env, dry_run: bool) -> Result<()> {
         &origin_url,
         registry::is_local_registry(&location),
     )?;
-    let index_root = registry::ensure_index(env, &location, &project_root, true)?;
+    let index_root = registry::ensure_fresh_index(env, &location, &project_root)?;
     // A corrupt cached entry is re-cloned like any other registry read
     // (BT-5730); the entry is then written into the fresh clone.
     let (index_root, existing_entry) =
@@ -1396,6 +1396,23 @@ mod tests {
             .output()
             .unwrap();
         assert!(String::from_utf8_lossy(&tags.stdout).trim().is_empty());
+    }
+
+    /// BT-7185: a cached index is not good enough to publish from.
+    #[test]
+    #[serial(cwd)]
+    fn test_publish_fails_when_the_index_cannot_be_refreshed() {
+        let fixture = setup("greeting", "0.1.0", None);
+        // Cache the index, then make the registry unreachable.
+        fixture.index_dir();
+        let registry = fixture.index_bare.path();
+        std::fs::rename(registry, registry.with_extension("gone")).unwrap();
+
+        let result = with_cwd(utf8(&fixture.library), || run(&Env::from_process(), false));
+        std::fs::rename(registry.with_extension("gone"), registry).unwrap();
+
+        let msg = flat_err(&result.unwrap_err());
+        assert!(msg.contains("Failed to clone"), "{msg}");
     }
 
     #[test]
