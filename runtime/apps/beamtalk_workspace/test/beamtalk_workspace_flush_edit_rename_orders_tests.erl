@@ -142,17 +142,18 @@ edit_that_waits_for_another_rename(#{project := Project}) ->
 two_classes_say_what_works(Ctx) ->
     Steps = [{class, 1}, {class, 2}, {method, 1}, {method, 2}],
     [
-        {sequence_name([A, B, Edit, C, D]), fun() ->
-            two_classes_case(Ctx, [A, B, {Edit, 1}, C, D])
+        {sequence_name([A, B, Edit, C, D, {start, Start}]), fun() ->
+            two_classes_case(Ctx, [A, B, {Edit, 1}, C, D], Start)
         end}
      || A <- Steps,
         B <- Steps -- [A],
         C <- Steps -- [A, B],
         [D] <- [Steps -- [A, B, C]],
-        Edit <- [zz, xx]
+        {Edit, Start} <- [{zz, all}, {xx, all}, {zz, last_class}]
     ].
 
-two_classes_case(#{project := Project}, Order) ->
+%% The first flush is of everything, or of the class that was renamed last.
+two_classes_case(#{project := Project}, Order, Start) ->
     beamtalk_workspace_changelog:clear(),
     Id = beamtalk_test_unique:id(),
     Names = {"One" ++ Id, "Two" ++ Id},
@@ -186,9 +187,16 @@ two_classes_case(#{project := Project}, Order) ->
         Names,
         Order
     ),
+    News = {"New" ++ First, "New" ++ Second},
+    follow_advice(
+        case Start of
+            all -> all;
+            last_class -> element(lists:last([N || {class, N} <- Order]), News)
+        end
+    ),
     follow_advice(all),
     ?assertEqual([], beamtalk_workspace_changelog:active_entries()),
-    [One, Two] = ["New" ++ First, "New" ++ Second],
+    {One, Two} = News,
     Answers = fun() ->
         [eval([Send]) || Send <- [One ++ " new xx", Two ++ " new yy", Two ++ " new xx"]]
     end,
@@ -274,15 +282,9 @@ follow_advice(Command, All, Tries, Done) ->
 
 %% The command that the text of a conflict gives.
 advice(Detail) ->
-    Find = fun(Pattern) -> re:run(Detail, Pattern, [{capture, all_but_first, list}]) end,
-    case Find("`(Workspace [^`]*)`") of
-        {match, [Command]} ->
-            Command;
-        nomatch ->
-            %% One of two class renames first.
-            {{match, [New]}, _} = {Find("^Cannot flush two .* -> (\\w+) and "), Detail},
-            "Workspace flush: #" ++ New ++ " confirmDestructive: true"
-    end.
+    {{match, [Command]}, _} =
+        {re:run(Detail, "`(Workspace [^`]*)`", [{capture, all_but_first, list}]), Detail},
+    Command.
 
 two_renames_case(#{project := Project, unique := U}, Side, First, Before, After) ->
     beamtalk_workspace_changelog:clear(),

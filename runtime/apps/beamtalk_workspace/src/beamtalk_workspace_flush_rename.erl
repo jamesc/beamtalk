@@ -50,7 +50,8 @@ made. These stop the whole flush:
   - An edit made after a class rename, in the file the rename moves, that a filter left
     out: it would point at a file that is gone (BT-6963). A later rename may stay behind:
     it gets the new path (`moved_files/2`).
-  - Two class renames that touch the same file.
+  - Two class renames that touch the same file, or one while an earlier one that touches the
+    same file is left out: that one would not find the file. The first made goes first.
 """.
 -spec check_renames([term()], [term()], [term()]) -> ok | {conflict, [map()]}.
 check_renames([], _Ordinary, _LeftOut) ->
@@ -93,7 +94,7 @@ check_renames(Renames, Ordinary, LeftOut) ->
              || R <- Classes
             ]) ++
             rename_entry_rename_collisions(Classes) ++
-            left_out_chains(Classes, [R || R <- LeftRenames, is_class_rename(R)]),
+            left_out_classes(Classes, [R || R <- LeftRenames, is_class_rename(R)]),
     case Conflicts of
         [] -> ok;
         _ -> {conflict, Conflicts}
@@ -206,10 +207,18 @@ holder_first(Holder) ->
     iolist_to_binary([
         "That was made after the rename of ",
         rename_names(Holder),
-        ", so write that one first: `Workspace flush: #",
-        beamtalk_workspace_changelog:current_class(Holder),
-        " confirmDestructive: true`"
+        ", so write that one first: ",
+        flush_command(Holder)
     ]).
+
+%% The command that writes the class rename `Rename` alone.
+-spec flush_command(term()) -> iodata().
+flush_command(Rename) ->
+    [
+        "`Workspace flush: #",
+        beamtalk_workspace_changelog:current_class(Rename),
+        " confirmDestructive: true`"
+    ].
 
 %% What to do about a conflict with `Entries`, in a flush of `Renames`. `Waiting` are the edits left
 %% out that wait for a rename. Every way out writes something or avoids the conflict, so that
@@ -285,16 +294,21 @@ rename_names(Rename) ->
 display_name(undefined) -> <<"?">>;
 display_name(Name) when is_binary(Name) -> Name.
 
-%% The same class renamed twice, with one of the renames left out by a filter: the
-%% file would move once, and the other rename would not find it.
--spec left_out_chains([term()], [term()]) -> [map()].
-left_out_chains(Classes, LeftOut) ->
+%% Class renames that a filter left out and that would not find their file after this flush: the
+%% same class renamed twice, or one made before a rename that changes the same file.
+-spec left_out_classes([term()], [term()]) -> [map()].
+left_out_classes(Classes, LeftOut) ->
     [
-        rename_pair_conflict(beamtalk_workspace_changelog:entry_old_path(First), First, Second)
+        rename_pair_conflict(File, First, Second)
      || R <- Classes,
         L <- LeftOut,
         [First, Second] <- [lists:sort(fun(A, B) -> seq(A) =< seq(B) end, [R, L])],
-        same_class_rename_chain(First, Second)
+        {File, [_ | _]} <- [
+            case same_class_rename_chain(First, Second) of
+                true -> {beamtalk_workspace_changelog:entry_old_path(First), [L]};
+                false -> first_shared(rename_entry_all_files(R), [L || L =:= First])
+            end
+        ]
     ].
 
 -doc """
@@ -402,7 +416,7 @@ rename_pair_conflict(Collided, Entry, Other) ->
                 <<"mixed_rename_and_rename_edit">>,
                 [Entry, Other],
                 iolist_to_binary([
-                    <<"Cannot flush two rename-class entries (">>,
+                    <<"The later of two class renames can't be written before the first (">>,
                     beamtalk_workspace_changelog:entry_old_class(Entry),
                     <<" -> ">>,
                     beamtalk_workspace_changelog:entry_class(Entry),
@@ -410,11 +424,8 @@ rename_pair_conflict(Collided, Entry, Other) ->
                     beamtalk_workspace_changelog:entry_old_class(Other),
                     <<" -> ">>,
                     beamtalk_workspace_changelog:entry_class(Other),
-                    <<
-                        ") whose target files collide in the same operation; "
-                        "flush or discard one of the pending entries first, "
-                        "then re-flush the other"
-                    >>
+                    <<") or together with it, since both change the same file. Write the first: ">>,
+                    flush_command(Entry)
                 ])
             )
     end.

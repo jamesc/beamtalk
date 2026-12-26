@@ -2230,6 +2230,7 @@ after_moves(#entry{flushed = false, seq = Seq} = Entry, Moved) ->
     Entry#entry{
         source_file = Now(Entry#entry.source_file),
         old_path = Now(Entry#entry.old_path),
+        undo_source_file = Now(Entry#entry.undo_source_file),
         sites =
             case Entry#entry.sites of
                 undefined ->
