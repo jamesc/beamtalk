@@ -498,6 +498,10 @@ class WorkflowShape(unittest.TestCase):
         self.assertNotIn("secrets.", str(warnings))
         self.assertNotIn("github.token", str(warnings))
         self.assertNotIn("install.sh", str(release))
+        # Compared with the index that the release goes to.
+        show = warnings["steps"][-1]
+        self.assertEqual(show["env"]["REGISTRY"], "${{ inputs.registry-repository }}")
+        self.assertIn('BEAMTALK_REGISTRY="https://github.com/$REGISTRY.git"', show["run"])
 
     def test_token_is_not_written_into_git_config(self):
         self.assertNotRegex(self.text, r"x-access-token:\$\{\{")

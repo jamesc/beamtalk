@@ -111,10 +111,14 @@ jobs:
 
       - name: Show the warnings
         if: steps.detect.outputs.changed != 'false'
+        env:
+          REGISTRY: ${{ inputs.registry-repository }}
         run: |
           set -euo pipefail
           # `publish` wants a clean tree.
           echo "/.package-release-tooling/" >> .git/info/exclude
+          # The index that the release job writes to, whatever the manifest says.
+          export BEAMTALK_REGISTRY="https://github.com/$REGISTRY.git"
           python3 "$TOOL" warnings --beamtalk "$RUNNER_TEMP/beamtalk/bin/beamtalk"
 
   release:

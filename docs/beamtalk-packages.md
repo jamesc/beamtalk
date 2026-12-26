@@ -559,7 +559,7 @@ git push -u origin release-0.3.0 # open a PR, get it through your checks, merge 
 When the merge changes `[package] version` in `beamtalk.toml`, the reusable workflow [`package-release.yml`](https://github.com/jamesc/beamtalk/blob/main/.github/workflows/package-release.yml) (BT-6218):
 
 1. Refuses if the version is not exactly `X.Y.Z`, or the tag `vX.Y.Z` already exists.
-2. Shows the [warnings of `beamtalk publish`](#releasing-with-beamtalk-publish) as annotations of the run. They do not stop it. To see them before you merge, run `beamtalk publish --dry-run` on the release branch.
+2. Shows the [warnings of `beamtalk publish`](#releasing-with-beamtalk-publish) as annotations of the run. They do not stop it. To see them before you merge, run `beamtalk publish --dry-run` on the release branch. The job that shows them gets no token, so for a private package or registry it says that the checks did not run.
 3. Creates the tag and a GitHub release. The notes are the `## <version>` section of `CHANGELOG.md` at the released commit (see [Changelog](#changelog-and-release-notes)); without one it falls back to GitHub's generated notes and prints a notice.
 4. Adds the version to `packages/<name>.toml` in `jamesc/beamtalk-registry` on a `release/<name>-<version>` branch, opens a PR there and enables auto-merge (squash). The registry's review gates the merge. The entry is the one `beamtalk publish` writes. If the version is already listed, no PR is opened.
 
