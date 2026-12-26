@@ -80,7 +80,10 @@ impl Row {
     /// The version `deps upgrade` would take, if any.
     fn available(&self) -> Option<&str> {
         let step = self.step.as_ref()?;
-        (step.to != step.from).then_some(step.to.as_str())
+        // Not one that another package already raised it to.
+        let in_use = self.in_use.as_deref().unwrap_or(&step.from);
+        let higher = registry::compare_versions(&step.to, in_use) == Ordering::Greater;
+        higher.then_some(step.to.as_str())
     }
 
     fn held(&self) -> Option<&Held> {
@@ -121,6 +124,11 @@ pub fn compute(env: &Env, project_root: &Utf8Path) -> Result<Vec<Row>> {
     };
 
     let lockfile = Lockfile::read(project_root)?.unwrap_or_default();
+    let graph = super::discover_all_dep_roots(project_root, &manifest)?;
+    // Whether every manifest is there to say which versions it names.
+    let all_read = graph
+        .iter()
+        .all(|dep| dep.root.join("beamtalk.toml").is_file());
     let mut rows = Vec::new();
     for (name, spec) in &manifest.dependencies {
         let row = match &spec.source {
@@ -143,7 +151,17 @@ pub fn compute(env: &Env, project_root: &Utf8Path) -> Result<Vec<Row>> {
                              ({location}), so its latest version cannot be determined."
                         )
                     })?;
-                let in_use = in_use(version, lockfile.get(name));
+                let named = |locked: &str| {
+                    graph
+                        .iter()
+                        .filter(|dep| dep.name == *name)
+                        .flat_map(|dep| &dep.named_by)
+                        .any(|by| {
+                            matches!(&by.source, DependencySource::Registry { version }
+                                if version == locked)
+                        })
+                };
+                let in_use = in_use(version, lockfile.get(name), |v| !all_read || named(v));
                 let status = if registry::compare_versions(&latest, in_use) == Ordering::Greater {
                     Status::Outdated
                 } else {
@@ -167,12 +185,16 @@ pub fn compute(env: &Env, project_root: &Utf8Path) -> Result<Vec<Row>> {
 
 /// The version in use of a package that `beamtalk.toml` names in version
 /// `pinned`: the locked one when that is higher and in the same series, so that
-/// the pin allows it.
-fn in_use<'a>(pinned: &'a str, locked: Option<&'a LockEntry>) -> &'a str {
+/// the pin allows it, and still `named` by a package.
+fn in_use<'a>(
+    pinned: &'a str,
+    locked: Option<&'a LockEntry>,
+    named: impl Fn(&str) -> bool,
+) -> &'a str {
     locked
         .and_then(|entry| entry.registry_version.as_ref())
         .map(|locked| locked.version.as_str())
-        .filter(|locked| fit::series(locked) == fit::series(pinned))
+        .filter(|locked| fit::series(locked) == fit::series(pinned) && named(locked))
         .and_then(|locked| fit::highest([pinned, locked]))
         .unwrap_or(pinned)
 }

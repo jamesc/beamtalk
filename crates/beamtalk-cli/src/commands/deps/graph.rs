@@ -93,8 +93,6 @@ pub fn resolve_dependency_graph(
         return Ok(Vec::new());
     }
 
-    let root_name = root_manifest.package.name.clone();
-
     // Read lockfile for git dep SHA pinning
     let lockfile = Lockfile::read(project_root)?.unwrap_or_default();
 
@@ -104,10 +102,6 @@ pub fn resolve_dependency_graph(
         new_lock_entries,
         raised,
     } = discover_dependency_graph(env, project_root, &root_manifest, &lockfile, &lockfile)?;
-    for raised in &raised {
-        errln!("{raised}");
-    }
-
     // Update lockfile with any newly resolved git/registry deps
     if !new_lock_entries.is_empty() {
         let mut lockfile = lockfile;
@@ -117,12 +111,28 @@ pub fn resolve_dependency_graph(
         lockfile.write(project_root)?;
     }
 
+    let resolved = compile_graph(project_root, &root_manifest, &graph, options);
+    // After what the compiler prints, since a workspace keeps only the end of
+    // it; also when it failed, as the lockfile has the versions now.
+    for raised in &raised {
+        errln!("{raised}");
+    }
+    resolved
+}
+
+/// Compile every dependency of `graph`, each after those it depends on.
+fn compile_graph(
+    project_root: &Utf8Path,
+    root_manifest: &ParsedManifest,
+    graph: &BTreeMap<String, DepNode>,
+    options: &beamtalk_core::CompilerOptions,
+) -> Result<Vec<ResolvedDependency>> {
     if graph.is_empty() {
         return Ok(Vec::new());
     }
 
     // Phase 2: Topological sort (Kahn's algorithm)
-    let compilation_order = topological_sort(&graph, &root_name)?;
+    let compilation_order = topological_sort(graph, &root_manifest.package.name)?;
 
     info!(
         order = ?compilation_order,
@@ -139,7 +149,7 @@ pub fn resolve_dependency_graph(
     // Phase 3: Compile each dependency in topological order, against only
     // the dependencies it reaches in the graph — not every one compiled
     // before it (BT-4375).
-    let dependencies = dependency_edges(&graph);
+    let dependencies = dependency_edges(graph);
     let mut resolved = Vec::new();
     let otp_specs = super::path::OtpTypeSpecs::default();
     for dep_name in &compilation_order {
@@ -150,7 +160,7 @@ pub fn resolve_dependency_graph(
             via_chain: if is_direct {
                 Vec::new()
             } else {
-                compute_via_chain(dep_name, &direct_dep_names, &graph)
+                compute_via_chain(dep_name, &direct_dep_names, graph)
             },
         };
         let mut compiled = super::path::with_dependency_closure(
@@ -173,7 +183,7 @@ pub fn resolve_dependency_graph(
         // Set transitivity metadata
         compiled.is_direct = direct_dep_names.contains(dep_name.as_str());
         if !compiled.is_direct {
-            compiled.via_chain = compute_via_chain(dep_name, &direct_dep_names, &graph);
+            compiled.via_chain = compute_via_chain(dep_name, &direct_dep_names, graph);
         }
 
         resolved.push(compiled);

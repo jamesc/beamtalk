@@ -689,12 +689,14 @@ impl std::fmt::Display for Needs {
 impl Listed {
     /// Whether the version in use is not the one that `beamtalk.toml` names.
     fn note(&self) -> Option<String> {
-        let says = match &self.named_in {
-            Some(by) => format!("{by} says"),
-            None => "beamtalk.toml says".to_string(),
+        let named_in = match &self.named_in {
+            Some(by) => by.to_string(),
+            None => "beamtalk.toml".to_string(),
         };
         match (&self.raised_by, &self.also_needed_by, &self.named) {
-            (Some(by), _, Some(named)) => Some(format!("({says} {named}; raised by {by})")),
+            (Some(by), _, Some(named)) => {
+                Some(format!("({named_in} says {named}; raised by {by})"))
+            }
             (None, Some(by), _) => Some(format!("(also needed by {by})")),
             _ => None,
         }

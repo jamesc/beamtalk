@@ -34,7 +34,9 @@ fn a_build_says_once_what_it_raised() {
     let project = registry.project("http = \"0.4.0\"\nlinear = \"0.1.6\"\nweb = \"0.1.0\"");
     let (code, _, stderr) = deps(project.path(), &["build"]);
     assert_eq!(code, 0, "{stderr}");
-    assert!(stderr.contains(RAISED_HTTP), "{stderr}");
+    // At the end, where a workspace that cuts the output still finds it.
+    let last = stderr.trim_end().lines().next_back().unwrap_or_default();
+    assert_eq!(last.trim_start(), RAISED_HTTP, "{stderr}");
 
     // The lockfile has it now, whether anything is built again or not.
     let locked = read(project.path(), "beamtalk.lock");
@@ -142,6 +144,34 @@ fn outdated_compares_with_the_version_in_use() {
     let json: Value = serde_json::from_str(&stdout).unwrap();
     assert_eq!(json[0]["pinned"], "0.4.0", "{json}");
     assert_eq!(json[0]["in_use"], "0.4.1", "{json}");
+}
+
+#[test]
+fn outdated_does_not_offer_the_version_in_use() {
+    let mut registry = registry();
+    let project = registry.project("http = \"0.4.0\"\nlinear = \"0.1.6\"");
+    let (code, _, stderr) = deps(project.path(), &["build"]);
+    assert_eq!(code, 0, "{stderr}");
+    // `linear` holds it at 0.4.1, which it has.
+    registry.publish_package("http", "0.5.0", "");
+    let (_, stdout, _) = deps(project.path(), &["outdated"]);
+    assert!(stdout.contains("0.5.0 can't be taken yet"), "{stdout}");
+    let (_, stdout, _) = deps(project.path(), &["outdated", "--format", "json"]);
+    let json: Value = serde_json::from_str(&stdout).unwrap();
+    assert!(json[0]["available"].is_null(), "{json}");
+}
+
+#[test]
+fn outdated_does_not_count_a_locked_version_that_nobody_names() {
+    let registry = registry();
+    let project = registry.project("http = \"0.4.1\"");
+    let (code, _, stderr) = deps(project.path(), &["build"]);
+    assert_eq!(code, 0, "{stderr}");
+    let manifest = read(project.path(), "beamtalk.toml").replace("0.4.1", "0.4.0");
+    std::fs::write(project.path().join("beamtalk.toml"), manifest).unwrap();
+    let (code, stdout, stderr) = deps(project.path(), &["outdated", "--check"]);
+    assert_eq!(code, 3, "{stdout}{stderr}");
+    assert!(stdout.contains("0.4.0 -> 0.4.1  (outdated)"), "{stdout}");
 }
 
 #[test]
