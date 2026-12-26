@@ -608,6 +608,7 @@ impl ClassHierarchy {
     pub fn get_class(&self, name: &str) -> Option<&ClassInfo> {
         self.classes.get(name)
     }
+
     /// Whether what this hierarchy holds under `name` describes the class a
     /// reference means: any reference without a package, and `package@name`
     /// only for a class known to be `package`'s. A check that judges a class by

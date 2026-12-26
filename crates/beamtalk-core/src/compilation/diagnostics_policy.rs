@@ -16,7 +16,7 @@
 //! `beamtalk-cli`).
 
 use super::toml_value::value_type_name;
-use crate::ast::{ExpectCategory, Expression, ExpressionStatement, Module};
+use crate::ast::{ExpectCategory, Expression, ExpressionStatement, MethodDefinition, Module};
 use crate::ast_walker::{expression_contains_block, walk_expression};
 use crate::semantic_analysis::stdlib_protocols::is_stdlib_package;
 use crate::source_analysis::{Diagnostic, DiagnosticCategory, DiagnosticSubject, Severity, Span};
@@ -1153,6 +1153,19 @@ fn definition_targets(module: &Module) -> Vec<DefinitionTarget> {
         whole,
         contains_block: false,
     };
+    let method = |method: &MethodDefinition| DefinitionTarget {
+        covered: method.span,
+        whole: method.span,
+        contains_block: exprs_contain_block(&method.body),
+    };
+    // `Foo >> bar` in the file of `Foo`, which a compile folds into the class.
+    let folded = module.classes.iter().flat_map(|class| {
+        class
+            .methods
+            .iter()
+            .chain(&class.class_methods)
+            .filter(|m| m.span.start() >= class.span.end() || m.span.end() <= class.span.start())
+    });
     let classes = module.classes.iter().map(|class| {
         let parts = std::iter::once(class.name.span)
             .chain(class.type_params.iter().map(|param| param.span))
@@ -1178,10 +1191,14 @@ fn definition_targets(module: &Module) -> Vec<DefinitionTarget> {
         .chain(protocols)
         .chain(natives)
         .chain(module.type_aliases.iter().map(|alias| whole(alias.span)))
-        .chain(module.method_definitions.iter().map(|m| DefinitionTarget {
-            contains_block: exprs_contain_block(&m.method.body),
-            ..whole(m.method.span)
-        }))
+        .chain(
+            module
+                .method_definitions
+                .iter()
+                .map(|m| &m.method)
+                .chain(folded)
+                .map(method),
+        )
         .collect()
 }
 
@@ -1508,6 +1525,28 @@ mod tests {
     }
 
     /// An `@expect` above a `uses:` line applies to it (BT-7123).
+    /// A compile of a file folds `Foo >> m` into `Foo` before this pass.
+    #[test]
+    fn a_stacked_expect_covers_a_method_folded_into_its_class() {
+        for side in ["Foo >> m", "Foo class >> m"] {
+            let source = format!(
+                "Object subclass: Foo\n  a => 1\n\n@expect dnu\n@expect type\n\
+                 {side} => self frobnicate\n\nObject subclass: Bar\n  b => 2\n"
+            );
+            let (mut module, parse_diags) = parse(lex_with_eof(&source));
+            assert!(parse_diags.is_empty(), "{parse_diags:?}");
+            crate::compilation::same_file_fold::fold_same_file_extensions(&mut module);
+            assert!(module.method_definitions.is_empty(), "{side} is folded");
+            let send = u32::try_from(source.find("self frobnicate").unwrap()).unwrap();
+            let mut diagnostics = vec![
+                Diagnostic::hint("no such method", Span::new(send, send + 15))
+                    .with_category(DiagnosticCategory::Dnu),
+            ];
+            apply_expect_directives(&module, &mut diagnostics);
+            assert!(diagnostics.is_empty(), "{side}: {diagnostics:?}");
+        }
+    }
+
     #[test]
     fn an_expect_above_a_uses_line_suppresses_its_diagnostics() {
         let source = "Object subclass: A\n  @expect dnu\n  uses: P\n";

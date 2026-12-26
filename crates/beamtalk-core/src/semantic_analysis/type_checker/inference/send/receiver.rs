@@ -856,8 +856,13 @@ impl TypeChecker {
         // "class-specific or compile-time-only construct that does not
         // warrant universal selector classification".
         if selector_name == "asType:" {
-            if let Some(Expression::ClassReference { name, .. }) = arguments.first() {
-                return Some(InferredType::known(name.name.clone()));
+            if let Some(Expression::ClassReference { name, package, .. }) = arguments.first() {
+                let package = package.as_ref().map(|p| p.name.as_str());
+                return Some(if hierarchy.describes_reference(&name.name, package) {
+                    InferredType::known(name.name.clone())
+                } else {
+                    InferredType::Dynamic(DynamicReason::Unknown)
+                });
             }
             return Some(receiver_ty.clone());
         }

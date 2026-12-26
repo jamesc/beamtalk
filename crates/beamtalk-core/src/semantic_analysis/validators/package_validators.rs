@@ -564,6 +564,7 @@ mod tests {
         for send in [
             "Obj frobnicate",
             "Obj ping: \"x\"",
+            "Object subclass: N\n  class f: x => (x asType: Obj) frobnicate",
             "Object subclass: N\n  class f: x => (x isKindOf: Obj) ifTrue: [x frobnicate]",
         ] {
             assert_ne!(findings(send), [""; 0], "{send}");
