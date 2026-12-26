@@ -2972,7 +2972,7 @@ typed Actor subclass: BankAccount
 
 A directive that matches nothing is reported as stale. The exception is a file checked without the types of Erlang functions, as `lint`, `check` and `build` check a `.bt` file outside any package: there a `type`, `dnu` or `all` directive (and the other categories that rest on inferred types) is never called stale, because the finding it suppresses may need those types. Likewise a directive that lists several categories is stale only when every one of them was checked: `build` does not judge `@expect dead_assignment, dnu` around a block, since only `lint` looks for that dead assignment.
 
-A directive is not an expression. Write it on a line of its own, before the expression it applies to: `@expect type nil` on one line, or `x := @expect type`, is a compile error.
+A directive is not an expression. Write it on a line of its own, before the expression it applies to: `@expect type nil` on one line, or `x := @expect type`, is a compile error. So is a method whose whole body is a directive, and, at the prompt, a directive with no expression or definition below it (the error: `@expect` needs an expression or a definition below it).
 
 ---
 
@@ -7147,6 +7147,12 @@ unified diff (lines prefixed `  ` / `- ` / `+ `). So `Workspace changes` answers
 "what differs from disk", not "everything I touched this session"; the audit
 trail of every entry stays in `allEntries` / `select:`.
 
+An edit of a class whose file is outside the project, such as a dependency's, has no
+file to be written to. Loading that file replaces the edit, so it drops out of
+`Workspace changes` too, and the load says which edits it replaced. They stay in
+`allEntries`. An edit that a flush can still write to a file of the project is kept, and
+so is a rename.
+
 The ChangeLog persists across workspace restart. On restart, the workspace
 assigns a fresh `epoch` and excludes prior-epoch entries from the active view
 (their memory state is gone). The underlying audit log keeps them; reach them
@@ -8798,7 +8804,7 @@ Actor messages automatically carry a propagated context map across boundaries. T
 | **What is happening** — log messages, debug output | `Logger info:`, `Logger enableDebug:` | [ADR 0064](ADR/0064-runtime-logging-control-and-observability-api.md) |
 | **How fast is it happening** — timing, call counts, bottlenecks | `Tracing stats`, `Tracing slowMethods:` | [ADR 0069](ADR/0069-actor-observability-and-tracing.md) |
 
-Log output goes to `workspace.log` in a workspace and to stderr in a program (`beamtalk run Class selector`, `beamtalk test`, an escript); see [Where log output goes](beamtalk-tooling.md).
+Log output goes to `workspace.log` in a workspace and to stderr in a program (`beamtalk run Class selector`, an escript); `beamtalk test` shows the log of the tests that fail. See [Where log output goes](beamtalk-tooling.md).
 
 Runtime logging configuration lives on class-side `Logger` (BT-3653, [ADR 0129](ADR/0129-class-side-system-facades.md)): `Logger logLevel:`, `Logger logFormat:`, `Logger enableDebug:` / `disableDebug:`, `Logger debugTargets`, `Logger activeDebugTargets`, `Logger disableAllDebug` and `Logger loggerInfo`. These moved from `Beamtalk` with no shim.
 
@@ -10694,7 +10700,7 @@ self assert: someResult unwrap size equals: 10
 
 This is preferred over `@expect dnu` at type-erasure boundaries because it communicates *why* the diagnostic appears: a type-system limitation, not intentional dynamic dispatch.
 
-**Declaration-level `@expect`:** In addition to suppressing diagnostics on expressions, `@expect` can be placed before `state:`/`field:` declarations and method definitions inside a class body, and above a method written outside it (`Counter >> make => ...`). There it must be alone on its line and indented no deeper than the method; otherwise it belongs to the body above. This suppresses diagnostics that fire on the declaration itself:
+**Declaration-level `@expect`:** In addition to suppressing diagnostics on expressions, `@expect` can be placed before `uses:` lines, `state:`/`field:` declarations and method definitions inside a class body, and above a method written outside it (`Counter >> make => ...`). There it must be alone on its line and indented no deeper than the method; otherwise it belongs to the body above. This suppresses diagnostics that fire on the declaration itself:
 
 <!-- btskip: re-declares a stdlib class for illustration -->
 ```beamtalk

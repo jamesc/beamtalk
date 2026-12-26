@@ -14,17 +14,17 @@ TestCase subclass: ServerDeferredReplyTest
     results := Ets new: #deferredOutOfOrder type: #set
     server := DeferredReplyServer spawn
     #(#a, #b, #c) do: [:key | [results at: key put: (server wait: key)] fork]
-    100 timesRepeat: [server waitingCount < 3 ifTrue: [Timer sleep: 10]]
+    Wait until: [server waitingCount >= 3]
     self assert: server waitingCount equals: 3
     // Answer c first: a and b stay parked.
     server pid send: {#release, #c, 3}
-    100 timesRepeat: [(results at: #c) isNil ifTrue: [Timer sleep: 10]]
+    Wait until: [(results at: #c) notNil]
     self assert: (results at: #c) equals: 3
     self assert: (results at: #a) equals: nil
     self assert: (results at: #b) equals: nil
     server pid send: {#release, #a, 1}
     server pid send: {#release, #b, 2}
-    100 timesRepeat: [(results at: #b) isNil ifTrue: [Timer sleep: 10]]
+    Wait until: [(results at: #b) notNil]
     self assert: (results at: #a) equals: 1
     self assert: (results at: #b) equals: 2
     self assert: server waitingCount equals: 0
@@ -35,9 +35,9 @@ TestCase subclass: ServerDeferredReplyTest
     results := Ets new: #deferredFromSync type: #set
     server := DeferredReplyServer spawn
     [results at: #r put: (server wait: #k)] fork
-    100 timesRepeat: [server waitingCount < 1 ifTrue: [Timer sleep: 10]]
+    Wait until: [server waitingCount >= 1]
     self assert: (server release: #k with: #answer) equals: #ok
-    100 timesRepeat: [(results at: #r) isNil ifTrue: [Timer sleep: 10]]
+    Wait until: [(results at: #r) notNil]
     self assert: (results at: #r) equals: #answer
     results delete
     server stop
@@ -46,7 +46,7 @@ TestCase subclass: ServerDeferredReplyTest
     results := Ets new: #deferredResponsive type: #set
     server := DeferredReplyServer spawn
     [results at: #r put: (server wait: #k)] fork
-    100 timesRepeat: [server waitingCount < 1 ifTrue: [Timer sleep: 10]]
+    Wait until: [server waitingCount >= 1]
     self assert: server waitingCount equals: 1
     self assert: (results at: #r) equals: nil
     server release: #k with: 1
@@ -57,9 +57,9 @@ TestCase subclass: ServerDeferredReplyTest
     results := Ets new: #deferredViaHelper type: #set
     server := DeferredReplyServer spawn
     [results at: #r put: (server waitViaHelper: #k)] fork
-    100 timesRepeat: [server waitingCount < 1 ifTrue: [Timer sleep: 10]]
+    Wait until: [server waitingCount >= 1]
     server release: #k with: #viaHelper
-    100 timesRepeat: [(results at: #r) isNil ifTrue: [Timer sleep: 10]]
+    Wait until: [(results at: #r) notNil]
     self assert: (results at: #r) equals: #viaHelper
     results delete
     server stop
@@ -68,9 +68,9 @@ TestCase subclass: ServerDeferredReplyTest
     results := Ets new: #deferredViaPerform type: #set
     server := DeferredReplyServer spawn
     [results at: #r put: (server performDefer: #k)] fork
-    100 timesRepeat: [server waitingCount < 1 ifTrue: [Timer sleep: 10]]
+    Wait until: [server waitingCount >= 1]
     server release: #k with: #performed
-    100 timesRepeat: [(results at: #r) isNil ifTrue: [Timer sleep: 10]]
+    Wait until: [(results at: #r) notNil]
     self assert: (results at: #r) equals: #performed
     results delete
     server stop
@@ -79,10 +79,10 @@ TestCase subclass: ServerDeferredReplyTest
     results := Ets new: #deferredFiller type: #set
     server := DeferredReplyServer spawn
     [results at: #r put: (server waitReturningBlock: #k)] fork
-    100 timesRepeat: [server waitingCount < 1 ifTrue: [Timer sleep: 10]]
+    Wait until: [server waitingCount >= 1]
     self assert: server waitingCount equals: 1
     server release: #k with: #real
-    100 timesRepeat: [(results at: #r) isNil ifTrue: [Timer sleep: 10]]
+    Wait until: [(results at: #r) notNil]
     self assert: (results at: #r) equals: #real
     results delete
     server stop
@@ -92,9 +92,9 @@ TestCase subclass: ServerDeferredReplyTest
     results := Ets new: #deferredReplyError type: #set
     server := DeferredReplyServer spawn
     [results at: #r put: ([server wait: #k] on: Error do: [:e | e message])] fork
-    100 timesRepeat: [server waitingCount < 1 ifTrue: [Timer sleep: 10]]
+    Wait until: [server waitingCount >= 1]
     server releaseError: #k
-    100 timesRepeat: [(results at: #r) isNil ifTrue: [Timer sleep: 10]]
+    Wait until: [(results at: #r) notNil]
     self assert: (results at: #r) equals: "denied"
     results delete
     server stop
@@ -123,9 +123,9 @@ TestCase subclass: ServerDeferredReplyTest
   testReplyToDeadCallerIsSilent =>
     server := DeferredReplyServer spawn
     pid := [server wait: #k] fork
-    100 timesRepeat: [server waitingCount < 1 ifTrue: [Timer sleep: 10]]
+    Wait until: [server waitingCount >= 1]
     pid kill
-    50 timesRepeat: [pid isAlive ifTrue: [Timer sleep: 10]]
+    Wait until: [pid isAlive not]
     self deny: pid isAlive
     self assert: (server release: #k with: #nobodyHome) equals: #ok
     self assert: server isAlive
@@ -135,9 +135,9 @@ TestCase subclass: ServerDeferredReplyTest
     results := Ets new: #deferredDoubleReply type: #set
     server := DeferredReplyServer spawn
     [results at: #r put: (server wait: #k)] fork
-    100 timesRepeat: [server waitingCount < 1 ifTrue: [Timer sleep: 10]]
+    Wait until: [server waitingCount >= 1]
     self assert: (server releaseTwice: #k first: 1 second: 2) equals: #ok
-    100 timesRepeat: [(results at: #r) isNil ifTrue: [Timer sleep: 10]]
+    Wait until: [(results at: #r) notNil]
     self assert: (results at: #r) equals: 1
     self assert: server isAlive
     results delete
@@ -222,9 +222,9 @@ TestCase subclass: ServerDeferredReplyTest
     results := Ets new: #deferredStop type: #set
     server := DeferredReplyServer spawn
     [results at: #r put: ([server wait: #k] on: Error do: [:e | e kind])] fork
-    100 timesRepeat: [server waitingCount < 1 ifTrue: [Timer sleep: 10]]
+    Wait until: [server waitingCount >= 1]
     server stop
-    100 timesRepeat: [(results at: #r) isNil ifTrue: [Timer sleep: 10]]
+    Wait until: [(results at: #r) notNil]
     self assert: (results at: #r) equals: #actor_dead
     results delete
 
@@ -238,9 +238,9 @@ TestCase subclass: ServerDeferredReplyTest
     server := DeferredReplyServer spawn
     server enableRescue
     [results at: #r put: ([server wait: #k] on: Error do: [:e | e kind])] fork
-    100 timesRepeat: [server waitingCount < 1 ifTrue: [Timer sleep: 10]]
+    Wait until: [server waitingCount >= 1]
     server stop
-    100 timesRepeat: [(results at: #r) isNil ifTrue: [Timer sleep: 10]]
+    Wait until: [(results at: #r) notNil]
     self assert: (results at: #r) equals: #rescued
     results delete
 
@@ -264,7 +264,7 @@ TestCase subclass: ServerDeferredReplyTest
       should: [server perform: #deferReply withArguments: #()]
       raise: #invalid_defer
     self
-      should: [server perform: #deferReply withArguments: #() timeout: 1000]
+      should: [server perform: #deferReply withArguments: #() timeout: 30000]
       raise: #invalid_defer
     self
       should: [server perform: #perform:withArguments: withArguments: #(#deferReply, #())]
@@ -284,7 +284,7 @@ TestCase subclass: ServerDeferredReplyTest
     table := Ets new: #deferredProbeCast type: #set
     server := DeferredReplyServer spawnWith: #{#tableName => #deferredProbeCast}
     server probeCast!
-    100 timesRepeat: [(table at: #cast) isNil ifTrue: [Timer sleep: 10]]
+    Wait until: [(table at: #cast) notNil]
     self assert: (table at: #cast) equals: #invalid_defer
     table delete
     server stop
@@ -293,7 +293,7 @@ TestCase subclass: ServerDeferredReplyTest
     table := Ets new: #deferredProbeInfo type: #set
     server := DeferredReplyServer spawnWith: #{#tableName => #deferredProbeInfo}
     server pid send: {#probe}
-    100 timesRepeat: [(table at: #handleInfo) isNil ifTrue: [Timer sleep: 10]]
+    Wait until: [(table at: #handleInfo) notNil]
     self assert: (table at: #handleInfo) equals: #invalid_defer
     table delete
     server stop
@@ -302,7 +302,7 @@ TestCase subclass: ServerDeferredReplyTest
     table := Ets new: #deferredProbeCont type: #set
     server := DeferredReplyServer spawnWith: #{#tableName => #deferredProbeCont}
     server probeContinuation!
-    100 timesRepeat: [(table at: #continuation) isNil ifTrue: [Timer sleep: 10]]
+    Wait until: [(table at: #continuation) notNil]
     self assert: (table at: #continuation) equals: #invalid_defer
     table delete
     server stop
@@ -312,10 +312,10 @@ TestCase subclass: ServerDeferredReplyTest
     results := Ets new: #deferredTyped type: #set
     server := TypedDeferredReplyServer spawn
     [results at: #r put: (server readData: 7)] fork
-    100 timesRepeat: [server waitingCount < 1 ifTrue: [Timer sleep: 10]]
+    Wait until: [server waitingCount >= 1]
     data := Binary fromBytes: #(104, 105)
     self assert: (server onDataFrame: 7 data: data) equals: #ok
-    100 timesRepeat: [(results at: #r) isNil ifTrue: [Timer sleep: 10]]
+    Wait until: [(results at: #r) notNil]
     self assert: (results at: #r) equals: data
     results delete
     server stop
