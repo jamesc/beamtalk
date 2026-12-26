@@ -121,6 +121,8 @@ release nodes do not start a workspace, so this code is a no-op there.
     pending_seqs_since_defined/1,
     edit_bodies/1,
     without_undone/1,
+    is_of_class/2,
+    current_class/1,
     clear/0,
     find_revert_target/2,
     find_revert_target/3,
@@ -186,6 +188,7 @@ release nodes do not start a workspace, so this code is a no-op there.
 %% multi-site `'rename-class'`/`'rename-method'` kinds.
 -export([
     shadow_key/1,
+    with_shadow_keys/1,
     sites_flushable/1
 ]).
 
@@ -359,14 +362,14 @@ flushable_pending() ->
     %% behind it (`unflushable_pending/0` reports that one). Writing the older one
     %% would put a version in the file that is not the live one.
     Superseded = maps:from_list([
-        {shadow_key(E), E#entry.seq}
-     || E <- unflushable_pending()
+        {Key, E#entry.seq}
+     || {Key, E} <- with_shadow_keys(unflushable_pending())
     ]),
     [
         E
-     || E <- durable_pending(),
+     || {Key, E} <- with_shadow_keys(durable_pending()),
         E#entry.flushable,
-        E#entry.seq > maps:get(shadow_key(E), Superseded, -1)
+        E#entry.seq > maps:get(Key, Superseded, -1)
     ].
 
 -doc """
@@ -382,9 +385,9 @@ unflushable_pending() ->
     Survivors = survivor_seqs(Durable),
     [
         E
-     || E <- Durable,
+     || {Key, E} <- with_shadow_keys(Durable),
         not E#entry.flushable,
-        maps:get(shadow_key(E), Survivors) =:= E#entry.seq
+        maps:get(Key, Survivors) =:= E#entry.seq
     ].
 
 -doc """
@@ -549,8 +552,8 @@ for the next flush to write.
 pending_target_seqs(Target) ->
     [
         E#entry.seq
-     || E <- active_entries(),
-        shadow_key(E) =:= Target
+     || {Key, E} <- with_shadow_keys(active_entries()),
+        Key =:= Target
     ].
 
 -doc """
@@ -567,7 +570,12 @@ pending_seqs_since_defined(Target) ->
             {C, Sel, Sd} -> {C, Sel, Sd};
             {C, Sel, Sd, {after_rename, _}} -> {C, Sel, Sd}
         end,
-    Since = [E#entry.seq || E <- edits_since_defined(Class, Selector, Side)],
+    Since =
+        case Class of
+            %% Something took the name since: nothing is as recent as that.
+            {_, {name_lost_by, _}} -> [];
+            _ -> [E#entry.seq || E <- edits_since_defined(Class, Selector, Side)]
+        end,
     [Seq || Seq <- pending_target_seqs(Target), lists:member(Seq, Since)].
 
 %% The caller's wait for a ChangeLog call that can queue behind a rotation.
@@ -956,13 +964,12 @@ names_target(SelectorBin, #entry{selector = Selector}) ->
 """.
 -spec without_undone([entry()]) -> [entry()].
 without_undone(Entries) ->
-    Undone = [{shadow_key(E), E#entry.seq} || E <- Entries, is_undone_after_rename(E)],
+    Keyed = with_shadow_keys(Entries),
+    Undone = [{Key, E#entry.seq} || {Key, E} <- Keyed, is_undone_after_rename(E)],
     [
         E
-     || E <- Entries,
-        not lists:any(
-            fun({Key, Seq}) -> Key =:= shadow_key(E) andalso Seq >= E#entry.seq end, Undone
-        )
+     || {EKey, E} <- Keyed,
+        not lists:any(fun({Key, Seq}) -> Key =:= EKey andalso Seq >= E#entry.seq end, Undone)
     ].
 
 %% Undoing an edit records one more, which leaves the method as the rename left it.
@@ -1135,20 +1142,14 @@ revert_selector_binary(Sel) when is_atom(Sel) -> atom_to_binary(Sel, utf8).
 -spec survivor_seqs([#entry{}]) -> #{shadow_key() => non_neg_integer()}.
 survivor_seqs(Entries) ->
     lists:foldl(
-        fun(E, Acc) ->
-            case is_active(E) of
-                false ->
-                    Acc;
-                true ->
-                    Key = shadow_key(E),
-                    case Acc of
-                        #{Key := Max} when Max >= E#entry.seq -> Acc;
-                        _ -> Acc#{Key => E#entry.seq}
-                    end
+        fun({Key, E}, Acc) ->
+            case Acc of
+                #{Key := Max} when Max >= E#entry.seq -> Acc;
+                _ -> Acc#{Key => E#entry.seq}
             end
         end,
         #{},
-        Entries
+        with_shadow_keys([E || E <- Entries, is_active(E)])
     ).
 
 %% The `(class, selector, side)` shadow-key tuple for `E` — shared by
@@ -1172,22 +1173,41 @@ survivor_seqs(Entries) ->
 %% not replace an edit. An edit made after a rename (`after_rename`) is a
 %% target of its own while that rename is pending: it applies to the renamed file, so it
 %% neither replaces nor is replaced by an edit of the same selector made before the rename.
+%%
+%% The class is not its name alone (`class_key/1`, BT-7156): once a class is renamed or
+%% removed, another one can take its name while that is pending.
 -type shadow_key() ::
-    {binary(), binary() | undefined, side() | undefined}
-    | {binary(), undefined, kind()}
-    | {binary(), undefined, kind(), {after_rename, non_neg_integer()}}
-    | {binary(), binary(), side() | undefined, {after_rename, non_neg_integer()}}
+    {class_key(), binary() | undefined, side() | undefined}
+    | {class_key(), undefined, kind()}
+    | {class_key(), undefined, kind(), {after_rename, non_neg_integer()}}
+    | {class_key(), binary(), side() | undefined, {after_rename, non_neg_integer()}}
     | {rename, non_neg_integer()}.
+-type class_key() :: binary() | {binary(), {name_lost_by, non_neg_integer()}}.
 -spec shadow_key(entry()) -> shadow_key().
 shadow_key(#entry{} = E) ->
+    shadow_key(E, name_takers()).
+
+-doc """
+Entries with their `shadow_key/1`. For many entries at once this reads the log's renames and
+removals only once.
+""".
+-spec with_shadow_keys([entry()]) -> [{shadow_key(), entry()}].
+with_shadow_keys(Entries) ->
+    Takers = name_takers(),
+    [{shadow_key(E, Takers), E} || E <- Entries].
+
+-spec shadow_key(entry(), [entry()]) -> shadow_key().
+shadow_key(E, Takers) ->
     case {beamtalk_workspace_kinds:rename(E#entry.kind), E#entry.selector} of
         {none, undefined} ->
             case pending_rename_before(E) of
-                undefined -> {E#entry.class, undefined, E#entry.kind};
-                Seq -> {E#entry.class, undefined, E#entry.kind, {after_rename, Seq}}
+                undefined -> {class_key(E, Takers), undefined, E#entry.kind};
+                Seq -> {class_key(E, Takers), undefined, E#entry.kind, {after_rename, Seq}}
             end;
         {none, Selector} ->
-            method_shadow_key(E#entry.class, Selector, entry_side(E), pending_rename_before(E));
+            method_shadow_key(
+                class_key(E, Takers), Selector, entry_side(E), pending_rename_before(E)
+            );
         {_Rename, _} ->
             {rename, E#entry.seq}
     end.
@@ -1203,8 +1223,85 @@ pending_rename_before(Entry) ->
         Renames -> (lists:last(Renames))#entry.seq
     end.
 
+%% The class an entry is about: its name, and the rename or removal that has taken the name
+%% from it, if there is one. A written one counts too: an edit that no flush can write is
+%% still pending after it. One that is undone doesn't, nor does a rename whose class was
+%% renamed back.
+-spec class_key(entry(), [entry()]) -> class_key().
+class_key(#entry{class = Class} = Entry, Takers) ->
+    case name_lost_by(Entry, Takers) of
+        undefined -> Class;
+        #entry{seq = Seq} -> {Class, {name_lost_by, Seq}}
+    end.
+
+-spec name_lost_by(entry(), [entry()]) -> entry() | undefined.
+name_lost_by(#entry{kind = 'remove-class'} = Entry, _Takers) ->
+    Entry;
+name_lost_by(#entry{class = Class, seq = Seq} = Entry, Takers) ->
+    %% Only what is pending can be confused with an edit of a newer class.
+    maybe
+        true ?= is_active(Entry),
+        Events = name_events(Seq, infinity, Takers),
+        [First | _] ?= [E || E <- Events, name_lost(E) =:= Class],
+        true ?= follow_name(Class, Events) =/= {Class, in_use},
+        First
+    else
+        _ -> undefined
+    end.
+
+%% The class renames and removals in the log. The others are not copied out of the
+%% table: which class an entry is about is asked often.
+-spec name_takers() -> [entry()].
+name_takers() ->
+    Kind = {element, #entry.kind, '$1'},
+    IsTaker = {'orelse', {'=:=', Kind, 'rename-class'}, {'=:=', Kind, 'remove-class'}},
+    case ets:info(?ETS_TABLE, id) of
+        undefined -> [];
+        _ -> ets:select(?ETS_TABLE, [{{'_', '$1'}, [IsTaker], ['$1']}])
+    end.
+
+%% What took a name from a class after entry `Seq` and before `Until`, oldest first: the
+%% renames and removals that were not undone.
+-spec name_events(non_neg_integer(), non_neg_integer() | infinity, [entry()]) -> [entry()].
+name_events(Seq, Until, All) ->
+    lists:keysort(#entry.seq, [
+        E
+     || #entry{kind = Kind, seq = S, cancelled = false, prior_epoch = false} = E <- All,
+        Kind =:= 'rename-class' orelse Kind =:= 'remove-class',
+        E#entry.class =/= E#entry.old_class,
+        S > Seq,
+        %% An atom is greater than any number.
+        S < Until
+    ]).
+
+-spec name_lost(entry()) -> binary() | undefined.
+name_lost(#entry{kind = 'rename-class', old_class = Old}) -> Old;
+name_lost(#entry{kind = 'remove-class', class = Class}) -> Class.
+
+-doc """
+Whether an entry is about the class that has the name `Class` now, or had it last. An entry
+from before a pending rename is about the renamed class: a class that took the old
+name since has nothing to do with it.
+""".
+-spec is_of_class(entry(), binary()) -> boolean().
+is_of_class(#entry{class = Class} = Entry, Class) ->
+    case name_lost_by(Entry, name_takers()) of
+        #entry{kind = 'rename-class'} -> false;
+        _ -> true
+    end;
+is_of_class(_Entry, _Class) ->
+    false.
+
+-doc """
+The name that the class of an entry has now, or had last: the entry keeps the one from when
+it was made.
+""".
+-spec current_class(entry()) -> binary().
+current_class(Entry) ->
+    name_until(infinity, Entry, name_takers()).
+
 -spec method_shadow_key(
-    binary(), binary(), side() | undefined, non_neg_integer() | undefined
+    class_key(), binary(), side() | undefined, non_neg_integer() | undefined
 ) -> shadow_key().
 method_shadow_key(Class, Selector, Side, undefined) -> {Class, Selector, Side};
 method_shadow_key(Class, Selector, Side, Seq) -> {Class, Selector, Side, {after_rename, Seq}}.
@@ -1851,14 +1948,18 @@ append_removal(Input, State) ->
 %% The seqs of a class's active entries that a removal retires: the pending
 %% `'new-class'` and what came after it (`'class-def'`, method patches), none
 %% without one. Entries from before it are of an earlier class of that name, such as
-%% its pending removal, and stay. Renames are left alone.
+%% its pending removal, and stay. The class may have been renamed since it was created
+%% (BT-7156). Its renames are no edits of the class alone: `gone_with/3` takes out of
+%% them what they changed in its file.
 -spec pending_new_class_seqs(binary()) -> [non_neg_integer()].
 pending_new_class_seqs(ClassNameBin) ->
+    All = entries(),
     Pending = [
         E
-     || E <- active_entries(),
-        E#entry.class =:= ClassNameBin,
-        not lists:member(E#entry.kind, ['rename-class', 'rename-method'])
+     || E <- All,
+        is_active(E),
+        not lists:member(E#entry.kind, ['rename-class', 'rename-method']),
+        name_until(infinity, E, All) =:= ClassNameBin
     ],
     case [E#entry.seq || E <- Pending, E#entry.kind =:= 'new-class'] of
         [] -> [];
@@ -1879,12 +1980,12 @@ pending_new_class_seqs(ClassNameBin) ->
 do_mark_flushed(Seqs, Written, Cancelled, State) ->
     SeqSet = sets:from_list(Seqs, [{version, 2}]),
     All = entries(),
-    Removals = [
-        E
-     || #entry{kind = 'remove-class', seq = Seq} = E <- All,
-        not Cancelled,
-        sets:is_element(Seq, SeqSet)
-    ],
+    Marked = [E || E <- All, sets:is_element(E#entry.seq, SeqSet)],
+    Gone =
+        case Cancelled of
+            false -> [E || #entry{kind = 'remove-class'} = E <- Marked];
+            true -> [E || #entry{kind = 'new-class'} = E <- Marked]
+        end,
     Retire = fun(E) ->
         E#entry{flushed = true, cancelled = true, cancelled_at = State#state.next_seq}
     end,
@@ -1897,7 +1998,7 @@ do_mark_flushed(Seqs, Written, Cancelled, State) ->
                     E#entry{flushed = true};
                 false ->
                     Open = written_sites(E, maps:get(E#entry.seq, Written, [])),
-                    case is_active(E) andalso gone_with(Open, Removals, All) of
+                    case is_active(E) andalso gone_with(Open, Gone, All) of
                         false -> Open;
                         %% What a flush wrote of it stays known as written.
                         written -> Open#entry{flushed = true};
@@ -1916,17 +2017,27 @@ do_mark_flushed(Seqs, Written, Cancelled, State) ->
             Err
     end.
 
-%% Whether an unsaved edit went with a class whose removal is written now. A rename may have
-%% changed other files too: the answer is then the entry with what is left to write, or
-%% `written' when it is written to all of them.
+%% Whether an unsaved edit went with one of the classes in `Gone`: a class whose removal is
+%% written now, or a new one that is taken back, which `Gone` has the creation of. Its file
+%% is deleted, or is never written. A rename may have changed other files too: the answer is
+%% then the entry with what is left to write, or `written' when it is written to all of them.
 -spec gone_with(entry(), [entry()], [entry()]) -> boolean() | written | entry().
-gone_with(#entry{class = Class, seq = Seq, kind = Kind} = Entry, Removals, All) ->
-    Later = [R || #entry{seq = S} = R <- Removals, S > Seq],
+gone_with(#entry{seq = Seq, kind = Kind} = Entry, Gone, All) ->
+    During = [G || G <- Gone, is_in_life(Seq, G)],
     case beamtalk_workspace_kinds:rename(Kind) of
         none ->
-            lists:any(fun(Removal) -> name_at(Seq, Removal, All) =:= Class end, Later);
+            lists:any(
+                fun
+                    (#entry{kind = 'remove-class', class = Class, seq = RemovedAt}) ->
+                        name_until(RemovedAt, Entry, All) =:= Class;
+                    (#entry{kind = 'new-class'}) ->
+                        %% Whoever takes the creation back names the edits that go with it.
+                        false
+                end,
+                During
+            );
         _Rename ->
-            Files = [F || #entry{source_file = <<_/binary>> = F} <- Later],
+            Files = [F || #entry{source_file = <<_/binary>> = F} <- During],
             case without_sites_in(Entry, Files) of
                 Entry ->
                     false;
@@ -1939,23 +2050,30 @@ gone_with(#entry{class = Class, seq = Seq, kind = Kind} = Entry, Removals, All) 
             end
     end.
 
-%% The name that a removed class had at `Seq`.
--spec name_at(non_neg_integer(), entry(), [entry()]) -> binary().
-name_at(Seq, #entry{class = Removed, seq = RemovedAt}, All) ->
-    Renames = [
-        E
-     || #entry{kind = 'rename-class', seq = S, cancelled = false} = E <- All,
-        S > Seq,
-        S < RemovedAt
-    ],
-    lists:foldl(
-        fun
-            (#entry{class = New, old_class = <<_/binary>> = Old}, Name) when New =:= Name -> Old;
-            (_, Name) -> Name
-        end,
-        Removed,
-        lists:reverse(lists:keysort(#entry.seq, Renames))
-    ).
+%% Whether entry `Seq` can be about a class that was there until, or from, the given entry.
+-spec is_in_life(non_neg_integer(), entry()) -> boolean().
+is_in_life(Seq, #entry{kind = 'remove-class', seq = RemovedAt}) -> Seq < RemovedAt;
+is_in_life(Seq, #entry{kind = 'new-class', seq = CreatedAt}) -> Seq > CreatedAt.
+
+%% The name that the class of an entry had at `Until`, after the renames made since, or its
+%% last one if it was removed. Followed from the entry on: a later class can have a name
+%% that this one had before.
+-spec name_until(non_neg_integer() | infinity, entry(), [entry()]) -> binary().
+name_until(_Until, #entry{class = Class, kind = 'remove-class'}, _All) ->
+    Class;
+name_until(Until, #entry{class = Class, seq = Seq}, All) ->
+    {Name, _} = follow_name(Class, name_events(Seq, Until, All)),
+    Name.
+
+%% The last name of the class that is called `Name` before `Events`, and whether it was
+%% removed under that name.
+-spec follow_name(binary(), [entry()]) -> {binary(), in_use | removed}.
+follow_name(Name, Events) ->
+    case lists:dropwhile(fun(E) -> name_lost(E) =/= Name end, Events) of
+        [#entry{kind = 'rename-class', class = New} | Later] -> follow_name(New, Later);
+        [_Removal | _] -> {Name, removed};
+        [] -> {Name, in_use}
+    end.
 
 %% A rename without its sites in `Files', which are deleted. Without the definition, it is as
 %% that of a class that has no declaration in a file, and moves none.
