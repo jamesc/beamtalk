@@ -486,27 +486,29 @@ mod tests {
         }
     }
 
-    /// The spec reader reports exactly the calls that this table judges
-    /// (`beamtalk_spec_reader_tests:traced_calls_conformance_test`).
+    /// The spec reader judges native functions by the same table
+    /// (`beamtalk_spec_reader_tests:given_up_by_conformance_test`).
     #[test]
-    fn traced_calls_match_the_spec_reader() {
+    fn given_up_by_matches_the_spec_reader() {
         let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join(
             "../../runtime/apps/beamtalk_compiler/test/fixtures/process_calls_conformance.json",
         );
-        let shared: Vec<String> =
+        let shared: std::collections::BTreeMap<String, Vec<String>> =
             serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap();
-        let mut mine: Vec<String> = CLASS_METHOD_FFI
+        let text = |row: &GivesUp| {
+            let arity = row.arity.map(|a| format!("/{a}")).unwrap_or_default();
+            format!("{}:{}{arity}", row.module, row.function)
+        };
+        let mine = CLASS_METHOD_FFI
             .iter()
             .filter(|row| row.in_caller == RESOURCE)
-            .flat_map(|row| {
-                let undo = given_up_by(row.module, row.function);
-                std::iter::once(format!("{}:{}", row.module, row.function))
-                    .chain(undo.iter().map(|u| format!("{}:{}", u.module, u.function)))
+            .map(|row| {
+                let enders = given_up_by(row.module, row.function);
+                let name = format!("{}:{}", row.module, row.function);
+                (name, enders.iter().map(text).collect())
             })
             .collect();
-        mine.sort();
-        mine.dedup();
-        assert_eq!(mine, shared);
+        assert_eq!(shared, mine);
     }
 
     #[test]

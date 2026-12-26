@@ -63,6 +63,8 @@ const ETS_DELETE: &str = "Ets delete";
 struct Body<'a> {
     class: Option<&'a ClassDefinition>,
     native: Option<&'a NativeTypeRegistry>,
+    /// Absent where a class is read on its own, before its types are known.
+    types: Option<(&'a ClassHierarchy, &'a TypeMap)>,
 }
 
 impl Body<'_> {
@@ -94,22 +96,43 @@ impl Body<'_> {
         if is_ets_reference(receiver) && ETS_CONSTRUCTORS.contains(&name.as_str()) {
             return vec![eco_format!("Ets {name}")];
         }
-        if name == "delete" {
+        if name == "delete" && self.may_be_a_table(receiver) {
             return vec![ETS_DELETE.into()];
         }
         Vec::new()
+    }
+
+    /// Whether `receiver` can be an `Ets`: anything whose type does not rule it out.
+    fn may_be_a_table(self, receiver: &Expression) -> bool {
+        if receiver.is_self()
+            || matches!(
+                receiver,
+                Expression::Super(_) | Expression::ClassReference { .. }
+            )
+        {
+            return false;
+        }
+        let Some((hierarchy, types)) = self.types else {
+            return true;
+        };
+        match types.get(receiver.span()) {
+            Some(InferredType::Known { class_name, .. }) if hierarchy.has_class(class_name) => {
+                hierarchy.is_subclass_of(class_name, "Ets")
+                    || hierarchy.is_subclass_of("Ets", class_name)
+            }
+            _ => true,
+        }
     }
 
     fn native_calls(self, module: &str, function: &str, arity: usize) -> Vec<EcoString> {
         let (Some(native), Ok(arity)) = (self.native, u8::try_from(arity)) else {
             return Vec::new();
         };
-        let calls: Vec<EcoString> = native
+        native
             .process_calls(module, function, arity)
             .iter()
             .map(EcoString::from)
-            .collect();
-        net(&calls)
+            .collect()
     }
 
     /// The calls of a `self delegate` body: those of the backing function.
@@ -219,6 +242,7 @@ fn resource_methods_with(
     let body = Body {
         class: Some(class),
         native,
+        types: None,
     };
     let own = standalone
         .iter()
@@ -399,6 +423,7 @@ impl<'a> ConstructorCheck<'a> {
         let body = Body {
             class: self.in_file.get(class_name).map(|(class, _)| *class),
             native: self.native,
+            types: Some((self.hierarchy, self.types)),
         };
         let mut findings: Vec<Finding<'_>> = Vec::new();
         for statement in &method.body {

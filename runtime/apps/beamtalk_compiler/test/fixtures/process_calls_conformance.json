@@ -1,22 +1,39 @@
-[
-  "erlang:cancel_timer",
-  "erlang:demonitor",
-  "erlang:link",
-  "erlang:monitor",
-  "erlang:open_port",
-  "erlang:port_close",
-  "erlang:register",
-  "erlang:send_after",
-  "erlang:spawn_link",
-  "erlang:start_timer",
-  "erlang:unlink",
-  "erlang:unregister",
-  "ets:delete",
-  "ets:give_away",
-  "ets:new",
-  "timer:apply_interval",
-  "timer:apply_repeatedly",
-  "timer:cancel",
-  "timer:send_after",
-  "timer:send_interval"
-]
+{
+  "erlang:link": [
+    "erlang:unlink"
+  ],
+  "erlang:monitor": [
+    "erlang:demonitor"
+  ],
+  "erlang:open_port": [
+    "erlang:port_close"
+  ],
+  "erlang:register": [
+    "erlang:unregister"
+  ],
+  "erlang:send_after": [
+    "erlang:cancel_timer"
+  ],
+  "erlang:spawn_link": [
+    "erlang:unlink"
+  ],
+  "erlang:start_timer": [
+    "erlang:cancel_timer"
+  ],
+  "ets:new": [
+    "ets:delete/1",
+    "ets:give_away"
+  ],
+  "timer:apply_interval": [
+    "timer:cancel"
+  ],
+  "timer:apply_repeatedly": [
+    "timer:cancel"
+  ],
+  "timer:send_after": [
+    "timer:cancel"
+  ],
+  "timer:send_interval": [
+    "timer:cancel"
+  ]
+}

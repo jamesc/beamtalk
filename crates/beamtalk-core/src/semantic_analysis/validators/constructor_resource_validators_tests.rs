@@ -13,7 +13,7 @@ use crate::test_helpers::test_support::parse_ok;
 fn found_beside(others: &[&str], src: &str) -> Vec<Diagnostic> {
     let mut native = NativeTypeRegistry::new();
     parse_specs_line(
-        r#"beamtalk-specs-module:lab:[#{arity => 1,export_only => true,name => <<"open">>,process_calls => [<<"ets:new/2">>]},#{arity => 1,export_only => true,name => <<"temp">>,process_calls => [<<"ets:delete/1">>,<<"ets:new/2">>]},#{arity => 1,export_only => true,name => <<"pure">>}]"#,
+        r#"beamtalk-specs-module:lab:[#{arity => 1,export_only => true,name => <<"open">>,process_calls => [<<"ets:new/2">>]},#{arity => 1,export_only => true,name => <<"temp">>},#{arity => 1,export_only => true,name => <<"close">>,process_calls => [<<"ets:delete/1">>]},#{arity => 1,export_only => true,name => <<"pure">>}]"#,
         &mut native,
     )
     .unwrap();
@@ -348,5 +348,43 @@ fn a_cycle_of_helpers_is_followed() {
             "Object subclass: Lab\n  class new: x => super new ping: x\n  ping: x => self pong: x\n  pong: x =>\n    x ifTrue: [self ping: x]\n    {TABLE}\n"
         ),
         &["`Lab>>ping:`"],
+    );
+}
+
+#[test]
+fn a_native_function_that_gives_up_counts() {
+    assert_silent(
+        "Object subclass: Lab\n  class new: x =>\n    t := (Erlang lab) open: x\n    (Erlang lab) close: t\n",
+    );
+}
+
+#[test]
+fn only_a_delete_that_can_reach_a_table_gives_it_up() {
+    let make = "Ets new: #t type: #set";
+    let head = "Object subclass: Lab\n  class delete => nil\n";
+    for delete in ["counter delete", "self delete", "Lab delete"] {
+        let src =
+            format!("{head}  class new: counter :: AtomicCounter =>\n    {delete}\n    {make}\n");
+        assert_reported(&src, &["`Ets new:type:`"]);
+    }
+    for param in ["t", "t :: Ets", "t :: Object"] {
+        assert_silent(&format!(
+            "{head}  class new: {param} =>\n    {make}\n    t delete\n"
+        ));
+    }
+}
+
+#[test]
+fn a_helper_named_delete_is_followed() {
+    assert_reported(
+        &format!("Object subclass: Lab\n  class new => super new delete\n  delete => {TABLE}\n"),
+        &["`Lab>>delete`"],
+    );
+    // In a helper, `self delete` is a method of the class, not of a table.
+    assert_reported(
+        &format!(
+            "Object subclass: Lab\n  class new => super new open\n  open =>\n    self delete\n    {TABLE}\n  delete => nil\n"
+        ),
+        &["`Lab>>open`"],
     );
 }
