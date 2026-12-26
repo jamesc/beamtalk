@@ -358,7 +358,7 @@ fn a_cached_clone_owned_by_another_user_runs_no_hooks() {
         format!("[safe]\n\tdirectory = {source}\n\tdirectory = {source}/.git\n"),
     )
     .unwrap();
-    site(
+    let (stderr, page) = site(
         &registry,
         &[
             ("BEAMTALK_REGISTRY_CACHE_DIR", cache_dir),
@@ -370,6 +370,8 @@ fn a_cached_clone_owned_by_another_user_runs_no_hooks() {
         ],
     );
     assert!(!marker.exists(), "the clone's hook ran");
+    // The refused clone was replaced by a fresh one, not just left alone.
+    assert!(page.contains("0.2.0"), "{stderr}\n{page}");
 }
 
 /// A remote that never answers costs one deadline: the cached copy is used, not

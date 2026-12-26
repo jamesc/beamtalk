@@ -497,8 +497,9 @@ fn ensure_git_index(
     // lock is released as soon as `ensure_git_index` returns, so another
     // process's swap can still start in the gap before `read_entry` runs.
     // That race only produces a spurious `Ok(None)` miss (the directory is
-    // momentarily absent mid-rename), which the miss-path retry — itself
-    // lock-protected — recovers from transparently.
+    // momentarily absent mid-rename). The miss-path retry of an exact-version
+    // lookup, itself lock-protected, recovers from that; a latest-release
+    // lookup reads once, and in that gap reports the package as not found.
     let _lock = lock_registry_cache(env, &cache_root)?;
 
     // `swap_in_index` moves the old index aside before renaming the new one
@@ -789,10 +790,11 @@ fn fast_forward_index(env: &Env, index_dir: &Utf8Path) -> FastForward {
     if !is_own_repository(index_dir) {
         return FastForward::Failed;
     }
-    match git_exec::run_network(
-        env,
+    // The shorter deadline: there is a cached copy to fall back on.
+    match git_exec::run(
         &["pull", "--quiet", "--ff-only"],
         index_dir.as_std_path(),
+        git_exec::probe_timeout(env),
     ) {
         Ok(_) => FastForward::Done,
         Err(e) if e.is_timeout() => FastForward::TimedOut,
