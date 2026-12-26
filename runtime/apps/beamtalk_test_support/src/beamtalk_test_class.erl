@@ -16,6 +16,7 @@ its name, never by a process (ADR 0167). Replaces the per-file `start_class/N`, 
     start/2, start/3,
     start_or_get/2,
     stop/1,
+    forget_moves/1,
     with_class/2,
     start_known/2,
     stop_known/1,
@@ -54,6 +55,18 @@ stop(Name) ->
         ok -> ok;
         gone -> ok
     end.
+
+-doc """
+Forget that the classes `Names` were removed, renamed or moved to another module. The runtime
+keeps that in `persistent_term`, where no table restore reaches it, and
+`beamtalk_module_activation:activate_modules/2` passes over the module of such a class. So a test
+that activates a class by its module calls this first, or it depends on the tests before it.
+""".
+-spec forget_moves([atom()]) -> ok.
+forget_moves(Names) ->
+    lists:foreach(
+        fun(Name) -> persistent_term:erase(beamtalk_superclass_module:key(Name)) end, Names
+    ).
 
 -doc """
 Run `Fun()` and always stop the class or classes afterwards (`stop/1`,

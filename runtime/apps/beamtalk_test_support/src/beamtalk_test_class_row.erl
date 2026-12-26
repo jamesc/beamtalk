@@ -63,6 +63,7 @@ through the whole-row writer the old `put_class_method` ended in).
 
 %% `insert/5` leaves facts unset (`undefined`) on purpose, which the production
 %% `publish_facts()` type does not allow: a definition always publishes them all.
+%% Not so the selectors, which the writer reads: see `selectors/1`.
 -dialyzer({nowarn_function, insert/5}).
 
 -doc """
@@ -70,7 +71,8 @@ Create the metadata row of `Name` through `beamtalk_class_metadata:publish/3`
 (mode `create`), owned by the calling process. `module`, `selectors`, `superclass` and `is_abstract` are the four
 identity facts a test names; every other published fact is left unset
 (`undefined`, or the empty default), so a test that exercises one fact in
-isolation sees no other. `undefined` for an identity fact leaves it unset.
+isolation sees no other. `undefined` for an identity fact leaves it unset, except that a
+class without selectors has none (`[]`).
 """.
 -spec insert(
     atom(), module() | undefined, [atom()] | undefined, atom() | undefined, boolean() | undefined
@@ -79,7 +81,7 @@ isolation sees no other. `undefined` for an identity fact leaves it unset.
 insert(Name, Module, Selectors, Superclass, IsAbstract) ->
     beamtalk_class_metadata:publish(Name, create, #{
         module => Module,
-        selectors => Selectors,
+        selectors => selectors(Selectors),
         superclass => Superclass,
         is_abstract => IsAbstract,
         instance_methods => undefined,
@@ -121,11 +123,18 @@ merge_identity(Name, Module, Selectors, Superclass, IsAbstract) ->
         {ok, _} ->
             put_facts(Name, #{
                 module => Module,
-                selectors => Selectors,
+                selectors => selectors(Selectors),
                 superclass => Superclass,
                 is_abstract => IsAbstract
             })
     end.
+
+%% Always a list, as in production. Publishing a class compares its selectors with what loaded code
+%% relies on (`beamtalk_class_assumptions`). So `undefined` passed only while no loaded module
+%% mentioned a class of that name, which depended on the tests that had run on the node.
+-spec selectors([atom()] | undefined) -> [atom()].
+selectors(undefined) -> [];
+selectors(Selectors) -> Selectors.
 
 -doc """
 Republish `Name`'s row (`beamtalk_class_metadata:publish/3`, mode `reload`)

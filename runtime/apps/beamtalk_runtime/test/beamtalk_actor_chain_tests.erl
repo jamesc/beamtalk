@@ -138,7 +138,7 @@ only_the_subclass_is_loaded() ->
     ok = beamtalk_test_module:unload('bt@logging_counter'),
     ok = beamtalk_test_module:unload('bt@counter'),
     %% White-box: forget that `Counter` was removed, to stand for a class never loaded.
-    _ = persistent_term:erase(beamtalk_superclass_module:key('Counter')),
+    ok = beamtalk_test_class:forget_moves(['Counter']),
     {module, _} = code:ensure_loaded('bt@logging_counter'),
     ?assertEqual(not_found, beamtalk_class_metadata:lookup_module('Counter')),
     ok.

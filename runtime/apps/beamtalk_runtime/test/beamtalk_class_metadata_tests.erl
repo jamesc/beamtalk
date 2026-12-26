@@ -95,7 +95,7 @@ the_helper_restores_the_method_records_of_a_class_test() ->
         ok = beamtalk_test_class_row:delete('Counter')
     end),
     %% White-box: the delete marked `Counter` as removed, which no table holds.
-    _ = persistent_term:erase(beamtalk_superclass_module:key('Counter')),
+    ok = beamtalk_test_class:forget_moves(['Counter']),
     ?assertEqual({ok, 'bt@counter'}, beamtalk_class_metadata:lookup_module('Counter')),
     ?assertEqual(Records, beamtalk_class_metadata:lookup_method_records('Counter', instance)).
 
@@ -155,7 +155,8 @@ partial_module_only_test() ->
     with_clean_table(fun() ->
         ok = beamtalk_test_class_row:insert('Reg', some_mod, undefined, undefined, undefined),
         ?assertEqual({ok, some_mod}, beamtalk_class_metadata:lookup_module('Reg')),
-        ?assertEqual(not_found, beamtalk_class_metadata:lookup_methods('Reg')),
+        %% The selectors have no such sentinel: a definition always publishes a list.
+        ?assertEqual({ok, some_mod, []}, beamtalk_class_metadata:lookup_methods('Reg')),
         ?assertEqual(not_found, beamtalk_class_metadata:lookup_superclass('Reg'))
     end).
 
@@ -166,7 +167,7 @@ superclass_none_is_not_unset_test() ->
         ?assertEqual({ok, none}, beamtalk_class_metadata:lookup_superclass('Root'))
     end).
 
-%% An empty selector list is a real value, distinct from `undefined`.
+%% An empty selector list is a real value.
 empty_selectors_is_not_unset_test() ->
     with_clean_table(fun() ->
         ok = beamtalk_test_class_row:insert('NoClassMethods', m, [], 'Object', undefined),

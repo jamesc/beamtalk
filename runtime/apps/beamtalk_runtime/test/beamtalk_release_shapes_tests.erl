@@ -21,16 +21,34 @@ migration table.
 
 -include_lib("eunit/include/eunit.hrl").
 
+%% Also for `beamtalk_release_tests`
+-export([register_fixture_classes/0]).
+
 fixtures_dir() ->
     filename:dirname(code:which(?MODULE)).
+
+%% `extract_shapes/2` runs in a node of its own in production. Here earlier suites can have left:
+%% - no class table under a running runtime, when the test process that owned it is gone;
+%% - a fixture module loaded with no class registry up, which leaves its class unregistered (BT-6478);
+%% - the mark that a fixture's class was removed (`beamtalk_object_class_tests` removes every class):
+%%   `activate_modules/2` then passes over its module.
+register_fixture_classes() ->
+    _ = beamtalk_test_boot:registry(),
+    ok = beamtalk_test_boot:boot_real_stdlib('Integer'),
+    lists:foreach(
+        fun beamtalk_test_module:unload/1,
+        ['bt@release_shapes_root', 'bt@release_shapes_leaf']
+    ),
+    ok = beamtalk_test_class:forget_moves(['ReleaseShapesRoot', 'ReleaseShapesLeaf']),
+    {ok, Shapes} = beamtalk_release_shapes:extract_shapes([], [fixtures_dir()]),
+    Shapes.
 
 %%====================================================================
 %% extract_shapes/2 — the real, compiled two-class fixture
 %%====================================================================
 
 extract_shapes_finds_both_fixture_classes_test() ->
-    Dir = fixtures_dir(),
-    {ok, Shapes} = beamtalk_release_shapes:extract_shapes([], [Dir]),
+    Shapes = register_fixture_classes(),
     ?assert(maps:is_key(<<"ReleaseShapesRoot">>, Shapes)),
     ?assert(maps:is_key(<<"ReleaseShapesLeaf">>, Shapes)).
 
@@ -50,8 +68,7 @@ extract_shapes_returns_error_when_a_collection_is_in_progress_test() ->
     end.
 
 extract_shapes_root_entry_has_default_version_and_own_field_test() ->
-    Dir = fixtures_dir(),
-    {ok, Shapes} = beamtalk_release_shapes:extract_shapes([], [Dir]),
+    Shapes = register_fixture_classes(),
     RootEntry = maps:get(<<"ReleaseShapesRoot">>, Shapes),
     ?assertEqual(1, maps:get(version, RootEntry)),
     ?assertEqual(#{<<"label">> => <<"String">>}, maps:get(fields, RootEntry)),
@@ -61,8 +78,7 @@ extract_shapes_root_entry_has_default_version_and_own_field_test() ->
     ?assertEqual(beamtalk_module_abi:abi(), maps:get(module_abi, RootEntry)).
 
 extract_shapes_leaf_entry_has_declared_version_and_flattened_fields_test() ->
-    Dir = fixtures_dir(),
-    {ok, Shapes} = beamtalk_release_shapes:extract_shapes([], [Dir]),
+    Shapes = register_fixture_classes(),
     LeafEntry = maps:get(<<"ReleaseShapesLeaf">>, Shapes),
     ?assertEqual(2, maps:get(version, LeafEntry)),
     %% Flattened: this class's own `qty` merged with the inherited `label`.
@@ -82,8 +98,7 @@ class_shape_entry_returns_undefined_for_an_unregistered_class_test() ->
     ?assertEqual(undefined, beamtalk_release_shapes:class_shape_entry('NoSuchClassAtAll')).
 
 class_shape_entry_matches_the_extract_shapes_projection_test() ->
-    Dir = fixtures_dir(),
-    {ok, Shapes} = beamtalk_release_shapes:extract_shapes([], [Dir]),
+    Shapes = register_fixture_classes(),
     %% Now that extract_shapes/2 has activated the fixtures, calling
     %% class_shape_entry/1 directly (as a future live `Beamtalk
     %% shapeManifest` would) must report the exact same entry —
@@ -101,14 +116,12 @@ class_field_shape_returns_undefined_for_an_unregistered_class_test() ->
     ?assertEqual(undefined, beamtalk_release_shapes:class_field_shape('NoSuchClassAtAll')).
 
 class_field_shape_returns_own_fields_for_registered_root_class_test() ->
-    Dir = fixtures_dir(),
-    {ok, _} = beamtalk_release_shapes:extract_shapes([], [Dir]),
+    _ = register_fixture_classes(),
     Shape = beamtalk_release_shapes:class_field_shape('ReleaseShapesRoot'),
     ?assertEqual(#{<<"label">> => {<<"String">>, <<"eager">>}}, Shape).
 
 class_field_shape_returns_flattened_fields_for_registered_subclass_test() ->
-    Dir = fixtures_dir(),
-    {ok, _} = beamtalk_release_shapes:extract_shapes([], [Dir]),
+    _ = register_fixture_classes(),
     Shape = beamtalk_release_shapes:class_field_shape('ReleaseShapesLeaf'),
     ?assertEqual(
         #{

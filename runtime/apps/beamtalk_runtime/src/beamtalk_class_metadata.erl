@@ -21,7 +21,7 @@ same three lifecycle points (a start, a redefinition, a removal) — and the
 Each row is a `#class_metadata{}` record keyed by `name`:
 
 * `module`      — defining BEAM module, or `undefined` if unset
-* `selectors`   — local class-method selectors, or `undefined` if unset
+* `selectors`   — local class-method selectors, `[]` for none
 * `superclass`  — superclass atom, `none` for a root class, or `undefined` if unset
 * `is_abstract` — whether the class is abstract, or `undefined` if unset
   (ADR 0109 amendment)
@@ -230,7 +230,7 @@ a table deleted between an existence check and the op (teardown/shutdown).
 -record(class_metadata, {
     name :: class_name(),
     module :: module() | undefined,
-    selectors :: [selector()] | undefined,
+    selectors = [] :: [selector()],
     superclass :: superclass() | undefined,
     %% ADR 0084: true once a runtime/builder class-method fun has been
     %% installed for this class. The dispatch-time gate: false means the funs
@@ -972,16 +972,13 @@ lookup_module(Name) ->
 -doc """
 Look up a class's module and local class-method selectors.
 
-Returns `{ok, Module, Selectors}` only when both fields have been written (an
-empty selector list is valid); otherwise `not_found`. The two are always written
-together (`insert/4`), so requiring a non-`undefined` module keeps the return
-honest with the `module()` spec even if a row carries only one of them.
+Returns `{ok, Module, Selectors}`, or `not_found` when the class has no row or its
+row no module, which keeps the return honest with the `module()` spec.
 """.
 -spec lookup_methods(class_name()) -> {ok, module(), [selector()]} | not_found.
 lookup_methods(Name) ->
     case row(Name) of
         {ok, #class_metadata{module = undefined}} -> not_found;
-        {ok, #class_metadata{selectors = undefined}} -> not_found;
         {ok, #class_metadata{module = Module, selectors = Selectors}} -> {ok, Module, Selectors};
         not_found -> not_found
     end.
