@@ -64,9 +64,10 @@ A foreman decides after each stage how it goes on. Your answers go to the agents
      and `Pull requests`, that ends after some days. Only the service gets it.
      It acts as you, and code that the coder runs can read it. That code could merge a pull request,
      replace the files of a release, or push a tag `v*`, which starts a release. So let the token end
-     soon, and in the repository's settings require checks for `main`, make releases immutable, and add a
-     ruleset for the tags `v*` that nobody can bypass. That one also refuses your own release tag
-     ([releasing](releasing.md)): turn it off for that push.
+     soon, and add two rulesets in the repository's settings that nobody can bypass: one that requires
+     checks for `main`, and one for the tags `v*` that restricts creations, updates and deletions. That one
+     also refuses your own release tag ([releasing](releasing.md)): turn it off for that push. Neither
+     keeps the token from replacing the files of a release.
 
    Run each line alone, paste the key and press Enter. Nothing shows:
 
