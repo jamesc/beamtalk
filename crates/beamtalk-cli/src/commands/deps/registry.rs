@@ -356,8 +356,44 @@ pub fn ensure_index(
             }
             Ok(dir.clone())
         }
-        RegistryLocation::Git(url) => ensure_git_index(env, url, project_root, refresh),
+        RegistryLocation::Git(url) => {
+            let freshness = if refresh {
+                Freshness::Refreshed
+            } else {
+                Freshness::Cached
+            };
+            ensure_git_index(env, url, project_root, freshness)
+        }
     }
+}
+
+/// [`ensure_index`] for a command that must not work from an old copy
+/// (`publish`): the refresh gets the full network deadline, and failing it is
+/// an error instead of a warning.
+///
+/// # Errors
+///
+/// Returns an error if the index is unavailable or cannot be refreshed.
+pub fn ensure_fresh_index(
+    env: &Env,
+    location: &RegistryLocation,
+    project_root: &Utf8Path,
+) -> Result<Utf8PathBuf> {
+    match location {
+        RegistryLocation::LocalDir(_) => ensure_index(env, location, project_root, true),
+        RegistryLocation::Git(url) => ensure_git_index(env, url, project_root, Freshness::Required),
+    }
+}
+
+/// How old a cached git index may be.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Freshness {
+    /// Any copy will do.
+    Cached,
+    /// Refresh it; use the cached copy, with a warning, if that fails.
+    Refreshed,
+    /// Refresh it or fail.
+    Required,
 }
 
 /// Where a git-backed registry index for `url` is cached on disk.
@@ -473,7 +509,7 @@ fn ensure_git_index(
     env: &Env,
     url: &str,
     project_root: &Utf8Path,
-    refresh: bool,
+    freshness: Freshness,
 ) -> Result<Utf8PathBuf> {
     // Unit tests must never clone (or even lock) under the real, shared
     // `~/.beamtalk/registry/`: each throwaway `file://` registry hashes to a
@@ -497,9 +533,8 @@ fn ensure_git_index(
     // lock is released as soon as `ensure_git_index` returns, so another
     // process's swap can still start in the gap before `read_entry` runs.
     // That race only produces a spurious `Ok(None)` miss (the directory is
-    // momentarily absent mid-rename). The miss-path retry of an exact-version
-    // lookup, itself lock-protected, recovers from that; a latest-release
-    // lookup reads once, and in that gap reports the package as not found.
+    // momentarily absent mid-rename). `read_entry_recovering` reads a miss
+    // again under the lock, which recovers from that.
     let _lock = lock_registry_cache(env, &cache_root)?;
 
     // `swap_in_index` moves the old index aside before renaming the new one
@@ -511,19 +546,27 @@ fn ensure_git_index(
     let has_index = index_dir.join("packages").is_dir();
 
     if has_index {
-        if !refresh {
+        if freshness == Freshness::Cached {
             debug!(%index_dir, "Using existing registry index");
             return Ok(index_dir);
         }
 
         info!(url = %git_exec::redact_url_credentials(url), "Refreshing registry index");
-        match fast_forward_index(env, &index_dir) {
+        match fast_forward_index(&index_dir, refresh_timeout(env, freshness)) {
             FastForward::Done => return Ok(index_dir),
             // A remote that did not answer would not answer a clone either:
             // don't make the user wait a second time.
-            FastForward::TimedOut => {
-                warn_stale_index(url, &index_dir);
+            FastForward::TimedOut if freshness == Freshness::Refreshed => {
+                warn_stale_index(url, &index_dir, true);
                 return Ok(index_dir);
+            }
+            FastForward::TimedOut => {
+                miette::bail!(
+                    "Could not refresh the registry index ({}): the registry did not answer \
+                     in time.\n\n  {}",
+                    git_exec::redact_url_credentials(url),
+                    TIMEOUT_HINT
+                );
             }
             FastForward::Failed => {}
         }
@@ -533,13 +576,13 @@ fn ensure_git_index(
     match clone_and_swap_index(env, url, &cache_root, &index_dir) {
         Ok(()) => Ok(index_dir),
         Err(e) => {
-            if has_index {
+            if has_index && freshness != Freshness::Required {
                 // Keep serving the stale index — a refresh is best-effort, and
                 // the lookup that triggered it reports its own error if the
                 // package really is absent. The answer may be out of date, so
                 // say so.
                 debug!(%index_dir, error = %e, "Registry refresh failed, keeping existing index");
-                warn_stale_index(url, &index_dir);
+                warn_stale_index(url, &index_dir, false);
                 Ok(index_dir)
             } else {
                 Err(e)
@@ -548,9 +591,21 @@ fn ensure_git_index(
     }
 }
 
+const TIMEOUT_HINT: &str = "BEAMTALK_GIT_TIMEOUT_SECS sets a longer limit, in seconds.";
+
+/// The deadline for refreshing a cached index: the shorter one when the cached
+/// copy can answer instead.
+fn refresh_timeout(env: &Env, freshness: Freshness) -> std::time::Duration {
+    if freshness == Freshness::Required {
+        git_exec::network_timeout(env)
+    } else {
+        git_exec::probe_timeout(env)
+    }
+}
+
 /// Say that `index_dir` is being used although it could not be refreshed, and
 /// how old it is: the date of the registry's latest change that it holds.
-fn warn_stale_index(url: &str, index_dir: &Utf8Path) {
+fn warn_stale_index(url: &str, index_dir: &Utf8Path, timed_out: bool) {
     let date = is_own_repository(index_dir)
         .then(|| {
             git_exec::run_local_unchecked(&["log", "-1", "--format=%cs"], index_dir.as_std_path())
@@ -563,6 +618,9 @@ fn warn_stale_index(url: &str, index_dir: &Utf8Path) {
         git_exec::redact_url_credentials(url),
         date.unwrap_or_default()
     );
+    if timed_out {
+        errln!("  The refresh timed out; {TIMEOUT_HINT}");
+    }
 }
 
 /// Clone the index into a scratch directory and swap it in only once it is
@@ -581,6 +639,103 @@ fn clone_and_swap_index(
         return Err(e);
     }
     swap_in_index(&staging_dir, index_dir)
+}
+
+/// Get rid of a replaced clone: delete it, unless it holds work that is not in
+/// the registry (a `publish` whose push or commit failed), or git cannot tell.
+/// Then it is moved to `index.kept-N` beside the index, and a warning says so.
+fn retire_clone(clone_dir: &Utf8Path) -> Result<()> {
+    if !clone_dir.join(".git").is_dir() {
+        let _ = remove_dir_all_retrying(clone_dir.as_std_path());
+        return Ok(());
+    }
+    let unpublished = is_own_repository(clone_dir)
+        .then(|| has_local_work(clone_dir))
+        .flatten();
+    if unpublished == Some(false) {
+        let _ = remove_dir_all_retrying(clone_dir.as_std_path());
+        return Ok(());
+    }
+
+    let mut n = 1u32;
+    let mut kept = clone_dir.with_file_name("index.kept-1");
+    while kept.exists() {
+        n += 1;
+        kept = clone_dir.with_file_name(format!("index.kept-{n}"));
+    }
+    rename_retrying(clone_dir.as_std_path(), kept.as_std_path())
+        .into_diagnostic()
+        .wrap_err_with(|| format!("Failed to move aside registry index '{clone_dir}'"))?;
+    let why = if unpublished.is_some() {
+        "held work that is not in the registry"
+    } else {
+        "could not be checked for work that is not in the registry"
+    };
+    errln!(
+        "warning: the cached registry index {why}; it was kept at '{kept}'. \
+         To publish from it, commit what is uncommitted or finish the rebase there \
+         first, then: git pull --rebase && git push"
+    );
+    Ok(())
+}
+
+/// Whether the clone at `index_dir` has a commit made in it that no remote
+/// branch holds, a change staged for one, or an entry `publish` wrote and never
+/// staged. What it got from the registry (the
+/// clone itself and each fast-forward, read from the reflog) doesn't count, or a
+/// registry that rewrites its history would look like local work. `None` if git
+/// cannot tell.
+fn has_local_work(index_dir: &Utf8Path) -> Option<bool> {
+    let git = |args: &[&str]| {
+        git_exec::run_local_unchecked(args, index_dir.as_std_path())
+            .ok()
+            .filter(|out| out.success)
+            .map(|out| out.stdout_trimmed().to_string())
+    };
+    let received = git(&[
+        "log",
+        "--walk-reflogs",
+        "--format=%H",
+        "--grep-reflog=^clone:",
+        "--grep-reflog=Fast-forward$",
+        "HEAD",
+    ])?;
+    // Branches too: in the middle of a rebase, HEAD is the registry's tip and
+    // only the branch still holds the unpublished commit.
+    let mut args = vec![
+        "rev-list",
+        "--count",
+        "HEAD",
+        "--branches",
+        "--not",
+        "--remotes",
+    ];
+    args.extend(received.lines());
+    // A damaged file is never staged, and a damaged entry does not parse, so
+    // none of these keeps a clone that is only corrupt. An ignored file counts:
+    // an ignore rule is one way `git add` fails.
+    let written = [
+        git(&["ls-files", "--others", "--", "packages"])?,
+        git(&["diff", "--name-only", "--", "packages"])?,
+    ];
+    Some(
+        git(&args)? != "0"
+            || !git(&["diff", "--cached", "--name-only"])?.is_empty()
+            || written
+                .iter()
+                .flat_map(|paths| paths.lines())
+                .any(|path| is_valid_entry(&index_dir.join(path))),
+    )
+}
+
+/// Whether `path` is a `packages/<name>.toml` that reads as `name`'s entry.
+fn is_valid_entry(path: &Utf8Path) -> bool {
+    if path.extension() != Some("toml") {
+        return false;
+    }
+    path.file_stem().is_some_and(|name| {
+        std::fs::read_to_string(path).is_ok_and(|content| parse_index_entry(name, &content).is_ok())
+    })
 }
 
 /// Replace the cached clone of `url` with a fresh one (BT-5416). For a cache
@@ -680,7 +835,8 @@ struct RecoveryHints {
 }
 
 /// Read a package's index entry (`Ok(None)` when it has none), recovering a
-/// corrupt cache: see [`with_index_recovery`].
+/// corrupt cache: see [`with_index_recovery`]. A miss in a cached clone is read
+/// again under its lock: another process may have been replacing it.
 pub(crate) fn read_entry_recovering(
     env: &Env,
     location: &RegistryLocation,
@@ -696,8 +852,32 @@ pub(crate) fn read_entry_recovering(
         ),
     };
     with_index_recovery(env, location, project_root, index_root, &hints, |root| {
-        read_entry_checked(root, name)
+        match read_entry_checked(root, name) {
+            Ok(None) if matches!(location, RegistryLocation::Git(_)) => {
+                let _lock =
+                    lock_index(env, location, project_root).map_err(IndexReadError::Other)?;
+                read_entry_checked(root, name)
+            }
+            read => read,
+        }
     })
+}
+
+/// Keep every other `beamtalk` process from refreshing or replacing the cached
+/// clone of a git registry while the guard lives. `None` for a local registry,
+/// which has no clone.
+pub(crate) fn lock_index(
+    env: &Env,
+    location: &RegistryLocation,
+    project_root: &Utf8Path,
+) -> Result<Option<crate::commands::dir_lock::DirLock>> {
+    let RegistryLocation::Git(url) = location else {
+        return Ok(None);
+    };
+    let cache_root = registry_cache_root(env, url, project_root);
+    let lock = lock_registry_cache(env, &cache_root)?;
+    recover_orphaned_index(&cache_root.join("index"));
+    Ok(Some(lock))
 }
 
 /// Every package entry in the index, sorted by name, recovering a corrupt
@@ -755,7 +935,10 @@ fn swap_in_index(staging_dir: &Utf8Path, index_dir: &Utf8Path) -> Result<()> {
         |from: &Utf8Path, to: &Utf8Path| rename_retrying(from.as_std_path(), to.as_std_path());
     if index_dir.exists() {
         let previous = index_dir.with_extension("previous");
-        let _ = remove_dir_all_retrying(previous.as_std_path());
+        // Left by a swap that was interrupted before it retired the old clone.
+        if previous.exists() {
+            retire_clone(&previous)?;
+        }
         rename(index_dir, &previous)
             .into_diagnostic()
             .wrap_err_with(|| format!("Failed to move aside registry index '{index_dir}'"))?;
@@ -767,7 +950,11 @@ fn swap_in_index(staging_dir: &Utf8Path, index_dir: &Utf8Path) -> Result<()> {
             let _ = rename(&previous, index_dir);
             return result;
         }
-        let _ = remove_dir_all_retrying(previous.as_std_path());
+        // The new index is in place whatever happens to the old one: what
+        // can't be retired now stays in `index.previous` for the next swap.
+        if let Err(e) = retire_clone(&previous) {
+            debug!(%previous, error = %e, "Failed to retire the replaced registry index");
+        }
         return Ok(());
     }
 
@@ -786,15 +973,14 @@ enum FastForward {
 }
 
 /// Fast-forward the cached clone at `index_dir`.
-fn fast_forward_index(env: &Env, index_dir: &Utf8Path) -> FastForward {
+fn fast_forward_index(index_dir: &Utf8Path, timeout: std::time::Duration) -> FastForward {
     if !is_own_repository(index_dir) {
         return FastForward::Failed;
     }
-    // The shorter deadline: there is a cached copy to fall back on.
     match git_exec::run(
         &["pull", "--quiet", "--ff-only"],
         index_dir.as_std_path(),
-        git_exec::probe_timeout(env),
+        timeout,
     ) {
         Ok(_) => FastForward::Done,
         Err(e) if e.is_timeout() => FastForward::TimedOut,
@@ -1740,6 +1926,42 @@ git = "g"
     // of the real `~/.beamtalk/registry/`, and `ensure_git_index` panics
     // without one (BT-3900). The override is thread-local, so these tests
     // need no `#[serial(env_var)]` against the env-var override tests below.
+
+    /// BT-7185: a read in the middle of another process's swap is not a miss.
+    #[test]
+    fn test_a_read_during_a_swap_is_not_a_miss() {
+        let cache = test_support::IsolatedRegistryCache::new();
+        let _guard = cache.enter();
+        let (_src, url) = make_git_index(&[(
+            "json",
+            "name = \"json\"\n[[versions]]\nversion = \"0.1.0\"\ngit = \"https://example.com/json\"\n",
+        )]);
+        let env = Env::from_pairs(Vec::<(String, String)>::new());
+        let location = RegistryLocation::Git(url);
+        let project = TempDir::new().unwrap();
+        let project = Utf8PathBuf::from_path_buf(project.path().to_path_buf()).unwrap();
+        let index = ensure_index(&env, &location, &project, false).unwrap();
+        // Where `swap_in_index` leaves the clone between its two renames.
+        std::fs::rename(&index, index.with_extension("previous")).unwrap();
+
+        let (_, entry) = read_entry_recovering(&env, &location, &project, index, "json").unwrap();
+
+        assert!(entry.is_some());
+    }
+
+    /// BT-7185: `publish` waits for its refresh as long as a clone would.
+    #[test]
+    fn test_required_refresh_gets_the_network_deadline() {
+        let env = Env::from_pairs(Vec::<(String, String)>::new());
+        assert_eq!(
+            refresh_timeout(&env, Freshness::Required),
+            git_exec::network_timeout(&env)
+        );
+        assert_eq!(
+            refresh_timeout(&env, Freshness::Refreshed),
+            git_exec::probe_timeout(&env)
+        );
+    }
 
     #[test]
     fn test_ensure_index_clones_git_registry() {
