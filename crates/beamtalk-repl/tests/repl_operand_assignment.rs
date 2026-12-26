@@ -557,6 +557,40 @@ fn a_returned_construct_is_compiled_as_the_construct() {
     check_with("returned", known, &assigned);
 }
 
+/// BT-7152: a `^` that ends the input early throws the bindings map with what the
+/// construct under it wrote.
+#[test]
+fn a_construct_returned_early_is_a_producer() {
+    let known = &["y"];
+    let mut inputs = Vec::new();
+    let mut reported = 0;
+    for construct in CONSTRUCTS.iter().chain(MATCHES).chain(WRITING_OPERANDS) {
+        for frame in [
+            "^C. 5",
+            "^(C) size. 5",
+            "true ifTrue: [^C]. 5",
+            "#(1) do: [:i | ^C]. 5",
+        ] {
+            let input = format!("{}\n", frame.replacen('C', construct, 1));
+            if generate(&input, "accepted", known) == Ok(None) {
+                continue;
+            }
+            let lost = with_fault(Fault::ReplAssignedConstructNotASite, || {
+                generate(&input, "lost", known)
+            });
+            reported +=
+                usize::from(matches!(lost, Err(e) if e.contains("ConstructCarrierInPlace")));
+            inputs.push(input);
+        }
+    }
+    assert!(inputs.len() >= 40, "only {} are accepted", inputs.len());
+    if cfg!(debug_assertions) {
+        // The others are producer sites wherever they stand.
+        assert!(reported >= 3, "only {reported} are reported");
+    }
+    check_with("early", known, &inputs);
+}
+
 /// Reduced programs of BT-7152, BT-7182 and BT-7193, whose lowering the verifier
 /// reported, and the session's variables. The others are new: a construct that
 /// writes a session variable is refused as the receiver of a message (BT-3913).

@@ -57,6 +57,19 @@ wf
 wg
 // => 2
 
+// So does one with statements after it, which do not run.
+^[wh := 9. true] value. wh := 0
+// => true
+
+wh
+// => 9
+
+(b > 0) ifTrue: [^#(1, 2) collect: [:e | wi := e]]. 5
+// => [1,2]
+
+wi
+// => 2
+
 // List operations whose block writes, as an assigned value and nested.
 z := 5. #(1) flatMap: [:e | #(2) flatMap: [:f | z := f. #(f)]]. z
 // => 2

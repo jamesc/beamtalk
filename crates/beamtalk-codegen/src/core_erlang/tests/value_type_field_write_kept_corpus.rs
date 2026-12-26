@@ -14,6 +14,7 @@ use super::field_assignment_value_position::VT_HEADER;
 use super::value_type_fold_family_corpus::run_erlang_probes;
 use super::{codegen, compile};
 use crate::core_erlang::fault::{self, Fault};
+use crate::core_erlang::selector_mangler::method_fn_name;
 
 /// Expressions that set `self.m` to 7, whatever their value is. `xs` is `#(1, 2)`.
 const CONSTRUCTS: &[&str] = &[
@@ -42,6 +43,23 @@ const CONSTRUCTS: &[&str] = &[
     "[self.m := 7. 3] on: Error do: [:e | 4]",
     "[self.m := 7. 3] ensure: [4]",
     "[3] ensure: [self.m := 7]",
+    // With a write to a local, which puts the construct on its other lowering.
+    "[t := 1. self.m := 7. 3] value",
+    "xs isEmpty ifFalse: [t := 1. self.m := 7. 3]",
+    "xs isEmpty ifTrue: [t := 1. 2] ifFalse: [self.m := 7. 3]",
+    "xs notNil and: [t := 1. self.m := 7. true]",
+    "nil ifNil: [t := 1. self.m := 7. 3]",
+    "xs ifNotNil: [:e | t := 1. self.m := 7. 3]",
+    "xs size timesRepeat: [t := 1. self.m := 7]",
+    "xs do: [:e | t := e. self.m := 7]",
+    "xs collect: [:e | t := e. self.m := 7. e]",
+    "xs inject: 0 into: [:a :e | t := e. self.m := 7. e]",
+    "xs detect: [:e | t := e. false] ifNone: [self.m := 7. 3]",
+    "xs detect: [:e | t := e. self.m := 7. false] ifNone: [3]",
+    "xs detect: [:e | e > 5] ifNone: [t := 1. self.m := 7. 3]",
+    "1 match: [1 -> [t := 1. self.m := 7. 3] value; _ -> 0]",
+    "[t := 1. self.m := 7. 3] on: Error do: [:e | 4]",
+    "[t := 1. 3] ensure: [self.m := 7]",
 ];
 
 /// Statements that evaluate `C` once.
@@ -109,7 +127,7 @@ const REFUSALS: &[&str] = &["Cannot assign to field", "Cannot mutate field"];
 
 fn method(name: &str, construct: &str, place: &str) -> String {
     let statement = place.replace('C', construct);
-    format!("  {name} =>\n    xs := #(1, 2).\n    {statement}.\n    self.m\n")
+    format!("  {name} =>\n    xs := #(1, 2).\n    t := 0.\n    {statement}.\n    self.m\n")
 }
 
 /// Every program that isn't refused, `(name, method)`, and how many are.
@@ -151,7 +169,12 @@ fn a_field_written_in_a_construct_is_kept_or_refused_in_every_place() {
     let names: Vec<String> = programs.iter().map(|(name, _)| name.clone()).collect();
     let calls: Vec<(String, String)> = names
         .iter()
-        .map(|name| (name.clone(), format!("test:{name}(Self)")))
+        .map(|name| {
+            (
+                name.clone(),
+                format!("test:'{}'(Self)", method_fn_name(name)),
+            )
+        })
         .collect();
     let setup = "Self = #{m => 0, n => 0}";
     let Some(observed) = run_erlang_probes(&[core.as_str()], STUBS, setup, &calls) else {
@@ -181,6 +204,10 @@ fn a_write_nothing_reads_compiles_only_without_the_check() {
         ("xs isEmpty or: [self.m := 7. true]", "(C) isNil"),
         (
             "xs detect: [:e | e > 5] ifNone: [self.m := 7. 3]",
+            "r := C. r",
+        ),
+        (
+            "xs detect: [:e | t := e. false] ifNone: [self.m := 7. 3]",
             "r := C. r",
         ),
     ] {

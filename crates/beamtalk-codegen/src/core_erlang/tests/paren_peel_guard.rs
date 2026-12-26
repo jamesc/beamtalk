@@ -142,15 +142,15 @@ const CEILINGS: &[(&str, usize)] = &[
         "beamtalk-codegen/src/core_erlang/patterns/match_lowering.rs",
         5,
     ),
+    // BT-7152: a prompt statement, which keeps its parentheses (`(^x)`).
+    ("beamtalk-codegen/src/core_erlang/repl_nlr.rs", 1),
     ("beamtalk-codegen/src/core_erlang/sequencing.rs", 4),
     // BT-7135: `construct_statement_site` peels a method-body statement, which
     // keeps its parentheses.
     ("beamtalk-codegen/src/core_erlang/threaded_expr.rs", 9),
     ("beamtalk-codegen/src/core_erlang/threaded_prelude.rs", 9),
-    // BT-7135: a REPL statement (`repl_statement_in_sites`) and an assignment's
-    // value (`repl_assigned_construct_site`). BT-7152: the statement again
-    // (`repl_operand_needs_prelude`).
-    ("beamtalk-codegen/src/core_erlang/threaded_producers.rs", 4),
+    // BT-7135: the value of an assignment or `^` (`repl_held_construct_site`).
+    ("beamtalk-codegen/src/core_erlang/threaded_producers.rs", 2),
     (
         "beamtalk-codegen/src/core_erlang/threaded_rebind_sites.rs",
         4,

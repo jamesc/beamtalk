@@ -260,8 +260,9 @@ log_lost_bindings(Expression, {error, {eval_error, _, Error}, _, _, _} = Result)
 log_lost_bindings(_Expression, Result) ->
     Result.
 
-%% The input is in the metadata only: it may hold a secret as a literal, which a
-%% plain-text log must not show, and redaction works on values, not on source.
+%% The input is in the metadata only: it may hold a secret as a literal, and
+%% redaction works on values, not on source. The text format and the live log
+%% stream don't print it; the JSON `workspace.log` does, for the bug report.
 -spec log_if_lost(term(), binary()) -> ok.
 log_if_lost(Error, Input) ->
     case beamtalk_eval_bindings:is_lost(Error) of

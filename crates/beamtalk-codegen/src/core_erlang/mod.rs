@@ -276,12 +276,11 @@ impl CoreErlangGenerator {
     ) -> Result<carrier::Lowered> {
         let sequenced: Vec<_> = self.precompiled_subexprs.keys().copied().collect();
         let checked = self.reject_value_self_field_write_outside(expr, false, &sequenced);
-        // A more precise error of the lowering itself comes first.
-        let lowered = self.lower_closed(expr)?;
-        if !fault!(FieldWriteDroppedWithState) {
-            checked?;
+        let lowered = self.lower_closed(expr);
+        if fault!(FieldWriteDroppedWithState) {
+            return lowered;
         }
-        Ok(lowered)
+        CodeGenError::refusing(lowered, checked)
     }
 
     /// The document of `expr`, an operand or a segment whose value is read
@@ -601,8 +600,11 @@ impl CoreErlangGenerator {
                         // method body, now that branch/exception/
                         // stateful-block arms have their own `threaded_expression`
                         // consumers too.
+                        //
+                        // At the prompt the value may be a construct that is no
+                        // operand site: its bindings are in the state thrown.
                         let frame = self.current_frame();
-                        let tv = self.threaded_expression(value, frame)?;
+                        let tv = self.lower_held_value(value, frame)?;
                         let dispatch_doc = self.threaded_prelude_doc(&tv.prelude);
                         let result_doc = self.threaded_value_doc(&tv.value);
                         (dispatch_doc, result_doc)

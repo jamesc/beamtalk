@@ -284,6 +284,21 @@ pub enum CodeGenError {
 }
 
 impl CodeGenError {
+    /// `lowered` once `refusal`, a check of the source, has passed. An error of
+    /// the lowering that tells the user what to change comes before the refusal,
+    /// one that reports a compiler bug comes after it (BT-7162).
+    pub(in crate::core_erlang) fn refusing<T>(
+        lowered: std::result::Result<T, Self>,
+        refusal: std::result::Result<(), Self>,
+    ) -> std::result::Result<T, Self> {
+        match lowered {
+            Err(error) if !matches!(error, Self::WriteNotThreaded { .. } | Self::Internal(_)) => {
+                Err(error)
+            }
+            lowered => refusal.and(lowered),
+        }
+    }
+
     /// [`Self::WriteNotThreaded`] for the construct `expr`.
     pub(in crate::core_erlang) fn write_not_threaded(
         expr: &beamtalk_core::ast::Expression,

@@ -588,7 +588,7 @@ impl CoreErlangGenerator {
             ));
         };
         let local = id.name.to_string();
-        let inner_value = self.lower_assigned_value(value, frame)?;
+        let inner_value = self.lower_held_value(value, frame)?;
         let mut prelude = inner_value.prelude;
         let value_doc = self.threaded_value_doc(&inner_value.value);
         // In a REPL input the frame's map is the bindings map: the assigned
