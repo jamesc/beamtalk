@@ -51,7 +51,14 @@ def main():
     o = ap.parse_args()
     out = tempfile.mkdtemp(prefix=f"random-programs-reduce{o.seed}-")
     prog = Gen(o.seed, o.size, o.kinds == "F").program()
-    def run(ps, kinds, prompt): return compare(out, o.bt, dict(enumerate(ps)), prompt, typed(o.seed), kinds)[3]
+    def run(ps, kinds, prompt):
+        ds, lost = compare(out, o.bt, dict(enumerate(ps)), prompt, typed(o.seed), kinds)[3:]
+        if not lost: return ds
+        if len(ps) == 1:  # it hangs or crashes: not the difference looked for
+            print("no results of", ". ".join(render(x) for x in ps[0]), file=sys.stderr)
+            return ds
+        h = len(ps) // 2  # one program took the results of the others with it
+        return run(ps[:h], kinds, prompt) + [(d[0] + h, *d[1:]) for d in run(ps[h:], kinds, prompt)]
     first, lost = compare(out, o.bt, {0: prog}, o.kinds != "F", typed(o.seed), o.kinds)[3:]
     if lost: sys.exit(f"{len(lost)} results are missing (a hang, a crash or a failed build): reduce this one by hand, from {out}")
     if not first: sys.exit("no difference")
@@ -66,6 +73,7 @@ def main():
             if t in seen or t in done or size(c) >= size(prog) and t.count("0") <= repr(prog).count("0"): continue
             seen.add(t)
             try:
+                for x in c: render(x)
                 for i in INPUTS: expected(c, i); expected(c, i, LOCALS)
             except (TooBig, KeyError, TypeError, ValueError, IndexError, AttributeError, RecursionError): continue
             cs.append(c)

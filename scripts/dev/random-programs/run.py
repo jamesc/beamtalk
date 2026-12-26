@@ -32,6 +32,14 @@ HELP = """  {c}inc: v => v + 1
 GROUP = 20
 
 
+RUNNING = {}  # pid -> process, of this worker
+
+
+def kill_all():
+    for pid, p in list(RUNNING.items()):
+        if p.poll() is None: os.killpg(pid, signal.SIGKILL)
+
+
 def typed(i): return i // 100 % 2 == 1  # every other hundred programs declare the types of their parameters
 
 
@@ -70,13 +78,17 @@ class Batch:
     def sh(s, args, cwd, inp=None, timeout=600):
         env = {**os.environ, "NO_COLOR": "1"}
         err = subprocess.STDOUT if inp else subprocess.PIPE  # the prompt writes its errors to stderr
-        # A session of its own, so that a timeout ends the Erlang processes too.
+        # A process group of its own, so that a timeout or Ctrl-C (see `kill_all`) ends the Erlang processes too.
         p = subprocess.Popen([s.bt, *args], cwd=cwd, stdin=subprocess.PIPE if inp else subprocess.DEVNULL, stdout=subprocess.PIPE,
                              stderr=err, text=True, errors="replace", env=env, start_new_session=True)
+        RUNNING[p.pid] = p
         try: o, e = p.communicate(inp, timeout=timeout)
         except subprocess.TimeoutExpired:
             os.killpg(p.pid, signal.SIGKILL)
-            return -9, p.communicate()[0], "TIMEOUT"
+            o, e = p.communicate()[0], "TIMEOUT"
+        finally: RUNNING.pop(p.pid, None)
+        if args[0] == "repl" and p.returncode:  # its workspace is a node of its own, which a killed client leaves running
+            subprocess.run([s.bt, "workspace", "stop", "--force"], cwd=cwd, env=env, stdin=subprocess.DEVNULL, capture_output=True, timeout=60)
         return p.returncode, o, e or ""
 
     def write(s):
@@ -268,9 +280,11 @@ def compare(out, bt, progs, prompt, typed, kinds):
     with cf.ThreadPoolExecutor(2) as ex:
         pf = ex.submit(b.run_prompt) if prompt else None
         res = {}
-        if b.build():
-            res.update(b.run_built(False)); res.update(b.run_built(True))
-        if pf: res.update(pf.result())
+        try:
+            if b.build():
+                res.update(b.run_built(False)); res.update(b.run_built(True))
+            if pf: res.update(pf.result())
+        except BaseException: kill_all(); raise  # the prompt's thread would be waited for
     # Results that never came: a hang, a crash that ended the run, or a build that failed.
     asked = [(k + o, i, j) for o in "do" for k, i in sorted(b.live) for j in range(len(INPUTS))] + (b.asked if pf else [])
     missing = [t for t in asked if t not in res]
