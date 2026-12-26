@@ -707,12 +707,11 @@ impl TypeChecker {
                 None,
             ),
         };
-        // The method body is exactly one statement (`self delegate`) per
+        // The method body is exactly one expression (`self delegate`) per
         // `is_self_delegate`'s definition — record the trusted type against
         // that expression's own span, not just the method's cached return type.
-        if let Some(stmt) = method.body.first() {
-            self.type_map
-                .insert(stmt.expression.span(), resolved.clone());
+        if let Some(delegate) = method.sole_expr() {
+            self.type_map.insert(delegate.span(), resolved.clone());
         }
         resolved
     }

@@ -112,7 +112,7 @@ pub(super) fn beamtalk_class_attribute(classes: &[ClassDefinition]) -> Document<
 pub(super) fn collect_body_exprs(body: &[ExpressionStatement]) -> Vec<&Expression> {
     // The filter is core's, shared with the type checker's
     // `ends_with_self_field_write` (BT-4235).
-    beamtalk_core::semantic_analysis::block_facts::body_exprs(body).collect()
+    beamtalk_core::ast::body_exprs(body).collect()
 }
 
 /// Renders a `usize` index, arity, or size as a Core Erlang integer leaf.

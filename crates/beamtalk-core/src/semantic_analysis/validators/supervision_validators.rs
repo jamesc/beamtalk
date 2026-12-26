@@ -38,10 +38,7 @@ pub(crate) fn check_supervision_policy_override(
         .map(|(_, _, method)| method);
 
     for method in methods_to_check {
-        if method.body.len() != 1 {
-            continue;
-        }
-        let Expression::Literal(crate::ast::Literal::Symbol(sym), _) = &method.body[0].expression
+        let Some(Expression::Literal(crate::ast::Literal::Symbol(sym), span)) = method.sole_expr()
         else {
             continue;
         };
@@ -52,7 +49,7 @@ pub(crate) fn check_supervision_policy_override(
                         "supervisionPolicy must return #permanent, #transient, or #temporary; \
                          got #{sym}"
                     ),
-                    method.body[0].expression.span(),
+                    *span,
                 )
                 .with_hint("Change the return value to one of: #permanent, #transient, #temporary"),
             );
@@ -295,6 +292,16 @@ mod tests {
     use crate::test_helpers::test_support::parse_ok;
 
     // ── supervisionPolicy override validation ──────────────────────────────────
+
+    /// BT-7218: a directive above the symbol does not hide it from the check.
+    #[test]
+    fn supervision_policy_below_an_expect_is_checked() {
+        let src = "Actor subclass: MyActor\n  class supervisionPolicy =>\n    @expect all\n    #forever\n  go => nil";
+        let mut diagnostics = Vec::new();
+        check_supervision_policy_override(&parse_ok(src), &mut diagnostics);
+        assert_eq!(diagnostics.len(), 1, "{diagnostics:?}");
+        assert_eq!(diagnostics[0].severity, Severity::Error);
+    }
 
     /// Valid `#permanent` override — no diagnostics.
     #[test]

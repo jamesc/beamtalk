@@ -54,10 +54,10 @@ pub fn declared_hibernate_after(module: &Module, class: &ClassDefinition) -> Hib
     let Some(method) = find_class_method(module, class, HIBERNATE_AFTER_SELECTOR) else {
         return HibernateAfter::Undeclared;
     };
-    let [stmt] = method.body.as_slice() else {
+    let Some(expr) = method.sole_expr() else {
         return HibernateAfter::Invalid(method.span);
     };
-    match &stmt.expression {
+    match expr {
         Expression::Literal(Literal::Symbol(name), _) if name == "infinity" => {
             HibernateAfter::Infinity
         }

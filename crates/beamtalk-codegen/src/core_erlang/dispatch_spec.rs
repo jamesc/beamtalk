@@ -129,13 +129,12 @@ pub(in crate::core_erlang) struct DispatchSpec<'a> {
 pub(in crate::core_erlang) fn class_has_catch_all_dnu(class: &ClassDefinition) -> bool {
     class.methods.iter().any(|m| {
         m.selector.name() == "doesNotUnderstand:args:"
-            && m.body.len() == 1
             && matches!(
-                &m.body[0].expression,
-                Expression::Primitive {
+                m.sole_expr(),
+                Some(Expression::Primitive {
                     is_quoted: false,
                     ..
-                }
+                })
             )
     })
 }

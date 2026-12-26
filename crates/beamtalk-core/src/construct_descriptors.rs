@@ -700,7 +700,6 @@ mod tests {
     /// silently miss a selector the stdlib lowers specially.
     #[test]
     fn every_block_taking_stdlib_primitive_has_a_row_or_a_reason() {
-        use crate::ast::{Expression, MethodDefinition};
         use crate::state_threading_selectors::lookup_shape;
         let dir = beamtalk_workspace::cargo_workspace_root!().join("stdlib/src");
         let mut missing = Vec::new();
@@ -715,7 +714,6 @@ mod tests {
             let source = std::fs::read_to_string(&path).expect("read stdlib source");
             let (module, _) =
                 crate::source_analysis::parse(crate::source_analysis::lex_with_eof(&source));
-            let is_primitive_body = |m: &MethodDefinition| matches!(m.body.as_slice(), [stmt] if matches!(stmt.expression, Expression::Primitive { .. }));
             for class in &module.classes {
                 for method in class.methods.iter().chain(&class.class_methods) {
                     let takes_block = method.parameters.iter().any(|p| {
@@ -724,7 +722,7 @@ mod tests {
                             name == "Block" || name.starts_with("Block(")
                         })
                     });
-                    if !(is_primitive_body(method) && takes_block) {
+                    if !(method.is_primitive_body() && takes_block) {
                         continue;
                     }
                     scanned += 1;

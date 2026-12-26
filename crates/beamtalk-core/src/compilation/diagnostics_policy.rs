@@ -16,7 +16,9 @@
 //! `beamtalk-cli`).
 
 use super::toml_value::value_type_name;
-use crate::ast::{ExpectCategory, Expression, ExpressionStatement, MethodDefinition, Module};
+use crate::ast::{
+    ExpectCategory, Expression, ExpressionStatement, MethodDefinition, Module, body_exprs,
+};
 use crate::ast_walker::{expression_contains_block, walk_expression};
 use crate::semantic_analysis::stdlib_protocols::is_stdlib_package;
 use crate::source_analysis::{Diagnostic, DiagnosticCategory, DiagnosticSubject, Severity, Span};
@@ -1250,8 +1252,8 @@ fn retarget_to_definitions(
 }
 
 /// Collects the `@expect` directives that sit directly in the statement list
-/// `exprs`: for each `ExpectDirective` at index `i`, the target span is the
-/// span of the expression at index `i + 1` (if present).
+/// `exprs`: the target span of each is the span of the next expression that is
+/// not a directive itself (if present), so stacked directives share a target.
 fn collect_flat_directives(
     exprs: &[ExpressionStatement],
     directives: &mut Vec<ExpectDirectiveEntry>,
@@ -1263,13 +1265,13 @@ fn collect_flat_directives(
             span,
         } = &stmt.expression
         {
-            if let Some(next) = exprs.get(i + 1) {
+            if let Some(next) = body_exprs(&exprs[i + 1..]).next() {
                 directives.push((
                     categories.clone(),
                     reason.clone(),
                     *span,
-                    next.expression.span(),
-                    expression_contains_block(&next.expression),
+                    next.span(),
+                    expression_contains_block(next),
                 ));
             } else {
                 // Trailing @expect with no following expression — treat as stale.
@@ -1287,7 +1289,7 @@ fn collect_flat_directives(
 /// (with the shared [`walk_expression`], which descends into blocks) to find
 /// `@expect` directives inside block bodies — `ifTrue: [...]`,
 /// `collect: [:x | ...]`, nested blocks, match arms and so on, each with the
-/// same (i, i+1) semantics. The directives this call adds are left in source
+/// same target rule. The directives this call adds are left in source
 /// order.
 fn collect_directives_from_exprs(
     exprs: &[ExpressionStatement],

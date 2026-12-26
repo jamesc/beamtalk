@@ -26,7 +26,7 @@ use std::collections::HashSet;
 
 use crate::{LintContext, LintPass};
 use beamtalk_core::ast::{
-    ClassDefinition, ClassKind, Expression, Identifier, MethodDefinition, Module,
+    ClassDefinition, ClassKind, Expression, Identifier, MethodDefinition, Module, body_exprs,
 };
 use beamtalk_core::semantic_analysis::ClassHierarchy;
 use beamtalk_core::source_analysis::Diagnostic;
@@ -116,21 +116,24 @@ fn superclass_chain_is_fully_known(hierarchy: &ClassHierarchy, class_name: &str)
 /// where `field` is one of the class's state fields.
 fn is_getter(method: &MethodDefinition, field_names: &HashSet<&str>) -> bool {
     // Must be a unary method (no parameters)
-    if !method.parameters.is_empty() || method.body.len() != 1 {
+    if !method.parameters.is_empty() {
         return false;
     }
 
     // Body must be a single `self.field` expression
-    is_self_field_access(&method.body[0].expression, field_names)
+    method
+        .sole_expr()
+        .is_some_and(|expr| is_self_field_access(expr, field_names))
 }
 
 /// Returns `true` if `method` is a `withField:` setter whose body is
 /// `self.field := param. self`.
 fn is_with_setter(method: &MethodDefinition, field_names: &HashSet<&str>) -> bool {
     // Must be a keyword method with exactly one parameter and two statements
-    if method.parameters.len() != 1 || method.body.len() != 2 {
+    let exprs: Vec<&Expression> = body_exprs(&method.body).collect();
+    let ([_], [assign, answer]) = (method.parameters.as_slice(), exprs.as_slice()) else {
         return false;
-    }
+    };
 
     // Selector must match the `withField:` naming convention (e.g. `withX:`,
     // `withName:`, not `withdraw:`) — the shared recognition counterpart to
@@ -146,7 +149,7 @@ fn is_with_setter(method: &MethodDefinition, field_names: &HashSet<&str>) -> boo
 
     // First statement: self.field := param
     let is_field_assign = matches!(
-        &method.body[0].expression,
+        assign,
         Expression::Assignment { target, value, .. }
             if is_self_field_access(target, field_names)
             && matches!(value.as_ref(), Expression::Identifier(Identifier { name, .. }) if name.as_str() == param_name)
@@ -157,7 +160,7 @@ fn is_with_setter(method: &MethodDefinition, field_names: &HashSet<&str>) -> boo
     }
 
     // Second statement: self
-    method.body[1].expression.is_self()
+    answer.is_self()
 }
 
 /// Returns `true` if `expr` is `self.field` where `field` is in `field_names`.

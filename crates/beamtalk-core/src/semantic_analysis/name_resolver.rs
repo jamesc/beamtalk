@@ -329,25 +329,7 @@ impl NameResolver {
         //
         // Also suppress for `self delegate` bodies — parameters are
         // used by the generated dispatch function, not the Beamtalk body.
-        let is_primitive_body = matches!(
-            method.body.as_slice(),
-            [s] if matches!(s.expression, Expression::Primitive { .. })
-        );
-        let is_self_delegate_body = matches!(
-            method.body.as_slice(),
-            [s] if matches!(
-                &s.expression,
-                Expression::MessageSend {
-                    receiver,
-                    selector: MessageSelector::Unary(sel),
-                    arguments,
-                    ..
-                } if arguments.is_empty()
-                    && sel.as_str() == "delegate"
-                    && receiver.is_self()
-            )
-        );
-        if !is_primitive_body && !is_self_delegate_body {
+        if !method.is_primitive_body() && !method.is_self_delegate() {
             self.collect_unused_param_warnings();
         }
 

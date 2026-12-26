@@ -1,0 +1,22 @@
+// Copyright 2026 James Casey
+// SPDX-License-Identifier: Apache-2.0
+
+typed Object subclass: Table native: expects_table
+  handleScope: #node
+
+  class new -> Table =>
+    @expect class_method_process_resource "the table is meant to end with the caller"
+    self delegate
+
+  class double: n :: Integer -> Integer =>
+    @expect type "matches nothing"
+    self delegate
+
+  class triple: n :: Integer -> Integer =>
+    @expect all
+    @expect type
+    self delegate
+
+  add: n :: Integer -> Integer =>
+    @expect all
+    self delegate

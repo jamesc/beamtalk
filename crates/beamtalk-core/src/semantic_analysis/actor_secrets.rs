@@ -117,10 +117,10 @@ pub(super) fn read_list(method: Option<&MethodDefinition>) -> SecretList {
         return SecretList::Undeclared;
     };
     let not_literal = SecretList::NotLiteral(method.span);
-    let [stmt] = method.body.as_slice() else {
+    let Some(expr) = method.sole_expr() else {
         return not_literal;
     };
-    match &stmt.expression {
+    match expr {
         Expression::ListLiteral {
             elements,
             tail: None,
@@ -341,6 +341,17 @@ mod tests {
         assert!(diagnostics.is_empty(), "{diagnostics:?}");
         let secrets = declared_secrets(&module, &module.classes[0]);
         assert_eq!(secrets.state, SecretList::Literal(vec![]));
+    }
+
+    /// BT-7218
+    #[test]
+    fn a_list_below_an_expect_is_read() {
+        let src = "Actor subclass: Store\n  state: verifier = nil\n  \
+                   class secretState =>\n    @expect all\n    #(#verifier)\n  go => nil";
+        let (module, diagnostics) = check(src);
+        assert!(diagnostics.is_empty(), "{diagnostics:?}");
+        let secrets = declared_secrets(&module, &module.classes[0]);
+        assert_eq!(names(&secrets.state), ["verifier"]);
     }
 
     #[test]
