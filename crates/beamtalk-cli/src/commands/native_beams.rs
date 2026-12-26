@@ -503,6 +503,14 @@ mod tests {
         assert_eq!(project.beam("uses"), uses);
     }
 
+    struct SetOnDrop<'a>(&'a std::sync::atomic::AtomicBool);
+
+    impl Drop for SetOnDrop<'_> {
+        fn drop(&mut self) {
+            self.0.store(true, std::sync::atomic::Ordering::Relaxed);
+        }
+    }
+
     /// Another reader of the `ebin` finds a whole beam at every moment, while builds
     /// with and without a change run.
     #[test]
@@ -523,12 +531,15 @@ mod tests {
                 }
                 Ok(reads)
             });
+            // Stops the reader also when a build assert fails: the scope joins
+            // it before the failure can be reported.
+            let stop = SetOnDrop(&done);
             for value in ["2", "3", "4"] {
                 project.write("plain.erl", &module("plain", value, ""));
                 assert_eq!(project.build(), 1);
                 assert_eq!(project.build(), 0);
             }
-            done.store(true, Ordering::Relaxed);
+            drop(stop);
             assert!(reader.join().unwrap().expect("a read found no whole beam") > 0);
         });
     }
