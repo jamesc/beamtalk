@@ -8,7 +8,6 @@ What each step may do is in `Session.steps`; what is checked after it is in READ
 """
 import argparse, collections, copy, os, random, re, shutil, signal, subprocess, sys, threading
 
-HERE = os.path.dirname(os.path.abspath(__file__))
 NAMES = ["FzA", "FzB", "FzC", "FzD", "FzE"]
 OUTSIDE = "FzX"  # its file is not in the project: no flush writes it
 SELECTORS = ["alpha", "beta", "gamma", "delta"]
@@ -353,6 +352,11 @@ class Session:
         s.check(line)
 
     def write_all(s, line):
+        """What it writes; an undo of all changes takes the later ones, also those that a still later one replaced."""
+        s.flush_all(line)
+        s.written = int(s.repl.ask("Workspace changes allEntries inject: -1 into: [:n :e | n max: e seq]").split("\n")[-1])
+
+    def flush_all(s, line):
         c = s.conflicts(line)
         if "mixed_rename" in c and "Destructive" in line:  # it says what to flush first
             s.count["flush in steps"] += 1
@@ -382,7 +386,7 @@ class Session:
     def undo_all(s):
         """Then the classes are what the files say. What an undo leaves is written first, and then they are too."""
         if not s.pending: return
-        a = s.repl.ask("Workspace changes revertAll: Workspace changes activeEntries")
+        a = s.repl.ask(f"Workspace changes revertAll: (Workspace changes select: [:e | e isActive or: [e isShadowed and: [e seq > {s.written}]]])")
         if re.search(r"^Error", a, re.M): raise Found(f"revertAll: {a[:500]}")
         outside = OUTSIDE in s.model.classes
         s.pending = s.entries(); s.count["undo of all"] += 1
@@ -398,7 +402,7 @@ class Session:
         s.check("undo of all" + (", with some left and flushed" if s.pending else ""))
 
     def run(s, steps):
-        s.pending, s.flushed, s.left = [], {}, []
+        s.pending, s.flushed, s.left, s.written = [], {}, [], -1
         try:
             a = s.repl.ask("nil", 300); s.check("the start")
             for _ in range(steps):
@@ -428,11 +432,8 @@ def main():
     ap.add_argument("seed", type=int); ap.add_argument("--steps", type=int, default=25)
     ap.add_argument("--bt", default="beamtalk"); ap.add_argument("--out", help="a folder that the session deletes and writes; e<SEED> here by default")
     o = ap.parse_args()
-    known = [l.split("\t") for l in open(os.path.join(HERE, "known.txt")).read().split("\n") if l and l[0] != "#"]
     s = Session(o.seed, os.path.abspath(o.bt) if "/" in o.bt else o.bt, o.out or f"e{o.seed}"); found = s.run(o.steps)
     print(f"seed {o.seed}: " + ", ".join(f"{v} {k}" for k, v in s.count.items()))
-    for pattern, why in known:
-        if found and re.search(pattern, found): print(f"KNOWN {why}"); found = None
     if found: print("FOUND " + found + "\n  history:\n" + "\n".join("    " + l for l in s.history()[-14:])); sys.exit(1)
 
 
