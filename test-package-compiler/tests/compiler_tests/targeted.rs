@@ -412,13 +412,13 @@ fn check_shapes(case: &str, core: &Core) -> bool {
 /// `>>` on a class literal resolves at compile time to an atom; on a variable
 /// receiver it is a message send (BT-6946).
 fn method_lookup(case: &str, core: &Core) {
-    let literal = core.function("'lookupLiteral'/1");
+    let literal = core.function("'__method_lookupLiteral'/1");
     assert_has(
         literal,
         "call 'beamtalk_method_resolver':'resolve'('Counter', 'increment')",
         "`Counter >> #increment` passes the class atom straight to the resolver",
     );
-    let variable = core.function("'lookupVariable:'/2");
+    let variable = core.function("'__method_lookupVariable:'/2");
     assert_has(
         variable,
         "call 'beamtalk_message_dispatch':'send'(_cls@1, '>>', ['getValue'])",
@@ -474,7 +474,7 @@ fn self_send_sealed_class(case: &str, core: &Core) {
 /// BT-369: a parameter named `_seq0` must not collide with the temporaries the
 /// value-type method sequencing introduces.
 fn value_type_param_collision(case: &str, core: &Core) {
-    let compute = core.function("'compute:'/2");
+    let compute = core.function("'__method_compute:'/2");
     assert_has(
         compute.lines().next().unwrap_or(""),
         "fun (Self, _seq0@1)",
@@ -504,7 +504,10 @@ fn value_type_param_collision(case: &str, core: &Core) {
 /// BT-367: in a value-type method every non-last expression is sequenced with
 /// `let _seq@N = ... in`; only the last expression is returned directly.
 fn value_type_multi_expr_method(core: &Core) {
-    for (head, expressions) in [("'addAndDouble:'/2", 2), ("'tripleStep:with:'/3", 3)] {
+    for (head, expressions) in [
+        ("'__method_addAndDouble:'/2", 2),
+        ("'__method_tripleStep:with:'/3", 3),
+    ] {
         let method = core.function(head);
         let lines: Vec<&str> = body(method)
             .lines()
@@ -537,7 +540,12 @@ fn intrinsic_keyword(case: &str, core: &Core) {
     let as_primitive = Core::new(&as_primitive_text);
     // Whole-module text differs only in the embedded method source, which
     // quotes the keyword the author wrote; the lowered functions must match.
-    for head in ["'blockValue'/1", "'size'/1", "'dispatch'/3", "'dispatch'/4"] {
+    for head in [
+        "'__method_blockValue'/1",
+        "'__method_size'/1",
+        "'dispatch'/3",
+        "'dispatch'/4",
+    ] {
         assert_eq!(
             core.function(head),
             as_primitive.function(head),
@@ -547,12 +555,12 @@ fn intrinsic_keyword(case: &str, core: &Core) {
     // And what that lowering is: a block-valued primitive applies the
     // receiver, a named primitive delegates to the stdlib dispatch.
     assert_has(
-        core.function("'blockValue'/1"),
+        core.function("'__method_blockValue'/1"),
         "call 'erlang':'apply'(Self, [])",
         "`@intrinsic blockValue` applies a 0-arity block receiver",
     );
     assert_has(
-        core.function("'size'/1"),
+        core.function("'__method_size'/1"),
         "call 'bt@stdlib@foo':'dispatch'('size', [], Self)",
         "`@intrinsic \"size\"` delegates to the class's stdlib dispatch",
     );
@@ -561,19 +569,19 @@ fn intrinsic_keyword(case: &str, core: &Core) {
 /// BT-4991: `ifFalse:ifTrue:` with two literal blocks lowers exactly as
 /// `ifTrue:ifFalse:` with the blocks swapped; non-literal blocks keep the send.
 fn if_false_if_true_inline(case: &str, core: &Core) {
-    let pick = core.function("'pick:'/2");
+    let pick = core.function("'__method_pick:'/2");
     assert_has(
         pick,
         "<'true'> when 'true' -> 1 <'false'> when 'true' -> 2",
         "`flag ifFalse: [2] ifTrue: [1]` is an inline case: true -> 1, false -> 2",
     );
-    let typed = core.function("'typed:'/2");
+    let typed = core.function("'__method_typed:'/2");
     assert_has(
         typed,
         "<'true'> when 'true' -> 10 <'false'> when 'true' -> 20",
         "a typed Boolean receiver lowers the same way",
     );
-    let blocks = core.function("'blocks:false:true:'/4");
+    let blocks = core.function("'__method_blocks:false:true:'/4");
     assert_has(
         blocks,
         "call 'beamtalk_message_dispatch':'send'(_flag@",
@@ -589,8 +597,8 @@ fn if_false_if_true_inline(case: &str, core: &Core) {
     // `^` handling: the `ifFalse:ifTrue:` spelling lowers like the canonical
     // `ifTrue:ifFalse:` spelling up to the (swapped) runtime fallback send.
     for (swapped, canonical) in [
-        ("'early:'/2", "'earlyCanonical:'/2"),
-        ("'tail:'/2", "'tailCanonical:'/2"),
+        ("'__method_early:'/2", "'__method_earlyCanonical:'/2"),
+        ("'__method_tail:'/2", "'__method_tailCanonical:'/2"),
     ] {
         let shape = |head: &str| {
             let function = core.function(head);
@@ -654,7 +662,7 @@ fn assert_nlr_frame(function: &str, what: &str) {
 
 /// ADR 0111 A3: value-type NLR throws `Self` as the state slot.
 fn nlr_value_type(core: &Core) {
-    let method = core.function("'findFirstOver:in:'/3");
+    let method = core.function("'__method_findFirstOver:in:'/3");
     assert_nlr_frame(
         method,
         "value-type NLR: token, throw, token-matched catch, re-raise",
@@ -853,7 +861,7 @@ fn logging_init_counter(core: &Core) {
 /// loop/conditional body reads the *updated* `Self1`, not the pre-mutation
 /// `Self`.
 fn self_version_branch_context(core: &Core) {
-    let test = core.function("'testSelfFieldReadInsideLoopAfterPriorMutation'/1");
+    let test = core.function("'__method_testSelfFieldReadInsideLoopAfterPriorMutation'/1");
     assert_has(
         test,
         "let Self1 = call 'maps':'put'('total', _Val@1, Self)",
@@ -874,7 +882,7 @@ fn self_version_branch_context(core: &Core) {
 /// BT-3625 / ADR 0127: a flattened provision's BEAM line annotation names the
 /// *protocol's* file and line, not `main.bt`'s.
 fn trait_flattened_value_user(core: &Core) {
-    let describe = core.function("'describe'/1");
+    let describe = core.function("'__method_describe'/1");
     assert_has(
         describe,
         "-| [9, {'file', \"describable.bt\"}]",
@@ -885,7 +893,7 @@ fn trait_flattened_value_user(core: &Core) {
         "main.bt",
         "the provision is not attributed to main.bt",
     );
-    let title = core.function("'title'/1");
+    let title = core.function("'__method_title'/1");
     assert_has(
         title,
         "{'file', \"main.bt\"}",
@@ -956,8 +964,8 @@ fn native_actor_facade(core: &Core) {
     }
     assert_has(
         core.function("'spawn'/0"),
-        "call 'native_actor_facade':'spawn'(~{}~)",
-        "spawn/0 delegates to spawn/1 with an empty config",
+        "call 'beamtalk_actor_start':'spawn_instance'('NativeWorker', 'native_actor_facade', ~{}~, 'spawn')",
+        "spawn/0 starts the backing module with an empty config",
     );
     assert_lacks(
         core.text,
@@ -1124,7 +1132,7 @@ fn typed_value_type(core: &Core) {
 /// desugars to a `lists:foldl` whose accumulator is `{Index, Local}`, and the
 /// fold result is read back without an actor-state wrapper.
 fn value_enumeration_ops(core: &Core) {
-    let method = core.function("'sumWithIndex:'/2");
+    let method = core.function("'__method_sumWithIndex:'/2");
     assert_in_order(
         method,
         &[
@@ -1181,8 +1189,8 @@ fn actor_enumeration_ops(core: &Core) {
 /// the first class in a `main.bt` is generated, so it needs its own case.
 fn foldl_value_type_and_class_method(case: &str, core: &Core) {
     for (head, label) in [
-        ("'sumDo:'/2", "sum_do"),
-        ("'totalInject:'/2", "total_inject"),
+        ("'__method_sumDo:'/2", "sum_do"),
+        ("'__method_totalInject:'/2", "total_inject"),
     ] {
         let method = core.function(head);
         assert_lacks(
@@ -1193,7 +1201,7 @@ fn foldl_value_type_and_class_method(case: &str, core: &Core) {
         snapshot_function(case, label, method);
     }
     assert_in_order(
-        core.function("'sumDo:'/2"),
+        core.function("'__method_sumDo:'/2"),
         &[
             "fun (Each@, _AccSt@",
             "let Sum@ = _AccSt@",
@@ -1720,16 +1728,24 @@ const ACTOR_LIST_OPS_NO_MUTATION_PARTS: &[Part] = &[
     (Kind::Clause, "collected", &[]),
 ];
 const FOLDL_BARE_ACCUMULATOR_PARTS: &[Part] = &[
-    (Kind::Function, "'oneLocal:'/2", &["foldl", "accst"]),
-    (Kind::Function, "'twoLocals:'/2", &["foldl", "accst"]),
     (
         Kind::Function,
-        "'keyed:'/2",
+        "'__method_oneLocal:'/2",
+        &["foldl", "accst"],
+    ),
+    (
+        Kind::Function,
+        "'__method_twoLocals:'/2",
+        &["foldl", "accst"],
+    ),
+    (
+        Kind::Function,
+        "'__method_keyed:'/2",
         &["foldl", "localmap", "accst"],
     ),
     (
         Kind::Function,
-        "'collecting:'/2",
+        "'__method_collecting:'/2",
         &["foldl", "localmap", "accst"],
     ),
 ];
@@ -1740,11 +1756,23 @@ const FOLDL_BARE_ACCUMULATOR_ACTOR_PARTS: &[Part] = &[
     (Kind::Function, "'class_twoLocals:'/2", &["foldl", "accst"]),
 ];
 const FOLDL_BARE_ACCUMULATOR_VALUE_PARTS: &[Part] = &[
-    (Kind::Function, "'oneLocal:'/2", &["foldl", "accst"]),
-    (Kind::Function, "'readsField:'/2", &["foldl", "accst"]),
-    (Kind::Function, "'twoLocals:'/2", &["foldl", "accst"]),
-    (Kind::Function, "'base'/1", &[]),
-    (Kind::Function, "'withBase:'/2", &[]),
+    (
+        Kind::Function,
+        "'__method_oneLocal:'/2",
+        &["foldl", "accst"],
+    ),
+    (
+        Kind::Function,
+        "'__method_readsField:'/2",
+        &["foldl", "accst"],
+    ),
+    (
+        Kind::Function,
+        "'__method_twoLocals:'/2",
+        &["foldl", "accst"],
+    ),
+    (Kind::Function, "'__method_base'/1", &[]),
+    (Kind::Function, "'__method_withBase:'/2", &[]),
 ];
 const FOLDL_STATEACC_FALLBACKS_PARTS: &[Part] = &[
     (
@@ -1794,8 +1822,16 @@ const FOLDL_TUPLE_ACC_ACTOR_PARTS: &[Part] = &[
     ),
 ];
 const LETREC_DIRECT_PARAMS_VALUE_AND_CLASS_PARTS: &[Part] = &[
-    (Kind::Function, "'countUpTo:'/2", &["letrec", "localmap"]),
-    (Kind::Function, "'sumTo:'/2", &["letrec", "localmap"]),
+    (
+        Kind::Function,
+        "'__method_countUpTo:'/2",
+        &["letrec", "localmap"],
+    ),
+    (
+        Kind::Function,
+        "'__method_sumTo:'/2",
+        &["letrec", "localmap"],
+    ),
 ];
 const LETREC_FIELD_WRITE_ACTOR_PARTS: &[Part] = &[
     (Kind::Clause, "sumTo:", &["cellput", "letrec", "localmap"]),
@@ -2078,16 +2114,16 @@ fn stdlib_dictionary(core: &Core) {
         &[
             "'new'/0",
             "'new'/1",
-            "'size'/1",
-            "'keys'/1",
-            "'values'/1",
-            "'at:'/2",
-            "'at:ifAbsent:'/3",
-            "'at:put:'/3",
-            "'includesKey:'/2",
-            "'removeKey:'/2",
-            "'merge:'/2",
-            "'keysAndValuesDo:'/2",
+            "'__method_size'/1",
+            "'__method_keys'/1",
+            "'__method_values'/1",
+            "'__method_at:'/2",
+            "'__method_at:ifAbsent:'/3",
+            "'__method_at:put:'/3",
+            "'__method_includesKey:'/2",
+            "'__method_removeKey:'/2",
+            "'__method_merge:'/2",
+            "'__method_keysAndValuesDo:'/2",
         ],
     );
     assert_has(
@@ -2129,11 +2165,11 @@ fn stdlib_list(case: &str, core: &Core) {
         "List fixture exports 38 methods: {exports:?}"
     );
     for method in [
-        "'size'/1",
-        "'do:'/2",
-        "'collect:'/2",
-        "'inject:into:'/3",
-        "'indexOf:'/2",
+        "'__method_size'/1",
+        "'__method_do:'/2",
+        "'__method_collect:'/2",
+        "'__method_inject:into:'/3",
+        "'__method_indexOf:'/2",
     ] {
         assert!(exports.iter().any(|e| e == method), "{method} exported");
     }
@@ -2141,7 +2177,7 @@ fn stdlib_list(case: &str, core: &Core) {
         core,
         &exports.iter().map(String::as_str).collect::<Vec<_>>(),
     );
-    let index_of = core.function("'indexOf:'/2");
+    let index_of = core.function("'__method_indexOf:'/2");
     assert_nlr_frame(
         index_of,
         "indexOf: returns from inside the fold with a non-local return",
@@ -2164,7 +2200,11 @@ fn stdlib_list(case: &str, core: &Core) {
     snapshot_function(
         case,
         "methods",
-        &format!("{}\n{}", index_of, core.function("'eachWithIndex:'/2")),
+        &format!(
+            "{}\n{}",
+            index_of,
+            core.function("'__method_eachWithIndex:'/2")
+        ),
     );
 }
 
@@ -2178,20 +2218,20 @@ fn stdlib_set(core: &Core) {
             "'new'/1",
             // BT-6058: the unvalidated twin of `new/1`.
             "'__new_unchecked'/1",
-            "'size'/1",
-            "'isEmpty'/1",
-            "'includes:'/2",
-            "'add:'/2",
-            "'remove:'/2",
-            "'union:'/2",
-            "'intersection:'/2",
-            "'difference:'/2",
-            "'isSubsetOf:'/2",
-            "'asList'/1",
-            "'fromList:'/2",
-            "'do:'/2",
-            "'elements'/1",
-            "'withElements:'/2",
+            "'__method_size'/1",
+            "'__method_isEmpty'/1",
+            "'__method_includes:'/2",
+            "'__method_add:'/2",
+            "'__method_remove:'/2",
+            "'__method_union:'/2",
+            "'__method_intersection:'/2",
+            "'__method_difference:'/2",
+            "'__method_isSubsetOf:'/2",
+            "'__method_asList'/1",
+            "'__method_fromList:'/2",
+            "'__method_do:'/2",
+            "'__method_elements'/1",
+            "'__method_withElements:'/2",
             "'class_elements:'/2",
         ],
     );
@@ -2249,14 +2289,14 @@ fn stdlib_tuple(case: &str, core: &Core) {
         &[
             "'new'/0",
             "'new'/1",
-            "'size'/1",
-            "'at:'/2",
-            "'isOk'/1",
-            "'isError'/1",
-            "'unwrap'/1",
-            "'unwrapOr:'/2",
-            "'unwrapOrElse:'/2",
-            "'asString'/1",
+            "'__method_size'/1",
+            "'__method_at:'/2",
+            "'__method_isOk'/1",
+            "'__method_isError'/1",
+            "'__method_unwrap'/1",
+            "'__method_unwrapOr:'/2",
+            "'__method_unwrapOrElse:'/2",
+            "'__method_asString'/1",
         ],
     );
     assert_has(
@@ -2274,7 +2314,11 @@ fn stdlib_tuple(case: &str, core: &Core) {
         "`Tuple new:` raises an instantiation_error for selector new:",
     );
     let mut methods = String::new();
-    for head in ["'unwrap'/1", "'unwrapOr:'/2", "'unwrapOrElse:'/2"] {
+    for head in [
+        "'__method_unwrap'/1",
+        "'__method_unwrapOr:'/2",
+        "'__method_unwrapOrElse:'/2",
+    ] {
         let function = core.function(head);
         assert_in_order(
             function,
@@ -2289,7 +2333,7 @@ fn stdlib_tuple(case: &str, core: &Core) {
             .expect("write to String");
     }
     assert_has(
-        core.function("'unwrapOrElse:'/2"),
+        core.function("'__method_unwrapOrElse:'/2"),
         "'value'",
         "the fallback block is evaluated with value",
     );

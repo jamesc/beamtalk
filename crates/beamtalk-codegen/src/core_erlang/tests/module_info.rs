@@ -6,6 +6,7 @@
 //! functions of a class's methods never collide with the module's own.
 
 use super::*;
+use std::fmt::Write as _;
 
 use beamtalk_core::test_helpers::test_support::parse_source as parse_module;
 
@@ -149,7 +150,7 @@ fn an_instance_method_can_have_the_name_of_any_generated_function() {
         names.dedup();
         let mut source = head.to_string();
         for name in &names {
-            source.push_str(&format!("  {name} => 1\n  {name}: a => a\n"));
+            write!(source, "  {name} => 1\n  {name}: a => a\n").expect("write to a string");
         }
         let code = generate_named(&parse_module(&source), "bt@thing");
         let after = defined_functions(&code);

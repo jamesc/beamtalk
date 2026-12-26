@@ -285,8 +285,7 @@ mod tests {
         }
     }
 
-    /// Each `spawn*` function is one call to the runtime, with the arguments it
-    /// was given as a list.
+    /// Each `spawn*` function is one call to the runtime.
     #[test]
     fn spawn_functions_are_one_call_each() {
         for (variant, function, selector) in [

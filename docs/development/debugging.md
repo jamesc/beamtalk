@@ -196,7 +196,7 @@ shows (below), then applies these rules:
 - **`beamtalk test --raw-mfa`** disables the cap and the visibility filter:
   every frame of the trace is printed, hidden ones included, each as its
   display name followed by the raw `module:function/arity` in brackets
-  (`Counter>>increment (counter.bt:12)  [bt@counter:increment/1]`).
+  (`Counter>>increment (counter.bt:12)  [bt@counter:__method_increment/2]`).
 - **The default output names the switch.** When the default trace left frames
   out (hidden by visibility, or dropped by the cap), the failure ends with
   `(N frames hidden; --raw-mfa shows all)`. It does not start with `  at `, so
