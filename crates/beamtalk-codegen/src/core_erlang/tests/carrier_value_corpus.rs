@@ -39,6 +39,10 @@ const READS: &[&str] = &[
     "l := M + 1",
     "l := #[M, 1]",
     "k := M. l := k",
+    "l := e max: M",
+    "l := #(1) inject: M into: [:p :r | p]",
+    "e printString; max: M",
+    "(e > 9) ifTrue: [^M]",
     "M",
 ];
 
