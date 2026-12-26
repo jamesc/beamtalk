@@ -575,6 +575,111 @@ mod tests {
         }
     }
 
+    /// BT-7188: `pkg@Name subclass:` takes nothing from a `Name` of another
+    /// package: the class is judged as one whose superclass the compiler has
+    /// never heard of. A `Name` with no package may be `pkg`'s, so only its
+    /// seal is left to the runtime.
+    #[test]
+    fn a_superclass_not_known_to_be_of_the_package_is_not_followed() {
+        let classes = parse_bt(
+            "sealed Object subclass: Late\n  class k => 1\n  i => 1\nObject subclass: Open\n  \
+             sealed k => 1\n  class sealed c => 1\nActor subclass: Act\n\
+             Object subclass: Gen(T)\ninternal Object subclass: Hidden\n",
+        );
+        // Compiled as part of the package `app`.
+        let findings = |src: &str, package: Option<&str>, known: bool| {
+            let mut infos = if known {
+                ClassHierarchy::extract_class_infos(&classes)
+            } else {
+                ClassHierarchy::extract_class_infos(&parse_bt("Object subclass: Other\n"))
+            };
+            if let Some(package) = package {
+                ClassHierarchy::stamp_package_on_infos(&mut infos, package);
+            }
+            let context = crate::semantic_analysis::PackageContext::new().with_classes(infos);
+            crate::semantic_analysis::analyse_full(
+                &parse_bt(src),
+                crate::semantic_analysis::AnalysisContext::default()
+                    .with_current_package("app")
+                    .with_package(&context),
+            )
+            .diagnostics
+            .iter()
+            // A message may name the superclass as it was written.
+            .map(|d| d.message.replace("json@", ""))
+            .filter(|m| !m.ends_with("' not found"))
+            .collect::<Vec<_>>()
+        };
+        for (superclass, rest) in [
+            ("Late", "X"),
+            ("Late", "X\n  class k => 2"),
+            ("Late", "X\n  i => 2"),
+            ("Open", "X\n  k => 2"),
+            ("Open", "X\n  class c => 2"),
+            ("Act", "X\n  run => X new"),
+            ("Open", "X\n  run => self frobnicate"),
+            ("Gen", "X(E)"),
+            ("Hidden", "X"),
+        ] {
+            let bare = format!("{superclass} subclass: {rest}\n");
+            let qualified = format!("json@{bare}");
+            let unheard = findings(&qualified, None, false);
+            assert_eq!(
+                findings(&qualified, Some("dep"), true),
+                unheard,
+                "{qualified}"
+            );
+            // With no package, all but the seal is as for the bare name.
+            let mut bare_of_none = findings(&bare, None, true);
+            bare_of_none.retain(|m| !m.starts_with("Cannot subclass sealed"));
+            assert_eq!(
+                findings(&qualified, None, true),
+                bare_of_none,
+                "{qualified}"
+            );
+            let of_json = findings(&qualified, Some("json"), true);
+            assert_eq!(of_json, findings(&bare, Some("json"), true), "{qualified}");
+            assert_ne!(of_json, unheard, "{qualified}");
+        }
+    }
+
+    /// A `Value` typed at the prompt is the root package's to the runtime, so
+    /// `app@Late subclass: X` must be compiled as a value.
+    #[test]
+    fn a_superclass_with_no_package_keeps_its_kind() {
+        let infos = ClassHierarchy::extract_class_infos(&parse_bt("Value subclass: Late\n"));
+        let context = crate::semantic_analysis::PackageContext::new().with_classes(infos);
+        let result = crate::semantic_analysis::analyse_full(
+            &parse_bt("app@Late subclass: X\n"),
+            crate::semantic_analysis::AnalysisContext::default()
+                .with_current_package("app")
+                .with_package(&context),
+        );
+        assert_eq!(
+            result.class_hierarchy.resolve_class_kind("X"),
+            crate::ast::ClassKind::Value
+        );
+        assert_eq!(result.diagnostics.len(), 0, "{:?}", result.diagnostics);
+    }
+
+    /// The same for a superclass the compiler has from the start.
+    #[test]
+    fn a_builtin_is_not_the_superclass_of_another_package() {
+        let errors = |src: &str| {
+            crate::semantic_analysis::analyse(&parse_bt(src))
+                .diagnostics
+                .iter()
+                .filter(|d| d.severity == Severity::Error)
+                .map(|d| d.message.to_string())
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(errors("stdlib@Integer subclass: X").len(), 1);
+        assert_eq!(
+            errors("json@Integer subclass: X"),
+            ["Class 'json@Integer' not found"]
+        );
+    }
+
     #[test]
     fn the_hint_names_the_package_the_class_is_from() {
         let mut diags = Vec::new();

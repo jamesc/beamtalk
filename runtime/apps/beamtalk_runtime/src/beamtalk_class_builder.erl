@@ -133,7 +133,14 @@ register_under(BuilderState, SuperclassName, StartedAt) ->
     %% stdlib_mode bypasses the sealed-superclass check so stdlib classes
     %% like Character (extends sealed Integer) can load via on_load hooks.
     StdlibMode = maps:get(stdlibMode, BuilderState, false),
-    case validate(ClassName, SuperclassName, StdlibMode) of
+    %% The package first: the rules of a superclass that is not the package's say nothing of
+    %% this class (BT-7188). The check under the lock below asks again.
+    Validated =
+        maybe
+            ok ?= check_superclass_package_early(ClassName, SuperclassName, BuilderState),
+            validate(ClassName, SuperclassName, StdlibMode)
+        end,
+    case Validated of
         {error, _} = Err ->
             Err;
         ok when is_map(FieldSpecs), is_map(MethodSpecs) ->
@@ -203,6 +210,15 @@ forget_source(#{name := ClassName} = ClassInfo, _BuilderState) ->
             _ -> old_source
         end,
     beamtalk_class_lifecycle:class_source_replaced(ClassName, CompilerKnows).
+
+%% `check_superclass_package/2` for names that are not validated yet.
+-spec check_superclass_package_early(term(), term(), map()) -> ok | {error, #beamtalk_error{}}.
+check_superclass_package_early(ClassName, Superclass, BuilderState) when
+    is_atom(ClassName), is_atom(Superclass)
+->
+    check_superclass_package(#{name => ClassName, superclass => Superclass}, BuilderState);
+check_superclass_package_early(_ClassName, _Superclass, _BuilderState) ->
+    ok.
 
 %% BT-7134: `json@Late subclass: X` names a class of `json` only, as `json@Late new` does. The
 %% error is also parked for the loaders: inside `-on_load` the code server reports only that it

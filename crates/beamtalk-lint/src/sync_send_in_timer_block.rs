@@ -38,14 +38,17 @@ impl LintPass for SyncSendInTimerBlockPass {
     }
 }
 
-/// Returns `true` if `expr` is a `Timer` class reference.
+/// Returns `true` if `expr` is a reference to the stdlib's `Timer`: not
+/// another package's class of that name.
 fn is_timer_class_ref(expr: &Expression) -> bool {
     matches!(
         expr,
         Expression::ClassReference {
             name: Identifier { name, .. },
+            package,
             ..
         } if name.as_str() == "Timer"
+            && package.as_ref().is_none_or(|p| p.name.as_str() == "stdlib")
     )
 }
 
@@ -215,6 +218,16 @@ mod tests {
             .into_iter()
             .filter(|d| d.message.contains("Timer block"))
             .collect()
+    }
+
+    #[test]
+    fn a_timer_of_another_package_is_not_the_stdlibs() {
+        for (timer, expected) in [("stdlib@Timer", 1), ("json@Timer", 0)] {
+            let source = format!(
+                "Actor subclass: Foo\n  start =>\n    {timer} every: 1000 do: [self refresh]\n"
+            );
+            assert_eq!(timer_lints(&source).len(), expected, "{timer}");
+        }
     }
 
     #[test]
