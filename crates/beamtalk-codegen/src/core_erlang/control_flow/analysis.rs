@@ -426,7 +426,12 @@ impl CoreErlangGenerator {
         expr: &Expression,
         f: impl FnOnce(&mut Self) -> T,
     ) -> T {
+        // BT-7162: the consumer unpacks the slot of a fold that
+        // `fold_threads_value_self` names, and of no other. `eachWithIndex:` and
+        // `do:separatedBy:` become an `inject:into:` with the user's block span;
+        // registered here, it built a `Self` slot that nothing read.
         let body = beamtalk_core::semantic_analysis::block_facts::producer_body_block(expr)
+            .filter(|_| self.fold_threads_value_self(expr))
             .map(|(_, body)| body.span);
         let saved = std::mem::replace(&mut self.fold_self_slot_consumer, body);
         let result = f(self);

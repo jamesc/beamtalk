@@ -15,6 +15,7 @@
 //! calls back into this module's [`CoreErlangGenerator::generate_destructure_bindings`];
 //! `match:` pattern lowering lives in [`super::match_lowering`].
 
+use super::super::threaded_ir::{FrameId, ThreadedStmt};
 use super::super::util::index_lit;
 use super::super::{CodeGenError, CoreErlangGenerator, Result};
 use super::type_tests::{native_arm_guard_doc, top_level_tuple_arm_guard};
@@ -23,6 +24,13 @@ use beamtalk_cerl_doc::docvec;
 use beamtalk_cerl_doc::form::{self, Layout};
 use beamtalk_cerl_doc::leaf;
 use beamtalk_core::ast::{Expression, MapPatternPair, Pattern};
+
+/// What [`CoreErlangGenerator::lower_inline_destructure`] answers.
+pub(in crate::core_erlang) struct InlineDestructure {
+    pub(in crate::core_erlang) stmts: Vec<ThreadedStmt>,
+    pub(in crate::core_erlang) bound: Vec<(String, String)>,
+    pub(in crate::core_erlang) rhs_var: String,
+}
 
 impl CoreErlangGenerator {
     /// Generates flat `let` bindings for a destructuring assignment.
@@ -58,6 +66,38 @@ impl CoreErlangGenerator {
         let (docs, rhs_var, _bound) =
             self.generate_destructure_extractions(pattern, value, "let ", " in ")?;
         Ok((docs, rhs_var))
+    }
+
+    /// The lowering of a destructuring that is a statement of a value-type
+    /// body put in line (an arm, an evaluated block): the statements to splice,
+    /// the pairs of bound name and variable, and the variable bound to the
+    /// right-hand side, which is the destructuring's value. What the right-hand
+    /// side writes (`{a, b} := (w := {1, 2})`) is spliced ahead of the bindings.
+    pub(in crate::core_erlang) fn lower_inline_destructure(
+        &mut self,
+        pattern: &Pattern,
+        value: &Expression,
+        frame: FrameId,
+    ) -> Result<InlineDestructure> {
+        let tv = self.threaded_expression(value, frame)?;
+        let mut stmts = tv.prelude;
+        let value_doc = self.threaded_value_doc(&tv.value);
+        let (binding, rhs_var) = self.bind_subexpr_to_temp("Rhs", value_doc);
+        // BT-4366: the extractions carry the destructuring statement's line.
+        let outer_span = self.current_send_span.replace(value.span());
+        let extracted =
+            self.generate_pattern_extractions_from_var(pattern, &rhs_var, "let ", " in ");
+        self.current_send_span = outer_span;
+        let (extractions, bound) = extracted?;
+        stmts.push(ThreadedStmt::Statement(
+            docvec![binding, Document::Vec(extractions)],
+            value.span(),
+        ));
+        Ok(InlineDestructure {
+            stmts,
+            bound,
+            rhs_var,
+        })
     }
 
     /// Evaluates `value` into a fresh temporary variable, returning the binding document and var name.

@@ -60,6 +60,34 @@ const CONSTRUCTS: &[&str] = &[
     "1 match: [1 -> [t := 1. self.m := 7. 3] value; _ -> 0]",
     "[t := 1. self.m := 7. 3] on: Error do: [:e | 4]",
     "[t := 1. 3] ensure: [self.m := 7]",
+    // The other list operations.
+    "xs reject: [:e | self.m := 7. true]",
+    "xs flatMap: [:e | self.m := 7. #(e)]",
+    "xs takeWhile: [:e | self.m := 7. true]",
+    "xs dropWhile: [:e | self.m := 7. true]",
+    "xs partition: [:e | self.m := 7. true]",
+    "xs anySatisfy: [:e | self.m := 7. true]",
+    "xs allSatisfy: [:e | self.m := 7. true]",
+    "xs count: [:e | self.m := 7. true]",
+    "xs detectIndex: [:e | self.m := 7. true]",
+    "xs eachWithIndex: [:e :i | self.m := 7]",
+    "xs do: [:e | self.m := 7] separatedBy: [3]",
+    "xs do: [:e | e] separatedBy: [self.m := 7]",
+    "1 to: 5 by: 2 do: [:i | self.m := 7]",
+    "xs reject: [:e | t := 1. self.m := 7. true]",
+    "xs flatMap: [:e | t := 1. self.m := 7. #(e)]",
+    "xs takeWhile: [:e | t := 1. self.m := 7. true]",
+    "xs dropWhile: [:e | t := 1. self.m := 7. true]",
+    "xs partition: [:e | t := 1. self.m := 7. true]",
+    "xs anySatisfy: [:e | t := 1. self.m := 7. true]",
+    "xs allSatisfy: [:e | t := 1. self.m := 7. true]",
+    "xs count: [:e | t := 1. self.m := 7. true]",
+    "xs detectIndex: [:e | t := 1. self.m := 7. true]",
+    "xs eachWithIndex: [:e :i | t := 1. self.m := 7]",
+    "xs do: [:e | t := 1. self.m := 7] separatedBy: [3]",
+    "xs do: [:e | t := 1. e] separatedBy: [self.m := 7]",
+    "xs do: [:e | e] separatedBy: [t := 1. self.m := 7]",
+    "1 to: 5 by: 2 do: [:i | t := 1. self.m := 7]",
 ];
 
 /// Statements that evaluate `C` once.
@@ -103,6 +131,13 @@ const PLACES: &[&str] = &[
     "xs isEmpty ifTrue: [2] ifFalse: [{a, b} := {1, (C)}]",
     "nil ifNil: [{a, b} := {1, 2}. C. b]",
     "xs isEmpty ifFalse: [{t, b} := {1, 2}. C]",
+    "xs isEmpty ifFalse: [{a, b} := (w := {1, (C)}). w]",
+    "[{a, b} := (w := {1, 2}). C] value",
+    // Behind another field write.
+    "[self.n := 1. C] value",
+    "[:a | self.n := a. C] value: 4",
+    "r := [:a | self.n := a. C] value: 4. r",
+    "self.n := [:a | self.n := a. C] value: 4",
 ];
 
 /// The runtime the programs call: `take:` answers its argument.
@@ -173,7 +208,7 @@ fn accepted() -> (Vec<(String, String)>, usize) {
 fn a_field_written_in_a_construct_is_kept_or_refused_in_every_place() {
     let (programs, refused) = accepted();
     assert!(
-        programs.len() >= 270,
+        programs.len() >= 400,
         "only {} programs compile, {refused} are refused",
         programs.len()
     );

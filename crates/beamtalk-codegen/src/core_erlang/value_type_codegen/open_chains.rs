@@ -163,9 +163,10 @@ impl CoreErlangGenerator {
                     }
                 }
             } else if let Expression::DestructureAssignment { pattern, value, .. } = body_expr {
-                let (binding_docs, _rhs_var, bound) =
-                    self.generate_destructure_extractions(pattern, value, "let ", " in ")?;
-                parts.extend(binding_docs);
+                let frame = self.current_frame();
+                let lowered = self.lower_inline_destructure(pattern, value, frame)?;
+                parts.push(self.threaded_prelude_doc(&lowered.stmts));
+                let bound = lowered.bound;
                 rebound_vars.extend(
                     bound
                         .into_iter()

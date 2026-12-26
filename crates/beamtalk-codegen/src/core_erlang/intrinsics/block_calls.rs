@@ -1427,6 +1427,9 @@ impl CoreErlangGenerator {
         // method body expressions (the whole point of the mutation).
         if self.context == CodeGenContext::ValueType && !self.in_loop_body {
             let body = super::super::util::collect_body_exprs(&block.body);
+            // A block whose field writes reach the method is a producer
+            // (`vt_inline_block_value_producer`); this lowering is closed.
+            self.reject_field_write_in_closed_body(&body)?;
 
             let mut parts: Vec<Document<'static>> =
                 Vec::with_capacity(arg_bindings.len() + body.len());
@@ -1461,11 +1464,11 @@ impl CoreErlangGenerator {
                         self.bind_var(&id.name, &core_var);
                     }
                 } else if let Expression::DestructureAssignment { pattern, value, .. } = expr {
-                    let (binding_docs, rhs_var) =
-                        self.generate_destructure_bindings_with_value(pattern, value)?;
-                    parts.extend(binding_docs);
+                    let frame = self.current_frame();
+                    let lowered = self.lower_inline_destructure(pattern, value, frame)?;
+                    parts.push(self.threaded_prelude_doc(&lowered.stmts));
                     if is_last {
-                        parts.push(leaf::var(rhs_var));
+                        parts.push(leaf::var(lowered.rhs_var));
                     }
                 } else if is_last {
                     // Last non-assignment: block result value

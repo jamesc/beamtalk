@@ -242,19 +242,10 @@ impl CoreErlangGenerator {
                 ..
             } = stmt
             {
-                let tv = self.threaded_expression(rhs, frame)?;
-                prelude.extend(tv.prelude);
-                let rhs_doc = self.threaded_value_doc(&tv.value);
-                let (binding, rhs_var) = self.bind_subexpr_to_temp("Rhs", rhs_doc);
-                prelude.push(ThreadedStmt::Statement(binding, stmt.span()));
-                let (extractions, _bound) =
-                    self.generate_pattern_extractions_from_var(pattern, &rhs_var, "let ", " in ")?;
-                prelude.push(ThreadedStmt::Statement(
-                    Document::Vec(extractions),
-                    stmt.span(),
-                ));
+                let lowered = self.lower_inline_destructure(pattern, rhs, frame)?;
+                prelude.extend(lowered.stmts);
                 if is_last {
-                    value = ValueRef::Var(rhs_var);
+                    value = ValueRef::Var(lowered.rhs_var);
                 }
             } else {
                 let tv = self.threaded_expression(stmt, frame)?;
