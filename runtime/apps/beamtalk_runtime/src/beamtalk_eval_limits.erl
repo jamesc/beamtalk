@@ -31,6 +31,13 @@ workspace keeps answering:
   output-limit error ([`output_exceeded/0`](`output_exceeded/0`)), even if
   user code caught the error and carried on.
 
+A third limit is on what the evaluation leaves behind
+([`check_copies/1`](`check_copies/1`), BT-7178). The variables of a session move
+between processes with every evaluation, and a copy does not keep what they
+share: a value that is reachable in many ways is there as many times
+afterwards. A stored block holds the variables it reads, so blocks that each
+use two or more earlier ones grow exponentially.
+
 Limits are in MB; `0` means unlimited. A process with no budget (anything
 but an evaluation worker) is never charged.
 """.
@@ -46,8 +53,14 @@ but an evaluation worker) is never charged.
     output_exceeded/0,
     heap_limit_error/1,
     output_limit_error/1,
-    mb_to_bytes/1
+    mb_to_bytes/1,
+    check_copies/1
 ]).
+
+%% What `check_copies/1` lets a term take once it is copied. Past that, it may take
+%% `?COPIES_FACTOR` times what it takes here, so data that shares nothing is never refused.
+-define(COPIES_MB, 32).
+-define(COPIES_FACTOR, 4).
 
 -define(BUDGET_KEY, '$beamtalk_eval_output_budget').
 
@@ -164,6 +177,113 @@ output_limit_error(LimitMb) ->
             [LimitMb, LimitMb]
         ),
         <<"max-output-mb">>
+    ).
+
+-doc """
+Raise a `resource_limit` error when a session can't afford to keep `Term`. That is so when a
+copy of it is large and
+
+* takes far more memory than `Term` does here, because it shares much, or
+* is large because of what blocks hold that other blocks hold. These grow with each input
+  that stores such a block. The copy that the input got shares nothing any more, so the first
+  rule does not see them.
+
+What a block holds itself, such as a long list, doesn't count for the second rule.
+
+`erts_debug:flat_size/1` answers the size of the copy but visits every path to a value, which
+never ends for 50 blocks that use each other. So this counts itself, and stops at the limit.
+""".
+-spec check_copies(term()) -> ok.
+check_copies(Term) ->
+    Limit = mb_to_bytes(?COPIES_MB) div erlang:system_info(wordsize),
+    maybe
+        true ?= is_larger(fun copied/2, Term, Limit),
+        Here = erts_debug:size_shared(Term),
+        %% The second rule visits all of the copy, so the first one goes before it.
+        true ?=
+            is_larger(fun copied/2, Term, max(Limit, ?COPIES_FACTOR * Here)) orelse
+            is_larger(fun in_nested_blocks/2, Term, Limit),
+        beamtalk_error:raise(copies_error())
+    else
+        false -> ok
+    end.
+
+-spec is_larger(fun((term(), integer()) -> integer()), term(), pos_integer()) -> boolean().
+is_larger(Count, Term, Words) ->
+    try Count(Term, Words) of
+        _Left -> false
+    catch
+        throw:copy_is_larger -> true
+    end.
+
+%% What is left of `Left` words after a copy of the term.
+-spec copied(term(), integer()) -> integer().
+copied(_Term, Left) when Left < 0 ->
+    throw(copy_is_larger);
+copied(Term, Left) ->
+    count_parts(fun copied/2, Term, Left - own_words(Term)).
+
+%% The same, for what a block in a block holds only.
+-spec in_nested_blocks(term(), integer()) -> integer().
+in_nested_blocks(Term, Left) when is_function(Term) ->
+    count_parts(fun in_block/2, Term, Left);
+in_nested_blocks(Term, Left) ->
+    count_parts(fun in_nested_blocks/2, Term, Left).
+
+-spec in_block(term(), integer()) -> integer().
+in_block(Term, Left) when is_function(Term) ->
+    copied(Term, Left);
+in_block(Term, Left) ->
+    count_parts(fun in_block/2, Term, Left).
+
+-spec own_words(term()) -> non_neg_integer().
+own_words([_ | _]) -> 2;
+own_words(Term) when is_tuple(Term) -> tuple_size(Term) + 1;
+own_words(Term) when is_map(Term) -> 2 * map_size(Term) + 3;
+own_words(Term) when is_function(Term) -> 4;
+own_words(_Term) -> 0.
+
+-spec count_parts(fun((term(), integer()) -> integer()), term(), integer()) -> integer().
+count_parts(Count, [Head | Tail], Left) ->
+    %% The tail of a list has the same count, and stays a tail call.
+    Count(Tail, Count(Head, Left));
+count_parts(Count, Term, Left) when is_tuple(Term) ->
+    count_elements(Count, Term, tuple_size(Term), Left);
+count_parts(Count, Term, Left) when is_map(Term) ->
+    maps:fold(fun(Key, Value, Acc) -> Count(Value, Count(Key, Acc)) end, Left, Term);
+count_parts(Count, Term, Left) when is_function(Term) ->
+    {env, Env} = erlang:fun_info(Term, env),
+    Count(Env, Left);
+count_parts(_Count, _Term, Left) ->
+    Left.
+
+-spec count_elements(fun((term(), integer()) -> integer()), tuple(), non_neg_integer(), integer()) ->
+    integer().
+count_elements(_Count, _Term, 0, Left) ->
+    Left;
+count_elements(Count, Term, N, Left) ->
+    count_elements(Count, Term, N - 1, Count(element(N, Term), Left)).
+
+-spec copies_error() -> #beamtalk_error{}.
+copies_error() ->
+    Err0 = beamtalk_error:new(resource_limit, 'Workspace'),
+    Err1 = beamtalk_error:with_message(
+        Err0,
+        beamtalk_error:chars_to_binary(
+            io_lib:format(
+                "The result or a variable holds the same values so many times that it would "
+                "take more than ~B MB",
+                [?COPIES_MB]
+            )
+        )
+    ),
+    beamtalk_error:with_hint(
+        Err1,
+        <<
+            "The variables are as they were before the input. A stored block keeps a copy of the "
+            "variables it reads, other stored blocks too, so blocks that each use two or more "
+            "earlier ones double in size with each step. Write them as methods of a class."
+        >>
     ).
 
 -doc "`Mb` megabytes (MiB) in bytes.".

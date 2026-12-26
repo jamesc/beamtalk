@@ -81,10 +81,6 @@ A class is compiled as a value or as an actor, and its superclass decides which.
 
 A release that loads a new superclass without a workspace compiles nothing. It logs which subclasses to compile and load again. The same goes for a superclass that `ClassBuilder` makes. A class that is renamed to the name of a missing superclass is not reported: load the subclasses again.
 
-### Stored Blocks That Use Each Other at the Prompt
-
-At the prompt, a block stored in a variable (`f := [x]`) keeps the values of the variables it reads, stored blocks included. If each block uses two or more earlier ones (`h := [f value + g value]`, then `i := [g value + h value]`, and so on), every step holds a copy of both, and a few dozen steps can use up all memory. Put such code in a class. BT-7178 tracks this.
-
 ## Concurrency
 
 ### Supervision Trees Are Declared by Subclassing

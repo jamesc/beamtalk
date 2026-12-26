@@ -69,3 +69,10 @@ an_error_of_the_input_passes_unchanged_test() ->
 only_this_error_is_lost_test() ->
     ?assertNot(beamtalk_eval_bindings:is_lost(beamtalk_error:new(internal_error, 'REPL'))),
     ?assertNot(beamtalk_eval_bindings:is_lost(boom)).
+
+%% BT-7178: the session gets a copy, in which nothing is shared.
+variables_that_a_copy_makes_too_large_raise_test() ->
+    Doubled = lists:foldl(fun(_, A) -> {A, fun() -> A end} end, 1, lists:seq(1, 50)),
+    ?assertBtError(resource_limit, run(fun(B) -> {7, B#{y => Doubled}} end)),
+    ?assertBtError(resource_limit, run(fun(B) -> {Doubled, B} end)),
+    ?assertBtError(resource_limit, run(fun(B) -> {7, B#{x := Doubled}} end)).

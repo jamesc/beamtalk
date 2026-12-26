@@ -15,7 +15,10 @@ would replace every variable with the contents of the value, without an error.
 `eval/2` puts a private key with a fresh reference into the map and demands it
 back, so such a bug raises instead, and the caller keeps the bindings it had.
 
-This is a last line of defence. It cannot see a single lost write: the map is
+The variables also have to be small enough to be copied back to the session
+(`beamtalk_eval_limits:check_copies/1`, BT-7178).
+
+The check of the bindings is a last line of defence. It cannot see a single lost write: the map is
 the right one there, with an old value in it.
 """.
 
@@ -29,7 +32,8 @@ the right one there, with an old value in it.
 
 Raises an `internal_error` when the answered bindings are not the ones handed
 in (with what the input assigned), or when the value, a step of a traced input
-or a variable is a bindings map, or a tuple that holds one.
+or a variable is a bindings map, or a tuple that holds one. Raises a
+`resource_limit` error when a copy of them would take up too much memory.
 """.
 -spec eval(module(), map()) -> {term(), map()}.
 eval(Module, Bindings) ->
@@ -39,11 +43,28 @@ eval(Module, Bindings) ->
         #{?BT_REPL_BINDINGS_KEY := Ref} ->
             Clean = maps:remove(?BT_REPL_BINDINGS_KEY, Answered),
             case holds_bindings(Value) orelse lists:any(fun holds_bindings/1, maps:values(Clean)) of
-                true -> raise_lost();
-                false -> {Value, Clean}
+                true ->
+                    raise_lost();
+                false ->
+                    ok = check_copies(Value, Clean, Bindings),
+                    {Value, Clean}
             end;
         _ ->
             raise_lost()
+    end.
+
+%% Most inputs change no variable, and the ones the session has were checked before.
+-spec check_copies(term(), map(), map()) -> ok.
+check_copies(Value, Answered, Bindings) ->
+    IsKept = fun({Name, New}) ->
+        case Bindings of
+            #{Name := Old} -> erts_debug:same(Old, New);
+            _ -> false
+        end
+    end,
+    case lists:all(IsKept, maps:to_list(Answered)) of
+        true -> beamtalk_eval_limits:check_copies(Value);
+        false -> beamtalk_eval_limits:check_copies({Value, Answered})
     end.
 
 -doc "Whether `Error` is the one `eval/2` raises, bare or wrapped as an exception object.".

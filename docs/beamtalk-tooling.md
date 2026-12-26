@@ -1219,6 +1219,8 @@ nil
 
 REPL variable bindings are **session-local** — each connected REPL session has its own variable scope. Bindings persist across expressions within the same session but are lost when the session disconnects.
 
+A stored block (`f := [x]`) keeps the variables it reads as they were when it was made, other stored blocks included. Blocks that each use two or more earlier ones double in size with each step. An input that would make them take more than 32 MB in this way ends with a `resource_limit` error, and the variables stay as they were. Write such code as methods of a class.
+
 Workspace bindings (via `Workspace bind:as:`) are **workspace-level** — they persist across sessions and are visible to all connected clients.
 
 Name resolution in a REPL expression follows a three-tier chain (ADR 0129 §7):

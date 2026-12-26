@@ -572,6 +572,7 @@ bind(Value, Name) ->
         AtomName ->
             case check_bind_conflicts(AtomName) of
                 ok ->
+                    ok = beamtalk_eval_limits:check_copies(Value),
                     ets:insert(?WI_BINDINGS_TABLE, {AtomName, Value}),
                     nil;
                 {error, Err} ->
