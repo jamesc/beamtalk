@@ -654,10 +654,7 @@ impl CoreErlangGenerator {
         // BT-7135: the assembler takes a `mutated` value for a `{Value,
         // Bindings}` tuple and unpacks it. Only a construct that is the whole
         // value can be one.
-        let whole = match target.unwrap_parens() {
-            Expression::Assignment { value, .. } | Expression::Return { value, .. } => value,
-            other => other,
-        };
+        let whole = Self::repl_whole_value(target);
         if mutated && self.producer_locals_at_site(whole).is_none() {
             self.report_threaded_ir_verify_errors(
                 &[threaded_ir::VerifyError::ConstructCarrierInPlace { at: target.span() }],
@@ -723,16 +720,25 @@ impl CoreErlangGenerator {
     /// lowering holds the operand.
     ///
     /// Invariant (the prompt's root): the assembler takes `target` as one
-    /// document only when it is a construct, whose tuple it unpacks, or when
-    /// nothing in it needs a prelude. A cascade is no `repl_operand_sites`
+    /// document only when it is a construct, or assigns one, whose tuple it
+    /// unpacks, or when nothing in it needs a prelude. A cascade is no `repl_operand_sites`
     /// parent, so `((true ifTrue: [w := 1. 3]) max: 1) abs; negated` was compiled
     /// closed and the bindings map its receiver answers ended inside it
     /// (`StateEffectEscapesExpression`).
     fn repl_operand_needs_prelude(&self, target: &Expression) -> bool {
         !fault!(ReplCascadeClosed)
             && self
-                .producer_locals_at_site(target.unwrap_parens())
+                .producer_locals_at_site(Self::repl_whole_value(target).unwrap_parens())
                 .is_none()
             && self.subexpr_needs_prelude(target)
+    }
+
+    /// The expression whose value is that of the REPL statement `target`: the
+    /// value of an assignment or a return, or `target` itself.
+    fn repl_whole_value(target: &Expression) -> &Expression {
+        match target.unwrap_parens() {
+            Expression::Assignment { value, .. } | Expression::Return { value, .. } => value,
+            other => other,
+        }
     }
 }
