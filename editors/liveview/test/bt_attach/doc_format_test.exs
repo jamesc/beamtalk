@@ -274,13 +274,17 @@ defmodule BtAttach.DocFormatTest do
       assert html("- - a\nx\n      - ```\ny") =~ ~r{</ul><p class="doc-p">y</p>$}
       assert html("> a\nb\n> | h |\n> |---|\ny") =~ ~r{</blockquote><p class="doc-p">y</p>$}
       assert html("> <!--\nb\n> -->") =~ ~s{</blockquote><p class="doc-p">b</p><blockquote}
+      assert html("> a\n<!-- b\nc -->\nd") =~ ~r{>a</p></blockquote><p class="doc-p">d</p>$}
+      assert html("- ```\n  <!--\n  ```\n  a\nb") =~ "a b"
       assert html("- a\0\n\0b") =~ "<li>a\uFFFD \uFFFDb</li>"
     end
 
     test "with ragged lines in one paragraph are quick at any depth" do
-      doc = "- a\n  - a\n    - a\n" <> String.duplicate("b\n      c\n  d\n", 60)
-      {time, _} = :timer.tc(fn -> html(doc) end)
-      assert time < 2_000_000
+      for c <- ["c", "[:x | x]"] do
+        doc = "- a\n  - a\n    - a\n" <> String.duplicate("b\n      #{c}\n  d\n", 60)
+        {time, _} = :timer.tc(fn -> html(doc) end)
+        assert time < 2_000_000
+      end
     end
 
     test "code in an item ends with the item" do

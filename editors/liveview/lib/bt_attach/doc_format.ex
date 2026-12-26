@@ -216,7 +216,8 @@ defmodule BtAttach.DocFormat do
       lazy?(line) ->
         take_quote(rest, true, [line | acc])
 
-      not blank?(line) and not starts_block?(lines) and (open or open?(acc)) ->
+      not blank?(line) and after_comment(lines) == nil and not starts_block?(lines) and
+          (open or open?(acc)) ->
         take_quote(rest, true, [@lazy <> line | acc])
 
       true ->
@@ -224,13 +225,13 @@ defmodule BtAttach.DocFormat do
     end
   end
 
-  # Whether the line surely goes on with an open paragraph and leaves it
-  # open, for the levels inside too: they take off more of the indent, and what is a
-  # table there may not be one here. So any indent and any bar count.
+  # Whether the line surely goes on with an open paragraph and leaves it open, for the
+  # levels inside too: they take off more of the indent. With dashes and bars it may be
+  # the second line of a table there, or an underline.
   defp plain?(line) do
     line = String.trim_leading(line)
 
-    not (blank?(line) or String.contains?(line, ["|", "<!--"]) or line =~ ~r/^(=+|-+)\s*$/ or
+    not (blank?(line) or line =~ ~r/^([|:\-\s]+|=+\s*)$/ or String.contains?(line, "<!--") or
            marker(line) != nil or starts_other?(line))
   end
 
@@ -239,8 +240,8 @@ defmodule BtAttach.DocFormat do
   # Whether lines, the last one first, end in a paragraph that can go on. One with the
   # start of a comment can't: a later line may end the comment.
   defp open?([last | _] = lines) do
-    not blank?(last) and not in_comment?(lines) and
-      lines |> Enum.reverse() |> blocks([]) |> ends_in_paragraph?()
+    text = if not blank?(last), do: lines |> Enum.reverse() |> blocks([]) |> last_paragraph()
+    text != nil and not (String.contains?(text, "<!--") and in_comment?(lines))
   end
 
   defp in_comment?(lines) do
@@ -248,12 +249,13 @@ defmodule BtAttach.DocFormat do
     line != nil and line =~ ~r/^[\s>*+\-\d.)]*<!--(?!.*-->)/
   end
 
-  defp ends_in_paragraph?(blocks) do
+  # The text of the paragraph that the blocks end in, or `nil`.
+  defp last_paragraph(blocks) do
     case List.last(blocks) do
-      {:paragraph, _} -> true
-      {:list, _, items} -> ends_in_paragraph?(List.last(items))
-      {:quote, blocks} -> ends_in_paragraph?(blocks)
-      _ -> false
+      {:paragraph, text} -> text
+      {:list, _, items} -> last_paragraph(List.last(items))
+      {:quote, blocks} -> last_paragraph(blocks)
+      _ -> nil
     end
   end
 
