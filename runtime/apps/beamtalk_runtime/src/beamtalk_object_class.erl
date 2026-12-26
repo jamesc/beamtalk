@@ -126,8 +126,14 @@ new(Class) ->
 -doc """
 Create a new instance with initialization arguments, in the class's constructor owner or in
 the calling process (`beamtalk_class_dispatch_caller:construct/4`), and answer the reply.
+More than one argument is a `type_error`: no constructor takes them.
 """.
 -spec new(class_name(), list()) -> {ok, term()} | {error, term()}.
+new(Class, [_, _ | _]) ->
+    Error = beamtalk_error:new(
+        type_error, Class, 'new:', <<"new: expects a Dictionary argument">>
+    ),
+    {error, beamtalk_exception_handler:ensure_wrapped(Error)};
 new(Class, Args) ->
     Selector =
         case Args of

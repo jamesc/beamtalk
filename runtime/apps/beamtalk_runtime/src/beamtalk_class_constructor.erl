@@ -70,14 +70,17 @@ that waited for a reload runs the new code.
 
 An abstract class refuses `new` and `new:`. Where the look-up of either ends at no method of
 the user's, the constructor the compiler generated runs, or the generic instance of a
-`ClassBuilder` class is made (ADR 0170 §1).
+`ClassBuilder` class is made (ADR 0170 §1). With another number of arguments
+(`perform:withArguments:`) both are sends that no method answers, as for any class method.
 
 `no_method`: the class does not have the class method `Selector`, so nothing ran; an
 `{error, _}` always comes from something that ran. `gone`: nothing ran, because no class has
 the name `ClassName` any more: it was removed or renamed since the send found it.
 """.
 -spec run(atom(), list(), class_name()) -> {ok, term()} | {error, term()} | no_method | gone.
-run(Selector, Args, ClassName) when Selector =:= new; Selector =:= 'new:' ->
+run(Selector, Args, ClassName) when
+    Selector =:= new, Args =:= []; Selector =:= 'new:', length(Args) =:= 1
+->
     case beamtalk_class_metadata:lookup_is_abstract(ClassName) of
         {ok, true} ->
             {error, beamtalk_class_instantiation:abstract_class_error(ClassName, Selector)};

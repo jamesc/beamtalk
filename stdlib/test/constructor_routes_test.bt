@@ -55,6 +55,20 @@ TestCase subclass: ConstructorRoutesTest
     module := (Erlang beamtalk_class_metadata lookup_module: className) value
     Erlang erlang apply: module function: #new args: args
 
+  // === a wrong number of arguments ===
+  // No method answers it, whether the constructor would be the compiler's or a user's.
+  testWrongNumberOfArguments =>
+    #(CtorRouteValue, CtorRouteBase, CtorRouteChild) do: [:cls :: Dynamic |
+      self
+        assert: #{
+          #newWithOne => [cls perform: #new withArguments: #(#{#x => 5})],
+          #newColonWithNone => [cls perform: #new: withArguments: #()],
+          #newColonWithTwo => [cls perform: #new: withArguments: #(1, 2)],
+          #metaclass => [cls class perform: #new withArguments: #(#{#x => 5})]
+        }
+        raise: #does_not_understand
+    ]
+
   // === a constructor of the class's own, inherited, and reached by super ===
   testOwnConstructor =>
     expected := #(#base, CtorRouteBase)
