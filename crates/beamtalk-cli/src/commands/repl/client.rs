@@ -506,11 +506,6 @@ impl ReplClient {
         let _ = self.inner.send_raw(&RequestBuilder::close());
     }
 
-    /// List running actors.
-    pub(crate) fn list_actors(&mut self) -> Result<ReplResponse> {
-        self.send_request(&RequestBuilder::actors())
-    }
-
     /// Get help for an Erlang module or function.
     ///
     /// Sends `erlang-help` op to the backend with `module` and optional `function`.
@@ -737,7 +732,9 @@ mod tests {
         });
         let mut client =
             ReplClient::connect(&empty_root(), "127.0.0.1", port, "cookie").expect("connect");
-        let resp = client.list_actors().expect("list_actors should succeed");
+        let resp = client
+            .send_request(&RequestBuilder::actors())
+            .expect("list_actors should succeed");
         assert!(resp.actors.is_some_and(|a| a.is_empty()));
     }
 
@@ -815,7 +812,7 @@ mod tests {
             assert!(msg.contains("result is unknown"), "{op}: {msg}");
             assert_eq!(*seen.lock().expect("log"), vec![op.to_string()], "{op}");
             client
-                .list_actors()
+                .send_request(&RequestBuilder::actors())
                 .expect("the next command reconnects and runs");
             assert_eq!(
                 seen.lock().expect("log").len(),
@@ -845,7 +842,7 @@ mod tests {
         let mut client =
             ReplClient::connect(&empty_root(), "127.0.0.1", port, "cookie").expect("connect");
         client
-            .list_actors()
+            .send_request(&RequestBuilder::actors())
             .expect("a read op is retried transparently");
         assert_eq!(*seen.lock().expect("log"), ["actors", "actors"]);
     }

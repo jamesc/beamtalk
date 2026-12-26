@@ -25,7 +25,6 @@ use miette::{Result, miette};
 
 use super::repl::client::ReplClient;
 use super::repl::color;
-use super::repl::display::output_mode;
 use super::workspace::{self, get_node_info, read_workspace_cookie};
 
 /// The binding scope of an attached shell (ADR 0081, BT-5733): printed when
@@ -168,25 +167,7 @@ fn connect_and_run(
         Join::Session(id) => outln!("{}", JOIN_NOTE.replace("{id}", id)),
     }
 
-    // Show available actors
-    match client.list_actors() {
-        Ok(response) => {
-            if let Some(actors) = response.actors
-                && !actors.is_empty()
-            {
-                outln!("\nAvailable actors:");
-                for actor in &actors {
-                    outln!(
-                        "  - {}",
-                        beamtalk_repl_protocol::format::format_actor_summary(actor, output_mode(),)
-                    );
-                }
-            }
-        }
-        Err(e) => {
-            tracing::debug!("Could not list actors: {}", e);
-        }
-    }
+    super::repl::actor_listing::print_available_actors(&mut client);
 
     outln!();
 

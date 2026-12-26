@@ -476,6 +476,11 @@ pub fn format_test_result(results: &serde_json::Value, _mode: OutputMode) -> Str
     serde_json::to_string_pretty(results).unwrap_or_else(|_| results.to_string())
 }
 
+/// A class name as the actor listings colour it.
+pub(crate) fn paint_class(class: &str, mode: OutputMode) -> String {
+    paint(mode, CYAN, class)
+}
+
 // ---------------------------------------------------------------------------
 // format_actor_summary
 // ---------------------------------------------------------------------------
@@ -487,7 +492,7 @@ pub fn format_test_result(results: &serde_json::Value, _mode: OutputMode) -> Str
 /// and the `.btscript` `:actors` harness.
 #[must_use]
 pub fn format_actor_summary(actor: &ActorInfo, mode: OutputMode) -> String {
-    let class = paint(mode, CYAN, &actor.class);
+    let class = paint_class(&actor.class, mode);
     let marker = if actor.system { " [system]" } else { "" };
     format!("{class} ({}){marker}", actor.pid)
 }
