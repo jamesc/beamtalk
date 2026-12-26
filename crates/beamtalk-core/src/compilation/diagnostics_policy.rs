@@ -1138,16 +1138,20 @@ struct DefinitionTarget {
     /// The span of the whole definition: a diagnostic about it as a whole has
     /// exactly this span.
     whole: Span,
+    /// Whether the covered part holds a block, which decides whether
+    /// `dead_assignment` can be judged without the lint passes.
+    contains_block: bool,
 }
 
 /// The top-level definitions of `module`. A class or protocol is covered up to
 /// the end of its header, not its members: a directive that hid warnings in all
-/// of them would be too wide. A type alias, a native declaration's header and a
-/// `Foo >> bar` method follow the same idea.
+/// of them would be too wide. A native declaration is covered the same way; a
+/// type alias and a `Foo >> bar` method are covered whole.
 fn definition_targets(module: &Module) -> Vec<DefinitionTarget> {
     let header = |whole: Span, parts: &mut dyn Iterator<Item = Span>| DefinitionTarget {
         covered: parts.fold(Span::new(whole.start(), whole.start()), Span::merge),
         whole,
+        contains_block: false,
     };
     let classes = module.classes.iter().map(|class| {
         let parts = std::iter::once(class.name.span)
@@ -1168,17 +1172,16 @@ fn definition_targets(module: &Module) -> Vec<DefinitionTarget> {
     let whole = |span: Span| DefinitionTarget {
         covered: span,
         whole: span,
+        contains_block: false,
     };
     classes
         .chain(protocols)
         .chain(natives)
         .chain(module.type_aliases.iter().map(|alias| whole(alias.span)))
-        .chain(
-            module
-                .method_definitions
-                .iter()
-                .map(|m| whole(m.method.span)),
-        )
+        .chain(module.method_definitions.iter().map(|m| DefinitionTarget {
+            contains_block: exprs_contain_block(&m.method.body),
+            ..whole(m.method.span)
+        }))
         .collect()
 }
 
@@ -1222,7 +1225,7 @@ fn retarget_to_definitions(
             && next_statement.is_none_or(|at| definition.whole.start() < at)
         {
             *target_span = definition.covered;
-            *contains_block = false;
+            *contains_block = definition.contains_block;
             whole_spans.insert(directive_span.start(), definition.whole);
         }
     }
@@ -1431,7 +1434,6 @@ mod tests {
         assert!(out.is_empty(), "{out:?}");
     }
 
-    /// An `@expect` above a `uses:` line applies to it (BT-7123).
     #[test]
     fn a_top_level_expect_covers_the_definition_below_it() {
         for definition in [
@@ -1489,6 +1491,23 @@ mod tests {
         assert_eq!(diagnostics[0].span, class.methods[0].span);
     }
 
+    #[test]
+    fn a_stacked_expect_knows_the_method_below_holds_a_block() {
+        let source = "@expect dead_assignment\n@expect type\n\
+                      Integer >> m => #(1, 2) do: [:x | y := x]\n";
+        let (module, parse_diags) = parse(lex_with_eof(source));
+        assert!(parse_diags.is_empty(), "{parse_diags:?}");
+        let mut diagnostics = Vec::new();
+        apply_expect_directives_impl(&module, &mut diagnostics, LINT_PASS_ONLY_CATEGORIES);
+        assert!(
+            !diagnostics
+                .iter()
+                .any(|d| d.message.contains("dead_assignment")),
+            "{diagnostics:?}"
+        );
+    }
+
+    /// An `@expect` above a `uses:` line applies to it (BT-7123).
     #[test]
     fn an_expect_above_a_uses_line_suppresses_its_diagnostics() {
         let source = "Object subclass: A\n  @expect dnu\n  uses: P\n";

@@ -227,13 +227,12 @@ fn receiver_class_name<'a>(
 ) -> Option<&'a str> {
     match receiver {
         Expression::Identifier(Identifier { name, .. }) => Some(name.as_str()),
-        Expression::ClassReference { name, package, .. } => package
-            .as_ref()
-            .is_none_or(|package| {
-                hierarchy.is_class_of_package(&name.name, &package.name)
-                    && !hierarchy.is_shadowed_class(&name.name)
-            })
-            .then_some(name.name.as_str()),
+        Expression::ClassReference { name, package, .. } => {
+            let package = package.as_ref().map(|p| p.name.as_str());
+            hierarchy
+                .describes_reference(&name.name, package)
+                .then_some(name.name.as_str())
+        }
         _ => None,
     }
 }

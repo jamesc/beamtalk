@@ -608,6 +608,17 @@ impl ClassHierarchy {
     pub fn get_class(&self, name: &str) -> Option<&ClassInfo> {
         self.classes.get(name)
     }
+    /// Whether what this hierarchy holds under `name` describes the class a
+    /// reference means: any reference without a package, and `package@name`
+    /// only for a class known to be `package`'s. A check that judges a class by
+    /// its reference asks this first; the package is checked when the code runs.
+    #[must_use]
+    pub fn describes_reference(&self, name: &str, package: Option<&str>) -> bool {
+        package.is_none_or(|package| {
+            self.is_class_of_package(name, package) && !self.is_shadowed_class(name)
+        })
+    }
+
     /// Whether the class held under `name` is known to be `package`'s. `false`
     /// for a class with no package information, such as one made at the prompt.
     #[must_use]

@@ -53,6 +53,7 @@ fn detect(receiver: &Expression) -> Option<NarrowingInfo> {
     let variable = extract_variable_name(var_expr)?;
     Some(NarrowingInfo {
         class_test: Some(ClassTestInfo {
+            package: None,
             class_name: EcoString::from(class_name),
             kind: ClassTestKind::KindOf,
         }),
