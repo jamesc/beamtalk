@@ -102,6 +102,7 @@ fn load_project_stub_registry_flags_version_drift_against_auto_extract() {
                 provenance:
                     beamtalk_core::semantic_analysis::type_checker::TypeProvenance::Extracted,
                 line: None,
+                declared: None,
             },
         ],
     );
@@ -207,6 +208,7 @@ fn stub_resolution_order_project_over_package_over_distribution_over_auto_extrac
                 provenance:
                     beamtalk_core::semantic_analysis::type_checker::TypeProvenance::Extracted,
                 line: None,
+                declared: None,
             },
         ],
     );

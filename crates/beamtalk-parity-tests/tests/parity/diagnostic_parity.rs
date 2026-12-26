@@ -280,12 +280,13 @@ fn corpus_cases() -> Vec<CorpusCase> {
             name: "protocol_nonconformance",
             lsp_target: "src/engine_user.bt",
             lint_target: "",
-            // One per line of `engine_user.bt` marked `reported`.
+            // One per line of `engine_user.bt` and `native_user.bt` marked
+            // `reported`.
             expected: ExpectedCounts {
-                cli_lint: 16,
-                mcp_lint: 16,
-                mcp_summary: 16,
-                lsp: 16,
+                cli_lint: 18,
+                mcp_lint: 18,
+                mcp_summary: 18,
+                lsp: 18,
             },
             unreadable_files: &[],
             why: "BT-7111: a class that misses a protocol of another file is reported on \

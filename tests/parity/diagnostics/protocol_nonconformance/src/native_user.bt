@@ -1,0 +1,11 @@
+// Copyright 2026 James Casey
+// SPDX-License-Identifier: Apache-2.0
+
+/// `Bad` where a stub in `stubs/` expects this package's protocols: each line
+/// marked `reported` gets one warning and no other line does.
+typed Object subclass: NativeUser
+  class drive -> Integer => Erlang parity_engine_ffi drive: Bad new // reported
+  class configure -> Integer => Erlang parity_engine_ffi configure: #{#engine => Bad new} // reported
+
+  class goodDrive -> Integer => Erlang parity_engine_ffi drive: Good new
+  class goodConfigure -> Integer => Erlang parity_engine_ffi configure: #{#engine => Good new}

@@ -473,6 +473,7 @@ fn ffi_sig(param_type: InferredType) -> FunctionSignature {
         return_type: InferredType::Dynamic(DynamicReason::DynamicSpec),
         provenance: TypeProvenance::Extracted,
         line: None,
+        declared: None,
     }
 }
 

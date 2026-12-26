@@ -16,13 +16,17 @@
 //! because the FFI boundary unwraps only top-level `String` arguments.
 
 use crate::ast::{Expression, MessageSelector};
-use crate::semantic_analysis::class_hierarchy::ClassHierarchy;
+use crate::semantic_analysis::class_hierarchy::{ClassHierarchy, DeclaredType};
 use crate::semantic_analysis::type_checker::assignability::{
     Mode, assignable_in, classify_union_arg_assignable, erase_union_type_args,
 };
+use crate::semantic_analysis::type_checker::native_type_registry::FunctionSignature;
+use crate::semantic_analysis::type_checker::type_resolver::SubstitutionMap;
 use crate::semantic_analysis::type_checker::validation::UnionArgCompat;
 use crate::semantic_analysis::type_checker::well_known::WellKnownClass;
-use crate::semantic_analysis::type_checker::{DynamicReason, InferredType, TypeChecker};
+use crate::semantic_analysis::type_checker::{
+    DynamicReason, InferredType, TypeChecker, TypeStringContext,
+};
 use crate::source_analysis::{Diagnostic, DiagnosticCategory, Span};
 use ecow::EcoString;
 
@@ -109,6 +113,7 @@ impl TypeChecker {
         let Some(sig) = sig else {
             return InferredType::Dynamic(DynamicReason::UntypedFfi);
         };
+        let sig = self.stub_types_in_scope(sig, hierarchy);
 
         // Emit keyword mismatch warnings (ADR 0075 footgun prevention)
         self.check_ffi_keyword_mismatch(module_name, &function_name, arity, selector, &sig, span);
@@ -129,6 +134,37 @@ impl TypeChecker {
         // argument carries type_args (e.g., `List(String)`), propagate them to the
         // return type so downstream sends see the element type.
         Self::substitute_ffi_return_type(&sig.return_type, &sig.params, arg_types)
+    }
+
+    /// `sig` with the types a stub declares resolved as a method's are, with the
+    /// protocols, type aliases and classes in scope (BT-7149). An extracted
+    /// signature names none of them and stays as it is.
+    fn stub_types_in_scope(
+        &self,
+        mut sig: FunctionSignature,
+        hierarchy: &ClassHierarchy,
+    ) -> FunctionSignature {
+        let Some(declared) = sig.declared.clone() else {
+            return sig;
+        };
+        let resolution = self.resolution_context(hierarchy);
+        let resolve = |declared: &DeclaredType| {
+            resolution.resolve_declared_type(
+                declared,
+                &SubstitutionMap::new(),
+                self.protocol_registry.as_deref(),
+                TypeStringContext::Declared,
+            )
+        };
+        for (param, declared) in sig.params.iter_mut().zip(&declared.params) {
+            if let Some(declared) = declared {
+                param.type_ = resolve(declared);
+            }
+        }
+        if let Some(declared) = &declared.return_type {
+            sig.return_type = resolve(declared);
+        }
+        sig
     }
 
     /// Emits the `ffi-nested-string` hint (BT-4243) for each argument of an
@@ -306,7 +342,7 @@ impl TypeChecker {
         &mut self,
         module_name: &str,
         function_name: &str,
-        sig: &crate::semantic_analysis::type_checker::native_type_registry::FunctionSignature,
+        sig: &FunctionSignature,
         arg_types: &[InferredType],
         span: Span,
         hierarchy: &ClassHierarchy,
@@ -314,6 +350,25 @@ impl TypeChecker {
         for (i, (param, arg_ty)) in sig.params.iter().zip(arg_types.iter()).enumerate() {
             // Skip Dynamic args — we don't know the type
             if matches!(arg_ty, InferredType::Dynamic(_)) {
+                continue;
+            }
+            let param_pos = i + 1;
+            let fallback_label = format!("parameter {param_pos}");
+            let param_label = param.keyword.as_deref().unwrap_or(&fallback_label);
+            let subject = format!("{module_name}:{function_name}/{} {param_label}", sig.arity);
+            // A map shape, which a stub usually names by an alias, is judged as
+            // a method's parameter is (BT-7149). An extracted spec's is not: it
+            // describes an Erlang map, seldom with Beamtalk callers in mind.
+            if sig.declared.is_some()
+                && self.check_shape_slot(
+                    arg_ty,
+                    &param.type_,
+                    hierarchy,
+                    span,
+                    None,
+                    |actual, expected| format!("{subject} expects {expected}, got {actual}"),
+                )
+            {
                 continue;
             }
             if !ffi_param_is_checked(&param.type_) {
@@ -325,10 +380,6 @@ impl TypeChecker {
                 continue;
             };
             let expected_display = abbreviate_display(&expected_display);
-
-            let param_pos = i + 1;
-            let fallback_label = format!("parameter {param_pos}");
-            let param_label = param.keyword.as_deref().unwrap_or(&fallback_label);
             // Object is the root of the BT class hierarchy — any class is a
             // subtype. This arises when Erlang specs use beamtalk_object()
             // (which maps to Object) and the call site passes a concrete class.
@@ -364,10 +415,7 @@ impl TypeChecker {
                         InferredType::class_name_for_diagnostic(actual.as_str())
                     });
                     Diagnostic::warning(
-                        format!(
-                            "{module_name}:{function_name}/{arity} {param_label} expects {expected_display}, got {actual_display}",
-                            arity = sig.arity,
-                        ),
+                        format!("{subject} expects {expected_display}, got {actual_display}"),
                         span,
                     )
                     .with_hint("Use `@expect type` to suppress if the call is intentional")
@@ -397,10 +445,8 @@ impl TypeChecker {
                     let union_display = arg_ty
                         .display_for_diagnostic()
                         .unwrap_or_else(|| EcoString::from("Dynamic"));
-                    let base_message = format!(
-                        "{module_name}:{function_name}/{arity} {param_label} expects {expected_display}, got {union_display}",
-                        arity = sig.arity,
-                    );
+                    let base_message =
+                        format!("{subject} expects {expected_display}, got {union_display}");
                     if compat == 0 {
                         Diagnostic::warning(base_message, span).with_hint(format!(
                             "No member of {union_display} is compatible with {expected_display}"
@@ -509,7 +555,7 @@ impl TypeChecker {
         function_name: &str,
         arity: u8,
         selector: &MessageSelector,
-        sig: &crate::semantic_analysis::type_checker::native_type_registry::FunctionSignature,
+        sig: &FunctionSignature,
         span: Span,
     ) {
         let MessageSelector::Keyword(parts) = selector else {

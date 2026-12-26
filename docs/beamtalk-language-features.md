@@ -2414,6 +2414,8 @@ declare native: erlang
   self -> Pid
 ```
 
+The types may name your protocols and type aliases, `Engine & Named` or `Conf` for `type Conf = #{#engine => Engine}`, and an argument is checked against them as in a send to a method.
+
 `declare` is a contextual keyword — it remains a legal identifier everywhere else.
 
 **Build integration:** `beamtalk build` and `beamtalk lint` automatically scan the project's `stubs/` directory (no `beamtalk.toml` config needed). Stub declarations merge into the FFI type registry at **function/arity granularity**: a stub for `lists:reverse/1` overrides only that entry; `lists:nth/2`, not declared in the stub, still uses the auto-extracted type from the `.beam` file.

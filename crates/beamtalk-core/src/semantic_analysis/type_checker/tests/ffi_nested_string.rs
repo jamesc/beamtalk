@@ -197,6 +197,7 @@ fn hint_fires_whether_or_not_the_registry_knows_the_function() {
             return_type: InferredType::known("Boolean"),
             provenance: TypeProvenance::Extracted,
             line: None,
+            declared: None,
         }],
     );
     let mut checker = check_with_registry(&module, &hierarchy, reg);
