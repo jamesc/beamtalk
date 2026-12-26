@@ -402,6 +402,224 @@ fn a_refresh_that_times_out_uses_the_cached_copy_without_cloning_again() {
         ],
     );
     assert!(stderr.contains(STALE), "{stderr}");
+    assert!(stderr.contains("BEAMTALK_GIT_TIMEOUT_SECS"), "{stderr}");
     // A clone from the registry's real address would have found 0.2.0.
     assert!(!page.contains("0.2.0"), "{page}");
+}
+
+/// A commit in the cached clone that never reached the registry (a `publish`
+/// whose push was rejected) survives the clone being replaced (BT-7185).
+#[test]
+fn an_unpushed_commit_is_kept_when_the_clone_is_replaced() {
+    let mut registry = Registry::with_releases(&["0.1.0"]);
+    let cache = tempfile::tempdir().unwrap();
+    let envs = [(
+        "BEAMTALK_REGISTRY_CACHE_DIR",
+        cache.path().to_str().unwrap(),
+    )];
+    site(&registry, &envs);
+    let clone = cached_clone(cache.path());
+    cli_common::write_files(&clone, &[("unpushed.txt", "mine\n")]);
+    commit(&clone, "unpushed");
+    // The registry moves on, so the clone can't be fast-forwarded.
+    registry.publish("0.2.0");
+
+    let (stderr, page) = site(&registry, &envs);
+
+    assert!(page.contains("0.2.0"), "{page}");
+    let kept = clone.with_file_name("index.kept-1");
+    assert!(stderr.contains("index.kept-1"), "{stderr}");
+    assert!(kept.join("unpushed.txt").is_file(), "{stderr}");
+}
+
+/// A clone with nothing of its own is replaced without keeping a copy.
+#[test]
+fn a_rewritten_registry_keeps_no_copy_of_an_untouched_clone() {
+    let registry = Registry::with_releases(&["0.1.0"]);
+    let cache = tempfile::tempdir().unwrap();
+    let envs = [(
+        "BEAMTALK_REGISTRY_CACHE_DIR",
+        cache.path().to_str().unwrap(),
+    )];
+    site(&registry, &envs);
+    cli_common::git(
+        &registry.index(),
+        &[
+            "-c",
+            "commit.gpgsign=false",
+            "commit",
+            "--quiet",
+            "--amend",
+            "-m",
+            "rewritten",
+        ],
+    );
+
+    let (stderr, _) = site(&registry, &envs);
+
+    assert!(!stderr.contains("kept"), "{stderr}");
+    assert!(
+        !cached_clone(cache.path())
+            .with_file_name("index.kept-1")
+            .exists()
+    );
+}
+
+/// Replace the cached clone under a fresh cache, after `leave` has put local
+/// work in it, and return what `leave` left in `index.kept-1`.
+fn replace_clone_with(leave: impl FnOnce(&Registry, &Path)) -> (tempfile::TempDir, PathBuf) {
+    let mut registry = Registry::with_releases(&["0.1.0"]);
+    let cache = tempfile::tempdir().unwrap();
+    let envs = [(
+        "BEAMTALK_REGISTRY_CACHE_DIR",
+        cache.path().to_str().unwrap(),
+    )];
+    site(&registry, &envs);
+    let clone = cached_clone(cache.path());
+    leave(&registry, &clone);
+    // The registry moves on, so the clone can't be fast-forwarded.
+    registry.publish("0.2.0");
+
+    let (stderr, page) = site(&registry, &envs);
+
+    assert!(page.contains("0.2.0"), "{page}");
+    let kept = clone.with_file_name("index.kept-1");
+    assert!(stderr.contains("index.kept-1"), "{stderr}");
+    (cache, kept)
+}
+
+/// The commit a rejected push left behind, halfway through `git pull --rebase`:
+/// only the branch holds it then.
+#[test]
+fn an_unpushed_commit_is_kept_in_the_middle_of_a_rebase() {
+    let (_cache, kept) = replace_clone_with(|registry, clone| {
+        cli_common::write_files(clone, &[("conflict.txt", "mine\n")]);
+        commit(clone, "unpushed");
+        cli_common::write_files(&registry.index(), &[("conflict.txt", "theirs\n")]);
+        commit(&registry.index(), "theirs");
+        let rebase = std::process::Command::new("git")
+            .current_dir(clone)
+            .args([
+                "-c",
+                "user.name=t",
+                "-c",
+                "user.email=t@t",
+                "pull",
+                "--rebase",
+            ])
+            .output()
+            .unwrap();
+        assert!(!rebase.status.success(), "expected a conflict");
+    });
+
+    let branches = std::process::Command::new("git")
+        .current_dir(&kept)
+        .args(["log", "--branches", "--format=%s"])
+        .output()
+        .unwrap();
+    let subjects = String::from_utf8_lossy(&branches.stdout);
+    assert!(subjects.contains("unpushed"), "{subjects}");
+}
+
+/// What `publish` leaves when its commit fails: an entry staged, not committed.
+#[test]
+fn a_staged_entry_is_kept_when_the_clone_is_replaced() {
+    let (_cache, kept) = replace_clone_with(|_, clone| {
+        cli_common::write_files(clone, &[("packages/mine.toml", "name = \"mine\"\n")]);
+        cli_common::git(clone, &["add", "packages/mine.toml"]);
+        // Changed upstream too, so the fast-forward refuses.
+        cli_common::write_files(clone, &[("packages/yaml.toml", "local edit\n")]);
+    });
+
+    assert!(kept.join("packages/mine.toml").is_file());
+}
+
+/// A swap interrupted before the old clone was retired leaves it in
+/// `index.previous`; the next one must not delete it.
+#[test]
+fn an_unpushed_commit_left_in_index_previous_is_kept() {
+    let (_cache, kept) = replace_clone_with(|registry, clone| {
+        let previous = clone.with_file_name("index.previous");
+        cli_common::git(
+            clone.parent().unwrap(),
+            &[
+                "clone",
+                "--quiet",
+                &cli_common::file_url(&registry.index()),
+                "index.previous",
+            ],
+        );
+        cli_common::write_files(&previous, &[("unpushed.txt", "mine\n")]);
+        commit(&previous, "unpushed");
+        // Make this run re-clone, so that it swaps.
+        cli_common::write_files(clone, &[("packages/yaml.toml", "local edit\n")]);
+    });
+
+    assert!(kept.join("unpushed.txt").is_file());
+}
+
+/// What `publish` leaves when `git add` fails: an entry written, not staged.
+/// Here a package's first release, so git does not track the file.
+#[test]
+fn an_unstaged_new_entry_is_kept_when_the_clone_is_replaced() {
+    let (_cache, kept) = replace_clone_with(|registry, clone| {
+        cli_common::write_files(clone, &[("packages/mine.toml", "name = \"mine\"\n")]);
+        // Someone else takes the name, so the fast-forward refuses.
+        cli_common::write_files(
+            &registry.index(),
+            &[("packages/mine.toml", "name = \"mine\"\n# theirs\n")],
+        );
+        commit(&registry.index(), "theirs");
+    });
+
+    assert!(kept.join("packages/mine.toml").is_file());
+}
+
+/// The same for a later release: a tracked entry, changed and still valid.
+#[test]
+fn an_unstaged_appended_release_is_kept_when_the_clone_is_replaced() {
+    let (_cache, kept) = replace_clone_with(|_, clone| {
+        let entry = clone.join("packages/yaml.toml");
+        let mut content = std::fs::read_to_string(&entry).unwrap();
+        content
+            .push_str("\n[[versions]]\nversion = \"9.9.9\"\ngit = \"https://example.com/yaml\"\n");
+        std::fs::write(entry, content).unwrap();
+    });
+
+    let entry = std::fs::read_to_string(kept.join("packages/yaml.toml")).unwrap();
+    assert!(entry.contains("9.9.9"), "{entry}");
+}
+
+/// An entry `git add` refused because an ignore rule matches it.
+#[test]
+fn an_ignored_new_entry_is_kept_when_the_clone_is_replaced() {
+    let (_cache, kept) = replace_clone_with(|_, clone| {
+        cli_common::write_files(clone, &[(".git/info/exclude", "packages/mine.toml\n")]);
+        cli_common::write_files(clone, &[("packages/mine.toml", "name = \"mine\"\n")]);
+        // A damaged entry, so that the clone can't be fast-forwarded.
+        cli_common::write_files(clone, &[("packages/yaml.toml", "local edit\n")]);
+    });
+
+    assert!(kept.join("packages/mine.toml").is_file());
+}
+
+/// An editor's or the desktop's stray file is not work to keep.
+#[test]
+fn a_stray_file_keeps_no_copy() {
+    let mut registry = Registry::with_releases(&["0.1.0"]);
+    let cache = tempfile::tempdir().unwrap();
+    let envs = [(
+        "BEAMTALK_REGISTRY_CACHE_DIR",
+        cache.path().to_str().unwrap(),
+    )];
+    site(&registry, &envs);
+    let clone = cached_clone(cache.path());
+    cli_common::write_files(&clone, &[("packages/.DS_Store", "junk")]);
+    // A damaged entry, so that the clone can't be fast-forwarded.
+    cli_common::write_files(&clone, &[("packages/yaml.toml", "local edit\n")]);
+    registry.publish("0.2.0");
+
+    let (stderr, _) = site(&registry, &envs);
+
+    assert!(!clone.with_file_name("index.kept-1").exists(), "{stderr}");
 }

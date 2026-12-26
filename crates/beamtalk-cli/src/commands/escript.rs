@@ -161,10 +161,21 @@ pub fn build_escript(
     set_executable(output_path.as_std_path())?;
 
     outln!(
-        "Created escript '{output_path}' (entry: {class_name} {selector})\n  Run it: ./{output_name} [args...]"
+        "Created escript '{output_path}' (entry: {class_name} {selector})\n  Run it: {} [args...]",
+        run_command(&output_path)
     );
     info!(output = %output_path, "escript created");
     Ok(())
+}
+
+/// How to run the escript at `output` from a shell: a bare file name needs
+/// `./`, any other path is used as given.
+fn run_command(output: &Utf8Path) -> String {
+    if output.components().count() == 1 {
+        format!("./{output}")
+    } else {
+        output.to_string()
+    }
 }
 
 /// Validate `--entry` and derive the escript output name, before any build
@@ -844,6 +855,13 @@ fail(Format, Args) ->
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn run_command_keeps_a_path_as_given() {
+        assert_eq!(run_command(Utf8Path::new("greeter")), "./greeter");
+        assert_eq!(run_command(Utf8Path::new("/tmp/greeter")), "/tmp/greeter");
+        assert_eq!(run_command(Utf8Path::new("out/greeter")), "out/greeter");
+    }
     use crate::commands::test_support::ScratchDir;
 
     // -- resolve_entry_and_output ---------------------------------------
