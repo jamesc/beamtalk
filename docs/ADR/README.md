@@ -188,7 +188,7 @@ Each ADR follows the structure in [TEMPLATE.md](TEMPLATE.md). Key sections:
 | [0159](0159-how-tests-are-built-split-and-run.md) | How Tests Are Built, Split and Run in CI and Locally ([evidence](0159-test-build-split-run-evidence.md)) | Accepted | 2026-12-12 |
 | [0160](0160-generated-argument-type-checks-at-stdlib-method-entry.md) | Generated Argument Type Checks at Stdlib Method Entry | Accepted (2026-12-14) | 2026-12-14 |
 | [0161](0161-type-compatibility-on-structured-types.md) | Decide Type Compatibility on a Structured Type, Not on Type-Name Strings | Implemented (2026-12-16) | 2026-12-15 |
-| [0162](0162-model-based-and-fault-injection-tests-for-the-concurrent-cores.md) | Model-Based and Fault-Injection Tests for the Runtime's Concurrent Cores ([evidence](0162-model-tests-evidence.md)) | Accepted | 2026-12-18 |
+| [0162](0162-model-based-and-fault-injection-tests-for-the-concurrent-cores.md) | Model-Based and Fault-Injection Tests for the Runtime's Concurrent Cores ([evidence](0162-model-tests-evidence.md)) | Implemented (2026-12-26) | 2026-12-18 |
 | [0163](0163-property-based-testing-in-bunit.md) | Property-Based Testing in BUnit ([evidence](0163-property-tests-evidence.md)) | Accepted (2026-12-19) | 2026-12-19 |
 | [0164](0164-recursive-and-parametric-type-aliases.md) | Recursive and Parametric Type Aliases | Accepted (2026-12-20) | 2026-12-20 |
 | [0165](0165-ssh-transport-for-remote-workspaces.md) | SSH Transport for Remote Workspaces ([evidence](0165-ssh-wire-check-evidence.md)) | Implemented (2026-12-26) | 2026-12-20 |

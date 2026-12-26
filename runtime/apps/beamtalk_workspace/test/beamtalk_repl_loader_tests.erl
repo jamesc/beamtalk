@@ -1606,7 +1606,7 @@ t_edit_entry_points_busy_are_structured() ->
         ),
         ?assertMatch(
             {error, #beamtalk_error{kind = load_error}},
-            beamtalk_repl_loader_methods:remove_method(<<"BusyEdit">>, base, instance)
+            beamtalk_repl_loader_methods:remove_method(<<"BusyEdit">>, base, instance, unlogged)
         ),
         ?assertMatch(
             {error, #beamtalk_error{kind = load_error}, _, _, _},
@@ -1660,7 +1660,9 @@ t_protocol_edit_entry_points_busy_are_structured(Proj) ->
         ),
         ?assertMatch(
             {error, #beamtalk_error{kind = load_error}},
-            beamtalk_repl_loader_protocol:remove_protocol_provision(PBin, <<"greet">>, instance)
+            beamtalk_repl_loader_protocol:remove_protocol_provision(
+                PBin, <<"greet">>, instance, unlogged
+            )
         )
     end),
     %% Nothing changed.
@@ -2253,8 +2255,57 @@ loader_integration_test_() ->
                 {timeout, 120, fun() -> t_kill_job_during_hot_reload(Proj) end}},
             {"a job killed before the load is discarded without a trace (BT-5927)",
                 {timeout, 120, fun() -> t_kill_job_before_load_discards(Proj) end}},
-            {"a job killed after the load is recovered on file load, reload, inline class, protocol, rewrite and save-class (BT-5943)",
-                {timeout, 600, fun() -> t_kill_job_every_install_path(Proj) end}},
+            {"a job killed at any step leaves class, stored source and ChangeLog in agreement (BT-5943, BT-7208)",
+                kill_table_test_cases(Proj)},
+            {"a class removal killed at any step is finished, or removed nothing (BT-7208)", [
+                {
+                    atom_to_list(Point),
+                    {timeout, 60, fun() -> t_kill_job_class_removal(Proj, Point) end}
+                }
+             || Point <- [removal_marked, row_dropped, unloaded, purged, removal_logged]
+            ]},
+            {"an interrupted class removal says whether the class is gone (BT-7208)", [
+                {
+                    atom_to_list(Point),
+                    {timeout, 60, fun() -> t_interrupt_class_removal(Proj, Point) end}
+                }
+             || Point <- [removal_marked, row_dropped]
+            ]},
+            {"an interrupted method removal is in the ChangeLog when it landed (BT-7208)", [
+                {
+                    atom_to_list(Point),
+                    {timeout, 60, fun() -> t_interrupt_method_removal(Proj, Point) end}
+                }
+             || Point <- [before_claim, store]
+            ]},
+            {"an interrupted edit of a protocol's method lands whole or not at all (BT-7208)", [
+                {
+                    lists:concat([Edit, " ", Point]),
+                    {timeout, 60, fun() -> t_interrupt_provision_edit(Proj, Edit, Point) end}
+                }
+             || Edit <- [removal, save], Point <- [before_load, after_load]
+            ]},
+            {"an interrupted rename of a built class says that it landed (BT-7208)",
+                {timeout, 60, fun() -> t_interrupt_built_class_rename() end}},
+            {"an interrupted undo of such a rename lands whole or not at all (BT-7208)", [
+                {
+                    lists:concat([Point, " ", Uses]),
+                    {timeout, 60, fun() ->
+                        t_interrupt_built_class_rename_undo(Proj, Point, Uses)
+                    end}
+                }
+             || Point <- [claiming, row_renamed], Uses <- [unused, used]
+            ]},
+            {"a cancelled load of the code that is live changes nothing (BT-7208)",
+                {timeout, 60, fun() -> t_interrupt_load_of_same_code(Proj) end}},
+            {"a cancelled save of the code that is live changes nothing (BT-7208)",
+                {timeout, 60, fun() -> t_interrupt_save_of_same_code(Proj) end}},
+            {"an interrupted registration says that it landed (BT-7208)",
+                {timeout, 60, fun() -> t_interrupt_registration() end}},
+            {"a class whose code still runs is removed all the same (BT-7208)",
+                {timeout, 60, fun() -> t_remove_class_with_running_code(Proj) end}},
+            {"a sync that removes a class whose code still runs is not refused (BT-7208)",
+                {timeout, 60, fun() -> t_sync_removes_class_with_running_code(Proj) end}},
             {"a caller killed before the source store cannot lose it at any store site (BT-5923)",
                 {timeout, 300, fun() -> t_kill_before_store_each_site(Proj) end}},
             {"concurrent install_method writers on one class all land (BT-5415)",
@@ -2625,26 +2676,537 @@ t_kill_job_before_load_discards(Proj) ->
         )
     ).
 
-%% BT-5943 (ADR 0157, A1b): every install path the job runs journals through
-%% `beamtalk_workspace_install_journal:install/2`, so a job killed after the
-%% load is rolled forward the same way. For each path the job is killed at the
-%% two points where the class is live but the install is unfinished:
-%%   loaded      the load returned; activation and everything after is left
-%%   activated   activation ran; the source store and ChangeLog are left
-%% and what is read back is stored source, live class and ChangeLog.
-t_kill_job_every_install_path(Proj) ->
-    lists:foreach(
-        fun(Point) ->
-            kill_path_file_load(Proj, Point),
-            kill_path_reload(Proj, Point),
-            kill_path_inline_class(Proj, Point),
-            kill_path_protocol_load(Proj, Point),
-            kill_path_protocol_reload(Proj, Point),
-            kill_path_rewrite(Proj, Point),
-            kill_path_save_class(Point)
+%% BT-5943, BT-7208 (ADR 0157, A1b): every edit that the job installs is journaled, so a job
+%% killed at any step is finished (the module is live) or leaves no trace (it is not).
+%% The table: each kind of edit, killed at each state the journal can be left in:
+%%   before_load             `journaled`, nothing loaded: discarded
+%%   after_load              `journaled`, but the module is live
+%%   {after_mark, M}         `M`, for each of the other markers
+%%   {before_mark, stored}   `activated`, with the sources already stored
+%%   {before_mark, logged}   `stored`, with the ChangeLog entry already written
+%% The journal and its rule are the same code for all kinds, so a pull request runs three steps
+%% of each: all is left to do, the store is not on record, the ChangeLog entry is not. The
+%% nightly runs all of it
+%% (`just test-edits-soak`, which sets `BT_KILL_TABLE=all`).
+%% Two edits are not in it. A method save has its own test, at every step
+%% (`t_kill_job_mid_install_recovers`), and a class removal loads nothing and has its own
+%% steps (`t_kill_job_class_removal`).
+kill_table_test_cases(Proj) ->
+    [
+        {
+            lists:flatten(io_lib:format("~p killed at ~p", [Kind, Point])),
+            {timeout, 60, fun() -> t_kill_job_table(Proj, Kind, Point) end}
+        }
+     || Kind <- [
+            method_removal,
+            added_method_removal,
+            file_load,
+            reload,
+            inline_class,
+            protocol_load,
+            protocol_reload,
+            rewrite,
+            save_class
+        ],
+        Point <- kill_points(os:getenv("BT_KILL_TABLE"))
+    ].
+
+kill_points("all") ->
+    [before_load, after_load] ++
+        [{after_mark, M} || M <- tl(beamtalk_workspace_install_journal:markers())] ++
+        [{before_mark, stored}, {before_mark, logged}];
+kill_points(false) ->
+    [{after_mark, loaded}, {before_mark, stored}, {before_mark, logged}].
+
+t_kill_job_table(Proj, Kind, Point) ->
+    #{name := NameBin, install := Install, selectors := Selectors, landed := Landed} =
+        Case = kill_case(Kind, Proj),
+    NameAtom = binary_to_atom(NameBin),
+    Before = edit_state(NameBin, Selectors),
+    LogBefore = class_changelog_entries(NameBin),
+    {_, Registrations} = beamtalk_test_registrations:count(NameAtom, fun() ->
+        kill_at(Point, job, NameBin, NameAtom, Install)
+    end),
+    ?assertEqual([], beamtalk_workspace_install_journal:entries()),
+    LogAfter = class_changelog_entries(NameBin),
+    Logged = [beamtalk_workspace_changelog:entry_kind(E) || E <- LogAfter -- LogBefore],
+    Retired = maps:get(retires, Case, false) andalso Point =/= before_load,
+    ?assertEqual([], [E || E <- LogBefore -- LogAfter, not Retired]),
+    ?assertEqual([], [E || E <- LogAfter, Retired]),
+    case Point of
+        before_load ->
+            ?assertEqual({Before, []}, {edit_state(NameBin, Selectors), Logged}),
+            ?assertEqual(0, Registrations);
+        _ ->
+            #{state := State, log := Log} = Landed,
+            ?assertEqual({State, Log}, {edit_state(NameBin, Selectors), Logged}),
+            %% BT-6923: the load's own. Recovery loads nothing, so it registers nothing.
+            ?assertEqual(1, Registrations)
+    end.
+
+%% What an edit changes of the class or protocol: whether it is live, which of `Selectors` it
+%% has, and its stored source.
+edit_state(NameBin, Selectors) ->
+    NameAtom = binary_to_atom(NameBin),
+    Live = beamtalk_class_registry:class_exists(NameAtom),
+    Has = [S || Live, S <- Selectors, beamtalk_object_class:has_method_local(NameAtom, S)],
+    Source =
+        case beamtalk_workspace_meta:get_class_source(NameBin) of
+            undefined ->
+                case beamtalk_repl_loader_support:live_protocol_source(NameBin) of
+                    undefined -> undefined;
+                    #{source := Tracked} -> unicode:characters_to_binary(Tracked)
+                end;
+            Stored ->
+                unicode:characters_to_binary(Stored)
         end,
-        [{before_mark, activating}, {before_mark, stored}]
+    {Live, Has, Source}.
+
+%% One edit of each kind: the class or protocol `name`, the edit `install`, the `selectors` it
+%% may change, and what is there and what the ChangeLog gained once it has `landed`.
+kill_case(method_removal, Proj) ->
+    {Name, NameBin, _Path, _State} = kill_class(Proj, "KillRemove", "  v => 1\n  w => 2\n"),
+    Install = fun() -> with_workspace(fun() -> remove_selector(NameBin, w) end) end,
+    New = class_def(Name, "  v => 1\n"),
+    kill_case_of(NameBin, Install, [v], New, ['remove-method']);
+%% Of a method that no flush has written to the file: the removal retires the save's entry.
+kill_case(added_method_removal, Proj) ->
+    {Name, NameBin, _Path, State} = kill_class(Proj, "KillAdded", "\n  v => 1\n"),
+    {ok, _, _, _, _} = beamtalk_repl_loader_methods:install_method(
+        NameBin, <<"w">>, <<"w => 2">>, durable, <<"test">>, human, [], State
+    ),
+    Install = fun() -> with_workspace(fun() -> remove_selector(NameBin, w) end) end,
+    Case = kill_case_of(NameBin, Install, [v], class_def(Name, "\n  v => 1\n\n"), []),
+    Case#{retires => true};
+kill_case(file_load, Proj) ->
+    {Name, NameBin, Path, State} = kill_class(Proj, "KillFile", "  v => 1\n"),
+    New = class_def(Name, "  v => 1\n  w => 2\n"),
+    ok = file:write_file(Path, New),
+    Install = fun() ->
+        beamtalk_repl_loader:handle_load(Path, State, beamtalk_repl_compiler:build_class_indexes())
+    end,
+    kill_case_of(NameBin, Install, [v, w], New, []);
+kill_case(reload, Proj) ->
+    {Name, NameBin, Path, _State} = kill_class(Proj, "KillReload", "  v => 1\n"),
+    New = class_def(Name, "  v => 1\n  w => 2\n"),
+    ok = file:write_file(Path, New),
+    Install = fun() -> beamtalk_repl_loader_reload:reload_class_file(Path) end,
+    kill_case_of(NameBin, Install, [v, w], New, []);
+%% The cockpit `:def` tab's redefinition of a loaded class: the install writes a
+%% `class-def` ChangeLog entry, which recovery must write exactly once.
+kill_case(inline_class, Proj) ->
+    {Name, NameBin, Path, State} = kill_class(Proj, "KillInline", "  v => 1\n"),
+    New = class_def(Name, "  v => 1\n  w => 2\n"),
+    {ok, Binary, ClassNames, ModuleName} = beamtalk_repl_compiler:compile_file(
+        binary_to_list(New), Path, false, undefined
+    ),
+    ClassInfo = #{binary => Binary, module_name => ModuleName, classes => ClassNames},
+    Install = fun() ->
+        beamtalk_repl_loader:load_class_module(ClassInfo, binary_to_list(New), State)
+    end,
+    kill_case_of(NameBin, Install, [v, w], New, ['class-def']);
+kill_case(protocol_load, Proj) ->
+    {Name, NameBin, _} = path_class("KillProto"),
+    New = list_to_binary("Protocol define: " ++ Name ++ "\n  greet -> String\n"),
+    Path = write_bt(Proj, Name ++ ".bt", New),
+    Install = fun() ->
+        beamtalk_repl_loader:handle_load(
+            Path, beamtalk_repl_state:new(), beamtalk_repl_compiler:build_class_indexes()
+        )
+    end,
+    kill_case_of(NameBin, Install, [], New, []);
+%% A protocol reload tracks its new source once the module is live (the track
+%% is part of the journaled install).
+kill_case(protocol_reload, Proj) ->
+    {Name, NameBin, _} = path_class("KillProtoRe"),
+    Proto = fun(Text) ->
+        list_to_binary("Protocol define: " ++ Name ++ "\n  greet -> String => \"" ++ Text ++ "\"\n")
+    end,
+    Path = write_bt(Proj, Name ++ ".bt", Proto("v0")),
+    {ok, _, _} = beamtalk_repl_loader:handle_load(
+        Path, beamtalk_repl_state:new(), beamtalk_repl_compiler:build_class_indexes()
+    ),
+    New = Proto("v1"),
+    ok = file:write_file(Path, New),
+    Install = fun() -> beamtalk_repl_loader_reload:reload_class_file(Path) end,
+    kill_case_of(NameBin, Install, [], New, []);
+%% Rename a method through the multi-site rewrite. Its batch ChangeLog entry is
+%% written by the caller once every group installed, never per group (the same
+%% as a partial install failure), so the log stays as it was.
+kill_case(rewrite, Proj) ->
+    {Name, NameBin, Path, _State} = kill_class(Proj, "KillRewrite", "  v => 1\n"),
+    {Start, _} = binary:match(stored_source(NameBin), <<"v =>">>),
+    Site = #{
+        class => NameBin,
+        source_file => list_to_binary(Path),
+        span => #{start => Start, 'end' => Start + 1},
+        new_text => <<"w">>
+    },
+    Install = fun() -> beamtalk_repl_loader_rewrite:rewrite_sites(Site, []) end,
+    kill_case_of(NameBin, Install, [w], class_def(Name, "  w => 1\n"), []);
+%% `save-class` / `newClass:at:`: the new class's source and its `new-class`
+%% ChangeLog entry both come from the journal.
+kill_case(save_class, _Proj) ->
+    {Name, NameBin, _} = path_class("KillSave"),
+    Path = filename:join(live_project_dir(), Name ++ ".bt"),
+    _ = file:delete(Path),
+    New = class_def(Name, "  v => 1\n"),
+    Install = fun() -> beamtalk_repl_loader_newclass:new_class(New, list_to_binary(Path)) end,
+    kill_case_of(NameBin, Install, [v], New, ['new-class']).
+
+%% `Has`: which of the selectors `v` and `w` the class has afterwards.
+kill_case_of(NameBin, Install, Has, Source, Log) ->
+    #{
+        name => NameBin,
+        install => Install,
+        selectors => [v, w],
+        landed => #{state => {true, Has, Source}, log => Log}
+    }.
+
+%% A loaded class of the project, with a file.
+kill_class(Proj, Prefix, Methods) ->
+    kill_class(Proj, Prefix, "Object", Methods).
+
+kill_class(Proj, Prefix, Super, Methods) ->
+    {Name, NameBin, _} = path_class(Prefix),
+    Path = write_bt_under(Proj, "src", Name ++ ".bt", class_def(Super, Name, Methods)),
+    {ok, _, State} = beamtalk_repl_loader:handle_load(
+        Path, beamtalk_repl_state:new(), beamtalk_repl_compiler:build_class_indexes()
+    ),
+    {Name, NameBin, Path, State}.
+
+%% `aClass removeSelector: Selector`, with the workspace installed.
+remove_selector(NameBin, Selector) ->
+    beamtalk_class_refactor:classRemoveSelector(
+        beamtalk_class_registry:resolve_class_object(binary_to_atom(NameBin)), Selector
     ).
+
+with_workspace(Fun) ->
+    ok = beamtalk_capability:set(#{mode => workspace, include_compiler => true}),
+    ok = beamtalk_workspace_callback:install(beamtalk_workspace_callback_impl),
+    try
+        Fun()
+    after
+        ok = beamtalk_workspace_callback:uninstall(),
+        ok = beamtalk_capability:clear()
+    end.
+
+%% BT-7208: `removeFromSystem`, killed at each of its steps. Until the class's row is dropped
+%% nothing is removed; from there on the removal is finished: no stored source, the module
+%% unloaded, and one `remove-class` entry.
+t_kill_job_class_removal(Proj, Point) ->
+    {_Name, NameBin, _Path, _State} = kill_class(Proj, "KillClass", "  v => 1\n"),
+    NameAtom = binary_to_atom(NameBin),
+    Module = beamtalk_object_class:module_name(NameAtom),
+    Before = edit_state(NameBin, [v]),
+    with_workspace(fun() ->
+        kill_at(Point, job, NameBin, NameAtom, fun() ->
+            beamtalk_behaviour_intrinsics:classRemoveFromSystemByName(NameAtom)
+        end)
+    end),
+    ?assertEqual([], beamtalk_workspace_install_journal:entries()),
+    Log = [
+        beamtalk_workspace_changelog:entry_kind(E)
+     || E <- class_changelog_entries(NameBin)
+    ],
+    Seen = {edit_state(NameBin, [v]), erlang:module_loaded(Module), Log},
+    case Point of
+        removal_marked -> ?assertEqual({Before, true, []}, Seen);
+        _ -> ?assertEqual({{false, [], undefined}, false, ['remove-class']}, Seen)
+    end.
+
+%% BT-7208: an interrupt says what became of the removal it interrupts: one that has dropped
+%% the class's row is finished and in the ChangeLog, one that has not removes nothing.
+t_interrupt_class_removal(Proj, Point) ->
+    {_Name, NameBin, _Path, _State} = kill_class(Proj, "IntrClass", "Actor", "  v => 1\n"),
+    NameAtom = binary_to_atom(NameBin),
+    #beamtalk_object{pid = Actor} = beamtalk_class_dispatch:class_send(NameAtom, spawn, []),
+    Verdict = with_workspace(fun() ->
+        interrupt_at(Point, NameBin, NameAtom, fun() ->
+            beamtalk_behaviour_intrinsics:classRemoveFromSystemByName(NameAtom)
+        end)
+    end),
+    Seen = {
+        Verdict,
+        beamtalk_class_registry:class_exists(NameAtom),
+        is_process_alive(Actor),
+        beamtalk_workspace_meta:get_class_source(NameBin) =/= undefined,
+        length(class_changelog_entries(NameBin))
+    },
+    beamtalk_test_proc:stop(Actor),
+    case Point of
+        removal_marked -> ?assertEqual({cancelled, true, true, true, 0}, Seen);
+        row_dropped -> ?assertEqual({committed, false, false, false, 1}, Seen)
+    end.
+
+%% BT-7208: the same for the removal of a method. Its ChangeLog entry was written by the
+%% interrupted caller, so it was lost and the next flush left the method in the file. One that
+%% is interrupted before the load leaves the method's signature on record.
+t_interrupt_method_removal(Proj, Point) ->
+    {_Name, NameBin, _Path, _State} = kill_class(
+        Proj, "IntrMethod", "  v => 1\n  w -> Integer => 2\n"
+    ),
+    NameAtom = binary_to_atom(NameBin),
+    Signature = fun() ->
+        beamtalk_workspace_signature_store:previous(NameBin, <<"w">>, instance)
+    end,
+    Verdict = with_workspace(fun() ->
+        interrupt_at(Point, NameBin, NameAtom, fun() -> remove_selector(NameBin, w) end)
+    end),
+    Seen = {
+        Verdict,
+        beamtalk_object_class:has_method_local(NameAtom, w),
+        Signature() =:= removed,
+        [beamtalk_workspace_changelog:entry_kind(E) || E <- class_changelog_entries(NameBin)]
+    },
+    case Point of
+        before_claim -> ?assertEqual({cancelled, true, false, []}, Seen);
+        store -> ?assertEqual({committed, false, true, ['remove-method']}, Seen)
+    end.
+
+%% BT-7208: the same for a class made with `ClassBuilder`, whose rename moves its row and writes
+%% no source of its own.
+t_interrupt_built_class_rename() ->
+    [Old, New] = [
+        list_to_atom(Prefix ++ beamtalk_test_unique:id())
+     || Prefix <- ["IntrBuilt", "IntrRenamed"]
+    ],
+    Verdict = with_workspace(fun() ->
+        beamtalk_class_builder:register(#{
+            className => Old, superclassRef => 'Object', builderPid => self()
+        }),
+        interrupt_at(row_renamed, atom_to_binary(Old), Old, fun() ->
+            Class = beamtalk_class_registry:resolve_class_object(Old),
+            beamtalk_class_refactor:classRenameTo(Class, New)
+        end)
+    end),
+    ?assertEqual(
+        {committed, false, true},
+        {
+            Verdict,
+            beamtalk_class_registry:class_exists(Old),
+            beamtalk_class_registry:class_exists(New)
+        }
+    ).
+
+%% BT-7208: the same for the undo of such a rename, which moves the row back, without and with a
+%% class that names it.
+t_interrupt_built_class_rename_undo(Proj, Point, Uses) ->
+    [Old, New] = [
+        list_to_atom(Prefix ++ beamtalk_test_unique:id())
+     || Prefix <- ["IntrUndoOld", "IntrUndoNew"]
+    ],
+    Users = [User || used <- [Uses], User <- [interrupted_undo_user(Proj, Old)]],
+    Named = fun(Name) ->
+        [binary:match(stored_source(U), atom_to_binary(Name)) =/= nomatch || U <- Users]
+    end,
+    Verdict = with_workspace(fun() ->
+        beamtalk_class_builder:register(#{
+            className => Old, superclassRef => 'Object', builderPid => self()
+        }),
+        _ = beamtalk_class_refactor:classRenameTo(
+            beamtalk_class_registry:resolve_class_object(Old), New
+        ),
+        ?assertEqual([true || _ <- Users], Named(New)),
+        interrupt_at(Point, atom_to_binary(New), New, fun() ->
+            beamtalk_workspace_revert:revert_method(
+                atom_to_binary(New), <<"rename-class">>, <<"undefined">>
+            )
+        end)
+    end),
+    {Expected, Name, Pending} =
+        case Point of
+            claiming -> {cancelled, New, ['rename-class']};
+            row_renamed -> {committed, Old, []}
+        end,
+    ?assertEqual(
+        {Expected, [Name], [true || _ <- Users], Pending},
+        {
+            Verdict,
+            [C || C <- [Old, New], beamtalk_class_registry:class_exists(C)],
+            Named(Name),
+            [
+                beamtalk_workspace_changelog:entry_kind(E)
+             || E <- class_changelog_entries(atom_to_binary(New))
+            ]
+        }
+    ).
+
+interrupted_undo_user(Proj, Used) ->
+    {_, NameBin, _, _} = kill_class(
+        Proj, "IntrUndoUser", "  v => " ++ atom_to_list(Used) ++ " new\n"
+    ),
+    NameBin.
+
+%% BT-7208: and for a registration with `ClassBuilder`.
+t_interrupt_registration() ->
+    Name = "IntrRegister" ++ beamtalk_test_unique:id(),
+    Class = list_to_atom(Name),
+    Verdict = beamtalk_test_boot:with_app_env(
+        beamtalk_runtime, class_load_callback, bt7208_class_load_callback, fun() ->
+            with_workspace(fun() ->
+                interrupt_at(registered, list_to_binary(Name), Class, fun() ->
+                    beamtalk_class_builder:register(#{
+                        className => Class, superclassRef => 'Object', builderPid => self()
+                    })
+                end)
+            end)
+        end
+    ),
+    ?assertEqual({committed, true}, {Verdict, beamtalk_class_registry:class_exists(Class)}).
+
+%% BT-7208: a cancelled load of code that is live already. The journal takes a live module of
+%% that code for one that was loaded, but this load never ran.
+t_interrupt_load_of_same_code(Proj) ->
+    {Name, NameBin, Path, State} = kill_class(Proj, "IntrSame", "  v => 1\n"),
+    Before = stored_source(NameBin),
+    ok = file:write_file(Path, ["// Only a comment is new.\n", class_def(Name, "  v => 1\n")]),
+    Verdict = interrupt_at(before_load, NameBin, binary_to_atom(NameBin), fun() ->
+        beamtalk_repl_loader:handle_load(
+            Path, State, beamtalk_repl_compiler:build_class_indexes()
+        )
+    end),
+    ?assertEqual({cancelled, Before}, {Verdict, stored_source(NameBin)}).
+
+%% The same for a method that is saved again as it is: the class's source, which the save would
+%% replace, and the ChangeLog.
+t_interrupt_save_of_same_code(Proj) ->
+    {Name, NameBin, _Path, State} = kill_class(Proj, "IntrSave", "  v => 1\n"),
+    Before = {stored_source(NameBin), class_changelog_entries(NameBin)},
+    MethodInfo = #{class_name => NameBin, selector => <<"v">>, method_source => <<"v => 1">>},
+    Verdict = interrupt_at(before_load, NameBin, binary_to_atom(NameBin), fun() ->
+        beamtalk_repl_loader:reload_method_definition(
+            MethodInfo, [], Name ++ " >> v => 1", State
+        )
+    end),
+    ?assertEqual(
+        {cancelled, Before},
+        {Verdict, {stored_source(NameBin), class_changelog_entries(NameBin)}}
+    ).
+
+%% The same for an edit of a method that a protocol provides, which records the new signature
+%% for each class that uses it.
+t_interrupt_provision_edit(Proj, Edit, Point) ->
+    {Proto, ProtoBin, ProtoAtom} = path_class("IntrProto"),
+    {User, UserBin, _} = path_class("IntrProtoUser"),
+    Files = [
+        {Proto, "Protocol define: " ++ Proto ++ "\n  greet -> String => \"v0\"\n"},
+        {User, "Value subclass: " ++ User ++ "\n  uses: " ++ Proto ++ "\n"}
+    ],
+    _ = lists:foldl(
+        fun({Name, Source}, State) ->
+            Path = write_bt(Proj, Name ++ ".bt", list_to_binary(Source)),
+            {ok, _, Next} = beamtalk_repl_loader:handle_load(
+                Path, State, beamtalk_repl_compiler:build_class_indexes()
+            ),
+            Next
+        end,
+        beamtalk_repl_state:new(),
+        Files
+    ),
+    Seen = fun() ->
+        {
+            beamtalk_workspace_signature_store:previous(UserBin, <<"greet">>, instance),
+            protocol_source(ProtoBin),
+            length(class_changelog_entries(ProtoBin))
+        }
+    end,
+    Before = Seen(),
+    Verdict = with_workspace(fun() ->
+        interrupt_at(Point, ProtoBin, ProtoAtom, fun() ->
+            case Edit of
+                removal ->
+                    beamtalk_repl_loader_protocol:remove_protocol_provision(
+                        ProtoBin, <<"greet">>, instance, {<<"test">>, human}
+                    );
+                save ->
+                    beamtalk_repl_loader_protocol:patch_protocol_provision(
+                        ProtoBin,
+                        <<"greet">>,
+                        <<"greet -> Integer => 1">>,
+                        #{return_type => <<"Integer">>},
+                        [],
+                        beamtalk_repl_state:new()
+                    )
+            end
+        end)
+    end),
+    case Point of
+        before_load ->
+            ?assertEqual({cancelled, Before}, {Verdict, Seen()});
+        after_load ->
+            {Signature, Source, 0} = Before,
+            {SignatureNow, SourceNow, Logged} = Seen(),
+            ?assertEqual({committed, 1}, {Verdict, Logged}),
+            ?assertNotEqual(Signature, SignatureNow),
+            ?assertNotEqual(Source, SourceNow)
+    end.
+
+%% Interrupt the caller of `Edit` while its job is parked at `Point`, as a shell does: ask what
+%% became of the edit, then kill. Answers that verdict once the job is over.
+interrupt_at(Point, NameBin, NameAtom, Edit) ->
+    Test = self(),
+    kill_at(
+        Point,
+        {interrupt, fun(Verdict) -> Test ! {verdict, Verdict} end},
+        NameBin,
+        NameAtom,
+        Edit
+    ),
+    %% The job has sent its last message to its wrapper; the slot is free once that is done.
+    {ok, ok} = beamtalk_workspace_edit_executor:run(#{keys => []}, fun() -> ok end),
+    receive
+        {verdict, Verdict} -> Verdict
+    after 0 -> error(no_verdict)
+    end.
+
+%% BT-7208: a process still runs a method of the class (nothing stops it: it is no actor), so
+%% the module cannot be unloaded. The class is removed all the same: the error says what is
+%% left, and the source and the ChangeLog agree with the image.
+t_remove_class_with_running_code(Proj) ->
+    with_running_code(Proj, fun(NameBin, NameAtom) ->
+        ?assertBtError(
+            runtime_error, beamtalk_behaviour_intrinsics:classRemoveFromSystemByName(NameAtom)
+        ),
+        ?assertEqual({false, [], undefined}, edit_state(NameBin, [])),
+        ?assertEqual(
+            ['remove-class'],
+            [beamtalk_workspace_changelog:entry_kind(E) || E <- class_changelog_entries(NameBin)]
+        )
+    end).
+
+%% The same when a sync removes the class, whose file is gone: that is no refusal.
+t_sync_removes_class_with_running_code(Proj) ->
+    with_running_code(Proj, fun(NameBin, NameAtom) ->
+        Module = beamtalk_object_class:module_name(NameAtom),
+        ?assertEqual(
+            ok, beamtalk_workspace_module_removal:remove_class(Module, #{Module => NameBin})
+        ),
+        ?assertEqual({false, [], undefined}, edit_state(NameBin, []))
+    end).
+
+with_running_code(Proj, Check) ->
+    {_Name, NameBin, _Path, _State} = kill_class(
+        Proj, "RemoveRunning", "  run: aBlock =>\n    aBlock value.\n    1\n"
+    ),
+    NameAtom = binary_to_atom(NameBin),
+    Test = self(),
+    Runner = spawn(fun() ->
+        beamtalk_message_dispatch:send(
+            beamtalk_class_dispatch:class_send(NameAtom, new, []), 'run:', [
+                fun() -> await(Test) end
+            ]
+        )
+    end),
+    receive
+        {waiting, Runner} -> ok
+    after 5000 -> error(method_did_not_start)
+    end,
+    try
+        with_workspace(fun() -> Check(NameBin, NameAtom) end)
+    after
+        beamtalk_test_proc:kill_and_wait(Runner)
+    end.
 
 path_class(Prefix) ->
     Name = Prefix ++ beamtalk_test_unique:id(),
@@ -2655,165 +3217,10 @@ stored_source(NameBin) ->
     unicode:characters_to_binary(beamtalk_workspace_meta:get_class_source(NameBin)).
 
 class_def(Name, Methods) ->
-    list_to_binary("Object subclass: " ++ Name ++ "\n" ++ Methods).
+    class_def("Object", Name, Methods).
 
-%% A loaded file replaced by a loaded newer version of itself.
-kill_path_file_load(Proj, Point) ->
-    {Name, NameBin, NameAtom} = path_class("KillFile"),
-    Path = write_bt(Proj, Name ++ ".bt", class_def(Name, "  v => 1\n")),
-    State0 = beamtalk_repl_state:new(),
-    {ok, _, State1} = beamtalk_repl_loader:handle_load(
-        Path, State0, beamtalk_repl_compiler:build_class_indexes()
-    ),
-    EntriesBefore = class_changelog_entries(NameBin),
-    New = class_def(Name, "  v => 1\n  w => 2\n"),
-    ok = file:write_file(Path, New),
-    kill_at(Point, job, NameBin, NameAtom, fun() ->
-        beamtalk_repl_loader:handle_load(Path, State1, beamtalk_repl_compiler:build_class_indexes())
-    end),
-    assert_recovered(NameBin, NameAtom, w, New),
-    ?assertEqual(length(EntriesBefore), length(class_changelog_entries(NameBin))).
-
-kill_path_reload(Proj, Point) ->
-    {Name, NameBin, NameAtom} = path_class("KillReload"),
-    Path = write_bt(Proj, Name ++ ".bt", class_def(Name, "  v => 1\n")),
-    State0 = beamtalk_repl_state:new(),
-    {ok, _, _State1} = beamtalk_repl_loader:handle_load(
-        Path, State0, beamtalk_repl_compiler:build_class_indexes()
-    ),
-    EntriesBefore = class_changelog_entries(NameBin),
-    New = class_def(Name, "  v => 1\n  w => 2\n"),
-    ok = file:write_file(Path, New),
-    {_, Registrations} = beamtalk_test_registrations:count(NameAtom, fun() ->
-        kill_at(Point, job, NameBin, NameAtom, fun() ->
-            beamtalk_repl_loader_reload:reload_class_file(Path)
-        end)
-    end),
-    %% BT-6923: the load's own. Recovery loads nothing, so it registers nothing.
-    ?assertEqual(1, Registrations),
-    assert_recovered(NameBin, NameAtom, w, New),
-    ?assertEqual(length(EntriesBefore), length(class_changelog_entries(NameBin))).
-
-%% The cockpit `:def` tab's redefinition of a loaded class: the install writes a
-%% `class-def` ChangeLog entry, which recovery must write exactly once.
-kill_path_inline_class(Proj, Point) ->
-    {Name, NameBin, NameAtom} = path_class("KillInline"),
-    Path = write_bt_under(Proj, "src", Name ++ ".bt", class_def(Name, "  v => 1\n")),
-    State0 = beamtalk_repl_state:new(),
-    {ok, _, State1} = beamtalk_repl_loader:handle_load(
-        Path, State0, beamtalk_repl_compiler:build_class_indexes()
-    ),
-    EntriesBefore = class_changelog_entries(NameBin),
-    New = class_def(Name, "  v => 1\n  w => 2\n"),
-    {ok, Binary, ClassNames, ModuleName} = beamtalk_repl_compiler:compile_file(
-        binary_to_list(New), Path, false, undefined
-    ),
-    ClassInfo = #{binary => Binary, module_name => ModuleName, classes => ClassNames},
-    kill_at(Point, job, NameBin, NameAtom, fun() ->
-        beamtalk_repl_loader:load_class_module(ClassInfo, binary_to_list(New), State1)
-    end),
-    assert_recovered(NameBin, NameAtom, w, New),
-    ?assertEqual(
-        [<<"class-def">>],
-        [
-            atom_to_binary(beamtalk_workspace_changelog:entry_kind(E))
-         || E <- class_changelog_entries(NameBin) -- EntriesBefore
-        ]
-    ).
-
-kill_path_protocol_load(Proj, Point) ->
-    {Name, NameBin, NameAtom} = path_class("KillProto"),
-    Source = list_to_binary("Protocol define: " ++ Name ++ "\n  greet -> String\n"),
-    Path = write_bt(Proj, Name ++ ".bt", Source),
-    State0 = beamtalk_repl_state:new(),
-    kill_at(Point, job, NameBin, NameAtom, fun() ->
-        beamtalk_repl_loader:handle_load(Path, State0, beamtalk_repl_compiler:build_class_indexes())
-    end),
-    ?assertEqual([], beamtalk_workspace_install_journal:entries()),
-    ?assert(beamtalk_class_registry:class_exists(NameAtom)),
-    ?assertEqual(
-        Source, unicode:characters_to_binary(protocol_source(NameBin))
-    ),
-    ?assertEqual([], class_changelog_entries(NameBin)).
-
-%% A protocol reload tracks its new source once the module is live (the track
-%% is part of the journaled install); a job killed after the load must still
-%% leave the new source tracked.
-kill_path_protocol_reload(Proj, Point) ->
-    {Name, NameBin, NameAtom} = path_class("KillProtoRe"),
-    Proto = fun(Text) ->
-        list_to_binary("Protocol define: " ++ Name ++ "\n  greet -> String => \"" ++ Text ++ "\"\n")
-    end,
-    Path = write_bt(Proj, Name ++ ".bt", Proto("v0")),
-    State0 = beamtalk_repl_state:new(),
-    {ok, _, _State1} = beamtalk_repl_loader:handle_load(
-        Path, State0, beamtalk_repl_compiler:build_class_indexes()
-    ),
-    New = Proto("v1"),
-    ok = file:write_file(Path, New),
-    kill_at(Point, job, NameBin, NameAtom, fun() ->
-        beamtalk_repl_loader_reload:reload_class_file(Path)
-    end),
-    ?assertEqual([], beamtalk_workspace_install_journal:entries()),
-    ?assert(beamtalk_class_registry:class_exists(NameAtom)),
-    ?assertEqual(
-        New, unicode:characters_to_binary(protocol_source(NameBin))
-    ).
-
-%% Rename a method through the multi-site rewrite. Its batch ChangeLog entry is
-%% written by the caller once every group installed, never per group (the same
-%% as a partial install failure), so the log stays as it was.
-kill_path_rewrite(Proj, Point) ->
-    {Name, NameBin, NameAtom} = path_class("KillRewrite"),
-    Path = write_bt(Proj, Name ++ ".bt", class_def(Name, "  v => 1\n")),
-    State0 = beamtalk_repl_state:new(),
-    {ok, _, _State1} = beamtalk_repl_loader:handle_load(
-        Path, State0, beamtalk_repl_compiler:build_class_indexes()
-    ),
-    EntriesBefore = class_changelog_entries(NameBin),
-    Source = stored_source(NameBin),
-    {Start, _} = binary:match(Source, <<"v =>">>),
-    Site = #{
-        class => NameBin,
-        source_file => list_to_binary(Path),
-        span => #{start => Start, 'end' => Start + 1},
-        new_text => <<"w">>
-    },
-    kill_at(Point, job, NameBin, NameAtom, fun() ->
-        beamtalk_repl_loader_rewrite:rewrite_sites(Site, [])
-    end),
-    New = class_def(Name, "  w => 1\n"),
-    assert_recovered(NameBin, NameAtom, w, New),
-    ?assertNot(
-        beamtalk_object_class:has_method_local(NameAtom, v)
-    ),
-    ?assertEqual(length(EntriesBefore), length(class_changelog_entries(NameBin))).
-
-%% `save-class` / `newClass:at:`: the new class's source and its `new-class`
-%% ChangeLog entry both come from the journal.
-kill_path_save_class(Point) ->
-    {Name, NameBin, NameAtom} = path_class("KillSave"),
-    Path = filename:join(live_project_dir(), Name ++ ".bt"),
-    _ = file:delete(Path),
-    Source = class_def(Name, "  v => 1\n"),
-    kill_at(Point, job, NameBin, NameAtom, fun() ->
-        beamtalk_repl_loader_newclass:new_class(Source, list_to_binary(Path))
-    end),
-    assert_recovered(NameBin, NameAtom, v, Source),
-    ?assertEqual(
-        [<<"new-class">>],
-        [
-            atom_to_binary(beamtalk_workspace_changelog:entry_kind(E))
-         || E <- class_changelog_entries(NameBin)
-        ]
-    ).
-
-%% The journal is empty and the live class, stored source agree.
-assert_recovered(NameBin, NameAtom, Selector, ExpectedSource) ->
-    ?assertEqual([], beamtalk_workspace_install_journal:entries()),
-    ?assert(beamtalk_class_registry:class_exists(NameAtom)),
-    ?assert(beamtalk_object_class:has_method_local(NameAtom, Selector)),
-    ?assertEqual(ExpectedSource, stored_source(NameBin)).
+class_def(Super, Name, Methods) ->
+    list_to_binary(Super ++ " subclass: " ++ Name ++ "\n" ++ Methods).
 
 %% Park the install of `NameBin` at `Point`, kill the caller, let the install
 %% go on, and check what is left.
@@ -2894,12 +3301,28 @@ kill_at(Point, Victim, NameBin, NameAtom, Install) ->
             before_load -> beamtalk_repl_loader_support;
             after_load -> beamtalk_repl_loader_support;
             hot_reload -> beamtalk_runtime_api;
-            {before_mark, _} -> beamtalk_workspace_install_journal
+            {before_mark, _} -> beamtalk_workspace_install_journal;
+            {after_mark, _} -> beamtalk_workspace_install_journal;
+            before_claim -> beamtalk_runtime_api;
+            removal_marked -> beamtalk_class_removal;
+            row_dropped -> beamtalk_class_removal;
+            unloaded -> beamtalk_class_lifecycle;
+            purged -> beamtalk_class_lifecycle;
+            claiming -> beamtalk_workspace_callback_impl;
+            row_renamed -> beamtalk_object_class;
+            registered -> bt7208_class_load_callback;
+            removal_logged -> beamtalk_repl_loader_changelog_entries
         end,
-    ok = meck:new(GateModule, [passthrough]),
+    ok = meck:new(GateModule, [passthrough] ++ [non_strict || Point =:= registered]),
     try
         case Point of
+            registered ->
+                ok = meck:expect(GateModule, on_class_loaded, fun(Name) ->
+                    Name =:= NameAtom andalso Park(),
+                    ok
+                end);
             before_load ->
+                park_class_load(GateModule, NameAtom, before, Park),
                 ok = meck:expect(GateModule, load_binary_scoped, fun(Mod, P, Bin, Classes) ->
                     case
                         lists:member(
@@ -2912,6 +3335,7 @@ kill_at(Point, Victim, NameBin, NameAtom, Install) ->
                     meck:passthrough([Mod, P, Bin, Classes])
                 end);
             after_load ->
+                park_class_load(GateModule, NameAtom, 'after', Park),
                 ok = meck:expect(GateModule, load_binary_scoped, fun(Mod, P, Bin, Classes) ->
                     Result = meck:passthrough([Mod, P, Bin, Classes]),
                     case
@@ -2937,6 +3361,43 @@ kill_at(Point, Victim, NameBin, NameAtom, Install) ->
                         false -> ok
                     end,
                     meck:passthrough([Id, M])
+                end);
+            {after_mark, Marker} ->
+                ok = meck:expect(GateModule, mark, fun(Id, M) ->
+                    ok = meck:passthrough([Id, M]),
+                    M =:= Marker andalso Park(),
+                    ok
+                end);
+            before_claim ->
+                ok = meck:expect(GateModule, clear_pending_load_errors_by_names, fun(Names) ->
+                    lists:member(NameAtom, Names) andalso Park(),
+                    meck:passthrough([Names])
+                end);
+            %% The steps of a class removal (`beamtalk_behaviour_intrinsics`).
+            removal_marked ->
+                park_around(GateModule, mark, NameAtom, 'after', Park);
+            row_dropped ->
+                park_around(GateModule, row_dropped, NameAtom, before, Park);
+            unloaded ->
+                park_class_removed(GateModule, NameAtom, before, Park);
+            purged ->
+                park_class_removed(GateModule, NameAtom, 'after', Park);
+            claiming ->
+                ok = meck:expect(GateModule, claim_commit, fun() ->
+                    Park(),
+                    meck:passthrough([])
+                end);
+            row_renamed ->
+                ok = meck:expect(GateModule, rename, fun(Old, New) ->
+                    Result = meck:passthrough([Old, New]),
+                    Old =:= NameAtom andalso Park(),
+                    Result
+                end);
+            removal_logged ->
+                ok = meck:expect(GateModule, emit_remove_class_change_entry, fun(N, S, A, K) ->
+                    Result = meck:passthrough([N, S, A, K]),
+                    N =:= NameBin andalso Park(),
+                    Result
                 end);
             store ->
                 ok = meck:expect(GateModule, set_class_source, fun
@@ -2964,10 +3425,11 @@ kill_at(Point, Victim, NameBin, NameAtom, Install) ->
         {Worker, Mon} = spawn_monitor(fun() -> Install() end),
         Parked =
             receive
-                {parked, ParkedPid} -> ParkedPid
-            after 60000 -> timeout
+                {parked, ParkedPid} -> ParkedPid;
+                {'DOWN', Mon, process, Worker, Early} -> {ended_before_the_kill, Early}
+            after 50000 -> timeout
             end,
-        ?assert(is_pid(Parked)),
+        ?assertMatch({true, _}, {is_pid(Parked), Parked}),
         case Victim of
             caller ->
                 exit(Worker, kill),
@@ -2975,6 +3437,9 @@ kill_at(Point, Victim, NameBin, NameAtom, Install) ->
                     {'DOWN', Mon, process, Worker, killed} -> ok
                 after 5000 -> error(worker_not_killed)
                 end;
+            {interrupt, Report} ->
+                Report(beamtalk_workspace_install_job:interrupt(Worker)),
+                beamtalk_test_proc:kill_and_wait(Worker);
             _ ->
                 ?assertNotEqual(Parked, Worker),
                 ?assert(is_process_alive(Parked)),
@@ -2997,7 +3462,8 @@ kill_at(Point, Victim, NameBin, NameAtom, Install) ->
                 after 60000 -> error(recovery_did_not_finish)
                 end
         end,
-        case Victim =/= caller orelse Parked =:= Worker of
+        CallerKilled = Victim =:= caller orelse is_tuple(Victim),
+        case (not CallerKilled) orelse Parked =:= Worker of
             %% The install ran in the killed caller: nothing is left to finish it.
             true ->
                 ok;
@@ -3013,6 +3479,34 @@ kill_at(Point, Victim, NameBin, NameAtom, Install) ->
     after
         meck:unload(GateModule)
     end.
+
+%% The load of the paths that go through `install_step/2`, whose own call of
+%% `load_binary_scoped/4` meck does not see.
+park_class_load(GateModule, NameAtom, When, Park) ->
+    ok = meck:expect(GateModule, load_class_binary, fun(Mod, P, Bin, Classes, Journal) ->
+        Ours = lists:member(NameAtom, [list_to_atom(N) || #{name := N} <- Classes]),
+        Ours andalso When =:= before andalso Park(),
+        Result = meck:passthrough([Mod, P, Bin, Classes, Journal]),
+        Ours andalso When =:= 'after' andalso Park(),
+        Result
+    end).
+
+%% Park `before` or `after` the call `Function(NameAtom)`.
+park_around(GateModule, Function, NameAtom, When, Park) ->
+    ok = meck:expect(GateModule, Function, fun(Name) ->
+        Name =:= NameAtom andalso When =:= before andalso Park(),
+        Result = meck:passthrough([Name]),
+        Name =:= NameAtom andalso When =:= 'after' andalso Park(),
+        Result
+    end).
+
+park_class_removed(GateModule, NameAtom, When, Park) ->
+    ok = meck:expect(GateModule, class_removed, fun(Name, Module) ->
+        Name =:= NameAtom andalso When =:= before andalso Park(),
+        Result = meck:passthrough([Name, Module]),
+        Name =:= NameAtom andalso When =:= 'after' andalso Park(),
+        Result
+    end).
 
 %% Kill the next `N` processes that reach the park point, one after the other; the one
 %% after them passes it.
@@ -3182,7 +3676,7 @@ t_kill_before_store_each_site(Proj) ->
         P4, beamtalk_repl_state:new(), beamtalk_repl_compiler:build_class_indexes()
     ),
     kill_site(N4, {absent, "doomed"}, fun() ->
-        beamtalk_repl_loader_methods:remove_method(list_to_binary(N4), doomed, instance)
+        beamtalk_repl_loader_methods:remove_method(list_to_binary(N4), doomed, instance, unlogged)
     end),
     %% new class from the REPL
     N5 = "KillSiteNew" ++ Id,
@@ -3453,7 +3947,7 @@ t_new_class_agent_author(_Proj) ->
     end.
 
 t_handle_load_protocol(Proj) ->
-    %% A protocol definition file routes through load_protocol_module/3 instead
+    %% A protocol definition file routes through load_protocol_module/4 instead
     %% of the class path (the {ok, protocol_definition, ...} compile result).
     Path = write_bt(
         Proj, "GreetableProto.bt", <<"Protocol define: GreetableProto\n  greet -> String\n">>

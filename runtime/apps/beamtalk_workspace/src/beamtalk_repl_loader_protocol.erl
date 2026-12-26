@@ -12,7 +12,7 @@ Protocol reload fan-out and live protocol patching for the Beamtalk REPL
 Owns the atomic protocol reload (`reload_protocol_fanout/3,4`: recompile every
 class that `uses:` a reloaded protocol, install them all, or roll everything
 back) and the live protocol patch/remove paths
-(`patch_protocol_provision/6`, `remove_protocol_provision/3`) that edit one
+(`patch_protocol_provision/6`, `remove_protocol_provision/4`) that edit one
 provision in a protocol's source and fan the result out. The two share the
 fan-out machinery, which is why they live together.
 
@@ -20,7 +20,7 @@ Extracted from `beamtalk_repl_loader` (BT-4702). It is a client of the
 loader's compile/install primitives (`compile_reload_source/4,5`,
 `install_reload_result/2`, …, in `beamtalk_repl_loader_reload`), which the
 single-site class paths share; the loader modules call into this module from
-`reload_compile_and_load/4` (`_reload`), `install_method` and `remove_method`
+`reload_compile_and_load/5` (`_reload`), `install_method` and `remove_method`
 (`_methods`) and `reload_method_definition` (`beamtalk_repl_loader`).
 """.
 
@@ -33,7 +33,7 @@ single-site class paths share; the loader modules call into this module from
     reload_protocol_fanout/4,
     is_protocol_name/1,
     patch_protocol_provision/6,
-    remove_protocol_provision/3
+    remove_protocol_provision/4
 ]).
 
 -include_lib("kernel/include/logger.hrl").
@@ -52,7 +52,7 @@ send"; BT-3593's reload-mechanics half).
 `ProtocolResult` is `compile_reload_source/4`'s already-successful
 `{ok, protocol_definition, ProtocolInfo}` for the just-recompiled protocol
 file at `Path`; `Source` is that file's raw text. Called from
-`reload_compile_and_load/4` in place of `install_reload_result/2` — a
+`reload_compile_and_load/5` in place of `install_reload_result/2` — a
 protocol reload can never stop at installing just the protocol module the
 way a class reload installs just that class, because every loaded user's
 `uses:`-flattened body is baked from the protocol's OLD provisions until it,
@@ -664,7 +664,7 @@ protocol_reload_install_failed_error(Who, Reason) ->
 
 -doc """
 True iff `NameBin` names a registered protocol (ADR 0068/0127) — the routing
-test `reload_method_definition/4`, `install_method/9` and `remove_method/3`
+test `reload_method_definition/4`, `install_method/9` and `remove_method/4`
 share to send a protocol target through the two-stage protocol edit below
 instead of the class recompile path. Uses `safe_to_existing_atom/1`, so an
 arbitrary user-typed name never mints an atom.
@@ -705,21 +705,24 @@ source (defined inline at the REPL rather than loaded from a file).
     {ok, term(), binary(), [beamtalk_repl_protocol:warning()], beamtalk_repl_state:state()}
     | {error, term(), binary(), [beamtalk_repl_protocol:warning()], beamtalk_repl_state:state()}.
 patch_protocol_provision(ProtocolBin, SelectorBin, MethodText, Opts, Warnings, State) ->
-    case patch_protocol_provision_edit(ProtocolBin, SelectorBin, MethodText, Opts) of
-        {ok, MethodSource} ->
-            Intent = maps:get(intent, Opts, durable),
-            %% BT-5805: absent an explicit author, the evaluating process's own.
-            {DefaultAuthor, DefaultKind} = beamtalk_refactor_support:current_author_context(),
-            ChangeLogWarning = ?ENTRIES:emit_change_entry(#{
-                class_name => ProtocolBin,
-                selector => SelectorBin,
-                is_class_method => false,
-                method_source => MethodSource,
-                intent => Intent,
-                author => maps:get(author, Opts, DefaultAuthor),
-                author_kind => maps:get(author_kind, Opts, DefaultKind)
-            }),
-            beamtalk_repl_loader_methods:maybe_autoflush(Intent),
+    %% BT-5805: absent an explicit author, the evaluating process's own, which is not the edit's.
+    {DefaultAuthor, DefaultKind} = beamtalk_refactor_support:current_author_context(),
+    Intent = maps:get(intent, Opts, durable),
+    Log = fun(MethodSource) ->
+        Warning = ?ENTRIES:emit_change_entry(#{
+            class_name => ProtocolBin,
+            selector => SelectorBin,
+            is_class_method => false,
+            method_source => MethodSource,
+            intent => Intent,
+            author => maps:get(author, Opts, DefaultAuthor),
+            author_kind => maps:get(author_kind, Opts, DefaultKind)
+        }),
+        beamtalk_repl_loader_methods:maybe_autoflush(Intent),
+        Warning
+    end,
+    case patch_protocol_provision_edit(ProtocolBin, SelectorBin, MethodText, Opts, Log) of
+        {ok, ChangeLogWarning} ->
             Result = <<ProtocolBin/binary, ">>", SelectorBin/binary>>,
             {ok, Result, <<>>,
                 Warnings ++ beamtalk_repl_loader_methods:changelog_warnings(ChangeLogWarning),
@@ -728,13 +731,19 @@ patch_protocol_provision(ProtocolBin, SelectorBin, MethodText, Opts, Warnings, S
             {error, Reason, <<>>, Warnings, State}
     end.
 
-%% Answers the text of the method as it is in the protocol now.
+%% Answers what `Log` does, which gets the text of the method as it is in the protocol now.
+%% `Log` runs inside the edit: a caller that is interrupted once it landed is not there to do it
+%% (BT-7208).
 -spec patch_protocol_provision_edit(
-    binary(), binary(), beamtalk_repl_loader_methods:method_text(), map()
-) -> {ok, binary()} | {error, term()}.
-patch_protocol_provision_edit(ProtocolBin, SelectorBin, MethodText, Opts) ->
+    binary(), binary(), beamtalk_repl_loader_methods:method_text(), map(), fun((binary()) -> T)
+) -> {ok, T} | {error, term()}.
+patch_protocol_provision_edit(ProtocolBin, SelectorBin, MethodText, Opts, Log) ->
     with_protocol_locked(ProtocolBin, fun() ->
-        patch_protocol_provision_edit_locked(ProtocolBin, SelectorBin, MethodText, Opts)
+        maybe
+            {ok, MethodSource} ?=
+                patch_protocol_provision_edit_locked(ProtocolBin, SelectorBin, MethodText, Opts),
+            {ok, Log(MethodSource)}
+        end
     end).
 
 -spec patch_protocol_provision_edit_locked(
@@ -802,17 +811,26 @@ Remove provision `SelectorBin` from protocol `ProtocolBin` (`P removeSelector:
 #sel`, ADR 0112 / ADR 0127 §11) and re-expand every user through the two-stage
 fan-out of `apply_protocol_edit/5`. Rejected — nothing changes — when a user can
 no longer compile without it (e.g. it relied on the provision to satisfy
-another protocol's requirement, §5). The caller (`removeSelector:`'s primitive)
-records the `remove-method` ChangeLog entry, exactly as for a class method.
+another protocol's requirement, §5). With an author it records the `remove-method`
+ChangeLog entry, as for a class method.
 Only the instance side exists for provisions.
 """.
--spec remove_protocol_provision(binary(), binary(), instance | class) ->
+-spec remove_protocol_provision(
+    binary(), binary(), instance | class, beamtalk_refactor_support:author() | unlogged
+) ->
     {ok, binary()} | {error, term()}.
-remove_protocol_provision(ProtocolBin, SelectorBin, class) ->
+remove_protocol_provision(ProtocolBin, SelectorBin, class, _Author) ->
     {error, protocol_class_side_provision_error(ProtocolBin, SelectorBin)};
-remove_protocol_provision(ProtocolBin, SelectorBin, instance) ->
+remove_protocol_provision(ProtocolBin, SelectorBin, instance, Author) ->
     with_protocol_locked(ProtocolBin, fun() ->
-        remove_protocol_provision_locked(ProtocolBin, SelectorBin)
+        Log = ?ENTRIES:removal_log(ProtocolBin, SelectorBin, instance, Author),
+        case remove_protocol_provision_locked(ProtocolBin, SelectorBin) of
+            {ok, _} = Ok ->
+                _ = Log(),
+                Ok;
+            {error, _} = Error ->
+                Error
+        end
     end).
 
 -spec remove_protocol_provision_locked(binary(), binary()) -> {ok, binary()} | {error, term()}.
@@ -925,20 +943,27 @@ patched_protocol_source(Source, ProtocolBin, SelectorBin, MethodSource) ->
 apply_protocol_edit(ProtocolBin, Path, NewSource, Captures, SelectorBin) ->
     PrebuiltIndexes = beamtalk_repl_compiler:build_class_indexes(),
     Result =
-        case
-            beamtalk_repl_loader_reload:compile_reload_source_by_path(
-                NewSource, Path, undefined, PrebuiltIndexes
-            )
-        of
-            {ok, protocol_definition, _Info} = ProtocolResult ->
-                reload_protocol_fanout(ProtocolResult, Path, NewSource);
-            {ok, _Tag, _, _, _} ->
-                {error,
-                    {compile_error,
-                        <<"Edited source for ", ProtocolBin/binary,
-                            " no longer defines a protocol">>}};
-            {error, _} = Err ->
-                Err
+        try
+            case
+                beamtalk_repl_loader_reload:compile_reload_source_by_path(
+                    NewSource, Path, undefined, PrebuiltIndexes
+                )
+            of
+                {ok, protocol_definition, _Info} = ProtocolResult ->
+                    reload_protocol_fanout(ProtocolResult, Path, NewSource);
+                {ok, _Tag, _, _, _} ->
+                    {error,
+                        {compile_error,
+                            <<"Edited source for ", ProtocolBin/binary,
+                                " no longer defines a protocol">>}};
+                {error, _} = Err ->
+                    Err
+            end
+        catch
+            %% Interrupted before its first load, so nothing was installed.
+            error:install_interrupted ->
+                ok = rollback_captures(Captures, SelectorBin),
+                error(install_interrupted)
         end,
     case Result of
         {ok, _ClassNames} ->
@@ -951,16 +976,22 @@ apply_protocol_edit(ProtocolBin, Path, NewSource, Captures, SelectorBin) ->
                 Captures
             );
         {error, Reason} ->
-            lists:foreach(
-                fun({UserBin, Capture}) ->
-                    beamtalk_repl_loader_recheck:rollback_signature_generation(
-                        UserBin, SelectorBin, instance, Capture
-                    )
-                end,
-                Captures
-            ),
+            ok = rollback_captures(Captures, SelectorBin),
             {error, Reason}
     end.
+
+-spec rollback_captures(
+    [{binary(), beamtalk_repl_loader_recheck:capture_outcome()}], binary()
+) -> ok.
+rollback_captures(Captures, SelectorBin) ->
+    lists:foreach(
+        fun({UserBin, Capture}) ->
+            beamtalk_repl_loader_recheck:rollback_signature_generation(
+                UserBin, SelectorBin, instance, Capture
+            )
+        end,
+        Captures
+    ).
 
 %% `{UserClassBin, Capture}` for every loaded, source-backed user of the
 %% protocol — the same set `discover_fanout_targets/1` will recompile — where

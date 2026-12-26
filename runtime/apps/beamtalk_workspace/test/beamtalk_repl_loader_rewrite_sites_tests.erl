@@ -269,7 +269,7 @@ rewrite_sites_success(#{counter_path := CounterPath, sub_counter_path := SubCoun
 
 %%====================================================================
 %% Cross-file protocol `uses:` (BT-3650, ADR 0127 §10a): `compile_rewrite_group/1`
-%% must merge the ambient `protocol_sources` like `reload_compile_and_load/4`
+%% must merge the ambient `protocol_sources` like `reload_compile_and_load/5`
 %% does, or rewriting a class whose `uses:` names a protocol defined in a
 %% DIFFERENT, already-loaded file fails with "unknown protocol".
 %%====================================================================

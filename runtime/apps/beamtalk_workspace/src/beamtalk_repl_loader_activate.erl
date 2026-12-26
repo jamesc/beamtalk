@@ -61,7 +61,7 @@ self-seeds and always classifies `no_op` — see its moduledoc.
 
 **Asynchronous *and serialised*, unlike the method-signature path's
 `maybe_trigger_recheck/4`** (called synchronously from
-`load_recompiled_method/8`/`remove_method/3`, which only fire on an
+`load_recompiled_method/8`/`remove_method/4`, which only fire on an
 explicit `>>` patch/removal — comparatively rare during bulk loading).
 `activate_module/3` is the common path for *every* class-body install
 (`:load`, inline `subclass:` redefinition, a file reload), so it runs on
@@ -121,7 +121,7 @@ subclass link. This is exactly why
 has to run before `code:load_binary/3` too — same ordering hazard, same
 fix shape. Only call sites that can introduce a genuinely new class
 definition (`load_class_module/3`, `load_compiled_module/6`,
-`reload_compile_and_load/4`, `beamtalk_repl_loader_newclass:new_class_install/8`) bother computing this;
+`reload_compile_and_load/5`, `beamtalk_repl_loader_newclass:new_class_install/8`) bother computing this;
 protocol loads (superclass always `"Object"`, never newly-non-leaf) and
 method-only patches (`load_recompiled_method/8` — never changes a class's
 declared superclass) pass `[]` via the `activate_module/2,3` arities

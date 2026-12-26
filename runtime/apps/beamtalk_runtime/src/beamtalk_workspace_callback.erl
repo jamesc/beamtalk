@@ -38,9 +38,7 @@ the workspace's compile-and-install pipeline. This module is that seam:
     eval_with_self/2,
     compile_method/7,
     precheck_method/4,
-    remove_method/4,
-    method_text_before/3,
-    emit_remove_change_entry/6,
+    remove_method/5,
     rewrite_sites/2,
     validate_sites/2,
     emit_rewrite_change_entry/2,
@@ -49,6 +47,8 @@ the workspace's compile-and-install pipeline. This module is that seam:
     report_late_hot_reload_failure/3,
     installs_class/1,
     with_class_edit_lock/2,
+    commit_class_removal/3,
+    claim_commit/0,
     with_free_class_edit_lock/2,
     with_free_class_edit_lock/3,
     with_discovered_classes_edit_lock/2
@@ -77,13 +77,8 @@ the workspace's compile-and-install pipeline. This module is that seam:
 ) -> {ok, binary()} | {error, term()}.
 -callback precheck_method(binary(), atom() | binary(), binary(), instance | class) ->
     {ok, term()} | {error, term()}.
--callback remove_method(
-    binary(), atom() | binary(), instance | class, refuse_stdlib | allow_stdlib
-) -> {ok, binary()} | {error, term()}.
--callback method_text_before(binary(), atom() | binary(), instance | class) -> map().
--callback emit_remove_change_entry(
-    binary(), atom() | binary(), instance | class, map(), binary(), human | agent
-) -> emit_result().
+-callback remove_method(binary(), atom() | binary(), instance | class, binary(), human | agent) ->
+    {ok, binary()} | {error, term()}.
 -callback rewrite_sites(map() | undefined, [map()]) -> {ok, map()} | {error, term()}.
 -callback validate_sites(map() | undefined, [map()]) -> ok | {error, term()}.
 -callback emit_rewrite_change_entry(map(), map()) -> emit_result().
@@ -93,6 +88,8 @@ the workspace's compile-and-install pipeline. This module is that seam:
 -callback report_late_hot_reload_failure(atom(), pid(), {error, term()}) -> ok.
 -callback installs_class(atom()) -> boolean().
 -callback with_class_edit_lock(atom(), fun(() -> T)) -> T.
+-callback commit_class_removal(atom(), fun(() -> ok), fun((record | recorded) -> T)) -> T.
+-callback claim_commit() -> ok.
 -callback with_free_class_edit_lock([atom()], fun(() -> T), integer()) -> T.
 -callback with_discovered_classes_edit_lock(
     fun(() -> {[atom() | binary()], P}), fun((P) -> T)
@@ -189,22 +186,14 @@ compile_method(ClassNameBin, Selector, Source, Intent, Author, AuthorKind, Side)
 precheck_method(ClassNameBin, Selector, Source, Side) ->
     invoke(precheck_method, [ClassNameBin, Selector, Source, Side]).
 
--spec remove_method(
-    binary(), atom() | binary(), instance | class, refuse_stdlib | allow_stdlib
-) -> {ok, binary()} | {error, term()} | no_workspace().
-remove_method(ClassNameBin, Selector, Side, StdlibPolicy) ->
-    invoke(remove_method, [ClassNameBin, Selector, Side, StdlibPolicy]).
-
--spec method_text_before(binary(), atom() | binary(), instance | class) ->
-    map() | no_workspace().
-method_text_before(ClassNameBin, Selector, Side) ->
-    invoke(method_text_before, [ClassNameBin, Selector, Side]).
-
--spec emit_remove_change_entry(
-    binary(), atom() | binary(), instance | class, map(), binary(), human | agent
-) -> emit_result() | no_workspace().
-emit_remove_change_entry(ClassNameBin, Selector, Side, Before, Author, AuthorKind) ->
-    invoke(emit_remove_change_entry, [ClassNameBin, Selector, Side, Before, Author, AuthorKind]).
+-doc """
+Remove a method and record it in the ChangeLog, as one edit: a removal that lands is recorded
+whatever happens to the caller (BT-7208).
+""".
+-spec remove_method(binary(), atom() | binary(), instance | class, binary(), human | agent) ->
+    {ok, binary()} | {error, term()} | no_workspace().
+remove_method(ClassNameBin, Selector, Side, Author, AuthorKind) ->
+    invoke(remove_method, [ClassNameBin, Selector, Side, Author, AuthorKind]).
 
 -spec rewrite_sites(map() | undefined, [map()]) -> {ok, map()} | {error, term()} | no_workspace().
 rewrite_sites(DefinitionSite, ReferenceSites) ->
@@ -251,6 +240,33 @@ with_class_edit_lock(ClassName, Fun) ->
     case registered_module() of
         {ok, Module} -> Module:with_class_edit_lock(ClassName, Fun);
         none -> Fun()
+    end.
+
+-doc """
+The part of a class removal that has to be done as a whole: `Drop()` drops the class's row (and
+raises if it did not), `Finish(record)` does the rest. If the edit is ended after `Drop`, the
+workspace calls `Finish` again, with `recorded` if the ChangeLog has the removal already. The
+caller has claimed the commit (`claim_commit/0`). With no workspace registered the two just run.
+""".
+-spec commit_class_removal(atom(), fun(() -> ok), fun((record | recorded) -> T)) -> T.
+commit_class_removal(ClassName, Drop, Finish) ->
+    case registered_module() of
+        {ok, Module} ->
+            Module:commit_class_removal(ClassName, Drop, Finish);
+        none ->
+            ok = Drop(),
+            Finish(record)
+    end.
+
+-doc """
+Say that the edit in progress now makes its first change that an interrupt cannot stop. Raises if
+it was interrupted before. A load says so itself; an edit that changes a class's row first asks here.
+""".
+-spec claim_commit() -> ok.
+claim_commit() ->
+    case registered_module() of
+        {ok, Module} -> Module:claim_commit();
+        none -> ok
     end.
 
 -doc """

@@ -2340,6 +2340,24 @@ test-models-soak *ARGS: build-stdlib
     export BT_MODEL_CASES="${BT_MODEL_CASES:-20000}"
     {{py}} -I ../scripts/ci/just_recipes.py isolation '--epmd-port={{ test_epmd_port }}' alone --only "$mods" {{ARGS}}
 
+# The nightly edit soak (ADR 0162 decision 2d, BT-7208): new scenarios of the edit corpus
+# (`beamtalk_workspace_edit_interleaving_tests`) and every kill of an edit's job
+# (`beamtalk_repl_loader_tests`), one module per fresh node. BT_CORPUS_SEEDS sets the number of
+# scenarios (default 100). They start at BT_CORPUS_FIRST, by default a number made from the date, so
+# each night has seeds of its own. The seeds are printed first. A failure names its seed and how to
+# repeat it: `BT_CORPUS_SEED=N just test-isolation alone --only
+# beamtalk_workspace_edit_interleaving_tests`. ARGS go to the escript (e.g. --jobs N).
+[unix]
+[working-directory: 'runtime']
+test-edits-soak *ARGS: build-stdlib
+    #!/usr/bin/env bash
+    set -euo pipefail
+    export BT_CORPUS_SEEDS="${BT_CORPUS_SEEDS:-100}"
+    export BT_CORPUS_FIRST="${BT_CORPUS_FIRST:-$(( $(date +%s) / 86400 * BT_CORPUS_SEEDS ))}"
+    export BT_KILL_TABLE=all
+    echo "edit soak: seeds ${BT_CORPUS_FIRST} to $(( BT_CORPUS_FIRST + BT_CORPUS_SEEDS - 1 )), and all kills of an edit's job"
+    {{py}} -I ../scripts/ci/just_recipes.py isolation '--epmd-port={{ test_epmd_port }}' alone --only beamtalk_workspace_edit_interleaving_tests,beamtalk_repl_loader_tests {{ARGS}}
+
 # The nightly property soak (ADR 0163 decision 3, BT-6456): every BUnit property of stdlib/test
 # with a random base seed, N cases each and a raised per-test deadline cap. The seed is printed
 # first; a failing property prints its name, case and replay token (`--property-replay`). The

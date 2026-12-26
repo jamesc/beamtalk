@@ -17,7 +17,7 @@ Extracted from beamtalk_repl_eval.
     handle_load/3,
     handle_load_source/3,
     load_class_module/3,
-    load_protocol_module/3,
+    load_protocol_module/4,
     define_protocol_inline/3,
     reload_method_definition/4
 ]).
@@ -419,19 +419,22 @@ install_protocol_source(#{protocols := Protocols} = ProtocolInfo, Source, Path, 
     beamtalk_repl_loader_support:run_edit(
         [beamtalk_workspace_edit_executor:key(P) || P <- Protocols],
         fun() ->
-            beamtalk_repl_loader_support:track_protocol_source(ProtocolInfo, Source, Path),
-            load_protocol_module(ProtocolInfo, Path, State)
+            %% The text is tracked as part of the install, once the module is live: a load that
+            %% fails or is interrupted leaves the text of the protocol that is there (BT-7208).
+            load_protocol_module(ProtocolInfo, Path, #{source => Source}, State)
         end,
         fun(Refusal) -> {error, Refusal, State} end
     ).
 
 %% Load a protocol module into BEAM, register it, and update REPL state.
-%% Used by handle_load/3 and handle_load_source. The protocol's
-%% source is tracked before it, by `install_protocol_source/4`.
--spec load_protocol_module(map(), string() | undefined, beamtalk_repl_state:state()) ->
+%% Used by handle_load/3 and handle_load_source, which have its source tracked
+%% (`install_protocol_source/4`), and for a protocol typed without a file, which is not.
+-spec load_protocol_module(
+    map(), string() | undefined, #{source => string()}, beamtalk_repl_state:state()
+) ->
     {ok, [map()], beamtalk_repl_state:state()} | {error, term(), beamtalk_repl_state:state()}.
-load_protocol_module(ProtocolInfo, Path, State) ->
-    case beamtalk_repl_loader_support:install_protocol(ProtocolInfo, Path, #{}) of
+load_protocol_module(ProtocolInfo, Path, Opts, State) ->
+    case beamtalk_repl_loader_support:install_protocol(ProtocolInfo, Path, Opts) of
         {ok, ProtocolClassNames} -> {ok, ProtocolClassNames, State};
         {error, Reason} -> {error, Reason, State}
     end.
@@ -450,7 +453,7 @@ protocol's source when users are reloaded.
 define_protocol_inline(ProtocolInfo, Expression, State) ->
     case beamtalk_repl_loader_protocol:has_users(ProtocolInfo) of
         false ->
-            load_protocol_module(ProtocolInfo, undefined, State);
+            load_protocol_module(ProtocolInfo, undefined, #{}, State);
         true ->
             reload_protocol(ProtocolInfo, typed_source(Expression), undefined, State)
     end.
@@ -638,8 +641,7 @@ with_class_def_log(Step, Classes, Expression, PrevSources, Author) ->
                         _ = emit_class_def_entries(Classes, Expression, PrevSources, Author),
                         ok
                     end,
-                    class => NameBin,
-                    kind => 'class-def'
+                    class => NameBin
                 }
             }
     end.

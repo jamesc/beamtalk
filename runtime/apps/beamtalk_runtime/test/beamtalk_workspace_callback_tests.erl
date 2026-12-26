@@ -28,9 +28,7 @@ wrapper fails the test.
     eval_with_self/2,
     compile_method/7,
     precheck_method/4,
-    remove_method/4,
-    method_text_before/3,
-    emit_remove_change_entry/6,
+    remove_method/5,
     rewrite_sites/2,
     validate_sites/2,
     emit_rewrite_change_entry/2,
@@ -38,6 +36,8 @@ wrapper fails the test.
     emit_remove_class_change_entry/4,
     report_late_hot_reload_failure/3,
     with_class_edit_lock/2,
+    commit_class_removal/3,
+    claim_commit/0,
     with_free_class_edit_lock/3,
     with_discovered_classes_edit_lock/2
 ]).
@@ -46,10 +46,7 @@ reload_class_file(P, C) -> {echo, reload_class_file, [P, C]}.
 eval_with_self(S, Src) -> {echo, eval_with_self, [S, Src]}.
 compile_method(A, B, C, D, E, F, G) -> {echo, compile_method, [A, B, C, D, E, F, G]}.
 precheck_method(A, B, C, D) -> {echo, precheck_method, [A, B, C, D]}.
-remove_method(A, B, C, D) -> {echo, remove_method, [A, B, C, D]}.
-method_text_before(A, B, C) -> {echo, method_text_before, [A, B, C]}.
-emit_remove_change_entry(A, B, C, D, E, F) ->
-    {echo, emit_remove_change_entry, [A, B, C, D, E, F]}.
+remove_method(A, B, C, D, E) -> {echo, remove_method, [A, B, C, D, E]}.
 rewrite_sites(A, B) -> {echo, rewrite_sites, [A, B]}.
 validate_sites(A, B) -> {echo, validate_sites, [A, B]}.
 emit_rewrite_change_entry(A, B) -> {echo, emit_rewrite_change_entry, [A, B]}.
@@ -59,6 +56,8 @@ emit_remove_class_change_entry(A, B, C, D) ->
 
 report_late_hot_reload_failure(A, B, C) -> {echo, report_late_hot_reload_failure, [A, B, C]}.
 with_class_edit_lock(C, F) -> {echo, with_class_edit_lock, [C, F()]}.
+commit_class_removal(C, D, F) -> {echo, commit_class_removal, [C, D(), F(recorded)]}.
+claim_commit() -> {echo, claim_commit, []}.
 with_free_class_edit_lock(C, F, S) when is_integer(S) ->
     {echo, with_free_class_edit_lock, [C, F()]}.
 with_discovered_classes_edit_lock(D, F) ->
@@ -72,9 +71,7 @@ calls() ->
         {eval_with_self, [self, <<"1">>]},
         {compile_method, [<<"Foo">>, bar, <<"src">>, durable, <<"a">>, human, class]},
         {precheck_method, [<<"Foo">>, bar, <<"src">>, instance]},
-        {remove_method, [<<"Foo">>, bar, class, allow_stdlib]},
-        {method_text_before, [<<"Foo">>, bar, instance]},
-        {emit_remove_change_entry, [<<"Foo">>, bar, instance, #{}, <<"a">>, agent]},
+        {remove_method, [<<"Foo">>, bar, class, <<"a">>, agent]},
         {rewrite_sites, [undefined, [#{}]]},
         {validate_sites, [undefined, [#{}]]},
         {emit_rewrite_change_entry, [#{k => v}, #{r => s}]},
@@ -124,7 +121,7 @@ register_then_unregister_test() ->
         ?assertEqual(none, beamtalk_workspace_callback:registered_module()),
         ?assertEqual(
             {error, no_workspace},
-            beamtalk_workspace_callback:remove_method(<<"Foo">>, bar, instance, refuse_stdlib)
+            beamtalk_workspace_callback:remove_method(<<"Foo">>, bar, instance, <<"a">>, human)
         )
     end).
 
@@ -141,6 +138,41 @@ with_class_edit_lock_forwards_to_registered_module_test() ->
         ?assertEqual(
             {echo, with_class_edit_lock, ['Foo', ran]},
             beamtalk_workspace_callback:with_class_edit_lock('Foo', fun() -> ran end)
+        )
+    end).
+
+%% BT-7208: without a workspace there is no edit to interrupt or to finish, so a removal just
+%% runs and records itself.
+class_removal_runs_without_workspace_test() ->
+    ok = beamtalk_workspace_callback:unregister(),
+    ?assertEqual(ok, beamtalk_workspace_callback:claim_commit()),
+    Self = self(),
+    ?assertEqual(
+        {finished, record},
+        beamtalk_workspace_callback:commit_class_removal(
+            'Foo',
+            fun() ->
+                Self ! dropped,
+                ok
+            end,
+            fun(Log) ->
+                receive
+                    dropped -> {finished, Log}
+                after 0 -> not_dropped
+                end
+            end
+        )
+    ).
+
+class_removal_forwards_to_registered_module_test() ->
+    with_registration(fun() ->
+        ok = beamtalk_workspace_callback:register(?MODULE),
+        ?assertEqual({echo, claim_commit, []}, beamtalk_workspace_callback:claim_commit()),
+        ?assertEqual(
+            {echo, commit_class_removal, ['Foo', ok, {finished, recorded}]},
+            beamtalk_workspace_callback:commit_class_removal(
+                'Foo', fun() -> ok end, fun(Log) -> {finished, Log} end
+            )
         )
     end).
 

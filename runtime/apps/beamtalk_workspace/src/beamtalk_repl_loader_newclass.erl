@@ -313,8 +313,7 @@ new_class_install(Source, TargetPath, AbsPath, Binary, ClassNames, ModuleName, D
                                 Author
                             )
                         end,
-                        class => DeclaredName,
-                        kind => 'new-class'
+                        class => DeclaredName
                     }
                 };
             no_log ->

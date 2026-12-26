@@ -57,10 +57,11 @@ remove_class(Module, ModToClass) ->
         maybe
             {ok, ClassNameBin} ?= maps:find(Module, ModToClass),
             {ok, ClassName} ?= beamtalk_repl_errors:safe_to_existing_atom(ClassNameBin),
-            {error, #beamtalk_error{kind = Kind} = Reason} ?=
+            {error, #beamtalk_error{} = Reason} ?=
                 beamtalk_runtime_api:remove_class_unrecorded(ClassName),
-            %% Already gone: nothing left to keep registered.
-            true ?= Kind =/= class_not_found,
+            %% Gone, before or now (an error can also say that only its code could not be
+            %% unloaded): nothing left to keep registered.
+            true ?= beamtalk_class_registry:class_exists(ClassName),
             ?LOG_WARNING(
                 "Class removal refused during sync; the class stays loaded until removed by hand",
                 #{class => ClassName, reason => Reason, domain => [beamtalk, runtime]}

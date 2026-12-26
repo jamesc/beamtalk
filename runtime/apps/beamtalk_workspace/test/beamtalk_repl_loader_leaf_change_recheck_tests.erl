@@ -60,7 +60,7 @@ superclasses_losing_leaf_status_ignores_classes_without_a_superclass_key_test() 
 
 %% This function runs in the class-install hot path with no surrounding
 %% `try/catch` at any of its four call sites (`load_class_module/3`,
-%% `load_compiled_module/6`, `reload_compile_and_load/4`,
+%% `load_compiled_module/6`, `reload_compile_and_load/5`,
 %% `new_class_install/7`) — a malformed `superclass` value (here, an atom
 %% `unicode:characters_to_binary/1` cannot coerce) must degrade to `[]`
 %% rather than crash the class load itself (ADR 0105: advisory, never

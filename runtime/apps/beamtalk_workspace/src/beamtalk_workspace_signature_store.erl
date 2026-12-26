@@ -77,7 +77,7 @@ diffing it against whatever was recorded at the previous patch (or the
 class's original `__beamtalk_meta/0` for a never-patched method).
 
 `NewSignature` is either a `signature()` map (a patch installing a method) or
-the atom `removed` (a method being deleted — `beamtalk_repl_loader_methods:remove_method/3`).
+the atom `removed` (a method being deleted — `beamtalk_repl_loader_methods:remove_method/4`).
 
 **Must be called *before* the install** (before `code:load_binary/3` for a
 patch, before the recompile-without-the-method for a removal) — never after.

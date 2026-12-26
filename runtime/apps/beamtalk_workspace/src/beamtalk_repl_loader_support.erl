@@ -95,7 +95,7 @@ any new subclass link before that call returns — so
 `code:load_binary/3`, never after (`activate_module/4`'s doc has the full
 mechanism). Every one of today's four class-defining call sites
 (`load_class_module/3`, `load_compiled_module/6`,
-`reload_compile_and_load/4`, `beamtalk_repl_loader_newclass:new_class_install/8`) already followed this
+`reload_compile_and_load/5`, `beamtalk_repl_loader_newclass:new_class_install/8`) already followed this
 exact two-step sequence by convention alone, with nothing enforcing it —
 this collapses the two steps into one call so a future call site (or a
 refactor of an existing one) cannot obtain a `{module, ModuleName}` result
@@ -233,7 +233,7 @@ Load a protocol module as one journaled install. `Opts` is `#{source => Source}`
 when the protocol source is to be tracked once the module is live (the journal
 tracks it with the load, ADR 0157 A1b), or `#{}` when the caller has tracked it
 already. `Path` is the protocol's file, or `undefined` for one defined inline.
-The one protocol install: `beamtalk_repl_loader:load_protocol_module/3` (session)
+The one protocol install: `beamtalk_repl_loader:load_protocol_module/4` (session)
 and the reload path (`beamtalk_repl_loader_reload:install_reload_result/2`) both
 call it.
 """.

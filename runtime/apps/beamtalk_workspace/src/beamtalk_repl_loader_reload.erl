@@ -15,7 +15,7 @@ Class-file reload for the loader: `reload_class_file/1,2,3`, compiling a source 
 
 -export([
     compute_package_module_name/1,
-    reload_compile_and_load/4,
+    reload_compile_and_load/5,
     reload_class_file/1,
     reload_class_file/2,
     reload_class_file/3,
@@ -27,6 +27,11 @@ Class-file reload for the loader: `reload_class_file/1,2,3`, compiling a source 
     install_reload_result/2,
     install_subclass/2
 ]).
+
+%% What an install does beyond the class, as the journal's step has it: its ChangeLog entry, and
+%% what to undo when it ends before the load (`beamtalk_workspace_install_journal:step/0`).
+-type install_record() :: #{log => map(), undo => fun(() -> ok)}.
+-export_type([install_record/0]).
 
 %% Exported for tests only (BT-4903): no production caller.
 -ifdef(TEST).
@@ -142,30 +147,26 @@ reload_source(Source, Path, ExpectedClassName, BatchOpts) ->
 %% reasoning as `load_compiled_module/6`. Both of this function's callers
 %% compile `Source` straight from `Path` — `reload_class_file_impl/2` backs
 %% `Counter reload` / `:reload Counter` (an explicit reload FROM the on-disk
-%% file after an external edit) and `remove_method/3`'s "reload the class
+%% file after an external edit) and `remove_method/4`'s "reload the class
 %% WITHOUT the removed method" (which recompiles a spliced *in-memory* source
-%% but is followed by its own `emit_remove_change_entry/6` call at the
-%% `removeSelector:` call site, ADR 0112 Phase 3 — already logged via
-%% a different, more specific kind). Neither case has a class-definition edit
+%% but has its own `'remove-method'` entry written by the install, ADR 0112
+%% Phase 3: a different, more specific kind). Neither case has a class-definition edit
 %% pending relative to disk that a `'class-def'` entry would newly capture.
--spec reload_compile_and_load(
-    string(), string(), binary() | undefined, atom() | undefined
-) -> {ok, [map()]} | {error, term()}.
-reload_compile_and_load(Source, Path, ModuleNameOverride, ExpectedClassName) ->
-    reload_compile_and_load(Source, Path, ModuleNameOverride, ExpectedClassName, #{}).
-
-%% `reload_compile_and_load/4` inside a `load_project` batch: `BatchOpts`
-%% (`reload_class_file/3`'s `#{project_batch => _}`, or `#{}`) rides every
-%% compile this reload issues, fan-out included (BT-4394).
+%%
+%% `Opts`: `project_batch` (inside a `load_project`) rides every compile this reload issues,
+%% fan-out included (BT-4394). `install_record` is what the install of a class does beyond it
+%% (`install_record()`).
 -spec reload_compile_and_load(
     string(), string(), binary() | undefined, atom() | undefined, map()
 ) -> {ok, [map()]} | {error, term()}.
 reload_compile_and_load(Source, Path, ModuleNameOverride, ExpectedClassName, Opts) ->
-    {LoadWait, BatchOpts} = beamtalk_repl_loader_support:take_load_wait(Opts),
+    {LoadWait, Opts1} = beamtalk_repl_loader_support:take_load_wait(Opts),
+    Record = maps:get(install_record, Opts1, #{}),
+    BatchOpts = maps:remove(install_record, Opts1),
     %% BT-6242: the compile and the install are one edit of the single writer
     %% (ADR 0157 A2), as a method save's are, so the protocol sources the compile
     %% reads cannot change before the install lands, and a protocol reload (an
-    %% edit too) runs wholly before or after this. (`remove_method/3` reaches
+    %% edit too) runs wholly before or after this. (`remove_method/4` reaches
     %% here inside its own edit, where this runs inline.) A project load is one
     %% such edit per file, so the writer is free between files.
     beamtalk_repl_loader_support:run_edit_of(
@@ -173,7 +174,7 @@ reload_compile_and_load(Source, Path, ModuleNameOverride, ExpectedClassName, Opt
         fun() ->
             Load = fun() ->
                 reload_compile_and_load_locked(
-                    Source, Path, ModuleNameOverride, ExpectedClassName, BatchOpts
+                    Source, Path, ModuleNameOverride, ExpectedClassName, BatchOpts, Record
                 )
             end,
             beamtalk_repl_loader_support:with_load_wait(LoadWait, fun() ->
@@ -191,9 +192,11 @@ reload_subject(undefined, Path) -> unicode:characters_to_binary(Path);
 reload_subject(ClassName, _Path) -> atom_to_binary(ClassName, utf8).
 
 -spec reload_compile_and_load_locked(
-    string(), string(), binary() | undefined, atom() | undefined, map()
+    string(), string(), binary() | undefined, atom() | undefined, map(), install_record()
 ) -> {ok, [map()]} | {error, term()}.
-reload_compile_and_load_locked(Source, Path, ModuleNameOverride, ExpectedClassName, BatchOpts) ->
+reload_compile_and_load_locked(
+    Source, Path, ModuleNameOverride, ExpectedClassName, BatchOpts, Record
+) ->
     %% ADR 0127 §11 / BT-3593: a protocol file's reload can never install
     %% just the protocol module the way a class file's reload installs just
     %% that class — every loaded user's flattened body is baked from the
@@ -218,7 +221,9 @@ reload_compile_and_load_locked(Source, Path, ModuleNameOverride, ExpectedClassNa
                 fun() ->
                     beamtalk_repl_module_owner:loading_file(
                         Path, beamtalk_repl_loader_support:class_keys(ClassNames), fun() ->
-                            install_reload_result({with_source, Source, CompiledResult}, Path)
+                            install_reload_result(
+                                {with_source, Source, CompiledResult, Record}, Path
+                            )
                         end
                     )
                 end,
@@ -229,13 +234,13 @@ reload_compile_and_load_locked(Source, Path, ModuleNameOverride, ExpectedClassNa
     end.
 
 -doc """
-Compile half of `reload_compile_and_load/4` — split out for the multi-site
+Compile half of `reload_compile_and_load/5` — split out for the multi-site
 rewrite's in-memory atomicity protocol (ADR 0114 § Decision, final paragraph), which
 needs to compile/validate every site in a multi-site rewrite batch *before*
 installing any of them (see `beamtalk_repl_loader_rewrite:rewrite_sites/2`'s doc). Never touches
 `code:load_binary/3` or any other mutating step — a caller can call this as
 many times as it likes (one per candidate rewrite) with no risk of leaving a
-class half-installed, unlike `reload_compile_and_load/4` itself, which always
+class half-installed, unlike `reload_compile_and_load/5` itself, which always
 compiles and installs in one step.
 
 Returns the same shapes `beamtalk_repl_compiler:compile_file/4` does (tagged
@@ -312,7 +317,7 @@ handle_compile_reload_result({error, Reason}, _Path, _ExpectedClassName) ->
     {error, Reason}.
 
 -doc """
-Install half of `reload_compile_and_load/4` — see `compile_reload_source/4`'s
+Install half of `reload_compile_and_load/5` — see `compile_reload_source/4`'s
 doc for why this is split out. Takes a successful `compile_reload_source/4`
 result and performs the mutating half: `load_class_binary/4` +
 `activate_module/4` (or the protocol-module equivalent). Never called on a
@@ -336,12 +341,13 @@ journaled install (ADR 0157 A1b, `beamtalk_workspace_install_journal`), so a job
 that dies after the load still ends with the stored source agreeing with the
 live class. A bare `Compiled` stores nothing (the caller does not own the
 source). The fourth element names the class a rename replaces
-(`beamtalk_repl_module_owner`).
+(`beamtalk_repl_module_owner`), or what the install of a class does beyond it
+(`install_record()`).
 """.
 -spec install_reload_result(
     compiled_reload()
     | {with_source, string(), compiled_reload()}
-    | {with_source, string(), compiled_reload(), #{replaces => [binary()]}},
+    | {with_source, string(), compiled_reload(), #{replaces => [binary()]} | install_record()},
     string()
 ) ->
     {ok, [map()]} | {error, term()}.
@@ -358,7 +364,11 @@ install_subclass(Compiled, Path) ->
     install_compiled(Compiled, Path, #{subclasses => later}).
 
 -spec install_compiled(compiled_reload(), string(), #{
-    source => string(), replaces => [binary()], subclasses => later
+    source => string(),
+    replaces => [binary()],
+    subclasses => later,
+    log => map(),
+    undo => fun(() -> ok)
 }) ->
     {ok, [map()]} | {error, term()}.
 install_compiled({ok, protocol_definition, ProtocolInfo}, Path, Opts) ->
@@ -366,14 +376,14 @@ install_compiled({ok, protocol_definition, ProtocolInfo}, Path, Opts) ->
 install_compiled({ok, compiled, Binary, ClassNames, ModuleName}, Path, Opts) ->
     %% ADR 0105 Phase 2: see load_class_module/3's identical
     %% comment. Covers every caller of this helper: reload_class_file_impl/2
-    %% (file reload after an on-disk edit), remove_method/3's "reload the
+    %% (file reload after an on-disk edit), remove_method/4's "reload the
     %% class WITHOUT the removed method", and beamtalk_repl_loader_rewrite:rewrite_sites/2's per-site
     %% install — none of these change `state:`/`field:` slots, so
     %% priming it is harmless (the subsequent capture/1 always diffs an
     %% unchanged shape to itself, `no_op`).
     beamtalk_repl_loader_recheck:prime_shape_capture(ClassNames),
     %% ADR 0107 Phase A: see load_class_binary/4's doc.
-    Step = #{
+    Step = (maps:with([log, undo], Opts))#{
         module => ModuleName,
         classes => ClassNames,
         binary => Binary,

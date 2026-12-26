@@ -51,7 +51,7 @@ module loading to beamtalk_repl_loader.
 %% so the future `removeSelector:` primitive can reach stdlib classes through
 %% this SAME function rather than a forked copy; remove_method/3 keeps the
 %% revert-of-an-add caller's unchanged refuse-stdlib default.
--export([remove_method/3, remove_method/4, remove_class/1]).
+-export([remove_method/3, remove_method/4, remove_method/5, remove_class/1]).
 
 %% Workspace binding-mutation announcement with an explicit session id.
 %% Called from `beamtalk_repl_shell` for the clear / pending put/remove paths,
@@ -1246,14 +1246,27 @@ catch-all `_` clause, so an unrecognised policy atom fails loudly
 -spec remove_method(binary(), atom() | binary(), instance | class, refuse_stdlib | allow_stdlib) ->
     {ok, binary()} | {error, term()}.
 remove_method(ClassNameBin, Selector, Side, StdlibPolicy) ->
+    remove_method(ClassNameBin, Selector, Side, StdlibPolicy, unlogged).
+
+-doc """
+`remove_method/4`, recorded in the ChangeLog as `Author`'s removal (`removeSelector:`).
+""".
+-spec remove_method(
+    binary(),
+    atom() | binary(),
+    instance | class,
+    refuse_stdlib | allow_stdlib,
+    beamtalk_refactor_support:author() | unlogged
+) -> {ok, binary()} | {error, term()}.
+remove_method(ClassNameBin, Selector, Side, StdlibPolicy, Author) ->
     SelectorBin = beamtalk_repl_protocol:to_binary(Selector),
     case {StdlibPolicy, stdlib_class_module(ClassNameBin)} of
         {refuse_stdlib, {ok, _Module}} ->
             {error, stdlib_method_read_only_error(ClassNameBin, SelectorBin)};
         {allow_stdlib, _} ->
-            beamtalk_repl_loader_methods:remove_method(ClassNameBin, SelectorBin, Side);
+            beamtalk_repl_loader_methods:remove_method(ClassNameBin, SelectorBin, Side, Author);
         {refuse_stdlib, none} ->
-            beamtalk_repl_loader_methods:remove_method(ClassNameBin, SelectorBin, Side)
+            beamtalk_repl_loader_methods:remove_method(ClassNameBin, SelectorBin, Side, Author)
     end.
 
 -doc """

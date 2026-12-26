@@ -26,9 +26,7 @@ removal) forward there.
     eval_with_self/2,
     compile_method/7,
     precheck_method/4,
-    remove_method/4,
-    method_text_before/3,
-    emit_remove_change_entry/6,
+    remove_method/5,
     rewrite_sites/2,
     validate_sites/2,
     emit_rewrite_change_entry/2,
@@ -37,6 +35,8 @@ removal) forward there.
     report_late_hot_reload_failure/3,
     installs_class/1,
     with_class_edit_lock/2,
+    commit_class_removal/3,
+    claim_commit/0,
     with_free_class_edit_lock/3,
     with_discovered_classes_edit_lock/2
 ]).
@@ -97,21 +97,12 @@ structured_error({error, Reason} = Err) ->
 structured_error(Other) ->
     Other.
 
--spec remove_method(
-    binary(), atom() | binary(), instance | class, refuse_stdlib | allow_stdlib
-) -> {ok, binary()} | {error, term()}.
-remove_method(ClassNameBin, Selector, Side, StdlibPolicy) ->
-    beamtalk_repl_eval:remove_method(ClassNameBin, Selector, Side, StdlibPolicy).
-
--spec method_text_before(binary(), atom() | binary(), instance | class) -> map().
-method_text_before(ClassNameBin, Selector, Side) ->
-    ?ENTRIES:method_text_before(ClassNameBin, Selector, Side).
-
--spec emit_remove_change_entry(
-    binary(), atom() | binary(), instance | class, map(), binary(), human | agent
-) -> beamtalk_workspace_callback:emit_result().
-emit_remove_change_entry(ClassNameBin, Selector, Side, Before, Author, AuthorKind) ->
-    ?ENTRIES:emit_remove_change_entry(ClassNameBin, Selector, Side, Before, Author, AuthorKind).
+-spec remove_method(binary(), atom() | binary(), instance | class, binary(), human | agent) ->
+    {ok, binary()} | {error, term()}.
+remove_method(ClassNameBin, Selector, Side, Author, AuthorKind) ->
+    beamtalk_repl_eval:remove_method(
+        ClassNameBin, Selector, Side, allow_stdlib, {Author, AuthorKind}
+    ).
 
 -spec rewrite_sites(
     beamtalk_repl_loader_rewrite:rewrite_site() | undefined,
@@ -155,30 +146,40 @@ installs_class(ClassName) ->
 with_class_edit_lock(ClassName, Fun) ->
     %% BT-5955: `removeFromSystem` is one edit of the single writer (ADR 0157 A2).
     Keys = beamtalk_repl_loader_support:module_class_keys(ClassName),
-    case
-        beamtalk_workspace_edit_executor:run(#{keys => Keys}, fun() ->
-            Result = Fun(),
-            %% The runtime drops a removed class's stored source with a cast to
-            %% `beamtalk_workspace_meta`. A call from this same process is served
-            %% after that cast, so the drop has landed before the edit ends
-            %% and the next edit of the class reads the source as gone. It only
-            %% orders the drop: a slow server must not fail the edit that ran.
-            try
-                beamtalk_workspace_meta:get_class_source(
-                    beamtalk_workspace_edit_executor:key(ClassName)
-                )
-            catch
-                exit:Reason ->
-                    ?LOG_WARNING("Class edit: could not confirm the stored-source update", #{
-                        domain => [beamtalk, runtime], class => ClassName, reason => Reason
-                    })
-            end,
-            Result
-        end)
-    of
+    case beamtalk_workspace_edit_executor:run(#{keys => Keys}, Fun) of
         {ok, Result} -> Result;
         {error, Busy} -> beamtalk_error:raise(Busy)
     end.
+
+%% The commit of a removal (BT-7208): claimed, so an interrupt that comes later answers that
+%% the class is gone, and journaled, so a job that dies has the rest of the removal finished.
+-spec commit_class_removal(atom(), fun(() -> ok), fun((record | recorded) -> T)) -> T.
+commit_class_removal(ClassName, Drop, Finish) ->
+    beamtalk_workspace_install_journal:remove_class(ClassName, Drop, fun(Log) ->
+        Result = Finish(Log),
+        ok = confirm_source_dropped(ClassName),
+        Result
+    end).
+
+%% The runtime drops a removed class's stored source with a cast to `beamtalk_workspace_meta`.
+%% A call from this same process is served after that cast, so the drop has landed before the
+%% edit ends and the next edit of the class reads the source as gone. It only orders the drop:
+%% a slow server must not fail the edit that ran.
+-spec confirm_source_dropped(atom()) -> ok.
+confirm_source_dropped(ClassName) ->
+    try beamtalk_workspace_meta:get_class_source(beamtalk_workspace_edit_executor:key(ClassName)) of
+        _ -> ok
+    catch
+        exit:Reason ->
+            ?LOG_WARNING("Class edit: could not confirm the stored-source update", #{
+                domain => [beamtalk, runtime], class => ClassName, reason => Reason
+            }),
+            ok
+    end.
+
+-spec claim_commit() -> ok.
+claim_commit() ->
+    beamtalk_workspace_install_job:claim_commit().
 
 %% A `ClassBuilder` registration as an edit of the single writer (ADR 0157 A2,
 %% BT-5956, BT-5957). It runs inside the builder actor's 5 s call, so it must not
@@ -199,7 +200,13 @@ with_free_class_edit_lock(ClassNames, Fun, StartedAt) ->
             false -> no_wait
         end,
     Edit = #{keys => ClassNames, wait => Wait},
-    case beamtalk_workspace_edit_executor:run(Edit, Fun) of
+    %% A registration is one change of the class's row, so an interrupt that comes once it runs is
+    %% too late.
+    Register = fun() ->
+        ok = claim_commit(),
+        Fun()
+    end,
+    case beamtalk_workspace_edit_executor:run(Edit, Register) of
         {ok, Result} -> Result;
         {error, Refusal} -> beamtalk_error:raise(Refusal)
     end.
