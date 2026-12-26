@@ -409,18 +409,22 @@ as_user(Fun) ->
 %%% ============================================================================
 
 remote_leader_test_() ->
+    %% Every peer is booted here: a boot can outlast a test's own time limit.
     {setup,
         fun() ->
             {Program, _} = start_dist_peer(),
             {Leader, LeaderNode} = start_dist_peer(),
+            {Small, _} = start_dist_peer(beamtalk_test_process_limit:peer_args()),
+            {Gone, _} = start_dist_peer(),
             true = peer:call(Program, net_kernel, connect_node, [LeaderNode]),
-            {Program, Leader}
+            true = peer:call(Small, net_kernel, connect_node, [LeaderNode]),
+            {Program, Leader, Small, Gone}
         end,
-        fun({Program, Leader}) ->
-            beamtalk_dist_test_helper:stop_peer(Program),
-            beamtalk_dist_test_helper:stop_peer(Leader)
+        fun({Program, Leader, Small, Gone}) ->
+            %% `Gone` was stopped by its test; stopping it again does nothing.
+            [beamtalk_dist_test_helper:stop_peer(Peer) || Peer <- [Program, Leader, Small, Gone]]
         end,
-        fun({Program, Leader}) ->
+        fun({Program, Leader, Small, Gone}) ->
             Expected = [line(N) || N <- lists:seq(1, ?LINES)],
             LedFrom = fun(Printer) ->
                 Pid = peer:call(Leader, ?MODULE, start_leader, []),
@@ -447,16 +451,10 @@ remote_leader_test_() ->
                     )
                 end},
                 {"a line that cannot be sent leaves the handler installed", fun() ->
-                    {Small, _} = start_dist_peer(["+P", "1024"]),
-                    try
-                        Pid = peer:call(Leader, ?MODULE, start_leader, []),
-                        true = peer:call(Small, net_kernel, connect_node, [node(Pid)]),
-                        ?assertMatch(
-                            {ok, _}, peer:call(Small, ?MODULE, print_with_no_room_to_spawn, [Pid])
-                        )
-                    after
-                        beamtalk_dist_test_helper:stop_peer(Small)
-                    end
+                    Pid = peer:call(Leader, ?MODULE, start_leader, []),
+                    ?assertMatch(
+                        {ok, _}, peer:call(Small, ?MODULE, print_with_no_room_to_spawn, [Pid])
+                    )
                 end},
                 {"only the lines of processes the leader leads reach it", fun() ->
                     Pid = peer:call(Leader, ?MODULE, start_leader, []),
@@ -484,8 +482,8 @@ remote_leader_test_() ->
                     ?assertEqual(#{}, Metadata)
                 end},
                 {"a leader whose node is gone is not written to", fun() ->
-                    {Gone, GoneNode} = start_dist_peer(),
                     Pid = peer:call(Gone, ?MODULE, start_leader, []),
+                    GoneNode = node(Pid),
                     true = peer:call(Program, net_kernel, connect_node, [GoneNode]),
                     beamtalk_dist_test_helper:stop_peer(Gone),
                     %% A process that lives on keeps that leader, and prints.
@@ -555,26 +553,14 @@ print_under(Leader, Printer) ->
 print_with_no_room_to_spawn(Leader) ->
     Own = group_leader(),
     true = group_leader(Leader, self()),
-    Fillers = fill_process_table([]),
     try
-        nil = show_line(1),
-        logger:get_handler_config(beamtalk_transcript_log)
+        {none, Config} = beamtalk_test_process_limit:at_limit(0, fun() -> none end, fun(none) ->
+            nil = show_line(1),
+            logger:get_handler_config(beamtalk_transcript_log)
+        end),
+        Config
     after
-        [exit(Pid, kill) || Pid <- Fillers],
         true = group_leader(Own, self())
-    end.
-
-fill_process_table(Spawned) ->
-    try
-        spawn(fun() ->
-            receive
-                stop -> ok
-            end
-        end)
-    of
-        Pid -> fill_process_table([Pid | Spawned])
-    catch
-        error:system_limit -> Spawned
     end.
 
 %% `led_from/2` while a process that `Leader` does not lead prints as well.
