@@ -44,10 +44,11 @@
     },
     {
       "name": "a path",
-      "doc": "@see docs/ADR/0070.md Section 8\n@see Actor/x",
+      "doc": "@see docs/ADR/0070.md Section 8\n@see Actor/x\n@see Actor.md",
       "lines": [
         "@see docs/ADR/0070.md Section 8",
-        "@see Actor/x"
+        "@see Actor/x",
+        "@see Actor.md"
       ]
     },
     {
@@ -63,6 +64,15 @@
       "doc": "Text, @see Actor\n@seen Actor",
       "lines": [
         "Text, @see Actor @seen Actor"
+      ]
+    },
+    {
+      "name": "punctuation after the name",
+      "doc": "@see Actor.\n@see Object, for the rest\n@see Actor: the base",
+      "lines": [
+        "@see [Actor].",
+        "@see [Object], for the rest",
+        "@see [Actor]: the base"
       ]
     }
   ]

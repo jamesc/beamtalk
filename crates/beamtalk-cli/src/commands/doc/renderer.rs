@@ -243,13 +243,16 @@ fn format_see_lines<'a>(
             out.pop();
             out.push(Event::HardBreak);
         }
+        let is_name_char = |c: char| c.is_ascii_alphanumeric() || c == '_';
         let end = reference
-            .find(|c: char| !(c.is_ascii_alphanumeric() || c == '_'))
+            .find(|c| !is_name_char(c))
             .unwrap_or(reference.len());
         let (name, rest) = reference.split_at(end);
-        // Not the first part of a path.
-        let is_class =
-            classes.contains_key(name) && (rest.is_empty() || rest.starts_with([' ', '\t', '#']));
+        let is_path = rest.starts_with('/')
+            || rest
+                .strip_prefix('.')
+                .is_some_and(|after| after.starts_with(is_name_char));
+        let is_class = classes.contains_key(name) && !is_path;
         if is_class {
             out.push(Event::Text(CowStr::Borrowed("@see ")));
             out.push(Event::InlineHtml(CowStr::from(class_link(name, classes))));

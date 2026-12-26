@@ -50,8 +50,9 @@ defmodule BtAttach.DocFormat.Inline do
   defp scan(<<"\n", rest::binary>>, _before, plain, nodes),
     do: scan(rest, ?\n, "", [{:html, "<br>"} | flush(plain, nodes)])
 
+  # A name that goes on with `/`, or with `.` and a letter, is a path.
   defp scan(<<"@see", _::binary>> = text, before, plain, nodes) when before in [nil, ?\n] do
-    case Regex.run(~r/^(@see\s+)([A-Z][A-Za-z0-9_]*)(?=[\s#]|$)/, text) do
+    case Regex.run(~r/^(@see\s+)([A-Z][A-Za-z0-9_]*)(?![A-Za-z0-9_\/]|\.[A-Za-z0-9_])/, text) do
       [all, see, class] ->
         scan(after_prefix(text, all), ?a, "", [{:class, class} | flush(plain <> see, nodes)])
 
