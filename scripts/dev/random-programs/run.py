@@ -85,7 +85,9 @@ class Batch:
         p = subprocess.Popen([s.bt, *args], cwd=cwd, stdin=subprocess.PIPE if inp else subprocess.DEVNULL, stdout=subprocess.PIPE,
                              stderr=err, text=True, errors="replace", env=env, start_new_session=True)
         RUNNING[p.pid] = p
-        try: o, e = p.communicate(inp, timeout=timeout)
+        try:
+            if INTERRUPTED: raise KeyboardInterrupt  # `kill_all` ran before this process was known to it
+            o, e = p.communicate(inp, timeout=timeout)
         except subprocess.TimeoutExpired:
             os.killpg(p.pid, signal.SIGKILL)
             o, e = p.communicate()[0], "TIMEOUT"
@@ -235,6 +237,8 @@ class Batch:
         for t, ch in zip(tags, chunks):
             ls = [l for l in ch.split("\n") if l]
             e = [l for l in ls if l.startswith("Error: ")]
+            unbound = re.search(r"unbound variable '[^']*'", ch)  # below the first line of a "does not compile"
+            if e and unbound and unbound[0] not in e[0]: e[0] += " " + unbound[0]
             if t == "skip": continue
             if t is None:
                 if e: bad = bad or e[0]
@@ -250,13 +254,26 @@ class Batch:
 def norm(v):
     """Errors: (kind, message)."""
     m = re.match(r'! #(\w+) "(.*)"$', v)
-    return ("!", m[1], m[2].replace('""', '"')) if m else ("?", None, v[2:]) if v.startswith("? ") else v
+    # An actor's error names the method: `RA2>>p17:b:o:q:d:t:: message`.
+    return ("!", m[1], re.sub(r"^R[VCAF]\d+>>\S+: ", "", m[2].replace('""', '"'))) if m else ("?", None, v[2:]) if v.startswith("? ") else v
 
 
 # Documented restrictions of the language: a program that hits one is counted, not reported.
 REJECT = re.compile(r"is assigned in a block|writes outer local|arm writes outer|bound multiple times|when:. guard|Non-exhaustive|returns non-locally|ends the input with its value|"
-                    r"not threaded|cleanup|cannot return the write|is written in the guard|BT-4003")
+                    r"not threaded|Destructuring pattern needs|cleanup|cannot return the write|is written in the guard|BT-4003")
 BROKEN = re.compile(r"Code generation|Compiler port|Compile error|Core Erlang|verify found|carrier|interpolation")
+
+
+def known_differences():
+    """[(issue, pattern)] of known.txt. They excuse a rejection by its text, never a wrong result."""
+    ls = [l.rstrip("\n").split("\t", 1) for l in open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "known.txt")) if l.strip() and l[0] != "#"]
+    return [(issue, re.compile(p)) for issue, p in ls]
+
+
+def known_issue(wrong, known):
+    """The issue of a difference whose every way was rejected with a known text, or None."""
+    found = {next((n for n, p in known if type(v) is tuple and v[0] in ("rejected", "?") and p.search(v[2])), None) for v in wrong.values()}
+    return None if None in found else ", ".join(sorted(found))
 
 
 def closure_return(n, inside=False):
@@ -270,16 +287,18 @@ def closure_return(n, inside=False):
 
 def job(a):
     if INTERRUPTED: raise KeyboardInterrupt
-    out, bt, ids, size, prompt, types, kinds = a
-    progs = {}
-    for i in ids:
-        p = Gen(i, size, kinds == "F").program()
-        try:
-            for inp in INPUTS:
-                expected(p, inp); expected(p, inp, LOCALS)
-        except TooBig: continue
-        progs[i] = p
-    return compare(out, bt, progs, prompt, types, kinds)
+    try:
+        out, bt, ids, size, prompt, types, kinds = a
+        progs = {}
+        for i in ids:
+            p = Gen(i, size, kinds == "F").program()
+            try:
+                for inp in INPUTS:
+                    expected(p, inp); expected(p, inp, LOCALS)
+            except TooBig: continue
+            progs[i] = p
+        return compare(out, bt, progs, prompt, types, kinds)
+    except KeyboardInterrupt: kill_all(); raise  # wherever it lands: the worker takes no other job
 
 
 def compare(out, bt, progs, prompt, typed, kinds):
@@ -344,7 +363,7 @@ def main():
         part = [i for i in ids if typed(i) == t]
         jobs += [(f"{o.out}/{'t' if t else 'u'}{n}", o.bt, part[n:n + o.batch], o.size, not o.no_prompt and o.kinds != "F", t, o.kinds)
                  for n in range(0, len(part), o.batch)]
-    np = nd = lost = 0; tally = collections.Counter(); rej = collections.Counter(); ex_rej = {}; seen = set()
+    np = nd = lost = 0; tally = collections.Counter(); rej = collections.Counter(); ex_rej = {}; seen = set(); known = known_differences(); old = collections.Counter()
     with cf.ProcessPoolExecutor(o.jobs) as ex:
         for a, (progs, count, rejected, diffs, missing) in zip(jobs, ex.map(job, jobs)):
             np += len(progs); tally += count; lost += len(missing)
@@ -355,6 +374,8 @@ def main():
                 t = re.sub(r"`[^`]*`|'[^']*'|\d+", "_", m)[:110]
                 rej[k, t] += 1; ex_rej.setdefault((k, t), i)
             for i, j, e, f, wrong in diffs:
+                issue = known_issue(wrong, known)
+                if issue: old[issue] += 1; continue
                 if i in seen: continue
                 seen.add(i); nd += 1
                 if nd <= o.show:
@@ -362,6 +383,7 @@ def main():
                     for w, v in wrong.items(): print(f"  {w}: {v}")
     print(f"\n{np} programs, {sum(c for (_, t), c in tally.items() if t == 'all')} results, {nd} programs differ, {lost} results are missing")
     for w in sorted({w for w, _ in tally}): print(f"  results {w:2} {tally[w, 'all']:7}, of which the reference answers {tally[w, 'reference']}")
+    for n, c in sorted(old.items()): print(f"  known    {c:4} {n}")
     for (k, t), c in rej.most_common(40): print(f"  rejected {c:4} {k} e.g. {ex_rej[k, t]}: {t}")
 
 

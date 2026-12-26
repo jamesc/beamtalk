@@ -22,17 +22,17 @@ python3 scripts/dev/random-programs/reduce.py SEED           # slow; the last li
 
 With debug assertions on, a failed check of the ThreadedIr verifier ends the compiler, and shows up as `verify found` or `Compiler port exited unexpectedly` even where a release gives the right answer.
 
-The seed of a program is its number, so `--seed 558 --count 1` runs program 558 again. Programs 100–199, 300–399 and so on declare the types of their parameters.
+The seed of a program is its number for one version of `gen.py`, so `--seed 558 --count 1` runs program 558 again. Programs 100–199, 300–399 and so on declare the types of their parameters.
 
 ## Checking the checker
 
-Against the 0.9.0 release, `run.py --no-prompt --seed 0 --count 600` finds both of these known bugs:
+Against the 0.9.0 release, `run.py --no-prompt` finds both of these known bugs. The program numbers hold for this version of `gen.py`; a change of the generator changes the programs.
 
-* BT-7052: `--optimize` answers differently from the default build.
-* BT-7062: a conditional loses the write of its literal arm when the other arm is a block variable (program 558).
+* BT-7052: `--optimize` answers differently from the default build (program 242: `--seed 242 --count 1`).
+* BT-7062: a conditional loses the write of its literal arm when the other arm is a block variable (program 6554: `--seed 6554 --count 1`).
 
 ## Reading the output
 
-Each `DIFF` gives the program, the expected answer and the ways that answered something else. A wrong answer is a bug in the compiler, the runtime or `lang.py`: reduce it and run the few lines by hand. A `rejected` line with an internal text (`code generation error`, `verify found`) is a compiler bug that the user at least sees; BT-7152 and BT-7162 list known ones. `MISSING` means that results never came, because a program hung, ended the run or did not build: look in the directory it names. The summary counts the documented restrictions that programs hit.
+Each `DIFF` gives the program, the expected answer and the ways that answered something else. A wrong answer is a bug in the compiler, the runtime or `lang.py`: reduce it and run the few lines by hand. A `rejected` line with an internal text (`code generation error`, `verify found`) is a compiler bug that the user at least sees; `known.txt` lists those with an issue, one `issue<TAB>pattern` a line, and the summary counts them under `known` instead of showing them. A pattern matches only the text of a rejection: a wrong result always shows. `MISSING` means that results never came, because a program hung, ended the run or did not build: look in the directory it names. The summary counts the documented restrictions that programs hit.
 
 400 programs, prompt included, take about a minute with `--jobs 3` on 4 cores.

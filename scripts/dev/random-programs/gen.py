@@ -172,7 +172,8 @@ class Gen:
                 g = s.guard(c.sub(names), names)
             use = {n: t for n, t in names.items() if R.random() < .6}
             hide = {n: "hidden" for n in names if n not in use}
-            body = s.ex(ty, d - 1, c.sub({**use, **hide})) if R.random() < .75 else s.assign_expr(ty, d, c.sub({**use, **hide}))
+            k = c.sub({**use, **hide})
+            body = R.choices([lambda: s.ex(ty, d - 1, k), lambda: s.assign_expr(ty, d, k), lambda: s.cond(ty, d - 1, k)], [.55, .25, .2])[0]()
             arms.append((p, g, body))
         if R.random() < .93: arms.append((("pv", "_", None), None, s.ex(ty, d - 1, c)))
         return ("match", subj, arms)
@@ -342,7 +343,10 @@ class Gen:
             c.scope[n] = ty; c.wr = c.wr | {n}
             return ("asg", n, e)
         n = s.R.choice(ns)
-        return ("asg", n, s.ex(c.scope[n], d, c, True))
+        e = s.ex(c.scope[n], d, c, True)
+        if s.R.random() < .15:  # `a := b := ...`
+            e = ("asg", s.R.choice([m for m in ns if c.scope[m] == c.scope[n]]), e)
+        return ("asg", n, e)
 
     def stmt(s, d, c):
         """One statement, as a list (a loop brings its counter)."""
@@ -428,6 +432,7 @@ class Gen:
             (.6, iter1(["to", "by", "do"], lambda: L(R.randrange(6)), [lambda: L(R.randrange(6)), lambda: L(R.choice([1, 2, -1, -2]))])),
             (2.5, iter1(["do"], X)), (.8, one(sep)), (.8, one(ewi)), (.7, one(kv)),
             (.5, one(lambda: ("kw", ["tryDo"], ("cls", "Result"), [s.risky("int", d, c)]))),
+            (.8, one(lambda: ("kw", ["at", "ifAbsent"], s.ex("dict", d - 1, c), [L(R.choice(KEYS)), s.arm("int", d, c)]))),
             (1.5, one(destr)), (1.5 if s.kept_blocks else 0, one(lambda: s.keep(d, c))),
             (.3 if s.wrong else 0, one(lambda: s.fail(d, c))))
 
