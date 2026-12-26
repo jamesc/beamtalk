@@ -106,6 +106,14 @@ spawn_function(plain) -> spawn;
 spawn_function(monitored) -> spawn_monitored;
 spawn_function(monitored_async) -> spawn_monitored_async.
 
+-spec spawn_selector(spawn_variant(), list()) -> beamtalk_actor_start:spawn_selector().
+spawn_selector(plain, []) -> spawn;
+spawn_selector(plain, _) -> 'spawnWith:';
+spawn_selector(monitored, []) -> spawnMonitored;
+spawn_selector(monitored, _) -> 'spawnMonitoredWith:';
+spawn_selector(monitored_async, []) -> spawnMonitoredAsync;
+spawn_selector(monitored_async, _) -> 'spawnMonitoredAsyncWith:'.
+
 %% BT-4443: every spawn that reaches a class's own `Module:spawn/0,1` /
 %% `Module:spawn_monitored/0,1` from the runtime — the dynamic route
 %% (`beamtalk_class_dispatch_caller:spawn_actor/4` → `handle_spawn/4`), a
@@ -136,14 +144,13 @@ spawn_function(monitored_async) -> spawn_monitored_async.
 do_handle_spawn(Variant, Args, ClassName, Module, IsAbstract) ->
     case beamtalk_supervisor:spawn_kind(ClassName) of
         none ->
-            {error,
-                not_spawnable_error(ClassName, beamtalk_actor_start:spawn_selector(Variant, Args))};
+            {error, not_spawnable_error(ClassName, spawn_selector(Variant, Args))};
         _ ->
             case beamtalk_class_metadata:is_module_less(ClassName) of
                 true ->
                     {error,
                         module_less_spawn_error(
-                            ClassName, beamtalk_actor_start:spawn_selector(Variant, Args)
+                            ClassName, spawn_selector(Variant, Args)
                         )};
                 false ->
                     do_handle_spawn_checked(Variant, Args, ClassName, Module, IsAbstract)
@@ -153,7 +160,7 @@ do_handle_spawn(Variant, Args, ClassName, Module, IsAbstract) ->
 -spec do_handle_spawn_checked(spawn_variant(), list(), class_name(), atom(), boolean()) ->
     {ok, #beamtalk_object{} | {#beamtalk_object{}, reference()}} | {error, term()}.
 do_handle_spawn_checked(Variant, Args, ClassName, _Module, true) ->
-    {error, abstract_class_error(ClassName, beamtalk_actor_start:spawn_selector(Variant, Args))};
+    {error, abstract_class_error(ClassName, spawn_selector(Variant, Args))};
 do_handle_spawn_checked(Variant, Args, ClassName, Module, false) ->
     Function = spawn_function(Variant),
     try
@@ -164,7 +171,7 @@ do_handle_spawn_checked(Variant, Args, ClassName, Module, false) ->
                 [InitArgs] ->
                     erlang:apply(Module, Function, [InitArgs]);
                 _ ->
-                    WithSelector = beamtalk_actor_start:spawn_selector(Variant, Args),
+                    WithSelector = spawn_selector(Variant, Args),
                     Error1 = beamtalk_error:new(type_error, ClassName, WithSelector),
                     Error2 = beamtalk_error:with_hint(
                         Error1,

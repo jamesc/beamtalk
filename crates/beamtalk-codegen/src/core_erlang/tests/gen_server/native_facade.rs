@@ -68,8 +68,8 @@ fn test_native_facade_spawn_is_the_runtimes_start() {
         "native spawn/0,1",
         &code,
         &[
-            "'spawn'/0 = fun () ->\n    call 'beamtalk_actor_start':'spawn_instance'('TestNative', 'bt@test_native', [], 'plain')",
-            "'spawn'/1 = fun (InitArgs) ->\n    call 'beamtalk_actor_start':'spawn_instance'('TestNative', 'bt@test_native', [InitArgs], 'plain')",
+            "'spawn'/0 = fun () ->\n    call 'beamtalk_actor_start':'spawn_instance'('TestNative', 'bt@test_native', ~{}~, 'spawn')",
+            "'spawn'/1 = fun (InitArgs) ->\n    call 'beamtalk_actor_start':'spawn_instance'('TestNative', 'bt@test_native', InitArgs, 'spawnWith:')",
             "'backing_module' => 'test_backing_mod'",
         ],
     );
@@ -83,17 +83,17 @@ fn test_native_facade_exports_and_refuses_the_monitored_spawns() {
     let module = make_native_actor_module();
     let code = generate_module(&module, CodegenOptions::new("bt@test_native")).unwrap();
     let exports = code.split("attributes").next().unwrap();
-    for (function, variant) in [
-        ("spawn_monitored", "monitored"),
-        ("spawn_monitored_async", "monitored_async"),
+    for (function, unary) in [
+        ("spawn_monitored", "spawnMonitored"),
+        ("spawn_monitored_async", "spawnMonitoredAsync"),
     ] {
-        for (arity, args) in [(0, "[]"), (1, "[InitArgs]")] {
+        for (arity, suffix) in [(0, ""), (1, "With:")] {
             assert_has("export", exports, &[&format!("'{function}'/{arity}")]);
             assert_has(
                 "refusal",
                 &code,
                 &[&format!(
-                    "'refuse_spawn'('TestNative', {args}, '{variant}', 'native_monitored')"
+                    "'refuse_spawn'('TestNative', '{unary}{suffix}', 'native_monitored')"
                 )],
             );
         }

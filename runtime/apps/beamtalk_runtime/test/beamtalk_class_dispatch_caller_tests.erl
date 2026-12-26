@@ -241,8 +241,8 @@ with_native(Backing, Fun) ->
             [beamtalk_module_abi:abi(), Backing]
         ),
         io_lib:format(
-            "spawn() -> beamtalk_actor_start:spawn_instance(~p, ~p, [], plain).\n"
-            "spawn(C) -> beamtalk_actor_start:spawn_instance(~p, ~p, [C], plain).\n",
+            "spawn() -> beamtalk_actor_start:spawn_instance(~p, ~p, #{}, spawn).\n"
+            "spawn(C) -> beamtalk_actor_start:spawn_instance(~p, ~p, C, 'spawnWith:').\n",
             [Class, Module, Class, Module]
         )
     ],

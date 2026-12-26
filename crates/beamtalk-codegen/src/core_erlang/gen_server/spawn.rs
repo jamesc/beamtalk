@@ -12,7 +12,7 @@
 use super::super::CoreErlangGenerator;
 use beamtalk_cerl_doc::docvec;
 use beamtalk_cerl_doc::form::Layout;
-use beamtalk_cerl_doc::{Document, form, join, leaf, line};
+use beamtalk_cerl_doc::{Document, form, leaf, line};
 use beamtalk_core::ast::Module;
 
 /// The runtime module that starts an actor, and refuses to.
@@ -50,14 +50,9 @@ impl SpawnVariant {
     /// The variant an anonymous class-side spawn selector belongs to, or
     /// `None` when the selector/arity is not one.
     pub(in crate::core_erlang) fn of_selector(selector: &str, arity: usize) -> Option<Self> {
-        match (selector, arity) {
-            ("spawn", 0) | ("spawnWith:", 1) => Some(Self::Plain),
-            ("spawnMonitored", 0) | ("spawnMonitoredWith:", 1) => Some(Self::Monitored),
-            ("spawnMonitoredAsync", 0) | ("spawnMonitoredAsyncWith:", 1) => {
-                Some(Self::MonitoredAsync)
-            }
-            _ => None,
-        }
+        Self::ALL
+            .into_iter()
+            .find(|variant| variant.selectors().get(arity) == Some(&selector))
     }
 
     /// The exported per-module function name.
@@ -79,18 +74,19 @@ impl SpawnVariant {
         }
     }
 
-    /// The variant as `beamtalk_actor_start:spawn_instance/4` takes it.
-    fn atom(self) -> &'static str {
+    /// The selectors of the variant's function of no argument and of its
+    /// function of the init map.
+    fn selectors(self) -> [&'static str; 2] {
         match self {
-            Self::Plain => "plain",
-            Self::Monitored => "monitored",
-            Self::MonitoredAsync => "monitored_async",
+            Self::Plain => ["spawn", "spawnWith:"],
+            Self::Monitored => ["spawnMonitored", "spawnMonitoredWith:"],
+            Self::MonitoredAsync => ["spawnMonitoredAsync", "spawnMonitoredAsyncWith:"],
         }
     }
 }
 
 /// Why a class's `spawn*` functions refuse to start it, as
-/// `beamtalk_actor_start:refuse_spawn/4` takes it.
+/// `beamtalk_actor_start:refuse_spawn/3` takes it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(in crate::core_erlang) enum SpawnRefusal {
     /// The class is abstract.
@@ -110,26 +106,23 @@ impl SpawnRefusal {
 }
 
 /// The functions `name/0` and `name/1`, the second of the init map, that are
-/// one call each to `beamtalk_actor_start:runtime_function`. That call has the
-/// list of the function's own arguments between `before` and `after`: the
-/// runtime reads off it which selector an error names.
+/// one call each to a function of `beamtalk_actor_start`. `call` builds that call
+/// from the init map (`~{}~` in `name/0`) and the selector of the function.
 fn actor_start_functions(
     name: &str,
-    runtime_function: &str,
-    before: &[Document<'static>],
-    after: &[Document<'static>],
+    selectors: [&'static str; 2],
+    call: impl Fn(Document<'static>, Document<'static>) -> Document<'static>,
 ) -> Document<'static> {
-    let function = |params: Vec<Document<'static>>| {
-        let args = docvec!["[", join(params.clone(), &Document::Str(", ")), "]"];
-        let call_args = before.iter().cloned().chain([args]);
-        let body = form::call(
-            ACTOR_START_MODULE,
-            runtime_function,
-            call_args.chain(after.iter().cloned()),
-        );
+    let function = |params: Vec<Document<'static>>, init_args, selector| {
+        let body = call(init_args, leaf::atom(selector));
         docvec![form::fun_def(name, params, body, Layout::Block), "\n\n"]
     };
-    docvec![function(Vec::new()), function(vec![leaf::var("InitArgs")])]
+    let [unary, keyword] = selectors;
+    let init_args = leaf::var("InitArgs");
+    docvec![
+        function(Vec::new(), Document::Str("~{}~"), unary),
+        function(vec![init_args.clone()], init_args, keyword),
+    ]
 }
 
 impl CoreErlangGenerator {
@@ -138,9 +131,9 @@ impl CoreErlangGenerator {
     ///
     /// ```erlang
     /// 'spawn'/0 = fun () ->
-    ///     call 'beamtalk_actor_start':'spawn_instance'('Counter', 'counter', [], 'plain')
+    ///     call 'beamtalk_actor_start':'spawn_instance'('Counter', 'counter', ~{}~, 'spawn')
     /// 'spawn'/1 = fun (InitArgs) ->
-    ///     call 'beamtalk_actor_start':'spawn_instance'('Counter', 'counter', [InitArgs], 'plain')
+    ///     call 'beamtalk_actor_start':'spawn_instance'('Counter', 'counter', InitArgs, 'spawnWith:')
     /// ```
     ///
     /// Every spawn of the class goes through these functions: a literal
@@ -153,38 +146,44 @@ impl CoreErlangGenerator {
         &mut self,
         variant: SpawnVariant,
     ) -> Document<'static> {
-        self.spawn_functions(variant, "spawn_instance", None)
+        let class = leaf::atom(self.class_name());
+        let module = leaf::atom(self.module_name.clone());
+        actor_start_functions(
+            variant.function_name(),
+            variant.selectors(),
+            |init_args, selector| {
+                form::call(
+                    ACTOR_START_MODULE,
+                    "spawn_instance",
+                    [class.clone(), module.clone(), init_args, selector],
+                )
+            },
+        )
     }
 
     /// Generates `variant`'s two functions for a class that they must not start:
     ///
     /// ```erlang
     /// 'spawn'/0 = fun () ->
-    ///     call 'beamtalk_actor_start':'refuse_spawn'('Shape', [], 'plain', 'abstract')
+    ///     call 'beamtalk_actor_start':'refuse_spawn'('Shape', 'spawn', 'abstract')
     /// ```
     pub(in crate::core_erlang) fn generate_refused_spawn_functions(
         &mut self,
         variant: SpawnVariant,
         why: SpawnRefusal,
     ) -> Document<'static> {
-        self.spawn_functions(variant, "refuse_spawn", Some(why))
-    }
-
-    fn spawn_functions(
-        &mut self,
-        variant: SpawnVariant,
-        runtime_function: &str,
-        refusal: Option<SpawnRefusal>,
-    ) -> Document<'static> {
-        let mut before = vec![leaf::atom(self.class_name())];
-        if refusal.is_none() {
-            before.push(leaf::atom(self.module_name.clone()));
-        }
-        let after: Vec<_> = std::iter::once(variant.atom())
-            .chain(refusal.map(SpawnRefusal::atom))
-            .map(leaf::atom)
-            .collect();
-        actor_start_functions(variant.function_name(), runtime_function, &before, &after)
+        let class = leaf::atom(self.class_name());
+        actor_start_functions(
+            variant.function_name(),
+            variant.selectors(),
+            |_, selector| {
+                form::call(
+                    ACTOR_START_MODULE,
+                    "refuse_spawn",
+                    [class.clone(), selector, leaf::atom(why.atom())],
+                )
+            },
+        )
     }
 
     /// Generates an actor's `new/0` and `new/1`, which raise: an actor is made
@@ -194,7 +193,9 @@ impl CoreErlangGenerator {
     /// dispatch. `actor.bt`'s own `class sealed new` / `new:` signal the same
     /// error from Beamtalk code; no dispatch path reaches those bodies today.
     pub(in crate::core_erlang) fn generate_refused_new_functions() -> Document<'static> {
-        actor_start_functions("new", "refuse_new", &[], &[])
+        actor_start_functions("new", ["new", "new:"], |_, selector| {
+            form::call(ACTOR_START_MODULE, "refuse_new", [selector])
+        })
     }
 
     /// Builds the 4-step `instantiation_error` let-chain expression that always
@@ -288,13 +289,13 @@ mod tests {
     /// was given as a list.
     #[test]
     fn spawn_functions_are_one_call_each() {
-        for (variant, function, atom) in [
-            (SpawnVariant::Plain, "spawn", "plain"),
-            (SpawnVariant::Monitored, "spawn_monitored", "monitored"),
+        for (variant, function, selector) in [
+            (SpawnVariant::Plain, "spawn", "spawn"),
+            (SpawnVariant::Monitored, "spawn_monitored", "spawnMonitored"),
             (
                 SpawnVariant::MonitoredAsync,
                 "spawn_monitored_async",
-                "monitored_async",
+                "spawnMonitoredAsync",
             ),
         ] {
             let out = generator()
@@ -304,9 +305,9 @@ mod tests {
                 out,
                 format!(
                     "'{function}'/0 = fun () ->\n    \
-                     call 'beamtalk_actor_start':'spawn_instance'('Counter', 'counter', [], '{atom}')\n\n\
+                     call 'beamtalk_actor_start':'spawn_instance'('Counter', 'counter', ~{{}}~, '{selector}')\n\n\
                      '{function}'/1 = fun (InitArgs) ->\n    \
-                     call 'beamtalk_actor_start':'spawn_instance'('Counter', 'counter', [InitArgs], '{atom}')\n\n"
+                     call 'beamtalk_actor_start':'spawn_instance'('Counter', 'counter', InitArgs, '{selector}With:')\n\n"
                 )
             );
         }
@@ -325,9 +326,9 @@ mod tests {
                 out,
                 format!(
                     "'spawn_monitored'/0 = fun () ->\n    \
-                     call 'beamtalk_actor_start':'refuse_spawn'('Counter', [], 'monitored', '{atom}')\n\n\
+                     call 'beamtalk_actor_start':'refuse_spawn'('Counter', 'spawnMonitored', '{atom}')\n\n\
                      'spawn_monitored'/1 = fun (InitArgs) ->\n    \
-                     call 'beamtalk_actor_start':'refuse_spawn'('Counter', [InitArgs], 'monitored', '{atom}')\n\n"
+                     call 'beamtalk_actor_start':'refuse_spawn'('Counter', 'spawnMonitoredWith:', '{atom}')\n\n"
                 )
             );
         }
@@ -337,8 +338,8 @@ mod tests {
     fn refused_new_functions_are_one_call_each() {
         assert_eq!(
             CoreErlangGenerator::generate_refused_new_functions().to_pretty_string(),
-            "'new'/0 = fun () ->\n    call 'beamtalk_actor_start':'refuse_new'([])\n\n\
-             'new'/1 = fun (InitArgs) ->\n    call 'beamtalk_actor_start':'refuse_new'([InitArgs])\n\n"
+            "'new'/0 = fun () ->\n    call 'beamtalk_actor_start':'refuse_new'('new')\n\n\
+             'new'/1 = fun (InitArgs) ->\n    call 'beamtalk_actor_start':'refuse_new'('new:')\n\n"
         );
     }
 

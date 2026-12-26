@@ -252,8 +252,8 @@ fn test_generate_spawn_monitored_exports_and_functions() {
         "spawn_monitored/0,1 must be one call to the runtime",
         &code,
         &[
-            "'spawn_monitored'/0 = fun () ->\n    call 'beamtalk_actor_start':'spawn_instance'('Counter', 'counter', [], 'monitored')",
-            "'spawn_monitored'/1 = fun (InitArgs) ->\n    call 'beamtalk_actor_start':'spawn_instance'('Counter', 'counter', [InitArgs], 'monitored')",
+            "'spawn_monitored'/0 = fun () ->\n    call 'beamtalk_actor_start':'spawn_instance'('Counter', 'counter', ~{}~, 'spawnMonitored')",
+            "'spawn_monitored'/1 = fun (InitArgs) ->\n    call 'beamtalk_actor_start':'spawn_instance'('Counter', 'counter', InitArgs, 'spawnMonitoredWith:')",
         ],
     );
 }
@@ -331,8 +331,8 @@ fn test_generate_spawn_monitored_async_exports_and_functions() {
         "spawn_monitored_async/0,1 must be one call to the runtime",
         &code,
         &[
-            "'spawn_monitored_async'/0 = fun () ->\n    call 'beamtalk_actor_start':'spawn_instance'('Counter', 'counter', [], 'monitored_async')",
-            "'spawn_monitored_async'/1 = fun (InitArgs) ->\n    call 'beamtalk_actor_start':'spawn_instance'('Counter', 'counter', [InitArgs], 'monitored_async')",
+            "'spawn_monitored_async'/0 = fun () ->\n    call 'beamtalk_actor_start':'spawn_instance'('Counter', 'counter', ~{}~, 'spawnMonitoredAsync')",
+            "'spawn_monitored_async'/1 = fun (InitArgs) ->\n    call 'beamtalk_actor_start':'spawn_instance'('Counter', 'counter', InitArgs, 'spawnMonitoredAsyncWith:')",
         ],
     );
 }
@@ -369,8 +369,8 @@ fn test_generate_spawn_function() {
         "test_generate_spawn_function",
         &code,
         &[
-            "'spawn'/0 = fun () ->\n    call 'beamtalk_actor_start':'spawn_instance'('Counter', 'counter', [], 'plain')",
-            "'spawn'/1 = fun (InitArgs) ->\n    call 'beamtalk_actor_start':'spawn_instance'('Counter', 'counter', [InitArgs], 'plain')",
+            "'spawn'/0 = fun () ->\n    call 'beamtalk_actor_start':'spawn_instance'('Counter', 'counter', ~{}~, 'spawn')",
+            "'spawn'/1 = fun (InitArgs) ->\n    call 'beamtalk_actor_start':'spawn_instance'('Counter', 'counter', InitArgs, 'spawnWith:')",
         ],
     );
 
@@ -478,8 +478,8 @@ fn test_bt897_subdirectory_module_name_consistency() {
         &format!("spawn/0,1 should use full module name, not '{simplified_name}'"),
         &code,
         &[
-            format!("('EventBus', '{full_name}', [], 'plain')").as_str(),
-            format!("('EventBus', '{full_name}', [InitArgs], 'plain')").as_str(),
+            format!("('EventBus', '{full_name}', ~{{}}~, 'spawn')").as_str(),
+            format!("('EventBus', '{full_name}', InitArgs, 'spawnWith:')").as_str(),
         ],
     );
 
@@ -610,8 +610,8 @@ fn test_generate_actor_new_error_methods() {
         "test_generate_actor_new_error_methods",
         &code,
         &[
-            "'new'/0 = fun () ->\n    call 'beamtalk_actor_start':'refuse_new'([])",
-            "'new'/1 = fun (InitArgs) ->\n    call 'beamtalk_actor_start':'refuse_new'([InitArgs])",
+            "'new'/0 = fun () ->\n    call 'beamtalk_actor_start':'refuse_new'('new')",
+            "'new'/1 = fun (InitArgs) ->\n    call 'beamtalk_actor_start':'refuse_new'('new:')",
         ],
     );
 }
@@ -4116,15 +4116,15 @@ fn test_abstract_actor_spawn_raises_instantiation_error() {
         "abstract Actor subclass: AbstractQueue\n",
         "bt@abstract_queue",
     );
-    for (function, variant) in [
-        ("spawn", "plain"),
-        ("spawn_monitored", "monitored"),
-        ("spawn_monitored_async", "monitored_async"),
+    for (function, unary) in [
+        ("spawn", "spawn"),
+        ("spawn_monitored", "spawnMonitored"),
+        ("spawn_monitored_async", "spawnMonitoredAsync"),
     ] {
-        for (head, args) in [("0 = fun ()", "[]"), ("1 = fun (InitArgs)", "[InitArgs]")] {
+        for (head, suffix) in [("0 = fun ()", ""), ("1 = fun (InitArgs)", "With:")] {
             let stub = format!(
                 "'{function}'/{head} ->\n    \
-                 call 'beamtalk_actor_start':'refuse_spawn'('AbstractQueue', {args}, '{variant}', 'abstract')"
+                 call 'beamtalk_actor_start':'refuse_spawn'('AbstractQueue', '{unary}{suffix}', 'abstract')"
             );
             assert_has("an abstract class refuses to spawn", &code, &[&stub]);
         }
@@ -4170,7 +4170,7 @@ fn test_native_facade_spawn_does_not_register_instance() {
     assert_has(
         "native facade must start the backing module",
         &code,
-        &["'beamtalk_actor_start':'spawn_instance'('Wrapper', 'wrapper', [InitArgs], 'plain')"],
+        &["'beamtalk_actor_start':'spawn_instance'('Wrapper', 'wrapper', InitArgs, 'spawnWith:')"],
     );
     assert_lacks(
         "native facade spawn must not register the instance (ADR 0150).",
