@@ -36,9 +36,12 @@
 //! A value naming an existing local directory is read in place — no git, no
 //! network; a relative path is taken relative to the project root. Anything
 //! else is treated as a git URL and cloned into a shared, user-level cache
-//! (see "Cache location" below). The clone is refreshed only on a lookup
-//! miss, retried once. (Refreshing it from `beamtalk deps update` arrives
-//! with registry support for that command.)
+//! (see "Cache location" below). The clone is refreshed where its age matters:
+//! when the question is what has been published lately (`deps add NAME` with
+//! no `--version`, `deps update`, `deps outdated`, `publish`), and once on a
+//! lookup miss for an exact version. An exact version already in the clone
+//! needs no network, and neither does a build with a complete lockfile. A
+//! refresh that fails leaves the clone in use and warns with its date.
 //!
 //! ## Cache location
 //!
@@ -525,14 +528,35 @@ fn ensure_git_index(
             if has_index {
                 // Keep serving the stale index — a refresh is best-effort, and
                 // the lookup that triggered it reports its own error if the
-                // package really is absent.
+                // package really is absent. The answer may be out of date, so
+                // say so.
                 debug!(%index_dir, error = %e, "Registry refresh failed, keeping existing index");
+                warn_stale_index(url, &index_dir);
                 Ok(index_dir)
             } else {
                 Err(e)
             }
         }
     }
+}
+
+/// Say that `index_dir` is being used although it could not be refreshed, and
+/// how old it is: the date of the registry's latest change that it holds.
+fn warn_stale_index(url: &str, index_dir: &Utf8Path) {
+    // `--git-dir` so that a damaged clone can't answer with the date of
+    // whatever repository happens to contain it.
+    let date = git_exec::run_local_unchecked(
+        &["--git-dir=.git", "log", "-1", "--format=%cs"],
+        index_dir.as_std_path(),
+    )
+    .ok()
+    .filter(|out| out.success)
+    .map(|out| format!(" dated {}", out.stdout_trimmed()));
+    errln!(
+        "warning: could not refresh the registry index ({}); using the cached copy{}",
+        git_exec::redact_url_credentials(url),
+        date.unwrap_or_default()
+    );
 }
 
 /// Clone the index into a scratch directory and swap it in only once it is
@@ -1014,9 +1038,10 @@ fn check_release_url(
 
 /// Resolve a package name to its highest published release.
 ///
-/// Used by `deps add NAME` when no `--version` is given. Follows the same
-/// miss-then-refresh-retry policy as [`resolve_release`]: the index already on
-/// disk is tried first, and only refreshed once — on a miss — before failing.
+/// Used by `deps add NAME` when no `--version` is given. The index is
+/// refreshed first: a cached copy that lists the package still can't say what
+/// its latest release is. If the refresh fails, the cached copy answers (with a
+/// warning).
 ///
 /// # Errors
 ///
@@ -1040,15 +1065,6 @@ fn lookup_latest_release(
     location: &RegistryLocation,
     name: &str,
 ) -> Result<RegistryRelease> {
-    let index_root = ensure_index(env, location, project_root, false)?;
-    if let (_, Some(entry)) = read_entry_recovering(env, location, project_root, index_root, name)?
-        && let Some(release) = entry.latest_version()
-    {
-        return Ok(release.clone());
-    }
-
-    // Miss — refresh the index once and retry before failing.
-    debug!(name, "Registry lookup miss, refreshing index and retrying");
     let index_root = ensure_index(env, location, project_root, true)?;
     let (index_root, entry) = read_entry_recovering(env, location, project_root, index_root, name)?;
 
