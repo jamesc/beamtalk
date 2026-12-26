@@ -231,12 +231,12 @@ OTP sends every event of such a process to that node through `logger_proxy`,
 one process whose queue drops events when very many wait. So when
 `beamtalk_transcript_handler` prints the transcript, the event does not take
 that route: its `gl` is local, and it names the leader, to which the handler
-writes in the calling process. A transcript handler of another module, which a
+sends the line from the calling process. A transcript handler of another module, which a
 release's `sys.config` can define, leaves OTP's route as it is.
 
-So does a leader whose node is not connected: an actor can outlive the node that
-started it, and each line it printed would wait for a new connection to be
-tried. `logger_proxy` sends without holding the caller up.
+So does a leader whose node is not connected (an actor can outlive the node that
+started it): there is nothing to send to, and OTP's route is what reaches a node
+that connects again.
 """.
 -spec transcript_leader_metadata() -> logger:metadata().
 transcript_leader_metadata() ->
@@ -375,6 +375,9 @@ OTP also sends an event to the node of the process's group leader, and does so
 before the primary filters of the node it happened on have redacted it. The
 client's stdout is the entry's output, and the node it calls has the redacted
 event in its own log (`admit_beamtalk_events/0`).
+
+`Transcript` lines are output rather than log events, and do reach the client:
+`beamtalk_transcript_handler` writes them to the group leader itself (BT-7143).
 """.
 -spec ignore_forwarded_events() -> ok.
 ignore_forwarded_events() ->

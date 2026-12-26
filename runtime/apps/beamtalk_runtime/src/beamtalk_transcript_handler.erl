@@ -7,20 +7,26 @@
 -moduledoc """
 The logger handler that prints a program's `Transcript` on stdout (BT-7140).
 
-`logger` runs a handler in the process that logs, and this one writes there and
-waits for the io server's answer, as `Console` does. So a program that prints
-faster than its reader reads is slowed down, and there is no queue whose lines
-could be dropped or still be waiting when the program ends. `logger_std_h` has
-one, with limits meant for log messages: it writes at most 500 in a second.
+`logger` runs a handler in the process that logs, and this one writes there, to
+this node's `user`, and waits for the io server's answer, as `Console` does. So
+a program that prints faster than its reader reads is slowed down, and there is
+no queue whose lines could be dropped or still be waiting when the program ends.
+`logger_std_h` has one, with limits meant for log messages: it writes at most
+500 in a second.
 
 The writer cannot wait for itself: `user` is OTP's own process, which only
 handles io requests, and the text is made before the request is sent. A `user`
 that ends while a writer waits ends the wait with an error.
 
 A process whose group leader is on another node, one started from there, say,
-also writes the line to that leader, as `Console` does, and waits in the same
-way (BT-7143). `beamtalk_logging_config:transcript_leader_metadata/0` names the leader.
-The other node's Logger configuration does not apply to the line.
+also sends the line to that leader (BT-7143).
+`beamtalk_logging_config:transcript_leader_metadata/0` names the leader. It
+does not wait for that answer: the other node is a reader this program does not
+control (`bin/<name> rpc`, a remote shell), and one that stops reading, or goes
+away, must not stop the processes here, which may keep its group leader for as
+long as they live. What that node has not yet written waits there, in its
+leader's mailbox. Lines of one process arrive in the order printed. The other
+node's Logger configuration does not apply to the line.
 """.
 
 -behaviour(logger_handler).
@@ -35,7 +41,7 @@ log(#{meta := Meta} = Event, #{formatter := {Formatter, FormatterConfig}}) ->
         Text ->
             write(user, Text),
             case Meta of
-                #{beamtalk_transcript_leader := Leader} -> write(Leader, Text);
+                #{beamtalk_transcript_leader := Leader} -> send(Leader, Text);
                 #{} -> ok
             end
     catch
@@ -52,3 +58,19 @@ write(Device, Text) ->
         %% `logger` remove the handler, and with it every later line.
         _:_ -> ok
     end.
+
+%% The io protocol's write request, without the wait for its reply.
+%%
+%% `noconnect`: a node that has gone is not dialled again, from the printing
+%% process, for each line. The send does suspend while the connection's buffer
+%% is full, as every send to that node does, until the node reads or is
+%% disconnected (`net_ticktime`); `nosuspend` would instead lose lines of a
+%% program that prints many at once.
+-spec send(pid(), binary()) -> ok.
+send(Leader, Text) ->
+    %% An io server takes requests from a pid and answers it: this one has
+    %% ended, so the answer goes nowhere.
+    NoReply = spawn(fun() -> ok end),
+    Request = {io_request, NoReply, make_ref(), {put_chars, unicode, Text}},
+    _ = erlang:send(Leader, Request, [noconnect]),
+    ok.

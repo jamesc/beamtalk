@@ -21,7 +21,10 @@ output, the `no_workspace` refusal of `recent`/`clear`, and the runtime's
 %% run in the peer node of `stdout_test_/0`
 -export([print_many/1, print_past_failures/0]).
 %% run in the peers of `remote_leader_test_/0`
--export([start_leader/0, led_from/2, print_each/1, print_in_order/1, print_unicode/1]).
+-export([start_leader/0,
+    start_mute_leader/0,
+    print_under/2,
+    led_from_beside_others/1, led_from/2, print_each/1, print_in_order/1, print_unicode/1]).
 
 -define(CAPTURE, beamtalk_transcript_facade_capture).
 
@@ -430,6 +433,19 @@ remote_leader_test_() ->
                         peer:call(Program, ?MODULE, led_from, [Pid, print_unicode])
                     )
                 end},
+                {"a leader that does not answer does not hold the printing process", fun() ->
+                    Pid = peer:call(Leader, ?MODULE, start_mute_leader, []),
+                    ?assertEqual(
+                        printed, peer:call(Program, ?MODULE, print_under, [Pid, print_unicode])
+                    )
+                end},
+                {"only the lines of processes the leader leads reach it", fun() ->
+                    Pid = peer:call(Leader, ?MODULE, start_leader, []),
+                    ?assertEqual(
+                        [<<"é λ 🙂\n"/utf8>>],
+                        peer:call(Program, ?MODULE, led_from_beside_others, [Pid])
+                    )
+                end},
                 {"with another module as transcript handler OTP's route is kept", fun() ->
                     Pid = peer:call(Leader, ?MODULE, start_leader, []),
                     Metadata = peer:call(Program, erlang, apply, [
@@ -453,6 +469,10 @@ remote_leader_test_() ->
                     Pid = peer:call(Gone, ?MODULE, start_leader, []),
                     true = peer:call(Program, net_kernel, connect_node, [GoneNode]),
                     beamtalk_dist_test_helper:stop_peer(Gone),
+                    %% A process that lives on keeps that leader, and prints.
+                    ?assertEqual(
+                        printed, peer:call(Program, ?MODULE, print_under, [Pid, print_unicode])
+                    ),
                     Metadata = peer:call(Program, erlang, apply, [
                         fun() ->
                             beamtalk_test_wait:until(fun() ->
@@ -488,6 +508,30 @@ record_writes(Written) ->
         {written, From} ->
             From ! {written, lists:reverse(Written)}
     end.
+
+%% An io server that takes requests and answers none, as one does whose own
+%% reader has stopped reading.
+start_mute_leader() ->
+    spawn(fun Mute() ->
+        receive
+            {io_request, _, _, _} -> Mute()
+        end
+    end).
+
+%% Runs `Printer` in a process that `Leader` leads, and waits for it to end.
+print_under(Leader, Printer) ->
+    {_, Ref} = spawn_monitor(fun() ->
+        true = group_leader(Leader, self()),
+        ?MODULE:Printer(?LINES)
+    end),
+    receive
+        {'DOWN', Ref, process, _, normal} -> printed
+    end.
+
+%% `led_from/2` while a process that `Leader` does not lead prints as well.
+led_from_beside_others(Leader) ->
+    nil = show_line(1),
+    led_from(Leader, print_unicode).
 
 %% Prints with `Printer`, in processes that `Leader` leads, and answers what the
 %% leader was asked to write. This node's own copy goes to a `user` that only
