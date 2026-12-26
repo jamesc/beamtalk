@@ -107,7 +107,7 @@ def patch(mod,s):
         def f(a,whole):
             m=re.match(r"call ('bt@[^']*'):",whole)
             if not pred(m.group(1)) or not a[1].startswith('['): return None
-            sel=a[0]; aa=args(a[1][1:-1]); n[k]+=1
+            sel="'__method_"+a[0][1:]; aa=args(a[1][1:-1]); n[k]+=1
             return f"call {m.group(1)}:{sel}({', '.join([a[2]]+aa)})"
         return f
     def allmods(s,f):

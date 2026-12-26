@@ -633,6 +633,36 @@ fn test_raw_mfa_shows_raw_frames_bt_4821() {
         .stderr(contains("--raw-mfa shows all").not());
 }
 
+/// BT-7074: the trace of a failure names the test method once: its own frame is
+/// recognised, so no entry without a line is added for it.
+#[test]
+fn test_failure_trace_names_the_test_method_once() {
+    let project = cli_common::fixture_project();
+    write_deep_failure(project.path());
+
+    let output = cli_common::beamtalk()
+        .current_dir(project.path())
+        .args(["test", "--format", "json"])
+        .output()
+        .unwrap();
+    let report: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    let frames = report["classes"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .flat_map(|class| class["tests"].as_array().unwrap())
+        .find(|test| test["name"] == "testDeep")
+        .unwrap()["frames"]
+        .as_array()
+        .unwrap();
+    let functions: Vec<_> = frames
+        .iter()
+        .filter(|frame| frame["selector"] == "testDeep" && frame["block"] == false)
+        .map(|frame| &frame["function"])
+        .collect();
+    assert_eq!(functions, ["__method_testDeep"], "{frames:#?}");
+}
+
 /// Writes `native/my_native.erl` and a test that calls `outer/1` through it.
 /// `empty_clause` is the body of the `inner([])` clause, the line that fails.
 fn write_native_frame_fixture(project: &std::path::Path, empty_clause: &str) {

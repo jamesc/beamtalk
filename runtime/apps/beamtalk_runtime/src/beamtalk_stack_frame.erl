@@ -113,6 +113,7 @@ loaded class modules share it. Which frames are listed is not decided here.
     format_frame_raw/2,
     render_mfa/1,
     render_mfas/1,
+    method_selector/1,
     raw_mfa/1,
     frame_parts/1,
     frame_parts/2,
@@ -581,7 +582,7 @@ dispatch('method', [], #{class_name := ClassName, function := Function}) when
     ClassName =/= nil, is_atom(Function)
 ->
     %% The selector of an actor's method; `rawMfa` has the function's own name.
-    binary_to_atom(strip_method_prefix(atom_to_binary(Function)));
+    method_selector(Function);
 dispatch('method', [], #{function := Function}) ->
     Function;
 dispatch('receiverClass', [], #{class_name := ClassName}) ->
@@ -848,6 +849,11 @@ frame_parts(#{module := Module, function := Function} = Frame, Cwd) ->
                 block => IsBlock
             }
     end.
+
+-doc "The selector of the instance method that compiled to `Function`; any other name as it is.".
+-spec method_selector(atom()) -> atom().
+method_selector(Function) ->
+    binary_to_atom(strip_method_prefix(atom_to_binary(Function))).
 
 %% An instance method is a function of its own, `__method_<selector>`, or
 %% `__sealed_<selector>` in a sealed actor class (BT-7056, BT-7074). The prefix is
