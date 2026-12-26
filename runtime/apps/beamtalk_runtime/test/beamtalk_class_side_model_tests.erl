@@ -134,9 +134,33 @@ after. It does not find an installer that skips its second check under the class
 %%% ===========================================================================
 
 sequential_test_() ->
-    {setup, fun setup/0, fun teardown/1, fun() ->
+    {setup, fun setup/0, fun teardown/1,
+        {timeout, 900, fun() -> [probe(N) || N <- lists:seq(1, 4)] end}}.
+
+probe(N) ->
+    erlang:put(probe_loads, []),
+    {Us, _} = timer:tc(fun() ->
         beamtalk_test_model:check(sequential, ?MODULE, #{cases => ?PULL_REQUEST_CASES})
-    end}.
+    end),
+    Loads = lists:sort(erlang:get(probe_loads)),
+    L = length(Loads),
+    Trivial = fun(Extra) ->
+        {M, B} = beamtalk_test_module:compile(["-module(probe_trivial).\n-export([a/0]).\n", Extra]),
+        T = lists:sort([element(1, timer:tc(fun() -> beamtalk_test_module:load_binary(M, B) end)) || _ <- lists:seq(1, 50)]),
+        {lists:nth(25, T), lists:last(T)}
+    end,
+    Plain = Trivial("a() -> 1.\n"),
+    Literal = Trivial("a() -> {a, [1, 2, 3]}.\n"),
+    Pt = lists:sort([element(1, timer:tc(fun() -> persistent_term:put(probe_key, {X, x}) end)) || X <- lists:seq(1, 50)]),
+    Idle = lists:sort([element(1, timer:tc(fun() -> gen_server:call(beamtalk_class_registrar, sync) end)) || _ <- lists:seq(1, 50)]),
+    ok = file:write_file("model-probe.txt", io_lib:format(
+        "round ~0p: total ~0p ms; ~0p loads, ~0p ms in loads, median ~0p us, p90 ~0p us, max ~0p us; trivial load {median,max} ~0p us, with a literal ~0p us; persistent_term put median ~0p us; registrar sync median ~0p us; "
+        "processes ~0p, modules ~0p, persistent terms ~0p, atoms ~0p, memory ~0p MB, schedulers ~0p, otp ~s, code_server heap ~0p~n",
+        [N, Us div 1000, L, lists:sum(Loads) div 1000, lists:nth(L div 2, Loads), lists:nth(L * 9 div 10, Loads), lists:last(Loads),
+         Plain, Literal, lists:nth(25, Pt), lists:nth(25, Idle),
+         erlang:system_info(process_count), length(code:all_loaded()), maps:get(count, persistent_term:info()), erlang:system_info(atom_count), erlang:memory(total) div 1048576,
+         erlang:system_info(schedulers_online), erlang:system_info(otp_release), process_info(whereis(code_server), [message_queue_len, total_heap_size])]), [append]),
+    ok.
 
 %% Only when BT_MODEL_CASES is set (the nightly run and `just test-models-soak`). The parallel
 %% property is in `beamtalk_class_side_parallel_model_tests`.
@@ -311,7 +335,9 @@ load(Name, Number, Super) ->
     [{_, {Module, Beam, Meta}}] = ets:lookup(?LOADS, {Name, Number}),
     changed(fun() ->
         true = ets:insert(?LOADS, {Name, Module, Super, Meta}),
-        beamtalk_test_module:load_binary(Module, Beam)
+        {Us, R} = timer:tc(fun() -> beamtalk_test_module:load_binary(Module, Beam) end),
+        case erlang:get(probe_loads) of undefined -> ok; Ls -> erlang:put(probe_loads, [Us | Ls]) end,
+        R
     end).
 
 %% `register_class/0` of a compiled module.

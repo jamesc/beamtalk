@@ -1,0 +1,48 @@
+# Copyright 2026 James Casey
+# SPDX-License-Identifier: Apache-2.0
+
+# Throwaway: measures one EUnit model on Windows. Never merged.
+name: Windows model probe
+on:
+  push:
+    branches: [claude/win-model-probe]
+permissions:
+  contents: read
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: "0"
+jobs:
+  windows:
+    runs-on: windows-2022
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup-beamtalk
+        with:
+          rust-cache-shared-key: platform-check
+          rust-cache-save-if: 'false'
+          erlang-cache: 'true'
+          erlang-cache-infix: -nightly
+      - run: just build
+      - name: Alone
+        shell: bash
+        working-directory: runtime
+        run: |
+          BEAMTALK_RUN_ONLY=1 rebar3 eunit --cover=false --module=beamtalk_class_side_model_tests || true
+          find . -name model-probe.txt -not -path './_build/test/lib/*' -exec sh -c 'echo "$1"; cat "$1"; rm "$1"' _ {} \;
+      - name: Whole suite in one node
+        shell: bash
+        env:
+          BEAMTALK_EUNIT_PROGRESS: "1"
+          BEAMTALK_EUNIT_SUREFIRE_DIR: ${{ github.workspace }}/surefire
+        run: |
+          mkdir -p surefire
+          just run-test-runtime || true
+          find . -name model-probe.txt -exec sh -c 'echo "$1"; cat "$1"' _ {} \;
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        if: always()
+        with:
+          name: surefire
+          path: surefire
