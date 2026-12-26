@@ -122,7 +122,7 @@ has_table() ->
 -doc """
 Bring the compiled dependencies of the project at `ProjectPath` up to date, and
 answer the dependencies, each after those it depends on, and what the build says
-about packages whose version another one raised.
+about packages whose version another one raised or `[overrides]` sets.
 
 If the build fails, the running code is whole: all of the previous code is in
 memory by then, also what had not been used yet.

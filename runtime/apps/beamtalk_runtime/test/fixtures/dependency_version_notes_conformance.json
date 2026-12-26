@@ -49,6 +49,19 @@
     ]
   },
   {
+    "line": "  http 0.5.0-dev (override; linear 0.1.5 needs 0.4.0)",
+    "shown": true,
+    "name": "http",
+    "version": "0.5.0-dev",
+    "needs": [
+      [
+        "linear",
+        "0.1.5",
+        "0.4.0"
+      ]
+    ]
+  },
+  {
     "line": "http 0.4.0 -> 0.4.1 (linear 0.1.6 needs 0.4.1)",
     "shown": false
   },

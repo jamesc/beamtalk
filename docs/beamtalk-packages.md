@@ -831,12 +831,12 @@ buccaneer = { path = "../buccaneer" }  # a local copy, for the whole graph
 
 An entry is written like one in `[dependencies]`: an exact registry version, a path or a git repository. A path starts at your project's directory.
 
-- **An override always wins.** It replaces what every `beamtalk.toml` in the graph says about that package, also your own, and also when the versions are of different series. That can build something that does not work, so a build that resolves the versions says when a package does not get what it asks for: `http 0.3.11 (override; linear 0.1.5 needs 0.4.0)`.
+- **An override always wins.** It replaces what every `beamtalk.toml` in the graph says about that package, also your own, and also when the versions are of different series. That can build something that does not work, so a build that resolves the versions says when a package does not get what it asks for: `http 0.3.11 (override; linear 0.1.5 needs 0.4.0)`. It does not say so for your own line in `[dependencies]`.
 - **`min-beamtalk` is still checked**, since such a package does not run at all.
 - **It counts only in the project being built.** The `[overrides]` of a dependency have no effect, so the users of your package do not get yours.
 - **The package has to be in the graph.** An override that nothing uses is an error: a typo, or left over.
 
-`deps list` marks an overridden package. `deps outdated` and `deps upgrade` leave it alone, as its line in `[dependencies]` has no effect. Beamtalk 0.10 and older refuse a project with this table (`unknown field`).
+`deps list` marks an overridden package. `deps update` resolves its override again, for example a git branch. `deps outdated` and `deps upgrade` leave it alone, as its line in `[dependencies]` has no effect. Beamtalk 0.10 and older refuse a project with this table (`unknown field`).
 
 [ADR 0171](ADR/0171-registry-pin-is-a-lower-bound.md) has the reasons.
 

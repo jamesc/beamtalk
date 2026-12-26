@@ -658,6 +658,8 @@ fn append_dependency_to_manifest(manifest_path: &Utf8Path, toml_fragment: &str) 
 /// A package in `deps list`.
 struct Listed {
     name: String,
+    /// Whether `beamtalk.toml` names it in `[dependencies]`.
+    direct: bool,
     source: DependencySource,
     /// The version in `_build/deps/` or at the path, `"?"` when not there.
     version: String,
@@ -772,6 +774,7 @@ fn listed(project_root: &Utf8Path, manifest: &manifest::ParsedManifest) -> Resul
         }
         rows.push(Listed {
             name: name.to_string(),
+            direct: own.is_some(),
             source: dep.source.clone(),
             also_needed_by: needs_used
                 .filter(|_| own.is_some() && named.as_ref() == Some(&version) && !dep.overridden),
@@ -908,7 +911,7 @@ fn dep_to_json(row: &Listed, lock_entry: Option<&LockEntry>) -> serde_json::Valu
         "rev": ref_of("rev"),
         "requested_version": requested,
         "locked_sha": lock_entry.map(|e| e.resolved_sha.as_str()),
-        "direct": row.named_in.is_none(),
+        "direct": row.direct,
         "raised_by": row.raised_by.as_ref().map(|by| &by.package),
         "also_needed_by": row.also_needed_by.as_ref().map(|by| &by.package),
         "overridden": row.overridden.is_some(),
@@ -979,43 +982,21 @@ pub(super) fn run_update(env: &Env, project_root: &Utf8Path, name: Option<&str>)
     let manifest_path = project_root.join("beamtalk.toml");
     let manifest = manifest::parse_manifest_full(&manifest_path)?;
 
-    // Determine which deps to update
-    let git_deps: BTreeMap<&str, (&str, &GitReference)> = manifest
-        .dependencies
-        .iter()
-        .filter_map(|(dep_name, spec)| {
-            if let DependencySource::Git { url, reference } = &spec.source {
-                Some((dep_name.as_str(), (url.as_str(), reference)))
-            } else {
-                None
-            }
-        })
-        .collect();
-
-    let registry_deps: BTreeMap<&str, &str> = manifest
-        .dependencies
-        .iter()
-        .filter_map(|(dep_name, spec)| {
-            if let DependencySource::Registry { version } = &spec.source {
-                Some((dep_name.as_str(), version.as_str()))
-            } else {
-                None
-            }
-        })
-        .collect();
+    let sources = effective_sources(&manifest);
+    let is_path = |source: &DependencySource| matches!(source, DependencySource::Path { .. });
 
     let old_lock = Lockfile::read(project_root)?;
     let has_native_locks = old_lock.as_ref().is_some_and(Lockfile::has_native_packages);
 
     if let Some(target_name) = name {
         // Update a single dep — check existence before emptiness
-        if !manifest.dependencies.contains_key(target_name) {
+        let Some(source) = sources.get(target_name) else {
             if unlock_native_package(env, project_root, target_name)? {
                 return Ok(());
             }
             miette::bail!("Dependency '{target_name}' not found in beamtalk.toml");
-        }
-        if !registry_deps.contains_key(target_name) && !git_deps.contains_key(target_name) {
+        };
+        if is_path(source) {
             miette::bail!(
                 "Dependency '{target_name}' is a path dependency — \
                  only git and registry dependencies can be updated"
@@ -1031,7 +1012,7 @@ pub(super) fn run_update(env: &Env, project_root: &Utf8Path, name: Option<&str>)
         )?;
     } else {
         // Update all git and registry deps
-        if git_deps.is_empty() && registry_deps.is_empty() && !has_native_locks {
+        if sources.values().all(|source| is_path(source)) && !has_native_locks {
             outln!("No git, registry, or native dependencies to update");
             return Ok(());
         }
@@ -1053,6 +1034,16 @@ pub(super) fn run_update(env: &Env, project_root: &Utf8Path, name: Option<&str>)
     Ok(())
 }
 
+/// Where each package that `beamtalk.toml` names comes from: `[overrides]`
+/// goes before `[dependencies]`.
+fn effective_sources(manifest: &manifest::ParsedManifest) -> BTreeMap<&str, &DependencySource> {
+    let named = manifest.dependencies.iter();
+    named
+        .map(|(name, spec)| (name.as_str(), &spec.source))
+        .chain(manifest.overrides.iter())
+        .collect()
+}
+
 /// Re-resolve the part of the dependency graph `unlock` selects (BT-4920),
 /// write `beamtalk.lock`, and report what moved.
 ///
@@ -1068,10 +1059,9 @@ fn relock(
 ) -> Result<()> {
     let has_registry_locks =
         old_lock.is_some_and(|l| l.packages.values().any(|e| e.registry_version.is_some()));
-    let has_registry_deps = manifest
-        .dependencies
+    let has_registry_deps = effective_sources(manifest)
         .values()
-        .any(|spec| matches!(spec.source, DependencySource::Registry { .. }));
+        .any(|source| matches!(source, DependencySource::Registry { .. }));
     if has_registry_deps || has_registry_locks {
         let registry_location =
             registry::resolve_registry_location(env, project_root, manifest.registry.as_ref());
@@ -1160,6 +1150,7 @@ mod tests {
     fn listed(name: &str, version: &str, source: DependencySource) -> Listed {
         Listed {
             name: name.into(),
+            direct: true,
             source,
             version: version.into(),
             named: None,

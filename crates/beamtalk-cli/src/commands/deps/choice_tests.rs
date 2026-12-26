@@ -380,7 +380,7 @@ fn a_line_about_versions_reads_as_the_workspace_expects() {
         assert_eq!(line, text("line"));
         shown += 1;
     }
-    assert_eq!(shown, 4);
+    assert_eq!(shown, 5);
 }
 
 fn checked_out(root: &Utf8Path, name: &str) -> String {

@@ -127,7 +127,7 @@ version_notes(Output) ->
      || Line <- Lines,
         re:run(
             Line,
-            <<"^  \\w+ [\\d.]+ (-> [\\d.]+ \\(\\w+ \\S+|\\(override; \\w+ \\S+) needs [\\d.]+(; .*)?\\)$">>
+            <<"^  \\w+ \\S+ (-> [\\d.]+ \\(\\w+ \\S+|\\(override; \\w+ \\S+) needs [\\d.]+(; .*)?\\)$">>
         ) =/= nomatch
     ].
 
