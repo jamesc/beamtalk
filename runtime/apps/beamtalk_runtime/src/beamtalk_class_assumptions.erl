@@ -278,7 +278,7 @@ class_side_changes(Class, #{superclass := Superclass, process_bound := Bound} = 
     ),
     After =
         case superclasses_answer(Superclass) of
-            true -> fun(Fact) -> check_after(Fact, Next) end;
+            true -> fun(Fact, Below) -> check_after(Fact, Below, Next) end;
             false -> nobody
         end,
     walk_class_side(Class, After, [], #{}).
@@ -290,16 +290,20 @@ superclasses_answer(Superclass) ->
         beamtalk_superclass_chain:has_all_superclasses(Superclass) orelse
         not beamtalk_class_shadow_flags:is_ready().
 
-%% `check/1` for a fact about a selector that no class below the one that changes defines. It asks what
-%% `beamtalk_class_shadow_flags:class_side_target/2` asks, of the row that is about to be written.
--spec check_after(assumption(), class_side()) -> ok | term().
-check_after({class_side, _, Selector, Module, _}, Next) ->
+%% `check/1` with the row that is about to be written: it asks what
+%% `beamtalk_class_shadow_flags:class_side_target/2` asks. `Below`: the modules of the classes from
+%% the fact's own up to the one that changes, whose own methods still win. A supervisor starts its
+%% tree whoever defines the method, so that is decided first.
+-spec check_after(assumption(), [module()], class_side()) -> ok | term().
+check_after({class_side, _, Selector, Module, _}, Below, Next) ->
     #{module := Own, superclass := Superclass, selectors := Selectors, funs := Funs} = Next,
     Starts =
         beamtalk_class_dispatch:is_supervisor_start(Selector) andalso
             beamtalk_supervisor:is_supervisor(Superclass),
+    IsBelow = lists:member(Module, Below),
     case {lists:member(Selector, Funs), lists:member(Selector, Selectors)} of
         _ when Starts -> supervisor_start;
+        _ when IsBelow -> ok;
         {true, _} -> class_fun;
         {false, true} when Own =:= Module -> ok;
         {false, true} -> {class_side, Own};
@@ -322,11 +326,11 @@ inherited(Superclass, Selector, Module) ->
             end
     end.
 
-%% `Below`: the modules of the classes from `Class` up to the one that changes, whose own methods
-%% still win. Not when that one goes: a class without all its superclasses answers nothing.
+%% `Below` is for `check_after/3`. When the class that changes goes (`nobody`), a class without all
+%% its superclasses answers nothing.
 -spec walk_class_side(
     atom(),
-    nobody | fun((assumption()) -> ok | term()),
+    nobody | fun((assumption(), [module()]) -> ok | term()),
     [module()],
     #{atom() => true}
 ) -> ok.
@@ -334,13 +338,12 @@ walk_class_side(Class, _After, _Below, Seen) when is_map_key(Class, Seen) ->
     ok;
 walk_class_side(Class, After, Below, Seen) ->
     lists:foreach(
-        fun({_, {_, Module, _}} = Row) ->
+        fun(Row) ->
             Fact = assumption(Row),
             Now =
-                case After =/= nobody andalso lists:member(Module, Below) of
-                    true -> ok;
-                    false when After =:= nobody -> superclass_missing;
-                    false -> After(Fact)
+                case After of
+                    nobody -> superclass_missing;
+                    _ -> After(Fact, Below)
                 end,
             Now =:= ok orelse broken(Fact, Now)
         end,

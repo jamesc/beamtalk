@@ -332,6 +332,14 @@ becomes_supervisor() ->
         ok = ?FACTS:class_side_changes(?B, Next#{superclass => 'Object'}),
         ?assertNot(changed()),
         ok = ?FACTS:class_side_changes(?B, Next#{superclass => 'Supervisor'}),
+        ?assert(changed()),
+        %% The class above becomes one: `B`'s own method does not win then.
+        ok = beamtalk_test_class_guard:forget([?B]),
+        ok = beamtalk_class_guard:set([{?B, unchanged}]),
+        Above = Next#{module => bt6614_side_a, selectors => []},
+        ok = ?FACTS:class_side_changes(?A, Above#{superclass => 'Object'}),
+        ?assertNot(changed()),
+        ok = ?FACTS:class_side_changes(?A, Above#{superclass => 'Supervisor'}),
         ?assert(changed())
     after
         Made =:= true orelse beamtalk_class_registrar:remove('Supervisor')

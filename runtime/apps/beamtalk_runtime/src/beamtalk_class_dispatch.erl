@@ -814,14 +814,15 @@ superclass.
 find_class_super_method(Selector, ClassName) ->
     find_class_side_method(Selector, superclass_from_ets(ClassName), ClassName).
 
+-doc "Whether a supervisor class answers `Selector` by starting its tree.".
+-spec is_supervisor_start(selector()) -> boolean().
+is_supervisor_start(Selector) -> ?IS_SUPERVISOR_START(Selector).
+
 -doc """
 The class-side chain walk from `ClassName` itself: what an external
 send, a class-side self-send and `respondsTo:` of `Selector` to `ClassName`
 resolve to (`find_class_side_method/3`).
 """.
--spec is_supervisor_start(selector()) -> boolean().
-is_supervisor_start(Selector) -> ?IS_SUPERVISOR_START(Selector).
-
 -spec find_class_side_method_from_class(selector(), class_name()) -> class_side_found().
 find_class_side_method_from_class(Selector, ClassName) ->
     find_class_side_method(Selector, ClassName, ClassName).
