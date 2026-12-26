@@ -856,8 +856,13 @@ impl TypeChecker {
         // "class-specific or compile-time-only construct that does not
         // warrant universal selector classification".
         if selector_name == "asType:" {
-            if let Some(Expression::ClassReference { name, .. }) = arguments.first() {
-                return Some(InferredType::known(name.name.clone()));
+            if let Some(Expression::ClassReference { name, package, .. }) = arguments.first() {
+                let package = package.as_ref().map(|p| p.name.as_str());
+                return Some(if hierarchy.describes_reference(&name.name, package) {
+                    InferredType::known(name.name.clone())
+                } else {
+                    InferredType::Dynamic(DynamicReason::Unknown)
+                });
             }
             return Some(receiver_ty.clone());
         }
@@ -1033,7 +1038,7 @@ impl TypeChecker {
         // ADR 0127 §3 "Name resolution": `json@Parser` where this hierarchy
         // only describes another package's `Parser` — nothing to check
         // against, and the user's same-named class must not capture it.
-        if hierarchy.qualified_ref_names_other_class(class_name, package.map(|p| p.name.as_str())) {
+        if !hierarchy.describes_reference(class_name, package.map(|p| p.name.as_str())) {
             return InferredType::Dynamic(DynamicReason::Unknown);
         }
 

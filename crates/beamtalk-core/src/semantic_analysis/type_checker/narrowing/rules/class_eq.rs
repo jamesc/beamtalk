@@ -49,7 +49,7 @@ fn detect(receiver: &Expression) -> Option<NarrowingInfo> {
         return None;
     }
     let var_name = extract_variable_name(var_expr)?;
-    let Some(Expression::ClassReference { name, .. }) = arguments.first() else {
+    let Some(Expression::ClassReference { name, package, .. }) = arguments.first() else {
         return None;
     };
     Some(NarrowingInfo {
@@ -57,6 +57,7 @@ fn detect(receiver: &Expression) -> Option<NarrowingInfo> {
         // via nominal-class `difference` (see `ClassTestKind`).
         class_test: Some(ClassTestInfo {
             class_name: name.name.clone(),
+            package: package.as_ref().map(|p| p.name.clone()),
             kind: ClassTestKind::Exact,
         }),
         // Provisional — `refine_class_narrowing` overwrites `true_type` with
