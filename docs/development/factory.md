@@ -8,13 +8,19 @@ repository:
 |---|---|---|---|
 | triage | triager | Is it one clear task, and still open? | if it isn't clear, or too large |
 | plan | planner | The cause or the design, the files, the tests | if only you can decide something |
-| build | coder, then the service | Code and tests, the checks, a commit. Then the push, and the pull request if there is none yet | always, before each push |
+| build | coder, then the service | Code and tests, a commit. Then the service runs `just ci-changed`, and the coder mends what fails. Then the push, and the pull request if there is none yet | always, before each push |
 | verify | reviewer | Looks for mistakes in the open pull request; back to build if there are any | |
 | ship | foreman | Says what the pull request changes and what was checked | always: you merge it, or say what has to change |
 
 What verify or you want changed becomes another commit on the same pull request. At `ship`, look at CI and
 the review on GitHub. If something is red, answer with the failing check or the comment, and the task
 goes back to build. Once you have merged, say so, and the task ends.
+
+**`just ci-changed` is run by the service**, not by an agent, before each push. If it fails, the coder gets
+the end of the output and mends it, and it runs again. After three failures in a row the task is held, and so
+it is at once if the check could not run, for example because it took more than two hours. `factory status` then
+says what to do, and `factory retry <task>` runs the check again. The question before a push says whether it
+passed on just the commit that is shown. Tasks that began before the definition had the check go on without it.
 
 A foreman decides after each stage how it goes on. Your answers go to the agents word for word.
 
@@ -57,6 +63,10 @@ A foreman decides after each stage how it goes on. Your answers go to the agents
    cp ~/beamtalk-definition/docs/development/factory-permissions.example.yaml ~/.config/factory/permissions.yaml
    chmod 600 ~/.config/factory/permissions.yaml
    ```
+
+   The definition loads only if they let the service run `just ci-changed` for the coder. In the example
+   `just *` does. If you want to allow the coder less, keep an entry `just ci-changed`. A factory from
+   before there were such checks says nothing and leaves the check out, so update it first.
 
 4. **Make two keys.** Neither goes in a file.
    - Linear: a personal API key with only the permission to read. Triager and planner get it.

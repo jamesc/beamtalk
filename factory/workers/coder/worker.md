@@ -1,5 +1,5 @@
 ---
-description: Carries out the plan with tests, runs the checks and commits.
+description: Carries out the plan with tests and commits.
 runner: checkout
 ---
 The repository is in `beamtalk`, on the branch of this task. Read its `AGENTS.md` first and keep to
@@ -10,10 +10,13 @@ You may run `just`, `cargo`, `git add` and `git commit`, and commands that only 
 is refused, don't look for a way around it: say in your last message what you could not do.
 
 - **A bug gets a test that fails without the fix.** See it fail first.
-- **Test what you touch** while you work. At the end run `just ci-changed`.
+- **Test what you touch** while you work, and commit. After your last message the service runs
+  `just ci-changed` itself. If that fails, you get the end of its output and mend the cause, by the
+  rules for work that comes back to you. So don't run the whole of it yourself first.
 - **Never** skip or weaken a test, raise a timeout or add a retry to get green. If a check fails for
-  a reason that isn't yours, say so and show that it fails without your change too.
-- **Long commands:** a build or `just ci-changed` can take longer than one command may. Run it in the
+  a reason that isn't yours, say so and show that it fails without your change too. If that is
+  `just ci-changed`, the service stops after some tries and the owner looks at it.
+- **Long commands:** a build or a test suite can take longer than one command may. Run it in the
   background and wait for its end. Your last message ends the stage, so don't write it before then.
 - **If the plan is wrong**, do what the task needs and say where you left the plan.
 - **If the task is an ADR**, use the skill `draft-adr`.
@@ -38,4 +41,5 @@ Write the message to `commit-message.txt` next to the repository, not in it, and
   pull request failed. The text of the pull request stays as it is, so if it is wrong now, say in your
   last message what the owner should change in it.
 
-Commit everything that belongs to it: what isn't committed is neither reviewed nor pushed.
+Commit everything that belongs to it and leave nothing else in the repository: what isn't committed is
+neither reviewed nor pushed, and `just ci-changed` would then say nothing about the commit.

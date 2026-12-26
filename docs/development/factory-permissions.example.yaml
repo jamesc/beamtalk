@@ -21,6 +21,9 @@ workers:
       - mcp__linear
   # This is no sandbox. The coder can change the Justfile or a test and then run it, and that code can
   # do whatever your user can, also outside the workspace and on the network.
+  #
+  # The service itself runs `just ci-changed` once the coder is done, and only because of an entry here
+  # that covers it: `just *`, or `just ci-changed` alone. Without one the definition is refused.
   coder:
     level: commands
     commands:
