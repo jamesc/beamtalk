@@ -450,7 +450,7 @@ retire_replaced_edits(Names, Path) ->
 -spec note_replaced([beamtalk_workspace_changelog:entry()], string(), binary()) -> ok.
 note_replaced(Replaced, Path, Outcome) ->
     %% The newest edit of each method or class says what there was.
-    Newest = maps:from_list([{beamtalk_workspace_changelog:shadow_key(E), E} || E <- Replaced]),
+    Newest = maps:from_list(beamtalk_workspace_changelog:with_shadow_keys(Replaced)),
     Names = lists:usort([
         beamtalk_workspace_changelog:entry_name(E)
      || E <- maps:values(Newest), not is_undone(E)

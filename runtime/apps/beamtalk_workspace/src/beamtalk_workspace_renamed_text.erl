@@ -197,7 +197,7 @@ all_sites(Rename) ->
 %% The newest entry of each target: the one a flush writes.
 -spec newest([entry()]) -> [entry()].
 newest(Entries) ->
-    maps:values(maps:from_list([{?LOG:shadow_key(E), E} || E <- by_seq(Entries)])).
+    maps:values(maps:from_list(?LOG:with_shadow_keys(by_seq(Entries)))).
 
 -spec by_seq([entry()]) -> [entry()].
 by_seq(Entries) ->
