@@ -72,16 +72,12 @@ A class can be loaded while its superclass is not (both were removed and only th
 
 ### A Superclass That Becomes Another Kind of Class
 
-Changing a class in a running system reaches its subclasses without recompiling them, with two exceptions. Reload the subclasses too when you change a superclass in one of these ways:
+A class is compiled as a value or as an actor, and its superclass decides which. When you load a superclass as another kind (from `Actor` to `Value`, say), with a field that is `late` now, or for the first time after its subclasses, the workspace compiles the loaded subclasses again. Two things to know:
 
-- **from one kind to another**: from `Actor` to `Server` (the `handleInfo:` it gains is not called in subclasses), or from `Actor` to `Value` or back (a subclass can't be started or built);
-- **an inherited field becomes `late`**: a read of it in a subclass before it is assigned fails with a `badkey` error instead of `UninitializedStateError`.
+- A subclass that doesn't compile with the new superclass keeps its old code, and the reply says so. An actor class with `state:` fields does this when its superclass becomes a `Value`, because a value has `field:` fields. Its running instances go on, but you can't start new ones. Fix the subclass and load it again; `:sync` tries it again by itself.
+- A subclass that does compile, but is no actor any more, has no code for its running instances. As those of the superclass, they stay suspended with their state: a call to one times out. They go on when the class is an actor again.
 
-BT-7128 tracks both.
-
-### A Class Loaded Before Its Superclass Is an Actor
-
-A class is compiled as a value or as an actor, and its superclass decides which. If the superclass isn't loaded, the class is compiled as an actor, with a warning. It stays one when the superclass arrives, so `new` still raises "Use spawn instead". Load the superclass, then load the class again. A project load and `:sync` put superclasses first, so you see this when you load files one by one in the wrong order, or when the superclass's file doesn't compile.
+A release that loads a new superclass without a workspace compiles nothing. It logs which subclasses to compile and load again.
 
 ### Many Stored Blocks in One Prompt Session
 

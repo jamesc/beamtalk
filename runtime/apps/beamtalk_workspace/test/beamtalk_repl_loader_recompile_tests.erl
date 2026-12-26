@@ -1,0 +1,255 @@
+%% Copyright 2026 James Casey
+%% SPDX-License-Identifier: Apache-2.0
+
+-module(beamtalk_repl_loader_recompile_tests).
+
+-moduledoc """
+Subclasses are compiled again when a load changes what their code fixes about the classes above
+them, and only then (BT-7127, BT-7128). `superclass_changes_kind.btscript` has the same for
+definitions at the prompt.
+""".
+
+-include_lib("eunit/include/eunit.hrl").
+-include_lib("beamtalk_runtime/include/beamtalk.hrl").
+
+recompile_test_() ->
+    {setup, fun suite_setup/0, fun suite_teardown/1,
+        {foreach, fun case_setup/0, fun beamtalk_test_fs:stop_project_workspace/1, [
+            fun chain_is_compiled_once/1,
+            fun sync_compiles_once_at_its_end/1,
+            fun sync_reports_and_tries_again/1,
+            fun ordinary_change_compiles_nothing/1,
+            fun live_instance_of_a_value/1,
+            fun subclass_without_a_source/1,
+            fun other_load_only_logs/1,
+            fun release_activation_leaves_gone_classes/1,
+            fun unknown_superclass_arrives/1
+        ]}}.
+
+suite_setup() ->
+    beamtalk_test_boot:compiler(),
+    ok = beamtalk_test_boot:boot_real_stdlib('Value'),
+    ok = beamtalk_capability:set(#{mode => workspace, include_compiler => true}),
+    ok = beamtalk_workspace_callback:register(beamtalk_workspace_callback_impl).
+
+suite_teardown(_) ->
+    ok = beamtalk_workspace_callback:unregister(),
+    ok = beamtalk_capability:clear().
+
+%% Names for the classes `A` above `B` above `C`.
+case_setup() ->
+    Workspace = beamtalk_test_fs:start_project_workspace("recompile", "bt7128"),
+    Id = beamtalk_test_unique:id(),
+    Workspace#{a => "Ra" ++ Id, b => "Rb" ++ Id, c => "Rc" ++ Id}.
+
+%% Both classes above `C` change with `A`: `C` is compiled once, after `B`.
+chain_is_compiled_once(Ctx = #{a := A, b := B, c := C}) ->
+    {"a chain, one file loaded", fun() ->
+        [write(Ctx, Name, Text) || {Name, Text} <- chain(Ctx, "Actor")],
+        sync(Ctx),
+        Path = write(Ctx, A, ["Value subclass: ", A, "\n  one => 1\n"]),
+        Loads = loads_during([A, B, C], fun() -> {ok, _} = load_file(Path) end),
+        ?assertEqual([A, B, C], Loads),
+        ?assertEqual(1, answer(C)),
+        %% Nobody edited them: there is nothing to undo or to save.
+        ?assertEqual([], beamtalk_workspace_changelog:entries())
+    end}.
+
+%% Two superclasses in one load, of which one is below the other; the lowest class is not in it.
+sync_compiles_once_at_its_end(Ctx = #{a := A, b := B, c := C}) ->
+    {"several superclasses, a sync", fun() ->
+        [write(Ctx, Name, Text) || {Name, Text} <- chain(Ctx, "Actor")],
+        sync(Ctx),
+        write(Ctx, A, ["Value subclass: ", A, "\n  one => 1\n"]),
+        write(Ctx, B, [A, " subclass: ", B, "\n  two => 22\n"]),
+        Loads = loads_during([A, B, C], fun() -> ?assertEqual([], sync(Ctx)) end),
+        ?assertEqual([A, B, C], Loads),
+        ?assertEqual(1, answer(C)),
+        ?assertEqual([], loads_during([A, B, C], fun() -> sync(Ctx) end))
+    end}.
+
+sync_reports_and_tries_again(Ctx = #{a := A, b := B}) ->
+    {"a subclass that does not compile, a sync", fun() ->
+        write(Ctx, A, ["Actor subclass: ", A, "\n  one => 1\n"]),
+        Kid = write(Ctx, B, [A, " subclass: ", B, "\n  state: n = 0\n"]),
+        sync(Ctx),
+        write(Ctx, A, ["Value subclass: ", A, "\n  one => 1\n"]),
+        [#{<<"message">> := Message, <<"path">> := Path} | _] = sync(Ctx),
+        ?assertEqual(Kid, binary_to_list(iolist_to_binary(Path))),
+        ?assertMatch({_, _}, binary:match(Message, <<"keeps the code compiled for its old">>)),
+        ?assertMatch({_, _}, binary:match(Message, <<"sync again">>)),
+        %% The file has not changed, and is tried again, until it compiles.
+        ?assertMatch([_ | _], sync(Ctx)),
+        write(Ctx, B, [A, " subclass: ", B, "\n  field: n = 0\n"]),
+        ?assertEqual([], sync(Ctx)),
+        ?assertEqual(1, answer(B))
+    end}.
+
+ordinary_change_compiles_nothing(Ctx = #{a := A, b := B, c := C}) ->
+    {"a change that subclasses follow by themselves", fun() ->
+        [write(Ctx, Name, Text) || {Name, Text} <- chain(Ctx, "Value")],
+        sync(Ctx),
+        Path = write(Ctx, A, ["Value subclass: ", A, "\n  field: f = 7\n  one => self.f\n"]),
+        ?assertEqual([A], loads_during([A, B, C], fun() -> {ok, _} = load_file(Path) end)),
+        ?assertEqual(7, answer(C))
+    end}.
+
+%% As the instances of the redefined class itself, it is left suspended with its state
+%% (ADR 0123), and goes on when the class is an actor again.
+live_instance_of_a_value(Ctx = #{a := A, c := C}) ->
+    {"a live instance of a class that is a value now", fun() ->
+        [write(Ctx, Name, Text) || {Name, Text} <- chain(Ctx, "Actor")],
+        sync(Ctx),
+        #beamtalk_object{pid = Pid} =
+            Live = beamtalk_message_dispatch:send(class_object(C), spawn, []),
+        ?assertEqual(1, beamtalk_message_dispatch:send(Live, one, [])),
+        {ok, _} = beamtalk_test_log:quietly(fun() ->
+            load_file(write(Ctx, A, ["Value subclass: ", A, "\n  one => 1\n"]))
+        end),
+        ?assertMatch({status, Pid, _, [_, suspended | _]}, sys:get_status(Pid)),
+        {ok, _} = load_file(write(Ctx, A, ["Actor subclass: ", A, "\n  one => 11\n"])),
+        ?assertEqual(11, beamtalk_message_dispatch:send(Live, one, [])),
+        ?assertEqual(2, beamtalk_message_dispatch:send(Live, two, [])),
+        ok = beamtalk_test_proc:stop(Pid)
+    end}.
+
+subclass_without_a_source(Ctx = #{a := A, b := B, c := C}) ->
+    {"a subclass whose source is not known", fun() ->
+        [write(Ctx, Name, Text) || {Name, Text} <- chain(Ctx, "Actor")],
+        sync(Ctx),
+        ok = beamtalk_workspace_meta:remove_class_source(list_to_binary(C)),
+        Path = write(Ctx, A, ["Value subclass: ", A, "\n  one => 1\n"]),
+        {{_, Warnings}, Loads} = installs_during([A, B, C], fun() ->
+            beamtalk_refactor_support:collect_changelog_warnings(fun() ->
+                {ok, _} = load_file(Path)
+            end)
+        end),
+        ?assertEqual([A, B], Loads),
+        Names = list_to_binary(C),
+        ?assertMatch([_], [W || W <- Warnings, binary:match(W, Names) =/= nomatch])
+    end}.
+
+%% A release can load a new module without the workspace, and may have no compiler.
+other_load_only_logs(Ctx = #{a := A, b := B, c := C}) ->
+    {"a load that is not the workspace's", fun() ->
+        [write(Ctx, Name, Text) || {Name, Text} <- chain(Ctx, "Actor")],
+        sync(Ctx),
+        Log = fun(Base) ->
+            {Module, Beam} = compile(Ctx, A, [Base, " subclass: ", A, "\n  one => 1\n"]),
+            Events = beamtalk_test_log:with_capture(fun() ->
+                {module, Module} = code:load_binary(Module, "nofile", Beam),
+                beamtalk_test_log:drain()
+            end),
+            [
+                Subclasses
+             || #{level := warning, meta := #{class := Class, subclasses := Subclasses}} <- Events,
+                Class =:= list_to_atom(A)
+            ]
+        end,
+        ?assertEqual([], Log("Actor")),
+        ?assertEqual([[list_to_atom(B), list_to_atom(C)]], Log("Value")),
+        %% Compiled code calls the module of a class directly.
+        {ok, KidModule} = beamtalk_class_metadata:lookup_module(list_to_atom(C)),
+        try KidModule:spawn() of
+            _ -> error(spawned)
+        catch
+            error:#{error := #beamtalk_error{kind = instantiation_error, hint = Hint}} ->
+                ?assertEqual(
+                    iolist_to_binary([
+                        "its superclass ", A, " was an actor and is not one any more. ",
+                        "Load the class again"
+                    ]),
+                    beamtalk_text:to_binary(Hint)
+                )
+        end
+    end}.
+
+%% The application activates its modules at every start, a restart too (BT-7176).
+release_activation_leaves_gone_classes(Ctx = #{a := A, b := B}) ->
+    {"a restart of the application", fun() ->
+        Ebin = filename:join(maps:get(project, Ctx), "ebin"),
+        ok = filelib:ensure_path(Ebin),
+        Modules = [
+            begin
+                {Module, Beam} = compile(Ctx, Name, ["Value subclass: ", Name, "\n  one => 1\n"]),
+                ok = file:write_file(filename:join(Ebin, atom_to_list(Module) ++ ".beam"), Beam),
+                Module
+            end
+         || Name <- [A, B]
+        ],
+        true = code:add_patha(Ebin),
+        try
+            Activate = fun() -> beamtalk_module_activation:activate_modules(Modules, #{}) end,
+            ?assertEqual({ok, []}, Activate()),
+            ?assertEqual([1, 1], [answer(Name) || Name <- [A, B]]),
+            _ = beamtalk_message_dispatch:send(class_object(B), removeFromSystem, []),
+            ?assertEqual({ok, []}, Activate()),
+            ?assertEqual(1, answer(A)),
+            ?assertNot(beamtalk_class_registry:class_exists(list_to_atom(B)))
+        after
+            code:del_path(Ebin)
+        end
+    end}.
+
+unknown_superclass_arrives(Ctx = #{a := A, b := B, c := C}) ->
+    {"a class loaded before its superclass", fun() ->
+        [{_, _}, {_, TextB}, {_, TextC}] = chain(Ctx, "Value"),
+        {ok, _} = load_file(write(Ctx, B, TextB)),
+        {ok, _} = load_file(write(Ctx, C, TextC)),
+        PathA = write(Ctx, A, ["Value subclass: ", A, "\n  one => 1\n"]),
+        ?assertEqual([A, B, C], loads_during([A, B, C], fun() -> {ok, _} = load_file(PathA) end)),
+        ?assertEqual(1, answer(C))
+    end}.
+
+%%% Helpers
+
+compile(Ctx, Name, Text) ->
+    Path = write(Ctx, Name, Text),
+    {ok, Beam, _Classes, Module} = beamtalk_repl_compiler:compile_file(
+        binary_to_list(iolist_to_binary(Text)), Path, false, undefined
+    ),
+    {Module, Beam}.
+
+chain(#{a := A, b := B, c := C}, Base) ->
+    [
+        {A, [Base, " subclass: ", A, "\n  one => 1\n"]},
+        {B, [A, " subclass: ", B, "\n  two => 2\n"]},
+        {C, [B, " subclass: ", C, "\n  three => 3\n"]}
+    ].
+
+write(#{project := Project}, Name, Text) ->
+    Path = filename:join([Project, "src", Name ++ ".bt"]),
+    ok = file:write_file(Path, Text),
+    Path.
+
+%% The errors of a sync.
+sync(#{project := Project}) ->
+    {ok, #{errors := Errors}} = beamtalk_workspace_project_sync:sync_project(Project, #{}),
+    Errors.
+
+load_file(Path) -> beamtalk_repl_loader_reload:reload_class_file(Path).
+
+class_object(Class) -> beamtalk_class_registry:resolve_class_object(list_to_atom(Class)).
+
+%% `one` of a new instance of a value class.
+answer(Class) ->
+    Instance = beamtalk_message_dispatch:send(class_object(Class), new, []),
+    beamtalk_message_dispatch:send(Instance, one, []).
+
+%% Which of `Classes` were installed while `Fun` ran, in order, each as often as it was. `Fun` runs
+%% in another process, and so do the installs, as no edit executor is running.
+loads_during(Classes, Fun) ->
+    {_, Loads} = installs_during(Classes, Fun),
+    Loads.
+
+installs_during(Classes, Fun) ->
+    Names = [list_to_binary(C) || C <- Classes],
+    {Result, Calls} = beamtalk_test_trace:calls_during(
+        Fun, [{beamtalk_workspace_install_journal, install, 2}]
+    ),
+    {Result, [
+        binary_to_list(Name)
+     || {_, install, [#{classes := Installed}, _]} <- Calls,
+        Name <- beamtalk_repl_loader_support:class_keys(Installed),
+        lists:member(Name, Names)
+    ]}.
