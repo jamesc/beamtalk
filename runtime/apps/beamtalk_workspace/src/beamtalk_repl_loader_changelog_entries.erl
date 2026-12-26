@@ -420,7 +420,7 @@ retire_replaced_edits(Names, Path) ->
     Replaced = [
         E
      || E <- beamtalk_workspace_changelog:active_entries(),
-        lists:member(beamtalk_workspace_changelog:entry_class(E), Names),
+        lists:any(fun(Name) -> beamtalk_workspace_changelog:is_of_class(E, Name) end, Names),
         not beamtalk_workspace_changelog:entry_flushable(E),
         not lists:member(
             beamtalk_workspace_changelog:entry_kind(E), ['rename-class', 'rename-method']
@@ -653,7 +653,7 @@ is_known_definition(DiskDefinition, ClassNameBin, LiveSource, Current) ->
     Pending = [
         Definition
      || E <- beamtalk_workspace_changelog:active_entries(),
-        beamtalk_workspace_changelog:entry_class(E) =:= ClassNameBin,
+        beamtalk_workspace_changelog:is_of_class(E, ClassNameBin),
         beamtalk_workspace_changelog:entry_kind(E) =:= 'class-def',
         beamtalk_workspace_changelog:entry_flushable(E),
         {ok, Definition} <- [beamtalk_workspace_changelog:read_prev_source_body(E)]
@@ -1429,7 +1429,7 @@ protocol_removed(NameBin, Snapshot) ->
     Unsaved = [
         beamtalk_workspace_changelog:entry_seq(E)
      || E <- beamtalk_workspace_changelog:active_entries(),
-        beamtalk_workspace_changelog:entry_class(E) =:= NameBin,
+        beamtalk_workspace_changelog:is_of_class(E, NameBin),
         beamtalk_workspace_kinds:rename(beamtalk_workspace_changelog:entry_kind(E)) =:= none
     ],
     case {Snapshot, beamtalk_workspace_changelog:retire_entries(Unsaved)} of

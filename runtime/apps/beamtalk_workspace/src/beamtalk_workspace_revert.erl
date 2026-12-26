@@ -23,7 +23,6 @@ external-drift check and the structured revert errors.
 %% The parts `beamtalk_workspace_revert_set` puts together.
 -export([
     remove_reverted_class/1,
-    reinstall_reverted_class/3,
     reinstall_reverted_class/5,
     revert_rename_entry/2,
     retire_reverted_entries/3,
@@ -348,7 +347,9 @@ revert_in_edit(ClassNameBin, SelectorAtom, TargetSide, AuthorKind) ->
             %% state was "this class existed", so undo the removal by
             %% recompiling and reinstalling the whole class from its recorded
             %% prior source — a class-level target, not a single-method patch.
-            reinstall_reverted_class(ClassNameBin, PrevBody, Entry);
+            %% `revertAll:` undoes a removal the same way.
+            ok = beamtalk_workspace_revert_set:undo_removal(ClassNameBin, PrevBody, Entry),
+            class_object_for(ClassNameBin);
         restore_class ->
             restore_replaced_class(ClassNameBin);
         {redefine_class, _PrevDefinition, Entry} ->
@@ -860,7 +861,7 @@ pending_replacements(ClassNameBin) ->
     Pending = [
         {beamtalk_workspace_changelog:entry_seq(E), E}
      || E <- beamtalk_workspace_changelog:active_entries(),
-        beamtalk_workspace_changelog:entry_class(E) =:= ClassNameBin,
+        beamtalk_workspace_changelog:is_of_class(E, ClassNameBin),
         is_definition(E),
         beamtalk_workspace_changelog:entry_source_file(E) =:= undefined
     ],
@@ -1006,7 +1007,7 @@ remove_reverted_class(ClassNameBin) ->
 
 -doc """
 Undo a `'remove-class'` entry (ADR 0113): recompile and reinstall the
-whole class from `PrevBody` (the entry's recorded `prev_source_ref`), reusing
+whole class from `Body`, its source at the removal, reusing
 the same `newClass:at:` install chokepoint `new-class` revert already uses
 (ADR 0082) rather than a second whole-class-install mechanism.
 
@@ -1018,27 +1019,18 @@ is a loud structured error rather than a silent no-op, matching this module's
 error contract elsewhere (never guess, never drop a revert silently).
 
 Before reinstalling, `check_no_external_drift/3` compares the file currently
-on disk at `SourceFile` against `PrevBody`: a still-*pending* `'remove-class'` entry never touches disk
+on disk at `File` against `OnDisk`, what it says when nobody has edited it since: a still-*pending* `'remove-class'` entry never touches disk
 itself (Tier 2 removals only unlink on an explicit
 `flushIncludingDestructive`), so in the common case the file this reads is
 exactly what was there when the class was removed — unless someone edited it
 out-of-band (another session, git, an editor) while the removal sat pending,
-in which case reinstalling `PrevBody` over that edit and retiring the entry
-as "cleanly reverted" would silently discard it. `PrevBody` is the class's
-*live* source at removal time, so it also has the edits and renames that were
-pending then; the check applies those to the file before it compares (BT-6963). On
+in which case reinstalling `Body` over that edit and retiring the entry
+as "cleanly reverted" would silently discard it. The class's *live* source at removal
+time also has the edits that were pending then, which `OnDisk` is without; pending
+renames are applied to the file before it is compared (BT-6963). On
 any mismatch, this raises a structured error and returns *before* reinstalling or
 retiring — the class stays removed and the
 original entry stays pending, exactly as if revert had never been called.
-""".
--spec reinstall_reverted_class(binary(), binary(), beamtalk_workspace_changelog:entry()) -> term().
-reinstall_reverted_class(ClassNameBin, PrevBody, Entry) ->
-    File = beamtalk_workspace_changelog:entry_source_file(Entry),
-    reinstall_reverted_class(ClassNameBin, PrevBody, PrevBody, File, Entry).
-
--doc """
-`reinstall_reverted_class/3` with a source and a file of the caller's, `Body` and
-`File`. `OnDisk` is what the file says when nobody has edited it since.
 """.
 -spec reinstall_reverted_class(
     binary(), binary(), binary(), binary() | undefined, beamtalk_workspace_changelog:entry()
@@ -1116,7 +1108,7 @@ records the whole prior file rather than a span. Three outcomes:
 
 Either error case returns *without* reinstalling or retiring the entry, so a
 failed revert leaves the class removed and the original entry pending — the
-caller (`reinstall_reverted_class/3`) never reaches the reinstall step.
+caller (`reinstall_reverted_class/5`) never reaches the reinstall step.
 """.
 -spec check_no_external_drift(binary(), binary(), binary()) -> ok | {error, #beamtalk_error{}}.
 check_no_external_drift(SourceFile, PrevBody, ClassNameBin) ->

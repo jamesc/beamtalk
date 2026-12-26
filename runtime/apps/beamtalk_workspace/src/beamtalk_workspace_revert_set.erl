@@ -26,7 +26,7 @@ for each class, and one that was saved by then is left alone.
 
 -include_lib("beamtalk_runtime/include/beamtalk.hrl").
 
--export([changeLogRevertAll/1, revert_entries/1, undo_edits/2]).
+-export([changeLogRevertAll/1, revert_entries/1, undo_edits/2, undo_removal/3]).
 
 -ifdef(TEST).
 -export([undo_unit/1, message/1]).
@@ -113,6 +113,16 @@ undo_edits(ClassNameBin, [Edit | _] = Edits) ->
                     ])
                 )}
     end.
+
+-doc """
+Bring the class that `Removal` removed back with `Source`, its source at the removal,
+for `beamtalk_workspace_revert`, which runs this in its own edit. The edits that were
+pending then stay pending. Raises when the file was edited since.
+""".
+-spec undo_removal(binary(), binary(), entry()) -> ok.
+undo_removal(ClassNameBin, Source, Removal) ->
+    {ok, ok} = reinstall(ClassNameBin, Source, ?LOG:entry_source_file(Removal), Removal),
+    ok.
 
 -spec revert_in_edit([non_neg_integer()]) -> {ok, summary()} | {error, #beamtalk_error{}}.
 revert_in_edit(Seqs) ->
@@ -753,7 +763,7 @@ edits_of(ClassNameBin) ->
         E
      || E <- ?LOG:entries(),
         not ?LOG:entry_is_prior_epoch(E),
-        ?LOG:entry_class(E) =:= ClassNameBin orelse ?LOG:rewrote(E, ClassNameBin, Files)
+        ?LOG:is_of_class(E, ClassNameBin) orelse ?LOG:rewrote(E, ClassNameBin, Files)
     ].
 
 -spec retire(binary(), [entry()]) -> ok.

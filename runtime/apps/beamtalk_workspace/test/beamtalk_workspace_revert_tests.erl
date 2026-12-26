@@ -47,14 +47,14 @@ lives here rather than in a `.bt`/`.btscript` file.
 ADR 0113 Phase 3: also covers `revert:` itself for `"remove-class"`
 entries — recompile+reinstall the whole class from `prev_source_ref`, reusing
 the `newClass:at:` install path (`find_revert_target/3`'s `reinstall_class`
-outcome, `beamtalk_workspace_revert:reinstall_reverted_class/3`,
+outcome, `beamtalk_workspace_revert:reinstall_reverted_class/5`,
 `beamtalk_repl_loader_newclass:revert_remove_class/2`) — and the post-flush "nothing to
 revert" degrade for both `"remove-method"` and `"remove-class"` entries (an
 entry drops out of the active ChangeLog view once flushed, matching ADR
 0082/0113's documented "best-effort, pre-flush semantics only" contract).
 
 Also covers
-`check_no_external_drift/3` — the drift check `reinstall_reverted_class/3`
+`check_no_external_drift/3` — the drift check `reinstall_reverted_class/5`
 runs before reinstalling a pending `"remove-class"` entry's snapshot, so a
 concurrent out-of-band edit landing on the recorded `sourceFile` while the
 removal sat pending is detected (and refused) instead of silently discarded.
@@ -215,7 +215,7 @@ revert_e2e_test_() ->
             %% as cleanly reverted.
             fun revert_remove_class_entry_no_drift_reverts_as_before/1,
             fun revert_remove_class_entry_detects_external_drift_and_refuses_to_reinstall/1,
-            fun revert_remove_class_entry_detects_drift_from_unflushed_patch_too/1,
+            fun revert_remove_class_entry_after_edits_of_the_class/1,
             fun revert_remove_class_entry_detects_file_deleted_externally/1,
             fun revert_remove_method_entry_after_flush_is_unsupported/1,
             fun revert_remove_class_entry_after_flush_is_unsupported/1,
@@ -3989,7 +3989,7 @@ revert_remove_class_entry_recovers_prev_source_from_disk_when_changelog_copy_mis
     ].
 
 %%====================================================================
-%% `reinstall_reverted_class/3`
+%% `reinstall_reverted_class/5`
 %% must detect drift between the recorded `prev_source_ref` snapshot and the
 %% current on-disk file before treating a pending "remove-class" entry as
 %% cleanly reverted (`check_no_external_drift/3`).
@@ -4082,52 +4082,77 @@ revert_remove_class_entry_detects_external_drift_and_refuses_to_reinstall(#{
         ?_assertEqual(1, length(ActiveForClass))
     ].
 
-%% Not every disk/snapshot mismatch `check_no_external_drift/3` catches is a
-%% *genuine* external edit: `capture_class_removal_snapshot/1` records
-%% `prev_source_ref` from the class's *tracked in-memory* source
-%% (`beamtalk_workspace_meta:get_class_source/1`), not a fresh disk read at
-%% removal time. Autoflush defaults to `false` (`autoflush/0`'s doc), so a
-%% durable method patch does NOT reach disk until an explicit flush — if such
-%% a patch landed on this class before it was removed, `prev_source_ref`
-%% captures the *patched* (still-unflushed) content while disk still has the
-%% pre-patch content, with nobody having touched the file externally at all.
-%% The drift check cannot tell this apart from a real external edit (both are
-%% a content mismatch with no further signal), so it raises the same
-%% structured error either way — documented behaviour, not an oversight (see
-%% `check_no_external_drift/3`'s doc): the revert is conservatively refused
-%% rather than guessing which of the two divergent sources is "correct," and
-%% nothing is lost — the class stays removed, the pending patch's own
-%% ChangeEntry is untouched, and the removal entry stays pending so revert
-%% can be retried (e.g. after flushing the patch first).
-revert_remove_class_entry_detects_drift_from_unflushed_patch_too(#{tmp := Tmp, unique := U}) ->
-    ClassName = list_to_binary("Bt3213UnflushedPatch" ++ U),
-    {ok, _} = define_project_class(Tmp, ClassName, ["  base => 1\n"]),
-    ?assertEqual(false, beamtalk_workspace_interface_primitives:autoflush()),
-    %% Durable patch, autoflush off — memory now has `base => 2`, disk still
-    %% has `base => 1`. No external edit occurred.
-    {ok, _} = beamtalk_repl_eval:compile_method(
-        ClassName, <<"base">>, <<"^ 2">>, durable, <<"sess">>, human
+%% The edits of a class before its removal are no external edit (BT-7156), whether they are
+%% still pending or were undone: the class comes back as it was, what was pending is so
+%% again, and a flush then writes just that. Its source differs from the file in the edits, and
+%% in blank lines once an edit was undone.
+revert_remove_class_entry_after_edits_of_the_class(Ctx) ->
+    [revert_removal_after(Ctx, Case) || Case <- edits_before_a_removal()].
+
+%% {name, edits, whether each is undone before the removal, lines of the file after a flush}
+edits_before_a_removal() ->
+    Change = {<<"base">>, <<"base => 2">>, instance},
+    Add = {<<"extra">>, <<"extra => 3">>, instance},
+    AddClassSide = {<<"make">>, <<"make => 4">>, class},
+    Unchanged = [<<"base => 1">>, <<"other => 5">>],
+    [
+        {"change", [Change], pending, [<<"base => 2">>, <<"other => 5">>]},
+        {"add", [Add], pending, Unchanged ++ [<<"extra => 3">>]},
+        {"class side", [AddClassSide], pending, Unchanged ++ [<<"class make => 4">>]},
+        {"two", [Change, Add], pending, [
+            <<"base => 2">>, <<"other => 5">>, <<"extra => 3">>
+        ]},
+        {"undone change", [Change], undone, Unchanged},
+        {"undone add", [Add], undone, Unchanged},
+        {"undone class side", [AddClassSide], undone, Unchanged}
+    ].
+
+revert_removal_after(#{tmp := Tmp, unique := U}, {Name, Edits, State, Expected}) ->
+    ClassName = iolist_to_binary(["Bt7156", string:replace(Name, " ", "", all), U]),
+    %% No blank line after the header, which the source has once a method was edited.
+    {ok, ClassAtom} = define_project_class(Tmp, ClassName, ["  base => 1\n", "  other => 5\n"]),
+    lists:foreach(
+        fun({Selector, Source, Side}) ->
+            {ok, _} = beamtalk_repl_eval:compile_method(
+                ClassName, Selector, Source, durable, <<"sess">>, human, Side
+            ),
+            _ = [
+                beamtalk_workspace_interface_primitives:revert_method(ClassName, Selector, Side)
+             || State =:= undone
+            ]
+        end,
+        Edits
     ),
-    ClassAtom = binary_to_atom(ClassName, utf8),
+    Pending = pending_of(ClassName),
+    Live = beamtalk_workspace_meta:get_class_source(ClassName),
     _ = beamtalk_behaviour_intrinsics:classRemoveFromSystemByName(ClassAtom),
-    RevertResult = beamtalk_workspace_interface_primitives:revert_method(
+    Reverted = beamtalk_workspace_interface_primitives:revert_method(
         ClassName, <<"remove-class">>
     ),
-    LoadedAfterRevert = beamtalk_class_registry:class_exists(ClassAtom),
-    ActiveForClass = [
-        E
+    Back = beamtalk_workspace_meta:get_class_source(ClassName),
+    PendingAfter = pending_of(ClassName),
+    {ok, #{conflicts := Conflicts}} = beamtalk_workspace_flush:flush(),
+    {ok, File} = file:read_file(project_class_path(Tmp, ClassName)),
+    {Name, [
+        ?_assertMatch({ok, _}, Reverted),
+        ?_assert(beamtalk_class_registry:class_exists(ClassAtom)),
+        ?_assertEqual(code_lines(Live), code_lines(Back)),
+        ?_assertEqual(Pending, PendingAfter),
+        ?_assertEqual([], Conflicts),
+        ?_assertEqual(Expected, tl(code_lines(File))),
+        ?_assertEqual([], pending_of(ClassName))
+    ]}.
+
+pending_of(ClassName) ->
+    [
+        beamtalk_workspace_changelog:entry_seq(E)
      || E <- beamtalk_workspace_changelog:active_entries(),
         beamtalk_workspace_changelog:entry_class(E) =:= ClassName
-    ],
-    [
-        %% The revert fails loudly instead of silently picking one source.
-        ?_assertMatch({error, #beamtalk_error{}}, RevertResult),
-        %% The class stays removed — nothing was reinstalled.
-        ?_assertNot(LoadedAfterRevert),
-        %% Both the pending method-patch entry and the remove-class entry are
-        %% still there, untouched — nothing was silently dropped.
-        ?_assertEqual(2, length(ActiveForClass))
     ].
+
+code_lines(Text) ->
+    Lines = binary:split(unicode:characters_to_binary(Text), <<"\n">>, [global]),
+    [string:trim(L) || L <- Lines, string:trim(L) =/= <<>>].
 
 %% The `enoent` branch of `check_no_external_drift/3`: the recorded
 %% `sourceFile` was deleted out-of-band (not via `flushIncludingDestructive`,
