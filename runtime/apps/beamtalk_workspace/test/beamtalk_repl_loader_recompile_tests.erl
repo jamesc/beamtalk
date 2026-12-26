@@ -11,6 +11,7 @@ definitions at the prompt.
 
 -include_lib("eunit/include/eunit.hrl").
 -include_lib("beamtalk_runtime/include/beamtalk.hrl").
+-include_lib("beamtalk_test_support/include/beamtalk_test_assert.hrl").
 
 recompile_test_() ->
     {setup, fun suite_setup/0, fun suite_teardown/1,
@@ -200,20 +201,15 @@ other_load_only_logs(Ctx = #{a := A, b := B, c := C}) ->
         ?assertEqual([[list_to_atom(B), list_to_atom(C)]], Log("Value")),
         %% Compiled code calls the module of a class directly.
         {ok, KidModule} = beamtalk_class_metadata:lookup_module(list_to_atom(C)),
-        try KidModule:spawn() of
-            _ -> error(spawned)
-        catch
-            error:#{error := #beamtalk_error{kind = instantiation_error, hint = Hint}} ->
-                ?assertEqual(
-                    iolist_to_binary([
-                        "its superclass ",
-                        A,
-                        " was an actor and is not one any more. ",
-                        "Load the class again"
-                    ]),
-                    beamtalk_text:to_binary(Hint)
-                )
-        end
+        ?assertBtErrorHintContains(
+            instantiation_error,
+            _,
+            _,
+            iolist_to_binary([
+                "its superclass ", A, " was an actor and is not one any more. Load the class again"
+            ]),
+            KidModule:spawn()
+        )
     end}.
 
 %% The application activates its modules at every start, a restart too (BT-7176).
