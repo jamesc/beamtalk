@@ -224,6 +224,20 @@ other_load_only_logs(Ctx = #{a := A, b := B, c := C}) ->
         Late = A ++ "late",
         ?assertEqual([], Load(A ++ "kid", Late)),
         ?assertEqual([], Load(Late, "Actor")),
+        %% No build knew a class that `ClassBuilder` makes.
+        Built = A ++ "built",
+        ?assertEqual([], Load(B ++ "kid", Built)),
+        Events = beamtalk_test_log:with_capture(fun() ->
+            {ok, _} = beamtalk_class_builder:register(#{
+                className => list_to_atom(Built), superclassRef => 'Value'
+            }),
+            beamtalk_test_log:drain()
+        end),
+        ?assertMatch([_], [
+            E
+         || #{level := warning, meta := #{subclasses := Kids}} = E <- Events,
+            Kids =:= [list_to_atom(B ++ "kid")]
+        ]),
         ?assertEqual([[list_to_atom(B), list_to_atom(C)]], Load(A, "Value")),
         %% Compiled code calls the module of a class directly.
         {ok, KidModule} = beamtalk_class_metadata:lookup_module(list_to_atom(C)),

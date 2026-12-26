@@ -127,18 +127,21 @@ before_change(Class) ->
 Log which subclasses have to be compiled and loaded again after a change of `Class` that is not
 an install of the workspace, which does that itself. `Meta` is the metadata of the new class.
 
-A chain that ended in a class that was not loaded is no change: a system loads its modules in
-any order, and the build compiled the subclasses for what is loaded now. Nor is a class of the
-standard library, which replaces what it was at the start of the VM.
+A module that brings a class which was missing above others is no change: a system loads its
+modules in any order, and the build compiled the subclasses for what is loaded now. A class
+without a module (`ClassBuilder`) was in no build. A class of the standard library is no change
+either: it replaces what it was at the start of the VM.
 """.
 -spec warn_changed(class_name(), heritage() | no_subclasses, map()) -> ok.
 warn_changed(_Class, no_subclasses, _Meta) ->
     ok;
-warn_changed(_Class, #{base := unknown}, _Meta) ->
-    ok;
-warn_changed(Class, Before, Meta) ->
+warn_changed(Class, #{base := Base} = Before, Meta) ->
     case of_class(Class, Meta) of
         Before ->
+            ok;
+        _ when Base =:= unknown ->
+            beamtalk_class_metadata:is_module_less(Class) andalso
+                log_changed(Class, Before, of_class(Class, Meta)),
             ok;
         #{base := Class} ->
             ok;
@@ -147,18 +150,22 @@ warn_changed(Class, Before, Meta) ->
                 true ->
                     ok;
                 _ ->
-                    Subclasses = subclasses([Class]),
-                    ?LOG_WARNING(
-                        "~ts has changed in a way that its loaded subclasses were not compiled "
-                        "for. Compile and load them again: ~ts",
-                        [Class, lists:join(", ", [atom_to_binary(S) || S <- Subclasses])],
-                        #{
-                            class => Class,
-                            before => Before,
-                            now => After,
-                            subclasses => Subclasses,
-                            domain => [beamtalk, runtime]
-                        }
-                    )
+                    log_changed(Class, Before, After)
             end
     end.
+
+-spec log_changed(class_name(), heritage(), heritage()) -> ok.
+log_changed(Class, Before, After) ->
+    Subclasses = subclasses([Class]),
+    ?LOG_WARNING(
+        "~ts has changed in a way that its loaded subclasses were not compiled "
+        "for. Compile and load them again: ~ts",
+        [Class, lists:join(", ", [atom_to_binary(S) || S <- Subclasses])],
+        #{
+            class => Class,
+            before => Before,
+            now => After,
+            subclasses => Subclasses,
+            domain => [beamtalk, runtime]
+        }
+    ).

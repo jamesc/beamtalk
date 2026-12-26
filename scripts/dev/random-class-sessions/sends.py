@@ -147,6 +147,7 @@ def apply(t,a):
         if DEPC.pop(t[1],0) and ACT: [I.pop(v) for v in list(I) if I[v]==t[1]]  # the project's class replaces the dependency's: another class, whose actors keep running
         while sup not in C and sup in W: sup=W[sup]
         C[t[1]]={"id":fresh()} if t[1] not in C else C[t[1]]; src(C[t[1]],sup,t[3]); broken(t[1]) and C[t[1]].update(orphan=1); W.pop(t[1],None)
+        if not broken(t[1]): [C[x].pop("orphan",None) for x in C if t[1] in chain(x)]  # compiled again now that all above them is there
     elif t[0]=="patch" and t[1] in C:
         c=C[t[1]]; sup,ms=c["src"] or (c["sup"],{}); src(c,sup,{**ms,t[2]:t[3]})
     elif t[0]=="unpatch" and t[1] in C:
