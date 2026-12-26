@@ -29,7 +29,7 @@ callers (BT-7120). `beamtalk_class_guard_model_tests` runs the same classes thro
 -define(CHAIN_C, 'BT6614SideB<BT6614SideA<Object<ProtoObject').
 
 facts_test_() ->
-    {setup, fun ?MODEL:setup/0, fun ?GUARD_MODEL:teardown/1,
+    {setup, fun ?GUARD_MODEL:setup/0, fun ?GUARD_MODEL:teardown/1,
         {foreach, fun two_classes/0, fun(_) -> ok end, [
             {"facts that hold", fun holding/0},
             {"a change of one class leaves the others", fun only_that_class/0},
@@ -47,6 +47,7 @@ facts_test_() ->
             {"the facts are lost", fun facts_lost/0},
             {"the registrar doesn't answer", fun no_registrar/0},
             {"a change between the comparison and the guard", fun change_while_recording/0},
+            {"a call while the facts are recorded", fun call_while_recording/0},
             {"superclasses that no atom can hold", fun chain_too_long/0},
             {"a fun over a compiled class method", fun fun_over_compiled/0},
             {"somebody else loaded the guard", fun foreign_guard/0},
@@ -503,6 +504,48 @@ change_while_recording() ->
         {'DOWN', Ref, process, Recorder, Reason} -> ?assertEqual(normal, Reason)
     end,
     ?assert(changed(?C)).
+
+%% A fact about a class that isn't there is in the table, and the guard still says that nothing changed.
+%% A call of the module that gives the fact would be undefined now, so it has to wait for the `-on_load`.
+call_while_recording() ->
+    Fact = {class_side, ?C, alpha, bt6614_side_c, class_alpha},
+    Caller = bt6614_side_caller,
+    ok = beamtalk_class_assumptions:record([{getter, ?C, value}]),
+    Test = self(),
+    {Loader, Ref} = guards_locked(
+        fun() ->
+            Caller = beamtalk_test_module:load(
+                io_lib:format(
+                    "-module(~p).\n-export([send/0]).\n-on_load(facts/0).\n"
+                    "facts() -> beamtalk_class_assumptions:record([~0p]).\n"
+                    "send() -> case ~p:changed() of\n"
+                    "  false -> bt6614_side_c:class_alpha(self);\n"
+                    "  true -> ~p:dynamic(~p, alpha)\n"
+                    "end.\n",
+                    [Caller, Fact, beamtalk_class_guard:name(?C), ?MODEL, ?C]
+                )
+            )
+        end,
+        fun() ->
+            %% White-box: what a send of another process could go by.
+            ?assertMatch([_], ets:lookup(?FACTS, {class_side, ?C})),
+            ?assertNot(changed(?C)),
+            Sender = spawn_link(fun() -> Test ! {sent, Caller:send()} end),
+            ok = beamtalk_test_wait:until(fun() ->
+                erlang:process_info(Sender, status) =:= {status, waiting}
+            end)
+        end
+    ),
+    try
+        receive
+            {'DOWN', Ref, process, Loader, Reason} -> ?assertEqual(normal, Reason)
+        end,
+        receive
+            {sent, Answer} -> ?assertEqual(class_not_found, Answer)
+        end
+    after
+        ok = beamtalk_test_module:unload(Caller)
+    end.
 
 loads_a_guard() ->
     lists:member(whereis(beamtalk_class_registrar), beamtalk_fifo_lock:queue(beamtalk_class_guard)).

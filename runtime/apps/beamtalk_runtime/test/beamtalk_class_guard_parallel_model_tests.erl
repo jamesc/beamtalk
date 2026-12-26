@@ -18,5 +18,5 @@ time limit, and the two properties together came too close to it.
 %% Only when BT_MODEL_CASES is set (the nightly run and `just test-models-soak`).
 soak_test_() ->
     beamtalk_test_model:soak(
-        [parallel], ?MODEL, fun beamtalk_class_side_model_tests:setup/0, fun ?MODEL:teardown/1
+        [parallel], ?MODEL, fun ?MODEL:setup/0, fun ?MODEL:teardown/1
     ).

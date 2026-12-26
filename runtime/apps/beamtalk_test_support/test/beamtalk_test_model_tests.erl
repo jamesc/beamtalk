@@ -85,6 +85,7 @@ check_test_() ->
         fun check_reads_the_enabled_flag/1,
         fun check_fails_with_a_saved_counterexample/1,
         fun check_wraps_every_case_in_around_case/1,
+        fun parts_run_each_case_once/1,
         fun check_rejects_a_non_sequential_kind/1
     ]}.
 
@@ -167,6 +168,27 @@ check_wraps_every_case_in_around_case(Dir) ->
             )
         ),
         ?assertEqual(7, ?FIXTURE:cases_run())
+    end.
+
+%% Seven cases in three tests: seven runs, and a test runs only the cases of its own part.
+parts_run_each_case_once(Dir) ->
+    fun() ->
+        ?FIXTURE:set_enabled(true),
+        _ = [ok = Test() || {_, Test} <- beamtalk_test_model:sequential_parts(?FIXTURE, 7, 3)],
+        ?assertEqual(7, ?FIXTURE:cases_run()),
+        ?FIXTURE:set_bug(true),
+        Failed = [
+            begin
+                Opts = opts(Dir, #{part => {Part, 3}, max_shrinks => 0}),
+                {error, {model_failure, _, _, #{case_index := Index}}, _} =
+                    capture_error(fun() ->
+                        beamtalk_test_model:check(sequential, ?FIXTURE, Opts)
+                    end),
+                Index rem 3
+            end
+         || Part <- [1, 2, 3]
+        ],
+        ?assertEqual([1, 2, 0], Failed)
     end.
 
 check_rejects_a_non_sequential_kind(Dir) ->
