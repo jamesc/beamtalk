@@ -1292,7 +1292,8 @@ normalize_categories(Categories) ->
 %% Reshape one raw decoded category map into its canonical Erlang-side
 %% contract: `#{name := binary() | undefined, divider_span := #{start :=
 %% non_neg_integer(), 'end' := non_neg_integer()} | undefined, methods :=
-%% [#{selector := binary(), side := instance | class, span := #{...}}]}'.
+%% [#{selector := binary(), side := instance | class, span := #{...},
+%% divider_start := non_neg_integer() | undefined}]}'.
 %%
 %% Pattern-matching every key here — rather than passing the decoded map
 %% through opaquely, as the previous version of this function did — keeps
@@ -1321,10 +1322,17 @@ normalize_span(#{start := Start, 'end' := End}) ->
     #{start => Start, 'end' => End}.
 
 -spec normalize_categorized_method(map()) -> map().
-normalize_categorized_method(#{selector := Selector, side := Side, span := Span}) when
+normalize_categorized_method(#{
+    selector := Selector, side := Side, span := Span, divider_start := DividerStart
+}) when
     Side =:= instance; Side =:= class
 ->
-    #{selector => Selector, side => Side, span => normalize_span(Span)};
+    #{
+        selector => Selector,
+        side => Side,
+        span => normalize_span(Span),
+        divider_start => DividerStart
+    };
 normalize_categorized_method(Other) ->
     error({malformed_categorize_methods_response, Other}).
 
