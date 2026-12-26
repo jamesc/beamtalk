@@ -70,7 +70,7 @@ rows() ->
     [
      {"List `at:`", fun(T) -> 'bt@stdlib@list':'__method_at:'(element(1, T), element(2, T)) end, {L, 5}},
      {"List `take:`", fun(T) -> 'bt@stdlib@list':'__method_take:'(element(1, T), element(2, T)) end, {L, 3}},
-     {"List `++`", fun(T) -> 'bt@stdlib@list':'++'(element(1, T), element(2, T)) end, {L, L}},
+     {"List `++`", fun(T) -> 'bt@stdlib@list':'__method_++'(element(1, T), element(2, T)) end, {L, L}},
      {"List `collect:` (var block)", fun(T) -> 'bt@stdlib@list':'__method_collect:'(element(1, T), element(2, T)) end, {L, Id}},
      {"List `do:` (var block)", fun(T) -> 'bt@stdlib@list':'__method_do:'(element(1, T), element(2, T)) end, {L, Id}},
      {"List `inject:into:` (var block)",
