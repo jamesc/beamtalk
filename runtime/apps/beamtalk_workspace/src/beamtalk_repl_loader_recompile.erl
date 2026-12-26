@@ -189,11 +189,12 @@ recompile_all(Stale, StopAt) ->
         [Class || {Class, _, _} <- Failed] ++ NoTime
     ),
     FailedModules = [module_of(Class) || {Class, _, _} <- Failed],
-    ok = beamtalk_class_heritage:compiled([
-        {Class, Started}
+    GivenUp = [
+        Class
      || Class <- Classes,
         not lists:member(Class, Targets) orelse lists:member(module_of(Class), FailedModules)
-    ]),
+    ],
+    ok = beamtalk_class_heritage:given_up(GivenUp, Started),
     {lists:usort(Changed), #{failed => Failed, no_source => NoSource, no_time => NoTime}}.
 
 -spec recompile_each([class_name()], integer() | infinity, [failure()]) ->

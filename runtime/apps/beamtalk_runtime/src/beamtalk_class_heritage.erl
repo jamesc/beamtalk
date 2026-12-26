@@ -32,11 +32,13 @@ compared with that one.
 A class has no row while nothing above it has changed since it was compiled. A row goes when the
 class is compiled again (`compiled/1`). That takes time, and a change can come meanwhile, which the
 compile has seen or not. So a compile starts with a `stamp/0`, a change has one too, and a class whose
-compile is older than the last change is to be compiled once more.
+compile is older than the last change is to be compiled once more. A class that is new, or gets another
+superclass, was not below the changed one when that changed, so the time of the last change is kept for
+each changed class too, and `compiled/1` looks at those above.
 """.
 
 -export([of_class/1, of_class/2, subclasses/1, before_change/1, warn_changed/3]).
--export([ensure_table/0, stamp/0, arrived/3, compiled/1, stale/0]).
+-export([ensure_table/0, stamp/0, arrived/3, compiled/1, given_up/2, renamed/2, removed/1, stale/0]).
 
 -export_type([heritage/0, stamp/0]).
 
@@ -46,8 +48,10 @@ compile is older than the last change is to be compiled once more.
 -type heritage() :: #{base := class_name() | none | unknown, late := [atom()]}.
 -type stamp() :: integer().
 
-%% `{Class, CompiledFor, LastChange, Changed}`: `CompiledFor` is `outdated` when the class was
-%% compiled during a change, `Changed` the class above it that changed last.
+%% `{Class, CompiledFor, LastChange, Changed, GivenUp}`: `CompiledFor` is `outdated` when the class
+%% was compiled during a change, `Changed` the class above it that changed last, and `GivenUp` when
+%% it was found that the class can't be compiled, or `never`.
+%% `{{changed, Class}, LastChange}`: when `Class` itself changed.
 -define(COMPILED_FOR, beamtalk_class_compiled_for).
 
 -doc "What `Class` hands down to its subclasses.".
@@ -154,8 +158,9 @@ without a module (`ClassBuilder`) was in no build. A class of the standard libra
 either: it replaces what it was at the start of the VM.
 """.
 -spec warn_changed(class_name(), heritage() | no_subclasses, map()) -> ok.
-warn_changed(_Class, no_subclasses, _Meta) ->
-    ok;
+warn_changed(Class, no_subclasses, _Meta) ->
+    %% One can be in the middle of its compile.
+    mark_changed(Class, stamp());
 warn_changed(Class, #{base := Base} = Before, Meta) ->
     case of_class(Class, Meta) of
         Before ->
@@ -221,16 +226,24 @@ arrived(_Class, _Before, _Together) ->
 -spec changed(class_name(), heritage(), fun((class_name()) -> boolean())) -> ok.
 changed(Class, Before, Together) ->
     Now = stamp(),
+    %% First, so that a class which is not among the subclasses yet finds it (`compiled/1`).
+    ok = mark_changed(Class, Now),
     lists:foreach(
         fun(Below) ->
-            Together(Below) orelse add({Below, handed_before(Below, Class, Before), Now, Class})
+            Together(Below) orelse
+                add({Below, handed_before(Below, Class, Before), Now, Class, never})
         end,
         subclasses([Class])
     ).
 
+-spec mark_changed(class_name(), stamp()) -> ok.
+mark_changed(Class, Now) ->
+    true = ets:insert(?COMPILED_FOR, {{changed, Class}, Now}),
+    ok.
+
 %% A class that has a row already was compiled for what that says, not for what this changes.
--spec add({class_name(), heritage(), stamp(), class_name()}) -> true.
-add({Below, _CompiledFor, Now, Class} = Row) ->
+-spec add({class_name(), heritage() | outdated, stamp(), class_name(), never}) -> true.
+add({Below, _CompiledFor, Now, Class, never} = Row) ->
     ets:insert_new(?COMPILED_FOR, Row) orelse
         ets:update_element(?COMPILED_FOR, Below, [{3, Now}, {4, Class}]) orelse
         %% It was compiled in between.
@@ -266,40 +279,104 @@ handed_before(Below, Changed, #{base := Base, late := Late} = Before) ->
 
 -doc """
 These classes have new code, whose compile started at the given `stamp/0`. A class with a change
-above it since then stays in `stale/0`.
+above it since then is in `stale/0`.
 """.
 -spec compiled([{class_name(), stamp()}]) -> ok.
 compiled(Classes) ->
     lists:foreach(
         fun({Class, Started}) ->
             case ets:lookup(?COMPILED_FOR, Class) of
-                [{_, _, Changed, _} = Row] when Changed < Started ->
+                [{_, _, LastChange, _, _} = Row] when LastChange < Started ->
                     %% Not one that has changed since the read.
-                    ets:delete_object(?COMPILED_FOR, Row),
-                    ets:member(?COMPILED_FOR, Class) andalso outdate(Class);
-                [_] ->
+                    ets:delete_object(?COMPILED_FOR, Row);
+                _ ->
+                    true
+            end,
+            case ets:member(?COMPILED_FOR, Class) of
+                true ->
                     outdate(Class);
-                [] ->
-                    ok
+                false ->
+                    case changed_above(Class, Started) of
+                        {found, {Above, Changed}} ->
+                            add({Class, outdated, Changed, Above, never}),
+                            outdate(Class);
+                        none ->
+                            true
+                    end
             end
         end,
         Classes
     ).
+
+%% The nearest class above `Class` that has changed since `Started`, and when.
+-spec changed_above(class_name(), stamp()) -> {found, {class_name(), stamp()}} | none.
+changed_above(Class, Started) ->
+    Step = fun(Name, _Depth) ->
+        case beamtalk_class_metadata:lookup_superclass(Name) of
+            {ok, Super} when Super =/= none ->
+                case ets:lookup(?COMPILED_FOR, {changed, Super}) of
+                    [{_, Changed}] when Changed > Started ->
+                        {found, {Super, Changed}};
+                    _ ->
+                        {next, Super}
+                end;
+            _ ->
+                {found, none}
+        end
+    end,
+    case beamtalk_hierarchy:walk_or_warn(Class, Step, "beamtalk_class_heritage", #{}) of
+        {found, {_, _} = Found} -> {found, Found};
+        {found, none} -> none;
+        {cycle, _} -> none
+    end.
 
 -spec outdate(class_name()) -> boolean().
 outdate(Class) ->
     ets:update_element(?COMPILED_FOR, Class, {2, outdated}).
 
 -doc """
+These classes can't be compiled, as was found by an attempt that started at `Started`. They are not
+`stale/0` until a class above them changes again. What they were compiled for stays known: the
+superclass can become that again.
+""".
+-spec given_up([class_name()], stamp()) -> ok.
+given_up(Classes, Started) ->
+    lists:foreach(
+        fun(Class) -> ets:update_element(?COMPILED_FOR, Class, {5, Started}) end, Classes
+    ).
+
+-doc "The class `Old` has the name `New` now, with the same code.".
+-spec renamed(class_name(), class_name()) -> ok.
+renamed(Old, New) ->
+    _ = [
+        ets:insert(?COMPILED_FOR, setelement(1, Row, New))
+     || Row <- ets:lookup(?COMPILED_FOR, Old)
+    ],
+    _ = [
+        ets:update_element(?COMPILED_FOR, Below, {4, New})
+     || {Below, _, _, Changed, _} <- ets:tab2list(?COMPILED_FOR), Changed =:= Old
+    ],
+    removed(Old).
+
+-doc "There is no class `Class` any more. A later one of that name has other code.".
+-spec removed(class_name()) -> ok.
+removed(Class) ->
+    true = ets:delete(?COMPILED_FOR, Class),
+    true = ets:delete(?COMPILED_FOR, {changed, Class}),
+    ok.
+
+-doc """
 The loaded classes whose code was compiled for something else than their superclass hands down now,
 a superclass before its subclasses, each with the class above it that changed last. Not one that
-`ClassBuilder` has made since: it has no compiled code. Nor one whose superclass is missing.
+`ClassBuilder` has made since: it has no compiled code. Nor one whose superclass is missing, nor one
+that was given up after the last change (`given_up/2`).
 """.
 -spec stale() -> [{class_name(), class_name()}].
 stale() ->
     Stale = [
         {depth(Class), Class, Changed}
-     || {Class, CompiledFor, _, Changed} <- ets:tab2list(?COMPILED_FOR),
+     || {Class, CompiledFor, LastChange, Changed, GivenUp} <- ets:tab2list(?COMPILED_FOR),
+        GivenUp =:= never orelse LastChange > GivenUp,
         {ok, Super} <- [beamtalk_class_metadata:lookup_superclass(Class)],
         Super =/= none,
         not beamtalk_class_metadata:is_module_less(Class),

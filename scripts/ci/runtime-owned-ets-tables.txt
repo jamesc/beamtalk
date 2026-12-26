@@ -14,6 +14,7 @@ beamtalk_announcement_delivery
 beamtalk_announcement_subs
 beamtalk_atomic_counters
 beamtalk_backing_module_index
+beamtalk_class_compiled_for
 beamtalk_class_derived_cache
 beamtalk_class_metadata
 beamtalk_class_method_funs

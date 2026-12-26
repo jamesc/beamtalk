@@ -35,6 +35,9 @@ recompile_test_() ->
             fun change_at_the_end_of_a_sync_is_kept/1,
             fun change_between_two_files_of_a_sync/1,
             fun change_during_the_compile_of_a_subclass/1,
+            fun change_during_the_compile_of_another_class/1,
+            fun renamed_class_is_still_to_be_compiled/1,
+            fun class_that_was_given_up_fits_again/1,
             fun change_that_stops_at_a_class_between/1
         ]}}.
 
@@ -509,6 +512,98 @@ change_during_the_compile_of_a_subclass(Ctx = #{a := A, b := B}) ->
         end,
         ?assertEqual([], beamtalk_class_heritage:stale())
     end}.
+
+%% `C` is not below `A` when that changes: it is new, or has another superclass until its install.
+change_during_the_compile_of_another_class(Ctx = #{a := A, b := B}) ->
+    Typed = fun(_, Text) ->
+        {ok, _, _, _, _} = beamtalk_repl_eval:do_eval(Text, beamtalk_repl_state:new())
+    end,
+    NewClass = fun(Name, Text) ->
+        {ok, _} = beamtalk_repl_loader_newclass:new_class(
+            list_to_binary(Text), list_to_binary(source(Ctx, Name))
+        )
+    end,
+    File = fun(Name, Text) -> {ok, _} = load_file(write(Ctx, Name, Text)) end,
+    Case = fun(Id, First, Define) ->
+        {Id, fun() ->
+            C = A ++ Id,
+            {ok, _} = load_file(write(Ctx, A, ["Actor subclass: ", A, "\n  one => 1\n"])),
+            _ = First(C),
+            Text = lists:flatten([A, " subclass: ", C, "\n  three => 3\n"]),
+            Loads = loads_during([C], fun() ->
+                while_compiling(fun() -> build(A, 'Value') end, fun() -> Define(C, Text) end)
+            end),
+            ?assertEqual([C, C], Loads),
+            Instance = beamtalk_message_dispatch:send(class_object(C), new, []),
+            ?assertEqual(3, beamtalk_message_dispatch:send(Instance, three, [])),
+            ?assertEqual([], beamtalk_class_heritage:stale())
+        end}
+    end,
+    New = fun(_) -> ok end,
+    Moved = fun(C) ->
+        {ok, _} = load_file(write(Ctx, B, ["Actor subclass: ", B, "\n  two => 2\n"])),
+        Typed(C, lists:flatten([B, " subclass: ", C, "\n  three => 3\n"])),
+        %% A change of the superclass it had is no news of the one it gets.
+        _ = build(B, 'Value')
+    end,
+    {"ClassBuilder while a class is compiled that is not below", [
+        Case("typed", New, Typed),
+        Case("made", New, NewClass),
+        Case("file", New, File),
+        Case("moved", Moved, Typed)
+    ]}.
+
+renamed_class_is_still_to_be_compiled(Ctx = #{a := A, b := B, c := C}) ->
+    {"a class and the changed one are renamed, another is removed", fun() ->
+        [write(Ctx, Name, Text) || {Name, Text} <- chain(Ctx, "Actor")],
+        ?assertEqual([], sync(Ctx)),
+        _ = build(A, 'Value'),
+        [LowA, LowB, LowC] = [list_to_atom(Name) || Name <- [A, B, C]],
+        ?assertEqual([{LowB, LowA}, {LowC, LowA}], beamtalk_class_heritage:stale()),
+        [NewA, NewB] = [list_to_atom(Name ++ "new") || Name <- [A, B]],
+        {ok, _} = beamtalk_class_registrar:rename(LowB, NewB),
+        {ok, _} = beamtalk_class_registrar:rename(LowA, NewA),
+        ?assertEqual([{NewB, NewA}, {LowC, NewA}], beamtalk_class_heritage:stale()),
+        ok = beamtalk_class_registrar:remove(LowC),
+        ?assertEqual([{NewB, NewA}], beamtalk_class_heritage:stale())
+    end}.
+
+%% `B` has no source, so it can't be compiled. Its code is right again when `A` is what it was.
+class_that_was_given_up_fits_again(Ctx = #{a := A, b := B}) ->
+    {"a superclass changes back after a subclass was given up", fun() ->
+        write(Ctx, A, ["Actor subclass: ", A, "\n  one => 1\n"]),
+        write(Ctx, B, [A, " subclass: ", B, "\n  two => 2\n"]),
+        ?assertEqual([], sync(Ctx)),
+        ok = beamtalk_workspace_meta:remove_class_source(list_to_binary(B)),
+        Load = fun(Super) ->
+            Path = write(Ctx, A, [Super, " subclass: ", A, "\n  one => 1\n"]),
+            {_, Warnings} = beamtalk_refactor_support:collect_changelog_warnings(fun() ->
+                {ok, _} = load_file(Path)
+            end),
+            [W || W <- Warnings, binary:match(W, list_to_binary(B)) =/= nomatch]
+        end,
+        ?assertMatch([_], Load("Value")),
+        ?assertEqual([], Load("Actor"))
+    end}.
+
+%% Run `Fun`, and `Change` once in it, after the compiler has compiled something.
+while_compiling(Change, Fun) ->
+    ok = meck:new(beamtalk_compiler, [passthrough, no_link]),
+    Once = fun(Args) ->
+        Compiled = meck:passthrough(Args),
+        _ = get(changed) =:= undefined andalso Change(),
+        _ = put(changed, true),
+        Compiled
+    end,
+    try
+        ok = meck:expect(beamtalk_compiler, compile, fun(S, O) -> Once([S, O]) end),
+        ok = meck:expect(beamtalk_compiler, compile_expression, fun(S, M, K, O) ->
+            Once([S, M, K, O])
+        end),
+        Fun()
+    after
+        meck:unload(beamtalk_compiler)
+    end.
 
 %% `B` hides a field of `A`, so only `B` is compiled for whether that is late.
 change_that_stops_at_a_class_between(Ctx = #{a := A, b := B, c := C}) ->

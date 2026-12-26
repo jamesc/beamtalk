@@ -769,6 +769,7 @@ move_class(OldName, NewName) ->
     %% BT-6544: before the old row goes, so a walk up from a subclass finds a row at
     %% either name.
     ok = reparent_subclasses(OldName, NewName),
+    ok = beamtalk_class_heritage:renamed(OldName, NewName),
     true = beamtalk_class_metadata:delete(OldName),
     settle_rename(OldName).
 
@@ -828,6 +829,7 @@ remove_class(Name) ->
 -spec forget_class(class_name()) -> ok.
 forget_class(Name) ->
     ok = beamtalk_class_registry:forget_renames_to(Name),
+    ok = beamtalk_class_heritage:removed(Name),
     %% Here and not in the caller, as for a rename (`settle_rename/1`): a class defined under
     %% the name next would keep the owner and the tables of this one.
     beamtalk_constructor_owner:class_gone(Name).
