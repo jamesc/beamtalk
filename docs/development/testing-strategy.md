@@ -2818,7 +2818,7 @@ codegen or analysis is doing something shape-dependent that it shouldn't.
 Generated programs that end and touch nothing outside themselves run as methods of a value, a class and an actor, in a default and an `--optimize` build, and at the prompt. The results are compared with each other and with a small reference interpreter. No CI job runs it: use it for a change to codegen, state threading, the optimizer or the prompt.
 
 ```bash
-just build
+CARGO_PROFILE_DEV_DEBUG_ASSERTIONS=false just build
 python3 scripts/dev/random-programs/run.py --bt target/debug/beamtalk --count 1000 --seed 0
 ```
 

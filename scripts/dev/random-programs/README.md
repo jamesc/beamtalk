@@ -14,11 +14,13 @@ Generates programs that end and touch nothing outside themselves, runs each seve
 `lang.py` holds a reference interpreter, so a bug that every way shares shows up too. Where it does not model something it says so, and the ways are compared only with each other.
 
 ```bash
-just build                                                   # the prompt needs the client and the workspace from one commit
+CARGO_PROFILE_DEV_DEBUG_ASSERTIONS=false just build           # after every commit: the prompt needs the client and the workspace from one
 python3 scripts/dev/random-programs/run.py --bt target/debug/beamtalk --count 500 --seed 0
 python3 scripts/dev/random-programs/run.py --no-prompt ...   # faster, and enough for codegen
 python3 scripts/dev/random-programs/reduce.py SEED           # slow; the last line on stderr is the best so far
 ```
+
+With debug assertions on, a failed check of the ThreadedIr verifier ends the compiler, and shows up as `verify found` or `Compiler port exited unexpectedly` even where a release gives the right answer.
 
 The seed of a program is its number, so `--seed 558 --count 1` runs program 558 again.
 
