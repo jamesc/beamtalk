@@ -312,7 +312,7 @@ In a source file, `x class == Foo` answers `false` where no class `Foo` exists, 
 ### Output and text
 
 - Output to a pipe or a file is UTF-8. Remove any conversion from Latin-1.
-- `beamtalk run Class selector`, `beamtalk test`, escripts and a release's `eval` write log events of `warning` and above to stderr.
+- `beamtalk run Class selector`, escripts and a release's `eval` write log events of `warning` and above to stderr. `beamtalk test` shows those of a test that fails, and all of them with `--show-logs`.
 - `"1,5" asFloat` raises an error; it answered `1.5`. Write `"1.5"`.
 - `DateTime now asString` has milliseconds: `…T10:15:30.123Z`.
 - `OS run:` runs the whole command line. It ran only the first command.
