@@ -128,8 +128,8 @@ Beamtalk 0.10.0 and earlier can then use an old module in place of a new one and
 crash at startup, for example with `undef` and `beamtalk_native_text`. To repair the
 install, delete the folder and extract the archive again.
 
-Later versions remove the old modules the first time a command needs the runtime, and
-name the files they removed. If one cannot be removed, because the folder is read-only
+From 0.11 on, Beamtalk removes the old modules the first time a command needs the
+runtime, and names the files it removed. If one cannot be removed, because the folder is read-only
 for example, and it would be used in place of a new one, the command stops and tells
 you what to delete. `beamtalk doctor` reports this too. Delete the folder first all the
 same: other old files stay in it.
