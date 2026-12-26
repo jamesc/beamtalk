@@ -516,8 +516,15 @@ fn ensure_git_index(
         }
 
         info!(url = %git_exec::redact_url_credentials(url), "Refreshing registry index");
-        if fast_forward_index(env, &index_dir) {
-            return Ok(index_dir);
+        match fast_forward_index(env, &index_dir) {
+            FastForward::Done => return Ok(index_dir),
+            // A remote that did not answer would not answer a clone either:
+            // don't make the user wait a second time.
+            FastForward::TimedOut => {
+                warn_stale_index(url, &index_dir);
+                return Ok(index_dir);
+            }
+            FastForward::Failed => {}
         }
         debug!(%index_dir, "Fast-forward failed, re-cloning registry index");
     }
@@ -543,15 +550,13 @@ fn ensure_git_index(
 /// Say that `index_dir` is being used although it could not be refreshed, and
 /// how old it is: the date of the registry's latest change that it holds.
 fn warn_stale_index(url: &str, index_dir: &Utf8Path) {
-    // `--git-dir` so that a damaged clone can't answer with the date of
-    // whatever repository happens to contain it.
-    let date = git_exec::run_local_unchecked(
-        &["--git-dir=.git", "log", "-1", "--format=%cs"],
-        index_dir.as_std_path(),
-    )
-    .ok()
-    .filter(|out| out.success)
-    .map(|out| format!(" dated {}", out.stdout_trimmed()));
+    let date = is_own_repository(index_dir)
+        .then(|| {
+            git_exec::run_local_unchecked(&["log", "-1", "--format=%cs"], index_dir.as_std_path())
+        })
+        .and_then(Result::ok)
+        .filter(|out| out.success)
+        .map(|out| format!(" dated {}", out.stdout_trimmed()));
     errln!(
         "warning: could not refresh the registry index ({}); using the cached copy{}",
         git_exec::redact_url_credentials(url),
@@ -770,18 +775,39 @@ fn swap_in_index(staging_dir: &Utf8Path, index_dir: &Utf8Path) -> Result<()> {
         .wrap_err_with(|| format!("Failed to install registry index at '{index_dir}'"))
 }
 
-/// Try to fast-forward an existing index clone. Returns `false` when the
-/// caller should fall back to a fresh clone.
-fn fast_forward_index(env: &Env, index_dir: &Utf8Path) -> bool {
-    // `--git-dir` so that a damaged clone can't pull whatever repository
-    // happens to contain it and pass for refreshed; this fails, and the
-    // caller clones again.
-    git_exec::run_network(
+/// What became of a fast-forward of the cached clone.
+enum FastForward {
+    Done,
+    /// The remote did not answer within the network deadline.
+    TimedOut,
+    /// Anything else: the caller should fall back to a fresh clone.
+    Failed,
+}
+
+/// Fast-forward the cached clone at `index_dir`.
+fn fast_forward_index(env: &Env, index_dir: &Utf8Path) -> FastForward {
+    if !is_own_repository(index_dir) {
+        return FastForward::Failed;
+    }
+    match git_exec::run_network(
         env,
-        &["--git-dir=.git", "pull", "--quiet", "--ff-only"],
+        &["pull", "--quiet", "--ff-only"],
         index_dir.as_std_path(),
-    )
-    .is_ok()
+    ) {
+        Ok(_) => FastForward::Done,
+        Err(e) if e.is_timeout() => FastForward::TimedOut,
+        Err(_) => FastForward::Failed,
+    }
+}
+
+/// Whether git, run in `index_dir`, finds that directory's own repository. A
+/// damaged clone inside another repository finds that one instead, and must not
+/// pull it, or answer with its dates. Asked through git's own discovery, so that
+/// its ownership check (`safe.directory`) still refuses another user's clone:
+/// naming the directory with `--git-dir` would skip it.
+fn is_own_repository(index_dir: &Utf8Path) -> bool {
+    git_exec::run_local_unchecked(&["rev-parse", "--git-dir"], index_dir.as_std_path())
+        .is_ok_and(|out| out.success && out.stdout_trimmed() == ".git")
 }
 
 /// Clone the registry index into `target`, replacing anything already there.

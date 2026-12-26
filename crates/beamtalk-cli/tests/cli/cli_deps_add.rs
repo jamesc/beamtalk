@@ -308,3 +308,98 @@ fn a_damaged_cached_clone_is_not_refreshed_through_an_enclosing_repository() {
     let manifest = add();
     assert!(manifest.contains("yaml = \"0.2.0\""), "{manifest}");
 }
+
+/// `registry site` against `registry`, returning its stderr and index page.
+fn site(registry: &Registry, envs: &[(&str, &str)]) -> (String, String) {
+    let dir = tempfile::tempdir().unwrap();
+    let out = cli_common::beamtalk()
+        .current_dir(dir.path())
+        .envs(envs.iter().copied())
+        .args(["registry", "site", "--output", "site", "--index"])
+        .arg(cli_common::file_url(&registry.index()))
+        .output()
+        .expect("run beamtalk");
+    let stderr = String::from_utf8_lossy(&out.stderr).into_owned();
+    assert!(out.status.success(), "{stderr}");
+    let page = std::fs::read_to_string(dir.path().join("site/index.html")).unwrap();
+    (stderr, page)
+}
+
+/// The cached clone under `cache`, a `BEAMTALK_REGISTRY_CACHE_DIR`.
+fn cached_clone(cache: &Path) -> PathBuf {
+    let entry = std::fs::read_dir(cache).unwrap().next().unwrap().unwrap();
+    entry.path().join("index")
+}
+
+/// A clone on a shared cache mount may be another user's: git's ownership check
+/// must still keep its configuration and hooks from running.
+#[cfg(unix)]
+#[test]
+fn a_cached_clone_owned_by_another_user_runs_no_hooks() {
+    use std::os::unix::fs::PermissionsExt as _;
+
+    let mut registry = Registry::with_releases(&["0.1.0"]);
+    let cache = tempfile::tempdir().unwrap();
+    let cache_dir = cache.path().to_str().unwrap();
+    site(&registry, &[("BEAMTALK_REGISTRY_CACHE_DIR", cache_dir)]);
+
+    let marker = cache.path().join("hook-ran");
+    let hook = cached_clone(cache.path()).join(".git/hooks/post-merge");
+    std::fs::create_dir_all(hook.parent().unwrap()).unwrap();
+    std::fs::write(&hook, format!("#!/bin/sh\ntouch '{}'\n", marker.display())).unwrap();
+    std::fs::set_permissions(&hook, std::fs::Permissions::from_mode(0o755)).unwrap();
+    registry.publish("0.2.0");
+
+    // The registry itself is trusted, so that only the clone is in question.
+    let config = cache.path().join("gitconfig");
+    let source = registry.index().display().to_string();
+    std::fs::write(
+        &config,
+        format!("[safe]\n\tdirectory = {source}\n\tdirectory = {source}/.git\n"),
+    )
+    .unwrap();
+    site(
+        &registry,
+        &[
+            ("BEAMTALK_REGISTRY_CACHE_DIR", cache_dir),
+            // git's own switch for testing the ownership check, with no
+            // `safe.directory` of the machine's to lift it.
+            ("GIT_TEST_ASSUME_DIFFERENT_OWNER", "1"),
+            ("GIT_CONFIG_GLOBAL", config.to_str().unwrap()),
+            ("GIT_CONFIG_NOSYSTEM", "1"),
+        ],
+    );
+    assert!(!marker.exists(), "the clone's hook ran");
+}
+
+/// A remote that never answers costs one deadline: the cached copy is used, not
+/// followed by a second wait for a fresh clone.
+#[test]
+fn a_refresh_that_times_out_uses_the_cached_copy_without_cloning_again() {
+    let mut registry = Registry::with_releases(&["0.1.0"]);
+    let cache = tempfile::tempdir().unwrap();
+    let cache_dir = cache.path().to_str().unwrap();
+    site(&registry, &[("BEAMTALK_REGISTRY_CACHE_DIR", cache_dir)]);
+    registry.publish("0.2.0");
+
+    // Accepts connections (the backlog does) and never says anything.
+    let silent = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let url = format!("https://{}/index", silent.local_addr().unwrap());
+    cli_common::git(
+        &cached_clone(cache.path()),
+        &["remote", "set-url", "origin", &url],
+    );
+
+    let (stderr, page) = site(
+        &registry,
+        &[
+            ("BEAMTALK_REGISTRY_CACHE_DIR", cache_dir),
+            ("BEAMTALK_GIT_TIMEOUT_SECS", "3"),
+            ("NO_PROXY", "127.0.0.1"),
+            ("no_proxy", "127.0.0.1"),
+        ],
+    );
+    assert!(stderr.contains(STALE), "{stderr}");
+    // A clone from the registry's real address would have found 0.2.0.
+    assert!(!page.contains("0.2.0"), "{page}");
+}

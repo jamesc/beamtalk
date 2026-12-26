@@ -108,7 +108,6 @@ pub(crate) enum GitError {
 
 impl GitError {
     /// Whether the deadline, not git, ended the command.
-    #[cfg(test)]
     pub(crate) fn is_timeout(&self) -> bool {
         matches!(self, Self::TimedOut { .. })
     }
