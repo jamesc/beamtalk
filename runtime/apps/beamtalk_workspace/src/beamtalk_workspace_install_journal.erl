@@ -442,13 +442,16 @@ recover_removal(#{removes := ClassName, finish := Finish, logged_before := Befor
         true ->
             discarded;
         false ->
-            _ = Finish(
+            Log =
                 case logged(Step) of
                     Before -> record;
                     _ -> recorded
-                end
-            ),
-            removed
+                end,
+            case Finish(Log) of
+                %% A define brought the class back meanwhile.
+                retry -> superseded;
+                _ -> removed
+            end
     end.
 
 %% Under the edit executor no other edit runs between the job's death and the

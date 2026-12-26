@@ -27,6 +27,8 @@ journal_test_() ->
             {"a loaded-module md5 mismatch discards the entry", fun md5_mismatch_discards/0},
             {"a newer edit's module is never finished or rolled back over",
                 fun a_newer_edit_supersedes_the_entry/0},
+            {"a removed class that was defined again meanwhile is not called removed",
+                fun a_define_during_a_removal/0},
             {"mark and close accept an undefined id", fun undefined_id_is_noop/0}
         ]}.
 
@@ -78,6 +80,18 @@ a_newer_edit_supersedes_the_entry() ->
         beamtalk_workspace_install_journal:markers()
     ),
     ?assertEqual([], beamtalk_workspace_install_journal:entries()).
+
+a_define_during_a_removal() ->
+    Step = #{
+        module => 'Bt7208NoSuchClass',
+        classes => [],
+        sources => [],
+        removes => 'Bt7208NoSuchClass',
+        finish => fun(_) -> retry end,
+        logged_before => []
+    },
+    _ = insert_as(self(), journaled, Step),
+    ?assertEqual([superseded], beamtalk_workspace_install_journal:recover(self())).
 
 live(Module) ->
     erlang:get_module_info(Module, md5).

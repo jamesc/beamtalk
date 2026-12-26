@@ -2278,6 +2278,13 @@ loader_integration_test_() ->
                 }
              || Point <- [before_claim, store]
             ]},
+            {"an interrupted edit of a protocol's method lands whole or not at all (BT-7208)", [
+                {
+                    lists:concat([Edit, " ", Point]),
+                    {timeout, 60, fun() -> t_interrupt_provision_edit(Proj, Edit, Point) end}
+                }
+             || Edit <- [removal, save], Point <- [before_load, after_load]
+            ]},
             {"an interrupted rename of a built class says that it landed (BT-7208)",
                 {timeout, 60, fun() -> t_interrupt_built_class_rename() end}},
             {"an interrupted undo of such a rename lands whole or not at all (BT-7208)", [
@@ -3076,6 +3083,64 @@ t_interrupt_save_of_same_code(Proj) ->
         {cancelled, Before},
         {Verdict, {stored_source(NameBin), class_changelog_entries(NameBin)}}
     ).
+
+%% The same for an edit of a method that a protocol provides, which records the new signature
+%% for each class that uses it.
+t_interrupt_provision_edit(Proj, Edit, Point) ->
+    {Proto, ProtoBin, ProtoAtom} = path_class("IntrProto"),
+    {User, UserBin, _} = path_class("IntrProtoUser"),
+    Files = [
+        {Proto, "Protocol define: " ++ Proto ++ "\n  greet -> String => \"v0\"\n"},
+        {User, "Value subclass: " ++ User ++ "\n  uses: " ++ Proto ++ "\n"}
+    ],
+    _ = lists:foldl(
+        fun({Name, Source}, State) ->
+            Path = write_bt(Proj, Name ++ ".bt", list_to_binary(Source)),
+            {ok, _, Next} = beamtalk_repl_loader:handle_load(
+                Path, State, beamtalk_repl_compiler:build_class_indexes()
+            ),
+            Next
+        end,
+        beamtalk_repl_state:new(),
+        Files
+    ),
+    Seen = fun() ->
+        {
+            beamtalk_workspace_signature_store:previous(UserBin, <<"greet">>, instance),
+            protocol_source(ProtoBin),
+            length(class_changelog_entries(ProtoBin))
+        }
+    end,
+    Before = Seen(),
+    Verdict = with_workspace(fun() ->
+        interrupt_at(Point, ProtoBin, ProtoAtom, fun() ->
+            case Edit of
+                removal ->
+                    beamtalk_repl_loader_protocol:remove_protocol_provision(
+                        ProtoBin, <<"greet">>, instance, {<<"test">>, human}
+                    );
+                save ->
+                    beamtalk_repl_loader_protocol:patch_protocol_provision(
+                        ProtoBin,
+                        <<"greet">>,
+                        <<"greet -> Integer => 1">>,
+                        #{return_type => <<"Integer">>},
+                        [],
+                        beamtalk_repl_state:new()
+                    )
+            end
+        end)
+    end),
+    case Point of
+        before_load ->
+            ?assertEqual({cancelled, Before}, {Verdict, Seen()});
+        after_load ->
+            {Signature, Source, 0} = Before,
+            {SignatureNow, SourceNow, Logged} = Seen(),
+            ?assertEqual({committed, 1}, {Verdict, Logged}),
+            ?assertNotEqual(Signature, SignatureNow),
+            ?assertNotEqual(Source, SourceNow)
+    end.
 
 %% Interrupt the caller of `Edit` while its job is parked at `Point`, as a shell does: ask what
 %% became of the edit, then kill. Answers that verdict once the job is over.

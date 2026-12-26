@@ -705,21 +705,24 @@ source (defined inline at the REPL rather than loaded from a file).
     {ok, term(), binary(), [beamtalk_repl_protocol:warning()], beamtalk_repl_state:state()}
     | {error, term(), binary(), [beamtalk_repl_protocol:warning()], beamtalk_repl_state:state()}.
 patch_protocol_provision(ProtocolBin, SelectorBin, MethodText, Opts, Warnings, State) ->
-    case patch_protocol_provision_edit(ProtocolBin, SelectorBin, MethodText, Opts) of
-        {ok, MethodSource} ->
-            Intent = maps:get(intent, Opts, durable),
-            %% BT-5805: absent an explicit author, the evaluating process's own.
-            {DefaultAuthor, DefaultKind} = beamtalk_refactor_support:current_author_context(),
-            ChangeLogWarning = ?ENTRIES:emit_change_entry(#{
-                class_name => ProtocolBin,
-                selector => SelectorBin,
-                is_class_method => false,
-                method_source => MethodSource,
-                intent => Intent,
-                author => maps:get(author, Opts, DefaultAuthor),
-                author_kind => maps:get(author_kind, Opts, DefaultKind)
-            }),
-            beamtalk_repl_loader_methods:maybe_autoflush(Intent),
+    %% BT-5805: absent an explicit author, the evaluating process's own, which is not the edit's.
+    {DefaultAuthor, DefaultKind} = beamtalk_refactor_support:current_author_context(),
+    Intent = maps:get(intent, Opts, durable),
+    Log = fun(MethodSource) ->
+        Warning = ?ENTRIES:emit_change_entry(#{
+            class_name => ProtocolBin,
+            selector => SelectorBin,
+            is_class_method => false,
+            method_source => MethodSource,
+            intent => Intent,
+            author => maps:get(author, Opts, DefaultAuthor),
+            author_kind => maps:get(author_kind, Opts, DefaultKind)
+        }),
+        beamtalk_repl_loader_methods:maybe_autoflush(Intent),
+        Warning
+    end,
+    case patch_protocol_provision_edit(ProtocolBin, SelectorBin, MethodText, Opts, Log) of
+        {ok, ChangeLogWarning} ->
             Result = <<ProtocolBin/binary, ">>", SelectorBin/binary>>,
             {ok, Result, <<>>,
                 Warnings ++ beamtalk_repl_loader_methods:changelog_warnings(ChangeLogWarning),
@@ -728,13 +731,19 @@ patch_protocol_provision(ProtocolBin, SelectorBin, MethodText, Opts, Warnings, S
             {error, Reason, <<>>, Warnings, State}
     end.
 
-%% Answers the text of the method as it is in the protocol now.
+%% Answers what `Log` does, which gets the text of the method as it is in the protocol now.
+%% `Log` runs inside the edit: a caller that is interrupted once it landed is not there to do it
+%% (BT-7208).
 -spec patch_protocol_provision_edit(
-    binary(), binary(), beamtalk_repl_loader_methods:method_text(), map()
-) -> {ok, binary()} | {error, term()}.
-patch_protocol_provision_edit(ProtocolBin, SelectorBin, MethodText, Opts) ->
+    binary(), binary(), beamtalk_repl_loader_methods:method_text(), map(), fun((binary()) -> T)
+) -> {ok, T} | {error, term()}.
+patch_protocol_provision_edit(ProtocolBin, SelectorBin, MethodText, Opts, Log) ->
     with_protocol_locked(ProtocolBin, fun() ->
-        patch_protocol_provision_edit_locked(ProtocolBin, SelectorBin, MethodText, Opts)
+        maybe
+            {ok, MethodSource} ?=
+                patch_protocol_provision_edit_locked(ProtocolBin, SelectorBin, MethodText, Opts),
+            {ok, Log(MethodSource)}
+        end
     end).
 
 -spec patch_protocol_provision_edit_locked(
@@ -935,19 +944,21 @@ apply_protocol_edit(ProtocolBin, Path, NewSource, Captures, SelectorBin) ->
     PrebuiltIndexes = beamtalk_repl_compiler:build_class_indexes(),
     Result =
         try
-            beamtalk_repl_loader_reload:compile_reload_source_by_path(
-                NewSource, Path, undefined, PrebuiltIndexes
-            )
-        of
-            {ok, protocol_definition, _Info} = ProtocolResult ->
-                reload_protocol_fanout(ProtocolResult, Path, NewSource);
-            {ok, _Tag, _, _, _} ->
-                {error,
-                    {compile_error,
-                        <<"Edited source for ", ProtocolBin/binary,
-                            " no longer defines a protocol">>}};
-            {error, _} = Err ->
-                Err
+            case
+                beamtalk_repl_loader_reload:compile_reload_source_by_path(
+                    NewSource, Path, undefined, PrebuiltIndexes
+                )
+            of
+                {ok, protocol_definition, _Info} = ProtocolResult ->
+                    reload_protocol_fanout(ProtocolResult, Path, NewSource);
+                {ok, _Tag, _, _, _} ->
+                    {error,
+                        {compile_error,
+                            <<"Edited source for ", ProtocolBin/binary,
+                                " no longer defines a protocol">>}};
+                {error, _} = Err ->
+                    Err
+            end
         catch
             %% Interrupted before its first load, so nothing was installed.
             error:install_interrupted ->
