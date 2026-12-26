@@ -49,6 +49,9 @@ blueprint:
                 Is this a duplicate? If you say yes, the task ends, and its issue, if it has one, is
                 closed in Linear as a duplicate of the other. If you say no, the work goes on.
               outputs: Yes, or no and what is different.
+              # A button in the inbox. There is none for no, as that needs the reason.
+              x-beamtalk:
+                answers: ["Yes, it is a duplicate."]
             clarify:
               when: >-
                 It is unclear what is wanted, the task is too large for one pull request, or a larger
@@ -181,6 +184,9 @@ blueprint:
             CI and the review on GitHub were green when this was asked. Merge the pull request
             and say so here. Or say what has to change.
           outputs: That it was merged or dropped, or what has to change.
+          # Buttons in the inbox. What has to change is said in words.
+          x-beamtalk:
+            answers: ["The pull request is merged.", "The pull request is dropped."]
       to:
         - stage: build
           when: Something has to change.

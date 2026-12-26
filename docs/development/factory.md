@@ -65,8 +65,8 @@ triage's output says what was not changed.
   `--output`. That too prevents accidents and is no sandbox, and such an agent can read whatever your
   user can. Triager and planner read issues: don't start a task on an issue with text you don't trust.
 - **Only the clerk is given the key that can write to Linear**, and it runs after your answers. It gets
-  the task, what triage proposed and what you said, not the issue itself. But triage has read the issue,
-  so text in there can still reach it. That it changes only the status, the labels and the duplicate,
+  the task, what triage proposed and what you said. It also looks up the issue to change it, so text in
+  there can reach it, directly or through triage. That it changes only the status, the labels and the duplicate,
   and only on the task's issue, is an instruction and no guarantee: the tool can change other fields and
   other issues, too. The key sets the limit, so give it as little as step 4 says.
 - **Workspaces are never deleted.** Each task has a full clone with a full build of its own. Delete
@@ -78,10 +78,8 @@ triage's output says what was not changed.
 
 1. **Set up the factory** as "Try it" and "The command `factory`" in
    [its README](https://github.com/jamesc/beamtalk-factory#try-it) say, up to a finished task. It
-   has to include [#96](https://github.com/jamesc/beamtalk-factory/pull/96): an older one refuses the
-   permissions below, doesn't pass on your answers, or lets the agents that only read write any file with
-   `git log --output`. The
-   machine also needs what `just ci-changed` needs here, see
+   has to include [#107](https://github.com/jamesc/beamtalk-factory/pull/107): an older one refuses this
+   definition, or if it is running, goes on with the one it had. The machine also needs what `just ci-changed` needs here, see
    [CONTRIBUTING.md](../../CONTRIBUTING.md#getting-started). If you use `mise`, each new workspace is
    trusted when it is made (`factory/runners/checkout.yaml`). One from before that needs
    `mise trust <workspace>/beamtalk/mise.toml` once, or its `just ci-changed` fails at once.
@@ -148,7 +146,8 @@ triage's output says what was not changed.
 
    `FACTORY_ROOT` is the directory `factory` in that clone, not the clone itself.
 
-`factory status` shows the questions and which command answers them. Before you agree to a push, look at
+`factory status` shows the questions and which command answers them. The dashboard has buttons for some
+answers. If triage's duplicate is none, say in words what is different. Before you agree to a push, look at
 `factory diff <task>`: a pushed branch runs in CI. `beamtalk workspace stop` stops the service.
 
 ## What it can't do yet
@@ -189,7 +188,8 @@ No CI job checks the definition. Do it by hand, in a clone of beamtalk-ofs. It p
 beamtalk run OfsCheck main: /absolute/path/to/beamtalk/factory
 ```
 
-After the merge, `git pull` in `~/beamtalk-definition`. New tasks use the new definition, open ones keep
+After the merge, `git pull` in `~/beamtalk-definition`. If step 1 names a newer beamtalk-factory by then,
+update and restart that first. New tasks use the new definition, open ones keep
 their stages. Your copy of the permissions doesn't change with it: if
 `factory-permissions.example.yaml` changed, copy it again or take the changes over, and restart the
 service, which only reads it when it starts. A worker with another name, another command or another MCP
