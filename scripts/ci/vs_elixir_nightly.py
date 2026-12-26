@@ -32,7 +32,9 @@ compares with the median of their bests and the median of their medians. One
 night is not a baseline: row 7c's BT/EX is anywhere from 1.9 to 3.6 for the same
 code, depending on the runner, so a single lucky night made the next ones look
 like regressions, and the second measurement below could not help, since it
-compares with that same night.
+compares with that same night. With fewer than `--min-nights` of them `compare`
+reports and passes, so that the night is stored: a failing night is not, and a
+window of one lucky night would never grow.
 
 Two measurements (BT-4853): runner speed is the noise source, so one slow
 reading is not enough to fail a night. `compare --defer` reports the rows over
@@ -281,6 +283,7 @@ def cmd_compare(args):
     current = load(args.current)
     baseline = pool_baselines([load(path) for path in args.baseline])
     lines, regressed = compare(current, baseline, args.threshold)
+    few = 0 < len(args.baseline) < args.min_nights
     out = ["## vs-elixir nightly subset (time-gated: BT ns/op relative to the Elixir control)", ""]
     if baseline is None:
         out.append("No baseline (first run, or no earlier successful night): "
@@ -300,7 +303,11 @@ def cmd_compare(args):
     out.append("")
     out += lines
     out.append("")
-    if regressed and args.defer:
+    if few:
+        out.append(f"**PASS (not gated):** {len(args.baseline)} stored night(s), and the gate needs {args.min_nights}."
+                   + (f" Over the threshold: {', '.join(regressed)}." if regressed else ""))
+        regressed = []
+    elif regressed and args.defer:
         out.append(f"**OVER THE THRESHOLD in the first measurement:** {', '.join(regressed)} "
                    f"(more than {args.threshold:g}% above the baseline, or missing). "
                    "Not failing yet: a second job measures again on a fresh runner.")
@@ -337,7 +344,8 @@ def cmd_confirm(args):
     fm, sm = first.get("meta", {}), second.get("meta", {})
     out = ["## vs-elixir nightly subset: second measurement on a fresh runner", "",
            f"The first measurement (`{fm.get('sha', '?')}`) had rows over the {args.threshold:g}% threshold. "
-           f"This is the second one (`{sm.get('sha', '?')}`), compared with the same baseline. "
+           f"This is the second one (`{sm.get('sha', '?')}`, CPU: {sm.get('cpu', '?')}; "
+           f"the first ran on {fm.get('cpu', '?')}), compared with the same baseline. "
            "A row fails only when it is over the threshold in both.", ""]
     out += lines
     out.append("")
@@ -368,6 +376,8 @@ def main(argv=None):
     pc.add_argument("current")
     pc.add_argument("--baseline", nargs="+", default=[], help="earlier nights' results, newest first")
     pc.add_argument("--threshold", type=float, default=THRESHOLD_DEFAULT)
+    pc.add_argument("--min-nights", type=int, default=1,
+                    help="report but do not gate with fewer --baseline files than this")
     pc.add_argument("--summary")
     pc.add_argument("--defer", action="store_true",
                     help="report rows over the threshold but exit 0 (a second measurement decides)")

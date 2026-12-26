@@ -348,6 +348,22 @@ class Baseline(unittest.TestCase):
         again = v.pool_baselines([stored, *nights])
         self.assertAlmostEqual(v.stats(again["rows"]["7a"])["median"][1], 1.1)
 
+    def test_too_few_nights_are_reported_and_not_gated(self):
+        for nights, over in ((1, ""), (2, ""), (3, "7a\n")):
+            with tempfile.TemporaryDirectory() as d:
+                cur, out, summary = (os.path.join(d, n) for n in ("c.json", "over.txt", "s.md"))
+                bases = [os.path.join(d, f"{i}.json") for i in range(nights)]
+                for path, ns in [(cur, 200.0), *((b, 100.0) for b in bases)]:
+                    with open(path, "w") as f:
+                        json.dump(results(**{"7a": ns}), f)
+                self.assertEqual(v.main(["compare", cur, "--baseline", *bases, "--min-nights", "3",
+                                         "--defer", "--over-out", out, "--summary", summary]), 0)
+                with open(out) as f, open(summary) as g:
+                    self.assertEqual(f.read(), over)
+                    text = g.read()
+            self.assertIn("REGRESSED", text)
+            self.assertEqual("not gated" in text.split("verdict")[1], nights < 3)
+
     def test_a_row_without_a_control_stays_ungated(self):
         nights = [results(**{"0": 0.0}), results(**{"0": 0.0})]
         for n in nights:

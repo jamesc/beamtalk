@@ -86,7 +86,7 @@ with the last seven stored nights. Nothing else in this directory changes.
 | Gate | Time only: Beamtalk ns/op **relative to the Elixir ns/op of the same row** (BT/EX), taken per layout (both sides are timed in the same node and rounds). A row is *over the threshold* when **both** its best and its median BT/EX over the layouts are more than **35%** above the baseline's (`THRESHOLD_PCT`), or when a baseline row is missing tonight (a row must be in every layout's report). `ok (layout)` in the table marks a row where only one of the two is over. Reductions and words are shown, never gated: BT-4842 showed reductions staying flat while latency rose 5x |
 | Confirmation | A row **fails the night only when it is over the threshold in two measurements on different runners** (BT-4853). When the first comparison finds a row over, job `vs-elixir-confirm` runs the same rows on a fresh runner in the same nightly and compares with the same baseline; the night fails only for rows over in both. A row over in the first measurement only is reported as "not confirmed" in the job summary and the night passes. A normal night does not start the second job. A retry inside one job would not count: runner speed is the noise, and the retry shares the runner |
 | Baseline | the `vs-elixir-nightly` artifacts (`results.json`) of the latest 7 earlier runs on the same branch (`BASELINE_NIGHTS`): each row's best is compared with the median of their bests, its median with the median of their medians (see [Why seven nights](#why-seven-nights)). It is uploaded only when the night passes, so a confirmed regression never becomes part of the baseline. A night that passes because a row was not confirmed stores that row at its **old baseline figures** (tonight's figures for the other rows), so a slow drift cannot ratchet the baseline up |
-| First run | no earlier artifact: the table shows the current figures, the check passes and the night becomes the baseline |
+| First runs | no earlier artifact: the table shows the current figures, the check passes and the night is stored. With one or two stored nights the comparison is shown, but the check passes and the night is stored: a failing night is not stored, so a single lucky night would otherwise stay the baseline |
 | Output | a before/after table in the job summary on every run (and a second table from the confirming job when it runs); the full report is the `vs-elixir-nightly-report` artifact (`vs-elixir-nightly-report-confirm` for the second measurement) |
 
 A row whose Elixir control is under 0.5 ns net is shown but not gated. The summary shows raw ns and the Elixir control beside the gated ratio.
@@ -169,7 +169,8 @@ one night), and each of the other rows in as many or more than before. A slowdow
 the threshold also stays in the table for about four nights instead of one, since
 it has to be in most of the seven nights before it becomes the baseline. To accept a slowdown on purpose, rename
 the artifact (`ARTIFACT_NAME` in the workflow) in the change that causes it: the
-next night is then a first run. Fetching the six extra files adds a few seconds
+next night is then a first run, and the rows are reported but not gated until
+three nights are stored (`BASELINE_MIN_NIGHTS`). Fetching the six extra files adds a few seconds
 to the job. `results.json` and the job summary now name the runner's CPU.
 
 To try it on a branch: run the Nightly workflow with `workflow_dispatch`,

@@ -72,6 +72,8 @@ env:
   # Stored nights a row is compared with (their median): the runner alone moves row 7c from 1.9 to 3.6 times Elixir,
   # so one night is no baseline (see benchmarks/vs-elixir/README.md).
   BASELINE_NIGHTS: '7'
+  # With fewer stored nights than this (a new branch, a renamed artifact) the rows are reported and stored, not gated.
+  BASELINE_MIN_NIGHTS: '3'
   ARTIFACT_NAME: vs-elixir-nightly
 
 jobs:
@@ -712,7 +714,7 @@ jobs:
           args=(bench-out/results.json --threshold "$THRESHOLD_PCT" --summary "$GITHUB_STEP_SUMMARY"
                 --defer --over-out bench-out/over.txt)
           if [ -f bench-baseline/1.json ]; then
-            args+=(--baseline bench-baseline/*.json)
+            args+=(--baseline bench-baseline/*.json --min-nights "$BASELINE_MIN_NIGHTS")
           fi
           python3 scripts/ci/vs_elixir_nightly.py compare "${args[@]}"
           if [ -s bench-out/over.txt ]; then
