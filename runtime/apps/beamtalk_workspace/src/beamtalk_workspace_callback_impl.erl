@@ -155,7 +155,6 @@ with_class_edit_lock(ClassName, Fun) ->
 %% the class is gone, and journaled, so a job that dies has the rest of the removal finished.
 -spec commit_class_removal(atom(), fun(() -> ok), fun((record | recorded) -> T)) -> T.
 commit_class_removal(ClassName, Drop, Finish) ->
-    ok = claim_commit(),
     beamtalk_workspace_install_journal:remove_class(ClassName, Drop, fun(Log) ->
         Result = Finish(Log),
         ok = confirm_source_dropped(ClassName),

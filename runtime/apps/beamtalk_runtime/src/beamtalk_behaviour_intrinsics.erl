@@ -1349,6 +1349,8 @@ remove_class(ClassName, RunsIn, Author) ->
     ),
     ok = beamtalk_class_removal:mark(ClassName),
     try
+        %% Nothing brings a stopped actor back, so an interrupt is too late from here on.
+        ok = beamtalk_workspace_callback:claim_commit(),
         stop_class_actors(ActorPids),
         %% Before the code is unloaded: what a constructor linked may run it.
         case beamtalk_constructor_owner:stop_all(ClassName) of
@@ -1428,7 +1430,7 @@ unload_removed(ClassName, Module) ->
             {not_unloaded,
                 beamtalk_error:with_hint(
                     Error,
-                    <<"The class is removed. A process still runs one of its methods, so its code stays loaded until that process ends.">>
+                    <<"The class is removed. A process still runs one of its methods, so its code could not be unloaded.">>
                 )}
     end.
 

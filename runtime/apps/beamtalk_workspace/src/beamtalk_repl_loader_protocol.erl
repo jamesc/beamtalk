@@ -802,8 +802,8 @@ Remove provision `SelectorBin` from protocol `ProtocolBin` (`P removeSelector:
 #sel`, ADR 0112 / ADR 0127 §11) and re-expand every user through the two-stage
 fan-out of `apply_protocol_edit/5`. Rejected — nothing changes — when a user can
 no longer compile without it (e.g. it relied on the provision to satisfy
-another protocol's requirement, §5). The caller (`removeSelector:`'s primitive)
-records the `remove-method` ChangeLog entry, exactly as for a class method.
+another protocol's requirement, §5). With an author it records the `remove-method`
+ChangeLog entry, as for a class method.
 Only the instance side exists for provisions.
 """.
 -spec remove_protocol_provision(

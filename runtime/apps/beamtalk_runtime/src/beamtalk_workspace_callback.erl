@@ -245,9 +245,8 @@ with_class_edit_lock(ClassName, Fun) ->
 -doc """
 The part of a class removal that has to be done as a whole: `Drop()` drops the class's row (and
 raises if it did not), `Finish(record)` does the rest. If the edit is ended after `Drop`, the
-workspace calls `Finish` again, with `recorded` if the ChangeLog has the removal already. An
-interrupt that came before raises here, with nothing removed. With no workspace registered the
-two just run.
+workspace calls `Finish` again, with `recorded` if the ChangeLog has the removal already. The
+caller has claimed the commit (`claim_commit/0`). With no workspace registered the two just run.
 """.
 -spec commit_class_removal(atom(), fun(() -> ok), fun((record | recorded) -> T)) -> T.
 commit_class_removal(ClassName, Drop, Finish) ->

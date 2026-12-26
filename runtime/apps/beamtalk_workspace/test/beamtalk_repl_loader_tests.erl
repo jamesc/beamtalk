@@ -2280,6 +2280,8 @@ loader_integration_test_() ->
             ]},
             {"an interrupted rename of a built class says that it landed (BT-7208)",
                 {timeout, 60, fun() -> t_interrupt_built_class_rename() end}},
+            {"a cancelled load of the code that is live changes nothing (BT-7208)",
+                {timeout, 60, fun() -> t_interrupt_load_of_same_code(Proj) end}},
             {"an interrupted registration says that it landed (BT-7208)",
                 {timeout, 60, fun() -> t_interrupt_registration() end}},
             {"a class whose code still runs is removed all the same (BT-7208)",
@@ -2843,8 +2845,11 @@ kill_case_of(NameBin, Install, Has, Source, Log) ->
 
 %% A loaded class of the project, with a file.
 kill_class(Proj, Prefix, Methods) ->
+    kill_class(Proj, Prefix, "Object", Methods).
+
+kill_class(Proj, Prefix, Super, Methods) ->
     {Name, NameBin, _} = path_class(Prefix),
-    Path = write_bt_under(Proj, "src", Name ++ ".bt", class_def(Name, Methods)),
+    Path = write_bt_under(Proj, "src", Name ++ ".bt", class_def(Super, Name, Methods)),
     {ok, _, State} = beamtalk_repl_loader:handle_load(
         Path, beamtalk_repl_state:new(), beamtalk_repl_compiler:build_class_indexes()
     ),
@@ -2893,8 +2898,9 @@ t_kill_job_class_removal(Proj, Point) ->
 %% BT-7208: an interrupt says what became of the removal it interrupts: one that has dropped
 %% the class's row is finished and in the ChangeLog, one that has not removes nothing.
 t_interrupt_class_removal(Proj, Point) ->
-    {_Name, NameBin, _Path, _State} = kill_class(Proj, "IntrClass", "  v => 1\n"),
+    {_Name, NameBin, _Path, _State} = kill_class(Proj, "IntrClass", "Actor", "  v => 1\n"),
     NameAtom = binary_to_atom(NameBin),
+    #beamtalk_object{pid = Actor} = beamtalk_class_dispatch:class_send(NameAtom, spawn, []),
     Verdict = with_workspace(fun() ->
         interrupt_at(Point, NameBin, NameAtom, fun() ->
             beamtalk_behaviour_intrinsics:classRemoveFromSystemByName(NameAtom)
@@ -2903,12 +2909,14 @@ t_interrupt_class_removal(Proj, Point) ->
     Seen = {
         Verdict,
         beamtalk_class_registry:class_exists(NameAtom),
+        is_process_alive(Actor),
         beamtalk_workspace_meta:get_class_source(NameBin) =/= undefined,
         length(class_changelog_entries(NameBin))
     },
+    beamtalk_test_proc:stop(Actor),
     case Point of
-        removal_marked -> ?assertEqual({cancelled, true, true, 0}, Seen);
-        row_dropped -> ?assertEqual({committed, false, false, 1}, Seen)
+        removal_marked -> ?assertEqual({cancelled, true, true, true, 0}, Seen);
+        row_dropped -> ?assertEqual({committed, false, false, false, 1}, Seen)
     end.
 
 %% BT-7208: the same for the removal of a method. Its ChangeLog entry was written by the
@@ -2978,6 +2986,19 @@ t_interrupt_registration() ->
     ),
     ?assertEqual({committed, true}, {Verdict, beamtalk_class_registry:class_exists(Class)}).
 
+%% BT-7208: a cancelled load of code that is live already. The journal takes a live module of
+%% that code for one that was loaded, but this load never ran.
+t_interrupt_load_of_same_code(Proj) ->
+    {Name, NameBin, Path, State} = kill_class(Proj, "IntrSame", "  v => 1\n"),
+    Before = stored_source(NameBin),
+    ok = file:write_file(Path, ["// Only a comment is new.\n", class_def(Name, "  v => 1\n")]),
+    Verdict = interrupt_at(before_load, NameBin, binary_to_atom(NameBin), fun() ->
+        beamtalk_repl_loader:handle_load(
+            Path, State, beamtalk_repl_compiler:build_class_indexes()
+        )
+    end),
+    ?assertEqual({cancelled, Before}, {Verdict, stored_source(NameBin)}).
+
 %% Interrupt the caller of `Edit` while its job is parked at `Point`, as a shell does: ask what
 %% became of the edit, then kill. Answers that verdict once the job is over.
 interrupt_at(Point, NameBin, NameAtom, Edit) ->
@@ -3040,7 +3061,10 @@ stored_source(NameBin) ->
     unicode:characters_to_binary(beamtalk_workspace_meta:get_class_source(NameBin)).
 
 class_def(Name, Methods) ->
-    list_to_binary("Object subclass: " ++ Name ++ "\n" ++ Methods).
+    class_def("Object", Name, Methods).
+
+class_def(Super, Name, Methods) ->
+    list_to_binary(Super ++ " subclass: " ++ Name ++ "\n" ++ Methods).
 
 %% Park the install of `NameBin` at `Point`, kill the caller, let the install
 %% go on, and check what is left.

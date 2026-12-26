@@ -290,14 +290,16 @@ Answers `{ok, Warnings}` or `{load_error, Reason}` (nothing took effect, and wha
 the caller noted before the load is its own to undo).
 
 If the install raises, the entry stays for the job's wrapper, which finishes an
-install whose module is live and undoes one whose module is not (BT-7208).
+install whose module is live and undoes one whose module is not (BT-7208). An interrupt
+is undone here: it comes before the load, and the module can still be live, when the
+edit changes nothing of its code.
 """.
 -spec install(step(), fun((id()) -> {ok, [binary()]} | {error, term()})) ->
     {ok, [binary()]} | {load_error, term()}.
 install(Step0, Load) ->
     Journal = open(Step0),
     Answer =
-        case Load(Journal) of
+        try Load(Journal) of
             {ok, NewlyNonLeaf} ->
                 Step = maps:put(newly_non_leaf, NewlyNonLeaf, Step0),
                 ?MODULE:mark(Journal, loaded),
@@ -311,6 +313,11 @@ install(Step0, Load) ->
                 {ok, Warnings};
             {error, Reason} ->
                 {load_error, Reason}
+        catch
+            error:install_interrupted:Stack ->
+                _ = [discard(Step) || {_, _, _, Step} <- ets:lookup(?TABLE, Journal)],
+                close(Journal),
+                erlang:raise(error, install_interrupted, Stack)
         end,
     close(Journal),
     Answer.
