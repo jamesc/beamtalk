@@ -1326,13 +1326,14 @@ current_class(Entry) ->
 The old names that unsaved renames took away, each with the name its class has now: what a
 file means that still says the old one. Not of a class that was removed since, or renamed
 back. Of several classes that had the name, it is the last one whose file has it: a class
-that only got it from an unsaved change, such as a rename, is no class a file means by it.
+that only got it from an unsaved change, such as a rename, or that was typed at the prompt, is
+no class a file means by it.
 """.
 -spec renamed_classes() -> [{binary(), binary()}].
 renamed_classes() ->
-    Changes = names_changed(['new-class', 'rename-class', 'remove-class']),
+    Changes = names_changed(['new-class', 'rename-class', 'remove-class', 'class-def']),
     Renames = [
-        {file_name(Old, Seq, Changes) =:= Old, Seq, Old, Current}
+        {file_name(Rename, Changes) =:= Old, Seq, Old, Current}
      || #entry{kind = 'rename-class', class = New, old_class = Old, seq = Seq} = Rename <-
             Changes,
         is_active(Rename),
@@ -1346,34 +1347,50 @@ renamed_classes() ->
 
 %% Whether `Entry` took the name `Name` from a class that a file has under that name.
 -spec took_file_name(entry(), binary(), [entry()]) -> boolean().
-took_file_name(#entry{kind = Kind, seq = Seq} = Entry, Name, Changes) ->
+took_file_name(#entry{kind = Kind} = Entry, Name, Changes) ->
     name_lost(Entry) =:= Name andalso
         (Kind =:= 'remove-class' orelse is_active(Entry)) andalso
-        file_name(Name, Seq, Changes) =:= Name.
+        file_name(Entry, Changes) =:= Name.
 
-%% The name that the files have for the class that had the name `Name` just before `Until`:
-%% the one from before its unsaved renames, `undefined` for a new class that isn't written.
--spec file_name(binary(), non_neg_integer(), [entry()]) -> binary() | undefined.
-file_name(Name, Until, Changes) ->
+%% The name that the files have for the class that lost its name by `Taker`: the one from before
+%% its unsaved renames. `undefined` for a class without a file: a new one that isn't written, or
+%% one that was typed at the prompt.
+-spec file_name(entry(), [entry()]) -> binary() | undefined.
+file_name(#entry{seq = Until} = Taker, Changes) ->
+    Name = name_lost(Taker),
     Of = [
         E
      || #entry{seq = Seq, cancelled = false, prior_epoch = false} = E <- Changes,
         Seq < Until,
         E#entry.class =:= Name orelse name_lost(E) =:= Name
     ],
-    case lists:reverse(lists:keysort(#entry.seq, Of)) of
-        [#entry{kind = Kind, class = Name, seq = Seq, old_class = Old} = Last | _] when
-            Kind =/= 'remove-class'
-        ->
+    {Definitions, Names} = lists:partition(fun(E) -> E#entry.kind =:= 'class-def' end, Of),
+    case lists:reverse(lists:keysort(#entry.seq, Names)) of
+        [#entry{kind = Kind, class = Name} = Last | _] when Kind =/= 'remove-class' ->
             case {is_active(Last), Kind} of
                 {false, _} -> Name;
                 {true, 'new-class'} -> undefined;
-                {true, 'rename-class'} -> file_name(Old, Seq, Changes)
+                {true, 'rename-class'} -> file_name(Last, Changes)
             end;
-        %% Whatever took the name after its class lost it came from a file.
-        _ ->
-            Name
+        Lost ->
+            %% Whatever took the name since came without an entry: from a file, or typed.
+            Since = lists:max([0 | [E#entry.seq || E <- Lost]]),
+            case
+                was_in_file(Taker) orelse
+                    lists:any(fun(E) -> E#entry.seq > Since andalso was_in_file(E) end, Definitions)
+            of
+                true -> Name;
+                false -> undefined
+            end
     end.
+
+%% Whether a file has had the class until this change. A definition typed at the prompt cuts a
+%% class loose from its file, which says its name all the same.
+-spec was_in_file(entry()) -> boolean().
+was_in_file(#entry{kind = 'rename-class', old_path = Path}) ->
+    Path =/= undefined;
+was_in_file(#entry{undo_source_file = File} = Entry) ->
+    File =/= undefined orelse had_file(Entry) =/= false.
 
 -spec method_shadow_key(
     class_key(), binary(), side() | undefined, non_neg_integer() | undefined

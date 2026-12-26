@@ -1726,6 +1726,12 @@ old_name_after_another_class_had_it(#{project := Project, unique := U}) ->
                         rename_back -> rename_class(Old, Other);
                         renamed_and_removed -> remove(Old)
                     end;
+                _ when Between =:= typed_removed; Between =:= typed_renamed ->
+                    eval(["Value subclass: ", Old, "\n  one => 4"]),
+                    case Between of
+                        typed_removed -> remove(Old);
+                        typed_renamed -> rename_class(Old, "BackThird" ++ Tag)
+                    end;
                 new_renamed ->
                     NewClass(Old),
                     rename_class(Old, "BackThird" ++ Tag);
@@ -1752,6 +1758,8 @@ old_name_after_another_class_had_it(#{project := Project, unique := U}) ->
             rename_back,
             renamed_and_removed,
             new_renamed,
+            typed_removed,
+            typed_renamed,
             removed,
             renamed_twice,
             gone
