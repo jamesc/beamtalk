@@ -1,0 +1,12 @@
+# Differences that are known: a regular expression, a tab, and why. A session with only such differences is counted, not reported.
+# An edit session ends at its first difference, so take a line out when its bug is fixed.
+Cannot flush two rename-class entries	documented: two pending renames of which one takes the other's old file name need a flush each
+Cannot flush two renames of the same class	documented: a class renamed twice needs a flush between the renames
+Undo the removal of the class, flush the rename	documented: a removal and a rename pending in one file; the conflict says how to go on
+Cannot flush a remove-class entry alongside other pending patches	documented: a removal after other unsaved edits of the class; the conflict says to flush them first
+undo of .* is refused: Error: revert: cannot reinstall \w+; its file's current on-disk content	bug: the removal of a class that was edited before can't be undone, even if that edit was undone (BT-7156)
+Neither the old path .* nor the new path	bug: a class renamed before its first flush can't be written once a new class took the old name (BT-7156)
+The rename of \w+ to \w+ changes a file that has other pending work	bug: the same, with an edit of the class from before the rename (BT-7156)
+Could not read source file: enoent	bug: a rename keeps its place in a new class that was removed before its first flush, and can't be written (BT-7156)
+its recorded source file no longer exists on disk \(deleted externally	bug: the removal of a class that was renamed before its first flush can't be undone (BT-7156)
+the bytes at the recorded span no longer match the entry's	bug: two edits of methods that share a line, in a renamed class (BT-7156)
