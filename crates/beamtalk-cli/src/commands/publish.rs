@@ -26,6 +26,7 @@
 //! see `deps::registry::resolve_registry_location`), so publishing and
 //! consuming a package always agree on which index is authoritative.
 
+use crate::commands::dir_lock::DirLock;
 use beamtalk_cli::env::Env;
 use beamtalk_process::{out, outln};
 use camino::Utf8Path;
@@ -168,44 +169,42 @@ pub fn run(env: &Env, dry_run: bool) -> Result<()> {
     let new_entry_content = render(existing_entry.as_ref())?;
 
     if dry_run {
-        outln!("Would create tag: {tag}");
-        outln!("Would push tag '{tag}' to origin ({origin_url})");
-        outln!();
-        if existing_entry.is_some() {
-            outln!("Would append to registry index entry '{entry_path}':");
-        } else {
-            outln!("Would create registry index entry '{entry_path}':");
-        }
-        outln!("---");
-        out!("{new_entry_content}");
-        outln!("---");
+        print_dry_run(
+            &tag,
+            &origin_url,
+            existing_entry.is_some(),
+            &entry_path,
+            &new_entry_content,
+        );
         return Ok(());
     }
 
     create_and_push_tag(env, &project_root, &tag, version)?;
 
-    // The tag push took a while, and another process may have refreshed the
-    // shared clone meanwhile: render again from what it holds now, and keep it
-    // still until the entry is pushed, or a release that arrived is lost.
-    let _lock = registry::lock_index(env, &location, &project_root)?;
-    let current_entry = registry::read_entry_checked(&index_root, name).map_err(|e| {
-        let (registry::IndexReadError::Corrupt(e) | registry::IndexReadError::Other(e)) = e;
-        e
-    })?;
-    write_index_entry(&entry_path, &render(current_entry.as_ref())?)?;
-    match &location {
-        RegistryLocation::Git(_) => {
-            let (author_name, author_email) =
-                git_identity.expect("resolved for RegistryLocation::Git in preflight above");
-            commit_and_push_index(env, &index_root, name, version, &author_name, &author_email)?;
-        }
-        RegistryLocation::LocalDir(dir) => {
-            outln!(
-                "Updated local registry index file at '{entry_path}' (no git commit — \
-                 '{dir}' is a plain directory, not a git checkout)"
-            );
-        }
-    }
+    // The lock is held until the entry is pushed.
+    let _lock = write_entry_from_current(env, &location, &project_root, name, &entry_path, render)
+        .wrap_err_with(|| {
+            format!(
+                "The release tag '{tag}' was already pushed, but no index entry was written. \
+                 Add this to '{entry_path}' by hand, then commit and push it (do not re-run \
+                 'beamtalk publish'):\n\n{}",
+                render_version_block(
+                    version,
+                    &origin_url,
+                    &tag,
+                    manifest.package.min_beamtalk.as_deref()
+                )
+            )
+        })?;
+    record_entry(
+        env,
+        &location,
+        &index_root,
+        name,
+        version,
+        git_identity,
+        &entry_path,
+    )?;
 
     outln!("Published {name} v{version}");
     Ok(())
@@ -662,6 +661,74 @@ fn render_version_block(
         let _ = writeln!(block, "min-beamtalk = \"{}\"", escape_toml_string(min));
     }
     block
+}
+
+/// Say what `publish` would do, without doing it.
+fn print_dry_run(tag: &str, origin_url: &str, appends: bool, entry_path: &Utf8Path, content: &str) {
+    outln!("Would create tag: {tag}");
+    outln!("Would push tag '{tag}' to origin ({origin_url})");
+    outln!();
+    if appends {
+        outln!("Would append to registry index entry '{entry_path}':");
+    } else {
+        outln!("Would create registry index entry '{entry_path}':");
+    }
+    outln!("---");
+    out!("{content}");
+    outln!("---");
+}
+
+/// Commit and push the written entry. A local-directory registry is not a git
+/// checkout, so there the file is all there is.
+fn record_entry(
+    env: &Env,
+    location: &RegistryLocation,
+    index_root: &Utf8Path,
+    name: &str,
+    version: &str,
+    git_identity: Option<(String, String)>,
+    entry_path: &Utf8Path,
+) -> Result<()> {
+    match location {
+        RegistryLocation::Git(_) => {
+            let (author_name, author_email) =
+                git_identity.expect("resolved for RegistryLocation::Git in preflight above");
+            commit_and_push_index(env, index_root, name, version, &author_name, &author_email)
+        }
+        RegistryLocation::LocalDir(dir) => {
+            outln!(
+                "Updated local registry index file at '{entry_path}' (no git commit — \
+                 '{dir}' is a plain directory, not a git checkout)"
+            );
+            Ok(())
+        }
+    }
+}
+
+/// Write the index entry, rendered from what the clone holds now: the tag push
+/// took a while, and another process may have refreshed the shared clone
+/// meanwhile, so an entry rendered earlier could lose a release. Returns the
+/// lock that keeps the clone still.
+fn write_entry_from_current(
+    env: &Env,
+    location: &RegistryLocation,
+    project_root: &Utf8Path,
+    name: &str,
+    entry_path: &Utf8Path,
+    render: impl Fn(Option<&RegistryEntry>) -> Result<String>,
+) -> Result<Option<DirLock>> {
+    let lock = registry::lock_index(env, location, project_root)?;
+    // `entry_path` is `<index>/packages/<name>.toml`.
+    let index_root = entry_path
+        .parent()
+        .and_then(Utf8Path::parent)
+        .ok_or_else(|| miette::miette!("No index directory above '{entry_path}'"))?;
+    let current = registry::read_entry_checked(index_root, name).map_err(|e| {
+        let (registry::IndexReadError::Corrupt(e) | registry::IndexReadError::Other(e)) = e;
+        e
+    })?;
+    write_index_entry(entry_path, &render(current.as_ref())?)?;
+    Ok(lock)
 }
 
 fn write_index_entry(entry_path: &Utf8Path, content: &str) -> Result<()> {
@@ -1428,13 +1495,10 @@ mod tests {
         assert!(msg.contains("Failed to clone"), "{msg}");
     }
 
-    /// BT-7185: a release that reaches the cached clone while `publish` is
-    /// running is kept, not overwritten. The `origin` hook stands in for another
-    /// process refreshing the shared clone during the tag push.
+    /// Publish `greeting` while another process puts `entry` in the registry and
+    /// refreshes the shared clone during the tag push (the `origin` hook).
     #[cfg(unix)]
-    #[test]
-    #[serial(cwd)]
-    fn test_publish_keeps_a_release_that_arrives_while_it_runs() {
+    fn publish_as_an_entry_arrives(entry: &str) -> (TestFixture, Result<()>) {
         use std::os::unix::fs::PermissionsExt as _;
 
         let fixture = setup("greeting", "0.1.0", None);
@@ -1445,14 +1509,9 @@ mod tests {
             &["clone", &file_url(fixture.index_bare.path()), "."],
         );
         configure_git_identity(other.path());
-        std::fs::write(
-            other.path().join("packages/greeting.toml"),
-            "name = \"greeting\"\n\n[[versions]]\nversion = \"0.0.9\"\n\
-             git = \"https://example.com/greeting\"\n",
-        )
-        .unwrap();
+        std::fs::write(other.path().join("packages/greeting.toml"), entry).unwrap();
         run_git(other.path(), &["add", "."]);
-        run_git(other.path(), &["commit", "-m", "greeting 0.0.9"]);
+        run_git(other.path(), &["commit", "-m", "greeting from elsewhere"]);
         run_git(other.path(), &["push", "origin", "HEAD:incoming"]);
 
         let hook = fixture.origin_bare.path().join("hooks/post-receive");
@@ -1469,11 +1528,38 @@ mod tests {
         .unwrap();
         std::fs::set_permissions(&hook, std::fs::Permissions::from_mode(0o755)).unwrap();
 
-        with_cwd(utf8(&fixture.library), || run(&Env::from_process(), false)).unwrap();
+        let result = with_cwd(utf8(&fixture.library), || run(&Env::from_process(), false));
+        (fixture, result)
+    }
 
-        let entry = std::fs::read_to_string(index.join("packages/greeting.toml")).unwrap();
+    /// BT-7185: a release that reaches the cached clone while `publish` is
+    /// running is kept, not overwritten.
+    #[cfg(unix)]
+    #[test]
+    #[serial(cwd)]
+    fn test_publish_keeps_a_release_that_arrives_while_it_runs() {
+        let (fixture, result) = publish_as_an_entry_arrives(
+            "name = \"greeting\"\n\n[[versions]]\nversion = \"0.0.9\"\n\
+             git = \"https://example.com/greeting\"\n",
+        );
+        result.unwrap();
+
+        let path = fixture.index_dir().join("packages/greeting.toml");
+        let entry = std::fs::read_to_string(path).unwrap();
         assert!(entry.contains("0.0.9"), "{entry}");
         assert!(entry.contains("0.1.0"), "{entry}");
+    }
+
+    /// A failure after the tag push says that the tag is live and what to add.
+    #[cfg(unix)]
+    #[test]
+    #[serial(cwd)]
+    fn test_publish_failing_after_the_tag_push_says_what_is_left() {
+        let (_fixture, result) = publish_as_an_entry_arrives("not an entry\n");
+
+        let msg = flat_err(&result.unwrap_err());
+        assert!(msg.contains("'v0.1.0' was already pushed"), "{msg}");
+        assert!(msg.contains("[[versions]]"), "{msg}");
     }
 
     #[test]
