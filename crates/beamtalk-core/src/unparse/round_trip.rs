@@ -178,9 +178,17 @@ pub(super) fn verify_round_trip(
         let (missing, lines) = locate_missing(source, multiset_difference(&before, &after));
         let added = multiset_difference(&after, &before);
         let interior = comments_inside_statements(source, module);
+        let interior_after = comments_inside_statements(formatted, &reparsed);
         // `added` may be two of these written as one line.
         if let Some(comment) = missing.first()
-            && missing.iter().all(|lost| interior.contains(lost))
+            // Lost from a statement: no fewer copies stand outside one than before.
+            && missing.iter().all(|lost| {
+                let count = |list: &[String]| list.iter().filter(|c| *c == lost).count();
+                let outside = |all: &[String], inside: &[String]| {
+                    count(all).saturating_sub(count(inside))
+                };
+                count(&interior) > 0 && outside(&after, &interior_after) >= outside(&before, &interior)
+            })
         {
             return Err(FormatError::CommentInsideExpression {
                 comment: comment.clone(),

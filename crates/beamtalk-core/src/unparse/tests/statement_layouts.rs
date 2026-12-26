@@ -98,6 +98,9 @@ fn a_paren_at_column_0_is_not_type_parameters() {
         "Object subclass: A\n  state: x :: List(Integer)\n  state: y :: Integer",
         "Protocol define: R\n  two -> Integer",
         "Protocol define: R\n  at: i :: Integer",
+        "Protocol define: R\n  copy -> Self",
+        "Protocol define: R\n  or: o :: Integer | Self",
+        "Object subclass: A\n  field: x :: Self",
     ] {
         let module = accepted(&format!("{body}\n\n(1 + 2) printString\n"));
         assert_eq!(module.expressions.len(), 1, "{body}");
@@ -132,5 +135,15 @@ fn a_refused_comment_names_every_line_it_may_be_on() {
     assert!(
         error.to_string().contains("(// c on one of lines 1 or 2)"),
         "{error}"
+    );
+}
+
+#[test]
+fn a_comment_that_may_be_outside_an_expression_gets_no_advice_to_move_it() {
+    let source = "Object // c\n  subclass: Foo\ns := \"a{x // c\n}b\"\n";
+    let error = format_source(source).expect_err("no place for either");
+    assert!(
+        matches!(error, FormatError::CommentsChanged { .. }),
+        "{error:?}"
     );
 }

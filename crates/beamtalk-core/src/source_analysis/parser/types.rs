@@ -726,6 +726,12 @@ impl Parser {
         ty
     }
 
+    /// Whether the current token opens the type arguments of the name before it.
+    fn is_at_type_arguments(&self) -> bool {
+        matches!(self.current_kind(), TokenKind::LeftParen)
+            && !(self.type_context == TypeContext::DeclarationEnd && self.is_at_column_0_paren())
+    }
+
     /// Runs `parse` with `context` as the place its types are written.
     pub(super) fn in_type_context<T>(
         &mut self,
@@ -835,7 +841,7 @@ impl Parser {
                 }
                 // `Self(T1, …, Tn)`: the receiver's class with new type
                 // arguments. Where it may appear is the type checker's call.
-                if matches!(self.current_kind(), TokenKind::LeftParen) {
+                if self.is_at_type_arguments() {
                     let (arguments, end_span) = self.parse_generic_argument_list();
                     return TypeAnnotation::SelfApplied {
                         arguments,
@@ -848,10 +854,7 @@ impl Parser {
                 self.advance();
 
                 // Check for generic type parameters: `Name(Type, Type)`
-                if matches!(self.current_kind(), TokenKind::LeftParen)
-                    && !(self.type_context == TypeContext::DeclarationEnd
-                        && self.is_at_column_0_paren())
-                {
+                if self.is_at_type_arguments() {
                     let (parameters, end_span) = self.parse_generic_argument_list();
                     TypeAnnotation::Generic {
                         base: ident,
