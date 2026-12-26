@@ -79,8 +79,7 @@ class's original `__beamtalk_meta/0` for a never-patched method).
 `NewSignature` is either a `signature()` map (a patch installing a method) or
 the atom `removed` (a method being deleted; a removal records it with `record/5` instead).
 
-**Must be called *before* the install** (before `code:load_binary/3` for a
-patch, before the recompile-without-the-method for a removal) — never after.
+**Must be called *before* the install** (before `code:load_binary/3`) — never after.
 The install reloads the class's compiled module under its *existing* atom, so
 a call made after install would read the *new* code's `__beamtalk_meta/0` when
 seeding a first-ever capture, silently comparing the new generation against
