@@ -206,7 +206,9 @@ other_load_only_logs(Ctx = #{a := A, b := B, c := C}) ->
             error:#{error := #beamtalk_error{kind = instantiation_error, hint = Hint}} ->
                 ?assertEqual(
                     iolist_to_binary([
-                        "its superclass ", A, " was an actor and is not one any more. ",
+                        "its superclass ",
+                        A,
+                        " was an actor and is not one any more. ",
                         "Load the class again"
                     ]),
                     beamtalk_text:to_binary(Hint)

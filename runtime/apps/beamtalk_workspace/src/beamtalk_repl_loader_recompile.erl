@@ -178,8 +178,10 @@ recompile_all(Changed, Loaded, StopAt) ->
     lists:foreach(
         fun(Class) ->
             case class_file(Class) of
-                "" -> ok;
-                Path -> beamtalk_workspace_meta:load_file_again(beamtalk_repl_paths:project_file(Path))
+                "" ->
+                    ok;
+                Path ->
+                    beamtalk_workspace_meta:load_file_again(beamtalk_repl_paths:project_file(Path))
             end
         end,
         [Class || {Class, _, _} <- Failed] ++ NoTime

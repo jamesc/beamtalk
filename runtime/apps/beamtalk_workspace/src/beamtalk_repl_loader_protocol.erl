@@ -195,7 +195,8 @@ reload_users(Users, Names, Opts) ->
     {Targets, Skipped} = beamtalk_repl_loader_recompile:partition_by_source(Users),
     Failed = [
         {Class, Path, Reason}
-     || Class <- Targets, {Path, {error, Reason}} <- [beamtalk_repl_loader_recompile:recompile(Class, Opts)]
+     || Class <- Targets,
+        {Path, {error, Reason}} <- [beamtalk_repl_loader_recompile:recompile(Class, Opts)]
     ],
     ok = warn_skipped_fanout_users(Names, Skipped),
     Failed.

@@ -9595,9 +9595,11 @@ the subclass inherits exactly as it would from the short name. In a package
 (a directory with a `beamtalk.toml`), a qualifier that is neither the current package,
 `stdlib` nor a declared dependency is a compile error (`Unknown package 'json' in
 superclass reference 'json@Parser'`), and so is a class of another package (`Class
-'json@Parser' not found`). When the compiler doesn't know which package the class is from,
-as for one defined at the prompt, it is checked when the subclass is loaded. A single file compiled with no manifest has no package set, so an
-undeclared qualifier is not reported there.
+'json@Parser' not found`). When the compiler doesn't know which package the superclass is
+from, as for one defined at the prompt, its package is checked when the subclass is loaded. A
+superclass that isn't loaded yet is accepted, and its package is checked when it arrives. A
+single file compiled with no manifest has no package set, so an undeclared qualifier is not
+reported there.
 
 ### Visibility and Access Control (ADR 0071)
 
