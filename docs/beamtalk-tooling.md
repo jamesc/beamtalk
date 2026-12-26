@@ -1364,6 +1364,8 @@ Available actors:
   TranscriptStream (<0.923.0>) [system]
 ```
 
+The banner waits at most 1 s for the tree. If a supervisor does not answer in that time, it says there is no supervision tree and counts the actors by class instead; `ProcessNavigation default tree` asks again.
+
 ## MCP Server (AI Agent Interface)
 
 Beamtalk includes an MCP (Model Context Protocol) server that gives AI coding agents structured access to the live workspace. The MCP tools connect via the same WebSocket protocol as the REPL and VS Code extension — the agent interacts with the same running system.

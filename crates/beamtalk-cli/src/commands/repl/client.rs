@@ -405,6 +405,24 @@ impl ReplClient {
         }
     }
 
+    /// A second connection with its own session, for a request that must not
+    /// hold up this one: the workspace serves a connection one request at a
+    /// time, so a slow reply given up on here would still delay the next eval.
+    /// `limit` bounds the handshake and each reply until the caller changes it.
+    pub(crate) fn side_connection(&self, limit: Duration) -> Result<ProtocolClient> {
+        let mut side = ProtocolClient::connect_with_handshake_timeout(
+            &self.workspaces_root,
+            &self.host,
+            self.port,
+            &self.cookie,
+            Some(limit),
+            None,
+            limit,
+        )?;
+        side.set_print_transcript(false);
+        Ok(side)
+    }
+
     /// Send an interrupt request on a separate WebSocket connection.
     ///
     /// `target` is the message id of the eval to cancel (BT-5768). The probe
