@@ -28,7 +28,8 @@ triage's output says what was not changed.
 
 - **The permissions are not a sandbox.** They prevent accidents. The coder may run `just` and `cargo`,
   and can change what those run. So it can run anything as your user: read your keys and logins, use the
-  network, answer the questions meant for you, and read the GitHub token in the service's environment.
+  network, answer the questions meant for you, and read the GitHub token and the Linear key that can write, which
+  are in the service's environment.
   If that is too much, run the service as a user of its own or in a container, with only what it needs.
 - **Triager, planner and reviewer only read** (`level: read`): they have no tools that write files, and
   a command that would write one is refused. That too prevents accidents and is no sandbox. The listed
@@ -36,7 +37,7 @@ triage's output says what was not changed.
   or the coder runs later. So an agent that is talked into it can run anything as your user, and it can
   read whatever your user can. Triager and planner read issues: don't start a task on an issue with text
   you don't trust.
-- **Only the clerk can write to Linear**, and it runs after your answers. It gets the task, what triage
+- **Only the clerk is given the key that can write to Linear**, and it runs after your answers. It gets the task, what triage
   proposed and what you said, not the issue itself. But triage has read the issue, so text in there can
   still reach it. That it changes only the status, the labels and the duplicate, and only on the task's
   issue, is an instruction and no guarantee: the tool can change other fields and other issues, too. The

@@ -44,10 +44,10 @@ blueprint:
           # Once one gate was answered, only those after it can still open.
           gates:
             duplicate:
-              when: Another issue in Linear asks for the same.
+              when: Another issue in Linear asks for the same as the task's issue or text.
               prompt: >-
-                Is this issue a duplicate? If you say yes, it is closed in Linear as a duplicate
-                of the other one, and the task ends. If you say no, the work goes on.
+                Is this a duplicate? If you say yes, the task ends, and its issue, if it has one, is
+                closed in Linear as a duplicate of the other. If you say no, the work goes on.
               outputs: Yes, or no and what is different.
             clarify:
               when: It is unclear what is wanted, or the task is too large for one pull request.
