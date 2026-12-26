@@ -210,8 +210,18 @@ new_class_validate_and_install(Source, TargetPath, AbsPath, Binary, ClassNames, 
     beamtalk_repl_loader_support:run_edit(
         beamtalk_repl_loader_support:class_keys(ClassNames),
         fun() ->
+            Text = beamtalk_repl_loader_renamed:with_new_names(
+                beamtalk_repl_loader_support:encode_source(Source),
+                beamtalk_repl_loader_support:class_keys(ClassNames)
+            ),
             new_class_validate_and_install_locked(
-                Source, TargetPath, AbsPath, Binary, ClassNames, ModuleName, Mode
+                beamtalk_repl_loader_support:source_text(Text),
+                TargetPath,
+                AbsPath,
+                Binary,
+                ClassNames,
+                ModuleName,
+                Mode
             )
         end,
         fun(Refusal) -> {error, Refusal} end

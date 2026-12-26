@@ -100,7 +100,8 @@ accepts) and keep its methods. Nothing changes when the class does not compile
 with them.
 """.
 -spec redefine(binary(), binary()) -> {ok, redefined()} | {error, term()}.
-redefine(ClassName, Definition) ->
+redefine(ClassName, Typed) ->
+    Definition = beamtalk_repl_loader_renamed:with_new_names(Typed, [ClassName]),
     %% The author is the caller's: resolved outside the job the edit runs in.
     Author = beamtalk_refactor_support:current_author_context(),
     edit_source(ClassName, fun(Source) ->
