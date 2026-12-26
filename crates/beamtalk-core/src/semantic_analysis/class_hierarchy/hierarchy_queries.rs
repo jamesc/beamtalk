@@ -878,15 +878,12 @@ impl ClassHierarchy {
             return true;
         }
         // `self <sel> <args>`, one level down and never further.
-        let [stmt] = method.body.as_slice() else {
-            return false;
-        };
-        let Expression::MessageSend {
+        let Some(Expression::MessageSend {
             receiver,
             selector: sent,
             arguments,
             ..
-        } = &stmt.expression
+        }) = method.sole_expr()
         else {
             return false;
         };
@@ -1474,15 +1471,12 @@ fn resource_free_ffi_body(class: &ClassDefinition, method: &MethodDefinition) ->
             .as_ref()
             .is_some_and(|module| ffi_call_is_resource_free(&module.name, &method.selector));
     }
-    let [stmt] = method.body.as_slice() else {
-        return false;
-    };
-    let Expression::MessageSend {
+    let Some(Expression::MessageSend {
         receiver,
         selector,
         arguments,
         ..
-    } = &stmt.expression
+    }) = method.sole_expr()
     else {
         return false;
     };
@@ -1493,12 +1487,12 @@ fn resource_free_ffi_body(class: &ClassDefinition, method: &MethodDefinition) ->
 
 /// Whether `method`'s whole body is its own selector primitive (`=> @primitive`).
 fn is_selector_primitive_body(method: &MethodDefinition) -> bool {
-    matches!(method.body.as_slice(), [only] if matches!(
-        &only.expression,
-        Expression::Primitive {
+    matches!(
+        method.sole_expr(),
+        Some(Expression::Primitive {
             is_inferred: true,
             is_intrinsic: false,
             ..
-        }
-    ))
+        })
+    )
 }

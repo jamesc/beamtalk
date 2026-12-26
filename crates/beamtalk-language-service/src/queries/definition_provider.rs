@@ -1506,20 +1506,22 @@ mod tests {
     #[test]
     fn check_native_delegate_returns_backing_module() {
         let file = Utf8PathBuf::from("native.bt");
-        let module =
-            parse_source("Actor subclass: Foo native: bar_mod\n  doStuff => self delegate");
-        let method_span = module.classes[0].methods[0].span;
+        // BT-7218: with a directive above the delegation, too.
+        for body in ["self delegate", "\n    @expect all\n    self delegate"] {
+            let source = format!("Actor subclass: Foo native: bar_mod\n  doStuff => {body}");
+            let module = parse_source(&source);
+            let method_span = module.classes[0].methods[0].span;
 
-        let location = Location::new(file.clone(), method_span);
-        let result = check_native_delegate(
-            &location,
-            [(&file, &module)],
-            &hierarchy_with_protocols(&module),
-        );
-        assert!(result.is_some());
-        let info = result.unwrap();
-        assert_eq!(info.backing_module, "bar_mod");
-        assert_eq!(info.selector, "doStuff");
+            let location = Location::new(file.clone(), method_span);
+            let info = check_native_delegate(
+                &location,
+                [(&file, &module)],
+                &hierarchy_with_protocols(&module),
+            )
+            .expect("a delegation");
+            assert_eq!(info.backing_module, "bar_mod");
+            assert_eq!(info.selector, "doStuff");
+        }
     }
 
     #[test]

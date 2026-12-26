@@ -256,15 +256,7 @@ pub fn compute_semantic_facts(module: &Module) -> SemanticFacts {
         for (i, method) in class.methods.iter().enumerate() {
             cf.instance_methods_by_selector
                 .insert(method.selector.name().to_string(), i);
-            if method.body.len() == 1
-                && matches!(
-                    &method.body[0].expression,
-                    Expression::Primitive {
-                        is_quoted: true,
-                        ..
-                    }
-                )
-            {
+            if method.quoted_primitive_name().is_some() {
                 cf.has_primitive_instance_methods = true;
             }
         }

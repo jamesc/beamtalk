@@ -13,7 +13,7 @@ use crate::test_helpers::test_support::parse_ok;
 fn found_beside(others: &[&str], src: &str) -> Vec<Diagnostic> {
     let mut native = NativeTypeRegistry::new();
     parse_specs_line(
-        r#"beamtalk-specs-module:lab:[#{arity => 1,export_only => true,name => <<"open">>,process_calls => [<<"ets:new/2">>]},#{arity => 1,export_only => true,name => <<"temp">>},#{arity => 1,export_only => true,name => <<"close">>,process_calls => [<<"ets:delete/1">>]},#{arity => 1,export_only => true,name => <<"pure">>}]"#,
+        r#"beamtalk-specs-module:lab:[#{arity => 1,export_only => true,name => <<"open">>,process_calls => [<<"ets:new/2">>]},#{arity => 1,export_only => true,name => <<"new">>,process_calls => [<<"ets:new/2">>]},#{arity => 1,export_only => true,name => <<"temp">>},#{arity => 1,export_only => true,name => <<"close">>,process_calls => [<<"ets:delete/1">>]},#{arity => 1,export_only => true,name => <<"pure">>}]"#,
         &mut native,
     )
     .unwrap();
@@ -417,4 +417,35 @@ fn methods_that_call_each_other_are_judged_as_one() {
     };
     assert_silent(&class("(Erlang ets) delete: x"));
     assert_reported(&class("x"), &["`Lab>>run:`"]);
+}
+
+/// BT-7218: directives above `self delegate` leave the finding on the delegation,
+/// where they suppress it; one that matches nothing is still stale.
+#[test]
+fn an_expect_above_a_delegation_suppresses_the_finding() {
+    use crate::compilation::diagnostics_policy::apply_expect_directives;
+    let after = |above: &str| {
+        let src = format!(
+            "Object subclass: Lab native: lab\n  class new: x -> Lab =>\n{above}    self delegate\n"
+        );
+        let mut diags = found(&src);
+        assert_eq!(diags.len(), 1, "{src}\n{diags:?}");
+        apply_expect_directives(&parse_ok(&src), &mut diags);
+        diags
+    };
+    let expect = "    @expect class_method_process_resource \"why\"\n";
+    assert_eq!(after("").len(), 1);
+    assert!(after(expect).is_empty(), "{:?}", after(expect));
+
+    for above in [
+        format!("{expect}    @expect type\n"),
+        format!("    @expect type\n{expect}"),
+    ] {
+        let left = after(&above);
+        assert_eq!(left.len(), 1, "{left:?}");
+        assert!(
+            left[0].message.starts_with("stale @expect type"),
+            "{left:?}"
+        );
+    }
 }

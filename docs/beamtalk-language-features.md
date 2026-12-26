@@ -10669,7 +10669,7 @@ Rules (BT-5191):
 
 ### Diagnostic Suppression (`@expect`)
 
-The `@expect` directive suppresses a specific category of diagnostic on the immediately following expression. It is a first-class language construct (not a comment) parsed as an expression in any expression list.
+The `@expect` directive suppresses a specific category of diagnostic on the immediately following expression. It is a first-class language construct (not a comment) parsed as an expression in any expression list. Directives stacked above one expression all apply to it. A directive is no part of what a method does: a method whose body is `self delegate` still delegates with an `@expect` above it.
 
 <!-- btskip: shows `@expect` directives, which need an enclosing method -->
 ```beamtalk

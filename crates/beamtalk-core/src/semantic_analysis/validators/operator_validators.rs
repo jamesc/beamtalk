@@ -50,8 +50,7 @@
 //! source file is compiled (`ClassBuilder`).
 
 use crate::ast::{
-    ClassDefinition, Expression, KeywordPart, MessageSelector, MethodDefinition, Module,
-    WellKnownSelector,
+    ClassDefinition, KeywordPart, MessageSelector, MethodDefinition, Module, WellKnownSelector,
 };
 use crate::semantic_analysis::class_hierarchy::ClassHierarchy;
 use crate::source_analysis::{Diagnostic, Span, is_equality_operator};
@@ -95,9 +94,8 @@ pub(crate) fn check_compiler_answered_methods(
             && selector.is_answered_by_compiler()
             && (is_hash(selector) || !stdlib_mode)
     };
-    let refused = |method: &&MethodDefinition| {
-        refused_name(&method.selector) && !is_primitive_declaration(method)
-    };
+    let refused =
+        |method: &&MethodDefinition| refused_name(&method.selector) && !method.is_primitive_body();
     for protocol in &module.protocols {
         for method in protocol.provided_methods.iter().filter(refused) {
             let by = DefinedBy::Protocol(&protocol.name.name);
@@ -283,7 +281,7 @@ fn check_method(method: &MethodDefinition, diagnostics: &mut Vec<Diagnostic>) {
     let MessageSelector::Binary(op) = &method.selector else {
         return;
     };
-    if !is_equality_operator(op) || is_primitive_declaration(method) {
+    if !is_equality_operator(op) || method.is_primitive_body() {
         return;
     }
 
@@ -305,17 +303,6 @@ fn check_method(method: &MethodDefinition, diagnostics: &mut Vec<Diagnostic>) {
                 .to_string(),
         ),
     );
-}
-
-/// Whether `method`'s body is a single `@primitive` / `@intrinsic` pragma.
-///
-/// Such a declaration documents the built-in lowering rather than attempting to
-/// replace it, so it is exempt (see the module docs).
-fn is_primitive_declaration(method: &MethodDefinition) -> bool {
-    matches!(
-        method.body.as_slice(),
-        [stmt] if matches!(stmt.expression, Expression::Primitive { .. })
-    )
 }
 
 #[cfg(test)]

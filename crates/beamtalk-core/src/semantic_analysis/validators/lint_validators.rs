@@ -14,13 +14,13 @@
 
 use crate::ast::{
     Block, Expression, Identifier, MessageSelector, Module, TypeAnnotation, WellKnownSelector,
+    body_exprs,
 };
 use crate::ast_walker::{
     SendRef, cascade_sends, cascade_shared_receiver, for_each_child, for_each_expr_seq,
     later_cascade_sends, walk_expression, walk_module,
 };
 use crate::semantic_analysis::ClassHierarchy;
-use crate::semantic_analysis::block_facts::body_exprs;
 use crate::semantic_analysis::block_facts::{outer_local_writes, while_body_block};
 use crate::semantic_analysis::facts::block_has_nlr;
 use crate::semantic_analysis::number_coercion::{OperatorFamily, may_run_argument_operator};

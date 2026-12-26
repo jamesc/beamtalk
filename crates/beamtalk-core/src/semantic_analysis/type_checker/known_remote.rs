@@ -31,7 +31,7 @@
 
 use ecow::EcoString;
 
-use crate::ast::{Block, Expression, Identifier, Literal, MessageSelector};
+use crate::ast::{Block, Expression, Identifier, Literal, MessageSelector, sole_body_expr};
 
 /// Known-remote provenance for one binding/use.
 ///
@@ -199,13 +199,10 @@ fn is_trivial_param_forward(block: &Block) -> bool {
     let [param] = block.parameters.as_slice() else {
         return false;
     };
-    let [stmt] = block.body.as_slice() else {
+    let Some(expr) = sole_body_expr(&block.body) else {
         return false;
     };
-    matches!(
-        stmt.expression.unwrap_parens(),
-        Expression::Identifier(id) if id.name == param.name
-    )
+    matches!(expr.unwrap_parens(), Expression::Identifier(id) if id.name == param.name)
 }
 
 #[cfg(test)]

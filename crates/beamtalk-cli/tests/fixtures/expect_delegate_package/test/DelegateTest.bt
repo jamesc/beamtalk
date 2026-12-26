@@ -1,0 +1,21 @@
+// Copyright 2026 James Casey
+// SPDX-License-Identifier: Apache-2.0
+
+TestCase subclass: DelegateTest
+
+  testClassSide =>
+    self assert: (Table double: 4) equals: 8
+    self assert: (Table triple: 4) equals: 12
+
+  testInstanceSide =>
+    table := Table new
+    self assert: (table add: 5) equals: 5
+    self assert: (table add: 2) equals: 7
+
+  testActor =>
+    counter := ExpectsCounter spawn
+    self assert: counter increment equals: 1
+    self assert: (counter add: 4) equals: 5
+    counter stop
+
+  testHibernateAfter => self assert: ExpectsCounter hibernateAfter equals: 250

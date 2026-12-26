@@ -376,11 +376,11 @@ impl CoreErlangGenerator {
             .filter(|m| m.selector.name() == "fieldNames")
             .any(|m| {
                 !matches!(
-                    m.body.as_slice(),
-                    [stmt] if matches!(
-                        &stmt.expression,
-                        Expression::Primitive { is_intrinsic: true, .. }
-                    )
+                    m.sole_expr(),
+                    Some(Expression::Primitive {
+                        is_intrinsic: true,
+                        ..
+                    })
                 )
             })
     }
