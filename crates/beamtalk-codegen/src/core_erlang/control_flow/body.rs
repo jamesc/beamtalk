@@ -28,7 +28,6 @@ use super::LocalWrite;
 use super::list_ops::{BodyKind, EpilogueCx};
 use super::plan::ThreadingPlan;
 use crate::core_erlang::carrier::CarrierRef;
-use crate::core_erlang::carrier::Lowered;
 use beamtalk_cerl_doc::docvec;
 use beamtalk_cerl_doc::{Document, form, leaf};
 use beamtalk_core::ast::{Block, Expression};

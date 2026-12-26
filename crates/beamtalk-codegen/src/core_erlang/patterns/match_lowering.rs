@@ -403,7 +403,7 @@ impl CoreErlangGenerator {
         arms.iter().any(|arm| {
             // BT-3947 (closes BT-3875): at the REPL an arm that writes a binding
             // threads the bindings map, like a REPL conditional's arm.
-            let repl_binding_write = self.repl_match_arm_writes_bindings(&arm.body);
+            let repl_binding_write = self.repl_expression_writes_bindings(&arm.body);
             // BT-3489: a `self.field := ...` arm body. Before this, nothing
             // here matched it, so `generate_match` left `base_state` as
             // `None` and the arm compiled through plain `expression_doc`,
@@ -441,10 +441,14 @@ impl CoreErlangGenerator {
         !self.frame_producer_sites(body, false, true).is_empty()
     }
 
-    /// BT-3947: whether the arm body `body` of a REPL `match:` writes a REPL
-    /// binding, a nested construct's included: the arm is then inlined over the
-    /// bindings map (`generate_repl_arm_inline`). Never outside the REPL.
-    fn repl_match_arm_writes_bindings(&self, body: &Expression) -> bool {
+    /// BT-3947: whether `body` (a REPL `match:`'s arm, a construct's operand)
+    /// writes a REPL binding, a nested construct's included: the arm is then
+    /// inlined over the bindings map (`generate_repl_arm_inline`). Never outside
+    /// the REPL.
+    pub(in crate::core_erlang) fn repl_expression_writes_bindings(
+        &self,
+        body: &Expression,
+    ) -> bool {
         if !self.is_repl_mode() {
             return false;
         }
@@ -742,7 +746,7 @@ impl CoreErlangGenerator {
         let bare_body = body.unwrap_parens();
         if self.conditional_receiver_needs_threading(body)
             || self.is_field_assignment(bare_body)
-            || self.repl_match_arm_writes_bindings(body)
+            || self.repl_expression_writes_bindings(body)
             || self.match_arm_has_producer_site(body)
             // BT-3982: an evaluated literal block that is a producer is the
             // arm's one statement, lowered by the producer.

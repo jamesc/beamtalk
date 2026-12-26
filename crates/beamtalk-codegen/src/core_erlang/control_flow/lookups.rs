@@ -58,7 +58,7 @@
 //! lowering read the same rule.
 
 use super::super::threaded_expr::ProducerTail;
-use super::super::threaded_ir::ThreadedValue;
+use super::super::threaded_ir::{FrameId, ThreadedStmt, ThreadedValue};
 use super::super::{CodeGenError, CoreErlangGenerator, Result};
 use super::conditionals::{ProducerSeed, ScratchStart};
 use crate::core_erlang::carrier::ThreadedCarrier;
@@ -132,43 +132,60 @@ impl CoreErlangGenerator {
             )));
         };
         let span = handlers[0].span;
+        // Invariant (every frame): the versions the receiver and the key mint
+        // are bound in the producer's frame, ahead of the tuple. Rendered into
+        // the tuple's document they ended with it, so a write in either was lost
+        // to a loop body (`d at: (w := 1) ifAbsent: [w := 7]`, BT-7162).
+        let frame = self.current_frame();
+        let mut prelude = Vec::new();
+        // The receiver is evaluated first and its value bound before the key's
+        // own prelude (an actor self-send in the key) can run.
+        let recv_var = self.lower_lookup_operand(receiver, "LookupRecv", frame, &mut prelude)?;
+        let key_var = self.lower_lookup_operand(key, "LookupKey", frame, &mut prelude)?;
+        if fault!(LookupOperandsInTuple) {
+            let closed = self.threaded_prelude_doc(&prelude);
+            prelude = vec![ThreadedStmt::Statement(closed, span)];
+        }
         let entry = self.construct_entry();
-        let frame = entry.frame;
         let scratch = self.conditional_scratch(frame);
-        // ADR 0137: the receiver's and the key's own preludes (a bracketed
-        // call steps `State`) belong to the producer's frame, ahead of the
-        // tuple, not inside the tuple's document where their versions die.
         let tuple_doc =
-            self.generate_lookup_tuple(receiver, &selector, key, &arms, &handlers, scratch)?;
-        let tv = self
+            self.generate_lookup_tuple(recv_var, &selector, key_var, &arms, &handlers, scratch)?;
+        let mut tv = self
             .conditional_tuple_to_threaded_value(tuple_doc, entry, span, &handlers, tail, true)?;
+        prelude.append(&mut tv.prelude);
+        tv.prelude = prelude;
         Ok(Some(tv))
     }
 
+    /// Lowers the operand `expr` of a lookup into `prelude` and binds its value
+    /// to a fresh variable, which it answers.
+    fn lower_lookup_operand(
+        &mut self,
+        expr: &Expression,
+        name: &str,
+        frame: FrameId,
+        prelude: &mut Vec<ThreadedStmt>,
+    ) -> Result<String> {
+        let tv = self.threaded_expression(expr, frame)?;
+        prelude.extend(tv.prelude);
+        let value = self.threaded_value_doc(&tv.value);
+        let (binding, var) = self.bind_subexpr_to_temp(name, value);
+        prelude.push(ThreadedStmt::Statement(binding, expr.span()));
+        Ok(var)
+    }
+
     /// The raw `{Value, StateAcc}` case of [`Self::generate_lookup_producer`]
-    /// (see the module docs for its shape), with the operand preludes spliced
-    /// ahead of it and the `State` version its scratch seed reads.
+    /// (see the module docs for its shape), over the variables its receiver and
+    /// key are bound to.
     fn generate_lookup_tuple(
         &mut self,
-        receiver: &Expression,
+        recv_var: String,
         selector: &str,
-        key: &Expression,
+        key_var: String,
         arms: &LookupArms<'_>,
         handlers: &[&Block],
         scratch: ScratchStart,
     ) -> Result<ThreadedCarrier> {
-        let frame = self.current_frame();
-        // The receiver is evaluated first and its value bound before the key's
-        // own prelude (an actor self-send in the key) can run.
-        let recv_tv = self.threaded_expression(receiver, frame)?;
-        // Render the receiver's prelude before its value (rendering mints temps).
-        let recv_preamble = self.threaded_prelude_doc(&recv_tv.prelude);
-        let recv_value = self.threaded_value_doc(&recv_tv.value);
-        let recv_var = self.fresh_temp_var("LookupRecv");
-        let key_tv = self.threaded_expression(key, frame)?;
-        let key_preamble = self.threaded_prelude_doc(&key_tv.prelude);
-        let key_value = self.threaded_value_doc(&key_tv.value);
-        let key_var = self.fresh_temp_var("LookupKey");
         let found_var = self.fresh_temp_var("LookupFound");
         // Seed the construct's own locals so every handler arm, the
         // handler-less path and the post-lookup extraction all see every
@@ -194,19 +211,7 @@ impl CoreErlangGenerator {
             }
             None => self.conditional_baseline_tuple(Document::Str("'nil'"), &base_state),
         };
-        let recv_let = docvec![
-            "let ",
-            leaf::var(recv_var.clone()),
-            " = ",
-            recv_value,
-            " in "
-        ];
-        let key_let = docvec!["let ", leaf::var(key_var.clone()), " = ", key_value, " in "];
         Ok(ThreadedCarrier::new(docvec![
-            recv_preamble,
-            recv_let,
-            key_preamble,
-            key_let,
             seed_doc,
             "case call 'beamtalk_map':'lookup_for_threading'(",
             leaf::var(recv_var),

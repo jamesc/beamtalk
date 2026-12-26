@@ -239,11 +239,6 @@ fn the_verifier_reports_a_closed_assigned_value_in_a_kept_block() {
 fn the_verifier_reports_the_pre_fix_lowering() {
     for &context in CONTEXTS.iter().filter(|(h, _)| !h.starts_with("Actor")) {
         for stmt in statements() {
-            // Core's producer table does not list these two; they were sites of
-            // their own before the fix (`list_op_statement_site`).
-            if stmt.contains("flatMap:") || stmt.contains("takeWhile:") {
-                continue;
-            }
             let src = module(context, &[stmt]);
             let report = super::verifier_report(&src, Some(Fault::StatementConstructNotASite));
             assert!(

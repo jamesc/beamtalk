@@ -885,17 +885,14 @@ The bracket machinery (`SyncedCall` and its verifier rules) was deleted in
 BT-5982.
 
 **List operations in a cell frame (BT-5980).** `flatMap:`, `takeWhile:`,
-`dropWhile:`, `partition:` and `sort:` do not opt out. A statement of one of
-them whose block writes an outer local is a local-threading producer in a cell
-frame (a cell-mode method body, or a closure in one) and, since BT-6008, in a
-class or value-type method: its fold packs the locals
-it writes into the construct tuple and the statement rebinds them
-(`is_list_op_statement`, which `construct_tuple_locals`,
-`producer_locals_at_site` and the site registration read). Core's producer
-table (`producer_body_arg_index`) is unchanged on purpose: the Phase 0 position
-check reads it, and it still rejects a write of these ops in an assignment, `^`
-or argument position, for every kind of method. The threaded actor lowering
-carried such a write through the `State` map; there is no such map in cell mode.
+`dropWhile:`, `partition:` and `sort:` do not opt out. The first four are
+producers in core's table (`producer_body` in `construct_descriptors.rs`) like
+`collect:`, in every kind of method and at the prompt, wherever `collect:` is one:
+a statement, an assigned value, an operand, and nested in another list operation's
+block (BT-7162, BT-7193; before, only a statement of one was, by a rule of its
+own). The fold packs the locals its block writes into the construct tuple, and the
+producer rebinds them. `sort:` is not in the table: its comparator runs in
+`lists:sort/2`, so a write of an outer local there is refused (BT-6034).
 These ops answer as they do in non-actor code (owner decision, 2026-12-10):
 `takeWhile:`/`dropWhile:` stop evaluating at the first false, and `partition:`
 answers a `Dictionary`. A block that writes only a field is a plain closure on

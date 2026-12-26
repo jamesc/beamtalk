@@ -724,11 +724,16 @@ impl CoreErlangGenerator {
                 Ok(doc)
             }
             BlockExprKind::LocalAssignment => self.generate_block_local_assignment(expr),
-            BlockExprKind::ThreadedConstructNotAProducer => Err(CodeGenError::Internal(
-                "ADR 0133: a construct in a block body threads outer locals but is not a \
-                 local-threading producer in its frame (the Phase 0 check rejects this)"
-                    .to_string(),
-            )),
+            BlockExprKind::ThreadedConstructNotAProducer => {
+                // Its own lowering may refuse it with a message that names the
+                // construct (a `sort:` comparator that assigns a variable).
+                let _ = self.lower_expression(expr)?;
+                Err(CodeGenError::Internal(
+                    "ADR 0133: a construct in a block body threads outer locals but is not a \
+                     local-threading producer in its frame (the Phase 0 check rejects this)"
+                        .to_string(),
+                ))
+            }
             BlockExprKind::SideEffect => {
                 // Not an assignment or loop — generate and discard the
                 // result. ADR 0118 phase 5b: `threaded_expression`
@@ -827,7 +832,6 @@ impl CoreErlangGenerator {
         // Capture the value expression (preserves side effects)
         // Important: capture BEFORE updating the mapping,
         // so that any uses of the variable in the RHS see the previous binding.
-        //
         if fault!(KeptBlockAssignedValueClosed)
             && self.threads_no_actor_state()
             && !self.in_method_cell_mode()

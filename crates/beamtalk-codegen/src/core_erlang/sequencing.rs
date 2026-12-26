@@ -25,6 +25,7 @@
 
 use super::threaded_ir::{CallSiteLine, ThreadedStmt, VerifyError};
 use super::{CoreErlangGenerator, Result};
+use crate::core_erlang::carrier::Lowered;
 use beamtalk_cerl_doc::Document;
 use beamtalk_cerl_doc::docvec;
 use beamtalk_cerl_doc::form;
@@ -35,9 +36,11 @@ use beamtalk_core::source_analysis::Span;
 /// One entry of [`CoreErlangGenerator::precompiled_subexprs`] — see that
 /// field's doc comment.
 pub(super) struct PrecompiledSubexpr {
-    /// The already-compiled value to substitute for the node.
-    doc: Document<'static>,
-    /// Whether a hit should wrap `doc` in the source-line
+    /// What the node was lowered to, substituted for it. A construct's carrier
+    /// stays one (BT-7162): the reader learns the shape from the type, as from
+    /// [`CoreErlangGenerator::lower_expression`].
+    lowered: Lowered,
+    /// Whether a hit should wrap the document in the source-line
     /// annotation `generate_expression` gives every closed message send —
     /// `true` only for a producer's own result reference (which never
     /// went through `generate_expression`), so a sequenced self-send
@@ -162,7 +165,7 @@ impl CoreErlangGenerator {
         &mut self,
         scope: &mut PrecompiledScope,
         expr: &Expression,
-        doc: Document<'static>,
+        lowered: impl Into<Lowered>,
         annotate: bool,
     ) -> Result<()> {
         let span = expr.unwrap_parens().span();
@@ -174,7 +177,7 @@ impl CoreErlangGenerator {
         self.precompiled_subexprs.insert(
             span,
             PrecompiledSubexpr {
-                doc,
+                lowered: lowered.into(),
                 annotate,
                 reads: 0,
             },
@@ -195,20 +198,17 @@ impl CoreErlangGenerator {
     }
 
     /// The `generate_expression` entry hook for
-    /// [`Self::precompiled_subexprs`]: `Some(doc)` if `expr` was
+    /// [`Self::precompiled_subexprs`]: `Some` if `expr` was
     /// pre-sequenced, marking the entry consulted.
-    pub(super) fn take_precompiled_subexpr(
-        &mut self,
-        expr: &Expression,
-    ) -> Option<Document<'static>> {
+    pub(super) fn take_precompiled_subexpr(&mut self, expr: &Expression) -> Option<Lowered> {
         if self.precompiled_subexprs.is_empty() {
             return None;
         }
         let span = expr.span();
-        let (doc, annotate) = {
+        let (lowered, annotate) = {
             let entry = self.precompiled_subexprs.get_mut(&span)?;
             entry.reads += 1;
-            (entry.doc.clone(), entry.annotate)
+            (entry.lowered.clone(), entry.annotate)
         };
         // Never annotate while an open let-chain is in flight — an
         // annotated open chain is invalid Core Erlang. Defence in
@@ -217,9 +217,9 @@ impl CoreErlangGenerator {
             && self.can_annotate_closed_expression()
             && let Some(line_num) = self.span_to_line(span)
         {
-            return Some(self.annotate_with_line(doc, line_num));
+            return Some(lowered.map(|doc| self.annotate_with_line(doc, line_num)));
         }
-        Some(doc)
+        Some(lowered)
     }
 
     /// Whether the expression just produced may be wrapped in a

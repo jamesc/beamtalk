@@ -158,7 +158,7 @@ impl CoreErlangGenerator {
     /// Hence no `LocalRebind`, and an empty `threads`: the construct threads
     /// the `State` family (the bindings map), as an actor fold does.
     ///
-    /// A construct that does not compile to a tuple (the flag stayed unset)
+    /// A construct that does not compile to a tuple (a [`Lowered::Value`])
     /// is a plain value with no prelude.
     ///
     /// `frame` is the frame the prelude is spliced into: the REPL root, or
@@ -643,7 +643,7 @@ impl CoreErlangGenerator {
         stmt: &Expression,
         target: &Expression,
     ) -> Result<Option<ReplProducerDoc>> {
-        if !self.statement_has_repl_producer(stmt) {
+        if !self.statement_has_repl_producer(stmt) && !self.repl_operand_needs_prelude(target) {
             return Ok(None);
         }
         let previous = self.set_repl_unpack_site(Some(Self::repl_unpack_span(target)));
@@ -717,5 +717,22 @@ impl CoreErlangGenerator {
             || beamtalk_core::semantic_analysis::block_facts::repl_operand_sites(stmt)
                 .into_iter()
                 .any(|site| self.local_producer_locals(site).is_some())
+    }
+
+    /// BT-7152: whether an operand of `target` needs a prelude, whatever
+    /// lowering holds the operand.
+    ///
+    /// Invariant (the prompt's root): the assembler takes `target` as one
+    /// document only when it is a construct, whose tuple it unpacks, or when
+    /// nothing in it needs a prelude. A cascade is no `repl_operand_sites`
+    /// parent, so `((true ifTrue: [w := 1. 3]) max: 1) abs; negated` was compiled
+    /// closed and the bindings map its receiver answers ended inside it
+    /// (`StateEffectEscapesExpression`).
+    fn repl_operand_needs_prelude(&self, target: &Expression) -> bool {
+        !fault!(ReplCascadeClosed)
+            && self
+                .producer_locals_at_site(target.unwrap_parens())
+                .is_none()
+            && self.subexpr_needs_prelude(target)
     }
 }

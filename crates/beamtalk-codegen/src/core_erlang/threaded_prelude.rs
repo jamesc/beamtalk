@@ -131,10 +131,10 @@ impl CoreErlangGenerator {
         // (its prelude spliced into that caller's own) is read back here, never
         // threaded a second time: a producer that threads its operand itself (the
         // inline-control-flow conditional's receiver) sees the sequenced value.
-        if let Some(doc) = self.take_precompiled_subexpr(inner) {
+        if let Some(lowered) = self.take_precompiled_subexpr(inner) {
             return Ok(ThreadedValue {
                 prelude: Vec::new(),
-                value: ValueRef::Doc(doc),
+                value: lowered.into(),
             });
         }
 
@@ -445,7 +445,7 @@ impl CoreErlangGenerator {
         let doc = if self.is_repl_mode() && self.is_repl_unpack_site(Self::repl_unpack_span(expr)) {
             match self.lower_expression(expr)? {
                 Lowered::Value(doc) => doc,
-                Lowered::Carrier(carrier) => return Ok(ValueRef::Carrier(carrier)),
+                carrier @ Lowered::Carrier(_) => return Ok(carrier.into()),
             }
         } else {
             self.operand_doc(expr)?
@@ -690,6 +690,12 @@ impl CoreErlangGenerator {
         receiver: &Expression,
     ) -> bool {
         if !self.contained_local_assignment_targets(receiver).is_empty() {
+            return true;
+        }
+        // BT-7162: at the prompt so does a construct that writes a binding, a name
+        // of its own included: its tuple's bindings map is the frame's next one.
+        // (The fault puts such a receiver back inside the construct's document.)
+        if self.repl_expression_writes_bindings(receiver) && !fault!(ConstructStepFromLastVersion) {
             return true;
         }
         self.in_actor_instance_context() && self.subexpr_needs_prelude(receiver)
@@ -1145,13 +1151,14 @@ impl CoreErlangGenerator {
             let start = prelude.len();
             prelude.extend(tv.prelude);
             ranges.push(start..prelude.len());
-            let value_doc = self.threaded_value_doc(&tv.value);
+            let lowered = self.threaded_value_lowered(tv.value);
             if must_bind {
+                let value_doc = lowered.into_value("an operand that a later one follows")?;
                 let (binding, var) = self.bind_subexpr_to_temp("Tmp", value_doc);
                 prelude.push(ThreadedStmt::Statement(binding, span));
                 self.register_precompiled_subexpr(&mut scope, child, leaf::var(var), false)?;
             } else {
-                self.register_precompiled_subexpr(&mut scope, child, value_doc, is_producer)?;
+                self.register_precompiled_subexpr(&mut scope, child, lowered, is_producer)?;
             }
         }
 
@@ -1206,6 +1213,15 @@ impl CoreErlangGenerator {
     pub(super) fn threaded_value_doc(&mut self, value: &ValueRef) -> Document<'static> {
         let ctx = RenderCtx::new(self);
         render_value(value, &ctx)
+    }
+
+    /// [`Self::threaded_value_doc`] for a value that is read back later: a
+    /// construct's carrier keeps its shape.
+    fn threaded_value_lowered(&mut self, value: ValueRef) -> Lowered {
+        match value {
+            ValueRef::Carrier(carrier) => Lowered::Carrier(carrier),
+            other => Lowered::Value(self.threaded_value_doc(&other)),
+        }
     }
 
     /// `let _seqN = <value> in `, for a statement whose value nobody reads. A
@@ -1268,7 +1284,7 @@ impl CoreErlangGenerator {
         }
         let tv = self.threaded_expression(expr, frame)?;
         stmts.extend(tv.prelude);
-        self.register_ahead(&mut scope, expr, &tv.value)?;
+        self.register_ahead(&mut scope, expr, tv.value)?;
         Ok(scope)
     }
 
@@ -1290,7 +1306,7 @@ impl CoreErlangGenerator {
         if tv.value.is_pure() {
             return Ok(None);
         }
-        self.register_ahead(&mut scope, expr, &tv.value)?;
+        self.register_ahead(&mut scope, expr, tv.value)?;
         Ok(Some(scope))
     }
 
@@ -1299,11 +1315,11 @@ impl CoreErlangGenerator {
         &mut self,
         scope: &mut PrecompiledScope,
         expr: &Expression,
-        value: &ValueRef,
+        value: ValueRef,
     ) -> Result<()> {
         let is_producer = self.is_prelude_producer(expr.unwrap_parens());
-        let doc = self.threaded_value_doc(value);
-        self.register_precompiled_subexpr(scope, expr, doc, is_producer)
+        let lowered = self.threaded_value_lowered(value);
+        self.register_precompiled_subexpr(scope, expr, lowered, is_producer)
     }
 
     /// ADR 0118 phase 5b: the self-contained-`Document` replacement for the

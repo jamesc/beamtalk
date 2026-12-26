@@ -66,8 +66,8 @@ const VALUE_POSITIONS: &[&str] = &[
     "(4 - 1) max: #",
 ];
 
-/// List operations core's producer table does not list, writing `x`: a producer
-/// as the value of an assignment like any other construct.
+/// List operations that core's producer table did not list before BT-7162, writing
+/// `x`: a producer as the value of an assignment like any other construct.
 const LIST_OPS: &[&str] = &[
     "#(1, 2) dropWhile: [:e | x := e. false]",
     "#(1, 2) takeWhile: [:e | x := e. true]",
@@ -384,4 +384,130 @@ fn guards_that_read_a_session_variable_compile() {
         .flat_map(|g| [format!("{g}\n"), format!("x := 10\n{g}\n")])
         .collect();
     check("guard", &inputs);
+}
+
+/// Constructs that write a name of their own (`n`) or a session variable (`x`),
+/// some with an assignment in their own operand (`w`).
+const WRITING_OPERANDS: &[&str] = &[
+    "true ifTrue: [n := 1. true]",
+    "nil ifNil: [x := 3. true]",
+    "(w := nil) ifNil: [n := 1. true]",
+    "(w := nil) ifNil: [:e | n := 1. true]",
+    "(w := #(1, 2)) collect: [:e | n := 1]",
+    "(w := #(1, 2)) collect: [:e | x := e]",
+    "(w := #(1, 2)) takeWhile: [:e | n := 1. true]",
+    "(w := #(1, 2)) flatMap: [:e | n := 1. #(e)]",
+    "(w := #(1, 2)) detect: [:e | n := 1. true]",
+    "#(1, 2) collect: [:e | n := 1]",
+    "[n := 1. true] value",
+    "[n := 1. true] on: Error do: [:e | false]",
+    "4 match: [4 -> [n := 1. true] value; _ -> false]",
+];
+
+/// Constructs over such an operand (`#`).
+const OVER_AN_OPERAND: &[&str] = &[
+    "(#) ifTrue: []",
+    "(#) ifTrue: [x := 5]",
+    "(#) ifNil: [x := 5]",
+    "(#) isNil and: [x := 5. true]",
+    "(#) match: [1 -> x := 5; _ -> 0]",
+    "(#) match: [1 -> 1; _ -> 0]",
+    "(#) do: [:e | x := 5]",
+    "(#) do: [:e | e]",
+    "(#) collect: [:e | m := 5]",
+    "(#) inject: 0 into: [:a :e | x := 5. a]",
+    "(#) size timesRepeat: [x := 5]",
+    "(#) size",
+];
+
+/// Where such a construct (`C`) stands.
+const FRAMES: &[&str] = &[
+    "C",
+    "y := C",
+    "#[(C), x]",
+    "3 match: [3 -> (C); _ -> 0]",
+    "3 match: [v :: Integer -> (C); _ -> 0]",
+    "true ifTrue: [C]",
+    "true ifTrue: [C. x]",
+    "#(1) do: [:i | C]",
+    "#(1) do: [:i | C. x := i]",
+];
+
+/// BT-7162: an operand that writes a binding is sequenced ahead of the construct
+/// that reads it, once, and its bindings map belongs to the frame both are in.
+#[test]
+fn constructs_over_an_operand_that_writes_a_binding_compile() {
+    let mut inputs = Vec::new();
+    for frame in FRAMES {
+        for over in OVER_AN_OPERAND {
+            for operand in WRITING_OPERANDS {
+                let input = frame.replace('C', &over.replacen('#', operand, 1));
+                if generate(&format!("{input}\n"), "accepted", &["w", "x", "y"]) != Ok(None) {
+                    inputs.push(format!("{input}\n"));
+                }
+            }
+        }
+    }
+    assert!(inputs.len() >= 1000, "only {} are accepted", inputs.len());
+    check("operand", &inputs);
+}
+
+/// Statements that are no producer and hold a send with such an operand (`#`) where no
+/// operand site is.
+const OVER_A_CASCADE: &[&str] = &[
+    "(#) printString size; negated",
+    "(#) printString size; max: 3; negated",
+    "y := (#) printString size; negated",
+    "5 max: 1; min: (#) printString size",
+    "y := 5 negated; min: (#) printString size",
+    "\"{(#) printString size; negated}\"",
+];
+
+/// BT-7152, BT-7182: what an operand of a cascade writes is there after the cascade,
+/// in the statement, in the value of an assignment and in a list operation's body.
+#[test]
+fn cascades_over_an_operand_that_writes_a_binding_compile() {
+    let mut inputs = Vec::new();
+    let mut reported = 0;
+    for over in OVER_A_CASCADE {
+        for operand in WRITING_OPERANDS {
+            let input = format!("{}\n", over.replacen('#', operand, 1));
+            if generate(&input, "accepted", &["w", "y"]) == Ok(None) {
+                continue;
+            }
+            let closed = with_fault(Fault::ReplCascadeClosed, || {
+                generate(&input, "closed", &["w", "y"])
+            });
+            reported +=
+                usize::from(matches!(closed, Err(e) if e.contains("StateEffectEscapesExpression")));
+            inputs.push(input);
+        }
+    }
+    assert!(inputs.len() >= 50, "only {} are accepted", inputs.len());
+    if cfg!(debug_assertions) {
+        assert!(reported >= 10, "only {reported} are reported");
+    }
+    check("cascade", &inputs);
+}
+
+/// Reduced programs of BT-7152, BT-7182 and BT-7193, whose lowering the verifier
+/// reported.
+const REDUCED: &[&str] = &[
+    "[(true or: [w := \"ab\". true]) ifTrue: [0]] value",
+    "x ifNotNil: [(x and: [w := x. w]) ifTrue: [y := 2]. y := 3]",
+    "1 to: 3 do: [:e | (nil ifNotNil: [:f | w := 3. x]) ifNil: [7]]",
+    "[:e | v := 9223372036854775808. x ifNotNil: [:f | v := 0. -2] ifNil: [v := 1. 2]]",
+    "#(1) flatMap: [:e | #(2) flatMap: [:f | x := f. #(f)]]",
+    "y := #(1) flatMap: [:e | #(2) flatMap: [:f | x := f. #(f)]]",
+    "#(1) collect: [:e | #(2) partition: [:f | x := f. true]]",
+    "#(1) do: [:e | (#(2) takeWhile: [:f | x := f. true]) size]",
+];
+
+#[test]
+fn reduced_random_programs_compile() {
+    let inputs: Vec<String> = REDUCED
+        .iter()
+        .flat_map(|input| [format!("{input}\n"), format!("{input}. x\n")])
+        .collect();
+    check("reduced", &inputs);
 }

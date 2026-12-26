@@ -210,6 +210,9 @@ mod registry {
         /// variable counts as a construct that hands on state, and lowers to a
         /// plain value.
         ConstructOnBlockVariableThreads,
+        /// BT-7162: a state version bound inside a closed document stays the
+        /// current one after it, where it is not bound.
+        ClosedDocumentKeepsVersion,
         /// BT-7162: a construct whose value alone is read, or nothing of it, may
         /// write a field of a value-type object: the write is dropped with the
         /// construct's state.
@@ -230,6 +233,13 @@ mod registry {
         /// conditional's own document, as before BT-7135: the frame's chain ends
         /// before it, so a loop hands on the state from before the conditional.
         ConstructStepFromLastVersion,
+        /// BT-7152: a prompt statement that is no construct and whose operand
+        /// needs a prelude outside the operand sites (a cascade's receiver) is
+        /// compiled as one closed document.
+        ReplCascadeClosed,
+        /// BT-7162: a lookup's receiver and key are rendered into its tuple's
+        /// document, where the versions they mint end (`StateEffectEscapesExpression`).
+        LookupOperandsInTuple,
         /// BT-7135, BT-7110: `match:` arms that match the same bytes share a
         /// `case`, where erlc may let the later arm win over an earlier one that
         /// always matches.

@@ -1,0 +1,57 @@
+// Copyright 2026 James Casey
+// SPDX-License-Identifier: Apache-2.0
+
+// See stdlib/test/written_operand_shapes_test.bt.
+
+Actor subclass: WrittenOperandShapesActor
+
+  // A write two list operations deep (BT-7193).
+  nestedFlatMap: xs =>
+    z := 5
+    r := xs flatMap: [:e |
+      #(e, 7) flatMap: [:f |
+        z := f
+        #(f)
+      ]
+    ]
+    #[r, z]
+
+  nestedInValue: xs =>
+    z := 5
+    r := xs collect: [:e |
+      #(e, 7) takeWhile: [:f |
+        z := f
+        f < 7
+      ]
+    ]
+    #[r, z]
+
+  // Operations that core's table of producers didn't list (BT-7162).
+  partition: xs =>
+    z := 5
+    n := (xs partition: [:e |
+      z := e
+      e > 1
+    ]
+    ) size
+    #[n, z]
+
+  dropWhile: xs =>
+    z := 5
+    n := (xs dropWhile: [:e |
+      z := e
+      e < 2
+    ]
+    ) size
+    #[n, z]
+
+  // The key of a lookup in a loop body.
+  lookupKey: d =>
+    w := 0
+    2 timesRepeat: [d at: (w := w + 1) ifAbsent: [w := 7]]
+    w
+
+  // A variable in one arm, a literal block with a `^` in the other (BT-7184).
+  returnBeside: f when: p =>
+    p ifFalse: [^"a"] ifTrue: f
+    7

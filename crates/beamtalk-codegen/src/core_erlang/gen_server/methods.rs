@@ -319,27 +319,7 @@ impl CoreErlangGenerator {
                     // Anything else lowers as a statement of a plain closure
                     // body does: the cell is the home of every field.
                     let kind = this.classify_block_expr(expr, is_last);
-                    // A loop or fold that writes an outer local but is not a
-                    // producer at its site: the validator reports it and the
-                    // write is dropped. (`flatMap:`, `takeWhile:`, `dropWhile:`,
-                    // `partition:` and `sort:` are producers here as statements,
-                    // `is_list_op_statement`, BT-5980.)
-                    let doc = if matches!(
-                        kind,
-                        super::super::blocks::BlockExprKind::ThreadedConstructNotAProducer
-                    ) {
-                        let value = this.generate_expression(expr)?;
-                        if is_last {
-                            value
-                        } else {
-                            docvec![form::let_prefix(
-                                leaf::var(this.fresh_temp_var("seq")),
-                                value
-                            )]
-                        }
-                    } else {
-                        this.generate_block_expr(expr, &kind)?
-                    };
+                    let doc = this.generate_block_expr(expr, &kind)?;
                     let doc = if is_last {
                         Self::cell_reply_doc(doc)
                     } else {

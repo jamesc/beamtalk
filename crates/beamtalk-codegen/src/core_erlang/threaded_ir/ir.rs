@@ -27,7 +27,7 @@
 use super::super::NlrBoundary;
 use super::super::erlang_types::ErlangVar;
 use super::fold_acc::FoldAccValue;
-use crate::core_erlang::carrier::ThreadedCarrier;
+use crate::core_erlang::carrier::{Lowered, ThreadedCarrier};
 use beamtalk_cerl_doc::Document;
 use beamtalk_core::source_analysis::Span;
 
@@ -500,6 +500,15 @@ pub(in crate::core_erlang) enum ValueRef {
     /// statement, or all of the value it assigns: the REPL's assembler unpacks
     /// it (BT-7162). No other value is a tuple.
     Carrier(ThreadedCarrier),
+}
+
+impl From<Lowered> for ValueRef {
+    fn from(lowered: Lowered) -> Self {
+        match lowered {
+            Lowered::Value(doc) => Self::Doc(doc),
+            Lowered::Carrier(carrier) => Self::Carrier(carrier),
+        }
+    }
 }
 
 impl ValueRef {
