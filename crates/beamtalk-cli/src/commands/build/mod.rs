@@ -182,7 +182,7 @@ fn build_in(
     info!("Starting build");
 
     refuse_folder_not_utf8(path)?;
-    crate::commands::build_stamp::require_supported_otp()?;
+    crate::commands::build_stamp::require_usable_toolchain()?;
     warn_if_otp_out_of_window();
 
     // Serialise package builds of one project across processes (BT-5075): the

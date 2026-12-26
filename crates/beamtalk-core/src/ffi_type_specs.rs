@@ -151,10 +151,14 @@ pub fn find_runtime_dir() -> Result<PathBuf> {
 
 /// Like [`find_runtime_dir`] but also returns the detected [`RuntimeLayout`].
 ///
+/// For an installed layout this also removes the modules an older version left
+/// there ([`crate::install_modules`]), so no caller can put them on a code path.
+///
 /// # Errors
 ///
-/// Returns an error if no valid runtime directory is found, or if
-/// `BEAMTALK_RUNTIME_DIR` is set but doesn't contain a valid runtime.
+/// Returns an error if no valid runtime directory is found, if
+/// `BEAMTALK_RUNTIME_DIR` is set but doesn't contain a valid runtime, or if an
+/// old module that would load in place of a current one cannot be removed.
 pub fn find_runtime_dir_with_layout() -> Result<(PathBuf, RuntimeLayout)> {
     // Check explicit env var first
     if let Ok(dir) = std::env::var("BEAMTALK_RUNTIME_DIR") {
@@ -217,6 +221,7 @@ pub fn find_runtime_dir_with_layout() -> Result<(PathBuf, RuntimeLayout)> {
         .and_then(|p| crate::paths::canonicalize(p).ok())
         && has_beam_files(&installed_root.join("lib/beamtalk_runtime/ebin"))
     {
+        crate::install_modules::ensure_no_leftovers(&installed_root)?;
         return Ok((installed_root, RuntimeLayout::Installed));
     }
 
@@ -981,7 +986,10 @@ pub fn spawn_build_worker_node(pa_args: &[String]) -> Result<std::process::Child
 /// ADR 0075 "package-bundled native code") can be resolved by `code:which/1`
 /// when a `-spec` references one of their remote types.
 fn spawn_build_worker_for_specs(beam_files: &[Utf8PathBuf]) -> Result<std::process::Child> {
-    let (runtime_dir, layout) = find_runtime_dir_with_layout().map_err(|_| {
+    let (runtime_dir, layout) = find_runtime_dir_with_layout().map_err(|e| {
+        if e.is::<crate::install_modules::ShadowingModules>() {
+            return e;
+        }
         miette::miette!(
             "Spec extraction requires the Beamtalk runtime.\n\
              Build the runtime first: cd runtime && rebar3 compile"
@@ -1721,7 +1729,11 @@ pub fn collect_installed_erlang_modules() -> KnownErlangModules {
         OtpDiscovery::default()
     });
     modules.extend(otp.module_names.iter().cloned());
-    if let Ok((runtime_dir, layout)) = find_runtime_dir_with_layout() {
+    let runtime = find_runtime_dir_with_layout();
+    if let Err(e) = &runtime {
+        warn!("Beamtalk runtime modules are missing from the known Erlang module set: {e}");
+    }
+    if let Ok((runtime_dir, layout)) = runtime {
         let paths = beam_paths_for_layout(&runtime_dir, layout);
         for ebin in [
             paths.runtime_ebin,
@@ -1737,11 +1749,6 @@ pub fn collect_installed_erlang_modules() -> KnownErlangModules {
         ] {
             collect_beam_stems(&ebin, &mut modules);
         }
-    } else {
-        warn!(
-            "Beamtalk runtime directory not found; Beamtalk runtime modules are missing from \
-             the known Erlang module set"
-        );
     }
     if otp.discovered {
         KnownErlangModules::enabled(modules)
