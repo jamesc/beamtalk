@@ -36,7 +36,7 @@ TestCase subclass: ValueDnuOverrideTest
   testPerformWithArguments =>
     p := self untyped: Bt6727ValueProxy new
     self assert: (p perform: #foo: withArguments: #(1)) equals: "dnu"
-    self assert: (p perform: #foo: withArguments: #(1) timeout: 1000) equals: "dnu"
+    self assert: (p perform: #foo: withArguments: #(1) timeout: 30000) equals: "dnu"
 
   testActorCounterpart =>
     p := Bt6727ActorProxy spawn

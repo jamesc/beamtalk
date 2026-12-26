@@ -52,7 +52,7 @@ TestCase subclass: ActorSpawnMonitoredAsyncTest
     obs := SpawnMonitoredObserver spawn
     refs := obs spawnQuickAsync: 50
     self assert: refs size equals: 50
-    500 timesRepeat: [obs downs size < 50 ifTrue: [Timer sleep: 10]]
+    Wait until: [obs downs size >= 50]
     downs := obs downs
     self assert: downs size equals: 50
     self assert: (downs collect: [:d | d at: 5]) asSet asList equals: #(#normal)
@@ -63,7 +63,7 @@ TestCase subclass: ActorSpawnMonitoredAsyncTest
   testCrashReportsTheRealReasonAndPassesInitArgs =>
     obs := SpawnMonitoredObserver spawn
     pair := obs spawnQuickAsyncWith: #kaboom
-    50 timesRepeat: [obs downs isEmpty ifTrue: [Timer sleep: 10]]
+    Wait until: [obs downs isEmpty not]
     self assert: obs downs size equals: 1
     msg := obs downs first
     self assert: (msg at: 1) equals: #DOWN
@@ -79,7 +79,7 @@ TestCase subclass: ActorSpawnMonitoredAsyncTest
     answer := obs spawnFailingAsync
     self assert: (answer at: 1) equals: #returned
     pair := answer at: 2
-    50 timesRepeat: [obs downs isEmpty ifTrue: [Timer sleep: 10]]
+    Wait until: [obs downs isEmpty not]
     self assert: obs downs size equals: 1
     msg := obs downs first
     self assert: (msg at: 2) =:= (pair at: 2)

@@ -471,10 +471,18 @@ check_name_not_taken(Entry, Together) ->
         not is_move(E),
         not lists:member(beamtalk_workspace_changelog:entry_seq(E), Known)
     ],
-    case Since of
-        [] -> check_not_in_another_file(Entry);
-        [_ | _] -> {error, name_was_taken_error(Entry)}
+    case {Since, lists:any(fun is_written_removal/1, Since)} of
+        {[], _} -> check_not_in_another_file(Entry);
+        {_, true} -> {error, removal_was_written_error(Entry)};
+        {_, false} -> {error, name_was_taken_error(Entry)}
     end.
+
+%% Whether `Entry` removed a class, and its file is deleted, so that no undo brings it back.
+-spec is_written_removal(beamtalk_workspace_changelog:entry()) -> boolean().
+is_written_removal(Entry) ->
+    beamtalk_workspace_changelog:entry_kind(Entry) =:= 'remove-class' andalso
+        beamtalk_workspace_changelog:entry_flushed(Entry) andalso
+        not beamtalk_workspace_changelog:entry_cancelled(Entry).
 
 %% Whether a rename left the name as it was and only moved the file.
 -spec is_move(beamtalk_workspace_changelog:entry()) -> boolean().
@@ -531,13 +539,62 @@ files_since([File | Files], Renames, Found) ->
     ],
     files_since(Next ++ Files, Renames, [File | Found]).
 
+%% The edits of a class retire when its removal is written. Only a rename can be left, for
+%% the other files that it changed (BT-7104).
+-spec removal_was_written_error(beamtalk_workspace_changelog:entry()) -> #beamtalk_error{}.
+removal_was_written_error(Entry) ->
+    Error = revert_state_error(
+        iolist_to_binary([
+            <<"revert: cannot undo the change of ">>,
+            beamtalk_workspace_changelog:entry_name(Entry),
+            <<": since then ">>,
+            beamtalk_workspace_changelog:entry_class(Entry),
+            <<" was removed, and its file is deleted">>
+        ])
+    ),
+    %% A class typed at the prompt has no file. With one of those, a flush writes nothing of
+    %% the rename.
+    Files = lists:usort([
+        File
+     || #{source_file := File} <- beamtalk_workspace_changelog:entry_open_sites(Entry),
+        is_binary(File)
+    ]),
+    Named = lists:join(<<", ">>, Files),
+    case beamtalk_workspace_changelog:entry_flushable(Entry) of
+        _ when Files =:= [] ->
+            Error;
+        true ->
+            beamtalk_error:with_hint(
+                Error,
+                iolist_to_binary([
+                    <<"What is left of the rename is in ">>,
+                    Named,
+                    <<
+                        ". Write it with `Workspace flushIncludingDestructive`, and then change "
+                        "the code there that uses the removed class"
+                    >>
+                ])
+            );
+        false ->
+            beamtalk_error:with_hint(
+                Error,
+                iolist_to_binary([
+                    <<
+                        "A flush does not write what is left of the rename. Change the code that "
+                        "uses the removed class in "
+                    >>,
+                    Named
+                ])
+            )
+    end.
+
 -spec name_was_taken_error(beamtalk_workspace_changelog:entry()) -> #beamtalk_error{}.
 name_was_taken_error(Entry) ->
     ClassNameBin = beamtalk_workspace_changelog:entry_class(Entry),
     revert_state_error(
         iolist_to_binary([
             <<"revert: cannot undo the change of ">>,
-            edit_name(Entry),
+            beamtalk_workspace_changelog:entry_name(Entry),
             <<": since then ">>,
             ClassNameBin,
             <<
@@ -563,7 +620,7 @@ refuse_edit_with_later_rename(Entry) ->
                 revert_state_error(
                     iolist_to_binary([
                         <<"revert: cannot undo the change of ">>,
-                        edit_name(Entry),
+                        beamtalk_workspace_changelog:entry_name(Entry),
                         <<" after a later rename changed ">>,
                         case beamtalk_workspace_changelog:entry_selector(Entry) of
                             undefined -> <<"its definition">>;
@@ -623,7 +680,7 @@ defined_since_error(Entry) ->
 
 -spec edit_change(beamtalk_workspace_changelog:entry()) -> iodata().
 edit_change(Entry) ->
-    [<<"the change of ">>, edit_name(Entry)].
+    [<<"the change of ">>, beamtalk_workspace_changelog:entry_name(Entry)].
 
 %% The new name that a rename gave.
 -spec rename_target(beamtalk_workspace_changelog:entry()) -> binary().
@@ -1416,7 +1473,7 @@ refuse_half_written_rename(Rename) ->
 refuse_rename_with_later_edits(_Rename, []) ->
     ok;
 refuse_rename_with_later_edits(Rename, Edits) ->
-    Names = lists:usort([edit_name(E) || E <- Edits]),
+    Names = lists:usort([beamtalk_workspace_changelog:entry_name(E) || E <- Edits]),
     beamtalk_error:raise(
         revert_state_error(
             iolist_to_binary([
@@ -1427,14 +1484,6 @@ refuse_rename_with_later_edits(Rename, Edits) ->
             ])
         )
     ).
-
--spec edit_name(beamtalk_workspace_changelog:entry()) -> binary().
-edit_name(Entry) ->
-    Class = beamtalk_workspace_changelog:entry_class(Entry),
-    case beamtalk_workspace_changelog:entry_selector(Entry) of
-        undefined -> Class;
-        Selector -> <<Class/binary, ">>", Selector/binary>>
-    end.
 
 -spec retire_reverted_rename_entry(
     binary(), beamtalk_workspace_changelog:entry(), [beamtalk_workspace_changelog:entry()]
