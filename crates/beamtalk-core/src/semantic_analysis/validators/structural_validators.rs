@@ -867,7 +867,7 @@ mod tests {
     }
 
     #[test]
-    fn a_missing_class_further_up_names_every_class_to_load_again() {
+    fn a_missing_class_further_up_is_the_one_to_load() {
         let loaded = [("Low", "Mid"), ("Mid", "Top")];
         assert_eq!(
             superclass_warnings("Low subclass: Kid\n  a => 1\n", Some(&loaded)),

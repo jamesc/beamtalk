@@ -18,6 +18,7 @@ recompile_test_() ->
         {foreach, fun case_setup/0, fun beamtalk_test_fs:stop_project_workspace/1, [
             fun chain_is_compiled_once/1,
             fun sync_compiles_once_at_its_end/1,
+            fun sync_loads_a_class_after_all_above_it/1,
             fun sync_reports_and_tries_again/1,
             fun ordinary_change_compiles_nothing/1,
             fun live_instance_of_a_value/1,
@@ -71,6 +72,25 @@ sync_compiles_once_at_its_end(Ctx = #{a := A, b := B, c := C}) ->
         ?assertEqual(1, answer(C)),
         ?assertEqual([], loads_during([A, B, C], fun() -> sync(Ctx) end))
     end}.
+
+%% The file of the class between has not changed, so the sync does not read it. The order of the
+%% names must not matter, so the ends of the chain change places.
+sync_loads_a_class_after_all_above_it(Ctx = #{a := First, b := B, c := Last}) ->
+    {"a class and one two levels below it, a sync", [
+        fun() ->
+            Chain = Ctx#{a := Top, c := Low},
+            [write(Ctx, Name, Text) || {Name, Text} <- chain(Chain, "Actor")],
+            ?assertEqual([], sync(Ctx)),
+            write(Ctx, Top, ["Value subclass: ", Top, "\n  one => 1\n"]),
+            write(Ctx, Low, [B, " subclass: ", Low, "\n  field: n = 3\n  three => self.n\n"]),
+            Loads = loads_during([Top, B, Low], fun() -> ?assertEqual([], sync(Ctx)) end),
+            ?assertEqual([Top, Low, B], Loads),
+            ?assertEqual(1, answer(Low)),
+            [ok = file:delete(source(Ctx, Name)) || Name <- [Top, B, Low]],
+            ?assertEqual([], sync(Ctx))
+        end
+     || {Top, Low} <- [{First, Last}, {Last, First}]
+    ]}.
 
 sync_reports_and_tries_again(Ctx = #{a := A, b := B}) ->
     {"a subclass that does not compile, a sync", fun() ->
@@ -265,8 +285,10 @@ chain(#{a := A, b := B, c := C}, Base) ->
         {C, [B, " subclass: ", C, "\n  three => 3\n"]}
     ].
 
-write(#{project := Project}, Name, Text) ->
-    Path = filename:join([Project, "src", Name ++ ".bt"]),
+source(#{project := Project}, Name) -> filename:join([Project, "src", Name ++ ".bt"]).
+
+write(Ctx, Name, Text) ->
+    Path = source(Ctx, Name),
     ok = file:write_file(Path, Text),
     Path.
 

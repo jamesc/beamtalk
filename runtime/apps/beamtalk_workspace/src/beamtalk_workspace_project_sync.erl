@@ -646,13 +646,54 @@ Sort .bt files in topological dependency order: a superclass before its subclass
 protocol before the classes that use it.
 A file declaring several classes is ordered after every other project file
 that defines a superclass of any of its classes; a superclass declared in the
-same file never counts as a dependency. Files whose superclasses are not in the
-project set come first, and independent files keep their original order.
+same file never counts as a dependency. A superclass that is loaded and in none of these
+files stands for the nearest class above it that is in one: it decides too how the class is
+compiled. Files with no superclass here come first, and independent files keep their
+original order.
 """.
 -spec sort_bt_infos([bt_file_info()]) -> [string()].
 sort_bt_infos(Infos) ->
-    InProject = sets:from_list([D || #{defined := Defined} <- Infos, D <- Defined]),
-    topo_sort_loop(Infos, InProject, sets:new(), []).
+    %% A file can have the old name of a renamed class, and a loaded class has the new one.
+    Current = [Info#{defined := lists:map(fun now_named/1, D)} || #{defined := D} = Info <- Infos],
+    Here = sets:from_list([D || #{defined := Defined} <- Current, D <- Defined]),
+    Sortable = [
+        Info#{needs := lists:usort([nearest_in(now_named(N), Here) || N <- Needs]) -- Defined}
+     || #{defined := Defined, needs := Needs} = Info <- Current
+    ],
+    topo_sort_loop(Sortable, Here, sets:new(), []).
+
+-spec now_named(definition()) -> definition().
+now_named(Name) when is_binary(Name) ->
+    maybe
+        {ok, Held} ?= beamtalk_text:to_existing_atom(Name),
+        {ok, Current} ?= beamtalk_class_registry:current_name(Held),
+        atom_to_binary(Current)
+    else
+        _ -> Name
+    end;
+now_named(Protocol) ->
+    Protocol.
+
+%% `Need`, or for a class that is in none of the files the nearest one above it that is.
+-spec nearest_in(definition(), sets:set(definition())) -> definition().
+nearest_in(Need, Here) when is_binary(Need) ->
+    Step = fun(Name, _Depth) ->
+        maybe
+            false ?= sets:is_element(Name, Here),
+            {ok, Class} ?= beamtalk_text:to_existing_atom(Name),
+            {ok, Super} ?= beamtalk_class_metadata:lookup_superclass(Class),
+            true ?= Super =/= none,
+            {next, atom_to_binary(Super)}
+        else
+            _ -> {found, Name}
+        end
+    end,
+    case beamtalk_hierarchy:walk_or_warn(Need, Step, "sort_bt_infos", #{}) of
+        {found, Name} -> Name;
+        {cycle, _} -> Need
+    end;
+nearest_in(Protocol, _Here) ->
+    Protocol.
 
 %% The protocols that each file had when it was last loaded.
 -spec tracked_protocols() -> #{string() => [binary()]}.
