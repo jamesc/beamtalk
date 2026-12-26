@@ -45,6 +45,10 @@ so one changed case shifts no other. A failing case is written to disk
 `N` (a property still shrinking when EUnit's 5 s timeout fires prints
 nothing), and the shrunk case overwrites the file.
 
+A model whose cases load modules divides them over several tests with `sequential_parts/3`. A load
+takes longer the more modules the node has: 5 ms alone, over 20 ms at the end of the whole suite in one
+node, as Windows runs it (BT-7230).
+
 ## Nightly form
 
 `soak(Module, Setup, Teardown)` returns an EUnit test set that is empty unless
@@ -91,7 +95,7 @@ the first nightly counterexample needs it (ADR 0162, decision 5).
 """.
 
 %% Runs
--export([check/2, check/3, soak/3, soak/4, generate/2]).
+-export([check/2, check/3, sequential_parts/3, soak/3, soak/4, generate/2]).
 %% Parallel runs with the real-time check
 -export([run_parallel/2, run_parallel/3, await_return/1, concurrent/0, with_deadline/3]).
 %% Judging a recorded history (the tie test hands it one)
@@ -133,6 +137,7 @@ the first nightly counterexample needs it (ADR 0162, decision 5).
 -type seed() :: {non_neg_integer(), non_neg_integer(), non_neg_integer()}.
 -type opts() :: #{
     cases => pos_integer(),
+    part => {pos_integer(), pos_integer()},
     max_shrinks => non_neg_integer(),
     failure_dir => file:filename_all(),
     enabled => boolean()
@@ -332,8 +337,8 @@ Skips, saying so, unless `Module:pull_request_enabled/0` returns `true` (or
 `enabled => true` is passed). Raises `{model_failure, Module, sequential, Info}`
 after saving the counterexample.
 
-Options: `cases` (default 100, at most the number of fixed seeds),
-`max_shrinks` (default 20), `failure_dir`, `enabled`.
+Options: `cases` (default 100, at most the number of fixed seeds), `part` (`{I, N}` runs every
+`N`th case from the `I`th on; default `{1, 1}`), `max_shrinks` (default 20), `failure_dir`, `enabled`.
 """.
 -spec check(kind(), module(), opts()) -> ok.
 check(sequential, Module, Opts) when is_atom(Module), is_map(Opts) ->
@@ -346,10 +351,25 @@ check(sequential, Module, Opts) when is_atom(Module), is_map(Opts) ->
             );
         true ->
             Cases = maps:get(cases, Opts, ?PR_CASES),
-            run_cases(Module, 1, Cases, Opts)
+            {Part, Parts} = maps:get(part, Opts, {1, 1}),
+            run_cases(Module, Part, Parts, Cases, Opts)
     end;
 check(Kind, Module, _Opts) ->
     erlang:error({unsupported_model_check, Kind, Module, "only sequential runs on a pull request"}).
+
+-doc """
+The cases 1 to `Cases` of `check/3` as `Parts` EUnit tests, each case in exactly one. A case is
+larger the higher its number (`case_size/1`), so each test takes every `Parts`th one.
+""".
+-spec sequential_parts(module(), pos_integer(), pos_integer()) -> [{string(), fun(() -> ok)}].
+sequential_parts(Module, Cases, Parts) ->
+    [
+        {
+            lists:concat(["sequential property, part ", Part, " of ", Parts]),
+            fun() -> check(sequential, Module, #{cases => Cases, part => {Part, Parts}}) end
+        }
+     || Part <- lists:seq(1, Parts)
+    ].
 
 enabled(_Module, #{enabled := Flag}) when is_boolean(Flag) ->
     Flag;
@@ -358,15 +378,15 @@ enabled(Module, _Opts) ->
     erlang:function_exported(Module, pull_request_enabled, 0) andalso
         Module:pull_request_enabled() =:= true.
 
-run_cases(_Module, I, Cases, _Opts) when I > Cases ->
+run_cases(_Module, I, _Step, Cases, _Opts) when I > Cases ->
     ok;
-run_cases(Module, I, Cases, Opts) ->
+run_cases(Module, I, Step, Cases, Opts) ->
     Seed = seed(I),
     Size = case_size(I),
     Cmds = pick(Module, Size, Seed),
     case run_sequential(Module, Cmds) of
         ok ->
-            run_cases(Module, I + 1, Cases, Opts);
+            run_cases(Module, I + Step, Step, Cases, Opts);
         Result ->
             Info = #{
                 module => Module,
