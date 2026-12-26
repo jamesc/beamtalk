@@ -472,7 +472,7 @@ pub(crate) fn guarded_spawn(class: &str, module: &str, chain: &str) -> String {
 }
 
 /// [`guarded_spawn`] in code that has no `-on_load` to say what it relies on, and knows no
-/// superclasses, as at the prompt.
+/// superclasses.
 pub(crate) fn spawn_in_module(class: &str, module: &str) -> String {
     format!(
         "case call 'persistent_term':'get'('$bt_superclass_module:{class}', '{module}') of \

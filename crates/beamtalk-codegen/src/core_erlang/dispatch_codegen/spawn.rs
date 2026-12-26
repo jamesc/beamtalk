@@ -360,11 +360,11 @@ impl CoreErlangGenerator {
     /// known and reaches neither `Actor` nor a supervisor base (BT-4443). An
     /// unknown class or an incomplete chain is not proof, matching the
     /// runtime's `beamtalk_supervisor:spawn_kind/1` treating `unknown` as
-    /// "decides nothing". The hierarchy is keyed by bare name, so callers
-    /// only ask this of an unqualified reference.
+    /// "decides nothing". The hierarchy is keyed by bare name, so it says
+    /// nothing about a qualified reference to a shadowed name.
     fn is_known_non_spawnable_class(&self, class_name: &str) -> bool {
         !self.is_supervisor_class(class_name)
-            && self.class_hierarchy.as_ref().is_some_and(|h| {
+            && self.pattern_class_hierarchy().is_some_and(|h| {
                 h.has_class(class_name)
                     && !h.has_cross_file_parent(class_name)
                     && !h.is_actor_subclass(class_name)
@@ -481,15 +481,14 @@ impl CoreErlangGenerator {
                 // The hierarchy has one class of each name, which for a shadowed one can be
                 // another package's.
                 let hierarchy = self
-                    .class_hierarchy
-                    .as_ref()
+                    .pattern_class_hierarchy()
                     .filter(|h| h.has_class(class_name) && !self.is_shadowed_class(class_name));
                 match hierarchy.map(|h| chain_of(h, class_name)) {
-                    Some(Some(chain)) => {
+                    Some(Some(chain)) if !self.is_known_non_spawnable_class(class_name) => {
                         self.while_same_kind(class_name, &module, chain, direct, class_send)
                     }
-                    // Nothing could tell that the class became another kind.
-                    Some(None) => class_send,
+                    // The class has no `spawn`, or nothing could tell that it became another kind.
+                    Some(_) => class_send,
                     None => unless_class_moved(
                         self.class_module_guard(class_name, &module),
                         class_name,

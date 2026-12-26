@@ -517,14 +517,59 @@ fn spawn_family_under_an_unknown_superclass_goes_to_the_class() {
 }
 
 #[test]
-fn qualified_spawn_on_known_non_spawnable_class_keeps_its_named_module() {
-    // The hierarchy is keyed by bare name, so it proves nothing about the
-    // class a package-qualified reference names.
+fn qualified_spawn_on_a_known_non_spawnable_class_goes_to_the_class() {
     let code = spawn_sends_to(target_class("Value", true), "json@");
-    assert!(
-        code.contains("call 'bt@json@target':'spawn'(") && !code.contains(RUNTIME_MODULE_LOOKUP),
-        "a package-qualified spawn keeps its named module. Got:\n{code}"
+    for selector in SPAWN_SELECTORS {
+        let send = format!("{CLASS_SEND_IN_CALLER}'Target', '{selector}', ");
+        assert_has("a class without `spawn`", &code, &[&send]);
+    }
+    assert_has(
+        "another package's class is refused",
+        &code,
+        &["'require_class_of_package'("],
     );
+    assert_lacks("no module is pinned", &code, &["'bt@json@target'"]);
+}
+
+/// BT-7240: a block of the prompt can be run after the class is loaded again as another kind.
+#[test]
+fn spawn_at_the_prompt_calls_the_module_only_of_an_actor() {
+    let spawn = |superclass, is_value| {
+        let mut hierarchy =
+            beamtalk_core::semantic_analysis::class_hierarchy::ClassHierarchy::with_builtins();
+        hierarchy.add_from_beam_meta(vec![target_class(superclass, is_value)]);
+        let mut generator = CoreErlangGenerator::new("beamtalk_repl_eval_1");
+        generator.set_class_module_index(
+            [("Target".to_string(), "bt@target".to_string())]
+                .into_iter()
+                .collect(),
+        );
+        generator.set_pattern_class_hierarchy(&hierarchy);
+        let receiver = Expression::ClassReference {
+            name: Identifier::new("Target", Span::new(0, 6)),
+            package: None,
+            span: Span::new(0, 6),
+        };
+        generator
+            .generate_message_send(&receiver, &MessageSelector::Unary("spawn".into()), &[])
+            .expect("codegen should succeed")
+            .to_pretty_string()
+    };
+    let actor = spawn("Actor", false);
+    let chain = format!("<'{ACTOR_CHAIN}'> when 'true' -> ");
+    let changed = changed_spawn("Target", "spawn");
+    assert_has(
+        "an actor",
+        &actor,
+        &[&chain, "call 'bt@target':'spawn'(", &changed],
+    );
+    let value = spawn("Value", true);
+    assert_has(
+        "a value",
+        &value,
+        &[&format!("{CLASS_SEND_IN_CALLER}'Target', 'spawn', ")],
+    );
+    assert_lacks("a value", &value, &["'bt@target'"]);
 }
 
 // --- inherited class methods (BT-6690) ------------------------------------
@@ -667,9 +712,9 @@ fn spawn_pins_only_the_usual_module_of_a_known_class() {
     ] {
         let looked_up = rn_x_spawn(entries);
         assert!(
-            looked_up.contains(&format!("{RUNTIME_MODULE_LOOKUP}'RnX', 'spawn', 'actor')"))
+            looked_up.contains(&format!("{CLASS_SEND_IN_CALLER}'RnX', 'spawn', "))
                 && !looked_up.contains("persistent_term"),
-            "{entries:?} must look the module up. Got:\n{looked_up}"
+            "{entries:?} must go to the class. Got:\n{looked_up}"
         );
     }
 }

@@ -673,7 +673,10 @@ fn test_spawn_monitored_on_supervisor_lowers_to_class_start() {
     // unsupported error.
     let src = "Object subclass: Foo\n  a => Leaf spawnMonitored\n  b => Leaf spawnMonitoredWith: #{#n => 1}\n\nSupervisor subclass: Leaf\n  childSpecs => #()\n";
     let code = codegen_named(src, "foo");
-    for (selector, args) in [("'spawnMonitored'", "[]"), ("'spawnMonitoredWith:'", "[")] {
+    for (selector, args) in [
+        ("'spawnMonitored'", "[]"),
+        ("'spawnMonitoredWith:'", "[~{'n' => 1}~]"),
+    ] {
         assert!(
             code.contains(&format!(
                 "= {args} in {}call 'beamtalk_supervisor':'class_start'('Leaf', 'bt@leaf', {selector}, _SpawnArgs",
@@ -723,7 +726,7 @@ fn test_spawn_monitored_on_actor_keeps_actor_intrinsics() {
         &code,
         &[
             &guarded_spawn("Counter", "bt@counter", ACTOR_CHAIN),
-            ":'spawn_monitored'(~{",
+            ":'spawn_monitored'(_SpawnArg@1)",
         ],
     );
     assert!(!code.contains("'class_start'"), "Got:\n{code}");
@@ -788,7 +791,7 @@ fn test_spawn_monitored_async_on_supervisor_lowers_to_class_start() {
     let code = codegen_named(src, "foo");
     for (selector, args) in [
         ("'spawnMonitoredAsync'", "[]"),
-        ("'spawnMonitoredAsyncWith:'", "["),
+        ("'spawnMonitoredAsyncWith:'", "[~{'n' => 1}~]"),
     ] {
         assert!(
             code.contains(&format!(
@@ -825,7 +828,7 @@ fn test_spawn_monitored_async_on_actor_keeps_actor_intrinsics() {
         &code,
         &[
             &guarded_spawn("Counter", "bt@counter", ACTOR_CHAIN),
-            ":'spawn_monitored_async'(~{",
+            ":'spawn_monitored_async'(_SpawnArg@1)",
         ],
     );
     assert!(!code.contains("'class_start'"), "Got:\n{code}");

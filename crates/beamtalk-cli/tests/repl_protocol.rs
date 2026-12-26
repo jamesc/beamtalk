@@ -2483,6 +2483,11 @@ fn e2e_sync_checks_files_against_each_others_new_version() {
             .unwrap(),
         "\"outcome\""
     );
+    // Held at the prompt while the class changes.
+    client.eval("start := [Outcome spawn]").unwrap();
+    client
+        .eval("[:o | r := o n. o stop. r] value: start value")
+        .unwrap();
 
     let load = |client: &mut ReplClient| {
         client
@@ -2513,6 +2518,8 @@ fn e2e_sync_checks_files_against_each_others_new_version() {
         client.eval("Asker is: (Outcome from: 2)").unwrap(),
         "\"outcome\""
     );
+    let refused = client.eval("start value").unwrap_err();
+    assert!(refused.contains("does not understand"), "{refused}");
 
     write(&[
         (
