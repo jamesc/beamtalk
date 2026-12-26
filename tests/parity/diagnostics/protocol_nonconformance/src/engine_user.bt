@@ -38,8 +38,13 @@ typed EngineHolder subclass: EngineUser
   class conf: c :: EngineConf -> Integer => (c at: #engine) start: 1
   class inConf -> Integer => self conf: #{#engine => Bad new} // reported
   class bothResult -> Engine & Other => Bad new // reported
+  // The types of `parity_engine_ffi` come from the package's `stubs/`.
+  class stubDrive -> Integer => Erlang parity_engine_ffi drive: Bad new // reported
+  class stubConfigure -> Integer => Erlang parity_engine_ffi configure: #{#engine => Bad new} // reported
 
   class goodInConf -> Integer => self conf: #{#engine => Good new}
+  class goodStubDrive -> Integer => Erlang parity_engine_ffi drive: Good new
+  class goodStubConfigure -> Integer => Erlang parity_engine_ffi configure: #{#engine => Good new}
   class good -> Integer => self classTake: Good new
   class goodNilable -> Boolean => self classTakeNilable: Good new
   class goodNil -> Boolean => self classTakeNilable: nil
