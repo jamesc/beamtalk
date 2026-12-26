@@ -26,6 +26,7 @@ output, the `no_workspace` refusal of `recent`/`clear`, and the runtime's
     start_mute_leader/0,
     print_under/2,
     led_from_beside_others/1,
+    print_with_no_room_to_spawn/1,
     led_from/2,
     print_each/1,
     print_in_order/1,
@@ -445,6 +446,18 @@ remote_leader_test_() ->
                         printed, peer:call(Program, ?MODULE, print_under, [Pid, print_unicode])
                     )
                 end},
+                {"a line that cannot be sent leaves the handler installed", fun() ->
+                    {Small, _} = start_dist_peer(["+P", "1024"]),
+                    try
+                        Pid = peer:call(Leader, ?MODULE, start_leader, []),
+                        true = peer:call(Small, net_kernel, connect_node, [node(Pid)]),
+                        ?assertMatch(
+                            {ok, _}, peer:call(Small, ?MODULE, print_with_no_room_to_spawn, [Pid])
+                        )
+                    after
+                        beamtalk_dist_test_helper:stop_peer(Small)
+                    end
+                end},
                 {"only the lines of processes the leader leads reach it", fun() ->
                     Pid = peer:call(Leader, ?MODULE, start_leader, []),
                     ?assertEqual(
@@ -497,7 +510,10 @@ remote_leader_test_() ->
 %% A node other peers can connect to, with the transcript handler installed.
 %% The helper's peers log from `warning` up; `Transcript` logs at `notice`.
 start_dist_peer() ->
-    {ok, Peer, Node} = beamtalk_dist_test_helper:start_peer("bt7143", #{}),
+    start_dist_peer([]).
+
+start_dist_peer(ErlArgs) ->
+    {ok, Peer, Node} = beamtalk_dist_test_helper:start_peer("bt7143", #{extra_args => ErlArgs}),
     ok = peer:call(Peer, logger, set_primary_config, [level, notice]),
     ok = peer:call(Peer, beamtalk_logging_config, install_transcript_handler, []),
     {Peer, Node}.
@@ -532,6 +548,27 @@ print_under(Leader, Printer) ->
     end),
     receive
         {'DOWN', Ref, process, _, normal} -> printed
+    end.
+
+%% Prints one line that `Leader` leads while the process table is full, and
+%% answers the transcript handler's configuration afterwards.
+print_with_no_room_to_spawn(Leader) ->
+    Own = group_leader(),
+    true = group_leader(Leader, self()),
+    Fillers = fill_process_table([]),
+    try
+        nil = show_line(1),
+        logger:get_handler_config(beamtalk_transcript_log)
+    after
+        [exit(Pid, kill) || Pid <- Fillers],
+        true = group_leader(Own, self())
+    end.
+
+fill_process_table(Spawned) ->
+    try spawn(fun() -> receive stop -> ok end end) of
+        Pid -> fill_process_table([Pid | Spawned])
+    catch
+        error:system_limit -> Spawned
     end.
 
 %% `led_from/2` while a process that `Leader` does not lead prints as well.

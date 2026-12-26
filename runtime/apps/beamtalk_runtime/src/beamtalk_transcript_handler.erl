@@ -35,27 +35,27 @@ node's Logger configuration does not apply to the line.
 
 -spec log(logger:log_event(), logger:handler_config()) -> ok.
 log(#{meta := Meta} = Event, #{formatter := {Formatter, FormatterConfig}}) ->
-    %% A binary: to a node it is not connected to yet, `io:put_chars/2` sends a
-    %% list as a latin-1 request.
-    try unicode:characters_to_binary(Formatter:format(Event, FormatterConfig)) of
-        Text ->
-            write(user, Text),
-            case Meta of
-                #{beamtalk_transcript_leader := Leader} -> send(Leader, Text);
-                #{} -> ok
-            end
+    try
+        %% Made once, for both copies; the request to the leader carries a binary.
+        Text = unicode:characters_to_binary(Formatter:format(Event, FormatterConfig)),
+        write_user(Text),
+        case Meta of
+            #{beamtalk_transcript_leader := Leader} -> send(Leader, Text);
+            #{} -> ok
+        end
     catch
+        %% An exception that leaves `log/2` makes `logger` remove the handler,
+        %% and with it every later line: only this one is lost.
         _:_ -> ok
     end.
 
--spec write(io:device(), unicode:chardata()) -> ok.
-write(Device, Text) ->
+-spec write_user(unicode:chardata()) -> ok.
+write_user(Text) ->
     try
-        io:put_chars(Device, Text)
+        io:put_chars(user, Text)
     catch
-        %% The reader has gone (`| head -1`, a lost node), or it refuses this
-        %% text: only this write is lost. An exception that leaves `log/2` makes
-        %% `logger` remove the handler, and with it every later line.
+        %% The reader has gone (`| head -1`), or it refuses this text. Caught
+        %% here so that the line still goes to a leader on another node.
         _:_ -> ok
     end.
 
@@ -66,6 +66,8 @@ write(Device, Text) ->
 %% is full, as every send to that node does, until the node reads or is
 %% disconnected (`net_ticktime`); `nosuspend` would instead lose lines of a
 %% program that prints many at once.
+%%
+%% It can raise: `system_limit`, from `spawn/1` when the process table is full.
 -spec send(pid(), binary()) -> ok.
 send(Leader, Text) ->
     %% An io server takes requests from a pid and answers it: this one has
