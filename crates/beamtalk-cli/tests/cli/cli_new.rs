@@ -319,7 +319,8 @@ fn example_agent_guides_match_the_template() {
     );
 }
 
-/// BT-5370: a freshly scaffolded application passes its own `beamtalk test`.
+/// BT-5370: a freshly scaffolded application passes its own `beamtalk test`
+/// and `beamtalk lint`.
 /// The template's `MainTest` once called `Main new` on an `Object subclass:`,
 /// which the compiler rejects, so the scaffold failed out of the box.
 #[test]
@@ -339,4 +340,12 @@ fn new_app_passes_its_own_tests() {
         .assert()
         .success()
         .stdout(contains("1 passed").and(contains("0 failed")));
+
+    // Nor does the checker have anything to say about it (BT-7114).
+    cli_common::beamtalk()
+        .current_dir(dir.path().join("my_app"))
+        .args(["lint", "--warnings-as-errors"])
+        .timeout(std::time::Duration::from_mins(1))
+        .assert()
+        .success();
 }
