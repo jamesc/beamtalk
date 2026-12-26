@@ -2825,7 +2825,7 @@ codegen or analysis is doing something shape-dependent that it shouldn't.
 
 Generated programs that end and touch nothing outside themselves run as methods of a value, a class and an actor, in a default and an `--optimize` build, and at the prompt. The results are compared with each other and with a small reference interpreter. No CI job runs it. It is a step by hand: **5,000 new programs before each release, and for each larger change** to codegen, state threading, the optimizer or the prompt.
 
-1. Run them, on the commit to be released or merged. The seed is the date and four zeros, so every run has new programs and anyone can repeat it. This takes about eleven minutes on 4 cores.
+1. Run them, on the commit to be released or merged. The seed is the date and four zeros, so each day has new programs and anyone can repeat a run; for a second run on the same day write `5000` instead of `0000`. This takes about eleven minutes on 4 cores.
 
    ```bash
    CARGO_PROFILE_DEV_DEBUG_ASSERTIONS=false just build

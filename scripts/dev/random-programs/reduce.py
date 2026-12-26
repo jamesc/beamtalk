@@ -47,7 +47,7 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("seed", type=int); ap.add_argument("--size", type=int, default=3)
     ap.add_argument("--bt", default="beamtalk")
-    ap.add_argument("--kinds", default="VCAF"); ap.add_argument("--rounds", type=int, default=25); ap.add_argument("--batch", type=int, default=100)
+    ap.add_argument("--kinds", default="VCAFT"); ap.add_argument("--rounds", type=int, default=25); ap.add_argument("--batch", type=int, default=100)
     o = ap.parse_args()
     out = tempfile.mkdtemp(prefix=f"random-programs-reduce{o.seed}-")
     prog = Gen(o.seed, o.size, o.kinds == "F").program()
@@ -64,7 +64,7 @@ def main():
     if not first: sys.exit("no difference")
     want = signature(first[0]); ks = "".join(sorted({w[0] for w, _, _ in want for w in w.split()}))
     print("reducing", want, file=sys.stderr)
-    kinds, prompt = "".join(k for k in ks if k in "VCAF"), any(k in "PS" for k in ks)
+    kinds, prompt = "".join(k for k in ks if k in "VCAFT"), any(k in "PS" for k in ks)
     done = set()
     for _ in range(o.rounds):
         cs, seen = [], set()

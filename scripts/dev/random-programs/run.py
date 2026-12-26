@@ -18,7 +18,8 @@ from gen import Gen, INPUTS, LOCALS, PARAMS, TYPES
 from lang import BtError, Interp, TooBig, Unknown, lit, render, show
 
 HEAD = "// Copyright 2026 James Casey\n// SPDX-License-Identifier: Apache-2.0\n\n"
-KINDS = {"V": "Value", "C": "Object", "A": "Actor", "F": "Actor"}
+KINDS = {"V": "Value", "C": "Object", "A": "Actor", "F": "Actor", "T": "TestCase"}
+FIELDS = "FT"  # the kinds whose variables are fields: `self.x`
 HELP = """  {c}inc: v => v + 1
 
   {c}ap: blk :: Block => blk value
@@ -64,7 +65,7 @@ def expected(prog, inp, fields=()):
 
 def method(i, prog, kind, typed):
     c = "class " if kind == "C" else ""
-    F = tuple(LOCALS) if kind == "F" else ()
+    F = tuple(LOCALS) if kind in FIELDS else ()
     ps = " ".join(f"{'p%d' % i if j == 0 else k}: {k}" + (f" :: {TYPES[k]}" if typed else "") for j, k in enumerate(PARAMS))
     return f"  {c}{ps} =>\n" + "".join("    " + render(s, F) + "\n" for s in prog)
 
@@ -73,7 +74,7 @@ SEL = lambda i: "#'p%d:%s'" % (i, "".join(k + ":" for k in list(PARAMS)[1:]))
 
 
 class Batch:
-    def __init__(s, out, bt, progs, typed, kinds="VCAF"):
+    def __init__(s, out, bt, progs, typed, kinds="VCAFT"):
         s.dir, s.bt, s.progs, s.typed = out, bt, progs, typed
         s.live = {(k, i) for k in kinds for i in progs}
         s.rejected = {}
@@ -108,7 +109,7 @@ class Batch:
             for g in range(0, len(ids), GROUP):
                 name = f"R{k}{g // GROUP}"
                 t = HEAD + f"{KINDS[k]} subclass: {name}\n"
-                if k == "F": t += "".join(f"  state: {n} = nil\n" for n in LOCALS)
+                if k in FIELDS: t += "".join(f"  {'state' if k == 'F' else 'field'}: {n} = nil\n" for n in LOCALS)
                 t += HELP.format(c="class " if k == "C" else "")
                 m = []
                 for i in ids[g:g + GROUP]:
@@ -134,7 +135,7 @@ class Batch:
         parts = collections.defaultdict(list)
         for k, i in sorted(s.live):
             c = f"R{k}{ids.index(i) // GROUP}"
-            parts[c].append(f'    self one: "{k} {i}" sel: {SEL(i)} to: [{c + {"V": " new", "C": "", "A": " spawn", "F": " spawn"}[k]}]\n')
+            parts[c].append(f'    self one: "{k} {i}" sel: {SEL(i)} to: [{c + {"V": " new", "C": "", "A": " spawn", "F": " spawn", "T": " new"}[k]}]\n')
         for c, ls in parts.items(): t += f"  class go{c} =>\n" + "".join(ls) + "    nil\n\n"
         t += "  class run =>\n" + "".join(f"    self go{c}\n" for c in parts) + "    nil\n"
         open(src + "/main.bt", "w").write(t)
@@ -255,12 +256,12 @@ def norm(v):
     """Errors: (kind, message)."""
     m = re.match(r'! #(\w+) "(.*)"$', v)
     # An actor's error names the method: `RA2>>p17:b:o:q:d:t:: message`.
-    return ("!", m[1], re.sub(r"^R[VCAF]\d+>>\S+: ", "", m[2].replace('""', '"'))) if m else ("?", None, v[2:]) if v.startswith("? ") else v
+    return ("!", m[1], re.sub(r"^R[VCAFT]\d+>>\S+: ", "", m[2].replace('""', '"'))) if m else ("?", None, v[2:]) if v.startswith("? ") else v
 
 
 # Documented restrictions of the language: a program that hits one is counted, not reported.
 REJECT = re.compile(r"is assigned in a block|writes outer local|arm writes outer|bound multiple times|when:. guard|Non-exhaustive|returns non-locally|ends the input with its value|"
-                    r"not threaded|Destructuring pattern needs|cleanup|cannot return the write|is written in the guard|BT-4003")
+                    r"not threaded|Cannot (?:assign to|mutate) field|Destructuring pattern needs|cleanup|cannot return the write|is written in the guard|BT-4003")
 BROKEN = re.compile(r"mixed up the result|Code generation|Compiler port|Compile error|Core Erlang|verify found|carrier|interpolation")
 
 
@@ -323,7 +324,7 @@ def compare(out, bt, progs, prompt, typed, kinds):
             wrong = {}
             groups = collections.defaultdict(list)
             for w, v in got.items():
-                e = ex[w[0] == "F"]
+                e = ex[w[0] in FIELDS]
                 if type(v) is tuple and v[0] == "?":
                     msgs = {x[2] for x in got.values() if type(x) is tuple and x[0] == "!"}
                     if v[2] in msgs: continue
@@ -339,10 +340,10 @@ def compare(out, bt, progs, prompt, typed, kinds):
     for (k, i), m in b.rejected.items():
         # The prompt raised where the reference expects an error or has no answer, and no built way is left to name its kind.
         raised = k in "PS" and not BROKEN.search(m) and any((e or "! ").startswith("! ") for e in (expected(progs[i], x) for x in INPUTS))
-        if not REJECT.search(m) and not raised: diffs.append((i, 0, "", "", {k: ("rejected", None, m[:150])}))
+        if not REJECT.search(m) and not raised: diffs.append((i, 0, "", "", {k: ("rejected", None, m)}))
     count = collections.Counter()
     for (w, i, j) in res:
-        e = expected(progs[i], INPUTS[j], LOCALS) if w[0] == "F" else expected(progs[i], INPUTS[j])
+        e = expected(progs[i], INPUTS[j], LOCALS) if w[0] in FIELDS else expected(progs[i], INPUTS[j])
         count[w, "all"] += 1; count[w, "reference"] += e is not None
     return progs, count, b.rejected, diffs, missing
 
@@ -353,7 +354,7 @@ def main():
     ap.add_argument("--size", type=int, default=3); ap.add_argument("--jobs", type=int, default=3)
     ap.add_argument("--batch", type=int, default=100); ap.add_argument("--bt", default="beamtalk")
     ap.add_argument("--no-prompt", action="store_true"); ap.add_argument("--out", help="a new directory by default; an old one can hold a workspace of an older build, which the prompt then connects to")
-    ap.add_argument("--kinds", default="VCAF", help="F alone: kept blocks may write the fields"); ap.add_argument("--show", type=int, default=15)
+    ap.add_argument("--kinds", default="VCAFT", help="F alone: kept blocks may write the fields"); ap.add_argument("--show", type=int, default=15)
     ap.add_argument("--ids", help="a file of program numbers, one a line, instead of --seed and --count")
     o = ap.parse_args()
     o.out = o.out or tempfile.mkdtemp(prefix="random-programs-")
@@ -380,7 +381,7 @@ def main():
                 seen.add(i); nd += 1
                 if nd <= o.show:
                     print(f"\nDIFF program {i} input {j}\n  {'. '.join(render(x) for x in progs[i])}\n  expected {e}" + (f" (fields: {f})" if f != e else ""))
-                    for w, v in wrong.items(): print(f"  {w}: {v}")
+                    for w, v in wrong.items(): print(f"  {w}: {str(v)[:400]}")
     print(f"\n{np} programs, {sum(c for (_, t), c in tally.items() if t == 'all')} results, {nd} programs differ, {lost} results are missing")
     for w in sorted({w for w, _ in tally}): print(f"  results {w:2} {tally[w, 'all']:7}, of which the reference answers {tally[w, 'reference']}")
     for n, c in sorted(old.items()): print(f"  known    {c:4} {n}")
