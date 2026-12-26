@@ -3,7 +3,7 @@
 ## Status
 Accepted (2026-12-18)
 
-Nothing in this ADR is implemented. The measurements in [Evidence](#evidence-a-throwaway-model-of-the-class-registry) come from a throwaway model that is not in the repository; the detail is in a companion file, [ADR 0162 Evidence](0162-model-tests-evidence.md). `/plan-adr` follows acceptance.
+Stages 1 and 2 are implemented ([Implementation Tracking](#implementation-tracking)). The measurements in [Evidence](#evidence-a-throwaway-model-of-the-class-registry) come from a throwaway model that is not in the repository; the detail is in a companion file, [ADR 0162 Evidence](0162-model-tests-evidence.md).
 
 ## Context
 
@@ -163,7 +163,7 @@ postcondition(S, {call, _, methods, [N]}, R) ->
 
 The executor is modelled in two layers, because an edit that compiles costs about 100 ms (ADR 0157's gate measured a p99 of 124 to 184 ms for one edit) and the queue's rules do not need a compile to be tested. What follows is the outline. Each layer's state, commands and postconditions are settled by amendment to this ADR when stage 2 starts; neither layer was built for this ADR, and their cost is question 3.
 
-**Layer 1: the queue.** `run/2` takes any fun, so the edit is a stub that records that it ran, in an ETS table the test owns. The state is the edits that must have run, in order, the ones that must not, and whether one is in progress. The commands are submits with each wait mode (`infinity`, `no_wait`, `{deadline, Ms}`), a nested submit, a submit from a class process, `queued()`, and kills of the submitter and of the executor. The invariant is that job edits never overlap and run in submission order, an edit whose submitter died before it started never runs, one that started finishes, and the queue always drains. Kills of the job and interrupts belong to layer 2, because a stub writes no commit claim and no journal marker. Before the model asserts, the executor's two-second restart gap becomes a short wait passed in as an argument or application variable, and question 9 decides whether an edit may overlap a class process that held the slot.
+**Layer 1: the queue.** `run/2` takes any fun, so the edit is a stub that records that it ran, in an ETS table the test owns. The state is the edits that must have run, in order, the ones that must not, and whether one is in progress. The commands are submits with each wait mode (`infinity`, `no_wait`, `{deadline, Ms}`), a nested submit, a submit from a class process, `queued()`, and kills of the submitter and of the executor. The invariant is that job edits never overlap and run in submission order, an edit whose submitter died before it started never runs, one that started finishes, and the queue always drains. Kills of the job and interrupts belong to layer 2, because a stub writes no commit claim and no journal marker. Before the model asserts, the executor's two-second restart gap becomes a short wait passed in as an argument or application variable, and question 9 decides whether an edit may overlap a class process that held the slot. Decision 2c settles this layer; the submit from a class process became one from a constructor owner.
 
 **Layer 2: the image and the stored source.** Real edits through the compiler. The state is, for each class of a small pool, the selectors it should have. The commands are saving and removing a method, loading a file, installing a protocol, renaming and removing a class, registering through `ClassBuilder`, and interrupting before and after the job's commit claim. The invariant, checked after every command at quiescence, is that a selector is live in the image exactly when it is in the stored source, both equal the model's set, and the ChangeLog has one entry per edit that landed. Job kills are enumerated, not sampled: a table-driven test kills the job at each of the journal's six markers for each kind of edit and checks the invariant after recovery. Layer 2 covers the property of `beamtalk_workspace_edit_interleaving_tests`, which runs on every pull request today. That corpus is kept, sharing its scenario code with layer 2 through one module, until layer 2 runs on the pull request; it is then deleted with its timeout allowlist line. If layer 2 is too slow for the pull request, the corpus stays as the pull-request guard and layer 2 is its nightly form.
 
@@ -214,6 +214,46 @@ There is no batch command: `register_batch/1` was measured and not built (ADR 01
 A write that answers `registrar_down` is one the caller makes again. The model does so only when the write has not taken effect, so an answer of `registrar_down` for a write that took effect twice, or half, fails. After each case every class is removed, and nothing of the pool may be left: no process, no rename record, no constructor owner, no table.
 
 The rule for what the model finds here: a race that ordinary defining, renaming, removing and sending can reach is fixed. A window that needs a process killed at an exact instant is noted in the model at the line that steps around it, citing BT-6711, and fixed only when that takes a few lines.
+
+### 2c. Amendment: executor layer 1, the queue (BT-7198)
+
+This settles the details that decision 2 left open. The model is `beamtalk_workspace_edit_executor_model_tests`. An edit is a stub that records that it runs and then holds until a command tells it to finish, so the model decides when the queue may move.
+
+**State.** Whether the executor is up; the edits that run, oldest first (one, and those that its constructors made); the edits that wait, in order; and for each running edit what its submitter will be told, if the submitter or the executor was killed meanwhile.
+
+| Command | What it does | Effect on the model | Postcondition |
+|---|---|---|---|
+| `submit(Id, Wait)` | `run/2` from a process of its own, with `infinity`, `no_wait`, a deadline that never passes in a case, or one of 1 ms | the edit runs if nothing does, else it waits; none if it is refused | accepted; "busy" only for `no_wait` or the short deadline, and only while an edit runs or waits; "queue stopped" exactly when the executor is down |
+| `construct(Id)` | an edit submitted as a constructor owner does that runs a constructor for the running edit | it runs beside that edit | started at once |
+| `nested(Wait)` | the running edit submits one | none | it ran inline, in the same job, also with the executor down |
+| `finish(oldest or newest)` | that edit ends | the next waiting edit starts once none runs | the submitter got the value; or "queue stopped" if the executor was killed meanwhile |
+| `queued()` | `queued/0` | none | the submitters that wait, in order |
+| `kill_submitter(Id)` | kills it | a waiting edit is dropped, a running one goes on | none |
+| `kill_executor()`, `restart_executor()` | kills it; starts it, as its supervisor would | the queue is empty, what runs goes on; edits are accepted again | none |
+
+In a sequential case every answer also carries what runs and what waits at that moment, which must equal the model. After each case the executor is started if it is down, every edit finishes, and an audit of the whole case checks: each edit ran as often as its answer says (once, or not at all if it was refused), no two edits overlapped except an edit and those of its constructors, of two edits where one was accepted before the other was submitted the first started first, and no row of `interrupt/1` is left.
+
+**Kills.** A kill is a command that returns at the `'DOWN'` (decision 3). Every other command first waits until the edits that have started hold and none can start, because an edit starts in processes of its own and nobody is told when. In the parallel property a kill lands at any point of the other branch's commands. The executor has no supervisor in the model, so that the time without one is a state and not a race. The gap that `run/2` waits for a restarted executor is the application variable `edit_executor_restart_wait_ms`, 2 s by default and 2 ms in the model.
+
+**Limits.**
+
+- The job, its wrapper and the interrupts are not killed or sent here. A stub writes no journal entry, so their recovery belongs to layer 2 (stage 3).
+- The model does not say which of two edits submitted at the same time goes first.
+- An edit is over a moment after its submitter has the answer, so `no_wait` submitted at once after another edit may still be refused. `run/2` documents it, and the model waits it out.
+- If a submitter and the executor are killed together, or a submitter before it has handed over its edit, the interrupt row of the dead submitter stays. It has no effect (`track_caller/1` documents it), and the audit allows it for such a case only.
+
+**What it found.** All four concern an executor that is killed.
+
+1. The submitter was told that the edit "was killed, most likely for needing more than the 512 MB of memory". It is now told that the queue stopped. Found in the shortest possible case: submit, kill.
+2. The row described under Limits: noted, not fixed.
+3. An executor killed after it started an edit, and before it told the submitter, made `run/2` answer the refusal that promises that nothing ran. It now raises the error that promises nothing. Seen while the model was written; the model finds it when the moment is held open for 1 ms.
+4. An executor killed between the start of an edit's wrapper and that of its job let the next executor miss the job, so two edits could overlap. The job supervisor now starts no job for a dead executor, which closes the window. Seen and checked in the same way.
+
+Findings 1, 3 and 4 have an example test in `beamtalk_workspace_edit_executor_tests`.
+
+**Where it runs, and its cost.** In the nightly only: it does not export `pull_request_enabled/0`. That departs from decision 9's rule for stage 2, by the owner's wish to add nothing to pull requests. A case takes @SEQ@ ms (sequential) or @PAR@ ms (parallel) of processor time, about ten times one of the registry model, because every edit starts four processes and every command waits for them. `soak_divisor/0` is 5, so a night runs 4,000 cases per property, in about @TOTAL@ minutes of one of the job's four nodes.
+
+**The start condition was not met as written.** Stage 1's sequential property has been on pull requests since 2026-12-20, but the ten green nights before that did not happen: of the nights from 2026-12-19 to 2026-12-25, the 19th, 21st and 22nd were red. The owner decided on 2026-12-26 to start stage 2.
 
 ### 3. Fault injection: a generated command, in the same model
 
@@ -466,22 +506,23 @@ Questions 1, 2 and 10 were decided on 2026-12-18 and are kept here with their an
 
 1. **Is a GPL-3.0-or-later test-only dependency acceptable in this Apache-2.0 repository?** PropEr is not linked into, bundled with or distributed in any Beamtalk artifact; rebar fetches it into the test profile. Other permissively licensed Erlang projects use it this way (`ra`, `khepri`); Apache CouchDB chose not to; no written justification from either side was found, and the mailing-list opinions disagree. *Decided (2026-12-18):* accepted as a test-only dependency, on three conditions. The exception is recorded in `architecture-principles.md` beside the dependency rule (phase 0). Only `beamtalk_test_model` includes a PropEr header or calls a PropEr function (decision 1), so the fallback, the in-repository runner of the Alternatives, replaces one module. And PropEr never enters a release, a bundle or the default profile. This is a project decision and not a legal opinion. If it is reversed, the stages stand with the in-repository runner and phase 1 grows from M to L.
 2. **What should `update_class/2` answer for a class that is restarting?** Today, "no such class". *Decided (2026-12-18):* it resolves through `ensure_class/1`, as the read paths do since BT-6250, and answers "no such class" only when there is no row. All three forms of finding 1 are therefore bugs. BT-6419 carries the fix and merges before the model; phase 2 confirms that the model fails on the commit before that fix and passes after it.
-3. **What do the executor models cost?** Not measured. Layer 1 has no compile and should be near the registry model's cost. Layer 2 at about 100 ms an edit and ten edits a case is about a second a case, which is nightly-only. *Recommendation:* build layer 1 and measure; decide layer 2's tier, and so the corpus's fate, from layer 2's own first run (phase 5).
+3. **What do the executor models cost?** Not measured. Layer 1 has no compile and should be near the registry model's cost. Layer 2 at about 100 ms an edit and ten edits a case is about a second a case, which is nightly-only. *Recommendation:* build layer 1 and measure; decide layer 2's tier, and so the corpus's fate, from layer 2's own first run (phase 5). *Layer 1 measured (2026-12-26):* @SEQ@ ms a sequential and @PAR@ ms a parallel case, ten times the registry model (decision 2c).
 4. **Hex 1.5.0 or a git ref of PropEr?** 1.5.0 predates PropEr's OTP 29 CI. *Recommendation:* 1.5.0 if phase 0's run is clean on OTP 29, because a hex version is what `rebar.lock` and the hex bridge handle today; otherwise a pinned commit, replaced by the next hex release.
 5. **Does the model find the bugs already fixed?** Not checked. *Recommendation:* make it phase 2's gate, as written, with the same check for BT-6419. If the model cannot be made to fail on the pre-fix commits, it is missing the command that matters and is not done.
 6. **What does the sequential property cost under cover, beside other modules, on a CI runner?** The evidence has none of the three. *Recommendation:* phase 0 measures it under cover and in the isolation orders, and phase 3's gate checks it on a CI runner; the case count drops below 100 before any budget is raised.
 7. **Does `+T` widen the races enough to matter?** Not tried. *Recommendation:* deferred with the replay tooling. When the first nightly counterexample is replayed, compare cases-to-first-failure with and without `erl +T 9`. Adopt the flag for the nightly run only if it is at least twice as fast.
 8. **How large is the nightly run?** 20,000 cases per property is a starting figure from one machine. *Recommendation:* set it after ten nights so that the step takes about five minutes, half its timeout.
-9. **May an edit overlap a class process that held the executor's slot when the executor died?** The executor's documentation says it can. *Recommendation:* decide it as a contract question before phase 4 asserts anything about it; layer 1 excludes the sequence until then.
+9. **May an edit overlap a class process that held the executor's slot when the executor died?** The executor's documentation says it can. *Recommendation:* decide it as a contract question before phase 4 asserts anything about it; layer 1 excludes the sequence until then. *Moot (2026-12-26):* there is no class process any more (BT-6714), and an edit from a constructor owner is a job like any other, which a restarted executor waits for.
 10. **How is the pull-request run's generation fixed?** *Decided (2026-12-18), by the owner:* a per-case seed. Case i is generated from its own seed with `proper_gen:pick/3` and run with `proper_statem:run_commands/2`, with a guard test that two runs with the same seeds generate the same lists; checked-in sequences remain the fallback (decision 4). This replaced the answer given earlier the same day, which pinned generation by seeding `rand` before `proper:quickcheck/2`: that relied on undocumented behaviour, and one changed case shifted every later case.
 
 ## Implementation Tracking
 
 **Epic:** BT-6421
 **Issues (stage 1):** BT-6422 (phase 0), BT-6423 (phase 1), BT-6425 (phase 2), BT-6426 (phase 3)
+**Issue (stage 2):** BT-7198 (phase 4)
 **Blocker:** BT-6419 (the `update_class/2` fix; merges before phase 2)
 **Related:** BT-6420 (finding 5), BT-6412 and BT-6415 to BT-6418 (Concuerror)
-**Status:** Stage 1 implemented. Phase 0 (BT-6422), phase 1 (BT-6423), phase 2 (BT-6425) and phase 3 (BT-6426) are done: the registry model's sequential property runs in every EUnit job (100 cases, 0.69 s under cover, measured in BT-6426), and its parallel property runs nightly with the real-time check. Stages 2 and 3 are filed after the amendment that settles them. The model-test section of `docs/development/testing-strategy.md` holds the class registry contract.
+**Status:** Stage 1 implemented. Phase 0 (BT-6422), phase 1 (BT-6423), phase 2 (BT-6425) and phase 3 (BT-6426) are done: the registry model's sequential property runs in every EUnit job (100 cases, 0.69 s under cover, measured in BT-6426), and its parallel property runs nightly with the real-time check. Stage 2 (phase 4, BT-7198) is implemented: the executor's queue model runs in the nightly (decision 2c). Stage 3 is not filed. The model-test section of `docs/development/testing-strategy.md` holds the class registry contract.
 
 ## Migration Path
 
