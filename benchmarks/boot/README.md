@@ -18,7 +18,7 @@ Each run prints `start_ms` (wall time of `application:ensure_all_started(beamtal
 just bench-escript-start      # 9 pairs of runs
 ```
 
-What a user waits for: `beamtalk build --escript` of the one-line program in `hello/`, run in turn with an Erlang escript that prints the same line. It prints one small report per pair, in the form of `vs-elixir`'s. The nightly compares the ratio of the two with the night before, as its row `start` (see [Nightly subset](../vs-elixir/README.md#nightly-subset-bt-4844)). beamtalk-uat measures the start of an installed release against fixed limits; this row shows which day a start became slower.
+What a user waits for: `beamtalk build --escript` of the one-line program in `hello/`, run in turn with an Erlang escript that prints the same line. It prints one small report per pair, in the form of `vs-elixir`'s. The nightly compares the ratio of the two with the median of the last seven stored nights, as its row `start` (see [Nightly subset](../vs-elixir/README.md#nightly-subset-bt-4844)). beamtalk-uat measures the start of an installed release against fixed limits; this row shows which day a start became slower.
 
 Medians of 15 runs, taking turns, 4-vCPU cloud container, OTP 28.5, main at `793d6ed0b` (BT-7054):
 

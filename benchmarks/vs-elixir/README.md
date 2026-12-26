@@ -73,7 +73,7 @@ A difference that matters moves both the best and the median over the layouts.
 
 The nightly workflow (`.github/workflows/nightly.yml`, job `vs-elixir-bench`,
 Linux only) runs a short, time-gated subset of this benchmark and compares it
-with the previous night. Nothing else in this directory changes.
+with the last seven stored nights. Nothing else in this directory changes.
 
 | | |
 |---|---|
@@ -85,8 +85,8 @@ with the previous night. Nothing else in this directory changes.
 | Recorded | Beamtalk ns/op, reductions/op and words/op, net of the loop baseline, plus Elixir ns/op measured in the same node as a control. ns/op is from the untraced timed pass (see Method); it was taken under the GC trace until `results/bench-untraced-time.md`, so the first night after that change compares untraced figures with a traced baseline (rows 16a-16d drop sharply and pass; 7a-7d move less). The control is each row's Elixir equivalent; for 16a, 16b and 16d it was the bare `spawn_monitor` floor until `results/bench-equivalents.md`, so the first night after that change compares a lower BT/EX ratio with a baseline taken against the floor (it passes, and becomes the new baseline) |
 | Gate | Time only: Beamtalk ns/op **relative to the Elixir ns/op of the same row** (BT/EX), taken per layout (both sides are timed in the same node and rounds). A row is *over the threshold* when **both** its best and its median BT/EX over the layouts are more than **35%** above the baseline's (`THRESHOLD_PCT`), or when a baseline row is missing tonight (a row must be in every layout's report). `ok (layout)` in the table marks a row where only one of the two is over. Reductions and words are shown, never gated: BT-4842 showed reductions staying flat while latency rose 5x |
 | Confirmation | A row **fails the night only when it is over the threshold in two measurements on different runners** (BT-4853). When the first comparison finds a row over, job `vs-elixir-confirm` runs the same rows on a fresh runner in the same nightly and compares with the same baseline; the night fails only for rows over in both. A row over in the first measurement only is reported as "not confirmed" in the job summary and the night passes. A normal night does not start the second job. A retry inside one job would not count: runner speed is the noise, and the retry shares the runner |
-| Baseline | the `vs-elixir-nightly` artifact (`results.json`) of the latest earlier run on the same branch. It is uploaded only when the night passes, so a confirmed regression never becomes the baseline. A night that passes because a row was not confirmed stores that row at its **old baseline figures** (tonight's figures for the other rows), so a slow drift cannot ratchet the baseline up |
-| First run | no earlier artifact: the table shows the current figures, the check passes and the night becomes the baseline |
+| Baseline | the `vs-elixir-nightly` artifacts (`results.json`) of the latest 7 earlier runs on the same branch (`BASELINE_NIGHTS`): each row's best is compared with the median of their bests, its median with the median of their medians (see [Why seven nights](#why-seven-nights)). It is uploaded only when the night passes, so a confirmed regression never becomes part of the baseline. A night that passes because a row was not confirmed stores that row at its **old baseline figures** (tonight's figures for the other rows), so a slow drift cannot ratchet the baseline up |
+| First runs | no earlier artifact: the table shows the current figures, the check passes and the night is stored. A row that only one or two stored nights have (also a row just added) is compared and shown as `over, not gated`, and the night is stored: a failing night is not stored, so a single lucky night would otherwise stay the baseline |
 | Output | a before/after table in the job summary on every run (and a second table from the confirming job when it runs); the full report is the `vs-elixir-nightly-report` artifact (`vs-elixir-nightly-report-confirm` for the second measurement) |
 
 A row whose Elixir control is under 0.5 ns net is shown but not gated. The summary shows raw ns and the Elixir control beside the gated ratio.
@@ -121,7 +121,8 @@ all of it is noise:
   the nightly table shows both rises and both times for every row, so the
   threshold can be revisited from the nightlies.
 * The confirmation rule does not remove baseline noise: both measurements are
-  compared with the same baseline. The threshold is what covers that.
+  compared with the same baseline. Taking the baseline from seven nights does
+  (see the next section).
 * The first night after this change compares 5 layouts with a baseline taken
   from one, which counts as both its best and its median: it errs towards
   passing for that night.
@@ -130,13 +131,56 @@ Cost: on the same container these rows took 25 s with one layout and 119 s with
 five (both with the package build), so about 1.5 minutes more in a job that runs
 8 to 15 minutes of its 30. The 5 rounds per layout stay.
 
+### Why seven nights
+
+One night is not a baseline. On 2026-12-26 row 7c failed in both measurements
+(best 1.7 to 2.6, median 1.9 to 3.0 times Elixir) with nothing slower: the
+baseline was one night whose 7c was the lowest of all. A run of the *same commit*
+as that baseline, an hour before it, had 3.0 and 3.2. The confirming job could
+not help, since it compares with the same night. Nine alternating pairs of runs of
+the two commits on one machine gave a median of 2.48 for both.
+
+Row 7c moves most because a cast is the one row where the sender does not wait.
+When the actor runs on another scheduler, each cast also pays for crossing
+cores, which adds about the same time to both sides and so lowers the ratio.
+One build, one machine, two runs each (ns per cast, `run.sh bench 5 7a,7c`):
+
+| | Beamtalk | Elixir | BT/EX |
+|---|--:|--:|--:|
+| 4 schedulers | 989, 903 | 374, 350 | 2.6, 2.6 |
+| `ERL_FLAGS="+S 1:1"` | 683, 749 | 190, 192 | 3.6, 3.9 |
+
+The nightlies show the same: with Beamtalk's cast at 518 ns in the baseline and
+524 ns in the failing night's first measurement, Elixir's went from 300 to 166.
+
+The 11 measurements with 5 layouts from 2026-12-23 to 2026-12-26, each compared
+with the others as if they were its baseline (worst rise in both best and median;
+35% is the gate):
+
+| Row | One night | Pairs over 35% | Median of 7 nights | Over 35% |
+|---|--:|--:|--:|--:|
+| 7c | +74% | 18 of 110 | +17% | 0 of 1320 |
+| 16b | +36% | 1 of 110 | +14% | 0 of 1320 |
+| the others | +28% | 0 | +14% | 0 |
+
+The threshold is unchanged, and a real slowdown is found about as often: with every
+Beamtalk time multiplied by 1.6, 7c is over in 68% of the comparisons (70% with
+one night), and each of the other rows in as many or more than before. A slowdown under
+the threshold also stays in the table for about four nights instead of one, since
+it has to be in most of the seven nights before it becomes the baseline. To accept a slowdown on purpose, rename
+the artifact (`ARTIFACT_NAME` in the workflow) in the change that causes it: the
+next night is then a first run, and the rows are reported but not gated until
+three nights are stored (`BASELINE_MIN_NIGHTS`). Fetching the six extra files adds a few seconds
+to the job. `results.json` and the job summary now name the runner's CPU.
+
 To try it on a branch: run the Nightly workflow with `workflow_dispatch`,
 `bench_only` set (skips the macOS, Windows and dist jobs). The first dispatch
-on a branch has no baseline; later ones compare with the last passing run of
-that branch. `baseline_branch` points a run at another branch's last night
-(for example `main`). `threshold_pct` overrides the threshold for the run: a
-tight value such as `0` makes the first comparison find rows over, which
-starts `vs-elixir-confirm` and shows the "not confirmed" / confirmed report.
+on a branch has no baseline; later ones compare with the last passing runs of
+that branch, and gate only from three of them. `baseline_branch` points a run at
+another branch's nights (for example `main`). `threshold_pct` overrides the
+threshold for the run: a tight value such as `0`, with at least three baseline
+nights, makes the first comparison find rows over, which starts
+`vs-elixir-confirm` and shows the "not confirmed" / confirmed report.
 The comparison and the gate are `scripts/ci/vs_elixir_nightly.py` (tests:
 `just test-vs-elixir-nightly`); the rows are run by the composite action
 `.github/actions/vs-elixir-bench`, shared by both jobs.

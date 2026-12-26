@@ -58,7 +58,8 @@ runs:
         benchmarks/vs-elixir/run.sh --layouts "$BENCH_LAYOUTS" bench "$BENCH_ROUNDS" "$all_rows" | tee bench-out/report.md
         python3 scripts/ci/vs_elixir_nightly.py parse bench-out/report.md \
           --out bench-out/parsed.json --expect ${all_rows//,/ } \
-          --meta "sha=$(git rev-parse --short HEAD)" "date=$(date -u +%Y-%m-%d)" "ref=$GITHUB_REF_NAME"
+          --meta "sha=$(git rev-parse --short HEAD)" "date=$(date -u +%Y-%m-%d)" "ref=$GITHUB_REF_NAME" \
+          "cpu=$(sed -n 's/^model name[^:]*: *//p' /proc/cpuinfo | head -n 1)"
         # A one-line escript next to the same in Erlang, as the row `start`: about 13 s (BT-7054).
         benchmarks/boot/escript.sh > bench-out/start.md
         python3 scripts/ci/vs_elixir_nightly.py parse bench-out/start.md --out bench-out/start.json --expect start

@@ -274,6 +274,114 @@ class Confirm(unittest.TestCase):
         self.assertEqual(merged["rows"]["7b"]["bt_ns"], 100.0)
 
 
+# Row 7c on the nightly runners, 2026-12-23 to 2026-12-26: (best, median) BT/EX
+# of eight stored nights, oldest first, then the two measurements of the night
+# that failed. Its code is the same in all of them: the last stored night and
+# the one before it are one commit (ab4c30977).
+CAST_NIGHTS = [(2.11, 2.33), (2.84, 3.62), (2.43, 2.83), (3.06, 3.17),
+               (2.99, 3.14), (3.01, 3.31), (3.03, 3.17), (1.73, 1.91)]
+CAST_FAILED = [(2.89, 3.16), (2.61, 2.96)]
+
+
+def night(best, median, row="7c"):
+    """A night whose row has this best and median BT/EX, over three layouts."""
+    data = layout_results(best * 100, median * 100, median * 110)
+    return {"meta": data["meta"], "rows": {row: data["rows"]["7a"]}}
+
+
+class Baseline(unittest.TestCase):
+    """The baseline is the median of several nights, not one of them."""
+
+    THRESHOLD = v.THRESHOLD_DEFAULT
+
+    def newest_first(self):
+        return [night(*x) for x in reversed(CAST_NIGHTS)][:7]
+
+    def test_one_lucky_night_does_not_make_a_regression(self):
+        lucky = night(*CAST_NIGHTS[-1])
+        pooled = v.pool_baselines(self.newest_first())
+        for figures in CAST_FAILED:
+            self.assertEqual(v.compare(night(*figures), lucky, self.THRESHOLD)[1], ["7c"])
+            self.assertEqual(v.compare(night(*figures), pooled, self.THRESHOLD)[1], [])
+
+    def test_a_slowdown_on_an_ordinary_runner_is_still_reported(self):
+        pooled = v.pool_baselines(self.newest_first())
+        for best, median in CAST_FAILED:
+            slower = night(best * 1.6, median * 1.6)
+            self.assertEqual(v.compare(slower, pooled, self.THRESHOLD)[1], ["7c"])
+
+    def test_one_slow_night_does_not_hide_a_slowdown(self):
+        nights = [results(**{"7a": x}) for x in (200.0, 100.0, 100.0)]
+        self.assertEqual(v.compare(results(**{"7a": 150.0}), nights[0], 35.0)[1], [])
+        self.assertEqual(v.compare(results(**{"7a": 150.0}), v.pool_baselines(nights), 35.0)[1], ["7a"])
+
+    def test_best_and_median_are_pooled_apart(self):
+        pooled = v.pool_baselines([night(1.0, 5.0), night(2.0, 3.0), night(3.0, 4.0)])
+        best, median = (v.stats(pooled["rows"]["7c"])[k][1] for k in ("best", "median"))
+        self.assertAlmostEqual(best, 2.0)
+        self.assertAlmostEqual(median, 4.0)
+
+    def test_one_night_is_itself_and_none_is_no_baseline(self):
+        one = results(**{"7a": 100.0})
+        self.assertEqual(v.stats(v.pool_baselines([one])["rows"]["7a"]), v.stats(one["rows"]["7a"]))
+        self.assertIsNone(v.pool_baselines([]))
+
+    def test_the_rows_are_those_of_the_newest_night(self):
+        pooled = v.pool_baselines([results(**{"7a": 1.0, "new": 1.0}), results(**{"7a": 1.0, "retired": 1.0})])
+        self.assertEqual(sorted(pooled["rows"]), ["7a", "new"])
+
+    def test_an_unconfirmed_row_is_stored_at_the_pooled_figures_and_pools_again(self):
+        nights = [results(**{"7a": x}) for x in (100.0, 120.0, 110.0)]
+        with tempfile.TemporaryDirectory() as d:
+            paths = {}
+            for name, data in (("first", results(**{"7a": 200.0})), ("second", results(**{"7a": 112.0})),
+                               *((f"n{i}", n) for i, n in enumerate(nights))):
+                paths[name] = os.path.join(d, name + ".json")
+                with open(paths[name], "w") as f:
+                    json.dump(data, f)
+            merged = os.path.join(d, "merged.json")
+            code = v.main(["confirm", paths["second"], "--first", paths["first"],
+                           "--baseline", paths["n0"], paths["n1"], paths["n2"], "--merged-out", merged])
+            stored = v.load(merged)
+        self.assertEqual(code, 0)
+        self.assertEqual(v.stats(stored["rows"]["7a"])["best"], (110.0, 1.1))
+        again = v.pool_baselines([stored, *nights])
+        self.assertAlmostEqual(v.stats(again["rows"]["7a"])["median"][1], 1.1)
+
+    def test_too_few_nights_are_reported_and_not_gated(self):
+        for nights, over in ((1, ""), (2, ""), (3, "7a\n")):
+            with tempfile.TemporaryDirectory() as d:
+                cur, out, summary = (os.path.join(d, n) for n in ("c.json", "over.txt", "s.md"))
+                bases = [os.path.join(d, f"{i}.json") for i in range(nights)]
+                for path, ns in [(cur, 200.0), *((b, 100.0) for b in bases)]:
+                    with open(path, "w") as f:
+                        json.dump(results(**{"7a": ns}), f)
+                self.assertEqual(v.main(["compare", cur, "--baseline", *bases, "--min-nights", "3",
+                                         "--defer", "--over-out", out, "--summary", summary]), 0)
+                with open(out) as f, open(summary) as g:
+                    self.assertEqual(f.read(), over)
+                    text = g.read()
+            self.assertEqual("REGRESSED" in text, nights == 3)
+            self.assertEqual(f"over, not gated ({nights} of 3 nights)" in text, nights < 3)
+
+    def test_a_row_newer_than_the_others_is_not_gated_alone(self):
+        old = results(**{"7a": 100.0})
+        pooled = v.pool_baselines([results(**{"7a": 100.0, "new": 100.0}), old, old])
+        slow = results(**{"7a": 200.0, "new": 200.0})
+        self.assertEqual(v.compare(slow, pooled, 35.0, 3)[1], ["7a"])
+        self.assertEqual(v.confirm_rows(slow, slow, pooled, 35.0, 3)[0], ["7a"])
+
+    def test_a_missing_row_fails_whatever_the_number_of_nights(self):
+        pooled = v.pool_baselines([results(**{"7a": 100.0, "7b": 100.0})])
+        self.assertEqual(v.compare(results(**{"7a": 100.0}), pooled, 35.0, 3)[1], ["7b"])
+
+    def test_a_row_without_a_control_stays_ungated(self):
+        nights = [results(**{"0": 0.0}), results(**{"0": 0.0})]
+        for n in nights:
+            n["rows"]["0"]["ex_ns"] = 0.0
+        self.assertEqual(v.compare(nights[0], v.pool_baselines(nights), 35.0)[1], [])
+
+
 class Defer(unittest.TestCase):
     def test_defer_reports_but_exits_zero_and_lists_rows(self):
         with tempfile.TemporaryDirectory() as d:
