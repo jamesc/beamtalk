@@ -239,8 +239,11 @@ claim_commit({Caller, Job}) ->
             ok;
         0 ->
             case ets:lookup(?COMMITS, Caller) of
-                [{Caller, Job, cancelled}] -> erlang:error(install_interrupted);
-                _ -> ok
+                [{Caller, Job, cancelled}] ->
+                    ok = beamtalk_workspace_install_journal:cancelled(),
+                    erlang:error(install_interrupted);
+                _ ->
+                    ok
             end
     end.
 

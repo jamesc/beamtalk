@@ -22,6 +22,7 @@ This module is the one place that knows the journal format and the rule:
   (`markers/0`): `journaled` (before the load) → `loaded` (`load_binary`
   returned, hot reload not started) → `activating` (`activate_module` entered)
   → `activated` → `stored` → `logged`. A job that finishes calls `close/1`.
+  An interrupt before the load ends at `cancelled` instead (`cancelled/0`).
 * The journal is a named ETS table. It is created by
   `beamtalk_workspace_install_job_sup` with the workspace supervisor as heir,
   so it outlives a restart of the job supervisor; the wrapper that monitors a
@@ -59,6 +60,7 @@ bound (`beamtalk_workspace_install_job`) or a kill do.
     markers/0,
     open/1,
     mark/2,
+    cancelled/0,
     close/1,
     recover/1,
     keepers/0,
@@ -78,7 +80,7 @@ bound (`beamtalk_workspace_install_job`) or a kill do.
 
 -define(TABLE, beamtalk_workspace_install_journal).
 
--type marker() :: journaled | loaded | activating | activated | stored | logged.
+-type marker() :: journaled | cancelled | loaded | activating | activated | stored | logged.
 -type id() :: reference() | undefined.
 
 -type step() :: #{
@@ -193,6 +195,20 @@ mark(Id, Marker) ->
     _ = ets:update_element(?TABLE, Id, {3, Marker}),
     ok.
 
+-doc """
+The calling job was interrupted before it claimed its commit, so the step that it was about to
+load is undone when it ends. The module that is live does not tell: it is the same as the step's
+when the edit changes nothing of the code.
+""".
+-spec cancelled() -> ok.
+cancelled() ->
+    _ =
+        ets:whereis(?TABLE) =/= undefined andalso
+            ets:select_replace(?TABLE, [
+                {{'$1', self(), journaled, '$2'}, [], [{{'$1', self(), cancelled, '$2'}}]}
+            ]),
+    ok.
+
 -doc "The step finished (or failed before anything took effect); forget it.".
 -spec close(id()) -> ok.
 close(undefined) ->
@@ -290,16 +306,14 @@ Answers `{ok, Warnings}` or `{load_error, Reason}` (nothing took effect, and wha
 the caller noted before the load is its own to undo).
 
 If the install raises, the entry stays for the job's wrapper, which finishes an
-install whose module is live and undoes one whose module is not (BT-7208). An interrupt
-is undone here: it comes before the load, and the module can still be live, when the
-edit changes nothing of its code.
+install whose module is live and undoes one whose module is not (BT-7208).
 """.
 -spec install(step(), fun((id()) -> {ok, [binary()]} | {error, term()})) ->
     {ok, [binary()]} | {load_error, term()}.
 install(Step0, Load) ->
     Journal = open(Step0),
     Answer =
-        try Load(Journal) of
+        case Load(Journal) of
             {ok, NewlyNonLeaf} ->
                 Step = maps:put(newly_non_leaf, NewlyNonLeaf, Step0),
                 ?MODULE:mark(Journal, loaded),
@@ -313,11 +327,6 @@ install(Step0, Load) ->
                 {ok, Warnings};
             {error, Reason} ->
                 {load_error, Reason}
-        catch
-            error:install_interrupted:Stack ->
-                _ = [discard(Step) || {_, _, _, Step} <- ets:lookup(?TABLE, Journal)],
-                close(Journal),
-                erlang:raise(error, install_interrupted, Stack)
         end,
     close(Journal),
     Answer.
@@ -446,6 +455,8 @@ recover_removal(#{removes := ClassName, finish := Finish, logged_before := Befor
 %% loaded, so `rule/2` discards it; anything else is a newer edit's code, which
 %% this entry must not overwrite, store over or roll back.
 -spec guarded_rule(marker(), step()) -> outcome().
+guarded_rule(cancelled, Step) ->
+    discard(Step);
 guarded_rule(Marker, #{module := Module, md5 := Md5} = Step) ->
     Live = live_md5(Module),
     case Live =:= Md5 orelse (Marker =:= journaled andalso Live =:= maps:get(md5_before, Step)) of
@@ -465,6 +476,8 @@ guarded_rule(Marker, #{module := Module, md5 := Md5} = Step) ->
 %%                      equal md5 means it loaded, so continue as `loaded`;
 %%                      otherwise nothing took effect: undo what the edit
 %%                      noted before the load and drop the entry
+%%   cancelled          interrupted before the load: the same undo
+%%                      (`guarded_rule/2`)
 %%   loaded|activating  the class is live: run `activate_module/2` once, then
 %%                      store and log
 %%   activated          store, then log

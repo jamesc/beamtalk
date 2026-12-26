@@ -6,7 +6,7 @@
 %%% **DDD Context:** Workspace Context
 
 -moduledoc """
-Single-method install, precheck and removal for the loader (`install_method/8,9`, `precheck_method/4`, `precheck_class_shape/2`, `remove_method/3`): recompiling one method's class, the shape/pending-change prechecks, signature capture and autoflush. Moved verbatim out of `beamtalk_repl_loader` (BT-4907).
+Single-method install, precheck and removal for the loader (`install_method/8,9`, `precheck_method/4`, `precheck_class_shape/2`, `remove_method/4`): recompiling one method's class, the shape/pending-change prechecks, signature capture and autoflush. Moved verbatim out of `beamtalk_repl_loader` (BT-4907).
 """.
 
 -include_lib("kernel/include/logger.hrl").

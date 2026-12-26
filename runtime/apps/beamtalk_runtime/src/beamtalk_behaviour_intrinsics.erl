@@ -1349,7 +1349,10 @@ remove_class(ClassName, RunsIn, Author) ->
     ),
     ok = beamtalk_class_removal:mark(ClassName),
     try
-        %% Nothing brings a stopped actor back, so an interrupt is too late from here on.
+        %% Nothing brings a stopped actor back, nor what a constructor owner holds, so an
+        %% interrupt is too late from here on. One that comes now is told that the removal
+        %% landed, also if a constructor that started after the check above then outlasts
+        %% `stop_all/1` and the class stays.
         ok = beamtalk_workspace_callback:claim_commit(),
         stop_class_actors(ActorPids),
         %% Before the code is unloaded: what a constructor linked may run it.

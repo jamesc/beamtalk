@@ -2282,6 +2282,8 @@ loader_integration_test_() ->
                 {timeout, 60, fun() -> t_interrupt_built_class_rename() end}},
             {"a cancelled load of the code that is live changes nothing (BT-7208)",
                 {timeout, 60, fun() -> t_interrupt_load_of_same_code(Proj) end}},
+            {"a cancelled save of the code that is live changes nothing (BT-7208)",
+                {timeout, 60, fun() -> t_interrupt_save_of_same_code(Proj) end}},
             {"an interrupted registration says that it landed (BT-7208)",
                 {timeout, 60, fun() -> t_interrupt_registration() end}},
             {"a class whose code still runs is removed all the same (BT-7208)",
@@ -2998,6 +3000,22 @@ t_interrupt_load_of_same_code(Proj) ->
         )
     end),
     ?assertEqual({cancelled, Before}, {Verdict, stored_source(NameBin)}).
+
+%% The same for a method that is saved again as it is: the class's source, which the save would
+%% replace, and the ChangeLog.
+t_interrupt_save_of_same_code(Proj) ->
+    {Name, NameBin, _Path, State} = kill_class(Proj, "IntrSave", "  v => 1\n"),
+    Before = {stored_source(NameBin), class_changelog_entries(NameBin)},
+    MethodInfo = #{class_name => NameBin, selector => <<"v">>, method_source => <<"v => 1">>},
+    Verdict = interrupt_at(before_load, NameBin, binary_to_atom(NameBin), fun() ->
+        beamtalk_repl_loader:reload_method_definition(
+            MethodInfo, [], Name ++ " >> v => 1", State
+        )
+    end),
+    ?assertEqual(
+        {cancelled, Before},
+        {Verdict, {stored_source(NameBin), class_changelog_entries(NameBin)}}
+    ).
 
 %% Interrupt the caller of `Edit` while its job is parked at `Point`, as a shell does: ask what
 %% became of the edit, then kill. Answers that verdict once the job is over.
