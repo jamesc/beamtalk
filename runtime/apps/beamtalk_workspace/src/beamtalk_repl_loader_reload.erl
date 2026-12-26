@@ -92,8 +92,12 @@ reload_class_file_impl(Path, ExpectedClassName, BatchOpts) ->
                     {error, {read_error, Reason}};
                 {ok, SourceBin} ->
                     case beamtalk_repl_loader_support:decode_source(SourceBin) of
-                        {ok, Source} -> reload_source(Source, Path, ExpectedClassName, BatchOpts);
-                        {error, Reason} -> {error, {read_error, Reason}}
+                        {ok, Source} ->
+                            beamtalk_repl_loader_changelog_entries:loading_from_file(Path, fun() ->
+                                reload_source(Source, Path, ExpectedClassName, BatchOpts)
+                            end);
+                        {error, Reason} ->
+                            {error, {read_error, Reason}}
                     end
             end
     end.

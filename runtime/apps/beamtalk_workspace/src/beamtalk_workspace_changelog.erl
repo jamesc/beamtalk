@@ -120,6 +120,7 @@ release nodes do not start a workspace, so this code is a no-op there.
     pending_target_seqs/1,
     pending_seqs_since_defined/1,
     edit_bodies/1,
+    is_in_file/1,
     without_undone/1,
     is_of_class/2,
     current_class/1,
@@ -998,6 +999,17 @@ edit_bodies(#entry{prev_source_ref = PrevRef} = Entry) ->
         {{ok, Old}, {ok, New}} -> {ok, Old, New};
         _ -> error
     end.
+
+-doc """
+Whether the file of an edit already says what the edit would write there. Not known, and so
+`false`, for an edit made after a rename that the file does not have yet.
+""".
+-spec is_in_file(entry()) -> boolean().
+is_in_file(#entry{kind = 'remove-method'} = Entry) ->
+    pending_rename_before(Entry) =:= undefined andalso method_in_file(Entry) =:= absent;
+is_in_file(Entry) ->
+    pending_rename_before(Entry) =:= undefined andalso
+        beamtalk_workspace_changelog_views:is_clean(Entry).
 
 %% Reconstruct a method's pre-patch state from its on-disk source file when no
 %% `prev_source' was recorded. Distinguishes a *modify* (the selector exists on

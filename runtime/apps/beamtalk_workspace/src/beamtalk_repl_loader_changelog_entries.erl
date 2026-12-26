@@ -25,6 +25,7 @@ fails. Each entry kind passes its own span resolver as a fun.
 """.
 
 -export([
+    loading_from_file/2,
     %% Entry emitters (best effort; return `ok` or `{warning, Text}`, never raise).
     class_def_entry/4,
     class_def_warnings/1,
@@ -367,6 +368,98 @@ method_text_before(ClassNameBin, Selector, Side, ClassSource) ->
         "Could not read the text of a method before its edit (the edit goes on)",
         #{class => ClassNameBin, selector => SelectorBin}
     ).
+
+-doc """
+Run `Load`, which loads the file at `Path` as it is on disk, and retire the unsaved edits of
+its classes that have nothing left to write (`retire_settled_edits/1`).
+""".
+-spec loading_from_file(string(), fun(() -> Result)) -> Result.
+loading_from_file(Path, Load) ->
+    Result = Load(),
+    ok =:= element(1, Result) andalso
+        retire_settled_edits([
+            Name
+         || #{name := ClassName} <- element(2, Result),
+            Name <- [unicode:characters_to_binary(ClassName)],
+            %% The load of a protocol also answers its users, from other files.
+            is_class_of_file(Name, Path)
+        ]),
+    Result.
+
+-spec is_class_of_file(binary(), string()) -> boolean().
+is_class_of_file(Name, Path) ->
+    case class_source_file(Name) of
+        nil ->
+            false;
+        File ->
+            beamtalk_workspace_file:same_file(unicode:characters_to_list(File), Path) =:= true
+    end.
+
+%% BT-7191: retire the edits of the classes `Names` that have nothing left to write: one that
+%% was undone, and one that the file has already, because someone made it there too. Until the
+%% load they are hidden as long as the file has the same text. Once the file changes again they
+%% would show as an unsaved edit that nobody made, and a flush would refuse them, or write an
+%% added method a second time. Nothing is lost, so nobody is told.
+%%
+%% Trials do not count: a flush never writes one, and an undo takes it back by itself. One
+%% made before the settled edit goes with it, or it would show again.
+-spec retire_settled_edits([binary()]) -> ok.
+retire_settled_edits(Names) ->
+    Edits = [
+        E
+     || E <- beamtalk_workspace_changelog:active_entries(),
+        is_edit_of_project_file(E),
+        lists:any(fun(Name) -> beamtalk_workspace_changelog:is_of_class(E, Name) end, Names)
+    ],
+    Targets = maps:groups_from_list(
+        fun({Key, _}) -> Key end,
+        fun({_, E}) -> E end,
+        beamtalk_workspace_changelog:with_shadow_keys(Edits)
+    ),
+    Seqs = lists:append([settled_seqs(Target) || Target <- maps:values(Targets)]),
+    case Seqs =/= [] andalso beamtalk_workspace_changelog:retire_entries(Seqs) of
+        {error, Reason} ->
+            ?LOG_ERROR(
+                "Edits that have nothing left to write could not be retired",
+                #{seqs => Seqs, reason => Reason, domain => [beamtalk, runtime]}
+            );
+        _ ->
+            ok
+    end.
+
+-spec is_edit_of_project_file(beamtalk_workspace_changelog:entry()) -> boolean().
+is_edit_of_project_file(Entry) ->
+    is_binary(beamtalk_workspace_changelog:entry_source_file(Entry)) andalso
+        lists:member(
+            beamtalk_workspace_changelog:entry_kind(Entry),
+            [instance, class, 'remove-method', 'class-def']
+        ).
+
+%% The seqs that go when the last saved one of `Edits`, all of one target, has nothing left
+%% to write.
+-spec settled_seqs([beamtalk_workspace_changelog:entry(), ...]) -> [non_neg_integer()].
+settled_seqs(Edits) ->
+    Seq = fun beamtalk_workspace_changelog:entry_seq/1,
+    Saved = [E || E <- Edits, beamtalk_workspace_changelog:entry_intent(E) =:= durable],
+    case lists:sort(fun(A, B) -> Seq(A) >= Seq(B) end, Saved) of
+        [Newest | _] ->
+            case is_undone(Newest) orelse beamtalk_workspace_changelog:is_in_file(Newest) of
+                true -> [Seq(E) || E <- Edits, Seq(E) =< Seq(Newest)];
+                false -> []
+            end;
+        [] ->
+            []
+    end.
+
+%% Whether an entry changed nothing: an undo is an edit too.
+-spec is_undone(beamtalk_workspace_changelog:entry()) -> boolean().
+is_undone(Entry) ->
+    case beamtalk_workspace_changelog:edit_bodies(Entry) of
+        {ok, Before, After} ->
+            element(1, beamtalk_workspace_changelog_views:body_delta(Before, After));
+        error ->
+            false
+    end.
 
 -doc "Whether a project file, which a flush can write, holds the class now.".
 -spec has_project_file(binary()) -> boolean().
