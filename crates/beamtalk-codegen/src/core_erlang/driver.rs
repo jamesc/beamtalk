@@ -665,6 +665,15 @@ fn finish_generation(
         )));
     }
 
+    // BT-7120: a fact about another class that the runtime isn't told of stays in the code when
+    // that class changes, so this holds in every build too.
+    let unrecorded = generator.unrecorded_assumptions();
+    if !unrecorded.is_empty() {
+        return Err(CodeGenError::Internal(format!(
+            "BT-7120: the module relies on facts that its `-on_load` doesn't record: {unrecorded:?}"
+        )));
+    }
+
     generator.inject_synthetic_verifier_violation(inject_verifier_violation, module_span);
     let code = doc.to_pretty_string();
     // BT-4591: left-to-right operand evaluation is a checked invariant on the

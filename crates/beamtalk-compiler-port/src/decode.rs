@@ -526,6 +526,10 @@ pub(crate) fn parse_class_info_from_meta_term(
         surface_incomplete: !fields_known,
         // Not carried in BEAM metadata: conservatively none runs in the caller.
         in_caller_constructors: Vec::new(),
+        // BT-7120: from the module itself, so a REPL or workspace compile reads slots as a build does.
+        slot_getters: map_get(m, "slot_getters")
+            .map(term_to_atom_list)
+            .unwrap_or_default(),
         is_module_less,
         is_typed,
         state,

@@ -9,6 +9,8 @@
 //!
 //! **DDD Context:** Compilation — Code Generation
 
+use crate::core_erlang::class_assumptions::ClassAssumption;
+use crate::core_erlang::sentinel_tags;
 use crate::core_erlang::threaded_ir::ThreadedStmt;
 use crate::core_erlang::{CodeGenError, CoreErlangGenerator, Result};
 
@@ -294,6 +296,12 @@ impl CoreErlangGenerator {
             leaf::atom(crate::core_erlang::util::metaclass_tag(class_name)),
             "}"
         ];
+        let fact = ClassAssumption::ClassSide {
+            class: class_name.to_string(),
+            selector: crate::core_erlang::selector_mangler::safe_atom_name(raw_selector),
+            module: module_name.clone(),
+            function: safe_fn.clone(),
+        };
         // BT-4366: the direct call sits inside the guard `case`, so it carries
         // the send's line itself.
         let direct_call = self.annotate_current_send_call(docvec![
@@ -315,6 +323,7 @@ impl CoreErlangGenerator {
             args_doc,
             arg_count + 1,
             direct_call,
+            Some(fact),
         )
     }
 
@@ -412,6 +421,7 @@ impl CoreErlangGenerator {
             args_doc,
             arg_count + 1,
             value_doc,
+            None,
         )
     }
 
@@ -471,6 +481,7 @@ impl CoreErlangGenerator {
             Document::Nil,
             0,
             direct_call,
+            None,
         )
     }
 
@@ -546,6 +557,7 @@ impl CoreErlangGenerator {
             Self::join_docs_with_commas(arg_refs),
             arg_count + 1,
             raise,
+            None,
         ))
     }
 
@@ -556,7 +568,8 @@ impl CoreErlangGenerator {
     /// (which may read `class_self_var`, the key's class reference) when it
     /// is present, else the dynamic `class_send` fallback. `fun_arity` is the
     /// arity of the function the key names (`ClassSelf` included, except for
-    /// a constructor key's `new/0`, BT-4409).
+    /// a constructor key's `new/0`, BT-4409). With a `fact` that the module may rely on
+    /// (BT-7120, `class_assumptions`), nothing is read until the guard of that class changes.
     #[allow(clippy::too_many_arguments)] // One shape, three hit kinds: the parts are all distinct.
     fn keyed_static_send_doc(
         &mut self,
@@ -567,16 +580,15 @@ impl CoreErlangGenerator {
         args_doc: Document<'static>,
         fun_arity: usize,
         hit_doc: Document<'static>,
+        fact: Option<ClassAssumption>,
     ) -> Document<'static> {
         let static_ref_var = self.fresh_temp_var("StaticRef");
         let selector_atom = crate::core_erlang::selector_mangler::safe_atom_name(raw_selector);
         let fallback = self.class_send_call_doc(class_name, raw_selector, args_doc);
         // BT-4442: the class's one static call key (`util::static_calls_key`).
         let class_key_doc = leaf::atom(crate::core_erlang::util::static_calls_key(class_name));
-        docvec![
-            "let ",
-            leaf::var(class_self_var.to_string()),
-            " = case call 'persistent_term':'get'(",
+        let lookup = docvec![
+            "case call 'persistent_term':'get'(",
             class_key_doc,
             ", ~{}~) of <~{",
             key_doc.clone(),
@@ -593,7 +605,24 @@ impl CoreErlangGenerator {
             leaf::atom(selector_atom),
             ", ",
             leaf::int_lit(i64::try_from(fun_arity).unwrap_or(i64::MAX)),
-            ") end in case ",
+            ") end"
+        ];
+        let class_self = match fact {
+            Some(fact) => {
+                let class_ref = form::tuple([
+                    leaf::atom(sentinel_tags::CLASS_OBJECT),
+                    leaf::atom(class_name.to_string()),
+                ]);
+                self.assume(fact, class_ref, lookup)
+            }
+            None => lookup,
+        };
+        docvec![
+            "let ",
+            leaf::var(class_self_var.to_string()),
+            " = ",
+            class_self,
+            " in case ",
             leaf::var(class_self_var.to_string()),
             " of <'false'> when 'true' -> ",
             fallback,

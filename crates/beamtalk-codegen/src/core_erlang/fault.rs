@@ -275,6 +275,10 @@ mod registry {
         /// list cell or map literal evaluates its later operand first
         /// (`operand_order_check`'s `RacingOperands`).
         OperandsInPlace,
+        // ── Facts about other classes (`class_assumptions.rs`) ──────────
+        /// The module's `-on_load` doesn't record the facts that its code relies on (BT-7120).
+        /// The check of the finished module must refuse it.
+        DropRecordedAssumptions,
     }
 
     thread_local! {
