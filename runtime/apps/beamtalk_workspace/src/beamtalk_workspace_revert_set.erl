@@ -431,15 +431,14 @@ reinstall(ClassNameBin, Source, File, Removal) ->
 
 %% What `File` says unless someone edited it. With the pending edits and renames it is then
 %% the source at the removal; without them, that source with the edits taken back, which
-%% also covers those that no flush can write. A method that came back stands at the end of
-%% the source, so the order of the lines doesn't count.
+%% also covers those that no flush can write.
 -spec saved_text(binary(), binary() | undefined, entry()) -> binary().
 saved_text(ClassNameBin, File, Removal) ->
     maybe
         {ok, OnDisk} ?= read_file(File),
         true ?=
             is_source_with_edits(ClassNameBin, File) orelse
-            same_lines(OnDisk, saved_source(ClassNameBin, Removal)),
+            same_code(ClassNameBin, OnDisk, saved_source(ClassNameBin, Removal)),
         OnDisk
     else
         _ -> saved_source(ClassNameBin, Removal)
@@ -450,13 +449,51 @@ is_source_with_edits(_ClassNameBin, undefined) ->
     false;
 is_source_with_edits(ClassNameBin, File) ->
     case beamtalk_workspace_renamed_text:pending_text(File) of
-        {ok, WithEdits} -> same_lines(WithEdits, source_at_removal(ClassNameBin));
+        {ok, WithEdits} -> same_code(ClassNameBin, WithEdits, source_at_removal(ClassNameBin));
         _ -> false
     end.
 
--spec same_lines(binary(), binary()) -> boolean().
-same_lines(A, B) ->
-    lists:sort(code_lines(A)) =:= lists:sort(code_lines(B)).
+%% Whether two texts say the same, but for blank lines and for where the methods of the class
+%% stand: one that came back stands at the end, and one that was edited may have left the line
+%% it shared with another. Within a method, and in the rest of the file, the order counts.
+-spec same_code(binary(), binary(), binary()) -> boolean().
+same_code(ClassNameBin, A, B) ->
+    code_parts(ClassNameBin, A) =:= code_parts(ClassNameBin, B).
+
+%% The lines outside the class's methods, and the methods sorted by name.
+-spec code_parts(binary(), binary()) -> {[binary()], [{atom(), binary(), [binary()]}]}.
+code_parts(ClassNameBin, Text) ->
+    maybe
+        {ok, Categories} ?= beamtalk_compiler:categorize_methods(Text, ClassNameBin),
+        Methods = [
+            {Side, Selector,
+                beamtalk_compiler:resolve_method_span(Text, ClassNameBin, Selector, Side)}
+         || #{methods := InCategory} <- Categories,
+            #{selector := Selector, side := Side} <- InCategory
+        ],
+        true ?= lists:all(fun({_, _, Found}) -> element(1, Found) =:= ok end, Methods),
+        Spans = lists:usort([
+            {Start, End}
+         || {_, _, {ok, #{start := Start, 'end' := End}, _}} <- Methods
+        ]),
+        Rest = lists:foldr(
+            fun(Span, Left) -> beamtalk_workspace_span:splice(Left, Span, <<"\n">>) end, Text, Spans
+        ),
+        {
+            code_lines(Rest),
+            lists:sort([
+                {Side, Selector, method_lines(Method)}
+             || {Side, Selector, {ok, _, Method}} <- Methods
+            ])
+        }
+    else
+        _ -> {code_lines(Text), []}
+    end.
+
+%% Without the period that separates a method from the next one on its line.
+-spec method_lines(binary()) -> [binary()].
+method_lines(Method) ->
+    code_lines(string:trim(string:trim(Method), trailing, ".")).
 
 %% The file of a removed class. One that the set had replaced before had none by then,
 %% and gets back the file of its `Home` from before that.

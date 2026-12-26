@@ -1218,8 +1218,10 @@ class_def_target(ClassNameBin, SelectorAtom, TargetSide) ->
                     Key = beamtalk_workspace_changelog:shadow_key(Entry),
                     [
                         E
-                     || E <- beamtalk_workspace_changelog:active_entries(),
-                        beamtalk_workspace_changelog:shadow_key(E) =:= Key
+                     || {EKey, E} <- beamtalk_workspace_changelog:with_shadow_keys(
+                            beamtalk_workspace_changelog:active_entries()
+                        ),
+                        EKey =:= Key
                     ];
                 false ->
                     [Entry]

@@ -999,15 +999,14 @@ shadow_duplicates(Entries) ->
         Entries
     ),
     {Applied, Shadowed, _Seen} = lists:foldl(
-        fun(E, {ApplAcc, ShadAcc, Seen}) ->
-            Key = target_key(E),
+        fun({Key, E}, {ApplAcc, ShadAcc, Seen}) ->
             case sets:is_element(Key, Seen) of
                 true -> {ApplAcc, [E | ShadAcc], Seen};
                 false -> {[E | ApplAcc], ShadAcc, sets:add_element(Key, Seen)}
             end
         end,
         {[], [], sets:new([{version, 2}])},
-        Sorted
+        with_target_keys(Sorted)
     ),
     %% Restore append order on Applied so a single file's splices come back
     %% in seq order; downstream `splice_file` sorts them properly anyway, but
@@ -1023,13 +1022,13 @@ shadow_duplicates(Entries) ->
         Shadowed
     }.
 
-%% The shadow key is `beamtalk_workspace_changelog:shadow_key/1` — the single
+%% Entries with their target. It is `beamtalk_workspace_changelog:shadow_key/1` — the single
 %% definition shared with the pending-changes view (BT-4859), so what the
 %% view shows and what flush writes cannot drift. See that function for the
 %% `(class, selector, side)` (ADR 0112) / whole-class-by-kind rules.
--spec target_key(term()) -> term().
-target_key(E) ->
-    beamtalk_workspace_changelog:shadow_key(E).
+-spec with_target_keys([term()]) -> [{term(), term()}].
+with_target_keys(Entries) ->
+    beamtalk_workspace_changelog:with_shadow_keys(Entries).
 
 %%% ----------------------------------------------------------------------------
 %%% Grouping
@@ -1643,15 +1642,11 @@ reload_live_source(NewPath, NewClassBin) ->
 %% pending.
 -spec renamed_target_keys([term()]) -> sets:set().
 renamed_target_keys(Entries) ->
-    lists:foldl(
-        fun(E, Acc) -> sets:add_element(target_key(E), Acc) end,
-        sets:new([{version, 2}]),
-        Entries
-    ).
+    sets:from_list([Key || {Key, _} <- with_target_keys(Entries)], [{version, 2}]).
 
 -spec filter_shadowed_by_survivor([term()], sets:set()) -> [term()].
 filter_shadowed_by_survivor(Shadowed, SurvivorKeys) ->
-    [E || E <- Shadowed, sets:is_element(target_key(E), SurvivorKeys)].
+    [E || {Key, E} <- with_target_keys(Shadowed), sets:is_element(Key, SurvivorKeys)].
 
 %% Centralise the post-rename completion path: mark flushed seqs in the
 %% ChangeLog, build the summary, and surface a marker failure as an

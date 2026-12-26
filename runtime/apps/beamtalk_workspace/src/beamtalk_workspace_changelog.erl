@@ -965,13 +965,12 @@ names_target(SelectorBin, #entry{selector = Selector}) ->
 """.
 -spec without_undone([entry()]) -> [entry()].
 without_undone(Entries) ->
-    Undone = [{shadow_key(E), E#entry.seq} || E <- Entries, is_undone_after_rename(E)],
+    Keyed = with_shadow_keys(Entries),
+    Undone = [{Key, E#entry.seq} || {Key, E} <- Keyed, is_undone_after_rename(E)],
     [
         E
-     || E <- Entries,
-        not lists:any(
-            fun({Key, Seq}) -> Key =:= shadow_key(E) andalso Seq >= E#entry.seq end, Undone
-        )
+     || {EKey, E} <- Keyed,
+        not lists:any(fun({Key, Seq}) -> Key =:= EKey andalso Seq >= E#entry.seq end, Undone)
     ].
 
 %% Undoing an edit records one more, which leaves the method as the rename left it.
@@ -1225,9 +1224,10 @@ pending_rename_before(Entry) ->
         Renames -> (lists:last(Renames))#entry.seq
     end.
 
-%% The class an entry is about: its name, and the pending rename or removal that has taken
-%% the name from it, if there is one. One that is written or undone counts no more: an edit
-%% from before it is written first or retired, or has its class back under the old name.
+%% The class an entry is about: its name, and the rename or removal that has taken the name
+%% from it, if there is one. A written one counts too: an edit that no flush can write is
+%% still pending after it. One that is undone doesn't, nor does a rename whose class was
+%% renamed back.
 -spec class_key(entry(), [entry()]) -> class_key().
 class_key(#entry{class = Class} = Entry, Takers) ->
     case name_lost_by(Entry, Takers) of
@@ -1236,23 +1236,18 @@ class_key(#entry{class = Class} = Entry, Takers) ->
     end.
 
 -spec name_lost_by(entry(), [entry()]) -> entry() | undefined.
-name_lost_by(#entry{class = Class, kind = Kind, seq = Seq} = Entry, Takers) ->
+name_lost_by(#entry{kind = 'remove-class'} = Entry, _Takers) ->
+    Entry;
+name_lost_by(#entry{class = Class, seq = Seq} = Entry, Takers) ->
     %% Only what is pending can be confused with an edit of a newer class.
-    case is_active(Entry) andalso Kind =/= 'remove-class' of
-        true ->
-            case [E || E <- name_events(Seq, infinity, Takers), name_lost(E) =:= Class] of
-                [E | _] ->
-                    case is_active(E) of
-                        true -> E;
-                        false -> undefined
-                    end;
-                [] ->
-                    undefined
-            end;
-        false when Kind =:= 'remove-class' ->
-            Entry;
-        false ->
-            undefined
+    maybe
+        true ?= is_active(Entry),
+        Events = name_events(Seq, infinity, Takers),
+        [First | _] ?= [E || E <- Events, name_lost(E) =:= Class],
+        true ?= follow_name(Class, Events) =/= {Class, in_use},
+        First
+    else
+        _ -> undefined
     end.
 
 %% The class renames and removals in the log. The others are not copied out of the
@@ -2070,17 +2065,20 @@ is_in_life(Seq, #entry{kind = 'new-class', seq = CreatedAt}) -> Seq > CreatedAt.
 %% last one if it was removed. Followed from the entry on: a later class can have a name
 %% that this one had before.
 -spec name_until(non_neg_integer() | infinity, entry(), [entry()]) -> binary().
-name_until(Until, #entry{class = Class, seq = Seq, kind = Kind}, All) ->
-    case Kind of
-        'remove-class' -> Class;
-        _ -> follow_name(Class, name_events(Seq, Until, All))
-    end.
+name_until(_Until, #entry{class = Class, kind = 'remove-class'}, _All) ->
+    Class;
+name_until(Until, #entry{class = Class, seq = Seq}, All) ->
+    {Name, _} = follow_name(Class, name_events(Seq, Until, All)),
+    Name.
 
--spec follow_name(binary(), [entry()]) -> binary().
+%% The last name of the class that is called `Name` before `Events`, and whether it was
+%% removed under that name.
+-spec follow_name(binary(), [entry()]) -> {binary(), in_use | removed}.
 follow_name(Name, Events) ->
     case lists:dropwhile(fun(E) -> name_lost(E) =/= Name end, Events) of
         [#entry{kind = 'rename-class', class = New} | Later] -> follow_name(New, Later);
-        _ -> Name
+        [_Removal | _] -> {Name, removed};
+        [] -> {Name, in_use}
     end.
 
 %% A rename without its sites in `Files', which are deleted. Without the definition, it is as

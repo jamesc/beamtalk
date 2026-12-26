@@ -99,6 +99,8 @@ renamed_edits_test_() ->
         fun removal_after_a_class_rename/1,
         fun edits_when_a_new_class_took_the_old_name/1,
         fun two_removals_under_one_name/1,
+        fun unwritten_edit_when_a_new_class_took_the_old_name/1,
+        fun edit_before_a_rename_and_back/1,
         fun flush_of_one_class_after_a_rename/1,
         fun removal_of_a_class_that_took_the_old_name/1,
         fun removal_of_a_new_class_after_its_rename/1,
@@ -1145,6 +1147,70 @@ edits_when_a_new_class_took_the_old_name(#{project := Project, unique := U}) ->
             ?assertEqual([], beamtalk_workspace_changelog:active_entries())
         end}
      || First <- [saved, new], Side <- [instance, class]
+    ].
+
+%% An edit that no flush can write stays pending after the rename is written. An edit, a flush
+%% and a load of the class that has the old name now leave it alone.
+unwritten_edit_when_a_new_class_took_the_old_name(#{project := Project, unique := U}) ->
+    [
+        {sequence_name([Side, Lost]), fun() ->
+            beamtalk_workspace_changelog:clear(),
+            Tag = lists:concat([Side, Lost, U]),
+            Old = "UnwrittenOld" ++ Tag,
+            New = "UnwrittenNew" ++ Tag,
+            Dir = filename:join(Project, "two"),
+            create(saved, Project, Old, Side),
+            with_fault(gone, filename:join(Project, file_name(Old)), fun() ->
+                save(Old, Side, "aa", "5")
+            end),
+            [Edit] = pending_seqs(),
+            case Lost of
+                rename ->
+                    rename_class(Old, New);
+                rename_and_removal ->
+                    rename_class(Old, New),
+                    create(new, Dir, Old, Side),
+                    eval([Old, " removeFromSystem"])
+            end,
+            {ok, #{conflicts := []}} = beamtalk_workspace_flush:flush('rename-class', true),
+            ?assertEqual([Edit], pending_seqs()),
+            create(new, Dir, Old, Side),
+            save(Old, Side, "aa", "7"),
+            {ok, #{conflicts := [], skipped := Skipped}} = beamtalk_workspace_flush:flush(),
+            ?assertMatch([#{seq := Edit, reason := <<"not flushable", _/binary>>}], Skipped),
+            Path = filename:join(Dir, file_name(Old)),
+            Text = text(Old, Side, [{"aa", "7"}, {"sum", "self aa + 1"}]),
+            ?assertEqual({ok, Text}, file:read_file(Path)),
+            load(Path, Text),
+            ?assertEqual([Edit], pending_seqs()),
+            ?assertEqual([{aa, 5}, {sum, 6}], methods(New, Side))
+        end}
+     || Side <- [instance, class], Lost <- [rename, rename_and_removal]
+    ].
+
+%% A class that gets its name back is the class that the edit was made in.
+edit_before_a_rename_and_back(#{project := Project, unique := U}) ->
+    [
+        {sequence_name([Between]), fun() ->
+            beamtalk_workspace_changelog:clear(),
+            Tag = lists:concat([Between, U]),
+            Class = "BackOld" ++ Tag,
+            Other = "BackNew" ++ Tag,
+            create(saved, Project, Class, instance),
+            save(Class, instance, "aa", "5"),
+            [Edit] = beamtalk_workspace_changelog:active_entries(),
+            rename_class(Class, Other),
+            Between =:= name_taken andalso
+                begin
+                    create(new, filename:join(Project, "two"), Class, instance),
+                    save(Class, instance, "aa", "7"),
+                    take_back(remove, Class)
+                end,
+            ?assertNot(beamtalk_workspace_changelog:is_of_class(Edit, list_to_binary(Class))),
+            rename_class(Other, Class),
+            ?assert(beamtalk_workspace_changelog:is_of_class(Edit, list_to_binary(Class)))
+        end}
+     || Between <- [nothing, name_taken]
     ].
 
 %% A class is removed, and so is the next one of its name, which has another file. Both go.

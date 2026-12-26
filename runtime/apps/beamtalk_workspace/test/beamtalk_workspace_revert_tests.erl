@@ -216,6 +216,8 @@ revert_e2e_test_() ->
             fun revert_remove_class_entry_no_drift_reverts_as_before/1,
             fun revert_remove_class_entry_detects_external_drift_and_refuses_to_reinstall/1,
             fun revert_remove_class_entry_after_edits_of_the_class/1,
+            fun revert_remove_class_entry_after_edits_on_a_shared_line/1,
+            fun revert_remove_class_entry_after_the_file_was_reordered/1,
             fun revert_remove_class_entry_with_a_pending_rename/1,
             fun revert_remove_class_entry_detects_file_deleted_externally/1,
             fun revert_remove_method_entry_after_flush_is_unsupported/1,
@@ -4158,6 +4160,65 @@ revert_removal_after(#{tmp := Tmp, unique := U}, {Name, Edits, State, Expected})
         ?_assertEqual(Expected, tl(code_lines(File))),
         ?_assertEqual([], pending_of(ClassName))
     ]}.
+
+%% An edit of a method that shares its line gives it a line of its own in the class's source.
+revert_remove_class_entry_after_edits_on_a_shared_line(#{tmp := Tmp, unique := U}) ->
+    [
+        begin
+            ClassName = iolist_to_binary(["Bt7156Shared", Name, U]),
+            {ok, ClassAtom} = define_project_class(Tmp, ClassName, [
+                "  /// One.\n  base => 1. other => 5\n", "  last => 6\n"
+            ]),
+            ok = edit(ClassName, Selector, <<Selector/binary, " => 2">>),
+            _ = [
+                beamtalk_workspace_interface_primitives:revert_method(ClassName, Selector, instance)
+             || Name =:= "Undone"
+            ],
+            Live = beamtalk_workspace_meta:get_class_source(ClassName),
+            _ = beamtalk_behaviour_intrinsics:classRemoveFromSystemByName(ClassAtom),
+            Reverted = beamtalk_workspace_interface_primitives:revert_method(
+                ClassName, <<"remove-class">>
+            ),
+            Back = beamtalk_workspace_meta:get_class_source(ClassName),
+            {Name, [
+                ?_assertMatch({ok, _}, Reverted),
+                ?_assertEqual(code_lines(Live), code_lines(Back))
+            ]}
+        end
+     || {Name, Selector} <- [
+            {"First", <<"base">>}, {"Second", <<"other">>}, {"Undone", <<"other">>}
+        ]
+    ].
+
+%% The same lines in another order are other code.
+revert_remove_class_entry_after_the_file_was_reordered(#{tmp := Tmp, unique := U}) ->
+    Statements = ["  base =>\n    self one.\n    self two\n", "  one => 1\n", "  two => 2\n"],
+    [
+        begin
+            ClassName = iolist_to_binary(["Bt7156Order", Name, U]),
+            {ok, ClassAtom} = define_project_class(Tmp, ClassName, Statements),
+            _ = [ok = edit(ClassName, <<"one">>, <<"one => 3">>) || Edited],
+            _ = beamtalk_behaviour_intrinsics:classRemoveFromSystemByName(ClassAtom),
+            Path = project_class_path(Tmp, ClassName),
+            {ok, Before} = file:read_file(Path),
+            ok = file:write_file(
+                Path,
+                binary:replace(
+                    Before,
+                    <<"    self one.\n    self two\n">>,
+                    <<"    self two\n    self one.\n">>
+                )
+            ),
+            Reverted = beamtalk_workspace_interface_primitives:revert_method(
+                ClassName, <<"remove-class">>
+            ),
+            {Name, [
+                ?_assertMatch({error, #beamtalk_error{}}, Reverted),
+                ?_assertNot(beamtalk_class_registry:class_exists(ClassAtom))
+            ]}
+        end
+     || {Name, Edited} <- [{"Plain", false}, {"Edited", true}]
+    ].
 
 %% The class has a blank line that its file lacks, from an edit that is saved.
 revert_remove_class_entry_with_a_pending_rename(#{tmp := Tmp, unique := U}) ->
