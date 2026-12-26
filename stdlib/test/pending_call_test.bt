@@ -16,7 +16,7 @@ TestCase subclass: PendingCallTest
 
   // The answer of the call `name`, once `server` has it.
   answerOf: name in: server =>
-    100 timesRepeat: [server count =:= 0 ifTrue: [Timer sleep: 10]]
+    Wait until: [server count =/= 0]
     server answer: name
 
   // What `server` gets for `sel` sent to `actor`.
@@ -129,7 +129,7 @@ TestCase subclass: PendingCallTest
     server ask: #fast send: #value to: PendingCallWorker spawn
     self assert: (self answerOf: #fast in: server) unwrap equals: "value"
     slow release: 2
-    100 timesRepeat: [server count < 2 ifTrue: [Timer sleep: 10]]
+    Wait until: [server count >= 2]
     self assert: (server answer: #slow) unwrap equals: 2
 
   testCancelDropsALaterAnswer =>
