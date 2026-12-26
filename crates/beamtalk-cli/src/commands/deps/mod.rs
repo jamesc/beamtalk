@@ -39,6 +39,7 @@ pub mod upgrade;
 mod walker_differential_tests;
 
 // Re-export commonly used items
+pub(crate) use fit::is_new_series;
 pub use path::collect_dep_ebin_paths;
 
 use beamtalk_cli::env::Env;

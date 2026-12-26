@@ -28,12 +28,13 @@
 
 use crate::commands::dir_lock::DirLock;
 use beamtalk_cli::env::Env;
-use beamtalk_process::{out, outln};
+use beamtalk_process::{errln, out, outln};
 use camino::Utf8Path;
 use miette::{IntoDiagnostic, Result, WrapErr};
 
 use crate::commands::deps::registry::{self, RegistryEntry, RegistryLocation};
 use crate::commands::git_exec;
+use crate::commands::publish_checks;
 use crate::commands::toml_utils::escape_toml_string;
 use crate::commands::util::find_project_root;
 use beamtalk_package::manifest::{self, validate_exact_version};
@@ -167,6 +168,10 @@ pub fn run(env: &Env, dry_run: bool) -> Result<()> {
         )
     };
     let new_entry_content = render(existing_entry.as_ref())?;
+
+    for warning in publish_checks::warnings(&project_root, &manifest, existing_entry.as_ref()) {
+        errln!("warning: {warning}");
+    }
 
     if dry_run {
         print_dry_run(

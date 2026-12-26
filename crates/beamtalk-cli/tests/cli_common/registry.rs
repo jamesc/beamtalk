@@ -42,6 +42,12 @@ impl Registry {
         self.dir.path().join("index")
     }
 
+    /// The repository that the releases of `name` are in.
+    #[allow(dead_code)] // some test binaries don't call every helper
+    pub fn repository(&self, name: &str) -> PathBuf {
+        self.dir.path().join(name)
+    }
+
     pub fn publish(&mut self, version: &str) {
         self.publish_package("yaml", version, "");
     }

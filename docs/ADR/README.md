@@ -197,7 +197,7 @@ Each ADR follows the structure in [TEMPLATE.md](TEMPLATE.md). Key sections:
 | [0168](0168-pending-calls.md) | Pending Calls: a Send Whose Answer Arrives as a Message | Implemented (2026-12-22) | 2026-12-22 |
 | [0169](0169-agent-centred-ide.md) | An Agent-Centred LiveView IDE That Hosts the User's Own Agent ([evidence](0169-agent-trial-evidence.md)) | Accepted (2026-12-23, parts provisional) | 2026-12-22 |
 | [0170](0170-constructors-by-ordinary-look-up.md) | Constructors Found by the Ordinary Look-up, and One Spawn Function | Accepted (2026-12-24); part (a) implemented (BT-7079) | 2026-12-23 |
-| [0171](0171-registry-pin-is-a-lower-bound.md) | A Registry Pin Means "At Least This Version" Within a Compatible Series | Accepted (2026-12-26) | 2026-12-26 |
+| [0171](0171-registry-pin-is-a-lower-bound.md) | A Registry Pin Means "At Least This Version" Within a Compatible Series | Implemented (2026-12-26) | 2026-12-26 |
 
 > ADR 0086 was originally numbered 0069 (a collision with *Actor Observability and Tracing*) and was renumbered on 2026-05-25.
 

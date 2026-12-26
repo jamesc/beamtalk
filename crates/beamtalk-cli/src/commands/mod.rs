@@ -154,6 +154,7 @@ pub mod new;
 pub(crate) mod priv_dir;
 pub mod protocol;
 pub mod publish;
+mod publish_checks;
 pub mod registry;
 pub mod release;
 pub mod remote;

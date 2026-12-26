@@ -56,6 +56,7 @@ mod cli_new;
 mod cli_null_stdin;
 mod cli_otp_matrix;
 mod cli_path_dep_priv;
+mod cli_publish_warnings;
 mod cli_release;
 mod cli_repl_console;
 mod cli_repl_piped;

@@ -668,6 +668,12 @@ beamtalk version bump major    # 1.2.3 -> 2.0.0
 beamtalk publish --dry-run     # print what would happen without tagging, pushing, or writing anything
 ```
 
+Before the tag is made, and with `--dry-run`, `publish` warns on stderr about these. They do not stop it, but a release cannot be taken back, so look at `--dry-run` first:
+
+- **A dependency moved to a new series** (`http` from 0.3 to 0.4) since the last release of the series that this version continues. That breaks the [promise](#which-version-is-used) of a series; publish it as a new one instead. It compares with `beamtalk.toml` at that release's tag, so your clone needs the tag.
+- **There is no `min-beamtalk`.** An older Beamtalk then tries to build the package. Set it at least when the package needs the version rule of 0.11.
+- **There are [`[overrides]`](#overriding-a-version).** Those who use the package do not get them.
+
 **If step 3 fails** (stage, commit, or push), the tag from step 2 is already live on `origin`. (If a later command replaced the cached clone in the meantime, it warned that it kept yours at `index.kept-N` beside `index/`: do the following there.) `beamtalk publish`'s error message names exactly what's left to do — if the *push* failed, `git pull --rebase && git push` from the registry index's cache directory (see [Index cache location](#index-cache-location) above — `~/.beamtalk/registry/<hash of the URL>/index/` by default, or `<BEAMTALK_REGISTRY_CACHE_DIR>/<hash of the URL>/index/` when that env var overrides the cache root) (a plain `git push` suffices for a transient network error; `git pull --rebase` is needed if another author pushed to the same registry concurrently — if the rebase itself conflicts, resolve the conflict in `packages/<name>.toml`, then `git add packages/<name>.toml && git rebase --continue && git push`); if staging or the *commit* failed instead, there is no local commit yet, so `git add . && git commit -m "registry: <name> vX.Y.Z"` there first (substituting your package name and version, e.g. `registry: yaml v0.2.1`), then `git push`. Do **not** re-run `beamtalk publish` or bump the version in either case: the tag already exists, so a retry reports this same partial-failure message again — it recognizes the version isn't in the index yet and won't suggest bumping — and bumping the version anyway would permanently abandon the release you already tagged (BT-3000).
 
 **If step 2's tag push itself fails** (before step 3 runs at all), the annotated tag exists locally but not on `origin` — the opposite situation. Here the preflight's *local-tag check* rejects a retry with "Tag 'vX.Y.Z' already exists locally." Delete it first with `git tag -d vX.Y.Z`, then re-run `beamtalk publish`.
@@ -830,7 +836,7 @@ An entry is written like one in `[dependencies]`: an exact registry version, a p
 - **It counts only in the project being built.** The `[overrides]` of a dependency have no effect, so the users of your package do not get yours.
 - **The package has to be in the graph.** An override that nothing uses is an error: a typo, or left over.
 
-`deps list` marks an overridden package. `deps outdated` and `deps upgrade` leave it alone, as its line in `[dependencies]` has no effect. Beamtalk 0.11 and older refuse a project with this table (`unknown field`).
+`deps list` marks an overridden package. `deps outdated` and `deps upgrade` leave it alone, as its line in `[dependencies]` has no effect. Beamtalk 0.10 and older refuse a project with this table (`unknown field`).
 
 [ADR 0171](ADR/0171-registry-pin-is-a-lower-bound.md) has the reasons.
 

@@ -1,7 +1,7 @@
 # ADR 0171: A Registry Pin Means "At Least This Version" Within a Compatible Series
 
 ## Status
-Accepted (2026-12-26), BT-7219. The rule and `[overrides]` are built (BT-7221); the checks in `publish` are not yet.
+Implemented (2026-12-26), BT-7219, BT-7221.
 
 Replaces the version policy of [ADR 0070](0070-package-namespaces-and-dependencies.md) ("different versions … is a resolve error") for registry dependencies, and answers the question that [ADR 0073](0073-package-distribution-and-discovery.md)'s amendment left open, whether ranges are ever supported: no.
 
