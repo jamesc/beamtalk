@@ -176,7 +176,7 @@ timeout-guarded `sys:get_status/1` fetch — never called during snapshotting.
 -export_type([scope/0, node_map/0]).
 
 -ifdef(TEST).
--export([supervisor_config/2, is_infra/1]).
+-export([supervisor_config/2, is_infra/1, parents_first/1]).
 -endif.
 
 %%% ============================================================================
@@ -680,8 +680,26 @@ default_root_pids() ->
             _ ->
                 []
         end,
-    RootSup ++ workspace_user_supervisor_pids() ++ registered_beamtalk_supervisor_pids() ++
-        beamtalk_supervisor:instance_pids().
+    RootSup ++ workspace_user_supervisor_pids() ++
+        parents_first(
+            registered_beamtalk_supervisor_pids() ++ beamtalk_supervisor:instance_pids()
+        ).
+
+%% Order standalone roots so a supervisor is walked before one it holds, which
+%% then keeps its `parent_pid` (a registered child of a `spawn`ed supervisor is
+%% a root of its own too). `proc_lib` records a child's `'$ancestors'` as its
+%% supervisor's plus that supervisor, so the fewest ancestors come first.
+-spec parents_first([pid()]) -> [pid()].
+parents_first(Pids) ->
+    Depths = [{ancestor_count(Pid), Pid} || Pid <- Pids],
+    [Pid || {_Depth, Pid} <- lists:keysort(1, Depths)].
+
+-spec ancestor_count(pid()) -> non_neg_integer().
+ancestor_count(Pid) ->
+    case beamtalk_process_dictionary:read(Pid, '$ancestors') of
+        {ok, Ancestors} when is_list(Ancestors) -> length(Ancestors);
+        _ -> 0
+    end.
 
 %% Pids of standalone Beamtalk supervisors found in the global name registry —
 %% those started via `SupClass supervise` (registered under `{local, ?MODULE}`).
@@ -734,7 +752,7 @@ system_root_pids() ->
             _ ->
                 []
         end,
-    NamedTops ++ RootSup ++ registered_supervisor_pids().
+    NamedTops ++ RootSup ++ parents_first(registered_supervisor_pids()).
 
 %% Pids of all registered supervisors (foreign or Beamtalk) — used as `system`
 %% roots so standalone supervisors not under a tracked top supervisor are still

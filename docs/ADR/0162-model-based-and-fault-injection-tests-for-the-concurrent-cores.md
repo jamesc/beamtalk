@@ -1,9 +1,9 @@
 # ADR 0162: Model-Based and Fault-Injection Tests for the Runtime's Concurrent Cores
 
 ## Status
-Accepted (2026-12-18)
+Implemented (2026-12-26). Accepted 2026-12-18.
 
-Stages 1 and 2 are implemented ([Implementation Tracking](#implementation-tracking)). The measurements in [Evidence](#evidence-a-throwaway-model-of-the-class-registry) come from a throwaway model that is not in the repository; the detail is in a companion file, [ADR 0162 Evidence](0162-model-tests-evidence.md).
+What is there ([Implementation Tracking](#implementation-tracking)): stages 1 and 2 as designed; stage 3 was replaced by a smaller one, [decision 2d](#2d-amendment-real-edits-instead-of-executor-layer-2-bt-7208). The measurements in [Evidence](#evidence-a-throwaway-model-of-the-class-registry) come from a throwaway model that is not in the repository; the detail is in a companion file, [ADR 0162 Evidence](0162-model-tests-evidence.md).
 
 ## Context
 
@@ -165,7 +165,7 @@ The executor is modelled in two layers, because an edit that compiles costs abou
 
 **Layer 1: the queue.** `run/2` takes any fun, so the edit is a stub that records that it ran, in an ETS table the test owns. The state is the edits that must have run, in order, the ones that must not, and whether one is in progress. The commands are submits with each wait mode (`infinity`, `no_wait`, `{deadline, Ms}`), a nested submit, a submit from a class process, `queued()`, and kills of the submitter and of the executor. The invariant is that job edits never overlap and run in submission order, an edit whose submitter died before it started never runs, one that started finishes, and the queue always drains. Kills of the job and interrupts belong to layer 2, because a stub writes no commit claim and no journal marker. Before the model asserts, the executor's two-second restart gap becomes a short wait passed in as an argument or application variable, and question 9 decides whether an edit may overlap a class process that held the slot. Decision 2c settles this layer; the submit from a class process became one from a constructor owner.
 
-**Layer 2: the image and the stored source.** Real edits through the compiler. The state is, for each class of a small pool, the selectors it should have. The commands are saving and removing a method, loading a file, installing a protocol, renaming and removing a class, registering through `ClassBuilder`, and interrupting before and after the job's commit claim. The invariant, checked after every command at quiescence, is that a selector is live in the image exactly when it is in the stored source, both equal the model's set, and the ChangeLog has one entry per edit that landed. Job kills are enumerated, not sampled: a table-driven test kills the job at each of the journal's six markers for each kind of edit and checks the invariant after recovery. Layer 2 covers the property of `beamtalk_workspace_edit_interleaving_tests`, which runs on every pull request today. That corpus is kept, sharing its scenario code with layer 2 through one module, until layer 2 runs on the pull request; it is then deleted with its timeout allowlist line. If layer 2 is too slow for the pull request, the corpus stays as the pull-request guard and layer 2 is its nightly form.
+**Layer 2: the image and the stored source.** *Not built; decision 2d says what is there instead.* Real edits through the compiler. The state is, for each class of a small pool, the selectors it should have. The commands are saving and removing a method, loading a file, installing a protocol, renaming and removing a class, registering through `ClassBuilder`, and interrupting before and after the job's commit claim. The invariant, checked after every command at quiescence, is that a selector is live in the image exactly when it is in the stored source, both equal the model's set, and the ChangeLog has one entry per edit that landed. Job kills are enumerated, not sampled: a table-driven test kills the job at each of the journal's six markers for each kind of edit and checks the invariant after recovery. Layer 2 covers the property of `beamtalk_workspace_edit_interleaving_tests`, which runs on every pull request today. That corpus is kept, sharing its scenario code with layer 2 through one module, until layer 2 runs on the pull request; it is then deleted with its timeout allowlist line. If layer 2 is too slow for the pull request, the corpus stays as the pull-request guard and layer 2 is its nightly form.
 
 ### 2a. Amendment: the restart limit, a third state (BT-6442)
 
@@ -237,7 +237,7 @@ In a sequential case every answer also carries what runs and what waits at that 
 
 **Limits.**
 
-- The job, its wrapper and the interrupts are not killed or sent here. A stub writes no journal entry, so their recovery belongs to layer 2 (stage 3).
+- The job, its wrapper and the interrupts are not killed or sent here. A stub writes no journal entry, so their recovery is tested with real edits (decision 2d).
 - The model does not say which of two edits submitted at the same time goes first.
 - An edit that the executor had just taken from the queue when it was killed may not run, although nothing refused it: its submitter gets the error that does not say which. The model allows that at the kill only.
 - An edit is over a moment after its submitter has the answer, so `no_wait` submitted at once after another edit may still be refused. `run/2` documents it, and the model waits it out.
@@ -256,6 +256,39 @@ Findings 1, 3 and 4 have an example test in `beamtalk_workspace_edit_executor_te
 
 **The start condition was not met as written.** Stage 1's sequential property has been on pull requests since 2026-12-20, but the ten green nights before that did not happen: of the nights from 2026-12-19 to 2026-12-25, the 19th, 21st and 22nd were red. The owner decided on 2026-12-26 to start stage 2.
 
+### 2d. Amendment: real edits, instead of executor layer 2 (BT-7208)
+
+Stage 3 was to be a PropEr model of real edits. The owner decided on 2026-12-26 not to build it. An edit that compiles takes about 100 ms, so a night would run a few hundred cases, which is too few for PropEr to add much over the corpus that exists: shrinking, for a second model to maintain. The part of layer 2 that finds bugs without luck, the enumerated kills, needs no model. So the two existing tests were extended, for at most 5 runner minutes a night.
+
+**Kills: a table.** `beamtalk_repl_loader_tests` kills the job of every kind of edit at every state the journal can be left in, and checks the image, the stored source and the ChangeLog after the recovery.
+
+| | |
+|---|---|
+| Kinds of edit | method save, method removal (of a method in the file, and of one that never reached it), file load, reload, inline class, first load and reload of a protocol, rewrite of a class (one class of a rename), save of a new class |
+| Steps | before the load; after it; at `loaded`, `activating`, `activated`, `stored` and `logged`; between the store and `stored`; between the ChangeLog entry and `logged` |
+| Class removal | a table of its own: it loads nothing, so it has no markers. Its commit is the drop of the class's row. Killed before the drop, after it, before and after the unload's clean-up, and after its ChangeLog entry |
+
+Pairs that cannot occur: a class removal at any marker of the load; and "before marker M" for the other markers, which is the same state as "at the marker before M", because nothing is changed in between. A `ClassBuilder` registration has no entry in the journal: it is one insert of a row, done or not.
+
+**Class removal is journaled now.** It was not, and it was not the only gap. The work on these tests found the following, each fixed with this amendment and held by a test that failed before:
+
+1. A class removal killed after the class was gone left its stored source, its loaded module, and no ChangeLog entry.
+2. An interrupted class removal answered "cancelled", and the class was then removed.
+3. A class with a method still running in some process was removed, but its source stayed and the ChangeLog had no entry.
+4. A method removal that was interrupted after it landed had no ChangeLog entry, so the next flush left the method in the file.
+5. A method removal that was interrupted before it landed left the method's signature on record as removed. So did an edit of a method that a protocol provides, with the new one.
+6. A first protocol load that was interrupted or failed left its text as the stored source of a protocol that is not live.
+7. Renaming a class made with `ClassBuilder`, undoing that, and registering one, claimed no commit, so an interrupt that came too late answered "cancelled".
+8. A class removal that answered "cancelled" could already have stopped the class's actors.
+9. A sync that removed a class whose code still ran logged that the removal was refused.
+10. A method saved on a protocol had no ChangeLog entry when the caller was interrupted after it landed, so a flush did not write it.
+
+**The corpus.** `beamtalk_workspace_edit_interleaving_tests` gained method removal, class removal and interrupts: once the edit is submitted, while its job runs before the commit claim, and after the claim. Its checks are that an edit whose interrupt answered "cancelled" left nothing, one that answered "committed" landed, what was removed is gone from the image, the source and the code server, and the ChangeLog has the entries of the edits that landed and no others. The scripts are now a pure function of the seed. It stays as it was on pull requests, with 8 scenarios.
+
+**Where it runs, and its cost.** `just test-edits-soak`, a step of the nightly job `models-soak`, runs 100 new scenarios a night and the whole table. The two modules run beside each other: the scenarios take about 1.2 s each, the table's module 40 s, so about 2 minutes on a 4-core machine, and a timeout of 5 minutes on the step. A pull request runs the method save at every step as before, the class removal's table (both cheap), and each other kind at three steps: at `loaded`, before `stored` and before `logged`. The two modules took 35 to 38 s together before and take 34 to 35 s now.
+
+**Not covered.** An edit of several classes (the rename of a class with references, the rename of a method, a protocol reload that recompiles its users) has a journal entry per class and none for the whole. A job killed between two classes leaves some of them rewritten. Each class agrees with its source, but the edit is half done and has no ChangeLog entry. An interrupt cannot do this, since the job goes on; a kill can, and in use that takes an edit over the job's 5 minutes or 512 MB. A journal entry for the whole edit would close it and is a design of its own. The undo of an added method has a like window: a job killed after the method is removed and before its ChangeLog entries are retired leaves them pending, so a flush would write the method. Undoing it again finishes the job.
+
 ### 3. Fault injection: a generated command, in the same model
 
 "Kill a process at a random step" is a command the generator picks like any other, with its own weight (about one command in ten in the throwaway). It is not a separate property. The reason is in the evidence: the first real finding was a kill followed by an ordinary write, and a separate fault property would need its own copy of the model to say what a write should answer after a kill.
@@ -268,6 +301,8 @@ Two rules make the fault usable.
 Which process a kill command may target is fixed per model: the class process, the registrar and the constructor owners for the registry (decision 2b); the submitter, the install job and the executor for the executor model. `beamtalk_class_monitor`, `beamtalk_class_sup` and the ETS heir are not targets in the first version.
 
 **The 206 hand-written kills.** The models make none of them redundant on the day they land. A kill test is a candidate only where it kills a process the model also kills: 23 sites in the registry's test modules (`beamtalk_class_registry_tests`, `beamtalk_class_in_caller_tests`, `beamtalk_class_instantiation_tests`, `beamtalk_behaviour_intrinsics_tests`), once the registry model has the readers and the later commands of decision 2, and the executor and submitter kills among 12 sites in the executor's (`beamtalk_workspace_edit_executor_tests`, `beamtalk_workspace_install_job_tests`, `beamtalk_repl_loader_tests`). The tests there that kill at a named point stay: they are deterministic at a point the generator only reaches by chance. The other 171 (supervisors, actors, announcements, IO capture, tracing, sessions, the WebSocket handler and the rest) are out of scope (decision 7). So at most about 35 of 206 are candidates. The 206 count only literal `exit(Pid, kill)`; the same rule applies to the 90 call sites that kill through `kill_and_wait`. A candidate is deleted only when the pull request that deletes it shows two things: the model generates its sequence, and the model fails when the fix the test guards is reverted. Otherwise it stays. The count is a ceiling, not a target.
+
+*Amended (2026-12-26):* the review of these candidates is dropped as planned work. The tests are cheap, and proving one redundant costs more than running it. The rule stays for whoever wants to delete one.
 
 ### 4. Where it runs, and for how long
 
@@ -372,9 +407,9 @@ The two tools answer different questions.
 | Finds | Wrong answers after unusual sequences, and races wide enough to hit by sampling | Races of any width in a small protocol, with the exact interleaving |
 | Says "no bug" | Never | Yes, for that test and that bound |
 
-**The division.** The models own the two cores end to end. Concuerror owns message protocols of at most four processes that can be isolated with few stubs, which the spike showed means protocols whose processes mostly talk to each other: the job interrupt and the BT-6415 to BT-6418 list. The spike's result moves one thing onto the models. The install journal failed the gate, so nothing checks its write, kill and recover rule exhaustively; executor layer 2's enumerated job kills (a kill at each of the six markers, for each kind of edit) and the two existing kill-point tests are its coverage. That makes the enumerated kills part of layer 2's first version, not an extension.
+**The division.** The models own the two cores end to end. Concuerror owns message protocols of at most four processes that can be isolated with few stubs, which the spike showed means protocols whose processes mostly talk to each other: the job interrupt and the BT-6415 to BT-6418 list. The spike's result moves one thing onto the models. The install journal failed the gate, so nothing checks its write, kill and recover rule exhaustively; executor layer 2's enumerated job kills (a kill at each of the six markers, for each kind of edit) and the two existing kill-point tests are its coverage. That makes the enumerated kills part of layer 2's first version, not an extension. (They were built without layer 2: decision 2d.)
 
-**The hand-off.** A parallel counterexample that replays rarely (under 1 in 20) and involves at most four processes, no port and no call into the class registry or the compiler is a candidate Concuerror test: PropEr found that a race exists, and Concuerror can give the interleaving. The spike's experience is that most registry races will not qualify, because a class process calls into ETS, the code server and the class supervisor. A Concuerror finding becomes an example test under decision 5, the same as a PropEr one.
+**The hand-off.** *(A rule for such a counterexample when there is one; no work is planned for it since 2026-12-26.)* A parallel counterexample that replays rarely (under 1 in 20) and involves at most four processes, no port and no call into the class registry or the compiler is a candidate Concuerror test: PropEr found that a race exists, and Concuerror can give the interleaving. The spike's experience is that most registry races will not qualify, because a class process calls into ETS, the code server and the class supervisor. A Concuerror finding becomes an example test under decision 5, the same as a PropEr one.
 
 Concuerror is a local tool built from a pinned commit (the spike's ran on OTP 28.5), not a rebar dependency, and this ADR does not depend on it.
 
@@ -386,7 +421,7 @@ The evidence supports the registry model. The rest waits until that model runs o
 |---|---|---|
 | **1** | Phase 0 runs the throwaway under the real runners. Then PropEr and `beamtalk_test_model`, and the registry model: both properties nightly from the day it lands, green, on a `main` that has BT-6419; the sequential property on the pull request once the nightly run, both properties, has been green for ten nights | Acceptance |
 | **2** | Executor layer 1, nightly; on the pull request (sequential) by the same rule. Its details are settled by amendment when it starts (decision 2) | Stage 1's sequential property runs on pull requests |
-| **3** | Executor layer 2 with the enumerated job kills; the decision on the interleaving corpus; the kill-test review of decision 3; the Concuerror hand-off of decision 8 | Stage 2 is on the pull request (the `just concuerror` recipe of BT-6412 has merged, #6680) |
+| **3** | *Replaced on 2026-12-26 by decision 2d:* the enumerated job kills and a larger interleaving corpus, without a model. The kill-test review of decision 3 and the Concuerror hand-off of decision 8 are no longer planned work | The owner's decision |
 
 A model never sits red on the nightly. The registry model as the throwaway had it fails on `main`, on finding 1. The fix is BT-6419, an issue of its own with its own example tests, and it lands before the model. So the model lands green on a `main` that has BT-6419, and phase 2 confirms that it fails on BT-6419's parent commit. If the nightly run has found nothing in 30 nights, that is noted on the epic; it does not hold stage 2.
 
@@ -479,7 +514,7 @@ The cohorts are the people this ADR affects (see User Impact): a contributor, a 
 
 ### Neutral
 - No production code changes, except the executor's restart-gap wait becoming an argument or application variable (decision 2, phase 4; it is hard-coded today as 20 polls of 100 ms). Finding 1 is filed as BT-6419 and fixed before the model lands; the narrow case left by finding 5 is BT-6420.
-- No hand-written test is deleted by this ADR. At most about 35 kill tests become candidates in stage 3, each by its own proof. The interleaving corpus stays unless stage 3 replaces it.
+- No hand-written test is deleted by this ADR. At most about 35 kill tests are candidates, each by its own proof (decision 3). The interleaving corpus stays (decision 2d).
 - EUnit stays the default layer for a runtime test. ADR 0159's layer table gains no row; a model is an EUnit test.
 - The per-class process is assumed, not questioned.
 
@@ -494,8 +529,8 @@ Staged as decision 9 says; each phase is shippable alone. `/plan-adr` cuts the i
 | 1 | 2 | **Registry model**, nightly only, with the reflection readers of decision 2 in both forms (one command where the runtime resolves the name, resolve-then-use where the caller holds the class object) and the fixture rules of decision 2. It lands green on a `main` that has BT-6419 | M | `runtime/apps/beamtalk_runtime/test` | the model fails on mutations of current `main` that reintroduce the BT-6250 and BT-6234 bugs (`ensure_class/1` reduced to `whereis_class/1`; the BT-6234 row read reverted), because the parent commits lack `beamtalk_class_restart_limit`, which the per-case reset needs; it fails on the parent commit of the BT-6419 fix and passes on `main`; it passes `just test-isolation alone`, `reverse` and `random` beside the other modules |
 | 1 | 3 | **Sequential property on the pull request** | S | `runtime/apps/beamtalk_runtime/test` | ten green nights of both properties; 100 sequential cases under 1 s under `rebar3 eunit` with cover on a CI runner, or fewer cases (question 6) |
 | 2 | 4 | **Executor layer 1** (queue, stub edits), nightly, then the pull request by the same rule, after the amendment that settles its details (decision 2). Includes the short restart-gap wait as an argument or application variable | M | `runtime/apps/beamtalk_workspace/test`, `beamtalk_workspace_edit_executor` | fails when the submitter-monitor drop is removed and when `no_wait` is made to queue |
-| 3 | 5 | **Executor layer 2** (real edits) and the enumerated job kills | L | the same | covers the corpus's five checks; fails with the journal's roll-forward disabled; its measured cost decides whether the corpus is replaced or kept as the pull-request guard |
-| 3 | 6 | **Kill-test review.** For each candidate of decision 3: delete with the two proofs, or keep with a one-line reason | M | the registry and executor test modules named in decision 3 | none; the count deleted is reported |
+| 3 | 5 | *Replaced by decision 2d (BT-7208).* **Executor layer 2** (real edits) and the enumerated job kills | L | the same | covers the corpus's five checks; fails with the journal's roll-forward disabled; its measured cost decides whether the corpus is replaced or kept as the pull-request guard |
+| 3 | 6 | *Dropped (2026-12-26, decision 3).* **Kill-test review.** For each candidate of decision 3: delete with the two proofs, or keep with a one-line reason | M | the registry and executor test modules named in decision 3 | none; the count deleted is reported |
 
 Documentation: `docs/development/testing-strategy.md` gains a section on model tests (what a model is, the four kinds of failure, the replay command once it exists). `AGENTS.md` gains one rule line: a model failure is classified, never re-run.
 
@@ -507,7 +542,7 @@ Questions 1, 2 and 10 were decided on 2026-12-18 and are kept here with their an
 
 1. **Is a GPL-3.0-or-later test-only dependency acceptable in this Apache-2.0 repository?** PropEr is not linked into, bundled with or distributed in any Beamtalk artifact; rebar fetches it into the test profile. Other permissively licensed Erlang projects use it this way (`ra`, `khepri`); Apache CouchDB chose not to; no written justification from either side was found, and the mailing-list opinions disagree. *Decided (2026-12-18):* accepted as a test-only dependency, on three conditions. The exception is recorded in `architecture-principles.md` beside the dependency rule (phase 0). Only `beamtalk_test_model` includes a PropEr header or calls a PropEr function (decision 1), so the fallback, the in-repository runner of the Alternatives, replaces one module. And PropEr never enters a release, a bundle or the default profile. This is a project decision and not a legal opinion. If it is reversed, the stages stand with the in-repository runner and phase 1 grows from M to L.
 2. **What should `update_class/2` answer for a class that is restarting?** Today, "no such class". *Decided (2026-12-18):* it resolves through `ensure_class/1`, as the read paths do since BT-6250, and answers "no such class" only when there is no row. All three forms of finding 1 are therefore bugs. BT-6419 carries the fix and merges before the model; phase 2 confirms that the model fails on the commit before that fix and passes after it.
-3. **What do the executor models cost?** Not measured. Layer 1 has no compile and should be near the registry model's cost. Layer 2 at about 100 ms an edit and ten edits a case is about a second a case, which is nightly-only. *Recommendation:* build layer 1 and measure; decide layer 2's tier, and so the corpus's fate, from layer 2's own first run (phase 5). *Layer 1 measured (2026-12-26):* 25 ms a sequential and 30 ms a parallel case, about five times the registry model (decision 2c).
+3. **What do the executor models cost?** Not measured. Layer 1 has no compile and should be near the registry model's cost. Layer 2 at about 100 ms an edit and ten edits a case is about a second a case, which is nightly-only. *Recommendation:* build layer 1 and measure; decide layer 2's tier, and so the corpus's fate, from layer 2's own first run (phase 5). *Layer 1 measured (2026-12-26):* 25 ms a sequential and 30 ms a parallel case, about five times the registry model (decision 2c). *Decided (2026-12-26), by the owner:* layer 2 is not built and the corpus stays, on pull requests and with more scenarios in the nightly (decision 2d).
 4. **Hex 1.5.0 or a git ref of PropEr?** 1.5.0 predates PropEr's OTP 29 CI. *Recommendation:* 1.5.0 if phase 0's run is clean on OTP 29, because a hex version is what `rebar.lock` and the hex bridge handle today; otherwise a pinned commit, replaced by the next hex release.
 5. **Does the model find the bugs already fixed?** Not checked. *Recommendation:* make it phase 2's gate, as written, with the same check for BT-6419. If the model cannot be made to fail on the pre-fix commits, it is missing the command that matters and is not done.
 6. **What does the sequential property cost under cover, beside other modules, on a CI runner?** The evidence has none of the three. *Recommendation:* phase 0 measures it under cover and in the isolation orders, and phase 3's gate checks it on a CI runner; the case count drops below 100 before any budget is raised.
@@ -521,15 +556,16 @@ Questions 1, 2 and 10 were decided on 2026-12-18 and are kept here with their an
 **Epic:** BT-6421
 **Issues (stage 1):** BT-6422 (phase 0), BT-6423 (phase 1), BT-6425 (phase 2), BT-6426 (phase 3)
 **Issue (stage 2):** BT-7198 (phase 4)
+**Issue (stage 3, as replaced by decision 2d):** BT-7208
 **Blocker:** BT-6419 (the `update_class/2` fix; merges before phase 2)
 **Related:** BT-6420 (finding 5), BT-6412 and BT-6415 to BT-6418 (Concuerror)
-**Status:** Stage 1 implemented. Phase 0 (BT-6422), phase 1 (BT-6423), phase 2 (BT-6425) and phase 3 (BT-6426) are done: the registry model's sequential property runs in every EUnit job (100 cases, 0.69 s under cover, measured in BT-6426), and its parallel property runs nightly with the real-time check. Stage 2 (phase 4, BT-7198) is implemented: the executor's queue model runs in the nightly (decision 2c). Stage 3 is not filed. The model-test section of `docs/development/testing-strategy.md` holds the class registry contract.
+**Status:** Stage 1 implemented. Phase 0 (BT-6422), phase 1 (BT-6423), phase 2 (BT-6425) and phase 3 (BT-6426) are done: the registry model's sequential property runs in every EUnit job (100 cases, 0.69 s under cover, measured in BT-6426), and its parallel property runs nightly with the real-time check. Stage 2 (phase 4, BT-7198) is implemented: the executor's queue model runs in the nightly (decision 2c). Stage 3 is replaced by decision 2d, which is implemented (BT-7208). Nothing of this ADR is left to do. The model-test section of `docs/development/testing-strategy.md` holds the class registry contract.
 
 ## Migration Path
 
 No user-visible behaviour changes and no user code migrates.
 
-Inside the test suite there is one possible migration, in stage 3: if executor layer 2 is fast enough for the pull request, `beamtalk_workspace_edit_interleaving_tests` is replaced by it, its `BT_CORPUS_SEEDS` and `BT_CORPUS_SEED` variables are replaced by `BT_MODEL_CASES` and `BT_MODEL_SEED`, and its line in `scripts/ci/eunit-timeout-allowlist.txt` is removed in the same change. Until then, and otherwise, the corpus stays as it is.
+Inside the test suite nothing migrates either: `beamtalk_workspace_edit_interleaving_tests` stays, with its variables `BT_CORPUS_SEEDS`, `BT_CORPUS_FIRST` and `BT_CORPUS_SEED` (decision 2d).
 
 ## References
 - Related issues: BT-6411 (this ADR), BT-6412 (Concuerror spike, report of 2026-12-18), BT-6414 (the race the spike found), BT-6415 to BT-6418 (Concuerror follow-ups), pull request #6680 (`just concuerror`), BT-6413 (coverage per runtime module), BT-6419 (the `update_class/2` fix, findings 1 and 7), BT-6420 (the bare stop after the unwatch, finding 5), BT-6234, BT-6250, BT-5923 (the bugs in the Context), BT-5957 (the interleaving corpus), BT-5938 (class row atomic writes), BT-6052 and BT-6066 (test hygiene), BT-6071 (ADR 0159 epic), BT-6232 (runtime complexity audit)

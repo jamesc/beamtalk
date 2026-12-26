@@ -14,7 +14,7 @@ class's *shape* — its `state:`/`field:` slot set and their declared types —
 rather than a single method's signature. A full class-body reload (the
 REPL's inline `subclass:` redefinition, `:load <file>`, or a file reload
 after an on-disk edit — `beamtalk_repl_loader:load_class_module/3`,
-`load_compiled_module/6`, `reload_compile_and_load/4`) replaces the class's
+`load_compiled_module/6`, `reload_compile_and_load/5`) replaces the class's
 compiled module wholesale, and with it `__beamtalk_meta/0`'s `field_types`
 map — so, exactly as ADR 0105's Context caveat documents for method
 signatures, the pre-reload shape is gone from live class state the moment

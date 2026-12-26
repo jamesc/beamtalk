@@ -96,7 +96,7 @@ Each ADR follows the structure in [TEMPLATE.md](TEMPLATE.md). Key sections:
 | [0067](0067-separate-state-field-keywords-by-class-kind.md) | Separate state:/field: Keywords by Class Kind | Implemented | 2026-03-18 |
 | [0068](0068-parametric-types-and-protocols.md) | Parametric Types and Protocols | Accepted \| Implemented | 2026-03-20 |
 | [0069](0069-actor-observability-and-tracing.md) | Actor Observability and Tracing | Implemented (amended 2026-10-21: `Telemetry` application events, BT-4025) | 2026-03-21 |
-| [0070](0070-package-namespaces-and-dependencies.md) | Package Namespaces and Dependencies | Implemented | 2026-03-24 |
+| [0070](0070-package-namespaces-and-dependencies.md) | Package Namespaces and Dependencies | Implemented (amended by 0171, 2026-12-26) | 2026-03-24 |
 | [0071](0071-class-visibility-internal-modifier.md) | Class Visibility — `internal` Modifier for Package-Scoped Access Control | Implemented | 2026-03-28 |
 | [0072](0072-user-erlang-sources-in-packages.md) | User Erlang Sources in Beamtalk Packages | Implemented | 2026-03-29 |
 | [0073](0073-package-distribution-and-discovery.md) | Package Distribution and Discovery | Implemented (Phases 1–2, 2026-07-27; Phase 2 simplified; Phase 3 not started) | 2026-03-31 |
@@ -188,7 +188,7 @@ Each ADR follows the structure in [TEMPLATE.md](TEMPLATE.md). Key sections:
 | [0159](0159-how-tests-are-built-split-and-run.md) | How Tests Are Built, Split and Run in CI and Locally ([evidence](0159-test-build-split-run-evidence.md)) | Accepted | 2026-12-12 |
 | [0160](0160-generated-argument-type-checks-at-stdlib-method-entry.md) | Generated Argument Type Checks at Stdlib Method Entry | Accepted (2026-12-14) | 2026-12-14 |
 | [0161](0161-type-compatibility-on-structured-types.md) | Decide Type Compatibility on a Structured Type, Not on Type-Name Strings | Implemented (2026-12-16) | 2026-12-15 |
-| [0162](0162-model-based-and-fault-injection-tests-for-the-concurrent-cores.md) | Model-Based and Fault-Injection Tests for the Runtime's Concurrent Cores ([evidence](0162-model-tests-evidence.md)) | Accepted | 2026-12-18 |
+| [0162](0162-model-based-and-fault-injection-tests-for-the-concurrent-cores.md) | Model-Based and Fault-Injection Tests for the Runtime's Concurrent Cores ([evidence](0162-model-tests-evidence.md)) | Implemented (2026-12-26) | 2026-12-18 |
 | [0163](0163-property-based-testing-in-bunit.md) | Property-Based Testing in BUnit ([evidence](0163-property-tests-evidence.md)) | Accepted (2026-12-19) | 2026-12-19 |
 | [0164](0164-recursive-and-parametric-type-aliases.md) | Recursive and Parametric Type Aliases | Accepted (2026-12-20) | 2026-12-20 |
 | [0165](0165-ssh-transport-for-remote-workspaces.md) | SSH Transport for Remote Workspaces ([evidence](0165-ssh-wire-check-evidence.md)) | Implemented (2026-12-26) | 2026-12-20 |
@@ -197,6 +197,7 @@ Each ADR follows the structure in [TEMPLATE.md](TEMPLATE.md). Key sections:
 | [0168](0168-pending-calls.md) | Pending Calls: a Send Whose Answer Arrives as a Message | Implemented (2026-12-22) | 2026-12-22 |
 | [0169](0169-agent-centred-ide.md) | An Agent-Centred LiveView IDE That Hosts the User's Own Agent ([evidence](0169-agent-trial-evidence.md)) | Accepted (2026-12-23, parts provisional) | 2026-12-22 |
 | [0170](0170-constructors-by-ordinary-look-up.md) | Constructors Found by the Ordinary Look-up, and One Spawn Function | Accepted (2026-12-24); part (a) implemented (BT-7079) | 2026-12-23 |
+| [0171](0171-registry-pin-is-a-lower-bound.md) | A Registry Pin Means "At Least This Version" Within a Compatible Series | Accepted (2026-12-26) | 2026-12-26 |
 
 > ADR 0086 was originally numbered 0069 (a collision with *Actor Observability and Tracing*) and was renumbered on 2026-05-25.
 

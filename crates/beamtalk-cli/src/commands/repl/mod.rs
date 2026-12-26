@@ -75,6 +75,7 @@ pub(crate) const MAX_CONNECT_RETRIES: u32 = 10;
 /// Delay between connection retries in milliseconds.
 pub(crate) const RETRY_DELAY_MS: u64 = 500;
 
+pub(crate) mod actor_listing;
 pub(crate) mod client;
 pub(crate) mod color;
 pub(crate) mod commands;
@@ -530,28 +531,7 @@ pub fn run(
 
     // If reconnecting to existing workspace, show available actors
     if beam_guard_opt.is_none() && !is_new_workspace {
-        match client.list_actors() {
-            Ok(response) => {
-                if let Some(actors) = response.actors
-                    && !actors.is_empty()
-                {
-                    outln!("\nAvailable actors:");
-                    for actor in &actors {
-                        outln!(
-                            "  - {}",
-                            beamtalk_repl_protocol::format::format_actor_summary(
-                                actor,
-                                output_mode(),
-                            )
-                        );
-                    }
-                }
-            }
-            Err(e) => {
-                // Log but don't fail - actor listing is nice-to-have
-                tracing::debug!("Could not list actors: {}", e);
-            }
-        }
+        actor_listing::print_available_actors(&mut client);
     }
 
     outln!();

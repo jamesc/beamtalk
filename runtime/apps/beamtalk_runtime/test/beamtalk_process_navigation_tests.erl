@@ -356,6 +356,30 @@ under_runtime_sup(Pid) ->
     end.
 
 %%====================================================================
+%% Tests: order of the standalone roots
+%%====================================================================
+
+%% BT-7214: a nested supervisor that is also a standalone root (a registered
+%% child of a `spawn`ed one) was walked first, and so lost its parent.
+a_supervisor_is_walked_before_one_it_holds_test() ->
+    {ok, _} = beamtalk_test_boot:start_app(beamtalk_runtime),
+    Parent = start_supervisor([]),
+    {ok, Child} = supervisor:start_child(Parent, #{
+        id => nested,
+        start => {?MODULE, start_child_sup, [self()]},
+        type => supervisor,
+        restart => temporary
+    }),
+    try
+        Roots = beamtalk_process_navigation:parents_first([Child, Parent]),
+        ?assertEqual([Parent, Child], Roots),
+        Nodes = beamtalk_process_navigation:snapshot_from_pids(Roots, system),
+        ?assertEqual(Parent, maps:get(parent_pid, node_with_pid(Nodes, Child)))
+    after
+        beamtalk_test_proc:stop(Parent)
+    end.
+
+%%====================================================================
 %% Tests: partial tree under mid-walk mutation
 %%====================================================================
 

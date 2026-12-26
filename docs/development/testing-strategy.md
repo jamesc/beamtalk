@@ -907,6 +907,9 @@ exception in `architecture-principles.md` rests on that. A model module exports 
   `beamtalk_class_side_model_tests`, and `beamtalk_class_guard_parallel_model_tests` that of
   `beamtalk_class_guard_model_tests`. A model with slow cases exports `soak_divisor/0` and runs one case
   for `N` of another model's.
+- **Edit soak (ADR 0162 decision 2d, BT-7208).** `just test-edits-soak` runs 100 new scenarios of the
+  edit corpus and every kill of an edit's job ([below](#edits-of-the-live-image-the-corpus-and-the-kill-table)).
+  It is a step of the same job `models-soak`, takes about 2 minutes and may take 5.
 - **Property soak (ADR 0163 phase 4).** `just test-properties-soak` runs the BUnit properties of
   `stdlib/test` with `--property-seed random --property-cases 10000 --property-timeout-cap 300`.
   The seed is printed first; a failing property prints its name, case and replay token in the log
@@ -1027,6 +1030,29 @@ runs. `beamtalk_workspace_edit_executor_model_tests` (BT-7198, ADR 0162 decision
 stub edits and kills of the submitters and the executor, in the nightly only. It has no journal, no
 interrupts and no kills of a job: `beamtalk_workspace_edit_interleaving_tests` and
 `beamtalk_workspace_install_job_tests` cover those.
+
+#### Edits of the live image: the corpus and the kill table
+
+Two tests run real edits, compiler included. They hold the rule that after any edit, finished,
+interrupted or killed, the image, the stored source and the ChangeLog agree (ADR 0157; ADR 0162
+decision 2d).
+
+- **The corpus**, `beamtalk_workspace_edit_interleaving_tests`: four submitters race scripts of saves,
+  removals, loads, protocol installs, a rename, class removals and registrations, and about one edit
+  in four is interrupted before or after its commit claim. The scripts are a pure function of the
+  seed; the interleaving is not. Every EUnit job runs seeds 1 to 8. The nightly runs 100 that no
+  night ran before, from a number made from the date. The log names them first, and a failure prints
+  its seed and the command that repeats it:
+  `BT_CORPUS_SEED=N just test-isolation alone --only beamtalk_workspace_edit_interleaving_tests`.
+  Repeat it several times before you call it fixed, since the scheduler decides the rest.
+- **The kill table** in `beamtalk_repl_loader_tests`: each kind of edit, with its job killed at each
+  state the install journal can be left in. It is deterministic. Every EUnit job runs a method save
+  and a class removal at every step and each other kind at three; `BT_KILL_TABLE=all`, which the
+  nightly sets, runs all. A new kind of edit gets a `kill_case/2` clause.
+
+A failure is classified as [above](#when-a-model-fails), never re-run until it is green.
+Not covered: a job killed between two classes of an edit that changes several (a rename, a method
+rename, a protocol reload with users). `beamtalk_workspace_install_journal` says what is left then.
 
 The house fixes, one per shape:
 

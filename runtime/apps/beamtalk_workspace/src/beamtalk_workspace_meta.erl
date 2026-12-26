@@ -364,7 +364,7 @@ each have a protocol of one name (BT-6949), so the package is part of the key.
 Answers the stored protocols that the file no longer has.
 
 Recorded on every successful load or reload of a protocol file
-(`beamtalk_repl_loader:load_protocol_module/3`,
+(`beamtalk_repl_loader:load_protocol_module/4`,
 `beamtalk_repl_loader_support:install_protocol/3`) so `all_protocol_sources/0` can hand
 all of them (the `protocol_sources` option, ADR 0127 §10a) to
 `beamtalk_compiler:compile/2` for both an ordinary `:load`

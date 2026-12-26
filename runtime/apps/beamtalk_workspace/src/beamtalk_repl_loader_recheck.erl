@@ -136,7 +136,7 @@ rollback_signature_generation(ClassNameBin, SelectorBin, Side, {captured, Prev, 
 %% `ClassNameBin`'s source just changed (install or removal — a
 %% `Workspace changes revert:` re-install routes through this exact same
 %% path, `do_revert/2` -> `install_revert_patch/4` / `revert_removal/3` ->
-%% `load_recompiled_method/8` / `remove_method/3`), so any reload-induced
+%% `load_recompiled_method/8` / `remove_method/4`), so any reload-induced
 %% findings previously recorded with `ClassNameBin` as the *caller* reference
 %% byte offsets into source that no longer exists — they are cleared
 %% unconditionally, before deciding whether a dependent re-check is even
@@ -606,7 +606,7 @@ Seed the shape-generation store from each class's *currently-loaded* module
 (before this class-body reload's `code:load_binary` replaces it) — the
 `prime/1` half of `beamtalk_workspace_shape_store`'s two-phase capture. Call
 sites: `load_class_module/3`, `load_compiled_module/6`,
-`reload_compile_and_load/4` — every path that installs a full class body
+`reload_compile_and_load/5` — every path that installs a full class body
 (as opposed to a single-method patch or removal, neither of which can
 change `state:`/`field:` slots). Best-effort and self-swallowing, mirroring
 `capture_signature_generation/1`: priming is diagnostic plumbing for a later

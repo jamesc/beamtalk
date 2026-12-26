@@ -111,8 +111,7 @@ redefine(ClassName, Typed) ->
             Entry = ?ENTRIES:class_def_entry(ClassName, Source, Change, Author),
             Log = #{
                 emit => fun() -> ?ENTRIES:emit_class_def_entry(Entry) end,
-                class => ClassName,
-                kind => 'class-def'
+                class => ClassName
             },
             {ok, Warnings} ?=
                 case install(ClassName, Merged, #{log => Log}) of
