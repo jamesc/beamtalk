@@ -500,8 +500,8 @@ pub(super) fn argument_slot_assignable(
 
 /// `expected` with each symbol-literal type argument (`#a`, `#a | #b`, a
 /// symbol-union alias) widened to `Symbol` where the matching type argument of
-/// an `actuals` member is exactly `Symbol` (D13). Only a call's argument check
-/// asks for it: a `List(Symbol)` value may be passed where a `List(#a | #b)` is
+/// an `actuals` member is `Symbol`, or what an arm left of it (D13). Only a
+/// call's argument check asks for it: a `List(Symbol)` value may be passed where a `List(#a | #b)` is
 /// declared, as a bare `Symbol` is for a symbol-union parameter, while a
 /// declared return, a local or a shape slot judge the slots as written, and a
 /// slot that is itself a wrong literal (`List(#c)`) is still judged.
@@ -516,9 +516,30 @@ pub(super) fn widen_symbol_literal_slots(
             _ => false,
         }
     }
-    fn is_bare_symbol(ty: &InferredType) -> bool {
-        matches!(ty, InferredType::Known { class_name, type_args, .. }
-            if class_name == "Symbol" && type_args.is_empty())
+    /// Whether `actual` is a `Symbol` that may be one of the `literals`: the
+    /// bare class, or what is left of it (`Symbol \ #a`) unless every literal
+    /// was taken off.
+    fn may_be_a_literal(actual: &InferredType, literals: &InferredType) -> bool {
+        fn members(ty: &InferredType) -> &[InferredType] {
+            match ty {
+                InferredType::Union { members, .. } => members,
+                other => std::slice::from_ref(other),
+            }
+        }
+        match actual {
+            InferredType::Known {
+                class_name,
+                type_args,
+                ..
+            } => class_name == "Symbol" && type_args.is_empty(),
+            InferredType::Negation { base, excluded, .. } => {
+                may_be_a_literal(base, literals)
+                    && members(literals)
+                        .iter()
+                        .any(|literal| !members(excluded).contains(literal))
+            }
+            _ => false,
+        }
     }
     fn widen(ty: &InferredType, actuals: &[&InferredType]) -> InferredType {
         match ty {
@@ -548,7 +569,7 @@ pub(super) fn widen_symbol_literal_slots(
                         let slot_actuals: Vec<&InferredType> =
                             aligned.iter().map(|a| &a[i]).collect();
                         if is_symbol_literal_type(arg) {
-                            if slot_actuals.iter().any(|a| is_bare_symbol(a)) {
+                            if slot_actuals.iter().any(|a| may_be_a_literal(a, arg)) {
                                 InferredType::known("Symbol")
                             } else {
                                 arg.clone()

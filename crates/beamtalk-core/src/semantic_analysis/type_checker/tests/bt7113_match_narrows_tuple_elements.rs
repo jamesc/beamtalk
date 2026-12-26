@@ -6,6 +6,7 @@
 //! what the arm matched: `{e, path}` after `{e, nil}` binds no `Nil`. An arm
 //! with a guard, or with two elements that decide, narrows nothing.
 
+use super::bt7111_package_protocol_conformance::{assert_marked_lines, diags_beside};
 use super::common::*;
 
 /// The messages about `t match: [arms]` for `t :: scrutinee`.
@@ -195,4 +196,22 @@ fn an_arm_after_a_full_match_is_still_checked() {
         "{_, _} -> 0; {_, path} -> self int: path",
         "String | Nil",
     );
+}
+
+/// A `Symbol` slot may be passed where symbol literals are declared (D13). It
+/// still may once an arm took a symbol off it, unless none of the declared
+/// ones is left.
+#[test]
+fn a_symbol_slot_narrowed_by_an_arm_still_fits_symbol_literals() {
+    let source = "typed Object subclass: User\n  \
+           route: t :: Tuple(#b | #c, Integer) -> Integer => 1\n  \
+           only: t :: Tuple(#a, Integer) -> Integer => 1\n  \
+           plain: p :: Tuple(Symbol, Integer) -> Integer => self route: p\n  \
+           run: p :: Tuple(Symbol, Integer) -> Integer =>\n    \
+             p match: [{#a, _} -> 0; _ -> self route: p]\n  \
+           part: p :: Tuple(Symbol, Integer) -> Integer =>\n    \
+             p match: [{#b, _} -> 0; _ -> self route: p]\n  \
+           none: p :: Tuple(Symbol, Integer) -> Integer =>\n    \
+             p match: [{#a, _} -> 0; _ -> self only: p] // reported\n";
+    assert_marked_lines(source, &diags_beside(&[], source, false));
 }
