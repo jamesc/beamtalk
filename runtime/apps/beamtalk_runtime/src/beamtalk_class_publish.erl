@@ -352,7 +352,7 @@ direct_constructors_fact(Meta) ->
 
 %% The class's own `defines_user_class_new1` (BT-4409) and
 %% `defines_user_class_new0` (BT-4479) facts; Meta without a key is `undefined`
-%% (unknown), so `chain_has_user_new1/1` fails closed.
+%% (unknown).
 -spec defines_user_class_new_facts(map()) ->
     {boolean() | undefined, boolean() | undefined}.
 defines_user_class_new_facts(Meta) ->
@@ -415,9 +415,8 @@ baked `direct_constructors` verdicts do not know about (BT-4126).
 A subclass's `new:` verdict is baked only when no ancestor defined a
 class-side `new:` at its compile time (Rust's `chain_has_user_new_init`).
 Since BT-4409 the chain is also decided at run time: a dynamic `new:` builds
-in the caller only while `beamtalk_class_metadata:chain_has_user_new1/1`
-finds no ancestor publishing a user `new:` (nor an ancestor's runtime-fun
-`new:`), so if `ClassName` *gains* one (by a compiled reload or a ClassBuilder
+in the caller only while the look-up of `new:` finds no user's method
+(`beamtalk_class_dispatch:constructor_answer/2`), so if `ClassName` *gains* one (by a compiled reload or a ClassBuilder
 runtime fun), its subclasses route through it at once, without being
 recompiled. This warning is therefore informational: it names the subclasses
 whose baked verdict no longer matches their ancestors, which a recompile

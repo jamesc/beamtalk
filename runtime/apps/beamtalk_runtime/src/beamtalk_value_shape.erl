@@ -290,7 +290,7 @@ level_defaults(Fields, #{required := Required} = Level, IsTyped) ->
 own_defaults(#{module := none, class := Class}) ->
     beamtalk_class_metadata:lookup_field_defaults(Class);
 own_defaults(#{module := Module}) ->
-    Module:new().
+    beamtalk_class_instantiation:default_instance(Module).
 
 %%====================================================================
 %% The class hierarchy

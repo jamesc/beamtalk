@@ -1,0 +1,215 @@
+// Copyright 2026 James Casey
+// SPDX-License-Identifier: Apache-2.0
+
+// `new` and `new:` follow a reload at once (ADR 0170): one that adds or removes a
+// constructor or the word `abstract`, seen by the class, by its subclasses, which are
+// not compiled again, and by a caller that was compiled before (`CtorLiveCaller`).
+// Every line runs after a warm send of the same kind.
+//
+// The routes within one program are in stdlib/test/constructor_routes_test.bt.
+
+Value subclass: CtorLiveValue
+  field: x = 0
+// => "CtorLiveValue"
+
+CtorLiveValue subclass: CtorLiveValueSub
+  field: y = 1
+// => "CtorLiveValueSub"
+
+:load tests/repl-protocol/fixtures/ctor_live_base.bt
+// => Loaded: CtorLiveBase
+
+CtorLiveBase subclass: CtorLiveSub
+// => "CtorLiveSub"
+
+:load tests/repl-protocol/fixtures/ctor_live_caller.bt
+// => Loaded: CtorLiveCaller
+
+// ===========================================================================
+// THE CONSTRUCTORS AS FIRST COMPILED
+// ===========================================================================
+
+#(CtorLiveCaller literal, CtorLiveCaller literal)
+// => _
+
+CtorLiveCaller literal printString
+// => "#(#(#base, CtorLiveBase), #(#base, CtorLiveSub))"
+
+(CtorLiveCaller variable: CtorLiveSub) printString
+// => "#(#(#base, CtorLiveSub), #(#base, CtorLiveSub), #(#base, CtorLiveSub))"
+
+#(CtorLiveCaller literal: 5, CtorLiveCaller variable: CtorLiveSub with: 5)
+// => _
+
+// ===========================================================================
+// BOTH CONSTRUCTORS OF THE PARENT CHANGE
+// ===========================================================================
+
+CtorLiveBase class >> new => #(#changed, self)
+// => _
+
+CtorLiveBase class >> new: arg => #(#changed, self, arg)
+// => _
+
+CtorLiveCaller literal printString
+// => "#(#(#changed, CtorLiveBase), #(#changed, CtorLiveSub))"
+
+(CtorLiveCaller variable: CtorLiveSub) printString
+// => "#(#(#changed, CtorLiveSub), #(#changed, CtorLiveSub), #(#changed, CtorLiveSub))"
+
+(CtorLiveCaller literal: 5) printString
+// => "#(#changed, CtorLiveBase, 5)"
+
+(CtorLiveCaller variable: CtorLiveSub with: 5) printString
+// => "#(#(#changed, CtorLiveSub, 5), #(#changed, CtorLiveSub, 5), #(#changed, CtorLiveSub, 5))"
+
+// ===========================================================================
+// A SUBCLASS GETS ONE OF ITS OWN, THEN BOTH ARE REMOVED
+// ===========================================================================
+
+CtorLiveSub class >> new => #(#own, super new)
+// => _
+
+CtorLiveCaller literal printString
+// => "#(#(#changed, CtorLiveBase), #(#own, #(#changed, CtorLiveSub)))"
+
+(CtorLiveCaller variable: CtorLiveSub) printString
+// => "#(#(#own, #(#changed, CtorLiveSub)), #(#own, #(#changed, CtorLiveSub)), #(#own, #(#changed, CtorLiveSub)))"
+
+CtorLiveBase subclass: CtorLiveSub
+// => "CtorLiveSub"
+
+CtorLiveCaller literal printString
+// => "#(#(#changed, CtorLiveBase), #(#changed, CtorLiveSub))"
+
+(CtorLiveCaller variable: CtorLiveSub) printString
+// => "#(#(#changed, CtorLiveSub), #(#changed, CtorLiveSub), #(#changed, CtorLiveSub))"
+
+// ===========================================================================
+// THE PARENT BECOMES ABSTRACT, AND CONCRETE AGAIN
+// ===========================================================================
+
+:load tests/repl-protocol/fixtures/ctor_live_base_abstract.bt
+// => Loaded: CtorLiveBase
+
+CtorLiveBase new
+// => ERROR: abstract
+
+base := CtorLiveBase
+// => CtorLiveBase
+
+base new
+// => ERROR: Abstract classes cannot be instantiated
+
+base new: #{}
+// => ERROR: Abstract classes cannot be instantiated
+
+CtorLiveCaller literal
+// => ERROR: Abstract classes cannot be instantiated
+
+CtorLiveCaller literal: #{}
+// => ERROR: Abstract classes cannot be instantiated
+
+// Its concrete subclass still inherits both constructors.
+(CtorLiveCaller variable: CtorLiveSub) printString
+// => "#(#(#base, CtorLiveSub), #(#base, CtorLiveSub), #(#base, CtorLiveSub))"
+
+(CtorLiveCaller variable: CtorLiveSub with: 5) printString
+// => "#(#(#base, CtorLiveSub, 5), #(#base, CtorLiveSub, 5), #(#base, CtorLiveSub, 5))"
+
+:load tests/repl-protocol/fixtures/ctor_live_base.bt
+// => Loaded: CtorLiveBase
+
+CtorLiveCaller literal printString
+// => "#(#(#base, CtorLiveBase), #(#base, CtorLiveSub))"
+
+// ===========================================================================
+// THE PARENT LOSES BOTH, AND GETS THEM BACK
+// ===========================================================================
+
+:load tests/repl-protocol/fixtures/ctor_live_base_plain.bt
+// => Loaded: CtorLiveBase
+
+sub := CtorLiveSub
+// => CtorLiveSub
+
+sub new
+// => CtorLiveSub
+
+sub new: #{}
+// => CtorLiveSub
+
+sub new: 5
+// => ERROR: new: expects a Dictionary argument
+
+CtorLiveCaller literal printString
+// => "#(CtorLiveBase, CtorLiveSub)"
+
+CtorLiveCaller literal: #{}
+// => CtorLiveBase
+
+:load tests/repl-protocol/fixtures/ctor_live_base.bt
+// => Loaded: CtorLiveBase
+
+CtorLiveCaller literal printString
+// => "#(#(#base, CtorLiveBase), #(#base, CtorLiveSub))"
+
+(CtorLiveCaller variable: CtorLiveSub with: 5) printString
+// => "#(#(#base, CtorLiveSub, 5), #(#base, CtorLiveSub, 5), #(#base, CtorLiveSub, 5))"
+
+// ===========================================================================
+// THE SAME FOR THE GENERATED CONSTRUCTORS OF A VALUE CLASS
+// ===========================================================================
+
+#(CtorLiveCaller values, CtorLiveCaller values: #{#x => 4})
+// => _
+
+(CtorLiveCaller values) printString
+// => "#(CtorLiveValue(x: 0), CtorLiveValueSub(x: 0, y: 1))"
+
+(CtorLiveCaller values: #{#x => 4}) printString
+// => "#(CtorLiveValue(x: 4), CtorLiveValueSub(x: 4, y: 1))"
+
+abstract Value subclass: CtorLiveValue
+  field: x = 2
+// => "CtorLiveValue"
+
+CtorLiveCaller values
+// => ERROR: Abstract classes cannot be instantiated
+
+CtorLiveCaller values: #{#x => 4}
+// => ERROR: Abstract classes cannot be instantiated
+
+valueSub := CtorLiveValueSub
+// => CtorLiveValueSub
+
+#(valueSub new, valueSub new: #{#x => 4}) printString
+// => "#(CtorLiveValueSub(x: 2, y: 1), CtorLiveValueSub(x: 4, y: 1))"
+
+Value subclass: CtorLiveValue
+  field: z = 3
+// => "CtorLiveValue"
+
+(CtorLiveCaller values) printString
+// => "#(CtorLiveValue(z: 3), CtorLiveValueSub(y: 1, z: 3))"
+
+CtorLiveCaller values: #{#x => 4}
+// => ERROR: Unknown field `x` for class `CtorLiveValue`
+
+(CtorLiveCaller values: #{#z => 4}) printString
+// => "#(CtorLiveValue(z: 4), CtorLiveValueSub(y: 1, z: 4))"
+
+CtorLiveCaller removeFromSystem
+// => _
+
+CtorLiveSub removeFromSystem
+// => _
+
+CtorLiveBase removeFromSystem
+// => _
+
+CtorLiveValueSub removeFromSystem
+// => _
+
+CtorLiveValue removeFromSystem
+// => _

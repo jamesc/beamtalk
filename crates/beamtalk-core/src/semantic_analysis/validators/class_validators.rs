@@ -483,8 +483,8 @@ fn check_object_new_in_class_methods(
                             && !hierarchy.has_own_class_method(class_name, sel)
                             // BT-4479/BT-4738: `super new` and `self new` both run
                             // an ancestor's user `class new` when this class has
-                            // none of its own.
-                            && !(sel == "new" && hierarchy.chain_has_user_new0(class_name))
+                            // none of its own; `new:` likewise (ADR 0170 §1).
+                            && !inherits_user_constructor(class_name, sel, hierarchy)
                         {
                             diagnostics
                                 .push(object_kind_new_error(class_name, sel, hierarchy, span));
@@ -507,6 +507,16 @@ fn check_object_new_in_class_methods(
                 });
             }
         }
+    }
+}
+
+/// Whether an ancestor of `class_name` defines a class-side `selector` (`new` or `new:`)
+/// that is user code, which a send to `class_name` then runs (ADR 0170 §1).
+fn inherits_user_constructor(class_name: &str, selector: &str, hierarchy: &ClassHierarchy) -> bool {
+    if selector == "new" {
+        hierarchy.chain_has_user_new0(class_name)
+    } else {
+        hierarchy.chain_has_user_new_init(class_name)
     }
 }
 
@@ -547,8 +557,8 @@ fn uninstantiable_new(
     // `OpaqueNative` check below does not depend on the kind, so it still runs.
     if !hierarchy.has_cross_file_parent(class_name) {
         match hierarchy.resolve_class_kind(class_name) {
-            // BT-4479: an inherited user class-side `new` is a real constructor.
-            ClassKind::Object if selector == "new" && hierarchy.chain_has_user_new0(class_name) => {
+            // BT-4479: an inherited user class-side `new` or `new:` is a real constructor.
+            ClassKind::Object if inherits_user_constructor(class_name, selector, hierarchy) => {
                 return None;
             }
             ClassKind::Object => return Some(UninstantiableNew::ObjectKind),

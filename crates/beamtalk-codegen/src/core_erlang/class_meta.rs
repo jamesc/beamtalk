@@ -116,17 +116,14 @@ pub(crate) struct MetaProvenance<'a> {
     /// BT-4409: whether this class itself defines a class-side `new:` that is
     /// user code (`ClassHierarchy::defines_user_class_new1`); emitted as
     /// `'defines_user_class_new1' => 'true' | 'false'`, omitted when unknown
-    /// (no hierarchy). The runtime publishes it per class and walks the
-    /// ancestors' facts (`beamtalk_class_metadata:chain_has_user_new1/1`)
-    /// before a dynamic `new:` builds in the caller; an absent fact fails
-    /// closed there.
+    /// (no hierarchy). The runtime publishes it per class; it says whose
+    /// constructor the look-up of `new:` has found
+    /// (`beamtalk_class_dispatch:constructor_answer/2`).
     pub defines_user_class_new1: Option<bool>,
     /// BT-4479: whether this class itself defines a class-side `new` that is
     /// user code (`ClassHierarchy::defines_user_class_new0`); emitted as
     /// `'defines_user_class_new0' => 'true' | 'false'`, omitted when unknown.
-    /// The runtime walks the ancestors' facts
-    /// (`beamtalk_class_metadata:chain_has_user_new0/1`) so a class with no
-    /// `new` of its own runs an ancestor's; an absent fact reads as `false`.
+    /// The runtime reads it as it reads `defines_user_class_new1`.
     pub defines_user_class_new0: Option<bool>,
     /// This class's constructors that run in the caller
     /// (`ClassHierarchy::in_caller_constructors_of`), left out of its published

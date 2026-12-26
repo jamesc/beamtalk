@@ -30,7 +30,7 @@ dispatch falls through to 'Class' instance methods via beamtalk_dispatch:lookup/
     class_send/4,
     lookup_direct_constructor/3,
     class_super_dispatch/4,
-    inherited_class_new/1,
+    constructor_answer/2,
     class_self_send/3,
     class_self_direct_ok/4,
     class_self_dispatch_local/4,
@@ -150,7 +150,7 @@ name (a class literal in compiled code, `class_object_send/4`).
 The method runs in the caller (ADR 0142, ADR 0167 §3), so a class that is removed
 while it runs does not end it. A constructor (`new`, `new:`, `startLink`, `startLink:`) that is
 not proven to need no process of its own runs in the class's constructor owner
-(`beamtalk_class_dispatch_caller:construct/5`).
+(`beamtalk_class_dispatch_caller:construct/4`).
 
 A class whose code is loading is waited for, and a name that no class has raises
 `class_not_found`. Nothing of the send has run before that, so it is never made twice.
@@ -273,7 +273,7 @@ class_send_plain(ClassName, Selector, Args, Timeout) ->
 -spec instantiate(class_name(), selector(), list(), call_timeout()) -> term().
 instantiate(ClassName, Selector, Args, Timeout) ->
     class_reply(
-        beamtalk_class_dispatch_caller:construct(ClassName, instantiate, Selector, Args, Timeout)
+        beamtalk_class_dispatch_caller:construct(ClassName, Selector, Args, Timeout)
     ).
 
 %% The one in-caller rule of a class send (ADR 0142 §2-§3, ADR 0153 §5): the
@@ -573,28 +573,18 @@ owner_of(ClassName, DefiningClass, DefiningModule, Selector) ->
 -doc """
 Resolve a dynamic `new`/`new:` send to a direct module call, if eligible.
 
-Eligible when the class's baked `direct_constructors` lists the selector, the
-class names a module and has no runtime-installed class-method funs (the
-`beamtalk_class_metadata:lookup_direct_constructor/2` gates),
-`beamtalk_class_shadow_flags:direct_call_ok/2` holds for the class (no ADR
-0084 runtime fun; BT-4409), and the module exports `new` at the right
-arity (`new/0` for `new`, `new/1` for `new:` with a map argument). For `new:`,
-no ancestor may define a user class-side `new:`
-(`beamtalk_class_metadata:chain_has_user_new1/1`, from the facts the
-ancestors publish). A non-map `new:` argument is never eligible: the
-constructor route reproduces the legacy `IsConstructible = false` fallback and
-the `new: expects a Dictionary argument` error there.
+ADR 0170 §2: eligible when the class is not abstract and the look-up of the selector
+(`constructor_answer/2`) ends at no user's method, or, for `new`, at the class's own compiled
+`class new` that the compiler proved may run in the caller (the `new` entry of the
+`direct_constructors` that the module publishes). Per send,
+`beamtalk_class_shadow_flags:direct_call_ok/2` must hold (the class has no ADR 0084 runtime
+fun; BT-4409) and the module must export `new` at the right arity (`new/0` for `new`, `new/1`
+for `new:` with a map argument). A non-map `new:` argument is never eligible: the constructor
+route raises the `new: expects a Dictionary argument` error, or what an unconstructible class
+raises.
 
-The class's own verdict is generated metadata (Rust's `direct_constructors`),
-never re-derived here: the baked `new:` entry only says the class's own
-synthesized `new:` is eligible (Rust also folds in the chain as it was at
-compile time, which can only keep it off). The chain is decided at run time
-(BT-4409), so an ancestor reloaded with a user `new:` is honoured by an
-already-loaded descendant without recompiling it, and dropping it again
-brings the fast path back. `new` needs no chain check because `new/0` is
-itself the override slot (a custom `new` compiles to, or delegates from, it),
-so the direct call and the constructor route reach the same function either
-way.
+The look-up is made at run time, so a class that is reloaded with a constructor is honoured by
+its loaded subclasses without compiling them again, and dropping it brings the direct call back.
 
 The class's tag and module (or the decline) are memoised per class name and
 selector in `beamtalk_class_derived_cache` (`{direct_constructor, ClassName,
@@ -652,20 +642,68 @@ compute_direct_constructor_owner(ClassName, Selector) ->
 
 -spec direct_constructor_owner_of(class_name(), selector()) -> {ok, atom(), module()} | error.
 direct_constructor_owner_of(ClassName, Selector) ->
-    case beamtalk_class_metadata:lookup_direct_constructor(ClassName, Selector) of
-        {ok, Module} ->
-            case
-                (Selector =:= 'new:' andalso
-                    beamtalk_class_metadata:chain_has_user_new1(ClassName)) orelse
-                    (Selector =:= new andalso
-                        beamtalk_class_metadata:inherits_user_class_new(ClassName))
-            of
-                true -> error;
-                false -> {ok, receiver_tag(ClassName), Module}
-            end;
-        error ->
-            error
+    maybe
+        {ok, Module} ?= beamtalk_class_metadata:lookup_module(ClassName),
+        {ok, false} ?= beamtalk_class_metadata:lookup_is_abstract(ClassName),
+        true ?= builds_directly(Selector, ClassName),
+        {ok, receiver_tag(ClassName), Module}
+    else
+        _ -> error
     end.
+
+-spec builds_directly(selector(), class_name()) -> boolean().
+builds_directly(new, ClassName) ->
+    case constructor_answer(ClassName, new) of
+        allocator -> true;
+        own -> beamtalk_class_metadata:lookup_direct_constructor(ClassName, new) =/= error;
+        user -> false
+    end;
+builds_directly('new:', ClassName) ->
+    %% The generated `new/1` merges into what `new/0` answers. For a class with a `class new`
+    %% of its own that need not be a map (`Reference`). One that it inherits is not in its `new/0`.
+    constructor_answer(ClassName, 'new:') =:= allocator andalso
+        constructor_answer(ClassName, new) =/= own.
+
+-doc """
+What `new` or `new:` sent to the class runs (ADR 0170 §1), by the one class-side look-up
+(`find_class_side_method_from_class/2`). Every route of a constructor asks this: the direct
+call, the constructor owner, and `self new`.
+
+- `user`: a method that a user wrote, own or inherited, compiled, an extension or a run-time
+  fun. It runs like any class method.
+- `own`: the class's own compiled `class new`. Its module's `new/0` calls it.
+- `allocator`: no user's method. The look-up ends at `Value`'s or `Actor`'s, which is what the
+  module's generated `new/0` or `new/1` does, or at nothing.
+
+The class that has the method says whether it is a user's (`defines_user_class_new0` and
+`defines_user_class_new1`, which the compiler publishes); a class that says nothing has a
+user's method.
+
+Read from the class rows each time, never remembered here. A write lands in the row a moment
+before the remembered answers go. The constructor route reads the class's module from the row
+first: with an older answer it could build a plain instance of a class that has just begun to
+inherit a constructor. The direct call and `self new` remember a verdict of their own.
+""".
+-spec constructor_answer(class_name(), selector()) -> allocator | own | user.
+constructor_answer(ClassName, Selector) ->
+    case find_class_side_method_from_class(Selector, ClassName) of
+        not_found ->
+            allocator;
+        {method, DefiningClass, _Module} ->
+            IsFun =
+                beamtalk_class_metadata:lookup_class_method_fun(DefiningClass, Selector) =/= error,
+            case IsFun orelse defines_user_constructor(DefiningClass, Selector) of
+                false -> allocator;
+                true when not IsFun, DefiningClass =:= ClassName, Selector =:= new -> own;
+                true -> user
+            end
+    end.
+
+-spec defines_user_constructor(class_name(), selector()) -> boolean().
+defines_user_constructor(ClassName, new) ->
+    beamtalk_class_metadata:lookup_defines_user_class_new0(ClassName) =/= false;
+defines_user_constructor(ClassName, 'new:') ->
+    beamtalk_class_metadata:lookup_defines_user_class_new1(ClassName) =/= false.
 
 -doc """
 A class-side `super` send (BT-4001): `super Selector` in a class method (or
@@ -749,28 +787,6 @@ fetch_class_super(ClassName, Selector) ->
             end
         end
     ).
-
--doc """
-Run the nearest ancestor's class-side `new` for `ClassName` in this process
-(BT-4738): what a class-side `self new` does when `ClassName` has no `new` of
-its own and inherits a user `class new` (`beamtalk_class_metadata:inherits_user_class_new/1`).
-The receiver (`self`) stays `ClassName`'s class object. `skip` when the chain
-walk finds no `new` (a stale fact), so the caller falls back to the synthesized
-constructor, like an external `new` (`beamtalk_class_constructor`).
-""".
--spec inherited_class_new(class_name()) -> {ok, term()} | skip.
-inherited_class_new(ClassName) ->
-    case find_class_super_method(new, ClassName) of
-        not_found ->
-            skip;
-        Found ->
-            case beamtalk_class_registry:resolve_class_object(ClassName) of
-                undefined ->
-                    skip;
-                ClassSelf ->
-                    {ok, class_side_dispatch_found(ClassName, new, [], Found, ClassSelf)}
-            end
-    end.
 
 -doc """
 Apply what a class-side chain walk found (`find_class_side_method/3`) for a
@@ -1006,7 +1022,7 @@ Dispatch a class method call (the main logic for the catch-all clause).
 - `{class_chain, ClassName}` (BT-4073): no local or inherited class method and no
   runtime-installed class-method fun has the selector, so the `Class`/`Behaviour` method runs;
 - `{test_run, _}` runs the tests and `{named_spawn, _}` starts the actor (ADR 0167 §3);
-- anything else settles nothing yet: a constructor goes to `construct/5`, and any other
+- anything else settles nothing yet: a constructor goes to `construct/4`, and any other
   selector to `settled_send/4`.
 """.
 -spec class_send_dispatch(class_name(), selector(), list(), call_timeout(), verdict()) -> term().
@@ -1027,7 +1043,7 @@ class_send_dispatch(ClassName, Selector, Args, Timeout, _Verdict) ->
                 Selector,
                 Args,
                 beamtalk_class_dispatch_caller:construct(
-                    ClassName, class_method, Selector, Args, Timeout
+                    ClassName, Selector, Args, Timeout
                 )
             );
         false ->
@@ -1396,12 +1412,18 @@ metaclass_object_send(HeldName, 'liveName', []) ->
     beamtalk_class_object:live_name(beamtalk_class_object:new_meta(HeldName));
 metaclass_object_send(ClassName, Selector, Args) ->
     case beamtalk_class_constructor:is_constructor(Selector) of
-        true ->
+        true when Selector =:= new; Selector =:= 'new:' ->
+            %% A class with no such class method has only the generated constructor, which is
+            %% not the metaclass's.
             case
-                beamtalk_class_dispatch_caller:construct(
-                    ClassName, class_method, Selector, Args, default
-                )
+                find_class_side_method_from_class(Selector, ClassName) =:= not_found andalso
+                    beamtalk_class_registry:class_exists(ClassName)
             of
+                true -> metaclass_chain_send(ClassName, Selector, Args);
+                false -> instantiate(ClassName, Selector, Args, default)
+            end;
+        true ->
+            case beamtalk_class_dispatch_caller:construct(ClassName, Selector, Args, default) of
                 no_method -> metaclass_chain_send(ClassName, Selector, Args);
                 Reply -> class_reply(Reply)
             end;
