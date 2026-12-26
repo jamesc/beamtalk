@@ -373,9 +373,19 @@ subclass_fits_the_superclass_that_a_failed_load_restores(Dir) ->
 subclass_rebuilt_without_its_changed_superclass(Dir) ->
     ok = build_base('Actor'),
     ?assertEqual([{'Bt6888Child', 'Bt6888Base'}], beamtalk_class_heritage:stale()),
-    write_class(Dir, "bt6888_b", ?CHILD, 'Bt6888Child', 'Bt6888Base', 2),
-    {ok, #{warnings := Warnings}} = sync(Dir),
-    ?assertMatch([_], [W || W <- Warnings, string:find(W, "Bt6888Child") =/= nomatch]).
+    Warnings = fun() ->
+        {ok, #{warnings := All}} = sync(Dir),
+        [W || W <- All, string:find(W, "Bt6888Child") =/= nomatch]
+    end,
+    %% Each new code of it is told of once.
+    [
+        begin
+            write_class(Dir, "bt6888_b", ?CHILD, 'Bt6888Child', 'Bt6888Base', Version),
+            ?assertMatch([_], Warnings()),
+            ?assertEqual([], Warnings())
+        end
+     || Version <- [2, 3]
+    ].
 
 %% One that was there, one below it that was built with it, one that is new, and one that moves.
 rebuilt_classes_below_a_changed_superclass(Dir) ->

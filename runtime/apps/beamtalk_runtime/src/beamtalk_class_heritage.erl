@@ -48,6 +48,7 @@ modules of the build (`built/2`).
     compiled/1,
     built/2,
     given_up/2,
+    loaded_again/1,
     renamed/2,
     removed/1,
     stale/0
@@ -403,6 +404,13 @@ superclass can become that again.
 given_up(Classes, Started) ->
     lists:foreach(
         fun(Class) -> ets:update_element(?COMPILED_FOR, Class, {5, Started}) end, Classes
+    ).
+
+-doc "These classes have new code, so one that was given up counts again.".
+-spec loaded_again([class_name()]) -> ok.
+loaded_again(Classes) ->
+    lists:foreach(
+        fun(Class) -> ets:update_element(?COMPILED_FOR, Class, {5, never}) end, Classes
     ).
 
 -doc "The class `Old` has the name `New` now, with the same code.".

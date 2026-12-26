@@ -523,6 +523,7 @@ loaded(#code{kind = native} = Code) ->
     true = ets:insert(?TABLE, Code),
     ok;
 loaded(#code{kind = class, module = Module, source = Source, protocols = Protocols} = Code) ->
+    ok = beamtalk_class_heritage:loaded_again([C || {C, _} <- superclasses(Code#code.binary)]),
     true = ets:insert(?TABLE, Code),
     beamtalk_repl_loader_support:track_module_protocols(Module, Protocols, Source).
 
