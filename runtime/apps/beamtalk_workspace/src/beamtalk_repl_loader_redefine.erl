@@ -101,10 +101,10 @@ with them.
 """.
 -spec redefine(binary(), binary()) -> {ok, redefined()} | {error, term()}.
 redefine(ClassName, Typed) ->
-    Definition = beamtalk_repl_loader_renamed:with_new_names(Typed, [ClassName]),
     %% The author is the caller's: resolved outside the job the edit runs in.
     Author = beamtalk_refactor_support:current_author_context(),
     edit_source(ClassName, fun(Source) ->
+        Definition = beamtalk_repl_loader_renamed:with_new_names(Typed, [ClassName]),
         maybe
             {ok, #{merged := Merged, methods := Methods, missing := Missing} = Change} ?=
                 replace_definition(Source, ClassName, Definition),

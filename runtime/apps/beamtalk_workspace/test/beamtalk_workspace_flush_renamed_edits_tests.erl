@@ -86,6 +86,8 @@ renamed_edits_test_() ->
         fun definition_after_a_class_rename/1,
         fun class_that_says_the_old_name/1,
         fun class_without_a_file_that_says_the_old_name/1,
+        fun new_class_of_the_old_name_that_uses_itself/1,
+        fun use_of_the_old_name_added_while_the_rename_is_pending/1,
         fun class_rename_with_uses_outside_classes/1,
         fun undo_of_a_class_rename_with_uses_outside_classes/1,
         fun undo_of_a_class_rename_with_later_users/1,
@@ -1349,6 +1351,69 @@ class_without_a_file_that_says_the_old_name(#{project := Project, unique := U}) 
         end}
      || Way <- [typed, header, new_class, source]
     ].
+
+%% The old name of a renamed class in the text of a new class of that name means the new class.
+new_class_of_the_old_name_that_uses_itself(#{project := Project, unique := U}) ->
+    [
+        {atom_to_list(Way), fun() ->
+            Tag = lists:concat([Way, U]),
+            Old = "SelfOld" ++ Tag,
+            Path = filename:join(Project, Old ++ ".bt"),
+            eval(["Value subclass: ", Old, "\n  one => 1"]),
+            rename_class(Old, "SelfNew" ++ Tag),
+            Text = fun(One) ->
+                iolist_to_binary([
+                    ["Value subclass: ", Old, "\n  field: next :: ", Old, " | Nil = nil\n\n"],
+                    ["  one => ", One, "\n"]
+                ])
+            end,
+            case Way of
+                typed ->
+                    eval([Text("2")]);
+                source ->
+                    {ok, _, _} = beamtalk_repl_loader:handle_load_source(
+                        Text("2"), "typed", beamtalk_repl_state:new()
+                    );
+                new_class ->
+                    {ok, _} = beamtalk_repl_loader_newclass:new_class(
+                        Text("2"), list_to_binary(Path)
+                    )
+            end,
+            Kept = beamtalk_repl_loader_support:encode_source(
+                beamtalk_workspace_meta:get_class_source(list_to_binary(Old))
+            ),
+            ?assertEqual(nomatch, binary:match(Kept, list_to_binary("SelfNew" ++ Tag))),
+            Way =:= new_class andalso
+                begin
+                    save(Old, instance, "one", "3"),
+                    #{conflicts := []} = accounted(fun beamtalk_workspace_flush:flush/0),
+                    ?assertEqual({ok, Text("3")}, file:read_file(Path))
+                end
+        end}
+     || Way <- [typed, source, new_class]
+    ].
+
+%% The rename has a site for the superclass only, so the rest is an edit of its own.
+use_of_the_old_name_added_while_the_rename_is_pending(#{project := Project, unique := U}) ->
+    {"use added while the rename is pending", fun() ->
+        Old = "AddedOld" ++ U,
+        New = "AddedNew" ++ U,
+        Sub = "AddedSub" ++ U,
+        Path = filename:join(Project, Sub ++ ".bt"),
+        Text = fun(Name, Fields) ->
+            iolist_to_binary([Name, " subclass: ", Sub, "\n", Fields, "\n  aa => 1\n"])
+        end,
+        Field = fun(Name) -> ["  field: b :: ", Name, " | Nil = nil\n"] end,
+        load(
+            filename:join(Project, Old ++ ".bt"), ["Value subclass: ", Old, "\n\n  one => 1\n"]
+        ),
+        load(Path, Text(Old, "")),
+        rename_class(Old, New),
+        load(Path, Text(Old, Field(Old))),
+        in_steps(),
+        ?assertEqual([], beamtalk_workspace_changelog:active_entries()),
+        ?assertEqual({ok, Text(New, Field(New))}, file:read_file(Path))
+    end}.
 
 %% The rewrite changes classes only, so the rename says what it cannot change.
 class_rename_with_uses_outside_classes(Ctx) ->
