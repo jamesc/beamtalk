@@ -393,20 +393,22 @@ as_user(Fun) ->
 %%% two, drops events once very many wait, so the lines must not take it.
 %%%
 %%% The two are connected first, as they are for any program: a process has a
-%%% leader on another node because that node started it.
+%%% leader on another node because that node started it. They come from
+%%% `beamtalk_dist_test_helper`, which names them on `localhost` with a shared
+%%% cookie: the machine's own host name need not resolve.
 %%% ============================================================================
 
 remote_leader_test_() ->
     {setup,
         fun() ->
-            {Program, Leader} = {start_peer(), start_peer()},
-            LeaderNode = peer:call(Leader, erlang, node, []),
+            {Program, _} = start_dist_peer(),
+            {Leader, LeaderNode} = start_dist_peer(),
             true = peer:call(Program, net_kernel, connect_node, [LeaderNode]),
             {Program, Leader}
         end,
         fun({Program, Leader}) ->
-            peer:stop(Program),
-            peer:stop(Leader)
+            beamtalk_dist_test_helper:stop_peer(Program),
+            beamtalk_dist_test_helper:stop_peer(Leader)
         end,
         fun({Program, Leader}) ->
             Expected = [line(N) || N <- lists:seq(1, ?LINES)],
@@ -447,11 +449,10 @@ remote_leader_test_() ->
                     ?assertEqual(#{}, Metadata)
                 end},
                 {"a leader whose node is gone is not written to", fun() ->
-                    Gone = start_peer(),
+                    {Gone, GoneNode} = start_dist_peer(),
                     Pid = peer:call(Gone, ?MODULE, start_leader, []),
-                    GoneNode = node(Pid),
                     true = peer:call(Program, net_kernel, connect_node, [GoneNode]),
-                    peer:stop(Gone),
+                    beamtalk_dist_test_helper:stop_peer(Gone),
                     Metadata = peer:call(Program, erlang, apply, [
                         fun() ->
                             beamtalk_test_wait:until(fun() ->
@@ -466,6 +467,14 @@ remote_leader_test_() ->
                 end}
             ]
         end}.
+
+%% A node other peers can connect to, with the transcript handler installed.
+%% The helper's peers log from `warning` up; `Transcript` logs at `notice`.
+start_dist_peer() ->
+    {ok, Peer, Node} = beamtalk_dist_test_helper:start_peer("bt7143", #{}),
+    ok = peer:call(Peer, logger, set_primary_config, [level, notice]),
+    ok = peer:call(Peer, beamtalk_logging_config, install_transcript_handler, []),
+    {Peer, Node}.
 
 %% An io server that records each write until it is asked for them.
 start_leader() ->
