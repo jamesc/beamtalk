@@ -495,3 +495,17 @@ fn a_locked_version_whose_tag_is_gone_is_usable_while_it_is_checked_out() {
         assert!(format!("{error:?}").contains("a 1.0.0"), "{error:?}");
     }
 }
+
+#[test]
+fn a_locked_version_that_left_the_index_is_read_from_the_lockfile() {
+    let mut registry = Registry::new();
+    registry.publish("a", "1.0.0", &[]);
+    registry.publish("b", "1.0.0", &[]);
+    let (_dir, root) = real_project(&registry, &[("a", "1.0.0"), ("b", "1.0.0")]);
+    registry.publish("b", "1.1.0", &[]);
+    fs::remove_file(registry.index_root().join("packages/a.toml")).unwrap();
+    fs::remove_dir_all(root.join("_build/deps")).unwrap();
+    upgrade(&root, &["b"], false).unwrap();
+    let manifest = fs::read_to_string(root.join("beamtalk.toml")).unwrap();
+    assert!(manifest.contains("1.1.0"), "{manifest}");
+}

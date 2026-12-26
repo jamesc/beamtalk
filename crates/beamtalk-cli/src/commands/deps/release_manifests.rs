@@ -149,14 +149,20 @@ impl<'a> ReleaseManifests<'a> {
         location: &Location,
     ) -> Result<Result<Option<InRepository>, String>> {
         let (fetch, reference, revision) = match location {
-            // As a build does it: the locked commit if it is checked out, whatever
-            // became of its tag, and otherwise the tag.
+            // As a build does it: from the lock entry, not the index. The locked
+            // commit if it is checked out, and otherwise the locked tag.
             Location::Registry { version }
-                if self
-                    .locked_release(name, version)
-                    .is_some_and(|entry| self.is_checked_out(name, entry)) =>
+                if let Some(entry) = self.locked_release(name, version)
+                    && let GitReference::Tag(tag) = &entry.reference =>
             {
-                return Ok(Ok(None));
+                if self.is_checked_out(name, entry) {
+                    return Ok(Ok(None));
+                }
+                (
+                    Fetch::Tags(entry.url.clone()),
+                    entry.reference.clone(),
+                    format!("refs/tags/{tag}"),
+                )
             }
             Location::Registry { version } => {
                 let Some(release) = self.release(name, version)? else {
