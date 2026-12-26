@@ -38,6 +38,13 @@ dispatch(testAssertFail, [], _Instance) ->
     });
 dispatch(testBeamtalkError, [], _Instance) ->
     error(#beamtalk_error{kind = type_error, class = 'TestCase', message = <<"generic error">>});
+%% BT-7238: errors with a hint, raised as a record, wrapped and in a crash.
+dispatch(testHintRecord, [], _Instance) ->
+    error(hinted_error());
+dispatch(testHintWrapped, [], _Instance) ->
+    beamtalk_error:raise(hinted_error());
+dispatch(testHintExit, [], _Instance) ->
+    exit(hinted_error());
 dispatch(testUndef, [], _Instance) ->
     nonexistent_module_xyz_bt2391:'nope'();
 %% BEAM error-shape dispatchers for decode_beam_error/1 coverage.
@@ -171,3 +178,11 @@ hang() ->
     receive
         never -> ok
     end.
+
+hinted_error() ->
+    beamtalk_error:with_hint(
+        beamtalk_error:with_message(
+            beamtalk_error:new(resource_error, 'LocalRunner'), <<"checkout failed">>
+        ),
+        <<"git said no">>
+    ).

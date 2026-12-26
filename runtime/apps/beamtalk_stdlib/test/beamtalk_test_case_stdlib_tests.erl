@@ -268,6 +268,24 @@ decode_error_class_map_test() ->
     {fail, _, Msg, _} = Result,
     ?assertNotEqual(nomatch, binary:match(Msg, <<"cls msg">>)).
 
+%% BT-7238: the hint is where the reason of an error often is.
+failure_shows_the_hint_of_the_error_test_() ->
+    [
+        {atom_to_list(Method), fun() ->
+            {fail, Method, Msg, Frames} = beamtalk_test_case:run_test_method(
+                'FakeTest', tc_run_helper, Method, #{}, nil
+            ),
+            [Head, Hint | Trace] = binary:split(Msg, <<"\n">>, [global]),
+            ?assertEqual({Expected, <<"Hint: git said no">>}, {Head, Hint}),
+            ?assertEqual(length(Frames), length([At || <<"  at ", _/binary>> = At <- Trace]))
+        end}
+     || {Method, Expected} <- [
+            {testHintRecord, <<"checkout failed">>},
+            {testHintWrapped, <<"checkout failed">>},
+            {testHintExit, <<"exit: checkout failed">>}
+        ]
+    ].
+
 decode_error_badkey_test() ->
     Result = beamtalk_test_case:run_test_method(
         'FakeTest', tc_run_helper, testBadKey, #{}, nil
