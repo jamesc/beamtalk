@@ -1,0 +1,70 @@
+// Copyright 2026 James Casey
+// SPDX-License-Identifier: Apache-2.0
+
+// BT-7162: in a method of a value-type object (a TestCase is one), a block body
+// that the compiler puts in line takes a destructuring like any other
+// statement, and a field written in the argument of a block call is kept.
+TestCase subclass: ValueTypeBlockStatementsTest
+  field: x :: Integer = 1
+  field: y :: Integer = 1
+
+  // ── a field written in the argument of a block call ──
+  testFieldWrittenInTheArgumentOfABlockInAVariable =>
+    double := [:e | e * 2]
+    self assert: (double value: (self.x := 5)) equals: 10
+    self assert: self.x equals: 5
+
+  testFieldsWrittenInBothArguments =>
+    minus := [:a :b | a - b]
+    self assert: (minus value: (self.x := 5) value: (self.y := self.x + 2)) equals: -2
+    self assert: #[self.x, self.y] equals: #[5, 7]
+
+  testFieldWrittenInTheArgumentListOfABlock =>
+    double := [:e | e * 2]
+    self assert: (double valueWithArguments: #((self.x := 6))) equals: 12
+    self assert: self.x equals: 6
+
+  // ── a destructuring in a block put in line ──
+  testDestructuringBeforeALoopInAnArm =>
+    self.x > 0 ifTrue: [
+      #[a, b] := #[3, 4]
+      #(1, 2) do: [:e | self.y := a + b + e]
+    ]
+    self assert: self.y equals: 9
+
+  testDestructuringThatWritesAField =>
+    answer := [
+      #[a, b] := #[(self.x := 8), 2]
+      a - b
+    ] value
+    self assert: #[answer, self.x] equals: #[6, 8]
+
+  testDestructuringAsTheLastStatement =>
+    answer := [#[_a, _] := #[(self.x := 8), 2]] value
+    self assert: #[answer, self.x] equals: #[#[8, 2], 8]
+
+  testDestructuringIntoALocalOfTheMethod =>
+    a := 0
+    b := 0
+    [#[a, _] := #[3, 4]] value
+    [
+      #[b, _] := #[a + 1, 0]
+      self.y := b
+    ] value
+    self assert: #[a, b, self.y] equals: #[3, 4, 4]
+
+  testDestructuringIntoALocalInAnArm =>
+    a := 0
+    self.x > 0 ifTrue: [
+      #[a, _] := #[3, 4]
+      self.y := a
+    ]
+    self assert: #[a, self.y] equals: #[3, 3]
+
+  testDestructuringIntoALocalInANestedBlock =>
+    a := 0
+    [
+      [#[a, _] := #[3, 4]] value
+      self.y := a
+    ] value
+    self assert: #[a, self.y] equals: #[3, 3]

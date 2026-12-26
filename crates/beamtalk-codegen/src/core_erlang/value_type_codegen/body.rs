@@ -135,6 +135,15 @@ impl CoreErlangGenerator {
                 }
                 _ => false,
             },
+            VtBodyExprKind::DestructureAssignment => match stmt {
+                Expression::DestructureAssignment { value, .. } => {
+                    matches!(
+                        self.classify_vt_body_expr(value),
+                        VtBodyExprKind::Pure | VtBodyExprKind::FieldAssignment
+                    )
+                }
+                _ => false,
+            },
             VtBodyExprKind::BlockWithCapturedMutations(_) => {
                 self.is_vt_field_writing_block_value(stmt)
             }
@@ -226,6 +235,26 @@ impl CoreErlangGenerator {
                 self.bind_var(name, &core_var);
                 if is_last {
                     value = ValueRef::Var(core_var);
+                }
+            } else if let Expression::DestructureAssignment {
+                pattern,
+                value: rhs,
+                ..
+            } = stmt
+            {
+                let tv = self.threaded_expression(rhs, frame)?;
+                prelude.extend(tv.prelude);
+                let rhs_doc = self.threaded_value_doc(&tv.value);
+                let (binding, rhs_var) = self.bind_subexpr_to_temp("Rhs", rhs_doc);
+                prelude.push(ThreadedStmt::Statement(binding, stmt.span()));
+                let (extractions, _bound) =
+                    self.generate_pattern_extractions_from_var(pattern, &rhs_var, "let ", " in ")?;
+                prelude.push(ThreadedStmt::Statement(
+                    Document::Vec(extractions),
+                    stmt.span(),
+                ));
+                if is_last {
+                    value = ValueRef::Var(rhs_var);
                 }
             } else {
                 let tv = self.threaded_expression(stmt, frame)?;

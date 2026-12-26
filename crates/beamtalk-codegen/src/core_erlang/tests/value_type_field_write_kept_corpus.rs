@@ -90,6 +90,19 @@ const PLACES: &[&str] = &[
     "[C. 5] on: Error do: [:e | 6]",
     "[5] ensure: [C]",
     "#(1) detect: [:i | i > 5] ifNone: [C. 5]",
+    // A block that isn't written at the call.
+    "b := [:a | a]. b value: (C)",
+    "b := [:a :c | a]. (b value: (C) value: 2) isNil",
+    "b := [:a | a]. b valueWithArguments: #((C))",
+    // A destructuring is a statement of an arm like any other.
+    "[{a, b} := {1, 2}. C] value",
+    "[{a, b} := {1, (C)}. a] value",
+    "[{a, b} := {1, (C)}] value",
+    "xs isEmpty ifFalse: [{a, b} := {1, 2}. C]",
+    "xs isEmpty ifFalse: [{a, b} := {1, (C)}. a]",
+    "xs isEmpty ifTrue: [2] ifFalse: [{a, b} := {1, (C)}]",
+    "nil ifNil: [{a, b} := {1, 2}. C. b]",
+    "xs isEmpty ifFalse: [{t, b} := {1, 2}. C]",
 ];
 
 /// The runtime the programs call: `take:` answers its argument.

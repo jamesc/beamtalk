@@ -993,9 +993,10 @@ impl CoreErlangGenerator {
     }
 
     /// ADR 0118 phase 5b: hoists an argument-position
-    /// operand, special-casing a field-assignment argument (`self.field :=
-    /// x`) so its `StateN` binding lands outside the let-chain rather than
-    /// nested inside it. Appends the necessary `let`-binding(s) to `parts`
+    /// operand. Its producers, a field assignment (`self.field := x`)
+    /// included, are lowered by [`Self::sequence_call`], so an operand the
+    /// enclosing statement has already sequenced is read back, not lowered
+    /// again. Appends the necessary `let`-binding(s) to `parts`
     /// in order. Shared by `generate_value_keyword_guard` and
     /// `generate_block_value_with_arguments_call`.
     fn thread_value_call_argument(
@@ -1005,29 +1006,18 @@ impl CoreErlangGenerator {
         parts: &mut Vec<Document<'static>>,
     ) -> Result<String> {
         let var = self.fresh_temp_var(prefix);
-        if self.is_field_assignment(arg) {
-            let (doc, val_var) = self.generate_field_assignment_open(arg)?;
-            parts.push(doc);
-            parts.push(let_in(
-                leaf::var(var.clone()),
-                leaf::var(val_var),
-                Document::Nil,
-                Layout::Flat,
-            ));
-        } else {
-            let mut seq = self.sequence_call(&[arg], prefix)?;
-            let code = seq.next();
-            let prelude = seq.into_prelude();
-            if !prelude.is_empty() {
-                parts.push(self.threaded_prelude_doc(&prelude));
-            }
-            parts.push(let_in(
-                leaf::var(var.clone()),
-                code,
-                Document::Nil,
-                Layout::Flat,
-            ));
+        let mut seq = self.sequence_call(&[arg], prefix)?;
+        let code = seq.next();
+        let prelude = seq.into_prelude();
+        if !prelude.is_empty() {
+            parts.push(self.threaded_prelude_doc(&prelude));
         }
+        parts.push(let_in(
+            leaf::var(var.clone()),
+            code,
+            Document::Nil,
+            Layout::Flat,
+        ));
         Ok(var)
     }
 
@@ -1059,8 +1049,6 @@ impl CoreErlangGenerator {
         // hoisting preserves left-to-right evaluation order.
         let recv_var = self.thread_value_call_receiver(receiver, "ValRecv", &mut parts)?;
 
-        // Hoist field-assignment arguments before their _ValArgN bindings so
-        // the StateN binding is in scope after the let-chain, not nested inside it.
         for arg in arguments {
             let arg_var = self.thread_value_call_argument(arg, "ValArg", &mut parts)?;
             arg_vars.push(arg_var);
@@ -1471,6 +1459,13 @@ impl CoreErlangGenerator {
                         }
                         // Bind in the OUTER scope so subsequent reads see the update
                         self.bind_var(&id.name, &core_var);
+                    }
+                } else if let Expression::DestructureAssignment { pattern, value, .. } = expr {
+                    let (binding_docs, rhs_var) =
+                        self.generate_destructure_bindings_with_value(pattern, value)?;
+                    parts.extend(binding_docs);
+                    if is_last {
+                        parts.push(leaf::var(rhs_var));
                     }
                 } else if is_last {
                     // Last non-assignment: block result value

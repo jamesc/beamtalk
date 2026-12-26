@@ -899,6 +899,13 @@ impl CoreErlangGenerator {
                         arm_value = Some(leaf::var(core_var));
                     }
                 }
+            } else if let Expression::DestructureAssignment { pattern, value, .. } = body_expr {
+                let (binding_docs, rhs_var) =
+                    self.generate_destructure_bindings_with_value(pattern, value)?;
+                preamble.extend(binding_docs);
+                if is_value_stmt {
+                    arm_value = Some(leaf::var(rhs_var));
+                }
             } else if is_value_stmt {
                 // The arm's last statement is its value: no `let _seqN` sink.
                 let frame = self.current_frame();
