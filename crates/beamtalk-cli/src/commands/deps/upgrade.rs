@@ -31,7 +31,7 @@ use std::cmp::Ordering;
 use std::collections::{BTreeMap, BTreeSet};
 use std::time::Duration;
 
-use super::fit::{self, Clash, ClashKind, Manifests, Project, Requirer, SourceId};
+use super::fit::{self, Clash, ClashKind, Manifests, Project, Requirer, SourceId, way_round};
 use super::graph::{self, Unlock};
 use super::lockfile::Lockfile;
 use super::registry::{self, compare_versions};
@@ -41,7 +41,7 @@ use crate::commands::OutputFormat;
 use crate::commands::build_stamp::current_beamtalk_version;
 use crate::commands::git_exec;
 
-type Pins = BTreeMap<String, String>;
+type Pins = fit::Versions;
 
 /// A direct registry dependency and the version found for it.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -116,7 +116,10 @@ fn first_clash(
     pins: &Pins,
     manifests: &mut dyn Manifests,
 ) -> Result<Option<Clash>> {
-    Ok(fit::walk(project, pins, manifests)?.into_iter().next())
+    Ok(fit::resolve(project, pins, manifests)?
+        .clashes
+        .into_iter()
+        .next())
 }
 
 /// Take the pin behind `clash` one release down. `false` if it cannot go lower.
@@ -139,7 +142,7 @@ fn lower(clash: &Clash, candidates: &Candidates, chosen: &mut Pins) -> bool {
         }
         ClashKind::NeedsBeamtalk(_) | ClashKind::Unusable(_) => vec![first],
         ClashKind::Circle(around) => std::iter::once(first)
-            .chain(around.iter().map(String::as_str))
+            .chain(around.iter().map(|at| at.package.as_str()))
             .collect(),
     };
     for name in to_try {
@@ -168,7 +171,7 @@ fn held_by(
 ) -> Result<Option<Held>> {
     let mut higher = chosen.clone();
     higher.insert(name.to_string(), version.to_string());
-    let clashes = fit::walk(project, &higher, manifests)?;
+    let clashes = fit::resolve(project, &higher, manifests)?.clashes;
     // Someone who names another version of `name` says more than what `name`
     // would drag along: moving that along would not help.
     let clash = clashes
@@ -215,9 +218,9 @@ fn explain(clash: &Clash, name: &str, version: &str) -> Held {
         ClashKind::Circle(around) => held(
             around
                 .iter()
-                .map(String::as_str)
+                .map(|at| at.package.as_str())
                 .find(|package| *package != name),
-            format!("it would depend on itself: {}", around.join(" -> ")),
+            format!("it would depend on itself: {}", way_round(around)),
         ),
         ClashKind::Unusable(why) if package == name => held(None, why.clone()),
         ClashKind::Unusable(why) => held(Some(package), format!("it uses {package}: {why}")),
@@ -268,7 +271,7 @@ fn nothing_fits(clash: &Clash) -> miette::Report {
         ),
         ClashKind::Circle(around) => format!(
             "packages depend on each other in a circle: {}",
-            around.join(" -> ")
+            way_round(around)
         ),
         ClashKind::Unusable(why) => {
             format!("{}, but {why}", requirement(&clash.first, package))
@@ -323,6 +326,7 @@ pub(super) fn plan(
         location: &location,
         identity: registry::registry_identity(env, root.registry.as_ref()),
         index_root,
+        fresh: refresh,
     };
     let mut manifests = ReleaseManifests::new(env, project_root, registry, lockfile, timeout)?;
 
@@ -549,13 +553,23 @@ pub fn run(
         })
         .collect();
 
-    if !dry_run && !moved.is_empty() {
-        write_upgrade(env, project_root, &content, &moved)?;
-    }
+    let raised = if dry_run || moved.is_empty() {
+        Vec::new()
+    } else {
+        write_upgrade(env, project_root, &content, &moved)?
+    };
 
     match format {
         OutputFormat::Json => outln!("{}", to_json(&rows)),
         OutputFormat::Text => outln!("{}", to_text(&rows)),
+    }
+    if !raised.is_empty() {
+        let lines: Vec<String> = raised.iter().map(ToString::to_string).collect();
+        let text = format!("\nAlso raised:\n{}", lines.join("\n"));
+        match format {
+            OutputFormat::Json => errln!("{text}"),
+            OutputFormat::Text => outln!("{text}"),
+        }
     }
     let native = !root.native_dependencies.is_empty() && names.is_empty();
     for note in notes(&rows, dry_run, native) {
@@ -569,8 +583,13 @@ pub fn run(
 
 /// Resolve the graph with the new versions as a build would, then replace both
 /// files. Until the last step nothing but `_build/deps/` has changed, which a
-/// build puts right by itself.
-fn write_upgrade(env: &Env, project_root: &Utf8Path, content: &str, moved: &Pins) -> Result<()> {
+/// build puts right by itself. Returns what other packages raised beyond that.
+fn write_upgrade(
+    env: &Env,
+    project_root: &Utf8Path,
+    content: &str,
+    moved: &Pins,
+) -> Result<Vec<graph::Raised>> {
     let manifest_path = project_root.join("beamtalk.toml");
     let edited = set_versions(content, moved)?;
     let root = manifest::parse_manifest_text(&edited, &manifest_path)
@@ -583,7 +602,8 @@ fn write_upgrade(env: &Env, project_root: &Utf8Path, content: &str, moved: &Pins
     }
     let relocked = graph::relock_dependency_graph(env, project_root, &root, &Unlock::Prune)
         .wrap_err("The new versions could not be resolved; beamtalk.toml and beamtalk.lock were left unchanged")?;
-    pending_edit::replace_both(project_root, content, edited, relocked.lockfile.serialize())
+    pending_edit::replace_both(project_root, content, edited, relocked.lockfile.serialize())?;
+    Ok(relocked.raised)
 }
 
 /// The `--format json` document: one array, one object per dependency. Schema:

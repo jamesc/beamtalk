@@ -23,7 +23,7 @@
 use crate::dependencies::read_manifest_dependencies;
 use beamtalk_core::compilation::{DependencyMap, DependencySource};
 use camino::{Utf8Component, Utf8Path, Utf8PathBuf};
-use std::collections::{HashSet, VecDeque};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::path::{Path, PathBuf};
 
 /// `<project_root>/_build/deps` — where `beamtalk build` checks out git and
@@ -271,6 +271,19 @@ pub struct WalkedDependency {
     pub via_chain: Vec<String>,
     /// Its own dependencies, or `None` when its manifest could not be read.
     pub own_dependencies: Option<DependencyMap>,
+    /// Everyone who names it, in the order of the walk; the first one is where
+    /// `source` comes from. Which version of it is used follows from all of
+    /// them (ADR 0171).
+    pub named_by: Vec<NamedBy>,
+}
+
+/// A manifest that names a dependency.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct NamedBy {
+    /// The dependency whose manifest it is; `None` for the root package.
+    pub package: Option<String>,
+    /// How it names the dependency.
+    pub source: DependencySource,
 }
 
 /// The per-caller decisions of the shared breadth-first walk
@@ -315,7 +328,8 @@ type Pending = (Utf8PathBuf, DependencyMap, Vec<String>, Option<Utf8PathBuf>);
 
 /// The one breadth-first walk of a package's transitive dependency graph
 /// without network I/O. A dependency reached twice (a diamond) is visited
-/// once, by name, the first time it is seen. Path dependencies resolve
+/// once, by name, the first time it is seen; [`WalkedDependency::named_by`] has
+/// the others who name it. Path dependencies resolve
 /// against the package that declared them; git and registry dependencies
 /// against `checkouts_dir`. Callers differ only in their [`WalkPolicy`].
 ///
@@ -333,11 +347,16 @@ pub fn walk_dependencies<P: WalkPolicy>(
         complete: true,
     };
     let mut visited: HashSet<String> = HashSet::new();
+    let mut named_by: HashMap<String, Vec<NamedBy>> = HashMap::new();
     let mut queue: VecDeque<Pending> =
         VecDeque::from([(project_root.to_path_buf(), direct, Vec::new(), None)]);
 
     while let Some((declaring_root, deps, via_chain, fetched_scope)) = queue.pop_front() {
         for (name, spec) in deps {
+            named_by.entry(name.clone()).or_default().push(NamedBy {
+                package: via_chain.last().cloned(),
+                source: spec.source.clone(),
+            });
             if !visited.insert(name.clone()) {
                 continue;
             }
@@ -390,8 +409,12 @@ pub fn walk_dependencies<P: WalkPolicy>(
                     via_chain.clone()
                 },
                 own_dependencies,
+                named_by: Vec::new(),
             });
         }
+    }
+    for dependency in &mut outcome.dependencies {
+        dependency.named_by = named_by.remove(&dependency.name).unwrap_or_default();
     }
 
     Ok(outcome)

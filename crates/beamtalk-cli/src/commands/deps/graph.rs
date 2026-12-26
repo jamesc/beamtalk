@@ -10,6 +10,13 @@
 //! (leaves first). Detects circular dependencies and enforces the single-version
 //! policy (each package name may appear at most once in the resolved graph).
 //!
+//! Which version that is follows ADR 0171 (`fit.rs`). The walk starts from the
+//! locked versions, and for a package that is not locked from the version it
+//! meets first. That is the answer if every package is then in use at the
+//! highest version named (and, for one that is not locked, nobody names a lower
+//! one), which costs no more than fetching what is used. Only otherwise [`fit::resolve`] works out the versions, and a second walk fetches
+//! them.
+//!
 //! This is deliberately a separate walk from the offline breadth-first one
 //! (`beamtalk_project::dependency_graph::walk_dependencies`, shared by the
 //! freshness check, MCP lint and the LSP): it is depth-first so a cycle is
@@ -20,6 +27,7 @@
 
 use beamtalk_cli::env::Env;
 use beamtalk_core::compilation::{DependencySource, GitReference};
+use beamtalk_process::errln;
 use camino::{Utf8Path, Utf8PathBuf};
 use miette::{Context, Result};
 use std::collections::BTreeMap;
@@ -29,12 +37,14 @@ use beamtalk_package::manifest::{self, ParsedManifest};
 use beamtalk_project::dependency_graph::path_dep_within_checkout;
 use beamtalk_project::min_beamtalk;
 
-use super::fit::{self, Fit, SourceId};
+use super::fit::{self, ClashKind, Fit, Requirer, SourceId, Versions};
 use super::lockfile::{LockEntry, Lockfile, RegistryVersion};
-use super::registry::{self, RegistryLocation};
+use super::registry::{self, RegistryLocation, compare_versions};
+use super::release_manifests::{Registry, ReleaseManifests};
 use super::toolchain;
 
 use super::path::{ResolvedDependency, canonicalize_dep_path};
+use crate::commands::git_exec;
 
 /// A node in the dependency graph, representing a discovered package.
 #[derive(Debug)]
@@ -89,8 +99,14 @@ pub fn resolve_dependency_graph(
     let lockfile = Lockfile::read(project_root)?.unwrap_or_default();
 
     // Phase 1: Discover the full dependency graph
-    let (graph, new_lock_entries) =
-        discover_dependency_graph(env, project_root, &root_manifest, &lockfile)?;
+    let Discovered {
+        graph,
+        new_lock_entries,
+        raised,
+    } = discover_dependency_graph(env, project_root, &root_manifest, &lockfile, &lockfile)?;
+    for raised in &raised {
+        errln!("{raised}");
+    }
 
     // Update lockfile with any newly resolved git/registry deps
     if !new_lock_entries.is_empty() {
@@ -166,9 +182,35 @@ pub fn resolve_dependency_graph(
     Ok(resolved)
 }
 
+/// What [`discover_dependency_graph`] found.
+struct Discovered {
+    graph: BTreeMap<String, DepNode>,
+    /// The lock entries produced along the way.
+    new_lock_entries: Vec<LockEntry>,
+    raised: Vec<Raised>,
+}
+
+/// A package that is used in a higher version than before, or than
+/// `beamtalk.toml` says, because another package needs that.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Raised {
+    pub name: String,
+    pub from: String,
+    pub to: String,
+    /// The package that needs it, and its version.
+    pub by: (String, String),
+}
+
+impl std::fmt::Display for Raised {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let Self { name, from, to, by } = self;
+        write!(f, "  {name} {from} -> {to} ({} {} needs {to})", by.0, by.1)
+    }
+}
+
 /// Walk the root manifest's dependency graph against `lockfile`, fetching
-/// whatever the lock does not pin. Returns the discovered graph and the lock
-/// entries produced along the way; nothing is written to disk here.
+/// whatever the lock does not pin; nothing is written to `beamtalk.lock` here.
+/// `previous` is the lockfile as it was, which tells what a resolve raises.
 ///
 /// Fails when the project or a package needs a newer Beamtalk, before anything
 /// is compiled or locked, naming every such package at once (BT-6837).
@@ -177,7 +219,83 @@ fn discover_dependency_graph(
     project_root: &Utf8Path,
     root_manifest: &ParsedManifest,
     lockfile: &Lockfile,
-) -> Result<(BTreeMap<String, DepNode>, Vec<LockEntry>)> {
+    previous: &Lockfile,
+) -> Result<Discovered> {
+    let identity = registry::registry_identity(env, root_manifest.registry.as_ref());
+    let (ctx, walked) = discover_with(
+        env,
+        project_root,
+        root_manifest,
+        lockfile,
+        registry_versions(lockfile, &identity),
+    );
+    // Without a registry dependency there is no version to choose.
+    if ctx.used.is_empty() || (walked.is_ok() && ctx.is_settled()) {
+        return accept(env, ctx, walked, root_manifest, previous);
+    }
+
+    let resolution = match choose_versions(env, &ctx, root_manifest) {
+        Ok(resolution) => resolution,
+        Err(e) => return Err(walked.err().unwrap_or(e)),
+    };
+    for clash in &resolution.clashes {
+        match &clash.kind {
+            ClashKind::Circle(around) => bail_circle(around)?,
+            ClashKind::With(second)
+                if fit::judge(&clash.first.names, &second.names) == Fit::DifferentSeries =>
+            {
+                bail_series(
+                    root_manifest,
+                    &clash.package,
+                    &[clash.first.clone(), second.clone()],
+                )?;
+            }
+            // The walk says these in more detail.
+            _ => {}
+        }
+    }
+    // A version that will not be used may be why the walk failed.
+    let same = ctx
+        .used
+        .iter()
+        .all(|(name, version)| resolution.versions.get(name) == Some(version));
+    if walked.is_err() && same {
+        return accept(env, ctx, walked, root_manifest, previous);
+    }
+    let (ctx, walked) = discover_with(
+        env,
+        project_root,
+        root_manifest,
+        lockfile,
+        resolution.versions,
+    );
+    if walked.is_ok() && !ctx.is_settled() {
+        miette::bail!("The dependencies changed while they were being resolved. Try again.");
+    }
+    accept(env, ctx, walked, root_manifest, previous)
+}
+
+/// The registry versions in `lockfile` that come from the registry `identity`.
+fn registry_versions(lockfile: &Lockfile, identity: &str) -> Versions {
+    lockfile
+        .packages
+        .iter()
+        .filter_map(|(name, entry)| {
+            let locked = entry.registry_version.as_ref()?;
+            (locked.registry.as_deref() == Some(identity))
+                .then(|| (name.clone(), locked.version.clone()))
+        })
+        .collect()
+}
+
+/// Walk and fetch the graph with the versions in `chosen`.
+fn discover_with<'a>(
+    env: &Env,
+    project_root: &'a Utf8Path,
+    root_manifest: &ParsedManifest,
+    lockfile: &'a Lockfile,
+    chosen: Versions,
+) -> (DiscoveryContext<'a>, Result<()>) {
     let root_name = root_manifest.package.name.clone();
     // Newly resolved git/registry deps are collected so we can update the lockfile.
     let mut ctx = DiscoveryContext {
@@ -197,22 +315,142 @@ fn discover_dependency_graph(
         ),
         registry_identity: registry::registry_identity(env, root_manifest.registry.as_ref()),
         checkouts: BTreeMap::new(),
+        chosen,
+        used: Versions::new(),
+        named: BTreeMap::new(),
     };
+    let walked = discover_deps(env, &mut ctx, project_root, &root_name, root_manifest, None);
+    (ctx, walked)
+}
 
-    let discovered = discover_deps(env, &mut ctx, project_root, &root_name, root_manifest, None);
+/// Work out the versions of the whole graph without checking anything out.
+fn choose_versions(
+    env: &Env,
+    ctx: &DiscoveryContext<'_>,
+    root_manifest: &ParsedManifest,
+) -> Result<fit::Resolution> {
+    let registry = Registry {
+        location: &ctx.registry_location,
+        identity: ctx.registry_identity.clone(),
+        index_root: registry::ensure_index(env, &ctx.registry_location, ctx.project_root, false)?,
+        fresh: false,
+    };
+    let mut manifests = ReleaseManifests::new(
+        env,
+        ctx.project_root,
+        registry,
+        ctx.lockfile.clone(),
+        git_exec::network_timeout(env),
+    )?;
+    let project = fit::Project {
+        name: &root_manifest.package.name,
+        root: ctx.project_root,
+        dependencies: &root_manifest.dependencies,
+        beamtalk: None,
+    };
+    fit::resolve(&project, &Versions::new(), &mut manifests)
+}
+
+/// The result of the walk that counts, after the checks on what it uses.
+fn accept(
+    env: &Env,
+    ctx: DiscoveryContext<'_>,
+    walked: Result<()>,
+    root_manifest: &ParsedManifest,
+    previous: &Lockfile,
+) -> Result<Discovered> {
     let supported = toolchain::enforce(
         env,
         &ctx.registry_location,
-        project_root,
+        ctx.project_root,
         ctx.too_new(root_manifest),
     );
-    match (discovered, supported) {
+    match (walked, supported) {
         (Ok(()), supported) => supported?,
         (Err(e), Ok(())) => return Err(e),
         // Both: the version is the likelier reason, the failure its cause.
         (Err(e), Err(too_new)) => return Err(e.wrap_err(too_new.to_string())),
     }
-    Ok((ctx.graph, ctx.new_lock_entries))
+    for (name, named) in &ctx.named {
+        if named
+            .iter()
+            .any(|by| fit::judge(&named[0].names, &by.names) == Fit::DifferentSeries)
+        {
+            bail_series(root_manifest, name, named)?;
+        }
+    }
+    let raised = ctx.raised(root_manifest, previous);
+    Ok(Discovered {
+        graph: ctx.graph,
+        new_lock_entries: ctx.new_lock_entries,
+        raised,
+    })
+}
+
+/// The error for a package that is needed in more than one series.
+fn bail_series(root_manifest: &ParsedManifest, name: &str, named: &[Requirer]) -> Result<()> {
+    let mut named: Vec<(&Requirer, &str)> = named
+        .iter()
+        .filter_map(|by| Some((by, by.version()?)))
+        .collect();
+    named.sort_by(|a, b| compare_versions(b.1, a.1));
+    let newest = named
+        .first()
+        .map_or("", |(_, version)| fit::series(version));
+    let own_is_older = named
+        .iter()
+        .any(|(by, version)| by.chain.is_empty() && fit::series(version) != newest);
+    named.dedup_by_key(|(_, version)| fit::series(version));
+    let needs: Vec<String> = named
+        .iter()
+        .map(|(by, version)| {
+            let who = match by.by() {
+                Some((package, version)) => format!("'{package}' {version}"),
+                None => format!("'{}'", root_manifest.package.name),
+            };
+            let series = fit::series(version);
+            format!("{who} needs {version} or a later {series} release")
+        })
+        .collect();
+    let way_out = if own_is_older {
+        format!("`beamtalk deps upgrade {name}` moves your own pin.")
+    } else {
+        "`beamtalk deps upgrade` looks for versions that fit together.".to_string()
+    };
+    miette::bail!(
+        "Version conflict for dependency '{name}':\n  {}\n\n\
+         These series are not compatible, and a package can be in the graph only once. {way_out}",
+        needs.join("\n  ")
+    )
+}
+
+/// The error for packages that depend on each other, in the versions that are
+/// used or in others that had to be read to choose them.
+fn bail_circle(around: &[fit::InCircle]) -> Result<()> {
+    let unused: Vec<String> = around
+        .iter()
+        .filter(|at| !at.used)
+        .map(|at| {
+            format!(
+                "{} {}",
+                at.package,
+                at.version.as_deref().unwrap_or_default()
+            )
+        })
+        .collect();
+    let looked_at = if unused.is_empty() {
+        String::new()
+    } else {
+        format!(
+            "\n  Not used, but read to choose the versions: {}.",
+            unused.join(", ")
+        )
+    };
+    miette::bail!(
+        "Circular dependency detected: {}\n  \
+         A package cannot depend on itself, directly or transitively.{looked_at}",
+        fit::way_round(around)
+    )
 }
 
 /// What `deps update` asks the resolver to forget before re-resolving.
@@ -242,6 +480,8 @@ pub(crate) struct Relocked {
     pub lockfile: Lockfile,
     /// Names the root manifest reaches, direct and transitive.
     pub reachable: std::collections::BTreeSet<String>,
+    /// What is used in a higher version than before.
+    pub raised: Vec<Raised>,
 }
 
 /// Re-resolve part of the dependency graph for `beamtalk deps update`
@@ -265,7 +505,8 @@ pub(crate) fn relock_dependency_graph(
     root_manifest: &ParsedManifest,
     unlock: &Unlock<'_>,
 ) -> Result<Relocked> {
-    let mut lockfile = Lockfile::read(project_root)?.unwrap_or_default();
+    let previous = Lockfile::read(project_root)?.unwrap_or_default();
+    let mut lockfile = previous.clone();
 
     let (unlocked, candidates_for_removal): (Vec<String>, Vec<String>) = match unlock {
         Unlock::Nothing => (Vec::new(), Vec::new()),
@@ -295,8 +536,11 @@ pub(crate) fn relock_dependency_graph(
         lockfile.packages.remove(name);
     }
 
-    let (graph, new_lock_entries) =
-        discover_dependency_graph(env, project_root, root_manifest, &lockfile)?;
+    let Discovered {
+        graph,
+        new_lock_entries,
+        raised,
+    } = discover_dependency_graph(env, project_root, root_manifest, &lockfile, &previous)?;
     for entry in new_lock_entries {
         lockfile.insert(entry);
     }
@@ -310,6 +554,7 @@ pub(crate) fn relock_dependency_graph(
     Ok(Relocked {
         lockfile,
         reachable,
+        raised,
     })
 }
 
@@ -450,9 +695,85 @@ struct DiscoveryContext<'a> {
     /// before its manifest is validated: the `min-beamtalk` check covers a
     /// package this toolchain cannot even read (BT-6837).
     checkouts: BTreeMap<String, (Utf8PathBuf, bool)>,
+    /// The registry versions to use. A package that is not in it is used in the
+    /// version that the walk meets first.
+    chosen: Versions,
+    /// The registry versions used.
+    used: Versions,
+    /// Everyone who names a package from the registry.
+    named: BTreeMap<String, Vec<Requirer>>,
 }
 
 impl DiscoveryContext<'_> {
+    /// Whether every registry package is used in the highest version named. For
+    /// one that is not in `chosen`, all have to name that version: a lower one
+    /// was not read, and could be part of a circle.
+    fn is_settled(&self) -> bool {
+        self.used.iter().all(|(name, used)| {
+            let mut versions = self.named[name].iter().filter_map(Requirer::version);
+            if self.chosen.contains_key(name) {
+                fit::highest(versions) == Some(used)
+            } else {
+                versions.all(|version| version == used)
+            }
+        })
+    }
+
+    /// Note that the package on top of the stack names `version` of `dep_name`,
+    /// and return the version to use.
+    fn name_version(&mut self, dep_name: &str, version: &str) -> String {
+        let chain = self.discovery_stack[1..]
+            .iter()
+            .map(|name| {
+                let version = self.graph.get(name).map(|node| node.version.clone());
+                (name.clone(), version.unwrap_or_default())
+            })
+            .collect();
+        self.named
+            .entry(dep_name.to_string())
+            .or_default()
+            .push(Requirer {
+                chain,
+                names: SourceId::Registry(version.to_string()),
+            });
+        let chosen = self.chosen.get(dep_name).map_or(version, String::as_str);
+        self.used
+            .entry(dep_name.to_string())
+            .or_insert_with(|| chosen.to_string())
+            .clone()
+    }
+
+    /// What another package raised: from the project's own pin, or for a
+    /// package that the project does not name from the version in `previous`.
+    /// Nothing for what `previous` has already.
+    fn raised(&self, root_manifest: &ParsedManifest, previous: &Lockfile) -> Vec<Raised> {
+        let before = registry_versions(previous, &self.registry_identity);
+        self.used
+            .iter()
+            .filter(|(name, to)| before.get(*name) != Some(to))
+            .filter_map(|(name, to)| {
+                let own = root_manifest.dependencies.get(name);
+                let from = match own.map(|spec| &spec.source) {
+                    Some(DependencySource::Registry { version }) => version,
+                    _ => before.get(name)?,
+                };
+                if compare_versions(from, to) != std::cmp::Ordering::Less {
+                    return None;
+                }
+                let by = self.named[name]
+                    .iter()
+                    .find(|by| by.version() == Some(to.as_str()))?
+                    .by()?;
+                Some(Raised {
+                    name: name.clone(),
+                    from: from.clone(),
+                    to: to.clone(),
+                    by: (by.0.to_string(), by.1.to_string()),
+                })
+            })
+            .collect()
+    }
+
     /// The packages found so far that need a newer Beamtalk (BT-6837).
     fn too_new(&self, root_manifest: &ParsedManifest) -> Vec<min_beamtalk::TooNew> {
         let project_dependencies: Vec<String> =
@@ -495,23 +816,10 @@ fn check_source_conflict(
     parent_name: &str,
 ) -> Result<bool> {
     if let Some(seen) = ctx.sources.get(dep_name) {
-        let verdict = fit::judge(&seen.id, &id);
-        if verdict == Fit::Same {
+        // Two series are only a conflict once the versions are settled: the
+        // package that names one of them may itself be replaced.
+        if fit::judge(&seen.id, &id) != Fit::DifferentSources {
             return Ok(true);
-        }
-        if let (Fit::DifferentVersions, SourceId::Registry(old), SourceId::Registry(new)) =
-            (verdict, &seen.id, &id)
-        {
-            miette::bail!(
-                "Version conflict for dependency '{dep_name}':\n  \
-                 Version '{new}' required (from {description}, by '{parent_name}')\n  \
-                 Version '{old}' already resolved (from {}, by '{}')\n\n  \
-                 Beamtalk enforces a single-version policy: each package name may appear \
-                 at most once in the resolved dependency graph. Align the versions to resolve \
-                 this conflict.",
-                seen.description,
-                seen.requirer,
-            );
         }
         miette::bail!(
             "Source conflict for dependency '{dep_name}':\n  \
@@ -695,6 +1003,7 @@ fn discover_deps(
                 )?;
             }
             DependencySource::Registry { version } => {
+                let used = ctx.name_version(dep_name, version);
                 if check_source_conflict(
                     ctx,
                     dep_name,
@@ -705,14 +1014,14 @@ fn discover_deps(
                 {
                     continue;
                 }
-                let checkout_root = resolve_registry_dep(env, ctx, dep_name, version, parent_name)?;
+                let checkout_root = resolve_registry_dep(env, ctx, dep_name, &used, parent_name)?;
 
                 discover_single_dep(
                     env,
                     ctx,
                     dep_name,
                     &checkout_root,
-                    &format!("registry: {version}"),
+                    &format!("registry: {used}"),
                     parent_name,
                     None,
                     Some(FetchedScope {
