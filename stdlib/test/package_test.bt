@@ -43,7 +43,7 @@ TestCase subclass: PackageTest
   testDependenciesStdlib =>
     // Package dependencies: returns dependency package names as a collection
     deps := Package dependencies: "stdlib"
-    self deny: deps isNil
+    self assert: deps equals: #()
 
   testPackageNameFor =>
     // Package packageNameFor: returns the package name for a known class
