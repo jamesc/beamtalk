@@ -1494,6 +1494,7 @@ pub(crate) mod tests {
                     selector: "open".into(),
                     is_class_side: false,
                     calls: vec!["ets:new/2".into()],
+                    through: Vec::new(),
                 });
             }),
             // Generated and written getters have the same signature; codegen tells them apart.

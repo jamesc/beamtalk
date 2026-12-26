@@ -396,7 +396,7 @@ pub struct ClassInfo {
     #[cfg_attr(feature = "serde", serde(default))]
     pub in_caller_constructors: Vec<EcoString>,
     /// The methods of this class that create something tied to the process that
-    /// runs them, themselves or through each other (BT-7199). The
+    /// runs them, or give it up, themselves or through each other (BT-7199). The
     /// `class-method-process-resource` lint reads it for a constructor of
     /// another class that sends one of them. Own-class only.
     #[cfg_attr(feature = "serde", serde(default))]
@@ -516,15 +516,19 @@ pub struct InitializeAssignsSummary {
     pub has_dynamic_writer: bool,
 }
 
-/// A method that creates something tied to the process that runs it
-/// ([`ClassInfo::resource_methods`]).
+/// A method that creates something tied to the process that runs it, or gives such
+/// a thing up ([`ClassInfo::resource_methods`]).
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct ResourceMethod {
     pub selector: EcoString,
     pub is_class_side: bool,
-    /// The calls that create it, as `ets:new/2`, sorted.
+    /// The calls that do it, as `ets:new/2`, sorted. A method that gives up again what
+    /// it creates has none of either.
     pub calls: Vec<EcoString>,
+    /// The other methods of the class that `calls` is reached through, as
+    /// (is class-side, selector): where one is overridden, `calls` does not hold.
+    pub through: Vec<(bool, EcoString)>,
 }
 
 /// The class-side selectors that keep their dedicated routing whatever the

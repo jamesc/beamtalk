@@ -248,9 +248,10 @@ traced_calls() ->
 %% Every function that reaches a traced call, with the calls it reaches, sorted.
 -spec process_calls_of_forms([term()]) -> #{{binary(), arity()} => [binary()]}.
 process_calls_of_forms(Forms) ->
+    Own = [Module || {attribute, _, module, Module} <- Forms],
     Direct =
         #{
-            {Name, Arity} => calls_in(Clauses, [])
+            {Name, Arity} => [own_call(Call, Own) || Call <- calls_in(Clauses, [])]
          || {function, _, Name, Arity, Clauses} <- Forms
         },
     maps:from_list([
@@ -258,6 +259,10 @@ process_calls_of_forms(Forms) ->
      || {Name, Arity} <- maps:keys(Direct),
         [_ | _] = Calls <- [traced_from([{Name, Arity}], Direct, #{}, [])]
     ]).
+
+%% `?MODULE:open()` runs the module's own `open/0`.
+own_call({Module, Name, Arity}, [Module]) -> {Name, Arity};
+own_call(Call, _Own) -> Call.
 
 %% Follow calls within the module from the functions in the first argument.
 traced_from([], _Direct, _Seen, Found) ->

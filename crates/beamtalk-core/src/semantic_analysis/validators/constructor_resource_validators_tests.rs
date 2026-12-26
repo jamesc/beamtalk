@@ -254,16 +254,99 @@ fn a_standalone_constructor_is_checked() {
 }
 
 #[test]
-fn a_class_publishes_only_what_creates_something() {
+fn a_class_publishes_what_creates_or_gives_up() {
     let module = parse_ok(&format!(
-        "Object subclass: Lab\n  class make => self new open\n  open => {TABLE}\n  size => 1\n  timed => (Erlang timer) cancel: nil\n"
+        "Object subclass: Lab\n  class make => self new open\n  open => {TABLE}\n  size => 1\n  timed => (Erlang timer) cancel: nil\n  brief =>\n    self open\n    (Erlang ets) delete: nil\n"
     ));
     let published: Vec<String> = resource_methods_of(&module.classes[0])
         .iter()
-        .map(|m| format!("{} {} {:?}", m.is_class_side, m.selector, m.calls))
+        .map(|m| {
+            format!(
+                "{} {} {:?} {:?}",
+                m.is_class_side, m.selector, m.calls, m.through
+            )
+        })
         .collect();
     assert_eq!(
         published,
-        [r#"true make ["ets:new/2"]"#, r#"false open ["ets:new/2"]"#]
+        [
+            r#"false open ["ets:new/2"] []"#,
+            r#"false timed ["timer:cancel/1"] []"#,
+            r#"true make ["ets:new/2"] [(false, "open")]"#,
+        ]
+    );
+}
+
+#[test]
+fn an_overridden_hook_of_a_helper_is_not_decided() {
+    let helper = format!(
+        "Object subclass: Helper\n  open => self make\n  make => {TABLE}\n  class open => self make\n  class make => {TABLE}\n"
+    );
+    let plain = "Helper subclass: Plain\n  make => nil\n  class make => nil\n";
+    for (send, count) in [
+        ("Plain new open", 0),
+        ("Plain open", 0),
+        // A `Helper` in a variable may be a `Plain`.
+        ("Helper new open", 0),
+        // The class is named, so no subclass can answer.
+        ("Helper open", 1),
+    ] {
+        let diags = found_beside(
+            &[&helper, plain],
+            &format!("Object subclass: Lab\n  class new => {send}\n"),
+        );
+        assert_eq!(diags.len(), count, "{send}: {diags:?}");
+    }
+}
+
+#[test]
+fn a_helper_reached_through_super_is_followed() {
+    let helper = format!("Object subclass: Helper\n  class make => {TABLE}\n");
+    let diags = found_beside(
+        &[&helper],
+        "Helper subclass: Lab\n  class make => nil\n  class new => super make\n",
+    );
+    assert_eq!(diags.len(), 1, "{diags:?}");
+    assert!(
+        diags[0].message.contains("`Helper class>>make`"),
+        "{diags:?}"
+    );
+}
+
+#[test]
+fn a_standalone_helper_is_followed() {
+    assert_reported(
+        &format!("Object subclass: Lab\n  class new => super new open\n\nLab >> open => {TABLE}\n"),
+        &["`Lab>>open`"],
+    );
+}
+
+#[test]
+fn a_method_that_cleans_up_hides_nothing_of_another() {
+    // `temp:` deletes its own table, not the one of `open:`.
+    assert_reported(
+        "Object subclass: Lab\n  class new: x =>\n    (Erlang lab) temp: x\n    (Erlang lab) open: x\n",
+        &["`lab:open/1`"],
+    );
+    assert_reported(
+        "Object subclass: Lab\n  class new: x => super new both: x\n  both: x =>\n    self temp\n    (Erlang lab) open: x\n  temp =>\n    t := (Erlang ets) new: #t with: #()\n    (Erlang ets) delete: t\n",
+        &["`Lab>>both:`"],
+    );
+}
+
+#[test]
+fn a_helper_that_gives_up_is_followed_too() {
+    assert_silent(&format!(
+        "Object subclass: Lab\n  class new =>\n    lab := super new\n    t := lab open\n    lab close: t\n    lab\n  open => {TABLE}\n  close: t => (Erlang ets) delete: t\n"
+    ));
+}
+
+#[test]
+fn a_cycle_of_helpers_is_followed() {
+    assert_reported(
+        &format!(
+            "Object subclass: Lab\n  class new: x => super new ping: x\n  ping: x => self pong: x\n  pong: x =>\n    x ifTrue: [self ping: x]\n    {TABLE}\n"
+        ),
+        &["`Lab>>ping:`"],
     );
 }

@@ -30,13 +30,16 @@
 //!
 //! [`ClassInfo::resource_methods`]: crate::semantic_analysis::class_hierarchy::ClassInfo
 
-use std::collections::{BTreeSet, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use ecow::{EcoString, eco_format};
 
 use super::class_process_ffi_validators::{CallerEffect, given_up_by, is_giving_up, row_for_send};
 use super::structural_validators::{erlang_arity, erlang_function_name};
-use crate::ast::{ClassDefinition, Expression, MessageSelector, MethodDefinition, Module};
+use crate::ast::{
+    ClassDefinition, Expression, MessageSelector, MethodDefinition, Module,
+    StandaloneMethodDefinition,
+};
 use crate::ast_walker::for_each_child;
 use crate::ffi_receiver::erlang_module_of_receiver;
 use crate::semantic_analysis::ClassHierarchy;
@@ -101,11 +104,12 @@ impl Body<'_> {
         let (Some(native), Ok(arity)) = (self.native, u8::try_from(arity)) else {
             return Vec::new();
         };
-        native
+        let calls: Vec<EcoString> = native
             .process_calls(module, function, arity)
             .iter()
             .map(EcoString::from)
-            .collect()
+            .collect();
+        net(&calls)
     }
 
     /// The calls of a `self delegate` body: those of the backing function.
@@ -151,13 +155,15 @@ fn runs_its_blocks(selector: &str) -> bool {
         || lookup_shape(selector).is_some()
 }
 
-/// The creating calls among `calls` that nothing in `calls` gives up, sorted.
-fn kept(calls: &[EcoString]) -> Vec<EcoString> {
-    let is_given_up = |call: &str| calls.iter().any(|other| gives_up(other, call));
-    let sorted: BTreeSet<&EcoString> = calls
-        .iter()
-        .filter(|call| is_creating(call) && !is_given_up(call))
-        .collect();
+/// `calls`, sorted, without what is given up again and without what gives it up:
+/// a method that cleans up after itself adds nothing to the one that calls it.
+fn net(calls: &[EcoString]) -> Vec<EcoString> {
+    let is_settled = |call: &str| {
+        calls
+            .iter()
+            .any(|other| gives_up(other, call) || gives_up(call, other))
+    };
+    let sorted: BTreeSet<&EcoString> = calls.iter().filter(|call| !is_settled(call)).collect();
     sorted.into_iter().cloned().collect()
 }
 
@@ -198,49 +204,95 @@ struct Scan {
 }
 
 /// The methods of `class` that create something tied to the process that runs
-/// them, as far as `class` alone decides it.
+/// them, or give it up, as far as `class` alone decides it.
 pub(crate) fn resource_methods_of(class: &ClassDefinition) -> Vec<ResourceMethod> {
-    resource_methods_with(class, None)
+    resource_methods_with(class, &[], None)
 }
 
+/// [`resource_methods_of`] with the methods of `class` that its file defines
+/// outside the class body, and the native functions.
 fn resource_methods_with(
     class: &ClassDefinition,
+    standalone: &[StandaloneMethodDefinition],
     native: Option<&NativeTypeRegistry>,
 ) -> Vec<ResourceMethod> {
     let body = Body {
         class: Some(class),
         native,
     };
-    let sides = [(true, &class.class_methods), (false, &class.methods)];
-    let methods = || {
-        sides
-            .iter()
-            .flat_map(|(side, methods)| methods.iter().map(move |method| (*side, method)))
-    };
-    let scans: HashMap<MethodKey, Scan> = methods()
+    let own = standalone
+        .iter()
+        .filter(|s| s.class_name.name == class.name.name)
+        .map(|s| (s.is_class_method, &s.method));
+    // A BTreeMap, so that the published order does not change between builds.
+    let scans: BTreeMap<MethodKey, Scan> = class
+        .class_methods
+        .iter()
+        .map(|method| (true, method))
+        .chain(class.methods.iter().map(|method| (false, method)))
+        .chain(own)
         .map(|(side, method)| {
             let key = (side, method.selector.name());
             (key, scan(method, side, class, body))
         })
         .collect();
-    if !scans
-        .values()
-        .flat_map(|s| &s.calls)
-        .any(|c| is_creating(c))
-    {
+    if scans.values().all(|scan| scan.calls.is_empty()) {
         return Vec::new();
     }
-    methods()
-        .filter_map(|(is_class_side, method)| {
-            let selector = method.selector.name();
-            let calls = kept(&reached((is_class_side, selector.clone()), &scans));
-            (!calls.is_empty()).then_some(ResourceMethod {
-                selector,
-                is_class_side,
-                calls,
-            })
+    let settled = settle(&scans);
+    settled
+        .iter()
+        .filter(|(_, calls)| !calls.is_empty())
+        .map(|(key, calls)| ResourceMethod {
+            selector: key.1.clone(),
+            is_class_side: key.0,
+            calls: calls.clone(),
+            through: through(key, &scans, &settled),
         })
         .collect()
+}
+
+/// What each method does, with what the methods of its class that it runs do
+/// ([`net`] of both). A cycle of methods is followed until nothing changes; the
+/// bound ends one that never settles.
+fn settle(scans: &BTreeMap<MethodKey, Scan>) -> BTreeMap<MethodKey, Vec<EcoString>> {
+    let mut settled = BTreeMap::new();
+    for _ in 0..=scans.len() {
+        let next = scans
+            .iter()
+            .map(|(key, scan)| {
+                let sent = scan.sends.iter().filter_map(|send| settled.get(send));
+                let calls: Vec<EcoString> =
+                    scan.calls.iter().chain(sent.flatten()).cloned().collect();
+                (key.clone(), net(&calls))
+            })
+            .collect();
+        if next == settled {
+            break;
+        }
+        settled = next;
+    }
+    settled
+}
+
+/// The methods other than `start` that its calls are reached through.
+fn through(
+    start: &MethodKey,
+    scans: &BTreeMap<MethodKey, Scan>,
+    settled: &BTreeMap<MethodKey, Vec<EcoString>>,
+) -> Vec<MethodKey> {
+    let mut seen = BTreeSet::new();
+    let mut open = vec![start];
+    while let Some(key) = open.pop() {
+        let sends = scans.get(key).into_iter().flat_map(|scan| &scan.sends);
+        for send in sends {
+            let matters = settled.get(send).is_some_and(|calls| !calls.is_empty());
+            if matters && send != start && seen.insert(send.clone()) {
+                open.push(send);
+            }
+        }
+    }
+    seen.into_iter().collect()
 }
 
 fn scan(method: &MethodDefinition, class_side: bool, class: &ClassDefinition, body: Body) -> Scan {
@@ -295,23 +347,6 @@ fn own_side(receiver: &Expression, class_side: bool, class: &ClassDefinition) ->
     }
 }
 
-/// Every process-tied call that `start` reaches inside its class.
-fn reached(start: MethodKey, scans: &HashMap<MethodKey, Scan>) -> Vec<EcoString> {
-    let mut seen = HashSet::new();
-    let mut open = vec![start];
-    let mut calls = Vec::new();
-    while let Some(key) = open.pop() {
-        let Some(scan) = scans.get(&key) else {
-            continue;
-        };
-        if seen.insert(key) {
-            calls.extend(scan.calls.iter().cloned());
-            open.extend(scan.sends.iter().cloned());
-        }
-    }
-    calls
-}
-
 /// Reports what the constructors of one file create.
 pub(super) struct ConstructorCheck<'a> {
     hierarchy: &'a ClassHierarchy,
@@ -341,7 +376,7 @@ impl<'a> ConstructorCheck<'a> {
             .classes
             .iter()
             .map(|class| {
-                let methods = resource_methods_with(class, native);
+                let methods = resource_methods_with(class, &module.method_definitions, native);
                 (class.name.name.as_str(), (class, methods))
             })
             .collect();
@@ -409,11 +444,11 @@ impl<'a> ConstructorCheck<'a> {
         }
 
         let all: Vec<EcoString> = findings.iter().flat_map(|f| f.calls.clone()).collect();
-        let kept = kept(&all);
+        let kept = net(&all);
         for finding in findings {
             let created = finding.calls.iter().find(|call| {
                 let is_link = matches!(parts(call), Some(("erlang", "link" | "spawn_link", _)));
-                kept.contains(call) && !(links_on_purpose && is_link)
+                is_creating(call) && kept.contains(call) && !(links_on_purpose && is_link)
             });
             if let Some(call) = created {
                 diagnostics.push(ends_with_caller(class_name, &selector, &finding, call));
@@ -422,8 +457,9 @@ impl<'a> ConstructorCheck<'a> {
     }
 
     /// The method that a send of `selector` to `receiver` runs, when it is known,
-    /// belongs to the package of `class_name` and creates something: how to name it
-    /// and what it calls. A constructor is reported where it is written.
+    /// belongs to the package of `class_name` and creates something or gives it up:
+    /// how to name it and what it calls. A constructor is reported where it is
+    /// written.
     fn helper(
         &self,
         class_name: &str,
@@ -431,8 +467,12 @@ impl<'a> ConstructorCheck<'a> {
         selector: &MessageSelector,
     ) -> Option<(EcoString, Vec<EcoString>)> {
         let selector = selector.name();
+        // `target` answers what the method sends to `self`; `found_from` is where the
+        // look-up of the method itself starts.
         let (target, class_side) = match receiver {
-            _ if receiver.is_self() => (class_name, true),
+            _ if receiver.is_self() || matches!(receiver, Expression::Super(_)) => {
+                (class_name, true)
+            }
             Expression::ClassReference {
                 name,
                 package: None,
@@ -448,7 +488,12 @@ impl<'a> ConstructorCheck<'a> {
             if ClassInfo::is_process_bound_class_selector(&selector) {
                 return None;
             }
-            self.hierarchy.find_class_method(target, &selector)?
+            let found_from = if matches!(receiver, Expression::Super(_)) {
+                self.hierarchy.get_class(target)?.superclass.clone()?
+            } else {
+                target.into()
+            };
+            self.hierarchy.find_class_method(&found_from, &selector)?
         } else {
             if self.hierarchy.is_actor_subclass(target) || self.is_overridden(target, &selector) {
                 return None;
@@ -467,6 +512,18 @@ impl<'a> ConstructorCheck<'a> {
         let creating = published
             .iter()
             .find(|m| m.is_class_side == class_side && m.selector == selector)?;
+        let runs_as_written = |(side, sent): &(bool, EcoString)| {
+            let found = if *side {
+                self.hierarchy.find_class_method(target, sent)
+            } else {
+                self.hierarchy.find_method(target, sent)
+            };
+            found.is_some_and(|found| found.defined_in == definer)
+                && (*side || !self.is_overridden(target, sent))
+        };
+        if !creating.through.iter().all(runs_as_written) {
+            return None;
+        }
         let side = if class_side { " class" } else { "" };
         Some((
             eco_format!("{definer}{side}>>{selector}"),

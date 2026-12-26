@@ -1759,14 +1759,14 @@ Common uses:
   In a constructor the lint also reports `Ets new:type:`, `private:`, `protected:` and `newOrExisting:type:`, and it follows helpers of the same package: class methods, methods of a non-actor object whose type the compiler knows, and functions in your `native/*.erl`. `startLink` and `startLink:` may link a process to their caller, which is what they are for.
 
   **What the lint can't see.** It stays silent when it cannot decide, so no warning is no proof:
-    - a receiver whose type the compiler doesn't know, or a method that a subclass overrides;
+    - a receiver whose type the compiler doesn't know, or a method, or one that it sends to `self`, that a subclass overrides;
     - a block that is stored or passed to a method of your own. It may run in another process;
-    - a helper of one class that reaches the resource only through another class, or, in another file, through a native function;
+    - a helper of one class that reaches the resource only through another class, or, in another file, through a native function or a method defined outside its class body (`Helper >> open => …`);
     - calls to other packages and to OTP modules (`gen_tcp`, `file`, `digraph`), and an Erlang `fun`;
     - in the REPL, helpers of a class that was compiled earlier;
     - `ClassBuilder classMethods:` blocks.
 
-  It also stays silent when the same method gives the resource up again (`ets:delete/1`, `port_close`, `cancel_timer`, `Ets delete`). The development check above finds some of the rest when the constructor runs.
+  It also stays silent when the same method, or the same native function, gives such a resource up again (`ets:delete/1`, `port_close`, `cancel_timer`, `Ets delete`). The development check above finds some of the rest when the constructor runs.
 - **Supervisor lifecycle:** `class supervise`, `class current` (configuration such as `childSpecs` and `strategy` is instance-side, ADR 0135)
 - **Singleton access:** `class current` — ask the runtime for the named Actor that is the singleton (see [A class has no state](#a-class-has-no-state-adr-0153) below)
 

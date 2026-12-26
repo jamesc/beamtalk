@@ -2206,6 +2206,7 @@ process_calls_follow_the_module_and_skip_funs_test() ->
         "loop(X) -> loop(X).\n"
         "in_fun() -> fun() -> ets:new(t, []) end.\n"
         "temporary() -> T = ets:new(t, []), ets:delete(T).\n"
+        "qualified() -> m:direct().\n"
         "own_name(X) -> register(X).\n"
         "register(X) -> X.\n"
         "pure(X) -> ets:lookup(t, X).\n"
@@ -2213,6 +2214,7 @@ process_calls_follow_the_module_and_skip_funs_test() ->
     ?assertEqual(
         #{
             {<<"direct">>, 0} => [<<"ets:new/2">>],
+            {<<"qualified">>, 0} => [<<"ets:new/2">>],
             {<<"through">>, 1} => [<<"erlang:link/1">>, <<"ets:new/2">>],
             {<<"helper">>, 1} => [<<"erlang:link/1">>, <<"ets:new/2">>],
             {<<"temporary">>, 0} => [<<"ets:delete/1">>, <<"ets:new/2">>]
