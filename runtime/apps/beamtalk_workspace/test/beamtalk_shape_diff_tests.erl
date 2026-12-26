@@ -302,6 +302,21 @@ instances_suspended_is_an_error_test() ->
     ?assertEqual([Pid1], maps:get(pids, Finding)),
     ?assertEqual(2, maps:get(to_version, Finding)).
 
+%% One reason holds for all of them, also for one whose worker crashed (BT-7179).
+suspended_because_no_actor_counts_all_test() ->
+    Module = 'bt@stdlib@integer',
+    {module, Module} = code:ensure_loaded(Module),
+    NoCode = {left_suspended, {'EXIT', {undef, [{Module, code_change, [], []}]}}},
+    ?assertMatch(
+        <<"2 live instances of Cart are suspended", _/binary>>,
+        beamtalk_shape_diff:not_an_actor_text(
+            <<"Cart">>, [{self(), worker_crashed}, {self(), {error, NoCode}}]
+        )
+    ),
+    ?assertEqual(
+        none, beamtalk_shape_diff:not_an_actor_text(<<"Cart">>, [{self(), worker_crashed}])
+    ).
+
 %% Row 5, negative: no suspended instances -> no finding.
 no_suspended_instances_produces_no_finding_test() ->
     Outcome = #{migrated => 3, suspended => [], busy => [], not_upgraded => []},

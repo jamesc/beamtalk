@@ -312,186 +312,11 @@ direct_constructor_test_() ->
     ]}.
 
 %%====================================================================
-%% BT-4126: reload-time warning for stale baked verdicts
+%% BT-4409: the constructor fast path behind the ADR 0142 guard
 %%====================================================================
 
 start_subclass(Name, Superclass, Meta) ->
     beamtalk_test_class:start(Name, class_info_with_module(?HELPER, Superclass, Meta)).
-
-reload(Name, Meta) ->
-    {ok, _} = beamtalk_object_class:update_class(Name, #{module => ?HELPER, meta => Meta}),
-    ok.
-
-%% Run Fun with a logger handler forwarding every event to this process, and
-%% return the BT-4126 warnings (the metadata maps carrying `Key`) it logged.
-%% Lifts the primary level to `all` for the run and restores whatever it was
-%% (test/sys.config sets `warning` so the warnings_file sink captures them).
-stale_warnings(Key, Fun) ->
-    beamtalk_test_log:with_capture(all, fun() ->
-        Fun(),
-        [Meta || #{level := warning, meta := #{Key := _} = Meta} <- beamtalk_test_log:drain()]
-    end).
-
-stale_verdict_warning_test_() ->
-    {setup, fun setup/0, fun(_) -> ok end, [
-        {"reload gaining new: warns naming every transitive stale subclass", fun() ->
-            Parent = beamtalk_test_class:start(
-                'BT4126Parent', class_info(#{class_method_info => #{}})
-            ),
-            Child = start_subclass('BT4126Child', 'BT4126Parent', #{
-                direct_constructors => [new, 'new:']
-            }),
-            %% Only `new` baked: `new/0` is its own override slot, never stale.
-            NewOnly = start_subclass('BT4126NewOnly', 'BT4126Parent', #{
-                direct_constructors => [new]
-            }),
-            Grandchild = start_subclass('BT4126Grandchild', 'BT4126Child', #{
-                direct_constructors => ['new:']
-            }),
-            try
-                Warnings = stale_warnings(stale_direct_constructors, fun() ->
-                    reload('BT4126Parent', #{class_method_info => ?USER_NEW1})
-                end),
-                ?assertMatch(
-                    [#{class := 'BT4126Parent', stale_direct_constructors := _}], Warnings
-                ),
-                [#{stale_direct_constructors := Stale}] = Warnings,
-                ?assertEqual(['BT4126Child', 'BT4126Grandchild'], lists:sort(Stale))
-            after
-                [
-                    beamtalk_test_class:stop(Name)
-                 || Name <- [Grandchild, NewOnly, Child, Parent]
-                ]
-            end
-        end},
-        {"reload without a new: change stays silent", fun() ->
-            Parent = beamtalk_test_class:start(
-                'BT4126Quiet', class_info(#{class_method_info => #{}})
-            ),
-            Child = start_subclass('BT4126QuietChild', 'BT4126Quiet', #{
-                direct_constructors => ['new:']
-            }),
-            try
-                ?assertEqual(
-                    [],
-                    stale_warnings(stale_direct_constructors, fun() ->
-                        reload('BT4126Quiet', #{
-                            class_method_info => #{'x' => #{arity => 0}}
-                        })
-                    end)
-                )
-            after
-                [beamtalk_test_class:stop(Name) || Name <- [Child, Parent]]
-            end
-        end},
-        {"reload keeping an existing new: stays silent", fun() ->
-            %% Already had `new:`: any stale child was reported when it was
-            %% gained, so reloading again must not repeat the warning.
-            Parent = beamtalk_test_class:start(
-                'BT4126Kept', class_info(#{class_method_info => ?USER_NEW1})
-            ),
-            Child = start_subclass('BT4126KeptChild', 'BT4126Kept', #{
-                direct_constructors => ['new:']
-            }),
-            try
-                ?assertEqual(
-                    [],
-                    stale_warnings(stale_direct_constructors, fun() ->
-                        reload('BT4126Kept', #{class_method_info => ?USER_NEW1})
-                    end)
-                )
-            after
-                [beamtalk_test_class:stop(Name) || Name <- [Child, Parent]]
-            end
-        end},
-        {"reload gaining new: with no stale subclass stays silent", fun() ->
-            Parent = beamtalk_test_class:start(
-                'BT4126Fresh', class_info(#{class_method_info => #{}})
-            ),
-            %% Recompiled against the new parent: verdict already omits `new:`.
-            Child = start_subclass('BT4126FreshChild', 'BT4126Fresh', #{
-                direct_constructors => [new]
-            }),
-            try
-                ?assertEqual(
-                    [],
-                    stale_warnings(stale_direct_constructors, fun() ->
-                        reload('BT4126Fresh', #{class_method_info => ?USER_NEW1})
-                    end)
-                )
-            after
-                [beamtalk_test_class:stop(Name) || Name <- [Child, Parent]]
-            end
-        end},
-        {"installing a class-side new: fun warns naming the stale subclass", fun() ->
-            Parent = beamtalk_test_class:start(
-                'BT4126PutParent', class_info(#{class_method_info => #{}})
-            ),
-            Child = start_subclass('BT4126PutChild', 'BT4126PutParent', #{
-                direct_constructors => ['new:']
-            }),
-            try
-                Warnings = stale_warnings(stale_direct_constructors, fun() ->
-                    ok = beamtalk_test_class_row:reload_class_fun(
-                        Parent, 'new:', fun(_Self, Args) -> Args end
-                    )
-                end),
-                ?assertMatch(
-                    [
-                        #{
-                            class := 'BT4126PutParent',
-                            stale_direct_constructors := ['BT4126PutChild']
-                        }
-                    ],
-                    Warnings
-                ),
-                %% Patching it again is not a gain: no repeat.
-                ?assertEqual(
-                    [],
-                    stale_warnings(stale_direct_constructors, fun() ->
-                        ok = beamtalk_test_class_row:install_class_fun(
-                            Parent, 'new:', fun(_Self, Args) -> Args end
-                        )
-                    end)
-                )
-            after
-                [beamtalk_test_class:stop(Name) || Name <- [Child, Parent]]
-            end
-        end},
-        {"class-method changes leave no stale static verdict to warn about", fun() ->
-            %% BT-4301: every static class-method call site is guarded by
-            %% `direct_call_ok/2` (ADR 0142 §2), which a runtime fun turns
-            %% off, so nothing is baked that a reload or a runtime fun
-            %% could strand: the BT-4126 class-method warning is gone.
-            Info = #{'x:y:' => #{arity => 2}, 'make' => #{arity => 0}},
-            Class = beamtalk_test_class:start(
-                'BT4301NoStale', class_info(#{class_method_info => Info})
-            ),
-            try
-                ?assertEqual(
-                    [],
-                    stale_warnings(stale_direct_class_methods, fun() ->
-                        reload('BT4301NoStale', #{class_method_info => #{}}),
-                        ok = beamtalk_test_class_row:install_class_fun(
-                            Class, 'make', fun(_Self) -> made end
-                        )
-                    end)
-                ),
-                ?assertNot(
-                    beamtalk_class_shadow_flags:direct_call_ok(
-                        beamtalk_class_registry:class_object_tag('BT4301NoStale'),
-                        'BT4301NoStale'
-                    )
-                )
-            after
-                beamtalk_test_class:stop(Class)
-            end
-        end}
-    ]}.
-
-%%====================================================================
-%% BT-4409: the constructor fast path behind the ADR 0142 guard
-%%====================================================================
 
 reload_with(Name, Module, Meta) ->
     {module, Module} = code:ensure_loaded(Module),
@@ -986,57 +811,49 @@ static_new_key_test_() ->
 
 indirect_value_subclass_test_() ->
     {setup, fun setup/0, fun(_) -> ok end, [
-        {"an indirect subclass is named when its ancestor gains new:, and routes new: to it",
-            fun() ->
-                %% Mid is the `Value subclass:`; Leaf is an indirect Value
-                %% subclass whose verdicts BT-4132 bakes (`new` and `new:`).
-                Mid = start_subclass('BT4132Mid', 'Value', #{
-                    direct_constructors => [new, 'new:'], defines_user_class_new1 => false
+        {"an indirect subclass routes new: to an ancestor that gains one", fun() ->
+            %% Mid is the `Value subclass:`; Leaf is an indirect Value
+            %% subclass whose verdicts BT-4132 bakes (`new` and `new:`).
+            Mid = start_subclass('BT4132Mid', 'Value', #{
+                direct_constructors => [new, 'new:'], defines_user_class_new1 => false
+            }),
+            Leaf = start_subclass('BT4132Leaf', 'BT4132Mid', #{
+                direct_constructors => [new, 'new:'], defines_user_class_new1 => false
+            }),
+            try
+                ?assertEqual(
+                    allocator, beamtalk_class_dispatch:constructor_answer('BT4132Leaf', 'new:')
+                ),
+                ?assertEqual(
+                    {self(), #{a => 1}},
+                    beamtalk_class_dispatch:class_send(Leaf, 'new:', [#{a => 1}])
+                ),
+                ok = reload_with('BT4132Mid', ?NEW1_HELPER, #{
+                    class_method_info => ?USER_NEW1,
+                    direct_constructors => [new],
+                    defines_user_class_new1 => true
                 }),
-                Leaf = start_subclass('BT4132Leaf', 'BT4132Mid', #{
-                    direct_constructors => [new, 'new:'], defines_user_class_new1 => false
-                }),
-                try
-                    ?assertEqual(
-                        allocator, beamtalk_class_dispatch:constructor_answer('BT4132Leaf', 'new:')
-                    ),
-                    ?assertEqual(
-                        {self(), #{a => 1}},
-                        beamtalk_class_dispatch:class_send(Leaf, 'new:', [#{a => 1}])
-                    ),
-                    Warnings = stale_warnings(stale_direct_constructors, fun() ->
-                        ok = reload_with('BT4132Mid', ?NEW1_HELPER, #{
-                            class_method_info => ?USER_NEW1,
-                            direct_constructors => [new],
-                            defines_user_class_new1 => true
-                        })
-                    end),
-                    ?assertMatch(
-                        [#{class := 'BT4132Mid', stale_direct_constructors := ['BT4132Leaf']}],
-                        Warnings
-                    ),
-                    %% The guard (BT-4409) makes the warning informational:
-                    %% the loaded Leaf's dynamic `new:` already routes through
-                    %% Mid's user `new:` in Leaf's owner.
-                    ?assertEqual(
-                        user, beamtalk_class_dispatch:constructor_answer('BT4132Leaf', 'new:')
-                    ),
-                    ?assertEqual(
-                        error,
-                        beamtalk_class_dispatch:lookup_direct_constructor('BT4132Leaf', 'new:', [
-                            #{a => 1}
-                        ])
-                    ),
-                    ?assertEqual(
-                        {ancestor_new1, owner('BT4132Leaf'), #{a => 1}},
-                        beamtalk_class_dispatch:class_send(Leaf, 'new:', [#{a => 1}])
-                    ),
-                    %% `new/0` is its own override slot: Leaf's `new` stays direct.
-                    ?assertEqual(self(), beamtalk_class_dispatch:class_send(Leaf, new, []))
-                after
-                    [beamtalk_test_class:stop(Name) || Name <- [Leaf, Mid]]
-                end
-            end},
+                %% The loaded Leaf's dynamic `new:` routes through Mid's user `new:` in
+                %% Leaf's owner, without being compiled again.
+                ?assertEqual(
+                    user, beamtalk_class_dispatch:constructor_answer('BT4132Leaf', 'new:')
+                ),
+                ?assertEqual(
+                    error,
+                    beamtalk_class_dispatch:lookup_direct_constructor('BT4132Leaf', 'new:', [
+                        #{a => 1}
+                    ])
+                ),
+                ?assertEqual(
+                    {ancestor_new1, owner('BT4132Leaf'), #{a => 1}},
+                    beamtalk_class_dispatch:class_send(Leaf, 'new:', [#{a => 1}])
+                ),
+                %% `new/0` is its own override slot: Leaf's `new` stays direct.
+                ?assertEqual(self(), beamtalk_class_dispatch:class_send(Leaf, new, []))
+            after
+                [beamtalk_test_class:stop(Name) || Name <- [Leaf, Mid]]
+            end
+        end},
         {"the compiled stdlib publishes the facts that let Bag's dynamic new: build in the caller",
             fun() ->
                 %% Over the real compiled stdlib chain, not a fixture: if

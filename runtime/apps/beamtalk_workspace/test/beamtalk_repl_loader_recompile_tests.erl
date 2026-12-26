@@ -234,9 +234,9 @@ other_load_only_logs(Ctx = #{a := A, b := B, c := C}) ->
     {"a load that is not the workspace's", fun() ->
         [write(Ctx, Name, Text) || {Name, Text} <- chain(Ctx, "Actor")],
         sync(Ctx),
-        Warned = fun(Name, {Module, Beam}) ->
+        Warned = fun(Name, Change) ->
             Events = beamtalk_test_log:with_capture(fun() ->
-                {module, Module} = code:load_binary(Module, "nofile", Beam),
+                {ok, _} = Change(),
                 beamtalk_test_log:drain()
             end),
             [
@@ -246,7 +246,16 @@ other_load_only_logs(Ctx = #{a := A, b := B, c := C}) ->
             ]
         end,
         Load = fun(Name, Super) ->
-            Warned(Name, compile(Ctx, Name, [Super, " subclass: ", Name, "\n  one => 1\n"]))
+            {Module, Beam} = compile(Ctx, Name, [Super, " subclass: ", Name, "\n  one => 1\n"]),
+            Warned(Name, fun() ->
+                {module, Module} = code:load_binary(Module, "nofile", Beam),
+                {ok, Module}
+            end)
+        end,
+        Build = fun(Name) ->
+            beamtalk_class_builder:register(#{
+                className => list_to_atom(Name), superclassRef => 'Value'
+            })
         end,
         ?assertEqual([], Load(A, "Actor")),
         %% Modules are loaded in any order.
@@ -256,17 +265,18 @@ other_load_only_logs(Ctx = #{a := A, b := B, c := C}) ->
         %% No build knew a class that `ClassBuilder` makes.
         Built = A ++ "built",
         ?assertEqual([], Load(B ++ "kid", Built)),
-        Events = beamtalk_test_log:with_capture(fun() ->
-            {ok, _} = beamtalk_class_builder:register(#{
-                className => list_to_atom(Built), superclassRef => 'Value'
-            }),
-            beamtalk_test_log:drain()
-        end),
-        ?assertMatch([_], [
-            E
-         || #{level := warning, meta := #{subclasses := Kids}} = E <- Events,
-            Kids =:= [list_to_atom(B ++ "kid")]
-        ]),
+        ?assertEqual([[list_to_atom(B ++ "kid")]], Warned(Built, fun() -> Build(Built) end)),
+        %% Nor one that gets the name of a missing superclass. Its own subclass is not concerned.
+        [Before, After] = [A ++ "before", A ++ "after"],
+        {ok, _} = Build(Before),
+        ?assertEqual([], Load(C ++ "own", Before)),
+        ?assertEqual([], Load(C ++ "kid", After)),
+        ?assertEqual(
+            [[list_to_atom(C ++ "kid")]],
+            Warned(After, fun() ->
+                beamtalk_class_registrar:rename(list_to_atom(Before), list_to_atom(After))
+            end)
+        ),
         ?assertEqual([[list_to_atom(B), list_to_atom(C)]], Load(A, "Value")),
         %% Compiled code calls the module of a class directly.
         {ok, KidModule} = beamtalk_class_metadata:lookup_module(list_to_atom(C)),
