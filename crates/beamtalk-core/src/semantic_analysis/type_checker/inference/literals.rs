@@ -67,7 +67,8 @@ impl TypeChecker {
     /// diagnostic so the user sees a likely runtime bug rather than the silent
     /// degradation to `List(Dynamic)` that [`tail_element_type`] performs.
     ///
-    /// What is left of a class (`Symbol \ #a`) is judged like the class.
+    /// What is left of a class (`Symbol \ #a`) is judged like the class, and a
+    /// single symbol (`#a`) is no list either.
     ///
     /// Returns `None` (no diagnostic) for `List` tails — proper by construction —
     /// and for `Dynamic`/`Union`/`Meta`/`Never`, which are too uncertain to flag
@@ -82,6 +83,7 @@ impl TypeChecker {
                     .display_for_diagnostic()
                     .unwrap_or_else(|| class_name.clone()),
             ),
+            InferredType::Singleton { .. } => tail_ty.display_for_diagnostic(),
             _ => None,
         }
     }
