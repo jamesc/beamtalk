@@ -672,8 +672,9 @@ call, the constructor owner, and `self new`.
 - `user`: a method that a user wrote, own or inherited, compiled, an extension or a run-time
   fun. It runs like any class method.
 - `own`: the class's own compiled `class new`. Its module's `new/0` calls it.
-- `allocator`: no user's method. The look-up ends at `Value`'s or `Actor`'s, which is what the
-  module's generated `new/0` or `new/1` does, or at nothing.
+- `allocator`: no user's method. The look-up ends at `Value`'s, or at `Actor`'s `new`, which is
+  what the module's generated `new/0` or `new/1` does, or at nothing. `Actor`'s `new:` counts as
+  a user's: it runs, and refuses.
 
 The class that has the method says whether it is a user's (`defines_user_class_new0` and
 `defines_user_class_new1`, which the compiler publishes); a class that says nothing has a
@@ -1420,18 +1421,22 @@ metaclass_object_send(ClassName, Selector, Args) ->
                     beamtalk_class_registry:class_exists(ClassName)
             of
                 true -> metaclass_chain_send(ClassName, Selector, Args);
-                false -> instantiate(ClassName, Selector, Args, default)
+                false -> metaclass_construct(ClassName, Selector, Args)
             end;
         true ->
-            case beamtalk_class_dispatch_caller:construct(ClassName, Selector, Args, default) of
-                no_method -> metaclass_chain_send(ClassName, Selector, Args);
-                Reply -> class_reply(Reply)
-            end;
+            metaclass_construct(ClassName, Selector, Args);
         false ->
             case class_method_owner(ClassName, Selector) of
                 {class_chain, _} -> metaclass_chain_send(ClassName, Selector, Args);
                 _ClassMethod -> class_object_send(ClassName, Selector, Args, default)
             end
+    end.
+
+-spec metaclass_construct(class_name(), selector(), list()) -> term().
+metaclass_construct(ClassName, Selector, Args) ->
+    case beamtalk_class_dispatch_caller:construct(ClassName, Selector, Args, default) of
+        no_method -> metaclass_chain_send(ClassName, Selector, Args);
+        Reply -> class_reply(Reply)
     end.
 
 %% A send that no class method answers: the `Metaclass` chain, or `does_not_understand`.
