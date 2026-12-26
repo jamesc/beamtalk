@@ -1232,7 +1232,8 @@ impl ProjectIndex {
     pub fn set_root_packages(&mut self, root_packages: Vec<(Utf8PathBuf, EcoString)>) {
         self.invalidate_derived();
         self.root_packages = root_packages;
-        self.restamp_file_classes();
+        let files = self.file_hierarchies.keys().cloned().collect();
+        self.restamp_file_classes(files);
         self.restamp_file_aliases();
     }
 
@@ -1246,8 +1247,7 @@ impl ProjectIndex {
     /// The class counterpart of [`Self::restamp_file_aliases`]. It overwrites:
     /// a more specific root may have been registered since a file was first
     /// stamped.
-    fn restamp_file_classes(&mut self) {
-        let files: Vec<Utf8PathBuf> = self.file_hierarchies.keys().cloned().collect();
+    fn restamp_file_classes(&mut self, files: Vec<Utf8PathBuf>) {
         let mut restamped: Vec<EcoString> = Vec::new();
         for file in files {
             let package = self.known_package_for_file(&file);
@@ -1267,7 +1267,9 @@ impl ProjectIndex {
                 restamped.extend(names.iter().cloned());
             }
         }
-        self.remerge_classes(&restamped);
+        if !restamped.is_empty() {
+            self.remerge_classes(&restamped);
+        }
     }
 
     /// Re-derives the package stamp for every tracked alias entry and
@@ -1341,9 +1343,10 @@ impl ProjectIndex {
     pub fn mark_stdlib_file(&mut self, file: Utf8PathBuf) {
         self.invalidate_derived();
         let had_aliases = self.file_aliases.contains_key(&file);
-        let newly_marked = self.stdlib_files.insert(file);
+        let newly_marked = self.stdlib_files.insert(file.clone());
         if newly_marked {
-            self.restamp_file_classes();
+            // Only this file's package can have changed.
+            self.restamp_file_classes(vec![file]);
             if had_aliases {
                 self.restamp_file_aliases();
             }
