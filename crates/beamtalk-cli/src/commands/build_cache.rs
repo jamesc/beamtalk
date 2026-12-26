@@ -68,7 +68,8 @@ pub(crate) const CACHE_FILENAME: &str = ".beamtalk-pass1-cache.json";
 /// v12: the cache records the rule those verdicts were made by
 /// (`constructor_rule`).
 /// v13: `ClassInfo` gained `slot_getters` (BT-7120).
-const CACHE_VERSION: u32 = 13;
+/// v14: `ClassInfo` gained `resource_methods` (BT-7199).
+const CACHE_VERSION: u32 = 14;
 
 /// On-disk representation of the Pass 1 metadata cache.
 ///

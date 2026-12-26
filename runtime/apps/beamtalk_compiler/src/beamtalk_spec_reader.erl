@@ -29,6 +29,7 @@ across all clauses (BT-4457).
     read_specs/1,
     read_specs_batch/1,
     add_export_only_entries/2,
+    add_process_calls/2,
     read_raw_specs/1,
     read_types/1,
     format_erlang_spec/1,
@@ -42,7 +43,9 @@ across all clauses (BT-4457).
     extract_specs_from_forms/1,
     merge_return_types/1,
     map_return_type/1,
-    parallel_map/3
+    parallel_map/3,
+    process_calls_of_forms/1,
+    traced_calls/0
 ]).
 -endif.
 
@@ -165,6 +168,143 @@ add_export_only_entries(BeamFile, Specs) ->
         {error, beam_lib, _Reason} ->
             Specs
     end.
+
+-doc """
+Add `process_calls => [<<"ets:new/2">>, ...]` to the entry of every function of `BeamFile`
+that makes such a call itself or through functions of the same module (BT-7199).
+
+The calls are those of `traced_calls/0`: they create something tied to the process that runs
+them, or give it up again. This only reports them; the compiler's `class-method-process-resource`
+lint judges them (`crates/beamtalk-core/src/semantic_analysis/validators/`). A call inside a
+`fun` is left out, because another process may run it.
+
+OTP's own modules are skipped: which of their calls outlive the function depends on more than
+one module. `Specs` is returned unchanged when the file has no abstract code.
+""".
+-spec add_process_calls(file:filename_all(), [map()]) -> [map()].
+add_process_calls(BeamFile, Specs) ->
+    case (not is_otp_beam(BeamFile)) andalso imports_traced_call(BeamFile) of
+        true ->
+            case beam_lib:chunks(BeamFile, [abstract_code]) of
+                {ok, {_Module, [{abstract_code, {raw_abstract_v1, Forms}}]}} ->
+                    ByFunction = process_calls_of_forms(Forms),
+                    [with_process_calls(Entry, ByFunction) || Entry <- Specs];
+                _ ->
+                    Specs
+            end;
+        false ->
+            Specs
+    end.
+
+-spec is_otp_beam(file:filename_all()) -> boolean().
+is_otp_beam(BeamFile) ->
+    Otp = filename:split(code:lib_dir()),
+    lists:prefix(Otp, filename:split(unicode:characters_to_list(filename:absname(BeamFile)))).
+
+%% The `imports` chunk is small, so a module that makes no such call is not decoded.
+-spec imports_traced_call(file:filename_all()) -> boolean().
+imports_traced_call(BeamFile) ->
+    case beam_lib:chunks(BeamFile, [imports]) of
+        {ok, {_Module, [{imports, Imports}]}} ->
+            lists:any(fun({M, F, _A}) -> lists:member({M, F}, traced_calls()) end, Imports);
+        {error, beam_lib, _Reason} ->
+            false
+    end.
+
+-spec with_process_calls(map(), #{{binary(), arity()} => [binary()]}) -> map().
+with_process_calls(#{name := Name, arity := Arity} = Entry, ByFunction) ->
+    case ByFunction of
+        #{{Name, Arity} := Calls} -> Entry#{process_calls => Calls};
+        #{} -> Entry
+    end.
+
+%% The calls that `add_process_calls/2` reports. The compiler's table of them and this list are
+%% held together by `test/fixtures/process_calls_conformance.json`.
+-spec traced_calls() -> [{module(), atom()}].
+traced_calls() ->
+    [
+        {erlang, cancel_timer},
+        {erlang, demonitor},
+        {erlang, link},
+        {erlang, monitor},
+        {erlang, open_port},
+        {erlang, port_close},
+        {erlang, register},
+        {erlang, send_after},
+        {erlang, spawn_link},
+        {erlang, start_timer},
+        {erlang, unlink},
+        {erlang, unregister},
+        {ets, delete},
+        {ets, give_away},
+        {ets, new},
+        {timer, apply_interval},
+        {timer, apply_repeatedly},
+        {timer, cancel},
+        {timer, send_after},
+        {timer, send_interval}
+    ].
+
+%% Every function that reaches a traced call, with the calls it reaches, sorted.
+-spec process_calls_of_forms([term()]) -> #{{binary(), arity()} => [binary()]}.
+process_calls_of_forms(Forms) ->
+    Direct =
+        #{
+            {Name, Arity} => calls_in(Clauses, [])
+         || {function, _, Name, Arity, Clauses} <- Forms
+        },
+    maps:from_list([
+        {{atom_to_binary(Name, utf8), Arity}, Calls}
+     || {Name, Arity} <- maps:keys(Direct),
+        [_ | _] = Calls <- [traced_from([{Name, Arity}], Direct, #{}, [])]
+    ]).
+
+%% Follow calls within the module from the functions in the first argument.
+traced_from([], _Direct, _Seen, Found) ->
+    lists:usort(Found);
+traced_from([Function | Rest], Direct, Seen, Found) when is_map_key(Function, Seen) ->
+    traced_from(Rest, Direct, Seen, Found);
+traced_from([Function | Rest], Direct, Seen, Found) ->
+    {Local, Remote} = lists:partition(
+        fun(Call) -> is_map_key(Call, Direct) end, maps:get(Function, Direct)
+    ),
+    Traced = [traced_call(Call) || Call <- Remote],
+    traced_from(Local ++ Rest, Direct, Seen#{Function => true}, lists:append(Traced) ++ Found).
+
+%% A bare call of a function that the module does not define is an auto-imported BIF.
+traced_call({Name, Arity}) ->
+    traced_call({erlang, Name, Arity});
+traced_call({Module, Name, Arity}) ->
+    case lists:member({Module, Name}, traced_calls()) of
+        true ->
+            [
+                iolist_to_binary([
+                    atom_to_binary(Module, utf8),
+                    $:,
+                    atom_to_binary(Name, utf8),
+                    $/,
+                    integer_to_binary(Arity)
+                ])
+            ];
+        false ->
+            []
+    end.
+
+%% The calls in a piece of abstract code: `{Name, Arity}` or `{Module, Name, Arity}`.
+calls_in({'fun', _, _}, Acc) ->
+    Acc;
+calls_in({named_fun, _, _, _}, Acc) ->
+    Acc;
+calls_in({call, _, {remote, _, {atom, _, Module}, {atom, _, Name}}, Args}, Acc) ->
+    calls_in(Args, [{Module, Name, length(Args)} | Acc]);
+calls_in({call, _, {atom, _, Name}, Args}, Acc) ->
+    calls_in(Args, [{Name, length(Args)} | Acc]);
+calls_in([Head | Tail], Acc) ->
+    calls_in(Tail, calls_in(Head, Acc));
+calls_in(Node, Acc) when is_tuple(Node) ->
+    calls_in(tuple_to_list(Node), Acc);
+calls_in(_Leaf, Acc) ->
+    Acc.
 
 %% Order-preserving, bounded-concurrency parallel map. Splits `List' into at
 %% most `N' contiguous chunks, processes each chunk sequentially in its own

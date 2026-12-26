@@ -65,6 +65,12 @@ bytes class                  // => Binary
 bytes asString unwrap        // => "YWJj"
 ```
 
+### "constructor `…` calls `…`, which creates a resource tied to the process that runs it" (`class-method-process-resource`)
+
+A class-side `new`, `new:`, `startLink` or `startLink:` creates an ETS table, a port, a link, a monitor or a timer. Nothing changes yet. In a later release constructors run in the process that calls them, and what they create ends with that caller.
+
+Create the resource in an Actor's `initialize`, which then owns it. If ending with the caller is what you want, put `@expect class_method_process_resource "why"` on the line before the call.
+
 ### "stale @expect …"
 
 The compiler now knows more, and the problem you silenced is no longer reported. Delete the `@expect` line.

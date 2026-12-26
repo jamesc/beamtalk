@@ -10,6 +10,10 @@
 
 Object subclass: DirectCtorCustom
 
-  class new => Erlang erlang self
+  class new =>
+    @expect class_method_process_resource "answers the process that ran it"
+    Erlang erlang self
 
-  class new: _init => Erlang erlang self
+  class new: _init =>
+    @expect class_method_process_resource "answers the process that ran it"
+    Erlang erlang self

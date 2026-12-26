@@ -1897,7 +1897,7 @@ fn run_class_aware_validators(
         &mut result.diagnostics,
     );
     // BT-4302: a class method that creates a resource tied to the caller.
-    validators::check_class_method_ffi(module, &result.class_hierarchy, &mut result.diagnostics);
+    validators::check_class_method_ffi(module, result, cx.native_type_registry);
     // ADR 0131 §6 and Phase 0 (BT-3745): outer-local writes that no
     // construct threads back are compile errors, not silent wrong answers.
     validators::check_local_threading(

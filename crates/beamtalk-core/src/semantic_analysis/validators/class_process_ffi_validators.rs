@@ -23,8 +23,9 @@
 //!    `Sub class >> m` definition (`ClassBuilder classMethods:` blocks are not
 //!    inspected in v1);
 //! 2. the class is known to the hierarchy and the selector is not
-//!    process-bound ([`ClassInfo::is_process_bound_class_selector`]: those
-//!    keep their routing whatever the class declares, so no hint can help);
+//!    process-bound ([`ClassInfo::is_process_bound_class_selector`]): the four
+//!    constructor selectors have a check of their own that also follows helpers
+//!    (`constructor_resource_validators`, BT-7199);
 //! 3. the body contains a direct `(Erlang mod) fn ...` call listed in
 //!    [`CLASS_METHOD_FFI`] with an effect in the caller.
 //!    Transitive calls (a helper does the FFI) are not followed in v1.
@@ -42,11 +43,16 @@
 //! Next to that table sits the allow-list of functions a class-side constructor
 //! may call and still run in the caller, [`RESOURCE_FREE_FFI`] (ADR 0167 §4).
 
+use std::cell::OnceCell;
+
+use super::constructor_resource_validators::ConstructorCheck;
 use crate::ast::{Expression, MessageSelector, MethodDefinition, Module};
 use crate::ast_walker::walk_expression;
 use crate::ffi_receiver::erlang_module_of_receiver;
+use crate::semantic_analysis::AnalysisResult;
 use crate::semantic_analysis::ClassHierarchy;
 use crate::semantic_analysis::class_hierarchy::ClassInfo;
+use crate::semantic_analysis::type_checker::NativeTypeRegistry;
 use crate::semantic_analysis::validators::structural_validators::{
     erlang_arity, erlang_function_name,
 };
@@ -55,7 +61,7 @@ use crate::source_analysis::{Diagnostic, DiagnosticCategory};
 /// Why a call is surprising in the caller
 /// (`class-method-process-resource`); selects the message wording.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum CallerEffect {
+pub(super) enum CallerEffect {
     /// The call creates a resource tied to the calling process (ETS table,
     /// port, linked process, link, monitor, registered name, timer).
     Resource,
@@ -67,12 +73,20 @@ enum CallerEffect {
 /// One curated row: an Erlang function whose effect depends on which process
 /// runs it, and its effect in the caller.
 #[derive(Debug)]
-struct ClassMethodFfi {
-    module: &'static str,
-    function: &'static str,
+pub(super) struct ClassMethodFfi {
+    pub(super) module: &'static str,
+    pub(super) function: &'static str,
     /// Effect when the method runs in the caller
     /// (`class-method-process-resource`).
-    in_caller: CallerEffect,
+    pub(super) in_caller: CallerEffect,
+}
+
+impl ClassMethodFfi {
+    /// This function as called with `selector`: `ets:new/2`.
+    pub(super) fn call(&self, selector: &MessageSelector, arguments: usize) -> String {
+        let arity = erlang_arity(selector, arguments);
+        format!("{}:{}/{arity}", self.module, self.function)
+    }
 }
 
 /// Builds a [`ClassMethodFfi`] row (keeps [`CLASS_METHOD_FFI`] one line per
@@ -119,6 +133,56 @@ const CLASS_METHOD_FFI: &[ClassMethodFfi] = &[
     row("timer", "send_after", RESOURCE),
     row("timer", "send_interval", RESOURCE),
 ];
+
+/// A function that ends or hands over what a [`RESOURCE`] function created.
+#[derive(Debug)]
+pub(super) struct GivesUp {
+    module: &'static str,
+    function: &'static str,
+    /// `None` for any arity.
+    arity: Option<usize>,
+}
+
+impl GivesUp {
+    pub(super) fn matches(&self, module: &str, function: &str, arity: usize) -> bool {
+        self.module == module
+            && self.function == function
+            && self.arity.is_none_or(|own| own == arity)
+    }
+}
+
+/// What gives up the resource that `module:function` creates: empty when it creates
+/// none, so every [`RESOURCE`] row of [`CLASS_METHOD_FFI`] has an entry.
+pub(super) fn given_up_by(module: &str, function: &str) -> &'static [GivesUp] {
+    const fn by(module: &'static str, function: &'static str, arity: Option<usize>) -> GivesUp {
+        GivesUp {
+            module,
+            function,
+            arity,
+        }
+    }
+    match (module, function) {
+        ("erlang", "link" | "spawn_link") => const { &[by("erlang", "unlink", None)] },
+        ("erlang", "monitor") => const { &[by("erlang", "demonitor", None)] },
+        ("erlang", "open_port") => const { &[by("erlang", "port_close", None)] },
+        ("erlang", "register") => const { &[by("erlang", "unregister", None)] },
+        ("erlang", "send_after" | "start_timer") => const { &[by("erlang", "cancel_timer", None)] },
+        // `ets:delete/2` deletes a key, not the table.
+        ("ets", "new") => const { &[by("ets", "delete", Some(1)), by("ets", "give_away", None)] },
+        ("timer", "apply_interval" | "apply_repeatedly" | "send_after" | "send_interval") => {
+            const { &[by("timer", "cancel", None)] }
+        }
+        _ => &[],
+    }
+}
+
+/// Whether `module:function/arity` gives up what some [`RESOURCE`] row creates.
+pub(super) fn is_giving_up(module: &str, function: &str, arity: usize) -> bool {
+    CLASS_METHOD_FFI
+        .iter()
+        .flat_map(|row| given_up_by(row.module, row.function))
+        .any(|row| row.matches(module, function, arity))
+}
 
 /// The functions a class-side constructor may call and still run in the caller
 /// (ADR 0167 §4): each creates nothing tied to the process that runs it (no
@@ -172,7 +236,7 @@ fn table_row(module: &str, function: &str) -> Option<&'static ClassMethodFfi> {
 }
 
 /// The row matching the FFI call `(Erlang <module>) <selector>`, if any.
-fn row_for_send(
+pub(super) fn row_for_send(
     receiver: &Expression,
     selector: &MessageSelector,
 ) -> Option<&'static ClassMethodFfi> {
@@ -203,24 +267,39 @@ pub(crate) fn resource_free_ffi_key() -> String {
 /// (see the module docs).
 pub(crate) fn check_class_method_ffi(
     module: &Module,
-    hierarchy: &ClassHierarchy,
-    diagnostics: &mut Vec<Diagnostic>,
+    result: &mut AnalysisResult,
+    native: Option<&NativeTypeRegistry>,
 ) {
+    let AnalysisResult {
+        class_hierarchy: hierarchy,
+        type_map: types,
+        diagnostics,
+        ..
+    } = result;
+    let (hierarchy, types) = (&*hierarchy, &*types);
+    // Made for the first constructor: most files write none.
+    let constructors = OnceCell::new();
+    let mut check = |class_name: &str, method: &MethodDefinition| {
+        if ClassInfo::is_process_bound_class_selector(&method.selector.name()) {
+            if hierarchy.has_class(class_name) {
+                constructors
+                    .get_or_init(|| ConstructorCheck::new(module, hierarchy, types, native))
+                    .check(class_name, method, diagnostics);
+            }
+        } else {
+            check_method(class_name, method, hierarchy, diagnostics);
+        }
+    };
     for class in &module.classes {
         for method in &class.class_methods {
-            check_method(class.name.name.as_str(), method, hierarchy, diagnostics);
+            check(class.name.name.as_str(), method);
         }
     }
     // Standalone `Foo class >> bar => ...` definitions are class methods of
     // `Foo` too.
     for standalone in &module.method_definitions {
         if standalone.is_class_method {
-            check_method(
-                standalone.class_name.name.as_str(),
-                &standalone.method,
-                hierarchy,
-                diagnostics,
-            );
+            check(standalone.class_name.name.as_str(), &standalone.method);
         }
     }
 }
@@ -232,9 +311,6 @@ fn check_method(
     diagnostics: &mut Vec<Diagnostic>,
 ) {
     let selector = method.selector.name();
-    if ClassInfo::is_process_bound_class_selector(&selector) {
-        return;
-    }
     if !hierarchy.has_class(class_name)
         || !hierarchy.runs_class_method_in_caller(class_name, &selector)
     {
@@ -258,12 +334,7 @@ fn check_method(
             let site = Site {
                 class_name,
                 selector: &selector,
-                call: format!(
-                    "`{}:{}/{}`",
-                    entry.module,
-                    entry.function,
-                    erlang_arity(ffi_selector, arguments.len())
-                ),
+                call: format!("`{}`", entry.call(ffi_selector, arguments.len())),
                 expr,
             };
             diagnostics.push(site.caller(entry.in_caller));
@@ -408,6 +479,37 @@ mod tests {
     }
 
     #[test]
+    fn every_resource_row_and_no_other_names_what_gives_it_up() {
+        for row in CLASS_METHOD_FFI {
+            let named = !given_up_by(row.module, row.function).is_empty();
+            assert_eq!(named, row.in_caller == RESOURCE, "{row:?}");
+        }
+    }
+
+    /// The spec reader reports exactly the calls that this table judges
+    /// (`beamtalk_spec_reader_tests:traced_calls_conformance_test`).
+    #[test]
+    fn traced_calls_match_the_spec_reader() {
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join(
+            "../../runtime/apps/beamtalk_compiler/test/fixtures/process_calls_conformance.json",
+        );
+        let shared: Vec<String> =
+            serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap();
+        let mut mine: Vec<String> = CLASS_METHOD_FFI
+            .iter()
+            .filter(|row| row.in_caller == RESOURCE)
+            .flat_map(|row| {
+                let undo = given_up_by(row.module, row.function);
+                std::iter::once(format!("{}:{}", row.module, row.function))
+                    .chain(undo.iter().map(|u| format!("{}:{}", u.module, u.function)))
+            })
+            .collect();
+        mine.sort();
+        mine.dedup();
+        assert_eq!(mine, shared);
+    }
+
+    #[test]
     fn resource_free_table_is_disjoint_from_the_lint_table_and_has_no_duplicates() {
         for (i, (module, function)) in RESOURCE_FREE_FFI.iter().enumerate() {
             assert!(
@@ -540,12 +642,6 @@ mod tests {
         ] {
             assert_eq!(in_caller(src).len(), 1, "{src}");
         }
-    }
-
-    #[test]
-    fn process_bound_selectors_are_not_inspected() {
-        let src = "Object subclass: Bound\n  class startLink => Erlang erlang self\n";
-        assert!(in_caller(src).is_empty());
     }
 
     // ── category / policy / @expect ──────────────────────────────────────

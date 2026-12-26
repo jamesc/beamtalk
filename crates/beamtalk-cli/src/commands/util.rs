@@ -1410,7 +1410,7 @@ pub(crate) mod tests {
     fn class_info_fields_are_classified_against_the_surface_hash() {
         use beamtalk_core::ast::{ConstantValue, SlotKind};
         use beamtalk_core::semantic_analysis::class_hierarchy::{
-            AutoConstructors, ClassHierarchy, ClassInfo, DeclaredType, MethodInfo,
+            AutoConstructors, ClassHierarchy, ClassInfo, DeclaredType, MethodInfo, ResourceMethod,
             SuperclassTypeArg,
         };
         use beamtalk_core::source_analysis::{lex_with_eof, parse};
@@ -1448,6 +1448,7 @@ pub(crate) mod tests {
             handle_scope: _,
             surface_incomplete: _,
             in_caller_constructors: _,
+            resource_methods: _,
             slot_getters: _,
             is_module_less: _,
             state: _,
@@ -1487,6 +1488,13 @@ pub(crate) mod tests {
             }),
             ("in_caller_constructors", Signature, |c| {
                 c.in_caller_constructors.push("new:".into());
+            }),
+            ("resource_methods", Signature, |c| {
+                c.resource_methods.push(ResourceMethod {
+                    selector: "open".into(),
+                    is_class_side: false,
+                    calls: vec!["ets:new/2".into()],
+                });
             }),
             // Generated and written getters have the same signature; codegen tells them apart.
             ("slot_getters", Signature, |c| {
