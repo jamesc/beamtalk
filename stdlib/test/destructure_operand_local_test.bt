@@ -5,17 +5,19 @@
 // is a local of the method, and can be read after it.
 TestCase subclass: DestructureOperandLocalTest
 
+  class sumFrom: n :: Integer -> Integer =>
+    {b, c} := {(a := n), 2}
+    a + b + c
+
   testInAMethod =>
-    {b, c} := {(a := 1), 2}.
+    {b, c} := {(a := 1), 2}
     self assert: a + b + c equals: 4
 
   testInABlock =>
-    sum := [{b, c} := {(a := 1), 2}. a + b + c] value.
+    sum := [
+      {b, c} := {(a := 1), 2}
+      a + b + c
+    ] value
     self assert: sum equals: 4
 
-  testInAClassMethod =>
-    self assert: (self class sumFrom: 1) equals: 4
-
-  class sumFrom: n :: Integer -> Integer =>
-    {b, c} := {(a := n), 2}.
-    a + b + c
+  testInAClassMethod => self assert: (self class sumFrom: 1) equals: 4
