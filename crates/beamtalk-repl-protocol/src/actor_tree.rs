@@ -81,13 +81,26 @@ pub fn parse_children(value: &Value, parent: &str) -> Option<Vec<TreeRow>> {
     Some(rows)
 }
 
-/// Add the rows whose pid `rows` does not have yet.
+/// Add the rows whose pid `rows` does not have yet. A row `rows` holds as a
+/// root takes the parent `extra` gives it: the snapshot can reach a nested
+/// registered supervisor as a root before it reaches its parent.
 pub fn merge_rows(rows: &mut Vec<TreeRow>, extra: Vec<TreeRow>) {
-    let mut known: HashSet<String> = rows.iter().filter_map(|r| r.pid.clone()).collect();
+    let mut known: HashMap<String, usize> = rows
+        .iter()
+        .enumerate()
+        .filter_map(|(i, r)| Some((r.pid.clone()?, i)))
+        .collect();
     for row in extra {
-        if row.pid.as_ref().is_none_or(|p| known.insert(p.clone())) {
-            rows.push(row);
+        if let Some(&i) = row.pid.as_ref().and_then(|p| known.get(p)) {
+            if rows[i].parent_pid.is_none() {
+                rows[i].parent_pid = row.parent_pid;
+            }
+            continue;
         }
+        if let Some(pid) = &row.pid {
+            known.insert(pid.clone(), rows.len());
+        }
+        rows.push(row);
     }
 }
 
@@ -295,12 +308,12 @@ fn render(
                     let same = members.iter().all(
                         |m| matches!(m, Entry::Supervisor { unlisted: n, .. } if n == unlisted),
                     );
-                    let how_many = if same {
-                        format!("{unlisted} ")
-                    } else {
-                        String::new()
+                    let what = match (same, *unlisted) {
+                        (true, 1) => "1 child".to_string(),
+                        (true, n) => format!("{n} children"),
+                        (false, _) => "children".to_string(),
                     };
-                    text = format!("{text} ({how_many}children not listed)");
+                    text = format!("{text} ({what} not listed)");
                 }
                 lines.push(Line { text, actors: 0 });
                 let below: Vec<&[Entry<'_>]> = members
@@ -370,11 +383,12 @@ pub fn actor_tree_lines(
     }
     let hidden = lines.split_off(max_lines);
     let hidden_actors: usize = hidden.iter().map(|l| l.actors).sum();
-    let left_out = if hidden_actors == 0 {
-        format!("{} more lines", hidden.len())
-    } else {
-        format!("{hidden_actors} more actors")
+    let (count, noun) = match hidden_actors {
+        0 => (hidden.len(), "line"),
+        n => (n, "actor"),
     };
+    let s = if count == 1 { "" } else { "s" };
+    let left_out = format!("{count} more {noun}{s}");
     let mut shown: Vec<String> = lines.into_iter().map(|l| l.text).collect();
     shown.push(format!(
         "  … and {left_out} (`Node current actors` lists every actor)"
@@ -665,6 +679,41 @@ mod tests {
         assert_eq!(rows.len(), 2);
         assert_eq!(rows[1].class.as_deref(), Some("W"));
         assert_eq!(rows[1].parent_pid.as_deref(), Some("<0.1.0>"));
+    }
+
+    #[test]
+    fn a_child_the_snapshot_roots_takes_the_parent_the_children_reply_names() {
+        let actors = [actor("Worker", 3)];
+        let mut rows = vec![
+            sup(2, "Named", None, 1),
+            row(3, "Worker", Some(2)),
+            sup(1, "Top", None, 1),
+        ];
+        assert_eq!(unlisted_supervisors(&rows), ["<0.1.0>"]);
+        merge_rows(&mut rows, vec![sup(2, "Named", Some(1), 1)]);
+        assert!(unlisted_supervisors(&rows).is_empty());
+        assert_eq!(
+            lines(&actors, &rows, false),
+            [
+                "  Top (<0.1.0>)",
+                "    Named (<0.2.0>)",
+                "      Worker (<0.3.0>)",
+            ]
+        );
+    }
+
+    #[test]
+    fn one_of_something_is_singular() {
+        let actors: Vec<ActorInfo> = (1..=3).map(|n| actor(&format!("C{n}"), n)).collect();
+        let out = actor_tree_lines(&actors, &[], false, 2, OutputMode::Plain);
+        assert_eq!(
+            out[2],
+            "  … and 1 more actor (`Node current actors` lists every actor)"
+        );
+        assert_eq!(
+            lines(&[], &[sup(1, "Pool", None, 1)], true),
+            ["  Pool (<0.1.0>) (1 child not listed)"]
+        );
     }
 
     #[test]
