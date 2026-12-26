@@ -54,6 +54,7 @@ facts_test_() ->
             {"a rename that a guard cut short", fun stuck_rename/0},
             {"nothing is seen before the guard", fun nothing_early/0},
             {"a class becomes a supervisor", fun becomes_supervisor/0},
+            {"a row that a test writes without selectors", fun row_without_selectors/0},
             {"changes while callers run", {timeout, 30, fun races/0}}
         ]}}.
 
@@ -66,6 +67,14 @@ two_classes(Facts) ->
     {ok, []} = ?MODEL:load(?A, 2, 'Object'),
     {ok, []} = ?MODEL:load(?B, 1, ?A),
     ok = beamtalk_class_assumptions:record(Facts).
+
+%% The row helpers of the tests write a class that loaded code relies on, as `match_subclasses_test`
+%% does with `Timer` once the stdlib is loaded.
+row_without_selectors() ->
+    ok = beamtalk_test_class_row:insert(?B, undefined, undefined, ?A, undefined),
+    ?assertMatch({ok, #{selectors := []}}, beamtalk_class_metadata:snapshot(?B)),
+    ok = beamtalk_test_class_row:merge_identity(?B, bt6614_side_b, undefined, ?A, undefined),
+    ?assertEqual({ok, bt6614_side_b, []}, beamtalk_class_metadata:lookup_methods(?B)).
 
 changed() -> changed(?B).
 

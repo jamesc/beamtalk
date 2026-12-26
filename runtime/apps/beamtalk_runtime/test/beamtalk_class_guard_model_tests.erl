@@ -59,8 +59,10 @@ pull_request_enabled() -> true.
 
 real_time_order() -> true.
 
-%% A case loads about ten modules, 2 ms each: 20,000 would take 7 to 11 minutes on a quiet machine.
-soak_divisor() -> 2.
+%% 4,000 of the 20,000 cases. A case loads about ten modules, and a load waits for every scheduler: a
+%% case takes 32 ms on a quiet machine but 73 ms beside three other soaks, as in the nightly. There
+%% 10,000 cases outran the 900 seconds of a node.
+soak_divisor() -> 5.
 
 %%% ===========================================================================
 %%% Cases
@@ -70,7 +72,7 @@ reset() ->
     ok = ?MODEL:reset(),
     ok = forget_facts(),
     %% A class that comes back after it was removed has moved.
-    _ = [persistent_term:erase(beamtalk_superclass_module:key(Class)) || Class <- ?MODEL:names()],
+    ok = beamtalk_test_class:forget_moves(?MODEL:names()),
     beamtalk_test_class_guard:forget(?MODEL:names()).
 
 forget_facts() ->

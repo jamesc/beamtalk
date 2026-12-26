@@ -23,16 +23,15 @@ seen() ->
     persistent_term:get(beamtalk_superclass_module:key(?CLASS), ?MOD).
 
 note_test_() ->
-    {foreach, fun() -> ok end,
-        fun(_) -> persistent_term:erase(beamtalk_superclass_module:key(?CLASS)) end, [
-            {"a class that stays in its module needs no note", fun stays/0},
-            {"a class made with ClassBuilder has no module", fun module_less/0},
-            {"a class loaded again after ClassBuilder is called directly again", fun back/0},
-            {"a class loaded into another module is not in the old one", fun moved/0},
-            {"a class that is gone keeps a note until it is there again", fun gone/0},
-            {"a removal that is finished later writes the note too", fun removal_finished/0},
-            {"a send to a class that went is class_not_found", fun class_went/0}
-        ]}.
+    {foreach, fun() -> ok end, fun(_) -> beamtalk_test_class:forget_moves([?CLASS]) end, [
+        {"a class that stays in its module needs no note", fun stays/0},
+        {"a class made with ClassBuilder has no module", fun module_less/0},
+        {"a class loaded again after ClassBuilder is called directly again", fun back/0},
+        {"a class loaded into another module is not in the old one", fun moved/0},
+        {"a class that is gone keeps a note until it is there again", fun gone/0},
+        {"a removal that is finished later writes the note too", fun removal_finished/0},
+        {"a send to a class that went is class_not_found", fun class_went/0}
+    ]}.
 
 stays() ->
     ok = beamtalk_superclass_module:note_publish(?CLASS, undefined, ?MOD),
