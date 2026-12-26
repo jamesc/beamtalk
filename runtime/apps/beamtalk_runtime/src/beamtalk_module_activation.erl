@@ -223,6 +223,10 @@ Unlike `activate_ebin/2`, this takes a module list rather than scanning an ebin
 escript archive (ADR 0099 §4) — there is no source ebin directory to scan, but
 the modules are loadable by name from the archive's code path.
 
+A module that a class has left since the VM started, by a removal, a rename or a move into
+another module, is passed over (BT-7176): it is still listed, and registering it would bring
+the class back.
+
 Returns `{ok, Errors}` where `Errors` is a (possibly empty) list of
 `{Module, Reason}` activation failures.
 """.
@@ -714,6 +718,7 @@ Topo-sort loaded class modules by superclass dependency (escript-friendly).
 
 Mirrors `sort_modules_by_dependency/2` but reads the `beamtalk_class` attribute
 from the loaded module rather than a `.beam` file in a directory.
+Leaves out a module that one of its classes has left (`has_lost_class/2`).
 """.
 -spec sort_loaded_modules_by_dependency([module()]) -> [module()].
 sort_loaded_modules_by_dependency([]) ->
@@ -721,10 +726,13 @@ sort_loaded_modules_by_dependency([]) ->
 sort_loaded_modules_by_dependency(Modules) ->
     {WithClass, WithoutClass} = lists:foldl(
         fun(Mod, {WC, WOC}) ->
-            case extract_class_info_from_loaded(Mod) of
-                {ok, ClassName, Superclass} ->
-                    {[{Mod, ClassName, Superclass} | WC], WOC};
-                error ->
+            case classes_without_loading(Mod) of
+                [{ClassName, Superclass} | _] = Classes ->
+                    case has_lost_class(Mod, Classes) of
+                        true -> {WC, WOC};
+                        false -> {[{Mod, ClassName, Superclass} | WC], WOC}
+                    end;
+                [] ->
                     {WC, [Mod | WOC]}
             end
         end,
@@ -744,32 +752,33 @@ class module has an `on_load` (its `register_class/0`); querying it via
 `module_info` before activation would force an early load mid-`on_load`, so we
 read the BEAM binary directly here and let `activate_module/2` do the real load.
 """.
--spec extract_class_info_from_loaded(module()) -> {ok, atom(), atom()} | error.
-extract_class_info_from_loaded(Module) ->
+-spec classes_without_loading(module()) -> [{atom(), atom()}].
+classes_without_loading(Module) ->
     try erlang:get_module_info(Module, attributes) of
-        Attrs -> class_info(Attrs)
+        Attrs -> proplists:get_value(beamtalk_class, Attrs, [])
     catch
-        error:badarg -> extract_class_info_from_object_code(Module)
+        error:badarg -> classes_in_object_code(Module)
     end.
 
--spec extract_class_info_from_object_code(module()) -> {ok, atom(), atom()} | error.
-extract_class_info_from_object_code(Module) ->
+-spec classes_in_object_code(module()) -> [{atom(), atom()}].
+classes_in_object_code(Module) ->
     case code:get_object_code(Module) of
         {Module, Beam, _Filename} ->
             case beam_lib:chunks(Beam, [attributes]) of
-                {ok, {_, [{attributes, Attrs}]}} -> class_info(Attrs);
-                _ -> error
+                {ok, {_, [{attributes, Attrs}]}} ->
+                    proplists:get_value(beamtalk_class, Attrs, []);
+                _ ->
+                    []
             end;
         error ->
-            error
+            []
     end.
 
--spec class_info([{atom(), term()}]) -> {ok, atom(), atom()} | error.
-class_info(Attrs) ->
-    case proplists:get_value(beamtalk_class, Attrs) of
-        [{ClassName, Superclass} | _] -> {ok, ClassName, Superclass};
-        _ -> error
-    end.
+-spec has_lost_class(module(), [{atom(), atom()}]) -> boolean().
+has_lost_class(Module, Classes) ->
+    lists:any(
+        fun({Name, _Superclass}) -> beamtalk_superclass_module:has_left(Name, Module) end, Classes
+    ).
 
 -doc "Extract class name and superclass from a BEAM file's attributes.".
 -spec extract_class_info_from_beam(file:filename(), module()) -> {ok, atom(), atom()} | error.
@@ -812,7 +821,7 @@ class can't return stale exports the way a disk re-read could.
 Falls back to `code:get_object_code/1` + `beam_lib:chunks/2` — reading the
 compiled Exports chunk straight from a `.beam` file on the code path — only
 when the module isn't loaded yet (`get_module_info/2` raises `badarg` for
-that case), the same pattern `extract_class_info_from_loaded/1` above uses to
+that case), the same pattern `classes_without_loading/1` above uses to
 read the `beamtalk_class` attribute without forcing a load. Returns `[]` when
 neither path resolves the module (not loaded and not on the code path,
 or the Exports chunk can't be read), so callers get an honest "no exports

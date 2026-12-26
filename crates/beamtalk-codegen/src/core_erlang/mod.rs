@@ -810,11 +810,10 @@ impl CoreErlangGenerator {
         class_name: &str,
         package: &str,
     ) -> bool {
-        let known_owner = self
-            .class_hierarchy
+        self.class_hierarchy
             .as_ref()
-            .and_then(|hierarchy| hierarchy.get_class(class_name)?.package.as_deref());
-        known_owner == Some(package) && !self.is_shadowed_class(class_name)
+            .is_some_and(|hierarchy| hierarchy.is_class_of_package(class_name, package))
+            && !self.is_shadowed_class(class_name)
     }
 
     /// `reference` behind its [`Self::package_check_doc`], if it needs one.

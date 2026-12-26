@@ -214,6 +214,10 @@ mod registry {
         /// as before BT-7135, so an input that is one answers the tuple and
         /// drops the writes (`ConstructCarrierInPlace`).
         ReplMatchTupleUnmarked,
+        /// BT-7162: a conditional, `on:do:` or `ensure:` with a block that is a
+        /// variable counts as a construct that hands on state, and lowers to a
+        /// plain value.
+        ConstructOnBlockVariableThreads,
         /// BT-7135: at the prompt a construct read as a value answers its
         /// `{Value, Bindings}` tuple, as before BT-7135
         /// (`ConstructCarrierInPlace`).

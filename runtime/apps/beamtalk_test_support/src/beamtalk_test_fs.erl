@@ -24,7 +24,9 @@ hardcoded `/tmp`) and named with `beamtalk_test_unique:id/0`, so separate
     changelog_workspace/0,
     release_changelog_workspace/1,
     start_changelog_workspace/0,
-    stop_changelog_workspace/1
+    stop_changelog_workspace/1,
+    start_project_workspace/2,
+    stop_project_workspace/1
 ]).
 
 -doc """
@@ -103,6 +105,34 @@ start_changelog_workspace() ->
 stop_changelog_workspace(Handle) ->
     ok = beamtalk_test_proc:stop_registered(beamtalk_workspace_changelog),
     release_changelog_workspace(Handle).
+
+-doc """
+`start_changelog_workspace/0` with a project of package `Package`, which has a `beamtalk.toml`
+and an empty `src`, and a `beamtalk_workspace_meta` for it. `Label` names its directory.
+""".
+-spec start_project_workspace(string(), string()) ->
+    #{handle := tuple(), project := file:filename()}.
+start_project_workspace(Label, Package) ->
+    {WorkspaceId, _Home, _OldHome} = Handle = start_changelog_workspace(),
+    Project = tmp_dir(Label),
+    ok = beamtalk_test_proc:stop_registered(beamtalk_workspace_meta),
+    {ok, _} = beamtalk_workspace_meta:start_link(#{
+        workspace_id => WorkspaceId,
+        project_path => list_to_binary(Project),
+        created_at => erlang:system_time(second)
+    }),
+    ok = filelib:ensure_path(filename:join(Project, "src")),
+    ok = file:write_file(
+        filename:join(Project, "beamtalk.toml"), ["[package]\nname = \"", Package, "\"\n"]
+    ),
+    #{handle => Handle, project => Project}.
+
+-doc "Undo `start_project_workspace/2`.".
+-spec stop_project_workspace(#{handle := tuple(), project := file:filename(), _ => _}) -> ok.
+stop_project_workspace(#{handle := Handle, project := Project}) ->
+    ok = beamtalk_test_proc:stop_registered(beamtalk_workspace_meta),
+    ok = stop_changelog_workspace(Handle),
+    rm_rf(Project).
 
 -doc "Cross-platform absolute temp directory (never a hardcoded `/tmp`).".
 -spec base_dir() -> file:filename().

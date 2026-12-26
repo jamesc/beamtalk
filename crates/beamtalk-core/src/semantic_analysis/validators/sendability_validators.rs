@@ -143,7 +143,7 @@ fn send_crosses_process_boundary(
         return false;
     }
     // `Timer every:do:` / `after:do:` schedule the block to run elsewhere.
-    if is_timer_receiver(receiver) {
+    if is_timer_receiver(receiver, hierarchy) {
         return true;
     }
     // A message to an actor instance copies the block into the actor process.
@@ -152,8 +152,9 @@ fn send_crosses_process_boundary(
 }
 
 /// The `Timer` class reference (`Timer every:do:` etc.).
-fn is_timer_receiver(receiver: &Expression) -> bool {
-    matches!(receiver, Expression::ClassReference { name, .. } if name.name == "Timer")
+fn is_timer_receiver(receiver: &Expression, hierarchy: &ClassHierarchy) -> bool {
+    matches!(receiver, Expression::ClassReference { name, package, .. } if name.name == "Timer"
+        && hierarchy.describes_reference(&name.name, package.as_ref().map(|p| p.name.as_str())))
 }
 
 /// The receiver's inferred class name, if known.

@@ -119,6 +119,8 @@ impl NarrowingInfo {
 /// (ADR 0102 §2 group 2, §5).
 #[derive(Debug, Clone)]
 pub(crate) struct ClassTestInfo {
+    /// The package written before the class name, as in `json@Parser`.
+    pub(crate) package: Option<EcoString>,
     /// The tested class name.
     pub(crate) class_name: EcoString,
     /// Which idiom produced this test — see [`ClassTestKind`] for why only
