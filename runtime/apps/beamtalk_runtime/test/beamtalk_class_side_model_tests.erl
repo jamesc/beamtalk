@@ -126,6 +126,8 @@ after. It does not find an installer that skips its second check under the class
 %% Fewer than the usual 100: a load of a module takes over a millisecond, and a case has several.
 %% Every change listed above that a pull request catches fails by case 60.
 -define(PULL_REQUEST_CASES, 65).
+%% Each part is a test with 5 seconds of its own.
+-define(PARTS, 5).
 -define(LOADS, bt6614_side_loads).
 -define(OUTSIDE(Name), {beamtalk_class_outside_object, Name}).
 
@@ -134,9 +136,8 @@ after. It does not find an installer that skips its second check under the class
 %%% ===========================================================================
 
 sequential_test_() ->
-    {setup, fun setup/0, fun teardown/1, fun() ->
-        beamtalk_test_model:check(sequential, ?MODULE, #{cases => ?PULL_REQUEST_CASES})
-    end}.
+    {setup, fun setup/0, fun teardown/1,
+        beamtalk_test_model:sequential_parts(?MODULE, ?PULL_REQUEST_CASES, ?PARTS)}.
 
 %% Only when BT_MODEL_CASES is set (the nightly run and `just test-models-soak`). The parallel
 %% property is in `beamtalk_class_side_parallel_model_tests`.
