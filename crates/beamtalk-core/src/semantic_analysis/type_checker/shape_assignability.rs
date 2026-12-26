@@ -35,7 +35,9 @@ use crate::source_analysis::Span;
 use crate::semantic_analysis::class_hierarchy::{ClassHierarchy, DeclaredType};
 use crate::semantic_analysis::string_utils::edit_distance;
 
-use super::assignability::{Mode, argument_slot_assignable, assignable_in, class_slot_assignable};
+use super::assignability::{
+    Mode, argument_slot_assignable, assignable_in, boolean_values, class_slot_assignable,
+};
 use super::well_known::WellKnownClass;
 use super::{InferredType, TypeChecker, TypeStringContext, type_resolver};
 use crate::semantic_analysis::alias_registry::AliasDecl;
@@ -307,6 +309,14 @@ impl TypeChecker {
                             }
                         }
                     }
+                }
+                // `Boolean` fits where each of its two values does.
+                if boolean_values(actual).is_some_and(|values| {
+                    values
+                        .iter()
+                        .all(|value| Self::shape_assignable(value, expected, cx).is_ok())
+                }) {
+                    return Ok(());
                 }
                 match (shape_members, shape_err) {
                     (1, Some(e)) if matches!(actual, InferredType::Shape { .. }) => Err(e),

@@ -214,6 +214,51 @@ fn boolean_fits_a_union_of_its_two_values() {
     }
 }
 
+/// Each kind of union with `True` and `False` in it, in each position that
+/// compares a value with a declared type. A union with only one of the two
+/// does not take a `Boolean`.
+#[test]
+fn boolean_fits_such_a_union_in_every_position() {
+    let assert_judged = |source: &str| {
+        for protocol_entries in [false, true] {
+            assert_marked_lines(source, &diags_beside(&OTHERS, source, protocol_entries));
+        }
+    };
+    for rest in ["Nil", "#{#a => Integer}", "Engine", "(Engine & Named)"] {
+        let union = format!("{rest} | True | False");
+        let source = format!(
+            "typed Actor subclass: User\n  \
+               state: slot :: {union} = true\n  \
+               take: x :: {union} -> Integer => 1\n  \
+               result: b :: Boolean -> {union} => b\n  \
+               early: b :: Boolean -> {union} =>\n    \
+                 b ifTrue: [^b]\n    \
+                 true\n  \
+               pass: b :: Boolean -> Integer => self take: b\n  \
+               local: b :: Boolean -> Integer =>\n    \
+                 x :: {union} := b\n    \
+                 1\n  \
+               store: b :: Boolean -> Integer =>\n    \
+                 self.slot := b\n    \
+                 1\n"
+        );
+        assert_judged(&source);
+    }
+    assert_judged(
+        "typed Actor subclass: User\n  \
+           state: slot :: Engine | True | Nil = nil\n  \
+           take: x :: Engine | True -> Integer => 1\n  \
+           result: b :: Boolean -> Engine | True => b // reported\n  \
+           pass: b :: Boolean -> Integer => self take: b // reported\n  \
+           local: b :: Boolean -> Integer =>\n    \
+             x :: Engine | True := b // reported\n    \
+             1\n  \
+           store: b :: Boolean -> Integer =>\n    \
+             self.slot := b // reported\n    \
+             1\n",
+    );
+}
+
 /// A map shape, alone or inside a container, passed where protocols are
 /// expected: exactly one check reports it.
 #[test]

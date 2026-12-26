@@ -13,7 +13,7 @@ use crate::ast::{Expression, TypeAnnotation};
 use crate::semantic_analysis::class_hierarchy::ClassHierarchy;
 use crate::semantic_analysis::protocol_registry::ProtocolRegistry;
 use crate::semantic_analysis::type_checker::TypeCx;
-use crate::semantic_analysis::type_checker::assignability::{Mode, assignable_in};
+use crate::semantic_analysis::type_checker::assignability::{Mode, assignable_in, fits_a_member};
 use crate::semantic_analysis::type_checker::diagnostic_facts::{
     AssignmentTypeMismatch, ClassObjectType, CrossObjectFieldMutation,
 };
@@ -433,7 +433,7 @@ impl TypeChecker {
         !values.is_empty()
             && values.iter().all(|value| {
                 matches!(value, InferredType::Dynamic(_) | InferredType::Never)
-                    || declared.iter().any(|member| {
+                    || fits_a_member(value, declared, |value, member| {
                         Self::conforms_structurally(value, member, union, cx, registry)
                     })
             })
