@@ -391,10 +391,19 @@ as_user(Fun) ->
 %%% The program's node and the leader's are peers. The leader is a process that
 %%% records what it is asked to write. `logger_proxy`, OTP's route between the
 %%% two, drops events once very many wait, so the lines must not take it.
+%%%
+%%% The two are connected first, as they are for any program: a process has a
+%%% leader on another node because that node started it.
 %%% ============================================================================
 
 remote_leader_test_() ->
-    {setup, fun() -> {start_peer(), start_peer()} end,
+    {setup,
+        fun() ->
+            {Program, Leader} = {start_peer(), start_peer()},
+            LeaderNode = peer:call(Leader, erlang, node, []),
+            true = peer:call(Program, net_kernel, connect_node, [LeaderNode]),
+            {Program, Leader}
+        end,
         fun({Program, Leader}) ->
             peer:stop(Program),
             peer:stop(Leader)
@@ -436,6 +445,24 @@ remote_leader_test_() ->
                         []
                     ]),
                     ?assertEqual(#{}, Metadata)
+                end},
+                {"a leader whose node is gone is not written to", fun() ->
+                    Gone = start_peer(),
+                    Pid = peer:call(Gone, ?MODULE, start_leader, []),
+                    GoneNode = node(Pid),
+                    true = peer:call(Program, net_kernel, connect_node, [GoneNode]),
+                    peer:stop(Gone),
+                    Metadata = peer:call(Program, erlang, apply, [
+                        fun() ->
+                            beamtalk_test_wait:until(fun() ->
+                                not lists:member(GoneNode, nodes(connected))
+                            end),
+                            true = group_leader(Pid, self()),
+                            beamtalk_logging_config:transcript_leader_metadata()
+                        end,
+                        []
+                    ]),
+                    ?assertEqual(#{}, Metadata)
                 end}
             ]
         end}.
@@ -466,11 +493,13 @@ led_from(Leader, Printer) ->
             ?MODULE:Printer(?LINES)
         end),
         receive
-            {'DOWN', Ref, process, _, normal} -> ok
+            {'DOWN', Ref, process, _, Reason} -> normal = Reason
         end,
+        LeaderRef = monitor(process, Leader),
         Leader ! {written, self()},
         receive
-            {written, Written} -> Written
+            {written, Written} -> Written;
+            {'DOWN', LeaderRef, process, _, Down} -> error({leader_ended, Down})
         end
     after
         true = unregister(user),

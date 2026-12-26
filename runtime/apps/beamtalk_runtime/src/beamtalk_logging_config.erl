@@ -233,11 +233,19 @@ one process whose queue drops events when very many wait. So when
 that route: its `gl` is local, and it names the leader, to which the handler
 writes in the calling process. A transcript handler of another module, which a
 release's `sys.config` can define, leaves OTP's route as it is.
+
+So does a leader whose node is not connected: an actor can outlive the node that
+started it, and each line it printed would wait for a new connection to be
+tried. `logger_proxy` sends without holding the caller up.
 """.
 -spec transcript_leader_metadata() -> logger:metadata().
 transcript_leader_metadata() ->
     Leader = group_leader(),
-    case node(Leader) =/= node() andalso own_transcript_handler() of
+    case
+        node(Leader) =/= node() andalso
+            lists:member(node(Leader), nodes(connected)) andalso
+            own_transcript_handler()
+    of
         true -> #{gl => self(), beamtalk_transcript_leader => Leader};
         false -> #{}
     end.

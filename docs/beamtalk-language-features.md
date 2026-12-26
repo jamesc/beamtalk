@@ -7861,7 +7861,9 @@ before it returns, as `Console` does: no line is dropped, what one process print
 through the two stays in order, and a reader that doesn't keep up slows the program
 down. A process started from another node (from a remote shell, say) prints here in
 the same way, and also writes each line to that node, to the process's group leader, as
-`Console` does: none is dropped there either. Silencing or redirecting the output is
+`Console` does: none is dropped there either. (Once that node is no longer
+connected, say after the shell that started an actor has gone, the printing process
+does not wait for it.) Silencing or redirecting the output is
 ordinary Logger configuration on the transcript domain, on the node that prints; it
 covers both copies. (A release whose `sys.config` gives `beamtalk_transcript_log`
 another handler module sends the other node's copy through OTP's `logger_proxy`, whose
