@@ -66,6 +66,40 @@ const VALUE_POSITIONS: &[&str] = &[
     "(4 - 1) max: #",
 ];
 
+/// List operations core's producer table does not list, writing `x`: a producer
+/// as the value of an assignment like any other construct.
+const LIST_OPS: &[&str] = &[
+    "#(1, 2) dropWhile: [:e | x := e. false]",
+    "#(1, 2) takeWhile: [:e | x := e. true]",
+    "#(1, 2) partition: [:e | x := e. true]",
+    "#(1, 2) flatMap: [:e | x := e. #(e)]",
+    "(y := #(1, 2)) dropWhile: [:e | x := e. false]",
+    "(y := #(1, 2)) flatMap: [:e | x := e. #(e)]",
+];
+
+/// Where a list operation (`#`) is assigned within an expression.
+const LIST_OP_ASSIGNMENTS: &[&str] = &[
+    "a := b := #",
+    "a := (b := #)",
+    "a := b := (#)",
+    "{(a := #) size, x}",
+];
+
+/// Folds whose body writes `x` only in the value of a destructuring that binds no
+/// name (`P`).
+const NAMELESS_FOLDS: &[&str] = &[
+    "#(2) do: [:e | P. 0]",
+    "#(2) do: [:e | P]",
+    "#(2) collect: [:e | P. 0]",
+    "#(2) collect: [:e | P]",
+    "#(2) inject: 0 into: [:a :e | P. a]",
+    "#(2) select: [:e | P. true]",
+    "#(2) count: [:e | P. true]",
+    "#(2) detect: [:e | P. true] ifNone: [0]",
+    "#(2) anySatisfy: [:e | P. true]",
+    "#{1 => 2} keysAndValuesDo: [:k :e | P. 0]",
+];
+
 /// Constructs that answer 3 and write a name of their own, `n`.
 const OWN_WRITES: &[&str] = &[
     "([n := 1. 3] value)",
@@ -172,6 +206,24 @@ fn check(name: &str, inputs: &[String]) {
     assert!(failures.is_empty(), "{}", failures.join("\n\n"));
 }
 
+/// BT-7181: the fold hands on the bindings map with the write, not the one that
+/// its body got.
+#[test]
+fn a_fold_hands_on_the_bindings_that_a_nameless_destructuring_advanced() {
+    for fold in NAMELESS_FOLDS {
+        for pattern in ["{_, _} := {(x := 0), 2}", "#[_, _] := #[(x := 0), 2]"] {
+            let input = format!("{}\n", fold.replace('P', pattern));
+            let core = generate(&input, "bt7181_nameless", &["w", "x", "y"])
+                .unwrap_or_else(|e| panic!("{input}: {e}"))
+                .unwrap_or_else(|| panic!("{input}: rejected"));
+            assert!(
+                core.matches("StateAcc1").count() > 1,
+                "{input}: the advanced map is bound and never read:\n{core}"
+            );
+        }
+    }
+}
+
 #[test]
 fn constructs_with_an_assignment_in_an_operand_compile() {
     let inputs: Vec<String> = CONSTRUCTS
@@ -258,6 +310,21 @@ fn kept_blocks_with_a_construct_in_them_compile() {
     check("kept", &inputs);
 }
 
+fn assigned_list_ops() -> impl Iterator<Item = String> {
+    LIST_OP_ASSIGNMENTS
+        .iter()
+        .flat_map(|shape| LIST_OPS.iter().map(move |op| shape.replacen('#', op, 1)))
+}
+
+#[test]
+fn assigned_list_operations_compile() {
+    let inputs: Vec<String> = assigned_list_ops()
+        .chain(LIST_OPS.iter().map(|op| format!("a := {op}")))
+        .flat_map(|input| [format!("{input}\n"), format!("{input}. x\n")])
+        .collect();
+    check("list_op", &inputs);
+}
+
 /// The verifier, not only a wrong answer, catches the lowerings from before the
 /// fix.
 #[cfg(debug_assertions)]
@@ -267,7 +334,8 @@ fn the_verifier_reports_the_pre_fix_lowerings() {
     let assigned = CONSTRUCTS
         .iter()
         .filter(|c| c.contains("[:e | x := e") && !c.contains("il"))
-        .map(|c| format!("#[(y := {c}), x]"));
+        .map(|c| format!("#[(y := {c}), x]"))
+        .chain(assigned_list_ops());
     let rows = marked
         .map(|c| (Fault::ReplTupleMarkKept, (*c).to_string()))
         .chain(assigned.map(|c| (Fault::ReplAssignedConstructNotASite, c)))

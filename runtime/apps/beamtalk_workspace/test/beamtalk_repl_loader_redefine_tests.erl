@@ -71,6 +71,10 @@ redefine_test_() ->
             with_case("trace mode with expressions", fun trace_then_expressions/1),
             with_case("an expression before a definition", fun expression_first/1),
             with_case(
+                "an expression after a protocol or a method",
+                fun expression_after_another_definition/1
+            ),
+            with_case(
                 "a file with an expression first still loads", fun expression_first_in_a_file/1
             ),
             with_case("an assignment after a new class", fun assignment_after_a_new_class/1),

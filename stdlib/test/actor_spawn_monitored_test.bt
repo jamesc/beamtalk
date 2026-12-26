@@ -23,7 +23,7 @@ TestCase subclass: ActorSpawnMonitoredTest
     obs := SpawnMonitoredObserver spawn
     refs := obs spawnQuick: 50
     self assert: refs size equals: 50
-    500 timesRepeat: [obs downs size < 50 ifTrue: [Timer sleep: 10]]
+    Wait until: [obs downs size >= 50]
     downs := obs downs
     self assert: downs size equals: 50
     self assert: (downs collect: [:d | d at: 5]) asSet asList equals: #(#normal)
@@ -34,7 +34,7 @@ TestCase subclass: ActorSpawnMonitoredTest
   testCrashReportsTheRealReason =>
     obs := SpawnMonitoredObserver spawn
     pair := obs spawnQuickWith: #kaboom
-    50 timesRepeat: [obs downs isEmpty ifTrue: [Timer sleep: 10]]
+    Wait until: [obs downs isEmpty not]
     self assert: obs downs size equals: 1
     msg := obs downs first
     self assert: (msg at: 1) equals: #DOWN
@@ -50,7 +50,7 @@ TestCase subclass: ActorSpawnMonitoredTest
     // passed in, so the DOWN reason proves the args reached `init/1`.
     obs := SpawnMonitoredObserver spawn
     obs spawnQuickWith: {#shutdown, #done}
-    50 timesRepeat: [obs downs isEmpty ifTrue: [Timer sleep: 10]]
+    Wait until: [obs downs isEmpty not]
     self assert: (obs downs first at: 5) equals: {#shutdown, #done}
     obs stop
 

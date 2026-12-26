@@ -50,7 +50,10 @@
 //!
 //! A falling branch with block parameters (`ifNotNil: [:x | …]`) never
 //! absorbs the statements after it, since its parameter would shadow a name
-//! they use.
+//! they use. Nor does one that would see a local those statements assign: a
+//! parameter, or a local bound before the guard ([`Rewriter::can_absorb`]). A
+//! local of the same name in the guard's own `^` branch is another variable,
+//! and stops nothing (BT-7117).
 //!
 //! # Non-Boolean receivers
 //!
@@ -309,6 +312,10 @@ struct Rewriter<'t> {
     /// How many times the method assigns each local, nested blocks and
     /// destructuring assignments included.
     assignments: HashMap<EcoString, usize>,
+    /// How many of [`Self::assignments`] are in a branch that excludes the tail
+    /// body being rewritten: the other branches of the conditionals around it.
+    /// Kept by [`rewrite_conditional_branches`].
+    excluded: HashMap<EcoString, usize>,
     /// The method's and its blocks' parameter names.
     parameters: HashSet<EcoString>,
 }
@@ -327,6 +334,7 @@ impl<'t> Rewriter<'t> {
                 })
                 .collect(),
             assignments: HashMap::new(),
+            excluded: HashMap::new(),
             parameters: method
                 .parameters
                 .iter()
@@ -339,11 +347,9 @@ impl<'t> Rewriter<'t> {
                     rw.parameters
                         .extend(block.parameters.iter().map(|p| p.name.clone()));
                 }
-                for_each_local_bound_by(e, &mut |name| {
-                    *rw.assignments.entry(name.clone()).or_default() += 1;
-                });
             });
         }
+        count_assignments(&method.body, &mut rw.assignments);
         rw
     }
 
@@ -513,35 +519,82 @@ impl<'t> Rewriter<'t> {
         }
     }
 
-    /// Whether `rest`, the statements after a guard, may move into the
+    /// Whether `rest`, the statements after `guard`, may move into the
     /// guard's falling branch without changing any construct's threaded
-    /// locals (ADR 0131): every local `rest` assigns is one only `rest`
-    /// assigns. A local bound outside it (a parameter, or one assigned
+    /// locals (ADR 0131): no local `rest` assigns is bound where the branch
+    /// would see it. A local bound outside it (a parameter, or one assigned
     /// earlier) would become an outer local of the branch, which a
     /// construct in `rest` then threads where the method as written does
     /// not, and the core recognizer (`block_facts`) would disagree.
+    ///
+    /// An assignment in a branch that excludes this one binds nothing here: the
+    /// guard's own returning branch leaves the method, and so do, or are never
+    /// taken with it, the other branches of the conditionals around it. Such a
+    /// local is the block's own, another variable of the same name (BT-7117):
+    ///
+    /// ```beamtalk
+    /// scope isGlobal ifTrue: [
+    ///   value := self globalValue
+    ///   ^self defineGlobal: value
+    /// ]
+    /// value := self localValue
+    /// ```
+    ///
+    /// So every assignment of the name must be in `rest` or in such a branch.
     ///
     /// The lowering asks the same question of the branch, and inlines it only
     /// when the answer is no
     /// ([`CoreErlangGenerator::writes_a_local_from_outside`]). So `rest` is also
     /// asked that: should the two ever disagree, the guard keeps its frame
     /// rather than become a conditional the lowering cannot decide.
-    fn can_absorb(&self, rest: &[ExpressionStatement]) -> bool {
-        let mut in_rest: HashMap<EcoString, usize> = HashMap::new();
-        for stmt in rest {
-            walk_expression(&stmt.expression, &mut |e| {
-                for_each_local_bound_by(e, &mut |name| {
-                    *in_rest.entry(name.clone()).or_default() += 1;
-                });
-            });
+    fn can_absorb(&self, guard: &Expression, rest: &[ExpressionStatement]) -> bool {
+        let mut in_rest = HashMap::new();
+        count_assignments(rest, &mut in_rest);
+        let mut apart = self.excluded.clone();
+        for block in returning_branches(guard) {
+            count_assignments(&block.body, &mut apart);
         }
         in_rest.iter().all(|(name, n)| {
-            !self.parameters.contains(name) && self.assignments.get(name) == Some(n)
+            !self.parameters.contains(name)
+                && self.assignments.get(name) == Some(&(n + apart.get(name).unwrap_or(&0)))
         }) && rest.first().is_none_or(|first| {
             let branch = Block::new(Vec::new(), rest.to_vec(), first.expression.span());
             !CoreErlangGenerator::writes_a_local_from_outside(&branch)
         })
     }
+}
+
+/// Adds to `counts` how many times `body` assigns each local, nested blocks and
+/// destructuring assignments included.
+fn count_assignments(body: &[ExpressionStatement], counts: &mut HashMap<EcoString, usize>) {
+    for stmt in body {
+        walk_expression(&stmt.expression, &mut |e| {
+            for_each_local_bound_by(e, &mut |name| {
+                *counts.entry(name.clone()).or_default() += 1;
+            });
+        });
+    }
+}
+
+/// Whether `block`'s last statement is a `^`.
+fn ends_in_return(block: &Block) -> bool {
+    block
+        .body
+        .last()
+        .is_some_and(|s| matches!(s.expression, Expression::Return { .. }))
+}
+
+/// The literal blocks among `guard`'s arguments that end in a `^`: the branches
+/// of a guard ([`guard_shape`]) that leave the method.
+fn returning_branches(guard: &Expression) -> impl Iterator<Item = &Block> {
+    let arguments = match guard {
+        Expression::MessageSend { arguments, .. } => arguments.as_slice(),
+        _ => &[],
+    };
+    arguments.iter().filter_map(|arg| match arg {
+        Expression::Block(block) if ends_in_return(block) => Some(block),
+        _ => None,
+    })
 }
 
 /// `body` rewritten, when it holds a block NLR and the rewrite leaves none.
@@ -565,7 +618,7 @@ fn rewrite_tail_body(
     let guard_at = body.iter().enumerate().position(|(i, stmt)| {
         i + 1 < body.len()
             && guard_shape(&stmt.expression, rw).is_some()
-            && rw.can_absorb(&body[i + 1..])
+            && rw.can_absorb(&stmt.expression, &body[i + 1..])
     });
     if let Some(i) = guard_at {
         let rest = body.split_off(i + 1);
@@ -706,7 +759,8 @@ fn is_plain_value(expr: &Expression) -> bool {
 }
 
 /// The inlined conditional `expr` with each literal block's body rewritten
-/// as a tail body.
+/// as a tail body. Only one of the blocks runs, so while one is rewritten the
+/// others' assignments are [`Rewriter::excluded`].
 fn rewrite_conditional_branches(expr: Expression, rw: &mut Rewriter<'_>) -> Expression {
     let Expression::MessageSend {
         receiver,
@@ -718,19 +772,39 @@ fn rewrite_conditional_branches(expr: Expression, rw: &mut Rewriter<'_>) -> Expr
     else {
         return expr;
     };
+    let assigned: Vec<HashMap<EcoString, usize>> = arguments
+        .iter()
+        .map(|arg| {
+            let mut counts = HashMap::new();
+            if let Expression::Block(block) = arg {
+                count_assignments(&block.body, &mut counts);
+            }
+            counts
+        })
+        .collect();
+    let outer = rw.excluded.clone();
+    let arguments = arguments
+        .into_iter()
+        .enumerate()
+        .map(|(i, arg)| match arg {
+            Expression::Block(mut block) => {
+                rw.excluded.clone_from(&outer);
+                for (_, others) in assigned.iter().enumerate().filter(|(j, _)| *j != i) {
+                    for (name, n) in others {
+                        *rw.excluded.entry(name.clone()).or_default() += n;
+                    }
+                }
+                let body = std::mem::take(&mut block.body);
+                Expression::Block(with_body(block, rewrite_tail_body(body, rw)))
+            }
+            other => other,
+        })
+        .collect();
+    rw.excluded = outer;
     Expression::MessageSend {
         receiver,
         selector,
-        arguments: arguments
-            .into_iter()
-            .map(|arg| match arg {
-                Expression::Block(mut block) => {
-                    let body = std::mem::take(&mut block.body);
-                    Expression::Block(with_body(block, rewrite_tail_body(body, rw)))
-                }
-                other => other,
-            })
-            .collect(),
+        arguments,
         is_cast,
         span,
     }
@@ -864,13 +938,7 @@ fn guard_shape(expr: &Expression, rw: &Rewriter<'_>) -> Option<GuardShape> {
         return None;
     }
     let (family, slots) = branch_slots(parts, arguments)?;
-    let returns = |b: Option<&Block>| {
-        b.is_some_and(|b| {
-            b.body
-                .last()
-                .is_some_and(|s| matches!(s.expression, Expression::Return { .. }))
-        })
-    };
+    let returns = |b: Option<&Block>| b.is_some_and(ends_in_return);
     let falling: Vec<usize> = (0..2).filter(|&i| !returns(slots[i])).collect();
     let [falling_slot] = falling.as_slice() else {
         return None;
@@ -1284,6 +1352,45 @@ mod tests {
         );
         // A local only the absorbed statements assign moves with them.
         assert!(rewritten(&class("    x =:= 0 ifTrue: [^1]\n    u := 2\n    u + x")).is_some());
+    }
+
+    /// BT-7117: a local of a branch that leaves the method is another variable
+    /// than the one of the same name the statements after the guard assign.
+    #[test]
+    fn a_local_of_a_returning_branch_is_no_outer_local() {
+        for body in [
+            "    x =:= 0 ifTrue: [t := 1. ^t]\n    t := 2\n    t",
+            "    x =:= 0 ifTrue: [t := 1. t := t + 1. ^t]\n    t := 2\n    t := t + 1\n    t",
+            "    x ifNil: [t := 1. ^t]\n    t := x\n    t",
+            // Every guard of a row has its own.
+            "    x =:= 0 ifTrue: [t := 1. ^t]\n    x =:= 1 ifTrue: [t := 2. ^t]\n    t := 3\n    t",
+            "    x =:= 0 ifTrue: [t := 1. ^t]\n    t := 3\n    x =:= 1 ifTrue: [u := 2. ^u]\n    u := t\n    u",
+            // A guard inside the returning branch of another.
+            "    x =:= 0 ifTrue: [x =:= y ifTrue: [^1]. t := 1. ^t]\n    t := 2\n    t",
+            "    x =:= 0 ifTrue: [x =:= y ifTrue: [t := 0. ^t]. t := 1. ^t]\n    t := 2\n    t",
+        ] {
+            let out = rewritten(&format!("Object subclass: C\n  m: x with: y =>\n{body}\n"))
+                .unwrap_or_else(|| panic!("{body}"));
+            assert!(!out.contains('^'), "{out}");
+        }
+    }
+
+    /// The same name bound where the falling branch sees it stays refused.
+    #[test]
+    fn a_local_of_a_returning_branch_bound_outside_it_is_not_absorbed() {
+        for body in [
+            "    t := 0\n    x =:= 0 ifTrue: [t := 1. ^t]\n    t := 2\n    t",
+            "    x =:= 0 ifTrue: [t := 1. ^t] ifFalse: [t := 5]\n    t := 2\n    t",
+            "    (t := x) =:= 0 ifTrue: [t := 1. ^t]\n    t := 2\n    t",
+            "    x =:= 0 ifTrue: [t := 1. ^t]\n    t := 2\n    x =:= 1 ifTrue: [^t]\n    t := 3\n    t",
+            "    x =:= 0 ifTrue: [t := 1. x =:= y ifTrue: [^t]. t := 2. ^t]\n    3",
+        ] {
+            assert_eq!(
+                rewritten(&format!("Object subclass: C\n  m: x with: y =>\n{body}\n")),
+                None,
+                "{body}"
+            );
+        }
     }
 
     #[test]

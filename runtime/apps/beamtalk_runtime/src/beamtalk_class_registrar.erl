@@ -93,6 +93,7 @@ created the tables that their `-on_load` writes to. Releases use `-mode interact
     set_doc/2,
     set_method_doc/3,
     remove/1,
+    assume/1,
     sync/1,
     request_error/2
 ]).
@@ -115,6 +116,7 @@ created the tables that their `-on_load` writes to. Releases use `-mode interact
     | {set_doc, class_name(), term()}
     | {set_method_doc, class_name(), selector(), term()}
     | {remove, class_name()}
+    | {assume, [beamtalk_class_assumptions:assumption()]}
     | sync.
 
 %%====================================================================
@@ -163,6 +165,9 @@ define(Operation, ClassName, ClassInfo) ->
                     {error, beamtalk_late_spawn:no_room_error(ClassName, register)}
             end;
         {error, _} = Refused ->
+            %% BT-7120: compiled code may call this module directly. It has to look the class up now,
+            %% to say that there is none, and why.
+            ok = beamtalk_class_guard:change(ClassName, refused),
             Refused
     end.
 
@@ -239,6 +244,14 @@ remove(ClassName) ->
     end.
 
 -doc """
+Keep what a module relies on (`beamtalk_class_assumptions:record/1`). A request, so that it is made
+before or after each change of a class and never during one.
+""".
+-spec assume([beamtalk_class_assumptions:assumption()]) -> ok | {error, term()}.
+assume(Assumptions) ->
+    call({assume, Assumptions}).
+
+-doc """
 Wait until the requests that were made before this one are done, for at most `Timeout` ms.
 """.
 -spec sync(timeout()) -> ok | {error, timeout | term()}.
@@ -303,6 +316,7 @@ init([]) ->
     ok = finish_unfinished(),
     ok = finish_definitions(),
     ok = beamtalk_class_shadow_flags:erase_all_static_call_keys(),
+    ok = beamtalk_class_assumptions:start(),
     ok = beamtalk_constructor_owner:forget_gone_classes(),
     {ok, no_state}.
 
@@ -326,6 +340,9 @@ finish_rename({OldName, NewName, Registrar}) ->
             {false, _} -> ok
         end
     catch
+        %% The comparison of all facts would end this registrar too. The mark stays.
+        exit:{guard_not_loaded, _} = NotLoaded ->
+            exit(NotLoaded);
         Class:Reason:Stacktrace ->
             ?LOG_ERROR("Unfinished class rename could not be completed", #{
                 class => OldName,
@@ -369,12 +386,15 @@ handle_info(_Message, State) ->
     {noreply, State}.
 
 %% A request that raises (a definition that is not well formed) is its caller's error. It
-%% must not take the registrar down with the requests that wait behind it.
+%% must not take the registrar down with the requests that wait behind it. A guard that did not
+%% change must (BT-7120): compiled code would go on with what is no longer so.
 -spec handle(request()) -> term().
 handle(Request) ->
     try
         run(Request)
     catch
+        exit:{guard_not_loaded, _} = NotLoaded ->
+            exit(NotLoaded);
         Class:Reason:Stacktrace ->
             ?LOG_ERROR("Class registrar request failed", #{
                 request => request_name(Request),
@@ -441,6 +461,8 @@ run({remove, Name}) ->
         ok -> announce_removed(Name);
         gone -> gone
     end;
+run({assume, Assumptions}) ->
+    beamtalk_class_assumptions:recorded(Assumptions);
 run(sync) ->
     ok.
 
@@ -465,6 +487,7 @@ create_class(Facts) ->
 -spec create_class(facts(), view()) -> {ok, class_name()}.
 create_class(#{name := Name, meta := Meta, uses := Uses} = Facts, View) ->
     {MethodXref, StateVarXref} = XrefInputs = maps:get(xref_inputs, Facts),
+    Heritage = beamtalk_class_heritage:before_change(Name),
     try
         ok = beamtalk_class_publish:publish_class(
             create,
@@ -475,7 +498,7 @@ create_class(#{name := Name, meta := Meta, uses := Uses} = Facts, View) ->
         ),
         %% The class holds the name now, so an earlier class's rename away from it is history.
         ok = beamtalk_class_registry:forget_renames_from(Name),
-        ok = notify_compiler(Name, Meta),
+        ok = notify_compiler(Meta, View),
         ok = index(Name, fun() -> beamtalk_class_publish:register_xref(Name, MethodXref) end),
         ok = index(Name, fun() ->
             beamtalk_class_publish:register_state_var_xref(Name, StateVarXref)
@@ -483,6 +506,7 @@ create_class(#{name := Name, meta := Meta, uses := Uses} = Facts, View) ->
         ok = beamtalk_protocol_registry:register_uses(Name, Uses)
     of
         ok ->
+            ok = beamtalk_class_heritage:warn_changed(Name, Heritage, Meta),
             ok = announce_loaded(Name),
             {ok, Name}
     catch
@@ -506,12 +530,16 @@ index(Name, Write) ->
             ok
     end.
 
-%% ADR 0050 Phase 3. A class without a meta map has nothing the compiler can use.
--spec notify_compiler(class_name(), map()) -> ok.
-notify_compiler(_Name, Meta) when map_size(Meta) =:= 0 ->
+%% ADR 0050 Phase 3. A class without a meta map has nothing the compiler can use. The compiler
+%% gets the superclass of the row: the source can say the old name of a renamed class
+%% (`with_current_superclass/1`), which is another class once one is defined under it (BT-7156).
+-spec notify_compiler(map(), view()) -> ok.
+notify_compiler(Meta, _View) when map_size(Meta) =:= 0 ->
     ok;
-notify_compiler(Name, Meta) ->
-    beamtalk_class_publish:notify_compiler_server_register(Name, Meta).
+notify_compiler(Meta, #{name := Name, superclass := none}) ->
+    beamtalk_class_publish:notify_compiler_server_register(Name, Meta);
+notify_compiler(Meta, #{name := Name, superclass := Superclass}) ->
+    beamtalk_class_publish:notify_compiler_server_register(Name, Meta#{superclass => Superclass}).
 
 %% ADR 0093 §2: announced after the commit, so a subscriber that reads the class finds it.
 %% The method set of the class may be new, which can change what conforms to a protocol.
@@ -600,11 +628,13 @@ update_class(#{name := Name, module := Module} = Facts) ->
 -spec replace(facts(), view(), view()) -> ok.
 replace(#{name := Name, meta := Meta, uses := Uses} = Facts, Old, New) ->
     {MethodXref, StateVarXref} = XrefInputs = maps:get(xref_inputs, Facts),
+    Heritage = beamtalk_class_heritage:before_change(Name),
     ok = beamtalk_class_publish:publish_class(
         reload, New, Meta, maps:get(is_constructible, Facts), XrefInputs
     ),
     ok = warn_about_subclasses(Name, Old, New),
-    ok = notify_compiler(Name, Meta),
+    ok = beamtalk_class_heritage:warn_changed(Name, Heritage, Meta),
+    ok = notify_compiler(Meta, New),
     ok = index(Name, fun() -> beamtalk_class_publish:refresh_xref(Name, MethodXref) end),
     %% `refresh_xref/2` has purged the state-variable rows with the others.
     ok = index(Name, fun() ->
@@ -681,9 +711,15 @@ rename_class(OldName, NewName) ->
     ok = beamtalk_class_registry:mark_renaming(OldName, NewName, self()),
     try
         ok = move_class(OldName, NewName),
+        ok = beamtalk_class_registry:clear_renaming(OldName, self()),
         {ok, NewName}
-    after
-        ok = beamtalk_class_registry:clear_renaming(OldName, self())
+    catch
+        %% This ends the registrar, and the mark tells the next one to finish the rename.
+        exit:{guard_not_loaded, _} = NotLoaded ->
+            exit(NotLoaded);
+        Class:Reason:Stacktrace ->
+            ok = beamtalk_class_registry:clear_renaming(OldName, self()),
+            erlang:raise(Class, Reason, Stacktrace)
     end.
 
 %% Every step can be made again: `finish_rename/1` starts from the first one. The old row

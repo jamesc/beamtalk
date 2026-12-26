@@ -10,6 +10,7 @@
     {"type": "UndefinedObject", "samples": ["nil"]},
     {"type": "Nil", "samples": ["nil"]},
     {"type": "Pid", "samples": ["self()"]},
+    {"type": "Reference", "samples": ["make_ref()"]},
     {"type": "Dictionary", "samples": ["#{}", "#{a => [1, 2], ok => {ok, 1}}"]},
     {"type": "Block", "samples": ["fun() -> ok end"]},
     {"type": "Binary", "samples": ["<<>>", "<<\"abc\">>", "<<1:3>>", "<<\"ok\">>"]},
@@ -47,5 +48,14 @@
     "{ok, 1, 2}", "{error, a, b}", "{ok}", "{error}", "{oops, 1}", "[]", "\"abc\"", "42", "<<\"abc\">>", "foo"
   ],
   "inline_result_value_not_proven": ["Symbol", "#ok", "#error", "List", "Tuple", "Result", "Object"],
+  "_comment_raw_result": "BT-7108: a call to a module exporting beamtalk_ffi_raw_results/0 skips the proxy for any result type: the value is handed back as is, and a 3-tuple goes through beamtalk_class_object:normalise/1 (a class object of an earlier release). Erlang: every sample must come out of that shape exactly as coerce_ffi_result(M, Sample, beamtalk) builds it. An argument for which raw_arg_reject_guard holds keeps the proxy.",
+  "raw_arg_reject_guard": "is_function",
+  "raw_result_samples": [
+    "ok", "error", "{ok, nil}", "{ok, 1}", "{error, enoent}", "{ok, [1, 2]}", "{ok, 1, 2}", "{ok}", "{}", "nil", "undefined",
+    "[]", "\"abc\"", "[ok, {error, 1}]", "42", "<<\"abc\">>", "{beamtalk_string, <<\"abc\">>}", "#{a => ok}", "make_ref()", "self()",
+    "{a, b, c}", "{a, b, c, d}", "{'$beamtalk_class', 'Counter'}", "{'$beamtalk_metaclass', 'Counter'}",
+    "{'$beamtalk_class', 'Counter', self()}", "{'$beamtalk_metaclass', 'Counter', self()}",
+    "{ok, {'$beamtalk_class', 'Counter', self()}}", "[{'$beamtalk_class', 'Counter', self()}]"
+  ],
   "arg_not_proven": ["List", "Tuple", "Block", "Result", "Object", "Dynamic"]
 }

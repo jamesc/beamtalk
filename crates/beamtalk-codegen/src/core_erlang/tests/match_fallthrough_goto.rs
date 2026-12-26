@@ -204,6 +204,39 @@ fn erlc(dir: &Path, opts: &[&str], file: &Path, source: &str) {
     );
 }
 
+/// Compiles `core` and answers what each probe, `(function, Erlang argument
+/// list)`, returns, as `~w` prints it. `None` without an Erlang toolchain.
+pub(super) fn probe_results(
+    module: &str,
+    core: &str,
+    probes: &[(&str, String)],
+) -> Option<Vec<String>> {
+    let run = run_harness(module, core, probes)?;
+    assert!(
+        run.bad.is_empty(),
+        "goto label outside tail position: {:?}",
+        run.bad
+    );
+    Some(run.results)
+}
+
+/// What `erlc`'s `bin_opt_info` says about the binary matches of a generated
+/// module (`test`). `None` without an Erlang toolchain.
+pub(super) fn binary_match_report(core: &str) -> Option<String> {
+    let dir = harness_dir()?;
+    let file = dir.path().join("test.core");
+    std::fs::write(&file, core).expect("write core");
+    let out = Command::new("erlc")
+        .args(["+from_core", "+clint", "+bin_opt_info", "-o"])
+        .arg(dir.path())
+        .arg(&file)
+        .output()
+        .expect("erlc runs");
+    assert!(out.status.success(), "{out:?}\n{core}");
+    let report = [out.stdout, out.stderr].concat();
+    Some(String::from_utf8_lossy(&report).into_owned())
+}
+
 /// Asserts that a generated module (`test`) has goto fallthrough labels and
 /// applies each one only in tail position.
 pub(super) fn assert_goto_labels_in_tail_position(core: &str) {

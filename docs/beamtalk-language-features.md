@@ -2099,7 +2099,7 @@ Erlang file write_file: "/tmp/out.txt" with: "data"
 
 **Lone `ok`/`error` return specs (ADR 0121, type inference):** A non-union Erlang return spec of `-> ok.` or `-> error.` — including annotated forms like `-> Result :: ok.` — is now recognized as `Result(Nil, Exception)` or `Result(Dynamic, Exception)` respectively, matching the runtime coercion that `coerce_result/1` already applies. Previously these lone atoms fell through to `Symbol` in the type inference, creating a static/dynamic type mismatch.
 
-**Opting out of Result conversion (BT-3836):** Result conversion is unconditional for FFI returns, which is wrong for a Beamtalk-owned module whose functions return *user data* (`Ets` hands back whatever value was stored, so a stored `#ok` must stay `#ok`). Such a module exports `beamtalk_ffi_raw_results/0` returning `true`, and `beamtalk_erlang_proxy` then passes its results through unchanged. Only opt out when none of the module's functions signal success or failure with `ok` / `{ok, _}` / `{error, _}` returns, since the opt-out removes the conversion for those too. The opt-out is runtime-only: the spec reader (ADR 0121) still infers `Result` for an `-> ok` or `ok | error` spec, so an opted-out module must not give its exported functions such return specs, or the inferred type and the runtime value will disagree.
+**Opting out of Result conversion (BT-3836):** Result conversion is unconditional for FFI returns, which is wrong for a Beamtalk-owned module whose functions return *user data* (`Ets` hands back whatever value was stored, so a stored `#ok` must stay `#ok`). Such a module exports `beamtalk_ffi_raw_results/0` returning `true`, and `beamtalk_erlang_proxy` then passes its results through unchanged. Only opt out when none of the module's functions signal success or failure with `ok` / `{ok, _}` / `{error, _}` returns, since the opt-out removes the conversion for those too. Give the marker the spec `-> true`: the compiler reads it and calls the module without the proxy (BT-7108). The opt-out does not change inferred types: the spec reader (ADR 0121) still infers `Result` for an `-> ok` or `ok | error` spec, so an opted-out module must not give its exported functions such return specs, or the inferred type and the runtime value will disagree.
 
 **Atom-enum precedence (type inference):** When the spec reader maps a pure-atom union type containing atoms beyond `ok`/`error`, it infers a singleton union rather than applying ADR-0076 Result recognition. Unions whose atoms are a subset of `{ok, error}` and lone `ok`/`error` atoms infer as `Result`. For example, a spec of `text | json | xml` infers `#text | #json | #xml`, while `ok | error` or a bare `ok` infers `Result`.
 
@@ -2972,7 +2972,7 @@ typed Actor subclass: BankAccount
 
 A directive that matches nothing is reported as stale. The exception is a file checked without the types of Erlang functions, as `lint`, `check` and `build` check a `.bt` file outside any package: there a `type`, `dnu` or `all` directive (and the other categories that rest on inferred types) is never called stale, because the finding it suppresses may need those types. Likewise a directive that lists several categories is stale only when every one of them was checked: `build` does not judge `@expect dead_assignment, dnu` around a block, since only `lint` looks for that dead assignment.
 
-A directive is not an expression. Write it on a line of its own, before the expression it applies to: `@expect type nil` on one line, or `x := @expect type`, is a compile error.
+A directive is not an expression. Write it on a line of its own, before the expression it applies to: `@expect type nil` on one line, or `x := @expect type`, is a compile error. So is a method whose whole body is a directive, and, at the prompt, a directive with no expression or definition below it (the error: `@expect` needs an expression or a definition below it).
 
 ---
 
@@ -3649,7 +3649,7 @@ The related display methods on `Object` are:
 | `show: value` | Write `value` to `Transcript` (returns `self`) |
 | `showCr: value` | Write `value` to `Transcript` followed by newline (returns `self`) |
 
-`show:` and `showCr:` are convenience methods on `Object` that delegate to the `Transcript` class-side facade (ADR 0129). Inside an interactive workspace the output goes to the REPL's transcript; everywhere else (`beamtalk run`, `beamtalk test`, releases) it is one plain `Logger` notice per call in the `[beamtalk, user, transcript]` domain, so they are always safe to call and return `self`. Programs should prefer `Logger` or `Console`; `Transcript recent` and `Transcript clear` are workspace-only and raise `no_workspace` elsewhere:
+`show:` and `showCr:` are convenience methods on `Object` that delegate to the `Transcript` class-side facade (ADR 0129). Inside an interactive workspace the output goes to the REPL's transcript; everywhere else (`beamtalk run`, `beamtalk test`, releases) it is one plain `Logger` notice per call in the `[beamtalk, user, transcript]` domain, so they are always safe to call and return `self`. It is the program's output, not a log message: the node's log level (`Logger logLevel:`, `logger_level` in `sys.config`) does not drop it. Programs should prefer `Logger` or `Console`; `Transcript recent` and `Transcript clear` are workspace-only and raise `no_workspace` elsewhere:
 
 ```beamtalk
 // Cascaded output
@@ -4526,7 +4526,7 @@ In a value-type method, a `do:`, `collect:` or `inject:into:` that writes a fiel
 - **`Result tryDo:`**: `r := Result tryDo: [t := t + 1. 1 / 0]`, the Tier 2 twin of the one-argument `tryDo:`; the receiver must be the literal `Result` class reference. A `tryDo:` sent to any other receiver keeps its dynamic send, and a writing block passed to it is the "block writes outer local" error
 - **`Dictionary at:ifAbsent:`, `at:ifPresent:`, `at:ifPresent:ifAbsent:`**: `d at: #k ifAbsent: [t := t + 1. 0]`, `d at: #k ifPresent: [:v | t := t + v. v]` and `d at: #k ifPresent: [:v | t := t + v. v] ifAbsent: [u := u + 1. 0]` in statement, assignment, operand, `^`, conditional-arm, `on:do:` body and handler positions, and in loop and fold bodies (`keys do: [:k | d at: k ifAbsent: [misses := misses + 1. 0]]`; in an actor method the value of an assignment or an operand directly in a fold body is still a compile error, as for a conditional). The handler is lowered inline behind a runtime check that the receiver is a `Dictionary`; any other receiver (an `Ets`, a user class) raises `stateful_block_dispatch`, or `does_not_understand` if it has no such method, instead of dropping the write, and a receiver statically known not to be a `Dictionary` is a compile error. A lookup in a closure that is not inlined or in the REPL is still a compile error. `at:ifAbsentPut:` and `removeKey:ifAbsent:` handlers are not producers (the §6 error): an immutable `Dictionary` does not define them, so write `at:ifAbsent:` and then `at:put:`
 
-**The protected-region rule.** A local written inside the block of an `on:do:` or `Result tryDo:` that then raises is *discarded*: after the handler runs, the local has the value it had on entering the block. Writes made before entering the block are kept, and writes made by the handler itself (and by an `ensure:` cleanup) are kept. This holds in every method kind and in the REPL.
+**The protected-region rule.** A local written inside the block of an `on:do:` or `Result tryDo:` that then raises is *discarded*: after the handler runs, the local has the value it had on entering the block. Writes made before entering the block are kept, and writes made by the handler itself (and by an `ensure:` cleanup) are kept. This holds in every method kind and in the REPL. An actor's fields follow the same rule: `self.x := ...` in a block of `on:do:` or `Result tryDo:` that then raises is undone, with a kept block (`Result tryDo: blk`) too, and whether or not the block also writes a local.
 
 ```beamtalk
 t := 0
@@ -4895,9 +4895,9 @@ The `new`/`new:` direct-construction verdicts of `Value` classes are baked into 
 | `abi_mismatch` | The loader refuses a compiled class module built for a different runtime ABI (every module compiled before ADR 0153 included): recompile. See below. |
 | `restart_required` | The loader refuses a new version of a stdlib class that changes a method which compiled code runs in place of a send. See below. |
 
-**Class-module ABI.** Every compiled class module records the runtime ABI it was built for as `module_abi` (currently `7`) in `__beamtalk_meta/0`. The loader (class registration, hot reload, and the release upgrade preflight) refuses a module whose `module_abi` is missing or differs from the running runtime's, with a structured `abi_mismatch` error that names the module and says to recompile. Every module compiled before ADR 0153 declares no `module_abi` (it declared `class_var_abi` instead) and is refused this way, not with an `undef` from a deleted runtime module. This gate is the backstop behind the build stamp: a normal build is invalidated when `BEAMTALK_VERSION` changes, so a stale BEAM rarely reaches it. Hot upgrades across a release that changed the ABI are not supported: recompile every package (`beamtalk clean --all`, then `beamtalk build`) and restart the node. A refused load leaves the class's current code and its actors as they are, and a send to a class that never loaded names the refusal. The loader checks a module when it is loaded, not the ones that already run.
+**Class-module ABI.** Every compiled class module records the runtime ABI it was built for as `module_abi` (currently `8`) in `__beamtalk_meta/0`. The loader (class registration, hot reload, and the release upgrade preflight) refuses a module whose `module_abi` is missing or differs from the running runtime's, with a structured `abi_mismatch` error that names the module and says to recompile. Every module compiled before ADR 0153 declares no `module_abi` (it declared `class_var_abi` instead) and is refused this way, not with an `undef` from a deleted runtime module. This gate is the backstop behind the build stamp: a normal build is invalidated when `BEAMTALK_VERSION` changes, so a stale BEAM rarely reaches it. Hot upgrades across a release that changed the ABI are not supported: recompile every package (`beamtalk clean --all`, then `beamtalk build`) and restart the node. A refused load leaves the class's current code and its actors as they are, and a send to a class that never loaded names the refusal. The loader checks a module when it is loaded, not the ones that already run.
 
-**Stdlib methods that need a restart.** A running node loads a new version of any class of yours, and of the stdlib with one exception. The compiler runs some stdlib methods in place, without a send: the loops of `Integer`, `List` and `Dictionary`, folds whose block assigns a captured variable (`count:`, `inject:into:` and the like, on any collection), arithmetic, comparisons, `++`, conditionals such as `ifTrue:` and `ifNil:`, and the messages of a `Block`. A new `List>>do:` would answer some call sites and not others, so a stdlib module that changes the source of such a method is refused with a structured `restart_required` error that names the method. The running version stays in place. To use the new one, restart the node or the workspace from the new build. A change to comment lines only, or to any other method, loads. The list is derived from the compiler and is in `runtime/apps/beamtalk_runtime/include/beamtalk_inlined_methods.hrl` ([BT-7071](https://linear.app/beamtalk/issue/BT-7071)).
+**Stdlib methods that need a restart.** A running node loads a new version of any class of yours, and of the stdlib with one exception. The compiler runs some stdlib methods in place, without a send: the loops of `Integer`, `List` and `Dictionary`, folds whose block assigns a captured variable (`count:`, `inject:into:` and the like, on any collection), arithmetic, comparisons, `++`, conditionals such as `ifTrue:` and `ifNil:`, the messages of a `Block`, and reads of a receiver declared a `List` (`first`, `rest`, `isEmpty`, `size`) or a `Tuple` (`at:`, `size`). A new `List>>do:` would answer some call sites and not others, so a stdlib module that changes the source of such a method is refused with a structured `restart_required` error that names the method. The running version stays in place. To use the new one, restart the node or the workspace from the new build. A change to comment lines only, or to any other method, loads. The list is derived from the compiler and is in `runtime/apps/beamtalk_runtime/include/beamtalk_inlined_methods.hrl` ([BT-7071](https://linear.app/beamtalk/issue/BT-7071)).
 
 ### Actor-to-Actor Coordination
 
@@ -6159,7 +6159,7 @@ name := "hé"
 - **String values.** A string literal with no specifiers is its UTF-8 bytes, as in patterns (`<<"é">>` is `#(195, 169)`; in Erlang it would be the single byte 233); with `utf8`/`utf16`/`utf32` it is encoded one character at a time. A `String` held in a variable contributes its UTF-8 bytes in a `binary`/`bytes`/`bits` segment. A type or size on a string *literal* (`<<"hi"/binary>>`) is a **compile error**, "a literal string in a binary construction must not have a type or a size", because it can never build (`erlc` only warns and raises `badarg` at run time). Write `<<"hi">>`, or bind the string to a variable first.
 - **Literal checks.** The same checks as patterns, worded for construction. A literal that does not fit its segment warns and is truncated to its low bits, exactly as a variable holding that value would be (`<<(-1):4>>` warns "...is truncated to 15"). A float literal in a non-float segment, an integer literal in a `binary` segment, and a float size other than 16, 32 or 64 bits warn ("binary construction will fail"). The error rows (negative literal size, size or unit on `utf*`, `unit:` without a size on `integer`/`float`, conflicting `unit:`) are errors in both directions.
 - **Result type.** Construction always builds bytes, never text: the result is a `Binary` when the total bit size is a multiple of 8 and a [`Bitstring`](#bitstring--unaligned-bits) otherwise (`<<1:3>>`), never a `String` (use `asString` to decode). Statically the type checker answers `Binary` when every segment's size is known and the sum is a multiple of 8 (a `float` segment always counts as whole bytes: it is 16, 32 or 64 bits or fails), `Bitstring` when the known sum is not, and `Bitstring | Binary` when a variable size or a `bits` value leaves alignment unknown. Narrow a union with a `:: Binary` arm: `bin match: [b :: Binary -> b toBytes; _ -> nil]`.
-- **Run-time failures.** A value of the wrong kind for its segment (a non-integer in an `integer` segment, a non-binary in a `binary` segment), a negative or non-integer variable size, or a `binary` size larger than the value raises the BEAM's `badarg`, which surfaces as an `argument_error` `#beamtalk_error{}` whose message names the segment's 1-based position in the source, its type and the offending value (`<<16:8, v/binary>>` with `v := 1`: `binary construction: segment 2 of type 'binary': expected a binary but got: 1`). A string literal counts as one segment, however many bytes it builds. A scalar value (number, Symbol, `nil`/`true`/`false`, String, Binary) shows as its `printString`, cut to its first 32 bytes; a collection, Value Object or other compound value shows as its depth-limited Erlang term (`[1,2]`), so the error path never runs a user `printString`; a value whose class overrides `printString` shows none of its fields, as `Tok(...)` or, inside another value, `{'Tok','...'}`. `details` records `segment`, `segment_type`, `failure` (`#type` for a value of the wrong kind, `#size` for a bad size, or OTP's other reasons such as `#short` and `#unit`) and `value` (the offending size for a `#size` failure, the segment value otherwise). A construction the BEAM compiler can already see will fail (e.g. a size bound to `0 - 1`) raises the plain "invalid argument" instead.
+- **Run-time failures.** A value of the wrong kind for its segment (a non-integer in an `integer` segment, a non-binary in a `binary` segment), a negative or non-integer variable size, or a `binary` size larger than the value raises the BEAM's `badarg`, which surfaces as an `argument_error` `#beamtalk_error{}` whose message names the segment's 1-based position in the source, its type and the offending value (`<<16:8, v/binary>>` with `v := 1`: `binary construction: segment 2 of type 'binary': expected a binary but got: 1`). A string literal counts as one segment, however many bytes it builds. A scalar value (number, Symbol, `nil`/`true`/`false`, String, Binary) shows as its `printString`, cut to its first 32 bytes; a collection, Value Object or other compound value shows as its depth-limited Erlang term (`[1,2]`), so the error path never runs a user `printString`; a value whose class overrides `printString` shows none of its fields, as `Tok(...)` or, inside another value, `{'Tok','...'}`. `details` records `segment`, `segment_type`, `failure` (`#type` for a value of the wrong kind, `#size` for a bad size, or OTP's other reasons such as `#short` and `#unit`) and `value` (the offending size for a `#size` failure, the segment value otherwise). A construction the BEAM compiler can already see will fail (e.g. a size bound to `0 - 1` or to `#(-1) first`) raises the plain "invalid argument" instead.
 
 **An arm body is an expression, not a block.** `pattern -> [ ... ]` answers the block as a value and does **not** run its statements: `1 match: [1 -> [2 + 3]; _ -> [0]]` answers a `Block`, not `5`. A zero-parameter block body alongside non-block arms warns (`MatchArmBlock`: "this `match:` arm answers a Block without running it"); a match whose every arm is a block literal is read as an intentional dispatch table and stays silent. In an actor or `Server` method, such a block that writes a field or sends to `self` (`#tick -> [self.count := self.count + 1]`) is additionally a compile error. For an arm that needs several statements, call a method (`#tick -> self tick`), or evaluate the block in place (`#tick -> [ ... ] value`). A single field write can be the arm itself (`{#tick, n} -> self.count := self.count + n`). Suppress a deliberate block-valued arm with `@expect match_arm_block`, or the whole package with `match-arm-block = "off"` under `[diagnostics]`.
 
@@ -6946,6 +6946,11 @@ the class that `renameTo:` answers. A message already on its way when the rename
 answered. When a new class `Foo` is defined later, the kept object stands for that class and is
 `==` to it. The kept object is never `==` to `Bar`.
 
+A file keeps the old name until the rename is flushed. A class loaded from a file that says
+`Foo subclass: Baz` after the rename is a subclass of `Bar`, and stays one when a new class `Foo`
+is defined and `Baz` is edited. The next flush writes `Bar` in the file. If the pending
+renames don't do that, `Workspace changes` lists the new definition of `Baz` as an unsaved edit.
+
 **A class's name in code is that same object** (BT-6713), a constant: using it looks nothing up. So
 `Foo` where no class `Foo` exists is not an error by itself: `x := Foo`, `Foo == Foo`, `Foo hash`
 and `Foo class` answer. What needs the class raises `class_not_found`: every message sent to it,
@@ -7146,6 +7151,12 @@ flush. Each entry that *does* differ carries `e diff`, the net on-disk→in-memo
 unified diff (lines prefixed `  ` / `- ` / `+ `). So `Workspace changes` answers
 "what differs from disk", not "everything I touched this session"; the audit
 trail of every entry stays in `allEntries` / `select:`.
+
+An edit of a class whose file is outside the project, such as a dependency's, has no
+file to be written to. Loading that file replaces the edit, so it drops out of
+`Workspace changes` too, and the load says which edits it replaced. They stay in
+`allEntries`. An edit that a flush can still write to a file of the project is kept, and
+so is a rename.
 
 The ChangeLog persists across workspace restart. On restart, the workspace
 assigns a fresh `epoch` and excludes prior-epoch entries from the active view
@@ -7500,6 +7511,11 @@ error is a `#timeout` like any other, and its hint says why there is no answer:
 ```text
 Cart <0.412.0> is suspended because its migration failed during a reload: Cart class >> migrateFromV1: raised Dictionary does not understand 'item'. Fix it and reload Cart, or end the actor with 'kill'
 ```
+
+Instances also stay suspended when their class is redefined as one that is no
+actor, such as a `Value`, or when a superclass is: there is no code that could run
+them. They go on when the class is an actor again. The reply to the redefinition
+says how many there are, and the hint of the `#timeout` gives this reason.
 
 A registered actor is shown by its name. What the hook raised can quote field
 values, so for a class with `secretState` the hint and the finding name the hook
@@ -7859,10 +7875,16 @@ Outside a workspace the Logger route prints plain text, one line per event, so t
 consecutive `show:` sends are two events, not one line. Each send writes to stdout
 before it returns, as `Console` does: no line is dropped, what one process prints
 through the two stays in order, and a reader that doesn't keep up slows the program
-down. A process started from another node prints here in the same way. Its lines are
-also sent to that node, through a queue that can drop some when very many wait.
-Silencing or redirecting the output is ordinary Logger configuration on the
-transcript domain.
+down. A process started from another node (from a remote shell, say) prints here in
+the same way, and also sends each line to that node, to the process's group leader, so
+it appears where `Console` output does. So `bin/<name> rpc` prints on its stdout what
+the entry, and the processes it starts, print through `Transcript`. The printing
+process does not wait for that node: a reader there that has stopped, or gone, does not
+hold up the program, and what it has not yet read waits on that node. Silencing or redirecting the output is
+ordinary Logger configuration on the transcript domain, on the node that prints; it
+covers both copies. (A release whose `sys.config` gives `beamtalk_transcript_log`
+another handler module sends the other node's copy through OTP's `logger_proxy`, whose
+queue drops events when very many wait.)
 
 **Guidance:** `Transcript` exists for newcomers and REPL use. Programs should use
 `Logger` (structured logging, ADR 0064) for diagnostics and `Console` for plain
@@ -8792,7 +8814,7 @@ Actor messages automatically carry a propagated context map across boundaries. T
 | **What is happening** — log messages, debug output | `Logger info:`, `Logger enableDebug:` | [ADR 0064](ADR/0064-runtime-logging-control-and-observability-api.md) |
 | **How fast is it happening** — timing, call counts, bottlenecks | `Tracing stats`, `Tracing slowMethods:` | [ADR 0069](ADR/0069-actor-observability-and-tracing.md) |
 
-Log output goes to `workspace.log` in a workspace and to stderr in a program (`beamtalk run Class selector`, `beamtalk test`, an escript); see [Where log output goes](beamtalk-tooling.md).
+Log output goes to `workspace.log` in a workspace and to stderr in a program (`beamtalk run Class selector`, an escript); `beamtalk test` shows the log of the tests that fail. See [Where log output goes](beamtalk-tooling.md).
 
 Runtime logging configuration lives on class-side `Logger` (BT-3653, [ADR 0129](ADR/0129-class-side-system-facades.md)): `Logger logLevel:`, `Logger logFormat:`, `Logger enableDebug:` / `disableDebug:`, `Logger debugTargets`, `Logger activeDebugTargets`, `Logger disableAllDebug` and `Logger loggerInfo`. These moved from `Beamtalk` with no shim.
 
@@ -9589,8 +9611,11 @@ the subclass inherits exactly as it would from the short name. In a package
 (a directory with a `beamtalk.toml`), a qualifier that is neither the current package,
 `stdlib` nor a declared dependency is a compile error (`Unknown package 'json' in
 superclass reference 'json@Parser'`), and so is a class of another package (`Class
-'json@Parser' not found`). A single file compiled with no manifest has no package set, so an
-undeclared qualifier is not reported there.
+'json@Parser' not found`). When the compiler doesn't know which package the superclass is
+from, as for one defined at the prompt, its package is checked when the subclass is loaded. A
+superclass that isn't loaded yet is accepted, and its package is checked when it arrives. A
+single file compiled with no manifest has no package set, so an undeclared qualifier is not
+reported there.
 
 ### Visibility and Access Control (ADR 0071)
 
@@ -10688,7 +10713,7 @@ self assert: someResult unwrap size equals: 10
 
 This is preferred over `@expect dnu` at type-erasure boundaries because it communicates *why* the diagnostic appears: a type-system limitation, not intentional dynamic dispatch.
 
-**Declaration-level `@expect`:** In addition to suppressing diagnostics on expressions, `@expect` can be placed before `state:`/`field:` declarations and method definitions inside a class body, and above a method written outside it (`Counter >> make => ...`). There it must be alone on its line and indented no deeper than the method; otherwise it belongs to the body above. This suppresses diagnostics that fire on the declaration itself:
+**Declaration-level `@expect`:** In addition to suppressing diagnostics on expressions, `@expect` can be placed before `uses:` lines, `state:`/`field:` declarations and method definitions inside a class body, and above a method written outside it (`Counter >> make => ...`). There it must be alone on its line and indented no deeper than the method; otherwise it belongs to the body above. An `@expect` at column 0 ends the class or protocol body above it when a definition follows: above a `Foo >> m` it is that method's, and above a class, protocol or `type` definition it covers that definition. A directive at the top of a file always covers whatever comes next, never something further down. For a class or protocol that is the header line and what is reported about the definition as a whole, not its members (put an `@expect` on each member that needs one); for a `type` alias it is the whole declaration. Below a class, but not a protocol, it can also cover a statement at column 0. On a method's header line, `a => @expect type. n foo` covers the statement that follows it. A `(` at column 0 below a class or protocol header, a `uses:` line, a `type` alias, a `state:` field or a protocol signature starts a statement; type parameters are written on the line of the name. This suppresses diagnostics that fire on the declaration itself:
 
 <!-- btskip: re-declares a stdlib class for illustration -->
 ```beamtalk

@@ -63,7 +63,11 @@ use beamtalk_core::semantic_analysis::class_hierarchy::{ClassInfo, DeclaredType}
 /// typed `class` sends, and would take every class for a missing one. BT-7119
 /// changed what an actor's callbacks call and kept `7`: no release has `7`
 /// yet, and a development build is rebuilt when the compiler changes.
-pub(super) const MODULE_ABI: i64 = 7;
+///
+/// `8` asks a guard module of each class that it knows something about before it
+/// looks that up (BT-7120, `class_assumptions.rs`). A runtime of ABI `7` makes no
+/// such modules.
+pub(super) const MODULE_ABI: i64 = 8;
 
 /// ADR 0098 Phase 3: producing-toolchain identity baked into a module's
 /// `__beamtalk_meta/0` map so a *loaded* module is self-describing — consumers
@@ -112,17 +116,14 @@ pub(crate) struct MetaProvenance<'a> {
     /// BT-4409: whether this class itself defines a class-side `new:` that is
     /// user code (`ClassHierarchy::defines_user_class_new1`); emitted as
     /// `'defines_user_class_new1' => 'true' | 'false'`, omitted when unknown
-    /// (no hierarchy). The runtime publishes it per class and walks the
-    /// ancestors' facts (`beamtalk_class_metadata:chain_has_user_new1/1`)
-    /// before a dynamic `new:` builds in the caller; an absent fact fails
-    /// closed there.
+    /// (no hierarchy). The runtime publishes it per class; it says whose
+    /// constructor the look-up of `new:` has found
+    /// (`beamtalk_class_dispatch:constructor_answer/2`).
     pub defines_user_class_new1: Option<bool>,
     /// BT-4479: whether this class itself defines a class-side `new` that is
     /// user code (`ClassHierarchy::defines_user_class_new0`); emitted as
     /// `'defines_user_class_new0' => 'true' | 'false'`, omitted when unknown.
-    /// The runtime walks the ancestors' facts
-    /// (`beamtalk_class_metadata:chain_has_user_new0/1`) so a class with no
-    /// `new` of its own runs an ancestor's; an absent fact reads as `false`.
+    /// The runtime reads it as it reads `defines_user_class_new1`.
     pub defines_user_class_new0: Option<bool>,
     /// This class's constructors that run in the caller
     /// (`ClassHierarchy::in_caller_constructors_of`), left out of its published
@@ -521,6 +522,7 @@ impl CoreErlangGenerator {
             Self::meta_constant_class_methods_entry(class),
             Self::meta_stdlib_trait_methods_entry(provenance.stdlib_trait_methods),
             Self::meta_direct_constructors_entry(provenance.direct_constructors),
+            Self::meta_slot_getters_entry(class),
             match provenance.defines_user_class_new1 {
                 Some(true) => Document::Str(",\n      'defines_user_class_new1' => 'true'"),
                 Some(false) => Document::Str(",\n      'defines_user_class_new1' => 'false'"),
@@ -754,6 +756,20 @@ impl CoreErlangGenerator {
         docvec![
             ",\n      'stdlib_trait_methods' => ",
             Self::meta_atom_list(selectors)
+        ]
+    }
+
+    /// BT-7120: `'slot_getters' => ['x', ...]`, the generated getters of the class: a send of one to
+    /// an instance answers that field and does nothing else. The runtime compares it with what the
+    /// loaded callers rely on (`beamtalk_class_assumptions`). Omitted when the class has none.
+    fn meta_slot_getters_entry(class: &ClassDefinition) -> Document<'static> {
+        let getters = compute_auto_slot_methods(class).map_or(Vec::new(), |auto| auto.getters);
+        if getters.is_empty() {
+            return Document::Nil;
+        }
+        docvec![
+            ",\n      'slot_getters' => ",
+            Self::meta_atom_list(&getters)
         ]
     }
 

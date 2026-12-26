@@ -435,14 +435,8 @@ enum Command {
         #[arg(long, short = 'j', default_value = "0")]
         jobs: usize,
 
-        /// Suppress per-class output for passing tests
-        #[arg(long, short)]
-        quiet: bool,
-
-        /// Show every stack frame for each failure, hidden ones included, with
-        /// the raw `module:function/arity` beside each display name
-        #[arg(long)]
-        raw_mfa: bool,
+        #[command(flatten)]
+        shown: commands::test::ShownFlags,
 
         /// Profile the run and report the methods that cost the most (the
         /// slowest by total time, with call counts and times). Counts actor
@@ -1034,14 +1028,13 @@ fn dispatch_command(
             warnings,
             optimize,
             jobs,
-            quiet,
-            raw_mfa,
+            shown,
             profile,
             junit,
             format,
             property,
         } => commands::test::run_tests(
-            env, &path, warnings, optimize, jobs, quiet, raw_mfa, profile, junit, format, &property,
+            env, &path, warnings, optimize, jobs, shown, profile, junit, format, &property,
         ),
         Command::Generate { action } => commands::generate::cli::run(env, action),
         Command::Deps { action } => commands::deps::cli::run(env, action),

@@ -94,6 +94,16 @@ fn registry() -> NativeTypeRegistry {
         "beamtalk_ops",
         vec![sig_result("find", &["Integer"], "Integer")],
     );
+    registry.register_module(
+        "beamtalk_raw_probe",
+        vec![
+            sig("beamtalk_ffi_raw_results", &[], "True"),
+            sig("fetch", &["Dynamic"], "Dynamic"),
+            sig("fetchOr", &["Dynamic", "Block"], "Dynamic"),
+            sig("fresh", &[], "Reference"),
+            sig("has", &["Dynamic"], "Boolean"),
+        ],
+    );
     registry.trust_all_modules();
     registry
 }
@@ -610,5 +620,69 @@ fn direct_form_calls_carry_the_send_line() {
     assert!(
         every_call_carries_a_line(&code, "beamtalk_erlang_proxy", "direct_call"),
         "the proxy fallback needs a line annotation in:\n{code}"
+    );
+}
+
+/// BT-7108: a call to a module that returns raw results is direct whatever its
+/// spec and argument types say. The value comes back as is, but for a 3-tuple,
+/// which may be a class object of an earlier release and goes through
+/// `beamtalk_class_object:normalise/1`, inside the `try`.
+#[test]
+fn raw_results_module_is_direct_for_any_type() {
+    let code = compile_run_body("Erlang beamtalk_raw_probe fetch: (List new)");
+    assert_direct(&code, "beamtalk_raw_probe", "fetch", "beamtalk");
+    assert_has(
+        "a 3-tuple is normalised, anything else is the answer",
+        &code,
+        &[
+            "> when 'true' -> call 'beamtalk_class_object':'normalise'(_FfiRaw",
+            "<_FfiOther",
+        ],
+    );
+    // The one check: a fun keeps the proxy.
+    assert_has(
+        "only a fun takes the proxy",
+        &code,
+        &[
+            "case <> of <> when call 'erlang':'not'(call 'erlang':'is_function'(_FfiArg",
+            "<> when 'true' -> call 'beamtalk_erlang_proxy':'direct_call'('beamtalk_raw_probe', 'fetch', [",
+        ],
+    );
+    assert_lacks(
+        "no type guard",
+        &code,
+        &["'is_number'", "'coerce_ffi_result'"],
+    );
+}
+
+/// BT-7108: a spec that rules out a class object needs no look at the result.
+#[test]
+fn raw_results_module_with_a_proved_result_is_not_normalised() {
+    let code = compile_run_body("Erlang beamtalk_raw_probe has: (List new)");
+    assert_direct(&code, "beamtalk_raw_probe", "has", "beamtalk");
+    assert_lacks("a Boolean is no class object", &code, &["'normalise'"]);
+    let code = compile_run_body("Erlang beamtalk_raw_probe fresh");
+    assert_direct(&code, "beamtalk_raw_probe", "fresh", "beamtalk");
+    assert_lacks(
+        "a Reference is no class object, and nothing is guarded",
+        &code,
+        &["'normalise'", "'direct_call'"],
+    );
+}
+
+/// BT-7108: the callee may run a block, and an error raised in one is told from
+/// the callee's by the proxy's stack frame; and a function the specs don't name
+/// is the proxy's to report.
+#[test]
+fn raw_results_module_keeps_the_proxy_for_blocks_and_unknown_functions() {
+    assert_proxied(
+        &compile_run_body("Erlang beamtalk_raw_probe fetchOr: n block: [1]"),
+        "beamtalk_raw_probe",
+        "fetchOr",
+    );
+    assert_proxied(
+        &compile_run_body("Erlang beamtalk_raw_probe missing: n"),
+        "beamtalk_raw_probe",
+        "missing",
     );
 }

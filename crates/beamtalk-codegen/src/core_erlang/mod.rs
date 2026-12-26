@@ -122,6 +122,7 @@ mod block_analysis;
 mod blocks;
 mod call_site_arg_checks;
 mod carrier;
+mod class_assumptions;
 mod class_builder_source;
 mod class_meta;
 mod class_method_codegen;
@@ -148,6 +149,7 @@ mod gen_server;
 pub(in crate::core_erlang) mod generator;
 mod guard_returns;
 mod guard_types;
+mod in_place_read;
 pub mod inlined_methods;
 mod intrinsics;
 mod late_assigned;
@@ -253,7 +255,8 @@ impl CoreErlangGenerator {
         if self.is_repl_mode() {
             return self.repl_value_expression(expr);
         }
-        self.lower_expression(expr).map(carrier::Lowered::into_doc)
+        self.lower_expression(expr)
+            .map(carrier::Lowered::into_unwrapped_value)
     }
 
     /// `expr` where the REPL reads its value (BT-7135). Every name a block of
@@ -379,6 +382,9 @@ impl CoreErlangGenerator {
                     .into(),
                 })
             }
+            // BT-7177: a `match:` whose arms are threaded answers a carrier, as a
+            // conditional does.
+            Expression::Match { value, arms, .. } => self.generate_match(value, arms),
             _ => self.generate_expression_inner(expr).map(Into::into),
         }
     }
@@ -599,13 +605,9 @@ impl CoreErlangGenerator {
                 span,
                 ..
             } => self.generate_primitive(name, *is_quoted, *span),
-            // BT-5960 (BT-5922 slice 3): the generic expression path still
-            // answers a `match:` in whichever shape it has (`into_doc`), as the
-            // destructuring-assignment RHS needs; the typed answer is
-            // `generate_match`'s `Lowered`, which the producers read.
-            Expression::Match { value, arms, .. } => self
-                .generate_match(value, arms)
-                .map(carrier::Lowered::into_doc),
+            // BT-7177: `lower_expression_inner` lowers a `match:` itself, so that a
+            // threaded one answers a carrier; a carrier read here is an error.
+            Expression::Match { .. } => self.lower_expression_inner(expr)?.into_value("match:"),
             Expression::StringInterpolation { segments, .. } => {
                 self.generate_string_interpolation(segments)
             }
@@ -786,11 +788,7 @@ impl CoreErlangGenerator {
             return None;
         };
         let class_name = name.name.as_str();
-        let known_owner = self
-            .class_hierarchy
-            .as_ref()
-            .and_then(|hierarchy| hierarchy.get_class(class_name)?.package.as_deref());
-        if known_owner == Some(package.name.as_str()) && !self.is_shadowed_class(class_name) {
+        if self.is_known_class_of_package(class_name, &package.name) {
             return None;
         }
         let call = form::call(
@@ -803,6 +801,19 @@ impl CoreErlangGenerator {
             ],
         );
         Some(self.annotate_call_node_with_line(call, expr.span()))
+    }
+
+    /// Whether the compiler knows the class `class_name` to be `package`'s, so
+    /// that a name written `package@class_name` needs no check at run time.
+    pub(in crate::core_erlang) fn is_known_class_of_package(
+        &self,
+        class_name: &str,
+        package: &str,
+    ) -> bool {
+        self.class_hierarchy
+            .as_ref()
+            .is_some_and(|hierarchy| hierarchy.is_class_of_package(class_name, package))
+            && !self.is_shadowed_class(class_name)
     }
 
     /// `reference` behind its [`Self::package_check_doc`], if it needs one.

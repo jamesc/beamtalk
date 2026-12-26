@@ -23,8 +23,9 @@ fn test_passes_for_passing_suite() {
         .stdout(contains("0 failed"));
 }
 
-/// BT-6934: what a test, or the code it runs, logs or writes to stderr reaches
-/// the person running it; stdout stays the results, also as JSON.
+/// BT-6934: with `--show-logs` (BT-7169) what a test, or the code it runs, logs
+/// or writes to stderr reaches the person running it; stdout stays the results,
+/// also as JSON.
 #[test]
 fn test_shows_warnings_on_stderr_bt_6934() {
     let project = cli_common::fixture_project();
@@ -50,7 +51,7 @@ fn test_shows_warnings_on_stderr_bt_6934() {
     for format in ["text", "json"] {
         let output = cli_common::beamtalk_std()
             .current_dir(project.path())
-            .args(["test", "--format", format])
+            .args(["test", "--show-logs", "--format", format])
             .output()
             .expect("run the tests");
         let stdout = String::from_utf8_lossy(&output.stdout);

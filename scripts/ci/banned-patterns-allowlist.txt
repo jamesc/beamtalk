@@ -21,3 +21,5 @@ author-pdict-read	runtime/apps/beamtalk_runtime/src/beamtalk_refactor_support.er
 bare-git-command	crates/beamtalk-cli/src/commands/git_exec.rs	the wrapper itself: the one Command::new("git") (BT-6039)
 bare-erl-command	crates/beamtalk-process/src/erl/mod.rs	the builder itself: the one Command::new("erl") (ErlCommand::probe, BT-6055)
 raw-term-text	runtime/apps/beamtalk_runtime/src/beamtalk_error.erl	the module that defines format_text/2; its one other site redacts and needs io_lib:format/3 for chars_limit (BT-6812)
+module-new-call	runtime/apps/beamtalk_runtime/src/beamtalk_class_instantiation.erl	the one module that calls and probes a module's generated new (ADR 0170)
+module-new-call	runtime/apps/beamtalk_runtime/src/beamtalk_class_dispatch.erl	the direct path itself (lookup_direct_constructor/3 and its two calls): a call through beamtalk_class_instantiation would cost every send of new and new: a reduction

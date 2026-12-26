@@ -99,18 +99,15 @@ TestCase subclass: SelectorAuditUnimplementedTest
   /// selectors. Every row is dropped, so only the lookups are counted.
   reductionsToGroup: rows among: defined =>
     table := SelectorAudit lookupOf: defined into: Dictionary new
-    before := self reductions
-    grouped := SelectorAudit
-      groupIndexedSends: rows
-      excluding: table
-      dnuScopes: Dictionary new
-      into: Dictionary new
-    cost := self reductions - before
-    self assert: grouped isEmpty
-    cost
-
-  reductions =>
-    ((Erlang erlang) process_info: (Erlang erlang) self with: #reductions) at: 2
+    group := [
+      SelectorAudit
+        groupIndexedSends: rows
+        excluding: table
+        dnuScopes: Dictionary new
+        into: Dictionary new
+    ]
+    self assert: group value isEmpty
+    Reductions of: group
 
   testHelperDnuHandlerScopesIsDefined =>
     self assert: (SelectorAudit class includesSelector: #dnuHandlerScopesFrom:into:)

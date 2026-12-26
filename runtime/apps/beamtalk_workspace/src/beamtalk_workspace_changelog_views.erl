@@ -23,7 +23,6 @@ Read-side views over the ChangeLog: the `Workspace diff`/`changeLog` value maps 
 %% opacity does not apply; keep that by exempting exactly the functions that touch the record.
 -dialyzer({no_opaque, [entry_to_value/2, method_delta/1, dirtyMethods/0, dirty_selector/1]}).
 
-%% Exported for tests only.
 -export([body_delta/2]).
 
 -doc """
@@ -108,7 +107,9 @@ entry.
 -spec change_entries(non_neg_integer() | infinity) -> {[map()], boolean()}.
 change_entries(Limit) ->
     All = beamtalk_workspace_changelog:entries(),
-    Survivors = beamtalk_workspace_changelog:survivor_seqs(All),
+    Survivors = sets:from_list(
+        maps:values(beamtalk_workspace_changelog:survivor_seqs(All)), [{version, 2}]
+    ),
     {Kept, Truncated} = keep_entries(All, Limit),
     {[entry_to_value(E, Survivors) || E <- Kept], Truncated}.
 
@@ -169,15 +170,11 @@ dirty_selector(#entry{selector = Sel}) -> binary_to_atom(Sel, utf8).
 %% orphan, and not flushed (the default dirty view). The derived `shadowed` flag
 %% is `true` iff the entry is active but a *newer* active entry exists for the
 %% same `(class, selector, side)` target — an older patch superseded by a
-%% later patch/revert. `Survivors` maps each `(class, selector, side)` shadow
-%% key (`shadow_key/1`) to its surviving (highest) seq.
--spec entry_to_value(#entry{}, map()) -> map().
+%% later patch/revert. `Survivors` has the surviving (highest) seq of each target.
+-spec entry_to_value(#entry{}, sets:set(non_neg_integer())) -> map().
 entry_to_value(#entry{} = E, Survivors) ->
     Active = beamtalk_workspace_changelog:is_active(E),
-    Shadowed =
-        Active andalso
-            maps:get(beamtalk_workspace_changelog:shadow_key(E), Survivors, E#entry.seq) =/=
-                E#entry.seq,
+    Shadowed = Active andalso not sets:is_element(E#entry.seq, Survivors),
     %% Only the live pending candidates (active, not shadowed) are diffed against
     %% disk — that bounds the file-read + parse work to the dirty set, and the
     %% rest are excluded from the pending view anyway.
@@ -325,7 +322,7 @@ file-indented and doc-inclusive while the stored body is the compiler's
 canonical column-0 form, so without the dedent every doc-commented method would
 read as dirty with an indentation-noise diff. `Clean = true` (no diff) when the
 normalised bodies are equal — the revert-to-disk case that drops out of the
-pending view. Exported for tests. (A future change will make a single
+pending view. (A future change will make a single
 representation flow end-to-end and retire this normalisation.)
 """.
 -spec body_delta(binary(), binary()) -> {boolean(), binary() | undefined}.

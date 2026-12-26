@@ -57,10 +57,15 @@ impl LintPass for CascadeCandidatePass {
             // Skip TestCase subclasses — test methods naturally have many
             // consecutive sends to the same actor/object for setup and
             // assertion, and cascading would change return semantics.
+            // `pkg@TestCase` of another package is not the stdlib's.
             if class
                 .superclass
                 .as_ref()
                 .is_some_and(|s| s.name == "TestCase")
+                && class
+                    .superclass_package
+                    .as_ref()
+                    .is_none_or(|p| p.name == "stdlib")
             {
                 continue;
             }
@@ -351,6 +356,14 @@ mod tests {
             diags.is_empty(),
             "TestCase methods should NOT be flagged, got: {diags:?}"
         );
+    }
+
+    #[test]
+    fn a_test_case_of_another_package_is_not_the_stdlibs() {
+        let diags = lint(
+            "json@TestCase subclass: MyTest\n  testSomething =>\n    actor setX: 1\n    actor setY: 2\n    actor start\n",
+        );
+        assert_eq!(diags.len(), 1, "got: {diags:?}");
     }
 
     #[test]

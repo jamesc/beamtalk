@@ -904,7 +904,8 @@ exception in `architecture-principles.md` rests on that. A model module exports 
   start, 9.7 ms after 8,000), and 20,000 cases outran the 900 s per-module limit (BT-6507).
   A model whose two properties need too long for one node gives each a module of its own with
   `soak/4`: `beamtalk_class_side_parallel_model_tests` holds only the parallel soak of
-  `beamtalk_class_side_model_tests`.
+  `beamtalk_class_side_model_tests`, and `beamtalk_class_guard_parallel_model_tests` that of
+  `beamtalk_class_guard_model_tests`.
 - **Property soak (ADR 0163 phase 4).** `just test-properties-soak` runs the BUnit properties of
   `stdlib/test` with `--property-seed random --property-cases 10000 --property-timeout-cap 300`.
   The seed is printed first; a failing property prints its name, case and replay token in the log
@@ -944,7 +945,7 @@ answer is not one the model allows.
 | Property | Runs | What it costs |
 |---|---|---|
 | Sequential (`check(sequential, ?MODULE)`, 100 cases) | Every EUnit job: the pull request's `test-runtime`, the three nightly isolation orders, the OTP window, Windows and cover | The class registry model measured 0.48 s without cover and 0.69 s with it (BT-6426); under the 1 s gate. The class-side model runs 65 cases, 0.6 s without cover (BT-6614). No ADR 0159 budget and no `eunit-timeout-allowlist.txt` line cover it |
-| Parallel (two branches after a sequential prefix) | Nightly only, through `soak/3`, one model per fresh node. The class-side model's parallel property runs through `soak/4` in a module of its own, `beamtalk_class_side_parallel_model_tests`, so that each of its two soaks has a node to itself. Never on a pull request (ADR 0162, decision 4) | `BT_MODEL_CASES` cases, 20000 by default |
+| Parallel (two branches after a sequential prefix) | Nightly only, through `soak/3`, one model per fresh node. The parallel properties of the class-side and the class-guard model run through `soak/4` in modules of their own (`beamtalk_class_side_parallel_model_tests`, `beamtalk_class_guard_parallel_model_tests`), so that each soak has a node to itself. Never on a pull request (ADR 0162, decision 4) | `BT_MODEL_CASES` cases, 20000 by default |
 
 A sequential case fails every time or is not a counterexample. A parallel one fails with a
 probability, so it is replayed before it is classified.
@@ -2817,6 +2818,42 @@ label, e.g. `blocks [rename_locals]`), and both the expected and actual
 values (`beamtalk_stdlib_test`'s usual `FAIL <location>` / `expected: ...` /
 `got: ...` block). Treat it exactly like a `core_lint`/fuzz finding: it means
 codegen or analysis is doing something shape-dependent that it shouldn't.
+
+---
+
+## Random programs (`scripts/dev/random-programs`, BT-7135)
+
+Generated programs that end and touch nothing outside themselves run as methods of a value, a class and an actor, in a default and an `--optimize` build, and at the prompt. The results are compared with each other and with a small reference interpreter. No CI job runs it. It is a step by hand: **5,000 new programs before each release, and for each larger change** to codegen, state threading, the optimizer or the prompt.
+
+1. Run them, on the commit to be released or merged. The seed is the date and four zeros, so every run has new programs and anyone can repeat it. This takes about eleven minutes on 4 cores.
+
+   ```bash
+   CARGO_PROFILE_DEV_DEBUG_ASSERTIONS=false just build
+   python3 scripts/dev/random-programs/run.py --bt target/debug/beamtalk --count 5000 --seed $(date +%Y%m%d)0000
+   ```
+
+2. Pass: the last lines say `0 programs differ, 0 results are missing`. Rejections that [`known.txt`](../../scripts/dev/random-programs/known.txt) lists are counted under `known` with their issue. The file never excuses a wrong result.
+3. For each `DIFF`, reduce the program (`reduce.py SEED`, or by hand) and run the few lines on this build and on the last release.
+   - **A wrong result** (a different value, or a value where an error is due) blocks the release or the merge. File an issue with the lines, how likely ordinary code is to hit them, a workaround, and whether the last release has it. The owner decides about a release that would ship with it.
+   - **A rejection with an internal text** that the last release has too: file an issue and add its text to `known.txt`. A new one is a regression and blocks like a wrong result.
+   - **A mistake in the reference** (`lang.py`): correct it there.
+4. The fix gets a test of its own (a corpus or BUnit test), not only a clean run, and deletes its line in `known.txt`. Then run the numbers that differed again (`--ids FILE`), and 5,000 new ones: a fix often uncovers a neighbour.
+5. Write down, in the release's issue or in the PR: the seed, the commit and the summary line.
+
+The [README](../../scripts/dev/random-programs/README.md) says how to read the output.
+
+---
+
+## Random class sessions (`scripts/dev/random-class-sessions`, BT-7156)
+
+Generated sessions at the prompt change classes at random: methods and classes are saved, renamed, removed, loaded, flushed and undone. A third kind of session changes constructors and sends `new` and `new:` in every way (ADR 0170). What the classes answer and what the files say is compared with a small model. No CI job runs it: use it for a change to loading, flushing, undo, renames or constructors, and before a release.
+
+```bash
+just build
+python3 scripts/dev/random-class-sessions/run.py --bt target/debug/beamtalk
+```
+
+The [README](../../scripts/dev/random-class-sessions/README.md) says what is compared and how to read a difference.
 
 ---
 

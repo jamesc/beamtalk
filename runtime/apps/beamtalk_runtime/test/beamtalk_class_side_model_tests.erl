@@ -79,6 +79,23 @@ after. It does not find an installer that skips its second check under the class
 ]).
 %% For `beamtalk_class_side_parallel_model_tests`
 -export([setup/0, teardown/1]).
+%% For `beamtalk_class_guard_model_tests`, which runs these commands too
+-export([
+    ancestors/1,
+    any_selector/0,
+    chain/2,
+    change/2,
+    dynamic/2,
+    ending/2,
+    function/1,
+    known/1,
+    loading/1,
+    module_of/1,
+    names/0,
+    ordinary/2,
+    outcome/1,
+    run/3
+]).
 %% Called by the modules of the pool
 -export([registers/1]).
 
@@ -87,11 +104,15 @@ after. It does not find an installer that skips its second check under the class
 -define(A, 'BT6614SideA').
 -define(B, 'BT6614SideB').
 -define(C, 'BT6614SideC').
--define(RENAMED, 'BT6614SideR').
+% Its name is so long that no atom holds the chain of a class below it (`beamtalk_superclass_chain`).
+-define(RENAMED,
+    'BT6614SideRxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx'
+).
 -define(NAMES, [?A, ?B, ?C, ?RENAMED]).
 -define(MODULES, #{?A => bt6614_side_a, ?B => bt6614_side_b, ?C => bt6614_side_c}).
 -define(SELECTORS, [alpha, beta]).
-%% What a module defines. `{method, N}` is a method, `{literal, N}` one whose body is a literal.
+%% What a module defines. `{method, N}` is a method, `{literal, N}` one whose body is a literal, and
+%% `{bound, N}` a method that the class's constructor owner runs, not the caller.
 -define(VARIANTS, #{
     1 => #{},
     2 => #{alpha => {method, 1}, beta => {method, 1}},
@@ -99,7 +120,8 @@ after. It does not find an installer that skips its second check under the class
     4 => #{beta => {method, 2}},
     5 => #{alpha => {literal, 1}, beta => {method, 1}},
     6 => #{alpha => {literal, 2}, beta => {literal, 1}},
-    7 => #{alpha => {method, 1}, beta => {literal, 2}}
+    7 => #{alpha => {method, 1}, beta => {literal, 2}},
+    8 => #{alpha => {bound, 1}, beta => {method, 1}}
 }).
 %% Fewer than the usual 100: a load of a module takes over a millisecond, and a case has several.
 %% Every change listed above that a pull request catches fails by case 60.
@@ -179,7 +201,9 @@ compile_variant(Name, Module, Methods) ->
         method_info => #{},
         class_method_info => maps:map(fun(_, _) -> #{arity => 0} end, Methods#{viaSelf => self}),
         constant_class_methods => Literals,
-        process_bound_class_selectors => [new, spawn]
+        %% For `beamtalk_class_guard_model_tests`: some variants have a generated getter.
+        slot_getters => [value || #{alpha := {method, _}} <- [Methods]],
+        process_bound_class_selectors => [new, spawn] ++ [Sel || Sel := {bound, _} <- Methods]
     },
     ViaSelf =
         case Methods of
@@ -220,12 +244,12 @@ compile_variant(Name, Module, Methods) ->
         ViaSelf,
         [
             case Kind of
-                method ->
+                literal ->
+                    io_lib:format("~p(_) -> ~p.\n", [function(Sel), literal(Name, Sel, N)]);
+                _ ->
                     io_lib:format("~p(Self) -> {~p, ~p, ~p, element(2, Self)}.\n", [
                         function(Sel), Name, Sel, N
-                    ]);
-                literal ->
-                    io_lib:format("~p(_) -> ~p.\n", [function(Sel), literal(Name, Sel, N)])
+                    ])
             end
          || Sel := {Kind, N} <- Methods
         ]
@@ -237,6 +261,8 @@ literal(Name, Sel, N) -> list_to_atom(lists:concat([Name, "_", Sel, "_", N])).
 function(Sel) -> list_to_atom("class_" ++ atom_to_list(Sel)).
 
 tag(Name) -> beamtalk_class_registry:class_object_tag(Name).
+
+names() -> ?NAMES.
 
 module_of(Name) -> maps:get(Name, ?MODULES, bt6614_side_none).
 
@@ -857,6 +883,6 @@ modelled(Name, Sel, State) ->
     case Found of
         [] -> does_not_understand;
         [{_, {'fun', Made, N}} | _] -> {Made, Sel, {'fun', N}, Name};
-        [{Definer, {method, N}} | _] -> {Definer, Sel, N, Name};
-        [{Definer, {literal, N}} | _] -> literal(Definer, Sel, N)
+        [{Definer, {literal, N}} | _] -> literal(Definer, Sel, N);
+        [{Definer, {_, N}} | _] -> {Definer, Sel, N, Name}
     end.

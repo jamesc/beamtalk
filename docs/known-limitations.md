@@ -10,8 +10,6 @@ Beamtalk has a package namespace and dependency system ([ADR 0070](ADR/0070-pack
 
 Registry dependencies pin an exact `major.minor.patch` version; version ranges are not supported (use a `git` dependency for a moving target).
 
-`json@Late subclass: X` is accepted although `Late` is not a class of `json`, when `Late` was defined at the prompt or in a file outside a package: the compiler does not know which package such a class is from. In an expression, `json@Late` is refused when it runs. BT-7134 tracks this.
-
 **References:** [ADR 0070](ADR/0070-package-namespaces-and-dependencies.md) (package namespaces + dependencies), [ADR 0031](ADR/0031-flat-namespace-for-v01.md) (superseded — the original v0.1 flat-namespace decision), [Package Management guide](beamtalk-packages.md)
 
 ### No `try`/`catch` Keywords
@@ -66,27 +64,26 @@ A constructor whose constructor owner is killed while it runs raises `class_unav
 
 A send to a class is answered from the class's table row. A send that overlaps a rename of its class can raise `class_not_found` for the old name.
 
+### `new:` to an `Object` Class That Defines None
+
+When no class in the chain of an `Object` class defines `new:`, `cls new: #{}` through a variable still answers an instance. Any other argument is refused. If the class has a compiled `class new` of its own that answers something without fields (an array, say), `#{}` is refused too. Don't rely on the instance: send `new`, or define `class new:`.
+
 ### `isKindOf:` While a Superclass Is Not Loaded
 
 A class can be loaded while its superclass is not (both were removed and only the subclass was loaded again). Compiled code then answers `true` for `x isKindOf: TheSubclass`, although such an instance does not understand `isKindOf:` when it is sent dynamically. Load the superclass, and both agree.
 
 ### A Superclass That Becomes Another Kind of Class
 
-Changing a class in a running system reaches its subclasses without recompiling them, with two exceptions. Reload the subclasses too when you change a superclass in one of these ways:
+A class is compiled as a value or as an actor, and its superclass decides which. When you load a superclass as another kind (from `Actor` to `Value`, say), with a field that is `late` now, or for the first time after its subclasses, the workspace compiles the loaded subclasses again. Two things to know:
 
-- **from one kind to another**: from `Actor` to `Server` (the `handleInfo:` it gains is not called in subclasses), or from `Actor` to `Value` or back (a subclass can't be started or built);
-- **an inherited field becomes `late`**: a read of it in a subclass before it is assigned fails with a `badkey` error instead of `UninitializedStateError`.
+- A subclass that doesn't compile with the new superclass keeps its old code, and the reply says so. An actor class with `state:` fields does this when its superclass becomes a `Value`, because a value has `field:` fields. Its running instances go on, but you can't start new ones. Fix the subclass and load it again; `:sync` tries it again by itself.
+- A subclass that does compile, but is no actor any more, has no code for its running instances. As those of the superclass, they stay suspended with their state: a call to one times out, and the error says why. The reply to the change says how many there are. They go on when the class is an actor again; `kill` ends one.
 
-BT-7128 tracks both.
+A release that loads a new superclass without a workspace compiles nothing. It logs which subclasses to compile and load again. The same goes for a superclass that `ClassBuilder` makes. A class that is renamed to the name of a missing superclass is not reported: load the subclasses again.
 
-### A Class Loaded Before Its Superclass Is an Actor
+### Stored Blocks That Use Each Other at the Prompt
 
-A class is compiled as a value or as an actor, and its superclass decides which. If the superclass isn't loaded, the class is compiled as an actor, with a warning. It stays one when the superclass arrives, so `new` still raises "Use spawn instead". Load the superclass, then load the class again. A project load and `:sync` put superclasses first, so you see this when you load files one by one in the wrong order, or when the superclass's file doesn't compile.
-
-### Many Stored Blocks in One Prompt Session
-
-At the prompt, a block stored in a variable that reads a session variable (`f := [x]`) keeps all of the session's variables, earlier stored blocks included. Each such block can double the memory the session needs, and about two dozen of them can use up all memory and end the workspace.
-Store fewer blocks, set those you no longer need to `nil`, or put the code in a class. BT-7153 tracks this.
+At the prompt, a block stored in a variable (`f := [x]`) keeps the values of the variables it reads, stored blocks included. If each block uses two or more earlier ones (`h := [f value + g value]`, then `i := [g value + h value]`, and so on), every step holds a copy of both, and a few dozen steps can use up all memory. Put such code in a class. BT-7178 tracks this.
 
 ## Concurrency
 

@@ -499,8 +499,9 @@ pub(in crate::core_erlang) enum VerifyError {
     /// of whatever the body ended with (BT-3839: a nested loop's raw value
     /// in place of the repacked tuple), and every write is silently lost
     /// (`erlc`-clean). `found` is the carry the body ended in, or `None`
-    /// when its last statement is not a fold accumulator at all. Checked
-    /// by [`verify_fold_locals_carried`].
+    /// when its last statement is not a fold accumulator at all. A map
+    /// accumulator never ends in a raw value, whatever `threads` holds
+    /// (BT-7181). Checked by [`verify_fold_locals_carried`].
     ///
     /// Scope: the check is on the accumulator's *shape*, not on which
     /// version of each local (or which `StateAcc`) it reads. In production
@@ -1113,7 +1114,8 @@ pub(in crate::core_erlang) fn verify_tuple_acc_no_family(
 
 /// BT-3863, [`VerifyError::FoldLocalsNotCarried`] over one fold lambda body
 /// (the statement list of a `Foldl*` `Threaded` node with `mode`, threading
-/// `threads`): when it threads any local, its last statement must be the
+/// `threads`): a map accumulator never ends in a raw value, and when the fold
+/// threads any local, its last statement must be the
 /// [`ThreadedStmt::FoldAccumulator`] whose carry has `mode`'s shape (see the
 /// variant's scope note: the shape, not the versions read). Needs no version
 /// history (like [`verify_fold_family_carried`]), so it runs
@@ -1125,7 +1127,17 @@ pub(in crate::core_erlang) fn verify_fold_locals_carried(
     threads: &[String],
     at: Span,
 ) -> Vec<VerifyError> {
-    if threads.is_empty() {
+    // BT-7181: the map of a map accumulator is read after the fold (and by the
+    // next iteration) even when the fold threads no local of its own.
+    let value_as_map = matches!(mode, ThreadingMode::StateAcc(_))
+        && matches!(
+            body.last(),
+            Some(ThreadedStmt::FoldAccumulator {
+                carry: FoldCarry::Value,
+                ..
+            })
+        );
+    if threads.is_empty() && !value_as_map {
         return Vec::new();
     }
     let (found, at) = match body.last() {

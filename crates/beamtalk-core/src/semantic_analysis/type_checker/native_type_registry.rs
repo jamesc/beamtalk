@@ -466,6 +466,30 @@ impl NativeTypeRegistry {
             })
     }
 
+    /// Whether `module` hands its results back raw (BT-7108): a Beamtalk-owned
+    /// module whose extracted specs export `beamtalk_ffi_raw_results/0`
+    /// answering `true` ([`FFI_RAW_RESULTS_MARKER`]).
+    ///
+    /// The proxy (`beamtalk_erlang_proxy:returns_raw_results/1`) then turns no
+    /// result into a `Result` or a `String`, whatever the spec says, and a
+    /// Beamtalk-owned module gets its arguments untouched, so a call to it may
+    /// skip the proxy. One rewrite is left: see
+    /// [`Self::proves_no_result_coercion`], which says when a result cannot be
+    /// a class object of an earlier release. As there, only a trusted module's
+    /// own extracted spec counts.
+    #[must_use]
+    pub fn returns_raw_results(&self, module: &str) -> bool {
+        crate::ast::is_beamtalk_erlang_module(module)
+            && self.is_result_trusted(module)
+            && self
+                .lookup(module, FFI_RAW_RESULTS_MARKER, 0)
+                .is_some_and(|sig| {
+                    sig.provenance == TypeProvenance::Extracted
+                        && matches!(&sig.return_type,
+                            InferredType::Known { class_name, .. } if class_name == "True")
+                })
+    }
+
     /// A canonical, order-independent text rendering of everything the type
     /// checker can read from this registry (BT-5074): every signature's
     /// parameters, return type and provenance, the exports without a `-spec`,
@@ -590,7 +614,15 @@ const FFI_SCALAR_CLASSES: &[&str] = &[
 /// every member is (BT-4755). `string()` maps to `String | List`, so a
 /// charlist result stays on the proxy via `List`.
 /// Arguments follow their own rule, [`FFI_ARG_EXTRA_CLASSES`].
-const FFI_RESULT_EXTRA_CLASSES: &[&str] = &["Dictionary", "Block", "String", "Binary"];
+///
+/// `Reference` (BT-7108) is a scalar too, but only as a result: an argument is
+/// checked at run time, and no guard of [`FFI_ARG_RUNTIME_GUARDS`] accepts one.
+const FFI_RESULT_EXTRA_CLASSES: &[&str] = &["Dictionary", "Block", "String", "Binary", "Reference"];
+
+/// The marker a Beamtalk-owned Erlang module exports to have its results left
+/// alone, read by [`NativeTypeRegistry::returns_raw_results`] here and by
+/// `beamtalk_erlang_proxy:returns_raw_results/1` at run time.
+const FFI_RAW_RESULTS_MARKER: &str = "beamtalk_ffi_raw_results";
 
 /// Extra classes an *argument* may have. `Symbol` is an atom; as a result it
 /// is not proved, because `atom()` includes `ok` and `error`, which the proxy
@@ -733,7 +765,9 @@ pub fn ffi_inline_result_value(ty: &InferredType) -> bool {
 
 /// The checked type of a `self delegate` method's declared parameter, for the
 /// argument proof ([`ffi_arg_passes_unchanged`], BT-4765): a plain class name,
-/// or a union of them. Anything else (a generic, a singleton, a difference or
+/// or a union of them. `Block(…)` is `Block`, whatever it takes and answers,
+/// since a block keeps the proxy ([`ffi_arg_is_block`], BT-7108). Anything else
+/// (another generic, a singleton, a difference or
 /// shape type, a type alias) answers `None`, which proves nothing, so the
 /// delegate keeps the proxy. An untyped parameter is `None` at the call site.
 #[must_use]
@@ -743,6 +777,10 @@ pub fn ffi_annotation_type(annotation: &crate::ast::TypeAnnotation) -> Option<In
         match annotation {
             TypeAnnotation::Simple(id) => {
                 out.push(id.name.to_string());
+                true
+            }
+            TypeAnnotation::Generic { base, .. } if base.name == "Block" => {
+                out.push(base.name.to_string());
                 true
             }
             TypeAnnotation::Union { types, .. } => types.iter().all(|t| simple_names(t, out)),
@@ -773,9 +811,60 @@ pub fn ffi_arg_passes_unchanged(ty: &InferredType) -> bool {
     )
 }
 
+/// The `erlang` BIF that must *not* hold for an argument of a direct call to a
+/// raw-results module ([`NativeTypeRegistry::returns_raw_results`], BT-7108).
+/// Such a module gets every argument untouched, so no other check is needed. A
+/// fun keeps the proxy: the callee may run it, and only the proxy's own stack
+/// frame tells an error raised in Beamtalk code from the callee's when that
+/// code calls the calling method again.
+pub const FFI_RAW_ARG_REJECT_GUARD: &str = "is_function";
+
+/// An argument of static type `ty` is a block, which
+/// [`FFI_RAW_ARG_REJECT_GUARD`] always sends to the proxy: a direct call would
+/// be dead code.
+#[must_use]
+pub fn ffi_arg_is_block(ty: &InferredType) -> bool {
+    all_members(ty, &|name| name == "Block", &|_| false)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// BT-7108: only a trusted, Beamtalk-owned module whose own spec says the
+    /// marker answers `true` returns raw results.
+    #[test]
+    fn returns_raw_results_reads_the_marker() {
+        let marker = |ret: &str| {
+            extracted_sig(
+                "beamtalk_ffi_raw_results",
+                0,
+                vec![],
+                InferredType::known(ret),
+            )
+        };
+        let registry = |module: &str, sigs: Vec<FunctionSignature>, trusted: bool| {
+            let mut registry = NativeTypeRegistry::new();
+            registry.register_module(module, sigs);
+            if trusted {
+                registry.trust_all_modules();
+            }
+            registry
+        };
+        let raw = |module: &str, sigs, trusted| {
+            registry(module, sigs, trusted).returns_raw_results(module)
+        };
+        assert!(raw("beamtalk_probe", vec![marker("True")], true));
+        assert!(!raw("beamtalk_probe", vec![marker("True")], false));
+        assert!(!raw("beamtalk_probe", vec![marker("False")], true));
+        assert!(!raw("beamtalk_probe", vec![marker("Boolean")], true));
+        assert!(!raw("beamtalk_probe", vec![], true));
+        // The proxy reads the marker in `beamtalk` mode only.
+        assert!(!raw("probe_native", vec![marker("True")], true));
+        let mut stub = marker("True");
+        stub.provenance = TypeProvenance::Declared(crate::span::Span::new(0, 0));
+        assert!(!raw("beamtalk_probe", vec![stub], true));
+    }
 
     #[test]
     fn ffi_result_map_shape_is_not_a_passthrough_atom() {
@@ -877,16 +966,13 @@ mod tests {
             guards, FFI_ARG_RUNTIME_GUARDS,
             "runtime guards match the fixture"
         );
-        assert_eq!(
-            fixture["arg_binary_guard"].as_str(),
-            Some(FFI_ARG_BINARY_GUARD),
-            "binary guard matches the fixture"
-        );
-        assert_eq!(
-            fixture["arg_map_guard"].as_str(),
-            Some(FFI_ARG_MAP_GUARD),
-            "map guard matches the fixture"
-        );
+        for (key, guard) in [
+            ("arg_binary_guard", FFI_ARG_BINARY_GUARD),
+            ("arg_map_guard", FFI_ARG_MAP_GUARD),
+            ("raw_arg_reject_guard", FFI_RAW_ARG_REJECT_GUARD),
+        ] {
+            assert_eq!(fixture[key].as_str(), Some(guard), "{key}");
+        }
         for class in FFI_ARG_BINARY_CLASSES.iter().chain(FFI_ARG_MAP_CLASSES) {
             assert!(FFI_ARG_EXTRA_CLASSES.contains(class), "{class}");
         }

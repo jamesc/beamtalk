@@ -104,7 +104,10 @@ pub(crate) fn check_generic_superclass_arguments(
         let Some(superclass) = &class.superclass else {
             continue;
         };
-        let Some(super_info) = hierarchy.get_class(&superclass.name) else {
+        let Some(super_info) = hierarchy
+            .superclass_link(class)
+            .and_then(|link| hierarchy.get_class(&link))
+        else {
             continue;
         };
         if super_info.type_params.is_empty() {
@@ -218,8 +221,9 @@ fn visit_abstract_instantiation(
 
 /// Extracts a class name from a receiver expression (`Identifier` or `ClassReference`).
 ///
-/// `None` for `json@Object` when `Object` is another package's: what `hierarchy`
-/// knows of the bare name is not about that class (BT-7121).
+/// `None` for `json@Late` unless the class called `Late` is known to be `json`'s:
+/// otherwise what `hierarchy` knows of the bare name may not be about the class
+/// meant, and the check of the package at run time reports it (BT-7121, BT-7180).
 fn receiver_class_name<'a>(
     receiver: &'a Expression,
     hierarchy: &ClassHierarchy,
@@ -228,7 +232,8 @@ fn receiver_class_name<'a>(
         Expression::Identifier(Identifier { name, .. }) => Some(name.as_str()),
         Expression::ClassReference { name, package, .. } => {
             let package = package.as_ref().map(|p| p.name.as_str());
-            (!hierarchy.qualified_ref_names_other_class(&name.name, package))
+            hierarchy
+                .describes_reference(&name.name, package)
                 .then_some(name.name.as_str())
         }
         _ => None,
@@ -481,8 +486,8 @@ fn check_object_new_in_class_methods(
                             && !hierarchy.has_own_class_method(class_name, sel)
                             // BT-4479/BT-4738: `super new` and `self new` both run
                             // an ancestor's user `class new` when this class has
-                            // none of its own.
-                            && !(sel == "new" && hierarchy.chain_has_user_new0(class_name))
+                            // none of its own; `new:` likewise (ADR 0170 §1).
+                            && !inherits_user_constructor(class_name, sel, hierarchy)
                         {
                             diagnostics
                                 .push(object_kind_new_error(class_name, sel, hierarchy, span));
@@ -505,6 +510,16 @@ fn check_object_new_in_class_methods(
                 });
             }
         }
+    }
+}
+
+/// Whether an ancestor of `class_name` defines a class-side `selector` (`new` or `new:`)
+/// that is user code, which a send to `class_name` then runs (ADR 0170 §1).
+fn inherits_user_constructor(class_name: &str, selector: &str, hierarchy: &ClassHierarchy) -> bool {
+    if selector == "new" {
+        hierarchy.chain_has_user_new0(class_name)
+    } else {
+        hierarchy.chain_has_user_new_init(class_name)
     }
 }
 
@@ -545,8 +560,8 @@ fn uninstantiable_new(
     // `OpaqueNative` check below does not depend on the kind, so it still runs.
     if !hierarchy.has_cross_file_parent(class_name) {
         match hierarchy.resolve_class_kind(class_name) {
-            // BT-4479: an inherited user class-side `new` is a real constructor.
-            ClassKind::Object if selector == "new" && hierarchy.chain_has_user_new0(class_name) => {
+            // BT-4479: an inherited user class-side `new` or `new:` is a real constructor.
+            ClassKind::Object if inherits_user_constructor(class_name, selector, hierarchy) => {
                 return None;
             }
             ClassKind::Object => return Some(UninstantiableNew::ObjectKind),

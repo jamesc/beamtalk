@@ -11,7 +11,49 @@ use super::{call_self_p0, param, wrap_string_result};
 use crate::core_erlang::errors::{BeamtalkErrorChain, ErrorBinding};
 use beamtalk_cerl_doc::Document;
 use beamtalk_cerl_doc::docvec;
+use beamtalk_cerl_doc::form;
 use beamtalk_cerl_doc::leaf;
+
+/// The element of `tuple` at `index` when it is in range, else `other`: the read
+/// that `Tuple>>at:` makes, and a send of it to a known `Tuple` in place
+/// (`in_place_read.rs`).
+pub(in crate::core_erlang) fn tuple_at_doc(
+    index: &Document<'static>,
+    tuple: &Document<'static>,
+    other: Document<'static>,
+) -> Document<'static> {
+    let bif = |name: &'static str, args: Vec<Document<'static>>| form::call("erlang", name, args);
+    let in_range = bif(
+        "and",
+        vec![
+            bif("is_integer", vec![index.clone()]),
+            bif(
+                "and",
+                vec![
+                    bif(">=", vec![index.clone(), leaf::int_lit(1)]),
+                    bif(
+                        "=<",
+                        vec![index.clone(), bif("tuple_size", vec![tuple.clone()])],
+                    ),
+                ],
+            ),
+        ],
+    );
+    let element = bif("element", vec![index.clone(), tuple.clone()]);
+    form::case_of(
+        index.clone(),
+        [
+            form::clause(
+                [leaf::var("_")],
+                Some(in_range),
+                element,
+                form::Layout::Flat,
+            ),
+            form::clause([leaf::var("_")], None, other, form::Layout::Flat),
+        ],
+        form::Layout::Flat,
+    )
+}
 
 /// Tuple primitive implementations.
 ///
@@ -28,21 +70,11 @@ pub(crate) fn generate_tuple_bif(selector: &str, params: &[String]) -> Option<Do
             // the error behaviour is the helper's, unchanged.
             let p0 = params.first()?;
             let idx = || leaf::var(p0.clone());
-            Some(docvec![
-                "case ",
-                idx(),
-                " of <_> when call 'erlang':'and'(call 'erlang':'is_integer'(",
-                idx(),
-                "), call 'erlang':'and'(call 'erlang':'>='(",
-                idx(),
-                ", 1), call 'erlang':'=<'(",
-                idx(),
-                ", call 'erlang':'tuple_size'(Self)))) -> call 'erlang':'element'(",
-                idx(),
-                ", Self) <_> when 'true' -> call 'beamtalk_tuple':'at'(Self, ",
-                idx(),
-                ") end"
-            ])
+            Some(tuple_at_doc(
+                &idx(),
+                &Document::Str("Self"),
+                form::call("beamtalk_tuple", "at", [Document::Str("Self"), idx()]),
+            ))
         }
         "isOk" => Some(Document::Str(
             "case Self of <{'ok', _Value}> when 'true' -> 'true' <_> when 'true' -> 'false' end",

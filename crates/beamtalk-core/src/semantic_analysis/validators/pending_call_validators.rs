@@ -59,7 +59,7 @@ pub(crate) fn check_pending_call_receiver(
             continue;
         }
         if let Some((message, hint)) = never_answered(class_name, module, hierarchy) {
-            check_method_body(method, &message, hint, diagnostics);
+            check_method_body(method, &message, hint, hierarchy, diagnostics);
         }
     }
 }
@@ -102,13 +102,19 @@ fn check_method_body(
     method: &MethodDefinition,
     message: &str,
     hint: &str,
+    hierarchy: &ClassHierarchy,
     diagnostics: &mut Vec<Diagnostic>,
 ) {
     for stmt in &method.body {
         walk_sends(&stmt.expression, &mut |send| {
             let to_pending_call = matches!(
                 send.receiver,
-                Expression::ClassReference { name, .. } if name.name == PENDING_CALL_CLASS
+                Expression::ClassReference { name, package, .. }
+                    if name.name == PENDING_CALL_CLASS
+                        && hierarchy.describes_reference(
+                            &name.name,
+                            package.as_ref().map(|p| p.name.as_str()),
+                        )
             );
             if to_pending_call && SEND_SELECTORS.contains(&send.selector.name().as_str()) {
                 diagnostics.push(

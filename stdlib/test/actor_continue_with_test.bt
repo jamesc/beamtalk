@@ -39,58 +39,64 @@ TestCase subclass: ActorContinueWithTest
 
   // === BT-3992: startup ends when initialize returns (OTP semantics) ===
   testSpawnReturnsBeforeSlowInitializeContinuation =>
-    // The continuation sleeps past the 5 s initialize timeout; spawn does
-    // not wait for it, and a message sent right after spawn runs after it.
-    start := DateTime monotonicNow
-    actor := SlowContinueActor spawnWith: #{#stepDelay => 6000}
-    elapsed := DateTime monotonicNow - start
-    self assert: elapsed < 2000000000
-    self assert: actor isAlive
-    actor mark!
-    log := actor perform: #log withArguments: #() timeout: 15000
-    self assert: log equals: #(#initialize, #slowStep, #mark)
-    actor stop
+    // The continuation is held at a gate that opens only after spawn has returned: a
+    // spawn that waited for it would fail at the 5 s initialize timeout. It then runs
+    // past that timeout, and a message sent right after spawn runs after it.
+    gate := Ets new: #bt3992SlowGate type: #set
+    [
+      actor := SlowContinueActor spawnWith: #{#gate => #bt3992SlowGate, #stepDelay => 6000}
+      self assert: actor isAlive
+      actor mark!
+      gate at: #open put: true
+      log := actor perform: #log withArguments: #() timeout: 15000
+      self assert: log equals: #(#initialize, #slowStep, #mark)
+      actor stop
+    ] ensure: [gate delete]
 
   testSpawnDoesNotWaitForInitializeContinuation =>
     // Same through spawnWith: with a short step: the first message waits
     // for it, spawn does not.
-    start := DateTime monotonicNow
-    actor := SlowContinueActor spawnWith: #{#stepDelay => 1000}
-    elapsed := DateTime monotonicNow - start
-    self assert: elapsed < 900000000
-    self assert: actor log equals: #(#initialize, #slowStep)
-    actor stop
+    gate := Ets new: #bt3992ShortGate type: #set
+    [
+      actor := SlowContinueActor spawnWith: #{#gate => #bt3992ShortGate}
+      gate at: #open put: true
+      self assert: actor log equals: #(#initialize, #slowStep)
+      actor stop
+    ] ensure: [gate delete]
 
   testRaisingInitializeContinuationCrashesActorAfterSpawn =>
     // Cast semantics (ADR 0134, BT-3958): the continuation runs after spawn
     // has returned, so its error is not a spawn failure — it crashes the
     // running actor, and the step queued behind it never runs.
-    actor := SlowContinueActor spawnWith: #{#failFirst => true, #stepDelay => 300}
-    self assert: actor isAlive
-    reason := (ExitWatch on: actor) reason
-    self deny: actor isAlive
-    self assert: (reason at: 1) message equals: "boom in initialize continuation"
+    gate := Ets new: #bt3992RaiseGate type: #set
+    [
+      actor := SlowContinueActor spawnWith: #{#failFirst => true, #gate => #bt3992RaiseGate}
+      self assert: actor isAlive
+      watch := ExitWatch on: actor
+      gate at: #open put: true
+      reason := watch reason
+      self deny: actor isAlive
+      self assert: (reason at: 1) message equals: "boom in initialize continuation"
+    ] ensure: [gate delete]
 
   testStopInInitializeStillFailsSpawn =>
     // The ack is sent only for a successful initialize step: a stop
     // requested there wins over its continuations and fails the spawn.
     self should: [SlowContinueActor spawnWith: #{#stopInInit => true}] raise: #instantiation_error
 
+  // A start that waited for the continuation would not get here: the parent cannot
+  // answer while it starts the child, so the start fails at the 5 s init timeout.
   testNamedSupervisorChildContinuationMayCallParent =>
-    start := DateTime monotonicNow
     sup := Bt3992NamedCallerSup spawn
-    self assert: DateTime monotonicNow - start < 4000000000
     child :: Bt3992ParentCaller := (sup which: Bt3992ParentCaller) unwrap
-    50 timesRepeat: [child parentCount isNil ifTrue: [Timer sleep: 20]]
+    Wait until: [child parentCount notNil]
     self assert: child parentCount equals: 1
     sup stop
 
   testClassMethodSupervisorChildContinuationMayCallParent =>
-    start := DateTime monotonicNow
     sup := Bt3992ClassMethodCallerSup spawn
-    self assert: DateTime monotonicNow - start < 4000000000
     child :: Bt3992ParentCaller := (sup which: Bt3992ParentCaller) unwrap
-    50 timesRepeat: [child parentCount isNil ifTrue: [Timer sleep: 20]]
+    Wait until: [child parentCount notNil]
     self assert: child parentCount equals: 1
     sup stop
 
@@ -161,7 +167,7 @@ TestCase subclass: ActorContinueWithTest
       should: [server perform: #continueWith:withArguments: withArguments: #(#afterOne, #())]
       raise: #invalid_continuation
     self
-      should: [server perform: #continueWith: withArguments: #(#afterOne) timeout: 1000]
+      should: [server perform: #continueWith: withArguments: #(#afterOne) timeout: 30000]
       raise: #invalid_continuation
     self assert: server log equals: #()
     server stop

@@ -40,15 +40,23 @@ def in_function(text, fun, edit):
     return text[:start] + edit(text[start:end]) + text[end:]
 
 
-# The call sites.
+# The call sites. The module of a spawn is looked up at the send (#7232), except where the
+# class alone is passed.
+def respawn(text, old, new):
+    text, count = re.subn(old, new, text)
+    assert count == 1, f"{count} x {old}"
+    return text
+
+
 bench = read("cb_bench")
-spawn = f"call {COUNTER}:'spawn'()"
+spawn = r"call (_SpawnMod@\d+):'spawn'\(\)"
 for fun, old, repl in [
-    ("class_protoSpawnThin:", spawn, f"call {COUNTER}:'spawn_thin'()"),
-    ("class_protoSpawnByModule:", spawn, f"call 'ctor_proto':'spawn_instance'('CbCounter', {COUNTER}, ~{{}}~)"),
-    ("class_protoSpawnByClass:", spawn, "call 'ctor_proto':'spawn_instance'('CbCounter', ~{}~)"),
+    ("class_protoSpawnThin:", spawn, r"call \1:'spawn_thin'()"),
+    ("class_protoSpawnByModule:", spawn, r"call 'ctor_proto':'spawn_instance'('CbCounter', \1, ~{}~)"),
+    ("class_protoSpawnByClass:", r"let (_SpawnMod@\d+) = case .*? end in call \1:'spawn'\(\)",
+     "call 'ctor_proto':'spawn_instance'('CbCounter', ~{}~)"),
 ]:
-    bench = in_function(bench, fun, lambda body: sub(body, old, repl))
+    bench = in_function(bench, fun, lambda body: respawn(body, old, repl))
 write("cb_bench", bench)
 
 # `spawn_thin/0` is the body the ADR gives `spawn/0`.

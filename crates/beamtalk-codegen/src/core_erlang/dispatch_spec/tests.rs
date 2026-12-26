@@ -18,6 +18,7 @@ fn stdlib_actor() -> SuperclassModule {
         class_name: "Counter".to_string(),
         superclass: "Actor".to_string(),
         module: "bt@stdlib@actor".to_string(),
+        guard: None,
     }
 }
 

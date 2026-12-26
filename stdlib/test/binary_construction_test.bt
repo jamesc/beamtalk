@@ -346,8 +346,8 @@ TestCase subclass: BinaryConstructionTest
     self should: [<<5:n>>] raise: #argument_error
     // A size the BEAM compiler can see is negative (`0 - 1` folds) fails
     // with the plain "invalid argument"; a size known only at run time is
-    // named with its segment.
-    m := #(-1) first
+    // named with its segment. `last` is a call; it sees through `first`.
+    m := #(-1) last
     message := [<<5:m>>] on: Error do: [:e | e message]
     self
       assert: message
@@ -369,7 +369,7 @@ TestCase subclass: BinaryConstructionTest
     self assert: (details at: #failure) equals: #type
     self assert: (details at: #value) equals: 1
     // For a size failure, `value` is the offending size.
-    m := #(-1) first
+    m := #(-1) last
     sizeDetails := [<<5:m>>] on: Error do: [:e | e details]
     self assert: (sizeDetails at: #failure) equals: #size
     self assert: (sizeDetails at: #value) equals: -1

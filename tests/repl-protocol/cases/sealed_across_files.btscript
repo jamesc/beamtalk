@@ -8,6 +8,8 @@
 
 // @load-error tests/repl-protocol/fixtures/bt6769_value_new.bt => Cannot override sealed method `new` from class `Value`
 
+// @load-error tests/repl-protocol/fixtures/bt7083_value_new_with.bt => Cannot override sealed method `new:` from class `Value`
+
 :load tests/repl-protocol/fixtures/bt6769_live_base_v1.bt
 // => Loaded: Bt6769LiveBase
 
@@ -57,3 +59,18 @@ sub answer
 // A class built at run time.
 Object classBuilder name: #Bt6769Built; superclass: Bt6769LiveBase; methods: #{#answer => [:_self | 4]}; register
 // => ERROR: Cannot call 'methods:' on ClassBuilder
+
+// "The seal on every route" (ADR 0170): an extension cannot give a `Value` class a
+// constructor either. The runtime's part is in beamtalk_sealed_methods_tests.erl.
+Value subclass: Bt7083Value
+  field: a :: Integer = 1
+// => "Bt7083Value"
+
+Bt7083Value class >> new => 5
+// => ERROR: Cannot override sealed method `new` from class `Value`
+
+Bt7083Value class >> new: fields => 5
+// => ERROR: Cannot override sealed method `new:` from class `Value`
+
+#((Bt7083Value new) a, (Bt7083Value new: #{#a => 7}) a)
+// => [1,7]

@@ -43,6 +43,7 @@
 use super::super::CoreErlangGenerator;
 use super::super::routing;
 use super::type_tests::InstanceShape;
+use crate::core_erlang::class_assumptions::ClassAssumption;
 use crate::core_erlang::sentinel_tags;
 use beamtalk_cerl_doc::form::{self, Layout};
 use beamtalk_cerl_doc::{Document, docvec, leaf};
@@ -238,7 +239,16 @@ impl CoreErlangGenerator {
                             form::clause([leaf::atom(chain.clone())], None, decided, Layout::Flat),
                             self.undecided_clause(),
                         ];
-                        form::case_of(superclass_chain_read_doc(class), by_chain, Layout::Flat)
+                        let read =
+                            form::case_of(superclass_chain_read_doc(class), by_chain, Layout::Flat);
+                        self.assume(
+                            ClassAssumption::Chain {
+                                class: class.clone(),
+                                chain: chain.clone(),
+                            },
+                            leaf::atom(class.clone()),
+                            read,
+                        )
                     }
                 };
                 by_tag.push(form::clause(

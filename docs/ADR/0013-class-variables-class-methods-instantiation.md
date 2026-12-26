@@ -3,7 +3,7 @@
 ## Status
 Implemented (2026-02-15)
 
-> **To be amended by [ADR 0170](0170-constructors-by-ordinary-look-up.md) (Accepted 2026-12-24, not built yet), §3 instantiation protocol.** A send of `new` or `new:` will be found by the ordinary class-side look-up on every route. What the sends answer does not change.
+> **Amended by [ADR 0170](0170-constructors-by-ordinary-look-up.md) (2026-12-24), §3 instantiation protocol.** A send of `new` or `new:` is found by the ordinary class-side look-up on every route. What the sends answer does not change.
 
 > **Amended by [ADR 0153](0153-remove-class-variables.md) (2026-11-25), §1 class variables.** `classState:`, class-variable storage and class-side `self.x` are removed. A class has no state of its own; the class-side methods and the instantiation protocol of this ADR are unchanged.
 

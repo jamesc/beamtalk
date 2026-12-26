@@ -43,13 +43,13 @@ TestCase subclass: SupervisionShutdownTest
 
   table => Ets named: #bt3965Shutdown
 
-  // Watch `child`, run `stopBlock`, and wait (up to ~2 s) for the child's
+  // Watch `child`, run `stopBlock`, and wait for the child's
   // exit reason.
   exitReasonOf: child stoppingWith: stopBlock =>
     t := self table
     child onExit: [:reason | t at: #exitReason put: reason]
     stopBlock value
-    100 timesRepeat: [(t at: #exitReason) isNil ifTrue: [Timer sleep: 20]]
+    Wait until: [(t at: #exitReason) notNil]
     t at: #exitReason
 
   // Start a pool child that records into the shared table.

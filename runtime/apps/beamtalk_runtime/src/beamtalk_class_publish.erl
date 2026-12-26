@@ -324,6 +324,7 @@ publish_class(
         process_bound_selectors => process_bound_selectors_fact(Meta),
         constant_class_methods => constant_class_methods_fact(Meta),
         caller_safe_primitives => caller_safe_primitives_fact(Meta),
+        slot_getters => slot_getters_fact(Meta),
         doc => maps:get(doc, View),
         field_defaults => maps:get(field_defaults, View),
         is_constructible => ExplicitConstructible,
@@ -351,7 +352,7 @@ direct_constructors_fact(Meta) ->
 
 %% The class's own `defines_user_class_new1` (BT-4409) and
 %% `defines_user_class_new0` (BT-4479) facts; Meta without a key is `undefined`
-%% (unknown), so `chain_has_user_new1/1` fails closed.
+%% (unknown).
 -spec defines_user_class_new_facts(map()) ->
     {boolean() | undefined, boolean() | undefined}.
 defines_user_class_new_facts(Meta) ->
@@ -376,6 +377,14 @@ constant_class_methods_fact(Meta) ->
             );
         _ ->
             #{}
+    end.
+
+%% The class's generated getters (BT-7120), `[]` when absent.
+-spec slot_getters_fact(map()) -> [selector()].
+slot_getters_fact(Meta) ->
+    case maps:get(slot_getters, Meta, []) of
+        L when is_list(L) -> [S || S <- L, is_atom(S)];
+        _ -> []
     end.
 
 %% The class's caller-safe signal primitives (BT-4493): only `Selector =>
@@ -406,9 +415,8 @@ baked `direct_constructors` verdicts do not know about (BT-4126).
 A subclass's `new:` verdict is baked only when no ancestor defined a
 class-side `new:` at its compile time (Rust's `chain_has_user_new_init`).
 Since BT-4409 the chain is also decided at run time: a dynamic `new:` builds
-in the caller only while `beamtalk_class_metadata:chain_has_user_new1/1`
-finds no ancestor publishing a user `new:` (nor an ancestor's runtime-fun
-`new:`), so if `ClassName` *gains* one (by a compiled reload or a ClassBuilder
+in the caller only while the look-up of `new:` finds no user's method
+(`beamtalk_class_dispatch:constructor_answer/2`), so if `ClassName` *gains* one (by a compiled reload or a ClassBuilder
 runtime fun), its subclasses route through it at once, without being
 recompiled. This warning is therefore informational: it names the subclasses
 whose baked verdict no longer matches their ancestors, which a recompile

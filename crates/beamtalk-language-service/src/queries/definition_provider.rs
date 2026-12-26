@@ -28,7 +28,7 @@
 use crate::queries::cursor_context::find_class_context;
 use crate::{Location, ProjectIndex};
 use beamtalk_core::ast::normalize::canonical_operand;
-use beamtalk_core::ast::{Expression, MessageSelector, Module};
+use beamtalk_core::ast::{Expression, MessageSelector, MethodDefinition, Module};
 use beamtalk_core::ast_walker::{CursorBound, children_in_source_order};
 use beamtalk_core::semantic_analysis::type_checker::{NativeTypeRegistry, TypeMap};
 use beamtalk_core::semantic_analysis::{ClassHierarchy, InferredType, infer_types};
@@ -813,15 +813,53 @@ pub struct NativeDelegateInfo {
     /// The backing Erlang module name (e.g., `beamtalk_subprocess`).
     pub backing_module: EcoString,
     /// The delegate method's selector name (e.g., `writeLine:`, `readLine`,
-    /// `open:args:`). Used to resolve the matching `handle_call` clause line in
-    /// the backing `.erl` source via [`handle_call_clause_line`], so the LSP's
-    /// go-to-implementation lands on the same clause the System Browser's
-    /// native-source jump does.
+    /// `open:args:`). For an actor's instance method it names the message the
+    /// backing module's `handle_call` takes; for any other method only its
+    /// first keyword names code, as [`Self::target`] says.
     pub selector: EcoString,
+    /// The Erlang code in the backing module that the method runs.
+    pub target: NativeDelegateTarget,
+}
+
+/// What a `self delegate` method runs in its backing module.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum NativeDelegateTarget {
+    /// An actor's instance method: a message to the backing `gen_server`.
+    HandleCallClause,
+    /// Any other method: a call of this exported function (ADR 0101), with the
+    /// receiver as the first argument on the instance side.
+    Function { name: EcoString, arity: usize },
+}
+
+impl NativeDelegateInfo {
+    /// The delegate `method` of `class_name`, whose backing module is
+    /// `backing_module`.
+    fn of(
+        class_name: &str,
+        backing_module: &EcoString,
+        method: &MethodDefinition,
+        class_side: bool,
+        hierarchy: &ClassHierarchy,
+    ) -> Self {
+        let target = if !class_side && hierarchy.is_actor_subclass(class_name) {
+            NativeDelegateTarget::HandleCallClause
+        } else {
+            NativeDelegateTarget::Function {
+                name: method.selector.leading_word().into(),
+                arity: method.parameters.len() + usize::from(!class_side),
+            }
+        };
+        Self {
+            backing_module: backing_module.clone(),
+            selector: method.selector.name(),
+            target,
+        }
+    }
 }
 
 /// Check if a location from `goto_definition` points to a self-delegate method
-/// in a native class. If so, returns the backing module name.
+/// in a native class. If so, returns the backing module name and what the
+/// method runs there. `hierarchy` tells an actor from any other class.
 ///
 /// This is used by the LSP to redirect navigation from the `.bt` method stub
 /// to the backing `.erl` implementation file (ADR 0056).
@@ -829,43 +867,177 @@ pub struct NativeDelegateInfo {
 pub fn check_native_delegate<'a>(
     location: &Location,
     files: impl IntoIterator<Item = (&'a Utf8PathBuf, &'a Module)>,
+    hierarchy: &ClassHierarchy,
 ) -> Option<NativeDelegateInfo> {
+    let is_delegate =
+        |method: &MethodDefinition| method.span == location.span && method.is_self_delegate();
     for (file_path, module) in files {
         if *file_path != location.file {
             continue;
         }
         // Check inline class methods
         for class in &module.classes {
-            let backing_module = match &class.backing_module {
-                Some(ident) => &ident.name,
-                None => continue,
+            let Some(backing) = &class.backing_module else {
+                continue;
             };
-            for method in &class.methods {
-                if method.span == location.span && method.is_self_delegate() {
-                    return Some(NativeDelegateInfo {
-                        backing_module: backing_module.clone(),
-                        selector: method.selector.name(),
-                    });
-                }
+            let instance = class.methods.iter().map(|m| (m, false));
+            let class_side = class.class_methods.iter().map(|m| (m, true));
+            if let Some((method, class_side)) =
+                instance.chain(class_side).find(|(m, _)| is_delegate(m))
+            {
+                return Some(NativeDelegateInfo::of(
+                    &class.name.name,
+                    &backing.name,
+                    method,
+                    class_side,
+                    hierarchy,
+                ));
             }
         }
         // Check Tonel-style standalone method definitions (e.g., `MyNative >> sel => self delegate`)
         for smd in &module.method_definitions {
-            if smd.method.span == location.span && smd.method.is_self_delegate() {
-                // Find the backing module from the class definition in this or any file
-                let class_name = smd.class_name.name.as_str();
-                for class in &module.classes {
-                    if class.name.name == class_name
-                        && let Some(ident) = &class.backing_module
-                    {
-                        return Some(NativeDelegateInfo {
-                            backing_module: ident.name.clone(),
-                            selector: smd.method.selector.name(),
-                        });
-                    }
+            if !is_delegate(&smd.method) {
+                continue;
+            }
+            // Find the backing module from the class definition in this file
+            for class in &module.classes {
+                if class.name.name == smd.class_name.name
+                    && let Some(backing) = &class.backing_module
+                {
+                    return Some(NativeDelegateInfo::of(
+                        &class.name.name,
+                        &backing.name,
+                        &smd.method,
+                        smd.is_class_method,
+                        hierarchy,
+                    ));
                 }
             }
         }
+    }
+    None
+}
+
+/// The text of an Erlang source file, which is UTF-8 or else Latin-1 (where
+/// every byte is its code point).
+#[must_use]
+pub fn erlang_source_text(bytes: Vec<u8>) -> String {
+    String::from_utf8(bytes)
+        .unwrap_or_else(|e| e.into_bytes().into_iter().map(char::from).collect())
+}
+
+/// The 1-based line in `content`, the backing module's text, where the code of
+/// `delegate` starts, or `None` if it is not found.
+#[must_use]
+pub fn native_delegate_line(content: &str, delegate: &NativeDelegateInfo) -> Option<u32> {
+    match &delegate.target {
+        NativeDelegateTarget::HandleCallClause => {
+            handle_call_clause_line(content, &delegate.selector)
+        }
+        NativeDelegateTarget::Function { name, arity } => function_line(content, name, *arity),
+    }
+}
+
+/// The 1-based line of the first clause of the function `name/arity`: a line
+/// that starts with its head, at column 1, outside a triple-quoted string.
+///
+/// Pinned with the runtime's `beamtalk_native_function:function/3` to
+/// `runtime/apps/beamtalk_workspace/test/fixtures/native_function_line_corpus.json`.
+#[must_use]
+pub fn function_line(content: &str, name: &str, arity: usize) -> Option<u32> {
+    let mut offset = 0;
+    let mut in_text_block = false;
+    for (line, number) in content.split_inclusive('\n').zip(1u32..) {
+        // A triple-quoted string opens at the end of a line and closes at the
+        // start of one.
+        if in_text_block || opens_text_block(line) {
+            in_text_block = !in_text_block || !line.trim_start().starts_with(r#"""""#);
+            offset += line.len();
+            continue;
+        }
+        let head = line.strip_prefix(name).or_else(|| {
+            line.strip_prefix('\'')?
+                .strip_prefix(name)?
+                .strip_prefix('\'')
+        });
+        if let Some(rest) = head
+            && rest.starts_with('(')
+            && argument_count(&content[offset + line.len() - rest.len() + 1..]) == Some(arity)
+        {
+            return Some(number);
+        }
+        offset += line.len();
+    }
+    None
+}
+
+/// Whether the Erlang `line` opens a triple-quoted string: it ends with three
+/// quotes that are not part of a comment.
+fn opens_text_block(line: &str) -> bool {
+    let line = line.trim_end();
+    if !line.ends_with(r#"""""#) {
+        return false;
+    }
+    let mut chars = line.chars();
+    let mut quote = None;
+    while let Some(c) = chars.next() {
+        match (quote, c) {
+            (None, '%') => return false,
+            // A character literal, one character more when it is an escape.
+            (None, '$') => {
+                let _ = chars
+                    .next()
+                    .filter(|&c| c == '\\')
+                    .and_then(|_| chars.next());
+            }
+            (None, '"' | '\'') => quote = Some(c),
+            (Some(_), '\\') => {
+                chars.next();
+            }
+            (Some(open), _) if c == open => quote = None,
+            _ => {}
+        }
+    }
+    true
+}
+
+/// The number of arguments in `text`, which follows the `(` of an Erlang
+/// function head. `None` if the `)` is not there.
+fn argument_count(text: &str) -> Option<usize> {
+    let mut chars = text.chars().peekable();
+    let mut depth = 0usize;
+    let mut commas = 0usize;
+    let mut empty = true;
+    while let Some(c) = chars.next() {
+        match c {
+            ')' if depth == 0 => return Some(if empty { 0 } else { commas + 1 }),
+            '%' => {
+                chars.by_ref().find(|&c| c == '\n');
+                continue;
+            }
+            c if c.is_whitespace() => continue,
+            ',' if depth == 0 => commas += 1,
+            '(' | '[' | '{' => depth += 1,
+            ')' | ']' | '}' => depth = depth.saturating_sub(1),
+            '<' if chars.next_if_eq(&'<').is_some() => depth += 1,
+            '>' if chars.next_if_eq(&'>').is_some() => depth = depth.saturating_sub(1),
+            '"' | '\'' => {
+                while let Some(inside) = chars.next() {
+                    if inside == '\\' {
+                        chars.next();
+                    } else if inside == c {
+                        break;
+                    }
+                }
+            }
+            // A character literal: `$)`, `$\n`.
+            '$' => {
+                chars.next_if_eq(&'\\');
+                chars.next();
+            }
+            _ => {}
+        }
+        empty = false;
     }
     None
 }
@@ -1339,7 +1511,11 @@ mod tests {
         let method_span = module.classes[0].methods[0].span;
 
         let location = Location::new(file.clone(), method_span);
-        let result = check_native_delegate(&location, [(&file, &module)]);
+        let result = check_native_delegate(
+            &location,
+            [(&file, &module)],
+            &hierarchy_with_protocols(&module),
+        );
         assert!(result.is_some());
         let info = result.unwrap();
         assert_eq!(info.backing_module, "bar_mod");
@@ -1353,7 +1529,11 @@ mod tests {
         let method_span = module.classes[0].methods[0].span;
 
         let location = Location::new(file.clone(), method_span);
-        let result = check_native_delegate(&location, [(&file, &module)]);
+        let result = check_native_delegate(
+            &location,
+            [(&file, &module)],
+            &hierarchy_with_protocols(&module),
+        );
         assert!(result.is_none());
     }
 
@@ -1367,7 +1547,11 @@ mod tests {
         let method_span = module.classes[0].methods[1].span;
 
         let location = Location::new(file.clone(), method_span);
-        let result = check_native_delegate(&location, [(&file, &module)]);
+        let result = check_native_delegate(
+            &location,
+            [(&file, &module)],
+            &hierarchy_with_protocols(&module),
+        );
         assert!(result.is_none());
     }
 
@@ -2028,6 +2212,29 @@ mod tests {
         assert_eq!(handle_call_clause_line(content, "readLine"), Some(4));
         // A selector with no matching clause (delegate replies elsewhere) → None.
         assert_eq!(handle_call_clause_line(content, "close"), None);
+    }
+
+    /// The Rust side of the function corpus; the runtime's is
+    /// `beamtalk_repl_ops_browse_tests:native_function_corpus_test/0`.
+    #[test]
+    fn function_line_matches_shared_corpus() {
+        let path = beamtalk_workspace::cargo_workspace_root!()
+            .join("runtime/apps/beamtalk_workspace/test/fixtures/native_function_line_corpus.json");
+        let raw = std::fs::read_to_string(&path)
+            .unwrap_or_else(|e| panic!("read corpus {}: {e}", path.display()));
+        let cases: Vec<serde_json::Value> =
+            serde_json::from_str(&raw).expect("corpus is a JSON array");
+        assert!(!cases.is_empty(), "corpus must have cases");
+        for case in &cases {
+            let source = case["source"].as_str().expect("case.source");
+            let name = case["name"].as_str().expect("case.name");
+            let arity = usize::try_from(case["arity"].as_u64().expect("case.arity")).unwrap();
+            assert_eq!(
+                function_line(source, name, arity).map(u64::from),
+                case["line"].as_u64(),
+                "{name}/{arity} in {source:?}"
+            );
+        }
     }
 
     /// Conformance: every case in the shared corpus must resolve the

@@ -57,6 +57,7 @@ PATTERNS=(
   "latin1-format|erl-src|runtime/apps|~[-0-9.*]*s|~ts: ~s raises badarg on a list or atom with a character above U+00FF and garbles a UTF-8 binary. For plain ASCII data ~ts prints the same, so there is no reason to keep ~s"
   "latin1-format-rust|rust|crates|(io%OR%io_lib):(format%OR%fwrite)\(.*~[-0-9.*]*s|~ts in the Erlang text the CLI runs or generates: ~s raises badarg on a list or atom with a character above U+00FF and garbles a UTF-8 binary"
   "bytes-of-chars|erl-src-join|runtime/apps|(iolist%OR%list)_to_binary\([[:space:]]*io_lib:format\([[:space:]]*\"[^\"]*~[-0-9.*]*t|beamtalk_error:chars_to_binary/1 or format_text/2: ~ts and ~tp give code points, and iolist_to_binary raises badarg on one above U+00FF and writes one below it as a Latin-1 byte"
+  "module-new-call|erl-src|runtime/apps|\b[A-Z][A-Za-z0-9_]*:new\(%OR%(apply%OR%function_exported)\([[:space:]]*[A-Z][A-Za-z0-9_]*,[[:space:]]*new\b|send new or new: to the class, or beamtalk_class_instantiation:default_instance/1 where the generated constructor is meant (ADR 0170): a module's new says nothing about whose constructor a send runs"
   "try-stop|erl|runtime/apps|try[[:space:]]+gen_server:stop|beamtalk_test_proc:stop/1 or beamtalk_test_class:stop/1"
 )
 

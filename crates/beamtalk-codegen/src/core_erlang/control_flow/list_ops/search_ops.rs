@@ -36,7 +36,7 @@ impl CoreErlangGenerator {
         }
         // No mutations: run `beamtalk_condition:any/4`
         let list_var = self.fresh_temp_var("temp");
-        let recv_code = self.expression_doc(receiver)?;
+        let recv_code = self.operand_doc(receiver)?;
         let body_var = self.fresh_temp_var("temp");
         let body_code = self.list_op_callable_doc(body, Construct::AnySatisfy.selector(), 1)?;
         let checked = Self::extract_block_literal(body).is_none();
@@ -97,7 +97,7 @@ impl CoreErlangGenerator {
         }
         // No mutations: run `beamtalk_condition:all/4`
         let list_var = self.fresh_temp_var("temp");
-        let recv_code = self.expression_doc(receiver)?;
+        let recv_code = self.operand_doc(receiver)?;
         let body_var = self.fresh_temp_var("temp");
         let body_code = self.list_op_callable_doc(body, Construct::AllSatisfy.selector(), 1)?;
         let checked = Self::extract_block_literal(body).is_none();
@@ -188,7 +188,7 @@ impl CoreErlangGenerator {
         }
         // No mutations: fall through to BIF call (beamtalk_list:detect/2)
         let list_var = self.fresh_temp_var("temp");
-        let recv_code = self.expression_doc(receiver)?;
+        let recv_code = self.operand_doc(receiver)?;
         let body_var = self.fresh_temp_var("temp");
         let body_code = self.list_op_callable_doc(body, Construct::Detect.selector(), 1)?;
         let checked = Self::extract_block_literal(body).is_none();
@@ -353,7 +353,7 @@ impl CoreErlangGenerator {
         if_none: &Expression,
     ) -> Result<Document<'static>> {
         let list_var = self.fresh_temp_var("temp");
-        let recv_code = self.expression_doc(receiver)?;
+        let recv_code = self.operand_doc(receiver)?;
         let pred_var = self.fresh_temp_var("temp");
         let pred_code =
             self.list_op_callable_doc(predicate, Construct::DetectIfNone.selector(), 1)?;

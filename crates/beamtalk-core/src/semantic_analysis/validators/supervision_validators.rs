@@ -247,7 +247,16 @@ fn check_children_literal_for_policy(
     };
     for element in elements {
         let (class_name, span) = match element {
-            Expression::ClassReference { name, span, .. } => (name.name.as_str(), *span),
+            Expression::ClassReference {
+                name,
+                package,
+                span,
+                ..
+            } if hierarchy
+                .describes_reference(&name.name, package.as_ref().map(|p| p.name.as_str())) =>
+            {
+                (name.name.as_str(), *span)
+            }
             Expression::Identifier(id) => (id.name.as_str(), id.span),
             _ => continue,
         };
@@ -361,6 +370,18 @@ mod tests {
     }
 
     // ── children supervision policy warning ────────────────────────────────────
+
+    /// BT-7180: `json@Worker` is not the `Worker` here, which is of no
+    /// package.
+    #[test]
+    fn children_of_another_package_are_not_judged() {
+        let src = "Actor subclass: Worker\n  go => nil\nSupervisor subclass: MySup\n  childSpecs => #(json@Worker)";
+        let module = parse_ok(src);
+        let (hierarchy, _) = ClassHierarchy::build_with_options(&module, true);
+        let mut diagnostics = Vec::new();
+        check_children_supervision_policy(&module, &hierarchy, &mut diagnostics);
+        assert!(diagnostics.is_empty(), "{diagnostics:?}");
+    }
 
     /// Actor subclass in children array with no policy override → warning.
     #[test]

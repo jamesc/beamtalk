@@ -459,7 +459,10 @@ retire(Edits) ->
     [
         begin
             Class = atom_to_binary(Name),
-            Entries = [E || E <- Active, beamtalk_workspace_changelog:entry_class(E) =:= Class],
+            Entries = [
+                E
+             || E <- Active, beamtalk_workspace_changelog:is_of_class(E, Class)
+            ],
             Seqs = [beamtalk_workspace_changelog:entry_seq(E) || E <- Entries],
             case beamtalk_workspace_changelog:retire_entries(Seqs) of
                 ok ->

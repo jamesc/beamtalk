@@ -28,7 +28,7 @@ shape values; `beamtalk_workspace_shape_store:capture/1` is the usual
 caller.
 """.
 
--export([diff/2, field_name/1, reload_findings/4, instance_findings/3]).
+-export([diff/2, field_name/1, reload_findings/4, instance_findings/3, not_an_actor_text/2]).
 
 -export_type([
     shape/0,
@@ -347,6 +347,53 @@ suspended_finding(_ClassNameBin, _ToVersion, #{suspended := []}) ->
     [];
 suspended_finding(ClassNameBin, ToVersion, #{migrated := Migrated, suspended := Suspended}) ->
     Pids = [Pid || {Pid, _Reason} <- Suspended],
+    Message =
+        case not_an_actor_text(ClassNameBin, Suspended) of
+            none -> failed_text(ClassNameBin, Suspended);
+            Text -> Text
+        end,
+    [
+        #{
+            class => ClassNameBin,
+            kind => instances_suspended,
+            severity => error,
+            fields => [],
+            from_version => undefined,
+            to_version => ToVersion,
+            migrated => Migrated,
+            suspended => length(Suspended),
+            pids => Pids,
+            message => Message
+        }
+    ].
+
+-doc """
+What to tell the user about instances that a reload left suspended because `Class` is no actor
+any more; `none` when that is not why (BT-7179).
+""".
+-spec not_an_actor_text(binary(), [{pid(), term()}]) -> binary() | none.
+not_an_actor_text(Class, Suspended) ->
+    case [Pid || {Pid, Reason} <- Suspended, beamtalk_runtime_api:is_not_an_actor(Reason)] of
+        [] ->
+            none;
+        Pids ->
+            {Are, Them, They} =
+                case length(Pids) of
+                    1 -> {"1 live instance of ~ts is", "it", "It resumes"};
+                    N -> {integer_to_list(N) ++ " live instances of ~ts are", "them", "They resume"}
+                end,
+            unicode:characters_to_binary(
+                io_lib:format(
+                    Are ++
+                        " suspended, because ~ts is no longer an actor class. ~ts once ~ts is "
+                        "one again. To end ~ts, use 'kill'",
+                    [Class, Class, They, Class, Them]
+                )
+            )
+    end.
+
+-spec failed_text(binary(), [{pid(), term()}, ...]) -> binary().
+failed_text(ClassNameBin, Suspended) ->
     Count = length(Suspended),
     [Text | OtherTexts] = lists:usort([
         beamtalk_runtime_api:migration_failure_text(Reason)
@@ -357,27 +404,13 @@ suspended_finding(ClassNameBin, ToVersion, #{migrated := Migrated, suspended := 
             [] -> "";
             _ -> io_lib:format(" (and ~p other reason(s), in the log)", [length(OtherTexts)])
         end,
-    Message = unicode:characters_to_binary(
+    unicode:characters_to_binary(
         io_lib:format(
             "~p instance(s) of ~ts suspended: ~ts~ts — fix the hook and reload "
             "again, or stop them via Node current actors",
             [Count, ClassNameBin, Text, More]
         )
-    ),
-    [
-        #{
-            class => ClassNameBin,
-            kind => instances_suspended,
-            severity => error,
-            fields => [],
-            from_version => undefined,
-            to_version => ToVersion,
-            migrated => Migrated,
-            suspended => Count,
-            pids => Pids,
-            message => Message
-        }
-    ].
+    ).
 
 %%====================================================================
 %% reload_findings/4 helpers
