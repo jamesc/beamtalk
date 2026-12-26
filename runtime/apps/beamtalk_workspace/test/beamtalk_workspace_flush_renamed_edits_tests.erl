@@ -1209,7 +1209,16 @@ edit_before_a_rename_and_back(#{project := Project, unique := U}) ->
                 end,
             ?assertNot(beamtalk_workspace_changelog:is_of_class(Edit, list_to_binary(Class))),
             rename_class(Other, Class),
-            ?assert(beamtalk_workspace_changelog:is_of_class(Edit, list_to_binary(Class)))
+            ?assert(beamtalk_workspace_changelog:is_of_class(Edit, list_to_binary(Class))),
+            %% Its removal under that name ends it, for an edit from any time before.
+            save(Class, instance, "aa", "9"),
+            Later = lists:last(beamtalk_workspace_changelog:active_entries()),
+            take_back(remove, Class),
+            ?assert(beamtalk_workspace_changelog:is_of_class(Edit, list_to_binary(Class))),
+            [{EditOf, _}, {LaterOf, _}] = beamtalk_workspace_changelog:with_shadow_keys([
+                Edit, Later
+            ]),
+            ?assertEqual(element(1, LaterOf), element(1, EditOf))
         end}
      || Between <- [nothing, name_taken]
     ].
