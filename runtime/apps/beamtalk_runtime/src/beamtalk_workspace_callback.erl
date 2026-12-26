@@ -48,7 +48,7 @@ the workspace's compile-and-install pipeline. This module is that seam:
     emit_remove_class_change_entry/4,
     report_late_hot_reload_failure/3,
     installs_class/1,
-    superclass_changed/2,
+    superclasses_changed/1,
     with_class_edit_lock/2,
     with_free_class_edit_lock/2,
     with_free_class_edit_lock/3,
@@ -93,7 +93,7 @@ the workspace's compile-and-install pipeline. This module is that seam:
     emit_result() | {appended, non_neg_integer()}.
 -callback report_late_hot_reload_failure(atom(), pid(), {error, term()}) -> ok.
 -callback installs_class(atom()) -> boolean().
--callback superclass_changed(atom(), beamtalk_class_heritage:heritage()) -> ok.
+-callback superclasses_changed([{atom(), beamtalk_class_heritage:heritage()}]) -> ok.
 -callback with_class_edit_lock(atom(), fun(() -> T)) -> T.
 -callback with_free_class_edit_lock([atom()], fun(() -> T), integer()) -> T.
 -callback with_discovered_classes_edit_lock(
@@ -242,12 +242,13 @@ installs_class(ClassName) ->
     invoke(installs_class, [ClassName]).
 
 -doc """
-`ClassName` has changed, not by an install of the workspace, and its subclasses are still compiled
-for what it handed down `Before`. Called in the class registrar: it must not wait.
+These classes have changed, not by an install of the workspace, and their subclasses are still
+compiled for what is given (`beamtalk_class_heritage:compiled_for/2`). Called in the class
+registrar: it must not wait.
 """.
--spec superclass_changed(atom(), beamtalk_class_heritage:heritage()) -> ok | no_workspace().
-superclass_changed(ClassName, Before) ->
-    invoke(superclass_changed, [ClassName, Before]).
+-spec superclasses_changed([{atom(), beamtalk_class_heritage:heritage()}]) -> ok | no_workspace().
+superclasses_changed(Before) ->
+    invoke(superclasses_changed, [Before]).
 
 -doc """
 Run `Fun` as an edit of the workspace's single writer for `ClassName` and the

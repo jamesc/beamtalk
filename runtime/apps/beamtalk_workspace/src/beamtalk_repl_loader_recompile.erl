@@ -21,7 +21,7 @@ loaded subclasses are compiled again, superclasses first and each module once. A
 changes nothing of it costs two walks up the chain, however many subclasses there are.
 
 A class that something else changed, such as `ClassBuilder`, is compared with what it handed down
-before that (`beamtalk_workspace_meta:superclass_changed/2`), by the next load of it or of a class
+before that (`beamtalk_workspace_meta:superclasses_changed/1`), by the next load of it or of a class
 below it.
 
 A project load does this once at its end (`subclasses_of_batch/1`), for the subclasses that it
@@ -116,44 +116,57 @@ with_subclasses(Classes, Install) ->
         Heritage <- [beamtalk_class_heritage:before_change(Class)],
         Heritage =/= no_subclasses
     ],
-    %% The earlier changes are looked up after the install: a new class is below its superclass then.
     case Install() of
         {ok, _} = Installed ->
-            ok = see_to_subclasses(Classes, Own, changed_earlier(Classes)),
+            ok = see_to_subclasses(Classes, Own),
             Installed;
         {error, _} = Failed ->
             Failed
     end.
 
--spec see_to_subclasses([class_name()], Before, Before) -> ok when
-    Before :: [{class_name(), beamtalk_class_heritage:heritage()}].
-see_to_subclasses(_Classes, [], []) ->
-    ok;
-see_to_subclasses(Classes, Own, Earlier) ->
+%% After the install: a new class is below its superclass then.
+-spec see_to_subclasses([class_name()], [{class_name(), beamtalk_class_heritage:heritage()}]) -> ok.
+see_to_subclasses(Classes, Own) ->
     PutOff =
         beamtalk_repl_loader_support:in_project_load() andalso
-            beamtalk_workspace_meta:put_off_subclasses(Own),
+            beamtalk_workspace_meta:put_off_subclasses(lists:flatmap(fun to_put_off/1, Own)),
     case PutOff of
         true ->
             ok;
         false ->
-            Before = Own ++ Earlier,
-            Changed = changed(Before),
+            Noted = beamtalk_workspace_meta:superclasses_before(),
+            Changed = changed(Own ++ [Entry || {C, _} = Entry <- Noted, concerns(C, Classes)]),
             %% First, as each subclass is a load too, which would find them again.
-            ok = beamtalk_workspace_meta:subclasses_done([Class || {Class, _} <- Before]),
+            ok = done(Noted, Changed, Classes),
             warn(not_recompiled(Changed, recompile_all(Changed, Classes, stop_at())))
     end.
 
-%% Those of `Classes`, and of the classes above them, whose subclasses are still to be compiled
-%% again. There are hardly ever any.
--spec changed_earlier([class_name()]) -> [{class_name(), beamtalk_class_heritage:heritage()}].
-changed_earlier(Classes) ->
-    [
+-spec to_put_off({class_name(), beamtalk_class_heritage:heritage()}) ->
+    [{class_name(), beamtalk_class_heritage:heritage()}].
+to_put_off({Class, Before} = Entry) ->
+    case changed([Entry]) of
+        [] -> [Entry];
+        [_] -> beamtalk_class_heritage:compiled_for(Class, Before)
+    end.
+
+%% Whether one of `Classes` is `Changed` or below it.
+-spec concerns(class_name(), [class_name()]) -> boolean().
+concerns(Changed, Classes) ->
+    Below = [Changed | beamtalk_class_registry:all_subclasses(Changed)],
+    lists:any(fun(Class) -> lists:member(Class, Below) end, Classes).
+
+%% All classes below `Changed` are compiled now, so what is noted for those holds no longer either.
+-spec done([Entry], [class_name()], [class_name()]) -> ok when
+    Entry :: {class_name(), beamtalk_class_heritage:heritage()}.
+done([], _Changed, _Classes) ->
+    ok;
+done(Noted, Changed, Classes) ->
+    Below = beamtalk_class_heritage:subclasses(Changed),
+    beamtalk_workspace_meta:subclasses_done([
         Entry
-     || {Changed, _} = Entry <- beamtalk_workspace_meta:superclasses_before(),
-        Below <- [[Changed | beamtalk_class_registry:all_subclasses(Changed)]],
-        lists:any(fun(Class) -> lists:member(Class, Below) end, Classes)
-    ].
+     || {Class, _} = Entry <- Noted,
+        lists:member(Class, Changed ++ Below) orelse concerns(Class, Classes)
+    ]).
 
 -spec stop_at() -> integer() | infinity.
 stop_at() ->
@@ -182,11 +195,10 @@ subclasses_of_batch(LoadWait) ->
                 )
         end,
     Left = recompile_all(Changed, Loaded, infinity),
-    %% The loads above have noted classes too, which hand down the same as before.
-    Noted = beamtalk_workspace_meta:superclasses_before(),
-    ok = beamtalk_workspace_meta:subclasses_done(
-        [Class || {Class, _} <- Before] ++ ([Class || {Class, _} <- Noted] -- changed(Noted))
-    ),
+    %% The loads above have noted classes too, which hand down the same as before. Anything else is
+    %% a change since then, by `ClassBuilder` say, and stays for the next load or sync.
+    Same = [Entry || Entry <- beamtalk_workspace_meta:superclasses_before(), changed([Entry]) =:= []],
+    ok = beamtalk_workspace_meta:subclasses_done(Before ++ Same),
     {Changed, Left}.
 
 -spec changed([{class_name(), beamtalk_class_heritage:heritage()}]) -> [class_name()].
