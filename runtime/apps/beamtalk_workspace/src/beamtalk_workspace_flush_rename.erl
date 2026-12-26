@@ -27,7 +27,8 @@ engine in `beamtalk_workspace_flush_sites`.
     resolve_new_path/1,
     split_edits_after_renames/3,
     split_waiting_renames/2,
-    written_files/2
+    written_files/2,
+    moved_files/2
 ]).
 
 %%% ----------------------------------------------------------------------------
@@ -46,8 +47,9 @@ made. These stop the whole flush:
   - An edit or method rename made *before* a rename, or one that the rename does not
     concern, in a file the rename writes. It has to be flushed first, also when a
     filter left it out: its recorded place in the file would be gone.
-  - An edit or method rename made after a class rename, in the file the rename moves,
-    that a filter left out: it would point at a file that is gone (BT-6963).
+  - An edit made after a class rename, in the file the rename moves, that a filter left
+    out: it would point at a file that is gone (BT-6963). A later rename may stay behind:
+    it gets the new path (`moved_files/2`).
   - Two class renames that touch the same file.
 """.
 -spec check_renames([term()], [term()], [term()]) -> ok | {conflict, [map()]}.
@@ -57,17 +59,10 @@ check_renames(Renames, Ordinary, LeftOut) ->
     {LeftRenames, LeftEdits} = lists:partition(fun is_rename/1, LeftOut),
     Classes = [R || R <- Renames, is_class_rename(R)],
     Pending = Renames ++ LeftRenames,
-    Waiting = [
-        E
-     || E <- LeftEdits,
-        R <- [beamtalk_workspace_renamed_text:renames_before(E, Pending)],
-        lists:any(fun(Rename) -> lists:member(Rename, Renames) end, R)
-    ],
-    WayOut = fun(Kind, Rename, Entries) ->
-        {_, Held} = split_waiting_renames([E || E <- Entries, is_rename(E)], Pending),
-        case {Kind, Held} of
-            {flush_first, [_ | _]} -> undo_first(Rename);
-            _ -> way_out(Kind, Entries, Renames, Waiting)
+    WayOut = fun(Kind, Entries) ->
+        case {Kind, holders([E || E <- Entries, is_rename(E)], Pending)} of
+            {flush_first, [Holder | _]} -> holder_first(Holder);
+            _ -> way_out(Kind, Entries, Renames, waiting(LeftEdits, Pending))
         end
     end,
     Conflicts =
@@ -92,7 +87,7 @@ check_renames(Renames, Ordinary, LeftOut) ->
                 first_conflicts(
                     R,
                     [M || M <- Pending, not is_class_rename(M), seq(M) < seq(R)],
-                    [M || M <- LeftRenames, not is_class_rename(M), seq(M) > seq(R)],
+                    [],
                     WayOut
                 )
              || R <- Classes
@@ -104,7 +99,7 @@ check_renames(Renames, Ordinary, LeftOut) ->
         _ -> {conflict, Conflicts}
     end.
 
--type way_out() :: fun((flush_first | flush_together, term(), [term()]) -> binary()).
+-type way_out() :: fun((flush_first | flush_together, [term()]) -> binary()).
 
 -spec seq(term()) -> non_neg_integer().
 seq(Entry) ->
@@ -174,24 +169,52 @@ conflict_with(File, Kind, Rename, Entries, WayOut) ->
             <<" changes a file that has other pending work: ">>,
             lists:join(<<", ">>, lists:uniq([entry_name(E) || E <- Entries])),
             <<". ">>,
-            WayOut(Kind, Rename, Entries)
+            WayOut(Kind, Entries)
         ])
     ).
 
-%% A method rename has to go before the class rename `Rename` and waits for an earlier one. No
-%% filter takes one class rename and what was made after it without the other.
--spec undo_first(term()) -> binary().
-undo_first(Rename) ->
+%% The edits of `Edits` that were made after pending renames, with these renames. `Workspace flush`
+%% does not write them.
+-spec waiting([term()], [term()]) -> [{term(), [term()]}].
+waiting(Edits, Pending) ->
+    [
+        {E, Renames}
+     || E <- Edits,
+        [_ | _] = Renames <- [beamtalk_workspace_renamed_text:renames_before(E, Pending)]
+    ].
+
+%% The class renames that these method renames wait for, when they are not flushed together: the
+%% first made first.
+-spec holders([term()], [term()]) -> [term()].
+holders(MethodRenames, Pending) ->
+    lists:sort(
+        fun(A, B) -> seq(A) =< seq(B) end,
+        lists:usort([
+            C
+         || M <- MethodRenames,
+            C <- Pending,
+            is_class_rename(C),
+            seq(C) < seq(M),
+            rename_entry_all_files(C) -- rename_entry_all_files(M) =/= rename_entry_all_files(C)
+        ])
+    ).
+
+%% A method rename that has to go first waits for the class rename `Holder`, which can be written
+%% alone.
+-spec holder_first(term()) -> binary().
+holder_first(Holder) ->
     iolist_to_binary([
-        "That was made after another class rename that is not written yet. Undo the rename of ",
-        rename_names(Rename),
-        ", flush the rest with `Workspace flushIncludingDestructive`, then rename the class again"
+        "That was made after the rename of ",
+        rename_names(Holder),
+        ", so write that one first: `Workspace flush: #",
+        beamtalk_workspace_changelog:current_class(Holder),
+        " confirmDestructive: true`"
     ]).
 
-%% What to do about a conflict with `Entries`, in a flush of `Renames`. `Waiting` are the edits
-%% that it leaves out and that were made after one of these: `Workspace flush` does not write them.
-%% Every way out writes something or avoids the conflict, so that following them ends.
--spec way_out(flush_first | flush_together, [term()], [term()], [term()]) -> binary().
+%% What to do about a conflict with `Entries`, in a flush of `Renames`. `Waiting` are the edits left
+%% out that wait for a rename. Every way out writes something or avoids the conflict, so that
+%% following them ends.
+-spec way_out(flush_first | flush_together, [term()], [term()], [{term(), [term()]}]) -> binary().
 way_out(flush_together, _Entries, _Renames, _Waiting) ->
     <<
         "That was made after the rename, so write both with "
@@ -199,13 +222,13 @@ way_out(flush_together, _Entries, _Renames, _Waiting) ->
     >>;
 way_out(flush_first, Entries, Renames, Waiting) ->
     Kinds = [beamtalk_workspace_changelog:entry_kind(E) || E <- Entries],
-    AllWait = Entries -- Waiting =:= [],
+    AllWait = Entries -- [E || {E, _} <- Waiting] =:= [],
     case {lists:member('remove-class', Kinds), lists:member('rename-method', Kinds), AllWait} of
         {false, false, true} ->
             %% All that wait: with only these, the next flush could name another one.
             Together = lists:usort([
                 beamtalk_workspace_changelog:entry_kind(E)
-             || E <- Renames ++ Waiting
+             || E <- lists:append([Renames | [[Edit | After] || {Edit, After} <- Waiting]])
             ]),
             iolist_to_binary([
                 "That was made after another rename that is not written yet, so write it with the "
@@ -603,6 +626,21 @@ written_files(Entries, Files) ->
     maps:from_list([
         {seq(R), [F || F <- files_now(R), lists:member(maps:get(F, Moves, F), Files)]}
      || R <- Renames
+    ]).
+
+-doc """
+The file that each class rename among `Entries` has moved, now that `Files` are written: its old
+and its new path (`beamtalk_workspace_changelog:mark_flushed/3`).
+""".
+-spec moved_files([term()], [binary()]) -> #{non_neg_integer() => {binary(), binary()}}.
+moved_files(Entries, Files) ->
+    maps:from_list([
+        {seq(R), {F, New}}
+     || R <- Entries,
+        is_class_rename(R),
+        F <- moved_file(R),
+        New <- [resolve_new_path(R)],
+        lists:member(New, Files)
     ]).
 
 -doc """

@@ -1,8 +1,6 @@
 # Differences that are known: a regular expression, a tab, and why. A session with only such differences is counted, not reported.
 # An edit session ends at its first difference, so take a line out when its bug is fixed.
-Cannot flush two rename-class entries	documented: two pending renames of which one takes the other's old file name need a flush each
 Cannot flush two renames of the same class	documented: a class renamed twice needs a flush between the renames
-Undo the rename of \w+ to \w+, flush the rest	documented: a method rename between two class renames; the conflict says how to go on
 Undo the removal of the class, flush the rename	documented: a removal and a rename pending in one file; the conflict says how to go on
 Cannot flush a remove-class entry alongside other pending patches	documented: a removal after other unsaved edits of the class; the conflict says to flush them first
 Cannot undo the rename: (\w+) is also used by	documented: a rename to the name of a removed class, which some code still says; the message says how to go on

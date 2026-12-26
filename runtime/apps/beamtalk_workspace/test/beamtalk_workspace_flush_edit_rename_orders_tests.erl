@@ -41,7 +41,7 @@ edit_rename_orders_test_() ->
         fun one_of_two_renames_written/1,
         fun conflicts_say_what_works/1,
         fun edit_that_waits_for_another_rename/1,
-        fun method_rename_between_two_class_renames/1
+        fun two_classes_say_what_works/1
     ]).
 
 %% `same_text_both_ways/1` has the shorter ones. All at once, which goes on in steps where
@@ -91,14 +91,19 @@ one_of_two_renames_written(Ctx) ->
 %% every order. Doing what the conflicts say, and nothing else, writes everything.
 conflicts_say_what_works(Ctx) ->
     [
-        {sequence_name([Side, Order, Edit]), fun() -> advised_case(Ctx, Side, Order, Edit) end}
-     || Side <- [instance, class],
+        {sequence_name([Side, Order, Edit, Filter]), fun() ->
+            advised_case(Ctx, Side, Order, Edit, Filter)
+        end}
+     || {Side, Filter} <-
+            [{class, all}] ++
+                [{instance, F} || F <- [all, bbb, yyyy, 'rename-method', 'rename-class']],
         A <- [aa, xx, edit, rename_class],
         B <- [aa, xx, edit, rename_class] -- [A],
         C <- [aa, xx, edit, rename_class] -- [A, B],
         [D] <- [[aa, xx, edit, rename_class] -- [A, B, C]],
         Order <- [[A, B, C, D]],
         Edit <- [save, remove],
+        Filter =:= all orelse Edit =:= remove,
         %% A removed method can't be renamed.
         Edit =:= save orelse lists:member(aa, lists:takewhile(fun(S) -> S =/= edit end, Order))
     ].
@@ -130,39 +135,78 @@ edit_that_waits_for_another_rename(#{project := Project}) ->
             beamtalk_workspace_flush:flush_kinds(['remove-method', 'rename-method'], true)
     end}.
 
-%% No flush writes the method rename: it is made after one class rename and before the other.
-method_rename_between_two_class_renames(#{project := Project}) ->
-    {"a method rename between two class renames", fun() ->
-        beamtalk_workspace_changelog:clear(),
-        Id = beamtalk_test_unique:id(),
-        [Used, User] = ["Used" ++ Id, "User" ++ Id],
-        load(
-            filename:join(Project, Used ++ ".bt"), text(Used, instance, [{"xx", "3"}, {"aa", "1"}])
-        ),
-        load(
-            filename:join(Project, User ++ ".bt"),
-            text(User, instance, [{"xx", Used ++ " new xx"}, {"aa", "1"}])
-        ),
-        rename_class(Used, "New" ++ Used),
-        step(User, instance, {rename, aa, bbb}, 0),
-        rename_class(User, "New" ++ User),
-        Conflicts = fun() ->
-            {ok, #{conflicts := Found}} = beamtalk_workspace_flush:flush_including_destructive(),
-            Found
-        end,
-        [#{detail := Detail} | _] = Conflicts(),
-        Undo = iolist_to_binary(["Undo the rename of ", User, " to New", User, ", flush the rest"]),
-        ?assertMatch({_, _}, binary:match(Detail, Undo)),
-        undo("New" ++ User, 'rename-class', undefined),
-        ?assertEqual([], Conflicts()),
-        rename_class(User, "New" ++ User),
-        ?assertEqual([], Conflicts()),
-        ?assertEqual([], beamtalk_workspace_changelog:active_entries()),
-        ?assertEqual(3, eval(["New", User, " new xx"])),
-        ?assertEqual(1, eval(["New", User, " new bbb"]))
-    end}.
+%% Every order of a class rename and a method rename in each of a class and its subclass, which use
+%% each other: a
+%% rename changes the file of the other class too. The edit is a new method.
+two_classes_say_what_works(Ctx) ->
+    Steps = [{class, 1}, {class, 2}, {method, 1}, {method, 2}],
+    [
+        {sequence_name([A, B, edit, C, D]), fun() ->
+            two_classes_case(Ctx, [A, B, {edit, 1}, C, D])
+        end}
+     || A <- Steps, B <- Steps -- [A], C <- Steps -- [A, B], [D] <- [Steps -- [A, B, C]]
+    ].
 
-advised_case(#{project := Project, unique := U}, Side, Order, Edit) ->
+two_classes_case(#{project := Project}, Order) ->
+    beamtalk_workspace_changelog:clear(),
+    Id = beamtalk_test_unique:id(),
+    Names = {"One" ++ Id, "Two" ++ Id},
+    {First, Second} = Names,
+    Load = fun(Class, Super, Methods) ->
+        Text = text(Class, instance, Methods),
+        load(
+            filename:join(Project, Class ++ ".bt"),
+            iolist_to_binary(string:replace(Text, "Value subclass:", [Super, " subclass:"]))
+        )
+    end,
+    Load(First, "Value", [{"aa", "1"}]),
+    Load(Second, First, [{"yy", "self aa"}, {"cc", "2"}]),
+    Load(First, "Value", [{"xx", Second ++ " new yy"}, {"aa", "1"}]),
+    _ = lists:foldl(
+        fun({What, N}, Now) ->
+            Class = element(N, Now),
+            case What of
+                class ->
+                    rename_class(Class, "New" ++ Class),
+                    setelement(N, Now, "New" ++ Class);
+                method ->
+                    {Old, New} = element(N, {{aa, bbb}, {cc, ddd}}),
+                    step(Class, instance, {rename, Old, New}, 0),
+                    Now;
+                edit ->
+                    step(Class, instance, {save, zz}, 5),
+                    Now
+            end
+        end,
+        Names,
+        Order
+    ),
+    follow_advice(all),
+    ?assertEqual([], beamtalk_workspace_changelog:active_entries()),
+    %% The advice can be to undo the rename of a class.
+    Files = [
+        filename:join(Project, File)
+     || Name <- tuple_to_list(Names), File <- filelib:wildcard("*" ++ Name ++ ".bt", Project)
+    ],
+    [One, Two] = [filename:basename(File, ".bt") || File <- Files],
+    Answers = fun() ->
+        [eval([Send]) || Send <- [One ++ " new xx", Two ++ " new yy", Two ++ " new xx"]]
+    end,
+    ?assertEqual([1, 1, 1], Answers()),
+    [
+        begin
+            {ok, Text} = file:read_file(File),
+            load(File, Text)
+        end
+     || File <- Files
+    ],
+    ?assertEqual([1, 1, 1], Answers()),
+    [
+        ?assertEqual(Selectors, lists:sort([M || {M, _} <- methods(Class, instance)]))
+     || {Class, Selectors} <- [{One, [bbb, xx, zz]}, {Two, [ddd, yy]}]
+    ].
+
+advised_case(#{project := Project, unique := U}, Side, Order, Edit, Filter) ->
     beamtalk_workspace_changelog:clear(),
     First = "Advice" ++ U ++ "x" ++ beamtalk_test_unique:id(),
     load(filename:join(Project, First ++ ".bt"), text(First, Side, [{"xx", "3"}, {"aa", "1"}])),
@@ -185,7 +229,8 @@ advised_case(#{project := Project, unique := U}, Side, Order, Edit) ->
         Order
     ),
     Live = methods(Class, Side),
-    follow_advice(6),
+    follow_advice(Filter),
+    follow_advice(all),
     ?assertEqual([], beamtalk_workspace_changelog:active_entries()),
     ?assertEqual(Live, methods(Class, Side)),
     Path = filename:join(Project, Class ++ ".bt"),
@@ -193,22 +238,45 @@ advised_case(#{project := Project, unique := U}, Side, Order, Edit) ->
     load(Path, Text),
     ?assertEqual(Live, methods(Class, Side)).
 
-%% Flush all, and then what the conflict says, until there is none.
-follow_advice(Tries) ->
-    follow_advice("Workspace flushIncludingDestructive", Tries, []).
+%% Flush what `Filter` takes, and what the conflict says, in turns until there is none.
+follow_advice(Filter) ->
+    Command =
+        case Filter of
+            all ->
+                "Workspace flushIncludingDestructive";
+            _ ->
+                lists:flatten(
+                    io_lib:format("Workspace flush: #'~ts' confirmDestructive: true", [Filter])
+                )
+        end,
+    follow_advice(Command, Command, 9, []).
 
-follow_advice(_Command, 0, Done) ->
+follow_advice(_Command, _All, 0, Done) ->
     error({advice_does_not_help, lists:reverse(Done)});
-follow_advice(Command, Tries, Done) ->
+follow_advice(Command, All, Tries, Done) ->
     #{conflicts := Conflicts} = eval(Command),
     case Conflicts of
-        [] when Command =:= "Workspace flushIncludingDestructive" ->
+        [] when Command =:= All ->
             ok;
         [] ->
-            follow_advice("Workspace flushIncludingDestructive", Tries - 1, [Command | Done]);
+            follow_advice(All, All, Tries - 1, [Command | Done]);
         [#{detail := {beamtalk_string, Detail}} | _] ->
-            [_, Next | _] = string:split(Detail, "`", all),
-            follow_advice(binary_to_list(Next), Tries - 1, [Command | Done])
+            follow_advice(advice(Detail), All, Tries - 1, [{Command, Detail} | Done])
+    end.
+
+%% The command that the text of a conflict gives.
+advice(Detail) ->
+    Find = fun(Pattern) -> re:run(Detail, Pattern, [{capture, all_but_first, list}]) end,
+    case {Find("Undo the rename of \\w+ to (\\w+), flush"), Find("`(Workspace [^`]*)`")} of
+        {{match, [New]}, {match, [Command]}} ->
+            undo(New, 'rename-class', undefined),
+            Command;
+        {nomatch, {match, [Command]}} ->
+            Command;
+        {nomatch, nomatch} ->
+            %% One of two class renames first.
+            {{match, [New]}, _} = {Find("^Cannot flush two .* -> (\\w+) and "), Detail},
+            "Workspace flush: #" ++ New ++ " confirmDestructive: true"
     end.
 
 two_renames_case(#{project := Project, unique := U}, Side, First, Before, After) ->

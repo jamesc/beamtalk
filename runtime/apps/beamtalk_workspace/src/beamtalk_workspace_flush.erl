@@ -241,11 +241,14 @@ writes both, in the order they were made, and method renames too
 **What cannot be written with the rename** stops the flush before anything is staged
 (`beamtalk_workspace_flush_rename:check_renames/3`): work from before the rename in a
 file it touches (`mixed_rename_and_ordinary_edit`,
-`mixed_rename_method_and_pending_edit`), work from after it in the moved file that a
+`mixed_rename_method_and_pending_edit`), an edit from after it in the moved file that a
 filter left out (`rename_without_later_edits`), and a second class rename that touches
 the same file (`mixed_rename_and_rename_edit`). Entries left out by a filter count too.
 Each conflict names the entries and says what to flush first, or together: an edit made
-after another pending rename can only be written with that one.
+after another pending rename can only be written with that one. A later *rename* that has
+places in the moved file may stay behind. It gets the new path when the move is recorded
+(`beamtalk_workspace_changelog:mark_flushed/3`), so two class renames can be written one
+after the other.
 
 **Renaming the SAME class twice before ever flushing.**
 `classRenameTo/2` computes a rename entry's `old_path` from the class's
@@ -1439,7 +1442,10 @@ phase_b_loop([], Shadowed, Committed, Failed, Skipped, RenameExpectedFiles) ->
     AppliedShadowed = filter_shadowed_by_survivor(Shadowed, SurvivorKeys),
     EntriesToMark = FullyCommitted ++ AppliedShadowed,
     Seqs = lists:usort([beamtalk_workspace_changelog:entry_seq(E) || E <- EntriesToMark]),
-    Written = beamtalk_workspace_flush_rename:written_files(CommittedEntries, Files),
+    Written = {
+        beamtalk_workspace_flush_rename:written_files(CommittedEntries, Files),
+        beamtalk_workspace_flush_rename:moved_files(CommittedEntries, Files)
+    },
     {ok, Summary} = complete_flush(
         Files, lists:reverse(Committed), Failed, Seqs, Written, Skipped
     ),
@@ -1660,10 +1666,10 @@ filter_shadowed_by_survivor(Shadowed, SurvivorKeys) ->
     [#prepared{}],
     [map()],
     [non_neg_integer()],
-    #{non_neg_integer() => [binary()]},
+    {#{non_neg_integer() => [binary()]}, #{non_neg_integer() => {binary(), binary()}}},
     [map()]
 ) -> {ok, map()}.
-complete_flush(Files, Renamed, Failed, Seqs, Written, Skipped) ->
+complete_flush(Files, Renamed, Failed, Seqs, {Written, Moved}, Skipped) ->
     %% ADR 0082 Phase 3: broadcast flush completion so LSP clients
     %% can emit `workspace/applyEdit` for each touched file. Fire BEFORE
     %% `mark_flushed/1` so editor refresh fires reliably in the mixed-success
@@ -1689,7 +1695,7 @@ complete_flush(Files, Renamed, Failed, Seqs, Written, Skipped) ->
     %% the failure as a conflict-shaped entry on the summary instead.
     MarkResult =
         try
-            beamtalk_workspace_changelog:mark_flushed(Seqs, Written)
+            beamtalk_workspace_changelog:mark_flushed(Seqs, Written, Moved)
         catch
             exit:ExitReason -> {error, {changelog_unreachable, ExitReason}}
         end,
