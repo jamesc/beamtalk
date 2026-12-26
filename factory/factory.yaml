@@ -117,15 +117,22 @@ blueprint:
         code:
           worker: coder
           prompt: >-
-            Carry out the plan with tests, run the checks, commit. Don't push. If verify or
-            a person wants something changed after a push, add commits; never rewrite those
-            that were pushed.
+            Carry out the plan with tests and commit. Don't push. If verify or a person
+            wants something changed after a push, add commits; never rewrite those that were
+            pushed.
           inputs: >-
             The task, the plan, the owner's decisions, and what verify, ship or a person
             wants changed.
           outputs: >-
             The commit messages in full, the files, each check with its result, and what is
             left open. What the owner has said so far when asked about a push, word for word.
+          # The service runs this itself on what was committed, and nothing is pushed before it
+          # passes. The coder needs an entry for it in the permissions. A first run builds all.
+          x-beamtalk:
+            exitChecks:
+              - run: just ci-changed
+                in: beamtalk
+                timeout: 120m
           to: open
         # The service does this one. It shows the owner the commits and asks before each push.
         open:

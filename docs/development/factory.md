@@ -8,13 +8,21 @@ repository:
 |---|---|---|---|
 | triage | triager, then clerk | Is it one clear task, and still open? Then the issue in Linear is set to In Progress and gets missing labels, or is closed as a duplicate | if it looks like a duplicate, isn't clear, is too large, or a larger issue covers it |
 | plan | planner | The cause or the design, the files, the tests | if only you can decide something |
-| build | coder, then the service | Code and tests, the checks, a commit. Then the push, and the pull request if there is none yet | always, before each push |
+| build | coder, then the service | Code and tests, a commit. Then the service runs `just ci-changed`, and the coder mends what fails. Then the push, and the pull request if there is none yet | always, before each push |
 | verify | reviewer | Looks for mistakes in the open pull request; back to build if there are any | |
 | ship | foreman | Says what the pull request changes and what was checked | always: you merge it, or say what has to change |
 
 What verify or you want changed becomes another commit on the same pull request. At `ship`, look at CI and
 the review on GitHub. If something is red, answer with the failing check or the comment, and the task
 goes back to build. Once you have merged, say so, and the task ends.
+
+**`just ci-changed` is run by the service**, not by an agent, before each push. If it fails, the coder gets
+the end of the output and mends it, and it runs again. After three failures in a row the task is held, and so
+it is at once if the check could not run, for example because it took more than two hours. `factory status` then
+says what to do, and `factory retry <task>` runs the check again. The question before a push says whether it
+passed on just the commit that is shown. Tasks that began before the definition had the check go on without it, but their coder already
+gets the new instructions, which leave `just ci-changed` to the service. So finish such tasks before the
+`git pull` that brings the check, or run `just ci-changed` yourself before you agree to their push.
 
 A foreman decides after each stage how it goes on. Your answers go to the agents word for word.
 
@@ -73,6 +81,10 @@ triage's output says what was not changed.
    cp ~/beamtalk-definition/docs/development/factory-permissions.example.yaml ~/.config/factory/permissions.yaml
    chmod 600 ~/.config/factory/permissions.yaml
    ```
+
+   The definition loads only if they let the service run `just ci-changed` for the coder. In the example
+   `just *` does. If you want to allow the coder less, keep an entry `just ci-changed`. A factory from
+   before there were such checks says nothing and leaves the check out, so update it first.
 
 4. **Make three keys.** None goes in a file.
    - Linear, for reading: a personal API key with only the permission `Read`. Triager and planner get it.

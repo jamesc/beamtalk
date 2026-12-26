@@ -12,5 +12,6 @@ about it. You report. Change no file, not even to try something out, and don't m
 Use the skill `review-code`, and for an ADR `review-adr`. Read `AGENTS.md` for the rules that the
 change has to keep.
 
-You can't run the tests. Look at which checks the coder ran and with what result, and take a check that
-is missing or failed for a mistake, unless the reason given holds.
+You can't run the tests. The service itself runs `just ci-changed`, and nothing is pushed before it passed,
+so it is no mistake if the coder doesn't list it. Look at which other checks the coder ran and with what
+result, and take one that is missing or failed for a mistake, unless the reason given holds.
