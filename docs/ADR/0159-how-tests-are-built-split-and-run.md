@@ -762,6 +762,7 @@ The step A `Build` step was 322 to 325 s in the integration jobs of that run; th
 - `build` (7.8 min median, 9.8 p90): `Build` 4.5 (268 s), the Dialyzer spec validation 1.1, the pack 0.6, the CLI reference check 0.6, toolchain set-up 0.5, uploads 0.3. Nothing but `Build` is near two minutes.
 - Remaining gap: BT-6084 (EUnit in node groups) shortens `test-runtime`, the longer chain; `build` is then the next lever, and a leg of `test-runtime-order` after it is on a chain of its own (`build` then about 6 min).
 - The budgets BT-6090 and BT-6272 marked provisional were re-derived from the 20-run sample.
+- 2026-12-26: reached. With `build` split into `build` and `build-rust-tests`, the median of 67 full green runs is 13.2 min (p90 15.6) and 61 runner-minutes; the interim keys are deleted.
 
 ## Migration Path
 
