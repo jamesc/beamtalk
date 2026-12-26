@@ -225,8 +225,12 @@ defmodule BtAttach.DocFormat do
   end
 
   # Whether the first of the lines goes on with an open paragraph and leaves it open.
-  defp plain?([line | _] = lines) do
-    not (blank?(line) or line =~ ~r/^\s*(=+|-+)\s*$/ or marker(line) != nil or
+  defp plain?([line | rest]) do
+    # A level inside takes off more of the indent, so judge the line with none.
+    line = String.trim_leading(line)
+    lines = [line | rest]
+
+    not (blank?(line) or line =~ ~r/^(=+|-+)\s*$/ or marker(line) != nil or
            starts_block?(lines) or after_comment(lines) != nil)
   end
 
