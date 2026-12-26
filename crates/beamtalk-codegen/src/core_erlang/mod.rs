@@ -788,11 +788,7 @@ impl CoreErlangGenerator {
             return None;
         };
         let class_name = name.name.as_str();
-        let known_owner = self
-            .class_hierarchy
-            .as_ref()
-            .and_then(|hierarchy| hierarchy.get_class(class_name)?.package.as_deref());
-        if known_owner == Some(package.name.as_str()) && !self.is_shadowed_class(class_name) {
+        if self.is_known_class_of_package(class_name, &package.name) {
             return None;
         }
         let call = form::call(
@@ -805,6 +801,20 @@ impl CoreErlangGenerator {
             ],
         );
         Some(self.annotate_call_node_with_line(call, expr.span()))
+    }
+
+    /// Whether the compiler knows the class `class_name` to be `package`'s, so
+    /// that a name written `package@class_name` needs no check at run time.
+    pub(in crate::core_erlang) fn is_known_class_of_package(
+        &self,
+        class_name: &str,
+        package: &str,
+    ) -> bool {
+        let known_owner = self
+            .class_hierarchy
+            .as_ref()
+            .and_then(|hierarchy| hierarchy.get_class(class_name)?.package.as_deref());
+        known_owner == Some(package) && !self.is_shadowed_class(class_name)
     }
 
     /// `reference` behind its [`Self::package_check_doc`], if it needs one.

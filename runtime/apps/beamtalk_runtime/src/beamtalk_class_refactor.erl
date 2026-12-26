@@ -1143,12 +1143,9 @@ method_body_rewrite_sites(Renaming, {Owner, IsClassSide, Method}, OldNameBin, Ne
                             source_file => SourceFile,
                             span => #{start => MStart + LStart, 'end' => MStart + LEnd},
                             new_text => NewNameBin,
-                            method => #{
-                                class => OwnerBin,
-                                selector => SelectorBin,
-                                side => Side,
-                                start => MStart
-                            }
+                            method => beamtalk_refactor_support:method_site(
+                                OwnerBin, SelectorBin, Side, MStart, MethodText
+                            )
                         }
                      || {LStart, LEnd} <- class_reference_spans(
                             Renaming, MethodText, OldNameBin, {OwnerBin, Side, SelectorBin}

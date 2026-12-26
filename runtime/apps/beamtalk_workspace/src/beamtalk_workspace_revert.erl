@@ -552,16 +552,19 @@ removal_was_written_error(Entry) ->
             <<" was removed, and its file is deleted">>
         ])
     ),
-    %% A class typed at the prompt has no file. With one of those, a flush writes nothing of
-    %% the rename.
-    Files = lists:usort([
-        File
-     || #{source_file := File} <- beamtalk_workspace_changelog:entry_open_sites(Entry),
-        is_binary(File)
+    %% A class typed at the prompt has no file, so it is named itself. With one of those, a
+    %% flush writes nothing of the rename.
+    Places = lists:usort([
+        case File of
+            undefined -> Class;
+            _ -> File
+        end
+     || #{class := Class, source_file := File} <-
+            beamtalk_workspace_changelog:entry_open_sites(Entry)
     ]),
-    Named = lists:join(<<", ">>, Files),
+    Named = lists:join(<<", ">>, Places),
     case beamtalk_workspace_changelog:entry_flushable(Entry) of
-        _ when Files =:= [] ->
+        _ when Places =:= [] ->
             Error;
         true ->
             beamtalk_error:with_hint(

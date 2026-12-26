@@ -55,6 +55,8 @@ verbatim.
 -export([
     site_classes/2,
     unique_sites/1,
+    method_site/5,
+    indentation/1,
     refuse_in_own_constructor/2,
     raise_class_not_found/1,
     class_not_found_error/1,
@@ -780,6 +782,27 @@ lines, so two methods on one line both have every use on it (BT-7105).
 -spec unique_sites([map()]) -> [map()].
 unique_sites(Sites) ->
     lists:uniq(fun(#{class := Class, span := Span}) -> {Class, Span} end, Sites).
+
+-doc """
+The `method` key of a rename's sites in one method (BT-6910): which method holds them, and
+where it starts in the class's source. `Text` is the text of its span. The span begins with
+the indentation when the method has lines of its own, and without it when it shares one, so
+`indent` says which it was: that can change before the rename is written (BT-7154).
+""".
+-spec method_site(binary(), binary(), instance | class, non_neg_integer(), binary()) -> map().
+method_site(Class, Selector, Side, Start, Text) ->
+    #{
+        class => Class,
+        selector => Selector,
+        side => Side,
+        start => Start,
+        indent => indentation(Text)
+    }.
+
+-doc "How many bytes of indentation `Text` begins with.".
+-spec indentation(binary()) -> non_neg_integer().
+indentation(Text) ->
+    byte_size(Text) - byte_size(string:trim(Text, leading, " \t")).
 
 -doc """
 The classes a rewrite's sites belong to, the definition site's first when
