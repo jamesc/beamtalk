@@ -35,7 +35,7 @@ use super::fit::{self, Clash, ClashKind, Manifests, Project, Requirer, SourceId}
 use super::graph::{self, Unlock};
 use super::lockfile::Lockfile;
 use super::registry::{self, compare_versions};
-use super::release_manifests::ReleaseManifests;
+use super::release_manifests::{Registry, ReleaseManifests};
 use super::{pending_edit, toolchain};
 use crate::commands::OutputFormat;
 use crate::commands::build_stamp::current_beamtalk_version;
@@ -138,6 +138,9 @@ fn lower(clash: &Clash, candidates: &Candidates, chosen: &mut Pins) -> bool {
             }
         }
         ClashKind::NeedsBeamtalk(_) | ClashKind::Unusable(_) => vec![first],
+        ClashKind::Circle(around) => std::iter::once(first)
+            .chain(around.iter().map(String::as_str))
+            .collect(),
     };
     for name in to_try {
         let Some(versions) = candidates.get(name) else {
@@ -209,6 +212,13 @@ fn explain(clash: &Clash, name: &str, version: &str) -> Held {
             Some(package),
             format!("it uses {package}, which needs Beamtalk {min}"),
         ),
+        ClashKind::Circle(around) => held(
+            around
+                .iter()
+                .map(String::as_str)
+                .find(|package| *package != name),
+            format!("it would depend on itself: {}", around.join(" -> ")),
+        ),
         ClashKind::Unusable(why) if package == name => held(None, why.clone()),
         ClashKind::Unusable(why) => held(Some(package), format!("it uses {package}: {why}")),
     }
@@ -256,6 +266,10 @@ fn nothing_fits(clash: &Clash) -> miette::Report {
             requirement(&clash.first, package),
             current_beamtalk_version()
         ),
+        ClashKind::Circle(around) => format!(
+            "packages depend on each other in a circle: {}",
+            around.join(" -> ")
+        ),
         ClashKind::Unusable(why) => {
             format!("{}, but {why}", requirement(&clash.first, package))
         }
@@ -278,7 +292,7 @@ fn registry_pins(dependencies: &DependencyMap) -> Pins {
 
 /// The newest versions that fit together for the registry dependencies in
 /// `selected`, without writing anything. `timeout` limits each network
-/// operation on a package's repository; the index is refreshed first.
+/// operation on a package's repository; `refresh` refreshes the index first.
 ///
 /// # Errors
 ///
@@ -290,13 +304,14 @@ pub(super) fn plan(
     root: &ParsedManifest,
     selected: &BTreeSet<String>,
     timeout: Duration,
+    refresh: bool,
 ) -> Result<BTreeMap<String, Step>> {
     let pins = registry_pins(&root.dependencies);
     if selected.is_empty() {
         return Ok(BTreeMap::new());
     }
     let location = registry::resolve_registry_location(env, project_root, root.registry.as_ref());
-    let index_root = registry::ensure_index(env, &location, project_root, true)?;
+    let index_root = registry::ensure_index(env, &location, project_root, refresh)?;
     let lockfile = Lockfile::read(project_root)?.unwrap_or_default();
     let resolved = pins.iter().all(|(name, version)| {
         lockfile
@@ -304,8 +319,12 @@ pub(super) fn plan(
             .and_then(|entry| entry.registry_version.as_ref())
             .is_some_and(|locked| locked.version == *version)
     });
-    let mut manifests =
-        ReleaseManifests::new(env, project_root, &location, index_root, lockfile, timeout)?;
+    let registry = Registry {
+        location: &location,
+        identity: registry::registry_identity(env, root.registry.as_ref()),
+        index_root,
+    };
+    let mut manifests = ReleaseManifests::new(env, project_root, registry, lockfile, timeout)?;
 
     let running = (!toolchain::is_allowed(env)).then(current_beamtalk_version);
     let mut latest = BTreeMap::new();
@@ -355,6 +374,7 @@ pub(super) fn plan(
     }
 
     let project = Project {
+        name: &root.package.name,
         root: project_root,
         dependencies: &root.dependencies,
         beamtalk: running,
@@ -511,6 +531,7 @@ pub fn run(
         &root,
         &selected,
         git_exec::network_timeout(env),
+        true,
     )?;
     let moved: Pins = steps
         .iter()

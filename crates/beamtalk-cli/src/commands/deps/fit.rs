@@ -15,7 +15,7 @@ use beamtalk_core::compilation::{DependencyMap, DependencySource, GitReference};
 use beamtalk_project::dependency_graph::path_dep_within_checkout;
 use beamtalk_project::min_beamtalk;
 use camino::{Utf8Path, Utf8PathBuf};
-use std::collections::{BTreeMap, VecDeque};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
 use super::path::canonicalize_dep_path;
 
@@ -110,6 +110,7 @@ pub(super) trait Manifests {
 
 /// The project whose graph is walked.
 pub(super) struct Project<'a> {
+    pub name: &'a str,
     pub root: &'a Utf8Path,
     pub dependencies: &'a DependencyMap,
     /// The running Beamtalk, or `None` to not check `min-beamtalk`.
@@ -149,6 +150,9 @@ pub(super) enum ClashKind {
     NeedsBeamtalk(String),
     /// The package cannot be used, and why.
     Unusable(String),
+    /// Packages that depend on each other: the way round, from the package
+    /// back to itself.
+    Circle(Vec<String>),
 }
 
 /// The directory a fetched package's path dependencies must stay in.
@@ -192,6 +196,7 @@ fn walk_loaded(
     let layout = BuildLayout::new(project.root);
     let mut seen: BTreeMap<String, Requirer> = BTreeMap::new();
     let mut missing = Vec::new();
+    let mut needs = Needs::new();
     let mut clashes = Vec::new();
     let mut queue = VecDeque::from([(
         project.root.to_path_buf(),
@@ -201,6 +206,7 @@ fn walk_loaded(
     )]);
 
     while let Some((declaring_root, dependencies, chain, scope)) = queue.pop_front() {
+        let mut named = Vec::new();
         for (name, spec) in &dependencies {
             let source = match pins.get(name) {
                 Some(version) if chain.is_empty() => &DependencySource::Registry {
@@ -218,6 +224,7 @@ fn walk_loaded(
                 chain: chain.clone(),
                 names,
             };
+            named.push((name.clone(), requirer.names.clone()));
             let mut found = |kind| {
                 clashes.push(Clash {
                     package: name.clone(),
@@ -260,6 +267,15 @@ fn walk_loaded(
                 }
             }
         }
+        let declaring = chain
+            .last()
+            .map_or(project.name, |(name, _)| name.as_str())
+            .to_string();
+        // The first one stays: a dependency may have the project's own name.
+        needs.entry(declaring).or_insert((chain, named));
+    }
+    if clashes.is_empty() && missing.is_empty() {
+        clashes.extend(circle(project.name, &needs));
     }
     // A clash found before everything is read may not be the first one, and
     // the answer must not depend on what happened to be read already.
@@ -268,6 +284,48 @@ fn walk_loaded(
     } else {
         Walked::Missing(missing)
     }
+}
+
+/// What each package names, by the package's name: how it was reached, and its
+/// dependencies.
+type Needs = BTreeMap<String, (Vec<(String, String)>, Vec<(String, SourceId)>)>;
+
+/// A circle in the graph of the project called `root`, if there is one. The
+/// resolver refuses it (`check_not_circular` in `graph.rs`).
+fn circle(root: &str, needs: &Needs) -> Option<Clash> {
+    fn follow(
+        name: &str,
+        needs: &Needs,
+        path: &mut Vec<String>,
+        done: &mut BTreeSet<String>,
+    ) -> Option<Clash> {
+        path.push(name.to_string());
+        if let Some((chain, dependencies)) = needs.get(name) {
+            for (dependency, names) in dependencies {
+                if let Some(start) = path.iter().position(|p| p == dependency) {
+                    let mut around = path[start..].to_vec();
+                    around.push(dependency.clone());
+                    return Some(Clash {
+                        package: dependency.clone(),
+                        first: Requirer {
+                            chain: chain.clone(),
+                            names: names.clone(),
+                        },
+                        kind: ClashKind::Circle(around),
+                    });
+                }
+                if !done.contains(dependency)
+                    && let Some(found) = follow(dependency, needs, path, done)
+                {
+                    return Some(found);
+                }
+            }
+        }
+        path.pop();
+        done.insert(name.to_string());
+        None
+    }
+    follow(root, needs, &mut Vec::new(), &mut BTreeSet::new())
 }
 
 /// Where a dependency is, and where its own path dependencies start.

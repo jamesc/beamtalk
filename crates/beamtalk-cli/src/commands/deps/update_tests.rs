@@ -101,6 +101,12 @@ impl Registry {
         .unwrap();
     }
 
+    /// Delete the tag `v<version>` of `name`.
+    pub(super) fn delete_tag(&self, name: &str, version: &str) {
+        let (dir, _) = &self.repos[name];
+        git(dir.path(), &["tag", "-d", &format!("v{version}")]);
+    }
+
     /// Move `v<version>` of `name` to a new commit (a re-tagged release).
     fn move_tag(&self, name: &str, version: &str) {
         let (dir, _) = &self.repos[name];

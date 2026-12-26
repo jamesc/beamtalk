@@ -24,7 +24,7 @@ use tempfile::TempDir;
 
 use super::fit::{Facts, Location, Manifests};
 use super::git;
-use super::lockfile::Lockfile;
+use super::lockfile::{LockEntry, Lockfile};
 use super::registry::{self, RegistryEntry, RegistryLocation, RegistryRelease};
 use crate::commands::git_exec;
 
@@ -36,7 +36,8 @@ const PARALLEL_FETCHES: usize = 8;
 enum Fetch {
     /// The tip of every tag, for a package of the registry.
     Tags(String),
-    /// Everything, for a git dependency: it can name any commit.
+    /// Everything, for a git dependency or a locked commit: that can be any
+    /// commit.
     All(String),
 }
 
@@ -54,12 +55,20 @@ struct InRepository {
     revision: String,
 }
 
+/// The registry of a project.
+pub(super) struct Registry<'a> {
+    pub location: &'a RegistryLocation,
+    /// As the lockfile records it.
+    pub identity: String,
+    /// The index to use, refreshed by the caller.
+    pub index_root: Utf8PathBuf,
+}
+
 /// [`Manifests`] read from the packages' repositories.
 pub(super) struct ReleaseManifests<'a> {
     env: &'a Env,
     project_root: &'a Utf8Path,
-    location: &'a RegistryLocation,
-    index_root: Utf8PathBuf,
+    registry: Registry<'a>,
     lockfile: Lockfile,
     timeout: Duration,
     directory: TempDir,
@@ -69,21 +78,18 @@ pub(super) struct ReleaseManifests<'a> {
 }
 
 impl<'a> ReleaseManifests<'a> {
-    /// `index_root` is the registry index to use, refreshed by the caller;
     /// `timeout` limits each fetch.
     pub(super) fn new(
         env: &'a Env,
         project_root: &'a Utf8Path,
-        location: &'a RegistryLocation,
-        index_root: Utf8PathBuf,
+        registry: Registry<'a>,
         lockfile: Lockfile,
         timeout: Duration,
     ) -> Result<Self> {
         Ok(Self {
             env,
             project_root,
-            location,
-            index_root,
+            registry,
             lockfile,
             timeout,
             directory: tempfile::Builder::new()
@@ -102,51 +108,67 @@ impl<'a> ReleaseManifests<'a> {
         if !self.entries.contains_key(name) {
             let (index_root, entry) = registry::read_entry_recovering(
                 self.env,
-                self.location,
+                self.registry.location,
                 self.project_root,
-                self.index_root.clone(),
+                self.registry.index_root.clone(),
                 name,
             )?;
-            self.index_root = index_root;
+            self.registry.index_root = index_root;
             self.entries.insert(name.to_string(), entry);
         }
         Ok(self.entries[name].as_ref())
     }
 
-    /// The published release `name@version`. A version that has left the index
-    /// is taken from the lockfile, as a build does.
+    /// The lock entry a build uses for `name@version` instead of the index.
+    fn locked_release(&self, name: &str, version: &str) -> Option<&LockEntry> {
+        self.lockfile.get(name).filter(|entry| {
+            entry.registry_version.as_ref().is_some_and(|locked| {
+                locked.version == version
+                    && locked.registry.as_deref() == Some(self.registry.identity.as_str())
+            })
+        })
+    }
+
+    /// The published release `name@version`.
     fn release(&mut self, name: &str, version: &str) -> Result<Option<RegistryRelease>> {
-        if let Some(release) = self.entry(name)?.and_then(|e| e.find_version(version)) {
-            return Ok(Some(release.clone()));
-        }
-        Ok(self.lockfile.get(name).and_then(|entry| {
-            let locked = entry.registry_version.as_ref()?;
-            match &entry.reference {
-                GitReference::Tag(tag) if locked.version == version => Some(RegistryRelease {
-                    version: version.to_string(),
-                    git: entry.url.clone(),
-                    tag: tag.clone(),
-                    min_beamtalk: None,
-                }),
-                _ => None,
-            }
-        }))
+        Ok(self
+            .entry(name)?
+            .and_then(|e| e.find_version(version))
+            .cloned())
+    }
+
+    /// Whether the locked commit of `name` is checked out in `_build/deps/`.
+    fn is_checked_out(&self, name: &str, entry: &LockEntry) -> bool {
+        git::verify_checkout(name, &self.checkout(name), &entry.resolved_sha)
     }
 
     /// Where the manifest of the fetched package at `location` is, or why it
-    /// cannot be used. `None` for a git dependency whose locked checkout is on
-    /// disk.
+    /// cannot be used. `None` when its locked checkout is on disk.
     fn locate(
         &mut self,
         name: &str,
         location: &Location,
     ) -> Result<Result<Option<InRepository>, String>> {
         let (fetch, reference, revision) = match location {
+            Location::Registry { version }
+                if let Some(entry) = self.locked_release(name, version) =>
+            {
+                if self.is_checked_out(name, entry) {
+                    return Ok(Ok(None));
+                }
+                // The commit, not the tag: that may have moved or be gone.
+                (
+                    Fetch::All(entry.url.clone()),
+                    entry.reference.clone(),
+                    entry.resolved_sha.clone(),
+                )
+            }
             Location::Registry { version } => {
                 let Some(release) = self.release(name, version)? else {
                     return Ok(Err(format!("{version} is not in the registry")));
                 };
-                if let Err(e) = registry::check_release_url(self.location, name, &release) {
+                if let Err(e) = registry::check_release_url(self.registry.location, name, &release)
+                {
                     return Ok(Err(e.to_string()));
                 }
                 let revision = format!("refs/tags/{}", release.tag);
@@ -171,7 +193,7 @@ impl<'a> ReleaseManifests<'a> {
                     .get(name)
                     .filter(|e| e.url == *url && e.reference == git_reference);
                 if let Some(entry) = locked
-                    && git::verify_checkout(name, &self.checkout(name), &entry.resolved_sha)
+                    && self.is_checked_out(name, entry)
                 {
                     return Ok(Ok(None));
                 }

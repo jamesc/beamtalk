@@ -107,10 +107,15 @@ pub(crate) fn replace_both(
     write(&path, &json)?;
     if let Err(error) = apply(project_root, &record) {
         return Err(match undo(project_root, &record) {
-            Ok(()) => {
-                remove_record(&path)?;
-                error.wrap_err("beamtalk.toml and beamtalk.lock were left unchanged")
-            }
+            Ok(()) => match remove_record(&path) {
+                Ok(()) => error.wrap_err("beamtalk.toml and beamtalk.lock were left unchanged"),
+                // Left there, the record would make the next command try again.
+                Err(remove_error) => error.wrap_err(format!(
+                    "beamtalk.toml and beamtalk.lock are as they were, but the next build or \
+                     `deps` command will try to finish the upgrade ({remove_error}). To prevent \
+                     that, delete '{path}'"
+                )),
+            },
             Err(undo_error) => error.wrap_err(format!(
                 "Putting the files back failed too ({undo_error}); the next build or \
                  `deps` command finishes the upgrade"

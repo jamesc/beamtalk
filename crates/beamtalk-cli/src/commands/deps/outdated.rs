@@ -185,6 +185,8 @@ fn add_steps(env: &Env, project_root: &Utf8Path, rows: &mut [Row]) {
                 &root,
                 &selected,
                 git_exec::probe_timeout(env),
+                // `compute` has just done that.
+                false,
             )
         });
     match steps {

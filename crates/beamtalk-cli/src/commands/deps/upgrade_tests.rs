@@ -112,6 +112,7 @@ fn search(shelf: Shelf, needs: &[&str], names: &[&str]) -> Result<Vec<String>, S
         .map(|(name, pin)| (name.clone(), shelf.candidates(name, pin)))
         .collect();
     let project = Project {
+        name: "app",
         root: Utf8Path::new("project"),
         dependencies: &dependencies,
         beamtalk: Some("0.11.0"),
@@ -285,6 +286,24 @@ fn a_broken_release_is_passed_over() {
 }
 
 #[test]
+fn a_release_that_would_make_a_circle_is_not_taken() {
+    let shelf = Shelf::default()
+        .with("a 1.0.0", &[])
+        .with("a 1.1.0", &["b 1.0.0"])
+        .with("b 1.0.0", &["a 1.1.0"])
+        .with("c 1.0.0", &[])
+        .with("c 1.1.0", &["app 1.0.0"])
+        .with("app 1.0.0", &[]);
+    assert_eq!(
+        search(shelf, &["a 1.0.0", "c 1.0.0"], &[]).unwrap(),
+        [
+            "a 1.0.0 [1.1.0, b: it would depend on itself: a -> b -> a]",
+            "c 1.0.0 [1.1.0, app: it would depend on itself: app -> c -> app]"
+        ]
+    );
+}
+
+#[test]
 fn a_git_or_path_dependency_of_the_project_holds_a_version_that_names_it_otherwise() {
     for (line, source) in [
         (
@@ -452,4 +471,20 @@ fn a_release_whose_tag_holds_another_version_is_not_taken() {
     fs::write(&entry, lie).unwrap();
     upgrade(&root, &[], false).unwrap();
     assert_eq!(locked_version(&root, "a").as_deref(), Some("1.1.0"));
+}
+
+#[test]
+fn a_locked_version_is_read_from_its_commit_when_its_tag_is_gone() {
+    for checked_out in [true, false] {
+        let mut registry = Registry::new();
+        registry.publish("a", "1.0.0", &[]);
+        registry.publish("b", "1.0.0", &[]);
+        let (_dir, root) = real_project(&registry, &[("a", "1.0.0"), ("b", "1.0.0")]);
+        registry.publish("b", "1.1.0", &[]);
+        registry.delete_tag("a", "1.0.0");
+        if !checked_out {
+            fs::remove_dir_all(root.join("_build/deps")).unwrap();
+        }
+        upgrade(&root, &[], true).unwrap();
+    }
 }
