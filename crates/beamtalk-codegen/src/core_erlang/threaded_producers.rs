@@ -145,10 +145,9 @@ impl CoreErlangGenerator {
     ///
     /// The REPL threads a loop or fold through its bindings map
     /// (`KeyStyle::ReplPlain`): when the construct compiles to a
-    /// `{Value, Bindings}` tuple, the builder says so by setting
-    /// `repl_loop_mutated`, the flag the REPL assembler reads to unpack a
-    /// statement-level construct. This producer is the unpacker for one at an
-    /// operand site, so it consumes the flag: the tuple is bound, element 2 —
+    /// `{Value, Bindings}` tuple, it answers a [`Lowered::Carrier`], which the
+    /// REPL assembler unpacks for a statement-level construct. This producer is
+    /// the unpacker for one at an operand site: the tuple is bound, element 2 —
     /// the whole new bindings map — becomes the next `State` version, and the
     /// value is element 1.
     ///
@@ -195,37 +194,33 @@ impl CoreErlangGenerator {
         let (seed_prelude, seeds) = self.seed_repl_params(&params, frame, span)?;
         let cached = self.repl_producer_cached_bindings(expr);
         let dropped = self.drop_cached_repl_bindings(&cached);
-        let enclosing = self.repl_loop_mutated();
-        self.set_repl_loop_mutated(false);
         let source_version = self.state_version();
         let previous = self.set_repl_unpack_site(Some(Self::repl_unpack_span(expr)));
-        let doc = self.with_cleared_direct_params_loop(|this| {
-            this.lower_expression(expr).map(Lowered::into_doc)
-        });
+        let lowered = self.with_cleared_direct_params_loop(|this| this.lower_expression(expr));
         self.set_repl_unpack_site(previous);
-        let doc = doc?;
-        let yields_tuple = self.repl_loop_mutated();
-        self.set_repl_loop_mutated(enclosing);
-        if !yields_tuple {
-            // No bindings map comes back, so the frame's map and the variables
-            // it held are unchanged.
-            for (local, var) in &dropped {
-                self.bind_var(local, var);
+        let construct = match lowered? {
+            Lowered::Carrier(construct) => construct,
+            Lowered::Value(doc) => {
+                // No bindings map comes back, so the frame's map and the variables
+                // it held are unchanged.
+                for (local, var) in &dropped {
+                    self.bind_var(local, var);
+                }
+                if seeds.is_empty() {
+                    return Ok((Vec::new(), ValueRef::Doc(doc)));
+                }
+                // The value reads the seeded map, so it is evaluated before the
+                // seeds are undone.
+                let result = self.fresh_temp_var("Value");
+                let mut prelude = seed_prelude;
+                prelude.push(ThreadedStmt::Statement(
+                    docvec!["let ", leaf::var(result.clone()), " = ", doc, " in "],
+                    span,
+                ));
+                prelude.extend(self.unseed_repl_params(&seeds, frame, span));
+                return Ok((prelude, ValueRef::Var(result)));
             }
-            if seeds.is_empty() {
-                return Ok((Vec::new(), ValueRef::Doc(doc)));
-            }
-            // The value reads the seeded map, so it is evaluated before the
-            // seeds are undone.
-            let result = self.fresh_temp_var("Value");
-            let mut prelude = seed_prelude;
-            prelude.push(ThreadedStmt::Statement(
-                docvec!["let ", leaf::var(result.clone()), " = ", doc, " in "],
-                span,
-            ));
-            prelude.extend(self.unseed_repl_params(&seeds, frame, span));
-            return Ok((prelude, ValueRef::Var(result)));
-        }
+        };
         // BT-3823 review: recorded only once the carrier exists, so an
         // agreement test counts a REPL site as lowered only when its bindings
         // map is adopted (a site the producer reached without a carrier would
@@ -247,14 +242,8 @@ impl CoreErlangGenerator {
             op: BindOp::Direct(ValueRef::Doc(CarrierRef::new(carrier.clone()).state())),
             span,
         };
-        let adoption = self.repl_adoption_prelude(
-            &carrier,
-            ThreadedCarrier::new(doc),
-            &cached,
-            vec![adopt],
-            frame,
-            span,
-        )?;
+        let adoption =
+            self.repl_adoption_prelude(&carrier, construct, &cached, vec![adopt], frame, span)?;
         let mut prelude = seed_prelude;
         prelude.extend(adoption);
         prelude.extend(self.unseed_repl_params(&seeds, frame, span));
@@ -625,8 +614,7 @@ impl CoreErlangGenerator {
     /// `let Result = <value> in`. `None`, with nothing compiled, for any other
     /// statement — it keeps the assembler's lowering, byte for byte.
     ///
-    /// `mutated` is `repl_loop_mutated` after the compile: whether the value
-    /// is itself a `{Value, Bindings}` tuple, exactly as
+    /// `mutated` says whether the value is itself a `{Value, Bindings}` tuple, exactly as
     /// `expression_doc_with_repl_mutation_tracking` reports it: a construct that
     /// is the statement or the whole value of an assignment is not a site.
     ///
@@ -658,27 +646,22 @@ impl CoreErlangGenerator {
         if !self.statement_has_repl_producer(stmt) {
             return Ok(None);
         }
-        self.set_repl_loop_mutated(false);
         let previous = self.set_repl_unpack_site(Some(Self::repl_unpack_span(target)));
         let tv = self.threaded_expression(target, FrameId::ROOT);
         self.set_repl_unpack_site(previous);
         let tv = tv?;
-        let mutated = self.repl_loop_mutated();
-        self.set_repl_loop_mutated(false);
+        let mutated = matches!(tv.value, ValueRef::Carrier(_));
         // BT-7135: the assembler takes a `mutated` value for a `{Value,
         // Bindings}` tuple and unpacks it. Only a construct that is the whole
-        // value can be one, and not once the prelude has unpacked it.
+        // value can be one.
         let whole = match target.unwrap_parens() {
             Expression::Assignment { value, .. } | Expression::Return { value, .. } => value,
             other => other,
         };
-        if mutated
-            && (matches!(tv.value, ValueRef::CarrierValue(_))
-                || self.producer_locals_at_site(whole).is_none())
-        {
+        if mutated && self.producer_locals_at_site(whole).is_none() {
             self.report_threaded_ir_verify_errors(
                 &[threaded_ir::VerifyError::ConstructCarrierInPlace { at: target.span() }],
-                "REPL input whose value is marked as a construct tuple and is not one",
+                "REPL input whose value is a tuple and which is not a construct",
                 target.span(),
             );
         }

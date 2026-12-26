@@ -330,21 +330,13 @@ fn assigned_list_operations_compile() {
 #[cfg(debug_assertions)]
 #[test]
 fn the_verifier_reports_the_pre_fix_lowerings() {
-    let marked = CONSTRUCTS.iter().filter(|c| c.contains("il"));
     let assigned = CONSTRUCTS
         .iter()
         .filter(|c| c.contains("[:e | x := e") && !c.contains("il"))
         .map(|c| format!("#[(y := {c}), x]"))
         .chain(assigned_list_ops());
-    let rows = marked
-        .map(|c| (Fault::ReplTupleMarkKept, (*c).to_string()))
-        .chain(assigned.map(|c| (Fault::ReplAssignedConstructNotASite, c)))
-        .chain(
-            MATCHES
-                .iter()
-                .filter(|m| m.contains("do:") && !m.contains("on:"))
-                .map(|m| (Fault::ReplMatchTupleUnmarked, (*m).to_string())),
-        )
+    let rows = assigned
+        .map(|c| (Fault::ReplAssignedConstructNotASite, c))
         .chain(
             KEPT_BLOCKS_WITH_A_WRITTEN_LOCAL
                 .iter()

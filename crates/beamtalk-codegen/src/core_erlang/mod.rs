@@ -242,12 +242,38 @@ impl CoreErlangGenerator {
         if self.is_repl_mode() {
             return self.repl_value_expression(expr);
         }
-        self.lower_expression(expr)?.into_value(what)
+        let lowered = self.lower_expression(expr)?;
+        // The user's error, when there is one, before the internal one.
+        if matches!(lowered, carrier::Lowered::Carrier(_)) {
+            self.reject_unthreadable_value_self_field_write(expr, false)?;
+        }
+        lowered.into_value(what)
+    }
+
+    /// `expr` lowered where the state a construct hands on is dropped: its value
+    /// is all that is read ([`Lowered::into_unwrapped_value`](carrier::Lowered)),
+    /// or nothing is ([`into_discarded`](carrier::Lowered)). The state may then
+    /// only hold variables of the construct's own blocks. Semantic analysis
+    /// rejects one that holds an outer local; a field of a value-type object is
+    /// checked here, where it is dropped, for every shape and nesting (BT-7162).
+    /// A write that was sequenced ahead of `expr` is not part of its state.
+    pub(in crate::core_erlang) fn lower_dropping_state(
+        &mut self,
+        expr: &Expression,
+    ) -> Result<carrier::Lowered> {
+        let sequenced: Vec<_> = self.precompiled_subexprs.keys().copied().collect();
+        let checked = self.reject_value_self_field_write_outside(expr, false, &sequenced);
+        // A more precise error of the lowering itself comes first.
+        let lowered = self.lower_expression(expr)?;
+        if !fault!(FieldWriteDroppedWithState) {
+            checked?;
+        }
+        Ok(lowered)
     }
 
     /// The document of `expr`, an operand or a segment whose value is read
     /// where it stands: [`Self::repl_value_expression`] at the prompt, and in a
-    /// method whichever shape its lowering answers (BT-7135).
+    /// method the value of whatever its lowering answers (BT-7135).
     pub(in crate::core_erlang) fn operand_doc(
         &mut self,
         expr: &Expression,
@@ -255,7 +281,7 @@ impl CoreErlangGenerator {
         if self.is_repl_mode() {
             return self.repl_value_expression(expr);
         }
-        self.lower_expression(expr)
+        self.lower_dropping_state(expr)
             .map(carrier::Lowered::into_unwrapped_value)
     }
 
@@ -264,8 +290,7 @@ impl CoreErlangGenerator {
     /// its `{Value, Bindings}` tuple even when all it writes is its own
     /// (`"{[w := 1. 3] value}"`); semantic analysis rejects one that writes a
     /// binding from outside where no producer adopts the map. The tuple is taken
-    /// apart here, and its mark (`repl_loop_mutated`) goes with it: what encloses
-    /// `expr` is not a tuple because `expr` was. A write to a name that an earlier
+    /// apart here. A write to a name that an earlier
     /// statement of the input assigned would be dropped, so that is an error.
     /// Semantic analysis rejects most of them first, and alone knows the names of
     /// earlier inputs.
@@ -273,17 +298,12 @@ impl CoreErlangGenerator {
         &mut self,
         expr: &Expression,
     ) -> Result<Document<'static>> {
-        let enclosing_mark = self.repl_loop_mutated();
-        self.set_repl_loop_mutated(false);
         let version = self.state_version();
         let lowered = self.lower_expression(expr);
         // A bindings map bound inside `expr` is out of scope after it.
         self.set_state_version(version);
-        let marked = self.repl_loop_mutated();
-        self.set_repl_loop_mutated(enclosing_mark);
         let carrier = match lowered? {
-            carrier::Lowered::Value(doc) if !marked => return Ok(doc),
-            carrier::Lowered::Value(doc) => carrier::ThreadedCarrier::new(doc),
+            carrier::Lowered::Value(doc) => return Ok(doc),
             carrier::Lowered::Carrier(carrier) => carrier,
         };
         if let Some(name) = self.repl_assigned_name_written_by(expr) {
@@ -297,7 +317,6 @@ impl CoreErlangGenerator {
             });
         }
         if fault!(ReplValueKeepsTuple) {
-            self.set_repl_loop_mutated(marked);
             self.report_threaded_ir_verify_errors(
                 &[threaded_ir::VerifyError::ConstructCarrierInPlace { at: expr.span() }],
                 "a REPL expression read as a value answers a construct's tuple",
@@ -352,8 +371,8 @@ impl CoreErlangGenerator {
                 } else {
                     self.repl_try_do_tier2_send(expr)?
                 };
-                let lowered = if let Some(doc) = repl_try_do {
-                    doc.into()
+                let lowered = if let Some(carrier) = repl_try_do {
+                    carrier.into()
                 } else if *is_cast {
                     // A cast is a statement, not an expression (BT-6186): it
                     // evaluates to `nil` wherever its value can be seen (the
@@ -385,8 +404,73 @@ impl CoreErlangGenerator {
             // BT-7177: a `match:` whose arms are threaded answers a carrier, as a
             // conditional does.
             Expression::Match { value, arms, .. } => self.generate_match(value, arms),
+            Expression::Assignment { target, value, .. } => {
+                self.lower_assignment(expr, target, value)
+            }
             _ => self.generate_expression_inner(expr).map(Into::into),
         }
+    }
+
+    /// An assignment as a statement: a field write, or the value of an identifier
+    /// assignment whose binding the enclosing body lowering makes. The latter
+    /// answers whatever its value answers, a construct's tuple included.
+    fn lower_assignment(
+        &mut self,
+        expr: &Expression,
+        target: &Expression,
+        value: &Expression,
+    ) -> Result<carrier::Lowered> {
+        // Tier 2 only ever supported captured-local mutations, not
+        // field writes — a stored block with `self.field :=` is rejected by
+        // generate_block()'s validate_stored_closure call, not silently
+        // accepted. No validation needed *here* only because that check
+        // already lives inside generate_block() itself.
+
+        // Check if this is a field assignment (self.field := value)
+        if let Expression::FieldAccess {
+            receiver, field, ..
+        } = target
+        {
+            // Verify the receiver is 'self'
+            if receiver.is_self() {
+                // Field assignment: self.field := value
+                // Generate state-threaded update:
+                // let _Val = <value> in let State{n} = maps:put('field', _Val, State{n-1}) in _Val
+                return self
+                    .generate_field_assignment(&field.name, value)
+                    .map(Into::into);
+            }
+            // Field assignment to non-self receiver (e.g., other.field := value)
+            // This is not supported in the current implementation - actors can
+            // only mutate their own state, not the state of other objects.
+            return Err(CodeGenError::UnsupportedFeature {
+                feature: "field assignment to non-self receiver".to_string(),
+                span: Some(target.span()),
+            });
+        }
+        // An identifier assignment reaches here only as a statement the
+        // enclosing body lowering binds itself (the REPL's bindings,
+        // a block body's `let`), where only its value is compiled. A
+        // value-position one is a producer (BT-3910): it is lowered by
+        // `threaded_expression` as a `LocalRebind` of the enclosing
+        // frame, so reaching here with one drops the write — reported,
+        // never silent (ADR 0131 §4, `UnthreadedLocalAssignment`).
+        if let Expression::Identifier(id) = target
+            && self.value_assign_sites.contains(&expr.span())
+        {
+            let errors = [threaded_ir::VerifyError::UnthreadedLocalAssignment {
+                local: id.name.to_string(),
+                span: expr.span(),
+            }];
+            self.report_threaded_ir_verify_errors(
+                &errors,
+                "a value-position local assignment must be lowered as a producer",
+                expr.span(),
+            );
+        }
+        #[cfg(any(test, feature = "test"))]
+        dropped_assignment_probe::record(expr.span());
+        self.lower_expression(value)
     }
 
     #[allow(clippy::too_many_lines)]
@@ -424,57 +508,9 @@ impl CoreErlangGenerator {
             Expression::MessageSend { .. } => self
                 .lower_expression_inner(expr)?
                 .into_value("message send"),
-            Expression::Assignment { target, value, .. } => {
-                // Tier 2 only ever supported captured-local mutations, not
-                // field writes — a stored block with `self.field :=` is rejected by
-                // generate_block()'s validate_stored_closure call, not silently
-                // accepted. No validation needed *here* only because that check
-                // already lives inside generate_block() itself.
-
-                // Check if this is a field assignment (self.field := value)
-                if let Expression::FieldAccess {
-                    receiver, field, ..
-                } = target.as_ref()
-                {
-                    // Verify the receiver is 'self'
-                    if receiver.is_self() {
-                        // Field assignment: self.field := value
-                        // Generate state-threaded update:
-                        // let _Val = <value> in let State{n} = maps:put('field', _Val, State{n-1}) in _Val
-                        return self.generate_field_assignment(&field.name, value);
-                    }
-                    // Field assignment to non-self receiver (e.g., other.field := value)
-                    // This is not supported in the current implementation - actors can
-                    // only mutate their own state, not the state of other objects.
-                    return Err(CodeGenError::UnsupportedFeature {
-                        feature: "field assignment to non-self receiver".to_string(),
-                        span: Some(target.span()),
-                    });
-                }
-                // An identifier assignment reaches here only as a statement the
-                // enclosing body lowering binds itself (the REPL's bindings,
-                // a block body's `let`), where only its value is compiled. A
-                // value-position one is a producer (BT-3910): it is lowered by
-                // `threaded_expression` as a `LocalRebind` of the enclosing
-                // frame, so reaching here with one drops the write — reported,
-                // never silent (ADR 0131 §4, `UnthreadedLocalAssignment`).
-                if let Expression::Identifier(id) = target.as_ref()
-                    && self.value_assign_sites.contains(&expr.span())
-                {
-                    let errors = [threaded_ir::VerifyError::UnthreadedLocalAssignment {
-                        local: id.name.to_string(),
-                        span: expr.span(),
-                    }];
-                    self.report_threaded_ir_verify_errors(
-                        &errors,
-                        "a value-position local assignment must be lowered as a producer",
-                        expr.span(),
-                    );
-                }
-                #[cfg(any(test, feature = "test"))]
-                dropped_assignment_probe::record(expr.span());
-                self.lower_expression(value).map(carrier::Lowered::into_doc)
-            }
+            Expression::Assignment { target, value, .. } => self
+                .lower_assignment(expr, target, value)?
+                .into_value("assignment"),
             Expression::Return { value, span, .. } => {
                 // If inside a block with NLR infrastructure active, generate a throw
                 // so the return escapes from the block closure back to the enclosing method.

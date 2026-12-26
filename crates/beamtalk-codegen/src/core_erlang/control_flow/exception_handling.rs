@@ -927,10 +927,7 @@ impl CoreErlangGenerator {
     /// ```erlang
     /// call 'beamtalk_result':'tryDo'(fun (StateAcc) -> {Value, StateAcc1}, Bindings)
     /// ```
-    ///
-    /// Sets `repl_loop_mutated`.
     fn repl_try_do_tier2_tuple_doc(&mut self, body: &Block) -> Result<Document<'static>> {
-        self.set_repl_loop_mutated(true);
         let bindings = self.current_state_var();
         let (arm_doc, _final_version) =
             self.with_branch_context(|this| this.generate_repl_arm_inline(body))?;
@@ -945,7 +942,7 @@ impl CoreErlangGenerator {
     pub(in crate::core_erlang) fn repl_try_do_tier2_send(
         &mut self,
         expr: &Expression,
-    ) -> Result<Option<Document<'static>>> {
+    ) -> Result<Option<ThreadedCarrier>> {
         // Only where the REPL unpacks the tuple (a statement, an assignment's
         // value, a REPL producer's construct, the root's or a REPL arm site's,
         // BT-3823): never in a closure or a plain argument, whatever the Phase 0
@@ -962,8 +959,7 @@ impl CoreErlangGenerator {
         {
             return Ok(None);
         }
-        self.exception_producer_tuple_doc(expr)
-            .map(|carrier| Some(carrier.into_doc()))
+        self.exception_producer_tuple_doc(expr).map(Some)
     }
 
     /// the real value to seed this construct's `StateAcc` scratch
@@ -1055,9 +1051,6 @@ impl CoreErlangGenerator {
         handler_block: &Block,
         producer: bool,
     ) -> Result<ThreadedCarrier> {
-        if self.is_repl_mode() {
-            self.set_repl_loop_mutated(true);
-        }
         // ADR 0131 §2 (Phase 3b): a producer's protected body and handler are
         // `BranchArm` frames whose threads are the seeded set below.
         let arm = self.exception_arm_frame(&[receiver_block, handler_block], producer);

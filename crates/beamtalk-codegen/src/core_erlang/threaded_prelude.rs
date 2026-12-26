@@ -442,11 +442,13 @@ impl CoreErlangGenerator {
         self.loop_mode.direct_params_do_open_chain = false;
         // BT-7135: only the input itself is left for the REPL's assembler to
         // unpack.
-        let doc = if self.is_repl_mode() && !self.is_repl_unpack_site(Self::repl_unpack_span(expr))
-        {
-            self.repl_value_expression(expr)?
+        let doc = if self.is_repl_mode() && self.is_repl_unpack_site(Self::repl_unpack_span(expr)) {
+            match self.lower_expression(expr)? {
+                Lowered::Value(doc) => doc,
+                Lowered::Carrier(carrier) => return Ok(ValueRef::Carrier(carrier)),
+            }
         } else {
-            self.lower_expression(expr).map(Lowered::into_doc)?
+            self.operand_doc(expr)?
         };
         if self.loop_mode.direct_params_do_open_chain {
             self.loop_mode.direct_params_do_open_chain = false;

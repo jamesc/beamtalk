@@ -280,17 +280,15 @@ impl CoreErlangGenerator {
     fn runs_unseen_block(sel: &str, receiver: &Expression, arguments: &[Expression]) -> bool {
         use beamtalk_core::construct_descriptors::Construct;
         match Construct::from_selector(sel) {
-            Some(Construct::OnDo | Construct::Ensure) => !arguments.last().is_some_and(|block| {
-                beamtalk_core::semantic_analysis::block_facts::inlined_exception_blocks(
-                    receiver, block,
+            Some(Construct::OnDo | Construct::Ensure) => {
+                !beamtalk_core::semantic_analysis::block_facts::exception_send_inlined(
+                    sel, receiver, arguments,
                 )
-                .is_some()
-            }),
+            }
             _ => {
-                beamtalk_core::state_threading_selectors::is_conditional_selector(sel)
-                    && !arguments
-                        .iter()
-                        .all(|arg| matches!(arg, Expression::Block(_)))
+                use beamtalk_core::state_threading_selectors as selectors;
+                selectors::is_conditional_selector(sel)
+                    && !selectors::is_inlined_conditional_send(sel, arguments)
             }
         }
     }

@@ -78,7 +78,7 @@ fn the_bt3839_repro_is_reported_when_the_fold_statement_gate_splits() {
         assert!(
             report
                 .as_deref()
-                .is_some_and(|r| r.contains("FoldLocalsNotCarried")),
+                .is_some_and(|r| super::reports_or_refuses_carrier(r, "FoldLocalsNotCarried")),
             "{report:?}\n{src}"
         );
     }
@@ -108,7 +108,7 @@ fn a_fold_ending_in_a_producer_is_reported_when_the_statement_gate_splits() {
     let mut unreported = Vec::new();
     for (name, src) in programs() {
         match verifier_report(&src, Some(Fault::SplitFoldStatementGate)) {
-            Some(report) if report.contains("FoldLocalsNotCarried") => {}
+            Some(report) if super::reports_or_refuses_carrier(&report, "FoldLocalsNotCarried") => {}
             Some(report) => unreported.push(format!("{name}: wrong report: {report}")),
             None => unreported.push(format!("{name}: compiled without a report")),
         }

@@ -351,7 +351,7 @@ fn test_generate_repl_multi_stmt_while_true_then_read() {
 
 #[test]
 fn test_generate_repl_multi_stmt_loop_does_not_corrupt_final_expr() {
-    // repl_loop_mutated must be reset before the final expression.
+    // The loop's tuple shape must not reach the final expression.
     // x := 1. 5 timesRepeat: [x := x + 1]. 42
     // The final expression `42` is not a loop, so it must NOT use element/2 unwrapping.
 
@@ -497,7 +497,7 @@ fn test_repl_destructure_mutation_threaded_rhs_unwraps_element() {
     // Expression: #(a, b) := #(10, 20) inject: #(0, 0) into: [:acc :item | x := x + 1. #(item, x)]
     //
     // The inject:into: block mutates `x` (a REPL-bound variable), which triggers
-    // repl_loop_mutated = true and causes the expression to return {FinalAcc, StateAcc}.
+    // threading and causes the expression to return {FinalAcc, StateAcc}.
     //
     // Expected generated structure:
     //   let Rhs1 = <inject:into: expression>     -> returns {FinalAcc, StateAcc}

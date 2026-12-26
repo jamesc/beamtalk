@@ -27,6 +27,7 @@
 use super::super::NlrBoundary;
 use super::super::erlang_types::ErlangVar;
 use super::fold_acc::FoldAccValue;
+use crate::core_erlang::carrier::ThreadedCarrier;
 use beamtalk_cerl_doc::Document;
 use beamtalk_core::source_analysis::Span;
 
@@ -495,6 +496,10 @@ pub(in crate::core_erlang) enum ValueRef {
     /// ([`Self::is_pure`]) drops it instead of emitting a dead `element/2`
     /// call (erlc: "the result of calling element/2 is ignored").
     CarrierValue(String),
+    /// The whole `{Value, Bindings}` tuple of a construct that is all of a REPL
+    /// statement, or all of the value it assigns: the REPL's assembler unpacks
+    /// it (BT-7162). No other value is a tuple.
+    Carrier(ThreadedCarrier),
 }
 
 impl ValueRef {
@@ -508,7 +513,7 @@ impl ValueRef {
             | ValueRef::Var(_)
             | ValueRef::Literal(_)
             | ValueRef::CarrierValue(_) => true,
-            ValueRef::Doc(_) => false,
+            ValueRef::Doc(_) | ValueRef::Carrier(_) => false,
         }
     }
 }

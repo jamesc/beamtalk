@@ -73,18 +73,6 @@ impl CoreErlangGenerator {
         self.repl_context_mut().is_repl_mode = value;
     }
 
-    /// Returns `true` if REPL loop mutation tracking has been flagged.
-    pub(in crate::core_erlang) fn repl_loop_mutated(&self) -> bool {
-        self.repl_context
-            .as_ref()
-            .is_some_and(|ctx| ctx.repl_loop_mutated)
-    }
-
-    /// Sets the REPL loop mutated flag, initialising the context if absent.
-    pub(in crate::core_erlang) fn set_repl_loop_mutated(&mut self, value: bool) {
-        self.repl_context_mut().repl_loop_mutated = value;
-    }
-
     /// Records the names that `stmt`, a statement of the REPL input, assigned
     /// ([`ReplContext::assigned_names`]): its target or its pattern's names, the
     /// targets of assignments inside it, and the names a construct that is the

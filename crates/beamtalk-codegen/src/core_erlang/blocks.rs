@@ -533,7 +533,10 @@ impl CoreErlangGenerator {
         // loop-condition closure that threads nothing) is a frame of its own, so
         // a loop, fold, conditional or exception construct in it is a producer
         // that rebinds the closure's locals with plain `let`s.
-        self.with_closure_body_frame(&body, |this| this.generate_block_body_slice(&body))
+        let doc =
+            self.with_closure_body_frame(&body, |this| this.generate_block_body_slice(&body))?;
+        self.reject_field_write_in_closed_body(&body)?;
+        Ok(doc)
     }
 
     /// BT-6639: [`Self::generate_block_body`] for an arm whose value nobody
@@ -549,10 +552,25 @@ impl CoreErlangGenerator {
         if body.is_empty() {
             return Ok(Document::Str("'nil'"));
         }
-        self.with_closure_body_frame(&body, |this| {
+        let doc = self.with_closure_body_frame(&body, |this| {
             let docs = this.generate_block_body_statements(&body, false)?;
             Ok(docvec![docs, "'nil'"])
-        })
+        })?;
+        self.reject_field_write_in_closed_body(&body)?;
+        Ok(doc)
+    }
+
+    /// Refuses a body that writes a field of a value-type object and is lowered
+    /// closed, as one expression that answers the last value (BT-7162): the new
+    /// `Self` is bound inside it and nothing after the block can read it. A body
+    /// whose write reaches the method has another lowering
+    /// (`vt_inline_block_value_producer`, the loop, fold and conditional frames).
+    pub(super) fn reject_field_write_in_closed_body(&self, body: &[&Expression]) -> Result<()> {
+        if fault!(FieldWriteDroppedWithState) {
+            return Ok(());
+        }
+        body.iter()
+            .try_for_each(|stmt| self.reject_unthreadable_value_self_field_write(stmt, false))
     }
 
     /// Generates a slice of block body expressions with proper state threading.

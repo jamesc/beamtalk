@@ -249,7 +249,10 @@ fn the_verifier_reports_the_pre_fix_lowering() {
             assert!(
                 report
                     .as_deref()
-                    .is_some_and(|r| r.contains("ProducerSiteNotThreaded")),
+                    .is_some_and(|r| super::reports_or_refuses_carrier(
+                        r,
+                        "ProducerSiteNotThreaded"
+                    )),
                 "{report:?} for\n{src}"
             );
         }

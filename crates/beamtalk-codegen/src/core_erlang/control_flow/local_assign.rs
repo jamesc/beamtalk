@@ -189,7 +189,7 @@ impl CoreErlangGenerator {
             return Ok(());
         }
 
-        let value_code = self.lower_expression(value)?.into_unwrapped_value();
+        let value_code = self.lower_dropping_state(value)?.into_unwrapped_value();
         if let Some(scope) = thread_scope {
             self.finish_precompiled_scope(scope)?;
         }

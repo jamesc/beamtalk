@@ -1403,6 +1403,7 @@ pub(in crate::core_erlang) fn render_value(value: &ValueRef, ctx: &RenderCtx) ->
         ValueRef::Var(name) => leaf::var(name.clone()),
         ValueRef::Literal(lit) => Document::Str(lit),
         ValueRef::Doc(doc) => doc.clone(),
+        ValueRef::Carrier(carrier) => carrier.clone().into_doc(),
         ValueRef::CarrierValue(carrier) => CarrierRef::new(carrier.clone()).value(),
     }
 }

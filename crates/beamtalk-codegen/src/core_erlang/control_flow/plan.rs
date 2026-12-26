@@ -398,9 +398,6 @@ impl ThreadingPlan {
         handler: Option<&beamtalk_core::ast::Block>,
     ) -> Self {
         let allow_tuple_acc = tuple_acc_kind.is_some();
-        if generator.is_repl_mode() {
-            generator.set_repl_loop_mutated(true);
-        }
         let key_style = if generator.is_repl_mode() {
             KeyStyle::ReplPlain
         } else {

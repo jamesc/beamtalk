@@ -150,15 +150,8 @@ impl CoreErlangGenerator {
         };
         let frame = self.current_frame();
         let (seed_prelude, seeds) = self.seed_repl_params(&params, frame, expr.span())?;
-        let enclosing_mark = self.repl_loop_mutated();
         let mut lowered =
             self.lower_inline_control_flow(expr, tail, root_producer_locals.is_some())?;
-        // BT-7135: the tuple is unpacked in the prelude, so the value answered is
-        // not one, whatever the construct or one nested in it marked. Left
-        // marked, the REPL assembler took the value apart again.
-        if lowered.is_some() && !fault!(ReplTupleMarkKept) {
-            self.set_repl_loop_mutated(enclosing_mark);
-        }
         if !seeds.is_empty() {
             let Some(tv) = lowered.as_mut() else {
                 return Err(CodeGenError::Internal(
@@ -173,6 +166,18 @@ impl CoreErlangGenerator {
         }
         if let Some(tv) = &lowered {
             self.report_rebinds_visible(&tv.prelude, expr.span());
+            // BT-7162: the tuple these arms answer has no slot for a value-type
+            // object, so a field written in one would be lost with the arm.
+            // (`vt_conditional_operand` lowers the forms that carry it.)
+            if let Expression::MessageSend { arguments, .. } = expr {
+                for argument in arguments {
+                    if let Expression::Block(block) = argument {
+                        self.reject_field_write_in_closed_body(
+                            &super::super::util::collect_body_exprs(&block.body),
+                        )?;
+                    }
+                }
+            }
         }
         #[cfg(any(test, feature = "test"))]
         if let (Some(_), Some(locals)) = (&lowered, &root_producer_locals) {
