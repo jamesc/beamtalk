@@ -57,7 +57,8 @@ step that carries its own post-load work (`sources`, `track`, `log`).
     note/3,
     install/2,
     store_sources/1,
-    log_change/1
+    log_change/1,
+    is_installing/1
 ]).
 
 -export_type([marker/0, step/0, id/0, outcome/0]).
@@ -185,6 +186,18 @@ entries() ->
         undefined -> [];
         _ -> ets:tab2list(?TABLE)
     end.
+
+-doc "Whether a step that has not loaded its module yet defines the class `ClassName`.".
+-spec is_installing(atom()) -> boolean().
+is_installing(ClassName) ->
+    Name = atom_to_binary(ClassName),
+    lists:any(
+        fun({_Id, _Owner, Marker, #{classes := Classes}}) ->
+            Marker =:= journaled andalso
+                lists:member(Name, beamtalk_repl_loader_support:class_keys(Classes))
+        end,
+        entries()
+    ).
 
 -doc "Whether `Owner` left an entry behind.".
 -spec has_entries(pid()) -> boolean().

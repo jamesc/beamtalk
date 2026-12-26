@@ -47,6 +47,7 @@ the workspace's compile-and-install pipeline. This module is that seam:
     capture_class_removal_snapshot/1,
     emit_remove_class_change_entry/4,
     report_late_hot_reload_failure/3,
+    installs_class/1,
     with_class_edit_lock/2,
     with_free_class_edit_lock/2,
     with_free_class_edit_lock/3,
@@ -90,6 +91,7 @@ the workspace's compile-and-install pipeline. This module is that seam:
 -callback emit_remove_class_change_entry(binary(), map(), binary(), human | agent) ->
     emit_result() | {appended, non_neg_integer()}.
 -callback report_late_hot_reload_failure(atom(), pid(), {error, term()}) -> ok.
+-callback installs_class(atom()) -> boolean().
 -callback with_class_edit_lock(atom(), fun(() -> T)) -> T.
 -callback with_free_class_edit_lock([atom()], fun(() -> T), integer()) -> T.
 -callback with_discovered_classes_edit_lock(
@@ -228,6 +230,14 @@ emit_remove_class_change_entry(ClassNameBin, Snapshot, Author, AuthorKind) ->
 -spec report_late_hot_reload_failure(atom(), pid(), {error, term()}) -> ok | no_workspace().
 report_late_hot_reload_failure(Module, Pid, Failure) ->
     invoke(report_late_hot_reload_failure, [Module, Pid, Failure]).
+
+-doc """
+Whether an install of the workspace is loading the module of `ClassName` now. It then sees to the
+subclasses itself (`beamtalk_class_heritage:warn_changed/3`).
+""".
+-spec installs_class(atom()) -> boolean() | no_workspace().
+installs_class(ClassName) ->
+    invoke(installs_class, [ClassName]).
 
 -doc """
 Run `Fun` as an edit of the workspace's single writer for `ClassName` and the
