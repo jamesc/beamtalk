@@ -49,3 +49,28 @@ w answer
 
 w stop
 // => _
+
+// A `native:` class, whose backing module would start just as well.
+:load tests/repl-protocol/fixtures/bt7085_native.bt
+// => Loaded: Bt7085Native
+
+:load tests/repl-protocol/fixtures/bt7085_native_caller.bt
+// => Loaded: Bt7085NativeCaller
+
+n := Bt7085NativeCaller literal
+// => _
+
+n isAlive
+// => true
+
+n stop
+// => _
+
+:load tests/repl-protocol/fixtures/bt7085_native_abstract.bt
+// => Loaded: Bt7085Native
+
+Bt7085NativeCaller literal
+// => ERROR: Abstract classes cannot be instantiated
+
+Bt7085NativeCaller literalWith
+// => ERROR: Abstract classes cannot be instantiated

@@ -168,9 +168,16 @@ impl CoreErlangGenerator {
 
         // The runtime starts the backing module, which it reads from this
         // module's `__beamtalk_meta/0`, and refuses a monitored start.
-        push_fn(self.generate_spawn_functions(SpawnVariant::Plain));
-        for variant in [SpawnVariant::Monitored, SpawnVariant::MonitoredAsync] {
-            push_fn(self.generate_refused_spawn_functions(variant, SpawnRefusal::NativeMonitored));
+        // An abstract class refuses every start, as a compiled actor's does.
+        let is_abstract = module.classes.first().is_some_and(|c| c.is_abstract);
+        for variant in SpawnVariant::ALL {
+            push_fn(if is_abstract {
+                self.generate_refused_spawn_functions(variant, SpawnRefusal::Abstract)
+            } else if variant == SpawnVariant::Plain {
+                self.generate_spawn_functions(variant)
+            } else {
+                self.generate_refused_spawn_functions(variant, SpawnRefusal::NativeMonitored)
+            });
         }
 
         // new/0 and new/1 (actors can't use new)

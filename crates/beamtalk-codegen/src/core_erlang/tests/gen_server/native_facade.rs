@@ -101,6 +101,20 @@ fn test_native_facade_exports_and_refuses_the_monitored_spawns() {
 }
 
 #[test]
+fn test_abstract_native_facade_refuses_every_spawn() {
+    let mut module = make_native_actor_module();
+    module.classes[0].is_abstract = true;
+    let code = generate_module(&module, CodegenOptions::new("bt@test_native")).unwrap();
+    for unary in ["spawn", "spawnMonitored", "spawnMonitoredAsync"] {
+        for suffix in ["", "With:"] {
+            let refusal = format!("'refuse_spawn'('TestNative', '{unary}{suffix}', 'abstract')");
+            assert_has("an abstract native class refuses", &code, &[&refusal]);
+        }
+    }
+    assert_lacks("it starts nothing", &code, &["'spawn_instance'"]);
+}
+
+#[test]
 fn test_native_facade_has_method_includes_all_selectors() {
     // ADR 0056: has_method/1 returns true for all declared selectors
     let module = make_native_actor_module();
