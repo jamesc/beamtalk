@@ -37,8 +37,18 @@ TestCase subclass: NativeActorLinkTest
     self assert: self.starter isAlive
 
   testSupervisorRestartsTheChildOfAFactory =>
+    self assertRestarts: Bt7047NativeSup
+
+  testSupervisorRestartsAChildStartedByALiteralSpawn =>
+    self assertRestarts: Bt7047NativeLiteralSup
+
+  testSupervisorRestartsAChildStartedByAClassInAVariable =>
+    self assertRestarts: Bt7047NativeVariableSup
+
+  // The supervisor starts a new child when its child is killed.
+  assertRestarts: supervisorClass =>
     starts := (Bt7047Starts spawnAs: #bt7047_starts) unwrap
-    sup := Bt7047NativeSup supervise unwrap
+    sup := supervisorClass supervise unwrap
     [
       before := starts next
       self crash: before

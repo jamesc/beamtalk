@@ -290,15 +290,14 @@ exception_bit_follows_superclass_change() ->
     Class = beamtalk_test_class:start(?CLASS, class_info(?MOD)),
     Self = #{'$beamtalk_class' => ?CLASS, x => 7},
     try
-        ?assert(beamtalk_primitive:responds_to(Self, getX)),
+        ?assertEqual({value, ?CLASS, ?MOD}, beamtalk_primitive:tagged_map_dispatch(Self)),
         ?assertNot(beamtalk_class_derived_cache:inherits_from(?CLASS, 'Exception')),
         ok = beamtalk_test_class_row:merge_identity(?CLASS, ?MOD, [], 'Exception', false),
         ?assert(beamtalk_class_derived_cache:inherits_from(?CLASS, 'Exception')),
-        %% Now dispatched by bt@stdlib@exception, which has no getX.
-        ?assertNot(beamtalk_primitive:responds_to(Self, getX)),
+        ?assertEqual({module, ?MOD}, beamtalk_primitive:tagged_map_dispatch(Self)),
         ok = beamtalk_test_class_row:merge_identity(?CLASS, ?MOD, [], none, false),
         ?assertNot(beamtalk_class_derived_cache:inherits_from(?CLASS, 'Exception')),
-        ?assert(beamtalk_primitive:responds_to(Self, getX))
+        ?assertEqual({value, ?CLASS, ?MOD}, beamtalk_primitive:tagged_map_dispatch(Self))
     after
         beamtalk_test_class:stop(Class)
     end.
@@ -329,10 +328,10 @@ purged_module_is_rederived() ->
     end.
 
 inherited_object_send_makes_no_xref_call() ->
-    %% `hasField:` is not in the class module, so the send falls through to
-    %% runtime_instance_method/2, which resolves ?CLASS -> Object.
-    Class = beamtalk_test_class:start(?CLASS, class_info(?MOD, 'Object')),
-    Self = #{'$beamtalk_class' => ?CLASS, x => 7},
+    %% A class with no module of its own: the send goes to
+    %% runtime_instance_method/2, which resolves the class -> Object.
+    Class = beamtalk_test_class:start(?MODULE_LESS, class_info(undefined, 'Object')),
+    Self = #{'$beamtalk_class' => ?MODULE_LESS, x => 7},
     try
         true = beamtalk_primitive:send(Self, 'hasField:', [x]),
         {Results, Calls} = calls_during(
@@ -524,8 +523,9 @@ memo_follows_reregistration() ->
 memo_follows_ancestor_reparent() ->
     %% Reparenting an ancestor into Exception makes an already-memoised
     %% subclass an Exception too; it must resolve as one. ?MOD has no
-    %% `dispatch/3`, so it falls back to bt@stdlib@exception, and that
+    %% `dispatch/3` here, so it falls back to bt@stdlib@exception, and that
     %% fallback is not memoised (the module may be mid-`on_load`, BT-6571).
+    ok = beamtalk_test_module:load(?MOD, [{attribute, 1, module, ?MOD}]),
     Parent = beamtalk_test_class:start('ZzMemoParent', class_info(undefined, 'Object')),
     Child = beamtalk_test_class:start(?CLASS, class_info(?MOD, 'ZzMemoParent')),
     Self = #{'$beamtalk_class' => ?CLASS, x => 7},
@@ -541,7 +541,8 @@ memo_follows_ancestor_reparent() ->
         ?assertEqual(undefined, memo(?CLASS))
     after
         beamtalk_test_class:stop(Child),
-        beamtalk_test_class:stop(Parent)
+        beamtalk_test_class:stop(Parent),
+        ok = load_accessor_module(?MOD, x)
     end.
 
 memo_of_purged_module_is_rederived() ->
@@ -1027,19 +1028,7 @@ Load a module exporting `getX/1`, which returns `Field` from the receiver map â€
 the shape of a compiled Value class's getter (`Module:Selector(Self)`).
 """.
 load_accessor_module(Module, Field) ->
-    Forms = [
-        {attribute, 1, module, Module},
-        {attribute, 1, export, [{getX, 1}]},
-        {function, 1, getX, 1, [
-            {clause, 1, [{var, 1, 'Self'}], [], [
-                {call, 1, {remote, 1, {atom, 1, maps}, {atom, 1, get}}, [
-                    {atom, 1, Field}, {var, 1, 'Self'}
-                ]}
-            ]}
-        ]}
-    ],
-    ok = beamtalk_test_module:load(Module, Forms),
-    ok.
+    beamtalk_test_module:load_value_class(Module, [{getX, Field}]).
 
 -doc """
 Run `Fun` in a fresh process and return `{Result, CodeServerRequests}`, where

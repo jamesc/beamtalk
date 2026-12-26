@@ -81,8 +81,6 @@ enum ErrorStep {
     Hint(Document<'static>),
     /// `beamtalk_error:with_message/2`.
     Message(Document<'static>),
-    /// `beamtalk_error:with_details/2`.
-    Details(Document<'static>),
     /// `with_hint/2` whose hint is bound by its own `let` just before the
     /// call: `let <hint binding> = <hint> in <sep> let <Err> = with_hint(prev,
     /// <hint reference>) in`.
@@ -99,7 +97,7 @@ enum ErrorStep {
 /// ```
 ///
 /// Steps are chosen with [`Self::selector`], [`Self::hint`],
-/// [`Self::message`], [`Self::details`] and [`Self::hint_bound`], in the
+/// [`Self::message`] and [`Self::hint_bound`], in the
 /// order the site raises them. [`Self::build`] stops right after the final
 /// `in` + `sep` so the caller appends its own tail (`call
 /// 'beamtalk_error':'raise'(Err2)`, `{'error', Err2, State}`, …) referencing
@@ -139,11 +137,6 @@ impl BeamtalkErrorChain {
 
     pub(super) fn message(mut self, message: Document<'static>) -> Self {
         self.steps.push(ErrorStep::Message(message));
-        self
-    }
-
-    pub(super) fn details(mut self, details: Document<'static>) -> Self {
-        self.steps.push(ErrorStep::Details(details));
         self
     }
 
@@ -190,7 +183,6 @@ impl BeamtalkErrorChain {
                 ErrorStep::Selector(arg) => ("with_selector", arg),
                 ErrorStep::Hint(arg) => ("with_hint", arg),
                 ErrorStep::Message(arg) => ("with_message", arg),
-                ErrorStep::Details(arg) => ("with_details", arg),
                 ErrorStep::HintBound(hint_binding, hint) => {
                     segments.push(docvec!["let ", hint_binding.binding, " = ", hint, " in"]);
                     ("with_hint", hint_binding.reference)

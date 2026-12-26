@@ -105,10 +105,7 @@ pub(crate) use operator_validators::{
 };
 pub(crate) use package_validators::{check_package_qualifiers, check_superclass_packages};
 pub(crate) use pending_call_validators::check_pending_call_receiver;
-pub use reserved_name_validators::{MODULE_INFO_FUNCTION, RESERVED_CLASS_MODULE_FUNCTIONS};
-pub(crate) use reserved_name_validators::{
-    check_reserved_internal_names, check_reserved_module_functions,
-};
+pub(crate) use reserved_name_validators::check_reserved_internal_names;
 pub(crate) use sendability_validators::{
     check_block_capture_sendability, check_undeclared_handle_class,
 };

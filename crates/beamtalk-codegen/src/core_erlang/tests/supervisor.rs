@@ -276,7 +276,7 @@ fn test_supervisor_instance_methods_are_compiled_with_dispatch() {
     let code =
         generate_module(&module, CodegenOptions::new("bt@webapp")).expect("codegen should succeed");
     for export in [
-        "'childSpecs'/1",
+        "'__method_childSpecs'/1",
         "'dispatch'/3",
         "'dispatch'/4",
         "'has_method'/1",
@@ -286,7 +286,7 @@ fn test_supervisor_instance_methods_are_compiled_with_dispatch() {
     }
     assert!(
         code.contains(
-            "<'childSpecs'> when 'true' ->\n            call 'bt@webapp':'childSpecs'(Self)"
+            "<'childSpecs'> when 'true' ->\n            call 'bt@webapp':'__method_childSpecs'(Self)"
         ),
         "dispatch/3 must route childSpecs to its function. Got:\n{code}"
     );

@@ -55,7 +55,7 @@ stdlib_module_info() ->
 package_module_info() ->
     assert_module_info(?PKG_MODULE),
     Functions = ?PKG_MODULE:module_info(functions),
-    ?assert(lists:member({answer, 1}, Functions)).
+    ?assert(lists:member({'__method_answer', 1}, Functions)).
 
 assert_module_info(Module) ->
     {module, Module} = code:ensure_loaded(Module),

@@ -259,7 +259,7 @@ fn assert_goto_match(src: &str, cases: &[(&str, &str)]) {
         core.contains("-| ['letrec_goto', 'no_inline'] )"),
         "expected a goto fallthrough label:\n{core}"
     );
-    let probes: Vec<(&str, String)> = ["run:", "run2:"]
+    let probes: Vec<(&str, String)> = ["__method_run:", "__method_run2:"]
         .iter()
         .flat_map(|m| {
             cases

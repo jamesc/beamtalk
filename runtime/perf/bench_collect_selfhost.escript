@@ -40,13 +40,13 @@ run_size(N, Blk, Pred) ->
     L = lists:seq(1, N),
     Iters = case N >= 100000 of true -> 50; false -> 2000 end,
     %% sanity: both produce identical output
-    Same = ('bt@stdlib@list':'collect:'(L, Blk) =:= 'bt@stdlib@collection':'collect:'(L, Blk)),
+    Same = ('bt@stdlib@list':'__method_collect:'(L, Blk) =:= 'bt@stdlib@collection':'__method_collect:'(L, Blk)),
     %% warm
-    'bt@stdlib@list':'collect:'(L, Blk), 'bt@stdlib@collection':'collect:'(L, Blk),
-    {NatC, _} = timer:tc(fun() -> rep(Iters, fun() -> 'bt@stdlib@list':'collect:'(L, Blk) end) end),
-    {PbtC, _} = timer:tc(fun() -> rep(Iters, fun() -> 'bt@stdlib@collection':'collect:'(L, Blk) end) end),
-    {NatS, _} = timer:tc(fun() -> rep(Iters, fun() -> 'bt@stdlib@list':'select:'(L, Pred) end) end),
-    {PbtS, _} = timer:tc(fun() -> rep(Iters, fun() -> 'bt@stdlib@collection':'select:'(L, Pred) end) end),
+    'bt@stdlib@list':'__method_collect:'(L, Blk), 'bt@stdlib@collection':'__method_collect:'(L, Blk),
+    {NatC, _} = timer:tc(fun() -> rep(Iters, fun() -> 'bt@stdlib@list':'__method_collect:'(L, Blk) end) end),
+    {PbtC, _} = timer:tc(fun() -> rep(Iters, fun() -> 'bt@stdlib@collection':'__method_collect:'(L, Blk) end) end),
+    {NatS, _} = timer:tc(fun() -> rep(Iters, fun() -> 'bt@stdlib@list':'__method_select:'(L, Pred) end) end),
+    {PbtS, _} = timer:tc(fun() -> rep(Iters, fun() -> 'bt@stdlib@collection':'__method_select:'(L, Pred) end) end),
     io:format("~n=== N=~p, ~p iters (collect: outputs identical: ~p) ===~n", [N, Iters, Same]),
     io:format("collect:  native ~8.1f us/op | pureBT ~8.1f us/op | ratio ~.2fx~n",
               [NatC/Iters, PbtC/Iters, PbtC/NatC]),
@@ -64,10 +64,10 @@ bench_reduce() ->
         L = lists:seq(1, N),
         Iters = case N >= 100000 of true -> 50; false -> 2000 end,
         Add = fun(Acc, E) -> Acc + E end,
-        Same = (beamtalk_collection:sum(L) =:= 'bt@stdlib@list':'inject:into:'(L, 0, Add)),
-        beamtalk_collection:sum(L), 'bt@stdlib@list':'inject:into:'(L, 0, Add),
+        Same = (beamtalk_collection:sum(L) =:= 'bt@stdlib@list':'__method_inject:into:'(L, 0, Add)),
+        beamtalk_collection:sum(L), 'bt@stdlib@list':'__method_inject:into:'(L, 0, Add),
         {Nat, _} = timer:tc(fun() -> rep(Iters, fun() -> beamtalk_collection:sum(L) end) end),
-        {Pbt, _} = timer:tc(fun() -> rep(Iters, fun() -> 'bt@stdlib@list':'inject:into:'(L, 0, Add) end) end),
+        {Pbt, _} = timer:tc(fun() -> rep(Iters, fun() -> 'bt@stdlib@list':'__method_inject:into:'(L, 0, Add) end) end),
         io:format("sum  N=~6w  native ~8.2f us/op | pureBT(inject) ~8.2f us/op | ratio ~.2fx  (same: ~p)~n",
                   [N, Nat/Iters, Pbt/Iters, Pbt/Nat, Same])
     end, [1000, 100000]).

@@ -24,7 +24,7 @@ use beamtalk_cerl_doc::{Document, leaf};
 /// The Core Erlang of the method `selector`: from its function head to the
 /// next one.
 fn method<'a>(code: &'a str, selector: &str) -> &'a str {
-    let head = format!("\n'{selector}'/");
+    let head = format!("\n'{}'/", super::method_function(selector));
     let start = code
         .match_indices(&head)
         .map(|(i, _)| i + head.len())

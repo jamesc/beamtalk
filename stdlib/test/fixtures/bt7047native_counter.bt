@@ -11,7 +11,20 @@ Actor subclass: Bt7047NativeCounter native: beamtalk_test_native_counter
 
   /// Start one, and tell the Bt7047Starts named `name` of it.
   class startAt: initial :: Integer recordIn: name :: Symbol =>
-    counter := self startAt: initial
+    self record: (self startAt: initial) in: name
+
+  /// The same, started through the class's name.
+  class startLiteralAt: initial :: Integer recordIn: name :: Symbol =>
+    self record: (Bt7047NativeCounter spawnWith: #{#initial => initial}) in: name
+
+  /// The same, started through a class in a variable.
+  class startVariableAt: initial :: Integer recordIn: name :: Symbol =>
+    self record: (self start: Bt7047NativeCounter at: initial) in: name
+
+  class start: counterClass at: initial :: Integer =>
+    counterClass spawnWith: #{#initial => initial}
+
+  class record: counter in: name :: Symbol =>
     starts :: Bt7047Starts := (Bt7047Starts named: name) unwrap
     starts add: counter
     counter

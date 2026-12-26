@@ -67,7 +67,11 @@ use beamtalk_core::semantic_analysis::class_hierarchy::{ClassInfo, DeclaredType}
 /// `8` asks a guard module of each class that it knows something about before it
 /// looks that up (BT-7120, `class_assumptions.rs`). A runtime of ABI `7` makes no
 /// such modules.
-pub(super) const MODULE_ABI: i64 = 8;
+///
+/// `9` starts an actor through `beamtalk_actor_start:spawn_instance/4` (ADR 0170
+/// §3, BT-7085), which a runtime of ABI `8` does not have, and compiles an
+/// instance method `foo` of any class to the function `__method_foo` (BT-7074).
+pub(super) const MODULE_ABI: i64 = 9;
 
 /// ADR 0098 Phase 3: producing-toolchain identity baked into a module's
 /// `__beamtalk_meta/0` map so a *loaded* module is self-describing — consumers

@@ -36,7 +36,7 @@ benchmark. A PR that adds a guarded method to a hot class adds its row to `rows/
 
 ## Method
 
-- Each row calls the generated function directly (`bt@stdlib@list:'at:'/2`), the code
+- Each row calls the generated function directly (`bt@stdlib@list:'__method_at:'/2`), the code
   `dispatch/3` reaches, from an exported loop.
 - The receiver and every argument are read out of a tuple at a run-time index, and blocks are
   variables, so the BEAM type pass cannot prove an argument's type and delete the guard (the

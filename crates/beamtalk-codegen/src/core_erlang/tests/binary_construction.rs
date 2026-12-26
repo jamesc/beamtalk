@@ -38,7 +38,7 @@ fn compile_body(body: &str) -> String {
 /// (from `#{` to its `}#`).
 fn construction(code: &str) -> &str {
     let method = code
-        .find("'build:with:'/3 = fun")
+        .find("'__method_build:with:'/3 = fun")
         .unwrap_or_else(|| panic!("no build:with: in\n{code}"));
     let start = method
         + code[method..]

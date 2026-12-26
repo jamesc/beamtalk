@@ -1,0 +1,6 @@
+// Copyright 2026 James Casey
+// SPDX-License-Identifier: Apache-2.0
+
+// BT-7085: bt7085_native.bt made abstract.
+
+abstract Actor subclass: Bt7085Native native: beamtalk_test_native_counter

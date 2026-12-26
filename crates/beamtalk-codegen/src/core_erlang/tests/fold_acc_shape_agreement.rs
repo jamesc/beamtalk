@@ -225,7 +225,7 @@ fn bare_and_tuple_folds_agree_with_the_map_oracle() {
         return;
     }
     let mut script = String::from(
-        "{ok, _} = application:ensure_all_started(beamtalk_stdlib),\nRun = fun(M) -> try {ok, M:run(M:new())} catch C:R -> {caught, C, element(1, case R of {E, _} -> {E}; E -> {E} end)} end end,\n",
+        "{ok, _} = application:ensure_all_started(beamtalk_stdlib),\nRun = fun(M) -> try {ok, M:'__method_run'(M:new())} catch C:R -> {caught, C, element(1, case R of {E, _} -> {E}; E -> {E} end)} end end,\n",
     );
     for (n, o) in &exec {
         let _ = writeln!(

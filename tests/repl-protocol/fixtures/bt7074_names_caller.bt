@@ -1,0 +1,12 @@
+// Copyright 2026 James Casey
+// SPDX-License-Identifier: Apache-2.0
+
+// BT-7074: typed and untyped sends, compiled once and never reloaded.
+
+Object subclass: Bt7074NamesCaller
+
+  class typedNew: v :: Bt7074Names => v new
+
+  class untyped: v send: selector => v perform: selector
+
+  class untypedNew: v => v new

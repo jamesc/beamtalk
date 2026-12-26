@@ -1,7 +1,7 @@
 // Copyright 2026 James Casey
 // SPDX-License-Identifier: Apache-2.0
 
-//! Codegen for abstract actor classes: stub `spawn`, `handle_continue`,
+//! Codegen for abstract actor classes: stub `handle_continue`,
 //! `handle_cast`/`handle_call`, and safe-dispatch passthrough.
 
 use super::*;
@@ -9,46 +9,12 @@ use super::*;
 // ── Abstract actor codegen ──────────────────────────────────
 //
 // abstract Actor subclass generates:
-//  - spawn/0 and spawn/1 as instantiation_error stubs (not safe_spawn calls)
+//  - spawn functions that refuse (`tests/dispatch.rs`)
 //  - minimal gen_server callback stubs (noreply/reply-nil, no initialize chain)
 //  - simple safe_dispatch pass-through (no try-catch error isolation)
 //
 // None of these paths were exercised by the parse-based codegen() helper before
 // these tests were added; only AST-constructed module tests touched is_abstract.
-
-#[test]
-fn test_abstract_actor_spawn_raises_instantiation_error() {
-    // abstract classes generate spawn/0 as an error stub, not safe_spawn.
-    let src = "abstract Actor subclass: AbstractShape\n  area => 0\n";
-    let code = codegen(src);
-    assert!(
-        code.contains("'instantiation_error'"),
-        "abstract spawn/0 must raise instantiation_error. Got:\n{code}"
-    );
-    assert!(
-        code.contains("'beamtalk_error':'with_hint'("),
-        "abstract spawn/0 must call with_hint (hint text included). Got:\n{code}"
-    );
-    assert!(
-        !code.contains("'beamtalk_actor':'safe_spawn'"),
-        "abstract spawn/0 must NOT call beamtalk_actor:safe_spawn. Got:\n{code}"
-    );
-}
-
-#[test]
-fn test_abstract_actor_spawn_1_is_error_stub() {
-    // abstract classes generate spawn/1 as an error stub too.
-    let src = "abstract Actor subclass: AbstractShape\n  area => 0\n";
-    let code = codegen(src);
-    assert!(
-        code.contains("'spawn'/1 = fun (_InitArgs) ->"),
-        "abstract spawn/1 should be declared as fun (_InitArgs). Got:\n{code}"
-    );
-    assert!(
-        code.contains("'spawnWith:'"),
-        "abstract spawn/1 error stub must set the 'spawnWith:' selector on the error. Got:\n{code}"
-    );
-}
 
 #[test]
 fn test_abstract_actor_has_stub_handle_continue() {

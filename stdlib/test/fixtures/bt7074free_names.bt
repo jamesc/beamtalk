@@ -1,0 +1,41 @@
+// Copyright 2026 James Casey
+// SPDX-License-Identifier: Apache-2.0
+
+// BT-7074: instance methods and fields with the names of functions that every
+// class module has. `class_size` sits beside the class method `size`.
+
+Value subclass: Bt7074FreeNames
+  field: dispatch :: Integer = 1
+  field: superclass :: Integer = 2
+
+  class size => #classSide
+
+  class_size => #instanceSide
+
+  new => #new
+
+  new: value => #(#new, value)
+
+  module_info => #module_info
+
+  module_info: key => #(#module_info, key)
+
+  has_method => #has_method
+
+  has_method: selector => #(#has_method, selector)
+
+  has_method_local => #has_method_local
+
+  method_table => #method_table
+
+  register_class => #register_class
+
+  __is_slot => #is_slot
+
+  __beamtalk_meta => #meta
+
+  __method_new => #method_new
+
+  // Typed self-sends, which call the function directly.
+  selfSends -> List =>
+    #(self new, self module_info, self has_method, self __is_slot, self class_size, self dispatch)

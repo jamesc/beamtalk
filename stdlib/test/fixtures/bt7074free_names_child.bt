@@ -1,0 +1,10 @@
+// Copyright 2026 James Casey
+// SPDX-License-Identifier: Apache-2.0
+
+// BT-7074: inherits some of Bt7074FreeNames's methods, overrides others.
+
+Bt7074FreeNames subclass: Bt7074FreeNamesChild
+
+  new => #(#child, super new)
+
+  has_method_local => #childLocal

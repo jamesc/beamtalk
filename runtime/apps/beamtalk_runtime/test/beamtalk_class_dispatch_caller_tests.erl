@@ -19,8 +19,8 @@ and the bounds. `beamtalk_class_load_window_tests` covers a class that is loadin
 
 %% Called by the source of `held_source/2`.
 -export([held_spawn/2]).
-%% Called by the source of `with_native/2`.
--export([start_while_peer_exits/1]).
+%% The backing module of the peer tests is this one.
+-export([start_link/1]).
 
 setup() ->
     ok = beamtalk_test_boot:boot_real_stdlib('TestCase'),
@@ -123,13 +123,7 @@ older_build_named() ->
 
 native_test_() ->
     {foreach, fun setup/0, fun teardown/1, [
-        {"an actor outlives the process that spawned it", fun() ->
-            native_outlives_sender("beamtalk_actor:safe_spawn(?MODULE, C)")
-        end},
-        {"so does one whose facade an older build compiled", fun() ->
-            native_outlives_sender("beamtalk_actor:safe_spawn_linked(?MODULE, C)"),
-            native_outlives_sender("beamtalk_test_native_counter:start_link(C)")
-        end},
+        {"an actor outlives the process that spawned it", fun native_outlives_sender/0},
         {"in a supervised child's factory it stays linked", fun native_supervised/0},
         {"in that factory, with an explicit timeout, it is linked too",
             fun native_supervised_with_timeout/0},
@@ -142,8 +136,8 @@ native_test_() ->
         end}
     ]}.
 
-native_outlives_sender(Start) ->
-    with_native(Start, fun(Class) ->
+native_outlives_sender() ->
+    with_native(beamtalk_test_native_counter, fun(Class) ->
         {Sender, Ref} = spawn_monitor(fun() ->
             #beamtalk_object{pid = Actor} = class_send(Class, 'spawnWith:', [#{initial => 3}]),
             {links, Links} = process_info(self(), links),
@@ -161,7 +155,7 @@ native_outlives_sender(Start) ->
     end).
 
 native_supervised() ->
-    with_native("beamtalk_actor:safe_spawn(?MODULE, C)", fun(Class) ->
+    with_native(beamtalk_test_native_counter, fun(Class) ->
         %% White-box: the mark `start_child_via_class_method/4` sets around a factory.
         put(?BT_SUPERVISOR_SPAWN_CONTEXT_KEY, true),
         try
@@ -175,7 +169,7 @@ native_supervised() ->
     end).
 
 native_supervised_with_timeout() ->
-    with_native("beamtalk_actor:safe_spawn(?MODULE, C)", fun(Class) ->
+    with_native(beamtalk_test_native_counter, fun(Class) ->
         %% White-box: the mark `start_child_via_class_method/4` sets around a factory.
         put(?BT_SUPERVISOR_SPAWN_CONTEXT_KEY, true),
         try
@@ -195,7 +189,7 @@ native_supervised_with_timeout() ->
 %% while the actor starts, or its messages when it got the actor and went on.
 native_start_while_peer_exits(Reason) ->
     Test = self(),
-    with_native("beamtalk_class_dispatch_caller_tests:start_while_peer_exits(C)", fun(Class) ->
+    with_native(?MODULE, fun(Class) ->
         {Sender, Ref} = spawn_monitor(fun() ->
             Peer = spawn_link(fun() ->
                 receive
@@ -215,7 +209,7 @@ native_start_while_peer_exits(Reason) ->
         end
     end).
 
-start_while_peer_exits(#{peer := Peer, test := Test}) ->
+start_link(#{peer := Peer, test := Test}) ->
     Peer ! stop,
     ok = beamtalk_test_wait:until(fun() ->
         {links, Links} = process_info(self(), links),
@@ -226,30 +220,31 @@ start_while_peer_exits(#{peer := Peer, test := Test}) ->
     {ok, Pid}.
 
 native_start_fails() ->
-    with_native("{error, {instantiation_error, C}}", fun(Class) ->
+    with_native(beamtalk_test_native_counter, fun(Class) ->
         {trap_exit, false} = process_info(self(), trap_exit),
-        ?assertException(error, _, class_send(Class, spawn, [])),
+        ?assertBtError(
+            instantiation_error, Class, _, class_send(Class, 'spawnWith:', [#{initFailure => stop}])
+        ),
         ?assertEqual({trap_exit, false}, process_info(self(), trap_exit))
     end).
 
-%% A class whose module has the shape of a `native:` facade, starting with `Start`.
-with_native(Start, Fun) ->
+%% A `native:` class with the backing module `Backing`: its module has the spawn functions
+%% and the metadata of a compiled facade.
+with_native(Backing, Fun) ->
     Class = beamtalk_test_unique:atom("Bt6706Native"),
     Module = beamtalk_test_unique:atom("bt6706_native"),
     Source = [
         io_lib:format("-module(~p).\n", [Module]),
         "-export([spawn/0, spawn/1, '__beamtalk_meta'/0]).\n",
         io_lib:format(
-            "'__beamtalk_meta'() -> #{native => true, module_abi => ~p,\n"
-            "    backing_module => beamtalk_test_native_counter}.\n",
-            [beamtalk_module_abi:abi()]
+            "'__beamtalk_meta'() -> #{native => true, module_abi => ~p, backing_module => ~p}.\n",
+            [beamtalk_module_abi:abi(), Backing]
         ),
-        "spawn() -> spawn(#{}).\n",
-        "spawn(C) ->\n    case ",
-        string:replace(Start, "?MODULE", atom_to_list(Module)),
-        " of\n",
-        io_lib:format("        {ok, P} -> {beamtalk_object, ~p, ~p, P};\n", [Class, Module]),
-        "        {error, R} -> erlang:error(R)\n    end.\n"
+        io_lib:format(
+            "spawn() -> beamtalk_actor_start:spawn_instance(~p, ~p, #{}, spawn).\n"
+            "spawn(C) -> beamtalk_actor_start:spawn_instance(~p, ~p, C, 'spawnWith:').\n",
+            [Class, Module, Class, Module]
+        )
     ],
     beamtalk_test_module:with_module(Module, lists:flatten(Source), fun() ->
         with_actor_class(Class, Module, fun() -> Fun(Class) end)
@@ -445,7 +440,7 @@ with_held_named(Fun) ->
         true = link(Actor),
         {ok, Actor}
     end),
-    with_native("{error, not_named}", Fun).
+    with_native(beamtalk_test_native_counter, Fun).
 
 %% A class whose `spawn` starts its actor and then waits for `go`, outside its own module
 %% so that a removal can unload that.

@@ -5,13 +5,18 @@
 //!
 //! **DDD Context:** Compilation — Code Generation
 //!
-//! Generates `spawn/0`, `spawn/1` class methods and `new/0`, `new/1` error
-//! methods that prevent incorrect actor instantiation.
+//! Generates an actor module's `spawn*` functions and its `new/0`, `new/1`.
+//! Each is one call to `beamtalk_actor_start` (ADR 0170 §3), which holds the
+//! argument check, the start, the wrapping of the pid and the errors.
 
 use super::super::CoreErlangGenerator;
 use beamtalk_cerl_doc::docvec;
-use beamtalk_cerl_doc::{Document, INDENT, form, leaf, line, nest};
+use beamtalk_cerl_doc::form::Layout;
+use beamtalk_cerl_doc::{Document, form, leaf, line};
 use beamtalk_core::ast::Module;
+
+/// The runtime module that starts an actor, and refuses to.
+const ACTOR_START_MODULE: &str = "beamtalk_actor_start";
 
 /// Which family of per-actor-module spawn entry points to generate or call.
 ///
@@ -22,10 +27,8 @@ use beamtalk_core::ast::Module;
 /// `MonitoredAsync` is `spawn_monitored_async/0,1` (`spawnMonitoredAsync` /
 /// `spawnMonitoredAsyncWith:`, BT-4477): the same `{Actor, MonitorRef}` answer
 /// but the caller does not wait for `init/1` or `initialize`
-/// (`beamtalk_actor:safe_spawn_monitored_async/2`). That helper always answers
-/// `{ok, _}`, so the shared `{error, _}` start-failure arm in the generated
-/// `spawn_monitored_async/0,1` never runs; an async start failure arrives as
-/// the monitor's `DOWN`, not as a raise.
+/// (`beamtalk_actor:safe_spawn_monitored_async/2`), so a start failure arrives
+/// as the monitor's `DOWN`, not as a raise.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(in crate::core_erlang) enum SpawnVariant {
     Plain,
@@ -34,10 +37,9 @@ pub(in crate::core_erlang) enum SpawnVariant {
 }
 
 impl SpawnVariant {
-    /// Every variant, for the runtime export contract
-    /// (`runtime_export_contract_tests`). The exhaustive `match` below makes
-    /// a new variant a compile error here until it is listed.
-    #[cfg(test)]
+    /// Every variant, in the order an actor module defines them. The
+    /// exhaustive `match` below makes a new variant a compile error here until
+    /// it is listed.
     pub(in crate::core_erlang) const ALL: [Self; 3] = {
         match Self::Plain {
             Self::Plain | Self::Monitored | Self::MonitoredAsync => {}
@@ -48,14 +50,9 @@ impl SpawnVariant {
     /// The variant an anonymous class-side spawn selector belongs to, or
     /// `None` when the selector/arity is not one.
     pub(in crate::core_erlang) fn of_selector(selector: &str, arity: usize) -> Option<Self> {
-        match (selector, arity) {
-            ("spawn", 0) | ("spawnWith:", 1) => Some(Self::Plain),
-            ("spawnMonitored", 0) | ("spawnMonitoredWith:", 1) => Some(Self::Monitored),
-            ("spawnMonitoredAsync", 0) | ("spawnMonitoredAsyncWith:", 1) => {
-                Some(Self::MonitoredAsync)
-            }
-            _ => None,
-        }
+        Self::ALL
+            .into_iter()
+            .find(|variant| variant.selectors().get(arity) == Some(&selector))
     }
 
     /// The exported per-module function name.
@@ -77,466 +74,134 @@ impl SpawnVariant {
         }
     }
 
-    /// The public selector of the no-args form.
-    fn selector(self) -> &'static str {
+    /// The selectors of the variant's function of no argument and of its
+    /// function of the init map.
+    fn selectors(self) -> [&'static str; 2] {
         match self {
-            Self::Plain => "spawn",
-            Self::Monitored => "spawnMonitored",
-            Self::MonitoredAsync => "spawnMonitoredAsync",
-        }
-    }
-
-    /// The public selector of the init-args form.
-    fn with_args_selector(self) -> &'static str {
-        match self {
-            Self::Plain => "spawnWith:",
-            Self::Monitored => "spawnMonitoredWith:",
-            Self::MonitoredAsync => "spawnMonitoredAsyncWith:",
-        }
-    }
-
-    /// The `beamtalk_actor` start helper.
-    pub(in crate::core_erlang) fn runtime_function(self) -> &'static str {
-        match self {
-            Self::Plain => "safe_spawn",
-            Self::Monitored => "safe_spawn_monitored",
-            Self::MonitoredAsync => "safe_spawn_monitored_async",
-        }
-    }
-
-    /// The start helper's success pattern.
-    fn ok_pattern(self) -> &'static str {
-        match self {
-            Self::Plain => "<{'ok', Pid}> when 'true' ->",
-            Self::Monitored | Self::MonitoredAsync => "<{'ok', {Pid, MonRef}}> when 'true' ->",
-        }
-    }
-
-    /// The head of an always-raising stub for this variant's no-args
-    /// (`with_args` false) or init-args function, with the public selector
-    /// its error names.
-    fn stub_head(self, with_args: bool) -> (Document<'static>, &'static str) {
-        if with_args {
-            (
-                docvec![
-                    leaf::fname(self.function_name(), 1),
-                    " = fun (_InitArgs) ->"
-                ],
-                self.with_args_selector(),
-            )
-        } else {
-            (
-                docvec![leaf::fname(self.function_name(), 0), " = fun () ->"],
-                self.selector(),
-            )
-        }
-    }
-
-    /// The generated function's answer for the actor object `obj`.
-    fn answer(self, obj: Document<'static>) -> Document<'static> {
-        match self {
-            Self::Plain => obj,
-            Self::Monitored | Self::MonitoredAsync => docvec!["{", obj, ", MonRef}"],
+            Self::Plain => ["spawn", "spawnWith:"],
+            Self::Monitored => ["spawnMonitored", "spawnMonitoredWith:"],
+            Self::MonitoredAsync => ["spawnMonitoredAsync", "spawnMonitoredAsyncWith:"],
         }
     }
 }
 
-/// Raises `error_var`, the error of a start that failed with `Reason`, with the
-/// original error recorded on it for `Exception>>reason`. Shared with the
-/// `native:` facade.
-pub(super) fn raise_start_failure_doc(error_var: &'static str) -> Document<'static> {
-    form::call(
-        "beamtalk_error",
-        "raise",
-        [form::call(
-            "beamtalk_error",
-            "with_start_cause",
-            [leaf::var(error_var), leaf::var("Reason")],
-        )],
-    )
+/// Why a class's `spawn*` functions refuse to start it, as
+/// `beamtalk_actor_start:refuse_spawn/3` takes it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(in crate::core_erlang) enum SpawnRefusal {
+    /// The class is abstract.
+    Abstract,
+    /// A `native:` class cannot be started monitored: its backing module's own
+    /// `start_link` has no atomic monitor (BT-4104, BT-4477).
+    NativeMonitored,
+}
+
+impl SpawnRefusal {
+    fn atom(self) -> &'static str {
+        match self {
+            Self::Abstract => "abstract",
+            Self::NativeMonitored => "native_monitored",
+        }
+    }
+}
+
+/// The functions `name/0` and `name/1`, the second of the init map, that are
+/// one call each to a function of `beamtalk_actor_start`. `call` builds that call
+/// from the init map (`~{}~` in `name/0`) and the selector of the function.
+fn actor_start_functions(
+    name: &str,
+    selectors: [&'static str; 2],
+    call: impl Fn(Document<'static>, Document<'static>) -> Document<'static>,
+) -> Document<'static> {
+    let function = |params: Vec<Document<'static>>, init_args, selector| {
+        let body = call(init_args, leaf::atom(selector));
+        docvec![form::fun_def(name, params, body, Layout::Block), "\n\n"]
+    };
+    let [unary, keyword] = selectors;
+    let init_args = leaf::var("InitArgs");
+    docvec![
+        function(Vec::new(), Document::Str("~{}~"), unary),
+        function(vec![init_args.clone()], init_args, keyword),
+    ]
 }
 
 impl CoreErlangGenerator {
-    /// The `#beamtalk_object{}` a successful spawn of this class answers for
-    /// the started `Pid`.
-    fn spawned_object_doc(&mut self) -> Document<'static> {
-        docvec![
-            "{'beamtalk_object', ",
-            leaf::atom(self.class_name()),
-            ", ",
-            leaf::atom(self.module_name.clone()),
-            ", Pid}",
-        ]
-    }
-
-    /// The shared start-failure arm for `spawn/0,1` and
-    /// `spawn_monitored/0,1` (`selector` unquoted, e.g. `"spawnWith:"`).
-    ///
-    /// `init/1`'s rejection of a key the caller passed (`#unknown_field`,
-    /// BT-4030) is raised as itself; every other start failure is wrapped in an
-    /// `instantiation_error`, also an `#unknown_field` that the class's own code
-    /// raised (BT-6936). The two are told apart as for a `native:` class, by the
-    /// mark of `beamtalk_error:as_config_rejection/1`.
-    fn spawn_error_arm_doc(class_name: &str, selector: &'static str) -> Document<'static> {
-        docvec![
-            "<{'error', Reason}> when 'true' ->",
-            nest(
-                INDENT,
-                docvec![
-                    line(),
-                    "case call 'beamtalk_error':'is_config_rejection'(Reason) of",
-                    nest(
-                        INDENT,
-                        docvec![
-                            line(),
-                            "<'true'> when 'true' -> call 'beamtalk_error':'raise'(Reason)",
-                            line(),
-                            "<'false'> when 'true' ->",
-                            nest(
-                                INDENT,
-                                docvec![
-                                    line(),
-                                    // Include the actual error reason in the hint
-                                    super::super::errors::BeamtalkErrorChain::new(
-                                        "instantiation_error",
-                                        leaf::atom(class_name.to_owned())
-                                    )
-                                    .selector(leaf::atom(selector))
-                                    .hint(form::call(
-                                        "beamtalk_error",
-                                        "start_reason_hint",
-                                        [leaf::var("Reason")],
-                                    ))
-                                    .build(
-                                        vec![
-                                            super::super::errors::ErrorBinding::plain("SpawnErr0"),
-                                            super::super::errors::ErrorBinding::plain("SpawnErr1"),
-                                            super::super::errors::ErrorBinding::plain("SpawnErr2")
-                                        ],
-                                        line()
-                                    ),
-                                    raise_start_failure_doc("SpawnErr2"),
-                                ]
-                            ),
-                        ]
-                    ),
-                    line(),
-                    "end",
-                ]
-            ),
-        ]
-    }
-
-    /// Generates the `spawn/0` class method for creating actor instances.
-    ///
-    /// This is a class-level method (not an instance method) that instantiates
-    /// a new actor process. The function:
-    /// 1. Calls `gen_server:start_link/3` with an empty init args map
-    /// 2. Wraps the pid in a `#beamtalk_object{}` record with class metadata
-    /// 3. Returns the object record, or throws error on failure
-    ///
-    /// `actor.bt` separately declares a real `class sealed spawn`
-    /// body (`(Erlang beamtalk_actor_ffi) doSpawn: self`) as the documented,
-    /// xref-visible definition of dynamic-dispatch `spawn` — but this
-    /// per-actor-module compiled function remains the one every dispatch
-    /// path actually calls: the compiler's static `Counter spawn` fast path
-    /// (`try_handle_spawn_await`), the class `gen_server`'s `{spawn, Args}`
-    /// handler (`beamtalk_class_instantiation:handle_spawn/4`, via
-    /// `erlang:apply(Module, spawn, Args)`), and `self spawn` in a class
-    /// method (`class_self_spawn`) all call *this* function, never the
-    /// inherited class-method body. Same "keeps the compiled artifact as the
-    /// real definition" choice made for `new`/`new:` — see
-    /// `beamtalk_actor_ffi:doSpawn/1`'s doc for the rationale.
-    ///
-    /// # Generated Code
+    /// Generates `variant`'s function of no argument and its function of the
+    /// init map:
     ///
     /// ```erlang
     /// 'spawn'/0 = fun () ->
-    ///     case call 'gen_server':'start_link'('counter', ~{}~, []) of
-    ///         <{'ok', Pid}> when 'true' ->
-    ///             {'beamtalk_object', 'Counter', 'counter', Pid};
-    ///         <{'error', Reason}> when 'true' ->
-    ///             %% BT-4030: init/1's own unknown_field re-raised;
-    ///             %% everything else wraps as instantiation_error
-    ///             let SpawnErr0 = call 'beamtalk_error':'new'('instantiation_error', 'Counter') in
-    ///             let SpawnErr1 = call 'beamtalk_error':'with_selector'(SpawnErr0, 'spawn') in
-    ///             call 'beamtalk_error':'raise'(SpawnErr1)
-    ///     end
+    ///     call 'beamtalk_actor_start':'spawn_instance'('Counter', 'counter', ~{}~, 'spawn')
+    /// 'spawn'/1 = fun (InitArgs) ->
+    ///     call 'beamtalk_actor_start':'spawn_instance'('Counter', 'counter', InitArgs, 'spawnWith:')
     /// ```
     ///
-    /// `SpawnVariant::Monitored` generates `spawn_monitored/0` (BT-4104)
-    /// the same way over `beamtalk_actor:safe_spawn_monitored/2`, answering
-    /// `{ActorObject, MonRef}`.
-    pub(in crate::core_erlang) fn generate_spawn_function(
+    /// Every spawn of the class goes through these functions: a literal
+    /// `Counter spawn` calls them, and so do the dynamic send
+    /// (`beamtalk_class_instantiation:handle_spawn/4`) and `self spawn` in a
+    /// class method (`class_self_spawn`). A call site never calls
+    /// `spawn_instance/4` itself, so a class that is reloaded as abstract is
+    /// not started by a caller compiled before that.
+    pub(in crate::core_erlang) fn generate_spawn_functions(
         &mut self,
-        _module: &Module,
         variant: SpawnVariant,
     ) -> Document<'static> {
-        // initialize is now called inside init/1, not here.
-        // This ensures all spawn paths (direct, supervised, named) run initialize.
-        let class_name = self.class_name();
-        let module_name = self.module_name.clone();
-
-        let ok_body = variant.answer(self.spawned_object_doc());
-
-        // Use safe_spawn which handles trap_exit + await_initialize
-        let doc = docvec![
-            leaf::fname(variant.function_name(), 0),
-            " = fun () ->",
-            nest(
-                INDENT,
-                docvec![
-                    line(),
-                    docvec![
-                        "case call 'beamtalk_actor':",
-                        leaf::atom(variant.runtime_function()),
-                        "(",
-                        leaf::atom(module_name.clone()),
-                        ", ~{}~) of",
-                    ],
-                    nest(
-                        INDENT,
-                        docvec![
-                            line(),
-                            variant.ok_pattern(),
-                            nest(INDENT, docvec![line(), ok_body,]),
-                            line(),
-                            Self::spawn_error_arm_doc(&class_name, variant.selector()),
-                        ]
-                    ),
-                    line(),
-                    "end",
-                ]
-            ),
-            "\n",
-            "\n",
-        ];
-        doc
+        let class = leaf::atom(self.class_name());
+        let module = leaf::atom(self.module_name.clone());
+        actor_start_functions(
+            variant.function_name(),
+            variant.selectors(),
+            |init_args, selector| {
+                form::call(
+                    ACTOR_START_MODULE,
+                    "spawn_instance",
+                    [class.clone(), module.clone(), init_args, selector],
+                )
+            },
+        )
     }
 
-    /// Generates the `spawn/1` class method for creating actor instances with init args.
-    ///
-    /// This is a class-level method that instantiates a new actor process
-    /// with initialization arguments passed to `init/1`. The function:
-    /// 1. Calls `gen_server:start_link/3` with the provided args
-    /// 2. Wraps the pid in a `#beamtalk_object{}` record with class metadata
-    /// 3. Returns the object record, or throws error on failure
-    ///
-    /// # Generated Code
+    /// Generates `variant`'s two functions for a class that they must not start:
     ///
     /// ```erlang
-    /// 'spawn'/1 = fun (InitArgs) ->
-    ///     case call 'erlang':'is_map'(InitArgs) of
-    ///       <'false'> when 'true' ->
-    ///         %% BT-473: type_error for non-map arguments
-    ///       <'true'> when 'true' ->
-    ///         case call 'gen_server':'start_link'('counter', InitArgs, []) of
-    ///             <{'ok', Pid}> when 'true' ->
-    ///                 {'beamtalk_object', 'Counter', 'counter', Pid};
-    ///             <{'error', Reason}> when 'true' ->
-    ///                 %% BT-4030: init/1's own unknown_field re-raised;
-    ///                 %% everything else wraps as instantiation_error
-    ///         end
-    ///     end
+    /// 'spawn'/0 = fun () ->
+    ///     call 'beamtalk_actor_start':'refuse_spawn'('Shape', 'spawn', 'abstract')
     /// ```
-    ///
-    /// `SpawnVariant::Monitored` generates `spawn_monitored/1` (BT-4104)
-    /// the same way over `beamtalk_actor:safe_spawn_monitored/2`, answering
-    /// `{ActorObject, MonRef}`.
-    pub(in crate::core_erlang) fn generate_spawn_with_args_function(
-        &mut self,
-        _module: &Module,
-        variant: SpawnVariant,
-    ) -> Document<'static> {
-        // initialize is now called inside init/1, not here.
-        let class_name = self.class_name();
-        let module_name = self.module_name.clone();
-        let selector = variant.with_args_selector();
-
-        let ok_body = variant.answer(self.spawned_object_doc());
-
-        // Validate InitArgs is a map before passing to gen_server
-        // This is the single source of truth for spawnWith: argument validation.
-        // The runtime (beamtalk_object_class.erl handle_call({spawn, Args})) delegates
-        // validation to this generated code for both static and dynamic dispatch paths.
-        // (BT-4030's unknown-key check lives in init/1 instead, where the
-        // metadata-resolved declared set — own, inherited, and late — is
-        // available; the start-failure arm below re-raises it unwrapped.)
-        let doc = docvec![
-            leaf::fname(variant.function_name(), 1),
-            " = fun (InitArgs) ->",
-            nest(
-                INDENT,
-                docvec![
-                    line(),
-                    "case call 'erlang':'is_map'(InitArgs) of",
-                    nest(
-                        INDENT,
-                        docvec![
-                            line(),
-                            "<'false'> when 'true' ->",
-                            nest(
-                                INDENT,
-                                docvec![
-                                    line(),
-                                    super::super::errors::BeamtalkErrorChain::new(
-                                        "type_error",
-                                        leaf::atom(class_name.clone())
-                                    )
-                                    .selector(leaf::atom(selector))
-                                    .hint(leaf::binary_lit(format!(
-                                        "{selector} expects a Dictionary argument"
-                                    )))
-                                    .build(
-                                        vec![
-                                            super::super::errors::ErrorBinding::plain("TypeErr0"),
-                                            super::super::errors::ErrorBinding::plain("TypeErr1"),
-                                            super::super::errors::ErrorBinding::plain("TypeErr2")
-                                        ],
-                                        line()
-                                    ),
-                                    "call 'beamtalk_error':'raise'(TypeErr2)",
-                                ]
-                            ),
-                            line(),
-                            // Use safe_spawn which handles trap_exit + await_initialize
-                            "<'true'> when 'true' ->",
-                            nest(
-                                INDENT,
-                                docvec![
-                                    line(),
-                                    docvec![
-                                        "case call 'beamtalk_actor':",
-                                        leaf::atom(variant.runtime_function()),
-                                        "(",
-                                        leaf::atom(module_name.clone()),
-                                        ", InitArgs) of",
-                                    ],
-                                    nest(
-                                        INDENT,
-                                        docvec![
-                                            line(),
-                                            variant.ok_pattern(),
-                                            nest(INDENT, docvec![line(), ok_body,]),
-                                            line(),
-                                            Self::spawn_error_arm_doc(&class_name, selector),
-                                        ]
-                                    ),
-                                    line(),
-                                    "end",
-                                ]
-                            ),
-                        ]
-                    ),
-                    line(),
-                    "end",
-                ]
-            ),
-            "\n",
-            "\n",
-        ];
-        doc
-    }
-
-    /// Generates the `new/0` error method for actors.
-    ///
-    /// Actors cannot be instantiated with `new` - they must use `spawn`.
-    #[allow(clippy::unused_self)] // method on impl for API consistency
-    pub(in crate::core_erlang) fn generate_actor_new_error_method(&self) -> Document<'static> {
-        Self::instantiation_error_stub(
-            Document::Str("'new'/0 = fun () ->"),
-            "Actor",
-            "new",
-            "Use spawn instead",
-        )
-    }
-
-    /// Generates the `new/1` error method for actors.
-    ///
-    /// Actors cannot be instantiated with `new:` - they must use `spawnWith:`.
-    #[allow(clippy::unused_self)] // method on impl for API consistency
-    pub(in crate::core_erlang) fn generate_actor_new_with_args_error_method(
-        &self,
-    ) -> Document<'static> {
-        Self::instantiation_error_stub(
-            Document::Str("'new'/1 = fun (_InitArgs) ->"),
-            "Actor",
-            "new:",
-            "Use spawnWith: instead",
-        )
-    }
-
-    /// Generates the `spawn/0` (or, `Monitored`, `spawn_monitored/0`) error
-    /// method for abstract classes.
-    ///
-    /// Abstract classes cannot be instantiated — they must be subclassed first.
-    pub(in crate::core_erlang) fn generate_abstract_spawn_error_method(
+    pub(in crate::core_erlang) fn generate_refused_spawn_functions(
         &mut self,
         variant: SpawnVariant,
+        why: SpawnRefusal,
     ) -> Document<'static> {
-        let (fun_decl, selector) = variant.stub_head(false);
-        Self::instantiation_error_stub(
-            fun_decl,
-            self.class_name(),
-            selector,
-            "Abstract classes cannot be instantiated. Subclass it first.",
+        let class = leaf::atom(self.class_name());
+        actor_start_functions(
+            variant.function_name(),
+            variant.selectors(),
+            |_, selector| {
+                form::call(
+                    ACTOR_START_MODULE,
+                    "refuse_spawn",
+                    [class.clone(), selector, leaf::atom(why.atom())],
+                )
+            },
         )
     }
 
-    /// Generates the `spawn/1` (or, `Monitored`, `spawn_monitored/1`) error
-    /// method for abstract classes.
-    pub(in crate::core_erlang) fn generate_abstract_spawn_with_args_error_method(
-        &mut self,
-        variant: SpawnVariant,
-    ) -> Document<'static> {
-        let (fun_decl, selector) = variant.stub_head(true);
-        Self::instantiation_error_stub(
-            fun_decl,
-            self.class_name(),
-            selector,
-            "Abstract classes cannot be instantiated. Subclass it first.",
-        )
-    }
-
-    /// Generates `spawn_monitored/0` or `spawn_monitored_async/0` (`with_args`
-    /// false), or their `/1` forms, for a module that cannot start atomically
-    /// monitored — a `native:` facade, whose backing module owns its own
-    /// start (BT-4104, BT-4477). `variant` is `Monitored` or `MonitoredAsync`.
-    /// Raises `instantiation_error` rather than leaving the export missing
-    /// (`undef`).
-    pub(in crate::core_erlang) fn generate_unsupported_spawn_monitored_method(
-        &mut self,
-        variant: SpawnVariant,
-        with_args: bool,
-    ) -> Document<'static> {
-        let (fun_decl, selector) = variant.stub_head(with_args);
-        Self::instantiation_error_stub(
-            fun_decl,
-            self.class_name(),
-            selector,
-            "Native actors cannot be spawned monitored. Use spawn, then monitor.",
-        )
-    }
-
-    /// Builds the 4-step `instantiation_error` let-chain expression that always raises.
+    /// Generates an actor's `new/0` and `new/1`, which raise: an actor is made
+    /// with `spawn` and `spawnWith:`.
     ///
-    /// Shared by all four actor/abstract instantiation guard *functions* (via
-    /// [`Self::instantiation_error_stub`]) — the per-actor-module compiled
-    /// `new/0`/`new/1` stubs still required by `handle_new_compiled`'s
-    /// `erlang:apply(Module, new, Args)` fast path, which bypasses
-    /// class-method dispatch entirely.
+    /// `handle_new_compiled`'s `Module:new` reaches them, past class-method
+    /// dispatch. `actor.bt`'s own `class sealed new` / `new:` signal the same
+    /// error from Beamtalk code; no dispatch path reaches those bodies today.
+    pub(in crate::core_erlang) fn generate_refused_new_functions() -> Document<'static> {
+        actor_start_functions("new", ["new", "new:"], |_, selector| {
+            form::call(ACTOR_START_MODULE, "refuse_new", [selector])
+        })
+    }
+
+    /// Builds the 4-step `instantiation_error` let-chain expression that always
+    /// raises, for the `new/0`, `new/1` of a value or object class that has no
+    /// instances to make.
     ///
-    /// actor.bt's own `class sealed new` / `class sealed
-    /// new:` declarations used to compile through this same helper (via an
-    /// `@intrinsic` marker), guaranteeing the two could never drift. They now
-    /// send `Exception signalKind:class:selector:hint:` instead — a plain
-    /// Beamtalk expression, not an intrinsic — so they are a *separately
-    /// written* equivalent of this raise, not compiler-enforced to match. If
-    /// the hint text or kind here ever changes, update actor.bt's `new`/
-    /// `new:` bodies to match by hand (low risk: `actor.bt`'s declared bodies
-    /// are unreachable via any current dispatch path — see the doc comments
-    /// on those methods).
-    /// Generates just the expression, no `fun` wrapper:
     /// ```text
     /// let Error0 = call 'beamtalk_error':'new'('instantiation_error', '<class>') in
     /// let Error1 = call 'beamtalk_error':'with_selector'(Error0, '<selector>') in
@@ -564,35 +229,6 @@ impl CoreErlangGenerator {
                 line()
             ),
             "call 'beamtalk_error':'raise'(Error2)",
-        ]
-    }
-
-    /// Builds the 4-step `instantiation_error` let-chain for a stub method that always raises.
-    ///
-    /// Shared by all four actor/abstract instantiation guard methods. Generates:
-    /// ```text
-    /// '<method>'/N = fun (...) ->
-    ///     let Error0 = call 'beamtalk_error':'new'('instantiation_error', '<class>') in
-    ///     let Error1 = call 'beamtalk_error':'with_selector'(Error0, '<selector>') in
-    ///     let Error2 = call 'beamtalk_error':'with_hint'(Error1, <<"hint">>) in
-    ///     call 'beamtalk_error':'raise'(Error2)
-    /// ```
-    fn instantiation_error_stub(
-        fun_decl: Document<'static>,
-        class_name: impl Into<String>,
-        selector: impl Into<String>,
-        hint: &str,
-    ) -> Document<'static> {
-        docvec![
-            fun_decl,
-            nest(
-                INDENT,
-                docvec![
-                    line(),
-                    Self::instantiation_error_expr(class_name, selector, hint)
-                ]
-            ),
-            "\n",
         ]
     }
 
@@ -630,7 +266,7 @@ impl CoreErlangGenerator {
 
 #[cfg(test)]
 mod tests {
-    use super::SpawnVariant;
+    use super::{SpawnRefusal, SpawnVariant};
     use crate::core_erlang::CoreErlangGenerator;
     use beamtalk_core::ast::{ClassDefinition, ClassKind, Module};
     use beamtalk_core::test_helpers::test_support::empty_module;
@@ -649,442 +285,61 @@ mod tests {
         }
     }
 
+    /// Each `spawn*` function is one call to the runtime.
     #[test]
-    fn generate_spawn_function_declares_spawn_0() {
-        let mut g = generator();
-        let m = empty_module();
-        let out = g
-            .generate_spawn_function(&m, SpawnVariant::Plain)
-            .to_pretty_string();
-        assert!(
-            out.contains("'spawn'/0 = fun ()"),
-            "expected spawn/0 decl: {out}"
-        );
+    fn spawn_functions_are_one_call_each() {
+        for (variant, function, selector) in [
+            (SpawnVariant::Plain, "spawn", "spawn"),
+            (SpawnVariant::Monitored, "spawn_monitored", "spawnMonitored"),
+            (
+                SpawnVariant::MonitoredAsync,
+                "spawn_monitored_async",
+                "spawnMonitoredAsync",
+            ),
+        ] {
+            let out = generator()
+                .generate_spawn_functions(variant)
+                .to_pretty_string();
+            assert_eq!(
+                out,
+                format!(
+                    "'{function}'/0 = fun () ->\n    \
+                     call 'beamtalk_actor_start':'spawn_instance'('Counter', 'counter', ~{{}}~, '{selector}')\n\n\
+                     '{function}'/1 = fun (InitArgs) ->\n    \
+                     call 'beamtalk_actor_start':'spawn_instance'('Counter', 'counter', InitArgs, '{selector}With:')\n\n"
+                )
+            );
+        }
     }
 
     #[test]
-    fn generate_spawn_function_uses_safe_spawn() {
-        let mut g = generator();
-        let m = empty_module();
-        let out = g
-            .generate_spawn_function(&m, SpawnVariant::Plain)
-            .to_pretty_string();
-        assert!(
-            out.contains("beamtalk_actor"),
-            "expected beamtalk_actor call: {out}"
-        );
-        assert!(out.contains("safe_spawn"), "expected safe_spawn: {out}");
+    fn refused_spawn_functions_are_one_call_each() {
+        for (why, atom) in [
+            (SpawnRefusal::Abstract, "abstract"),
+            (SpawnRefusal::NativeMonitored, "native_monitored"),
+        ] {
+            let out = generator()
+                .generate_refused_spawn_functions(SpawnVariant::Monitored, why)
+                .to_pretty_string();
+            assert_eq!(
+                out,
+                format!(
+                    "'spawn_monitored'/0 = fun () ->\n    \
+                     call 'beamtalk_actor_start':'refuse_spawn'('Counter', 'spawnMonitored', '{atom}')\n\n\
+                     'spawn_monitored'/1 = fun (InitArgs) ->\n    \
+                     call 'beamtalk_actor_start':'refuse_spawn'('Counter', 'spawnMonitoredWith:', '{atom}')\n\n"
+                )
+            );
+        }
     }
 
     #[test]
-    fn generate_spawn_function_ok_arm_returns_beamtalk_object() {
-        let mut g = generator();
-        let m = empty_module();
-        let out = g
-            .generate_spawn_function(&m, SpawnVariant::Plain)
-            .to_pretty_string();
-        assert!(
-            out.contains("beamtalk_object"),
-            "expected beamtalk_object record: {out}"
+    fn refused_new_functions_are_one_call_each() {
+        assert_eq!(
+            CoreErlangGenerator::generate_refused_new_functions().to_pretty_string(),
+            "'new'/0 = fun () ->\n    call 'beamtalk_actor_start':'refuse_new'('new')\n\n\
+             'new'/1 = fun (InitArgs) ->\n    call 'beamtalk_actor_start':'refuse_new'('new:')\n\n"
         );
-        assert!(out.contains("'Counter'"), "expected class atom: {out}");
-        assert!(out.contains("'counter'"), "expected module atom: {out}");
-        assert!(out.contains("Pid"), "expected Pid: {out}");
-    }
-
-    #[test]
-    fn generate_spawn_function_error_arm_raises_instantiation_error() {
-        let mut g = generator();
-        let m = empty_module();
-        let out = g
-            .generate_spawn_function(&m, SpawnVariant::Plain)
-            .to_pretty_string();
-        assert!(
-            out.contains("instantiation_error"),
-            "expected instantiation_error: {out}"
-        );
-        assert!(out.contains("raise"), "expected raise call: {out}");
-    }
-
-    #[test]
-    fn generate_spawn_function_does_not_register_instance() {
-        let mut g = generator();
-        let m = empty_module();
-        let out = g
-            .generate_spawn_function(&m, SpawnVariant::Plain)
-            .to_pretty_string();
-        assert!(
-            !out.contains("beamtalk_object_instances"),
-            "spawn must not register the instance (ADR 0150): {out}"
-        );
-    }
-
-    #[test]
-    fn generate_spawn_with_args_validates_is_map() {
-        let mut g = generator();
-        let m = empty_module();
-        let out = g
-            .generate_spawn_with_args_function(&m, SpawnVariant::Plain)
-            .to_pretty_string();
-        assert!(
-            out.contains("'spawn'/1 = fun (InitArgs)"),
-            "expected spawn/1 decl: {out}"
-        );
-        assert!(out.contains("is_map"), "expected is_map check: {out}");
-    }
-
-    #[test]
-    fn generate_spawn_with_args_reraises_init_unknown_field() {
-        // BT-4030: init/1's own unknown_field rejection passes through
-        // unwrapped; every other start failure keeps the
-        // instantiation_error wrap.
-        let mut g = generator();
-        let m = empty_module();
-        let out = g
-            .generate_spawn_with_args_function(&m, SpawnVariant::Plain)
-            .to_pretty_string();
-        assert!(
-            out.contains("case call 'beamtalk_error':'is_config_rejection'(Reason) of"),
-            "expected is_config_rejection dispatch: {out}"
-        );
-        assert!(
-            out.contains("<'true'> when 'true' -> call 'beamtalk_error':'raise'(Reason)"),
-            "expected transparent unknown_field re-raise: {out}"
-        );
-        assert!(
-            out.contains("instantiation_error"),
-            "other failures must keep the instantiation_error wrap: {out}"
-        );
-    }
-
-    #[test]
-    fn generate_spawn_no_args_reraises_init_unknown_field() {
-        // BT-4030: spawn/0 shares spawn/1's start-failure arm — init/1's
-        // unknown_field passes through unwrapped there too.
-        let mut g = generator();
-        let m = empty_module();
-        let out = g
-            .generate_spawn_function(&m, SpawnVariant::Plain)
-            .to_pretty_string();
-        assert!(
-            out.contains("case call 'beamtalk_error':'is_config_rejection'(Reason) of"),
-            "expected is_config_rejection dispatch: {out}"
-        );
-        assert!(
-            out.contains("<'true'> when 'true' -> call 'beamtalk_error':'raise'(Reason)"),
-            "expected transparent unknown_field re-raise: {out}"
-        );
-        assert!(
-            out.contains("instantiation_error"),
-            "other failures must keep the instantiation_error wrap: {out}"
-        );
-    }
-
-    #[test]
-    fn generate_spawn_with_args_false_branch_raises_type_error() {
-        let mut g = generator();
-        let m = empty_module();
-        let out = g
-            .generate_spawn_with_args_function(&m, SpawnVariant::Plain)
-            .to_pretty_string();
-        assert!(out.contains("type_error"), "expected type_error: {out}");
-        assert!(out.contains("spawnWith:"), "expected selector: {out}");
-    }
-
-    #[test]
-    fn generate_spawn_with_args_ok_arm_returns_object_without_registering() {
-        let mut g = generator();
-        let m = empty_module();
-        let out = g
-            .generate_spawn_with_args_function(&m, SpawnVariant::Plain)
-            .to_pretty_string();
-        assert!(
-            out.contains("beamtalk_object"),
-            "expected beamtalk_object: {out}"
-        );
-        assert!(
-            !out.contains("beamtalk_object_instances"),
-            "spawn/1 must not register the instance (ADR 0150): {out}"
-        );
-    }
-
-    #[test]
-    fn generate_actor_new_error_method_raises_instantiation_error() {
-        let g = generator();
-        let out = g.generate_actor_new_error_method().to_pretty_string();
-        assert!(
-            out.contains("'new'/0 = fun ()"),
-            "expected new/0 decl: {out}"
-        );
-        assert!(
-            out.contains("instantiation_error"),
-            "expected instantiation_error: {out}"
-        );
-        assert!(out.contains("raise"), "expected raise: {out}");
-    }
-
-    #[test]
-    fn generate_actor_new_with_args_error_method_raises_instantiation_error() {
-        let g = generator();
-        let out = g
-            .generate_actor_new_with_args_error_method()
-            .to_pretty_string();
-        assert!(
-            out.contains("'new'/1 = fun (_InitArgs)"),
-            "expected new/1 decl: {out}"
-        );
-        assert!(
-            out.contains("instantiation_error"),
-            "expected instantiation_error: {out}"
-        );
-    }
-
-    #[test]
-    fn generate_abstract_spawn_error_method_raises_instantiation_error() {
-        let mut g = generator();
-        let out = g
-            .generate_abstract_spawn_error_method(SpawnVariant::Plain)
-            .to_pretty_string();
-        assert!(
-            out.contains("'spawn'/0 = fun ()"),
-            "expected spawn/0 decl: {out}"
-        );
-        assert!(
-            out.contains("instantiation_error"),
-            "expected instantiation_error: {out}"
-        );
-        assert!(out.contains("with_hint"), "expected hint call: {out}");
-    }
-
-    #[test]
-    fn generate_abstract_spawn_with_args_error_method_raises_instantiation_error() {
-        let mut g = generator();
-        let out = g
-            .generate_abstract_spawn_with_args_error_method(SpawnVariant::Plain)
-            .to_pretty_string();
-        assert!(
-            out.contains("'spawn'/1 = fun (_InitArgs)"),
-            "expected spawn/1 decl: {out}"
-        );
-        assert!(
-            out.contains("instantiation_error"),
-            "expected instantiation_error: {out}"
-        );
-    }
-
-    // === BT-4104: spawn_monitored/0,1 ===
-
-    #[test]
-    fn generate_spawn_monitored_0_uses_safe_spawn_monitored_and_answers_pair() {
-        let mut g = generator();
-        let m = empty_module();
-        let out = g
-            .generate_spawn_function(&m, SpawnVariant::Monitored)
-            .to_pretty_string();
-        assert!(
-            out.contains("'spawn_monitored'/0 = fun ()"),
-            "expected spawn_monitored/0 decl: {out}"
-        );
-        assert!(
-            out.contains("call 'beamtalk_actor':'safe_spawn_monitored'('counter', ~{}~)"),
-            "expected safe_spawn_monitored: {out}"
-        );
-        assert!(
-            out.contains("<{'ok', {Pid, MonRef}}> when 'true' ->"),
-            "expected the {{Pid, MonRef}} success pattern: {out}"
-        );
-        assert!(
-            out.contains("{{'beamtalk_object', 'Counter', 'counter', Pid}, MonRef}"),
-            "expected the {{Actor, MonRef}} answer: {out}"
-        );
-        assert!(
-            !out.contains("beamtalk_object_instances"),
-            "spawn_monitored must not register the instance (ADR 0150): {out}"
-        );
-        assert!(
-            out.contains("'spawnMonitored'"),
-            "start failures must name spawnMonitored: {out}"
-        );
-        assert!(
-            out.contains("instantiation_error"),
-            "expected instantiation_error wrap: {out}"
-        );
-    }
-
-    #[test]
-    fn generate_spawn_monitored_1_validates_map_and_names_selector() {
-        let mut g = generator();
-        let m = empty_module();
-        let out = g
-            .generate_spawn_with_args_function(&m, SpawnVariant::Monitored)
-            .to_pretty_string();
-        assert!(
-            out.contains("'spawn_monitored'/1 = fun (InitArgs)"),
-            "expected spawn_monitored/1 decl: {out}"
-        );
-        assert!(out.contains("is_map"), "expected is_map check: {out}");
-        assert!(
-            out.contains(&beamtalk_cerl_doc::binary::binary_string_literal(
-                "spawnMonitoredWith: expects a Dictionary argument"
-            )),
-            "expected the monitored type_error hint: {out}"
-        );
-        assert!(
-            out.contains("call 'beamtalk_actor':'safe_spawn_monitored'('counter', InitArgs)"),
-            "expected safe_spawn_monitored: {out}"
-        );
-        assert!(
-            out.contains("<'true'> when 'true' -> call 'beamtalk_error':'raise'(Reason)"),
-            "expected transparent unknown_field re-raise: {out}"
-        );
-        assert!(
-            !out.contains("'spawnWith:'"),
-            "must not name the plain selector: {out}"
-        );
-    }
-
-    // === BT-4477: spawn_monitored_async/0,1 ===
-
-    #[test]
-    fn generate_spawn_monitored_async_0_uses_safe_spawn_monitored_async_and_answers_pair() {
-        let mut g = generator();
-        let m = empty_module();
-        let out = g
-            .generate_spawn_function(&m, SpawnVariant::MonitoredAsync)
-            .to_pretty_string();
-        assert!(
-            out.contains("'spawn_monitored_async'/0 = fun ()"),
-            "expected spawn_monitored_async/0 decl: {out}"
-        );
-        assert!(
-            out.contains("call 'beamtalk_actor':'safe_spawn_monitored_async'('counter', ~{}~)"),
-            "expected safe_spawn_monitored_async: {out}"
-        );
-        assert!(
-            out.contains("{{'beamtalk_object', 'Counter', 'counter', Pid}, MonRef}"),
-            "expected the {{Actor, MonRef}} answer: {out}"
-        );
-        assert!(
-            out.contains("'spawnMonitoredAsync'"),
-            "start failures must name spawnMonitoredAsync: {out}"
-        );
-    }
-
-    #[test]
-    fn generate_spawn_monitored_async_1_validates_map_and_names_selector() {
-        let mut g = generator();
-        let m = empty_module();
-        let out = g
-            .generate_spawn_with_args_function(&m, SpawnVariant::MonitoredAsync)
-            .to_pretty_string();
-        assert!(
-            out.contains("'spawn_monitored_async'/1 = fun (InitArgs)"),
-            "expected spawn_monitored_async/1 decl: {out}"
-        );
-        assert!(out.contains("is_map"), "expected is_map check: {out}");
-        assert!(
-            out.contains(&beamtalk_cerl_doc::binary::binary_string_literal(
-                "spawnMonitoredAsyncWith: expects a Dictionary argument"
-            )),
-            "expected the async type_error hint: {out}"
-        );
-        assert!(
-            out.contains("call 'beamtalk_actor':'safe_spawn_monitored_async'('counter', InitArgs)"),
-            "expected safe_spawn_monitored_async: {out}"
-        );
-    }
-
-    #[test]
-    fn generate_abstract_and_unsupported_spawn_monitored_async_stubs_raise() {
-        let mut g = generator();
-        let out0 = g
-            .generate_abstract_spawn_error_method(SpawnVariant::MonitoredAsync)
-            .to_pretty_string();
-        assert!(
-            out0.contains("'spawn_monitored_async'/0 = fun ()"),
-            "{out0}"
-        );
-        assert!(out0.contains("'spawnMonitoredAsync'"), "{out0}");
-        let out1 = g
-            .generate_abstract_spawn_with_args_error_method(SpawnVariant::MonitoredAsync)
-            .to_pretty_string();
-        assert!(
-            out1.contains("'spawn_monitored_async'/1 = fun (_InitArgs)"),
-            "{out1}"
-        );
-        assert!(out1.contains("'spawnMonitoredAsyncWith:'"), "{out1}");
-        let native0 = g
-            .generate_unsupported_spawn_monitored_method(SpawnVariant::MonitoredAsync, false)
-            .to_pretty_string();
-        assert!(
-            native0.contains("'spawn_monitored_async'/0 = fun ()"),
-            "{native0}"
-        );
-        assert!(
-            native0.contains(&beamtalk_cerl_doc::binary::binary_string_literal(
-                "Native actors cannot be spawned monitored. Use spawn, then monitor."
-            )),
-            "{native0}"
-        );
-        let native1 = g
-            .generate_unsupported_spawn_monitored_method(SpawnVariant::MonitoredAsync, true)
-            .to_pretty_string();
-        assert!(
-            native1.contains("'spawn_monitored_async'/1 = fun (_InitArgs)"),
-            "{native1}"
-        );
-        assert!(native1.contains("'spawnMonitoredAsyncWith:'"), "{native1}");
-    }
-
-    #[test]
-    fn generate_abstract_spawn_monitored_stubs_raise() {
-        let mut g = generator();
-        let out0 = g
-            .generate_abstract_spawn_error_method(SpawnVariant::Monitored)
-            .to_pretty_string();
-        assert!(
-            out0.contains("'spawn_monitored'/0 = fun ()"),
-            "expected spawn_monitored/0 stub: {out0}"
-        );
-        assert!(out0.contains("'spawnMonitored'"), "selector: {out0}");
-        assert!(
-            out0.contains(&beamtalk_cerl_doc::binary::binary_string_literal(
-                "Abstract classes cannot be instantiated. Subclass it first."
-            )),
-            "hint: {out0}"
-        );
-        let out1 = g
-            .generate_abstract_spawn_with_args_error_method(SpawnVariant::Monitored)
-            .to_pretty_string();
-        assert!(
-            out1.contains("'spawn_monitored'/1 = fun (_InitArgs)"),
-            "expected spawn_monitored/1 stub: {out1}"
-        );
-        assert!(out1.contains("'spawnMonitoredWith:'"), "selector: {out1}");
-    }
-
-    #[test]
-    fn generate_unsupported_spawn_monitored_stubs_raise() {
-        let mut g = generator();
-        let out0 = g
-            .generate_unsupported_spawn_monitored_method(SpawnVariant::Monitored, false)
-            .to_pretty_string();
-        assert!(out0.contains("'spawn_monitored'/0 = fun ()"), "{out0}");
-        assert!(out0.contains("instantiation_error"), "{out0}");
-        assert!(
-            out0.contains(&beamtalk_cerl_doc::binary::binary_string_literal(
-                "Native actors cannot be spawned monitored. Use spawn, then monitor."
-            )),
-            "{out0}"
-        );
-        let out1 = g
-            .generate_unsupported_spawn_monitored_method(SpawnVariant::Monitored, true)
-            .to_pretty_string();
-        assert!(
-            out1.contains("'spawn_monitored'/1 = fun (_InitArgs)"),
-            "{out1}"
-        );
-        assert!(out1.contains("'spawnMonitoredWith:'"), "{out1}");
     }
 
     #[test]

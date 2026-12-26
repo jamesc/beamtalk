@@ -12,6 +12,7 @@ use beamtalk_core::construct_descriptors::Construct;
 
 use super::super::control_flow::analysis::ThreadedFamilies;
 use super::super::method_frame::{MethodBoundary, MethodFrame};
+use super::super::selector_mangler::method_fn_name;
 use super::super::threaded_ir::{
     FrameId, ThreadedStmt, ThreadedValue, TokenId, ValueRef, VersionPrefix,
 };
@@ -890,7 +891,7 @@ impl CoreErlangGenerator {
         method: &MethodDefinition,
         class_def: &ClassDefinition,
     ) -> Result<Document<'static>> {
-        let mangled = method.selector.name().to_string();
+        let fn_name = method_fn_name(&method.selector.name());
         let arity = method.parameters.len() + 1; // +1 for Self
 
         // Bind parameters via fresh_var (not to_core_var) so names go through
@@ -938,7 +939,7 @@ impl CoreErlangGenerator {
             }
             // `frame` drops here (pops the scope, restores the selector)
             // on this early return, same as the fall-through path below.
-            return Ok(docvec![leaf::fname(mangled, arity), " = ", fun_doc, "\n"]);
+            return Ok(docvec![leaf::fname(fn_name, arity), " = ", fun_doc, "\n"]);
         }
 
         // Detect whether any block argument in this method body contains ^.
@@ -1006,7 +1007,7 @@ impl CoreErlangGenerator {
             None => body_doc,
         };
         // BT-6773: outermost, so a miss runs none of the method before it retries.
-        let body_doc = self.with_slot_head(&mangled, &params, &slots, body_doc);
+        let body_doc = self.with_slot_head(&fn_name, &params, &slots, body_doc);
         let params_doc = join(params.into_iter().map(leaf::var), &Document::Str(", "));
         let fun_doc = docvec!["fun (", params_doc, ") ->\n", body_doc];
         let fun_doc = if let Some(line_num) = line_annotation {
@@ -1014,7 +1015,7 @@ impl CoreErlangGenerator {
         } else {
             fun_doc
         };
-        Ok(docvec![leaf::fname(mangled, arity), " = ", fun_doc, "\n",])
+        Ok(docvec![leaf::fname(fn_name, arity), " = ", fun_doc, "\n",])
     }
 
     /// Returns `true` if `expr` is a `do:` message send with a literal

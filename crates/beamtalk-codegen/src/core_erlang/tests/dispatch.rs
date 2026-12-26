@@ -229,8 +229,7 @@ fn test_generate_spawn_monitored_message_send() {
 
 #[test]
 fn test_generate_spawn_monitored_exports_and_functions() {
-    // BT-4104: every concrete actor module exports spawn_monitored/0,1 over
-    // safe_spawn_monitored, answering {Actor, MonRef}.
+    // BT-4104: every concrete actor module exports spawn_monitored/0,1.
     use beamtalk_core::ast::*;
     let value_assignment = Expression::Assignment {
         target: Box::new(Expression::Identifier(Identifier::new(
@@ -250,14 +249,12 @@ fn test_generate_spawn_monitored_exports_and_functions() {
         &["'spawn_monitored'/0, 'spawn_monitored'/1"],
     );
     assert_has(
-        "spawn_monitored/0 must use safe_spawn_monitored",
+        "spawn_monitored/0,1 must be one call to the runtime",
         &code,
-        &["call 'beamtalk_actor':'safe_spawn_monitored'('counter', ~{}~)"],
-    );
-    assert_has(
-        "spawn_monitored/1 must use safe_spawn_monitored",
-        &code,
-        &["call 'beamtalk_actor':'safe_spawn_monitored'('counter', InitArgs)"],
+        &[
+            "'spawn_monitored'/0 = fun () ->\n    call 'beamtalk_actor_start':'spawn_instance'('Counter', 'counter', ~{}~, 'spawnMonitored')",
+            "'spawn_monitored'/1 = fun (InitArgs) ->\n    call 'beamtalk_actor_start':'spawn_instance'('Counter', 'counter', InitArgs, 'spawnMonitoredWith:')",
+        ],
     );
 }
 
@@ -311,8 +308,7 @@ fn test_generate_spawn_monitored_async_message_send() {
 
 #[test]
 fn test_generate_spawn_monitored_async_exports_and_functions() {
-    // BT-4477: every concrete actor module exports spawn_monitored_async/0,1
-    // over safe_spawn_monitored_async, answering {Actor, MonRef}.
+    // BT-4477: every concrete actor module exports spawn_monitored_async/0,1.
     use beamtalk_core::ast::*;
     let value_assignment = Expression::Assignment {
         target: Box::new(Expression::Identifier(Identifier::new(
@@ -332,14 +328,12 @@ fn test_generate_spawn_monitored_async_exports_and_functions() {
         &["'spawn_monitored_async'/0, 'spawn_monitored_async'/1"],
     );
     assert_has(
-        "spawn_monitored_async/0 must use safe_spawn_monitored_async",
+        "spawn_monitored_async/0,1 must be one call to the runtime",
         &code,
-        &["call 'beamtalk_actor':'safe_spawn_monitored_async'('counter', ~{}~)"],
-    );
-    assert_has(
-        "spawn_monitored_async/1 must use safe_spawn_monitored_async",
-        &code,
-        &["call 'beamtalk_actor':'safe_spawn_monitored_async'('counter', InitArgs)"],
+        &[
+            "'spawn_monitored_async'/0 = fun () ->\n    call 'beamtalk_actor_start':'spawn_instance'('Counter', 'counter', ~{}~, 'spawnMonitoredAsync')",
+            "'spawn_monitored_async'/1 = fun (InitArgs) ->\n    call 'beamtalk_actor_start':'spawn_instance'('Counter', 'counter', InitArgs, 'spawnMonitoredAsyncWith:')",
+        ],
     );
 }
 
@@ -369,58 +363,14 @@ fn test_generate_spawn_function() {
         &["'spawn'/0", "'spawn'/1"],
     );
 
-    // Check that spawn/0 function exists and calls safe_spawn with empty map
-    assert_has(
-        "test_generate_spawn_function",
-        &code,
-        &["'spawn'/0 = fun () ->"],
-    );
-
-    // Check that spawn/1 function exists and calls gen_server:start_link with InitArgs
-    assert_has(
-        "test_generate_spawn_function",
-        &code,
-        &["'spawn'/1 = fun (InitArgs) ->"],
-    );
-    // spawn/1 also uses safe_spawn
-    assert_has(
-        "test_generate_spawn_function",
-        &code,
-        &["call 'beamtalk_actor':'safe_spawn'('counter', InitArgs)"],
-    );
-
-    // spawn uses safe_spawn for trap_exit + initialize sync
-    assert_has(
-        "spawn/0 must use safe_spawn",
-        &code,
-        &["call 'beamtalk_actor':'safe_spawn'('counter', ~{}~)"],
-    );
-    assert_has(
-        "test_generate_spawn_function",
-        &code,
-        &["<{'ok', Pid}> when 'true' ->"],
-    );
-
-    // Check that it returns a #beamtalk_object{} record (class='Counter', class_mod='counter', pid=Pid)
-    assert_has(
-        "spawn functions should return #beamtalk_object{} record",
-        &code,
-        &["{'beamtalk_object', 'Counter', 'counter', Pid}"],
-    );
-
-    // Check that it handles errors
-    assert_has(
-        "test_generate_spawn_function",
-        &code,
-        &["<{'error', Reason}> when 'true' ->"],
-    );
-    // Error now includes hint with actual Reason
+    // Each is one call to the runtime, which starts the actor, answers the
+    // `#beamtalk_object{}` and raises for a failed start.
     assert_has(
         "test_generate_spawn_function",
         &code,
         &[
-            "call 'beamtalk_error':'with_hint'(SpawnErr1, call 'beamtalk_error':'start_reason_hint'(Reason))",
-            "call 'beamtalk_error':'raise'(call 'beamtalk_error':'with_start_cause'(SpawnErr2, Reason))",
+            "'spawn'/0 = fun () ->\n    call 'beamtalk_actor_start':'spawn_instance'('Counter', 'counter', ~{}~, 'spawn')",
+            "'spawn'/1 = fun (InitArgs) ->\n    call 'beamtalk_actor_start':'spawn_instance'('Counter', 'counter', InitArgs, 'spawnWith:')",
         ],
     );
 
@@ -523,18 +473,14 @@ fn test_bt897_subdirectory_module_name_consistency() {
         &[format!("module '{full_name}'").as_str()],
     );
 
-    // safe_spawn must use the full name
+    // spawn/0,1 must use the full name
     assert_has(
-        &format!("safe_spawn in spawn/0 should use full module name, not '{simplified_name}'"),
+        &format!("spawn/0,1 should use full module name, not '{simplified_name}'"),
         &code,
-        &[format!("call 'beamtalk_actor':'safe_spawn'('{full_name}', ~{{}}~)").as_str()],
-    );
-
-    // safe_spawn in spawn/1 must also use full name
-    assert_has(
-        "safe_spawn in spawn/1 should use full module name",
-        &code,
-        &[format!("call 'beamtalk_actor':'safe_spawn'('{full_name}', InitArgs)").as_str()],
+        &[
+            format!("('EventBus', '{full_name}', ~{{}}~, 'spawn')").as_str(),
+            format!("('EventBus', '{full_name}', InitArgs, 'spawnWith:')").as_str(),
+        ],
     );
 
     // init/1 method_table call must use the full name
@@ -646,8 +592,7 @@ fn test_own_package_id_table() {
 
 #[test]
 fn test_generate_actor_new_error_methods() {
-    // Actor classes must export and generate new/0 and new/1 error methods
-    // using structured #beamtalk_error{} records
+    // Actor classes must export new/0 and new/1, which refuse.
     use beamtalk_core::ast::*;
 
     let module = Module::new(vec![], Span::new(0, 0));
@@ -661,26 +606,12 @@ fn test_generate_actor_new_error_methods() {
         &["'new'/0", "'new'/1"],
     );
 
-    // Check that new/0 function exists and uses beamtalk_error
     assert_has(
         "test_generate_actor_new_error_methods",
         &code,
         &[
-            "'new'/0 = fun () ->",
-            "call 'beamtalk_error':'new'('instantiation_error', 'Actor')",
-            "call 'beamtalk_error':'with_selector'(Error0, 'new')",
-            "call 'beamtalk_error':'with_hint'(Error1,",
-            "call 'beamtalk_error':'raise'(Error2)",
-        ],
-    );
-
-    // Check that new/1 function exists and uses beamtalk_error
-    assert_has(
-        "test_generate_actor_new_error_methods",
-        &code,
-        &[
-            "'new'/1 = fun (_InitArgs) ->",
-            "call 'beamtalk_error':'with_selector'(Error0, 'new:')",
+            "'new'/0 = fun () ->\n    call 'beamtalk_actor_start':'refuse_new'('new')",
+            "'new'/1 = fun (InitArgs) ->\n    call 'beamtalk_actor_start':'refuse_new'('new:')",
         ],
     );
 }
@@ -1543,7 +1474,7 @@ fn test_bt2685_parenthesized_erlang_ffi_error_routes_to_proxy() {
 /// BT-4075: the body of method `name` in `code` (up to the next top-level fun).
 fn method_body<'a>(code: &'a str, name: &str) -> &'a str {
     let start = code
-        .match_indices(&format!("\n'{name}'/"))
+        .match_indices(&format!("\n'{}'/", super::method_function(name)))
         .map(|(at, _)| at + 1)
         .find(|&at| {
             code[at..]
@@ -2908,25 +2839,13 @@ fn test_self_call_as_last_expression_threads_state() {
 
 #[test]
 fn test_self_call_error_branch_handles_both_error_shapes() {
-    // A self-send's error branch must handle TWO distinct shapes
-    // returned by safe_dispatch/dispatch, not just one:
-    //
-    // 1. A caught exception: safe_dispatch/3's try/catch packs it as the
-    //    3-tuple {'error', {Type, Reason, Stacktrace}, State} — must be
-    //    destructured and routed through beamtalk_exception_handler:reraise/4
-    //    (with a selector/class breadcrumb — see
-    //    test_self_call_error_branch_threads_selector_class_breadcrumb below)
-    //    (passing the whole triple straight to beamtalk_error:raise/1 crashes
-    //    with function_clause, since raise/1 only accepts a raw
-    //    #beamtalk_error{} record).
-    // 2. A plain returned error: dispatch/4's DNU fallback (and other
-    //    non-exception error paths) *return* {'error', Error, State} where
-    //    Error is a bare #beamtalk_error{} record — never reaching
-    //    safe_dispatch's try/catch at all. This shape must still fall through
-    //    to a `call 'beamtalk_error':'raise'(Error)` clause, mirroring the
-    //    two-clause pattern already used at the handle_cast/handle_info
-    //    boundary (gen_server/callbacks.rs) — dropping this fallback clause
-    //    would crash a self-send that resolves to DNU with case_clause.
+    // A failed self-send has two shapes. A caught exception reaches the
+    // generated code as `{'error', Type, Reason, Raw}`, which must go through
+    // `beamtalk_exception_handler:reraise/4` with a selector/class breadcrumb
+    // (see test_self_call_error_branch_threads_selector_class_breadcrumb below).
+    // A plain returned `#beamtalk_error{}` (a DNU answer of `dispatch/4`) is
+    // raised by `beamtalk_actor_send:self_dispatch_cell/3` itself, so the
+    // generated code has no arm for it.
     let src = concat!(
         "Actor subclass: Srv\n",
         "  state: value = 0\n\n",
@@ -2938,28 +2857,23 @@ fn test_self_call_error_branch_handles_both_error_shapes() {
     );
     let code = codegen_source(src);
 
-    // Clause 1: destructured triple routed through reraise/4 (with a
-    // selector/class breadcrumb).
     assert_has(
         "Self-dispatch error branch must destructure the caught-exception \
          triple via beamtalk_exception_handler:reraise/4",
         &code,
         &["call 'beamtalk_exception_handler':'reraise'("],
     );
-    // Clause 2: fallback for a plain #beamtalk_error{} returned (not caught).
     assert_has(
-        "Self-dispatch error branch must keep the plain-error fallback clause \
-         (e.g. DNU returns from dispatch/4 that never reach safe_dispatch's \
-         try/catch)",
+        "The self-send goes through the runtime function that raises a plain error",
         &code,
-        &["call 'beamtalk_error':'raise'("],
+        &["call 'beamtalk_actor_send':'self_dispatch_cell'(Self, 'setup', [])"],
     );
     // The buggy pre-fix form (raising the whole triple directly) must be gone.
     assert_lacks(
         "Self-dispatch must not pass the raw {Type, Reason, Stacktrace} \
          triple straight to beamtalk_error:raise/1",
         &code,
-        &["call 'beamtalk_error':'raise'(SelfError"],
+        &["call 'beamtalk_error':'raise'("],
     );
 }
 
@@ -3337,8 +3251,11 @@ fn test_class_literal_is_the_class_object() {
 fn test_class_of_a_class_literal_is_the_metaclass_object() {
     let code =
         codegen_source("Object subclass: Probe\n  meta => Point class\n\n  other: x => x class\n");
-    let meta = &code[code.find("'meta'/1 = fun").expect("meta compiled")..];
-    let (meta, other) = meta.split_at(meta.find("'other:'/2 = fun").expect("other compiled"));
+    let meta = &code[code.find("'__method_meta'/1 = fun").expect("meta compiled")..];
+    let (meta, other) = meta.split_at(
+        meta.find("'__method_other:'/2 = fun")
+            .expect("other compiled"),
+    );
     assert_has(
         "a literal's class",
         meta,
@@ -4193,87 +4110,29 @@ fn test_actor_self_send_in_sealed_class_stays_static() {
 
 #[test]
 fn test_abstract_actor_spawn_raises_instantiation_error() {
-    // Abstract Actor subclasses must emit spawn/0 and spawn/1 as
-    // instantiation_error stubs — not real safe_spawn calls.
+    // Every spawn function of an abstract actor class refuses (BT-4104,
+    // BT-4477): the runtime raises, naming the selector of the variant.
     let code = codegen_named(
         "abstract Actor subclass: AbstractQueue\n",
         "bt@abstract_queue",
     );
-
-    assert_has(
-        "Abstract actor spawn/0 must have arity-0 fun signature.",
-        &code,
-        &["'spawn'/0 = fun () ->"],
-    );
+    for (function, unary) in [
+        ("spawn", "spawn"),
+        ("spawn_monitored", "spawnMonitored"),
+        ("spawn_monitored_async", "spawnMonitoredAsync"),
+    ] {
+        for (head, suffix) in [("0 = fun ()", ""), ("1 = fun (InitArgs)", "With:")] {
+            let stub = format!(
+                "'{function}'/{head} ->\n    \
+                 call 'beamtalk_actor_start':'refuse_spawn'('AbstractQueue', '{unary}{suffix}', 'abstract')"
+            );
+            assert_has("an abstract class refuses to spawn", &code, &[&stub]);
+        }
+    }
     assert_lacks(
-        "Abstract actor spawn must NOT call safe_spawn.",
+        "an abstract class starts nothing",
         &code,
-        &["'beamtalk_actor':'safe_spawn'"],
-    );
-    assert_has(
-        "Abstract actor spawn must raise instantiation_error for the class.",
-        &code,
-        &["call 'beamtalk_error':'new'('instantiation_error', 'AbstractQueue')"],
-    );
-    assert_has(
-        "spawn/0 error stub must name selector 'spawn'.",
-        &code,
-        &["call 'beamtalk_error':'with_selector'(Error0, 'spawn')"],
-    );
-    assert_has(
-        "Abstract actor spawn/1 must discard InitArgs (_InitArgs).",
-        &code,
-        &["'spawn'/1 = fun (_InitArgs) ->"],
-    );
-    assert_has(
-        "spawn/1 error stub must name selector 'spawnWith:'.",
-        &code,
-        &["call 'beamtalk_error':'with_selector'(Error0, 'spawnWith:')"],
-    );
-    let abstract_hint = beamtalk_cerl_doc::binary::binary_string_literal(
-        "Abstract classes cannot be instantiated. Subclass it first.",
-    );
-    assert_eq!(
-        code.matches(abstract_hint.as_str()).count(),
-        6,
-        "spawn, spawn_monitored and spawn_monitored_async /0,1 stubs must all include the abstract-class hint. Got:\n{code}"
-    );
-    // BT-4477: spawn_monitored_async/0,1 are abstract stubs too.
-    assert_has(
-        "Abstract actor must emit spawn_monitored_async/0,1 stubs",
-        &code,
-        &[
-            "'spawn_monitored_async'/0 = fun () ->",
-            "'spawn_monitored_async'/1 = fun (_InitArgs) ->",
-        ],
-    );
-    // BT-4104: spawn_monitored/0,1 are abstract stubs too, naming their own selectors.
-    assert_has(
-        "Abstract actor must emit spawn_monitored/0,1 stubs",
-        &code,
-        &[
-            "'spawn_monitored'/0 = fun () ->",
-            "'spawn_monitored'/1 = fun (_InitArgs) ->",
-        ],
-    );
-    assert_has(
-        "spawn_monitored stubs must name the monitored selectors.",
-        &code,
-        &[
-            "call 'beamtalk_error':'with_selector'(Error0, 'spawnMonitored')",
-            "call 'beamtalk_error':'with_selector'(Error0, 'spawnMonitoredWith:')",
-        ],
-    );
-    assert_lacks(
-        "Abstract actor must NOT call safe_spawn_monitored.",
-        &code,
-        &["'beamtalk_actor':'safe_spawn_monitored'"],
-    );
-    // Abstract stubs must never emit an instance-registration call.
-    assert_lacks(
-        "Abstract actor spawn stubs must not register instances.",
-        &code,
-        &["'beamtalk_object_instances':'register'"],
+        &["'spawn_instance'", "'beamtalk_object_instances':'register'"],
     );
 }
 
@@ -4302,9 +4161,8 @@ fn test_actor_spawn_does_not_register_instance() {
 
 #[test]
 fn test_native_facade_spawn_does_not_register_instance() {
-    // ADR 0150 (BT-4951): a `native:` facade's `spawn/0,1` starts the backing
-    // module and answers the object; it no longer registers the pid. Readers
-    // find a native actor through its `'$initial_call'`.
+    // ADR 0150 (BT-4951): a `native:` facade's `spawn/0,1` does not register the
+    // pid. Readers find a native actor through its `'$initial_call'`.
     let code = codegen_named(
         "Actor subclass: Wrapper native: my_mod\n  doIt => self delegate\n",
         "wrapper",
@@ -4312,49 +4170,12 @@ fn test_native_facade_spawn_does_not_register_instance() {
     assert_has(
         "native facade must start the backing module",
         &code,
-        &["'beamtalk_actor':'safe_spawn'('wrapper', Config)"],
+        &["'beamtalk_actor_start':'spawn_instance'('Wrapper', 'wrapper', InitArgs, 'spawnWith:')"],
     );
     assert_lacks(
         "native facade spawn must not register the instance (ADR 0150).",
         &code,
         &["beamtalk_object_instances", "_InstReg", "_RegOk"],
-    );
-}
-
-#[test]
-fn test_spawn_with_args_validates_map_argument() {
-    // spawn/1 must guard InitArgs with erlang:is_map before calling
-    // safe_spawn. A non-map raises type_error with the 'spawnWith:' selector
-    // and a descriptive hint.
-    let code = codegen_named("Actor subclass: Counter\n", "counter");
-
-    assert_has(
-        "spawn/1 must guard InitArgs with erlang:is_map.",
-        &code,
-        &["case call 'erlang':'is_map'(InitArgs)"],
-    );
-    assert_has(
-        "spawn/1 must have a false branch for non-map InitArgs.",
-        &code,
-        &["<'false'> when 'true' ->"],
-    );
-    assert_has(
-        "spawn/1 false-branch must raise type_error for the class.",
-        &code,
-        &["call 'beamtalk_error':'new'('type_error', 'Counter')"],
-    );
-    assert_has(
-        "type_error must name selector 'spawnWith:'.",
-        &code,
-        &["call 'beamtalk_error':'with_selector'(TypeErr0, 'spawnWith:')"],
-    );
-    let dict_hint = beamtalk_cerl_doc::binary::binary_string_literal(
-        "spawnWith: expects a Dictionary argument",
-    );
-    assert_has(
-        "type_error must include the Dictionary hint",
-        &code,
-        &[dict_hint.as_str()],
     );
 }
 
@@ -5379,7 +5200,7 @@ fn test_bt6195_own_and_default_field_names_arms() {
     assert_has(
         "a class declaring `fieldNames` answers through its own method",
         &code,
-        &["call 'bt@stdlib@bt6195_own':'fieldNames'(Self)"],
+        &["call 'bt@stdlib@bt6195_own':'__method_fieldNames'(Self)"],
     );
 
     // No ancestor below `Object` declares it: the reflection arm answers `[]`.

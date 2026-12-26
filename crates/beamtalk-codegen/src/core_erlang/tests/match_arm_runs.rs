@@ -24,7 +24,7 @@ fn run_method(arms: &[&str]) -> String {
 /// The Core of `run:` in `src`.
 fn run_core(src: &str) -> String {
     let out = codegen(src);
-    let at = out.find("'run:'/2 = ").expect("run: is generated");
+    let at = out.find("'__method_run:'/2 = ").expect("run: is generated");
     let rest = &out[at..];
     let end = rest.find("\n\n").unwrap_or(rest.len());
     rest[..end].to_string()
@@ -293,7 +293,7 @@ fn answers(matches: &[Vec<String>], values: &[&str]) -> Option<BTreeSet<String>>
         .collect();
     let selectors: Vec<String> = names
         .iter()
-        .map(|(name, m, _)| format!("{name}{m}:"))
+        .map(|(name, m, _)| format!("__method_{name}{m}:"))
         .collect();
     let probes: Vec<(&str, String)> = names
         .iter()

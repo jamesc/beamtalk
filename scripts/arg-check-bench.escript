@@ -12,7 +12,7 @@
 %%   just arg-check-bench --rows 'List `at:`,Set'  only rows whose name contains one of these
 %%
 %% Method. Each row calls the generated stdlib function directly (for example
-%% `bt@stdlib@list:'at:'/2`), the same code `dispatch/3` reaches, from an
+%% `bt@stdlib@list:'__method_at:'/2`), the same code `dispatch/3` reaches, from an
 %% exported loop. The receiver and every argument are read out of a tuple at
 %% a run-time index, so the BEAM type pass cannot prove an argument's type and
 %% delete the guard (ADR 0160, "Caveat found in review"). Blocks are variables,
@@ -68,35 +68,35 @@ rows() ->
     Zero = fun() -> 0 end,
     Miss = fun(X) -> X > 100 end,
     [
-     {"List `at:`", fun(T) -> 'bt@stdlib@list':'at:'(element(1, T), element(2, T)) end, {L, 5}},
-     {"List `take:`", fun(T) -> 'bt@stdlib@list':'take:'(element(1, T), element(2, T)) end, {L, 3}},
-     {"List `++`", fun(T) -> 'bt@stdlib@list':'++'(element(1, T), element(2, T)) end, {L, L}},
-     {"List `collect:` (var block)", fun(T) -> 'bt@stdlib@list':'collect:'(element(1, T), element(2, T)) end, {L, Id}},
-     {"List `do:` (var block)", fun(T) -> 'bt@stdlib@list':'do:'(element(1, T), element(2, T)) end, {L, Id}},
+     {"List `at:`", fun(T) -> 'bt@stdlib@list':'__method_at:'(element(1, T), element(2, T)) end, {L, 5}},
+     {"List `take:`", fun(T) -> 'bt@stdlib@list':'__method_take:'(element(1, T), element(2, T)) end, {L, 3}},
+     {"List `++`", fun(T) -> 'bt@stdlib@list':'__method_++'(element(1, T), element(2, T)) end, {L, L}},
+     {"List `collect:` (var block)", fun(T) -> 'bt@stdlib@list':'__method_collect:'(element(1, T), element(2, T)) end, {L, Id}},
+     {"List `do:` (var block)", fun(T) -> 'bt@stdlib@list':'__method_do:'(element(1, T), element(2, T)) end, {L, Id}},
      {"List `inject:into:` (var block)",
-      fun(T) -> 'bt@stdlib@list':'inject:into:'(element(1, T), element(2, T), element(3, T)) end, {L, 0, Add}},
+      fun(T) -> 'bt@stdlib@list':'__method_inject:into:'(element(1, T), element(2, T), element(3, T)) end, {L, 0, Add}},
      {"List `withAll:`", fun(T) -> 'bt@stdlib@list':'class_withAll:'(element(1, T), element(2, T)) end, {'List class', L}},
      {"List `detect:ifNone:` (no match)",
-      fun(T) -> 'bt@stdlib@list':'detect:ifNone:'(element(1, T), element(2, T), element(3, T)) end, {L, Miss, Zero}},
-     {"Array `at:`", fun(T) -> 'bt@stdlib@array':'at:'(element(1, T), element(2, T)) end, {Arr, 5}},
+      fun(T) -> 'bt@stdlib@list':'__method_detect:ifNone:'(element(1, T), element(2, T), element(3, T)) end, {L, Miss, Zero}},
+     {"Array `at:`", fun(T) -> 'bt@stdlib@array':'__method_at:'(element(1, T), element(2, T)) end, {Arr, 5}},
      {"`detect:ifNone:` (Array, no match)",
-      fun(T) -> 'bt@stdlib@collection':'detect:ifNone:'(element(1, T), element(2, T), element(3, T)) end, {Arr, Miss, Zero}},
-     {"Interval `collect:`", fun(T) -> 'bt@stdlib@interval':'collect:'(element(1, T), element(2, T)) end, {Interval, Id}},
-     {"Set `union:`", fun(T) -> 'bt@stdlib@set':'union:'(element(1, T), element(2, T)) end, {Set, Set}},
-     {"Dictionary `at:`", fun(T) -> 'bt@stdlib@dictionary':'at:'(element(1, T), element(2, T)) end, {Dict, a}},
+      fun(T) -> 'bt@stdlib@collection':'__method_detect:ifNone:'(element(1, T), element(2, T), element(3, T)) end, {Arr, Miss, Zero}},
+     {"Interval `collect:`", fun(T) -> 'bt@stdlib@interval':'__method_collect:'(element(1, T), element(2, T)) end, {Interval, Id}},
+     {"Set `union:`", fun(T) -> 'bt@stdlib@set':'__method_union:'(element(1, T), element(2, T)) end, {Set, Set}},
+     {"Dictionary `at:`", fun(T) -> 'bt@stdlib@dictionary':'__method_at:'(element(1, T), element(2, T)) end, {Dict, a}},
      {"Dictionary `at:put:`",
-      fun(T) -> 'bt@stdlib@dictionary':'at:put:'(element(1, T), element(2, T), element(3, T)) end, {Dict, z, 1}},
+      fun(T) -> 'bt@stdlib@dictionary':'__method_at:put:'(element(1, T), element(2, T), element(3, T)) end, {Dict, z, 1}},
      {"Dictionary `at:ifAbsent:` (var block)",
-      fun(T) -> 'bt@stdlib@dictionary':'at:ifAbsent:'(element(1, T), element(2, T), element(3, T)) end, {Dict, z, Zero}},
-     {"Dictionary `merge:`", fun(T) -> 'bt@stdlib@dictionary':'merge:'(element(1, T), element(2, T)) end, {Dict, Dict}},
+      fun(T) -> 'bt@stdlib@dictionary':'__method_at:ifAbsent:'(element(1, T), element(2, T), element(3, T)) end, {Dict, z, Zero}},
+     {"Dictionary `merge:`", fun(T) -> 'bt@stdlib@dictionary':'__method_merge:'(element(1, T), element(2, T)) end, {Dict, Dict}},
      {"Dictionary `collect:` (var block)",
-      fun(T) -> 'bt@stdlib@dictionary':'collect:'(element(1, T), element(2, T)) end, {Dict, Id}},
-     {"`true and:` (var block)", fun(T) -> 'bt@stdlib@boolean':'and:'(element(1, T), element(2, T)) end, {true, Zero}},
-     {"`false or:` (var block)", fun(T) -> 'bt@stdlib@boolean':'or:'(element(1, T), element(2, T)) end, {false, Zero}},
-     {"`true xor:`", fun(T) -> 'bt@stdlib@boolean':'xor:'(element(1, T), element(2, T)) end, {true, false}},
+      fun(T) -> 'bt@stdlib@dictionary':'__method_collect:'(element(1, T), element(2, T)) end, {Dict, Id}},
+     {"`true and:` (var block)", fun(T) -> 'bt@stdlib@boolean':'__method_and:'(element(1, T), element(2, T)) end, {true, Zero}},
+     {"`false or:` (var block)", fun(T) -> 'bt@stdlib@boolean':'__method_or:'(element(1, T), element(2, T)) end, {false, Zero}},
+     {"`true xor:`", fun(T) -> 'bt@stdlib@boolean':'__method_xor:'(element(1, T), element(2, T)) end, {true, false}},
      {"Result `valueOrDo:` (error)",
-      fun(T) -> 'bt@stdlib@result':'valueOrDo:'(element(1, T), element(2, T)) end, {beamtalk_result:error(boom), Id}},
-     {"Result `map:`", fun(T) -> 'bt@stdlib@result':'map:'(element(1, T), element(2, T)) end, {beamtalk_result:ok(1), Id}}
+      fun(T) -> 'bt@stdlib@result':'__method_valueOrDo:'(element(1, T), element(2, T)) end, {beamtalk_result:error(boom), Id}},
+     {"Result `map:`", fun(T) -> 'bt@stdlib@result':'__method_map:'(element(1, T), element(2, T)) end, {beamtalk_result:ok(1), Id}}
     ].
 
 %% ---------------------------------------------------------------- measuring

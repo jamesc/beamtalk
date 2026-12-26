@@ -557,7 +557,12 @@ pub(super) fn run_probes(
     let module = core_module_name(core);
     let calls: Vec<(String, String)> = probes
         .iter()
-        .map(|p| (p.clone(), format!("'{module}':'{p}'(Self)")))
+        .map(|p| {
+            (
+                p.clone(),
+                format!("'{module}':'{}'(Self)", super::method_function(p)),
+            )
+        })
         .collect();
     // `collect:` rebuilds its result with the runtime's `from_list_like/2`, the identity on a
     // list receiver (the only receiver the probes use).
