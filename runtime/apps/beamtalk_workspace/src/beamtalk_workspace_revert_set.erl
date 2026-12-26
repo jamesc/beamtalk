@@ -86,9 +86,11 @@ revert_entries(Seqs) ->
     ok = beamtalk_capability:require(
         'changes revert:', 'Workspace', <<"Workspace changes revertAll:">>
     ),
+    %% The caller's: resolved outside the job the edit runs in.
+    Author = beamtalk_refactor_support:current_author_context(),
     Classes = lists:usort([?LOG:entry_class(E) || E <- entries_with(Seqs)]),
     beamtalk_repl_loader_support:edit_module_classes(
-        Classes, fun() -> revert_in_edit(Seqs) end, fun(Busy) -> {error, Busy} end
+        Classes, fun() -> revert_in_edit(Seqs, Author) end, fun(Busy) -> {error, Busy} end
     ).
 
 -doc """
@@ -124,14 +126,20 @@ undo_removal(ClassNameBin, Source, Removal) ->
     {ok, ok} = reinstall(ClassNameBin, Source, ?LOG:entry_source_file(Removal), Removal),
     ok.
 
--spec revert_in_edit([non_neg_integer()]) -> {ok, summary()} | {error, #beamtalk_error{}}.
-revert_in_edit(Seqs) ->
+-spec revert_in_edit([non_neg_integer()], beamtalk_refactor_support:author()) ->
+    {ok, summary()} | {error, #beamtalk_error{}}.
+revert_in_edit(Seqs, Author) ->
     Set = [E || E <- entries_with(Seqs), not ?LOG:entry_cancelled(E)],
     case [E || E <- Set, ?LOG:entry_flushed(E)] of
         [] when Set =:= [] ->
             {error, ?REVERT:revert_state_error(<<"revertAll: nothing to undo">>)};
         [] ->
             {Undone, Left} = undo_units(units(Set)),
+            %% Once all is undone: a rename of the set can be undone after the removal.
+            [
+                ok = beamtalk_repl_loader_renamed:after_undone_removal(?LOG:entry_class(E), Author)
+             || E <- Undone, ?LOG:entry_kind(E) =:= 'remove-class'
+            ],
             {ok, #{reverted => length(Undone), left => left(Left)}};
         Saved ->
             {error, saved_error(Saved)}
