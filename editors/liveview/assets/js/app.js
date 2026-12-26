@@ -47,10 +47,18 @@ function tabToken() {
   return token
 }
 
+const workspaceToken = tabToken()
+
 const liveSocket = new LiveSocket("/live", Socket, {
   longPollFallbackMs: 2500,
   hooks: Hooks,
-  params: { _csrf_token: csrfToken, workspace_token: tabToken() },
+  // Asked for again on every reconnect, when `/next`'s Workspace panel may have been
+  // folded or opened since (next_page.js).
+  params: () => ({
+    _csrf_token: csrfToken,
+    workspace_token: workspaceToken,
+    work_folded: document.documentElement.dataset.work === "folded",
+  }),
 })
 
 // Connect if there are any LiveViews on the page.

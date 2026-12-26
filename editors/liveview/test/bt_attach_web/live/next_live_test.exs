@@ -98,6 +98,39 @@ defmodule BtAttachWeb.NextLiveTest do
     end
   end
 
+  # Documentation with examples, one of them written to break out of an attribute.
+  defmodule Examples do
+    use BtAttachWeb.StubClientOverrides
+
+    def browse_class_definition(class) do
+      {:value, definition} = Stub.browse_class_definition(class)
+
+      comment = """
+      Counts.
+
+      ```beamtalk
+      c := Counter spawn
+      c increment  // => 1
+      ```
+
+      ```erlang
+      counter:start().
+      ```
+
+      ```beamtalk
+      "\\"><script>alert(1)</script>"
+      ```
+      """
+
+      {:value, %{definition | "comment" => comment}}
+    end
+
+    def browse_method_source(class, side, selector) do
+      {:value, method} = Stub.browse_method_source(class, side, selector)
+      {:value, %{method | "doc" => "Add one.\n\n```beamtalk\nCounter spawn increment\n```"}}
+    end
+  end
+
   setup %{conn: conn} do
     Application.put_env(:bt_attach, :workspace_client, Stub)
 
@@ -1553,6 +1586,58 @@ defmodule BtAttachWeb.NextLiveTest do
       assert_push_event(view, "work_set", %{text: "b\nc\nd"})
     end
 
+    test "an example of the documentation is put into the box, and not run", ctx do
+      Application.put_env(:bt_attach, :workspace_client, Examples)
+      view = open(ctx.conn, @increment)
+
+      view |> element(".doc-example .try[phx-value-code^='c := ']") |> render_click()
+      assert_push_event(view, "work_add", %{text: "c := Counter spawn\nc increment  // => 1"})
+      view |> element("#open-method .doc-example .try") |> render_click()
+      assert_push_event(view, "work_add", %{text: "Counter spawn increment"})
+
+      # The Erlang one has no button, and the text of one cannot become markup.
+      assert has_element?(view, "pre.doc-code", "counter:start().")
+      buttons = view |> render() |> Floki.parse_document!() |> Floki.find(".try")
+      assert length(buttons) == 3
+
+      refute has_element?(view, ".doc script")
+      view |> element(".try[phx-value-code*='script']") |> render_click()
+      assert_push_event(view, "work_add", %{text: ~S["\"><script>alert(1)</script>"]})
+      assert evals() == []
+
+      # Nor is there a button once the panel is gone.
+      lose_session(view)
+      assert has_element?(view, "#open-method pre.doc-code", "Counter spawn increment")
+      refute has_element?(view, ".try")
+      render_hook(view, "work_try", %{"code" => "1"})
+      refute_push_event(view, "work_add", %{text: "1"}, 50)
+
+      # Someone without the panel has the example only.
+      view = open(ctx.observer, @increment)
+      assert has_element?(view, "#open-method pre.doc-code", "Counter spawn increment")
+      refute has_element?(view, ".try")
+      render_hook(view, "work_try", %{"code" => "1"})
+      refute_push_event(view, "work_add", %{}, 50)
+    end
+
+    test "is folded where the browser has it folded, and an example opens it", %{conn: conn} do
+      Application.put_env(:bt_attach, :workspace_client, Examples)
+      view = open(conn, "/next")
+      refute has_element?(view, ".work.folded")
+      view |> element(".work .fold") |> render_click()
+      assert has_element?(view, ".work.folded")
+      assert_push_event(view, "work_open", %{open: false})
+
+      view = open(put_connect_params(conn, %{"work_folded" => true}), @increment)
+      assert has_element?(view, ".work.folded")
+      view |> element("#open-method .try") |> render_click()
+      refute has_element?(view, ".work.folded")
+      assert_push_event(view, "work_open", %{open: true})
+
+      view = open(put_connect_params(conn, %{"work_folded" => false}), "/next")
+      refute has_element?(view, ".work.folded")
+    end
+
     test "Stop ends the statement that runs and those after it", %{conn: conn} do
       gate = gate_eval()
       view = open(conn, "/next")
@@ -2380,7 +2465,7 @@ defmodule BtAttachWeb.NextLiveTest do
     view = open(conn, "/next")
 
     for event <-
-          ~w(print send accept find_search commit structure structure_typed structure_submit remove nonsense),
+          ~w(print work_try send accept find_search commit structure structure_typed structure_submit remove nonsense),
         do: render_hook(view, event)
 
     assert has_element?(view, "h1", "Counter")

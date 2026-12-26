@@ -17,7 +17,6 @@ defmodule BtAttachWeb.Live.Next.Code do
   import Phoenix.Component, only: [assign: 2, assign: 3, update: 3]
 
   alias BtAttach.ClassDefinition
-  alias BtAttach.DocFormat
   alias BtAttach.Facade
   alias BtAttachWeb.ClassTree
   alias BtAttachWeb.Live.FacadeError
@@ -203,7 +202,7 @@ defmodule BtAttachWeb.Live.Next.Code do
         |> Enum.filter(&(Map.get(&1, "superclass") == class))
         |> Enum.map(&name/1)
         |> Enum.sort(),
-      doc: definition |> text("comment") |> DocFormat.to_html(),
+      doc: text(definition, "comment"),
       definition: SourceLines.split(text(definition, "definition") || ""),
       definition_note: ClassDefinition.note(definition),
       # The Erlang module that does the work of a `native:` class.
@@ -389,7 +388,7 @@ defmodule BtAttachWeb.Live.Next.Code do
       all_lines: lines,
       lines: SourceLines.drop_doc(lines),
       signature: text(info, "signature"),
-      doc: info |> text("doc") |> DocFormat.to_html(),
+      doc: text(info, "doc"),
       erlang: nil,
       derived: Map.get(info, "source_status") == "synthetic",
       error: nil

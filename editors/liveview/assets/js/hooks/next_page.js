@@ -3,7 +3,8 @@
 //
 // NextPage — the hook on the root of `/next` (ADR 0169). It paints the code on
 // the page again after every change to it, puts plain code on the clipboard, and
-// starts a newly opened place at its top.
+// starts a newly opened place at its top. It also keeps in the browser whether the
+// Workspace panel is folded.
 
 import { copied, paint } from "./code_paint"
 
@@ -35,6 +36,16 @@ export const NextPage = {
         repaint()
       }
     })
+    // On the root element, which no patch touches. A new page reads the storage before
+    // it is drawn (next_root.html.heex), and tells the server (app.js).
+    this.handleEvent("work_open", ({ open }) => {
+      const work = open ? "open" : "folded"
+      document.documentElement.dataset.work = work
+      try {
+        window.localStorage.setItem("bt.next.work", work)
+      } catch {}
+    })
+
     this.observer.observe(this.el, { childList: true, subtree: true, characterData: true })
     paint(this.el)
 

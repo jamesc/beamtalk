@@ -123,6 +123,32 @@ defmodule BtAttachWeb.NextBrowserTest do
     |> assert_has(".printed", text: "21")
   end
 
+  test "an example goes below what is written, and the folded panel stays so", %{conn: conn} do
+    conn
+    |> visit("/next/code/Collection/instance/inject%3Ainto%3A")
+    |> assert_has(".phx-connected #work-cm .cm-content")
+    |> type("#work-cm .cm-content", "mine := 1")
+    |> click(".work .fold", "Workspace")
+    |> assert_has(".work.folded")
+    # The page is loaded again, and never drawn with an open panel's column.
+    |> visit("/next/code/Collection/instance/inject%3Ainto%3A")
+    |> evaluate(
+      "[document.documentElement.dataset.work, " <>
+        "getComputedStyle(document.querySelector('.body')).getPropertyValue('--work')]",
+      fn found -> assert found == ["folded", "44px"] end
+    )
+    |> assert_has(".phx-connected .work.folded")
+    |> press("#open-method .try >> nth=0", "Enter")
+    |> refute_has(".work.folded")
+    |> assert_has("#work-cm .cm-line:nth-child(1)", text: "mine := 1", exact: true)
+    |> assert_has("#work-cm .cm-line:nth-child(2)", text: "inject:")
+    |> refute_has(".entry")
+    |> evaluate(
+      "[document.activeElement.className.includes('cm-content'), localStorage['bt.next.work']]",
+      fn found -> assert found == [true, "open"] end
+    )
+  end
+
   test "Enter takes the chosen completion, and runs once the name is complete", %{conn: conn} do
     conn
     |> visit("/next")

@@ -13,6 +13,7 @@ defmodule BtAttachWeb.Live.Next.Components do
 
   use BtAttachWeb, :html
 
+  alias BtAttach.DocFormat
   alias BtAttachWeb.Live.Next.Paths
 
   attr :lines, :list, required: true, doc: "`SourceLines.split/2` lines"
@@ -23,6 +24,43 @@ defmodule BtAttachWeb.Live.Next.Components do
     <div class="bt-code" role={@label && "group"} aria-label={@label}>
       <div :for={line <- @lines} class="ln" style={"--i:#{line.indent}"} phx-no-format><%= for segment <- line.segments do %><.segment segment={segment} /><% end %></div>
     </div>
+    """
+  end
+
+  attr :text, :string, required: true, doc: "a doc comment, or `nil`"
+  attr :try, :boolean, required: true, doc: "whether there is a Workspace to put an example in"
+
+  @doc "The documentation of a class or a method."
+  def doc(assigns) do
+    control = if assigns.try, do: &try_it(%{__changed__: nil, code: &1})
+    assigns = assign(assigns, :html, DocFormat.to_html(assigns.text, control: control))
+
+    ~H"""
+    <div :if={@html} class="doc">{@html}</div>
+    """
+  end
+
+  defp try_it(assigns) do
+    ~H"""
+    <button
+      type="button"
+      class="icon try"
+      phx-click="work_try"
+      phx-value-code={@code}
+      title="Try it in the Workspace"
+      aria-label="Try it in the Workspace"
+    >
+      <svg aria-hidden="true" width="15" height="15" viewBox="0 0 16 16">
+        <path
+          d="M2 8h8M7 4.8L10.2 8 7 11.2M13.5 3v10"
+          fill="none"
+          stroke="currentColor"
+          stroke-width="1.4"
+          stroke-linecap="round"
+          stroke-linejoin="round"
+        />
+      </svg>
+    </button>
     """
   end
 
