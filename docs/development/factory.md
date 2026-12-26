@@ -62,8 +62,11 @@ A foreman decides after each stage how it goes on. Your answers go to the agents
    - Linear: a personal API key with only the permission to read. Triager and planner get it.
    - GitHub: a fine-grained token for `jamesc/beamtalk` alone, with read and write access to `Contents`
      and `Pull requests`, that ends after some days. Only the service gets it.
-     It can push to every branch and tag that isn't protected, and a tag `v*` starts a release. So `main`
-     and the tags `v*` must be protected by rulesets that the token's account can't bypass.
+     It acts as you, and code that the coder runs can read it. That code could merge a pull request,
+     replace the files of a release, or push a tag `v*`, which starts a release. So let the token end
+     soon, and in the repository's settings require checks for `main`, make releases immutable, and add a
+     ruleset for the tags `v*` that nobody can bypass. That one also refuses your own release tag
+     ([releasing](releasing.md)): turn it off for that push.
 
    Run each line alone, paste the key and press Enter. Nothing shows:
 
@@ -92,6 +95,9 @@ A foreman decides after each stage how it goes on. Your answers go to the agents
 - **Follow the pull request.** It doesn't see CI, review comments or conflicts. You do that at `ship`, and
   you merge: the factory never does.
 - **Change the title or text** of the open pull request, or add a label such as `ci:corpus`.
+- **Mend a conflict with `main`.** The coder may not run `git fetch` or `git merge`. Do that yourself on
+  the pull request, best just before you merge: the task's clone doesn't get your commits, so a later push
+  by the service would be refused.
 - **Change `.github/workflows`.** Such a push is refused unless you allow it in the permissions.
 - **Write to Linear.** An issue doesn't move to In Progress, and gets no comments.
 - **See open pull requests** that the issue doesn't link to.
