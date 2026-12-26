@@ -33,6 +33,57 @@ defmodule BtAttach.DocFormatTest do
     refute html("- item\n    <!-- note -->\n- more") =~ "note"
   end
 
+  describe "a control on each Beamtalk example" do
+    defp with_control(
+           doc,
+           control \\ &{:safe, ["<b>", String.length(&1) |> to_string(), "</b>"]}
+         ),
+         do: doc |> DocFormat.to_html(control: control) |> Phoenix.HTML.safe_to_string()
+
+    test "is beside a fenced block marked beamtalk" do
+      assert with_control("Text.\n\n```beamtalk\na := 1\na + 1\n```\nMore.") ==
+               ~s(<p class="doc-p">Text.</p><div class="doc-example"><pre class="doc-code">) <>
+                 ~s(<code>a := 1\na + 1</code></pre><b>12</b></div><p class="doc-p">More.</p>)
+
+      for fence <- ["``` beamtalk", "  ```beamtalk", "```beamtalk title"],
+          do: assert(with_control(fence <> "\nx\n```") =~ "<b>1</b>")
+    end
+
+    test "is on no other block, and leaves it as it is without the control" do
+      for doc <- [
+            "```erlang\nfoo().\n```",
+            "```bash\nls\n```",
+            "```\nplain\n```",
+            "```beamtalkish\nx\n```",
+            "```beamtalk\n\n```",
+            "Examples\n\n    c increment",
+            "# Head\n\n- `one`\n- two"
+          ],
+          do: assert(with_control(doc) == html(doc))
+    end
+
+    test "gets the text as written, while the page gets it escaped" do
+      code = ~s|"<script>alert('x')</script>" & 'y'|
+      test = self()
+
+      out =
+        with_control("```beamtalk\n#{code}\n```", fn text ->
+          send(test, {:code, text})
+          text
+        end)
+
+      assert_received {:code, ^code}
+      refute out =~ "<script"
+    end
+
+    test "never puts the language of a block, or anything after it, on the page" do
+      out = with_control("```beamtalk <img src=x onerror=alert(1)>\nx\n```")
+      refute out =~ "img"
+      assert out =~ "<b>1</b>"
+      refute html("```<script>\nx\n```") =~ "script"
+    end
+  end
+
   describe "empty input" do
     test "nil renders nothing" do
       assert DocFormat.to_html(nil) == nil

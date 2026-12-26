@@ -119,7 +119,8 @@ kbd { font: inherit; font-size: 12px; opacity: .8; }
 /* The Workspace panel: at the right of every view, or below it in a narrow window */
 .body { grid-template: minmax(0, 1fr) / 260px minmax(0, 1fr) var(--work, 420px); }
 .body.changes { grid-template-columns: minmax(0, 1fr) var(--work, 420px); }
-.body.work-folded { --work: 44px; }
+/* On the root element, where it is known before the panel is there. */
+[data-work="folded"] .body { --work: 44px; }
 .work { grid-column: -2 / -1; min-width: 0; min-height: 0; display: flex; flex-direction: column; background: var(--side); border-left: 1px solid var(--line); }
 .work-bar { flex: none; display: flex; align-items: center; gap: 4px 12px; min-height: 32px; padding: 0 10px 0 12px; }
 .work-bar .last { flex: 1; min-width: 0; color: var(--mute); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; display: none; }
@@ -137,11 +138,11 @@ kbd { font: inherit; font-size: 12px; opacity: .8; }
 .entry-code .again { height: 20px; }
 /* A finger needs more room than these show. */
 .work .icon, .round { position: relative; }
-.work .icon::after, .round::after { content: ""; position: absolute; inset: -5px; }
+:is(.work, .doc) .icon::after, .round::after { content: ""; position: absolute; inset: -5px; }
 .entry-code .again:hover { background: var(--side); }
 @media (hover: hover) {
-  .entry-code .again { opacity: 0; }
-  .entry:hover .again, .again:focus-visible { opacity: 1; }
+  .entry-code .again, .try { opacity: 0; }
+  .entry:hover .again, .doc-example:hover .try, :is(.again, .try):focus-visible { opacity: 1; }
 }
 .entry .given, .entry .note { margin: 0; padding: 0 8px; }
 .entry .ran .note { padding: 0; }
@@ -234,6 +235,9 @@ kbd { font: inherit; font-size: 12px; opacity: .8; }
 .gap { color: var(--mute); font-family: system-ui, sans-serif; padding: 4px 0; }
 .doc pre.doc-code { margin: 5px 0 0; padding: 6px 10px; border-radius: 7px; background: var(--side); white-space: pre-wrap; overflow-wrap: anywhere; }
 .open .doc pre.doc-code { background: var(--bg); }
+.doc .doc-example { position: relative; margin-top: 5px; }
+.doc .doc-example pre.doc-code { margin: 0; padding-right: 36px; }
+.try { position: absolute; top: 4px; right: 5px; }
 
 /* The same colours twice: painted over the page's code (code_paint.js), and in
    the editor (bt_highlight.js). Comments stay readable, not faint. */
@@ -317,7 +321,7 @@ a.slot:hover { background: var(--side); }
 /* A finger needs more room than a mouse, also in a wide window */
 @media (max-width: 900px), (pointer: coarse) {
   .btn, .link, .sel, .item, .slot, .hit, .change .name, .dialog input { min-height: 44px; }
-  .work .icon::after, .round::after { inset: -10px; }
+  :is(.work, .doc) .icon::after, .round::after { inset: -10px; }
   .field, .proc { min-height: 40px; }
   .tab, .fold, .file, .def summary, .seg button { min-height: 36px; }
   .file input { width: 20px; height: 20px; }

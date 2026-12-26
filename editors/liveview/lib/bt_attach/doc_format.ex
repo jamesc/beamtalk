@@ -25,6 +25,10 @@ defmodule BtAttach.DocFormat do
   doc-comment can never inject HTML — the only tags emitted are the ones this
   module produces. The result is a `Phoenix.HTML`-safe tuple, ready to render
   directly in a HEEx template.
+
+  A caller can put a control of its own on each Beamtalk example (the `:control`
+  option). It gets the example's text as written, not escaped, and answers a
+  `Phoenix.HTML.Safe` value; a HEEx template escapes the text it is given.
   """
 
   @typedoc "A `Phoenix.HTML`-safe value, or `nil` when there is nothing to render."
@@ -35,11 +39,15 @@ defmodule BtAttach.DocFormat do
 
   Returns `nil` for `nil` / blank input (the caller renders no doc block), or a
   `{:safe, iodata}` tuple otherwise.
-  """
-  @spec to_html(binary() | nil) :: safe()
-  def to_html(nil), do: nil
 
-  def to_html(doc) when is_binary(doc) do
+  With `:control`, a fenced block marked `beamtalk` that has any code is wrapped
+  in a `doc-example` element, with what the function answers for its code after it.
+  """
+  @spec to_html(binary() | nil, control: (binary() -> Phoenix.HTML.Safe.t())) :: safe()
+  def to_html(doc, opts \\ [])
+  def to_html(nil, _opts), do: nil
+
+  def to_html(doc, opts) when is_binary(doc) do
     case String.trim(doc) do
       "" ->
         nil
@@ -49,7 +57,7 @@ defmodule BtAttach.DocFormat do
           doc
           |> normalize_newlines()
           |> String.split("\n")
-          |> blocks([])
+          |> blocks([], opts[:control])
           |> Enum.reverse()
 
         {:safe, html}
@@ -61,22 +69,22 @@ defmodule BtAttach.DocFormat do
   # Walk the lines, accumulating rendered blocks (newest-first; the caller
   # reverses). Each clause consumes one block's worth of lines and recurses on
   # the rest.
-  defp blocks([], acc), do: acc
+  defp blocks([], acc, _control), do: acc
 
   # Fenced code block: collect verbatim lines until the closing fence (or EOF),
   # so code is never interpreted as markup.
-  defp blocks([line | rest], acc) do
+  defp blocks([line | rest], acc, control) do
     cond do
       fence?(line) ->
         {code_lines, after_fence} = take_until_fence(rest, [])
-        blocks(after_fence, [code_block(code_lines) | acc])
+        blocks(after_fence, [fenced_block(line, code_lines, control) | acc], control)
 
       heading_level(line) > 0 ->
-        blocks(rest, [heading_block(line) | acc])
+        blocks(rest, [heading_block(line) | acc], control)
 
       list_item?(line) ->
         {items, after_list} = take_list_items([line | rest], [])
-        blocks(after_list, [list_block(items) | acc])
+        blocks(after_list, [list_block(items) | acc], control)
 
       indented_code?(line) ->
         # An indented code block at block-start (the fence?/heading/list clauses
@@ -84,15 +92,15 @@ defmodule BtAttach.DocFormat do
         # top-level code block — a list item's indented continuation never
         # reaches this clause because `list_item?` claimed it first).
         {code_lines, after_code} = take_indented_code([line | rest], [])
-        blocks(after_code, [code_block(strip_indent(code_lines)) | acc])
+        blocks(after_code, [code_block(strip_indent(code_lines)) | acc], control)
 
       blank?(line) or comment?(line) ->
         # A paragraph separator on its own — nothing to emit.
-        blocks(rest, acc)
+        blocks(rest, acc, control)
 
       true ->
         {para_lines, after_para} = take_paragraph([line | rest], [])
-        blocks(after_para, [paragraph_block(para_lines) | acc])
+        blocks(after_para, [paragraph_block(para_lines) | acc], control)
     end
   end
 
@@ -187,6 +195,17 @@ defmodule BtAttach.DocFormat do
     ["<pre class=\"doc-code\"><code>", escape(Enum.join(lines, "\n")), "</code></pre>"]
   end
 
+  defp fenced_block(fence, lines, control) do
+    code = Enum.join(lines, "\n")
+
+    if control != nil and beamtalk?(fence) and not blank?(code) do
+      control = code |> control.() |> Phoenix.HTML.Safe.to_iodata()
+      ["<div class=\"doc-example\">", code_block(lines), control, "</div>"]
+    else
+      code_block(lines)
+    end
+  end
+
   defp heading_block(line) do
     level = heading_level(line)
     text = line |> String.replace(~r/^\#{1,6}\s*/, "") |> String.trim()
@@ -256,6 +275,9 @@ defmodule BtAttach.DocFormat do
   defp comment?(line), do: line =~ ~r/^\s*<!--.*-->\s*$/
 
   defp fence?(line), do: String.starts_with?(String.trim_leading(line), "```")
+
+  # The language is the first word after the fence.
+  defp beamtalk?(fence), do: fence =~ ~r/^\s*```+\s*beamtalk(\s|$)/
 
   defp heading_level(line) do
     case Regex.run(~r/^(\#{1,6})\s/, line) do

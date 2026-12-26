@@ -206,6 +206,15 @@ export const CmEditor = {
         this.setText(text)
         this.view.focus()
       })
+      // An example goes below what is written, once: a second click finds it there.
+      this.handleEvent("work_add", ({ text }) => {
+        const written = this.view.state.doc.toString()
+        if (written.trim() === "") this.setText(text)
+        else if (!`\n${written}`.endsWith(`\n${text}`)) {
+          this.setText(written + (written.endsWith("\n") ? "" : "\n") + text)
+        }
+        this.view.focus()
+      })
     }
     // A message picked from the list beside the box of an object.
     this.el.addEventListener("bt:write", ({ detail }) => {

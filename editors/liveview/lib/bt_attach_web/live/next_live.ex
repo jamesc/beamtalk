@@ -93,7 +93,12 @@ defmodule BtAttachWeb.NextLive do
       |> assign(tests())
 
     if connected?(socket),
-      do: {:ok, socket |> assign(:token, WorkspaceSession.token(socket)) |> attach()},
+      do:
+        {:ok,
+         socket
+         |> assign(:token, WorkspaceSession.token(socket))
+         |> Work.restore_open()
+         |> attach()},
       else: {:ok, socket}
   end
 
@@ -392,7 +397,7 @@ defmodule BtAttachWeb.NextLive do
   end
 
   def handle_event("work_fold", _params, socket),
-    do: {:noreply, update(socket, :work_open, &(not &1))}
+    do: {:noreply, Work.open(socket, not socket.assigns.work_open)}
 
   def handle_event("work_clear", _params, socket),
     do: {:noreply, Work.clear(socket)}
@@ -403,6 +408,11 @@ defmodule BtAttachWeb.NextLive do
       entry -> {:noreply, push_event(socket, "work_set", %{text: Work.text(entry)})}
     end
   end
+
+  # An example of the documentation: it is put into the box, and never run.
+  def handle_event("work_try", %{"code" => code}, %{assigns: %{role: :owner}} = socket)
+      when is_binary(code),
+      do: {:noreply, socket |> Work.open(true) |> push_event("work_add", %{text: code})}
 
   def handle_event("send", %{"message" => message}, socket) when is_binary(message) do
     case socket.assigns.object do
@@ -746,7 +756,7 @@ defmodule BtAttachWeb.NextLive do
   # and sends the same name.
   defp method(assigns) do
     ~H"""
-    <div :if={@method.doc && !@editing} class="doc">{@method.doc}</div>
+    <.doc :if={!@editing} text={@method.doc} try={@owner} />
     <.editor :if={@editing} editing={@editing} error={@error} running={@running} />
     <.code
       :if={@method.source && !@editing}

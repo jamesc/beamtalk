@@ -43,7 +43,7 @@
     </button>
   </div>
 
-  <div class={["body", @view, @list_open && "list-open", !@work_open && "work-folded"]}>
+  <div class={["body", @view, @list_open && "list-open"]}>
     <nav :if={@view == :code} class="list" aria-label="Classes">
       <.filter
         id="class-filter"
@@ -241,7 +241,7 @@
           <p :if={Code.note(@edit_note, @page)} class="amber lines" role="status">
             {Code.note(@edit_note, @page)}
           </p>
-          <div :if={@page.doc} class="doc">{@page.doc}</div>
+          <.doc text={@page.doc} try={@role == :owner} />
           <details class="def">
             <summary>Definition</summary>
             <.code lines={@page.definition} label={"Definition of #{@page.name}"} />

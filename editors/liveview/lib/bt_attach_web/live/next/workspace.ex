@@ -12,7 +12,7 @@ defmodule BtAttachWeb.Live.Next.Workspace do
   use BtAttachWeb, :html
 
   import BtAttachWeb.Live.Next.Components, only: [code: 1]
-  import Phoenix.LiveView, only: [connected?: 1]
+  import Phoenix.LiveView, only: [connected?: 1, get_connect_params: 1, push_event: 3]
 
   alias BtAttach.SessionRegistry
   alias BtAttachWeb.Live.Next.Paths
@@ -40,6 +40,14 @@ defmodule BtAttachWeb.Live.Next.Workspace do
       work_taken: false,
       row_kept: false
     }
+
+  @doc "Open or fold the panel. The page keeps which in the browser (`next_page.js`)."
+  def open(socket, open?),
+    do: socket |> assign(:work_open, open?) |> push_event("work_open", %{open: open?})
+
+  @doc "Begin as the browser has it: folded when it was left folded, else open."
+  def restore_open(socket),
+    do: assign(socket, :work_open, get_connect_params(socket)["work_folded"] != true)
 
   @doc """
   Add what a run gave at the end of the list; nothing runs then. `rest` are the
