@@ -337,16 +337,8 @@ pub(crate) fn run_local_unchecked(
     run_unchecked(args, cwd, LOCAL_TIMEOUT)
 }
 
-/// Run a network git command with [`network_timeout`].
-pub(crate) fn run_network(
-    env: &Env,
-    args: &[&str],
-    cwd: impl AsRef<Path>,
-) -> Result<GitOutput, GitError> {
-    run(args, cwd, network_timeout(env))
-}
-
-/// Like [`run_network`], but a non-zero exit is returned, not raised.
+/// Run a network git command with [`network_timeout`]; a non-zero exit is
+/// returned, not raised.
 pub(crate) fn run_network_unchecked(
     env: &Env,
     args: &[&str],
