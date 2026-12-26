@@ -662,6 +662,45 @@ mod tests {
         assert_eq!(result.diagnostics.len(), 0, "{:?}", result.diagnostics);
     }
 
+    /// The classes of the file have their package only after the first check.
+    #[test]
+    fn a_sealed_superclass_of_the_same_file_is_reported_when_written_with_its_package() {
+        let result = crate::semantic_analysis::analyse_full(
+            &parse_bt("sealed Object subclass: Late\napp@Late subclass: X\n"),
+            crate::semantic_analysis::AnalysisContext::default().with_current_package("app"),
+        );
+        let sealed: Vec<_> = result
+            .diagnostics
+            .iter()
+            .filter(|d| d.message.contains("sealed"))
+            .map(|d| &d.message)
+            .collect();
+        assert_eq!(sealed, ["Cannot subclass sealed class `Late`"]);
+    }
+
+    #[test]
+    fn a_class_below_an_unlinked_one_keeps_no_error_of_the_other_package() {
+        let mut infos = ClassHierarchy::extract_class_infos(&parse_bt(
+            "Object subclass: Open\n  sealed k => 1\n",
+        ));
+        ClassHierarchy::stamp_package_on_infos(&mut infos, "dep");
+        let context = crate::semantic_analysis::PackageContext::new().with_classes(infos);
+        let result = crate::semantic_analysis::analyse_full(
+            &parse_bt("json@Open subclass: X\nX subclass: Y\n  k => 2\n"),
+            crate::semantic_analysis::AnalysisContext::default()
+                .with_current_package("app")
+                .with_package(&context),
+        );
+        assert!(
+            !result
+                .diagnostics
+                .iter()
+                .any(|d| d.message.contains("sealed")),
+            "{:?}",
+            result.diagnostics
+        );
+    }
+
     /// The same for a superclass the compiler has from the start.
     #[test]
     fn a_builtin_is_not_the_superclass_of_another_package() {
