@@ -5,3 +5,4 @@ Cannot flush two renames of the same class	documented: a class renamed twice nee
 Undo the removal of the class, flush the rename	documented: a removal and a rename pending in one file; the conflict says how to go on
 Cannot flush a remove-class entry alongside other pending patches	documented: a removal after other unsaved edits of the class; the conflict says to flush them first
 cannot reinstall \w+; its file's current on-disk content	bug: the removal of a class can't be undone when methods that shared a line in its file were edited before
+after .Workspace load: .*superclass is nil, not Fz	bug: a file that says the old name of a renamed class loads without its superclass when another class had that name for a while (it says so)

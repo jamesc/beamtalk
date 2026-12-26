@@ -98,6 +98,7 @@ renamed_edits_test_() ->
         fun class_rename_after_one_file_failed/1,
         fun removal_after_a_class_rename/1,
         fun edits_when_a_new_class_took_the_old_name/1,
+        fun two_removals_under_one_name/1,
         fun flush_of_one_class_after_a_rename/1,
         fun removal_of_a_class_that_took_the_old_name/1,
         fun removal_of_a_new_class_after_its_rename/1,
@@ -1145,6 +1146,24 @@ edits_when_a_new_class_took_the_old_name(#{project := Project, unique := U}) ->
         end}
      || First <- [saved, new], Side <- [instance, class]
     ].
+
+%% A class is removed, and so is the next one of its name, which has another file. Both go.
+two_removals_under_one_name(#{project := Project, unique := U}) ->
+    {"two removals under one name", fun() ->
+        beamtalk_workspace_changelog:clear(),
+        Name = "Twice" ++ U,
+        Dir = fun(D) -> filename:join([Project, D, file_name(Name)]) end,
+        create(saved, filename:join(Project, "one"), Name, instance),
+        eval([Name, " removeFromSystem"]),
+        create(new, filename:join(Project, "two"), Name, instance),
+        save(Name, instance, "aa", "5"),
+        #{conflicts := []} = accounted(fun beamtalk_workspace_flush:flush/0),
+        eval([Name, " removeFromSystem"]),
+        #{conflicts := []} =
+            accounted(fun beamtalk_workspace_flush:flush_including_destructive/0),
+        ?assertEqual([false, false], [filelib:is_file(Dir(D)) || D <- ["one", "two"]]),
+        ?assertEqual([], beamtalk_workspace_changelog:active_entries())
+    end}.
 
 %% A flush of one class takes the edits from before its rename, and none of another class
 %% that had the name or has it now. A name without a class stands for the edits under it.

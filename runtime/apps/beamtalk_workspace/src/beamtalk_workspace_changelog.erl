@@ -572,8 +572,8 @@ pending_seqs_since_defined(Target) ->
         end,
     Since =
         case Class of
-            %% A rename took the name since: nothing is as recent as that.
-            {_, {renamed_by, _}} -> [];
+            %% Something took the name since: nothing is as recent as that.
+            {_, {name_lost_by, _}} -> [];
             _ -> [E#entry.seq || E <- edits_since_defined(Class, Selector, Side)]
         end,
     [Seq || Seq <- pending_target_seqs(Target), lists:member(Seq, Since)].
@@ -1181,15 +1181,15 @@ survivor_seqs(Entries) ->
 %% target of its own while that rename is pending: it applies to the renamed file, so it
 %% neither replaces nor is replaced by an edit of the same selector made before the rename.
 %%
-%% The class is not its name alone (`class_key/1`, BT-7156): once a class is renamed,
-%% another one can take the old name while the rename is pending.
+%% The class is not its name alone (`class_key/1`, BT-7156): once a class is renamed or
+%% removed, another one can take its name while that is pending.
 -type shadow_key() ::
     {class_key(), binary() | undefined, side() | undefined}
     | {class_key(), undefined, kind()}
     | {class_key(), undefined, kind(), {after_rename, non_neg_integer()}}
     | {class_key(), binary(), side() | undefined, {after_rename, non_neg_integer()}}
     | {rename, non_neg_integer()}.
--type class_key() :: binary() | {binary(), {renamed_by, non_neg_integer()}}.
+-type class_key() :: binary() | {binary(), {name_lost_by, non_neg_integer()}}.
 -spec shadow_key(entry()) -> shadow_key().
 shadow_key(#entry{} = E) ->
     case {beamtalk_workspace_kinds:rename(E#entry.kind), E#entry.selector} of
@@ -1215,33 +1215,33 @@ pending_rename_before(Entry) ->
         Renames -> (lists:last(Renames))#entry.seq
     end.
 
-%% The class an entry is about: its name, and the pending rename that has taken the name
-%% from it since, if there is one. A rename that is written or undone counts no more: an
-%% edit from before it is written first, or has its class back under the old name.
+%% The class an entry is about: its name, and the pending rename or removal that has taken
+%% the name from it, if there is one. One that is written or undone counts no more: an edit
+%% from before it is written first or retired, or has its class back under the old name.
 -spec class_key(entry()) -> class_key().
 class_key(#entry{class = Class} = Entry) ->
-    case renamed_by(Entry) of
+    case name_lost_by(Entry) of
         undefined -> Class;
-        Seq -> {Class, {renamed_by, Seq}}
+        #entry{seq = Seq} -> {Class, {name_lost_by, Seq}}
     end.
 
--spec renamed_by(entry()) -> non_neg_integer() | undefined.
-renamed_by(#entry{seq = Seq} = Entry) ->
+-spec name_lost_by(entry()) -> entry() | undefined.
+name_lost_by(#entry{class = Class, kind = Kind, seq = Seq} = Entry) ->
     %% Only what is pending can be confused with an edit of a newer class.
-    case is_active(Entry) andalso name_events(Seq, infinity, entries()) of
-        false -> undefined;
-        Events -> renamed_by(Entry#entry.class, Events)
-    end.
-
--spec renamed_by(binary(), [entry()]) -> non_neg_integer() | undefined.
-renamed_by(Class, Events) ->
-    case [E || E <- Events, name_lost(E) =:= Class] of
-        [#entry{kind = 'rename-class', seq = Seq} = E | _] ->
-            case is_active(E) of
-                true -> Seq;
-                false -> undefined
+    case is_active(Entry) andalso Kind =/= 'remove-class' of
+        true ->
+            case [E || E <- name_events(Seq, infinity, entries()), name_lost(E) =:= Class] of
+                [E | _] ->
+                    case is_active(E) of
+                        true -> E;
+                        false -> undefined
+                    end;
+                [] ->
+                    undefined
             end;
-        _ ->
+        false when Kind =:= 'remove-class' ->
+            Entry;
+        false ->
             undefined
     end.
 
@@ -1270,7 +1270,10 @@ name since has nothing to do with it.
 """.
 -spec is_of_class(entry(), binary()) -> boolean().
 is_of_class(#entry{class = Class} = Entry, Class) ->
-    renamed_by(Entry) =:= undefined;
+    case name_lost_by(Entry) of
+        #entry{kind = 'rename-class'} -> false;
+        _ -> true
+    end;
 is_of_class(_Entry, _Class) ->
     false.
 
