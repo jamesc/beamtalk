@@ -21,6 +21,7 @@ and must keep the rules `beamtalk_workspace_flush_renamed_edits_tests` lists.
 
 -import(beamtalk_workspace_flush_test_helpers, [
     accounted/1,
+    eval/1,
     fixture/1,
     in_steps/0,
     load/2,
@@ -37,7 +38,10 @@ edit_rename_orders_test_() ->
     fixture([
         fun three_steps/1,
         fun same_text_both_ways/1,
-        fun one_of_two_renames_written/1
+        fun one_of_two_renames_written/1,
+        fun conflicts_say_what_works/1,
+        fun edit_that_waits_for_another_rename/1,
+        fun method_rename_between_two_class_renames/1
     ]).
 
 %% `same_text_both_ways/1` has the shorter ones. All at once, which goes on in steps where
@@ -82,6 +86,130 @@ one_of_two_renames_written(Ctx) ->
         %% written edit cannot be undone.
         {After, _} <- edit_sequences(1, {Exists, maps:get(First, #{aa => none, xx => Undo})})
     ].
+
+%% Two method renames, an edit of the method that one of them renames, and a class rename, in
+%% every order. Doing what the conflicts say, and nothing else, writes everything.
+conflicts_say_what_works(Ctx) ->
+    [
+        {sequence_name([Side, Order, Edit]), fun() -> advised_case(Ctx, Side, Order, Edit) end}
+     || Side <- [instance, class],
+        A <- [aa, xx, edit, rename_class],
+        B <- [aa, xx, edit, rename_class] -- [A],
+        C <- [aa, xx, edit, rename_class] -- [A, B],
+        [D] <- [[aa, xx, edit, rename_class] -- [A, B, C]],
+        Order <- [[A, B, C, D]],
+        Edit <- [save, remove],
+        %% A removed method can't be renamed.
+        Edit =:= save orelse lists:member(aa, lists:takewhile(fun(S) -> S =/= edit end, Order))
+    ].
+
+%% The shortest of these where `Workspace flush` can't write what is in the way: the edit is made
+%% after the first rename, and the second one has nothing to do with it.
+edit_that_waits_for_another_rename(#{project := Project}) ->
+    {"an edit between two renames", fun() ->
+        beamtalk_workspace_changelog:clear(),
+        Class = "Waits" ++ beamtalk_test_unique:id(),
+        load(
+            filename:join(Project, Class ++ ".bt"),
+            text(Class, instance, [{"xx", "3"}, {"aa", "1"}])
+        ),
+        step(Class, instance, {rename, aa, bbb}, 0),
+        step(Class, instance, {rename, xx, yyyy}, 0),
+        step(Class, instance, {remove, bbb}, 0),
+        {ok, #{conflicts := [#{detail := Detail}]}} =
+            beamtalk_workspace_flush:flush('rename-method', true),
+        ?assertMatch(
+            {_, _},
+            binary:match(
+                Detail,
+                <<"`Workspace changes flushKinds: #(#'remove-method', #'rename-method') confirmDestructive: true`">>
+            )
+        ),
+        #{flushed := 0} = accounted(fun beamtalk_workspace_flush:flush/0),
+        {ok, #{conflicts := [], flushed := 3}} =
+            beamtalk_workspace_flush:flush_kinds(['remove-method', 'rename-method'], true)
+    end}.
+
+%% No flush writes the method rename: it is made after one class rename and before the other.
+method_rename_between_two_class_renames(#{project := Project}) ->
+    {"a method rename between two class renames", fun() ->
+        beamtalk_workspace_changelog:clear(),
+        Id = beamtalk_test_unique:id(),
+        [Used, User] = ["Used" ++ Id, "User" ++ Id],
+        load(
+            filename:join(Project, Used ++ ".bt"), text(Used, instance, [{"xx", "3"}, {"aa", "1"}])
+        ),
+        load(
+            filename:join(Project, User ++ ".bt"),
+            text(User, instance, [{"xx", Used ++ " new xx"}, {"aa", "1"}])
+        ),
+        rename_class(Used, "New" ++ Used),
+        step(User, instance, {rename, aa, bbb}, 0),
+        rename_class(User, "New" ++ User),
+        Conflicts = fun() ->
+            {ok, #{conflicts := Found}} = beamtalk_workspace_flush:flush_including_destructive(),
+            Found
+        end,
+        [#{detail := Detail} | _] = Conflicts(),
+        Undo = iolist_to_binary(["Undo the rename of ", User, " to New", User, ", flush the rest"]),
+        ?assertMatch({_, _}, binary:match(Detail, Undo)),
+        undo("New" ++ User, 'rename-class', undefined),
+        ?assertEqual([], Conflicts()),
+        rename_class(User, "New" ++ User),
+        ?assertEqual([], Conflicts()),
+        ?assertEqual([], beamtalk_workspace_changelog:active_entries()),
+        ?assertEqual(3, eval(["New", User, " new xx"])),
+        ?assertEqual(1, eval(["New", User, " new bbb"]))
+    end}.
+
+advised_case(#{project := Project, unique := U}, Side, Order, Edit) ->
+    beamtalk_workspace_changelog:clear(),
+    First = "Advice" ++ U ++ "x" ++ beamtalk_test_unique:id(),
+    load(filename:join(Project, First ++ ".bt"), text(First, Side, [{"xx", "3"}, {"aa", "1"}])),
+    {Class, _} = lists:foldl(
+        fun
+            (rename_class, {Name, Method}) ->
+                rename_class(Name, "New" ++ Name),
+                {"New" ++ Name, Method};
+            (aa, {Name, aa}) ->
+                step(Name, Side, {rename, aa, bbb}, 0),
+                {Name, bbb};
+            (xx, {Name, Method}) ->
+                step(Name, Side, {rename, xx, yyyy}, 0),
+                {Name, Method};
+            (edit, {Name, Method}) ->
+                step(Name, Side, {Edit, Method}, 5),
+                {Name, Method}
+        end,
+        {First, aa},
+        Order
+    ),
+    Live = methods(Class, Side),
+    follow_advice(6),
+    ?assertEqual([], beamtalk_workspace_changelog:active_entries()),
+    ?assertEqual(Live, methods(Class, Side)),
+    Path = filename:join(Project, Class ++ ".bt"),
+    {ok, Text} = file:read_file(Path),
+    load(Path, Text),
+    ?assertEqual(Live, methods(Class, Side)).
+
+%% Flush all, and then what the conflict says, until there is none.
+follow_advice(Tries) ->
+    follow_advice("Workspace flushIncludingDestructive", Tries, []).
+
+follow_advice(_Command, 0, Done) ->
+    error({advice_does_not_help, lists:reverse(Done)});
+follow_advice(Command, Tries, Done) ->
+    #{conflicts := Conflicts} = eval(Command),
+    case Conflicts of
+        [] when Command =:= "Workspace flushIncludingDestructive" ->
+            ok;
+        [] ->
+            follow_advice("Workspace flushIncludingDestructive", Tries - 1, [Command | Done]);
+        [#{detail := {beamtalk_string, Detail}} | _] ->
+            [_, Next | _] = string:split(Detail, "`", all),
+            follow_advice(binary_to_list(Next), Tries - 1, [Command | Done])
+    end.
 
 two_renames_case(#{project := Project, unique := U}, Side, First, Before, After) ->
     beamtalk_workspace_changelog:clear(),

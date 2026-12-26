@@ -244,7 +244,8 @@ file it touches (`mixed_rename_and_ordinary_edit`,
 `mixed_rename_method_and_pending_edit`), work from after it in the moved file that a
 filter left out (`rename_without_later_edits`), and a second class rename that touches
 the same file (`mixed_rename_and_rename_edit`). Entries left out by a filter count too.
-Each conflict names the entries and says what to flush first.
+Each conflict names the entries and says what to flush first, or together: an edit made
+after another pending rename can only be written with that one.
 
 **Renaming the SAME class twice before ever flushing.**
 `classRenameTo/2` computes a rename entry's `old_path` from the class's

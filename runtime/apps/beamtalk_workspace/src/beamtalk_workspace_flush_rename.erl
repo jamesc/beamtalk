@@ -57,6 +57,19 @@ check_renames(Renames, Ordinary, LeftOut) ->
     {LeftRenames, LeftEdits} = lists:partition(fun is_rename/1, LeftOut),
     Classes = [R || R <- Renames, is_class_rename(R)],
     Pending = Renames ++ LeftRenames,
+    Waiting = [
+        E
+     || E <- LeftEdits,
+        R <- [beamtalk_workspace_renamed_text:renames_before(E, Pending)],
+        lists:any(fun(Rename) -> lists:member(Rename, Renames) end, R)
+    ],
+    WayOut = fun(Kind, Rename, Entries) ->
+        {_, Held} = split_waiting_renames([E || E <- Entries, is_rename(E)], Pending),
+        case {Kind, Held} of
+            {flush_first, [_ | _]} -> undo_first(Rename);
+            _ -> way_out(Kind, Entries, Renames, Waiting)
+        end
+    end,
     Conflicts =
         lists:append([
             first_conflicts(
@@ -70,7 +83,8 @@ check_renames(Renames, Ordinary, LeftOut) ->
                     E
                  || E <- LeftEdits,
                     lists:member(R, beamtalk_workspace_renamed_text:renames_before(E, Pending))
-                ]
+                ],
+                WayOut
             )
          || R <- Renames
         ]) ++
@@ -78,7 +92,8 @@ check_renames(Renames, Ordinary, LeftOut) ->
                 first_conflicts(
                     R,
                     [M || M <- Pending, not is_class_rename(M), seq(M) < seq(R)],
-                    [M || M <- LeftRenames, not is_class_rename(M), seq(M) > seq(R)]
+                    [M || M <- LeftRenames, not is_class_rename(M), seq(M) > seq(R)],
+                    WayOut
                 )
              || R <- Classes
             ]) ++
@@ -88,6 +103,8 @@ check_renames(Renames, Ordinary, LeftOut) ->
         [] -> ok;
         _ -> {conflict, Conflicts}
     end.
+
+-type way_out() :: fun((flush_first | flush_together, term(), [term()]) -> binary()).
 
 -spec seq(term()) -> non_neg_integer().
 seq(Entry) ->
@@ -104,12 +121,12 @@ is_class_rename(Entry) ->
 
 %% The conflict of `Rename` with the entries of `First` that have to be flushed before
 %% it, and the one with those of `Later` that cannot stay behind.
--spec first_conflicts(term(), [term()], [term()]) -> [map()].
-first_conflicts(Rename, First, Later) ->
+-spec first_conflicts(term(), [term()], [term()], way_out()) -> [map()].
+first_conflicts(Rename, First, Later, WayOut) ->
     Files = rename_entry_all_files(Rename),
     Moved = [F || F <- Files, beamtalk_workspace_renamed_text:moves(F, Rename)],
     [
-        conflict_with(File, Kind, Rename, Entries)
+        conflict_with(File, Kind, Rename, Entries, WayOut)
      || {Kind, Among, Candidates} <- [{flush_first, Files, First}, {flush_together, Moved, Later}],
         {File, Entries} <- [first_shared(Among, Candidates)],
         Entries =/= []
@@ -135,8 +152,8 @@ entry_files(Entry) ->
         false -> [F || F <- [beamtalk_workspace_changelog:entry_source_file(Entry)], is_binary(F)]
     end.
 
--spec conflict_with(binary(), flush_first | flush_together, term(), [term()]) -> map().
-conflict_with(File, Kind, Rename, Entries) ->
+-spec conflict_with(binary(), flush_first | flush_together, term(), [term()], way_out()) -> map().
+conflict_with(File, Kind, Rename, Entries, WayOut) ->
     Reason =
         case Kind of
             flush_together ->
@@ -157,27 +174,53 @@ conflict_with(File, Kind, Rename, Entries) ->
             <<" changes a file that has other pending work: ">>,
             lists:join(<<", ">>, lists:uniq([entry_name(E) || E <- Entries])),
             <<". ">>,
-            way_out(Kind, Entries)
+            WayOut(Kind, Rename, Entries)
         ])
     ).
 
--spec way_out(flush_first | flush_together, [term()]) -> binary().
-way_out(flush_together, _Entries) ->
+%% A method rename has to go before the class rename `Rename` and waits for an earlier one. No
+%% filter takes one class rename and what was made after it without the other.
+-spec undo_first(term()) -> binary().
+undo_first(Rename) ->
+    iolist_to_binary([
+        "That was made after another class rename that is not written yet. Undo the rename of ",
+        rename_names(Rename),
+        ", flush the rest with `Workspace flushIncludingDestructive`, then rename the class again"
+    ]).
+
+%% What to do about a conflict with `Entries`, in a flush of `Renames`. `Waiting` are the edits
+%% that it leaves out and that were made after one of these: `Workspace flush` does not write them.
+%% Every way out writes something or avoids the conflict, so that following them ends.
+-spec way_out(flush_first | flush_together, [term()], [term()], [term()]) -> binary().
+way_out(flush_together, _Entries, _Renames, _Waiting) ->
     <<
         "That was made after the rename, so write both with "
         "`Workspace flushIncludingDestructive`"
     >>;
-way_out(flush_first, Entries) ->
+way_out(flush_first, Entries, Renames, Waiting) ->
     Kinds = [beamtalk_workspace_changelog:entry_kind(E) || E <- Entries],
-    case {lists:member('remove-class', Kinds), lists:member('rename-method', Kinds)} of
-        {true, _} ->
+    AllWait = Entries -- Waiting =:= [],
+    case {lists:member('remove-class', Kinds), lists:member('rename-method', Kinds), AllWait} of
+        {false, false, true} ->
+            %% All that wait: with only these, the next flush could name another one.
+            Together = lists:usort([
+                beamtalk_workspace_changelog:entry_kind(E)
+             || E <- Renames ++ Waiting
+            ]),
+            iolist_to_binary([
+                "That was made after another rename that is not written yet, so write it with the "
+                "renames: `Workspace changes flushKinds: #(",
+                lists:join(", ", [["#'", atom_to_binary(K), "'"] || K <- Together]),
+                ") confirmDestructive: true`"
+            ]);
+        {true, _, _} ->
             <<"Undo the removal of the class, flush the rename, then remove the class again">>;
-        {false, true} ->
+        {false, true, _} ->
             <<
                 "Flush that first, a method rename with "
                 "`Workspace flush: #'rename-method' confirmDestructive: true`, then this rename"
             >>;
-        {false, false} ->
+        {false, false, false} ->
             <<"Flush that first with `Workspace flush`, then the rename">>
     end.
 

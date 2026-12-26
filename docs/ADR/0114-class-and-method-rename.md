@@ -222,7 +222,7 @@ A Phase A failure (a target span no longer resolves) aborts the whole batch befo
 > - When writing stops halfway, the sites in the files that were written are recorded as done (`written`), and the next flush writes only the other files. If the files were written but the ChangeLog could not be updated, the next flush can report `external_edit` or `renamed_method_exists`; it changes nothing then.
 > - A file that has both the old and the new name of a renamed method gives a `renamed_method_exists` conflict: a flush never writes two methods with one name. A filter that leaves out the pending removal of the new name gets there.
 >
-> Unchanged: an edit made *before* the rename, or one the rename does not touch, still gives `mixed_rename_method_and_pending_edit` when both are flushed at once; flush the edit first.
+> Unchanged: an edit made *before* the rename, or one the rename does not touch, still gives `mixed_rename_method_and_pending_edit` when both are flushed at once; flush the edit first. If that edit was made after *another* pending rename, a plain flush can't write it; the conflict then gives a `Workspace changes flushKinds:confirmDestructive:` that writes it with the renames.
 >
 > **Amendment (BT-6963, 2026-12-23): edits made after a pending class rename.** These used to have no place in a file, and the reload after the flush replaced them in the running class. The rules above now hold for class renames and for `moveClass:to:` too:
 >
