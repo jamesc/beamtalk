@@ -12,7 +12,7 @@ use crate::source_analysis::{Span, Token, TokenKind};
 use super::declarations::{
     SelectorContext, is_class_state_keyword, is_state_like_declaration_keyword, is_uses_keyword,
 };
-use super::{Diagnostic, Parser};
+use super::{Diagnostic, Parser, TypeContext};
 
 impl Parser {
     /// Parses a type alias definition: `type Name = <TypeAnnotation>`,
@@ -92,7 +92,9 @@ impl Parser {
         // (BT-6375). The bar is not part of the type.
         self.match_token(&TokenKind::Pipe);
 
+        self.type_context = TypeContext::Alias;
         let annotation = self.parse_type_annotation();
+        self.type_context = TypeContext::Annotation;
         let span = start.merge(annotation.span());
 
         // Collect a trailing end-of-line comment on the declaration line
@@ -404,6 +406,7 @@ impl Parser {
             && !self.is_at_type_alias_definition()
             && !self.is_at_native_declaration()
             && !self.is_at_standalone_method_definition()
+            && !self.is_at_expect_leaving_body(false)
         {
             // A declaration-level `@expect category` (BT-3671) applies to the
             // provided method that follows it, exactly as in a class body —

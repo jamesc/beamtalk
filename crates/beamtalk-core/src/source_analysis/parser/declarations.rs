@@ -612,7 +612,8 @@ impl Parser {
         name: &Identifier,
         bare_form: &str,
     ) -> Vec<TypeParamDecl> {
-        if !matches!(self.current_kind(), TokenKind::LeftParen) {
+        // At column 0 a `(` starts the statement below the header (BT-7145).
+        if !matches!(self.current_kind(), TokenKind::LeftParen) || self.is_at_column_0_paren() {
             return Vec::new();
         }
         let list_start = self.current_token().span();
@@ -674,6 +675,14 @@ impl Parser {
         TypeParamDecl::new(name)
     }
 
+    /// Whether the current token is a `(` at column 0, which is not read as the
+    /// type arguments of a header, a `uses:` line or a type alias above it: it
+    /// starts a statement (BT-7145).
+    pub(super) fn is_at_column_0_paren(&self) -> bool {
+        matches!(self.current_kind(), TokenKind::LeftParen)
+            && self.current_token().indentation_after_newline() == Some(0)
+    }
+
     /// Parses optional superclass type arguments: `(E)`, `(Integer)`, `(K, V)`.
     ///
     /// Used for `Collection(E) subclass: Array(E)` — the `(E)` after `Collection`.
@@ -683,7 +692,7 @@ impl Parser {
     /// this produces `TypeAnnotation`s since the arguments may be concrete types,
     /// type param references, or even nested generics.
     fn parse_optional_superclass_type_args(&mut self) -> Vec<TypeAnnotation> {
-        if !matches!(self.current_kind(), TokenKind::LeftParen) {
+        if !matches!(self.current_kind(), TokenKind::LeftParen) || self.is_at_column_0_paren() {
             return Vec::new();
         }
         self.advance(); // consume `(`
@@ -765,16 +774,81 @@ impl Parser {
         }
     }
 
+    /// The offset of the first token after the `@expect` directives that start at
+    /// the current token: what they are written above.
+    fn expect_target_offset(&self) -> usize {
+        let mut offset = 0;
+        while matches!(self.peek_at(offset), Some(TokenKind::AtExpect)) {
+            offset += 1;
+            if matches!(self.peek_at(offset), Some(TokenKind::Identifier(_))) {
+                offset += 1;
+                while self.peek_at(offset).is_some_and(is_comma) {
+                    offset += 1;
+                    if matches!(self.peek_at(offset), Some(TokenKind::Identifier(_))) {
+                        offset += 1;
+                    }
+                }
+                // The reason, which is on the same line.
+                if self.peek_token_at(offset).is_some_and(|t| {
+                    matches!(t.kind(), TokenKind::String(_)) && !t.has_leading_newline()
+                }) {
+                    offset += 1;
+                }
+            }
+            while matches!(self.peek_at(offset), Some(TokenKind::Period)) {
+                offset += 1;
+            }
+        }
+        offset
+    }
+
+    /// Asks `question` as if `offset` tokens further on were the current one.
+    fn look_from<T>(&mut self, offset: usize, question: impl FnOnce(&Self) -> T) -> T {
+        let current = self.current;
+        self.current = (current + offset).min(self.tokens.len().saturating_sub(1));
+        let answer = question(self);
+        self.current = current;
+        answer
+    }
+
+    /// Whether the current token starts a member of a class or protocol body.
+    fn is_at_member(&self) -> bool {
+        is_state_like_declaration_keyword(self.current_kind())
+            || self.is_at_late_modifier()
+            || is_uses_keyword(self.current_kind())
+            || self.is_at_method_definition()
+    }
+
+    /// Whether the current token starts a definition that no body holds.
+    fn is_at_outside_definition(&self) -> bool {
+        self.is_at_class_definition()
+            || self.is_at_protocol_definition()
+            || self.is_at_type_alias_definition()
+            || self.is_at_native_declaration()
+            || self.is_at_standalone_method_definition()
+    }
+
+    /// Whether the current token is an `@expect` for what follows the class or
+    /// protocol body, which therefore ends here (BT-7145): another definition,
+    /// or, at column 0 below a class, a statement.
+    pub(super) fn is_at_expect_leaving_body(&mut self, statements_leave: bool) -> bool {
+        if !matches!(self.current_kind(), TokenKind::AtExpect) {
+            return false;
+        }
+        let offset = self.expect_target_offset();
+        let statement_at_column_0 = statements_leave
+            && self.current_token().indentation_after_newline() == Some(0)
+            && self.peek_token_at(offset).is_some_and(|t| {
+                !t.kind().is_eof() && matches!(t.indentation_after_newline(), None | Some(0))
+            });
+        self.look_from(offset, |parser| {
+            parser.is_at_outside_definition() || (statement_at_column_0 && !parser.is_at_member())
+        })
+    }
+
     /// Whether the `@expect` at the current token is above a `uses:` line.
     fn is_at_expect_above_uses_line(&self) -> bool {
-        let mut offset = 1;
-        while matches!(
-            self.peek_at(offset),
-            Some(TokenKind::Identifier(_) | TokenKind::String(_))
-        ) || self.peek_at(offset).is_some_and(is_comma)
-        {
-            offset += 1;
-        }
+        let offset = self.expect_target_offset();
         self.peek_at(offset).is_some_and(is_uses_keyword)
             && !self.is_method_header_at(offset, MethodHeaderMode::Definition)
     }
@@ -805,6 +879,7 @@ impl Parser {
             && !self.is_at_type_alias_definition()
             && !self.is_at_native_declaration()
             && !self.is_at_standalone_method_definition()
+            && !self.is_at_expect_leaving_body(true)
         {
             let pending = self.parse_pending_declaration_expect();
 
@@ -1177,13 +1252,21 @@ impl Parser {
     /// above a `Class >> selector => body`, and
     /// `is_at_standalone_method_definition` decides that; every other one is
     /// the statement-level directive, whatever its indentation.
-    pub(super) fn is_at_declaration_level_expect(&self) -> bool {
-        (self.in_class_body || self.in_protocol_body)
-            && self
-                .current_token()
-                .indentation_after_newline()
-                .is_none_or(|col| col <= self.current_method_header_indent.unwrap_or(2))
-            && matches!(self.current_kind(), TokenKind::AtExpect)
+    pub(super) fn is_at_declaration_level_expect(&mut self) -> bool {
+        if !(self.in_class_body || self.in_protocol_body)
+            || !matches!(self.current_kind(), TokenKind::AtExpect)
+        {
+            return false;
+        }
+        if let Some(column) = self.current_token().indentation_after_newline() {
+            return column <= self.current_method_header_indent.unwrap_or(2);
+        }
+        // Behind other code it is a declaration's only if one follows:
+        // `a => @expect type. n` is the body of `a` (BT-7145).
+        let offset = self.expect_target_offset();
+        self.look_from(offset, |parser| {
+            parser.is_at_end() || parser.is_at_member() || parser.is_at_outside_definition()
+        })
     }
 
     /// Checks if the current position is at the start of a method definition.

@@ -21,9 +21,9 @@
 
 use std::fmt::Write as _;
 
-use crate::ast::Module;
+use crate::ast::{Expression, Module};
 use crate::source_analysis::{
-    Severity, Token, TokenKind, Trivia, expect_line_length, lex_with_eof, parse,
+    Severity, Span, Token, TokenKind, Trivia, expect_line_length, lex_with_eof, parse,
 };
 
 /// Why [`super::format_source`] refused to produce output.
@@ -48,6 +48,14 @@ pub enum FormatError {
         lines: Vec<usize>,
         /// Comments in the output that are not in the input.
         added: Vec<String>,
+    },
+    /// The formatter has no place for a comment at this spot inside an
+    /// expression (BT-7145). Moving the comment lets the file be formatted.
+    CommentInsideExpression {
+        /// The first such comment.
+        comment: String,
+        /// The input lines (1-based) holding it.
+        lines: Vec<usize>,
     },
     /// The formatted text respells a number literal (`16rFF` as `255`). This
     /// is a formatter bug.
@@ -107,6 +115,19 @@ impl std::fmt::Display for FormatError {
                 }
                 Ok(())
             }
+            Self::CommentInsideExpression { comment, lines } => {
+                write!(
+                    f,
+                    "cannot keep a comment written inside an expression ({comment}"
+                )?;
+                if let Some(line) = lines.first() {
+                    write!(f, " on line {line}")?;
+                }
+                write!(
+                    f,
+                    "): move it to a line above the statement; the file was left unchanged"
+                )
+            }
             Self::NumberSpellingChanged { missing, added } => {
                 write!(
                     f,
@@ -152,10 +173,21 @@ pub(super) fn verify_round_trip(
     let after = comment_multiset_by_word(formatted);
     if before != after {
         let (missing, lines) = locate_missing(source, multiset_difference(&before, &after));
+        let added = multiset_difference(&after, &before);
+        let interior = comments_inside_statements(source, module);
+        // `added` may be two of these written as one line.
+        if let Some(comment) = missing.first()
+            && missing.iter().all(|lost| interior.contains(lost))
+        {
+            return Err(FormatError::CommentInsideExpression {
+                comment: comment.clone(),
+                lines,
+            });
+        }
         return Err(FormatError::CommentsChanged {
             missing,
             lines,
-            added: multiset_difference(&after, &before),
+            added,
         });
     }
 
@@ -305,6 +337,53 @@ pub(crate) fn comment_multiset_by_word(source: &str) -> Vec<String> {
     }
     out.sort();
     out
+}
+
+/// The comments of `source`, whose parse is `module`, that stand between two
+/// tokens of one statement or field default.
+fn comments_inside_statements(source: &str, module: &Module) -> Vec<String> {
+    let classes = module.classes.iter();
+    let methods = classes
+        .clone()
+        .flat_map(|class| class.methods.iter().chain(&class.class_methods))
+        .chain(module.method_definitions.iter().map(|smd| &smd.method))
+        .chain(module.protocols.iter().flat_map(|p| &p.provided_methods));
+    let spans: Vec<Span> = methods
+        .flat_map(|method| &method.body)
+        .chain(&module.expressions)
+        .map(|statement| statement.expression.span())
+        .chain(
+            classes
+                .flat_map(|class| class.state.iter())
+                .filter_map(|field| field.default_value.as_ref())
+                .map(Expression::span),
+        )
+        .collect();
+    let tokens = lex_with_eof(source);
+    let mut inside = Vec::new();
+    for (token, [leading, trailing]) in tokens.iter().zip(comments_by_token(&tokens)) {
+        let (start, end) = (token.span().start(), token.span().end());
+        let within = |first: bool| {
+            spans.iter().any(|span| {
+                if first {
+                    span.start() < start && start < span.end()
+                } else {
+                    span.start() <= start && end < span.end()
+                }
+            })
+        };
+        for (comments, first) in [(leading, true), (trailing, false)] {
+            if within(first) {
+                inside.extend(
+                    comments
+                        .into_iter()
+                        .filter(|(marker, _)| *marker != BLANK_LINE)
+                        .map(|(marker, text)| normalise_comment(marker, text)),
+                );
+            }
+        }
+    }
+    inside
 }
 
 /// The doc-comment blocks of `source`: each run of `///` lines that sits

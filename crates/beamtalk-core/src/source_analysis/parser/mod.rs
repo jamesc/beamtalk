@@ -1321,6 +1321,15 @@ enum ParserInput {
     Method,
 }
 
+/// Where a type is written, which decides what may follow it.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum TypeContext {
+    /// Inside a declaration or an expression, which goes on after the type.
+    Annotation,
+    /// A type alias, which the type ends: a `(` in column 0 starts a statement.
+    Alias,
+}
+
 /// The parser state.
 pub(super) struct Parser {
     /// The tokens being parsed.
@@ -1351,6 +1360,8 @@ pub(super) struct Parser {
     /// Whether the parser is currently inside a class body.
     /// Used to detect trailing expressions via indentation.
     pub(super) in_class_body: bool,
+    /// What the type being parsed belongs to (BT-7145).
+    pub(super) type_context: TypeContext,
     /// What the whole input is.
     input: ParserInput,
     /// Whether the parser is currently inside a `Protocol define:` body, where
@@ -1522,6 +1533,7 @@ impl Parser {
             in_method_body: false,
             current_method_selector: None,
             in_class_body: false,
+            type_context: TypeContext::Annotation,
             input: ParserInput::Module,
             in_protocol_body: false,
             current_method_header_indent: None,

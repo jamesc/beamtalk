@@ -7,7 +7,7 @@ use crate::ast::{ConstantValue, Identifier, ShapeField, TypeAnnotation};
 use crate::source_analysis::{Span, Token, TokenKind};
 
 use super::declarations::is_comma;
-use super::{Diagnostic, MAX_EXPRESSION_DEPTH, MAX_NESTING_DEPTH, Parser};
+use super::{Diagnostic, MAX_EXPRESSION_DEPTH, MAX_NESTING_DEPTH, Parser, TypeContext};
 
 /// Tri-state result for `skip_double_colon_type` lookahead.
 ///
@@ -731,6 +731,8 @@ impl Parser {
     /// of the closing `)` (or of the token where it was expected).
     fn parse_generic_argument_list(&mut self) -> (Vec<TypeAnnotation>, Span) {
         self.advance(); // consume `(`
+        // Inside the parentheses no statement can follow.
+        let context = std::mem::replace(&mut self.type_context, TypeContext::Annotation);
         let mut parameters = Vec::new();
         if !matches!(self.current_kind(), TokenKind::RightParen) {
             parameters.push(self.parse_type_annotation());
@@ -745,6 +747,7 @@ impl Parser {
         } else {
             self.error("Expected ')' after generic type parameters");
         }
+        self.type_context = context;
         (parameters, end_span)
     }
 
@@ -831,7 +834,9 @@ impl Parser {
                 self.advance();
 
                 // Check for generic type parameters: `Name(Type, Type)`
-                if matches!(self.current_kind(), TokenKind::LeftParen) {
+                if matches!(self.current_kind(), TokenKind::LeftParen)
+                    && !(self.type_context == TypeContext::Alias && self.is_at_column_0_paren())
+                {
                     let (parameters, end_span) = self.parse_generic_argument_list();
                     TypeAnnotation::Generic {
                         base: ident,
