@@ -29,6 +29,12 @@ TestCase subclass: PropertyTestCaseTest
     summary := self run: #testAnswersFalse
     self assert: (summary includesSubstring: "\n    10\n")
 
+  // BT-7238
+  testTheHintOfARaisedErrorIsIndentedLikeTheReport =>
+    summary := self run: #testRaisesWithAHint
+    self assert: (summary includesSubstring: "file not found\n    Hint: ")
+    self assert: (summary includesSubstring: "\n  replay: ")
+
   testRaisingBlockFailsWithItsMessage =>
     summary := self run: #testRaises
     self assert: (summary includesSubstring: "1 failed")

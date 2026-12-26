@@ -2045,7 +2045,7 @@ property_result(
         beamtalk_error:chars_to_binary(
             io_lib:format(
                 "property ensure: block failed, and shrinking stopped (it ran on ~ts): ~ts",
-                [Value, error_head(Class, Reason)]
+                [Value, nested_error_head(Class, Reason)]
             )
         )
     );
@@ -2129,7 +2129,12 @@ failure_text(#{kind := timeout}, LimitMs) ->
         io_lib:format("the case exceeded the ~b ms case limit and was stopped", [LimitMs])
     );
 failure_text(#{kind := raised, class := Class, reason := Reason}, _LimitMs) ->
-    error_head(Class, Reason).
+    nested_error_head(Class, Reason).
+
+%% `error_head/2` inside a property's report, whose other lines are indented: so
+%% is what follows the first line, such as the hint.
+nested_error_head(Class, Reason) ->
+    binary:replace(error_head(Class, Reason), <<"\n">>, <<"\n    ">>, [global]).
 
 %% The block's arity is the user's contract; a wrong one is not a failing case.
 -spec arity_error(atom(), pos_integer(), term()) -> no_return().

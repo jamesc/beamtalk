@@ -93,12 +93,12 @@ impl Failure<'_> {
         }
     }
 
-    /// Whether the frame at `place` is of the test's class, or is the test itself
+    /// Whether the frame at `place` is of the test's class (either side), or is the test itself
     /// (which a superclass can define).
     fn is_own(&self, place: &str) -> bool {
         let place = place.trim_start_matches("[] in ");
         place.split_once(">>").is_some_and(|(class, selector)| {
-            Some(class) == self.class
+            Some(class.strip_suffix(" class").unwrap_or(class)) == self.class
                 || selector
                     .strip_prefix(self.test)
                     .is_some_and(|rest| rest.is_empty() || rest.starts_with(' '))
@@ -275,6 +275,21 @@ mod tests {
              <dim>    2026-12-25T10:15:30+00:00 </><red>[error]</><dim> it [error] broke</>\n\
              <dim>    2026-12-25T10:15:31+00:00 [warning] an [error]</>"
         );
+    }
+
+    #[test]
+    fn the_frames_of_the_test_class_are_its_own_on_either_side() {
+        let shown = failure("", None);
+        for own in [
+            "DiffTest>>prepare: (a.bt:1)",
+            "[] in DiffTest class>>helper (a.bt:1)",
+            "BaseTest>>testDiff",
+        ] {
+            assert!(shown.is_own(own), "{own}");
+        }
+        for other in ["OtherTest class>>helper (a.bt:1)", "BaseTest>>testDiffers"] {
+            assert!(!shown.is_own(other), "{other}");
+        }
     }
 
     #[test]
