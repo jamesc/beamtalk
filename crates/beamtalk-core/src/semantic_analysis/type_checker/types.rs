@@ -779,6 +779,7 @@ impl InferredType {
     /// The class whose method table answers a send to a value of this type: a
     /// `Known` class, a type variable's name, or `Symbol` for a symbol
     /// singleton (`#foo` is a `Symbol` and has no method table of its own).
+    /// What is left of a class (`Symbol \ #foo`) answers as the class.
     /// `None` for every other variant. Callers keep the type itself for
     /// user-facing names and `Self`-typed returns.
     #[must_use]
@@ -787,6 +788,7 @@ impl InferredType {
             Self::Known { class_name, .. } => Some(class_name),
             Self::TypeVar { name, .. } => Some(name),
             Self::Singleton { .. } => Some("Symbol"),
+            Self::Negation { base, .. } => base.selector_class(),
             _ => None,
         }
     }

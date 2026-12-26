@@ -1047,7 +1047,8 @@ impl TypeChecker {
         }
     }
 
-    /// A `Known` argument, or what is left of one (`Symbol \ #a`), against the (alias-expanded) parameter type
+    /// A `Known` argument, or what is left of one (`Symbol \ #a`), against the
+    /// (alias-expanded) parameter type
     /// `expected_structural`; `expected_display` is how the diagnostic names
     /// the parameter type and `is_class_ref_arg` says the argument is a
     /// class literal. One argument of
@@ -1578,9 +1579,11 @@ impl TypeChecker {
     ) -> bool {
         // A `Known` class, an unbound type variable (hint severity: the
         // variable may be the right type at runtime) or a symbol singleton
-        // (a `Symbol`). Anything else has no bespoke operand check.
+        // (a `Symbol`), or what is left of one of
+        // them, judged like it. Anything else has no bespoke operand check.
         let (InferredType::Known { .. }
         | InferredType::TypeVar { .. }
+        | InferredType::Negation { .. }
         | InferredType::Singleton { .. }) = arg
         else {
             return false;
@@ -1590,7 +1593,10 @@ impl TypeChecker {
         else {
             return false;
         };
-        let is_generic = matches!(arg, InferredType::TypeVar { .. });
+        let is_generic = match arg {
+            InferredType::Negation { base, .. } => matches!(**base, InferredType::TypeVar { .. }),
+            other => matches!(other, InferredType::TypeVar { .. }),
+        };
         let is_numeric = |ty: &str| hierarchy.is_numeric_type(ty);
         let is_arithmetic = matches!(operator, "+" | "-" | "*" | "/");
         let is_comparison = matches!(operator, "<" | ">" | "<=" | ">=");
@@ -1598,7 +1604,7 @@ impl TypeChecker {
             && WellKnownClass::from_str(receiver_class) == Some(WellKnownClass::String);
         // Render `UndefinedObject` as `Nil` in user-facing messages.
         let arg_display =
-            InferredType::class_name_for_diagnostic(arg.source_name().unwrap_or_default().as_str());
+            InferredType::class_name_for_diagnostic(judged_name(arg).unwrap_or_default().as_str());
         let receiver_display = InferredType::class_name_for_diagnostic(
             receiver.source_name().unwrap_or_default().as_str(),
         );
@@ -1635,20 +1641,13 @@ impl TypeChecker {
         // Arithmetic operators on numeric types require numeric arguments
         if is_arithmetic && is_numeric(receiver_class) && !is_numeric(arg_class) {
             // Use hint severity for generic type params (likely false positive)
+            let message = format!(
+                "`{operator}` on {receiver_display} expects a numeric argument, got {arg_display}"
+            );
             let mut diag = if is_generic {
-                Diagnostic::hint(
-                    format!(
-                        "`{operator}` on {receiver_display} expects a numeric argument, got {arg_display}"
-                    ),
-                    span,
-                )
+                Diagnostic::hint(message, span)
             } else {
-                Diagnostic::warning(
-                    format!(
-                        "`{operator}` on {receiver_display} expects a numeric argument, got {arg_display}"
-                    ),
-                    span,
-                )
+                Diagnostic::warning(message, span)
             };
             diag = diag
                 .with_category(DiagnosticCategory::Type)
@@ -1675,20 +1674,13 @@ impl TypeChecker {
             comparison_expectation.filter(|e| is_comparison && !e.accepts(arg_class, hierarchy))
         {
             let expected_label = expected.label();
+            let message = format!(
+                "`{operator}` on {receiver_display} expects a {expected_label} argument, got {arg_display}"
+            );
             let mut diag = if is_generic {
-                Diagnostic::hint(
-                    format!(
-                        "`{operator}` on {receiver_display} expects a {expected_label} argument, got {arg_display}"
-                    ),
-                    span,
-                )
+                Diagnostic::hint(message, span)
             } else {
-                Diagnostic::warning(
-                    format!(
-                        "`{operator}` on {receiver_display} expects a {expected_label} argument, got {arg_display}"
-                    ),
-                    span,
-                )
+                Diagnostic::warning(message, span)
             };
             diag = diag.with_category(DiagnosticCategory::Type).with_hint(
                 if is_numeric(receiver_class) {

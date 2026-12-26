@@ -655,6 +655,7 @@ impl TypeChecker {
                 member,
                 InferredType::Known { .. }
                     | InferredType::Singleton { .. }
+                    | InferredType::Negation { .. }
                     | InferredType::TypeVar { .. }
             )
         }) {

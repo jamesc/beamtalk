@@ -962,6 +962,7 @@ impl TypeChecker {
                 Some(
                     arg @ (InferredType::Known { .. }
                     | InferredType::Singleton { .. }
+                    | InferredType::Negation { .. }
                     | InferredType::TypeVar { .. }),
                 ),
             ) = (receiver_ty.selector_class(), arg_types.first())

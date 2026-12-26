@@ -265,7 +265,21 @@ fn what_is_left_of_a_symbol_is_checked_in_every_position() {
                  t match: [{arm}{{e, _}} -> [self.sym := e. 1] value]\n  \
                m: t :: Tuple(Symbol, Integer) -> Symbol =>\n    \
                  t match: [{arm}{{e, _}} -> ^e]\n    \
-                 #x\n"
+                 #x\n  \
+               n: t :: Tuple(Symbol, Integer) -> Integer =>\n    \
+                 t match: [{arm}{{e, _}} -> [1 + e. 1] value] // reported\n  \
+               o: t :: Tuple(Symbol, Integer) -> Integer =>\n    \
+                 t match: [{arm}{{e, _}} -> [1 < e. 1] value] // reported\n  \
+               p: t :: Tuple(Symbol, Integer) -> Integer =>\n    \
+                 t match: [{arm}{{e, _}} -> [User spawnWith: #{{#text => e}}. 1] value] // reported\n  \
+               q: t :: Tuple(Symbol | Integer, Integer) -> String =>\n    \
+                 t match: [{arm}{{e, _}} -> ^e] // reported\n    \
+                 \"\"\n  \
+               r: t :: Tuple(Symbol, Integer) -> Integer =>\n    \
+                 t match: [{arm}{{e, _}} -> [\"x\" ++ e. 1] value]\n  \
+               s: t :: Tuple(Symbol | Integer, Integer) -> Object =>\n    \
+                 t match: [{arm}{{e, _}} -> ^e]\n    \
+                 t\n"
         )
     };
     for arm in ["", "{#a, _} -> 0; "] {
@@ -273,4 +287,23 @@ fn what_is_left_of_a_symbol_is_checked_in_every_position() {
         let diags = diags_with_natives(&[engine, shown], natives(stub), &source, false);
         assert_marked_lines(&source, &diags);
     }
+}
+
+/// A field compares a value by its class alone, so what is left of a generic
+/// class fits where the class does.
+#[test]
+fn what_is_left_of_a_generic_class_fits_a_field_as_the_class_does() {
+    let source = "typed Actor subclass: User\n  \
+           state: xs :: Collection(String) = #()\n  \
+           a: c :: Collection(Integer) -> Integer => [self.xs := c. 1] value\n  \
+           b: c :: Collection(Integer) -> Integer =>\n    \
+             (c isKindOf: List) ifTrue: [0] ifFalse: [self.xs := c. 1]\n  \
+           d: c :: Collection(Integer) -> Integer =>\n    \
+             (c isKindOf: List) ifTrue: [0] ifFalse: [x :: Integer := c. 1] // reported\n";
+    let diags = diags_beside(&[], source, false);
+    assert_marked_lines(source, &diags);
+    assert!(
+        diags.iter().any(|d| d.message.contains("\\ List")),
+        "not what is left of a class: {diags:?}"
+    );
 }
