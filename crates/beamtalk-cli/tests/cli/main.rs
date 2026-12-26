@@ -40,6 +40,7 @@ mod cli_escript;
 mod cli_expect_loose_file;
 mod cli_flags;
 mod cli_fmt;
+mod cli_install_over;
 mod cli_json_output;
 mod cli_killed;
 mod cli_lint;

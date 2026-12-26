@@ -707,6 +707,8 @@ fn run() -> Result<i32> {
         Box::new(error_handler_opts(stderr_is_tty).build())
     }))?;
 
+    beamtalk_core::install_modules::set_toolchain_version(env!("BEAMTALK_VERSION"));
+
     let cli = Cli::parse();
 
     // `-C <dir>` (ADR 0165): before anything reads the current directory,

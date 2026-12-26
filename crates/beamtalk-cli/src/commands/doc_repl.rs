@@ -54,7 +54,7 @@ impl DocNode {
     /// Start a node with the REPL backend on an OS-assigned port.
     /// With `package`, the node also has that built package's classes loaded.
     pub(crate) fn start(env: &Env, package: Option<&DocPackage>) -> Result<Self> {
-        crate::commands::build_stamp::require_supported_otp()?;
+        crate::commands::build_stamp::require_usable_toolchain()?;
         let repl_startup::DiscoveredRuntime { paths, .. } = repl_startup::discover_beam_paths()?;
         if !repl_startup::has_beam_files(&paths.stdlib_ebin) {
             miette::bail!("stdlib is not compiled — run `beamtalk build-stdlib` first");
