@@ -1,0 +1,39 @@
+// Copyright 2026 James Casey
+// SPDX-License-Identifier: Apache-2.0
+
+// BT-7162: a conditional, `on:do:` or `ensure:` whose block is a variable or a
+// plain value, inside another construct. Its receiver sets a variable of its own.
+
+n := 4
+// => 4
+
+f := [7]
+// => _
+
+3 match: [v -> ((n ifNotNil: [:e | w1 := e + 1. w1]) ifNil: 7); _ -> 0]
+// => 5
+
+// The value is a pair: it stays whole, and so do the session's variables.
+3 match: [v -> ((n ifNotNil: [:e | w2 := {#ok, #{#n => 99}}. w2]) ifNil: f); _ -> 0]
+// => {#ok, #{#n => 99}}
+
+n
+// => 4
+
+r := true ifTrue: [(n ifNotNil: [:e | w3 := e + 1. w3]) ifNil: f] ifFalse: [0]
+// => 5
+
+y := 0. #(1, 2) do: [:e | (e > 1 ifTrue: [w4 := true. w4] ifFalse: [false]) ifTrue: f ifFalse: f. y := y + e]. y
+// => 3
+
+r2 := 3 match: [v -> ((#(1) inject: 0 into: [:s :e | y := 5. 6]) ifNil: f); _ -> 0]. #[r2, y]
+// => #[6, 5]
+
+3 match: [v -> ([w5 := v + 1. w5] ensure: f); _ -> 0]
+// => 4
+
+h := [:x | 7]
+// => _
+
+3 match: [v -> ([w6 := v + 1. w6 / 0] on: Error do: h); _ -> 0]
+// => 7

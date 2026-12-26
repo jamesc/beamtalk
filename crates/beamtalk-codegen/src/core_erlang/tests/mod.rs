@@ -612,6 +612,7 @@ mod arm_local_slot_verifier_corpus;
 mod arm_operand_carrier_corpus;
 mod binary_construction;
 mod block_value_arity_agreement;
+mod block_variable_construct_corpus;
 mod branch_context;
 mod call_site_lines;
 mod carrier_value_corpus;
