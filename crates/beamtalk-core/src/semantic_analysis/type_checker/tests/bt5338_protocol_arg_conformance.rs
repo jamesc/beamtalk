@@ -29,6 +29,8 @@ fn dynamic_argument_against_protocol_param_does_not_warn() {
         .iter()
         .map(|d| d.message.to_string())
         .filter(|m| m.contains("Printable") || m.contains("Comparable"))
+        // `Sink>>show:` takes less than `Object>>show:`, a finding about `Sink`.
+        .filter(|m| !m.contains("incompatible with parent's Object"))
         .collect();
     assert!(msgs.is_empty(), "{msgs:?}");
 }

@@ -235,7 +235,7 @@ side is head-normalised, the ordinary arms run, and the pair is popped on return
 an assumption made inside a branch of `(_, Union) => any(...)` that fails cannot answer a later branch; a set kept
 for the whole query would, and the result would depend on member order. A pair proven `false` may be cached for the
 rest of the query (an extra assumption can only make an answer more true, so a `false` stays `false`); a `true` is
-not cached unless it was reached without an open assumption. By 3b there are finitely many pairs, so the query
+kept only as long as what it rests on (amendment below). By 3b there are finitely many pairs, so the query
 ends. This is the Amadio–Cardelli algorithm with path-scoped assumptions, and it is what makes two independently
 written aliases with the same structure interchangeable, as ADR 0108's transparency requires:
 
@@ -245,6 +245,35 @@ type JsonB = Nil | Integer | List(JsonB)
 a :: JsonA := #(1, nil, #(2))
 b :: JsonB := a                     // no warning: same type
 ```
+
+*Amendment (2026-12-24, [BT-7109](https://linear.app/beamtalk/issue/BT-7109)): a `true` is kept on a trail.* This
+section first said that a `true` is not cached unless it was reached without an open assumption. A pair that holds was
+then judged again on every path to it, and in a group of aliases that all name each other there are exponentially many
+paths: twelve such aliases took more than 40 seconds. The query now keeps one trail of pairs in the order they were
+entered, both those still being judged and those judged `true` meanwhile. A pair found on the trail answers `true`.
+When a pair turns out `false`, the trail is cut back to where that pair was entered, so the pair and everything entered
+after it are gone, and the pair joins the `false` ones. The trail and the `false` pairs are forgotten when the query
+ends.
+
+No answer changes. Call a pair *true* when it is in the greatest set of pairs closed under the arms (each pair's arms
+answer `true` when the pairs of the set answer `true`); that is what the algorithm without a trail decides. The arms are
+monotone: each reads the answers it asks for positively, `disjoint` and the slots of a `Block` included, so one more
+`true` among them can only make its own answer more true.
+
+* *A `false` is right.* Assume every pair answered `false` so far is not true. When a true pair is judged, each pair its
+  arms ask for that is true answers `true`: from the trail, or, by induction, from being judged. By monotonicity the
+  pair answers `true`. So a pair answered `false` is not true.
+* *A `true` is right.* At every moment, each finished pair on the trail had its arms answer `true` from pairs that are
+  on the trail. Cutting keeps this: when a pair `p` turns out `false`, a finished pair entered before `p` was also
+  finished before `p` was entered (the pairs entered before `p` and not finished are the ones `p` is judged for), so it
+  rests on pairs entered before `p`, which all stay. An unfinished pair loses no answer it has used either: that
+  answer came from a pair entered before `p`. When the outermost pair answers `true`, no pair is open, so the
+  trail is a set closed under the arms, and every pair in it is true.
+
+The cost is polynomial. A pair is judged again only after a cut, a cut needs a pair that turns out `false`, and that
+happens to a pair once per query. With `P` pairs a query judges at most `P` pairs between two cuts, `P * (P + 1)` in
+all; when every pair holds it judges each once. `alias_trail_property.rs` compares the answers with those of the
+algorithm without a trail over random groups of aliases, and `alias_walk_steps.rs` counts the unfoldings.
 
 There is no fixed unfolding budget. The bound is the number of distinct `(decl, args)` keys the memo can hold, which
 3a and 3b make finite and which is computed from the reference closure (for a non-parametric alias, its size). A

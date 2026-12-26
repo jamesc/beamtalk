@@ -36,6 +36,7 @@ fn lists_registry() -> NativeTypeRegistry {
                 return_type: InferredType::known("List"),
                 provenance: TypeProvenance::Extracted,
                 line: None,
+                declared: None,
             },
             FunctionSignature {
                 name: "seq".to_string(),
@@ -53,6 +54,7 @@ fn lists_registry() -> NativeTypeRegistry {
                 return_type: InferredType::known("List"),
                 provenance: TypeProvenance::Extracted,
                 line: None,
+                declared: None,
             },
             FunctionSignature {
                 name: "member".to_string(),
@@ -70,6 +72,7 @@ fn lists_registry() -> NativeTypeRegistry {
                 return_type: InferredType::known("Boolean"),
                 provenance: TypeProvenance::Extracted,
                 line: None,
+                declared: None,
             },
             FunctionSignature {
                 name: "node".to_string(),
@@ -78,6 +81,7 @@ fn lists_registry() -> NativeTypeRegistry {
                 return_type: InferredType::known("Symbol"),
                 provenance: TypeProvenance::Extracted,
                 line: None,
+                declared: None,
             },
         ],
     );
@@ -167,6 +171,7 @@ fn ffi_list_tuple_element_propagates_into_iteration_and_literal_at() {
             },
             provenance: TypeProvenance::Extracted,
             line: None,
+            declared: None,
         }],
     );
 
@@ -209,6 +214,7 @@ fn ffi_singleton_union_return_matches_declared_annotation() {
             return_type: InferredType::simple_union(&["#text", "#json"]),
             provenance: TypeProvenance::Extracted,
             line: None,
+            declared: None,
         }],
     );
 
@@ -254,6 +260,7 @@ fn ffi_bare_ok_spec_infers_result_nil_matching_declared_annotation() {
             return_type: map_type_name("Result(Nil, Exception)"),
             provenance: TypeProvenance::Extracted,
             line: None,
+            declared: None,
         }],
     );
 
@@ -683,6 +690,7 @@ fn test_ffi_object_param_accepts_any_class() {
             return_type: InferredType::Dynamic(DynamicReason::DynamicSpec),
             provenance: TypeProvenance::Extracted,
             line: None,
+            declared: None,
         }],
     );
     // Pass a class reference (Supervisor) as the argument — should be accepted
@@ -728,6 +736,7 @@ fn test_ffi_unnamed_arg_param_skips_keyword_mismatch() {
             return_type: InferredType::known("Nil"),
             provenance: TypeProvenance::Extracted,
             line: None,
+            declared: None,
         }],
     );
     // Call with child: keyword — should not warn about mismatch with "arg"
@@ -890,6 +899,7 @@ fn single_param_sig(param_type: InferredType) -> FunctionSignature {
         return_type: InferredType::Dynamic(DynamicReason::DynamicSpec),
         provenance: TypeProvenance::Extracted,
         line: None,
+        declared: None,
     }
 }
 

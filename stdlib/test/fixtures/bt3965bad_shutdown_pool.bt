@@ -9,4 +9,5 @@ DynamicSupervisor(Bt3965SlowStopper) subclass: Bt3965BadShutdownPool
 
   childClass => Bt3965SlowStopper
 
+  @expect type "a value the parent does not allow"
   childShutdown -> Symbol => #soon

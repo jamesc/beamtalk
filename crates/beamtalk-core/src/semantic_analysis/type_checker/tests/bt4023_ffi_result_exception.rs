@@ -33,6 +33,7 @@ fn ffi_registry() -> NativeTypeRegistry {
             return_type: map_type_name("Result(String | Binary, Exception)"),
             provenance: TypeProvenance::Extracted,
             line: None,
+            declared: None,
         }],
     );
     reg.register_module(
@@ -44,6 +45,7 @@ fn ffi_registry() -> NativeTypeRegistry {
             return_type: map_type_name("Result(Nil, Exception)"),
             provenance: TypeProvenance::Extracted,
             line: None,
+            declared: None,
         }],
     );
     reg
@@ -206,6 +208,7 @@ fn error_declared_wrapper_matches_only_beamtalk_error_specs() {
                 return_type: map_type_name(wire),
                 provenance: TypeProvenance::Extracted,
                 line: None,
+                declared: None,
             }],
         );
         let module = parse_source(

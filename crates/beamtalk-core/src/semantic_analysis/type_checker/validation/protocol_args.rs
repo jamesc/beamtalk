@@ -56,12 +56,14 @@ impl TypeChecker {
         F: Fn(&InferredType, &EcoString) -> bool,
     {
         // Skip the whole union if any member is non-`Known` (Dynamic/Union/Meta/
-        // Never) — we can't reason about those conservatively.
+        // Never) — we can't reason about those conservatively. What is left of
+        // a class (`Symbol \ #a`) is judged like the class (BT-7113).
         if members.iter().any(|m| {
             !matches!(
                 m,
                 InferredType::Known { .. }
                     | InferredType::Singleton { .. }
+                    | InferredType::Negation { .. }
                     | InferredType::TypeVar { .. }
             )
         }) {
@@ -81,14 +83,16 @@ impl TypeChecker {
     }
 
     /// The class a union member's conformance is judged on: its own class
-    /// (type arguments aside), `Symbol` for a symbol singleton. Only called on
+    /// (type arguments aside), `Symbol` for a symbol singleton, the class
+    /// something was taken off for a `\` type. Only called on
     /// the members [`Self::classify_union_members_with`] passes (classes,
-    /// singletons, type variables).
+    /// singletons, `\` types, type variables).
     pub(in super::super) fn conformance_class(member: &InferredType) -> &str {
         match member {
             InferredType::Known { class_name, .. } => class_name,
             InferredType::Singleton { .. } => "Symbol",
             InferredType::TypeVar { name, .. } => name,
+            InferredType::Negation { base, .. } => Self::conformance_class(base),
             _ => "",
         }
     }
@@ -129,12 +133,7 @@ impl TypeChecker {
         span: Span,
         describe: impl FnOnce(ClassObjectType<'_>) -> (String, String),
     ) -> Option<Diagnostic> {
-        let refused = Self::refused_class_object(
-            members,
-            declared,
-            &self.cx_with_protocols(hierarchy, self.protocol_registry.as_deref()),
-            mode,
-        )?;
+        let refused = Self::refused_class_object(members, declared, &self.cx(hierarchy), mode)?;
         let (message, hint) = describe(refused);
         Some(Self::metatype_mismatch_diagnostic(
             refused,
@@ -184,41 +183,42 @@ impl TypeChecker {
         Self::format_selector_list(&all_missing)
     }
 
-    /// `diag` with the methods `value` lacks added to its hint, when `expected`
-    /// is a protocol or a union with one: a mismatch that names only the two
+    /// `diag` with the methods `value` lacks added to its hint, wherever
+    /// `expected` names a protocol and `value` has something else in the same
+    /// place ([`Self::protocol_misfits`]): a mismatch that names only the two
     /// types leaves the reader to compare them by hand.
     pub(in super::super) fn with_missing_protocol_methods(
         &self,
-        mut diag: Diagnostic,
+        diag: Diagnostic,
         value: &InferredType,
         expected: &InferredType,
         hierarchy: &ClassHierarchy,
     ) -> Diagnostic {
-        fn members(ty: &InferredType) -> &[InferredType] {
-            match ty {
-                InferredType::Union { members, .. } => members,
-                other => std::slice::from_ref(other),
-            }
-        }
-        let Some(registry) = self.protocol_registry.as_deref() else {
+        Self::with_missing_methods_in(diag, value, expected, &self.cx(hierarchy))
+    }
+
+    /// [`Self::with_missing_protocol_methods`] in the context `cx`, for a
+    /// caller that has no checker.
+    pub(in super::super) fn with_missing_methods_in(
+        mut diag: Diagnostic,
+        value: &InferredType,
+        expected: &InferredType,
+        cx: &TypeCx<'_>,
+    ) -> Diagnostic {
+        let Some(registry) = cx.protocols() else {
             return diag;
         };
-        // A class object is judged by its class side, never by these methods. A
-        // member that fits another way (`Nil` for `P | Nil`) lacks nothing.
-        let cx = self.cx_with_protocols(hierarchy, Some(registry));
-        let mut instances = Self::non_class_object_members(members(value));
-        instances.retain(|member| !assignable_in(member, expected, &cx, Mode::Lenient));
-        for protocol in members(expected) {
-            let InferredType::Known { class_name, .. } = protocol else {
-                continue;
-            };
-            if !Self::is_protocol_type(class_name, hierarchy, registry) {
-                continue;
-            }
-            let missing =
-                Self::collect_missing_protocol_methods(&instances, class_name, hierarchy, registry);
+        let mut misfits = Vec::new();
+        Self::protocol_misfits(value, expected, cx, &mut misfits);
+        for (instances, protocol) in misfits {
+            let missing = Self::collect_missing_protocol_methods(
+                &instances,
+                &protocol,
+                cx.hierarchy(),
+                registry,
+            );
             if !missing.is_empty() {
-                let addition = format!("Missing required method(s) of {class_name}: {missing}");
+                let addition = format!("Missing required method(s) of {protocol}: {missing}");
                 diag.hint = Some(match diag.hint.take() {
                     Some(hint) => eco_format!("{hint}. {addition}"),
                     None => addition.into(),
@@ -226,6 +226,57 @@ impl TypeChecker {
             }
         }
         diag
+    }
+
+    /// The protocols `expected` names, each with the instances in the same
+    /// place of `value` that do not fit there: at the top, as a member of a
+    /// union or an `&`, and as the value of a map shape's key. A class object
+    /// is judged by its class side, never by instance methods, and a member
+    /// that fits another way (`Nil` for `P | Nil`) lacks nothing.
+    fn protocol_misfits(
+        value: &InferredType,
+        expected: &InferredType,
+        cx: &TypeCx<'_>,
+        out: &mut Vec<(Vec<InferredType>, EcoString)>,
+    ) {
+        fn members(ty: &InferredType) -> &[InferredType] {
+            match ty {
+                InferredType::Union { members, .. } => members,
+                other => std::slice::from_ref(other),
+            }
+        }
+        let mut instances = Self::non_class_object_members(members(value));
+        instances.retain(|member| !assignable_in(member, expected, cx, Mode::Lenient));
+        if instances.is_empty() {
+            return;
+        }
+        for part in members(expected) {
+            match part {
+                InferredType::Intersection { members, .. } => {
+                    for operand in members {
+                        for instance in &instances {
+                            Self::protocol_misfits(instance, operand, cx, out);
+                        }
+                    }
+                }
+                InferredType::Shape { fields, .. } => {
+                    for instance in &instances {
+                        let InferredType::Shape { fields: given, .. } = instance else {
+                            continue;
+                        };
+                        for field in fields {
+                            if let Some(given) = given.iter().find(|f| f.key == field.key) {
+                                Self::protocol_misfits(&given.value, &field.value, cx, out);
+                            }
+                        }
+                    }
+                }
+                InferredType::Known { class_name, .. } if cx.names_protocol(class_name) => {
+                    out.push((instances.clone(), class_name.clone()));
+                }
+                _ => {}
+            }
+        }
     }
 
     /// Check protocol conformance for a call-site argument.

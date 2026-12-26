@@ -207,6 +207,7 @@ fn check_ffi_call_enriches_line_from_registry() {
             return_type: InferredType::known("List"),
             provenance: TypeProvenance::Extracted,
             line: Some(42),
+            declared: None,
         }],
     );
     service.set_native_types(registry);
