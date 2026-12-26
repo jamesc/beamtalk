@@ -5,7 +5,7 @@
 //! version than `beamtalk.toml` or another package names (ADR 0171). Which
 //! version that is, is tested in `deps/choice_tests.rs`.
 
-use crate::cli_deps_add::Registry;
+use crate::cli_common::registry::Registry;
 use crate::cli_deps_upgrade::{deps, read};
 
 use serde_json::Value;

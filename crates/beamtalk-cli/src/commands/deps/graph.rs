@@ -776,8 +776,28 @@ impl DiscoveryContext<'_> {
 
     /// The packages found so far that need a newer Beamtalk (BT-6837).
     fn too_new(&self, root_manifest: &ParsedManifest) -> Vec<min_beamtalk::TooNew> {
-        let project_dependencies: Vec<String> =
-            root_manifest.dependencies.keys().cloned().collect();
+        // A registry package was named with a version, by everyone who has it.
+        let named_by = |name: &String| match self.named.get(name) {
+            Some(named) => named
+                .iter()
+                .map(|by| {
+                    let package = by.by().map(|(package, _)| package.to_string());
+                    (package, by.version().map(str::to_string))
+                })
+                .collect(),
+            None => self
+                .graph
+                .values()
+                .filter(|node| node.deps.contains(name))
+                .map(|node| (Some(node.name.clone()), None))
+                .chain(
+                    root_manifest
+                        .dependencies
+                        .contains_key(name)
+                        .then_some((None, None)),
+                )
+                .collect(),
+        };
         let dependencies: Vec<min_beamtalk::CheckedDependency> = self
             .checkouts
             .iter()
@@ -786,18 +806,13 @@ impl DiscoveryContext<'_> {
                     name: name.clone(),
                     root: root.clone(),
                     from_registry: *from_registry,
-                    dependencies: self
-                        .graph
-                        .get(name)
-                        .map(|node| node.deps.clone())
-                        .unwrap_or_default(),
+                    named_by: named_by(name),
                 },
             )
             .collect();
         min_beamtalk::too_new(
             crate::commands::build_stamp::current_beamtalk_version(),
             self.project_root,
-            &project_dependencies,
             &dependencies,
         )
     }

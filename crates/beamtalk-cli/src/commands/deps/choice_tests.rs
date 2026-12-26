@@ -20,6 +20,10 @@ use std::fs;
 /// The versions that a project with `needs` uses, on Beamtalk 0.11.0, or what
 /// is in the way.
 fn choose(mut shelf: Shelf, needs: &[&str]) -> Result<Versions, Box<fit::Clash>> {
+    choose_from(&mut shelf, needs)
+}
+
+fn choose_from(shelf: &mut Shelf, needs: &[&str]) -> Result<Versions, Box<fit::Clash>> {
     let dependencies = dependencies(needs);
     let project = Project {
         name: "app",
@@ -27,7 +31,7 @@ fn choose(mut shelf: Shelf, needs: &[&str]) -> Result<Versions, Box<fit::Clash>>
         dependencies: &dependencies,
         beamtalk: Some("0.11.0"),
     };
-    let found = fit::resolve(&project, &Versions::new(), &mut shelf).unwrap();
+    let found = fit::resolve(&project, &Versions::new(), shelf).unwrap();
     match found.clashes.into_iter().next() {
         None => Ok(found.versions),
         Some(clash) => Err(Box::new(clash)),
@@ -131,6 +135,71 @@ fn a_circle_over_the_versions_read_is_an_error() {
     assert_eq!(fit::way_round(&around), "b 0.1.0 -> c 0.1.0 -> b");
 }
 
+/// All releases that the registry had on 2026-12-26 (19:44 UTC), a line each, with
+/// the registry versions that they name: the numbers in ADR 0171.
+#[test]
+fn projects_that_resolved_with_exact_pins_get_the_same_versions() {
+    let releases: Vec<(&str, Vec<&str>)> = include_str!("registry_2026_12_26.txt")
+        .lines()
+        .map(|line| match line.split_once(": ") {
+            Some((release, needs)) => (release, needs.split(", ").collect()),
+            None => (line, Vec::new()),
+        })
+        .collect();
+    let needs: BTreeMap<&str, &Vec<&str>> = releases.iter().map(|(r, n)| (*r, n)).collect();
+    // Every package at the one version that all name, or nothing.
+    let exact = |project: &[&str]| -> Option<Versions> {
+        let mut used = Versions::new();
+        let mut open: Vec<&str> = project.to_vec();
+        while let Some(release) = open.pop() {
+            let (name, version) = release.split_once(' ').unwrap();
+            match used.insert(name.to_string(), version.to_string()) {
+                None => open.extend(needs[release]),
+                Some(before) if before == version => {}
+                Some(_) => return None,
+            }
+        }
+        Some(used)
+    };
+    let mut shelf = releases
+        .iter()
+        .fold(Shelf::default(), |shelf, (release, needs)| {
+            shelf.with(release, needs)
+        });
+
+    let stack = [
+        "linear",
+        "oauth",
+        "exdura",
+        "http",
+        "buccaneer",
+        "mint",
+        "catalina",
+        "hpack",
+    ];
+    let of_stack: Vec<(&str, &str)> = releases
+        .iter()
+        .map(|(release, _)| (release.split_once(' ').unwrap().0, *release))
+        .filter(|(name, _)| stack.contains(name))
+        .collect();
+    let (mut pairs, mut resolved_before, mut resolve_now) = (0, 0, 0);
+    for (at, (name, release)) in of_stack.iter().enumerate() {
+        for (_, other) in of_stack[at + 1..].iter().filter(|(n, _)| n != name) {
+            let project = [*release, *other];
+            let before = exact(&project);
+            let now = choose_from(&mut shelf, &project).ok();
+            pairs += 1;
+            resolved_before += usize::from(before.is_some());
+            resolve_now += usize::from(now.is_some());
+            assert!(
+                before.is_none() || before == now,
+                "{project:?}: {before:?}, {now:?}"
+            );
+        }
+    }
+    assert_eq!((pairs, resolved_before, resolve_now), (2295, 782, 1985));
+}
+
 /// A small generator of pseudo-random numbers, so that a failure repeats.
 struct Dice(u64);
 
@@ -230,6 +299,33 @@ fn registry() -> Registry {
     registry.publish("linear", "0.1.5", &[("http", "0.4.0")]);
     registry.publish("linear", "0.1.6", &[("http", "0.4.1")]);
     registry
+}
+
+/// A workspace picks these lines out of what `deps build` prints
+/// (`beamtalk_workspace_dependency_build:raised/1`), and its test reads the same
+/// file.
+#[test]
+fn a_raised_line_reads_as_the_workspace_expects() {
+    let path = Utf8Path::new(env!("CARGO_MANIFEST_DIR")).join(
+        "../../runtime/apps/beamtalk_runtime/test/fixtures/dependency_raised_conformance.json",
+    );
+    let cases: serde_json::Value =
+        serde_json::from_str(&fs::read_to_string(path).unwrap()).unwrap();
+    let mut raised_lines = 0;
+    for case in cases.as_array().unwrap() {
+        if case["raised"] == true {
+            let text = |key: &str| case[key].as_str().unwrap().to_string();
+            let raised = super::graph::Raised {
+                name: text("name"),
+                from: text("from"),
+                to: text("to"),
+                by: (text("by"), text("by_version")),
+            };
+            assert_eq!(raised.to_string(), text("line"));
+            raised_lines += 1;
+        }
+    }
+    assert!(raised_lines > 1);
 }
 
 fn checked_out(root: &Utf8Path, name: &str) -> String {

@@ -13,6 +13,10 @@ them under the project's build lock, as `beamtalk build` does.
 
 -export([run/2, run/3]).
 
+-ifdef(TEST).
+-export([raised/1]).
+-endif.
+
 %% A dependency may have to be fetched and compiled from nothing.
 -define(BUILD_TIMEOUT_MS, 600000).
 %% The end of the build's output is where its error is.
@@ -20,15 +24,17 @@ them under the project's build lock, as `beamtalk build` does.
 
 -doc """
 Build the dependencies of the project at `ProjectPath` with the command `Cli`.
+`{ok, Raised}` has a line for each package that is now used in a higher version than
+before because another one needs it (ADR 0171), for the user to see.
 `{error, Output}` has the end of what the command printed, its stderr last, or why it
 has no answer. A build that takes too long is killed; without `beamtalk-exec` only its
 port is closed, and it ends when it next writes.
 """.
--spec run(file:filename(), file:filename()) -> ok | {error, binary()}.
+-spec run(file:filename(), file:filename()) -> {ok, [binary()]} | {error, binary()}.
 run(Cli, ProjectPath) ->
     run(Cli, ProjectPath, ?BUILD_TIMEOUT_MS).
 
--spec run(file:filename(), file:filename(), timeout()) -> ok | {error, binary()}.
+-spec run(file:filename(), file:filename(), timeout()) -> {ok, [binary()]} | {error, binary()}.
 run(Cli, ProjectPath, TimeoutMs) ->
     Options = #{
         dir => beamtalk_native_text:from_native(ProjectPath),
@@ -40,8 +46,8 @@ run(Cli, ProjectPath, TimeoutMs) ->
     %% A port of its own that reports the exit status can lose the output on
     %% Windows (BT-7118).
     case beamtalk_exec_port:run(Executable, [<<"deps">>, <<"build">>], Options) of
-        {ok, 0, _, _} ->
-            ok;
+        {ok, 0, Stdout, Stderr} ->
+            {ok, raised(<<Stdout/binary, "\n", Stderr/binary>>)};
         {ok, Status, Stdout, Stderr} ->
             failed(Status, tail(<<Stdout/binary, Stderr/binary>>));
         {error, timeout} ->
@@ -55,7 +61,8 @@ run(Cli, ProjectPath, TimeoutMs) ->
 %% Without `beamtalk-exec` (a `beamtalk` that is installed or linked on its own)
 %% the build still runs, in a plain port. Its exit status is right on every
 %% platform; only on Windows can the output of a failed build be incomplete.
--spec run_in_port(file:filename(), file:filename(), timeout()) -> ok | {error, binary()}.
+-spec run_in_port(file:filename(), file:filename(), timeout()) ->
+    {ok, [binary()]} | {error, binary()}.
 run_in_port(Cli, ProjectPath, TimeoutMs) ->
     try
         open_port({spawn_executable, Cli}, [
@@ -79,13 +86,13 @@ run_in_port(Cli, ProjectPath, TimeoutMs) ->
             {error, beamtalk_error:format_text("~ts could not be run: ~tp", [Cli, Reason])}
     end.
 
--spec await_build(port(), reference(), binary()) -> ok | {error, binary()}.
+-spec await_build(port(), reference(), binary()) -> {ok, [binary()]} | {error, binary()}.
 await_build(Port, Timer, Output) ->
     receive
         {Port, {data, Data}} ->
             await_build(Port, Timer, tail(<<Output/binary, Data/binary>>));
         {Port, {exit_status, 0}} ->
-            ok;
+            {ok, raised(Output)};
         {Port, {exit_status, Status}} ->
             failed(Status, Output);
         {timeout, Timer, dependency_build} ->
@@ -107,6 +114,18 @@ flush(Port, Timer) ->
         {timeout, Timer, dependency_build} -> flush(Port, Timer)
     after 0 -> ok
     end.
+
+%% The lines about raised packages. Which these are is also in the fixture
+%% `dependency_raised_conformance.json`, which the test of the text in the command
+%% (`deps/graph.rs`) reads too.
+-spec raised(binary()) -> [binary()].
+raised(Output) ->
+    Lines = binary:split(printable(Output), [<<"\n">>, <<"\r\n">>], [global]),
+    [
+        string:trim(Line)
+     || Line <- Lines,
+        re:run(Line, <<"^  \\w+ [\\d.]+ -> [\\d.]+ \\(\\w+ \\S+ needs [\\d.]+\\)$">>) =/= nomatch
+    ].
 
 %% What a failed build printed, or its exit status if it printed nothing.
 -spec failed(integer(), binary()) -> {error, binary()}.

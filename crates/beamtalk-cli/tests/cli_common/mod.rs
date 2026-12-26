@@ -8,6 +8,8 @@
 //! Every helper is hermetic: nothing is written outside the `TempDir`
 //! it returns, so tests are safe to run in parallel.
 
+pub mod registry;
+
 use assert_cmd::Command;
 use beamtalk_workspace::pid_liveness::is_process_alive;
 use std::cell::OnceCell;

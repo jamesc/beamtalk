@@ -1,0 +1,36 @@
+[
+  {
+    "line": "  http 0.4.0 -> 0.4.1 (linear 0.1.6 needs 0.4.1)",
+    "raised": true,
+    "name": "http",
+    "from": "0.4.0",
+    "to": "0.4.1",
+    "by": "linear",
+    "by_version": "0.1.6"
+  },
+  {
+    "line": "  my_pkg2 1.0.9 -> 1.10.0 (a 0.3.0-dev needs 1.10.0)",
+    "raised": true,
+    "name": "my_pkg2",
+    "from": "1.0.9",
+    "to": "1.10.0",
+    "by": "a",
+    "by_version": "0.3.0-dev"
+  },
+  {
+    "line": "http 0.4.0 -> 0.4.1 (linear 0.1.6 needs 0.4.1)",
+    "raised": false
+  },
+  {
+    "line": "  http: 1111111 -> 2222222",
+    "raised": false
+  },
+  {
+    "line": "  Compiling http 0.4.1",
+    "raised": false
+  },
+  {
+    "line": "  http  0.3.6 -> 0.4.0  new series  (0.4.1 is out; linear 0.1.5 needs 0.4.0)",
+    "raised": false
+  }
+]

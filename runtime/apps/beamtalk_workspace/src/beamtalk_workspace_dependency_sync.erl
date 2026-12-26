@@ -121,22 +121,23 @@ has_table() ->
 
 -doc """
 Bring the compiled dependencies of the project at `ProjectPath` up to date, and
-answer the dependencies, each after those it depends on.
+answer the dependencies, each after those it depends on, and what the build says
+about packages whose version another one raised.
 
 If the build fails, the running code is whole: all of the previous code is in
 memory by then, also what had not been used yet.
 """.
 -spec build_if_changed(file:filename()) ->
-    {ok, beamtalk_compiler:dependency_state()} | {error, #beamtalk_error{}}.
+    {ok, beamtalk_compiler:dependency_state(), [binary()]} | {error, #beamtalk_error{}}.
 build_if_changed(ProjectPath) ->
-    build_if_changed(ProjectPath, ?BUILD_ATTEMPTS).
+    build_if_changed(ProjectPath, ?BUILD_ATTEMPTS, []).
 
--spec build_if_changed(file:filename(), non_neg_integer()) ->
-    {ok, beamtalk_compiler:dependency_state()} | {error, #beamtalk_error{}}.
-build_if_changed(ProjectPath, Attempts) ->
+-spec build_if_changed(file:filename(), non_neg_integer(), [binary()]) ->
+    {ok, beamtalk_compiler:dependency_state(), [binary()]} | {error, #beamtalk_error{}}.
+build_if_changed(ProjectPath, Attempts, Raised) ->
     case beamtalk_compiler:dependency_state(beamtalk_native_text:from_native(ProjectPath)) of
         {ok, #{current := true} = State} ->
-            {ok, State};
+            {ok, State, Raised};
         {ok, #{current := false}} when Attempts =:= 0 ->
             {error,
                 build_error(
@@ -147,18 +148,19 @@ build_if_changed(ProjectPath, Attempts) ->
         {ok, #{current := false}} ->
             ok = load_all_previous(ProjectPath),
             case build(ProjectPath) of
-                ok -> build_if_changed(ProjectPath, Attempts - 1);
+                {ok, More} -> build_if_changed(ProjectPath, Attempts - 1, Raised ++ More);
                 {error, _} = Error -> Error
             end;
         {error, Reason, Detail} ->
             %% As for `min-beamtalk`: a port that cannot answer is reported by the
             %% compiles that follow. What `_build/` holds is still compared.
             ok = log_no_state("not checked for changes", Reason, Detail),
-            {ok, #{
+            State = #{
                 current => true,
                 dependencies => built_dependencies(ProjectPath),
                 packages => []
-            }}
+            },
+            {ok, State, Raised}
     end.
 
 -spec log_no_state(string(), atom(), binary()) -> ok.
@@ -234,7 +236,7 @@ load_previous_natives(BuildDir) ->
         [Row || #code{kind = native} = Row <- rows(BuildDir)]
     ).
 
--spec build(file:filename()) -> ok | {error, #beamtalk_error{}}.
+-spec build(file:filename()) -> {ok, [binary()]} | {error, #beamtalk_error{}}.
 build(ProjectPath) ->
     case beamtalk_compiler_port:cli_binary() of
         error ->
@@ -249,8 +251,8 @@ build(ProjectPath) ->
                 domain => [beamtalk, runtime]
             }),
             case beamtalk_workspace_dependency_build:run(Cli, ProjectPath) of
-                ok ->
-                    ok;
+                {ok, Raised} ->
+                    {ok, Raised};
                 {error, Output} ->
                     {error,
                         build_error(

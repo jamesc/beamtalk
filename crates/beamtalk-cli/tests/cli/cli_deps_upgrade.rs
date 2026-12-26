@@ -6,8 +6,8 @@
 //! packages are local `file://` repositories. The search itself is tested in
 //! `deps/upgrade_tests.rs`.
 
-use crate::cli_common;
-use crate::cli_deps_add::{Registry, STALE};
+use crate::cli_common::{self, registry::Registry};
+use crate::cli_deps_add::STALE;
 
 use serde_json::Value;
 use std::path::Path;
