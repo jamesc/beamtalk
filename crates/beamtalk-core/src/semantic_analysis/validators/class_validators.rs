@@ -218,19 +218,22 @@ fn visit_abstract_instantiation(
 
 /// Extracts a class name from a receiver expression (`Identifier` or `ClassReference`).
 ///
-/// `None` for `json@Object` when `Object` is another package's: what `hierarchy`
-/// knows of the bare name is not about that class (BT-7121).
+/// `None` for `json@Late` unless the class called `Late` is known to be `json`'s:
+/// otherwise what `hierarchy` knows of the bare name may not be about the class
+/// meant, and the check of the package at run time reports it (BT-7121, BT-7180).
 fn receiver_class_name<'a>(
     receiver: &'a Expression,
     hierarchy: &ClassHierarchy,
 ) -> Option<&'a str> {
     match receiver {
         Expression::Identifier(Identifier { name, .. }) => Some(name.as_str()),
-        Expression::ClassReference { name, package, .. } => {
-            let package = package.as_ref().map(|p| p.name.as_str());
-            (!hierarchy.qualified_ref_names_other_class(&name.name, package))
-                .then_some(name.name.as_str())
-        }
+        Expression::ClassReference { name, package, .. } => package
+            .as_ref()
+            .is_none_or(|package| {
+                hierarchy.is_class_of_package(&name.name, &package.name)
+                    && !hierarchy.is_shadowed_class(&name.name)
+            })
+            .then_some(name.name.as_str()),
         _ => None,
     }
 }

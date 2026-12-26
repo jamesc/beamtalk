@@ -607,6 +607,15 @@ impl ClassHierarchy {
     pub fn get_class(&self, name: &str) -> Option<&ClassInfo> {
         self.classes.get(name)
     }
+    /// Whether the class held under `name` is known to be `package`'s. `false`
+    /// for a class with no package information, such as one made at the prompt.
+    #[must_use]
+    pub fn is_class_of_package(&self, name: &str, package: &str) -> bool {
+        self.get_class(name)
+            .and_then(|class| class.package.as_deref())
+            == Some(package)
+    }
+
     /// Whether the package-qualified reference `package@name` names a class
     /// other than the one this hierarchy holds under the bare `name` — the
     /// hierarchy is keyed by bare name, so when two packages both define

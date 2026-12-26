@@ -950,9 +950,7 @@ pub fn function_line(content: &str, name: &str, arity: usize) -> Option<u32> {
     for (line, number) in content.split_inclusive('\n').zip(1u32..) {
         // A triple-quoted string opens at the end of a line and closes at the
         // start of one.
-        if in_text_block
-            || (!line.trim_start().starts_with('%') && line.trim_end().ends_with(r#"""""#))
-        {
+        if in_text_block || opens_text_block(line) {
             in_text_block = !in_text_block || !line.trim_start().starts_with(r#"""""#);
             offset += line.len();
             continue;
@@ -971,6 +969,36 @@ pub fn function_line(content: &str, name: &str, arity: usize) -> Option<u32> {
         offset += line.len();
     }
     None
+}
+
+/// Whether the Erlang `line` opens a triple-quoted string: it ends with three
+/// quotes that are not part of a comment.
+fn opens_text_block(line: &str) -> bool {
+    let line = line.trim_end();
+    if !line.ends_with(r#"""""#) {
+        return false;
+    }
+    let mut chars = line.chars();
+    let mut quote = None;
+    while let Some(c) = chars.next() {
+        match (quote, c) {
+            (None, '%') => return false,
+            // A character literal, one character more when it is an escape.
+            (None, '$') => {
+                let _ = chars
+                    .next()
+                    .filter(|&c| c == '\\')
+                    .and_then(|_| chars.next());
+            }
+            (None, '"' | '\'') => quote = Some(c),
+            (Some(_), '\\') => {
+                chars.next();
+            }
+            (Some(open), _) if c == open => quote = None,
+            _ => {}
+        }
+    }
+    true
 }
 
 /// The number of arguments in `text`, which follows the `(` of an Erlang
