@@ -19,8 +19,8 @@ use std::time::Duration;
 use miette::Result;
 
 use crate::commands::deps::toolchain::{is_allowed, on_disk_message};
-use beamtalk_core::install_modules::{self, InstalledModules, ShadowingModules};
 use beamtalk_cli::repl_startup::{self, RuntimeLayout, beam_paths_for_layout, has_beam_files};
+use beamtalk_core::install_modules::{self, InstalledModules, ShadowingModules};
 
 /// Run all doctor checks and print results.
 ///

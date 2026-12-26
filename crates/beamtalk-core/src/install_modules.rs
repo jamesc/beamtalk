@@ -106,7 +106,8 @@ pub fn inspect(runtime_dir: &Path, version: &str) -> InstalledModules {
             // Unpacking over a file on a case-insensitive disk keeps the old
             // spelling, so a name that differs only in case is the listed file.
             let name = name.to_lowercase();
-            if name.ends_with(".beam") && !own.contains(&name) {
+            let is_beam = Path::new(&name).extension().is_some_and(|e| e == "beam");
+            if is_beam && !own.contains(&name) {
                 leftovers.push(Leftover {
                     path: entry.path(),
                     shadows: apps.values().any(|modules| modules.contains(&name)),

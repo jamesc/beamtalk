@@ -32,13 +32,16 @@ fn install(listed_version: &str) -> TempDir {
         "beamtalk_stdlib/ebin/b.beam",
         "beamtalk_workspace/ebin/c.beam",
     ];
-    let mut list = format!("version {listed_version}\nmodules {}\n", modules.len());
     for module in modules {
         let path = dir.path().join("lib/beamtalk/lib").join(module);
         std::fs::create_dir_all(path.parent().unwrap()).unwrap();
         std::fs::write(path, "").unwrap();
-        list += &format!("{module}\n");
     }
+    let list = format!(
+        "version {listed_version}\nmodules {}\n{}\n",
+        modules.len(),
+        modules.join("\n")
+    );
     std::fs::write(dir.path().join("lib/beamtalk/modules.txt"), list).unwrap();
     dir
 }
