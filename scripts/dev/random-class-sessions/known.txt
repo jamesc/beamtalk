@@ -1,0 +1,5 @@
+# Differences that are known: a regular expression, a tab, and why. A session that ends with one is counted, not reported.
+two rename-class entries	documented: two pending renames of which one takes the other's old file name need a flush each
+Undo the removal of the class, flush the rename	documented: a removal and a rename pending in one file; the conflict says how to go on
+Cannot flush two renames of the same class	documented: a class renamed twice needs a flush between the renames
+Cannot flush a remove-class entry alongside other pending patches	documented: a removal after other unsaved edits of the class; the conflict says to flush them first
