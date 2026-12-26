@@ -159,7 +159,7 @@ mod tests {
                  "childCount": 0, "isSupervisor": false, "registeredName": null}
             ]}}),
         });
-        assert_eq!(lines, ["  Pool", "    Worker (<0.2.0>)"]);
+        assert_eq!(lines, ["  Pool (<0.1.0>)", "    Worker (<0.2.0>)"]);
         assert_eq!(ops, ["actors", "process-tree", "children"]);
     }
 

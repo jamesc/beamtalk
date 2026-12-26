@@ -1350,16 +1350,16 @@ ok
 
 `Node current actors` and the workspace `actors` op (what MCP `list_actors`, the VS Code sidebar and the connect snapshot show) list the same set: every live actor on the node, including `native:` actors and the runtime's own actors such as `TranscriptStream`. The runtime's own actors are marked `"system": true` in the JSON, and the text lists (the startup banner's "Available actors:" and MCP `list_actors`) print them with a trailing `[system]`, for example `TranscriptStream (<0.9.0>) [system]`. `inspect` works on them; `kill` refuses them with a `system_actor` error. A `native:` pid whose backing module is shared by several classes is listed once, under the alphabetically first class.
 
-When `beamtalk repl` or `beamtalk workspace attach` joins a workspace that already runs, the banner shows these actors as a tree: each supervisor with what it holds, then the actors no supervisor holds. Equal actors side by side are one line with a count, and a long tree is cut with a line saying how many actors it leaves out (`Node current actors` lists every one):
+When `beamtalk repl` or `beamtalk workspace attach` joins a workspace that already runs, the banner shows these actors as a tree: each supervisor with what it holds, then the actors no supervisor holds. Siblings whose whole subtrees hold the same classes are shown once with a count (the lines below say what each of them holds), and a long tree is cut with a line saying how many actors it leaves out (`Node current actors` lists every one):
 
 ```text
 Available actors:
-  FactorySupervisor
-    Dispatcher (<0.944.0>)
-    DashboardSupervisor
-      Listener (<0.946.0>)
-      AcceptorPool
-        Acceptor ×100
+  ServerSupervisor (<0.944.0>)
+    Listener (<0.946.0>)
+    AcceptorPoolSupervisor (<0.947.0>)
+      AcceptorSupervisor ×100
+        Acceptor
+        ConnectionSupervisor
   Counter (<0.1085.0>)
   TranscriptStream (<0.923.0>) [system]
 ```

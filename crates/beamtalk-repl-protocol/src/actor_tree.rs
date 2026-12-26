@@ -9,9 +9,10 @@
 //! and the rows of `process-tree` (or `children`), which say which supervisor
 //! holds what. The list decides *what* is shown: each of its actors appears
 //! exactly once, on its own line or in a `×N` count. The rows only decide
-//! *where*.
+//! *where*. Siblings whose whole subtrees hold the same classes are printed
+//! once: the lines below a `×N` supervisor say what each of the N holds.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 use serde::Deserialize;
 use serde_json::Value;
@@ -132,11 +133,51 @@ fn pid_order(pid: &str) -> (u64, u64, u64) {
 enum Entry<'a> {
     Actor(&'a ActorInfo),
     Supervisor {
-        name: String,
+        pid: &'a str,
+        name: &'a str,
         /// Live children the snapshot has no row for.
         unlisted: usize,
         children: Vec<Entry<'a>>,
     },
+}
+
+/// The classes of an entry's whole subtree. Siblings of the same shape are
+/// printed once, with a count.
+#[derive(PartialEq, Eq, PartialOrd, Ord)]
+struct Shape<'a> {
+    supervisor: bool,
+    name: &'a str,
+    system: bool,
+    /// Some children are not listed, so what is below is not known.
+    partial: bool,
+    /// Which shapes the children have, not how many of each.
+    children: BTreeSet<Shape<'a>>,
+}
+
+impl<'a> Entry<'a> {
+    fn shape(&self) -> Shape<'a> {
+        match self {
+            Entry::Actor(actor) => Shape {
+                supervisor: false,
+                name: actor.class.as_str(),
+                system: actor.system,
+                partial: false,
+                children: BTreeSet::new(),
+            },
+            Entry::Supervisor {
+                name,
+                unlisted,
+                children,
+                ..
+            } => Shape {
+                supervisor: true,
+                name,
+                system: false,
+                partial: *unlisted > 0,
+                children: children.iter().map(Entry::shape).collect(),
+            },
+        }
+    }
 }
 
 /// One printed line and the number of actors it stands for.
@@ -152,6 +193,9 @@ struct Walk<'a> {
 }
 
 impl<'a> Walk<'a> {
+    /// In pid order, which is start order until something restarts.
+    /// (`which_children` has its own order, the reverse for a static
+    /// supervisor.)
     fn entries(&mut self, rows: &[&'a TreeRow]) -> Vec<Entry<'a>> {
         let mut rows = rows.to_vec();
         rows.sort_by_key(|r| r.pid.as_deref().map(pid_order));
@@ -176,10 +220,11 @@ impl<'a> Walk<'a> {
         }
         let name = row
             .class
-            .clone()
-            .or_else(|| row.registered_name.clone())
-            .unwrap_or_else(|| "supervisor".to_string());
+            .as_deref()
+            .or(row.registered_name.as_deref())
+            .unwrap_or("supervisor");
         Some(Entry::Supervisor {
+            pid,
             name,
             unlisted,
             children,
@@ -187,62 +232,87 @@ impl<'a> Walk<'a> {
     }
 }
 
-/// What makes two childless siblings one line.
-fn group_key<'e>(entry: &'e Entry<'_>) -> Option<(bool, &'e str, bool)> {
-    match entry {
-        Entry::Actor(a) => Some((false, a.class.as_str(), a.system)),
-        Entry::Supervisor {
-            name,
-            unlisted: 0,
-            children,
-        } if children.is_empty() => Some((true, name.as_str(), false)),
-        Entry::Supervisor { .. } => None,
+/// Print the children of a group of folded parents (at the top level, one list:
+/// the roots). `at_least` marks the counts as lower bounds.
+fn render(
+    parents: &[&[Entry<'_>]],
+    depth: usize,
+    at_least: bool,
+    mode: OutputMode,
+    lines: &mut Vec<Line>,
+) {
+    // Each shape in order of first appearance, with its members under each parent.
+    let mut index: BTreeMap<Shape<'_>, usize> = BTreeMap::new();
+    let mut groups: Vec<Vec<Vec<&Entry<'_>>>> = Vec::new();
+    for (parent, entries) in parents.iter().enumerate() {
+        for entry in *entries {
+            let group = *index.entry(entry.shape()).or_insert_with(|| {
+                groups.push(vec![Vec::new(); parents.len()]);
+                groups.len() - 1
+            });
+            groups[group][parent].push(entry);
+        }
     }
-}
 
-fn render(entries: &[Entry<'_>], depth: usize, mode: OutputMode, lines: &mut Vec<Line>) {
-    let mut counts: HashMap<(bool, &str, bool), usize> = HashMap::new();
-    for key in entries.iter().filter_map(group_key) {
-        *counts.entry(key).or_default() += 1;
-    }
     let indent = "  ".repeat(depth);
-    for entry in entries {
-        let count = match group_key(entry) {
-            // Already printed with the first of its group.
-            Some(key) => match counts.remove(&key) {
-                Some(count) => count,
-                None => continue,
-            },
-            None => 1,
+    let plus = if at_least { "+" } else { "" };
+    for group in &groups {
+        let members: Vec<&Entry<'_>> = group.iter().flatten().copied().collect();
+        let fewest = group.iter().map(Vec::len).min().unwrap_or(0);
+        let most = group.iter().map(Vec::len).max().unwrap_or(0);
+        // How many of these each parent holds.
+        let count = if fewest != most {
+            format!(" ×{fewest}–{most}{plus}")
+        } else if most > 1 {
+            format!(" ×{most}{plus}")
+        } else {
+            String::new()
         };
-        match entry {
-            Entry::Actor(actor) => {
-                let text = if count == 1 {
+        match members.first() {
+            Some(Entry::Actor(actor)) => {
+                let text = if members.len() == 1 {
                     format_actor_summary(actor, mode)
                 } else {
                     let marker = if actor.system { " [system]" } else { "" };
-                    format!("{} ×{count}{marker}", paint_class(&actor.class, mode))
+                    format!("{}{count}{marker}", paint_class(&actor.class, mode))
                 };
                 lines.push(Line {
                     text: format!("{indent}{text}"),
-                    actors: count,
+                    actors: members.len(),
                 });
             }
-            Entry::Supervisor {
+            Some(Entry::Supervisor {
+                pid,
                 name,
                 unlisted,
-                children,
-            } => {
-                let mut text = format!("{indent}{}", paint_class(name, mode));
-                if count > 1 {
-                    text = format!("{text} ×{count}");
+                ..
+            }) => {
+                let mut text = format!("{indent}{}{count}", paint_class(name, mode));
+                if members.len() == 1 {
+                    text = format!("{text} ({pid})");
                 }
                 if *unlisted > 0 {
-                    text = format!("{text} ({unlisted} children not listed)");
+                    let same = members.iter().all(
+                        |m| matches!(m, Entry::Supervisor { unlisted: n, .. } if n == unlisted),
+                    );
+                    let how_many = if same {
+                        format!("{unlisted} ")
+                    } else {
+                        String::new()
+                    };
+                    text = format!("{text} ({how_many}children not listed)");
                 }
                 lines.push(Line { text, actors: 0 });
-                render(children, depth + 1, mode, lines);
+                let below: Vec<&[Entry<'_>]> = members
+                    .iter()
+                    .filter_map(|m| match m {
+                        Entry::Supervisor { children, .. } => Some(children.as_slice()),
+                        Entry::Actor(_) => None,
+                    })
+                    .collect();
+                render(&below, depth + 1, at_least, mode, lines);
             }
+            None => {}
         }
     }
 }
@@ -250,9 +320,9 @@ fn render(entries: &[Entry<'_>], depth: usize, mode: OutputMode, lines: &mut Vec
 /// The listing's lines, without the heading: supervisors and what they hold,
 /// then the actors no supervisor in `rows` holds, the runtime's own last.
 ///
-/// `cut` says the rows are known to be incomplete, so an actor without a place
-/// may well have a supervisor; such actors are then listed under a line that
-/// says so. At most `max_lines` lines are kept, followed by one that says how
+/// `cut` says the rows are known to be incomplete. A count in the tree is then
+/// a lower bound (`×N+`), and an actor without a place may well have a
+/// supervisor, so such actors are listed under a line that says so. At most `max_lines` lines are kept, followed by one that says how
 /// much is left out.
 #[must_use]
 pub fn actor_tree_lines(
@@ -284,15 +354,15 @@ pub fn actor_tree_lines(
     let loose: Vec<Entry<'_>> = loose.into_iter().map(Entry::Actor).collect();
 
     let mut lines = Vec::new();
-    render(&supervised, 1, mode, &mut lines);
+    render(&[&supervised], 1, cut, mode, &mut lines);
     if cut && !loose.is_empty() {
         lines.push(Line {
             text: "  Not placed (the supervision tree was cut short):".to_string(),
             actors: 0,
         });
-        render(&loose, 2, mode, &mut lines);
+        render(&[&loose], 2, false, mode, &mut lines);
     } else {
-        render(&loose, 1, mode, &mut lines);
+        render(&[&loose], 1, false, mode, &mut lines);
     }
 
     if lines.len() <= max_lines {
@@ -377,11 +447,11 @@ mod tests {
         assert_eq!(
             lines(&actors, &rows, false),
             [
-                "  FactorySupervisor",
+                "  FactorySupervisor (<0.10.0>)",
                 "    Dispatcher (<0.11.0>)",
-                "    DashboardSupervisor",
+                "    DashboardSupervisor (<0.12.0>)",
                 "      Listener (<0.13.0>)",
-                "      AcceptorPool",
+                "      AcceptorPool (<0.14.0>)",
                 "        Acceptor ×100",
                 "  Counter (<0.900.0>)",
                 "  TranscriptStream (<0.5.0>) [system]",
@@ -395,7 +465,7 @@ mod tests {
         let rows = [sup(1, "Orphan", Some(99), 1), row(2, "Worker", Some(1))];
         assert_eq!(
             lines(&actors, &rows, false),
-            ["  Orphan", "    Worker (<0.2.0>)"]
+            ["  Orphan (<0.1.0>)", "    Worker (<0.2.0>)"]
         );
         // An orphaned actor row is listed once, at the top level.
         assert_eq!(
@@ -437,7 +507,107 @@ mod tests {
             sup(2, "Pool", Some(1), 0),
             sup(3, "Pool", Some(1), 0),
         ];
-        assert_eq!(lines(&[], &rows, false), ["  Top", "    Pool ×2"]);
+        assert_eq!(lines(&[], &rows, false), ["  Top (<0.1.0>)", "    Pool ×2"]);
+    }
+
+    /// A server with `n` acceptors, each a supervisor of its own with an
+    /// `Acceptor` and an empty `ConnectionSupervisor`, plus two actors that no
+    /// supervisor started. Rows come newest first, as `which_children` has them.
+    fn server(n: u32) -> (Vec<ActorInfo>, Vec<TreeRow>) {
+        let mut actors = vec![actor("HTTPServer", 3), actor("Listener", 11)];
+        let mut rows = vec![
+            sup(10, "ServerSupervisor", None, 3),
+            row(11, "Listener", Some(10)),
+            sup(12, "AcceptorPoolSupervisor", Some(10), n as usize),
+        ];
+        for i in 0..n {
+            let base = 100 + i * 3;
+            rows.push(sup(base, "AcceptorSupervisor", Some(12), 2));
+            rows.push(sup(base + 2, "ConnectionSupervisor", Some(base), 0));
+            rows.push(row(base + 1, "Acceptor", Some(base)));
+            actors.push(actor("Acceptor", base + 1));
+        }
+        actors.push(actor("ShutdownListener", 900));
+        rows.push(row(900, "ShutdownListener", Some(10)));
+        actors.push(actor("ClockTable", 950));
+        rows.reverse();
+        (actors, rows)
+    }
+
+    #[test]
+    fn siblings_with_equal_subtrees_are_shown_once() {
+        let (actors, rows) = server(100);
+        assert_eq!(
+            lines(&actors, &rows, false),
+            [
+                "  ServerSupervisor (<0.10.0>)",
+                "    Listener (<0.11.0>)",
+                "    AcceptorPoolSupervisor (<0.12.0>)",
+                "      AcceptorSupervisor ×100",
+                "        Acceptor",
+                "        ConnectionSupervisor",
+                "    ShutdownListener (<0.900.0>)",
+                "  HTTPServer (<0.3.0>)",
+                "  ClockTable (<0.950.0>)",
+            ]
+        );
+    }
+
+    #[test]
+    fn folded_children_of_differing_numbers_show_the_range() {
+        let actors = [actor("C", 3), actor("C", 4), actor("C", 6)];
+        let rows = [
+            sup(1, "Conn", None, 2),
+            row(3, "C", Some(1)),
+            row(4, "C", Some(1)),
+            sup(5, "Conn", None, 1),
+            row(6, "C", Some(5)),
+        ];
+        assert_eq!(lines(&actors, &rows, false), ["  Conn ×2", "    C ×1–2"]);
+    }
+
+    #[test]
+    fn subtrees_with_different_classes_are_not_folded() {
+        let actors = [actor("A", 2), actor("B", 4)];
+        let rows = [
+            sup(1, "S", None, 1),
+            row(2, "A", Some(1)),
+            sup(3, "S", None, 1),
+            row(4, "B", Some(3)),
+        ];
+        assert_eq!(
+            lines(&actors, &rows, false),
+            [
+                "  S (<0.1.0>)",
+                "    A (<0.2.0>)",
+                "  S (<0.3.0>)",
+                "    B (<0.4.0>)",
+            ]
+        );
+    }
+
+    #[test]
+    fn counts_from_a_cut_tree_are_lower_bounds() {
+        let (actors, mut rows) = server(5);
+        // The last two acceptor supervisors lost their children to the cut.
+        rows.retain(|r| !matches!(r.parent_pid.as_deref(), Some("<0.109.0>" | "<0.112.0>")));
+        assert_eq!(
+            lines(&actors, &rows, true),
+            [
+                "  ServerSupervisor (<0.10.0>)",
+                "    Listener (<0.11.0>)",
+                "    AcceptorPoolSupervisor (<0.12.0>)",
+                "      AcceptorSupervisor ×3+",
+                "        Acceptor",
+                "        ConnectionSupervisor",
+                "      AcceptorSupervisor ×2+ (2 children not listed)",
+                "    ShutdownListener (<0.900.0>)",
+                "  Not placed (the supervision tree was cut short):",
+                "    HTTPServer (<0.3.0>)",
+                "    Acceptor ×2",
+                "    ClockTable (<0.950.0>)",
+            ]
+        );
     }
 
     #[test]
@@ -458,7 +628,7 @@ mod tests {
         assert_eq!(
             lines(&actors, &rows, true),
             [
-                "  Pool (2 children not listed)",
+                "  Pool (<0.1.0>) (2 children not listed)",
                 "    Worker (<0.2.0>)",
                 "  Not placed (the supervision tree was cut short):",
                 "    Worker ×2",
