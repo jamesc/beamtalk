@@ -3,4 +3,4 @@
 
 // BT-7085: bt7085_native.bt made abstract.
 
-abstract Actor subclass: Bt7085Native native: facade
+abstract Actor subclass: Bt7085Native native: beamtalk_test_native_counter

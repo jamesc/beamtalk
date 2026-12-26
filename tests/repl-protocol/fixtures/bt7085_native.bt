@@ -3,4 +3,4 @@
 
 // BT-7085: loaded, then replaced by bt7085_native_abstract.bt.
 
-Actor subclass: Bt7085Native native: facade
+Actor subclass: Bt7085Native native: beamtalk_test_native_counter
