@@ -3455,6 +3455,23 @@ fn test_qualified_class_name_is_checked_unless_known() {
     }
 }
 
+/// BT-7134: a superclass with a package is checked when the class is registered,
+/// unless the compiler knows whose class it is.
+#[test]
+fn test_qualified_superclass_is_checked_unless_known() {
+    for superclass in ["json@Loose", "json@Unheard"] {
+        for native in ["", " native: my_backing"] {
+            let class = format!("{superclass} subclass: Use{native}\n  k => 1\n");
+            let code = core_with_package_classes(&class);
+            assert_has(&class, &code, &["'superclassPackage' => "]);
+        }
+    }
+    for superclass in ["json@Parser", "Loose", "Object"] {
+        let code = core_with_package_classes(&format!("{superclass} subclass: Use\n  k => 1\n"));
+        assert_lacks(superclass, &code, &["superclassPackage"]);
+    }
+}
+
 /// BT-7121: another package's class is not taken for the stdlib's `Logger`,
 /// whose sends compile to a log call.
 #[test]
