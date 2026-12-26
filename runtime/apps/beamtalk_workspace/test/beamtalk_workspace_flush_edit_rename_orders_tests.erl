@@ -137,14 +137,19 @@ edit_that_waits_for_another_rename(#{project := Project}) ->
 
 %% Every order of a class rename and a method rename in each of a class and its subclass, which use
 %% each other: a
-%% rename changes the file of the other class too. The edit is a new method.
+%% rename changes the file of the other class too. The edit is a new method, or `xx`, which the
+%% rename of the subclass changes.
 two_classes_say_what_works(Ctx) ->
     Steps = [{class, 1}, {class, 2}, {method, 1}, {method, 2}],
     [
-        {sequence_name([A, B, edit, C, D]), fun() ->
-            two_classes_case(Ctx, [A, B, {edit, 1}, C, D])
+        {sequence_name([A, B, Edit, C, D]), fun() ->
+            two_classes_case(Ctx, [A, B, {Edit, 1}, C, D])
         end}
-     || A <- Steps, B <- Steps -- [A], C <- Steps -- [A, B], [D] <- [Steps -- [A, B, C]]
+     || A <- Steps,
+        B <- Steps -- [A],
+        C <- Steps -- [A, B],
+        [D] <- [Steps -- [A, B, C]],
+        Edit <- [zz, xx]
     ].
 
 two_classes_case(#{project := Project}, Order) ->
@@ -173,8 +178,8 @@ two_classes_case(#{project := Project}, Order) ->
                     {Old, New} = element(N, {{aa, bbb}, {cc, ddd}}),
                     step(Class, instance, {rename, Old, New}, 0),
                     Now;
-                edit ->
-                    step(Class, instance, {save, zz}, 5),
+                Selector ->
+                    step(Class, instance, {save, Selector}, 5),
                     Now
             end
         end,
@@ -183,27 +188,28 @@ two_classes_case(#{project := Project}, Order) ->
     ),
     follow_advice(all),
     ?assertEqual([], beamtalk_workspace_changelog:active_entries()),
-    %% The advice can be to undo the rename of a class.
-    Files = [
-        filename:join(Project, File)
-     || Name <- tuple_to_list(Names), File <- filelib:wildcard("*" ++ Name ++ ".bt", Project)
-    ],
-    [One, Two] = [filename:basename(File, ".bt") || File <- Files],
+    [One, Two] = ["New" ++ First, "New" ++ Second],
     Answers = fun() ->
         [eval([Send]) || Send <- [One ++ " new xx", Two ++ " new yy", Two ++ " new xx"]]
     end,
-    ?assertEqual([1, 1, 1], Answers()),
+    {Expected, Selectors} =
+        case lists:keymember(xx, 1, Order) of
+            true -> {[5, 1, 5], [bbb, xx]};
+            false -> {[1, 1, 1], [bbb, xx, zz]}
+        end,
+    ?assertEqual(Expected, Answers()),
     [
         begin
-            {ok, Text} = file:read_file(File),
-            load(File, Text)
+            Path = filename:join(Project, Class ++ ".bt"),
+            {ok, Text} = file:read_file(Path),
+            load(Path, Text)
         end
-     || File <- Files
+     || Class <- [One, Two]
     ],
-    ?assertEqual([1, 1, 1], Answers()),
+    ?assertEqual(Expected, Answers()),
     [
-        ?assertEqual(Selectors, lists:sort([M || {M, _} <- methods(Class, instance)]))
-     || {Class, Selectors} <- [{One, [bbb, xx, zz]}, {Two, [ddd, yy]}]
+        ?assertEqual(Has, lists:sort([M || {M, _} <- methods(Class, instance)]))
+     || {Class, Has} <- [{One, Selectors}, {Two, [ddd, yy]}]
     ].
 
 advised_case(#{project := Project, unique := U}, Side, Order, Edit, Filter) ->
@@ -228,6 +234,8 @@ advised_case(#{project := Project, unique := U}, Side, Order, Edit, Filter) ->
         {First, aa},
         Order
     ),
+    %% One that waits for the class rename too.
+    _ = [step(Class, Side, {save, zz}, 7) || Side =:= instance],
     Live = methods(Class, Side),
     follow_advice(Filter),
     follow_advice(all),
@@ -267,13 +275,10 @@ follow_advice(Command, All, Tries, Done) ->
 %% The command that the text of a conflict gives.
 advice(Detail) ->
     Find = fun(Pattern) -> re:run(Detail, Pattern, [{capture, all_but_first, list}]) end,
-    case {Find("Undo the rename of \\w+ to (\\w+), flush"), Find("`(Workspace [^`]*)`")} of
-        {{match, [New]}, {match, [Command]}} ->
-            undo(New, 'rename-class', undefined),
+    case Find("`(Workspace [^`]*)`") of
+        {match, [Command]} ->
             Command;
-        {nomatch, {match, [Command]}} ->
-            Command;
-        {nomatch, nomatch} ->
+        nomatch ->
             %% One of two class renames first.
             {{match, [New]}, _} = {Find("^Cannot flush two .* -> (\\w+) and "), Detail},
             "Workspace flush: #" ++ New ++ " confirmDestructive: true"

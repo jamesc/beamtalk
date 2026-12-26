@@ -225,11 +225,7 @@ way_out(flush_first, Entries, Renames, Waiting) ->
     AllWait = Entries -- [E || {E, _} <- Waiting] =:= [],
     case {lists:member('remove-class', Kinds), lists:member('rename-method', Kinds), AllWait} of
         {false, false, true} ->
-            %% All that wait: with only these, the next flush could name another one.
-            Together = lists:usort([
-                beamtalk_workspace_changelog:entry_kind(E)
-             || E <- lists:append([Renames | [[Edit | After] || {Edit, After} <- Waiting]])
-            ]),
+            Together = kinds_together(Entries, Renames, Waiting),
             iolist_to_binary([
                 "That was made after another rename that is not written yet, so write it with the "
                 "renames: `Workspace changes flushKinds: #(",
@@ -246,6 +242,18 @@ way_out(flush_first, Entries, Renames, Waiting) ->
         {false, false, false} ->
             <<"Flush that first with `Workspace flush`, then the rename">>
     end.
+
+%% The kinds of a flush that writes the edits `Entries` with the renames they wait for and with
+%% `Renames`. The other edits that wait for no more than these belong to it, or the next flush could
+%% name one of them. Not one that waits for another kind of rename too: that can need these first.
+-spec kinds_together([term()], [term()], [{term(), [term()]}]) -> [atom()].
+kinds_together(Entries, Renames, Waiting) ->
+    Kinds = fun(Es) -> lists:usort([beamtalk_workspace_changelog:entry_kind(E) || E <- Es]) end,
+    Written = Kinds(
+        Renames ++ lists:append([After || {E, After} <- Waiting, lists:member(E, Entries)])
+    ),
+    Edits = [E || {E, After} <- Waiting, Kinds(After) -- Written =:= []],
+    lists:usort(Written ++ Kinds(Edits)).
 
 -spec entry_name(term()) -> iodata().
 entry_name(Entry) ->

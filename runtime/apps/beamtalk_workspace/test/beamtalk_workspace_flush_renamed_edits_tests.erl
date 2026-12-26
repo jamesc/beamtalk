@@ -64,6 +64,7 @@ renamed_edits_test_() ->
         fun edits_after_a_class_rename/1,
         fun filtered_class_rename_keeps_live_edits/1,
         fun filtered_class_rename_leaves_a_method_rename/1,
+        fun an_edit_held_back_moves_with_its_file/1,
         fun unwritten_edit_stays_live/1,
         fun flush_waits_for_a_save/1,
         fun edit_during_a_flush/1,
@@ -650,6 +651,29 @@ filtered_class_rename_leaves_a_method_rename(Ctx) ->
             ?assertEqual(Live, methods(New, Side))
         end}
      || Side <- [instance, class]
+    ].
+
+%% The filter takes the edit, but not the method rename that it waits for.
+an_edit_held_back_moves_with_its_file(Ctx) ->
+    [
+        {lists:flatten(io_lib:format("~p ~p", [Side, Edit])), fun() ->
+            {New, NewPath} = with_class_rename(Ctx, rename_first, Side, {rename, aa, bbb}),
+            step(New, Side, {Edit, bbb}, 7),
+            Live = methods(New, Side),
+            {ok, #{files := [_], conflicts := [], skipped := [_]}} =
+                beamtalk_workspace_flush:flush_kinds(
+                    ['rename-class', 'remove-method', Side], true
+                ),
+            ?assertEqual(Live, methods(New, Side)),
+            ?assertMatch([_, _], pending_seqs()),
+            #{conflicts := [], skipped := []} =
+                accounted(fun beamtalk_workspace_flush:flush_including_destructive/0),
+            ?assertEqual([], beamtalk_workspace_changelog:active_entries()),
+            {ok, Text} = file:read_file(NewPath),
+            load(NewPath, Text),
+            ?assertEqual(Live, methods(New, Side))
+        end}
+     || Side <- [instance, class], Edit <- [save, remove]
     ].
 
 %% An edit that no flush can write (its method was changed in the file by hand) stays

@@ -476,8 +476,8 @@ mark_flushed(Seqs, Written) ->
 
 -doc """
 `mark_flushed/2`, after the class renames in `Moved` (by seq) have moved a file from the first
-path to the second. A rename made later has the first one for its places in that file, so it
-gets the second.
+path to the second. What was made later and is still pending has the first one for its places in
+that file, so it gets the second.
 """.
 -spec mark_flushed([non_neg_integer()], #{non_neg_integer() => [binary()]}, moved_files()) ->
     ok | {error, term()}.
@@ -2107,7 +2107,7 @@ do_mark_flushed(Seqs, Written, Moved, Cancelled, State) ->
                 true ->
                     E#entry{flushed = true};
                 false ->
-                    Open = moved_sites(
+                    Open = after_moves(
                         written_sites(E, maps:get(E#entry.seq, Written, [])), Moved
                     ),
                     case is_active(E) andalso gone_with(Open, Gone, All) of
@@ -2222,26 +2222,29 @@ written_sites(#entry{sites = Sites} = Entry, Files) ->
         ]
     }.
 
-%% A pending rename with the present path of each file that an earlier rename has moved.
--spec moved_sites(entry(), moved_files()) -> entry().
-moved_sites(#entry{sites = [_ | _] = Sites, seq = Seq, old_path = OldPath} = Entry, Moved) ->
-    case maps:from_list([Move || Mover := Move <- Moved, Mover < Seq]) of
-        Paths when map_size(Paths) > 0, not Entry#entry.flushed ->
-            Now = fun(Path) -> maps:get(Path, Paths, Path) end,
-            Entry#entry{
-                old_path = Now(OldPath),
-                sites = [
-                    case S of
-                        #{source_file := F} -> S#{source_file := Now(F)};
-                        undefined -> undefined
-                    end
-                 || S <- Sites
-                ]
-            };
-        _ ->
-            Entry
-    end;
-moved_sites(Entry, _Moved) ->
+%% A pending entry with the present path of each file that an earlier rename has moved.
+-spec after_moves(entry(), moved_files()) -> entry().
+after_moves(#entry{flushed = false, seq = Seq} = Entry, Moved) ->
+    Paths = maps:from_list([Move || Mover := Move <- Moved, Mover < Seq]),
+    Now = fun(Path) -> maps:get(Path, Paths, Path) end,
+    Entry#entry{
+        source_file = Now(Entry#entry.source_file),
+        old_path = Now(Entry#entry.old_path),
+        sites =
+            case Entry#entry.sites of
+                undefined ->
+                    undefined;
+                Sites ->
+                    [
+                        case S of
+                            #{source_file := F} -> S#{source_file := Now(F)};
+                            undefined -> undefined
+                        end
+                     || S <- Sites
+                    ]
+            end
+    };
+after_moves(Entry, _Moved) ->
     Entry.
 
 %% Tell whoever shows the ChangeLog that it changed, once a reader can see the change (BT-6951).
