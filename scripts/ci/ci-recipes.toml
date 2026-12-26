@@ -60,6 +60,7 @@ recipes = [
   "lint-unchecked-params",
   "lint-workaround-comments",
   "test-check-stdlib-class-beams",
+  "test-check-tools",
   "test-determine-version",
   "test-github-extension",
   "test-grammar",

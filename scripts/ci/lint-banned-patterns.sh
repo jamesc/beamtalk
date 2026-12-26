@@ -163,12 +163,12 @@ self_test() {
 if [[ "${1:-}" == "--self-test" ]]; then self_test; exit $?; fi
 
 fail=0
-declare -A used=()
+used=$'\n' # `id<TAB>file` lines; no associative array: macOS has bash 3.2
 report() { # id file:line:text replacement
   local id="$1" hit="$2" repl="$3" file="${2%%:*}"
   if awk -F'\t' -v id="$id" -v f="$file" '$1 == id && $2 == f { found = 1 } END { exit !found }' \
       <(grep -v '^#' "$ALLOWLIST" 2>/dev/null || true); then
-    used["$id	$file"]=1
+    used+="$id	$file"$'\n'
     return
   fi
   echo "❌ [$id] $hit"
@@ -191,7 +191,7 @@ if [[ -f "$ALLOWLIST" ]]; then
   while IFS=$'\t' read -r id file reason; do
     [[ -z "$id" || "$id" == \#* ]] && continue
     if [[ -z "$reason" ]]; then echo "❌ allowlist entry '$id $file' has no reason"; fail=1; fi
-    if [[ -z "${used["$id	$file"]:-}" ]]; then
+    if [[ "$used" != *$'\n'"$id	$file"$'\n'* ]]; then
       echo "❌ stale allowlist entry (matches nothing, delete it): $id	$file"
       fail=1
     fi

@@ -59,10 +59,11 @@ triage's output says what was not changed.
    [its README](https://github.com/jamesc/beamtalk-factory#try-it) say, up to a finished task. It
    has to include [#90](https://github.com/jamesc/beamtalk-factory/pull/90): an older one refuses the
    permissions below, doesn't pass on your answers, or lets the agents that only read write any file with
-   `git log --output`. The
-   machine also needs what `just ci-changed` needs here, see
-   [CONTRIBUTING.md](../../CONTRIBUTING.md#getting-started). With `mise`, trust the directory of the
-   workspaces once, since each has a `mise.toml`:
+   `git log --output`. The machine also needs what `just ci-changed` needs here, see
+   [CONTRIBUTING.md](../../CONTRIBUTING.md#without-devcontainer). **Before the first task, run
+   `just check-tools`** in a checkout of this repository: it names each missing tool with the command
+   that installs it. Every task's `just ci-changed` starts with it and fails without them. With
+   `mise`, trust the directory of the workspaces once, since each has a `mise.toml`:
    `mise settings add trusted_config_paths ~/beamtalk-factory-data/workspaces`.
 
 2. **Clone this repository once more**, only for the definition. The service follows the files, so a

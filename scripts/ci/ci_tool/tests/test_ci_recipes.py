@@ -298,7 +298,7 @@ class OneSystemRecipes(unittest.TestCase):
         return [e.split("`")[1] for e in c.one_system_errors({"Justfile": text})]
 
     def test_a_recipe_for_linux_or_macos_alone_is_named(self):
-        text = "[linux]\na OUT=\"x\":\n    true\n\n[private]\n[macos]\nb: a\n\n[linux, private]\n# why\n@c:\n"
+        text = "[linux]  # why\na OUT=\"x\":\n    true\n\n[private]\n[macos]\nb: a\n\n[linux, private]\n# why\n@c:\n"
         self.assertEqual(self.names(text), ["a", "b", "c"])
 
     def test_unix_windows_unmarked_and_twins_pass(self):

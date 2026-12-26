@@ -7,6 +7,7 @@ against its `.sha256`, so edge, nightly and tagged releases must all carry the
 pair. The three workflows share scripts/ci/stage-installer.sh so they cannot drift.
 """
 
+import shutil
 import subprocess
 import tempfile
 import unittest
@@ -34,7 +35,8 @@ class StageInstaller(unittest.TestCase):
         with tempfile.TemporaryDirectory() as out:
             subprocess.run(["bash", str(STAGE), out], check=True, cwd=ROOT)
             self.assertEqual((Path(out) / "install.sh").read_bytes(), (ROOT / "scripts/install.sh").read_bytes())
-            subprocess.run(["sha256sum", "-c", "install.sh.sha256"], check=True, cwd=out)
+            tool = ["sha256sum"] if shutil.which("sha256sum") else ["shasum", "-a", "256"]  # macOS before 15
+            subprocess.run([*tool, "-c", "install.sh.sha256"], check=True, cwd=out)
 
 
 class Channels(unittest.TestCase):
