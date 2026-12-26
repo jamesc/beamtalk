@@ -638,50 +638,52 @@ fn clone_and_swap_index(
         let _ = std::fs::remove_dir_all(&staging_dir);
         return Err(e);
     }
-    keep_unpublished_clone(cache_root, index_dir)?;
     swap_in_index(&staging_dir, index_dir)
 }
 
-/// Move the clone about to be replaced out of the way, and say where, if it
-/// holds a commit the registry doesn't (a `publish` whose push was rejected),
-/// or if git cannot tell.
-fn keep_unpublished_clone(cache_root: &Utf8Path, index_dir: &Utf8Path) -> Result<()> {
-    if !index_dir.join(".git").is_dir() {
+/// Get rid of a replaced clone: delete it, unless it holds work that is not in
+/// the registry (a `publish` whose push or commit failed), or git cannot tell.
+/// Then it is moved to `index.kept-N` beside the index, and a warning says so.
+fn retire_clone(clone_dir: &Utf8Path) -> Result<()> {
+    if !clone_dir.join(".git").is_dir() {
+        let _ = remove_dir_all_retrying(clone_dir.as_std_path());
         return Ok(());
     }
-    let unpublished = is_own_repository(index_dir)
-        .then(|| has_local_commits(index_dir))
+    let unpublished = is_own_repository(clone_dir)
+        .then(|| has_local_work(clone_dir))
         .flatten();
     if unpublished == Some(false) {
+        let _ = remove_dir_all_retrying(clone_dir.as_std_path());
         return Ok(());
     }
 
     let mut n = 1u32;
-    let mut kept = cache_root.join("index.kept-1");
+    let mut kept = clone_dir.with_file_name("index.kept-1");
     while kept.exists() {
         n += 1;
-        kept = cache_root.join(format!("index.kept-{n}"));
+        kept = clone_dir.with_file_name(format!("index.kept-{n}"));
     }
-    rename_retrying(index_dir.as_std_path(), kept.as_std_path())
+    rename_retrying(clone_dir.as_std_path(), kept.as_std_path())
         .into_diagnostic()
-        .wrap_err_with(|| format!("Failed to move aside registry index '{index_dir}'"))?;
+        .wrap_err_with(|| format!("Failed to move aside registry index '{clone_dir}'"))?;
     let why = if unpublished.is_some() {
-        "held commits that are not in the registry"
+        "held work that is not in the registry"
     } else {
-        "could not be checked for commits that are not in the registry"
+        "could not be checked for work that is not in the registry"
     };
     errln!(
         "warning: the cached registry index {why}; it was kept at '{kept}'. \
-         To publish such a commit: cd '{kept}' && git pull --rebase && git push"
+         To publish a commit from it: cd '{kept}' && git pull --rebase && git push"
     );
     Ok(())
 }
 
 /// Whether the clone at `index_dir` has a commit made in it that no remote
-/// branch holds. What it got from the registry (the clone itself and each
-/// fast-forward, read from the reflog) doesn't count, or a registry that
-/// rewrites its history would look like local work. `None` if git cannot tell.
-fn has_local_commits(index_dir: &Utf8Path) -> Option<bool> {
+/// branch holds, or a change staged for one. What it got from the registry (the
+/// clone itself and each fast-forward, read from the reflog) doesn't count, or a
+/// registry that rewrites its history would look like local work. `None` if git
+/// cannot tell.
+fn has_local_work(index_dir: &Utf8Path) -> Option<bool> {
     let git = |args: &[&str]| {
         git_exec::run_local_unchecked(args, index_dir.as_std_path())
             .ok()
@@ -696,9 +698,19 @@ fn has_local_commits(index_dir: &Utf8Path) -> Option<bool> {
         "--grep-reflog=Fast-forward$",
         "HEAD",
     ])?;
-    let mut args = vec!["rev-list", "--count", "HEAD", "--not", "--remotes"];
+    // Branches too: in the middle of a rebase, HEAD is the registry's tip and
+    // only the branch still holds the unpublished commit.
+    let mut args = vec![
+        "rev-list",
+        "--count",
+        "HEAD",
+        "--branches",
+        "--not",
+        "--remotes",
+    ];
     args.extend(received.lines());
-    Some(git(&args)? != "0")
+    // A damaged file is never staged, so this leaves a corrupt clone alone.
+    Some(git(&args)? != "0" || !git(&["diff", "--cached", "--name-only"])?.is_empty())
 }
 
 /// Replace the cached clone of `url` with a fresh one (BT-5416). For a cache
@@ -873,7 +885,10 @@ fn swap_in_index(staging_dir: &Utf8Path, index_dir: &Utf8Path) -> Result<()> {
         |from: &Utf8Path, to: &Utf8Path| rename_retrying(from.as_std_path(), to.as_std_path());
     if index_dir.exists() {
         let previous = index_dir.with_extension("previous");
-        let _ = remove_dir_all_retrying(previous.as_std_path());
+        // Left by a swap that was interrupted before it retired the old clone.
+        if previous.exists() {
+            retire_clone(&previous)?;
+        }
         rename(index_dir, &previous)
             .into_diagnostic()
             .wrap_err_with(|| format!("Failed to move aside registry index '{index_dir}'"))?;
@@ -885,7 +900,11 @@ fn swap_in_index(staging_dir: &Utf8Path, index_dir: &Utf8Path) -> Result<()> {
             let _ = rename(&previous, index_dir);
             return result;
         }
-        let _ = remove_dir_all_retrying(previous.as_std_path());
+        // The new index is in place whatever happens to the old one: what
+        // can't be retired now stays in `index.previous` for the next swap.
+        if let Err(e) = retire_clone(&previous) {
+            debug!(%previous, error = %e, "Failed to retire the replaced registry index");
+        }
         return Ok(());
     }
 

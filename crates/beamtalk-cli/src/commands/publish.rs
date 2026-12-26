@@ -468,7 +468,9 @@ fn ensure_tag_absent(
                  \"registry: {name} v{version}\")\n  \
                  3. Push it: (cd {index_root} && git push)\n  \
                  If the push fails (another author pushed to the registry concurrently): \
-                 (cd {index_root} && git pull --rebase && git push)"
+                 (cd {index_root} && git pull --rebase && git push)\n  \
+                 If an earlier warning says the clone was kept at index.kept-N, the commit \
+                 is there: run these steps in that directory."
             ),
             RegistryLocation::LocalDir(_) => format!(
                 "Check '{index_root}/packages/{name}.toml' for a '{version}' entry and add it \
