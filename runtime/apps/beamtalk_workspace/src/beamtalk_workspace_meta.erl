@@ -47,6 +47,7 @@ and can be queried by other components (e.g., idle monitor).
 %% File mtime tracking for incremental load-project.
 -export([set_file_mtime/2, get_file_mtimes/0, remove_file_mtime/1]).
 -export([stale_uses/0, sync_started/1, changed_protocols/1, sync_finished/2]).
+-export([superclasses_changed/1]).
 -export([put_off_subclasses/1, superclasses_before/0, subclasses_done/1, load_file_again/1]).
 -export([protocol_removed/2, removed_protocols/0, forget_removed_protocols/1]).
 -export([get_package_name/0]).
@@ -148,7 +149,7 @@ defines the protocol.
     stale_uses = [] :: [stale_use()],
     %% What superclasses handed down before a project sync loaded them, until it has compiled
     %% their subclasses again. It outlives a sync that is stopped.
-    superclasses_before = #{} :: #{atom() => beamtalk_class_heritage:heritage()},
+    superclasses_before = [] :: ordsets:ordset({atom(), beamtalk_class_heritage:heritage()}),
     %% Removed in the workspace, while the file still declares them.
     removed_protocols = [] :: [removed_protocol()],
     %% By project, while its sync has not finished: the protocols from before it, and the
@@ -482,17 +483,31 @@ stopped. `false` when there is nobody to remember it.
 """.
 -spec put_off_subclasses([{atom(), beamtalk_class_heritage:heritage()}]) -> boolean().
 put_off_subclasses(Before) ->
-    sync_call({put_off_subclasses, maps:from_list(Before)}, false).
+    sync_call({put_off_subclasses, Before}, false).
 
--doc "The classes of `put_off_subclasses/1`, each with what it handed down before the first load.".
+-doc """
+`put_off_subclasses/1` for classes that something else than the workspace has changed. The caller
+is the class registrar, so it does not wait.
+""".
+-spec superclasses_changed([{atom(), beamtalk_class_heritage:heritage()}]) -> ok.
+superclasses_changed(Before) ->
+    gen_server:cast(?MODULE, {superclasses_changed, Before}).
+
+-doc """
+The classes of `put_off_subclasses/1` and `superclasses_changed/1`, each once with everything that
+it handed down before a change since then.
+""".
 -spec superclasses_before() -> [{atom(), beamtalk_class_heritage:heritage()}].
 superclasses_before() ->
-    maps:to_list(sync_call(superclasses_before, #{})).
+    sync_call(superclasses_before, []).
 
--doc "The subclasses of these classes have been compiled again, as far as they can be.".
--spec subclasses_done([atom()]) -> ok.
-subclasses_done(Classes) ->
-    sync_call({subclasses_done, Classes}, ok).
+-doc """
+The subclasses that were compiled for these have been compiled again, as far as they can be. What
+was noted since `superclasses_before/0` answered them stays.
+""".
+-spec subclasses_done([{atom(), beamtalk_class_heritage:heritage()}]) -> ok.
+subclasses_done(Before) ->
+    sync_call({subclasses_done, Before}, ok).
 
 -doc "Have the next sync that covers the file load it again, though it has not changed.".
 -spec load_file_again(string()) -> ok.
@@ -506,6 +521,13 @@ sync_call(Request, Default) ->
     catch
         exit:{noproc, _} -> Default
     end.
+
+%% A subclass can have been compiled for any of what a class has handed down: one that is new
+%% between two changes, for what it was then.
+-spec put_off([{atom(), beamtalk_class_heritage:heritage()}], #state{}) -> #state{}.
+put_off(New, State) ->
+    Before = ordsets:union(ordsets:from_list(New), State#state.superclasses_before),
+    State#state{superclasses_before = Before}.
 
 -spec load_again(term(), file_mtimes()) -> file_mtimes().
 load_again(File, Mtimes) ->
@@ -1068,12 +1090,11 @@ handle_call({changed_protocols, Project}, _From, State) ->
     #state{protocols_before = Before, protocol_sources = Now} = State,
     {reply, changed_names(maps:get(Project, Before, {Now, []}), Now), State};
 handle_call({put_off_subclasses, New}, _From, State) ->
-    Before = maps:merge(New, State#state.superclasses_before),
-    {reply, true, State#state{superclasses_before = Before}};
+    {reply, true, put_off(New, State)};
 handle_call(superclasses_before, _From, State) ->
     {reply, State#state.superclasses_before, State};
-handle_call({subclasses_done, Classes}, _From, State) ->
-    Before = maps:without(Classes, State#state.superclasses_before),
+handle_call({subclasses_done, Done}, _From, State) ->
+    Before = ordsets:subtract(State#state.superclasses_before, ordsets:from_list(Done)),
     {reply, ok, State#state{superclasses_before = Before}};
 handle_call({load_file_again, File}, _From, State) ->
     {reply, ok, State#state{file_mtimes = load_again(File, State#state.file_mtimes)}};
@@ -1107,6 +1128,8 @@ handle_call({set_setting, Key, Value}, _From, State) ->
 handle_call(_Request, _From, State) ->
     {reply, {error, unknown_request}, State}.
 
+handle_cast({superclasses_changed, Before}, State) ->
+    {noreply, put_off(Before, State)};
 handle_cast(update_activity, State) ->
     Now = erlang:system_time(second),
     State2 = State#state{last_activity = Now},

@@ -36,6 +36,7 @@ removal) forward there.
     emit_remove_class_change_entry/4,
     report_late_hot_reload_failure/3,
     installs_class/1,
+    superclasses_changed/1,
     with_class_edit_lock/2,
     with_free_class_edit_lock/3,
     with_discovered_classes_edit_lock/2
@@ -150,6 +151,10 @@ report_late_hot_reload_failure(_ModuleName, _Pid, _Failure) ->
 -spec installs_class(atom()) -> boolean().
 installs_class(ClassName) ->
     beamtalk_workspace_install_journal:is_installing(ClassName).
+
+-spec superclasses_changed([{atom(), beamtalk_class_heritage:heritage()}]) -> ok.
+superclasses_changed(Before) ->
+    beamtalk_workspace_meta:superclasses_changed(Before).
 
 -spec with_class_edit_lock(atom(), fun(() -> T)) -> T.
 with_class_edit_lock(ClassName, Fun) ->

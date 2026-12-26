@@ -28,7 +28,11 @@ recompile_test_() ->
             fun failed_subclass_is_tried_by_a_sync/1,
             fun other_load_only_logs/1,
             fun release_activation_leaves_gone_classes/1,
-            fun unknown_superclass_arrives/1
+            fun unknown_superclass_arrives/1,
+            fun superclass_of_a_class_builder_is_loaded/1,
+            fun subclass_that_is_new_between_two_changes/1,
+            fun class_moves_away_from_a_changed_superclass/1,
+            fun change_at_the_end_of_a_sync_is_kept/1
         ]}}.
 
 suite_setup() ->
@@ -318,7 +322,134 @@ unknown_superclass_arrives(Ctx = #{a := A, b := B, c := C}) ->
         ?assertEqual(1, answer(C))
     end}.
 
+%% `ClassBuilder` only logs that the subclasses were compiled for something else. The load of a
+%% file that then changes nothing more compiles them: of the same class, or of one between.
+superclass_of_a_class_builder_is_loaded(Ctx = #{a := A, b := B, c := C}) ->
+    Build = fun() -> build(A, 'Value') end,
+    {"a class of ClassBuilder, then its file", fun() ->
+        [{_, TextA}, {_, TextB}, {_, TextC}] = chain(Ctx, "Value"),
+        {ok, _} = load_file(write(Ctx, B, TextB)),
+        {ok, _} = load_file(write(Ctx, C, TextC)),
+        _ = Build(),
+        PathA = write(Ctx, A, TextA),
+        ?assertEqual([A, B, C], loads_during([A, B, C], fun() -> {ok, _} = load_file(PathA) end)),
+        ?assertEqual(1, answer(C)),
+        %% That is made up for now.
+        ?assertEqual([A], loads_during([A, B, C], fun() -> {ok, _} = load_file(PathA) end)),
+        {ok, _} = load_file(write(Ctx, A, ["Actor subclass: ", A, "\n  one => 1\n"])),
+        _ = Build(),
+        PathB = source(Ctx, B),
+        ?assertEqual([B, C], loads_during([A, B, C], fun() -> {ok, _} = load_file(PathB) end)),
+        %% A sync makes up for it too.
+        {ok, _} = load_file(write(Ctx, A, ["Actor subclass: ", A, "\n  one => 1\n"])),
+        ?assertEqual([], sync(Ctx)),
+        _ = Build(),
+        Loads = loads_during([A, B, C], fun() -> ?assertEqual([], sync(Ctx)) end),
+        ?assertEqual([B, C], Loads)
+    end}.
+
+%% `C` is compiled for what `ClassBuilder` made of `A`, and `B` for what `A` was before and is again.
+subclass_that_is_new_between_two_changes(Ctx = #{a := A, b := B, c := C}) ->
+    Build = fun(Super) -> build(A, Super) end,
+    TextA = ["Value subclass: ", A, "\n  one => 1\n"],
+    TextC = [A, " subclass: ", C, "\n  three => 3\n"],
+    Start = fun() ->
+        PathA = write(Ctx, A, TextA),
+        {ok, _} = load_file(PathA),
+        {ok, _} = load_file(write(Ctx, B, [A, " subclass: ", B, "\n  two => 2\n"])),
+        _ = Build('Actor'),
+        PathA
+    end,
+    {"a new subclass between two changes of its superclass", fun() ->
+        PathA = Start(),
+        PathC = write(Ctx, C, TextC),
+        %% It is new, and `B` is compiled for the same.
+        ?assertEqual([C, B], loads_during([A, B, C], fun() -> {ok, _} = load_file(PathC) end)),
+        ?assertEqual([A, B, C], loads_during([A, B, C], fun() -> {ok, _} = load_file(PathA) end)),
+        ?assertEqual([1, 1], [answer(B), answer(C)]),
+        %% The second change is `ClassBuilder`'s too, and nothing was loaded in between.
+        _ = Build('Actor'),
+        _ = Build('Value'),
+        Loads = loads_during([A, B, C], fun() -> {ok, _} = load_file(PathA) end),
+        ?assertEqual([A, B, C], Loads)
+    end}.
+
+%% `C` was compiled for what `B` got from `A`, and `B` is no longer below `A` when it is loaded.
+class_moves_away_from_a_changed_superclass(Ctx0) ->
+    %% Each has its own classes.
+    Start = fun(Id) ->
+        Ctx = maps:map(
+            fun
+                (Key, Name) when Key =:= a; Key =:= b; Key =:= c -> Name ++ Id;
+                (_, Value) -> Value
+            end,
+            Ctx0
+        ),
+        [write(Ctx, Name, Text) || {Name, Text} <- chain(Ctx, "Value")],
+        ?assertEqual([], sync(Ctx)),
+        Ctx
+    end,
+    Actor = fun(Ctx, Name) -> write(Ctx, Name, ["Actor subclass: ", Name, "\n  one => 1\n"]) end,
+    {"a class that gets another superclass", [
+        {"by a load", fun() ->
+            Ctx = #{a := A, b := B, c := C} = Start("x"),
+            _ = build(A, 'Actor'),
+            PathB = Actor(Ctx, B),
+            Loads = loads_during([A, B, C], fun() -> {ok, _} = load_file(PathB) end),
+            ?assertEqual([B, C], Loads)
+        end},
+        {"by ClassBuilder", fun() ->
+            Ctx = #{a := A, b := B, c := C} = Start("y"),
+            _ = build(A, 'Actor'),
+            _ = build(B, 'Actor'),
+            ?assertEqual([C], loads_during([C], fun() -> [] = sync(Ctx) end))
+        end},
+        {"by the sync that changes the superclass", fun() ->
+            Ctx = #{a := A, b := B, c := C} = Start("z"),
+            _ = Actor(Ctx, A),
+            _ = Actor(Ctx, B),
+            Loads = loads_during([A, B, C], fun() -> [] = sync(Ctx) end),
+            ?assertEqual([A, B, C], Loads)
+        end}
+    ]}.
+
+%% The compiles at the end of a sync are an edit each, so `ClassBuilder` can come between them.
+change_at_the_end_of_a_sync_is_kept(Ctx = #{a := A, b := B, c := C}) ->
+    {"ClassBuilder between two compiles of a sync", fun() ->
+        [write(Ctx, Name, Text) || {Name, Text} <- chain(Ctx, "Actor")],
+        ?assertEqual([], sync(Ctx)),
+        _ = write(Ctx, A, ["Value subclass: ", A, "\n  one => 1\n"]),
+        Low = list_to_atom(C),
+        ok = meck:new(beamtalk_repl_loader_changelog_entries, [passthrough, no_link]),
+        try
+            %% Asked for the file of `C` right before that is compiled, when `B` is done.
+            ok = meck:expect(beamtalk_repl_loader_changelog_entries, class_source_file, fun(Key) ->
+                case Key =:= atom_to_binary(Low) andalso get(built) =:= undefined of
+                    true ->
+                        _ = put(built, true),
+                        _ = build(A, 'Actor');
+                    false ->
+                        ok
+                end,
+                meck:passthrough([Key])
+            end),
+            ?assertEqual([], sync(Ctx))
+        after
+            meck:unload(beamtalk_repl_loader_changelog_entries)
+        end,
+        Loads = loads_during([B, C], fun() -> [] = sync(Ctx) end),
+        ?assertEqual([B, C], Loads)
+    end}.
+
 %%% Helpers
+
+%% As `ClassBuilder` defines a class.
+build(Name, Super) ->
+    beamtalk_test_log:quietly(fun() ->
+        {ok, _} = beamtalk_class_builder:register(#{
+            className => list_to_atom(Name), superclassRef => Super
+        })
+    end).
 
 compile(Ctx, Name, Text) ->
     Path = write(Ctx, Name, Text),
