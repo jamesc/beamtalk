@@ -208,51 +208,12 @@ fn walk_loaded(
                 },
                 _ => &spec.source,
             };
-            let checkout = layout.dep_checkout_dir(name);
-            let (names, location, root, child_scope) = match source {
-                DependencySource::Registry { version } => {
-                    let location = Location::Registry {
-                        version: version.clone(),
-                    };
-                    (
-                        SourceId::Registry(version.clone()),
-                        location.clone(),
-                        checkout.clone(),
-                        Some(fetched(name, location, checkout)),
-                    )
-                }
-                DependencySource::Git { url, reference } => {
-                    let (kind, value) = reference.kind_and_value();
-                    let location = Location::Git {
-                        url: url.clone(),
-                        kind: kind.to_string(),
-                        reference: value.to_string(),
-                    };
-                    (
-                        SourceId::git(url, reference),
-                        location.clone(),
-                        checkout.clone(),
-                        Some(fetched(name, location, checkout)),
-                    )
-                }
-                DependencySource::Path { path } => {
-                    let root = canonicalize_dep_path(
-                        &declaring_root,
-                        &Utf8PathBuf::from(path.to_string_lossy().into_owned()),
-                    );
-                    let location = match &scope {
-                        None => Location::Directory(root.clone()),
-                        Some(scope) => Location::Inside {
-                            package: scope.package.clone(),
-                            fetched: Box::new(scope.location.clone()),
-                            directory: root
-                                .strip_prefix(&scope.checkout)
-                                .map_or_else(|_| root.clone(), Utf8Path::to_path_buf),
-                        },
-                    };
-                    (SourceId::Path(root.clone()), location, root, scope.clone())
-                }
-            };
+            let Place {
+                names,
+                location,
+                root,
+                scope: child_scope,
+            } = place(&layout, name, source, &declaring_root, scope.as_ref());
             let requirer = Requirer {
                 chain: chain.clone(),
                 names,
@@ -309,11 +270,74 @@ fn walk_loaded(
     }
 }
 
-fn fetched(package: &str, location: Location, checkout: Utf8PathBuf) -> Fetched {
-    Fetched {
-        package: package.to_string(),
-        location,
-        checkout,
+/// Where a dependency is, and where its own path dependencies start.
+struct Place {
+    names: SourceId,
+    location: Location,
+    root: Utf8PathBuf,
+    scope: Option<Fetched>,
+}
+
+/// The place of dependency `name`, declared with `source` by the package in
+/// `declaring_root`, which belongs to the fetched package `scope`, if any.
+fn place(
+    layout: &BuildLayout,
+    name: &str,
+    source: &DependencySource,
+    declaring_root: &Utf8Path,
+    scope: Option<&Fetched>,
+) -> Place {
+    let (names, location) = match source {
+        DependencySource::Registry { version } => (
+            SourceId::Registry(version.clone()),
+            Location::Registry {
+                version: version.clone(),
+            },
+        ),
+        DependencySource::Git { url, reference } => {
+            let (kind, value) = reference.kind_and_value();
+            (
+                SourceId::git(url, reference),
+                Location::Git {
+                    url: url.clone(),
+                    kind: kind.to_string(),
+                    reference: value.to_string(),
+                },
+            )
+        }
+        DependencySource::Path { path } => {
+            let root = canonicalize_dep_path(
+                declaring_root,
+                &Utf8PathBuf::from(path.to_string_lossy().into_owned()),
+            );
+            let location = match scope {
+                None => Location::Directory(root.clone()),
+                Some(scope) => Location::Inside {
+                    package: scope.package.clone(),
+                    fetched: Box::new(scope.location.clone()),
+                    directory: root
+                        .strip_prefix(&scope.checkout)
+                        .map_or_else(|_| root.clone(), Utf8Path::to_path_buf),
+                },
+            };
+            return Place {
+                names: SourceId::Path(root.clone()),
+                location,
+                root,
+                scope: scope.cloned(),
+            };
+        }
+    };
+    let checkout = layout.dep_checkout_dir(name);
+    Place {
+        names,
+        location: location.clone(),
+        root: checkout.clone(),
+        scope: Some(Fetched {
+            package: name.to_string(),
+            location,
+            checkout,
+        }),
     }
 }
 
