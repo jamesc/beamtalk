@@ -1,0 +1,125 @@
+# Copyright 2026 James Casey
+# SPDX-License-Identifier: Apache-2.0
+#
+# With this definition beamtalk-factory works on Beamtalk's own issues. How to start it, what it
+# can't do and how to change it: docs/development/factory.md.
+schemaVersion: "0.2.0"
+name: beamtalk-dev
+repositories:
+  - owner: jamesc
+    name: beamtalk
+workerDefaults:
+  harness:
+    type: claude-code
+    model: opus
+blueprint:
+  worker: foreman
+  start:
+    to: triage
+  stages:
+    triage:
+      worker: triager
+      prompt: >-
+        Find out whether this is one clear task that still needs doing. Change nothing.
+      outputs: >-
+        What is asked for, in your own words, and how to tell that it is done. Whether
+        main has it already (with the commit), another issue or open pull request covers
+        it, or it is too large for one pull request. What is unclear.
+      gates:
+        clarify:
+          when: It is unclear what is wanted, or the task is too large for one pull request.
+          prompt: The task needs an answer before the work can start.
+          outputs: The answers, or that the task is dropped or split.
+      to:
+        - stage: end
+          when: Main has it already, something else covers it, or the owner drops or splits it.
+        - stage: plan
+          when: Anything else.
+    # An answer at a gate only reaches the next stage. So plan and build repeat it in their outputs.
+    plan:
+      worker: planner
+      prompt: Find out what has to change and how to test it. Change nothing.
+      inputs: The task, and what triage found with the owner's answers.
+      outputs: >-
+        The cause or the design, the files, the tests to write, the checks to run,
+        and each question that only the owner can answer, with a suggestion. What the
+        owner has answered so far, word for word.
+      gates:
+        decide:
+          when: >-
+            The plan has a question for the owner, changes what the REPL prints,
+            adds a CI check, breaks something for users, or needs an ADR.
+          prompt: The plan needs a decision from you.
+          outputs: The decisions, or what to do instead.
+      to:
+        - stage: end
+          when: The owner doesn't want it.
+        - stage: build
+          when: Anything else.
+    # Later stages don't see what code and open said, only what build hands over as a whole.
+    build:
+      worker: coder
+      outputs: >-
+        The address of the pull request, or that there is none and why. The commit messages
+        in full, each check with its result, and what is left open. What the owner has
+        decided or wanted changed so far, word for word.
+      start:
+        to: code
+      stages:
+        code:
+          worker: coder
+          prompt: >-
+            Carry out the plan with tests, run the checks, commit. Don't push. If verify or
+            a person wants something changed after a push, add commits; never rewrite those
+            that were pushed.
+          inputs: >-
+            The task, the plan, the owner's decisions, and what verify, ship or a person
+            wants changed.
+          outputs: >-
+            The commit messages in full, the files, each check with its result, and what is
+            left open. What the owner has decided or wanted changed so far, word for word.
+          to: open
+        # The service does this one. It shows the owner the commits and asks before each push.
+        open:
+          worker: publisher
+          prompt: Push the branch, and open the pull request if there is none yet.
+          to:
+            - stage: code
+              when: It was not pushed, and the person asked for changes, or the service says what has to be mended.
+            - stage: end
+              when: It was pushed, or the person wants no pull request.
+      to:
+        - stage: end
+          when: The person wants no pull request.
+        - stage: verify
+          when: The pull request is open.
+    verify:
+      worker: reviewer
+      prompt: >-
+        Check that the commits of the pull request do what the task asks, and look for
+        mistakes in them. Change nothing.
+      inputs: The task, the plan, the owner's decisions, the checks with their results, and the pull request.
+      outputs: Each mistake with file, line and how it fails, the serious ones first. Or that there are none.
+      to:
+        - stage: build
+          when: There is a mistake that has to be mended.
+        - stage: ship
+          when: There is none.
+    # Until the factory can follow a pull request, the owner looks after CI and its review here.
+    ship:
+      worker: foreman
+      prompt: >-
+        Say in a few lines what the pull request changes, what was checked, and what is
+        left open.
+      inputs: The task, the pull request, the checks, and what verify found.
+      gates:
+        merge:
+          prompt: >-
+            Once CI and the review are green, merge the pull request and say so here.
+            Or say what has to change, with the failing check or the review comment.
+          outputs: That it was merged or dropped, or what has to change.
+      to:
+        - stage: build
+          when: Something has to change.
+        - stage: end
+          when: It was merged or dropped.

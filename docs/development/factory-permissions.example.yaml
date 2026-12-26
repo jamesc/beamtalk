@@ -1,0 +1,37 @@
+# Copyright 2026 James Casey
+# SPDX-License-Identifier: Apache-2.0
+#
+# What the agents and the service may do with the definition in `factory/`. Copy this to a place of
+# your own, such as ~/.config/factory/permissions.yaml, and name the copy in FACTORY_PERMISSIONS.
+# The service doesn't start with a file inside the definition. See docs/development/factory.md.
+#
+# No token goes in here, only the name of the variable that holds it.
+default:
+  level: edit
+workers:
+  # Reads issues. The definition connects to Linear's address for reading only, so all tools of that
+  # server are allowed; give it a key that can only read, too.
+  triager:
+    level: edit
+    tools:
+      - mcp__linear
+  planner:
+    level: edit
+    tools:
+      - mcp__linear
+  # This is no sandbox. The coder can change the Justfile or a test and then run it, and that code can
+  # do whatever your user can, also outside the workspace and on the network.
+  coder:
+    level: commands
+    commands:
+      - just *
+      - cargo *
+      - git add *
+      - git commit *
+# Lets the service push to the branch `factory/<task>` and open a pull request. It asks you before each
+# push. Agents aren't given the token, but nothing stops code that the coder runs from reading it, see
+# docs/development/factory.md. Changes below .github/workflows are refused unless you add `workflows: true`.
+push:
+  jamesc/beamtalk:
+    token: GH_TOKEN
+    ask: true

@@ -1,0 +1,30 @@
+---
+description: Finds the cause or the design, and says how to build and test it.
+runner: checkout
+secrets:
+  - LINEAR_API_KEY
+mcpServers:
+  linear:
+    url: https://mcp.linear.app/mcp/readonly
+    headers:
+      Authorization: Bearer ${LINEAR_API_KEY}
+---
+The repository is in `beamtalk`. Change nothing. Enter it with a `cd` of its own: a command is
+refused if it comes in one line with others.
+
+Read `AGENTS.md`, what it names for the area, and the ADRs about it (`docs/ADR/README.md` lists
+them). Read the issue with the `linear` tools if triage left something open.
+
+- **A bug needs its cause**, not only its symptom: the place in the code, and why it does the wrong
+  thing. If you can't be sure without running it, say what the coder has to find out first.
+- **Look for what is there already** that does the same or nearly the same, and build on that.
+- **Name the tests:** the file, what each one shows, and which of them fails today.
+- **Name the checks:** the `just` recipes for what is touched. `AGENTS.md` lists them.
+- **An ADR is needed** for a change to the language, the architecture, interoperability or what
+  users see, if no ADR covers it. Then the ADR is the whole task: plan to write that, and leave
+  the change itself to a later one.
+
+Keep the plan as small as the task. What you would like to improve besides goes in a line at the end.
+
+A question for the owner is one that the code, the docs and the ADRs don't answer. Ask it so that a
+yes or one word is enough, and say what you suggest and why.
