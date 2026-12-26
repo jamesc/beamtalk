@@ -19,13 +19,17 @@ what the class rows say (`broken_facts/0`), and what the call answers must be wh
 answers. Every caller's class must have a guard. Every case starts without guards and facts.
 
 In a parallel case the callers race with the changes. They are judged at the end of the case, when
-nothing runs.
+nothing runs. A caller runs there only once its facts are recorded: a compiled module records them in
+its `-on_load`, and until that returns every call of the module waits
+(`beamtalk_class_assumptions_tests`, "a call while the facts are recorded").
 """.
 
 -include_lib("eunit/include/eunit.hrl").
 
 -define(MODEL, beamtalk_class_side_model_tests).
 -define(FACTS, beamtalk_class_assumptions).
+%% The facts of the callers that are loaded.
+-define(LOADED, beamtalk_class_guard_model_loaded).
 -define(COMPILED, ['BT6614SideA', 'BT6614SideB', 'BT6614SideC']).
 -define(CHAINS, [['Object', 'ProtoObject'], ['BT6614SideA', 'Object', 'ProtoObject']]).
 
@@ -35,22 +39,51 @@ nothing runs.
 %% Commands
 -export([step/2, caller/2]).
 %% For `beamtalk_class_assumptions_tests` and `beamtalk_class_guard_parallel_model_tests`
--export([teardown/1, watched/1]).
+-export([setup/0, teardown/1, watched/1]).
 
-%% Four tests, so that each keeps within the 5 seconds of a test on a busy machine: a load of a module
-%% waits for every scheduler, and 65 cases that take 1.3 seconds alone took 13 there.
+%% Eight tests, so that each keeps within the 5 seconds of a test on a busy machine and in a node with
+%% many modules, where a load takes several times longer.
 sequential_test_() ->
-    {setup, fun ?MODEL:setup/0, fun teardown/1, [
-        fun() -> beamtalk_test_model:check(sequential, ?MODULE, #{cases => 16}) end
-     || _ <- lists:seq(1, 4)
-    ]}.
+    {setup, fun setup/0, fun teardown/1, beamtalk_test_model:sequential_parts(?MODULE, 64, 8)}.
 
 %% Only when BT_MODEL_CASES is set (the nightly run and `just test-models-soak`). The parallel
 %% property is in `beamtalk_class_guard_parallel_model_tests`.
 soak_test_() ->
-    beamtalk_test_model:soak([sequential], ?MODULE, fun ?MODEL:setup/0, fun teardown/1).
+    beamtalk_test_model:soak([sequential], ?MODULE, fun setup/0, fun teardown/1).
+
+%% The nightly's counterexample of 2026-12-26: a caller that relies on a class that isn't there,
+%% while another branch runs the callers. Its fact is in the table before it is compared, and the
+%% guard still answers `false` then. The model ran it from there, which no compiled module can.
+caller_that_is_not_loaded_yet_test_() ->
+    {setup, fun setup/0, fun teardown/1, fun() ->
+        ok = reset(),
+        Class = 'BT6614SideB',
+        Args = [Class, alpha, 'BT6614SideC'],
+        [] = caller(getter, [Class]),
+        {ok, {Loader, Ref}} = beamtalk_fifo_lock:with_lock(beamtalk_class_guard, infinity, fun() ->
+            Loading = spawn_monitor(fun() -> exit({loaded, caller(class_side, Args)}) end),
+            %% The registrar has compared the fact and wants to change the guard.
+            ok = beamtalk_test_wait:until(fun() ->
+                length(beamtalk_fifo_lock:queue(beamtalk_class_guard)) > 1
+            end),
+            ?assert(lists:keymember({class_side, Class}, 1, facts())),
+            ?assertNot(beamtalk_class_guard:has_changed(Class)),
+            ok = run_callers(),
+            Loading
+        end),
+        receive
+            {'DOWN', Ref, process, Loader, Loaded} -> ?assertEqual({loaded, []}, Loaded)
+        end,
+        ?assert(beamtalk_class_guard:has_changed(Class)),
+        ?assertEqual(class_not_found, run_caller(fact(class_side, Args)))
+    end}.
+
+setup() ->
+    ?LOADED = ets:new(?LOADED, [named_table, public, set]),
+    ?MODEL:setup().
 
 teardown(Setup) ->
+    true = ets:delete(?LOADED),
     ok = forget_facts(),
     ok = beamtalk_test_class_guard:forget(?MODEL:names()),
     ?MODEL:teardown(Setup).
@@ -69,6 +102,7 @@ soak_divisor() -> 5.
 %%% ===========================================================================
 
 reset() ->
+    true = ets:delete_all_objects(?LOADED),
     ok = ?MODEL:reset(),
     ok = forget_facts(),
     %% A class that comes back after it was removed has moved.
@@ -152,17 +186,22 @@ somebody_waits() ->
 
 %% A module is loaded that relies on `Fact`.
 caller(Kind, Args) ->
-    ok = beamtalk_class_assumptions:record([fact(Kind, Args)]),
+    Fact = fact(Kind, Args),
+    ok = beamtalk_class_assumptions:record([Fact]),
+    true = ets:insert(?LOADED, {Fact}),
     after_command().
 
 after_command() ->
     case beamtalk_test_model:concurrent() of
         true ->
-            _ = [run_caller(Fact) || Fact <- facts()],
+            ok = run_callers(),
             [];
         false ->
             broken_facts()
     end.
+
+run_callers() ->
+    lists:foreach(fun({Fact}) -> run_caller(Fact) end, ets:tab2list(?LOADED)).
 
 fact(class_side, [Class, Selector, Owner]) ->
     {class_side, Class, Selector, ?MODEL:module_of(Owner), ?MODEL:function(Selector)};
@@ -230,22 +269,23 @@ holds({{getter, Class}, Selector}) ->
             lists:member(Selector, Getters) orelse {false, Getters}
     end;
 %% Where a method runs does not show in what it answers, so the look-up is asked too.
-holds({{class_side, Class}, {Selector, Module, Function}} = Fact) ->
+holds({{class_side, Class}, {Selector, Module, Function}}) ->
     Expected = ?MODEL:run(?MODEL:ordinary(Class, Selector), Class, Selector),
-    case {run_caller(Fact), beamtalk_class_shadow_flags:class_side_target(Class, Selector)} of
+    Answer = run_caller({class_side, Class, Selector, Module, Function}),
+    case {Answer, beamtalk_class_shadow_flags:class_side_target(Class, Selector)} of
         {Expected, unknown} -> true;
         {Expected, {Module, Function}} -> true;
         Other -> {false, {Other, Expected}}
     end.
 
 %% The compiled send: a direct call while the class has not changed.
-run_caller({{class_side, Class}, {Selector, Module, Function}} = Fact) ->
-    case changed(Fact) of
+run_caller({class_side, Class, Selector, Module, Function}) ->
+    case beamtalk_class_guard:has_changed(Class) of
         false -> ?MODEL:outcome(fun() -> Module:Function(beamtalk_class_object:new(Class)) end);
         true -> ?MODEL:dynamic(Class, Selector)
     end;
 run_caller(ReadsNoCode) ->
-    changed(ReadsNoCode).
+    beamtalk_class_guard:has_changed(element(2, ReadsNoCode)).
 
 %%% ===========================================================================
 %%% Model
