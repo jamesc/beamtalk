@@ -34,24 +34,11 @@ suite_teardown(_) ->
     ok = beamtalk_capability:clear().
 
 case_setup() ->
-    {WorkspaceId, _Home, _OldHome} = Handle = beamtalk_test_fs:start_changelog_workspace(),
-    Project = beamtalk_test_fs:tmp_dir("sync_warnings"),
-    ok = beamtalk_test_proc:stop_registered(beamtalk_workspace_meta),
-    {ok, _} = beamtalk_workspace_meta:start_link(#{
-        workspace_id => WorkspaceId,
-        project_path => list_to_binary(Project),
-        created_at => erlang:system_time(second)
-    }),
-    ok = filelib:ensure_path(filename:join(Project, "src")),
-    ok = file:write_file(
-        filename:join(Project, "beamtalk.toml"), <<"[package]\nname = \"bt6983\"\n">>
-    ),
-    #{handle => Handle, project => Project, class => "Warned" ++ beamtalk_test_unique:id()}.
+    Workspace = beamtalk_test_fs:start_project_workspace("sync_warnings", "bt6983"),
+    Workspace#{class => "Warned" ++ beamtalk_test_unique:id()}.
 
-case_teardown(#{handle := Handle, project := Project}) ->
-    ok = beamtalk_test_proc:stop_registered(beamtalk_workspace_meta),
-    ok = beamtalk_test_fs:stop_changelog_workspace(Handle),
-    beamtalk_test_fs:rm_rf(Project).
+case_teardown(Workspace) ->
+    beamtalk_test_fs:stop_project_workspace(Workspace).
 
 sync_names_file_and_line(Ctx = #{class := Class}) ->
     {"file and line", fun() ->

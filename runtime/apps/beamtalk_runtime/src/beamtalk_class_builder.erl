@@ -236,7 +236,18 @@ check_superclass_package(#{name := ClassName, superclass := Superclass}, #{
     try
         beamtalk_class_dispatch:require_class_of_package(Package, Current, undefined)
     catch
-        error:#{error := #beamtalk_error{} = Error} ->
+        error:#{error := #beamtalk_error{} = NotFound} ->
+            Error =
+                case Current of
+                    Superclass ->
+                        NotFound;
+                    _ ->
+                        Hint = beamtalk_error:format_text(
+                            "`~ts` was renamed to `~ts`, which is not from package '~ts'",
+                            [Superclass, Current, Package]
+                        ),
+                        beamtalk_error:with_hint(NotFound, Hint)
+                end,
             ok = beamtalk_class_registry:record_pending_load_error(ClassName, Error),
             {error, Error}
     end;

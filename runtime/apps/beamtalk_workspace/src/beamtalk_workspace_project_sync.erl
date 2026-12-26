@@ -447,7 +447,14 @@ do_sync_project_clean(
     SortedChanged = sort_bt_infos(ChangedInfos ++ [bt_file_info(P, Tracked) || P <- Recompiled]),
     PreLoadMtimes = snapshot_file_mtimes(SortedChanged),
     %% Loads in a session answer their warnings, those in this process queue them.
-    {{{AllClasses, FileErrors, SessionWarnings}, {OtherErrors, OtherStale}}, QueuedWarnings} =
+    {
+        {
+            {AllClasses, FileErrors, SessionWarnings},
+            {OtherErrors, OtherStale},
+            {SubclassErrors, SubclassWarnings}
+        },
+        QueuedWarnings
+    } =
         beamtalk_refactor_support:collect_changelog_warnings(fun() ->
             Loaded =
                 case SessionPid of
@@ -457,11 +464,12 @@ do_sync_project_clean(
                     _ ->
                         load_files_sequential(SortedChanged, LiveSources, SessionPid, LoadWait)
                 end,
-            {Loaded, reload_other_users(OtherUses, LoadWait)}
+            Others = reload_other_users(OtherUses, LoadWait),
+            {Loaded, Others, recompile_subclasses(LoadWait)}
         end),
     %% Each class that uses a protocol gives the warnings of the protocol's methods again.
-    LoadWarnings = lists:uniq(SessionWarnings ++ QueuedWarnings),
-    BtErrors = name_stale_uses(FileErrors, FileUses) ++ OtherErrors,
+    LoadWarnings = lists:uniq(SessionWarnings ++ QueuedWarnings ++ SubclassWarnings),
+    BtErrors = name_stale_uses(FileErrors, FileUses) ++ OtherErrors ++ SubclassErrors,
     %% Only record mtimes for .bt files that compiled successfully (no error entry).
     BtErrorPaths = sets:from_list([
         beamtalk_native_text:to_native(maps:get(<<"path">>, E))
@@ -638,13 +646,54 @@ Sort .bt files in topological dependency order: a superclass before its subclass
 protocol before the classes that use it.
 A file declaring several classes is ordered after every other project file
 that defines a superclass of any of its classes; a superclass declared in the
-same file never counts as a dependency. Files whose superclasses are not in the
-project set come first, and independent files keep their original order.
+same file never counts as a dependency. A superclass that is loaded and in none of these
+files stands for the nearest class above it that is in one: it decides too how the class is
+compiled. Files with no superclass here come first, and independent files keep their
+original order.
 """.
 -spec sort_bt_infos([bt_file_info()]) -> [string()].
 sort_bt_infos(Infos) ->
-    InProject = sets:from_list([D || #{defined := Defined} <- Infos, D <- Defined]),
-    topo_sort_loop(Infos, InProject, sets:new(), []).
+    %% A file can have the old name of a renamed class, and a loaded class has the new one.
+    Current = [Info#{defined := lists:map(fun now_named/1, D)} || #{defined := D} = Info <- Infos],
+    Here = sets:from_list([D || #{defined := Defined} <- Current, D <- Defined]),
+    Sortable = [
+        Info#{needs := lists:usort([nearest_in(now_named(N), Here) || N <- Needs]) -- Defined}
+     || #{defined := Defined, needs := Needs} = Info <- Current
+    ],
+    topo_sort_loop(Sortable, Here, sets:new(), []).
+
+-spec now_named(definition()) -> definition().
+now_named(Name) when is_binary(Name) ->
+    maybe
+        {ok, Held} ?= beamtalk_text:to_existing_atom(Name),
+        {ok, Current} ?= beamtalk_class_registry:current_name(Held),
+        atom_to_binary(Current)
+    else
+        _ -> Name
+    end;
+now_named(Protocol) ->
+    Protocol.
+
+%% `Need`, or for a class that is in none of the files the nearest one above it that is.
+-spec nearest_in(definition(), sets:set(definition())) -> definition().
+nearest_in(Need, Here) when is_binary(Need) ->
+    Step = fun(Name, _Depth) ->
+        maybe
+            false ?= sets:is_element(Name, Here),
+            {ok, Class} ?= beamtalk_text:to_existing_atom(Name),
+            {ok, Super} ?= beamtalk_class_metadata:lookup_superclass(Class),
+            true ?= Super =/= none,
+            {next, atom_to_binary(Super)}
+        else
+            _ -> {found, Name}
+        end
+    end,
+    case beamtalk_hierarchy:walk_or_warn(Need, Step, "sort_bt_infos", #{}) of
+        {found, Name} -> Name;
+        {cycle, _} -> Need
+    end;
+nearest_in(Protocol, _Here) ->
+    Protocol.
 
 %% The protocols that each file had when it was last loaded.
 -spec tracked_protocols() -> #{string() => [binary()]}.
@@ -778,6 +827,41 @@ reload_other_users(Uses, LoadWait) ->
      || {Class, Path, Reason} <- Failed
     ],
     {lists:append(Errors), [Use || {Class, _} = Use <- Uses, lists:keymember(Class, 1, Failed)]}.
+
+%% Compile the subclasses again that a superclass this sync loaded needs it of
+%% (BT-7127, BT-7128). Answers the errors of those that did not compile, which the next sync
+%% tries again, and the warnings.
+-spec recompile_subclasses(beamtalk_repl_loader_support:load_wait()) -> {[map()], [binary()]}.
+recompile_subclasses(LoadWait) ->
+    {Changed, #{failed := Failed} = Left} = beamtalk_repl_loader_support:with_load_wait(
+        LoadWait, fun() -> beamtalk_repl_loader_recompile:subclasses_of_batch(LoadWait) end
+    ),
+    Errors = [
+        begin
+            Name =
+                case Path of
+                    "" -> atom_to_list(Class);
+                    _ -> Path
+                end,
+            [First | Rest] = structured_file_errors(Name, Reason),
+            [
+                First#{
+                    <<"message">> := iolist_to_binary([
+                        maps:get(<<"message">>, First),
+                        "\n",
+                        atom_to_binary(Class),
+                        " keeps the code compiled for its old superclass (",
+                        lists:join(", ", [atom_to_binary(C) || C <- Changed]),
+                        " changed), which may not work; fix it and sync again"
+                    ])
+                }
+                | Rest
+            ]
+        end
+     || {Class, Path, Reason} <- Failed
+    ],
+    Warnings = beamtalk_repl_loader_recompile:not_recompiled(Changed, Left#{failed := []}),
+    {lists:append(Errors), Warnings}.
 
 -spec topo_sort_loop(
     [bt_file_info()], sets:set(definition()), sets:set(definition()), [string()]

@@ -241,7 +241,7 @@ Bt7134Old renameTo: #Bt7134New
 
 json@Bt7134Old subclass: Bt7134RenamedKid
   class j => 2
-// => ERROR: Class 'json@Bt7134New' not found
+// => ERROR: `Bt7134Old` was renamed to `Bt7134New`, which is not from package 'json'
 
 Bt7134RenamedKid
 // => ERROR: Class 'Bt7134RenamedKid' not found

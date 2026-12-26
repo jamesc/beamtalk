@@ -43,29 +43,17 @@ suite_teardown(_) ->
 
 %% A project with one class, synced.
 case_setup() ->
-    {WorkspaceId, _Home, _OldHome} = Handle = beamtalk_test_fs:start_changelog_workspace(),
-    Project = beamtalk_test_fs:tmp_dir("sync_removal"),
-    ok = beamtalk_test_proc:stop_registered(beamtalk_workspace_meta),
-    {ok, _} = beamtalk_workspace_meta:start_link(#{
-        workspace_id => WorkspaceId,
-        project_path => list_to_binary(Project),
-        created_at => erlang:system_time(second)
-    }),
+    #{project := Project} =
+        Workspace = beamtalk_test_fs:start_project_workspace("sync_removal", "bt6970"),
     Class = "Synced" ++ beamtalk_test_unique:id(),
     Path = filename:join([Project, "src", Class ++ ".bt"]),
-    ok = filelib:ensure_dir(Path),
-    ok = file:write_file(
-        filename:join(Project, "beamtalk.toml"), <<"[package]\nname = \"bt6970\"\n">>
-    ),
     ok = file:write_file(Path, text(Class, "1")),
     sync(Project),
     ?assertEqual(1, answer(Class)),
-    #{handle => Handle, project => Project, class => Class, path => Path}.
+    Workspace#{class => Class, path => Path}.
 
-case_teardown(#{handle := Handle, project := Project}) ->
-    ok = beamtalk_test_proc:stop_registered(beamtalk_workspace_meta),
-    ok = beamtalk_test_fs:stop_changelog_workspace(Handle),
-    beamtalk_test_fs:rm_rf(Project).
+case_teardown(Workspace) ->
+    beamtalk_test_fs:stop_project_workspace(Workspace).
 
 %% The file was loaded by another name than the sync's since: a relative one, one through a
 %% link, or one in another case (BT-7025).

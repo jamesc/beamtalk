@@ -3649,7 +3649,7 @@ The related display methods on `Object` are:
 | `show: value` | Write `value` to `Transcript` (returns `self`) |
 | `showCr: value` | Write `value` to `Transcript` followed by newline (returns `self`) |
 
-`show:` and `showCr:` are convenience methods on `Object` that delegate to the `Transcript` class-side facade (ADR 0129). Inside an interactive workspace the output goes to the REPL's transcript; everywhere else (`beamtalk run`, `beamtalk test`, releases) it is one plain `Logger` notice per call in the `[beamtalk, user, transcript]` domain, so they are always safe to call and return `self`. Programs should prefer `Logger` or `Console`; `Transcript recent` and `Transcript clear` are workspace-only and raise `no_workspace` elsewhere:
+`show:` and `showCr:` are convenience methods on `Object` that delegate to the `Transcript` class-side facade (ADR 0129). Inside an interactive workspace the output goes to the REPL's transcript; everywhere else (`beamtalk run`, `beamtalk test`, releases) it is one plain `Logger` notice per call in the `[beamtalk, user, transcript]` domain, so they are always safe to call and return `self`. It is the program's output, not a log message: the node's log level (`Logger logLevel:`, `logger_level` in `sys.config`) does not drop it. Programs should prefer `Logger` or `Console`; `Transcript recent` and `Transcript clear` are workspace-only and raise `no_workspace` elsewhere:
 
 ```beamtalk
 // Cascaded output
@@ -9606,9 +9606,11 @@ the subclass inherits exactly as it would from the short name. In a package
 (a directory with a `beamtalk.toml`), a qualifier that is neither the current package,
 `stdlib` nor a declared dependency is a compile error (`Unknown package 'json' in
 superclass reference 'json@Parser'`), and so is a class of another package (`Class
-'json@Parser' not found`). When the compiler doesn't know which package the class is from,
-as for one defined at the prompt, it is checked when the subclass is loaded. A single file compiled with no manifest has no package set, so an
-undeclared qualifier is not reported there.
+'json@Parser' not found`). When the compiler doesn't know which package the superclass is
+from, as for one defined at the prompt, its package is checked when the subclass is loaded. A
+superclass that isn't loaded yet is accepted, and its package is checked when it arrives. A
+single file compiled with no manifest has no package set, so an undeclared qualifier is not
+reported there.
 
 ### Visibility and Access Control (ADR 0071)
 
