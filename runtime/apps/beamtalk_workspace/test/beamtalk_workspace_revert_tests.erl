@@ -3932,16 +3932,17 @@ class_of_kind(saved, Tmp, Tag, Body) ->
 undoing_a_change_goes_back_to_the_file_loaded_before_it(#{tmp := Tmp, unique := U}) ->
     [
         {
-            lists:flatten(io_lib:format("~p ~p", [Side, Before])),
+            lists:flatten(io_lib:format("~p ~p ~p", [Side, Before, How])),
             fun() ->
-                Tag = lists:concat(["Older", U, Side, Before]),
+                Tag = lists:concat(["Older", U, Side, Before, How]),
                 {Name, Path, _} = saved_class(Tmp, Tag),
                 Text = iolist_to_binary([
                     <<"Value subclass: ">>, Name, <<"\n">>, on_side(Side), <<"f => 1\n">>
                 ]),
                 ok = file:write_file(Path, Text),
                 %% One class for all changes, as making one for each took most of the time.
-                %% Each starts with an empty log and does `Before` again.
+                %% Each starts with an empty log and does `Before` again. `How` is a test of its
+                %% own: both in one came near the time limit late in a run of the whole suite.
                 [
                     begin
                         beamtalk_workspace_changelog:clear(),
@@ -3962,13 +3963,13 @@ undoing_a_change_goes_back_to_the_file_loaded_before_it(#{tmp := Tmp, unique := 
                     end
                  || Change <- [
                         tried, saved, removed, removed_class, defined, renamed, renamed_class
-                    ],
-                    How <- [alone, as_set]
+                    ]
                 ]
             end
         }
      || Side <- [instance, class],
-        Before <- [defined, changed, added, removed]
+        Before <- [defined, changed, added, removed],
+        How <- [alone, as_set]
     ].
 
 %% Replaced, loaded from its changed file, replaced again. No entry was made with the
