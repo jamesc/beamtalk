@@ -15,7 +15,8 @@ ROOT = Path(__file__).resolve().parents[4]
 CI_YML = ROOT / ".github/workflows/ci.yml"
 
 # The workflow-level `pull_request: paths:` list ci.yml had before it ran on every
-# PR (BT-5086), frozen here, plus the reference pages `just test-learn` runs (BT-6175). A file that list started CI for must still count as
+# PR (BT-5086), frozen here, plus the reference pages `just test-learn` runs (BT-6175) and without
+# `factory/`, which no job builds or tests (BT-7222). A file that list started CI for must still count as
 # `code`, and a file it skipped must still be docs-only.
 FORMER_PULL_REQUEST_PATHS = [
     "**",
@@ -36,6 +37,7 @@ FORMER_PULL_REQUEST_PATHS = [
     "!LICENSE",
     "!SECURITY.md",
     "!.devcontainer/**",
+    "!factory/**",
 ]
 
 PROBES = [
@@ -71,6 +73,11 @@ class CodeFilter(unittest.TestCase):
         self.assertFalse(f.has_code(p, ["docs/a.md", "CHANGELOG.md", "LICENSE", ".devcontainer/x"]))
         self.assertFalse(f.has_code(p, []))
         self.assertFalse(f.has_code(p, [""]))
+
+    def test_the_factory_definition_is_not_code(self):
+        p = f.code_patterns(CI_YML)
+        self.assertFalse(f.has_code(p, ["factory/factory.yaml", "factory/workers/coder/worker.md"]))
+        self.assertTrue(f.has_code(p, ["factory/factory.yaml", "Justfile"]))
 
     def test_one_code_file_makes_the_pr_code(self):
         p = f.code_patterns(CI_YML)

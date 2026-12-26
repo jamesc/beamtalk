@@ -17,6 +17,7 @@ name: CI
 # docs/development/surface-parity.md (read by `just check-surface-drift`) are
 # put back for the same reason (BT-5032): both checks live only in this
 # workflow, so a docs-only edit to either must still run it.
+# '!factory/**': beamtalk-factory's definition (docs/development/factory.md), which nothing here builds or tests.
 # `just test-workflow-paths` checks every path literal here exists.
 #
 # The list above filters `push` only. A pull_request always starts this workflow
@@ -49,6 +50,7 @@ on:
       - '!LICENSE'
       - '!SECURITY.md'
       - '!.devcontainer/**'
+      - '!factory/**'
   # Manual run (Actions tab or `gh workflow run ci.yml --ref <branch>`): the
   # `changes` job treats any non-PR event like a push to main, so a dispatch
   # runs the full Linux suite. Coverage is coverage.yml's (nightly, BT-4609).
