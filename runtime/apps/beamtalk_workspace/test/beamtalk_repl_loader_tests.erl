@@ -3139,7 +3139,11 @@ t_cut_off_provision_edit(Proj, Edit, Stop, Point) ->
                         ProtoBin,
                         <<"greet">>,
                         <<"greet -> Integer => 1">>,
-                        #{return_type => <<"Integer">>},
+                        %% The save of an editor does not say the types.
+                        case Stop of
+                            interrupt -> #{return_type => <<"Integer">>};
+                            kill -> #{}
+                        end,
                         [],
                         beamtalk_repl_state:new()
                     )
@@ -3152,10 +3156,11 @@ t_cut_off_provision_edit(Proj, Edit, Stop, Point) ->
             ?assertEqual({maps:get(Stop, Expected), Before}, {Verdict, Seen()});
         false ->
             Expected = #{interrupt => committed, kill => killed},
-            {Signature, Source, 0} = Before,
+            {_, Source, 0} = Before,
             {SignatureNow, SourceNow, Logged} = Seen(),
             ?assertEqual({maps:get(Stop, Expected), 1}, {Verdict, Logged}),
-            ?assertNotEqual(Signature, SignatureNow),
+            Saved = #{return_type => <<"Integer">>, param_types => []},
+            ?assertEqual(maps:get(Edit, #{removal => removed, save => Saved}), SignatureNow),
             ?assertNotEqual(Source, SourceNow)
     end.
 
