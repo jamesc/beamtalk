@@ -828,16 +828,18 @@ impl Parser {
             || self.is_at_standalone_method_definition()
     }
 
-    /// Whether the current token is an `@expect` for what follows the class or
-    /// protocol body, which therefore ends here (BT-7145): another definition,
-    /// or, at column 0 below a class, a statement.
+    /// Whether the current token is an `@expect` at column 0 for what follows
+    /// the class or protocol body, which therefore ends here (BT-7145): another
+    /// definition, or, below a class, a statement at column 0. An indented one
+    /// stays the body's, and is reported there if no member follows.
     pub(super) fn is_at_expect_leaving_body(&mut self, statements_leave: bool) -> bool {
-        if !matches!(self.current_kind(), TokenKind::AtExpect) {
+        if !matches!(self.current_kind(), TokenKind::AtExpect)
+            || self.current_token().indentation_after_newline() != Some(0)
+        {
             return false;
         }
         let offset = self.expect_target_offset();
         let statement_at_column_0 = statements_leave
-            && self.current_token().indentation_after_newline() == Some(0)
             && self.peek_token_at(offset).is_some_and(|t| {
                 !t.kind().is_eof() && matches!(t.indentation_after_newline(), None | Some(0))
             });
@@ -1265,7 +1267,7 @@ impl Parser {
         // `a => @expect type. n` is the body of `a` (BT-7145).
         let offset = self.expect_target_offset();
         self.look_from(offset, |parser| {
-            parser.is_at_end() || parser.is_at_member() || parser.is_at_outside_definition()
+            parser.is_at_member() || parser.is_at_outside_definition()
         })
     }
 
