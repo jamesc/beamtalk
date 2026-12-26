@@ -1255,7 +1255,7 @@ core-diff-compare-ci`). It runs on a pull request when the `core_diff_modes` pat
 or the workflow itself. Other changes to the Justfile don't start it:
 
 ```bash
-just core-diff-modes   # Linux only; prints a success line when identical
+just core-diff-modes   # Linux and macOS; prints a success line when identical
 ```
 
 **How it stays deterministic:** `build-stdlib`/`test`/`test-stdlib` normally
