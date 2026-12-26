@@ -35,7 +35,7 @@ on:
         type: boolean
         default: false
       threshold_pct:
-        description: 'vs-elixir bench: override the regression threshold in percent (default 35; a tight value such as 0 exercises the confirming job)'
+        description: 'vs-elixir bench: override the regression threshold in percent (default 35; a tight value such as 0 exercises the confirming job, given three baseline nights)'
         type: string
         default: ''
       baseline_branch:
@@ -72,7 +72,7 @@ env:
   # Stored nights a row is compared with (their median): the runner alone moves row 7c from 1.9 to 3.6 times Elixir,
   # so one night is no baseline (see benchmarks/vs-elixir/README.md).
   BASELINE_NIGHTS: '7'
-  # With fewer stored nights than this (a new branch, a renamed artifact) the rows are reported and stored, not gated.
+  # A row that fewer stored nights than this have (a new branch or row, a renamed artifact) is reported and stored, not gated.
   BASELINE_MIN_NIGHTS: '3'
   ARTIFACT_NAME: vs-elixir-nightly
 
@@ -794,7 +794,7 @@ jobs:
           args=(bench-out/results.json --first bench-first/bench-out/results.json --threshold "$THRESHOLD_PCT"
                 --summary "$GITHUB_STEP_SUMMARY" --merged-out bench-out/merged/results.json)
           if [ -f bench-first/bench-baseline/1.json ]; then
-            args+=(--baseline bench-first/bench-baseline/*.json)
+            args+=(--baseline bench-first/bench-baseline/*.json --min-nights "$BASELINE_MIN_NIGHTS")
           fi
           python3 scripts/ci/vs_elixir_nightly.py confirm "${args[@]}"
 

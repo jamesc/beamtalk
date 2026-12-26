@@ -323,7 +323,7 @@ class Baseline(unittest.TestCase):
 
     def test_one_night_is_itself_and_none_is_no_baseline(self):
         one = results(**{"7a": 100.0})
-        self.assertIs(v.pool_baselines([one]), one)
+        self.assertEqual(v.stats(v.pool_baselines([one])["rows"]["7a"]), v.stats(one["rows"]["7a"]))
         self.assertIsNone(v.pool_baselines([]))
 
     def test_the_rows_are_those_of_the_newest_night(self):
@@ -361,8 +361,19 @@ class Baseline(unittest.TestCase):
                 with open(out) as f, open(summary) as g:
                     self.assertEqual(f.read(), over)
                     text = g.read()
-            self.assertIn("REGRESSED", text)
-            self.assertEqual("not gated" in text.split("verdict")[1], nights < 3)
+            self.assertEqual("REGRESSED" in text, nights == 3)
+            self.assertEqual(f"over, not gated ({nights} of 3 nights)" in text, nights < 3)
+
+    def test_a_row_newer_than_the_others_is_not_gated_alone(self):
+        old = results(**{"7a": 100.0})
+        pooled = v.pool_baselines([results(**{"7a": 100.0, "new": 100.0}), old, old])
+        slow = results(**{"7a": 200.0, "new": 200.0})
+        self.assertEqual(v.compare(slow, pooled, 35.0, 3)[1], ["7a"])
+        self.assertEqual(v.confirm_rows(slow, slow, pooled, 35.0, 3)[0], ["7a"])
+
+    def test_a_missing_row_fails_whatever_the_number_of_nights(self):
+        pooled = v.pool_baselines([results(**{"7a": 100.0, "7b": 100.0})])
+        self.assertEqual(v.compare(results(**{"7a": 100.0}), pooled, 35.0, 3)[1], ["7b"])
 
     def test_a_row_without_a_control_stays_ungated(self):
         nights = [results(**{"0": 0.0}), results(**{"0": 0.0})]

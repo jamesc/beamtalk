@@ -32,9 +32,9 @@ compares with the median of their bests and the median of their medians. One
 night is not a baseline: row 7c's BT/EX is anywhere from 1.9 to 3.6 for the same
 code, depending on the runner, so a single lucky night made the next ones look
 like regressions, and the second measurement below could not help, since it
-compares with that same night. With fewer than `--min-nights` of them `compare`
-reports and passes, so that the night is stored: a failing night is not, and a
-window of one lucky night would never grow.
+compares with that same night. A row that fewer than `--min-nights` of them have
+(a new branch, a new row) is reported and not gated, so that the night is stored:
+a failing night is not, and a window of one lucky night would never grow.
 
 Two measurements (BT-4853): runner speed is the noise source, so one slow
 reading is not enough to fail a night. `compare --defer` reports the rows over
@@ -136,22 +136,25 @@ def pool_baselines(nights):
     """Join earlier nights' results, newest first, into one baseline (None for none).
 
     A row's best and median, and its reductions and words, are the medians of the
-    nights that have it. The rows are the newest night's, so a row that was
-    retired is not looked for."""
-    if len(nights) <= 1:
-        return nights[0] if nights else None
+    nights that have it, and `nights` is how many those are. The rows are the
+    newest night's, so a row that was retired is not looked for."""
+    if not nights:
+        return None
     rows = {}
     for rid, newest in nights[0]["rows"].items():
         same = [n["rows"][rid] for n in nights if rid in n["rows"]]
         per_night = [stats(row) for row in same]
         row = {c: statistics.median(x[c] for x in same) for c in COLS}
         row["label"] = newest["label"]
+        row["nights"] = len(same)
         row["stats"] = {name: [median_or_none(s[name][i] for s in per_night) for i in (0, 1)]
                         for name in per_night[0]}
         rows[rid] = row
     metas = [n.get("meta", {}) for n in nights]
-    return {"meta": {**metas[0], "nights": [f"{m.get('sha', '?')} ({m.get('date', '?')})" for m in metas]},
-            "rows": rows}
+    meta = dict(metas[0])
+    if len(nights) > 1:
+        meta["nights"] = [f"{m.get('sha', '?')} ({m.get('date', '?')})" for m in metas]
+    return {"meta": meta, "rows": rows}
 
 
 def pct(cur, base):
@@ -190,8 +193,11 @@ def table_line(rid, label, c, b, delta, verdict):
     return "| " + " | ".join(cells + [verdict]) + " |"
 
 
-def compare(current, baseline, threshold):
-    """Return (table lines, regressed row ids)."""
+def compare(current, baseline, threshold, min_nights=1):
+    """Return (table lines, regressed row ids).
+
+    A row over the threshold is not regressed when fewer than `min_nights` nights
+    of the baseline have it; a row missing tonight always is."""
     cur_rows = current["rows"]
     base_rows = (baseline or {}).get("rows", {})
     lines = ["| " + " | ".join(HEAD) + " |",
@@ -215,6 +221,8 @@ def compare(current, baseline, threshold):
                      for n in cs}
             if None in delta.values():
                 verdict = "no control"
+            elif min(delta.values()) > threshold and b.get("nights", 1) < min_nights:
+                verdict = f"over, not gated ({b.get('nights', 1)} of {min_nights} nights)"
             elif min(delta.values()) > threshold:
                 verdict = "**REGRESSED**"
                 regressed.append(rid)
@@ -226,7 +234,7 @@ def compare(current, baseline, threshold):
     return lines, regressed
 
 
-def confirm_rows(first, second, baseline, threshold):
+def confirm_rows(first, second, baseline, threshold, min_nights=1):
     """Split the rows over the threshold in the first measurement.
 
     Returns (confirmed, unconfirmed, merged): a row is confirmed when the second
@@ -234,8 +242,8 @@ def confirm_rows(first, second, baseline, threshold):
     row is missing from both). `merged` is what to store as the next baseline:
     the first measurement, with every unconfirmed row put back to its baseline
     figures."""
-    _, over_first = compare(first, baseline, threshold)
-    _, over_second = compare(second, baseline, threshold)
+    _, over_first = compare(first, baseline, threshold, min_nights)
+    _, over_second = compare(second, baseline, threshold, min_nights)
     confirmed = [r for r in over_first if r in over_second]
     unconfirmed = [r for r in over_first if r not in over_second]
     rows = dict(first["rows"])
@@ -282,8 +290,7 @@ def cmd_parse(args):
 def cmd_compare(args):
     current = load(args.current)
     baseline = pool_baselines([load(path) for path in args.baseline])
-    lines, regressed = compare(current, baseline, args.threshold)
-    few = 0 < len(args.baseline) < args.min_nights
+    lines, regressed = compare(current, baseline, args.threshold, args.min_nights)
     out = ["## vs-elixir nightly subset (time-gated: BT ns/op relative to the Elixir control)", ""]
     if baseline is None:
         out.append("No baseline (first run, or no earlier successful night): "
@@ -303,11 +310,7 @@ def cmd_compare(args):
     out.append("")
     out += lines
     out.append("")
-    if few:
-        out.append(f"**PASS (not gated):** {len(args.baseline)} stored night(s), and the gate needs {args.min_nights}."
-                   + (f" Over the threshold: {', '.join(regressed)}." if regressed else ""))
-        regressed = []
-    elif regressed and args.defer:
+    if regressed and args.defer:
         out.append(f"**OVER THE THRESHOLD in the first measurement:** {', '.join(regressed)} "
                    f"(more than {args.threshold:g}% above the baseline, or missing). "
                    "Not failing yet: a second job measures again on a fresh runner.")
@@ -339,8 +342,8 @@ def load(path):
 def cmd_confirm(args):
     first, second = load(args.first), load(args.current)
     baseline = pool_baselines([load(path) for path in args.baseline])
-    confirmed, unconfirmed, merged = confirm_rows(first, second, baseline, args.threshold)
-    lines, _ = compare(second, baseline, args.threshold)
+    confirmed, unconfirmed, merged = confirm_rows(first, second, baseline, args.threshold, args.min_nights)
+    lines, _ = compare(second, baseline, args.threshold, args.min_nights)
     fm, sm = first.get("meta", {}), second.get("meta", {})
     out = ["## vs-elixir nightly subset: second measurement on a fresh runner", "",
            f"The first measurement (`{fm.get('sha', '?')}`) had rows over the {args.threshold:g}% threshold. "
@@ -377,7 +380,7 @@ def main(argv=None):
     pc.add_argument("--baseline", nargs="+", default=[], help="earlier nights' results, newest first")
     pc.add_argument("--threshold", type=float, default=THRESHOLD_DEFAULT)
     pc.add_argument("--min-nights", type=int, default=1,
-                    help="report but do not gate with fewer --baseline files than this")
+                    help="report but do not gate a row that fewer --baseline files than this have")
     pc.add_argument("--summary")
     pc.add_argument("--defer", action="store_true",
                     help="report rows over the threshold but exit 0 (a second measurement decides)")
@@ -387,6 +390,7 @@ def main(argv=None):
     pf.add_argument("current", help="the second measurement")
     pf.add_argument("--first", required=True, help="results.json of the first measurement")
     pf.add_argument("--baseline", nargs="+", default=[], help="as for compare")
+    pf.add_argument("--min-nights", type=int, default=1, help="as for compare")
     pf.add_argument("--threshold", type=float, default=THRESHOLD_DEFAULT)
     pf.add_argument("--summary")
     pf.add_argument("--merged-out", help="write the results to store as the next baseline")
