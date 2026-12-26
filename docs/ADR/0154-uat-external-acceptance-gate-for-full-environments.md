@@ -1268,7 +1268,7 @@ Owner decisions of 2026-12-26, merged in beamtalk-uat #233, #234 and #235, and a
   - *It was started but recorded no results:* `uat-gate` is sent as `failure`. When the results arrive, a fresh `uat-gate` is sent.
   - *It ran and a test was red:* that is a different case. An `incubating` security red still holds nothing back, and a `blocking` one fails the candidate (BT-5433).
   - A nightly never fails on missing results. Its report says plainly that there are none.
-- **J7 and the `.vsix` test belong to nightly and release runs only.** Edge publishes neither the IDE nor the extension, so an edge run does not count these tests, for its result or for graduation. The nightly now publishes both (§ 13).
+- **J7 and the `.vsix` test do not count on edge runs.** Edge publishes neither the IDE nor the extension, so an edge run does not count these tests, for its result or for graduation. The nightly now publishes both (§ 13).
 - **J1 unflagged is `advisory`.** It runs after the promotion and blocks nothing, so it never graduates. Its red still files a priority-2 Bug.
 - **J3 runs on release candidates too**, as "all four layers" in § 10 already said. The gate had left it out.
 - **The 14-day ceiling counts only targets where a test can graduate.** It skips a perf test on a target where perf is report-only by design (`macos-x86_64` and `windows-x86_64`), and any test on a target it is excluded on. Its other targets still count. A test excluded on every target still counts, so it is flagged. The limit and its start date are unchanged.
