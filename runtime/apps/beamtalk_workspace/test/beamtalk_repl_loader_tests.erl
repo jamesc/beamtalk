@@ -2271,20 +2271,33 @@ loader_integration_test_() ->
                 }
              || Point <- [removal_marked, row_dropped]
             ]},
-            {"an interrupted method removal is in the ChangeLog when it landed (BT-7208)", [
+            {"a method removal that is cut off lands whole or not at all (BT-7208)", [
                 {
-                    atom_to_list(Point),
-                    {timeout, 60, fun() -> t_interrupt_method_removal(Proj, Point) end}
+                    lists:concat([Stop, " ", Point]),
+                    {timeout, 60, fun() -> t_cut_off_method_removal(Proj, Stop, Point) end}
                 }
-             || Point <- [before_claim, store]
+             || {Stop, Point} <- [
+                    {interrupt, before_claim},
+                    {interrupt, store},
+                    {kill, compiling},
+                    {kill, after_load}
+                ]
             ]},
-            {"an interrupted edit of a protocol's method lands whole or not at all (BT-7208)", [
-                {
-                    lists:concat([Edit, " ", Point]),
-                    {timeout, 60, fun() -> t_interrupt_provision_edit(Proj, Edit, Point) end}
-                }
-             || Edit <- [removal, save], Point <- [before_load, after_load]
-            ]},
+            {"an edit of a protocol's method that is cut off lands whole or not at all (BT-7208)", [
+                    {
+                        lists:concat([Edit, " ", Stop, " ", Point]),
+                        {timeout, 60, fun() ->
+                            t_cut_off_provision_edit(Proj, Edit, Stop, Point)
+                        end}
+                    }
+                 || Edit <- [removal, save],
+                    {Stop, Point} <- [
+                        {interrupt, before_load},
+                        {interrupt, after_load},
+                        {kill, compiling},
+                        {kill, rechecking}
+                    ]
+                ]},
             {"an interrupted rename of a built class says that it landed (BT-7208)",
                 {timeout, 60, fun() -> t_interrupt_built_class_rename() end}},
             {"an interrupted undo of such a rename lands whole or not at all (BT-7208)", [
@@ -2941,8 +2954,8 @@ t_interrupt_class_removal(Proj, Point) ->
 
 %% BT-7208: the same for the removal of a method. Its ChangeLog entry was written by the
 %% interrupted caller, so it was lost and the next flush left the method in the file. One that
-%% is interrupted before the load leaves the method's signature on record.
-t_interrupt_method_removal(Proj, Point) ->
+%% ends before the load leaves the method's signature on record.
+t_cut_off_method_removal(Proj, Stop, Point) ->
     {_Name, NameBin, _Path, _State} = kill_class(
         Proj, "IntrMethod", "  v => 1\n  w -> Integer => 2\n"
     ),
@@ -2951,7 +2964,7 @@ t_interrupt_method_removal(Proj, Point) ->
         beamtalk_workspace_signature_store:previous(NameBin, <<"w">>, instance)
     end,
     Verdict = with_workspace(fun() ->
-        interrupt_at(Point, NameBin, NameAtom, fun() -> remove_selector(NameBin, w) end)
+        cut_off_at(Stop, Point, NameBin, NameAtom, fun() -> remove_selector(NameBin, w) end)
     end),
     Seen = {
         Verdict,
@@ -2961,7 +2974,9 @@ t_interrupt_method_removal(Proj, Point) ->
     },
     case Point of
         before_claim -> ?assertEqual({cancelled, true, false, []}, Seen);
-        store -> ?assertEqual({committed, false, true, ['remove-method']}, Seen)
+        compiling -> ?assertEqual({killed, true, false, []}, Seen);
+        store -> ?assertEqual({committed, false, true, ['remove-method']}, Seen);
+        after_load -> ?assertEqual({killed, false, true, ['remove-method']}, Seen)
     end.
 
 %% BT-7208: the same for a class made with `ClassBuilder`, whose rename moves its row and writes
@@ -3086,7 +3101,7 @@ t_interrupt_save_of_same_code(Proj) ->
 
 %% The same for an edit of a method that a protocol provides, which records the new signature
 %% for each class that uses it.
-t_interrupt_provision_edit(Proj, Edit, Point) ->
+t_cut_off_provision_edit(Proj, Edit, Stop, Point) ->
     {Proto, ProtoBin, ProtoAtom} = path_class("IntrProto"),
     {User, UserBin, _} = path_class("IntrProtoUser"),
     Files = [
@@ -3113,7 +3128,7 @@ t_interrupt_provision_edit(Proj, Edit, Point) ->
     end,
     Before = Seen(),
     Verdict = with_workspace(fun() ->
-        interrupt_at(Point, ProtoBin, ProtoAtom, fun() ->
+        cut_off_at(Stop, Point, ProtoBin, ProtoAtom, fun() ->
             case Edit of
                 removal ->
                     beamtalk_repl_loader_protocol:remove_protocol_provision(
@@ -3124,23 +3139,37 @@ t_interrupt_provision_edit(Proj, Edit, Point) ->
                         ProtoBin,
                         <<"greet">>,
                         <<"greet -> Integer => 1">>,
-                        #{return_type => <<"Integer">>},
+                        %% The save of an editor does not say the types.
+                        case Stop of
+                            interrupt -> #{return_type => <<"Integer">>};
+                            kill -> #{}
+                        end,
                         [],
                         beamtalk_repl_state:new()
                     )
             end
         end)
     end),
-    case Point of
-        before_load ->
-            ?assertEqual({cancelled, Before}, {Verdict, Seen()});
-        after_load ->
-            {Signature, Source, 0} = Before,
+    case lists:member(Point, [before_load, compiling]) of
+        true ->
+            Expected = #{interrupt => cancelled, kill => killed},
+            ?assertEqual({maps:get(Stop, Expected), Before}, {Verdict, Seen()});
+        false ->
+            Expected = #{interrupt => committed, kill => killed},
+            {_, Source, 0} = Before,
             {SignatureNow, SourceNow, Logged} = Seen(),
-            ?assertEqual({committed, 1}, {Verdict, Logged}),
-            ?assertNotEqual(Signature, SignatureNow),
+            ?assertEqual({maps:get(Stop, Expected), 1}, {Verdict, Logged}),
+            Saved = #{return_type => <<"Integer">>, param_types => []},
+            ?assertEqual(maps:get(Edit, #{removal => removed, save => Saved}), SignatureNow),
             ?assertNotEqual(Source, SourceNow)
     end.
+
+%% End `Edit` at `Point`: interrupt its caller, or kill its job. Answers what became of it.
+cut_off_at(interrupt, Point, NameBin, NameAtom, Edit) ->
+    interrupt_at(Point, NameBin, NameAtom, Edit);
+cut_off_at(kill, Point, NameBin, NameAtom, Edit) ->
+    _ = kill_at(Point, job, NameBin, NameAtom, Edit),
+    killed.
 
 %% Interrupt the caller of `Edit` while its job is parked at `Point`, as a shell does: ask what
 %% became of the edit, then kill. Answers that verdict once the job is over.
@@ -3299,6 +3328,8 @@ kill_at(Point, Victim, NameBin, NameAtom, Install) ->
             store -> beamtalk_workspace_meta;
             activate -> beamtalk_repl_loader_activate;
             before_load -> beamtalk_repl_loader_support;
+            compiling -> beamtalk_repl_compiler;
+            rechecking -> beamtalk_repl_loader_recheck;
             after_load -> beamtalk_repl_loader_support;
             hot_reload -> beamtalk_runtime_api;
             {before_mark, _} -> beamtalk_workspace_install_journal;
@@ -3320,6 +3351,20 @@ kill_at(Point, Victim, NameBin, NameAtom, Install) ->
                 ok = meck:expect(GateModule, on_class_loaded, fun(Name) ->
                     Name =:= NameAtom andalso Park(),
                     ok
+                end);
+            compiling ->
+                ok = meck:expect(GateModule, compile_file, fun(Src, P, Mode, Mod) ->
+                    Park(),
+                    meck:passthrough([Src, P, Mode, Mod])
+                end),
+                ok = meck:expect(GateModule, compile_file, fun(Src, P, Mode, Mod, Indexes) ->
+                    Park(),
+                    meck:passthrough([Src, P, Mode, Mod, Indexes])
+                end);
+            rechecking ->
+                ok = meck:expect(GateModule, maybe_trigger_recheck, fun(C, Sel, Side, Outcome) ->
+                    Park(),
+                    meck:passthrough([C, Sel, Side, Outcome])
                 end);
             before_load ->
                 park_class_load(GateModule, NameAtom, before, Park),

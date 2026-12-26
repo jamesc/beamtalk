@@ -44,7 +44,7 @@ test-only: it gives tests an explicit full reset without a restart.
 
 -include_lib("kernel/include/logger.hrl").
 
--export([start_link/0, capture/4, previous/3, restored/4, rollback/4, clear/0]).
+-export([start_link/0, capture/4, previous/3, record/5, rollback/4, clear/0]).
 
 %% gen_server callbacks
 -export([init/1, handle_call/3, handle_cast/2, handle_info/2, terminate/2, code_change/3]).
@@ -77,10 +77,9 @@ diffing it against whatever was recorded at the previous patch (or the
 class's original `__beamtalk_meta/0` for a never-patched method).
 
 `NewSignature` is either a `signature()` map (a patch installing a method) or
-the atom `removed` (a method being deleted — `beamtalk_repl_loader_methods:remove_method/4`).
+the atom `removed` (a method being deleted; a removal records it with `record/5` instead).
 
-**Must be called *before* the install** (before `code:load_binary/3` for a
-patch, before the recompile-without-the-method for a removal) — never after.
+**Must be called *before* the install** (before `code:load_binary/3`) — never after.
 The install reloads the class's compiled module under its *existing* atom, so
 a call made after install would read the *new* code's `__beamtalk_meta/0` when
 seeding a first-ever capture, silently comparing the new generation against
@@ -114,17 +113,20 @@ previous(ClassName, Selector, Side) when
     gen_server:call(?MODULE, {previous, ClassName, Selector, Side}).
 
 -doc """
-Record the signature that `{ClassName, Selector, Side}` has now that its class was
-loaded from an earlier source, where no compiled method says what it is.
-`PreviousSignature` is what `previous/3` answered *before* that load. Answers how
-the signature changed, as `capture/4` does.
+Record the signature that `{ClassName, Selector, Side}` has now that its class is loaded:
+`Signature`, or with `live` what the loaded class says (`removed` when it has no such method).
+`PreviousSignature` is what `previous/3` answered *before* that load. Answers how the signature
+changed, as `capture/4` does.
+
+Nothing is recorded before the load, so an edit that ends early has nothing to undo (BT-7208). To
+do it twice is the same as once.
 """.
--spec restored(binary(), binary(), side(), maybe_signature()) ->
+-spec record(binary(), binary(), side(), maybe_signature(), signature() | live) ->
     beamtalk_signature_diff:classification().
-restored(ClassName, Selector, Side, PreviousSignature) when
+record(ClassName, Selector, Side, PreviousSignature, Signature) when
     is_binary(ClassName), is_binary(Selector), (Side =:= instance orelse Side =:= class)
 ->
-    gen_server:call(?MODULE, {restored, ClassName, Selector, Side, PreviousSignature}).
+    gen_server:call(?MODULE, {record, ClassName, Selector, Side, PreviousSignature, Signature}).
 
 -doc """
 Undo a `capture/4` call whose install/removal turned out to fail, restoring
@@ -182,11 +184,18 @@ handle_call({previous, ClassName, Selector, Side}, _From, State = #state{sigs = 
             error -> seed_from_meta(ClassName, Selector, Side)
         end,
     {reply, Prev, State};
-handle_call({restored, ClassName, Selector, Side, Prev}, _From, State = #state{sigs = Sigs}) ->
+handle_call(
+    {record, ClassName, Selector, Side, Prev, Signature}, _From, State = #state{sigs = Sigs}
+) ->
     Now =
-        case seed_from_meta(ClassName, Selector, Side) of
-            undefined -> removed;
-            Signature -> Signature
+        case Signature of
+            live ->
+                case seed_from_meta(ClassName, Selector, Side) of
+                    undefined -> removed;
+                    Live -> Live
+                end;
+            _ ->
+                Signature
         end,
     Key = {ClassName, Selector, Side},
     {reply, beamtalk_signature_diff:diff(Prev, Now), State#state{sigs = Sigs#{Key => Now}}};

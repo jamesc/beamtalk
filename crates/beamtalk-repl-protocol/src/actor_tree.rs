@@ -335,8 +335,8 @@ fn render(
 ///
 /// `cut` says the rows are known to be incomplete. A count in the tree is then
 /// a lower bound (`×N+`), and an actor without a place may well have a
-/// supervisor, so such actors are listed under a line that says so. At most `max_lines` lines are kept, followed by one that says how
-/// much is left out.
+/// supervisor, so such actors are listed under a line that says so. At most
+/// `max_lines` lines are kept, followed by one that says how much is left out.
 #[must_use]
 pub fn actor_tree_lines(
     actors: &[ActorInfo],

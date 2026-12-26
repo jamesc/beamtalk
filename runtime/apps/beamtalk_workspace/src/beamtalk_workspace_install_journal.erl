@@ -111,8 +111,9 @@ write the method. To undo it again finishes the job.
     %% notes the second one before it loads).
     source_path => string() | undefined,
     newly_non_leaf => [binary()],
-    %% Other source bookkeeping that follows the store and that recovery must
-    %% repeat (the protocol sources `beamtalk_workspace_meta` tracks).
+    %% Other bookkeeping that follows the store and that recovery must repeat, so it may be done
+    %% twice (the protocol sources `beamtalk_workspace_meta` tracks, the signature of a method
+    %% that is gone).
     track => fun(() -> ok),
     %% The ChangeLog entry of a path that is not a method save: `emit` writes it, and the
     %% entries of `class` tell whether it did (so a job killed between writing it and marking
@@ -124,9 +125,6 @@ write the method. To undo it again finishes the job.
     %% The process that recovers the entry if the job dies: the job's wrapper, or the one
     %% that took its place (`adopt/0`).
     wrapper => pid(),
-    %% What to put back when the module was never loaded: something the edit noted
-    %% before the load, for a load that would read it.
-    undo => fun(() -> ok),
     %% The step's ChangeLog entries (`logged/1`) when it was opened: a job killed between
     %% writing its entry and marking `logged` must not have it written twice.
     logged_before => [non_neg_integer()],
@@ -542,11 +540,6 @@ log_recovered(Step) ->
 -spec discard(step()) -> outcome().
 discard(Step) ->
     rollback_signature(Step),
-    ok =
-        case Step of
-            #{undo := Undo} -> Undo();
-            _ -> ok
-        end,
     discarded.
 
 -spec rollback_signature(step()) -> ok.

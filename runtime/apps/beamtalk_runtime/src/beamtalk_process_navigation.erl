@@ -666,10 +666,12 @@ Four sources, in walk order:
 Order matters: (1) and (2) are walked first, so a *nested* supervisor — which is
 both reachable as a child and registered under its module — is captured under
 its real parent (correct `parent_pid`) before the registered scan reaches it;
-the visited-set then skips the duplicate. Only genuinely top-level standalone
-supervisors survive (3) as roots. The workspace supervisor is referenced by
-registered name only (no code dependency on the workspace app), so this degrades
-gracefully when the workspace layer is not running.
+the visited-set then skips the duplicate. (3) and (4) are walked as one list,
+fewest `'$ancestors'` first (`parents_first/1`), so a registered supervisor held
+by a `spawn`ed one is likewise reached through its parent. Only genuinely
+top-level standalone supervisors survive as roots. The workspace supervisor is
+referenced by registered name only (no code dependency on the workspace app), so
+this degrades gracefully when the workspace layer is not running.
 """.
 -spec default_root_pids() -> [pid()].
 default_root_pids() ->

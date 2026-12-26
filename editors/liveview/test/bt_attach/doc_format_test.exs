@@ -211,6 +211,39 @@ defmodule BtAttach.DocFormatTest do
   end
 
   # As `beamtalk doc` shows them (BT-7213).
+  describe "@see lines" do
+    @fixture Path.expand(
+               "../../../../crates/beamtalk-cli/tests/fixtures/doc_see_cases.json",
+               __DIR__
+             )
+    @external_resource @fixture
+
+    # `beamtalk doc` reads the same cases (`crates/beamtalk-cli/src/commands/doc/mod.rs`).
+    for %{"name" => name, "doc" => doc, "lines" => lines} <-
+          @fixture |> File.read!() |> :json.decode() |> Map.fetch!("cases") do
+      test "conformance: #{name}" do
+        link = &if &1 in ["Actor", "Object"], do: {:safe, ["[", &1, "]"]}
+        {:safe, html} = DocFormat.to_html(unquote(doc), class_link: link)
+
+        assert html |> IO.iodata_to_binary() |> String.split(~r/<[^>]*>/, trim: true) ==
+                 unquote(lines)
+      end
+    end
+
+    test "without `:class_link` have no links" do
+      assert html("@see Actor\n@see Object") =~ "@see Actor<br>@see Object"
+    end
+
+    test "are only text in code and headings" do
+      {:safe, html} =
+        DocFormat.to_html("# @see Actor\n\n```\n@see Actor\n```",
+          class_link: fn _ -> {:safe, "!"} end
+        )
+
+      refute IO.iodata_to_binary(html) =~ "!"
+    end
+  end
+
   describe "lists" do
     test "an item goes on in the next line, indented by any amount or not at all" do
       for indent <- ["", " ", "  ", "    ", "        ", "\t"] do

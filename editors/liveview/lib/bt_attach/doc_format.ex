@@ -32,6 +32,10 @@ defmodule BtAttach.DocFormat do
   A caller can put a control of its own on each Beamtalk example (the `:control`
   option). It gets the example's text as written, not escaped, and answers a
   `Phoenix.HTML.Safe` value; a HEEx template escapes the text it is given.
+
+  An `@see` line starts on a line of its own. A caller can make the class it names a
+  link (the `:class_link` option). `beamtalk doc` has the same two rules, and
+  `doc_see_cases.json` has the cases both are tested with.
   """
 
   import BtAttach.DocFormat.Inline, only: [escape: 1]
@@ -49,8 +53,14 @@ defmodule BtAttach.DocFormat do
 
   With `:control`, a fenced block marked `beamtalk` that has any code is wrapped
   in a `doc-example` element, with what the function answers for its code after it.
+
+  With `:class_link`, the class an `@see` line names is shown as what the function
+  answers for its name, or as text when that is `nil`.
   """
-  @spec to_html(binary() | nil, control: (binary() -> Phoenix.HTML.Safe.t())) :: safe()
+  @spec to_html(binary() | nil,
+          control: (binary() -> Phoenix.HTML.Safe.t()) | nil,
+          class_link: (binary() -> Phoenix.HTML.Safe.t() | nil) | nil
+        ) :: safe()
   def to_html(doc, opts \\ [])
   def to_html(nil, _opts), do: nil
 
@@ -58,7 +68,7 @@ defmodule BtAttach.DocFormat do
     if blank?(doc) do
       nil
     else
-      {:safe, doc |> lines() |> blocks([]) |> render(opts[:control])}
+      {:safe, doc |> lines() |> blocks([]) |> render(Map.new(opts))}
     end
   end
 
@@ -277,11 +287,11 @@ defmodule BtAttach.DocFormat do
 
   defp paragraph(lines), do: {:paragraph, text(lines)}
 
-  # Two spaces or a backslash at the end of a line break it: the one newline in the
-  # text that `Inline` gets.
+  # Two spaces or a backslash at the end of a line break it, and so does an `@see`
+  # after it: the one newline in the text that `Inline` gets.
   defp text([last | before]) do
     Enum.reduce(before, String.trim(last), fn line, text ->
-      if line =~ ~r/(  |\\)$/,
+      if line =~ ~r/(  |\\)$/ or text =~ ~r/^@see\s/,
         do: "#{line |> String.trim() |> String.trim_trailing("\\")}\n#{text}",
         else: "#{String.trim(line)} #{text}"
     end)
@@ -347,9 +357,10 @@ defmodule BtAttach.DocFormat do
 
   # ── Rendering ────────────────────────────────────────────────────────────────
 
-  defp render(blocks, control), do: Enum.map(blocks, &block(&1, control))
+  defp render(blocks, opts), do: Enum.map(blocks, &block(&1, opts))
 
-  defp block({:code, language, code}, control) do
+  defp block({:code, language, code}, opts) do
+    control = opts[:control]
     pre = ["<pre class=\"doc-code\"><code>", escape(code), "</code></pre>"]
 
     if control != nil and language == "beamtalk" and not blank?(code) do
@@ -360,20 +371,20 @@ defmodule BtAttach.DocFormat do
     end
   end
 
-  defp block({:heading, level, text}, _control) do
+  defp block({:heading, level, text}, _opts) do
     tag = "h#{min(level + 2, 6)}"
     ["<", tag, " class=\"doc-h\">", Inline.html(text), "</", tag, ">"]
   end
 
-  defp block({:list, nil, items}, control),
-    do: ["<ul class=\"doc-list\">", Enum.map(items, &item(&1, control)), "</ul>"]
+  defp block({:list, nil, items}, opts),
+    do: ["<ul class=\"doc-list\">", Enum.map(items, &item(&1, opts)), "</ul>"]
 
-  defp block({:list, start, items}, control) do
+  defp block({:list, start, items}, opts) do
     start = if start != 1, do: " start=\"#{start}\"", else: ""
-    ["<ol class=\"doc-list\"", start, ">", Enum.map(items, &item(&1, control)), "</ol>"]
+    ["<ol class=\"doc-list\"", start, ">", Enum.map(items, &item(&1, opts)), "</ol>"]
   end
 
-  defp block({:table, aligns, head, rows}, _control) do
+  defp block({:table, aligns, head, rows}, _opts) do
     [
       "<div class=\"doc-table\"><table><thead>",
       row("th", head, aligns),
@@ -383,18 +394,18 @@ defmodule BtAttach.DocFormat do
     ]
   end
 
-  defp block({:quote, blocks}, control),
-    do: ["<blockquote class=\"doc-quote\">", render(blocks, control), "</blockquote>"]
+  defp block({:quote, blocks}, opts),
+    do: ["<blockquote class=\"doc-quote\">", render(blocks, opts), "</blockquote>"]
 
-  defp block({:paragraph, text}, _control),
-    do: ["<p class=\"doc-p\">", Inline.html(text), "</p>"]
+  defp block({:paragraph, text}, opts),
+    do: ["<p class=\"doc-p\">", Inline.html(text, opts[:class_link]), "</p>"]
 
-  defp block(:rule, _control), do: "<hr class=\"doc-rule\">"
+  defp block(:rule, _opts), do: "<hr class=\"doc-rule\">"
 
-  defp item([{:paragraph, text} | blocks], control),
-    do: ["<li>", Inline.html(text), render(blocks, control), "</li>"]
+  defp item([{:paragraph, text} | blocks], opts),
+    do: ["<li>", Inline.html(text, opts[:class_link]), render(blocks, opts), "</li>"]
 
-  defp item(blocks, control), do: ["<li>", render(blocks, control), "</li>"]
+  defp item(blocks, opts), do: ["<li>", render(blocks, opts), "</li>"]
 
   defp row(tag, cells, aligns) do
     cells =

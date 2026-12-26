@@ -1,0 +1,13 @@
+# Copyright 2026 James Casey
+# SPDX-License-Identifier: Apache-2.0
+#
+# These run once, when the task's workspace is made, whatever the agents may do. There is no
+# login here: the service pushes, from a clone of its own.
+setupCommands:
+  - git -C beamtalk switch -c "factory/$(basename "$PWD")"
+  - git -C beamtalk config user.name "factory"
+  - git -C beamtalk config user.email "factory@localhost"
+platform:
+  os: linux
+  linux:
+    dockerImage: none

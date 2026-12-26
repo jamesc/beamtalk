@@ -790,7 +790,7 @@ sealed typed Object subclass: SystemNavigation
   ///
   /// `wantReaders` selects which access kind to collect (reads when `true`,
   /// writes when `false`). Validates the arguments, builds the scope (`aClass`
-  /// + `aClass allSubclasses`), walks the instance side of each scope, then
+  /// and `aClass allSubclasses`), walks the instance side of each scope, then
   /// applies slot validation: `aSym` must be a declared field of `aClass`
   /// (`allFieldNames`, inherited included). An undeclared name raises a typed
   /// error (typo guard); a real-but-untouched slot returns `#()`.

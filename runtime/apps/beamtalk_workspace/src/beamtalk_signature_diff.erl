@@ -34,10 +34,9 @@ scope — ADR 0105 Phase 2.
 %% omitted, so two signatures are always directly comparable.
 %% `shapes_erased` marks a signature read from `__beamtalk_meta/0` that names
 %% `Dictionary`: the metadata renders a map-shape annotation (ADR 0147) as
-%% `Dictionary`, so it may stand for any shape. Against such a baseline a shape
-%% edit (`#{x :: Integer}` to `#{x :: String}`), or a change from `Dictionary`
-%% to a shape, is therefore not reported. The next generation records the full
-%% text, so only the first save after a compile is affected.
+%% `Dictionary`, so it may stand for any shape. When either side is such a
+%% signature, a shape edit (`#{x :: Integer}` to `#{x :: String}`), or a change
+%% from `Dictionary` to a shape, is therefore not reported.
 -type signature() :: #{
     return_type := binary(),
     param_types := [binary()],
@@ -77,19 +76,25 @@ diff(undefined, _New) ->
     no_op;
 diff(Old, New) when Old =:= New ->
     no_op;
-diff(#{shapes_erased := true} = Old, #{return_type := Return, param_types := Params} = New) ->
-    %% Compared at the metadata's precision: an annotation that is unchanged
-    %% since the module was compiled must not read as a change.
-    AsMeta = New#{
-        return_type := erase_shapes(Return),
-        param_types := [erase_shapes(P) || P <- Params]
-    },
-    case maps:remove(shapes_erased, Old) =:= AsMeta of
-        true -> no_op;
-        false -> signature_change
-    end;
+diff(#{shapes_erased := true} = Old, #{} = New) ->
+    diff_as_meta(Old, New);
+diff(#{} = Old, #{shapes_erased := true} = New) ->
+    diff_as_meta(Old, New);
 diff(_Old, _New) ->
     signature_change.
+
+%% Compared at the metadata's precision, when one of the two was read from it: an annotation that
+%% is unchanged must not read as a change.
+-spec diff_as_meta(signature(), signature()) -> no_op | signature_change.
+diff_as_meta(Old, New) ->
+    case as_meta(Old) =:= as_meta(New) of
+        true -> no_op;
+        false -> signature_change
+    end.
+
+-spec as_meta(signature()) -> signature().
+as_meta(#{return_type := Return, param_types := Params}) ->
+    #{return_type => erase_shapes(Return), param_types => [erase_shapes(P) || P <- Params]}.
 
 %% Each `#{...}` map shape in a type's text, nested ones included, as the
 %% `Dictionary` the metadata says for it. `#name` singletons are left alone.

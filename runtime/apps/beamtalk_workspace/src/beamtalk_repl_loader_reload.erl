@@ -29,8 +29,8 @@ Class-file reload for the loader: `reload_class_file/1,2,3`, compiling a source 
 ]).
 
 %% What an install does beyond the class, as the journal's step has it: its ChangeLog entry, and
-%% what to undo when it ends before the load (`beamtalk_workspace_install_journal:step/0`).
--type install_record() :: #{log => map(), undo => fun(() -> ok)}.
+%% what else to record once it is live (`beamtalk_workspace_install_journal:step/0`).
+-type install_record() :: #{log => map(), track => fun(() -> ok)}.
 -export_type([install_record/0]).
 
 %% Exported for tests only (BT-4903): no production caller.
@@ -368,7 +368,7 @@ install_subclass(Compiled, Path) ->
     replaces => [binary()],
     subclasses => later,
     log => map(),
-    undo => fun(() -> ok)
+    track => fun(() -> ok)
 }) ->
     {ok, [map()]} | {error, term()}.
 install_compiled({ok, protocol_definition, ProtocolInfo}, Path, Opts) ->
@@ -383,7 +383,7 @@ install_compiled({ok, compiled, Binary, ClassNames, ModuleName}, Path, Opts) ->
     %% unchanged shape to itself, `no_op`).
     beamtalk_repl_loader_recheck:prime_shape_capture(ClassNames),
     %% ADR 0107 Phase A: see load_class_binary/4's doc.
-    Step = (maps:with([log, undo], Opts))#{
+    Step = (maps:with([log, track], Opts))#{
         module => ModuleName,
         classes => ClassNames,
         binary => Binary,

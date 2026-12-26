@@ -26,7 +26,6 @@ Single-method install, precheck and removal for the loader (`install_method/8,9`
     without_method/4,
     precheck_method/4,
     precheck_class_shape/2,
-    capture_signature_removal/3,
     splice_out_span/2,
     text_and_whole/1
 ]).
@@ -698,25 +697,17 @@ remove_class_method(ClassNameBin, SelectorBin, Side, Author) ->
                 )
             of
                 {ok, Span, _Body} ->
-                    %% ADR 0105 Phase 1: record the removal in the
-                    %% signature-generation store BEFORE the recompile-without-
-                    %% the-method installs (mirrors capture_signature_generation/1
-                    %% in load_recompiled_method/8 — this IS the install for a
-                    %% deletion, and must run beforehand so a first-ever capture
-                    %% still seeds the method's pre-removal signature from
-                    %% __beamtalk_meta/0 rather than the just-recompiled module,
-                    %% which no longer has this selector at all). Rolled back
-                    %% if the recompile fails or the install stops before the
-                    %% load, so a failed removal never poisons the store with a
-                    %% removal that didn't happen.
-                    RemovalCapture = capture_signature_removal(ClassNameBin, SelectorBin, Side),
-                    Undo = fun() ->
-                        beamtalk_repl_loader_recheck:rollback_signature_generation(
-                            ClassNameBin, SelectorBin, Side, RemovalCapture
-                        )
-                    end,
+                    %% ADR 0105 Phase 1: the method's signature is read before the load, and
+                    %% the install records the removal once it is live. The journal repeats
+                    %% that if the job ends after the load (BT-7208).
+                    Before = beamtalk_repl_loader_recheck:signatures_before([
+                        {ClassNameBin, SelectorBin, Side, live}
+                    ]),
                     Record = #{
-                        undo => Undo,
+                        track => fun() ->
+                            _ = beamtalk_repl_loader_recheck:record_signatures(Before),
+                            ok
+                        end,
                         log => #{
                             emit => ?ENTRIES:removal_log(ClassNameBin, SelectorBin, Side, Author),
                             class => ClassNameBin
@@ -737,46 +728,16 @@ remove_class_method(ClassNameBin, SelectorBin, Side, Author) ->
                             %% maybe_trigger_recheck's diagnostics/3 call reaches
                             %% it — same invariant, same fragility if that
                             %% registration ever becomes async).
-                            beamtalk_repl_loader_recheck:maybe_trigger_recheck(
-                                ClassNameBin, SelectorBin, Side, RemovalCapture
+                            ok = beamtalk_repl_loader_recheck:recheck_recorded(
+                                beamtalk_repl_loader_recheck:record_signatures(Before)
                             ),
                             Ok;
                         {error, _} = Error ->
-                            ok = Undo(),
                             Error
                     end;
                 {error, Reason, Msg} ->
                     {error, {method_span_unresolved, Reason, Msg}}
             end
-    end.
-
-%% Record a method removal into the signature-generation store (ADR 0105 Phase
-%% 1). Best-effort and self-swallowing, mirroring
-%% capture_signature_generation/1 — a store failure must never block the
-%% removal itself. Returns the same beamtalk_repl_loader_recheck:capture_outcome() so
-%% the caller can roll back on a subsequent recompile failure.
--spec capture_signature_removal(binary(), binary(), instance | class) ->
-    beamtalk_repl_loader_recheck:capture_outcome().
-capture_signature_removal(ClassNameBin, SelectorBin, Side) ->
-    try
-        {Prev, Classification} = beamtalk_workspace_signature_store:capture(
-            ClassNameBin, SelectorBin, Side, removed
-        ),
-        {captured, Prev, Classification}
-    catch
-        Class:Reason:Stack ->
-            ?LOG_WARNING(
-                "Failed to capture method-removal signature generation (removal proceeding)",
-                #{
-                    error_class => Class,
-                    reason => Reason,
-                    stack => Stack,
-                    class => ClassNameBin,
-                    selector => SelectorBin,
-                    domain => [beamtalk, runtime]
-                }
-            ),
-            not_captured
     end.
 
 %% Recompile a class from an edited source and hot-reload it, preserving the
