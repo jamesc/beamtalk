@@ -82,9 +82,9 @@ triage's output says what was not changed.
    permissions below, doesn't pass on your answers, or lets the agents that only read write any file with
    `git log --output`. The
    machine also needs what `just ci-changed` needs here, see
-   [CONTRIBUTING.md](../../CONTRIBUTING.md#getting-started). With `mise`, trust the directory of the
-   workspaces once, since each has a `mise.toml`:
-   `mise settings add trusted_config_paths ~/beamtalk-factory-data/workspaces`.
+   [CONTRIBUTING.md](../../CONTRIBUTING.md#getting-started). If you use `mise`, each new workspace is
+   trusted when it is made (`factory/runners/checkout.yaml`). One from before that needs
+   `mise trust <workspace>/beamtalk/mise.toml` once, or its `just ci-changed` fails at once.
 
 2. **Clone this repository once more**, only for the definition. The service follows the files, so a
    branch switch in the clone you work in would change the running factory.
@@ -111,8 +111,9 @@ triage's output says what was not changed.
    - Linear, for reading: a personal API key with only the permission `Read`. Triager and planner get it.
    - Linear, for writing: a second one with only `Create and update issues`, limited to the team `BT`.
      Only the clerk gets it. Both are made in Linear under Settings, Account, Security & Access
-     ([Linear's page](https://linear.app/docs/api-and-webhooks)). Nobody has tried yet whether that one
-     permission is enough for Linear's MCP server. If the clerk is refused, add `Read`.
+     ([Linear's page](https://linear.app/docs/api-and-webhooks)). The clerk also has to look up the
+     issue's internal number, and nobody has tried yet whether a key with that one permission may. If
+     Linear refuses the clerk, make a key that has `Read` as well.
      Without this key a task fails as soon as triage has something to write.
    - GitHub: a fine-grained token for `jamesc/beamtalk` alone, with read and write access to `Contents`
      and `Pull requests`, and with read access to `Actions` and `Commit statuses`, that ends after some
@@ -145,6 +146,8 @@ triage's output says what was not changed.
    factory watch
    ```
 
+   `FACTORY_ROOT` is the directory `factory` in that clone, not the clone itself.
+
 `factory status` shows the questions and which command answers them. Before you agree to a push, look at
 `factory diff <task>`: a pushed branch runs in CI. `beamtalk workspace stop` stops the service.
 
@@ -162,12 +165,11 @@ triage's output says what was not changed.
 - **See open pull requests** that the issue doesn't link to.
 - **Start by itself.** You start each task.
 
-The way through the stages was tried with a stand-in for the agents. No real agent has worked with this
-definition yet, nor has it been connected to Linear. So stay close to the first tasks, and look in
-`factory status` for what was refused. Look there first if nothing changes in Linear: its documentation
-doesn't name the tools of its MCP server, so `mcp__linear__save_issue` in the permissions is unchecked. If
-the real name is another, `factory status` shows it as refused. Put it in your permissions, and restart the
-service.
+The whole way through the stages was only tried with a stand-in for the agents. Real agents have read an issue
+in Linear, planned and coded, but not got to a pull request yet, and the clerk hasn't changed an issue. So stay
+close to the first tasks, and look in `factory status` for what was refused. Look there first if nothing changes
+in Linear: its documentation doesn't name the tools of its MCP server, so they can get other names than those in
+the permissions. Then put the refused name in your permissions, and restart the service.
 
 ## Change it
 
