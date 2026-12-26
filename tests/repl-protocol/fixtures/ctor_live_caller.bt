@@ -1,0 +1,21 @@
+// Copyright 2026 James Casey
+// SPDX-License-Identifier: Apache-2.0
+
+// The sends of constructors in cases/constructor_routes_live.btscript, compiled once and
+// never again: a literal class, one in a variable, and one to `self`.
+Object subclass: CtorLiveCaller
+
+  class literal -> Dynamic => #(CtorLiveBase new, CtorLiveSub new)
+
+  class literal: arg -> Dynamic => CtorLiveBase new: arg
+
+  class variable: cls :: Dynamic -> Dynamic =>
+    #(cls new, cls perform: #new, cls make)
+
+  class variable: cls :: Dynamic with: arg -> Dynamic =>
+    #(cls new: arg, cls perform: #new: withArguments: #(arg), cls make: arg)
+
+  class values -> Dynamic => #(CtorLiveValue new, CtorLiveValueSub new)
+
+  class values: arg -> Dynamic =>
+    #(CtorLiveValue new: arg, CtorLiveValueSub new: arg)

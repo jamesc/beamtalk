@@ -14,6 +14,7 @@ use crate::core_erlang::primitive_bindings::PrimitiveBindingTable;
 use crate::core_erlang::{CodeGenContext, CodeGenError, Result, primitives};
 use beamtalk_cerl_doc::Document;
 use beamtalk_cerl_doc::docvec;
+use beamtalk_cerl_doc::form;
 use beamtalk_cerl_doc::leaf;
 use beamtalk_core::construct_descriptors::Construct;
 use beamtalk_core::source_analysis::{Diagnostic, DiagnosticCategory, Span};
@@ -407,56 +408,33 @@ impl CoreErlangGenerator {
                 has_metadata,
             } => self.generate_logger_body(level, *has_metadata),
 
-            // basicNew/basicNewWith intrinsics in class method context.
-            // When Value defines `class sealed new => @intrinsic basicNew`, the class
-            // method body needs to call class_self_new (which routes through handle_new
-            // to the target class's auto-generated new/0).
-            //
-            // ADR 0109 amendment: ClassName is derived from `ClassSelf`
-            // (closure-captured, correct even inside a block executing in another
-            // process) rather than the process dictionary — the same fix
-            // applied to the instantiation intrinsics in `dispatch_codegen.rs`. Module
-            // is resolved by name via `beamtalk_class_instantiation:resolve_module_or_raise/2`
-            // rather than `element(3, ClassSelf)` (`class_mod`), which is not reliably
-            // the calling class's own module for an inherited class method — see that
-            // function's doc for why (discovered as a `Value does not understand 'x'`-
-            // shaped regression while implementing this amendment).
+            // `Value`'s own `new` and `new:`: the instance that the receiving class's
+            // generated constructor builds (ADR 0170 §1). The class is named by `ClassSelf`,
+            // which is right even inside a block that runs in another process (ADR 0109
+            // amendment).
             //
             // Outside class-method context, `basicNew`/`basicNewWith` fall
             // back to the same placeholder body as an ordinary
             // `IntrinsicBody::Placeholder` entry.
-            IntrinsicBody::BasicNew => {
-                if self.in_class_method() {
-                    docvec![
-                        "call 'beamtalk_class_instantiation':'class_self_new'(",
-                        Self::class_self_name_doc(),
-                        ", ",
-                        Self::class_self_module_doc("new"),
-                        ", [])",
-                    ]
-                } else {
-                    self.generate_primitive_placeholder_body(name, class_name, false, span)
+            IntrinsicBody::BasicNew | IntrinsicBody::BasicNewWith => {
+                if !self.in_class_method() {
+                    return self.generate_primitive_placeholder_body(name, class_name, false, span);
                 }
-            }
-            IntrinsicBody::BasicNewWith => {
-                if self.in_class_method() {
+                let args = if matches!(body, IntrinsicBody::BasicNew) {
+                    docvec!["[]"]
+                } else {
                     let param = self
                         .current_method_params
                         .first()
                         .cloned()
                         .unwrap_or_else(|| "InitArgs".to_string());
-                    docvec![
-                        "call 'beamtalk_class_instantiation':'class_self_new'(",
-                        Self::class_self_name_doc(),
-                        ", ",
-                        Self::class_self_module_doc("new:"),
-                        ", [",
-                        leaf::var(param),
-                        "])",
-                    ]
-                } else {
-                    self.generate_primitive_placeholder_body(name, class_name, false, span)
-                }
+                    docvec!["[", leaf::var(param), "]"]
+                };
+                form::call(
+                    "beamtalk_class_instantiation",
+                    "basic_new",
+                    [Self::class_self_name_doc(), args],
+                )
             }
 
             // `blockValueWithArguments`'s compiled

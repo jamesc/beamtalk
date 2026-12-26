@@ -166,6 +166,55 @@ register_happy_path_test_() ->
             beamtalk_test_class:stop(SealedClass)
         end),
         ?_test(begin
+            %% BT-7188: the seal of a class that is not json's is not the error.
+            Sealed = beamtalk_test_class:start('BT7188Late', #{
+                superclass => 'Object',
+                module => beamtalk_class_builder_bt,
+                is_sealed => true
+            }),
+            State = #{
+                className => 'BT7188Sub',
+                superclassRef => 'BT7188Late',
+                superclassPackage => <<"json">>
+            },
+            ?assertMatch(
+                {error, #beamtalk_error{kind = class_not_found, class = 'BT7188Late'}},
+                beamtalk_class_builder:register(State)
+            ),
+            ?assertNot(beamtalk_class_registry:class_exists('BT7188Sub')),
+            _ = beamtalk_class_registry:drain_pending_load_errors_by_names(['BT7188Sub']),
+            beamtalk_test_class:stop(Sealed)
+        end),
+        ?_test(begin
+            %% BT-7134: a superclass written `json@Name` is a class of json.
+            ok = beamtalk_test_class:stop('BT7134Sub'),
+            Late = beamtalk_test_class:start('BT7134Late', #{
+                superclass => 'Object', module => beamtalk_class_builder_bt
+            }),
+            State = #{
+                className => 'BT7134Sub',
+                superclassRef => 'BT7134Late',
+                superclassPackage => <<"json">>
+            },
+            ?assertMatch(
+                {error, #beamtalk_error{kind = class_not_found, class = 'BT7134Late'}},
+                beamtalk_class_builder:register(State)
+            ),
+            ?assertNot(beamtalk_class_registry:class_exists('BT7134Sub')),
+            %% The loaders' answer: `-on_load` itself reports only that it failed.
+            ?assertMatch(
+                [{'BT7134Sub', #beamtalk_error{kind = class_not_found}}],
+                beamtalk_class_registry:drain_pending_load_errors_by_names(['BT7134Sub'])
+            ),
+
+            %% One that is not there yet may be json's.
+            {ok, Sub7134} = beamtalk_class_builder:register(State#{
+                superclassRef => 'BT7134Missing'
+            }),
+            beamtalk_test_class:stop(Sub7134),
+            beamtalk_test_class:stop(Late)
+        end),
+        ?_test(begin
             State = #{
                 className => nil,
                 superclassRef => 'Object',

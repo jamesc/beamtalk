@@ -146,10 +146,7 @@ fn test_generate_spawn_message_send() {
     assert_has(
         "spawn should use workspace-qualified module name",
         &output,
-        &[
-            &guarded_module("Counter", "bt@my_pkg@counter"),
-            ":'spawn'()",
-        ],
+        &[&module_read("Counter", "bt@my_pkg@counter"), ":'spawn'()"],
     );
 }
 
@@ -177,10 +174,7 @@ fn test_generate_spawn_with_message_send() {
     assert_has(
         "spawnWith: should generate spawn/1 call with package prefix",
         &output,
-        &[
-            &guarded_module("Counter", "bt@my_pkg@counter"),
-            ":'spawn'(42)",
-        ],
+        &[&module_read("Counter", "bt@my_pkg@counter"), ":'spawn'(42)"],
     );
 }
 
@@ -204,7 +198,7 @@ fn test_generate_spawn_monitored_message_send() {
         "spawnMonitored should call spawn_monitored/0",
         &output,
         &[
-            &guarded_module("Counter", "bt@my_pkg@counter"),
+            &module_read("Counter", "bt@my_pkg@counter"),
             ":'spawn_monitored'()",
         ],
     );
@@ -222,7 +216,7 @@ fn test_generate_spawn_monitored_message_send() {
         "spawnMonitoredWith: should call spawn_monitored/1",
         &output,
         &[
-            &guarded_module("Counter", "bt@my_pkg@counter"),
+            &module_read("Counter", "bt@my_pkg@counter"),
             ":'spawn_monitored'(42)",
         ],
     );
@@ -286,7 +280,7 @@ fn test_generate_spawn_monitored_async_message_send() {
         "spawnMonitoredAsync should call spawn_monitored_async/0",
         &output,
         &[
-            &guarded_module("Counter", "bt@my_pkg@counter"),
+            &module_read("Counter", "bt@my_pkg@counter"),
             ":'spawn_monitored_async'()",
         ],
     );
@@ -304,7 +298,7 @@ fn test_generate_spawn_monitored_async_message_send() {
         "spawnMonitoredAsyncWith: should call spawn_monitored_async/1",
         &output,
         &[
-            &guarded_module("Counter", "bt@my_pkg@counter"),
+            &module_read("Counter", "bt@my_pkg@counter"),
             ":'spawn_monitored_async'(42)",
         ],
     );
@@ -602,7 +596,7 @@ fn test_bt906_class_module_index_overrides_heuristic_for_spawn() {
         "class_module_index must override the heuristic for actor spawn",
         &output,
         &[
-            &guarded_module("EventBus", "bt@gang_of_four@observer@event_bus"),
+            &module_read("EventBus", "bt@gang_of_four@observer@event_bus"),
             ":'spawn'()",
         ],
     );
@@ -3455,6 +3449,23 @@ fn test_qualified_class_name_is_checked_unless_known() {
     }
 }
 
+/// BT-7134: a superclass with a package is checked when the class is registered,
+/// unless the compiler knows whose class it is.
+#[test]
+fn test_qualified_superclass_is_checked_unless_known() {
+    for superclass in ["json@Loose", "json@Unheard"] {
+        for native in ["", " native: my_backing"] {
+            let class = format!("{superclass} subclass: Use{native}\n  k => 1\n");
+            let code = core_with_package_classes(&class);
+            assert_has(&class, &code, &["'superclassPackage' => "]);
+        }
+    }
+    for superclass in ["json@Parser", "Loose", "Object"] {
+        let code = core_with_package_classes(&format!("{superclass} subclass: Use\n  k => 1\n"));
+        assert_lacks(superclass, &code, &["superclassPackage"]);
+    }
+}
+
 /// BT-7121: another package's class is not taken for the stdlib's `Logger`,
 /// whose sends compile to a log call.
 #[test]
@@ -3588,10 +3599,7 @@ fn test_unqualified_class_reference_unchanged() {
     assert_has(
         "Unqualified spawn should use package heuristic.",
         &output,
-        &[
-            &guarded_module("Counter", "bt@my_app@counter"),
-            ":'spawn'()",
-        ],
+        &[&module_read("Counter", "bt@my_app@counter"), ":'spawn'()"],
     );
 }
 
@@ -4619,7 +4627,7 @@ struct DirectCtorCase {
 /// BT-4679: the former `test_direct_new0_emits_guarded_module_new_call`,
 /// `test_direct_new0_flag_off_falls_back_to_class_send`,
 /// `test_direct_keyword_constructor_emits_class_fn_call` and
-/// `test_direct_new1_stays_on_class_send` tests: how a send to an unqualified `Pt` class
+/// `test_direct_new1_stays_on_class_send` tests (ADR 0170 §2 changed the last one): how a send to an unqualified `Pt` class
 /// reference compiles for each constructor eligibility configuration.
 #[test]
 #[allow(clippy::too_many_lines)] // a data table: one entry per former test
@@ -4696,17 +4704,58 @@ fn test_direct_constructor_codegen_table() {
             ],
             counts: &[("call 'bt@test@pt':'class_x:y:'(", 1)],
         },
-        // Static `new:` keeps the `class_send` fallback even when eligible — the chain
-        // verdict stays single-sourced in the baked metadata, which only dynamic sends
-        // consult.
+        // ADR 0170 §2: `Pt new: #{}` calls the generated `new/1` behind its own key, with
+        // arity 1; nothing tests an argument that is written as a map.
         DirectCtorCase {
-            label: "static `new:` stays on class_send",
+            label: "eligible `Pt new: #{}` is guarded by its static call key",
+            keyword: None,
+            flags: (true, true),
+            selector: MessageSelector::Keyword(vec![KeywordPart::new("new:", Span::new(3, 7))]),
+            arguments: vec![Expression::MapLiteral {
+                pairs: vec![],
+                span: Span::new(8, 11),
+            }],
+            has: &[
+                "case call 'persistent_term':'get'('Pt class static calls', ~{}~) of <~{{'bt@test@pt', 'new:', 'Pt class'} := ",
+                "<_> when 'true' -> call 'beamtalk_class_shadow_flags':'static_call_target'({'bt@test@pt', 'new:', 'Pt class'}, 'Pt', 'new:', 1)",
+                "of <'false'> when 'true' -> call 'beamtalk_object_class':'class_send'('Pt', 'new:', [",
+                "<_> when 'true' -> call 'bt@test@pt':'new'(",
+            ],
+            lacks: &["is_map"],
+            counts: &[
+                ("call 'bt@test@pt':'new'(", 1),
+                ("'beamtalk_object_class':'class_send'(", 1),
+            ],
+        },
+        // An argument that may be no map is tested; the dynamic path answers one that is not.
+        DirectCtorCase {
+            label: "eligible `Pt new: 1` tests its argument",
             keyword: None,
             flags: (true, true),
             selector: MessageSelector::Keyword(vec![KeywordPart::new("new:", Span::new(3, 7))]),
             arguments: vec![Expression::Literal(Literal::Integer(1), Span::new(8, 9))],
-            has: &["'beamtalk_object_class':'class_send'"],
-            lacks: &[":'new'("],
+            has: &[
+                "case call 'erlang':'is_map'(",
+                "<'true'> when 'true' -> call 'bt@test@pt':'new'(",
+                "<'false'> when 'true' -> call 'beamtalk_object_class':'class_send'('Pt', 'new:', [",
+            ],
+            lacks: &[],
+            counts: &[
+                ("call 'bt@test@pt':'new'(", 1),
+                ("'beamtalk_object_class':'class_send'(", 2),
+            ],
+        },
+        DirectCtorCase {
+            label: "ineligible `Pt new: #{}` falls back to class_send",
+            keyword: None,
+            flags: (true, false),
+            selector: MessageSelector::Keyword(vec![KeywordPart::new("new:", Span::new(3, 7))]),
+            arguments: vec![Expression::MapLiteral {
+                pairs: vec![],
+                span: Span::new(8, 11),
+            }],
+            has: &["'beamtalk_object_class':'class_send'('Pt', 'new:', ["],
+            lacks: &[":'new'(", "static_call_target"],
             counts: &[],
         },
     ];

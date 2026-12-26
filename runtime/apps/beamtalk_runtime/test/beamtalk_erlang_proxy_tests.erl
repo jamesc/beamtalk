@@ -2189,6 +2189,91 @@ bt4485_direct_matches_proxy_test_() ->
     ].
 
 %%% ============================================================================
+%%% BT-7108: direct calls of modules that return raw results
+%%% ============================================================================
+
+%% The shape codegen emits for a call to a module exporting
+%% `beamtalk_ffi_raw_results/0` (`raw_result_doc` in `dispatch_codegen/ffi.rs`,
+%% pinned by `ffi_direct_call.rs`).
+bt7108_raw(Raw) ->
+    case Raw of
+        {_, _, _} -> beamtalk_class_object:normalise(Raw);
+        Other -> Other
+    end.
+
+bt7108_direct(M, F, Args) ->
+    try
+        bt7108_raw(erlang:apply(M, F, Args))
+    catch
+        C:E:S ->
+            Site = erlang:process_info(self(), current_stacktrace),
+            beamtalk_erlang_proxy:ffi_call_raised(C, E, S, M, F, Args, beamtalk, Site)
+    end.
+
+%% Every value comes out as the proxy hands it back, class objects of an
+%% earlier release included.
+bt7108_raw_matches_proxy_for_every_shape_test() ->
+    #{<<"raw_result_samples">> := Samples} = bt4485_fixture(),
+    ?assert(length(Samples) > 0),
+    lists:foreach(
+        fun(Src) ->
+            V = bt4485_eval(binary_to_list(Src)),
+            [
+                ?assertEqual(
+                    {M, Src, beamtalk_erlang_proxy:coerce_ffi_result(M, V, beamtalk)},
+                    {M, Src, bt7108_raw(V)}
+                )
+             || M <- [beamtalk_process_ops, beamtalk_ets, beamtalk_telemetry]
+            ]
+        end,
+        Samples
+    ),
+    ?assertEqual(
+        {?BT_CLASS_OBJECT_TAG, 'Counter'},
+        bt7108_raw({?BT_CLASS_OBJECT_TAG, 'Counter', self()})
+    ).
+
+%% Results and structured errors, badarg retry and missing functions included.
+bt7108_direct_matches_proxy_test_() ->
+    Stale = #{'$beamtalk_class' => 'Ets', table => bt7108_no_such_table},
+    Cases = [
+        {beamtalk_process_ops, dictPut, [bt7108_key, {ok, 1}]},
+        {beamtalk_process_ops, dictGet, [bt7108_key]},
+        {beamtalk_process_ops, dictErase, [bt7108_key]},
+        {beamtalk_process_ops, send, [not_a_pid, hello]},
+        {beamtalk_process_ops, send, [<<"not a pid">>, hello]},
+        {beamtalk_process_ops, dictGet, []},
+        {beamtalk_process_ops, no_such_function, [1]},
+        {beamtalk_ets, at, [Stale, k]},
+        {beamtalk_ets, at, [not_a_table, k]},
+        {beamtalk_ets, incrementAt, [Stale, k, one]},
+        {beamtalk_ets, new, [bt7108_t, no_such_type]},
+        {beamtalk_telemetry, execute, [not_a_list, #{}, #{}]}
+    ],
+    [
+        {lists:flatten(io_lib:format("~p:~p ~p", [M, F, A])), fun() ->
+            %% Both runs start with the same process dictionary entry.
+            Run = fun(Call) ->
+                erlang:put(bt7108_key, {error, before}),
+                bt4485_outcome(Call)
+            end,
+            ?assertEqual(
+                Run(fun() -> beamtalk_erlang_proxy:direct_call(M, F, A, beamtalk) end),
+                Run(fun() -> bt7108_direct(M, F, A) end)
+            )
+        end}
+     || {M, F, A} <- Cases
+    ].
+
+%% An argument for which the fixture's guard holds keeps the proxy.
+bt7108_guard_rejects_funs_only_test() ->
+    #{<<"raw_arg_reject_guard">> := Guard, <<"raw_result_samples">> := Samples} =
+        bt4485_fixture(),
+    Rejects = fun(V) -> erlang:(binary_to_existing_atom(Guard))(V) end,
+    ?assert(Rejects(fun() -> ok end)),
+    ?assertNot(lists:any(Rejects, [bt4485_eval(binary_to_list(S)) || S <- Samples])).
+
+%%% ============================================================================
 %%% BT-4765: direct `self delegate` calls (ffi_call_raised/9)
 %%% ============================================================================
 

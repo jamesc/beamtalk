@@ -58,7 +58,9 @@ pub fn check_class_visibility(
         // E0401: superclass reference
         if let Some(ref superclass) = class.superclass {
             check_cross_package_ref(
-                &superclass.name,
+                &hierarchy
+                    .superclass_link(class)
+                    .unwrap_or_else(|| superclass.name.clone()),
                 superclass.span,
                 current_pkg,
                 hierarchy,
@@ -1232,11 +1234,9 @@ pub fn check_internal_method_shadow(
     for class in &module.classes {
         let class_name = &class.name.name;
 
-        // Get the superclass name
-        let Some(superclass) = class.superclass.as_ref() else {
+        let Some(superclass_name) = &hierarchy.superclass_link(class) else {
             continue;
         };
-        let superclass_name = &superclass.name;
 
         // Skip if the superclass is not in the hierarchy
         if !hierarchy.has_class(superclass_name) {

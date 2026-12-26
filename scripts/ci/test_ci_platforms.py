@@ -160,7 +160,7 @@ class LinuxRustShards(unittest.TestCase):
         self.assertEqual(s["env"], {"NEXTEST_PROFILE": "platform"})
         self.assertNotIn("env", linux_job())
         self.assertEqual(s["run"].strip(), 'just run-test-rust-shard "${{ matrix.shard }}"')
-        self.assertIn("build", ci_table_needs("test-rust"))
+        self.assertEqual(ci_table_needs("test-rust")[1:], ["build", "build-rust-tests"])
         setup = linux_step("Setup Beamtalk toolchain")
         self.assertEqual(setup["with"]["from-build"], "true")
         self.assertEqual(setup["with"]["build-rust-tests"], "true")
@@ -192,11 +192,11 @@ class LinuxRustShards(unittest.TestCase):
     def test_the_hermetic_home_check_runs_in_one_shard(self):
         self.assertEqual(linux_step("CLI tests do not touch the real HOME")["if"], "matrix.shard == 1")
 
-    def test_the_doctests_run_once_in_the_build_job(self):
+    def test_the_doctests_run_once_in_the_rust_test_build(self):
         # The run-only forms run no doctests (nextest and a bare test binary cannot), so the
-        # `build` job runs them for every package, once. `test-doctests SHARD` (just_recipes.py
+        # `build-rust-tests` job runs them for every package, once. `test-doctests SHARD` (just_recipes.py
         # `doctests`) still runs them for shard 1 only, for the local `test-rust-shard`.
-        self.assertEqual(step_of(ci_job("build"), "Doctests")["run"].strip(), "just test-doctests")
+        self.assertEqual(step_of(ci_job("build-rust-tests"), "Doctests")["run"].strip(), "just test-doctests")
         script = (JUSTFILE.parent / "scripts/ci/just_recipes.py").read_text()
         self.assertIn('if args.shard and args.shard != "1":', script)
 
@@ -204,8 +204,12 @@ class LinuxRustShards(unittest.TestCase):
         # In a download-only job these would pass without checking anything (ADR 0159 decision 1).
         build = ci_job("build")
         runs = {s["run"].strip() for s in build["steps"] if "run" in s}
-        for recipe in ("just verify-generated-builtins", "just check-cli-reference", "just test-doctests", "just pack-build"):
+        for recipe in ("just build-plain", "just verify-generated-builtins", "just run-check-cli-reference", "just pack-plain"):
             self.assertIn(recipe, runs)
+        # BT-6158: `build` compiles no Rust test target; `build-rust-tests` does that beside it.
+        tests = {s["run"].strip() for s in ci_job("build-rust-tests")["steps"] if "run" in s}
+        self.assertEqual(tests, {"just pack-rust-tests", "just test-doctests"})
+        self.assertEqual(ci_job("build-rust-tests")["needs"], "changes")
         # The -spec check compiles the stdlib itself, so it holds over a download: a pull request
         # runs it there, once, and not in the job every test job waits for.
         self.assertFalse([r for r in runs if "dialyzer-specs" in r])
@@ -214,16 +218,26 @@ class LinuxRustShards(unittest.TestCase):
         self.assertEqual(specs["if"], "${{ !cancelled() && github.event_name == 'pull_request' }}")
         # ... and no consumer repeats them.
         for name, job in yaml.safe_load(CI_YML.read_text())["jobs"].items():
-            if name == "build":
+            if name in ("build", "build-rust-tests"):
                 continue
             for step in job.get("steps", []):
                 self.assertNotRegex(step.get("run", ""), r"verify-generated-builtins|check-cli-reference|test-doctests", name)
 
-    def test_the_shared_rust_cache_is_saved_from_main_by_the_build_job_only(self):
+    def test_a_job_that_downloads_the_rust_tests_needs_the_job_that_makes_them(self):
+        # Without the `needs` it would start with `build` and fail at the download.
+        for name, job in yaml.safe_load(CI_YML.read_text())["jobs"].items():
+            setups = [s.get("with") or {} for s in job.get("steps", []) if "setup-beamtalk" in s.get("uses", "")]
+            downloads = any(w.get("build-rust-tests") == "true" for w in setups)
+            if name != "ci-ok":
+                self.assertEqual("build-rust-tests" in job.get("needs", []), downloads, name)
+
+    def test_the_shared_rust_cache_is_saved_from_main_by_the_build_jobs_only(self):
         # BT-4609's policy, unchanged: a PR restores main's entry. The shards no longer use the cache.
-        s = step_of(ci_job("build"), "Setup Beamtalk toolchain")
-        self.assertEqual(s["with"]["rust-cache-shared-key"], "linux-test")
-        self.assertNotIn("rust-cache-save-if", s["with"])  # the action's default: `github.ref == 'refs/heads/main'`
+        # One entry each: without the dev-dependency features `build` compiles other dependencies.
+        for job, key in (("build", "linux-plain"), ("build-rust-tests", "linux-test")):
+            s = step_of(ci_job(job), "Setup Beamtalk toolchain")
+            self.assertEqual(s["with"]["rust-cache-shared-key"], key)
+            self.assertNotIn("rust-cache-save-if", s["with"])  # the action's default: `github.ref == 'refs/heads/main'`
         self.assertEqual(linux_step("Setup Beamtalk toolchain")["with"]["rust-cache"], "false")
 
     def test_the_job_name_tells_shards_apart_and_keeps_the_job_id(self):

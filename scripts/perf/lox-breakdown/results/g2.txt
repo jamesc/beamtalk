@@ -1,0 +1,40 @@
+# lox, 13 layouts: main 4e0d8a0, the in-place reads alone (inpl), and with the guard (both)
+vm      main                            1005 ns/call  [959..1106]  d=     +0 (+0%)
+vm      inpl                             930 ns/call  [897..1150]  d=    -77 (-7%)
+vm      both                             868 ns/call  [855..907]  d=   -143 (-14%)
+walker  main                            1401 ns/call  [1349..1516]  d=     +0 (+0%)
+walker  inpl                            1445 ns/call  [1348..1574]  d=    +50 (+3%)
+walker  both                            1220 ns/call  [1195..1264]  d=   -178 (-13%)
+disturbed repetitions discarded: 64
+# mal, 3 layouts
+mal     main                            9278 us/run  [9158..9798]  d=     +0 (+0%)
+mal     inpl                            9384 us/run  [9373..9502]  d=    +94 (+1%)
+mal     both                            9312 us/run  [9081..9657]  d=   -141 (+0%)
+disturbed repetitions discarded: 26
+# benchmarks game; a program that found too few quiet repetitions is measured again below
+trees   main                            1796 us/run  [1679..1914]  d=     +0 (+0%)
+trees   inpl                            1716 us/run  [1716..1716]  d=   -198 (-4%)
+trees   both                            1490 us/run  [1286..1669]  d=   -217 (-17%)
+nbody   main                           41709 us/run  [41540..42111]  d=     +0 (+0%)
+nbody   inpl                           42262 us/run  [42011..42804]  d=   +472 (+1%)
+nbody   both                           41918 us/run  [41468..42411]  d=   +209 (+1%)
+# benchmarks game again; the last block has LOX_CALMAX=2600.0
+trees   main                            2170 us/run  [2170..2170]  d=     +0 (+0%)
+trees   inpl                            1609 us/run  [1567..1651]  d=   -520 (-26%)
+trees   both                            1579 us/run  [1361..1868]  d=   -302 (-27%)
+disturbed repetitions discarded: 95
+fannkuchmain                            1438 us/run  [1438..1451]  d=     +0 (+0%)
+fannkuchinpl                            1419 us/run  [1397..1500]  d=    -19 (-1%)
+fannkuchboth                            1393 us/run  [1393..1393]  d=    -45 (-3%)
+disturbed repetitions discarded: 73
+spectralmain                            4058 us/run  [4017..4118]  d=     +0 (+0%)
+spectralinpl                            4087 us/run  [4030..4441]  d=    +69 (+1%)
+spectralboth                            4058 us/run  [4038..4128]  d=    -20 (-0%)
+disturbed repetitions discarded: 30
+fasta   main                            9720 us/run  [9612..9828]  d=     +0 (+0%)
+fasta   inpl                            6265 us/run  [6079..6450]  d=  -3456 (-36%)
+fasta   both                            6168 us/run  [6017..6320]  d=  -3552 (-37%)
+trees   main                            2133 us/run  [1943..2322]  d=     +0 (+0%)
+trees   inpl                            1613 us/run  [1604..1621]  d=   -520 (-24%)
+trees   both                            1942 us/run  [1907..1978]  d=   -191 (-9%)
+disturbed repetitions discarded: 43

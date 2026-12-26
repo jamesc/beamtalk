@@ -138,7 +138,7 @@ The "its content already matches disk" assumption above holds only absent a
 concurrent out-of-band edit (another session, git, an editor touching the
 file while the removal sat pending) — this function does not itself guard
 against that. The caller,
-`beamtalk_workspace_revert:reinstall_reverted_class/3`, runs
+`beamtalk_workspace_revert:reinstall_reverted_class/5`, runs
 `check_no_external_drift/3` first and never calls this function at all if the
 on-disk file has drifted from the recorded `prev_source_ref` snapshot —
 see that function's doc.
@@ -210,8 +210,18 @@ new_class_validate_and_install(Source, TargetPath, AbsPath, Binary, ClassNames, 
     beamtalk_repl_loader_support:run_edit(
         beamtalk_repl_loader_support:class_keys(ClassNames),
         fun() ->
+            Text = beamtalk_repl_loader_renamed:with_new_names(
+                beamtalk_repl_loader_support:encode_source(Source),
+                beamtalk_repl_loader_support:class_keys(ClassNames)
+            ),
             new_class_validate_and_install_locked(
-                Source, TargetPath, AbsPath, Binary, ClassNames, ModuleName, Mode
+                beamtalk_repl_loader_support:source_text(Text),
+                TargetPath,
+                AbsPath,
+                Binary,
+                ClassNames,
+                ModuleName,
+                Mode
             )
         end,
         fun(Refusal) -> {error, Refusal} end

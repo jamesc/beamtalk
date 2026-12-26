@@ -31,7 +31,11 @@ fn parse(src: &str) -> beamtalk_core::ast::Module {
 /// Compile `caller_src` as `bt@xf@caller` against `other_src` declared in
 /// `bt@xf@<other_stem>`, fed through the same inputs a package build hands
 /// codegen. Returns (dynamic-dispatch hints, generated Core Erlang).
-fn compile_against(caller_src: &str, other_src: &str, other_stem: &str) -> (Vec<String>, String) {
+pub(super) fn compile_against(
+    caller_src: &str,
+    other_src: &str,
+    other_stem: &str,
+) -> (Vec<String>, String) {
     let other = parse(other_src);
     let other_module = format!("bt@{PACKAGE}@{other_stem}");
     // Pass 1 (`build_class_module_index`): per-file infos, package-stamped,

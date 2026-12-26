@@ -353,9 +353,17 @@ impl TypeChecker {
         hierarchy: &ClassHierarchy,
         test_span: Span,
     ) -> NarrowingInfo {
-        let Some(ClassTestInfo { class_name, .. }) = info.class_test.clone() else {
+        let Some(ClassTestInfo {
+            class_name,
+            package,
+            ..
+        }) = info.class_test.clone()
+        else {
             return info;
         };
+        if !hierarchy.describes_reference(&class_name, package.as_deref()) {
+            return info;
+        }
         let current_ty = self.narrowing_variable_type(&info.variable, env, hierarchy);
         let refined_info = Self::compute_class_narrowing(info, &current_ty, &self.cx(hierarchy));
         self.check_impossible_class_comparison(
@@ -411,9 +419,20 @@ impl TypeChecker {
         current_ty: &InferredType,
         cx: &TypeCx<'_>,
     ) -> NarrowingInfo {
-        let Some(ClassTestInfo { class_name, kind }) = info.class_test.clone() else {
+        let Some(ClassTestInfo {
+            class_name,
+            package,
+            kind,
+        }) = info.class_test.clone()
+        else {
             return info;
         };
+        if !cx
+            .hierarchy()
+            .describes_reference(&class_name, package.as_deref())
+        {
+            return info;
+        }
         let pattern = InferredType::known(class_name.clone());
         info.true_type = Self::intersect_with_class(current_ty, &class_name, cx);
         // Only `isKindOf:`'s false branch can be narrowed via

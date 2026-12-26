@@ -470,12 +470,39 @@ class_typed_on_one_line(#{unique := U}) ->
 %% The sites of a rename keep their place when a method before them on the line goes.
 rename_on_a_shared_line(#{project := Project, unique := U}) ->
     Line = "\n  one => 1. two => self uno. uno => 3\n  four => self uno\n",
+    %% What the rename changed has the line to itself before the rename is written (BT-7154).
+    Alone = [
+        {
+            "\n  one => 1. two => self uno\n  uno => 3\n",
+            [],
+            [{remove, instance, "one"}],
+            "\n  two => self tre\n  tre => 3\n"
+        },
+        {
+            "\n  one => 1. two => self uno; uno\n  uno => 3\n",
+            [],
+            [{source, instance, "one", "one => 5"}],
+            "\n  one => 5\n  two => self tre; tre\n  tre => 3\n"
+        },
+        {
+            "\n  one => 1. uno => 3\n  two => self uno\n",
+            [],
+            [{remove, instance, "one"}],
+            "\n  tre => 3\n  two => self tre\n"
+        },
+        {
+            "\n  uno => 3. one => 1\n  two => self uno\n",
+            [],
+            [{remove, instance, "one"}],
+            "\n  tre => 3. \n  two => self tre\n"
+        }
+    ],
     [
         begin
             Class = lists:concat(["FlushLineRename", N, "x", U]),
             Path = filename:join(Project, Class ++ ".bt"),
             Text = fun(Members) -> iolist_to_binary(["Value subclass: ", Class, Members]) end,
-            load(Path, Text(Line)),
+            load(Path, Text(Members0)),
             [edit(Class, Edit) || Edit <- Before],
             _ = beamtalk_selector_refactor:classRenameSelector(
                 class_object(Class, instance), uno, tre
@@ -488,34 +515,40 @@ rename_on_a_shared_line(#{project := Project, unique := U}) ->
             {ok, Written} = file:read_file(Path),
             {integer_to_list(N), ?_assertEqual({[], Text(Expected)}, {Conflicts, Written})}
         end
-     || {N, {Before, After, Expected}} <- lists:enumerate([
-            {[], [], "\n  one => 1. two => self tre. tre => 3\n  four => self tre\n"},
-            {
-                [],
-                [{remove, instance, "one"}],
-                "\n  two => self tre. tre => 3\n  four => self tre\n"
-            },
-            {
-                [{remove, instance, "one"}],
-                [],
-                "\n  two => self tre. tre => 3\n  four => self tre\n"
-            },
-            {
-                [],
-                [{remove, instance, "one"}, {remove, instance, "two"}],
-                "\n  tre => 3\n  four => self tre\n"
-            },
-            {
-                [],
-                [{source, instance, "one", "one => 5"}],
-                "\n  one => 5\n  two => self tre. tre => 3\n  four => self tre\n"
-            },
-            {
-                [],
-                [{source, instance, "two", "two => 5"}],
-                "\n  one => 1. \n  two => 5\n  tre => 3\n  four => self tre\n"
-            }
-        ])
+     || {N, {Members0, Before, After, Expected}} <- lists:enumerate(
+            Alone ++
+                [
+                    {Line, B, A, E}
+                 || {B, A, E} <- [
+                        {[], [], "\n  one => 1. two => self tre. tre => 3\n  four => self tre\n"},
+                        {
+                            [],
+                            [{remove, instance, "one"}],
+                            "\n  two => self tre. tre => 3\n  four => self tre\n"
+                        },
+                        {
+                            [{remove, instance, "one"}],
+                            [],
+                            "\n  two => self tre. tre => 3\n  four => self tre\n"
+                        },
+                        {
+                            [],
+                            [{remove, instance, "one"}, {remove, instance, "two"}],
+                            "\n  tre => 3\n  four => self tre\n"
+                        },
+                        {
+                            [],
+                            [{source, instance, "one", "one => 5"}],
+                            "\n  one => 5\n  two => self tre. tre => 3\n  four => self tre\n"
+                        },
+                        {
+                            [],
+                            [{source, instance, "two", "two => 5"}],
+                            "\n  one => 1. \n  two => 5\n  tre => 3\n  four => self tre\n"
+                        }
+                    ]
+                ]
+        )
     ].
 
 protocol_on_one_line(#{project := Project, unique := U}) ->

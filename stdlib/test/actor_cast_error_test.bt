@@ -66,14 +66,11 @@ TestCase subclass: ActorCastErrorTest
     actor :: FailingCastActor := (sup which: FailingCastActor) unwrap
     actor bump
     actor explode!
-    50 timesRepeat: [actor isAlive ifTrue: [Timer sleep: 10]]
+    Wait until: [actor isAlive not]
     self deny: actor isAlive
-    restarted := (sup which: FailingCastActor) unwrap
-    50 timesRepeat: [
-      (restarted isNil or: [restarted =:= actor]) ifTrue: [
-        Timer sleep: 10
-        restarted := (sup which: FailingCastActor) unwrap
-      ]
+    Wait until: [
+      restarted := (sup which: FailingCastActor) unwrap
+      (restarted isNil or: [restarted =:= actor]) not
     ]
     fresh :: FailingCastActor := (sup which: FailingCastActor) unwrap
     self deny: fresh =:= actor

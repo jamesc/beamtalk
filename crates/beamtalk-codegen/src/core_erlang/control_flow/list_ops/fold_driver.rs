@@ -625,9 +625,8 @@ impl CoreErlangGenerator {
     }
 
     /// The receiver's list value: the one [`Self::sequence_fold_receiver`]
-    /// already lowered, or `receiver` lowered as a value (a construct that
-    /// answered a carrier here is an internal error, never a tuple spliced
-    /// where the list is expected).
+    /// already lowered, or `receiver` lowered as an operand: of a construct whose
+    /// arms write only names of their own, the value and never the tuple (BT-7177).
     fn fold_receiver_value(
         &mut self,
         receiver: &Expression,
@@ -635,7 +634,7 @@ impl CoreErlangGenerator {
     ) -> Result<Document<'static>> {
         match sequenced {
             Some(value) => Ok(value),
-            None => self.lower_value(receiver, "fold receiver"),
+            None => self.operand_doc(receiver),
         }
     }
 
@@ -776,7 +775,7 @@ impl CoreErlangGenerator {
         let init = match &op {
             FoldOp::Inject { initial, .. } => {
                 let init_var = self.fresh_temp_var("temp");
-                let init_code = self.expression_doc(initial)?;
+                let init_code = self.operand_doc(initial)?;
                 Some((init_var, init_code))
             }
             _ => None,
@@ -1099,7 +1098,7 @@ impl CoreErlangGenerator {
         let (plan, discard) = self.begin_fold_plan(body, ListOpKind::Do, None, false, true)?;
 
         let dict_var = self.fresh_temp_var("temp");
-        let recv_code = self.expression_doc(receiver)?;
+        let recv_code = self.operand_doc(receiver)?;
         let iter_var = self.fresh_temp_var("temp");
         let lambda_var = self.fresh_temp_var("temp");
         let (iter_doc, lambda_param, key_val) = match source {

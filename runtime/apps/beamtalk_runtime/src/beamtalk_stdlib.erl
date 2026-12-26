@@ -46,7 +46,6 @@ No Erlang code changes needed.
 %% Export internal helpers for EUnit coverage
 -export([
     format_bt_module/1,
-    class_entry_module/1,
     find_stdlib_ebin/0,
     discover_and_load_fallback/1,
     load_protocol_modules/0,
@@ -143,7 +142,7 @@ load_compiled_stdlib_modules() ->
             StdlibOpts = #{log_domain => [beamtalk, stdlib]},
             lists:foreach(
                 fun(Entry) ->
-                    Mod = class_entry_module(Entry),
+                    Mod = beamtalk_package:class_entry_module(Entry),
                     beamtalk_module_activation:activate_module(Mod, StdlibOpts)
                 end,
                 Sorted
@@ -189,10 +188,6 @@ find_stdlib_ebin() ->
         {error, _} -> "runtime/apps/beamtalk_stdlib/ebin";
         Dir -> filename:join(Dir, "ebin")
     end.
-
--doc "Extract module name from a class entry (map or legacy tuple).".
-class_entry_module(#{module := Mod}) -> Mod;
-class_entry_module({Mod, _Name, _Super}) -> Mod.
 
 -doc """
 Fallback: discover .beam files and load them all.

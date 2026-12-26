@@ -781,7 +781,8 @@ impl Backend {
                     }
                 }
             };
-        self.spend_preload_budget(loaded.budget_used, loaded.partial);
+        self.spend_preload_budget(loaded.budget_used, loaded.partial)
+            .await;
 
         // Register stdlib paths before indexing so they are available immediately.
         let stdlib_utf8: Vec<Utf8PathBuf> = loaded
@@ -930,7 +931,8 @@ impl Backend {
                 return;
             }
         };
-        self.spend_preload_budget(loaded.budget_used, loaded.partial);
+        self.spend_preload_budget(loaded.budget_used, loaded.partial)
+            .await;
         {
             let stdlib_paths = self.stdlib_paths.lock_recover().clone();
             let mut svc = self.service.write_recover();
@@ -1021,15 +1023,30 @@ impl Backend {
 
     /// Records a preload walk against the session-wide budget: subtracts the
     /// files it drew and, if some file may be missing, marks coverage partial
-    /// for the rest of the session (BT-4383).
-    fn spend_preload_budget(&self, used: usize, partial: bool) {
-        {
+    /// for the rest of the session (BT-4383). The walk that uses the last of
+    /// the budget tells the user, who would otherwise find classes missing
+    /// from completion and navigation with nothing to say why (BT-7151).
+    async fn spend_preload_budget(&self, used: usize, partial: bool) {
+        let exhausted = {
             let mut remaining = self.preload_budget_remaining.lock_recover();
-            *remaining = remaining.saturating_sub(used);
-        }
+            let before = *remaining;
+            *remaining = before.saturating_sub(used);
+            before > 0 && *remaining == 0
+        };
         if partial {
             self.preload_coverage_partial
                 .store(true, std::sync::atomic::Ordering::SeqCst);
+        }
+        if exhausted {
+            let message = format!(
+                "Beamtalk: the language server has reached its limit of {PRELOAD_MAX_FILES} \
+                 source files (project, dependencies and standard library). Any files beyond it \
+                 are not indexed until they are opened or changed."
+            );
+            tracing::warn!("{message}");
+            self.client
+                .show_message(tower_lsp::lsp_types::MessageType::WARNING, message)
+                .await;
         }
     }
 

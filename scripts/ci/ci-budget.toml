@@ -83,9 +83,14 @@ timeout = "2x"
 
 # Not test jobs: reported against a budget, timeout unchanged.
 [jobs.build]              # BT-6090 (ADR 0159 step B): builds, checks, packs, uploads. ADR estimate 7 to 10 min warm.
-budget = 12
+budget = 6                # estimate until there are 20 runs: the Rust test targets moved to build-rust-tests (BT-6158).
 timeout = "generous"
 reason = "builds cold on a Cargo.toml change (a Rust cache miss); every test job waits for it"
+
+[jobs.build-rust-tests]   # BT-6158: the nextest archive and the doctests, beside `build`. An estimate, as above.
+budget = 9
+timeout = "generous"
+reason = "builds cold on a Cargo.toml change (a Rust cache miss); test-rust and the integration jobs wait for it"
 
 # One job again (it was three snapshot jobs and a comparison, BT-6272): p90 3.7, 6.9 and 4.1 minutes, each
 # with its own set-up and build. As one job: p90 9.7 (3 runs of 2026-12-24).

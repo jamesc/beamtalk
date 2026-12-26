@@ -197,7 +197,7 @@ all_sites(Rename) ->
 %% The newest entry of each target: the one a flush writes.
 -spec newest([entry()]) -> [entry()].
 newest(Entries) ->
-    maps:values(maps:from_list([{?LOG:shadow_key(E), E} || E <- by_seq(Entries)])).
+    maps:values(maps:from_list(?LOG:with_shadow_keys(by_seq(Entries)))).
 
 -spec by_seq([entry()]) -> [entry()].
 by_seq(Entries) ->
@@ -261,6 +261,11 @@ apply_edit(File, Text, Entry, Kind) ->
         case find_replaced(Text, Entry, Kind, New) of
             {ok, Span, Prev} ->
                 {ok, beamtalk_workspace_span:splice(Text, Span, New)};
+            {ok, Span, Found} when is_binary(Prev) ->
+                case string:trim(Found) =:= string:trim(Prev) of
+                    true -> {ok, splice_moved(Text, Span, Found, New)};
+                    false -> {conflict, external_edit(File, Entry)}
+                end;
             {error, selector_not_found, _} when Prev =:= none ->
                 insert(File, Text, Entry, New);
             {error, Reason, Message} when
@@ -271,6 +276,30 @@ apply_edit(File, Text, Entry, Kind) ->
                 {conflict, external_edit(File, Entry)}
         end
     end.
+
+%% Put `New` where `Found` is, which is what the edit replaces but for the space around it.
+%% The edit was recorded against the file as the rename left it, without the edits made
+%% in between. One of those can have given a method that shared its line a line of its own
+%% (BT-7156). The method keeps the indentation and the line end that it has there.
+-spec splice_moved(binary(), beamtalk_workspace_changelog:span(), binary(), binary()) -> binary().
+splice_moved(Text, #{start := Start} = Span, Found, New) ->
+    Method = string:trim(Found),
+    case string:trim(New) of
+        Edited when Edited =/= <<>>, Method =/= Found ->
+            {At, Size} = binary:match(Found, Method),
+            Own = #{start => Start + At, 'end' => Start + At + Size},
+            case is_first_on_its_line(Text, Start + At) of
+                true -> beamtalk_workspace_span:splice(Text, Own, Edited);
+                false -> beamtalk_workspace_span:splice(Text, Span, New)
+            end;
+        _ ->
+            beamtalk_workspace_span:splice(Text, Span, New)
+    end.
+
+-spec is_first_on_its_line(binary(), non_neg_integer()) -> boolean().
+is_first_on_its_line(Text, At) ->
+    Line = lists:last(binary:split(binary:part(Text, 0, At), <<"\n">>, [global])),
+    string:trim(Line) =:= <<>>.
 
 %% Where the text that the edit replaces stands, and that text.
 -spec find_replaced(binary(), entry(), atom(), binary()) ->
@@ -340,6 +369,8 @@ apply_rename(File, Text, Rename) ->
         )
     end.
 
+%% Where the span of a method or class header starts, and the indentation it begins with.
+-type place() :: {non_neg_integer(), non_neg_integer()}.
 -type units() :: [{beamtalk_workspace_changelog:site(), entry()}].
 
 -spec place_groups(binary(), binary(), entry(), [
@@ -365,7 +396,17 @@ place_groups(File, Text, Rename, [{Method, Sites} | Rest]) ->
             {error, ?SUPPORT:compiler_error(File, Reason, Message)}
     end.
 
-%% The sites of one method or class header, which starts at `Now`.
+%% How far a method or class header, which is now at `Now`, has moved since the rename. The
+%% text is compared, not the span, because an edit of the others on its line can give a
+%% method the line to itself, and with it the indentation (BT-7154). An entry from before
+%% that has no `indent`.
+-spec moved_by(beamtalk_workspace_changelog:site_method(), place()) -> integer().
+moved_by(#{start := Start, indent := Indent}, {Now, NowIndent}) ->
+    Now + NowIndent - Start - Indent;
+moved_by(#{start := Start}, {Now, _NowIndent}) ->
+    Now - Start.
+
+%% The sites of one method or class header, which is now at `Now`.
 %%
 %% A class can declare a field after a method, so an edit of the method moves some of the
 %% uses in the declaration and not others (BT-7028). They are looked up again in `Text`,
@@ -377,11 +418,11 @@ place_groups(File, Text, Rename, [{Method, Sites} | Rest]) ->
     binary(),
     entry(),
     beamtalk_workspace_changelog:site_method(),
-    non_neg_integer(),
+    place(),
     [beamtalk_workspace_changelog:site()]
 ) -> [{non_neg_integer(), units()}].
-place_sites(Text, Rename, #{selector := Selector, start := Start} = Method, Now, Sites) ->
-    By = Now - Start,
+place_sites(Text, Rename, #{selector := Selector} = Method, {Start, _} = Now, Sites) ->
+    By = moved_by(Method, Now),
     [Definition | _] = ?LOG:entry_sites(Rename),
     {OwnName, Uses} = lists:partition(fun(Site) -> Site =:= Definition end, Sites),
     case Selector =:= undefined andalso declaration_uses(Text, Rename, Method, length(Uses)) of
@@ -395,7 +436,7 @@ place_sites(Text, Rename, #{selector := Selector, start := Start} = Method, Now,
                     sites_by_start(Uses)
                 );
         _ ->
-            [{Now, [{move_site(S, By), Rename} || S <- Sites]}]
+            [{Start, [{move_site(S, By), Rename} || S <- Sites]}]
     end.
 
 -spec place_site(entry(), beamtalk_workspace_changelog:site(), integer()) ->
@@ -449,7 +490,7 @@ apply_group(Text, Units) ->
 
 %% Where the method or class header starts in `Text`.
 -spec site_start(binary(), entry(), beamtalk_workspace_changelog:site_method()) ->
-    {ok, non_neg_integer()} | both_defined | {error, atom(), binary()}.
+    {ok, place()} | both_defined | {error, atom(), binary()}.
 site_start(Text, Rename, Method) ->
     case kind(Rename) of
         class -> renamed_class_start(Text, Rename, Method);
@@ -459,7 +500,7 @@ site_start(Text, Rename, Method) ->
 %% The class can have its new name already, when a flush wrote the file and could not
 %% record it.
 -spec renamed_class_start(binary(), entry(), beamtalk_workspace_changelog:site_method()) ->
-    {ok, non_neg_integer()} | {error, atom(), binary()}.
+    {ok, place()} | {error, atom(), binary()}.
 renamed_class_start(Text, Rename, #{class := Class, selector := Selector, side := Side}) ->
     case start_of(Text, Class, Selector, Side) of
         {error, class_not_found, _} = NotFound ->
@@ -477,7 +518,7 @@ renamed_class_start(Text, Rename, #{class := Class, selector := Selector, side :
 %% them belongs to another method: which one cannot be told, and writing the rename
 %% would give two methods one name.
 -spec method_start(binary(), entry(), beamtalk_workspace_changelog:site_method()) ->
-    {ok, non_neg_integer()} | both_defined | {error, atom(), binary()}.
+    {ok, place()} | both_defined | {error, atom(), binary()}.
 method_start(Text, Rename, #{class := Class, selector := Selector, side := Side}) ->
     Found = start_of(Text, Class, Selector, Side),
     case {?LOG:entry_old_selector(Rename), ?LOG:entry_side(Rename)} of
@@ -493,16 +534,18 @@ method_start(Text, Rename, #{class := Class, selector := Selector, side := Side}
     end.
 
 -spec start_of(binary(), binary(), binary() | undefined, side() | undefined) ->
-    {ok, non_neg_integer()} | {error, atom(), binary()}.
+    {ok, place()} | {error, atom(), binary()}.
 start_of(Text, Class, undefined, _Side) ->
     case beamtalk_compiler:resolve_class_span(Text, Class) of
-        {ok, #{start := Start}, _} -> {ok, Start};
+        {ok, #{start := Start}, _} -> {ok, {Start, 0}};
         {error, _, _} = Err -> Err
     end;
 start_of(Text, Class, Selector, Side) ->
     case beamtalk_compiler:resolve_method_span(Text, Class, Selector, Side) of
-        {ok, #{start := Start}, _} -> {ok, Start};
-        {error, _, _} = Err -> Err
+        {ok, #{start := Start}, Method} ->
+            {ok, {Start, beamtalk_refactor_support:indentation(Method)}};
+        {error, _, _} = Err ->
+            Err
     end.
 
 -spec both_defined(binary(), entry()) -> map().

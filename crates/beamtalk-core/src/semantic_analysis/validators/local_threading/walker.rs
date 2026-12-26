@@ -1348,10 +1348,18 @@ impl<'d> Walker<'d> {
     fn passed_escape(&self, receiver: &Expression, selector: &EcoString) -> Escape {
         let receivers = self.receivers.as_ref();
         let runs_in_caller = match receiver {
-            Expression::ClassReference { name, .. } => Some(receivers.is_some_and(|r| {
-                r.hierarchy
-                    .class_reference_send_runs_in_caller(&name.name, selector)
-            })),
+            // `pkg@Name` may not be the class held under `Name`: how it runs
+            // is not known then.
+            Expression::ClassReference { name, package, .. } => receivers
+                .filter(|r| {
+                    r.hierarchy
+                        .describes_reference(&name.name, package.as_ref().map(|p| p.name.as_str()))
+                })
+                .map(|r| {
+                    r.hierarchy
+                        .class_reference_send_runs_in_caller(&name.name, selector)
+                })
+                .or_else(|| package.is_none().then_some(false)),
             _ if receiver.is_self() && self.context == Class => receivers.map(|r| {
                 r.hierarchy
                     .runs_class_method_in_caller(&r.class_name, selector)

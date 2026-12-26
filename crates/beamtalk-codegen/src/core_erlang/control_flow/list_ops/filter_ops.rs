@@ -63,7 +63,7 @@ impl CoreErlangGenerator {
 
         // Add runtime is_list guard for non-list receivers
         let list_var = self.fresh_temp_var("temp");
-        let recv_code = self.expression_doc(receiver)?;
+        let recv_code = self.operand_doc(receiver)?;
         let body_var = self.fresh_temp_var("temp");
         let body_code = self.list_op_callable_doc(body, Construct::Reject.selector(), 1)?;
         let checked = Self::extract_block_literal(body).is_none();

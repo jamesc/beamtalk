@@ -45,8 +45,8 @@ TestCase subclass: ActorTerminateTest
     // Unlink so the kill signal doesn't propagate to the test process
     Erlang erlang unlink: actor pid
     actor kill
-    // Poll until the actor is dead
-    50 timesRepeat: [actor isAlive ifTrue: [Timer sleep: 10]]
+    // Wait until the actor is dead
+    Wait until: [actor isAlive not]
     self deny: actor isAlive
     // terminate: should NOT have been called
     self assert: (table at: #called) equals: nil

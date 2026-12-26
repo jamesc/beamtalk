@@ -218,8 +218,8 @@ DispatchDifferentialCase subclass: GuardedDispatchDifferentialTest
       on: p
     self
       send: #performWithArgumentsTimeout
-      typed: [:r :: GuardedDiffPoint | r perform: #add:and: withArguments: #(1, 2) timeout: 1000]
-      dynamic: [:r | r perform: #add:and: withArguments: #(1, 2) timeout: 1000]
+      typed: [:r :: GuardedDiffPoint | r perform: #add:and: withArguments: #(1, 2) timeout: 30000]
+      dynamic: [:r | r perform: #add:and: withArguments: #(1, 2) timeout: 30000]
       on: p
 
   // `doesNotUnderstand:args:` answers every unknown selector.

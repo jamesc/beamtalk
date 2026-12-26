@@ -55,9 +55,4 @@ TestCase subclass: SystemNavigationListBuildingTest
     self assert: cost - short < 2000000
 
   reductionsOf: add :: Block(List, List) on: result :: List =>
-    before := self reductions
-    add value: result
-    self reductions - before
-
-  reductions =>
-    ((Erlang erlang) process_info: (Erlang erlang) self with: #reductions) at: 2
+    Reductions of: [add value: result]

@@ -62,6 +62,7 @@ Part of ADR 0014: BUnit — Beamtalk Test Framework (Phase 2).
     | {fail, atom(), binary(), [map()]}
     | {fail, atom(), binary(), [map()], map()}
     | {skip, atom(), binary()}.
+-export_type([test_outcome/0]).
 %% A test outcome with the milliseconds it took.
 -type timed_result() :: {test_outcome(), non_neg_integer()}.
 %% One test of a structured result (`structure_results/3`).
@@ -1121,12 +1122,14 @@ run_test_method_limited(
     Parent = self(),
     ResultRef = make_ref(),
     PropertyOptions = property_options(),
+    Relay = beamtalk_test_report:start_test(ClassName, MethodName),
     Start = erlang:monotonic_time(millisecond),
     %% The test process starts its own watcher before any user code, so there
     %% is no gap in which a killed caller leaves the test running (BT-5189).
     {Pid, MonRef} = spawn_monitor(fun() ->
         Self = self(),
         _ = spawn(fun() -> kill_with_runner(Parent, Self) end),
+        ok = beamtalk_test_report:enter_test(Relay),
         put(?PD_TEST_SELECTOR, MethodName),
         %% The property context (ADR 0163 decision 3): where a property sends
         %% its progress, and the reference that names this run.
@@ -1144,7 +1147,9 @@ run_test_method_limited(
         property => undefined,
         last => undefined
     },
-    await_test(ClassName, MethodName, Wait).
+    Outcome = await_test(ClassName, MethodName, Wait),
+    ok = beamtalk_test_report:end_test(Relay, Outcome),
+    Outcome.
 
 %% The one place a test's deadline is enforced and extended, and the one place
 %% its timeout `fail` entry is built (ADR 0163 decision 3). A test that
@@ -1457,7 +1462,7 @@ timeout_message(ClassName, MethodName, LimitMs) ->
 -spec run_test_method_body(atom(), atom(), map(), term()) -> test_outcome().
 run_test_method_body(Module, MethodName, FlatMethods, SuiteFixture) ->
     try
-        Instance = Module:new(),
+        Instance = beamtalk_class_instantiation:default_instance(Module),
         {HasSetUp, HasTearDown} = check_lifecycle_methods(Module, FlatMethods),
         %% Value objects are immutable maps — setUp returns a new instance
         %% with fields set. We must use that return value, not the original Instance.
@@ -1666,7 +1671,7 @@ run_suite_lifecycle(_ClassName, Module, FlatMethods, TestMethods, TestFun) ->
                 Fixture =
                     case HasSetUpOnce of
                         true ->
-                            TempInstance = Module:new(),
+                            TempInstance = beamtalk_class_instantiation:default_instance(Module),
                             Module:dispatch(setUpOnce, [], TempInstance);
                         false ->
                             nil
@@ -1694,7 +1699,7 @@ check_suite_lifecycle_methods(_Module, FlatMethods) when is_map(FlatMethods) ->
 -spec run_teardown_once(atom(), term(), boolean()) -> ok.
 run_teardown_once(Module, Fixture, true) ->
     try
-        Instance = Module:new(),
+        Instance = beamtalk_class_instantiation:default_instance(Module),
         WithFixture = inject_suite_fixture(Instance, Fixture),
         Module:dispatch(tearDownOnce, [], WithFixture)
     catch

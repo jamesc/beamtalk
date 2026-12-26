@@ -1,0 +1,86 @@
+// Copyright 2026 James Casey
+// SPDX-License-Identifier: Apache-2.0
+
+// BT-7177: the value of a `match:` with an arm that is itself a conditional or
+// `on:do:` assigning a variable of its own. An actor's method answered the pair
+// of the value and the state; a class or value method didn't compile.
+
+TestCase subclass: MatchConstructArmTest
+
+  class inLoop =>
+    l := 0
+    #(1, 2, 7) collect: [:e |
+      l := e match: [
+        1 -> 5;
+        _ -> (e > 5
+          ifTrue: [
+            w := e + 1
+            w
+          ]
+          ifFalse: [e]
+        )
+      ]
+      l
+    ]
+
+  class asStartValue =>
+    l := 0
+    #(1, 2) do: [:e |
+      l := #(0)
+        inject: (e match: [
+          1 -> 5;
+          _ -> (e > 0
+            ifTrue: [
+              w := e + 1
+              w
+            ]
+            ifFalse: [e]
+          )
+        ]
+        )
+        into: [:sum :each | sum + each]
+    ]
+    l
+
+  class handled =>
+    l := 0
+    #(1, 2) do: [:e |
+      l := e match: [
+        1 -> 5;
+        _ -> ([
+          w := e + 1
+          w
+        ] on: Error do: [:x | 1]
+        )
+      ]
+    ]
+    l
+
+  inLoop =>
+    l := 0
+    #(1, 2, 7) collect: [:e |
+      l := e match: [
+        1 -> 5;
+        _ -> (e > 5
+          ifTrue: [
+            w := e + 1
+            w
+          ]
+          ifFalse: [e]
+        )
+      ]
+      l
+    ]
+
+  testValueOfTheArmInALoop =>
+    self assert: self class inLoop equals: #(5, 2, 8)
+    self assert: self inLoop equals: #(5, 2, 8)
+    self assert: MatchConstructArmActor spawn inLoop equals: #(5, 2, 8)
+
+  testValueOfTheArmAsAStartValue =>
+    self assert: self class asStartValue equals: 3
+    self assert: MatchConstructArmActor spawn asStartValue equals: 3
+
+  testValueOfAHandledArm =>
+    self assert: self class handled equals: 3
+    self assert: MatchConstructArmActor spawn handled equals: 3

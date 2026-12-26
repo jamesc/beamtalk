@@ -292,6 +292,7 @@ impl ClassHierarchy {
                     surface_incomplete: false,
                     // Synthetic: no `.bt` `new:` to inspect.
                     in_caller_constructors: Vec::new(),
+                    slot_getters: Vec::new(),
                     // Synthetic entry: no compiled module exists.
                     is_module_less: true,
                     state: vec![],
@@ -607,6 +608,27 @@ impl ClassHierarchy {
     pub fn get_class(&self, name: &str) -> Option<&ClassInfo> {
         self.classes.get(name)
     }
+
+    /// Whether what this hierarchy holds under `name` describes the class a
+    /// reference means: any reference without a package, and `package@name`
+    /// only for a class known to be `package`'s. A check that judges a class by
+    /// its reference asks this first; the package is checked when the code runs.
+    #[must_use]
+    pub fn describes_reference(&self, name: &str, package: Option<&str>) -> bool {
+        package.is_none_or(|package| {
+            self.is_class_of_package(name, package) && !self.is_shadowed_class(name)
+        })
+    }
+
+    /// Whether the class held under `name` is known to be `package`'s. `false`
+    /// for a class with no package information, such as one made at the prompt.
+    #[must_use]
+    pub fn is_class_of_package(&self, name: &str, package: &str) -> bool {
+        self.get_class(name)
+            .and_then(|class| class.package.as_deref())
+            == Some(package)
+    }
+
     /// Whether the package-qualified reference `package@name` names a class
     /// other than the one this hierarchy holds under the bare `name` — the
     /// hierarchy is keyed by bare name, so when two packages both define
@@ -711,6 +733,7 @@ impl ClassHierarchy {
                         surface_incomplete: true,
                         // Stub: its `new:` (if any) is unknown; the constructor owner is the safe default.
                         in_caller_constructors: Vec::new(),
+                        slot_getters: Vec::new(),
                         // Stub: no compiled module is known.
                         is_module_less: true,
                         state: Vec::new(),
@@ -1007,6 +1030,59 @@ impl ClassHierarchy {
             );
         }
     }
+    /// The name of `class`'s superclass in this hierarchy, which is what
+    /// inheritance follows. A check of what `class` inherits asks for this,
+    /// not for the name in the source.
+    pub(in crate::semantic_analysis) fn superclass_link(
+        &self,
+        class: &ClassDefinition,
+    ) -> Option<EcoString> {
+        match self.get_class(&class.name.name) {
+            Some(info) => info.superclass.clone(),
+            // A check run on its own, without the module's classes.
+            None => class.superclass.as_ref().map(|s| s.name.clone()),
+        }
+    }
+
+    /// Unlinks each class of `module` whose superclass is written `pkg@Name`
+    /// from a `Name` of another package: it is linked to `pkg@Name`, which
+    /// names no class here, so nothing is inherited from `Name` (BT-7188).
+    /// The sealed-rule errors in `diagnostics` are reported again to match.
+    ///
+    /// A `Name` with no package keeps the link: the runtime counts it as the
+    /// root package's, or as that of the class it replaced, so it may well be
+    /// `pkg`'s, and its kind decides how the subclass is compiled.
+    ///
+    /// Call once every class of the other files is in.
+    pub(in crate::semantic_analysis) fn unlink_superclasses_of_other_packages(
+        &mut self,
+        module: &Module,
+        stdlib_mode: bool,
+        diagnostics: &mut Vec<Diagnostic>,
+    ) {
+        for class in &module.classes {
+            let (Some(package), Some(superclass)) = (&class.superclass_package, &class.superclass)
+            else {
+                continue;
+            };
+            let name = superclass.name.as_str();
+            if !self.qualified_ref_names_other_class(name, Some(&package.name)) {
+                continue;
+            }
+            let before = self.sealed_rule_errors(class, stdlib_mode);
+            let Some(info) = self.classes.get_mut(&class.name.name) else {
+                continue;
+            };
+            info.superclass = Some(format!("{}@{name}", package.name).into());
+            diagnostics.retain(|reported| {
+                !before
+                    .iter()
+                    .any(|old| old.span == reported.span && old.message == reported.message)
+            });
+            diagnostics.extend(self.sealed_rule_errors(class, stdlib_mode));
+        }
+    }
+
     /// Check whether a class is allowed to subclass its declared superclass.
     ///
     /// Returns a diagnostic if the superclass is sealed and the subclass is not
@@ -1022,7 +1098,8 @@ impl ClassHierarchy {
         stdlib_mode: bool,
     ) -> Option<Diagnostic> {
         let superclass = class.superclass.as_ref()?;
-        let super_info = self.classes.get(superclass.name.as_str())?;
+        let link = self.superclass_link(class)?;
+        let super_info = self.classes.get(&link)?;
         if super_info.can_be_subclassed() {
             return None;
         }
@@ -1165,6 +1242,18 @@ impl ClassHierarchy {
     /// method of an ancestor.
     fn sealed_rule_errors(&self, class: &ClassDefinition, stdlib_mode: bool) -> Vec<Diagnostic> {
         let mut diagnostics = Vec::new();
+        // A sealed `Name` not known to be `pkg`'s: the runtime refuses the
+        // class, for its package or else for the seal, so neither the seal nor
+        // any of its methods is reported here (BT-7188).
+        if let Some(package) = &class.superclass_package
+            && let Some(link) = self.superclass_link(class)
+            && !self.is_class_of_package(&link, &package.name)
+            && self
+                .get_class(&link)
+                .is_some_and(|info| !info.can_be_subclassed())
+        {
+            return diagnostics;
+        }
         // The class is still registered, so downstream passes (codegen routing,
         // completions) can reason about it despite the error.
         //
@@ -1174,7 +1263,7 @@ impl ClassHierarchy {
         if let Some(diag) = self.check_sealed_superclass(class, stdlib_mode) {
             return vec![diag];
         }
-        let Some(ref superclass) = class.superclass else {
+        let Some(superclass) = self.superclass_link(class) else {
             return diagnostics;
         };
         // Built-in stdlib classes (e.g. Metaclass) may override sealed methods
@@ -1195,7 +1284,7 @@ impl ClassHierarchy {
                     continue;
                 }
                 if let Some((owner, _)) =
-                    self.find_sealed_method_in_ancestors(superclass.name.as_str(), &selector)
+                    self.find_sealed_method_in_ancestors(&superclass, &selector)
                 {
                     let mut error = self.sealed_override_error(&selector, &owner, false, method);
                     if let Some(protocol) = self.provision_of(&class.name.name, &selector) {
@@ -1208,7 +1297,7 @@ impl ClassHierarchy {
         for method in &class.class_methods {
             let selector = method.selector.name();
             if let Some((owner, _)) =
-                self.find_sealed_class_method_in_ancestors(superclass.name.as_str(), &selector)
+                self.find_sealed_class_method_in_ancestors(&superclass, &selector)
             {
                 diagnostics.push(self.sealed_override_error(&selector, &owner, true, method));
             }

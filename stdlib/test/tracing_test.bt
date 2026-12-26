@@ -130,7 +130,7 @@ TestCase subclass: TracingTest
     // (owner-approved contract change: they used to be always on).
     Tracing enableStats
     c := Counter spawn
-    Timer sleep: 50
+    Wait until: [Tracing stats includesKey: "class:Counter"]
     stats := Tracing stats
     self deny: stats isEmpty
     entry := stats at: "class:Counter"
@@ -153,7 +153,7 @@ TestCase subclass: TracingTest
     self assert: Tracing enableStats equals: nil
     self assert: Tracing isStatsEnabled
     c := Counter spawn
-    Timer sleep: 50
+    Wait until: [Tracing stats isEmpty not]
     self deny: Tracing stats isEmpty
     self deny: Tracing isEnabled
     self assert: (Tracing statsFor: c) equals: #{}
@@ -172,7 +172,7 @@ TestCase subclass: TracingTest
     // but only while tracing is enabled (BT-4103).
     Tracing enable
     c := Counter spawn
-    Timer sleep: 50
+    Wait until: [(Tracing statsFor: c) isEmpty not]
     stats := Tracing statsFor: c
     self deny: stats isEmpty
     c stop
@@ -183,7 +183,7 @@ TestCase subclass: TracingTest
     Tracing enable
     Tracing clear
     c := Counter spawn
-    Timer sleep: 50
+    Wait until: [(Tracing statsFor: c) isEmpty not]
     Tracing disable
     self deny: Tracing stats isEmpty
     self assert: (Tracing statsFor: c) equals: #{}
@@ -195,8 +195,7 @@ TestCase subclass: TracingTest
     Tracing enable
     Tracing clear
     c := Counter spawn
-    // Small delay to ensure telemetry handler has processed
-    Timer sleep: 50
+    Wait until: [Tracing traces anySatisfy: [:t | (t at: "selector") == "start"]]
     traces := Tracing traces
     startEvents := traces select: [:t | (t at: "selector") == "start"]
     self deny: startEvents isEmpty
@@ -208,8 +207,7 @@ TestCase subclass: TracingTest
     Tracing clear
     c := Counter spawn
     c stop
-    // Small delay to ensure termination and telemetry processing
-    Timer sleep: 100
+    Wait until: [Tracing traces anySatisfy: [:t | (t at: "selector") == "stop"]]
     traces := Tracing traces
     stopEvents := traces select: [:t | (t at: "selector") == "stop"]
     self deny: stopEvents isEmpty
@@ -219,7 +217,7 @@ TestCase subclass: TracingTest
     Tracing enable
     Tracing clear
     c := Counter spawn
-    Timer sleep: 50
+    Wait until: [Tracing traces anySatisfy: [:t | (t at: "mode") == "lifecycle"]]
     traces := Tracing traces
     lifecycleEvents := traces select: [:t | (t at: "mode") == "lifecycle"]
     self deny: lifecycleEvents isEmpty
@@ -241,7 +239,7 @@ TestCase subclass: TracingTest
     // limit covers every registered actor: under a full-suite run other
     // tests' actors outrank an idle counter in a short top-N.
     c := Counter spawn
-    Timer sleep: 50
+    Wait until: [(Tracing bottlenecks: 100000) anySatisfy: [:e | (e at: "class") == "Counter"]]
     top := Tracing bottlenecks: 100000
     counters := top select: [:e | (e at: "class") == "Counter"]
     self deny: counters isEmpty
@@ -265,8 +263,7 @@ TestCase subclass: TracingTest
   testHealthForDeadActor =>
     c := Counter spawn
     c stop
-    // Small delay to ensure process is dead
-    Timer sleep: 50
+    Wait until: [((Tracing healthFor: c) at: "status") == #dead]
     health := Tracing healthFor: c
     // Dead actor should have status=dead
     self assert: (health at: "status") equals: #dead

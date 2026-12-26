@@ -184,26 +184,23 @@ impl Analyser {
             }
 
             Assignment { target, value, .. } => {
+                // A local is defined after its value, which cannot see it.
+                if let Identifier(id) = target.as_ref() {
+                    self.analyse_expression(value, None);
+                    // Define in scope for capture tracking (even though diagnostics are in NameResolver)
+                    // Use lookup_immut: assigning to a variable is not a "read"
+                    if self.scope.lookup_immut(&id.name).is_none() {
+                        self.scope.define(&id.name, id.span, BindingKind::Local);
+                    }
+                    return;
+                }
                 // Handle assignment target
-                let is_self_field_target = match target.as_ref() {
-                    Identifier(id) => {
-                        // Define in scope for capture tracking (even though diagnostics are in NameResolver)
-                        // Use lookup_immut: assigning to a variable is not a "read"
-                        if self.scope.lookup_immut(&id.name).is_none() {
-                            self.scope.define(&id.name, id.span, BindingKind::Local);
-                        }
-                        false
-                    }
-                    FieldAccess { receiver, .. } => {
-                        // For field access, analyze the target (especially the receiver)
-                        self.analyse_expression(target, None);
-                        receiver.is_self()
-                    }
-                    _ => {
-                        self.analyse_expression(target, None);
-                        false
-                    }
-                };
+                // For field access, analyze the target (especially the receiver)
+                self.analyse_expression(target, None);
+                let is_self_field_target = matches!(
+                    target.as_ref(),
+                    FieldAccess { receiver, .. } if receiver.is_self()
+                );
                 // `self.field := [block]` gets a distinct context so a stored
                 // block's captured-mutation diagnostic can single it out (see
                 // block_analyzer.rs).

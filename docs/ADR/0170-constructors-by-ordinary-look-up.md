@@ -1,9 +1,9 @@
 # ADR 0170: Constructors Found by the Ordinary Look-up, and One Spawn Function
 
 ## Status
-Accepted (2026-12-24), BT-7018. Not built yet: part (a) comes after 0.10.0, part (b) with the next change that raises `module_abi`. The owner's answers are under [Decided questions](#decided-questions).
+Accepted (2026-12-24), BT-7018. Part (a), §1 and §2, is implemented (BT-7080 to BT-7084); part (b), §3, comes with the next change that raises `module_abi`. The owner's answers are under [Decided questions](#decided-questions).
 
-Amends ADR 0013 §3 (how `new` is dispatched) and ADR 0167 §4 (the special case for `new` / `new:`), once part (a) is built.
+Amends ADR 0013 §3 (how `new` is dispatched) and ADR 0167 §4 (the special case for `new` / `new:`).
 
 ## Context
 
@@ -61,7 +61,9 @@ So the confusion was in the look-up, not in the name. `new/0` keeps its name and
 
 **Instance methods** need no rule. The compiler refuses a unary instance method `new` in a value class, and an instance method `new:` has a function of its own (BT-7046). A module with such a method that was compiled before that check needs to be compiled again, as today.
 
-**Abstract classes keep refusing `new` and `new:`**, also when they define or inherit a `class new`. The compiler already refuses a literal `Shape new`, and the language reference says that an abstract class cannot be instantiated directly. The alternative is that a user's method which is found runs, and only the allocator refuses. That is closer to "an ordinary method", and it would allow an abstract class to pick a subclass in its `class new`. But an abstract subclass of `Announcer` would then answer instances of itself through the inherited constructor. Opening this later breaks nobody; closing it later would. The owner decided for this ([decided question 4](#decided-questions)).
+**Abstract classes keep refusing `new` and `new:`**, also when they define or inherit a `class new`, and also when the send is made through the metaclass (`x class new`). The compiler already refuses a literal `Shape new`, and the language reference says that an abstract class cannot be instantiated directly. The alternative is that a user's method which is found runs, and only the allocator refuses. That is closer to "an ordinary method", and it would allow an abstract class to pick a subclass in its `class new`. But an abstract subclass of `Announcer` would then answer instances of itself through the inherited constructor. Opening this later breaks nobody; closing it later would. The owner decided for this ([decided question 4](#decided-questions)).
+
+**Not decided: `self new` in a class method of an abstract class.** It builds an instance of the abstract class, as it did before, although `new` from outside is refused.
 
 **When the seal was not there at compile time.** The compiler refuses a `new` below `Value` in a subclass, and an extension or a `ClassBuilder` that adds one is refused too. But the runtime does not refuse a compiled module, so an override that was compiled before the seal would keep running. Its `super new` would reach `Value`'s method, which calls the class's `new/0`, which calls the override again. Such a module, made by hand, never came to an end, on main as well as on the prototype. An override of `new:` alone has a smaller fault: such a module has no `new/1`, so `super new:` has nothing right to call, and today's fallback to `new/0` drops the argument. So `Value`'s own `new` first reads the published fact `defines_user_class_new0`, and its `new:` reads `defines_user_class_new1`. When the fact is true for the receiving class, the method raises an `instantiation_error` that names the class and says to compile it again. A subclass that only inherits an old override of `new:` has a `new/1` of its own, so its `super new:` gets the right answer and there is no error. With an old override of `new`, the subclass's `new/0` builds on its parent's, so it ends in the parent's error. Modules publish both facts today.
 
@@ -143,7 +145,7 @@ So the change is built in two independent parts:
 
 | Part | `module_abi` | Why |
 |---|---|---|
-| **(a)** §1 and §2: the look-up, and the guard for literal `new:` | stays 7 | works in both directions, see below |
+| **(a)** §1 and §2: the look-up, and the guard for literal `new:` | not changed (7 when this was written, 8 since BT-7120) | works in both directions, see below |
 | **(b)** §3: thin spawn functions | raised by one, exact | the modules call a runtime function that an older runtime does not have. Without the new number the first `spawn` would fail with `undef` |
 
 Part (a) in both directions, run with the prototype:
@@ -361,7 +363,7 @@ For part (b):
 ## Implementation Tracking
 
 **Epic:** BT-7079
-**Status:** Planned (2026-12-24), after 0.10.0
+**Status:** Part (a) implemented (2026-12-24); part (b) planned
 
 | Issue | Part | What | Step above | Blocked by |
 |---|---|---|---|---|

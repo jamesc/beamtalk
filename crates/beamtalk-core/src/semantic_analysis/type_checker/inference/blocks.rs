@@ -160,7 +160,9 @@ impl TypeChecker {
         ex_class_ty: &InferredType,
         hierarchy: &ClassHierarchy,
     ) -> Option<InferredType> {
-        if let Expression::ClassReference { name, .. } = ex_class_arg {
+        if let Expression::ClassReference { name, package, .. } = ex_class_arg
+            && hierarchy.describes_reference(&name.name, package.as_ref().map(|p| p.name.as_str()))
+        {
             return Some(InferredType::known(name.name.clone()));
         }
         match ex_class_ty {

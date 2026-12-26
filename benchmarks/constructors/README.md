@@ -7,7 +7,7 @@ Measurements for [ADR 0170](../../docs/ADR/0170-constructors-by-ordinary-look-up
 | `run.sh --layouts 5 7 \| harness/summary.py` | Time and reductions of `new`, `new:` and `spawn`, literal class and class in a variable | ~45 s |
 | `run.sh --layouts 3 7 new \| harness/summary.py` | The constructor rows alone; for the ADR, taking turns between main and the prototype, four times | ~30 s |
 | `compat.sh` (after `run.sh`) | Which mixes of an actor with and without thin spawn functions work in one running node | ~10 s |
-| `AFTER=…/beamtalk compat.sh` (after `run.sh` with the older toolchain) | The same for classes and callers compiled by two toolchains, on the runtime of each | ~20 s |
+| `AFTER=…/beamtalk compat.sh` (after `run.sh` with the older toolchain) | The same for classes and callers compiled by two toolchains, on the runtime of each. The two need the same `module_abi`; the older one stands for the previous release | ~20 s |
 | `size.sh` (after `just build`) | Compiled size and BEAM compile time of the standard library with thin spawn functions, and with no constructor function but `new/0` | ~70 s |
 
 - `BEAMTALK` selects the toolchain, as in `benchmarks/dispatch-overhead`. Without it, `beamtalk` on `PATH` is used. To compare two, build both checkouts and run the script once with each.

@@ -72,6 +72,8 @@ Accepts a map with the following keys:
 
 Additional keys for compiled classes (ADR 0038 Phase 3):
   - `moduleName`   — atom: compiled Erlang module name (default: className)
+  - `superclassPackage` — binary: the package written before the superclass
+    (`json@Parser subclass: ...`), where the compiler did not know whose class it is
   - `classMethods` — map: class method specs (default: #{})
   - `methodSource`  — map: selector => binary source text (default: #{})
   - `classDoc`     — binary | none: class doc comment (default: none)
@@ -105,9 +107,20 @@ register(BuilderState) when is_map(BuilderState) ->
     %% superclass takes comes off the registration's queue deadline (`register_locked/5`).
     StartedAt = erlang:monotonic_time(millisecond),
     SuperclassRef0 = maps:get(superclassRef, BuilderState, nil),
-    case superclass_after_rename(SuperclassRef0, no_deadline) of
-        {ok, SuperclassRef} -> register_under(BuilderState, SuperclassRef, StartedAt);
-        {error, _} = Refused -> Refused
+    Answer =
+        case superclass_after_rename(SuperclassRef0, no_deadline) of
+            {ok, SuperclassRef} -> register_under(BuilderState, SuperclassRef, StartedAt);
+            {error, _} = NotFound -> NotFound
+        end,
+    case {Answer, BuilderState} of
+        {{error, _}, #{className := ClassName, moduleName := _}} when is_atom(ClassName) ->
+            %% BT-7120: as for a refusal by the registrar. Compiled code that may call the module
+            %% directly has to look the class up now, to say that there is none, and why. A refused
+            %% definition without a module (`ClassBuilder`) leaves the class as it was.
+            ok = beamtalk_class_guard:change(ClassName, refused),
+            Answer;
+        _ ->
+            Answer
     end.
 
 -spec register_under(map(), term(), integer()) -> {ok, atom()} | {error, #beamtalk_error{}}.
@@ -120,7 +133,14 @@ register_under(BuilderState, SuperclassName, StartedAt) ->
     %% stdlib_mode bypasses the sealed-superclass check so stdlib classes
     %% like Character (extends sealed Integer) can load via on_load hooks.
     StdlibMode = maps:get(stdlibMode, BuilderState, false),
-    case validate(ClassName, SuperclassName, StdlibMode) of
+    %% The package first: the rules of a superclass that is not the package's say nothing of
+    %% this class (BT-7188). The check under the lock below asks again.
+    Validated =
+        maybe
+            ok ?= check_superclass_package_early(ClassName, SuperclassName, BuilderState),
+            validate(ClassName, SuperclassName, StdlibMode)
+        end,
+    case Validated of
         {error, _} = Err ->
             Err;
         ok when is_map(FieldSpecs), is_map(MethodSpecs) ->
@@ -145,6 +165,7 @@ register_under(BuilderState, SuperclassName, StartedAt) ->
                     ),
                     Register = fun() ->
                         maybe
+                            ok ?= check_superclass_package(ClassInfo, BuilderState),
                             ok ?= check_superclass(ClassInfo, BuilderState),
                             ok ?= check_sealed_methods(ClassInfo, BuilderState),
                             {ok, _} ?= do_register(ClassName, ClassInfo),
@@ -189,6 +210,49 @@ forget_source(#{name := ClassName} = ClassInfo, _BuilderState) ->
             _ -> old_source
         end,
     beamtalk_class_lifecycle:class_source_replaced(ClassName, CompilerKnows).
+
+%% `check_superclass_package/2` for names that are not validated yet.
+-spec check_superclass_package_early(term(), term(), map()) -> ok | {error, #beamtalk_error{}}.
+check_superclass_package_early(ClassName, Superclass, BuilderState) when
+    is_atom(ClassName), is_atom(Superclass)
+->
+    check_superclass_package(#{name => ClassName, superclass => Superclass}, BuilderState);
+check_superclass_package_early(_ClassName, _Superclass, _BuilderState) ->
+    ok.
+
+%% BT-7134: `json@Late subclass: X` names a class of `json` only, as `json@Late new` does. The
+%% error is also parked for the loaders: inside `-on_load` the code server reports only that it
+%% failed. A superclass that is not there yet passes.
+-spec check_superclass_package(map(), map()) -> ok | {error, #beamtalk_error{}}.
+check_superclass_package(#{name := ClassName, superclass := Superclass}, #{
+    superclassPackage := Package
+}) ->
+    %% The registration takes the class that a renamed one is now.
+    Current =
+        case beamtalk_class_registry:current_name(Superclass) of
+            {ok, Name} -> Name;
+            not_found -> Superclass
+        end,
+    try
+        beamtalk_class_dispatch:require_class_of_package(Package, Current, undefined)
+    catch
+        error:#{error := #beamtalk_error{} = NotFound} ->
+            Error =
+                case Current of
+                    Superclass ->
+                        NotFound;
+                    _ ->
+                        Hint = beamtalk_error:format_text(
+                            "`~ts` was renamed to `~ts`, which is not from package '~ts'",
+                            [Superclass, Current, Package]
+                        ),
+                        beamtalk_error:with_hint(NotFound, Hint)
+                end,
+            ok = beamtalk_class_registry:record_pending_load_error(ClassName, Error),
+            {error, Error}
+    end;
+check_superclass_package(_ClassInfo, _BuilderState) ->
+    ok.
 
 %% The check that the compiler makes for a class with a source (BT-7100): a class that is there
 %% already is not moved below a missing one. (A new class may name a superclass that comes

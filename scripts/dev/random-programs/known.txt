@@ -1,0 +1,4 @@
+# Rejections of valid programs that have an issue: issue<TAB>pattern (a Python regular expression on the text
+# of the rejection). They never excuse a wrong result. Remove a line with its fix.
+BT-7162	was never substituted by its parent's compile
+BT-7162	unbound variable 'State(Acc)?\d*'

@@ -520,12 +520,15 @@ impl CoreErlangGenerator {
     pub(super) fn is_list_op_statement(&self, expr: &Expression) -> bool {
         // (`in_cell_mode_method`, not `in_cell_closure`: a closure in a method
         // lowered threaded is an actor closure too.)
-        if !(self.in_cell_mode_method()
+        (self.in_cell_mode_method()
             || self.in_class_method()
             || self.context == super::CodeGenContext::ValueType)
-        {
-            return false;
-        }
+            && Self::is_list_op_outside_core_table(expr)
+    }
+
+    /// Whether `expr` (paren-unwrapped) sends one of the list operations that
+    /// core's producer table does not list, with a literal block.
+    fn is_list_op_outside_core_table(expr: &Expression) -> bool {
         let Expression::MessageSend {
             selector: beamtalk_core::ast::MessageSelector::Keyword(parts),
             arguments,
@@ -596,7 +599,9 @@ impl CoreErlangGenerator {
     pub(super) fn producer_locals_at_site(&self, inner: &Expression) -> Option<Vec<String>> {
         // BT-3823: the REPL's one rule, for every family.
         if self.is_repl_mode() {
-            return self.repl_producer_locals(inner);
+            return self
+                .repl_producer_locals(inner)
+                .or_else(|| self.repl_list_op_locals(inner));
         }
         // ADR 0131 Phase 3 (BT-3738): a conditional at a method-root site.
         if let Some(locals) = self.conditional_producer_locals(inner) {
@@ -638,6 +643,17 @@ impl CoreErlangGenerator {
         // bindings map like a REPL conditional.
         if beamtalk_core::semantic_analysis::block_facts::match_arms(expr).is_some() {
             return Some(Vec::new());
+        }
+        self.threaded_locals_of(expr).map(|_| Vec::new())
+    }
+
+    /// The answer of [`Self::repl_producer_locals`] for a list operation outside
+    /// core's producer table (`dropWhile:`, `flatMap:`, …) that writes a binding.
+    /// The Phase 0 check accepts one only as an assignment's value, where it is
+    /// a producer like any other construct (`a := b := xs dropWhile: [...]`).
+    pub(super) fn repl_list_op_locals(&self, expr: &Expression) -> Option<Vec<String>> {
+        if !Self::is_list_op_outside_core_table(expr) {
+            return None;
         }
         self.threaded_locals_of(expr).map(|_| Vec::new())
     }

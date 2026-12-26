@@ -1,0 +1,208 @@
+// Copyright 2026 James Casey
+// SPDX-License-Identifier: Apache-2.0
+
+// What `new` and `new:` answer, on every route a send can take (ADR 0170): a literal class,
+// a class in a variable, `perform:`, `self` in a class method, `super`, and a call of the
+// module's function from Erlang. The bugs behind it: BT-4029, BT-4479, BT-4588, BT-4738,
+// BT-6859, BT-7015.
+//
+// Reloads are in tests/repl-protocol/cases/constructor_routes_live.btscript.
+// Fixtures: fixtures/ctor_route_*.bt.
+
+TestCase subclass: ConstructorRoutesTest
+
+  // A runtime fun on the shared fixture is seen by every test class that sends to it.
+  class serial -> Boolean => true
+
+  // === the routes ===
+  // Each block answers what its route answers. Twice, so that the second send is a warm one.
+  assert: routes :: Dictionary(Symbol, Block(Dynamic)) answer: expected =>
+    2 timesRepeat: [
+      routes keysAndValuesDo: [:route :send |
+        self assert: #(route, send value) equals: #(route, expected)
+      ]
+    ]
+
+  assert: routes :: Dictionary(Symbol, Block(Dynamic)) raise: kind :: Symbol =>
+    routes keysAndValuesDo: [:route :send |
+      caught := [
+        send value
+        nil
+      ] on: Error do: [:e | e kind]
+      self assert: #(route, caught) equals: #(route, kind)
+    ]
+
+  sendsOfNew: cls :: Dynamic =>
+    #{
+      #variable => [cls new],
+      #perform => [cls perform: #new],
+      #performWith => [cls perform: #new withArguments: #()]
+    }
+
+  sendsOfNew: cls :: Dynamic with: arg =>
+    #{#variable => [cls new: arg], #perform => [cls perform: #new: withArguments: #(arg)]}
+
+  // `make` and `make:` send the constructor to `self`.
+  allSendsOfNew: cls :: Dynamic =>
+    (self sendsOfNew: cls) at: #selfSend put: [cls make]
+
+  allSendsOfNew: cls :: Dynamic with: arg =>
+    (self sendsOfNew: cls with: arg) at: #selfSend put: [cls make: arg]
+
+  // The module's own function, as Erlang code calls it.
+  erlangNew: className :: Symbol with: args :: List =>
+    @expect type
+    module := (Erlang beamtalk_class_metadata lookup_module: className) value
+    Erlang erlang apply: module function: #new args: args
+
+  // === a wrong number of arguments ===
+  // No method answers it, whether the constructor would be the compiler's or a user's.
+  testWrongNumberOfArguments =>
+    #(CtorRouteValue, CtorRouteBase, CtorRouteChild) do: [:cls :: Dynamic |
+      self
+        assert: #{
+          #newWithOne => [cls perform: #new withArguments: #(#{#x => 5})],
+          #newColonWithNone => [cls perform: #new: withArguments: #()],
+          #newColonWithTwo => [cls perform: #new: withArguments: #(1, 2)],
+          #metaclass => [cls class perform: #new withArguments: #(#{#x => 5})]
+        }
+        raise: #does_not_understand
+    ]
+
+  // === a constructor of the class's own, inherited, and reached by super ===
+  testOwnConstructor =>
+    expected := #(#base, CtorRouteBase)
+    self assert: (self allSendsOfNew: CtorRouteBase) answer: expected
+    self assert: #{#literal => [CtorRouteBase new]} answer: expected
+    self assert: (self erlangNew: #CtorRouteBase with: #()) equals: expected
+
+  testOwnConstructorWithAnArgument =>
+    #(#{}, #{#x => 1}, 5, nil) do: [:arg |
+      expected := #(#base, CtorRouteBase, arg)
+      self assert: (self allSendsOfNew: CtorRouteBase with: arg) answer: expected
+      self assert: #{#literal => [CtorRouteBase new: arg]} answer: expected
+    ]
+
+  testInheritedConstructor =>
+    expected := #(#base, CtorRouteChild)
+    self assert: (self allSendsOfNew: CtorRouteChild) answer: expected
+    self assert: #{#literal => [CtorRouteChild new]} answer: expected
+
+  testInheritedConstructorWithAnArgument =>
+    #(#{}, #{#x => 1}, 5, nil) do: [:arg |
+      expected := #(#base, CtorRouteChild, arg)
+      self assert: (self allSendsOfNew: CtorRouteChild with: arg) answer: expected
+      self assert: #{#literal => [CtorRouteChild new: arg]} answer: expected
+    ]
+
+  testSuperReachesTheInheritedConstructorWithTheReceiver =>
+    expected := #(#super, #(#base, CtorRouteSuper))
+    self assert: (self allSendsOfNew: CtorRouteSuper) answer: expected
+    self assert: #{#literal => [CtorRouteSuper new]} answer: expected
+    self assert: (self erlangNew: #CtorRouteSuper with: #()) equals: expected
+    withArg := #(#super, #(#base, CtorRouteSuper, 5))
+    self assert: (self allSendsOfNew: CtorRouteSuper with: 5) answer: withArg
+    self assert: #{#literal => [CtorRouteSuper new: 5]} answer: withArg
+
+  // === the generated constructors ===
+  testValueConstructors =>
+    expected := CtorRouteValueChild new
+    self assert: #(expected class, expected x, expected y) equals: #(CtorRouteValueChild, 0, 1)
+    self assert: (self allSendsOfNew: CtorRouteValueChild) answer: expected
+    self assert: (self erlangNew: #CtorRouteValueChild with: #()) equals: expected
+    map := #{#x => 4}
+    changed := expected withX: 4
+    self
+      assert: (self allSendsOfNew: CtorRouteValueChild with: map)
+      answer: changed
+    self
+      assert: #{
+        #literal => [CtorRouteValueChild new: #{#x => 4}],
+        #literalClass => [CtorRouteValueChild new: map]
+      }
+      answer: changed
+    self assert: (self erlangNew: #CtorRouteValueChild with: #(map)) equals: changed
+
+  testValueConstructorRefusals =>
+    self
+      assert: ((self allSendsOfNew: CtorRouteValueChild with: 5)
+        at: #literal
+        put: [CtorRouteValueChild new: 5]
+      )
+      raise: #type_error
+    unknown := #{#nope => 1}
+    self
+      assert: ((self allSendsOfNew: CtorRouteValueChild with: unknown)
+        at: #literal
+        put: [CtorRouteValueChild new: unknown]
+      )
+      raise: #unknown_field
+
+  // === a constructor that an ancestor gets at run time ===
+  testRuntimeNewOfAnAncestor =>
+    cls := CtorRouteValueChild
+    fresh := cls new
+    // Warm, so that what the sends remember has to go.
+    self assert: (self literalAndSends: cls) answer: fresh
+    RuntimeFunShadow install: #CtorRouteValue selector: #new fun: [:classSelf | #(#live, classSelf)]
+    [self assert: (self literalAndSends: cls) answer: #(#live, cls)]
+      ensure: [CtorRouteValue class removeSelector: #new]
+    self assert: (self literalAndSends: cls) answer: fresh
+
+  testRuntimeNewWithAnArgumentOfAnAncestor =>
+    cls := CtorRouteValueChild
+    map := #{#x => 4}
+    changed := cls new withX: 4
+    self assert: (self literalAndSends: cls with: map) answer: changed
+    RuntimeFunShadow
+      install: #CtorRouteValue
+      selector: #new:
+      fun: [:classSelf :arg | #(#live, classSelf, arg)]
+    [
+      #(map, 5)
+        do: [:arg | self assert: (self literalAndSends: cls with: arg) answer: #(#live, cls, arg)]
+    ]
+      ensure: [CtorRouteValue class removeSelector: #new:]
+    self assert: (self literalAndSends: cls with: map) answer: changed
+
+  literalAndSends: cls :: Dynamic =>
+    (self allSendsOfNew: cls) at: #literal put: [CtorRouteValueChild new]
+
+  literalAndSends: cls :: Dynamic with: arg =>
+    (self allSendsOfNew: cls with: arg) at: #literal put: [CtorRouteValueChild new: arg]
+
+  // === an abstract class refuses both ===
+  // (A literal one is a compile error; see the live cases.)
+  testAbstractClassesRefuseBoth =>
+    #(CtorRouteAbstract, CtorRouteAbstractOwn, CtorRouteAbstractChild) do: [:cls |
+      self assert: (self sendsOfNew: cls) raise: #instantiation_error
+      #(#{}, #{#x => 1}, 5)
+        do: [:arg | self assert: (self sendsOfNew: cls with: arg) raise: #instantiation_error]
+    ]
+
+  // === `new` sent to the metaclass is the class's own class method, or no constructor ===
+  testNewSentToTheMetaclass =>
+    #(CtorRouteBase, CtorRouteChild, CtorRouteValueChild) do: [:cls |
+      self assert: cls class new equals: cls new
+      self assert: (cls class new: #{#x => 4}) equals: (cls new: #{#x => 4})
+    ]
+    // An abstract class refuses, and a class without the method leaves it to its metaclass.
+    self assert: (self metaclassNew: CtorRouteAbstractOwn) equals: #instantiation_error
+    self assert: (self metaclassNew: Object) equals: #does_not_understand
+
+  metaclassNew: cls :: Dynamic => [cls class new] on: Error do: [:e | e kind]
+
+  // === classes whose instances are no maps ===
+  testNewWithAMapOnNativeValues =>
+    self assert: (self sendsOfNew: Queue with: #{}) raise: #instantiation_error
+    self assert: (self sendsOfNew: Integer with: #{}) raise: #instantiation_error
+    self assert: (self sendsOfNew: Integer) raise: #instantiation_error
+
+  testNewWithAnArgumentOnDictionary =>
+    map := #{#a => 1}
+    self
+      assert: ((self sendsOfNew: Dictionary with: map) at: #literal put: [Dictionary new: map])
+      answer: map
+    self
+      assert: ((self sendsOfNew: Dictionary with: 5) at: #literal put: [Dictionary new: 5])
+      raise: #type_error
