@@ -2820,6 +2820,19 @@ codegen or analysis is doing something shape-dependent that it shouldn't.
 
 ---
 
+## Random class sessions (`scripts/dev/random-class-sessions`, BT-7156)
+
+Generated sessions at the prompt change classes at random: methods and classes are saved, renamed, removed, loaded, flushed and undone. What the classes answer and what the files say is compared with a small model. No CI job runs it: use it for a change to loading, flushing, undo or renames, and before a release.
+
+```bash
+just build
+python3 scripts/dev/random-class-sessions/run.py --bt target/debug/beamtalk
+```
+
+The [README](../../scripts/dev/random-class-sessions/README.md) says what is compared and how to read a difference.
+
+---
+
 ## Fuzzing (Parser & Compile Pipeline Crash Safety)
 
 Fuzzing tests the compiler's robustness by feeding it random or mutated input to detect crashes, infinite loops, and excessive memory use. Two targets, at different pipeline depths (BT-3124):

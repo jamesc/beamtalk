@@ -31,6 +31,7 @@ def main():
     o.out = o.out or tempfile.mkdtemp(prefix="random-class-sessions-"); o.bt = os.path.abspath(o.bt) if "/" in o.bt else o.bt
     with open(f"{HERE}/known.txt") as f: known = [l.rstrip("\n").split("\t") for l in f if l.strip() and l[0] != "#"]
     tally, total, bad = collections.Counter(), collections.Counter(), 0
+    for sig in (signal.SIGINT, signal.SIGTERM): signal.signal(sig, signal.default_int_handler)  # a background job ignores SIGINT
     pool = cf.ThreadPoolExecutor(o.jobs)
     jobs = [pool.submit(session, k, i, o) for i in range(o.seed, o.seed + o.count) for k in o.kinds.split(",")]
     try:

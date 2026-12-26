@@ -117,8 +117,9 @@ if PROJ:
     open(f"{D}/src/app_main.bt","w").write("Object subclass: AppMain\n  class go => GzA\n")
 open(f"{D}/in.txt","w").write("\n".join(lines)+"\n")
 W=f"fzs{seed}_{os.getpid()}"
-out=subprocess.run([BT,"repl","-e","--no-color","--workspace",W],stdin=open(f"{D}/in.txt"),stdout=subprocess.PIPE,stderr=subprocess.STDOUT,text=True,timeout=1500,cwd=D).stdout
-subprocess.run([BT,"workspace","stop",W,"--force"],capture_output=True)
+try: out=subprocess.run([BT,"repl","-e","--no-color","--workspace",W],stdin=open(f"{D}/in.txt"),stdout=subprocess.PIPE,stderr=subprocess.STDOUT,text=True,errors="replace",timeout=1500,cwd=D).stdout
+except subprocess.TimeoutExpired: print("FOUND the session hangs"); sys.exit(1)
+finally: subprocess.run([BT,"workspace","stop",W,"--force"],stdin=subprocess.DEVNULL,capture_output=True)
 open(f"{D}/out.txt","w").write(out)
 P=re.split(r"^> ?\n?",out,flags=re.M)[1:]
 C={}; I={}; M={}; W={}; DEPC={}
@@ -187,12 +188,13 @@ def want(t):
         r.append(("!" if hook[0]=="!" else log+hook+" ")+","+term)
     return r
 names=lambda t:[f"{w} {q}" for w in ["u"]+["t"+n for n in N] for q in SEL] if t[0]=="old" else [f"{n} {q}" for n in N for q in SEL] if t[0]=="mk" else N
-bad=star=tot=0; prev=None; seen={}
+log=open(f"{D}/log.txt","w"); bad=star=tot=0; prev=None; seen={}
 for i,(l,t) in enumerate(zip(lines,tags)):
     a=P[i].strip() if i<len(P) else "<none>"
     if t[0]=="x": continue
     if PROJ and l=="nil" and t[0]=="def": apply(t,a); DEPC[t[1]]=1; continue
     if t[0] not in("old","mk","cl","lg","ex"):
+        if t[0]!="caller": log.write(f"{i+1} "+(l if l[:4]!="Work" else open(os.path.join(D,l.split('"')[1])).read().rstrip())+"\n    => "+a.replace("\n","\n       ")+"\n")
         ok=apply(t,a); prev=(i+1,l[:230] if not l.startswith("Work") else open(os.path.join(D,l.split('"')[1])).read(),"applied" if ok else "REFUSED "+a[:200])
         if t[0]=="build" and ok: C[t[1]]["built"]=1
         continue

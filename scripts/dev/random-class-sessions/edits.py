@@ -170,7 +170,6 @@ class Session:
         for n in NAMES[:3]:
             c = s.random_class(n); s.model.define(n, c); s.write(f"app/src/{snake(n)}.bt", text(n, c, s.R))
         s.outside = f"{s.dir}/outside/fz_x.bt"
-        s.files = {f"src/{snake(n)}.bt" for n in s.model.classes}
         s.outside_text = text(OUTSIDE, s.random_class(OUTSIDE), s.R); s.write("outside/fz_x.bt", s.outside_text)
         shutil.copytree(s.dir, s.dir + "/start", ignore=lambda d, _: ["start"])
         s.repl = Repl(bt, s.app, f"fze{seed}_{os.getpid()}")
@@ -234,6 +233,7 @@ class Session:
         return f'(File readAll: "{s.dir}/hold/{s.n}.txt") unwrap'
 
     def pick(s, outside=.15):
+        """A class, or None if there is none (without `outside`: none of the project)."""
         ns = [n for n in s.model.classes if n != OUTSIDE]
         return OUTSIDE if OUTSIDE in s.model.classes and (not ns or s.R.random() < outside) else s.R.choice(ns) if ns else None
 
@@ -271,8 +271,8 @@ class Session:
         return f"{n} renameTo: #{b}", m
 
     def rename_method(s):
-        n = s.pick(0); c = s.model.classes[n]
-        if not c.methods: return None
+        n = s.pick(0); c = n and s.model.classes[n]
+        if not c or not c.methods: return None
         side, a = s.R.choice(list(c.methods)); free = [q for q in SELECTORS if (side, q) not in c.methods]
         if not free: return None
         b = s.R.choice(free); m = copy.deepcopy(s.model); s.refused = not m.rename_method(n, side, a, b)
@@ -391,7 +391,7 @@ class Session:
         outside = OUTSIDE in s.model.classes
         s.pending = s.entries(); s.count["undo of all"] += 1
         if s.pending:
-            s.count["undo of all, some left"] += 1; s.left += re.findall(r'#reason => "([^"]*)', a)
+            s.count["undo of all, some left"] += 1
             s.write_all("Workspace flushIncludingDestructive")
         m = Model()
         for n, _, c in s.disk(): m.define(n, c)
@@ -402,9 +402,9 @@ class Session:
         s.check("undo of all" + (", with some left and flushed" if s.pending else ""))
 
     def run(s, steps):
-        s.pending, s.flushed, s.left, s.written = [], {}, [], -1
+        s.pending, s.flushed, s.written = [], {}, -1
         try:
-            a = s.repl.ask("nil", 300); s.check("the start")
+            s.repl.ask("nil", 300); s.check("the start")
             for _ in range(steps):
                 r = s.R.random()
                 if r < .07: s.flush(False); continue
@@ -412,6 +412,7 @@ class Session:
                 if r < .17: s.undo_all(); continue
                 ws = s.steps(); line = None
                 while line is None:
+                    if not s.model.classes: ws = [(1, s.new_class)]
                     before, seqs = s.model, {e[0] for e in s.pending}
                     line = s.do(s.R.choices([f for _, f in ws], [w for w, _ in ws])[0])
                 s.check(line)

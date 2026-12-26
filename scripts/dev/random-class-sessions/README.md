@@ -1,58 +1,44 @@
-# Random class sessions
+# Random class sessions (BT-7156)
 
-Random REPL sessions that change classes in every way a user can, and compare what each send
-answers with a small model. They found BT-7131, BT-7136, BT-7137 and BT-7141 before 0.10.0. Not part
-of CI or the nightly.
+Generates sessions at the prompt that change classes in the ways a user can, and compares what the classes answer, and what the files say, with a small model. Two kinds:
 
-## What a session does
-
-`session.py SEED STEPS` works on four classes, `GzA` to `GzD`, below `GzRoot` (even seeds: `Value`
-classes, odd seeds: actors). Each step does one of these:
-
-- load a class again, with a random superclass, methods and layout
-- change or remove a method; rename or remove a class
-- redefine a class with `ClassBuilder`
-- load one of the two compiled callers again, or make a new instance
-
-After each step, both callers and a dynamic look-up send to old and new instances: untyped, typed per
-class, class side, `super` and `self`.
-
-## Running
-
-    just build                       # again after every commit: CLI and node must be the same version
-    mkdir -p /some/scratch/folder && cd /some/scratch/folder
-    export INITBAD=1 ONELINE=1
-    python3 REPO/scripts/dev/random-class-sessions/run.py 8001 8050
-    PROJ=1 python3 REPO/scripts/dev/random-class-sessions/run.py 8051 8100
-
-Don't build or commit while sessions run. 100 sessions of 25 steps take about 10 minutes. Each session
-deletes and writes `t<SEED>` in the current folder, so use a folder of its own.
-
-| Variable | Effect |
+| Kind | A session |
 |---|---|
-| `PROJ=1` | The session runs in a project with a dependency, with files in and outside `src/` |
-| `INITBAD=1` | A wrong order of `initialize` counts (always set it) |
-| `ONELINE=1` | Classes typed on one line, and files with several methods on a line |
-| `BT` | Path of the `beamtalk` binary; default: this checkout's debug build |
+| `edits.py` | saves, removes and renames methods; defines, renames, removes and creates classes; loads files again, after an edit in an editor too, and one from outside the project; flushes; undoes |
+| `sends.py` | loads, patches, renames and removes four classes, or redefines them with `ClassBuilder`, while two compiled callers and a dynamic look-up send to old and new instances |
 
-`memwatch.sh`, started beside a round in the same folder, kills the node of a session above 1.5 GB and
-notes it in `growth.log`: growth is a finding by itself.
+```bash
+just build        # after every commit: the client and the workspace must be from one
+python3 scripts/dev/random-class-sessions/run.py --bt target/debug/beamtalk             # today's 50 sessions of each kind
+python3 scripts/dev/random-class-sessions/run.py --bt target/debug/beamtalk --kinds edits --seed 54 --count 1
+```
 
-## Reading a result
+The seed is today's date by default, so every day runs other sessions. 100 sessions take about 8 minutes with `--jobs 3` on 4 cores. No CI job runs this: use it for a change to loading, flushing, undo or renames, and before a release.
 
-`BAD 0` is clean. Otherwise a session prints the prompt line, `(site, got, want)` and the change before
-it. `show.py t<SEED> LINE` lists all changes up to that line with their answers; `t<SEED>/in.txt` can be
-piped into `beamtalk repl` again. An answer that starts with `!` is the kind of the error raised.
-Shrink the history by hand before blaming the runtime: the model can be wrong too.
+## What is compared
 
-Known, and not a bug of the runtime:
+`edits.py`, after each step: the superclass of every class, and what its four selectors and its field answer on both sides (own value, `self`, `super`, another class). Then:
 
-- A class loaded while its superclass is missing is compiled as an actor until it is loaded again
-  (BT-7127). The model stops expecting this when the class is edited in between.
-- After `SC renameTo: #SB` and a new class `SC`, an edit of a subclass whose text still says `SC` moves it
-  to the new class.
+* A confirmed flush leaves nothing pending, and each file says what the model says: the class, its superclass and field, each method with its comment and side. So does a plain flush when no rename or removal is pending.
+* The file outside the project never changes.
+* The undo of the last edit gives back what was there before. The undo of all gives what the files say; if it leaves something, that is flushed and then compared.
+
+`sends.py`, after each step: untyped sends, sends typed per class, the class side, `super`, `self`, typed fields without a default, and for actors the order of `initialize`, and what `terminate:` and `onLinkedExit:reason:` do when an actor starts, loses a linked process and stops. By the seed the classes are values, actors or servers, and are typed at the prompt or in a project with a dependency.
+
+The model tests of ADR 0162 check the class registry through its API. This tool drives the real compiler, prompt and files instead, and shares no code with them.
+
+## Checking the checker
+
+Against commit b41a34a7f, the last one without the fix, `run.py --kinds edits --seed 1 --count 60` finds BT-7146: a class follows a new class that took the old name of its superclass (seeds 49 and 54). In the same run seeds 25 and 28 find a wrong conflict of a flush, which the same commit fixed.
+
+## Reading a difference
+
+`FOUND` says what differs, and the last changes. The folder of the session holds `log.txt` (each change and its answer), `in.txt` (the input, to pipe into `beamtalk repl`) and for `edits` in `start/` the files as they were. Reduce it by hand: the model can be wrong too, and what a refusal or an undo does is described in the comments of `ChangeLog`.
+
+`known.txt` lists the differences that are known, each with a reason. `run.py` counts them at the end of the output.
 
 ## Not covered
 
-`Workspace flush` and undo, sends during a change, typed fields without a default, `terminate:`,
-`onLinkedExit:reason:`, and more than one node.
+More than one class in a file, protocols, extensions, `tryCompile:source:`, class variables, edits from two sessions at once, sends during a change, and more than one node.
+
+A class that `sends.py` loads while its superclass is missing is compiled as an actor until it is loaded again (BT-7127); what it answers until then is not compared.
