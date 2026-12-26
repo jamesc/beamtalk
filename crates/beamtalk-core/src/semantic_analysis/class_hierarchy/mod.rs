@@ -1037,7 +1037,11 @@ impl ClassHierarchy {
         &self,
         class: &ClassDefinition,
     ) -> Option<EcoString> {
-        self.get_class(&class.name.name)?.superclass.clone()
+        match self.get_class(&class.name.name) {
+            Some(info) => info.superclass.clone(),
+            // A check run on its own, without the module's classes.
+            None => class.superclass.as_ref().map(|s| s.name.clone()),
+        }
     }
 
     /// Unlinks each class of `module` whose superclass is written `pkg@Name`
