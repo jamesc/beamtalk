@@ -190,9 +190,23 @@ kbd { font: inherit; font-size: 12px; opacity: .8; }
 .crumbs { display: flex; flex-wrap: wrap; align-items: center; gap: 0 8px; }
 .title { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 14px; }
 .doc { padding-top: 2px; max-width: 72ch; }
+.doc-quote, .doc-rule { margin: 0; }
 .doc > * + *, .doc .doc-p + * { margin-top: 5px; }
 .doc .doc-h { font-size: 14px; font-weight: 600; margin-bottom: 0; }
-.doc ul { margin: 5px 0 0; padding-left: 20px; }
+.doc :is(ul, ol) { margin: 5px 0 0; padding-left: 20px; }
+.doc li > :is(ul, ol) { margin-top: 0; }
+.doc li > * + *, .doc li > :is(p, pre, div) { margin-top: 5px; }
+/* What `DocFormat` makes, here and in the editor's hover. */
+.doc-table { overflow-x: auto; }
+.doc-table table { border-collapse: collapse; }
+.doc-table :is(th, td) { padding: 2px 14px 2px 0; border-bottom: 1px solid var(--line); text-align: left; vertical-align: top; min-width: 9ch; }
+.doc-table :is(th, td):last-child { padding-right: 0; }
+.doc-table th { font-weight: 600; }
+.doc-table .doc-right { text-align: right; }
+.doc-table .doc-center { text-align: center; }
+.doc-quote { padding-left: 10px; border-left: 2px solid var(--line); color: var(--mute); }
+.doc-rule { height: 0; border: 0; border-top: 1px solid var(--line); }
+:is(.doc, .cm-hover-doc) a { text-decoration: underline; text-underline-offset: 3px; }
 .def { padding-top: 6px; }
 .def summary { cursor: pointer; color: var(--mute); min-height: 24px; width: fit-content; }
 .tools { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; padding: 8px 0; }
@@ -271,7 +285,11 @@ kbd { font: inherit; font-size: 12px; opacity: .8; }
 .cm-editor .cm-goto-link { text-decoration: underline; cursor: pointer; }
 .cm-tooltip.cm-tooltip { background: var(--lift); color: var(--ink); border: 1px solid var(--line); border-radius: 8px; }
 .cm-tooltip .cm-hover-doc { max-width: 42rem; max-height: 22rem; overflow: auto; padding: 8px 12px; }
-.cm-tooltip .cm-hover-doc pre { margin: 0 0 6px; white-space: pre-wrap; font-family: var(--mono); font-size: 12px; }
+.cm-tooltip .cm-hover-doc > * + * { margin: 5px 0 0; }
+.cm-tooltip .cm-hover-doc :is(ul, ol) { margin: 5px 0 0; padding-left: 20px; }
+.cm-tooltip .cm-hover-doc li > :is(ul, ol) { margin-top: 0; }
+.cm-tooltip .cm-hover-doc .doc-h { font-size: 14px; font-weight: 600; }
+.cm-tooltip .cm-hover-doc pre { margin: 0; white-space: pre-wrap; font-family: var(--mono); font-size: 12px; }
 .cm-tooltip-autocomplete.cm-tooltip > ul { font-family: var(--mono); font-size: 12.5px; }
 .cm-tooltip-autocomplete.cm-tooltip > ul > li[aria-selected] { background: var(--pick); color: var(--ink); }
 

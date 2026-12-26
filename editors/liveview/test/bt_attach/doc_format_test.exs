@@ -10,6 +10,8 @@ defmodule BtAttach.DocFormatTest do
 
   alias BtAttach.DocFormat
 
+  defp escape(text), do: text |> Phoenix.HTML.html_escape() |> Phoenix.HTML.safe_to_string()
+
   # Render to a plain string for assertions.
   defp html(doc) do
     case DocFormat.to_html(doc) do
@@ -208,7 +210,245 @@ defmodule BtAttach.DocFormatTest do
     end
   end
 
+  # As `beamtalk doc` shows them (BT-7213).
+  describe "lists" do
+    test "an item goes on in the next line, indented by any amount or not at all" do
+      for indent <- ["", " ", "  ", "    ", "        ", "\t"] do
+        assert html("- one\n#{indent}goes on\n#{indent}and on\n- two") ==
+                 ~s(<ul class="doc-list"><li>one goes on and on</li><li>two</li></ul>)
+      end
+    end
+
+    test "nest, by indent" do
+      assert html("- a\n  - b\n    goes on\n    1. c\n- d") ==
+               ~s(<ul class="doc-list"><li>a<ul class="doc-list"><li>b goes on) <>
+                 ~s(<ol class="doc-list"><li>c</li></ol></li></ul></li><li>d</li></ul>)
+    end
+
+    test "are numbered, from the number they start with" do
+      assert html("1. one\n2. two\ngoes on\n3. three") ==
+               ~s(<ol class="doc-list"><li>one</li><li>two goes on</li><li>three</li></ol>)
+
+      assert html("3) x\n4) y") =~ ~s(<ol class="doc-list" start="3"><li>x</li>)
+    end
+
+    test "a wrapped line that starts with a number is no list, one that starts with 1. is" do
+      assert html("removals (ADR\n0112) go on") ==
+               ~s{<p class="doc-p">removals (ADR 0112) go on</p>}
+
+      assert html("Steps:\n1. one") =~ "<ol"
+    end
+
+    test "are as compact with blank lines between the items, and end at other text" do
+      assert html("- a\n\n- b\n\nText") ==
+               ~s(<ul class="doc-list"><li>a</li><li>b</li></ul><p class="doc-p">Text</p>)
+
+      assert html("- a\n* b") |> String.split("<ul") |> length() == 3
+    end
+
+    test "an item has other blocks: a paragraph, an example, a table" do
+      assert html("- a\n\n  more\n- b") =~ ~s(<li>a<p class="doc-p">more</p></li><li>b</li>)
+      assert html("- a\n\n      code") =~ ~s(<li>a<pre class="doc-code"><code>code</code></pre>)
+
+      out = with_control("- a:\n  ```beamtalk\n  x foo:\n    1\n\n  y\n  ```\n  more\n- b")
+
+      assert out =~
+               ~s(<li>a:<div class="doc-example"><pre class="doc-code"><code>x foo:\n  1\n\ny</code>)
+
+      assert out =~ ~s(</div><p class="doc-p">more</p></li><li>b</li>)
+    end
+
+    test "only a paragraph goes on without the indent, at any depth" do
+      after_list = ~s(</li></ul><p class="doc-p">Text</p>)
+      assert html("- | a |\n  |---|\n  | 1 |\nText") =~ "</table></div>" <> after_list
+      assert html("- Title\n  ===\nText") =~ "Title</h3>" <> after_list
+      assert html("> | a |\n> |---|\nText") =~ ~s(</blockquote><p class="doc-p">Text</p>)
+      assert html("> a\n>\nText") =~ ~s(</blockquote><p class="doc-p">Text</p>)
+      assert html("- a\n  - b\n    - c\n\n      more\nText") =~ ~s(<p class="doc-p">more Text</p>)
+    end
+
+    test "a line without the indent is text of the paragraph, even one like an underline" do
+      assert html("- a\n===") =~ "<li>a ===</li>"
+      assert html("> - a\n===\nb") =~ "<li>a === b</li>"
+      refute html("> <!--a\nb | c- 1. \n    #  ---> \n<!--\nb | c\n#  ") =~ "\0"
+      assert html("- - a\nx\n      - ```\ny") =~ ~r{</ul><p class="doc-p">y</p>$}
+      assert html("> a\nb\n> | h |\n> |---|\ny") =~ ~r{</blockquote><p class="doc-p">y</p>$}
+      assert html("> <!--\nb\n> -->") =~ ~s{</blockquote><p class="doc-p">b</p><blockquote}
+      assert html("> a\n<!-- b\nc -->\nd") =~ ~r{>a</p></blockquote><p class="doc-p">d</p>$}
+      assert html("- ```\n  <!--\n  ```\n  a\nb") =~ "a b"
+      assert html("- a\0\n\0b") =~ "<li>a\uFFFD \uFFFDb</li>"
+    end
+
+    test "with ragged lines in one paragraph are quick at any depth" do
+      for c <- ["c", "[:x | x]"] do
+        doc = "- a\n  - a\n    - a\n" <> String.duplicate("b\n      #{c}\n  d\n", 60)
+        {time, _} = :timer.tc(fn -> html(doc) end)
+        assert time < 2_000_000
+      end
+    end
+
+    test "code in an item ends with the item" do
+      assert html("- a\n\n      x\nText") =~
+               ~s(<code>x</code></pre></li></ul><p class="doc-p">Text</p>)
+
+      assert html("- a\n  ```\n  x\nText") =~
+               ~s(<code>x</code></pre></li></ul><p class="doc-p">Text</p>)
+    end
+  end
+
+  describe "tables" do
+    test "have a heading, rows of as many cells, and an alignment" do
+      assert html("| A | B | C |\n|---|:-:|--:|\n| 1 | `x` | 3 | 4 |\n| 5 |\nText | too") ==
+               ~s(<div class="doc-table"><table><thead><tr><th>A</th><th class="doc-center">B</th>) <>
+                 ~s(<th class="doc-right">C</th></tr></thead><tbody><tr><td>1</td>) <>
+                 ~s(<td class="doc-center"><code>x</code></td><td class="doc-right">3</td></tr>) <>
+                 ~s(<tr><td>5</td><td class="doc-center"></td><td class="doc-right"></td></tr>) <>
+                 ~s(<tr><td>Text</td><td class="doc-center">too</td><td class="doc-right"></td></tr>) <>
+                 ~s(</tbody></table></div>)
+    end
+
+    test "need no bars at the ends, may follow text, and end at a blank line" do
+      out = html("Modes:\na | b\n--|--\n1 | 2\n\nText")
+      assert out =~ ~s(<p class="doc-p">Modes:</p><div class="doc-table">)
+      assert out =~ ~s(<td>1</td><td>2</td></tr></tbody></table></div><p class="doc-p">Text</p>)
+    end
+
+    test "a bar in a cell is written with a backslash, in code too" do
+      assert html("| a |\n|---|\n| `x \\| y` \\| z |") =~ "<td><code>x | y</code> | z</td>"
+    end
+
+    test "a row of dashes is a row" do
+      out = html("| a | b |\n|---|---|\n| x | y |\n| - | - |")
+      assert out =~ "<tr><td>x</td><td>y</td></tr><tr><td>-</td><td>-</td></tr>"
+    end
+
+    test "text with a bar is not one, nor are rows without a matching heading" do
+      refute html("a | b\nc | d") =~ "<table"
+      refute html("a | b | c\n---|---") =~ "<table"
+    end
+
+    test "escape the author's text" do
+      out = html("| <b>a</b> |\n|---|\n| <img src=x> |")
+      assert out =~ "&lt;b&gt;a&lt;/b&gt;"
+      refute out =~ "<img"
+    end
+  end
+
+  describe "other blocks" do
+    test "a quote, a rule and an underlined heading" do
+      assert html("> a\n> - b\ngoes on\n\nText") ==
+               ~s(<blockquote class="doc-quote"><p class="doc-p">a</p><ul class="doc-list">) <>
+                 ~s(<li>b goes on</li></ul></blockquote><p class="doc-p">Text</p>)
+
+      assert html("a\n\n---\n\nb") =~ ~s(<hr class="doc-rule">)
+      assert html("Title\n=====\nb") == ~s(<h3 class="doc-h">Title</h3><p class="doc-p">b</p>)
+    end
+
+    test "a comment over more lines is not shown; one that never ends is text" do
+      assert html("a\n<!-- b\n```\nc -->\nd") == ~s(<p class="doc-p">a d</p>)
+      assert html("<!-- b") == ~s(<p class="doc-p">&lt;!-- b</p>)
+    end
+  end
+
+  describe "links" do
+    test "to the web or a mail address open in a new tab" do
+      assert html("See [the *docs*](https://a.b/c_(d)?e=1&f=2 \"t\").") ==
+               ~s{<p class="doc-p">See <a href="https://a.b/c_(d)?e=1&amp;f=2" target="_blank" } <>
+                 ~s(rel="noopener noreferrer">the <em>docs</em></a>.</p>)
+
+      assert html("<https://a.b>") =~ ~s(<a href="https://a.b" )
+      assert html("[m](mailto:a@b.c)") =~ ~s(<a href="mailto:a@b.c" )
+    end
+
+    test "have no other link or image in them" do
+      for label <- ["![a](https://i.j)", "[a](https://i.j)", "<https://i.j>"] do
+        out = html("[*b* #{label}](https://a.b)")
+        assert length(String.split(out, "<a ")) == 2
+        assert out =~ ~s(<a href="https://a.b" )
+        assert out =~ ~r/<em>b<\/em> (a|https:\/\/i\.j)<\/a>/
+      end
+    end
+
+    test "with any other address show their text only" do
+      for url <- [
+            "javascript:alert(1)",
+            "JaVaScRiPt:alert(1)",
+            "<java\tscript:alert(1)>",
+            "\\javascript:alert(1)",
+            "data:text/html,x",
+            "vbscript:x",
+            "file:///etc/passwd",
+            "//evil.example",
+            "docs/ADR/0001.md",
+            "#part"
+          ],
+          do: assert(html("[text](#{url})") == ~s{<p class="doc-p">text</p>})
+
+      refute html("<javascript:alert(1)>") =~ "<a"
+    end
+
+    test "cannot leave their attribute, nor hold a tag" do
+      out = html(~s|[<b>x</b>](https://a.b/"onclick="alert(1)) [y](<https://a.b/ onx=1>)|)
+      assert out =~ ~s{href="https://a.b/&quot;onclick=&quot;alert(1)"}
+      assert out =~ "&lt;b&gt;x&lt;/b&gt;"
+      assert length(String.split(out, "<a ")) == 2
+    end
+
+    test "are not made of a block's type or a list in the code" do
+      assert html("`[a](https://b.c)` and #[1, 2](x y)") ==
+               ~s{<p class="doc-p"><code>[a](https://b.c)</code> and #[1, 2](x y)</p>}
+    end
+  end
+
+  test "no input makes any tag or attribute but the renderer's own" do
+    :rand.seed(:exsss, {7, 2, 13})
+
+    parts =
+      ["<script>", "<img src=x onerror=y>", "\"", "'", "&", "[a](", "https://x.y", "javascript:z"] ++
+        [")", "<", ">", "`", "**", "*", "_", "~~", "\\", "|", "|---|", "\n", "\n\n", "- ", "1. "] ++
+        [
+          "    ",
+          "\t",
+          "> ",
+          "```",
+          "```beamtalk ",
+          "<!--",
+          "-->",
+          "# ",
+          "text",
+          " ",
+          "é",
+          <<0xE2>>
+        ]
+
+    own =
+      ~r/<\/?(p|h[3-6]|ul|ol|li|pre|code|div|table|thead|tbody|tr|th|td|blockquote|strong|em|del)>|<\/a>|<(hr|p|h[3-6]|ul|ol|pre|div|th|td|blockquote) class="doc-[a-z]+"( start="\d+")?>|<br>|<a href="(https?:\/\/|mailto:)[^"<>\s]+" target="_blank" rel="noopener noreferrer">/
+
+    for _ <- 1..3000 do
+      doc = Enum.map_join(1..Enum.random(1..25), fn _ -> Enum.random(parts) end)
+      rest = String.replace(html(doc) || "", own, "")
+      refute rest =~ ~r/[<>"]/, "#{inspect(doc)} gives #{inspect(rest)}"
+    end
+  end
+
   describe "inline spans" do
+    test "emphasis goes over lines and code, and the text of names and sums stays" do
+      assert html("a *b\nc* **`d` e**") ==
+               ~s(<p class="doc-p">a <em>b c</em> <strong><code>d</code> e</strong></p>)
+
+      for text <- ["snake_case_name", "2 * 3 * 4", "a ** b", "~> 1.2 ~> 2", "`open"],
+          do: assert(html(text) == ~s{<p class="doc-p">#{escape(text)}</p>})
+
+      assert html("***a*** ~~b~~ \\*c\\*") ==
+               ~s(<p class="doc-p"><em><strong>a</strong></em> <del>b</del> *c*</p>)
+
+      assert html("`` a`b ``") =~ "<code>a`b</code>"
+    end
+
+    test "two spaces or a backslash at the end of a line break it" do
+      assert html("a  \nb\\\nc\nd") == ~s(<p class="doc-p">a<br>b<br>c d</p>)
+    end
+
     test "inline code, bold and italic" do
       assert html("use `foo`") =~ "use <code>foo</code>"
       assert html("**bold** here") =~ "<strong>bold</strong> here"

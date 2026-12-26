@@ -3,33 +3,40 @@
 
 defmodule BtAttach.DocFormat do
   @moduledoc """
-  Render a Beamtalk doc-comment as a small, safe HTML documentation block for the
-  System Browser (BT-2558).
+  Render a Beamtalk doc-comment as a small, safe HTML documentation block (BT-2558).
 
-  The System Browser is the IDE's help destination: `browse_class_definition`
-  carries a class' comment and `browse_method_source` carries a method's `///`
-  doc-comment (the same text `Beamtalk help:` / `help:selector:` reads). Both are
-  authored as a small Markdown subset; this module turns that text into a
-  read-only HTML block so the browser reads like docs instead of a raw blob.
+  `browse_class_definition` carries a class' comment and `browse_method_source` a
+  method's `///` doc-comment (the same text `Beamtalk help:` / `help:selector:`
+  reads). Both are Markdown. `beamtalk doc` renders them with a CommonMark parser;
+  this module gives the same structure for what doc-comments use (BT-7213):
 
-  Supported Markdown subset (what Beamtalk doc-comments actually use):
+    * ATX (`#` .. `######`) and underlined headings
+    * fenced and indented code blocks
+    * bulleted and numbered lists, nested, with items that go on over more lines
+      or hold other blocks
+    * tables
+    * block quotes, rules and paragraphs
+    * the inline spans of `BtAttach.DocFormat.Inline`
 
-    * ATX headings — `#` .. `######`
-    * fenced code blocks — ` ```lang ` … ` ``` `
-    * indented code blocks — a block-start run of lines indented ≥4 spaces / a tab
-    * unordered lists — lines starting with `- ` or `* `
-    * blank-line-separated paragraphs
-    * inline `` `code` ``, `**bold**`, and `*italic*` / `_italic_` spans
+  The blocks follow CommonMark, with these differences: a fence may be indented by
+  any amount, a table may follow a line of text directly, and a list item's first
+  paragraph is never put in a `<p>`, so a list is as compact with blank lines
+  between its items as without.
 
-  Every piece of author text is HTML-escaped *before* any markup is added, so a
-  doc-comment can never inject HTML — the only tags emitted are the ones this
-  module produces. The result is a `Phoenix.HTML`-safe tuple, ready to render
-  directly in a HEEx template.
+  Every piece of author text is HTML-escaped, so a doc-comment can never inject
+  HTML — the only tags emitted are the ones this module and `Inline` produce. HTML
+  in a comment is shown as text, but for lines that are an HTML comment, which are
+  not shown. The result is a `Phoenix.HTML`-safe tuple, ready to render directly in
+  a HEEx template.
 
   A caller can put a control of its own on each Beamtalk example (the `:control`
   option). It gets the example's text as written, not escaped, and answers a
   `Phoenix.HTML.Safe` value; a HEEx template escapes the text it is given.
   """
+
+  import BtAttach.DocFormat.Inline, only: [escape: 1]
+
+  alias BtAttach.DocFormat.Inline
 
   @typedoc "A `Phoenix.HTML`-safe value, or `nil` when there is nothing to render."
   @type safe :: {:safe, iodata()} | nil
@@ -48,262 +55,436 @@ defmodule BtAttach.DocFormat do
   def to_html(nil, _opts), do: nil
 
   def to_html(doc, opts) when is_binary(doc) do
-    case String.trim(doc) do
-      "" ->
-        nil
-
-      _ ->
-        html =
-          doc
-          |> normalize_newlines()
-          |> String.split("\n")
-          |> blocks([], opts[:control])
-          |> Enum.reverse()
-
-        {:safe, html}
+    if blank?(doc) do
+      nil
+    else
+      {:safe, doc |> lines() |> blocks([]) |> render(opts[:control])}
     end
   end
+
+  # Before a line that is known to go on with a paragraph, whatever it looks like: one
+  # that a list item or a quote took without its indent or marker. So the levels
+  # inside don't find it out again, each by parsing. `to_html/2` takes the character
+  # out of the author's text.
+  @lazy "\0"
+
+  defp lines(doc), do: doc |> String.replace(@lazy, "\uFFFD") |> String.split(~r/\r\n|\r|\n/)
 
   # ── Block parsing ──────────────────────────────────────────────────────────
 
-  # Walk the lines, accumulating rendered blocks (newest-first; the caller
-  # reverses). Each clause consumes one block's worth of lines and recurses on
-  # the rest.
-  defp blocks([], acc, _control), do: acc
+  # Each step takes one block's lines off the front. The content of a list item or
+  # a quote is parsed by the same function, with its indent or marker taken off.
+  defp blocks([], acc), do: Enum.reverse(acc)
 
-  # Fenced code block: collect verbatim lines until the closing fence (or EOF),
-  # so code is never interpreted as markup.
-  defp blocks([line | rest], acc, control) do
+  defp blocks([line | rest] = lines, acc) do
     cond do
-      fence?(line) ->
-        {code_lines, after_fence} = take_until_fence(rest, [])
-        blocks(after_fence, [fenced_block(line, code_lines, control) | acc], control)
+      blank?(line) ->
+        blocks(rest, acc)
 
-      heading_level(line) > 0 ->
-        blocks(rest, [heading_block(line) | acc], control)
+      # The start of its paragraph was in a comment that ends only now.
+      lazy?(line) ->
+        {block, rest} = take_paragraph(lines, [])
+        blocks(rest, [block | acc])
 
-      list_item?(line) ->
-        {items, after_list} = take_list_items([line | rest], [])
-        blocks(after_list, [list_block(items) | acc], control)
+      fence = fence(line) ->
+        {code, rest} = take_fenced(rest, fence, [])
+        blocks(rest, [{:code, fence.language, code} | acc])
 
-      indented_code?(line) ->
-        # An indented code block at block-start (the fence?/heading/list clauses
-        # above already ruled those out, so a `>=4`-space / tab line here is a
-        # top-level code block — a list item's indented continuation never
-        # reaches this clause because `list_item?` claimed it first).
-        {code_lines, after_code} = take_indented_code([line | rest], [])
-        blocks(after_code, [code_block(strip_indent(code_lines)) | acc], control)
+      indent(line) >= 4 ->
+        {code, rest} = take_indented(lines, [])
+        blocks(rest, [{:code, nil, code} | acc])
 
-      blank?(line) or comment?(line) ->
-        # A paragraph separator on its own — nothing to emit.
-        blocks(rest, acc, control)
+      rest = after_comment(lines) ->
+        blocks(rest, acc)
+
+      heading = heading(line) ->
+        blocks(rest, [heading | acc])
+
+      rule?(line) ->
+        blocks(rest, [:rule | acc])
+
+      marker = marker(line) ->
+        {items, rest} = take_items(lines, marker, [])
+        blocks(rest, [{:list, marker.start, items} | acc])
+
+      quote?(line) ->
+        {quoted, rest} = take_quote(lines, false, [])
+        blocks(rest, [{:quote, blocks(quoted, [])} | acc])
+
+      table?(lines) ->
+        {table, rest} = take_table(lines)
+        blocks(rest, [table | acc])
 
       true ->
-        {para_lines, after_para} = take_paragraph([line | rest], [])
-        blocks(after_para, [paragraph_block(para_lines) | acc], control)
+        {block, rest} = take_paragraph(rest, [line])
+        blocks(rest, [block | acc])
     end
   end
 
-  # Collect lines up to (and consuming) the closing ``` fence. On EOF the open
-  # block still renders — an unterminated fence shows its content rather than
-  # swallowing the rest of the doc.
-  defp take_until_fence([], acc), do: {Enum.reverse(acc), []}
+  # Up to the closing fence. An unclosed fence goes on to the end, so that its
+  # content is shown.
+  defp take_fenced([], _fence, acc), do: {join(Enum.reverse(acc)), []}
 
-  defp take_until_fence([line | rest], acc) do
-    if fence?(line) do
-      {Enum.reverse(acc), rest}
-    else
-      take_until_fence(rest, [line | acc])
+  defp take_fenced([line | rest], fence, acc) do
+    if closes?(line, fence),
+      do: {join(Enum.reverse(acc)), rest},
+      else: take_fenced(rest, fence, [unindent(line, fence.indent) | acc])
+  end
+
+  # A blank line is part of indented code only when more of the code follows.
+  defp take_indented(lines, acc) do
+    {blank, rest} = Enum.split_while(lines, &blank?/1)
+
+    case rest do
+      [line | rest] ->
+        if indent(line) >= 4,
+          do: take_indented(rest, [unindent(line, 4) | Enum.map(blank, fn _ -> "" end) ++ acc]),
+          else: {join(Enum.reverse(acc)), lines}
+
+      [] ->
+        {join(Enum.reverse(acc)), []}
     end
   end
 
-  # Consecutive `- ` / `* ` lines form one list.
-  defp take_list_items([line | rest], acc) do
+  # The items that have the same kind of marker.
+  defp take_items([line | rest] = lines, %{kind: kind} = first, acc) do
+    case not rule?(line) and marker(line) do
+      %{kind: ^kind} = marker ->
+        {content, rest} = take_item(rest, marker.width, false, [marker.text])
+        take_items(rest, first, [blocks(content, []) | acc])
+
+      _ ->
+        case blank?(line) && Enum.drop_while(rest, &blank?/1) do
+          [_ | _] = next when acc != [] ->
+            # Blank lines between two items; those after the last one end the list.
+            if same_list?(hd(next), kind),
+              do: take_items(next, first, acc),
+              else: {Enum.reverse(acc), lines}
+
+          _ ->
+            {Enum.reverse(acc), lines}
+        end
+    end
+  end
+
+  defp take_items([], _first, acc), do: {Enum.reverse(acc), []}
+
+  defp same_list?(line, kind), do: not rule?(line) and match?(%{kind: ^kind}, marker(line))
+
+  # The lines of one item: those indented to its text, and a line that is not but
+  # goes on with its paragraph. `open` is whether the lines so far are known to end
+  # in a paragraph.
+  defp take_item([], _width, _open, acc), do: {Enum.reverse(acc), []}
+
+  defp take_item([line | rest] = lines, width, open, acc) do
     cond do
-      list_item?(line) -> take_list_items(rest, [strip_list_marker(line) | acc])
-      comment?(line) -> take_list_items(rest, acc)
-      true -> {Enum.reverse(acc), [line | rest]}
-    end
-  end
+      blank?(line) ->
+        next = Enum.find(rest, &(not blank?(&1)))
 
-  defp take_list_items([], acc), do: {Enum.reverse(acc), []}
+        if next && indent(next) >= width,
+          do: take_item(rest, width, false, ["" | acc]),
+          else: {Enum.reverse(acc), lines}
 
-  # A paragraph runs until a blank line or the start of another block kind. An
-  # indented-code line does *not* end a paragraph mid-stream: indented code is
-  # only recognised at block-start (after a blank line / doc start), so a wrapped
-  # paragraph line that happens to be indented stays part of the paragraph.
-  defp take_paragraph([line | rest], acc) do
-    cond do
-      # Skipped: at the end of the paragraph, an indented next line would start a code block.
-      comment?(line) ->
-        take_paragraph(rest, acc)
+      indent(line) >= width ->
+        line = unindent(line, width)
+        take_item(rest, width, open and plain?(line), [line | acc])
 
-      blank?(line) or fence?(line) or heading_level(line) > 0 or list_item?(line) ->
-        {Enum.reverse(acc), [line | rest]}
+      rest = after_comment(lines) ->
+        take_item(rest, width, open, acc)
+
+      lazy?(line) ->
+        take_item(rest, width, true, [line | acc])
+
+      # Any number is the next item's here, not only 1.
+      marker(line) == nil and not starts_block?(lines) and (open or open?(acc)) ->
+        take_item(rest, width, true, [@lazy <> line | acc])
 
       true ->
-        take_paragraph(rest, [line | acc])
+        {Enum.reverse(acc), lines}
     end
   end
 
-  defp take_paragraph([], acc), do: {Enum.reverse(acc), []}
+  # `open` is as for `take_item/4`.
+  defp take_quote([], _open, acc), do: {Enum.reverse(acc), []}
 
-  # Collect a run of indented-code lines. Blank lines *within* the block are kept
-  # (a blank line between two indented lines is part of the code), but a blank
-  # line that is the last line before a non-indented line ends the block and is
-  # not consumed — trailing blanks are trimmed so the `<pre>` has no empty tail.
-  defp take_indented_code([line | rest], acc) do
+  defp take_quote([line | rest] = lines, open, acc) do
     cond do
-      indented_code?(line) -> take_indented_code(rest, [line | acc])
-      blank?(line) and continues_indented_code?(rest) -> take_indented_code(rest, [line | acc])
-      true -> {Enum.reverse(acc), [line | rest]}
+      quote?(line) ->
+        line = String.replace(line, ~r/^\s*> ?/, "")
+        take_quote(rest, open and plain?(line), [line | acc])
+
+      lazy?(line) ->
+        take_quote(rest, true, [line | acc])
+
+      not blank?(line) and after_comment(lines) == nil and not starts_block?(lines) and
+          (open or open?(acc)) ->
+        take_quote(rest, true, [@lazy <> line | acc])
+
+      true ->
+        {Enum.reverse(acc), lines}
     end
   end
 
-  defp take_indented_code([], acc), do: {Enum.reverse(acc), []}
+  # Whether the line surely goes on with an open paragraph and leaves it open, for the
+  # levels inside too: they take off more of the indent. With dashes and bars it may be
+  # the second line of a table there, or an underline.
+  defp plain?(line) do
+    line = String.trim_leading(line)
 
-  # Is the NEXT non-blank line still indented code? Used to decide whether a blank
-  # line is interior to the code block or ends it. We look only at the first
-  # non-blank line: if it is indented the blank is interior; otherwise (prose, or
-  # end of input) the blank ends the block. (`Enum.find_value` can't be used here
-  # — `false` is falsy, so a `false` arm would not stop the scan and a later
-  # indented block could pull an intervening blank into this one.)
-  defp continues_indented_code?(lines) do
-    case Enum.find(lines, &(not blank?(&1))) do
-      nil -> false
-      line -> indented_code?(line)
+    not (blank?(line) or line =~ ~r/^([|:\-\s]+|=+\s*)$/ or String.contains?(line, "<!--") or
+           marker(line) != nil or starts_other?(line))
+  end
+
+  defp lazy?(line), do: String.starts_with?(line, @lazy)
+
+  # Whether lines, the last one first, end in a paragraph that can go on. One with the
+  # start of a comment can't: a later line may end the comment.
+  defp open?([last | _] = lines) do
+    text = if not blank?(last), do: lines |> Enum.reverse() |> blocks([]) |> last_paragraph()
+    text != nil and not (String.contains?(text, "<!--") and in_comment?(lines))
+  end
+
+  defp in_comment?(lines) do
+    line = Enum.find(lines, &(not lazy?(&1) and String.contains?(&1, ["<!--", "-->"])))
+    line != nil and line =~ ~r/^[\s>*+\-\d.)]*<!--(?!.*-->)/
+  end
+
+  # The text of the paragraph that the blocks end in, or `nil`.
+  defp last_paragraph(blocks) do
+    case List.last(blocks) do
+      {:paragraph, text} -> text
+      {:list, _, items} -> last_paragraph(List.last(items))
+      {:quote, blocks} -> last_paragraph(blocks)
+      _ -> nil
     end
   end
 
-  # Strip the common indent (a leading tab, else four spaces) from each code
-  # line, leaving the code's own relative indentation intact. Blank lines stay
-  # blank.
-  defp strip_indent(lines) do
-    Enum.map(lines, fn line ->
-      cond do
-        blank?(line) -> ""
-        String.starts_with?(line, "\t") -> String.slice(line, 1..-1//1)
-        String.starts_with?(line, "    ") -> String.slice(line, 4..-1//1)
-        true -> line
-      end
+  # A paragraph goes on to a blank line or another block. Indented code is no such
+  # block: a wrapped line may be indented. `acc` has its lines, the last one first.
+  defp take_paragraph([], acc), do: {paragraph(acc), []}
+
+  defp take_paragraph([line | rest] = lines, acc) do
+    cond do
+      lazy?(line) -> take_paragraph(rest, [String.trim_leading(line, @lazy) | acc])
+      # Before the others, so that a fence in a comment does not end the paragraph.
+      rest = after_comment(lines) -> take_paragraph(rest, acc)
+      line =~ ~r/^ {0,3}=+\s*$/ -> {{:heading, 1, text(acc)}, rest}
+      line =~ ~r/^ {0,3}-+\s*$/ -> {{:heading, 2, text(acc)}, rest}
+      blank?(line) or starts_block?(lines) -> {paragraph(acc), lines}
+      true -> take_paragraph(rest, [line | acc])
+    end
+  end
+
+  defp paragraph(lines), do: {:paragraph, text(lines)}
+
+  # Two spaces or a backslash at the end of a line break it: the one newline in the
+  # text that `Inline` gets.
+  defp text([last | before]) do
+    Enum.reduce(before, String.trim(last), fn line, text ->
+      if line =~ ~r/(  |\\)$/,
+        do: "#{line |> String.trim() |> String.trim_trailing("\\")}\n#{text}",
+        else: "#{String.trim(line)} #{text}"
     end)
   end
 
-  # ── Block renderers ──────────────────────────────────────────────────────────
+  # Whether the first of the lines starts a block that ends a paragraph.
+  defp starts_block?([line | _] = lines), do: starts_other?(line) or table?(lines)
 
-  defp code_block(lines) do
-    ["<pre class=\"doc-code\"><code>", escape(Enum.join(lines, "\n")), "</code></pre>"]
+  # The same but for a table: a row of a table may be all dashes.
+  defp starts_other?(line) do
+    fence(line) != nil or heading(line) != nil or rule?(line) or quote?(line) or
+      interrupts?(marker(line))
   end
 
-  defp fenced_block(fence, lines, control) do
-    code = Enum.join(lines, "\n")
+  # A line of prose can start with a number and a dot, so only 1 starts a list there.
+  defp interrupts?(nil), do: false
+  defp interrupts?(marker), do: marker.start in [nil, 1]
 
-    if control != nil and beamtalk?(fence) and not blank?(code) do
+  # ── Tables ───────────────────────────────────────────────────────────────────
+
+  defp table?([head, delimiters | _]) do
+    indent(head) < 4 and String.contains?(head, "|") and
+      delimiters =~ ~r/^\s*\|?\s*:?-+:?\s*(\|\s*:?-+:?\s*)*\|?\s*$/ and
+      length(cells(head)) == length(cells(delimiters))
+  end
+
+  defp table?(_lines), do: false
+
+  defp take_table([head, delimiters | rest]) do
+    aligns = delimiters |> cells() |> Enum.map(&align/1)
+    {rows, rest} = take_rows(rest, [])
+    {{:table, aligns, cells(head), Enum.map(rows, &fit(cells(&1), aligns))}, rest}
+  end
+
+  defp take_rows([line | rest] = lines, acc) do
+    if (blank?(line) or lazy?(line) or after_comment(lines)) || starts_other?(line),
+      do: {Enum.reverse(acc), lines},
+      else: take_rows(rest, [line | acc])
+  end
+
+  defp take_rows([], acc), do: {Enum.reverse(acc), []}
+
+  # `\|` is a bar in a cell, in code too.
+  defp cells(row) do
+    row
+    |> String.trim()
+    |> String.replace(~r/^\||(?<!\\)\|$/, "")
+    |> String.split(~r/(?<!\\)\|/)
+    |> Enum.map(&(&1 |> String.trim() |> String.replace("\\|", "|")))
+  end
+
+  # A row has as many cells as the heading.
+  defp fit(cells, aligns),
+    do: Enum.take(cells ++ Enum.map(aligns, fn _ -> "" end), length(aligns))
+
+  defp align(delimiter) do
+    case {String.starts_with?(delimiter, ":"), String.ends_with?(delimiter, ":")} do
+      {true, true} -> :center
+      {false, true} -> :right
+      _ -> nil
+    end
+  end
+
+  # ── Rendering ────────────────────────────────────────────────────────────────
+
+  defp render(blocks, control), do: Enum.map(blocks, &block(&1, control))
+
+  defp block({:code, language, code}, control) do
+    pre = ["<pre class=\"doc-code\"><code>", escape(code), "</code></pre>"]
+
+    if control != nil and language == "beamtalk" and not blank?(code) do
       control = code |> control.() |> Phoenix.HTML.Safe.to_iodata()
-      ["<div class=\"doc-example\">", code_block(lines), control, "</div>"]
+      ["<div class=\"doc-example\">", pre, control, "</div>"]
     else
-      code_block(lines)
+      pre
     end
   end
 
-  defp heading_block(line) do
-    level = heading_level(line)
-    text = line |> String.replace(~r/^\#{1,6}\s*/, "") |> String.trim()
+  defp block({:heading, level, text}, _control) do
     tag = "h#{min(level + 2, 6)}"
-    ["<", tag, " class=\"doc-h\">", inline(text), "</", tag, ">"]
+    ["<", tag, " class=\"doc-h\">", Inline.html(text), "</", tag, ">"]
   end
 
-  defp list_block(items) do
-    lis = Enum.map(items, fn item -> ["<li>", inline(item), "</li>"] end)
-    ["<ul class=\"doc-list\">", lis, "</ul>"]
+  defp block({:list, nil, items}, control),
+    do: ["<ul class=\"doc-list\">", Enum.map(items, &item(&1, control)), "</ul>"]
+
+  defp block({:list, start, items}, control) do
+    start = if start != 1, do: " start=\"#{start}\"", else: ""
+    ["<ol class=\"doc-list\"", start, ">", Enum.map(items, &item(&1, control)), "</ol>"]
   end
 
-  defp paragraph_block(lines) do
-    text = lines |> Enum.map(&String.trim/1) |> Enum.join(" ")
-    ["<p class=\"doc-p\">", inline(text), "</p>"]
+  defp block({:table, aligns, head, rows}, _control) do
+    [
+      "<div class=\"doc-table\"><table><thead>",
+      row("th", head, aligns),
+      "</thead><tbody>",
+      Enum.map(rows, &row("td", &1, aligns)),
+      "</tbody></table></div>"
+    ]
   end
 
-  # ── Inline spans ─────────────────────────────────────────────────────────────
+  defp block({:quote, blocks}, control),
+    do: ["<blockquote class=\"doc-quote\">", render(blocks, control), "</blockquote>"]
 
-  # Split out `` `code` `` spans first so emphasis markers inside code are left
-  # literal, then escape every segment and add markup to the text segments only.
-  defp inline(text) do
-    ~r/`[^`]*`/
-    |> Regex.split(text, include_captures: true, trim: true)
-    |> Enum.map(fn segment ->
-      case code_span(segment) do
-        {:ok, code} -> ["<code>", escape(code), "</code>"]
-        :no -> segment |> escape() |> emphasis()
-      end
-    end)
+  defp block({:paragraph, text}, _control),
+    do: ["<p class=\"doc-p\">", Inline.html(text), "</p>"]
+
+  defp block(:rule, _control), do: "<hr class=\"doc-rule\">"
+
+  defp item([{:paragraph, text} | blocks], control),
+    do: ["<li>", Inline.html(text), render(blocks, control), "</li>"]
+
+  defp item(blocks, control), do: ["<li>", render(blocks, control), "</li>"]
+
+  defp row(tag, cells, aligns) do
+    cells =
+      Enum.zip_with(cells, aligns, fn cell, align ->
+        class = if align, do: " class=\"doc-#{align}\"", else: ""
+        ["<", tag, class, ">", Inline.html(cell), "</", tag, ">"]
+      end)
+
+    ["<tr>", cells, "</tr>"]
   end
 
-  defp code_span(<<"`", _::binary>> = seg) do
-    if String.ends_with?(seg, "`") and byte_size(seg) >= 2 do
-      {:ok, String.slice(seg, 1..-2//1)}
-    else
-      :no
-    end
-  end
-
-  defp code_span(_), do: :no
-
-  # Bold before italic so `**x**` is not mis-split by the single-`*` rule. Runs on
-  # already-escaped text, so the captured groups carry no raw HTML. No dotall flag
-  # is needed: `inline/1` only ever sees single-line text (paragraphs are joined
-  # with spaces, list items and headings are one line), so the spans never cross a
-  # newline.
-  defp emphasis(escaped) do
-    escaped
-    |> String.replace(~r/\*\*(.+?)\*\*/, "<strong>\\1</strong>")
-    |> String.replace(~r/(?<![\*\w])\*(?!\s)([^*]+?)\*(?![\*\w])/, "<em>\\1</em>")
-    |> String.replace(~r/(?<![_\w])_(?!\s)([^_]+?)_(?![_\w])/, "<em>\\1</em>")
-  end
-
-  # ── Line classifiers ─────────────────────────────────────────────────────────
-
-  defp normalize_newlines(text) do
-    text
-    |> String.replace("\r\n", "\n")
-    |> String.replace("\r", "\n")
-  end
+  # ── Lines ────────────────────────────────────────────────────────────────────
 
   defp blank?(line), do: String.trim(line) == ""
 
-  # A line that is an HTML comment (`<!-- btskip: … -->`, a note to the doc-example
-  # runner) is not shown, as in any Markdown.
-  defp comment?(line), do: line =~ ~r/^\s*<!--.*-->\s*$/
+  defp join(lines), do: Enum.join(lines, "\n")
 
-  defp fence?(line), do: String.starts_with?(String.trim_leading(line), "```")
+  # The columns of white space a line starts with; a tab goes to the next fourth.
+  defp indent(line, column \\ 0)
+  defp indent(<<" ", rest::binary>>, column), do: indent(rest, column + 1)
+  defp indent(<<"\t", rest::binary>>, column), do: indent(rest, tab_stop(column))
+  defp indent(_line, column), do: column
+
+  # The line without its first `width` columns of white space, or as many as it has.
+  defp unindent(line, width, column \\ 0)
+
+  defp unindent(line, width, column) when column >= width,
+    do: String.duplicate(" ", column - width) <> line
+
+  defp unindent(<<" ", rest::binary>>, width, column), do: unindent(rest, width, column + 1)
+
+  defp unindent(<<"\t", rest::binary>>, width, column),
+    do: unindent(rest, width, tab_stop(column))
+
+  defp unindent(line, _width, _column), do: line
+
+  defp tab_stop(column), do: div(column, 4) * 4 + 4
 
   # The language is the first word after the fence.
-  defp beamtalk?(fence), do: fence =~ ~r/^\s*```+\s*beamtalk(\s|$)/
-
-  defp heading_level(line) do
-    case Regex.run(~r/^(\#{1,6})\s/, line) do
-      [_, hashes] -> String.length(hashes)
-      _ -> 0
+  defp fence(line) do
+    case Regex.run(~r/^\s*(`{3,}(?=[^`]*$)|~{3,})\s*(\S*)/, line) do
+      [_, mark, language] -> %{mark: mark, language: language, indent: indent(line)}
+      nil -> nil
     end
   end
 
-  defp list_item?(line) do
-    Regex.match?(~r/^\s*[-*]\s+\S/, line)
+  defp closes?(line, %{mark: mark}) do
+    line = String.trim(line)
+    String.starts_with?(line, mark) and String.trim(line, String.first(mark)) == ""
   end
 
-  # An indented code line: a non-blank line that starts with a tab or at least
-  # four spaces. Callers only test this at block-start, after the fence/heading/
-  # list classifiers have run, so it never claims a list marker or a fence.
-  defp indented_code?(line) do
-    not blank?(line) and (String.starts_with?(line, "\t") or String.starts_with?(line, "    "))
+  defp heading(line) do
+    case Regex.run(~r/^ {0,3}(\#{1,6})(?:\s+(.*?))??(?:\s+\#+)?\s*$/, line) do
+      [_, hashes | text] -> {:heading, String.length(hashes), Enum.join(text)}
+      nil -> nil
+    end
   end
 
-  defp strip_list_marker(line) do
-    line |> String.replace(~r/^\s*[-*]\s+/, "") |> String.trim()
+  defp rule?(line), do: line =~ ~r/^ {0,3}([-*_])\s*(\1\s*){2,}$/
+
+  defp quote?(line), do: line =~ ~r/^ {0,3}>/
+
+  # The marker of a list item: its kind, the number of a numbered item, the columns
+  # its text is indented by, and that text.
+  defp marker(line) do
+    case Regex.run(~r/^( {0,3})(?:([-*+])|(\d{1,9})([.)]))(\s+)(\S.*)$/, line) do
+      [_, before, bullet, number, dot, space, text] ->
+        # Text five or more columns after the marker is indented code.
+        mark = before <> bullet <> number <> dot
+        gap = indent(space, String.length(mark)) - String.length(mark)
+
+        {gap, text} =
+          if gap > 4, do: {1, String.duplicate(" ", gap - 1) <> text}, else: {gap, text}
+
+        start = if number != "", do: String.to_integer(number)
+        %{kind: bullet <> dot, start: start, width: String.length(mark) + gap, text: text}
+
+      nil ->
+        nil
+    end
   end
 
-  defp escape(text) do
-    text
-    |> Phoenix.HTML.html_escape()
-    |> Phoenix.HTML.safe_to_string()
+  # The lines after an HTML comment that has its lines to itself (`<!-- btskip: … -->`,
+  # a note to the doc-example runner), or `nil` when the lines don't start with one.
+  defp after_comment([line | _] = lines) do
+    if line =~ ~r/^\s*<!--/ do
+      case Enum.drop_while(lines, &(not String.contains?(&1, "-->"))) do
+        [last | rest] -> if last =~ ~r/^((?!-->).)*-->\s*$/, do: rest
+        [] -> nil
+      end
+    end
   end
 end

@@ -569,7 +569,7 @@
    doc-comment (or, on a class-definition tab, the class comment) as formatted
    docs. `flex: none` so it sits above the growing CodeMirror editor; the body
    scrolls if a long doc would otherwise crowd the editor out. The HTML is
-   produced by `BtAttach.DocFormat` (a small, escaped Markdown subset).
+   produced by `BtAttach.DocFormat` (escaped Markdown).
 
    Collapsible (BT-2558): the same `///` text is already present verbatim in the
    editable source below, so the rendered body would otherwise show it twice and
@@ -621,7 +621,7 @@
 .doc-body-inline .doc-h:first-child { margin-top: 0; }
 .doc-body-inline .doc-list {
   margin: 0 0 8px; padding-left: 20px;
-  list-style: disc; color: var(--ink);
+  color: var(--ink);
 }
 .doc-body-inline .doc-list li { margin: 2px 0; }
 .doc-body-inline .doc-code {
@@ -632,8 +632,27 @@
   white-space: pre;
 }
 .doc-body-inline .doc-code code {
-  background: none; padding: 0; font: inherit; color: inherit;
+  background: none; padding: 0; border: none; font: inherit; color: inherit;
 }
+/* The same in the documentation block and in the editor's hover: the blocks that
+   need no other size there. A table scrolls by itself, so that the page does not. */
+:is(.doc-body-inline, .cm-hover-doc) ul.doc-list { list-style: disc; }
+:is(.doc-body-inline, .cm-hover-doc) ol.doc-list { list-style: decimal; }
+:is(.doc-body-inline, .cm-hover-doc) li > .doc-list { margin-bottom: 0; }
+:is(.doc-body-inline, .cm-hover-doc) li > :is(.doc-p, .doc-code, .doc-table) { margin: 4px 0; }
+.doc-table { margin: 0 0 8px; overflow-x: auto; }
+.doc-table table { border-collapse: collapse; }
+.doc-table :is(th, td) {
+  padding: 2px 14px 2px 0; border-bottom: 1px solid var(--line);
+  text-align: left; vertical-align: top; min-width: 9ch;
+}
+.doc-table :is(th, td):last-child { padding-right: 0; }
+.doc-table th { font-weight: 600; }
+.doc-table .doc-right { text-align: right; }
+.doc-table .doc-center { text-align: center; }
+.doc-quote { margin: 0 0 8px; padding-left: 10px; border-left: 2px solid var(--line); color: var(--muted); }
+.doc-rule { margin: 0 0 8px; border: 0; border-top: 1px solid var(--line); }
+:is(.doc-body-inline, .cm-hover-doc) a { color: var(--accent); text-decoration: underline; }
 /* Inline `code` spans: a subtle monospace pill so a literal selector / value
    stands out from prose without the weight of a code panel. */
 .doc-body-inline code {
@@ -913,7 +932,7 @@
 .cm-tooltip .cm-hover-doc .doc-h {
   margin: 8px 0 4px; font-weight: 700; font-size: 12.5px;
 }
-.cm-tooltip .cm-hover-doc .doc-list { margin: 0 0 6px; padding-left: 18px; list-style: disc; }
+.cm-tooltip .cm-hover-doc .doc-list { margin: 0 0 6px; padding-left: 18px; }
 .cm-tooltip .cm-hover-doc .doc-list li { margin: 1px 0; }
 .cm-tooltip .cm-hover-doc code {
   padding: 0 3px; border-radius: 3px; background: var(--code-bg);
