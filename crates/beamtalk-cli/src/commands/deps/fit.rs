@@ -300,6 +300,22 @@ struct Round {
     clashes: Vec<Clash>,
 }
 
+impl Round {
+    /// A version that does not work is the doing of whoever names that version.
+    fn blame_who_named_the_version(&mut self) {
+        for clash in &mut self.clashes {
+            if !matches!(clash.kind, ClashKind::With(_))
+                && let Some(version) = self.used.get(&clash.package)
+                && let Some(by) = self.named[&clash.package]
+                    .iter()
+                    .find(|by| by.version() == Some(version.as_str()))
+            {
+                clash.first = by.clone();
+            }
+        }
+    }
+}
+
 /// Walk the graph breadth first with the versions in `chosen`. A package that
 /// is not in it is used in the version named first.
 fn walk(
@@ -324,7 +340,10 @@ fn walk(
     )]);
 
     while let Some((declaring_root, dependencies, chain, scope)) = queue.pop_front() {
-        let declaring = chain.last().cloned();
+        let release = match chain.last() {
+            Some((name, version)) => (name.clone(), Some(version.clone())),
+            None => (project.name.to_string(), None),
+        };
         for (name, spec) in &dependencies {
             let mut source = match pins.get(name) {
                 Some(version) if chain.is_empty() => DependencySource::Registry {
@@ -344,22 +363,16 @@ fn walk(
             };
             round
                 .needs
-                .entry((
-                    declaring
-                        .as_ref()
-                        .map_or(project.name, |(name, _)| name)
-                        .to_string(),
-                    declaring.as_ref().map(|(_, version)| version.clone()),
-                ))
+                .entry(release.clone())
                 .or_default()
                 .insert(name.clone(), requirer.clone());
-            let named = round.named.entry(name.clone()).or_default();
-            named.push(requirer.clone());
-            if named.len() > 1 {
-                if judge(&named[0].names, &requirer.names) != Fit::Same {
+            let requirers = round.named.entry(name.clone()).or_default();
+            requirers.push(requirer.clone());
+            if requirers.len() > 1 {
+                if judge(&requirers[0].names, &requirer.names) != Fit::Same {
                     round.clashes.push(Clash {
                         package: name.clone(),
-                        first: named[0].clone(),
+                        first: requirers[0].clone(),
                         kind: ClashKind::With(requirer),
                     });
                 }
@@ -409,17 +422,7 @@ fn walk(
     if !missing.is_empty() {
         return Walked::Missing(missing);
     }
-    // A version that does not work is the doing of whoever names that version.
-    for clash in &mut round.clashes {
-        if !matches!(clash.kind, ClashKind::With(_))
-            && let Some(version) = round.used.get(&clash.package)
-            && let Some(by) = round.named[&clash.package]
-                .iter()
-                .find(|by| by.version() == Some(version.as_str()))
-        {
-            clash.first = by.clone();
-        }
-    }
+    round.blame_who_named_the_version();
     Walked::Done(round)
 }
 

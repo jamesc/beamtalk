@@ -19,7 +19,7 @@ use std::fs;
 
 /// The versions that a project with `needs` uses, on Beamtalk 0.11.0, or what
 /// is in the way.
-fn choose(mut shelf: Shelf, needs: &[&str]) -> Result<Versions, fit::Clash> {
+fn choose(mut shelf: Shelf, needs: &[&str]) -> Result<Versions, Box<fit::Clash>> {
     let dependencies = dependencies(needs);
     let project = Project {
         name: "app",
@@ -30,7 +30,7 @@ fn choose(mut shelf: Shelf, needs: &[&str]) -> Result<Versions, fit::Clash> {
     let found = fit::resolve(&project, &Versions::new(), &mut shelf).unwrap();
     match found.clashes.into_iter().next() {
         None => Ok(found.versions),
-        Some(clash) => Err(clash),
+        Some(clash) => Err(Box::new(clash)),
     }
 }
 

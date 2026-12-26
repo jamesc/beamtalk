@@ -960,8 +960,7 @@ fn discover_deps(
                     SourceId::git(url, reference),
                     &format!("git: {url}"),
                     parent_name,
-                )? && ctx.graph.contains_key(dep_name)
-                {
+                )? {
                     continue;
                 }
                 let lock_entry = ctx.lockfile.get(dep_name);
@@ -1010,8 +1009,7 @@ fn discover_deps(
                     SourceId::Registry(version.clone()),
                     &format!("registry: {version}"),
                     parent_name,
-                )? && ctx.graph.contains_key(dep_name)
-                {
+                )? {
                     continue;
                 }
                 let checkout_root = resolve_registry_dep(env, ctx, dep_name, &used, parent_name)?;
