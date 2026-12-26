@@ -122,6 +122,7 @@ mod block_analysis;
 mod blocks;
 mod call_site_arg_checks;
 mod carrier;
+mod class_assumptions;
 mod class_builder_source;
 mod class_meta;
 mod class_method_codegen;
@@ -604,10 +605,8 @@ impl CoreErlangGenerator {
                 span,
                 ..
             } => self.generate_primitive(name, *is_quoted, *span),
-            // BT-5960 (BT-5922 slice 3): the generic expression path still
-            // answers a `match:` in whichever shape it has (`into_doc`), as the
-            // destructuring-assignment RHS needs; the typed answer is
-            // `generate_match`'s `Lowered`, which the producers read.
+            // BT-7177: `lower_expression_inner` lowers a `match:` itself, so that a
+            // threaded one answers a carrier; a carrier read here is an error.
             Expression::Match { .. } => self.lower_expression_inner(expr)?.into_value("match:"),
             Expression::StringInterpolation { segments, .. } => {
                 self.generate_string_interpolation(segments)

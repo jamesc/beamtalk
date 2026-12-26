@@ -146,10 +146,7 @@ fn test_generate_spawn_message_send() {
     assert_has(
         "spawn should use workspace-qualified module name",
         &output,
-        &[
-            &guarded_module("Counter", "bt@my_pkg@counter"),
-            ":'spawn'()",
-        ],
+        &[&module_read("Counter", "bt@my_pkg@counter"), ":'spawn'()"],
     );
 }
 
@@ -177,10 +174,7 @@ fn test_generate_spawn_with_message_send() {
     assert_has(
         "spawnWith: should generate spawn/1 call with package prefix",
         &output,
-        &[
-            &guarded_module("Counter", "bt@my_pkg@counter"),
-            ":'spawn'(42)",
-        ],
+        &[&module_read("Counter", "bt@my_pkg@counter"), ":'spawn'(42)"],
     );
 }
 
@@ -204,7 +198,7 @@ fn test_generate_spawn_monitored_message_send() {
         "spawnMonitored should call spawn_monitored/0",
         &output,
         &[
-            &guarded_module("Counter", "bt@my_pkg@counter"),
+            &module_read("Counter", "bt@my_pkg@counter"),
             ":'spawn_monitored'()",
         ],
     );
@@ -222,7 +216,7 @@ fn test_generate_spawn_monitored_message_send() {
         "spawnMonitoredWith: should call spawn_monitored/1",
         &output,
         &[
-            &guarded_module("Counter", "bt@my_pkg@counter"),
+            &module_read("Counter", "bt@my_pkg@counter"),
             ":'spawn_monitored'(42)",
         ],
     );
@@ -286,7 +280,7 @@ fn test_generate_spawn_monitored_async_message_send() {
         "spawnMonitoredAsync should call spawn_monitored_async/0",
         &output,
         &[
-            &guarded_module("Counter", "bt@my_pkg@counter"),
+            &module_read("Counter", "bt@my_pkg@counter"),
             ":'spawn_monitored_async'()",
         ],
     );
@@ -304,7 +298,7 @@ fn test_generate_spawn_monitored_async_message_send() {
         "spawnMonitoredAsyncWith: should call spawn_monitored_async/1",
         &output,
         &[
-            &guarded_module("Counter", "bt@my_pkg@counter"),
+            &module_read("Counter", "bt@my_pkg@counter"),
             ":'spawn_monitored_async'(42)",
         ],
     );
@@ -602,7 +596,7 @@ fn test_bt906_class_module_index_overrides_heuristic_for_spawn() {
         "class_module_index must override the heuristic for actor spawn",
         &output,
         &[
-            &guarded_module("EventBus", "bt@gang_of_four@observer@event_bus"),
+            &module_read("EventBus", "bt@gang_of_four@observer@event_bus"),
             ":'spawn'()",
         ],
     );
@@ -3605,10 +3599,7 @@ fn test_unqualified_class_reference_unchanged() {
     assert_has(
         "Unqualified spawn should use package heuristic.",
         &output,
-        &[
-            &guarded_module("Counter", "bt@my_app@counter"),
-            ":'spawn'()",
-        ],
+        &[&module_read("Counter", "bt@my_app@counter"), ":'spawn'()"],
     );
 }
 

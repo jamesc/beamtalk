@@ -59,6 +59,7 @@ dispatch falls through to 'Class' instance methods via beamtalk_dispatch:lookup/
     class_side_dispatch_found/5,
     class_side_dispatch_found/6,
     find_class_side_method_from_class/2,
+    is_supervisor_start/1,
     find_class_super_method/2,
     try_class_chain_fallthrough/3,
     require_not_removed/3,
@@ -66,6 +67,7 @@ dispatch falls through to 'Class' instance methods via beamtalk_dispatch:lookup/
     class_reply/1,
     instantiation_call_timeout/1,
     local_session_context/0,
+    missing_class_error/1,
     no_class_error/2,
     raise_undefined_class/1,
     require_class_of_package/3,
@@ -812,6 +814,10 @@ superclass.
 find_class_super_method(Selector, ClassName) ->
     find_class_side_method(Selector, superclass_from_ets(ClassName), ClassName).
 
+-doc "Whether a supervisor class answers `Selector` by starting its tree.".
+-spec is_supervisor_start(selector()) -> boolean().
+is_supervisor_start(Selector) -> ?IS_SUPERVISOR_START(Selector).
+
 -doc """
 The class-side chain walk from `ClassName` itself: what an external
 send, a class-side self-send and `respondsTo:` of `Selector` to `ClassName`
@@ -1188,6 +1194,34 @@ no_class_error(Name, Selector) ->
                 )
             )
     end.
+
+-doc """
+The error behind an `undef` with this stacktrace when a compiled send called the module of a class
+that isn't there (BT-7120): the `class_not_found` that a send which looks the class up raises.
+A class can also have lost its code only; the hint then says so. `none` for every other `undef`:
+the module is there, or it was no class method.
+""".
+-spec missing_class_error(term()) -> {ok, #beamtalk_error{}} | none.
+missing_class_error([{Module, FunName, [ClassSelf | _], _} | _]) when
+    is_atom(Module), ?IS_CLASS_OBJECT(ClassSelf)
+->
+    Name = beamtalk_class_object:name(ClassSelf),
+    case atom_to_binary(FunName) of
+        <<"class_", Selector/binary>> ->
+            case {erlang:module_loaded(Module), beamtalk_class_registry:class_exists(Name)} of
+                {true, _} ->
+                    none;
+                {false, false} ->
+                    {ok, no_class_error(Name, binary_to_atom(Selector))};
+                {false, true} ->
+                    Hint = module_not_loaded_hint(Name, Name, Module),
+                    {ok, beamtalk_error:new(class_not_found, Name, binary_to_atom(Selector), Hint)}
+            end;
+        _ ->
+            none
+    end;
+missing_class_error(_Stacktrace) ->
+    none.
 
 -doc """
 Raise `class_not_found` for a class name that is written in the source and that no class has: at
@@ -1679,9 +1713,20 @@ apply_class_method_body(
         throw:Nlr:NlrST when ?IS_NLR(Nlr) ->
             {nlr_relay, Nlr, NlrST};
         error:undef:ST ->
-            class_method_undef(
-                Body, ClassName, DefiningClass, DefiningModule, Selector, FunName, ST
-            );
+            %% The method itself can be missing too: `class_method_undef/7` answers that.
+            InBody = is_dispatch_undef(DefiningModule, FunName, ST) =:= false,
+            case InBody andalso missing_class_error(ST) of
+                {ok, Missing} ->
+                    Exception = beamtalk_exception_handler:ensure_wrapped(error, Missing, ST),
+                    log_relayed_raise(
+                        class_method_failed_format(Body), ClassName, Selector, error, Exception, ST
+                    ),
+                    {error, {raised, error, Exception, ST}};
+                _ ->
+                    class_method_undef(
+                        Body, ClassName, DefiningClass, DefiningModule, Selector, FunName, ST
+                    )
+            end;
         ErrClass:Error:ErrST ->
             case
                 is_stale_export_dnu(

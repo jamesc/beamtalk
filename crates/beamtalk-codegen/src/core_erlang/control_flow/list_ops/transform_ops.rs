@@ -82,7 +82,7 @@ impl CoreErlangGenerator {
         }
         // No mutations: use beamtalk_condition:count
         let list_var = self.fresh_temp_var("temp");
-        let recv_code = self.expression_doc(receiver)?;
+        let recv_code = self.operand_doc(receiver)?;
         let body_var = self.fresh_temp_var("temp");
         let body_code = self.list_op_callable_doc(body, Construct::Count.selector(), 1)?;
 
@@ -137,7 +137,7 @@ impl CoreErlangGenerator {
 
         // No mutations: use lists:flatmap
         let list_var = self.fresh_temp_var("temp");
-        let recv_code = self.expression_doc(receiver)?;
+        let recv_code = self.operand_doc(receiver)?;
         let body_var = self.fresh_temp_var("temp");
         let body_code = self.list_op_callable_doc(body, Construct::FlatMap.selector(), 1)?;
 
@@ -216,9 +216,9 @@ impl CoreErlangGenerator {
         // (Elem, Acc) to avoid any wrapper overhead. A non-literal callable is wrapped
         // to swap its arguments, in the list arm only.
         let list_var = self.fresh_temp_var("temp");
-        let recv_code = self.expression_doc(receiver)?;
+        let recv_code = self.operand_doc(receiver)?;
         let init_var = self.fresh_temp_var("temp");
-        let init_code = self.expression_doc(initial)?;
+        let init_code = self.operand_doc(initial)?;
         // The callable as bound ahead of the receiver test: a literal block in
         // foldl's parameter order, anything else as it is.
         let callable_var = self.fresh_temp_var("temp");
@@ -377,7 +377,7 @@ impl CoreErlangGenerator {
 
         // No mutations: use beamtalk_condition:takewhile
         let list_var = self.fresh_temp_var("temp");
-        let recv_code = self.expression_doc(receiver)?;
+        let recv_code = self.operand_doc(receiver)?;
         let body_var = self.fresh_temp_var("temp");
         let body_code = self.list_op_callable_doc(body, Construct::TakeWhile.selector(), 1)?;
 
@@ -438,7 +438,7 @@ impl CoreErlangGenerator {
 
         // No mutations: use beamtalk_condition:dropwhile
         let list_var = self.fresh_temp_var("temp");
-        let recv_code = self.expression_doc(receiver)?;
+        let recv_code = self.operand_doc(receiver)?;
         let body_var = self.fresh_temp_var("temp");
         let body_code = self.list_op_callable_doc(body, Construct::DropWhile.selector(), 1)?;
 
@@ -495,7 +495,7 @@ impl CoreErlangGenerator {
 
         // No mutations: use beamtalk_list:partition
         let list_var = self.fresh_temp_var("temp");
-        let recv_code = self.expression_doc(receiver)?;
+        let recv_code = self.operand_doc(receiver)?;
         let body_var = self.fresh_temp_var("temp");
         let body_code = self.list_op_callable_doc(body, Construct::Partition.selector(), 1)?;
 
@@ -554,7 +554,7 @@ impl CoreErlangGenerator {
 
         // No mutations: use beamtalk_list:group_by
         let list_var = self.fresh_temp_var("temp");
-        let recv_code = self.expression_doc(receiver)?;
+        let recv_code = self.operand_doc(receiver)?;
         let body_var = self.fresh_temp_var("temp");
         let body_code = self.list_op_callable_doc(body, Construct::GroupBy.selector(), 1)?;
 
@@ -640,7 +640,7 @@ impl CoreErlangGenerator {
 
         // No mutations: use beamtalk_list:sort_with
         let list_var = self.fresh_temp_var("temp");
-        let recv_code = self.expression_doc(receiver)?;
+        let recv_code = self.operand_doc(receiver)?;
         let body_var = self.fresh_temp_var("temp");
         let body_code = self.list_op_callable_doc(body, Construct::Sort.selector(), 2)?;
 

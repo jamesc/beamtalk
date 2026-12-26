@@ -26,6 +26,9 @@ const LIST: &str = "bt@stdlib@list";
 const TUPLE: &str = "bt@stdlib@tuple";
 
 /// The classes whose `selector` is read in place when the receiver is known to be of the class.
+///
+/// The runtime refuses to load a stdlib module that changes one of these methods, so no other
+/// method is read in place, whatever [`CoreErlangGenerator::read_in_place_doc`] has an arm for.
 pub(super) fn classes_read_in_place(selector: &str) -> Option<&'static [&'static str]> {
     match selector {
         "first" | "rest" | "isEmpty" => Some(&["List"]),
@@ -47,6 +50,14 @@ impl CoreErlangGenerator {
         args: &[String],
         send: Document<'static>,
     ) -> Document<'static> {
+        let class = match module {
+            LIST => "List",
+            TUPLE => "Tuple",
+            _ => return send,
+        };
+        if !classes_read_in_place(selector).is_some_and(|classes| classes.contains(&class)) {
+            return send;
+        }
         let list = || leaf::var(receiver.to_string());
         match (module, selector, args) {
             (LIST, "first", []) => {

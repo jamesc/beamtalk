@@ -998,6 +998,7 @@ publish_facts(Tag) ->
         process_bound_selectors => [Sel("pb")],
         constant_class_methods => #{Sel("cm") => Tag},
         caller_safe_primitives => #{Sel("cm") => Sel("prim")},
+        slot_getters => [Sel("sg")],
         doc => list_to_binary("doc " ++ integer_to_list(Tag)),
         field_defaults => #{Sel("iv") => Tag},
         is_constructible => Tag rem 2 =:= 0,

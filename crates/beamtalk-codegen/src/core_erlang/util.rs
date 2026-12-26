@@ -283,12 +283,8 @@ impl CoreErlangGenerator {
         let mutated = self.repl_loop_mutated();
         self.set_repl_loop_mutated(false);
         // BT-7135: a construct's tuple the caller is not told of is taken for the
-        // value, and the bindings in it are dropped. (`lower_expression` answers
-        // a `match:`'s tuple as a plain document.)
-        let writing_match = beamtalk_core::semantic_analysis::block_facts::match_arms(expr)
-            .is_some()
-            && self.repl_producer_locals(expr).is_some();
-        if (writing_match || matches!(lowered, Lowered::Carrier(_))) && !mutated {
+        // value, and the bindings in it are dropped.
+        if matches!(lowered, Lowered::Carrier(_)) && !mutated {
             self.report_threaded_ir_verify_errors(
                 &[super::threaded_ir::VerifyError::ConstructCarrierInPlace { at: expr.span() }],
                 "REPL input whose construct tuple is not marked for unpacking",

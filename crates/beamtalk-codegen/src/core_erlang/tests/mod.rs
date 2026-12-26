@@ -452,9 +452,20 @@ pub(crate) fn assert_parses(src: &str) {
     );
 }
 
-/// The module of `class` as compiled code reads it for a spawn: `module` while the class is in it
-/// (BT-7099).
+/// The module of `class` as the code of a class reads it for a spawn: `module` while the class is
+/// in it (BT-7099), which its guard says first (BT-7120).
 pub(crate) fn guarded_module(class: &str, module: &str) -> String {
+    format!(
+        "case case call 'bt_class_guard@{class}':'changed'() of \
+         <'false'> when 'true' -> '{module}' <_> when 'true' -> \
+         call 'persistent_term':'get'('$bt_superclass_module:{class}', '{module}') end of \
+         <'{module}'> when 'true' -> '{module}' <_> when 'true' -> \
+         call 'beamtalk_class_instantiation':"
+    )
+}
+
+/// [`guarded_module`] in code that has no `-on_load` to say what it relies on, as at the prompt.
+pub(crate) fn module_read(class: &str, module: &str) -> String {
     format!(
         "case call 'persistent_term':'get'('$bt_superclass_module:{class}', '{module}') of \
          <'{module}'> when 'true' -> '{module}' <_> when 'true' -> \
@@ -605,6 +616,7 @@ mod branch_context;
 mod call_site_lines;
 mod carrier_value_corpus;
 mod cascade_operand_state_corpus;
+mod class_assumptions;
 mod class_literal_signal;
 mod class_side_operand_producer_corpus;
 mod closed_fun_state_version;
