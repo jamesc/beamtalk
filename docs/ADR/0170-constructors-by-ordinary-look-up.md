@@ -143,7 +143,7 @@ So the change is built in two independent parts:
 
 | Part | `module_abi` | Why |
 |---|---|---|
-| **(a)** §1 and §2: the look-up, and the guard for literal `new:` | stays 7 | works in both directions, see below |
+| **(a)** §1 and §2: the look-up, and the guard for literal `new:` | not changed (7 when this was written, 8 since BT-7120) | works in both directions, see below |
 | **(b)** §3: thin spawn functions | raised by one, exact | the modules call a runtime function that an older runtime does not have. Without the new number the first `spawn` would fail with `undef` |
 
 Part (a) in both directions, run with the prototype:

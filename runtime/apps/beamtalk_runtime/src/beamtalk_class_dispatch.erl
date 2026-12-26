@@ -679,25 +679,13 @@ The class that has the method says whether it is a user's (`defines_user_class_n
 `defines_user_class_new1`, which the compiler publishes); a class that says nothing has a
 user's method.
 
-Remembered per class and selector as `{constructor_answer, ClassName, Selector}` in
-`beamtalk_class_derived_cache`: every input is in the class rows, whose every write flushes the
-cache.
+Read from the class rows each time, never remembered here. A write lands in the row a moment
+before the remembered answers go. The constructor route reads the class's module from the row
+first: with an older answer it could build a plain instance of a class that has just begun to
+inherit a constructor. The direct call and `self new` remember a verdict of their own.
 """.
 -spec constructor_answer(class_name(), selector()) -> allocator | own | user.
 constructor_answer(ClassName, Selector) ->
-    beamtalk_class_derived_cache:fetch(
-        {constructor_answer, ClassName, Selector},
-        fun() ->
-            Answer = compute_constructor_answer(ClassName, Selector),
-            case beamtalk_class_metadata:is_published(ClassName) of
-                true -> {cache, Answer};
-                false -> {nocache, Answer}
-            end
-        end
-    ).
-
--spec compute_constructor_answer(class_name(), selector()) -> allocator | own | user.
-compute_constructor_answer(ClassName, Selector) ->
     case find_class_side_method_from_class(Selector, ClassName) of
         not_found ->
             allocator;

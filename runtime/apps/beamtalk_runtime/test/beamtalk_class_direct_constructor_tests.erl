@@ -701,6 +701,32 @@ inherited_at_run_time(Selector, Args) ->
 
 -define(NEW0_HELPER, beamtalk_class_direct_ctor_new0_helper).
 
+%% ADR 0170 §1: a class's row changes a moment before the remembered answers go. A constructor
+%% sent in between, to a class that no longer has a `new` of its own, must run the inherited one.
+%% So the look-up must not remember its answer: this plants the one from before the change.
+constructor_answer_is_not_remembered_test_() ->
+    {setup, fun setup/0, fun(_) -> ok end, fun() ->
+        Name = 'ADR0170GapChild',
+        Parent = beamtalk_test_class:start(
+            'ADR0170GapParent',
+            class_info_with_module(?NEW0_HELPER, #{
+                defines_user_class_new0 => true, class_method_info => ?USER_NEW0
+            })
+        ),
+        Child = start_subclass(Name, 'ADR0170GapParent', #{defines_user_class_new0 => false}),
+        try
+            own = beamtalk_class_derived_cache:fetch(
+                {constructor_answer, Name, new}, fun() -> {cache, own} end
+            ),
+            ?assertEqual(user, beamtalk_class_dispatch:constructor_answer(Name, new)),
+            ?assertMatch(
+                {ok, {ancestor_new0, _}}, beamtalk_class_constructor:run(new, [], Name)
+            )
+        after
+            [beamtalk_test_class:stop(C) || C <- [Child, Parent]]
+        end
+    end}.
+
 %% BT-4479: a class with no `new` of its own runs an ancestor's user
 %% class-side `new`, on the direct path and in the class's owner alike.
 new0_chain_test_() ->

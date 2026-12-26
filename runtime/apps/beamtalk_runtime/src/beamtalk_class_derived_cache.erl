@@ -51,8 +51,6 @@ names: foreign modules (`lists`, `gen_server`, supervisor callbacks) are the
 common miss, and a miss that bypassed the cache would copy the whole map. The
 rows are bounded by the distinct module atoms asked about and flushed by the
 next class write),
-`{constructor_answer, ClassName, Selector}` (what a send of `new` or `new:` runs,
-`beamtalk_class_dispatch:constructor_answer/2`, ADR 0170),
 `{direct_constructor, ClassName, Selector}`, `{plain_constructor, Class, Selector}`,
 `{json_mapping, Class}` (a `JsonMappable` class's validated `JsonMapping`,
 `beamtalk_json_mapping:cached/2`, BT-5191)).
