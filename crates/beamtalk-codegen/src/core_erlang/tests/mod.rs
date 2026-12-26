@@ -603,6 +603,7 @@ mod binary_construction;
 mod block_value_arity_agreement;
 mod branch_context;
 mod call_site_lines;
+mod carrier_value_corpus;
 mod cascade_operand_state_corpus;
 mod class_literal_signal;
 mod class_side_operand_producer_corpus;

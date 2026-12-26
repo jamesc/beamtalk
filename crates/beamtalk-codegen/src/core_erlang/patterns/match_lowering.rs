@@ -645,6 +645,15 @@ impl CoreErlangGenerator {
                 let value_doc = self.threaded_value_doc(&tv.value);
                 return Ok(docvec![preamble, value_doc]);
             }
+            // BT-7177: a construct that is the arm can still answer a carrier, for
+            // a write to a variable of its own arms. Nothing after the arm reads
+            // that state (a write to an outer local or a field threads the
+            // `match:`), so the arm's value is the construct's.
+            if !self.is_repl_mode() {
+                return self
+                    .lower_expression(body)
+                    .map(Lowered::into_unwrapped_value);
+            }
             return self.expression_doc(body);
         };
         // BT-3947: an arm of a producer is a `BranchArm` frame, lowered as the

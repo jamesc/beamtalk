@@ -1116,9 +1116,12 @@ impl CoreErlangGenerator {
         // BT-4439: each name is written as the local-var assignment
         // branch above writes `name := ...`.
         let write_of = self.loop_body_local_write(plan, plan.use_tuple_acc);
+        let version_before = self.state_version();
         let (rhs_var, wrote) =
             self.lower_destructure_bind(pattern, value, frame, span, stmts, &write_of)?;
-        flags.has_mutations |= wrote;
+        // BT-7181: a write in the right-hand side advances the map even when the
+        // pattern binds no name (`{_, _} := {(x := 0), 2}`).
+        flags.has_mutations |= wrote || self.state_version() != version_before;
         if is_last {
             self.lower_destructure_last_expr(
                 stmts,
@@ -1636,7 +1639,17 @@ impl CoreErlangGenerator {
                     // bracketed call can select that mode for a body whose own
                     // statements advance nothing (a cast, an operator codegen proves
                     // numeric), so the raw value must not become the accumulator.
-                    let threads_here = has_mutations || has_plain_lets;
+                    //
+                    // BT-7181: so does a fold on the prompt's bindings map whose
+                    // body advances nothing
+                    // (`xs do: [:e | d at: e ifAbsent: [w := 1. w]]`). One that
+                    // threads a local and still advances nothing missed a
+                    // producer; it stays on the raw value, which the verifier
+                    // reports.
+                    let map_carried = !plan.use_tuple_acc
+                        && plan.threaded_locals.is_empty()
+                        && !fault!(FoldValueAsStateMap);
+                    let threads_here = has_mutations || has_plain_lets || map_carried;
                     if threads_here {
                         if !nothing_left {
                             let doc = self.bind_closed_expr_doc(expr, "_")?;
@@ -1644,10 +1657,9 @@ impl CoreErlangGenerator {
                         }
                     } else {
                         // BT-3863: the body's value is the accumulator, which
-                        // carries nothing. Only a fold that threads nothing
-                        // may end here; one that threads a local is
-                        // `FoldLocalsNotCarried` (BT-3839: a nested loop the
-                        // statement classifier missed answered its raw value).
+                        // carries nothing: `FoldLocalsNotCarried` (BT-3839: a
+                        // nested loop the statement classifier missed answered
+                        // its raw value).
                         let doc = self.lower_expression(expr).map(Lowered::into_doc)?;
                         stmts.push(Self::fold_accumulator(
                             FoldCarry::Value,
