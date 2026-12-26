@@ -261,6 +261,11 @@ apply_edit(File, Text, Entry, Kind) ->
         case find_replaced(Text, Entry, Kind, New) of
             {ok, Span, Prev} ->
                 {ok, beamtalk_workspace_span:splice(Text, Span, New)};
+            {ok, Span, Found} when is_binary(Prev) ->
+                case string:trim(Found) =:= string:trim(Prev) of
+                    true -> {ok, splice_moved(Text, Span, Found, New)};
+                    false -> {conflict, external_edit(File, Entry)}
+                end;
             {error, selector_not_found, _} when Prev =:= none ->
                 insert(File, Text, Entry, New);
             {error, Reason, Message} when
@@ -271,6 +276,30 @@ apply_edit(File, Text, Entry, Kind) ->
                 {conflict, external_edit(File, Entry)}
         end
     end.
+
+%% Put `New` where `Found` is, which is what the edit replaces but for the space around it.
+%% The edit was recorded against the file as the rename left it, without the edits made
+%% in between. One of those can have given a method that shared its line a line of its own
+%% (BT-7156). The method keeps the indentation and the line end that it has there.
+-spec splice_moved(binary(), beamtalk_workspace_changelog:span(), binary(), binary()) -> binary().
+splice_moved(Text, #{start := Start} = Span, Found, New) ->
+    Method = string:trim(Found),
+    case string:trim(New) of
+        Edited when Edited =/= <<>>, Method =/= Found ->
+            {At, Size} = binary:match(Found, Method),
+            Own = #{start => Start + At, 'end' => Start + At + Size},
+            case is_first_on_its_line(Text, Start + At) of
+                true -> beamtalk_workspace_span:splice(Text, Own, Edited);
+                false -> beamtalk_workspace_span:splice(Text, Span, New)
+            end;
+        _ ->
+            beamtalk_workspace_span:splice(Text, Span, New)
+    end.
+
+-spec is_first_on_its_line(binary(), non_neg_integer()) -> boolean().
+is_first_on_its_line(Text, At) ->
+    Line = lists:last(binary:split(binary:part(Text, 0, At), <<"\n">>, [global])),
+    string:trim(Line) =:= <<>>.
 
 %% Where the text that the edit replaces stands, and that text.
 -spec find_replaced(binary(), entry(), atom(), binary()) ->

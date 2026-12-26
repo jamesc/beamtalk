@@ -142,7 +142,7 @@ revert_e2e_test_() ->
             fun undoing_a_redefinition_after_a_method_was_undone_before_it/1,
             fun undoing_a_redefinition_leaves_an_earlier_rename_to_undo/1,
             fun undoing_a_redefinition_keeps_a_rename_made_before_the_last_one/1,
-            fun undoing_a_redefinition_is_refused_when_the_name_was_another_class_s/1,
+            fun undoing_a_redefinition_when_the_name_was_another_class_s/1,
             fun undoing_a_rename_does_not_undo_a_later_redefinition/1,
             fun undoing_a_removal_leaves_a_later_class_of_that_name/1,
             fun undoing_a_new_class_leaves_the_removal_before_it/1,
@@ -2191,8 +2191,9 @@ undoing_a_redefinition_keeps_a_rename_made_before_the_last_one(#{tmp := Tmp, uni
     end).
 
 %% Replaced, loaded from its file, renamed; then a new class took the old name and was
-%% replaced too. The first replacement is not one of the class that has the name now.
-undoing_a_redefinition_is_refused_when_the_name_was_another_class_s(Ctx) ->
+%% replaced too. The first replacement is not one of the class that has the name now, so
+%% it stays as it is (BT-7156).
+undoing_a_redefinition_when_the_name_was_another_class_s(Ctx) ->
     #{tmp := Tmp, unique := U} = Ctx,
     with_edit_servers(fun() ->
         {Name, Path, _Source} = saved_class(Tmp, "RedefTaken" ++ U),
@@ -2204,13 +2205,15 @@ undoing_a_redefinition_is_refused_when_the_name_was_another_class_s(Ctx) ->
         Other = filename:join(Tmp, "redef_taken_other_" ++ U ++ ".bt"),
         ok = file:write_file(Other, <<"Value subclass: ", Name/binary, "\n  g => 1\n">>),
         {ok, _} = beamtalk_repl_loader_reload:reload_class_file(Other),
+        Before = tracked_source(Name),
         ok = redefine(Name, <<"  field: b = 2\n">>),
         Pending = pending_kinds(Name),
-        Refused = beamtalk_workspace_interface_primitives:revert_method(Name, <<"class-def">>),
+        Undone = beamtalk_workspace_interface_primitives:revert_method(Name, <<"class-def">>),
         [
             ?_assertEqual(['class-def', 'class-def'], Pending),
-            ?_assertMatch({error, #beamtalk_error{}}, Refused),
-            ?_assertEqual(Pending, pending_kinds(Name))
+            ?_assertMatch({ok, _}, Undone),
+            ?_assertEqual(Before, tracked_source(Name)),
+            ?_assertEqual(['class-def'], pending_kinds(Name))
         ]
     end).
 
