@@ -461,8 +461,8 @@ Return the current OTP primary log level as an atom.
 
 A program's log starts at `warning`, above the primary level
 (`program_log_level/1`), until `logLevel/1` sets both. That start is not
-reported here: `Logger logLevel: Logger logLevel` would then raise the primary
-level and silence `Transcript`.
+reported here: this answers the node's level, and writing a handler's own
+level back would raise it for every other handler too.
 """.
 %% Narrow return: the primary log level is one of the eight standard
 %% OTP levels, or the special `all`/`none` sentinels that disable filtering.

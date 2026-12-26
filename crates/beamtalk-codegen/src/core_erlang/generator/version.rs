@@ -8,10 +8,9 @@
 //!
 //! **DDD Context:** Compilation — Code Generation
 
-use crate::core_erlang::carrier::CarrierRef;
 use crate::core_erlang::generator::CoreErlangGenerator;
 use crate::core_erlang::threaded_ir::{
-    self, BindOp, FrameId, ThreadedStmt, ValueRef, VersionCounter, VersionPrefix, VersionedVar,
+    self, BindOp, FrameId, ThreadedStmt, VersionCounter, VersionPrefix, VersionedVar,
 };
 use crate::core_erlang::util;
 use beamtalk_core::source_analysis::Span;
@@ -118,26 +117,6 @@ impl CoreErlangGenerator {
             span,
         });
         target_version
-    }
-
-    /// The "tuple two-hop" tail: after `let T = <expr> in …` bound a
-    /// `{Value, NewState}` tuple, steps the state to `element(2, T)`
-    /// (reading the pre-call `source_version`).
-    pub(in crate::core_erlang) fn bind_tuple_state(
-        &mut self,
-        out: &mut Vec<ThreadedStmt>,
-        frame: FrameId,
-        source_version: usize,
-        tuple_var: &str,
-        span: Span,
-    ) -> usize {
-        self.push_state_bind(
-            out,
-            frame,
-            VersionedVar::new(VersionPrefix::Bindings, source_version, frame),
-            BindOp::Direct(ValueRef::Doc(CarrierRef::new(tuple_var).state())),
-            span,
-        )
     }
 
     /// Sets the state version.

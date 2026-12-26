@@ -13,7 +13,6 @@ use super::super::threaded_ir::{
 use super::super::{CodeGenError, CoreErlangGenerator, Result};
 use super::StateAccFallbackReason;
 use super::conditionals::ArmFrame;
-use crate::core_erlang::carrier::CarrierRef;
 use beamtalk_cerl_doc::Document;
 use beamtalk_cerl_doc::docvec;
 use beamtalk_cerl_doc::leaf;
@@ -439,51 +438,20 @@ impl CoreErlangGenerator {
             expr,
             span,
             is_last,
-            frame,
             ..
         } = cx;
-        if is_last {
-            let tuple_var = self.fresh_temp_var("Tuple");
-            let result_var = self.fresh_temp_var("BranchResult");
-            let expr_doc = self
-                .lower_expression(expr)?
-                .into_carrier("conditional arm statement with mutations")?
-                .into_doc();
-            let source_version = self.state_version();
-            stmts.push(ThreadedStmt::Statement(
-                docvec![
-                    "let ",
-                    leaf::var(tuple_var.clone()),
-                    " = ",
-                    expr_doc,
-                    " in let ",
-                    leaf::var(result_var.clone()),
-                    " = ",
-                    CarrierRef::new(tuple_var.clone()).value(),
-                    " in ",
-                ],
-                span,
-            ));
-            self.bind_tuple_state(stmts, frame, source_version, &tuple_var, span);
+        let tuple_var = self.fresh_temp_var("Tuple");
+        let result_var = is_last.then(|| self.fresh_temp_var("BranchResult"));
+        self.bind_construct_tuple(
+            stmts,
+            expr,
+            "conditional arm statement with mutations",
+            &tuple_var,
+            result_var.as_deref(),
+        )?;
+        if let Some(result_var) = result_var {
             *last_result = Some(ValueRef::Var(result_var));
         } else {
-            let tuple_var = self.fresh_temp_var("Tuple");
-            let expr_doc = self
-                .lower_expression(expr)?
-                .into_carrier("conditional arm statement with mutations")?
-                .into_doc();
-            let source_version = self.state_version();
-            stmts.push(ThreadedStmt::Statement(
-                docvec![
-                    "let ",
-                    leaf::var(tuple_var.clone()),
-                    " = ",
-                    expr_doc,
-                    " in "
-                ],
-                span,
-            ));
-            self.bind_tuple_state(stmts, frame, source_version, &tuple_var, span);
             // BT-4460 / BT-4462: a construct reaching here threads
             // no local (every arm registers a nested construct
             // writing an arm-local as a producer, lowered above);

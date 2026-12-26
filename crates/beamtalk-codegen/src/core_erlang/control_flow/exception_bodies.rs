@@ -15,7 +15,6 @@ use super::LocalWrite;
 use super::analysis::ThreadedFamilies;
 use super::conditionals::ArmFrame;
 use super::exception_handling::{ArmEntry, ExceptionArm};
-use crate::core_erlang::carrier::CarrierRef;
 use beamtalk_cerl_doc::Document;
 use beamtalk_cerl_doc::docvec;
 use beamtalk_cerl_doc::form::{self, Layout};
@@ -558,36 +557,16 @@ impl CoreErlangGenerator {
                     if self.control_flow_has_mutations(expr)
                         && !self.arm_statement_is_producer(expr, arm.is_some())
                     {
-                        // E5 — nested mutation construct returns {Result,
-                        // State} tuple; C10-last's shape with ExResult
-                        // naming. Legacy read the target state name via
-                        // `peek_next_state_var()` (no mint) before building
-                        // the expr doc purely to have the LHS text ready —
-                        // the Bind below re-derives the same rendered name
-                        // from the version number instead, so the peek call
-                        // itself is no longer needed (it never minted
-                        // anything; only the ordering of the real mints
-                        // around it matters, and that ordering — Tuple,
-                        // ExResult, expr doc's own mints, then the bump —
-                        // is unchanged below).
+                        // E5 — a nested construct that answers its tuple.
                         let tuple_var = self.fresh_temp_var("Tuple");
                         let rv = self.fresh_temp_var("ExResult");
-                        let expr_doc = self
-                            .lower_expression(expr)?
-                            .into_carrier("handler body construct")?
-                            .into_doc();
-                        let source_version = self.state_version();
-                        stmts.push(ThreadedStmt::Statement(
-                            docvec![
-                                form::let_prefix(leaf::var(tuple_var.clone()), expr_doc),
-                                form::let_prefix(
-                                    leaf::var(rv.clone()),
-                                    CarrierRef::new(tuple_var.clone()).value()
-                                )
-                            ],
-                            span,
-                        ));
-                        self.bind_tuple_state(&mut stmts, frame, source_version, &tuple_var, span);
+                        self.bind_construct_tuple(
+                            &mut stmts,
+                            expr,
+                            "handler body construct",
+                            &tuple_var,
+                            Some(&rv),
+                        )?;
                         result_var = rv;
                     } else {
                         // E6/E7 — plain expression, no direct field

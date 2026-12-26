@@ -261,14 +261,9 @@ class BudgetsFile(unittest.TestCase):
         t = self.budget["targets"]
         self.assertEqual((t["wall_clock_minutes"], t["runner_minutes"], t["tolerance_pct"]), (14.0, 78.0, 10))
 
-    def test_the_interim_target_is_dated_above_the_real_one_and_names_its_issue(self):
-        t = self.budget["targets"]
-        self.assertGreaterEqual(t["interim_wall_clock_minutes"], t["wall_clock_minutes"])
-        self.assertIn("BT-", t["interim_ends"])
-        text = b.BUDGET_FILE.read_text(encoding="utf-8")
-        comment = text[:text.index("interim_wall_clock_minutes")]
-        self.assertIn("BT-6158", comment)  # the comment above the key names the issue that sets it
-        self.assertIn("BT-6084", comment)  # and the one that lowers it
+    def test_the_pull_request_is_held_to_the_real_target(self):
+        # Reached on 2026-12-26 (BT-6158). An interim target needs its own decision, and this test changed with it.
+        self.assertEqual([k for k in self.budget["targets"] if k.startswith("interim")], [])
 
     def test_every_ci_job_with_a_timeout_has_a_budget_and_back(self):
         in_ci = {name for name, job in self.jobs.items() if "timeout-minutes" in job}

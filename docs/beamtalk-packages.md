@@ -376,17 +376,22 @@ A git-backed index is cloned once per *registry*, not once per *project*: every 
 
 A git-backed index is refreshed when the age of the cached copy can change the answer:
 
-- `deps add NAME` without `--version`, `deps update`, `deps outdated`, `publish` and `registry site` refresh it first, since they ask what has been published lately.
+- `deps add NAME` without `--version`, `deps update`, `deps outdated` and `registry site` refresh it first, since they ask what has been published lately.
+- `publish` refreshes it first too, and fails if it can't: it never checks or writes an old copy.
 - `deps add NAME --version X.Y.Z`, and a build that has to resolve a pin the lockfile does not cover, use the cached copy if it lists that version, and refresh it once if it does not, before saying that the package or version does not exist.
 - A build whose lockfile covers every dependency does not read the index and needs no network.
 
-If a refresh fails (you are offline, or the registry is unreachable), the command carries on with the cached copy and says so, with the date of the latest registry change that copy holds:
+If a refresh fails (you are offline, or the registry is unreachable), every command but `publish` carries on with the cached copy and says so, with the date of the latest registry change that copy holds:
 
 ```text
 warning: could not refresh the registry index (https://github.com/my-org/internal-registry); using the cached copy dated 2026-03-14
 ```
 
 With no cached copy at all, the command fails.
+
+With a cached copy to fall back on, a refresh waits 30 seconds for the registry to answer. A clone, a push, and the refresh of `publish` wait 5 minutes. `BEAMTALK_GIT_TIMEOUT_SECS` sets another limit for all of them.
+
+A cached copy that can't be fast-forwarded is replaced by a fresh clone. If it holds a commit that never reached the registry (a `publish` whose push was rejected) or an entry not yet committed (one whose stage or commit failed), it is moved to `index.kept-N` beside the new one, and a warning names it. The same happens when git can't tell, for example for a clone owned by another user. `beamtalk` never deletes an `index.kept-N`: remove it once you have taken what you need from it. On a cache shared by several users, each replacement of another user's clone adds one.
 
 `BEAMTALK_REGISTRY_CACHE_DIR` overrides the cache *root* — a hash of the registry URL is still appended underneath it (same as the default location), so two different registry URLs pointed at the same override never clobber each other's clone. A relative value (e.g. `_build/registry`, for a per-project cache close to the pre-BT-2996 layout) is resolved against the project root, not the process's current directory — the same rule `BEAMTALK_REGISTRY` follows above — so the CLI, LSP and MCP server still agree on one absolute cache directory, and therefore one advisory lock file, for the same project even when they don't share a working directory. An absolute path (e.g. a team-wide mount, to share a pre-warmed clone across machines) is used as-is. A stale or corrupt cache is cleared by deleting its directory (or `~/.beamtalk/registry/` entirely, or `_build/registry/` via `beamtalk clean --deps` when the override is in effect) — it is rebuilt from a fresh clone on the next lookup.
 
@@ -610,7 +615,7 @@ beamtalk version bump major    # 1.2.3 -> 2.0.0
 
 `beamtalk publish` then, for the version currently in `beamtalk.toml`:
 
-1. **Preflights:** a clean git working tree, an `origin` remote, the release tag (`vX.Y.Z`) absent both locally and on `origin`, and the version not already recorded in the registry index (the index is refreshed first; if that fails, the check runs against the cached copy and [says so](#when-the-index-is-refreshed)).
+1. **Preflights:** a clean git working tree, an `origin` remote, the release tag (`vX.Y.Z`) absent both locally and on `origin`, and the version not already recorded in the registry index (the index is refreshed first; if that fails, `publish` stops there).
 2. Creates an annotated tag `vX.Y.Z` and pushes it to `origin` — `origin`'s URL becomes the index entry's `git` field.
 3. Updates the registry index: creates `packages/<name>.toml` for a package's first release, or appends a `[[versions]]` block for a subsequent one, then commits and pushes the change (skipped, with a note, when the registry is a plain local directory rather than a git checkout).
 
@@ -618,7 +623,7 @@ beamtalk version bump major    # 1.2.3 -> 2.0.0
 beamtalk publish --dry-run     # print what would happen without tagging, pushing, or writing anything
 ```
 
-**If step 3 fails** (stage, commit, or push), the tag from step 2 is already live on `origin`. `beamtalk publish`'s error message names exactly what's left to do — if the *push* failed, `git pull --rebase && git push` from the registry index's cache directory (see [Index cache location](#index-cache-location) above — `~/.beamtalk/registry/<hash of the URL>/index/` by default, or `<BEAMTALK_REGISTRY_CACHE_DIR>/<hash of the URL>/index/` when that env var overrides the cache root) (a plain `git push` suffices for a transient network error; `git pull --rebase` is needed if another author pushed to the same registry concurrently — if the rebase itself conflicts, resolve the conflict in `packages/<name>.toml`, then `git add packages/<name>.toml && git rebase --continue && git push`); if staging or the *commit* failed instead, there is no local commit yet, so `git add . && git commit -m "registry: <name> vX.Y.Z"` there first (substituting your package name and version, e.g. `registry: yaml v0.2.1`), then `git push`. Do **not** re-run `beamtalk publish` or bump the version in either case: the tag already exists, so a retry reports this same partial-failure message again — it recognizes the version isn't in the index yet and won't suggest bumping — and bumping the version anyway would permanently abandon the release you already tagged (BT-3000).
+**If step 3 fails** (stage, commit, or push), the tag from step 2 is already live on `origin`. (If a later command replaced the cached clone in the meantime, it warned that it kept yours at `index.kept-N` beside `index/`: do the following there.) `beamtalk publish`'s error message names exactly what's left to do — if the *push* failed, `git pull --rebase && git push` from the registry index's cache directory (see [Index cache location](#index-cache-location) above — `~/.beamtalk/registry/<hash of the URL>/index/` by default, or `<BEAMTALK_REGISTRY_CACHE_DIR>/<hash of the URL>/index/` when that env var overrides the cache root) (a plain `git push` suffices for a transient network error; `git pull --rebase` is needed if another author pushed to the same registry concurrently — if the rebase itself conflicts, resolve the conflict in `packages/<name>.toml`, then `git add packages/<name>.toml && git rebase --continue && git push`); if staging or the *commit* failed instead, there is no local commit yet, so `git add . && git commit -m "registry: <name> vX.Y.Z"` there first (substituting your package name and version, e.g. `registry: yaml v0.2.1`), then `git push`. Do **not** re-run `beamtalk publish` or bump the version in either case: the tag already exists, so a retry reports this same partial-failure message again — it recognizes the version isn't in the index yet and won't suggest bumping — and bumping the version anyway would permanently abandon the release you already tagged (BT-3000).
 
 **If step 2's tag push itself fails** (before step 3 runs at all), the annotated tag exists locally but not on `origin` — the opposite situation. Here the preflight's *local-tag check* rejects a retry with "Tag 'vX.Y.Z' already exists locally." Delete it first with `git tag -d vX.Y.Z`, then re-run `beamtalk publish`.
 
@@ -709,7 +714,7 @@ error: Unknown package 'foo' in qualified reference 'foo@Bar'
    = help: Add 'foo' to [dependencies] in beamtalk.toml
 ```
 
-A transitive dependency must be declared directly to be named in a qualifier. Single files and directories with no `beamtalk.toml` have no package set, so an undeclared qualifier is not reported there. The language server reports both too.
+A transitive dependency must be declared directly to be named in a qualifier. Single files and directories with no `beamtalk.toml` have no package set, so an undeclared qualifier is not reported there. The language server reports an undeclared qualifier, and a class of another package (below), too.
 
 The class must also be that package's. If `json` has no `Ctr` and your package has one, `json@Ctr` is an error, not your `Ctr`:
 

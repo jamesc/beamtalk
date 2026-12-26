@@ -20,7 +20,7 @@
 //! path remains for either family.
 
 use super::super::threaded_ir::{
-    self, ACC_LIST, AccSlot, BindOp, FoldAccValue, FoldCarry, FrameId, ThreadedStmt, ValueRef,
+    self, ACC_LIST, AccSlot, FoldAccValue, FoldCarry, FrameId, ThreadedStmt, ValueRef,
     VersionPrefix, VersionedVar, tuple_with_tail,
 };
 use super::super::{CodeGenError, CoreErlangGenerator, Result};
@@ -29,7 +29,6 @@ use super::list_ops::{BodyKind, EpilogueCx};
 use super::plan::ThreadingPlan;
 use crate::core_erlang::carrier::CarrierRef;
 use crate::core_erlang::carrier::Lowered;
-use crate::core_erlang::threading_analysis::ThreadedLocals;
 use beamtalk_cerl_doc::docvec;
 use beamtalk_cerl_doc::{Document, form, leaf};
 use beamtalk_core::ast::{Block, Expression};
@@ -649,10 +648,9 @@ impl CoreErlangGenerator {
 
     /// `Bind`-producing lowering of the generic (non-assignment) fallback —
     /// the direct counterpart of `lower_non_assign_expr`'s `BodyKind::Letrec`
-    /// arm (ADR 0111 Addendum 15). Every non-`is_last`/non-tuple-producing
-    /// shape is a pure opaque `Statement` (it touches none of `produces`'
-    /// tracked identities); the `is_last` nested-loop/fold shape is a real
-    /// `State` `Bind` (needed for `final_loop_arg_identities` to see it).
+    /// arm (ADR 0111 Addendum 15). What `expr` threads is spliced ahead of it;
+    /// the rest is an opaque `Statement` (it touches none of `produces`'
+    /// tracked identities).
     fn lower_letrec_non_assign_expr(
         &mut self,
         stmts: &mut Vec<ThreadedStmt>,
@@ -662,12 +660,8 @@ impl CoreErlangGenerator {
         has_direct_field_assignments: bool,
     ) -> Result<()> {
         let span = expr.span();
-        let mut prelude_stmts: Vec<ThreadedStmt> = Vec::new();
         // Every arm below discards the value of an `expr` that threads ahead.
-        let thread_scope = self.thread_ahead_discarded(expr, &mut prelude_stmts, frame)?;
-        let hoisted_anything = !prelude_stmts.is_empty();
-        stmts.extend(prelude_stmts);
-        let Some(thread_scope) = thread_scope else {
+        let Some(thread_scope) = self.thread_ahead_discarded(expr, stmts, frame)? else {
             return Ok(());
         };
 
@@ -699,36 +693,13 @@ impl CoreErlangGenerator {
                 ));
             }
         } else if is_last && !has_direct_field_assignments {
-            let produces_tuple = !hoisted_anything
-                && (self
-                    .threaded_locals_of(expr)
-                    .and_then(ThreadedLocals::into_lowered)
-                    .is_some()
-                    || self.control_flow_has_mutations(expr));
-            if produces_tuple {
-                let tuple_var =
-                    super::super::util::versioned_var("_NestTuple", self.state_version() + 1);
-                let expr_code = self.expression_doc(expr)?;
-                let source_version = self.state_version();
-                let _ = self.next_state_var();
-                let target_version = self.state_version();
-                stmts.push(ThreadedStmt::Statement(
-                    docvec![form::let_prefix(leaf::var(tuple_var.clone()), expr_code),],
-                    span,
-                ));
-                stmts.push(ThreadedStmt::Bind {
-                    target: VersionedVar::new(VersionPrefix::Bindings, target_version, frame),
-                    source: VersionedVar::new(VersionPrefix::Bindings, source_version, frame),
-                    op: BindOp::Direct(ValueRef::Doc(CarrierRef::new(tuple_var).state())),
-                    span,
-                });
-            } else {
-                let expr_code = self.expression_doc(expr)?;
-                stmts.push(ThreadedStmt::Statement(
-                    form::let_header(leaf::var("_"), expr_code),
-                    span,
-                ));
-            }
+            // A construct that threads something was threaded ahead: one that
+            // still answers its tuple here is an error, not a dropped write.
+            let expr_code = self.expression_doc(expr)?;
+            stmts.push(ThreadedStmt::Statement(
+                form::let_header(leaf::var("_"), expr_code),
+                span,
+            ));
         } else {
             let expr_code = self.lower_expression(expr)?.into_discarded();
             stmts.push(ThreadedStmt::Statement(
@@ -961,21 +932,7 @@ impl CoreErlangGenerator {
         // (`ConstructLocalsNotRebound`) rather than reread out of the
         // carrier, the legacy write-back BT-4462 deleted.
         let in_place = self.construct_locals_in_place(expr, span);
-        let doc = self
-            .lower_expression(expr)?
-            .into_carrier("fold body construct")?
-            .into_doc();
-        let new_state = self.next_state_var();
-        stmts.push(ThreadedStmt::Statement(
-            docvec![
-                form::let_prefix(leaf::var(tuple_var.clone()), doc),
-                form::let_prefix(
-                    leaf::var(new_state),
-                    CarrierRef::new(tuple_var.clone()).state()
-                ),
-            ],
-            span,
-        ));
+        self.bind_construct_tuple(stmts, expr, "fold body construct", &tuple_var, None)?;
         stmts.extend(in_place);
         if is_last {
             match kind {

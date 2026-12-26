@@ -1837,7 +1837,7 @@ run-only form, since the plain recipe would build what the job downloaded):
 
 **Doctests are a build step.** nextest and a directly run test binary do not run them, and `cargo test
 --doc` needs the full target directory. `just test-doctests` runs them for every package (so the
-integration packages too). The CI `build` job runs it; `test-rust-shard 1` still runs it for a local run.
+integration packages too). The CI `build-rust-tests` job runs it; `test-rust-shard 1` still runs it for a local run.
 
 **One commit throughout.** The client, the workspace node and the test binaries each carry the
 commit they were built from, and the node refuses a client of another one (BT-6937). So:
@@ -2008,22 +2008,11 @@ A pull request that touches code should take **14 minutes** of wall-clock and **
 (median, Linux). Both numbers, the tolerance and every job's budget are in one file,
 [`scripts/ci/ci-budget.toml`](../../scripts/ci/ci-budget.toml), changed by pull request.
 
-**Interim wall-clock target (BT-6158, owner decision 2026-12-15).** The 14 minutes stands, and the 78
-runner-minutes. The suite is not there yet (median 19.4 to 20.6 min on 2026-12-15; the runner-minutes were
-71.5), and a check that fails every day hides the failures it exists to show. So `ci-budget.toml` carries a
-dated `interim_wall_clock_minutes` beside the real target, and the check fails against it (same 10%
-tolerance): green when nothing has regressed, red when something has. The report prints both targets and the
-distance to the real one. The interim figure steps down and ends:
-
-| Interim | From |
-|---|---|
-| 20 min | 2026-12-15 (BT-6158) |
-| **16 min** | now: BT-6084 (EUnit in node groups) shortened `test-runtime`, the long chain `build` then `test-runtime` |
-| 14 min, and the two keys are deleted | when the `build` follow-up (BT-6158) is done |
-
-The runner-minutes target has no interim. The chains that set the wall-clock (2026-12-15, 20 runs): `build`
-7.8 then `test-runtime` 10.6, about 17.5 median; and `test-runtime-order` 13.2 median, which started at once
-and built for itself (it left the pull request on 2026-12-23).
+**Reached (BT-6158).** Over the 67 full green runs of 2026-12-25 and 26 the median was 13.2 minutes (p90
+15.6) and 61 runner-minutes; on 2026-12-15 it was about 20. `build` (2.4 minutes) and `build-rust-tests`
+(4.7) run side by side, and most runs end with a `test-rust` shard. While a target is out of reach,
+`ci-budget.toml` can carry a dated `interim_wall_clock_minutes` beside it, so that the check is red only
+when something got worse; there is none now.
 
 - **The check.** `just ci-budget` (`bt-ci ci-budget`) reads the last 20 successful pull-request runs of
   `ci.yml` through the REST API (`per_page=100&page=N`, paged explicitly) and prints the medians, the

@@ -1823,7 +1823,7 @@ test-rust-shard SHARD: build-erlang pack-rust-tests (run-test-rust-shard SHARD) 
 # Run-only form of `test-rust-shard` (BT-6089): shard SHARD of the fast tier from the nextest
 # archive, which it extracts into a private directory (the workspace path stays: `env!` paths are baked in).
 # It does not run the doctests (nextest cannot, and `cargo test --doc` needs the full target
-# directory): `test-doctests` is the build job's.
+# directory): `test-doctests` is the `build-rust-tests` job's.
 run-test-rust-shard SHARD:
     @{{py}} -I scripts/ci/just_recipes.py run-rust '--recipe=run-test-rust-shard' '--title=🧪 Running Rust tests (fast, shard {{ SHARD }}/{{ linux_rust_shards }})' '--done=Rust tests complete' '--archive={{ rust_archive }}' '--filterset={{ fast_filterset }}' '--partition=slice:{{ SHARD }}/{{ linux_rust_shards }}'
 

@@ -1,8 +1,8 @@
 // Copyright 2026 James Casey
 // SPDX-License-Identifier: Apache-2.0
 
-//! BT-7177, BT-7181: a construct that is read as a value, and a fold body that
-//! advances nothing.
+//! BT-7177, BT-7181, BT-7163: a construct that is read as a value or sent a
+//! message, and a fold body that advances nothing.
 //!
 //! * A `match:` with threaded arms answered a plain document, so its
 //!   `{Value, State}` carrier could be taken for the value: `l := e match: [...]`
@@ -11,6 +11,8 @@
 //! * At the prompt a `do:` whose body writes nothing answered the body's value
 //!   as the bindings map: `xs do: [:e | d at: e ifAbsent: [w := 1. w]]` replaced
 //!   the session's bindings when the value was a dictionary.
+//! * A statement whose construct has a construct as its receiver read its state
+//!   version after both were built, so the verifier refused right code.
 //!
 //! The first is a matter of types now (`generate_match` answers a `Lowered`, and
 //! each reader says which shape it wants), so the corpus proves that every
@@ -108,6 +110,63 @@ fn a_match_whose_arm_is_a_construct_passes_erlc() {
             assert_compiles_through_erlc(&format!("carrier_value_{i}_{j}"), &codegen(src));
         }
     }
+}
+
+/// Constructs that end in a `^` on one path, so that the statement reading them
+/// steps the state while it is built.
+const RECEIVERS: &[&str] = &[
+    "(e > 5 ifTrue: [w := e. true] ifFalse: [^e])",
+    "(e > 5 ifTrue: [^e] ifFalse: [w := e. true])",
+    "(e match: [1 -> (e > 5 ifTrue: [w := e. true] ifFalse: [^e]); _ -> false])",
+    "([w := e. e > 5] on: Error do: [:x | ^e])",
+    "([w := e. e > 5] ensure: [0])",
+];
+
+/// What the receiver `R` is sent, itself a construct.
+const SENDS: &[&str] = &[
+    "R ifTrue: [Error signal: \"m\"]",
+    "R ifTrue: [v := e. v] ifFalse: [0]",
+    "R ifFalse: [^0]",
+];
+
+/// Where that statement `S` stands in the body around it.
+const STATEMENTS: &[&str] = &["S", "S. l := e", "l := e. S", "e > 0 ifTrue: [S]"];
+
+/// Bodies the statement stands in beyond [`FRAMES`].
+const HANDLER_FRAMES: &[&str] = &[
+    "e := 1. [Error signal: \"m\"] on: Error do: [:x | B]",
+    "e := 1. [B] ensure: [0]",
+];
+
+#[test]
+fn a_construct_sent_to_a_construct_compiles_as_a_statement_of_any_body() {
+    let mut rows = Vec::new();
+    for receiver in RECEIVERS {
+        for send in SENDS {
+            let statement = send.replace('R', receiver);
+            for around in STATEMENTS {
+                let body = around.replace('S', &statement);
+                for frame in FRAMES.iter().chain(HANDLER_FRAMES) {
+                    let body = format!("l := 0. {}. l", frame.replace('B', &body));
+                    rows.extend(method_sources(&body));
+                }
+            }
+        }
+    }
+    let failures: Vec<String> = rows
+        .iter()
+        .filter_map(|src| match codegen_outcome(src) {
+            Ok(FieldCodegen::Compiles) => None,
+            other => Some(format!("{src}\n{other:?}")),
+        })
+        .collect();
+    assert!(
+        failures.is_empty(),
+        "{} of {} rows fail:\n{}",
+        failures.len(),
+        rows.len(),
+        failures.join("\n")
+    );
 }
 
 /// `do:` folds at the prompt whose body assigns only in a block that is no
