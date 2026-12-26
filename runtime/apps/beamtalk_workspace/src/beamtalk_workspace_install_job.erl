@@ -71,7 +71,8 @@ caller. A job started while the supervisor is restarting runs unsupervised.
     mark_edit/0,
     unmark_edit/0,
     claim_commit/0,
-    interrupt/1
+    interrupt/1,
+    env_deadline/0
 ]).
 %% The pieces `beamtalk_workspace_edit_executor` queues an edit with (ADR 0157
 %% A2): it builds the job in the submitter, starts the wrapper itself when the
@@ -610,6 +611,7 @@ env(Key, Default) ->
         _ -> Default
     end.
 
+-doc "How long an edit may run before it is ended (`install_job_deadline_ms`).".
 -spec env_deadline() -> timeout().
 env_deadline() ->
     case application:get_env(beamtalk_workspace, install_job_deadline_ms) of

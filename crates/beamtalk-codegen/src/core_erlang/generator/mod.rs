@@ -415,6 +415,10 @@ pub struct CoreErlangGenerator {
     /// variables it bound them to; a `self.x` read is that variable. Empty
     /// outside a `Value` instance method.
     pub(in crate::core_erlang) method_slots: Vec<super::value_type_codegen::slot_reads::SlotVar>,
+    /// BT-7110: the spans of the arms of the `match:` whose value is the method
+    /// being generated's answer, with nothing left to do after it. Empty when the
+    /// method does not end in one.
+    pub(in crate::core_erlang) answer_match_arms: Vec<beamtalk_core::source_analysis::Span>,
     /// ADR 0065: Whether the current class is a Server subclass.
     /// When true, `generate_handle_info` dispatches to `handleInfo:` with
     /// crash-on-error semantics (ADR 0134) instead of the default ignore-all stub.
@@ -761,6 +765,7 @@ impl CoreErlangGenerator {
             current_method_is_abstract: false,
             definitely_assigned_reads: std::collections::HashSet::new(),
             method_slots: Vec::new(),
+            answer_match_arms: Vec::new(),
             is_server_subclass: false,
             direct_call_eligible: DirectCallTable::default(),
             supervisor_classes: std::collections::HashSet::new(),

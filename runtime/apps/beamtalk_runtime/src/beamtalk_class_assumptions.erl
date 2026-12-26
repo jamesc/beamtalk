@@ -35,11 +35,13 @@ each before it writes that class. When a guard can't be changed, the registrar e
 compares all facts.
 
 **A class that isn't loaded contradicts nothing**, unlike one that is loaded without a superclass. Its
-caller can be loaded first, and the first use of the class loads it. When there is no such module on
-the node, the guard changes: the send then looks the class up and raises `class_not_found`. A module
-that goes away later, or that is refused when it is loaded, leaves `undef` at the call, which
-`beamtalk_exception_handler` turns into the same error. A class that is removed, renamed, or put into
-another module changes its guard whatever was recorded (`beamtalk_superclass_module`).
+caller can be loaded first, also after the superclass that defines the method, and the facts are
+compared when the class is loaded. A call before that runs the method that the source names. When the
+module of the class isn't on the node, the guard changes: the send then looks the class up and raises
+`class_not_found`. A module that goes away later, or that can't be loaded, leaves `undef` at the call,
+which `beamtalk_exception_handler` turns into the same error; a method that the class inherits still
+runs. A class that the runtime refuses, or that is removed, renamed, or put into another module,
+changes its guard whatever was recorded.
 
 The facts of a module stay when it is loaded again, because processes can still run its old code. At
 worst that changes a guard for a fact that nobody relies on any more.
@@ -59,6 +61,7 @@ worst that changes a guard for a fact that nobody relies on any more.
 -export_type([assumption/0, class_side/0]).
 
 -define(TABLE, ?MODULE).
+-define(DECLARED, {?MODULE, declared}).
 
 -type assumption() ::
     {module, Class :: atom()}
@@ -139,14 +142,20 @@ is_unguarded(Class) ->
 
 -spec new_package_classes(atom()) -> [atom()].
 new_package_classes(App) ->
-    Key = {?MODULE, guarded, App},
-    case persistent_term:get(Key, false) of
-        true ->
+    case declared() of
+        #{App := _} ->
             [];
-        false ->
-            ok = persistent_term:put(Key, true),
-            beamtalk_package:declared_classes(App)
+        Declared ->
+            Modules = beamtalk_package:declared_modules(App),
+            ok = persistent_term:put(?DECLARED, Declared#{App => Modules}),
+            maps:keys(Modules)
     end.
+
+%% The classes that each application had declared when it was first seen, with their modules. Only the
+%% registrar writes it.
+-spec declared() -> #{App :: atom() => #{Class :: atom() => module() | undefined}}.
+declared() ->
+    persistent_term:get(?DECLARED, #{}).
 
 %% The guard of each class that is mentioned, all loaded at once.
 -spec set_guards([{assumption(), ok | term()}]) -> ok.
@@ -219,7 +228,7 @@ check({class_side, Class, Selector, Module, Fun}) ->
     end.
 
 %% No class answers before the runtime is ready (`check_class_side/0` asks again then), nor does one
-%% without its superclasses. The first call of a module that isn't loaded loads it, if there is one.
+%% without its superclasses. A class that isn't loaded is compared when its module is, if there is one.
 -spec check_absent(atom(), module()) -> ok | term().
 check_absent(Class, Module) ->
     case beamtalk_class_registry:class_exists(Class) of
@@ -229,14 +238,25 @@ check_absent(Class, Module) ->
                 false -> ok
             end;
         false ->
-            case
-                not erlang:module_loaded(Module) andalso
-                    code:where_is_file(atom_to_list(Module) ++ ".beam")
-            of
-                Path when is_list(Path) -> ok;
-                _ -> no_module
+            case lists:any(fun can_load/1, modules_of(Class, Module)) of
+                true -> ok;
+                false -> no_module
             end
     end.
+
+%% The module that the class itself is in, which its package says. A fact names the one that defines
+%% the method, which is another one for a method of a superclass (BT-7120).
+-spec modules_of(atom(), module()) -> [module()].
+modules_of(Class, Definer) ->
+    case [Module || #{Class := Module} <- maps:values(declared()), Module =/= undefined] of
+        [] -> [Definer];
+        Modules -> Modules
+    end.
+
+-spec can_load(module()) -> boolean().
+can_load(Module) ->
+    not erlang:module_loaded(Module) andalso
+        is_list(code:where_is_file(atom_to_list(Module) ++ ".beam")).
 
 -doc "The chain of `Class` is about to become `New` (`undefined`: it is about to go).".
 -spec chain_changes(atom(), atom()) -> ok.

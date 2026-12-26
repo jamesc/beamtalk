@@ -961,6 +961,11 @@ impl CoreErlangGenerator {
         // Capture the result so cleanup runs unconditionally before the `?`
         // below propagates an error, same as on the success path.
         let outer_slots = std::mem::replace(&mut frame.method_slots, slots.clone());
+        // Behind a non-local-return frame the match is not the last thing done.
+        frame.answer_match_arms = match body.last() {
+            Some(last) if !needs_nlr => answer_match_arms(last),
+            _ => Vec::new(),
+        };
         let (body_result, nlr_token_var) = frame.with_nlr_scope(needs_nlr, |g| {
             if body.is_empty() {
                 Ok(Self::generate_vt_empty_body())
@@ -969,6 +974,7 @@ impl CoreErlangGenerator {
             }
         });
         frame.method_slots = outer_slots;
+        frame.answer_match_arms.clear();
         // Resolve the method-level line + file while `frame` still has a
         // flattened provision's protocol source swapped in (ADR 0127 §3);
         // after the drop below, `self` maps through this module's own source.
@@ -1394,5 +1400,16 @@ impl CoreErlangGenerator {
             .exception_construct_families(&blocks)
             .as_slice()
             .is_empty()
+    }
+}
+
+/// The spans of the arms of the `match:` that `last`, a method's last statement,
+/// is or returns ([`CoreErlangGenerator::answer_match_arms`]).
+fn answer_match_arms(last: &Expression) -> Vec<beamtalk_core::source_analysis::Span> {
+    match last {
+        Expression::Match { arms, .. } => arms.iter().map(|arm| arm.span).collect(),
+        Expression::Return { value, .. } => answer_match_arms(value),
+        Expression::Parenthesized { expression, .. } => answer_match_arms(expression),
+        _ => Vec::new(),
     }
 }

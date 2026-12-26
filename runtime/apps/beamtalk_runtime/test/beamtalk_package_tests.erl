@@ -481,3 +481,17 @@ refresh_app_classes_leaves_existing_entries_test() ->
     after
         application:unload(App)
     end.
+
+%%% ============================================================================
+%%% class_entry_module/1
+%%% ============================================================================
+
+class_entry_module_test_() ->
+    [
+        ?_assertEqual(Module, beamtalk_package:class_entry_module(Entry))
+     || {Module, Entry} <- [
+            {'bt@stdlib@integer', #{name => 'Integer', module => 'bt@stdlib@integer'}},
+            {mod_a, {mod_a, 'A', 'Object'}},
+            {undefined, #{name => 'A'}}
+        ]
+    ].

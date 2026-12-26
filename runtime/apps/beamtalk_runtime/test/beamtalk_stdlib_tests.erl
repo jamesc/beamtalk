@@ -415,25 +415,6 @@ format_bt_module_test_() ->
     ].
 
 %%% ============================================================================
-%%% class_entry_module/1 Tests
-%%% ============================================================================
-
-class_entry_module_map_test() ->
-    Entry = #{
-        name => 'Integer',
-        module => 'bt@stdlib@integer',
-        parent => 'Number',
-        package => stdlib,
-        kind => value,
-        type_params => []
-    },
-    ?assertEqual('bt@stdlib@integer', beamtalk_stdlib:class_entry_module(Entry)).
-
-class_entry_module_tuple_test() ->
-    Entry = {mod_a, 'A', 'Object'},
-    ?assertEqual(mod_a, beamtalk_stdlib:class_entry_module(Entry)).
-
-%%% ============================================================================
 %%% find_stdlib_ebin/0 Tests
 %%% ============================================================================
 

@@ -47,6 +47,7 @@ and can be queried by other components (e.g., idle monitor).
 %% File mtime tracking for incremental load-project.
 -export([set_file_mtime/2, get_file_mtimes/0, remove_file_mtime/1]).
 -export([stale_uses/0, sync_started/1, changed_protocols/1, sync_finished/2]).
+-export([put_off_subclasses/1, superclasses_before/0, subclasses_done/1, load_file_again/1]).
 -export([protocol_removed/2, removed_protocols/0, forget_removed_protocols/1]).
 -export([get_package_name/0]).
 -export([set_project_root_if_not_project/1]).
@@ -145,6 +146,9 @@ defines the protocol.
     file_mtimes :: file_mtimes(),
     %% What a project sync has still to compile again.
     stale_uses = [] :: [stale_use()],
+    %% What superclasses handed down before a project sync loaded them, until it has compiled
+    %% their subclasses again. It outlives a sync that is stopped.
+    superclasses_before = #{} :: #{atom() => beamtalk_class_heritage:heritage()},
     %% Removed in the workspace, while the file still declares them.
     removed_protocols = [] :: [removed_protocol()],
     %% By project, while its sync has not finished: the protocols from before it, and the
@@ -471,12 +475,44 @@ forget_removed_protocols(Protocols) ->
 sync_finished(Project, Uses) ->
     sync_call({sync_finished, Project, Uses}, ok).
 
+-doc """
+A project sync has loaded these classes, given with what they handed down to their subclasses
+before. The subclasses are compiled again at the end of the sync, or of the next one if it is
+stopped. `false` when there is nobody to remember it.
+""".
+-spec put_off_subclasses([{atom(), beamtalk_class_heritage:heritage()}]) -> boolean().
+put_off_subclasses(Before) ->
+    sync_call({put_off_subclasses, maps:from_list(Before)}, false).
+
+-doc "The classes of `put_off_subclasses/1`, each with what it handed down before the first load.".
+-spec superclasses_before() -> [{atom(), beamtalk_class_heritage:heritage()}].
+superclasses_before() ->
+    maps:to_list(sync_call(superclasses_before, #{})).
+
+-doc "The subclasses of these classes have been compiled again, as far as they can be.".
+-spec subclasses_done([atom()]) -> ok.
+subclasses_done(Classes) ->
+    sync_call({subclasses_done, Classes}, ok).
+
+-doc "Have the next sync that covers the file load it again, though it has not changed.".
+-spec load_file_again(string()) -> ok.
+load_file_again(File) ->
+    sync_call({load_file_again, File}, ok).
+
 -spec sync_call(term(), Default) -> Default.
 sync_call(Request, Default) ->
     try
         gen_server:call(?MODULE, Request)
     catch
         exit:{noproc, _} -> Default
+    end.
+
+-spec load_again(term(), file_mtimes()) -> file_mtimes().
+load_again(File, Mtimes) ->
+    case Mtimes of
+        #{File := {load_again, _}} -> Mtimes;
+        #{File := Stamp} -> Mtimes#{File := {load_again, Stamp}};
+        #{} -> Mtimes
     end.
 
 -spec changed_names({Sources, [binary()]}, Sources) -> [binary()] when
@@ -1031,13 +1067,18 @@ handle_call({sync_started, Project}, _From, State) ->
 handle_call({changed_protocols, Project}, _From, State) ->
     #state{protocols_before = Before, protocol_sources = Now} = State,
     {reply, changed_names(maps:get(Project, Before, {Now, []}), Now), State};
+handle_call({put_off_subclasses, New}, _From, State) ->
+    Before = maps:merge(New, State#state.superclasses_before),
+    {reply, true, State#state{superclasses_before = Before}};
+handle_call(superclasses_before, _From, State) ->
+    {reply, State#state.superclasses_before, State};
+handle_call({subclasses_done, Classes}, _From, State) ->
+    Before = maps:without(Classes, State#state.superclasses_before),
+    {reply, ok, State#state{superclasses_before = Before}};
+handle_call({load_file_again, File}, _From, State) ->
+    {reply, ok, State#state{file_mtimes = load_again(File, State#state.file_mtimes)}};
 handle_call({protocol_removed, {_, File} = Protocol}, _From, State) ->
-    Mtimes =
-        case State#state.file_mtimes of
-            #{File := {load_again, _}} = Marked -> Marked;
-            #{File := Stamp} = Loaded -> Loaded#{File := {load_again, Stamp}};
-            Others -> Others
-        end,
+    Mtimes = load_again(File, State#state.file_mtimes),
     Removed = lists:usort([Protocol | State#state.removed_protocols]),
     {reply, ok, State#state{file_mtimes = Mtimes, removed_protocols = Removed}};
 handle_call(removed_protocols, _From, State) ->
