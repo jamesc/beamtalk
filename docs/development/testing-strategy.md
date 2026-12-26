@@ -2821,6 +2821,29 @@ codegen or analysis is doing something shape-dependent that it shouldn't.
 
 ---
 
+## Random programs (`scripts/dev/random-programs`, BT-7135)
+
+Generated programs that end and touch nothing outside themselves run as methods of a value, a class and an actor, in a default and an `--optimize` build, and at the prompt. The results are compared with each other and with a small reference interpreter. No CI job runs it. It is a step by hand: **5,000 new programs before each release, and for each larger change** to codegen, state threading, the optimizer or the prompt.
+
+1. Run them, on the commit to be released or merged. The seed is the date and four zeros, so every run has new programs and anyone can repeat it. This takes about eleven minutes on 4 cores.
+
+   ```bash
+   CARGO_PROFILE_DEV_DEBUG_ASSERTIONS=false just build
+   python3 scripts/dev/random-programs/run.py --bt target/debug/beamtalk --count 5000 --seed $(date +%Y%m%d)0000
+   ```
+
+2. Pass: the last lines say `0 programs differ, 0 results are missing`. Rejections that [`known.txt`](../../scripts/dev/random-programs/known.txt) lists are counted under `known` with their issue. The file never excuses a wrong result.
+3. For each `DIFF`, reduce the program (`reduce.py SEED`, or by hand) and run the few lines on this build and on the last release.
+   - **A wrong result** (a different value, or a value where an error is due) blocks the release or the merge. File an issue with the lines, how likely ordinary code is to hit them, a workaround, and whether the last release has it. The owner decides about a release that would ship with it.
+   - **A rejection with an internal text** that the last release has too: file an issue and add its text to `known.txt`. A new one is a regression and blocks like a wrong result.
+   - **A mistake in the reference** (`lang.py`): correct it there.
+4. The fix gets a test of its own (a corpus or BUnit test), not only a clean run, and deletes its line in `known.txt`. Then run the numbers that differed again (`--ids FILE`), and 5,000 new ones: a fix often uncovers a neighbour.
+5. Write down, in the release's issue or in the PR: the seed, the commit and the summary line.
+
+The [README](../../scripts/dev/random-programs/README.md) says how to read the output.
+
+---
+
 ## Random class sessions (`scripts/dev/random-class-sessions`, BT-7156)
 
 Generated sessions at the prompt change classes at random: methods and classes are saved, renamed, removed, loaded, flushed and undone. What the classes answer and what the files say is compared with a small model. No CI job runs it: use it for a change to loading, flushing, undo or renames, and before a release.

@@ -143,3 +143,29 @@ json@Bt7128Pkg subclass: Bt7128PkgKid
 Value subclass: Bt7128Pkg
   t => 1
 // => WARNING: Class 'json@Bt7128Pkg' not found
+
+// ===========================================================================
+// THE REPLY SAYS THAT RUNNING ACTORS ARE SUSPENDED (BT-7179)
+// ===========================================================================
+
+Actor subclass: Bt7179Top
+  t => #t
+// => _
+
+Bt7179Top subclass: Bt7179Kid
+  k => #k
+// => _
+
+bt7179Kid := Bt7179Kid spawn
+// => _
+
+Value subclass: Bt7179Top
+  t => #t
+// => WARNING: 1 live instance of Bt7179Kid is suspended
+
+Actor subclass: Bt7179Top
+  t => #t
+// => _
+
+bt7179Kid k
+// => #k

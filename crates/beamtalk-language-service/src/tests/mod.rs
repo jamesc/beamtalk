@@ -15,6 +15,7 @@ mod adr0144_protocol_metatypes;
 mod alias_and_cross_file_diagnostics;
 mod alias_params_navigation;
 mod analysis_cache;
+mod class_packages;
 mod file_interface;
 mod find_references_click_rejection;
 mod goto_definition_navigation;

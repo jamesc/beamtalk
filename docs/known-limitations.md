@@ -73,7 +73,7 @@ A class can be loaded while its superclass is not (both were removed and only th
 A class is compiled as a value or as an actor, and its superclass decides which. When you load a superclass as another kind (from `Actor` to `Value`, say), with a field that is `late` now, or for the first time after its subclasses, the workspace compiles the loaded subclasses again. Two things to know:
 
 - A subclass that doesn't compile with the new superclass keeps its old code, and the reply says so. An actor class with `state:` fields does this when its superclass becomes a `Value`, because a value has `field:` fields. Its running instances go on, but you can't start new ones. Fix the subclass and load it again; `:sync` tries it again by itself.
-- A subclass that does compile, but is no actor any more, has no code for its running instances. As those of the superclass, they stay suspended with their state: a call to one times out. They go on when the class is an actor again.
+- A subclass that does compile, but is no actor any more, has no code for its running instances. As those of the superclass, they stay suspended with their state: a call to one times out, and the error says why. The reply to the change says how many there are. They go on when the class is an actor again; `kill` ends one.
 
 A release that loads a new superclass without a workspace compiles nothing. It logs which subclasses to compile and load again. The same goes for a superclass that `ClassBuilder` makes. A class that is renamed to the name of a missing superclass is not reported: load the subclasses again.
 

@@ -714,7 +714,7 @@ error: Unknown package 'foo' in qualified reference 'foo@Bar'
    = help: Add 'foo' to [dependencies] in beamtalk.toml
 ```
 
-A transitive dependency must be declared directly to be named in a qualifier. Single files and directories with no `beamtalk.toml` have no package set, so an undeclared qualifier is not reported there. The language server reports an undeclared qualifier too, but a class of another package (below) only when that class is the stdlib's or is in the same file.
+A transitive dependency must be declared directly to be named in a qualifier. Single files and directories with no `beamtalk.toml` have no package set, so an undeclared qualifier is not reported there. The language server reports both too.
 
 The class must also be that package's. If `json` has no `Ctr` and your package has one, `json@Ctr` is an error, not your `Ctr`:
 
