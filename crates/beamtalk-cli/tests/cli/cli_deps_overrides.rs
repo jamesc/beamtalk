@@ -3,8 +3,8 @@
 
 //! Subprocess tests of `[overrides]` (ADR 0171).
 
-use crate::cli_common::registry::Registry;
-use crate::cli_common::{manifest, write_files};
+use crate::cli_common::registry::{Registry, commit};
+use crate::cli_common::{file_url, git, manifest, write_files};
 use crate::cli_deps_upgrade::{deps, read};
 
 use serde_json::Value;
@@ -220,4 +220,96 @@ fn the_listings_mark_an_overridden_package() {
     let (code, _, stderr) = deps(project.path(), &["upgrade", "http"]);
     assert_eq!(code, 1, "{stderr}");
     assert!(stderr.contains("[overrides]"), "{stderr}");
+}
+
+/// A copy of `http` in version `version`.
+fn local_http(version: &str) -> TempDir {
+    let dir = tempfile::tempdir().unwrap();
+    let text = format!("[package]\nname = \"http\"\nversion = \"{version}\"\n");
+    write_files(
+        dir.path(),
+        &[
+            ("beamtalk.toml", &text),
+            ("src/Http.bt", "Object subclass: Http\n"),
+        ],
+    );
+    dir
+}
+
+#[test]
+fn update_moves_an_overridden_branch() {
+    let registry = registry();
+    let copy = local_http("0.4.2");
+    git(copy.path(), &["init", "--quiet", "-b", "work"]);
+    commit(copy.path(), "first");
+    let source = format!(
+        "http = {{ git = \"{}\", branch = \"work\" }}",
+        file_url(copy.path())
+    );
+    // The project names it as a path, or does not name it.
+    let by_path = format!("http = {{ path = '{}' }}", copy.path().display());
+    for (dependencies, args) in [
+        (by_path.as_str(), &["update"][..]),
+        (by_path.as_str(), &["update", "http"][..]),
+        ("linear = \"0.1.6\"", &["update", "http"][..]),
+    ] {
+        let project = project(&registry, dependencies, &source);
+        builds(project.path());
+        std::fs::write(copy.path().join("more"), args.len().to_string()).unwrap();
+        git(copy.path(), &["add", "."]);
+        git(
+            copy.path(),
+            &["commit", "--quiet", "--allow-empty", "-m", "more"],
+        );
+        let head = git(copy.path(), &["rev-parse", "HEAD"]);
+        let (code, stdout, stderr) = deps(project.path(), args);
+        assert_eq!(code, 0, "{stdout}{stderr}");
+        let lock = read(project.path(), "beamtalk.lock");
+        assert!(lock.contains(&head), "{args:?}: {stdout}{lock}");
+    }
+}
+
+#[test]
+fn a_package_that_only_a_path_dependency_names_is_not_direct() {
+    let registry = registry();
+    let (http, utils) = (local_http("0.4.2"), tempfile::tempdir().unwrap());
+    let path = format!("http = {{ path = '{}' }}", http.path().display());
+    let text = manifest("utils", &format!("[dependencies]\n{path}\n"));
+    write_files(utils.path(), &[("beamtalk.toml", &text)]);
+    let dependency = format!("utils = {{ path = '{}' }}", utils.path().display());
+    let project = project(&registry, &dependency, &path);
+    let rows = json(project.path(), &["list", "--format", "json"]);
+    assert_eq!(rows[1]["name"], "http", "{rows}");
+    assert_eq!(rows[1]["direct"], false, "{rows}");
+}
+
+#[test]
+fn a_local_copy_under_development_meets_its_release() {
+    let registry = registry();
+    for (version, met) in [("0.4.1-dev", true), ("0.4.0-dev", false)] {
+        let copy = local_http(version);
+        let path = format!("http = {{ path = '{}' }}", copy.path().display());
+        let project = project(&registry, "linear = \"0.1.6\"", &path);
+        let said = builds(project.path());
+        assert_eq!(said.contains("needs 0.4.1"), !met, "{version}: {said}");
+    }
+}
+
+#[test]
+fn a_leftover_lock_entry_does_not_make_outdated_trust_the_lockfile() {
+    let mut registry = registry();
+    registry.publish_package("yaml", "0.1.0", "");
+    registry.publish_package("yaml", "0.1.1", "");
+    let project = registry.project("http = \"0.4.1\"\nyaml = \"0.1.1\"");
+    builds(project.path());
+    let copy = local_http("0.4.2");
+    set_overrides(
+        project.path(),
+        &format!("http = {{ path = '{}' }}", copy.path().display()),
+    );
+    // Nobody names the locked version of yaml any more.
+    let text = read(project.path(), "beamtalk.toml").replace("0.1.1", "0.1.0");
+    std::fs::write(project.path().join("beamtalk.toml"), text).unwrap();
+    let rows = json(project.path(), &["outdated", "--format", "json"]);
+    assert_eq!(rows[1]["in_use"], "0.1.0", "{rows}");
 }

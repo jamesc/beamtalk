@@ -228,8 +228,10 @@ pub(crate) struct Needs {
 }
 
 impl Needs {
-    /// The need of `by`, which names `asked`, unless `used` meets it.
+    /// The need of `by`, which names `asked`, unless `used` meets it. A local
+    /// copy of version `0.5.2-dev` counts as `0.5.2`.
     pub(super) fn unmet(by: (&str, &str), asked: &str, used: &str) -> Option<Self> {
+        let used = used.split(['-', '+']).next().unwrap_or(used);
         let met = compare_versions(used, asked).is_ge() && !fit::is_new_series(asked, used);
         (!met).then(|| Self {
             by: (by.0.to_string(), by.1.to_string()),
@@ -692,11 +694,10 @@ fn locked_subtree(
     let mut seen = std::collections::BTreeSet::new();
     let mut stack: Vec<(String, Utf8PathBuf)> = Vec::new();
     for name in roots {
-        if let Some(spec) = root_manifest.dependencies.get(*name) {
-            stack.push((
-                (*name).to_string(),
-                dir_of(project_root, name, &spec.source),
-            ));
+        let own = root_manifest.dependencies.get(*name).map(|s| &s.source);
+        // An override can be of a package that the project does not name.
+        if let Some(source) = own.or(root_manifest.overrides.get(name)) {
+            stack.push(((*name).to_string(), dir_of(project_root, name, source)));
         }
     }
     while let Some((name, dir)) = stack.pop() {

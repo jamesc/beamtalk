@@ -133,9 +133,11 @@ pub fn compute(env: &Env, project_root: &Utf8Path) -> Result<Vec<Row>> {
     // the one that was locked.
     let all_read = graph.iter().all(|dep| {
         dep.root.join("beamtalk.toml").is_file()
-            && lockfile.get(&dep.name).is_none_or(|entry| {
-                super::git::verify_checkout(&dep.name, &dep.root, &entry.resolved_sha)
-            })
+            // A path is not locked; an entry for its name is left over.
+            && (matches!(dep.source, DependencySource::Path { .. })
+                || lockfile.get(&dep.name).is_none_or(|entry| {
+                    super::git::verify_checkout(&dep.name, &dep.root, &entry.resolved_sha)
+                }))
     });
     let mut rows = Vec::new();
     for (name, spec) in &manifest.dependencies {

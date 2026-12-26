@@ -74,7 +74,7 @@ pub(super) fn highest<'a>(versions: impl IntoIterator<Item = &'a str>) -> Option
 
 /// Whether going from `from` to `to` starts a new series, which may break its
 /// users: another first number, or before 1.0 another second one.
-pub(super) fn is_new_series(from: &str, to: &str) -> bool {
+pub(crate) fn is_new_series(from: &str, to: &str) -> bool {
     series(from) != series(to)
 }
 
