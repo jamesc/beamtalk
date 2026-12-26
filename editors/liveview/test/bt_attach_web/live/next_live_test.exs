@@ -1605,6 +1605,13 @@ defmodule BtAttachWeb.NextLiveTest do
       assert_push_event(view, "work_add", %{text: ~S["\"><script>alert(1)</script>"]})
       assert evals() == []
 
+      # Nor is there a button once the panel is gone.
+      lose_session(view)
+      assert has_element?(view, "#open-method pre.doc-code", "Counter spawn increment")
+      refute has_element?(view, ".try")
+      render_hook(view, "work_try", %{"code" => "1"})
+      refute_push_event(view, "work_add", %{text: "1"}, 50)
+
       # Someone without the panel has the example only.
       view = open(ctx.observer, @increment)
       assert has_element?(view, "#open-method pre.doc-code", "Counter spawn increment")

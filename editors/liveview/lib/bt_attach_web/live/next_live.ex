@@ -410,9 +410,11 @@ defmodule BtAttachWeb.NextLive do
   end
 
   # An example of the documentation: it is put into the box, and never run.
-  def handle_event("work_try", %{"code" => code}, %{assigns: %{role: :owner}} = socket)
-      when is_binary(code),
-      do: {:noreply, socket |> Work.open(true) |> push_event("work_add", %{text: code})}
+  def handle_event("work_try", %{"code" => code}, socket) when is_binary(code) do
+    if work?(socket.assigns.attached, socket.assigns.role),
+      do: {:noreply, socket |> Work.open(true) |> push_event("work_add", %{text: code})},
+      else: {:noreply, socket}
+  end
 
   def handle_event("send", %{"message" => message}, socket) when is_binary(message) do
     case socket.assigns.object do
@@ -740,6 +742,9 @@ defmodule BtAttachWeb.NextLive do
     """
   end
 
+  # Whether the Workspace panel is on the page.
+  defp work?(attached, role), do: attached and role == :owner
+
   attr :method, :map, required: true
   attr :editing, :any, required: true
   attr :error, :string, required: true
@@ -747,6 +752,7 @@ defmodule BtAttachWeb.NextLive do
   attr :running, :any, required: true
   attr :draft, :boolean, required: true
   attr :owner, :boolean, required: true
+  attr :try, :boolean, required: true, doc: "as of `doc/1`"
   # The open form when it renames this method, and whether the method can be renamed.
   attr :form, :any, required: true
   attr :structure_error, :any, required: true
@@ -756,7 +762,7 @@ defmodule BtAttachWeb.NextLive do
   # and sends the same name.
   defp method(assigns) do
     ~H"""
-    <.doc :if={!@editing} text={@method.doc} try={@owner} />
+    <.doc :if={!@editing} text={@method.doc} try={@try} />
     <.editor :if={@editing} editing={@editing} error={@error} running={@running} />
     <.code
       :if={@method.source && !@editing}

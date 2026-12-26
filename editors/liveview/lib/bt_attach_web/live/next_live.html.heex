@@ -241,7 +241,7 @@
           <p :if={Code.note(@edit_note, @page)} class="amber lines" role="status">
             {Code.note(@edit_note, @page)}
           </p>
-          <.doc text={@page.doc} try={@role == :owner} />
+          <.doc text={@page.doc} try={work?(@attached, @role)} />
           <details class="def">
             <summary>Definition</summary>
             <.code lines={@page.definition} label={"Definition of #{@page.name}"} />
@@ -345,6 +345,7 @@
                 running={Code.running_instead(assigns)}
                 draft={Code.draft?(@drafts, @method)}
                 owner={@role == :owner}
+                try={work?(@attached, @role)}
                 form={if match?(%{kind: :rename_method}, @form), do: @form}
                 structure_error={@structure_error}
                 ours={@page.origin == "project"}
@@ -908,7 +909,7 @@
     </main>
 
     <Work.panel
-      :if={@attached and @role == :owner}
+      :if={work?(@attached, @role)}
       entries={@entries}
       dropped={@entries_dropped}
       open={@work_open}
