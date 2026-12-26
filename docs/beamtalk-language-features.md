@@ -6946,6 +6946,11 @@ the class that `renameTo:` answers. A message already on its way when the rename
 answered. When a new class `Foo` is defined later, the kept object stands for that class and is
 `==` to it. The kept object is never `==` to `Bar`.
 
+A file keeps the old name until the rename is flushed. A class loaded from a file that says
+`Foo subclass: Baz` after the rename is a subclass of `Bar`, and stays one when a new class `Foo`
+is defined and `Baz` is edited. The next flush writes `Bar` in the file. If the pending
+renames don't do that, `Workspace changes` lists the new definition of `Baz` as an unsaved edit.
+
 **A class's name in code is that same object** (BT-6713), a constant: using it looks nothing up. So
 `Foo` where no class `Foo` exists is not an error by itself: `x := Foo`, `Foo == Foo`, `Foo hash`
 and `Foo class` answer. What needs the class raises `class_not_found`: every message sent to it,

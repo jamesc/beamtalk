@@ -2511,6 +2511,26 @@ save_section_puts_the_divider_above_the_line_test_() ->
                 ?assertEqual(
                     {ok, <<Header/binary, Above/binary, New/binary, Below/binary>>},
                     file:read_file(Path)
+                ),
+                %% The file still parses, and the method is in the section.
+                {ok, Written} = file:read_file(Path),
+                {ok, Categories} = beamtalk_compiler:categorize_methods(
+                    Written, 'BtSectionSharedClass'
+                ),
+                ?assert(
+                    lists:member(Selector, [
+                        S
+                     || #{name := <<"Mine">>, methods := Methods} <- Categories,
+                        #{selector := S} <- Methods
+                    ])
+                ),
+                ?assertMatch(
+                    {ok, _, _},
+                    beamtalk_repl_loader:handle_load(
+                        Path,
+                        beamtalk_repl_state:new(),
+                        beamtalk_repl_compiler:build_class_indexes()
+                    )
                 )
             after
                 teardown_project_class(Proj)
@@ -2526,7 +2546,45 @@ save_section_puts_the_divider_above_the_line_test_() ->
             {<<"two">>, <<"  // === Old ===\n  @expect unused one => 1\n">>,
                 <<"  two => 2\n  three => 3\n">>},
             {<<"three">>, <<"  // === Old ===\n  @expect unused one => 1\n">>,
-                <<"  two => 2. three => 3\n">>}
+                <<"  two => 2. three => 3\n">>},
+            {<<"two">>, <<"  zero => 0\n">>,
+                <<"  /// One.\n  @expect unused\n  one => 1. two => 2\n">>},
+            {<<"two">>, <<"  zero => 0\n">>, <<"  one => [\n    1\n  ] value. two => 2\n">>}
+        ]
+    ].
+
+%% No line of its own to go above, and one that a section starts at already (BT-7154).
+save_section_refuses_a_place_that_is_not_free_test_() ->
+    [
+        fun() ->
+            {Proj, Path} = setup_project_class(bt_section_refused_class, Text),
+            try
+                Params = #{
+                    <<"class">> => <<"BtSectionRefusedClass">>,
+                    <<"new_name">> => <<"Mine">>,
+                    <<"before_selector">> => <<"two">>,
+                    <<"before_side">> => <<"instance">>
+                },
+                {error, #beamtalk_error{kind = invalid_argument, message = Message}} =
+                    beamtalk_repl_ops_load:handle_term(
+                        <<"save-section">>, Params, undefined, self()
+                    ),
+                ?assert(beamtalk_test_assert:contains(Message, Says)),
+                ?assertEqual({ok, Text}, file:read_file(Path))
+            after
+                teardown_project_class(Proj)
+            end
+        end
+     || {Text, Says} <- [
+            {<<"Object subclass: BtSectionRefusedClass one => 1. two => 2\n">>,
+                <<"No section can start above 'two'">>},
+            {
+                <<
+                    "Object subclass: BtSectionRefusedClass\n"
+                    "  // === Old ===\n  one => 1. two => 2\n"
+                >>,
+                <<"already has a section">>
+            }
         ]
     ].
 

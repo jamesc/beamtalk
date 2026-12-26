@@ -1850,7 +1850,7 @@ a_written_removal_with_a_user_without_a_file(#{tmp := Tmp, unique := U}) ->
                 {Name, Path, _} = saved_class(Tmp, "BeforeTyped" ++ Tag),
                 New = list_to_binary("AfterTyped" ++ Tag),
                 Uses = <<"  go => ", Name/binary, " new\n">>,
-                _ = typed_class("TypedUser" ++ Tag, Uses),
+                Typed = typed_class("TypedUser" ++ Tag, Uses),
                 _ =
                     WithFile andalso
                         define_project_class(Tmp, list_to_binary("FiledUser" ++ Tag), Uses),
@@ -1867,20 +1867,18 @@ a_written_removal_with_a_user_without_a_file(#{tmp := Tmp, unique := U}) ->
                     #beamtalk_error{message = {beamtalk_string, Reason}},
                     revert_row(New, 'rename-class')
                 ),
-                Hint =
-                    case WithFile of
-                        false ->
-                            undefined;
-                        true ->
-                            File = project_class_path(Tmp, list_to_binary("FiledUser" ++ Tag)),
-                            {beamtalk_string,
-                                iolist_to_binary([
-                                    <<"A flush does not write what is left of the rename. ">>,
-                                    <<"Change the code that uses the removed class in ">>,
-                                    File
-                                ])}
-                    end,
-                ?assertBtErrorHint(_, _, _, Hint, revert_row(New, 'rename-class'))
+                Filed = [
+                    project_class_path(Tmp, list_to_binary("FiledUser" ++ Tag))
+                 || WithFile
+                ],
+                Hint = iolist_to_binary([
+                    <<"A flush does not write what is left of the rename. ">>,
+                    <<"Change the code that uses the removed class in ">>,
+                    lists:join(<<", ">>, lists:sort([Typed | Filed]))
+                ]),
+                ?assertBtErrorHint(
+                    _, _, _, {beamtalk_string, Hint}, revert_row(New, 'rename-class')
+                )
             end)
         end}
      || WithFile <- [false, true]

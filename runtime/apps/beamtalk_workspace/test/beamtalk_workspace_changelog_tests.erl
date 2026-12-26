@@ -34,6 +34,7 @@ changelog_test_() ->
         fun append_no_tmp_leftovers/1,
         fun append_new_class_has_no_prev_or_span/1,
         fun json_round_trip/1,
+        fun json_round_trip_of_a_method_in_a_site/1,
         fun changed_code_since_an_entry/1,
         fun active_excludes_nothing_in_fresh_session/1,
         fun change_entries_builds_tagged_maps/1,
@@ -304,6 +305,30 @@ json_round_trip(_Ctx) ->
     Decoded = beamtalk_workspace_changelog_codec:entry_from_json(Json),
     Reencoded = beamtalk_workspace_changelog_codec:entry_to_json(Decoded),
     [?_assertEqual(Json, Reencoded)].
+
+%% An entry from before BT-7154 has no `indent`.
+json_round_trip_of_a_method_in_a_site(_Ctx) ->
+    Method = #{class => <<"Widget">>, selector => <<"go">>, side => instance, start => 40},
+    [
+        begin
+            Site = site_map(<<"/proj/src/widget.bt">>, #{start => 42, 'end' => 55}),
+            {ok, Seq} = beamtalk_workspace_changelog:append(
+                (rename_class_input())#{sites => [Site#{method => Written}]}
+            ),
+            [Entry] = [
+                E
+             || E <- beamtalk_workspace_changelog:entries(),
+                beamtalk_workspace_changelog:entry_seq(E) =:= Seq
+            ],
+            Decoded = beamtalk_workspace_changelog_codec:entry_from_json(
+                beamtalk_workspace_changelog_codec:entry_to_json(Entry)
+            ),
+            ?_assertMatch(
+                [#{method := Written}], beamtalk_workspace_changelog:entry_sites(Decoded)
+            )
+        end
+     || Written <- [Method, Method#{indent => 2}]
+    ].
 
 %% Also when read back from the log.
 changed_code_since_an_entry(_Ctx) ->

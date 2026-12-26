@@ -66,6 +66,7 @@ handle_load(Path, State, Indexes) ->
                     {error, {read_error, Reason}, State};
                 {ok, Source} ->
                     StdlibMode = beamtalk_repl_loader_support:is_stdlib_path(Path),
+                    Author = beamtalk_refactor_support:current_author_context(),
                     beamtalk_repl_loader_support:run_edit_of(
                         unicode:characters_to_binary(Path),
                         fun() ->
@@ -73,7 +74,7 @@ handle_load(Path, State, Indexes) ->
                                 Source, Path, StdlibMode, PrebuiltIndexes
                             ),
                             Install = fun() ->
-                                ?ENTRIES:loading_from_file(Path, fun() ->
+                                ?ENTRIES:loading_from_file(Path, Author, fun() ->
                                     install_compiled(Compiled, Source, Path, UsersLater, State)
                                 end)
                             end,
@@ -143,10 +144,23 @@ install_compiled({ok, protocol_definition, ProtocolInfo, _Warnings}, Source, Pat
         true -> install_protocol_source(ProtocolInfo, Source, Path, State);
         false -> reload_protocol(ProtocolInfo, Source, Path, State)
     end;
+install_compiled({ok, Binary, ClassNames, ModuleName}, Source, undefined, _Later, State) ->
+    Text = with_new_names(Source, ClassNames),
+    load_compiled_module(Binary, ClassNames, ModuleName, Text, undefined, State);
 install_compiled({ok, Binary, ClassNames, ModuleName}, Source, Path, _Later, State) ->
     load_compiled_module(Binary, ClassNames, ModuleName, Source, Path, State);
 install_compiled({error, Reason}, _Source, _Path, _Later, State) ->
     {error, Reason, State}.
+
+%% `beamtalk_repl_loader_renamed:with_new_names/2` for a text that is in no file.
+-spec with_new_names(string(), [map()]) -> string().
+with_new_names(Source, Classes) ->
+    beamtalk_repl_loader_support:source_text(
+        beamtalk_repl_loader_renamed:with_new_names(
+            beamtalk_repl_loader_support:encode_source(Source),
+            beamtalk_repl_loader_support:class_keys(Classes)
+        )
+    ).
 
 -doc """
 Load a compiled class module, activate it, and update REPL state.
@@ -176,8 +190,9 @@ load_class_module(ClassInfo, Expression, State) ->
 ) ->
     {ok, term(), no_trailing | {trailing, atom(), binary()}, beamtalk_repl_state:state()}
     | {error, term(), beamtalk_repl_state:state()}.
-load_class_module_locked(ClassInfo, Expression, State, Author) ->
+load_class_module_locked(ClassInfo, Typed, State, Author) ->
     #{binary := Binary, module_name := ClassModName, classes := Classes} = ClassInfo,
+    Expression = with_new_names(Typed, Classes),
     %% ADR 0105 Phase 2: seed the shape-generation store from the
     %% about-to-be-replaced module's CURRENT __beamtalk_meta/0 before this
     %% class-body reload installs — see

@@ -1010,15 +1010,15 @@ lexes_as_one_binary_selector(_) -> true.
 -spec definition_method(binary(), binary(), binary(), instance | class) -> map().
 definition_method(Source, ClassNameBin, SelectorBin, Side) ->
     case compiler_call(resolve_method_span, [Source, ClassNameBin, SelectorBin, Side]) of
-        {ok, #{start := Start}, _Text} ->
-            #{method => site_method(ClassNameBin, SelectorBin, Side, Start)};
+        {ok, #{start := Start}, Text} ->
+            #{
+                method => beamtalk_refactor_support:method_site(
+                    ClassNameBin, SelectorBin, Side, Start, Text
+                )
+            };
         _ ->
             #{}
     end.
-
--spec site_method(binary(), binary(), instance | class, non_neg_integer()) -> map().
-site_method(ClassNameBin, SelectorBin, Side, Start) ->
-    #{class => ClassNameBin, selector => SelectorBin, side => Side, start => Start}.
 
 -spec invalid_selector_error(atom(), atom(), binary()) -> #beamtalk_error{}.
 invalid_selector_error(ClassName, Sent, Message) ->
@@ -1176,7 +1176,9 @@ owner_method_rewrite_sites(
                             source_file => SourceFile,
                             span => #{start => MStart + S, 'end' => MStart + E},
                             new_text => NewText,
-                            method => site_method(OwnerBin, MethodBin, OwnerSide, MStart)
+                            method => beamtalk_refactor_support:method_site(
+                                OwnerBin, MethodBin, OwnerSide, MStart, MethodText
+                            )
                         }
                      || SpansForOneOccurrence <- Occurrences,
                         #{start := S, 'end' := E, new_text := NewText} <- SpansForOneOccurrence
