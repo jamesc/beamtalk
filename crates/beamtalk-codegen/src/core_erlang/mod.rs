@@ -242,12 +242,25 @@ impl CoreErlangGenerator {
         if self.is_repl_mode() {
             return self.repl_value_expression(expr);
         }
-        let lowered = self.lower_expression(expr)?;
+        let lowered = self.lower_closed(expr)?;
         // The user's error, when there is one, before the internal one.
         if matches!(lowered, carrier::Lowered::Carrier(_)) {
             self.reject_unthreadable_value_self_field_write(expr, false)?;
         }
         lowered.into_value(what)
+    }
+
+    /// `expr` lowered to a document of its own, whose state nobody after it reads.
+    /// A state version that a construct in it binds (`self ap: (c ifTrue: [w :=
+    /// 1])` inside an arm) is bound inside the document, so the statement after it
+    /// goes on from the version before.
+    fn lower_closed(&mut self, expr: &Expression) -> Result<carrier::Lowered> {
+        let version = self.state_version();
+        let lowered = self.lower_expression(expr);
+        if !fault!(ClosedDocumentKeepsVersion) {
+            self.set_state_version(version);
+        }
+        lowered
     }
 
     /// `expr` lowered where the state a construct hands on is dropped: its value
@@ -264,7 +277,7 @@ impl CoreErlangGenerator {
         let sequenced: Vec<_> = self.precompiled_subexprs.keys().copied().collect();
         let checked = self.reject_value_self_field_write_outside(expr, false, &sequenced);
         // A more precise error of the lowering itself comes first.
-        let lowered = self.lower_expression(expr)?;
+        let lowered = self.lower_closed(expr)?;
         if !fault!(FieldWriteDroppedWithState) {
             checked?;
         }

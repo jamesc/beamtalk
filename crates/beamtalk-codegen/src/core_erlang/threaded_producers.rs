@@ -158,7 +158,7 @@ impl CoreErlangGenerator {
     /// Hence no `LocalRebind`, and an empty `threads`: the construct threads
     /// the `State` family (the bindings map), as an actor fold does.
     ///
-    /// A construct that does not compile to a tuple (the flag stayed unset)
+    /// A construct that does not compile to a tuple (a [`Lowered::Value`])
     /// is a plain value with no prelude.
     ///
     /// `frame` is the frame the prelude is spliced into: the REPL root, or

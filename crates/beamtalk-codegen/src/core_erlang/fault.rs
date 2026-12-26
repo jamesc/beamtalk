@@ -210,6 +210,9 @@ mod registry {
         /// variable counts as a construct that hands on state, and lowers to a
         /// plain value.
         ConstructOnBlockVariableThreads,
+        /// BT-7162: a state version bound inside a closed document stays the
+        /// current one after it, where it is not bound.
+        ClosedDocumentKeepsVersion,
         /// BT-7162: a construct whose value alone is read, or nothing of it, may
         /// write a field of a value-type object: the write is dropped with the
         /// construct's state.

@@ -613,7 +613,11 @@ impl CoreErlangGenerator {
         &mut self,
         receiver: &Expression,
     ) -> Result<Option<SequencedReceiver>> {
-        if !self.is_repl_mode() || self.current_frame() != FrameId::ROOT {
+        if !self.is_repl_mode()
+            || self.current_frame() != FrameId::ROOT
+            // An enclosing sequencing has lowered it: the fold reads that back.
+            || self.precompiled_subexprs_contains(receiver.unwrap_parens())
+        {
             return Ok(None);
         }
         let Some(threaded) = self.threaded_construct_value(receiver, FrameId::ROOT)? else {

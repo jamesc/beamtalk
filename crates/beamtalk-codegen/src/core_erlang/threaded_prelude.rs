@@ -692,6 +692,11 @@ impl CoreErlangGenerator {
         if !self.contained_local_assignment_targets(receiver).is_empty() {
             return true;
         }
+        // BT-7162: at the prompt so does a construct that writes a binding, a name
+        // of its own included: its tuple's bindings map is the frame's next one.
+        if self.repl_expression_writes_bindings(receiver) {
+            return true;
+        }
         self.in_actor_instance_context() && self.subexpr_needs_prelude(receiver)
     }
 

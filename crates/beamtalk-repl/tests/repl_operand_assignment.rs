@@ -385,3 +385,69 @@ fn guards_that_read_a_session_variable_compile() {
         .collect();
     check("guard", &inputs);
 }
+
+/// Constructs that write a name of their own (`n`) or a session variable (`x`),
+/// some with an assignment in their own operand (`w`).
+const WRITING_OPERANDS: &[&str] = &[
+    "true ifTrue: [n := 1. true]",
+    "nil ifNil: [x := 3. true]",
+    "(w := nil) ifNil: [n := 1. true]",
+    "(w := nil) ifNil: [:e | n := 1. true]",
+    "(w := #(1, 2)) collect: [:e | n := 1]",
+    "(w := #(1, 2)) collect: [:e | x := e]",
+    "(w := #(1, 2)) takeWhile: [:e | n := 1. true]",
+    "(w := #(1, 2)) flatMap: [:e | n := 1. #(e)]",
+    "(w := #(1, 2)) detect: [:e | n := 1. true]",
+    "#(1, 2) collect: [:e | n := 1]",
+    "[n := 1. true] value",
+    "[n := 1. true] on: Error do: [:e | false]",
+    "4 match: [4 -> [n := 1. true] value; _ -> false]",
+];
+
+/// Constructs over such an operand (`#`).
+const OVER_AN_OPERAND: &[&str] = &[
+    "(#) ifTrue: []",
+    "(#) ifTrue: [x := 5]",
+    "(#) ifNil: [x := 5]",
+    "(#) isNil and: [x := 5. true]",
+    "(#) match: [1 -> x := 5; _ -> 0]",
+    "(#) match: [1 -> 1; _ -> 0]",
+    "(#) do: [:e | x := 5]",
+    "(#) do: [:e | e]",
+    "(#) collect: [:e | m := 5]",
+    "(#) inject: 0 into: [:a :e | x := 5. a]",
+    "(#) size timesRepeat: [x := 5]",
+    "(#) size",
+];
+
+/// Where such a construct (`C`) stands.
+const FRAMES: &[&str] = &[
+    "C",
+    "y := C",
+    "#[(C), x]",
+    "3 match: [3 -> (C); _ -> 0]",
+    "3 match: [v :: Integer -> (C); _ -> 0]",
+    "true ifTrue: [C]",
+    "true ifTrue: [C. x]",
+    "#(1) do: [:i | C]",
+    "#(1) do: [:i | C. x := i]",
+];
+
+/// BT-7162: an operand that writes a binding is sequenced ahead of the construct
+/// that reads it, once, and its bindings map belongs to the frame both are in.
+#[test]
+fn constructs_over_an_operand_that_writes_a_binding_compile() {
+    let mut inputs = Vec::new();
+    for frame in FRAMES {
+        for over in OVER_AN_OPERAND {
+            for operand in WRITING_OPERANDS {
+                let input = frame.replace('C', &over.replacen('#', operand, 1));
+                if generate(&format!("{input}\n"), "accepted", &["w", "x", "y"]) != Ok(None) {
+                    inputs.push(format!("{input}\n"));
+                }
+            }
+        }
+    }
+    assert!(inputs.len() >= 1000, "only {} are accepted", inputs.len());
+    check("operand", &inputs);
+}

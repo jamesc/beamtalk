@@ -1,0 +1,53 @@
+// Copyright 2026 James Casey
+// SPDX-License-Identifier: Apache-2.0
+
+// BT-7162: an arm that assigns an outer variable and sends a message whose
+// argument is a conditional assigning a variable of its own. Such a method
+// didn't compile.
+
+TestCase subclass: ClosedOperandInArmTest
+
+  class keep: value => value
+
+  class inNilArm: o when: p =>
+    x := 5
+    o ifNil: [
+      x := 1
+      self
+        keep: (p ifTrue: [
+          w := 3
+          w
+        ]
+        )
+    ]
+    x
+
+  class inFold: p =>
+    x := 0
+    #(1, 2, 3) do: [:e |
+      x := x + (self
+        keep: (p
+          ifTrue: [
+            w := e
+            w
+          ]
+          ifFalse: [10]
+        )
+      )
+      self
+        keep: (p ifTrue: [
+          w := e
+          w
+        ]
+        )
+    ]
+    x
+
+  testNilArm =>
+    self assert: (self class inNilArm: nil when: true) equals: 1
+    self assert: (self class inNilArm: nil when: false) equals: 1
+    self assert: (self class inNilArm: 3 when: true) equals: 5
+
+  testFold =>
+    self assert: (self class inFold: true) equals: 6
+    self assert: (self class inFold: false) equals: 30

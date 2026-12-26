@@ -629,6 +629,7 @@ mod class_assumptions;
 mod class_literal_signal;
 mod class_side_operand_producer_corpus;
 mod closed_fun_state_version;
+mod closed_operand_version_corpus;
 mod closure_self_send_state_guard_corpus;
 mod conditional_step_corpus;
 mod constant_class_methods;

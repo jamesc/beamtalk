@@ -1,0 +1,32 @@
+// Copyright 2026 James Casey
+// SPDX-License-Identifier: Apache-2.0
+
+// BT-7162: a construct (a conditional, a loop over a list, `match:`) whose
+// receiver is a construct that sets a variable. These inputs didn't compile.
+
+xs := #(1, 2)
+// => #(1, 2)
+
+x := 0. #[(((a1 := xs) collect: [:e | b1 := e * 2]) do: [:e | x := x + e]), x, a1]
+// => #[nil, 6, #(1, 2)]
+
+x := 0. #[(((a2 := xs) takeWhile: [:e | b2 := e. e < 2]) do: [:e | x := x + e]), x]
+// => #[nil, 1]
+
+x := 0. y := ((a3 := xs) flatMap: [:e | b3 := e. #(e, e)]) inject: 0 into: [:a :e | x := x + e. a + e]. #[y, x]
+// => #[6, 6]
+
+((a4 := xs) collect: [:e | b4 := e + 1]) collect: [:e | c4 := e * 10]
+// => #(20, 30)
+
+3 match: [3 -> ((true ifTrue: [b5 := 1. true]) ifTrue: [8]); _ -> 0]
+// => 8
+
+3 match: [v :: Integer -> ((4 match: [4 -> [b6 := 1. true] value; _ -> false]) ifTrue: [v]); _ -> 0]
+// => 3
+
+x := 0. true ifTrue: [(true ifTrue: [b7 := 1. true]) ifTrue: [x := 4]. x := x + 1]. x
+// => 5
+
+x := 0. 3 match: [3 -> ((nil ifNil: [b8 := 6. b8]) ifNotNil: [:e | x := e]); _ -> 0]. x
+// => 6
