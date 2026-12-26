@@ -8,7 +8,7 @@ Beamtalk is under active development. This page documents features that are **no
 
 Beamtalk has a package namespace and dependency system ([ADR 0070](ADR/0070-package-namespaces-and-dependencies.md)): declare dependencies in `beamtalk.toml` (registry, `path` or `git`), reference a dependency's classes by their short name, and disambiguate with qualified `package@Class` names when needed. Class-name collisions between dependencies are a **compile error** (not silent shadowing) — resolve them with the qualified name. There are no per-file `import`/`export` statements: within a package (and the REPL workspace) all classes share a flat namespace by design.
 
-Registry dependencies pin an exact `major.minor.patch` version; version ranges are not supported (use a `git` dependency for a moving target).
+A registry dependency names one `major.minor.patch` version, the lowest that is accepted; the highest version that a package in the graph names is used, within one [compatible series](beamtalk-packages.md#which-version-is-used). Version ranges are not supported (use a `git` dependency for a moving target).
 
 **References:** [ADR 0070](ADR/0070-package-namespaces-and-dependencies.md) (package namespaces + dependencies), [ADR 0031](ADR/0031-flat-namespace-for-v01.md) (superseded — the original v0.1 flat-namespace decision), [Package Management guide](beamtalk-packages.md)
 

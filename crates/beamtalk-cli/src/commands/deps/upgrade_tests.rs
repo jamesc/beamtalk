@@ -5,7 +5,7 @@
 //! the edit of `beamtalk.toml`, and the whole command against a local registry
 //! whose packages are real `file://` repositories.
 
-use super::super::fit::{Facts, Location};
+use super::super::shelf::{Shelf, dependencies};
 use super::super::update_tests::{Registry, lock, locked_version, project as real_project};
 use super::*;
 use camino::Utf8PathBuf;
@@ -14,91 +14,6 @@ use std::fs;
 // ---------------------------------------------------------------------------
 // The search
 // ---------------------------------------------------------------------------
-
-/// Releases held in memory. What is not there is a release that cannot be used.
-#[derive(Default)]
-struct Shelf {
-    releases: BTreeMap<(String, String), Facts>,
-    loaded: BTreeMap<(String, Location), Result<Facts, String>>,
-}
-
-impl Shelf {
-    /// Add `release` (`"http 0.4.0"`) with what it needs (`"yaml 0.3.0"`).
-    fn with(mut self, release: &str, needs: &[&str]) -> Self {
-        let (name, version) = release.split_once(' ').unwrap();
-        let facts = Facts {
-            version: version.to_string(),
-            min_beamtalk: None,
-            dependencies: dependencies(needs),
-        };
-        self.releases
-            .insert((name.to_string(), version.to_string()), facts);
-        self
-    }
-
-    fn needing_beamtalk(mut self, release: &str, min: &str) -> Self {
-        let (name, version) = release.split_once(' ').unwrap();
-        self.releases
-            .get_mut(&(name.to_string(), version.to_string()))
-            .unwrap()
-            .min_beamtalk = Some(min.to_string());
-        self
-    }
-
-    /// The versions of `name`, newest first, down to `pin`.
-    fn candidates(&self, name: &str, pin: &str) -> Vec<String> {
-        let mut versions: Vec<String> = self
-            .releases
-            .keys()
-            .filter(|(n, v)| n == name && compare_versions(v, pin) != Ordering::Less)
-            .map(|(_, v)| v.clone())
-            .collect();
-        versions.sort_by(|a, b| compare_versions(b, a));
-        versions
-    }
-}
-
-impl Manifests for Shelf {
-    fn get(&self, name: &str, location: &Location) -> Option<Result<&Facts, &str>> {
-        self.loaded
-            .get(&(name.to_string(), location.clone()))
-            .map(|facts| facts.as_ref().map_err(String::as_str))
-    }
-
-    fn load(&mut self, wanted: &[(String, Location)]) -> Result<()> {
-        for (name, location) in wanted {
-            let facts = match location {
-                Location::Registry { version } => self
-                    .releases
-                    .get(&(name.clone(), version.clone()))
-                    .cloned()
-                    .ok_or_else(|| "it is broken".to_string()),
-                _ => Ok(Facts::default()),
-            };
-            self.loaded.insert((name.clone(), location.clone()), facts);
-        }
-        Ok(())
-    }
-}
-
-/// `"http 0.4.0"` as a registry dependency, any other text as a line of
-/// `[dependencies]`.
-fn dependencies(needs: &[&str]) -> DependencyMap {
-    let lines: Vec<String> = needs
-        .iter()
-        .map(|need| match need.split_once(' ') {
-            Some((name, version)) if !need.contains('=') => format!("{name} = \"{version}\""),
-            _ => (*need).to_string(),
-        })
-        .collect();
-    let text = format!(
-        "[package]\nname = \"p\"\nversion = \"0.1.0\"\n\n[dependencies]\n{}\n",
-        lines.join("\n")
-    );
-    manifest::parse_manifest_text(&text, Utf8Path::new("beamtalk.toml"))
-        .unwrap()
-        .dependencies
-}
 
 /// Upgrade `names` (all when empty) of a project that needs `needs`, on
 /// Beamtalk 0.11.0. One line per selected dependency, or the clash's error.
@@ -148,24 +63,28 @@ fn linear_holds_http() -> Shelf {
 
 #[test]
 fn a_dependency_stops_where_another_one_needs_it() {
-    let found = search(linear_holds_http(), &["http 0.3.6", "linear 0.1.3"], &[]);
+    let shelf = linear_holds_http().with("http 0.5.0", &[]);
+    let found = search(shelf, &["http 0.3.6", "linear 0.1.3"], &[]);
     assert_eq!(
         found.unwrap(),
         [
-            "http 0.4.0 [0.4.1, linear: linear 0.1.5 needs 0.4.0]",
+            "http 0.4.1 [0.5.0, linear: linear 0.1.5 needs 0.4.0]",
             "linear 0.1.5"
         ]
     );
 }
 
 #[test]
+fn a_newer_version_of_the_series_that_others_need_is_taken() {
+    let found = search(linear_holds_http(), &["http 0.3.6", "linear 0.1.3"], &[]);
+    assert_eq!(found.unwrap(), ["http 0.4.1", "linear 0.1.5"]);
+}
+
+#[test]
 fn versions_that_do_not_fit_are_repaired_when_newer_ones_do() {
     let shelf = linear_holds_http().with("http 0.3.11", &[]);
     let found = search(shelf, &["http 0.3.11", "linear 0.1.5"], &[]).unwrap();
-    assert_eq!(
-        found[0],
-        "http 0.4.0 [0.4.1, linear: linear 0.1.5 needs 0.4.0]"
-    );
+    assert_eq!(found[0], "http 0.4.1");
 }
 
 #[test]
@@ -187,11 +106,11 @@ fn a_dependency_of_a_dependency_can_be_the_one_that_holds() {
         .with("web 1.0.0", &["pool 1.0.0"])
         .with("pool 1.0.0", &["tls 1.0.0"])
         .with("tls 1.0.0", &[])
-        .with("tls 1.1.0", &[]);
+        .with("tls 2.0.0", &[]);
     assert_eq!(
         search(shelf, &["web 1.0.0", "tls 1.0.0"], &[]).unwrap(),
         [
-            "tls 1.0.0 [1.1.0, pool: pool 1.0.0 (used by web) needs 1.0.0]",
+            "tls 1.0.0 [2.0.0, pool: pool 1.0.0 (used by web) needs 1.0.0]",
             "web 1.0.0"
         ]
     );
@@ -201,14 +120,14 @@ fn a_dependency_of_a_dependency_can_be_the_one_that_holds() {
 fn two_dependencies_that_share_a_third_agree_on_it() {
     let shelf = Shelf::default()
         .with("a 1.0.0", &["shared 1.0.0"])
-        .with("a 1.1.0", &["shared 1.1.0"])
+        .with("a 1.1.0", &["shared 2.0.0"])
         .with("b 1.0.0", &["shared 1.0.0"])
         .with("shared 1.0.0", &[])
-        .with("shared 1.1.0", &[]);
+        .with("shared 2.0.0", &[]);
     assert_eq!(
         search(shelf, &["a 1.0.0", "b 1.0.0"], &[]).unwrap(),
         [
-            "a 1.0.0 [1.1.0, b: it needs shared 1.1.0, b 1.0.0 needs shared 1.0.0]",
+            "a 1.0.0 [1.1.0, b: it needs shared 2.0.0, b 1.0.0 needs shared 1.0.0]",
             "b 1.0.0"
         ]
     );
@@ -216,16 +135,16 @@ fn two_dependencies_that_share_a_third_agree_on_it() {
 
 #[test]
 fn the_reason_names_who_needs_the_held_package_not_what_it_would_drag_along() {
-    // b 1.1.0 also needs another c, but moving c would not help: a needs b.
+    // b 2.0.0 also needs another c, but moving c would not help: a needs b.
     let shelf = Shelf::default()
         .with("a 1.0.0", &["b 1.0.0"])
         .with("b 1.0.0", &["c 1.0.0"])
-        .with("b 1.1.0", &["c 1.1.0"])
+        .with("b 2.0.0", &["c 2.0.0"])
         .with("c 1.0.0", &[])
-        .with("c 1.1.0", &[]);
+        .with("c 2.0.0", &[]);
     let found = search(shelf, &["c 1.0.0", "b 1.0.0", "a 1.0.0"], &[]).unwrap();
-    assert_eq!(found[1], "b 1.0.0 [1.1.0, a: a 1.0.0 needs 1.0.0]");
-    assert_eq!(found[2], "c 1.0.0 [1.1.0, b: b 1.0.0 needs 1.0.0]");
+    assert_eq!(found[1], "b 1.0.0 [2.0.0, a: a 1.0.0 needs 1.0.0]");
+    assert_eq!(found[2], "c 1.0.0 [2.0.0, b: b 1.0.0 needs 1.0.0]");
 }
 
 #[test]
@@ -233,11 +152,11 @@ fn a_release_that_needs_an_older_dependency_than_the_one_before_is_still_found()
     // The steps down reach a 1.0.0; a 1.2.0 fits all the same.
     let shelf = Shelf::default()
         .with("a 1.0.0", &["b 1.0.0"])
-        .with("a 1.1.0", &["b 1.2.0"])
+        .with("a 1.1.0", &["b 2.2.0"])
         .with("a 1.2.0", &["b 1.0.0"])
         .with("b 1.0.0", &[])
-        .with("b 1.1.0", &[])
-        .with("b 1.2.0", &[])
+        .with("b 2.1.0", &[])
+        .with("b 2.2.0", &[])
         .with("c 1.0.0", &["b 1.0.0"]);
     let found = search(shelf, &["a 1.0.0", "b 1.0.0", "c 1.0.0"], &[]).unwrap();
     assert_eq!(found[0], "a 1.2.0");
@@ -254,7 +173,7 @@ fn a_release_that_needs_a_newer_beamtalk_is_not_taken() {
     assert_eq!(
         search(shelf, &["a 1.0.0", "b 1.0.0"], &[]).unwrap(),
         [
-            "a 1.0.0 [1.1.0, b: it needs b 1.1.0, beamtalk.toml names b 1.0.0]",
+            "a 1.0.0 [1.1.0, b: it uses b, which needs Beamtalk 0.12.0]",
             "b 1.0.0 [1.1.0, -: it needs Beamtalk 0.12.0]"
         ]
     );
@@ -297,8 +216,8 @@ fn a_release_that_would_make_a_circle_is_not_taken() {
     assert_eq!(
         search(shelf, &["a 1.0.0", "c 1.0.0"], &[]).unwrap(),
         [
-            "a 1.0.0 [1.1.0, b: it would depend on itself: a -> b -> a]",
-            "c 1.0.0 [1.1.0, app: it would depend on itself: app -> c -> app]"
+            "a 1.0.0 [1.1.0, b: it would depend on itself: a 1.1.0 -> b 1.0.0 -> a]",
+            "c 1.0.0 [1.1.0, app: it would depend on itself: app -> c 1.1.0 -> app]"
         ]
     );
 }
@@ -327,9 +246,9 @@ fn no_set_that_fits_names_both_sides() {
     let shelf = Shelf::default()
         .with("a 1.0.0", &["b 1.0.0"])
         .with("b 1.0.0", &[])
-        .with("b 1.1.0", &[]);
-    let error = search(shelf, &["a 1.0.0", "b 1.1.0"], &[]).unwrap_err();
-    assert!(error.contains("beamtalk.toml names b 1.1.0"), "{error}");
+        .with("b 2.0.0", &[]);
+    let error = search(shelf, &["a 1.0.0", "b 2.0.0"], &[]).unwrap_err();
+    assert!(error.contains("beamtalk.toml names b 2.0.0"), "{error}");
     assert!(error.contains("a 1.0.0 needs b 1.0.0"), "{error}");
 }
 
@@ -429,10 +348,10 @@ fn upgrade_writes_the_manifest_and_the_lockfile() {
     assert_eq!(
         after,
         before
-            .replace("\"0.3.6\"", "\"0.4.0\"")
+            .replace("\"0.3.6\"", "\"0.4.1\"")
             .replace("\"0.1.3\"", "\"0.1.5\"")
     );
-    assert_eq!(locked_version(&root, "http").as_deref(), Some("0.4.0"));
+    assert_eq!(locked_version(&root, "http").as_deref(), Some("0.4.1"));
     assert_eq!(locked_version(&root, "linear").as_deref(), Some("0.1.5"));
     assert!(lock(&root).get("old_dep").is_none(), "nothing uses it now");
 }

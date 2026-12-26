@@ -6,142 +6,15 @@
 //! the latest one. Index and packages are local `file://` repositories, so
 //! nothing touches the network.
 
-use crate::cli_common;
+use crate::cli_common::{
+    self,
+    registry::{Registry, commit},
+};
 
-use std::collections::BTreeMap;
-use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
-use tempfile::TempDir;
 
 /// The warning printed when the cached index could not be refreshed.
 pub(crate) const STALE: &str = "warning: could not refresh the registry index";
-
-/// A git registry index and one repository per package, whose tags are its
-/// releases. Most tests need one package, `yaml`.
-pub(crate) struct Registry {
-    dir: TempDir,
-    versions: BTreeMap<String, Vec<String>>,
-}
-
-impl Registry {
-    pub(crate) fn with_releases(versions: &[&'static str]) -> Self {
-        let dir = tempfile::tempdir().unwrap();
-        let mut registry = Self {
-            dir,
-            versions: BTreeMap::new(),
-        };
-        registry.init_repository("index");
-        registry.init_repository("yaml");
-        for version in versions {
-            registry.publish(version);
-        }
-        registry
-    }
-
-    fn init_repository(&self, name: &str) {
-        let repository = self.dir.path().join(name);
-        std::fs::create_dir_all(&repository).unwrap();
-        cli_common::git(&repository, &["init", "--quiet"]);
-    }
-
-    pub(crate) fn index(&self) -> PathBuf {
-        self.dir.path().join("index")
-    }
-
-    fn publish(&mut self, version: &str) {
-        self.publish_package("yaml", version, "");
-    }
-
-    /// Tag `version` in the repository of `name` and add it to the index.
-    /// `deps` are its `[dependencies]` lines.
-    pub(crate) fn publish_package(&mut self, name: &str, version: &str, deps: &str) {
-        let package = self.dir.path().join(name);
-        if !package.exists() {
-            self.init_repository(name);
-        }
-        let class = format!("{}{}", name[..1].to_uppercase(), &name[1..]);
-        cli_common::write_files(
-            &package,
-            &[
-                (
-                    "beamtalk.toml",
-                    &cli_common::manifest(name, &format!("[dependencies]\n{deps}\n")),
-                ),
-                (
-                    &format!("src/{class}.bt"),
-                    &format!("Object subclass: {class}\n"),
-                ),
-            ],
-        );
-        set_version(&package, version);
-        commit(&package, version);
-        cli_common::git(&package, &["tag", &format!("v{version}")]);
-
-        let versions = self.versions.entry(name.to_string()).or_default();
-        versions.push(version.to_string());
-        let mut entry = format!("name = \"{name}\"\n");
-        for v in versions {
-            let _ = write!(
-                entry,
-                "\n[[versions]]\nversion = \"{v}\"\ngit = \"{}\"\n",
-                cli_common::file_url(&package)
-            );
-        }
-        cli_common::write_files(&self.index(), &[(&format!("packages/{name}.toml"), &entry)]);
-        commit(&self.index(), version);
-    }
-
-    /// Make the index unreachable, as it is to a machine with no network.
-    pub(crate) fn go_offline(&self) {
-        std::fs::rename(self.index(), self.dir.path().join("index.gone")).unwrap();
-    }
-
-    /// A new project using this registry, with `deps` as its dependencies.
-    pub(crate) fn project(&self, deps: &str) -> TempDir {
-        let dir = tempfile::tempdir().unwrap();
-        let rest = format!(
-            "\n[dependencies]\n{deps}\n\n[registry]\nurl = \"{}\"\n",
-            cli_common::file_url(&self.index())
-        );
-        cli_common::write_files(
-            dir.path(),
-            &[("beamtalk.toml", &cli_common::manifest("app", &rest))],
-        );
-        dir
-    }
-}
-
-fn set_version(package: &Path, version: &str) {
-    let path = package.join("beamtalk.toml");
-    let manifest = std::fs::read_to_string(&path).unwrap();
-    let manifest = manifest
-        .lines()
-        .map(|line| {
-            if line.starts_with("version") {
-                format!("version = \"{version}\"")
-            } else {
-                line.to_string()
-            }
-        })
-        .collect::<Vec<_>>()
-        .join("\n");
-    std::fs::write(path, manifest).unwrap();
-}
-
-fn commit(repo: &Path, message: &str) {
-    cli_common::git(repo, &["add", "."]);
-    cli_common::git(
-        repo,
-        &[
-            "-c",
-            "commit.gpgsign=false",
-            "commit",
-            "--quiet",
-            "-m",
-            message,
-        ],
-    );
-}
 
 fn deps(project: &Path, args: &[&str]) -> (bool, String, String) {
     let out = cli_common::beamtalk()

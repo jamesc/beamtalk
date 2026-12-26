@@ -59,8 +59,11 @@ pub(super) struct Registry<'a> {
     pub location: &'a RegistryLocation,
     /// As the lockfile records it.
     pub identity: String,
-    /// The index to use, refreshed by the caller.
+    /// The index to use.
     pub index_root: Utf8PathBuf,
+    /// Whether the index was just refreshed. Otherwise it is once a version is
+    /// not in it.
+    pub fresh: bool,
 }
 
 /// [`Manifests`] read from the packages' repositories.
@@ -130,10 +133,17 @@ impl<'a> ReleaseManifests<'a> {
 
     /// The published release `name@version`.
     fn release(&mut self, name: &str, version: &str) -> Result<Option<RegistryRelease>> {
-        Ok(self
-            .entry(name)?
-            .and_then(|e| e.find_version(version))
-            .cloned())
+        let find =
+            |entry: Option<&RegistryEntry>| entry.and_then(|e| e.find_version(version)).cloned();
+        let release = find(self.entry(name)?);
+        if release.is_some() || self.registry.fresh {
+            return Ok(release);
+        }
+        self.registry.index_root =
+            registry::ensure_index(self.env, self.registry.location, self.project_root, true)?;
+        self.registry.fresh = true;
+        self.entries.clear();
+        Ok(find(self.entry(name)?))
     }
 
     /// Whether the locked commit of `name` is checked out in `_build/deps/`.

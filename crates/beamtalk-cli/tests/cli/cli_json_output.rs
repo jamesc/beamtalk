@@ -87,6 +87,9 @@ fn deps_list_json_path_dependency() {
                 "rev",
                 "requested_version",
                 "locked_sha",
+                "direct",
+                "raised_by",
+                "also_needed_by",
             ],
         );
         assert_eq!(deps[0]["name"], "dep1");
