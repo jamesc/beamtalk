@@ -438,9 +438,8 @@ complete), while a dynamic (`ClassBuilder`) class is allowed with
    (BT-5777, BT-5824), and it works on the sites found inside it (BT-5798,
    BT-5824). Once a dynamic class's identity has
    moved, every failure of the rewrite is reported as a partial rename.
-6. Best-effort ChangeLog append (`log_class_rename/4`), mirroring
-   `log_local_removal/3`'s placement — the rename is already live in memory
-   by this point, so a logging failure must never surface to the caller.
+6. Best-effort ChangeLog append (`log_class_rename/4`): the rename is already
+   live in memory by this point, so a logging failure must never surface to the caller.
 
 Raises a structured `#beamtalk_error{}` for the collision/stdlib/dependency
 refusals, for a busy site class (the workspace's busy error), and for a
@@ -1434,8 +1433,7 @@ rename_install_incomplete_error(OldName, NewName) ->
     beamtalk_error:with_message(Error0, Msg).
 
 %% Best-effort ChangeLog append after a successful `renameTo:` (ADR 0114 §
-%% ChangeLog schema, `kind: "rename-class"`) — mirrors `log_local_removal/3`'s
-%% placement and self-swallowing failure handling: the rename is already
+%% ChangeLog schema, `kind: "rename-class"`): the rename is already
 %% live in memory by this point, so a logging failure must never surface to
 %% the caller. `side`/`selector`/`old_selector` are absent (`null`) — a
 %% class rename has no method-level target, matching the schema.

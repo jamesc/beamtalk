@@ -387,8 +387,7 @@ protocol_refusal(Name, Selector) ->
 %% Best-effort ChangeLog append after a successful class removal,
 %% called at classRemoveFromSystemByName/1's existing success point
 %% (immediately after publish_class_removed/2) with the snapshot captured
-%% before teardown. Mirrors log_local_removal/3's placement and
-%% self-swallowing failure handling: the removal is already complete and
+%% before teardown. The removal is already complete and
 %% irreversible in memory by this point, so a logging failure must never
 %% surface to the caller. Returns the seq of the `remove-class` entry it
 %% appended, or `undefined` when it appended none (BT-5819).

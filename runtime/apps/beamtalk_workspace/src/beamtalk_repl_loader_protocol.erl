@@ -732,24 +732,19 @@ patch_protocol_provision(ProtocolBin, SelectorBin, MethodText, Opts, Warnings, S
     end.
 
 %% Answers what `Log` does, which gets the text of the method as it is in the protocol now.
-%% `Log` runs inside the edit: a caller that is interrupted once it landed is not there to do it
-%% (BT-7208).
+%% `Log` runs inside the edit, as soon as it is live (`apply_protocol_edit/5`).
 -spec patch_protocol_provision_edit(
     binary(), binary(), beamtalk_repl_loader_methods:method_text(), map(), fun((binary()) -> T)
 ) -> {ok, T} | {error, term()}.
 patch_protocol_provision_edit(ProtocolBin, SelectorBin, MethodText, Opts, Log) ->
     with_protocol_locked(ProtocolBin, fun() ->
-        maybe
-            {ok, MethodSource} ?=
-                patch_protocol_provision_edit_locked(ProtocolBin, SelectorBin, MethodText, Opts),
-            {ok, Log(MethodSource)}
-        end
+        patch_protocol_provision_edit_locked(ProtocolBin, SelectorBin, MethodText, Opts, Log)
     end).
 
 -spec patch_protocol_provision_edit_locked(
-    binary(), binary(), beamtalk_repl_loader_methods:method_text(), map()
-) -> {ok, binary()} | {error, term()}.
-patch_protocol_provision_edit_locked(ProtocolBin, SelectorBin, MethodText, Opts) ->
+    binary(), binary(), beamtalk_repl_loader_methods:method_text(), map(), fun((binary()) -> T)
+) -> {ok, T} | {error, term()}.
+patch_protocol_provision_edit_locked(ProtocolBin, SelectorBin, MethodText, Opts, Log) ->
     case maps:get(is_class_method, Opts, false) of
         true ->
             {error, protocol_class_side_provision_error(ProtocolBin, SelectorBin)};
@@ -765,20 +760,25 @@ patch_protocol_provision_edit_locked(ProtocolBin, SelectorBin, MethodText, Opts)
                             patched_protocol_source(
                                 Source, ProtocolBin, SelectorBin, MethodSource
                             ),
-                        Captures = protocol_user_captures(ProtocolBin, fun(UserBin) ->
-                            beamtalk_repl_loader_recheck:capture_signature_generation(#{
-                                class_name => UserBin,
-                                selector => SelectorBin,
-                                is_class_method => false,
-                                return_type => maps:get(return_type, Opts, <<"Dynamic">>),
-                                param_types => maps:get(param_types, Opts, [])
-                            })
-                        end),
-                        ok ?=
-                            apply_protocol_edit(
-                                ProtocolBin, Path, NewSource, Captures, SelectorBin
-                            ),
-                        {ok, MethodSource}
+                        %% The metadata of a class has less than the types of the edit
+                        %% (`beamtalk_signature_diff`), so those are better when they are known.
+                        Signature =
+                            case Opts of
+                                #{return_type := Return} ->
+                                    #{
+                                        return_type => Return,
+                                        param_types => maps:get(param_types, Opts, [])
+                                    };
+                                _ ->
+                                    live
+                            end,
+                        apply_protocol_edit(
+                            ProtocolBin,
+                            Path,
+                            NewSource,
+                            {SelectorBin, Signature},
+                            fun() -> Log(MethodSource) end
+                        )
                     end
             end
     end.
@@ -824,17 +824,12 @@ remove_protocol_provision(ProtocolBin, SelectorBin, class, _Author) ->
 remove_protocol_provision(ProtocolBin, SelectorBin, instance, Author) ->
     with_protocol_locked(ProtocolBin, fun() ->
         Log = ?ENTRIES:removal_log(ProtocolBin, SelectorBin, instance, Author),
-        case remove_protocol_provision_locked(ProtocolBin, SelectorBin) of
-            {ok, _} = Ok ->
-                _ = Log(),
-                Ok;
-            {error, _} = Error ->
-                Error
-        end
+        remove_protocol_provision_locked(ProtocolBin, SelectorBin, Log)
     end).
 
--spec remove_protocol_provision_locked(binary(), binary()) -> {ok, binary()} | {error, term()}.
-remove_protocol_provision_locked(ProtocolBin, SelectorBin) ->
+-spec remove_protocol_provision_locked(binary(), binary(), fun(() -> term())) ->
+    {ok, binary()} | {error, term()}.
+remove_protocol_provision_locked(ProtocolBin, SelectorBin, Log) ->
     case protocol_edit_target(ProtocolBin, SelectorBin, <<"remove">>) of
         {error, _} = Err ->
             Err;
@@ -849,14 +844,12 @@ remove_protocol_provision_locked(ProtocolBin, SelectorBin) ->
                     NewSource = unicode:characters_to_list(
                         beamtalk_repl_loader_methods:splice_out_span(SourceBin, Span)
                     ),
-                    Captures = protocol_user_captures(ProtocolBin, fun(UserBin) ->
-                        beamtalk_repl_loader_methods:capture_signature_removal(
-                            UserBin, SelectorBin, instance
-                        )
-                    end),
-                    case apply_protocol_edit(ProtocolBin, Path, NewSource, Captures, SelectorBin) of
-                        ok -> {ok, ProtocolBin};
-                        {error, _} = Err -> Err
+                    maybe
+                        {ok, _} ?=
+                            apply_protocol_edit(
+                                ProtocolBin, Path, NewSource, {SelectorBin, live}, Log
+                            ),
+                        {ok, ProtocolBin}
                     end;
                 {error, Reason, Msg} ->
                     {error, {method_span_unresolved, Reason, Msg}}
@@ -927,88 +920,54 @@ patched_protocol_source(Source, ProtocolBin, SelectorBin, MethodSource) ->
 %% Compile the edited protocol source and run it through the atomic fan-out
 %% (`reload_protocol_fanout/3`: compile protocol + every source-backed user, and
 %% install only if all compiled; rollback on a partial install failure).
-%% `Captures` are ADR 0105 signature-generation captures taken BEFORE the
-%% install for every user (see `protocol_user_captures/2`): on success each
-%% user's known dependents are re-checked exactly as for a class method patch —
-%% `activate_module/4`'s own shape re-check only covers field-shape changes, so
-%% this is what makes a changed/removed provision's signature re-check the
-%% senders of that selector on every user; on failure each capture is undone.
+%%
+%% Once the edit is live, the signature that its method has now is recorded for each user (ADR 0105)
+%% and `Log` writes the ChangeLog entry, whose answer this one has. Only then are the dependents of
+%% each user re-checked, as for a class method patch: that compiles classes, so it can take long,
+%% and an edit whose job ends there is recorded already (BT-7208). `activate_module/4`'s own shape
+%% re-check only covers field-shape changes, so this is what re-checks the senders of the selector.
 -spec apply_protocol_edit(
     binary(),
     string(),
     string(),
-    [{binary(), beamtalk_repl_loader_recheck:capture_outcome()}],
-    binary()
-) -> ok | {error, term()}.
-apply_protocol_edit(ProtocolBin, Path, NewSource, Captures, SelectorBin) ->
+    {binary(), beamtalk_workspace_signature_store:signature() | live},
+    fun(() -> T)
+) -> {ok, T} | {error, term()}.
+apply_protocol_edit(ProtocolBin, Path, NewSource, {SelectorBin, Signature}, Log) ->
     PrebuiltIndexes = beamtalk_repl_compiler:build_class_indexes(),
-    Result =
-        try
-            case
-                beamtalk_repl_loader_reload:compile_reload_source_by_path(
-                    NewSource, Path, undefined, PrebuiltIndexes
-                )
-            of
-                {ok, protocol_definition, _Info} = ProtocolResult ->
-                    reload_protocol_fanout(ProtocolResult, Path, NewSource);
-                {ok, _Tag, _, _, _} ->
-                    {error,
-                        {compile_error,
-                            <<"Edited source for ", ProtocolBin/binary,
-                                " no longer defines a protocol">>}};
-                {error, _} = Err ->
-                    Err
-            end
-        catch
-            %% Interrupted before its first load, so nothing was installed.
-            error:install_interrupted ->
-                ok = rollback_captures(Captures, SelectorBin),
-                error(install_interrupted)
-        end,
-    case Result of
-        {ok, _ClassNames} ->
-            lists:foreach(
-                fun({UserBin, Capture}) ->
-                    beamtalk_repl_loader_recheck:maybe_trigger_recheck(
-                        UserBin, SelectorBin, instance, Capture
-                    )
-                end,
-                Captures
-            );
-        {error, Reason} ->
-            ok = rollback_captures(Captures, SelectorBin),
-            {error, Reason}
+    Before = beamtalk_repl_loader_recheck:signatures_before([
+        {UserBin, SelectorBin, instance, Signature}
+     || UserBin <- protocol_users(ProtocolBin)
+    ]),
+    case
+        beamtalk_repl_loader_reload:compile_reload_source_by_path(
+            NewSource, Path, undefined, PrebuiltIndexes
+        )
+    of
+        {ok, protocol_definition, _Info} = ProtocolResult ->
+            maybe
+                {ok, _ClassNames} ?= reload_protocol_fanout(ProtocolResult, Path, NewSource),
+                Recorded = beamtalk_repl_loader_recheck:record_signatures(Before),
+                Answer = Log(),
+                ok = beamtalk_repl_loader_recheck:recheck_recorded(Recorded),
+                {ok, Answer}
+            end;
+        {ok, _Tag, _, _, _} ->
+            {error,
+                {compile_error,
+                    <<"Edited source for ", ProtocolBin/binary, " no longer defines a protocol">>}};
+        {error, _} = Err ->
+            Err
     end.
 
--spec rollback_captures(
-    [{binary(), beamtalk_repl_loader_recheck:capture_outcome()}], binary()
-) -> ok.
-rollback_captures(Captures, SelectorBin) ->
-    lists:foreach(
-        fun({UserBin, Capture}) ->
-            beamtalk_repl_loader_recheck:rollback_signature_generation(
-                UserBin, SelectorBin, instance, Capture
-            )
-        end,
-        Captures
-    ).
-
-%% `{UserClassBin, Capture}` for every loaded, source-backed user of the
-%% protocol — the same set `discover_fanout_targets/1` will recompile — where
-%% `Capture` is `CaptureFun(UserClassBin)`.
--spec protocol_user_captures(binary(), fun(
-    (binary()) -> beamtalk_repl_loader_recheck:capture_outcome()
-)) ->
-    [{binary(), beamtalk_repl_loader_recheck:capture_outcome()}].
-protocol_user_captures(ProtocolBin, CaptureFun) ->
+%% Every loaded, source-backed user of the protocol: the same set that
+%% `discover_fanout_targets/1` will recompile.
+-spec protocol_users(binary()) -> [binary()].
+protocol_users(ProtocolBin) ->
     case beamtalk_repl_errors:safe_to_existing_atom(ProtocolBin) of
         {ok, Protocol} ->
             {Targets, _Skipped} = discover_fanout_targets([Protocol]),
-            [
-                {UserBin, CaptureFun(UserBin)}
-             || User <- Targets,
-                UserBin <- [beamtalk_repl_loader_support:normalize_class_source_key(User)]
-            ];
+            [beamtalk_repl_loader_support:normalize_class_source_key(User) || User <- Targets];
         {error, _} ->
             []
     end.
