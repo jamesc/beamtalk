@@ -1,0 +1,505 @@
+// Copyright 2026 James Casey
+// SPDX-License-Identifier: Apache-2.0
+
+//! The "Available actors" listing as a short supervision tree.
+//!
+//! **DDD Context:** REPL — Result Rendering
+//!
+//! Pure functions over two replies: the `actors` list, which names every actor,
+//! and the rows of `process-tree` (or `children`), which say which supervisor
+//! holds what. The list decides *what* is shown: each of its actors appears
+//! exactly once, on its own line or in a `×N` count. The rows only decide
+//! *where*.
+
+use std::collections::{HashMap, HashSet};
+
+use serde::Deserialize;
+use serde_json::Value;
+
+use crate::format::{OutputMode, format_actor_summary, paint_class};
+use crate::response::ActorInfo;
+
+/// One process of a supervision snapshot: a `process-tree` node, or a
+/// `children` row with its parent filled in.
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TreeRow {
+    /// Node-local pid text (`<0.123.0>`); `None` for a child mid-restart.
+    pub pid: Option<String>,
+    /// Beamtalk class name, `None` for a foreign process. A `children` row
+    /// calls it `className`.
+    #[serde(alias = "className")]
+    pub class: Option<String>,
+    /// Name the process is registered under.
+    pub registered_name: Option<String>,
+    /// `beamtalkSupervisor`, `beamtalkActor`, `otpSupervisor`, …
+    pub kind: String,
+    /// Live children of a supervisor.
+    #[serde(default)]
+    pub child_count: usize,
+    /// Whether the process is a supervisor.
+    #[serde(default)]
+    pub is_supervisor: bool,
+    /// The holding supervisor, `None` for a root.
+    #[serde(default)]
+    pub parent_pid: Option<String>,
+}
+
+/// An older workspace writes a tree pid as `#Pid<0.123.0>`.
+fn local_pid(pid: String) -> String {
+    match pid.strip_prefix("#Pid") {
+        Some(rest) => rest.to_string(),
+        None => pid,
+    }
+}
+
+fn parse_rows(rows: &Value) -> Option<Vec<TreeRow>> {
+    let mut rows = Vec::<TreeRow>::deserialize(rows).ok()?;
+    for row in &mut rows {
+        row.pid = row.pid.take().map(local_pid);
+        row.parent_pid = row.parent_pid.take().map(local_pid);
+    }
+    Some(rows)
+}
+
+/// The rows of a `process-tree` reply's `value`, and whether it was cut.
+/// `None` when the value is not that reply.
+#[must_use]
+pub fn parse_process_tree(value: &Value) -> Option<(Vec<TreeRow>, bool)> {
+    let rows = parse_rows(value.get("nodes")?)?;
+    Some((rows, value.get("truncated") == Some(&Value::Bool(true))))
+}
+
+/// The rows of a `children` reply's `value`, as children of `parent`.
+#[must_use]
+pub fn parse_children(value: &Value, parent: &str) -> Option<Vec<TreeRow>> {
+    let mut rows = parse_rows(value.get("children")?)?;
+    for row in &mut rows {
+        row.parent_pid = Some(parent.to_string());
+    }
+    Some(rows)
+}
+
+/// Add the rows whose pid `rows` does not have yet.
+pub fn merge_rows(rows: &mut Vec<TreeRow>, extra: Vec<TreeRow>) {
+    let mut known: HashSet<String> = rows.iter().filter_map(|r| r.pid.clone()).collect();
+    for row in extra {
+        if row.pid.as_ref().is_none_or(|p| known.insert(p.clone())) {
+            rows.push(row);
+        }
+    }
+}
+
+fn rows_by_parent(rows: &[TreeRow]) -> HashMap<&str, Vec<&TreeRow>> {
+    let mut children: HashMap<&str, Vec<&TreeRow>> = HashMap::new();
+    for row in rows {
+        if let Some(parent) = row.parent_pid.as_deref() {
+            children.entry(parent).or_default().push(row);
+        }
+    }
+    children
+}
+
+/// Supervisors that report more live children than `rows` holds: the snapshot
+/// does not list a large supervisor's children, and stops at its row limit.
+/// The `children` op lists them.
+#[must_use]
+pub fn unlisted_supervisors(rows: &[TreeRow]) -> Vec<String> {
+    let children = rows_by_parent(rows);
+    rows.iter()
+        .filter(|r| r.is_supervisor)
+        .filter_map(|r| {
+            let pid = r.pid.as_deref()?;
+            let listed = children.get(pid).map_or(0, Vec::len);
+            (r.child_count > listed).then(|| pid.to_string())
+        })
+        .collect()
+}
+
+/// Start order within one node: `<node.number.serial>` by serial, then number.
+fn pid_order(pid: &str) -> (u64, u64, u64) {
+    let mut parts = pid
+        .trim_matches(['<', '>'])
+        .split('.')
+        .map(|p| p.parse().unwrap_or(u64::MAX));
+    let node = parts.next().unwrap_or(u64::MAX);
+    let number = parts.next().unwrap_or(u64::MAX);
+    let serial = parts.next().unwrap_or(u64::MAX);
+    (node, serial, number)
+}
+
+/// A node of the tree to print.
+enum Entry<'a> {
+    Actor(&'a ActorInfo),
+    Supervisor {
+        name: String,
+        /// Live children the snapshot has no row for.
+        unlisted: usize,
+        children: Vec<Entry<'a>>,
+    },
+}
+
+/// One printed line and the number of actors it stands for.
+struct Line {
+    text: String,
+    actors: usize,
+}
+
+struct Walk<'a> {
+    actors: HashMap<&'a str, &'a ActorInfo>,
+    children: HashMap<&'a str, Vec<&'a TreeRow>>,
+    visited: HashSet<&'a str>,
+}
+
+impl<'a> Walk<'a> {
+    fn entries(&mut self, rows: &[&'a TreeRow]) -> Vec<Entry<'a>> {
+        let mut rows = rows.to_vec();
+        rows.sort_by_key(|r| r.pid.as_deref().map(pid_order));
+        rows.into_iter().filter_map(|r| self.entry(r)).collect()
+    }
+
+    /// `None` for what the listing leaves out: a process that is not a listed
+    /// actor, and a foreign supervisor that holds none.
+    fn entry(&mut self, row: &'a TreeRow) -> Option<Entry<'a>> {
+        let pid = row.pid.as_deref()?;
+        if !self.visited.insert(pid) {
+            return None;
+        }
+        if !row.is_supervisor {
+            return self.actors.get(pid).copied().map(Entry::Actor);
+        }
+        let below = self.children.get(pid).cloned().unwrap_or_default();
+        let unlisted = row.child_count.saturating_sub(below.len());
+        let children = self.entries(&below);
+        if children.is_empty() && row.kind != "beamtalkSupervisor" {
+            return None;
+        }
+        let name = row
+            .class
+            .clone()
+            .or_else(|| row.registered_name.clone())
+            .unwrap_or_else(|| "supervisor".to_string());
+        Some(Entry::Supervisor {
+            name,
+            unlisted,
+            children,
+        })
+    }
+}
+
+/// What makes two childless siblings one line.
+fn group_key<'e>(entry: &'e Entry<'_>) -> Option<(bool, &'e str, bool)> {
+    match entry {
+        Entry::Actor(a) => Some((false, a.class.as_str(), a.system)),
+        Entry::Supervisor {
+            name,
+            unlisted: 0,
+            children,
+        } if children.is_empty() => Some((true, name.as_str(), false)),
+        Entry::Supervisor { .. } => None,
+    }
+}
+
+fn render(entries: &[Entry<'_>], depth: usize, mode: OutputMode, lines: &mut Vec<Line>) {
+    let mut counts: HashMap<(bool, &str, bool), usize> = HashMap::new();
+    for key in entries.iter().filter_map(group_key) {
+        *counts.entry(key).or_default() += 1;
+    }
+    let indent = "  ".repeat(depth);
+    for entry in entries {
+        let count = match group_key(entry) {
+            // Already printed with the first of its group.
+            Some(key) => match counts.remove(&key) {
+                Some(count) => count,
+                None => continue,
+            },
+            None => 1,
+        };
+        match entry {
+            Entry::Actor(actor) => {
+                let text = if count == 1 {
+                    format_actor_summary(actor, mode)
+                } else {
+                    let marker = if actor.system { " [system]" } else { "" };
+                    format!("{} ×{count}{marker}", paint_class(&actor.class, mode))
+                };
+                lines.push(Line {
+                    text: format!("{indent}{text}"),
+                    actors: count,
+                });
+            }
+            Entry::Supervisor {
+                name,
+                unlisted,
+                children,
+            } => {
+                let mut text = format!("{indent}{}", paint_class(name, mode));
+                if count > 1 {
+                    text = format!("{text} ×{count}");
+                }
+                if *unlisted > 0 {
+                    text = format!("{text} ({unlisted} children not listed)");
+                }
+                lines.push(Line { text, actors: 0 });
+                render(children, depth + 1, mode, lines);
+            }
+        }
+    }
+}
+
+/// The listing's lines, without the heading: supervisors and what they hold,
+/// then the actors no supervisor in `rows` holds, the runtime's own last.
+///
+/// `cut` says the rows are known to be incomplete, so an actor without a place
+/// may well have a supervisor; such actors are then listed under a line that
+/// says so. At most `max_lines` lines are kept, followed by one that says how
+/// much is left out.
+#[must_use]
+pub fn actor_tree_lines(
+    actors: &[ActorInfo],
+    rows: &[TreeRow],
+    cut: bool,
+    max_lines: usize,
+    mode: OutputMode,
+) -> Vec<String> {
+    let known: HashSet<&str> = rows.iter().filter_map(|r| r.pid.as_deref()).collect();
+    // Walk down from the supervisors without a parent, or with one the snapshot
+    // does not hold. Every actor the walk does not reach goes at the top level.
+    let roots: Vec<&TreeRow> = rows
+        .iter()
+        .filter(|r| r.is_supervisor)
+        .filter(|r| r.parent_pid.as_deref().is_none_or(|p| !known.contains(p)))
+        .collect();
+    let mut walk = Walk {
+        actors: actors.iter().map(|a| (a.pid.as_str(), a)).collect(),
+        children: rows_by_parent(rows),
+        visited: HashSet::new(),
+    };
+    let supervised = walk.entries(&roots);
+    let mut loose: Vec<&ActorInfo> = actors
+        .iter()
+        .filter(|a| !walk.visited.contains(a.pid.as_str()))
+        .collect();
+    loose.sort_by_key(|a| (a.system, pid_order(&a.pid)));
+    let loose: Vec<Entry<'_>> = loose.into_iter().map(Entry::Actor).collect();
+
+    let mut lines = Vec::new();
+    render(&supervised, 1, mode, &mut lines);
+    if cut && !loose.is_empty() {
+        lines.push(Line {
+            text: "  Not placed (the supervision tree was cut short):".to_string(),
+            actors: 0,
+        });
+        render(&loose, 2, mode, &mut lines);
+    } else {
+        render(&loose, 1, mode, &mut lines);
+    }
+
+    if lines.len() <= max_lines {
+        return lines.into_iter().map(|l| l.text).collect();
+    }
+    let hidden = lines.split_off(max_lines);
+    let hidden_actors: usize = hidden.iter().map(|l| l.actors).sum();
+    let left_out = if hidden_actors == 0 {
+        format!("{} more lines", hidden.len())
+    } else {
+        format!("{hidden_actors} more actors")
+    };
+    let mut shown: Vec<String> = lines.into_iter().map(|l| l.text).collect();
+    shown.push(format!(
+        "  … and {left_out} (`Node current actors` lists every actor)"
+    ));
+    shown
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    fn actor(class: &str, n: u32) -> ActorInfo {
+        ActorInfo {
+            pid: format!("<0.{n}.0>"),
+            class: class.to_string(),
+            module: "m".to_string(),
+            spawned_at: None,
+            system: false,
+        }
+    }
+
+    fn row(n: u32, class: &str, parent: Option<u32>) -> TreeRow {
+        TreeRow {
+            pid: Some(format!("<0.{n}.0>")),
+            class: Some(class.to_string()),
+            kind: "beamtalkActor".to_string(),
+            parent_pid: parent.map(|p| format!("<0.{p}.0>")),
+            ..TreeRow::default()
+        }
+    }
+
+    fn sup(n: u32, class: &str, parent: Option<u32>, children: usize) -> TreeRow {
+        TreeRow {
+            kind: "beamtalkSupervisor".to_string(),
+            is_supervisor: true,
+            child_count: children,
+            ..row(n, class, parent)
+        }
+    }
+
+    fn lines(actors: &[ActorInfo], rows: &[TreeRow], cut: bool) -> Vec<String> {
+        actor_tree_lines(actors, rows, cut, 30, OutputMode::Plain)
+    }
+
+    /// A factory: two supervisors, a pool of 100, one actor from the prompt
+    /// and the runtime's own transcript.
+    fn factory() -> (Vec<ActorInfo>, Vec<TreeRow>) {
+        let mut transcript = actor("TranscriptStream", 5);
+        transcript.system = true;
+        let mut actors = vec![transcript, actor("Dispatcher", 11), actor("Listener", 13)];
+        let mut rows = vec![
+            sup(10, "FactorySupervisor", None, 2),
+            sup(12, "DashboardSupervisor", Some(10), 2),
+            sup(14, "AcceptorPool", Some(12), 100),
+        ];
+        for n in 100..200 {
+            actors.push(actor("Acceptor", n));
+            rows.push(row(n, "Acceptor", Some(14)));
+        }
+        rows.push(row(13, "Listener", Some(12)));
+        rows.push(row(11, "Dispatcher", Some(10)));
+        actors.push(actor("Counter", 900));
+        (actors, rows)
+    }
+
+    #[test]
+    fn tree_with_counts_prompt_actors_and_system_actors_last() {
+        let (actors, rows) = factory();
+        assert_eq!(
+            lines(&actors, &rows, false),
+            [
+                "  FactorySupervisor",
+                "    Dispatcher (<0.11.0>)",
+                "    DashboardSupervisor",
+                "      Listener (<0.13.0>)",
+                "      AcceptorPool",
+                "        Acceptor ×100",
+                "  Counter (<0.900.0>)",
+                "  TranscriptStream (<0.5.0>) [system]",
+            ]
+        );
+    }
+
+    #[test]
+    fn a_row_whose_parent_is_missing_is_a_root() {
+        let actors = [actor("Worker", 2)];
+        let rows = [sup(1, "Orphan", Some(99), 1), row(2, "Worker", Some(1))];
+        assert_eq!(
+            lines(&actors, &rows, false),
+            ["  Orphan", "    Worker (<0.2.0>)"]
+        );
+        // An orphaned actor row is listed once, at the top level.
+        assert_eq!(
+            lines(&actors, &[row(2, "Worker", Some(99))], false),
+            ["  Worker (<0.2.0>)"]
+        );
+    }
+
+    #[test]
+    fn a_parent_cycle_loses_no_actor() {
+        let actors = [actor("A", 1), actor("B", 2)];
+        let rows = [row(1, "A", Some(2)), row(2, "B", Some(1))];
+        assert_eq!(
+            lines(&actors, &rows, false),
+            ["  A (<0.1.0>)", "  B (<0.2.0>)"]
+        );
+    }
+
+    #[test]
+    fn an_empty_workspace_has_no_lines() {
+        assert!(lines(&[], &[], false).is_empty());
+    }
+
+    #[test]
+    fn foreign_processes_and_empty_foreign_supervisors_are_left_out() {
+        let mut foreign_sup = sup(1, "x", None, 1);
+        foreign_sup.class = None;
+        foreign_sup.kind = "otpSupervisor".to_string();
+        let mut worker = row(2, "x", Some(1));
+        worker.class = None;
+        worker.kind = "otpProcess".to_string();
+        assert!(lines(&[], &[foreign_sup, worker], false).is_empty());
+    }
+
+    #[test]
+    fn childless_sibling_supervisors_are_counted() {
+        let rows = [
+            sup(1, "Top", None, 2),
+            sup(2, "Pool", Some(1), 0),
+            sup(3, "Pool", Some(1), 0),
+        ];
+        assert_eq!(lines(&[], &rows, false), ["  Top", "    Pool ×2"]);
+    }
+
+    #[test]
+    fn a_long_listing_is_bounded_and_counts_the_hidden_actors() {
+        let actors: Vec<ActorInfo> = (1..=50).map(|n| actor(&format!("C{n}"), n)).collect();
+        let out = actor_tree_lines(&actors, &[], false, 30, OutputMode::Plain);
+        assert_eq!(out.len(), 31);
+        assert_eq!(
+            out[30],
+            "  … and 20 more actors (`Node current actors` lists every actor)"
+        );
+    }
+
+    #[test]
+    fn a_cut_tree_says_which_actors_it_could_not_place() {
+        let actors = [actor("Worker", 2), actor("Worker", 3), actor("Worker", 4)];
+        let rows = [sup(1, "Pool", None, 3), row(2, "Worker", Some(1))];
+        assert_eq!(
+            lines(&actors, &rows, true),
+            [
+                "  Pool (2 children not listed)",
+                "    Worker (<0.2.0>)",
+                "  Not placed (the supervision tree was cut short):",
+                "    Worker ×2",
+            ]
+        );
+    }
+
+    #[test]
+    fn unlisted_supervisors_are_those_short_of_rows() {
+        let rows = [
+            sup(1, "Top", None, 1),
+            sup(2, "Pool", Some(1), 300),
+            sup(3, "Idle", None, 0),
+        ];
+        assert_eq!(unlisted_supervisors(&rows), ["<0.2.0>"]);
+    }
+
+    #[test]
+    fn parses_both_replies_and_merges_without_duplicates() {
+        let tree = json!({"truncated": true, "nodes": [
+            {"pid": "#Pid<0.1.0>", "registeredName": null, "kind": "beamtalkSupervisor",
+             "class": "Pool", "childCount": 2, "isSupervisor": true, "parentPid": null}
+        ]});
+        let (mut rows, truncated) = parse_process_tree(&tree).expect("a tree");
+        assert!(truncated);
+        assert_eq!(rows[0].pid.as_deref(), Some("<0.1.0>"));
+        let children = json!({"truncated": false, "children": [
+            {"label": "W", "className": "W", "kind": "beamtalkActor", "pid": "<0.2.0>",
+             "registeredName": null, "childCount": 0, "isSupervisor": false, "handle": null}
+        ]});
+        let extra = parse_children(&children, "<0.1.0>").expect("children");
+        merge_rows(&mut rows, extra.clone());
+        merge_rows(&mut rows, extra);
+        assert_eq!(rows.len(), 2);
+        assert_eq!(rows[1].class.as_deref(), Some("W"));
+        assert_eq!(rows[1].parent_pid.as_deref(), Some("<0.1.0>"));
+    }
+
+    #[test]
+    fn a_value_of_another_shape_is_not_a_tree() {
+        assert!(parse_process_tree(&json!("42")).is_none());
+        assert!(parse_process_tree(&json!({"nodes": [1]})).is_none());
+    }
+}

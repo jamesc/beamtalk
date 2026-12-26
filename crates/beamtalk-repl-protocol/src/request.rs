@@ -366,6 +366,17 @@ impl RequestBuilder {
         Self::no_param("actors")
     }
 
+    /// Build a `children` request: the direct children of the supervisor whose
+    /// node-local pid text is `supervisor`.
+    #[must_use]
+    pub fn children(supervisor: &str) -> serde_json::Value {
+        serde_json::json!({
+            "op": "children",
+            "id": next_msg_id(),
+            "supervisor": supervisor
+        })
+    }
+
     /// Build an `inspect` request.
     #[must_use]
     pub fn inspect(actor: &str) -> serde_json::Value {
@@ -1151,6 +1162,13 @@ mod tests {
     }
 
     #[test]
+    fn children_request_names_the_supervisor() {
+        let req = RequestBuilder::children("<0.1.0>");
+        assert_eq!(req["op"], "children");
+        assert_eq!(req["supervisor"], "<0.1.0>");
+    }
+
+    #[test]
     fn inspect_request_has_correct_shape() {
         let req = RequestBuilder::inspect("Counter@pid");
         assert_eq!(req["op"], "inspect");
@@ -1705,6 +1723,7 @@ mod tests {
             RequestBuilder::rename_method_by("C", "s", "t", agent),
             RequestBuilder::process_tree(false),
             RequestBuilder::process_tree(true),
+            RequestBuilder::children("<0.1.0>"),
             RequestBuilder::nodes(),
             RequestBuilder::flush(FlushScope::Class("C"), true),
             RequestBuilder::changes(),
