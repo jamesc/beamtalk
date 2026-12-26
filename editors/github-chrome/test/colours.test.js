@@ -54,11 +54,7 @@ const CATEGORY = {
 };
 
 for (const { source, spans } of cases) {
-  test(`grammar: ${JSON.stringify(source)}`, (t) => {
-    // The tokenizer gives up on a line after `LIMITS.lineTimeLimitMs`, and the
-    // first line also compiles the grammar: on a busy machine it ran out. The
-    // limits have tests of their own (tokenize.test.js), so no time passes here.
-    t.mock.method(Date, "now", () => 0);
+  test(`grammar: ${JSON.stringify(source)}`, () => {
     const categories = characterCategories(source);
     let at = 0;
     const wrong = [];

@@ -70,6 +70,10 @@ export async function createTokenizer({ wasm, grammar, now = Date.now }) {
   });
   const loaded = await registry.loadGrammar(grammar.scopeName);
   if (!loaded) throw new Error(`grammar ${grammar.scopeName} failed to load`);
+  // The first line tokenized also compiles the grammar's root rules, which on a
+  // busy machine takes longer than `LIMITS.lineTimeLimitMs`. Compile them here,
+  // so that no line of a request runs out of its time for it.
+  loaded.tokenizeLine("", vsctm.INITIAL);
 
   /**
    * Returns, per line, `[start, end, category]` triples (UTF-16 offsets,
