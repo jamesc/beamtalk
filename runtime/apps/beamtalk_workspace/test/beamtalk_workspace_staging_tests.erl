@@ -361,22 +361,40 @@ windows_replace_command_line_test() ->
         ["%PATH%", "a&b", "a^b", "a|b", "a<b", "a>b", "a!b", "a\"b", [16#E9]]
     ).
 
-is_otp_swap_name_test() ->
-    ?assert(beamtalk_workspace_file:is_otp_swap_name("erl-1ab0-1.tmp")),
-    ?assert(beamtalk_workspace_file:is_otp_swap_name("erl-12-ff.tmp")),
-    lists:foreach(
-        fun(N) -> ?assertNot(beamtalk_workspace_file:is_otp_swap_name(N)) end,
-        [
-            "erl-1ab0.tmp",
-            "erl--1.tmp",
-            "erl-1ab0-.tmp",
-            "erl-xyz-1.tmp",
-            "erl-1-2-3.tmp",
-            "erl-1-2.tmp.bak",
-            "big.bt",
-            "xerl-1-2.tmp"
-        ]
-    ).
+is_otp_swap_name_matches_shared_conformance_fixture_test() ->
+    #{<<"swap">> := Swap, <<"not_swap">> := NotSwap} = beamtalk_test_corpus:load_json_fixture([
+        "tests", "conformance", "otp_swap_name_conformance.json"
+    ]),
+    ?assert(length(Swap) > 0 andalso length(NotSwap) > 0),
+    IsSwapName = fun(Name) ->
+        beamtalk_workspace_file:is_otp_swap_name(binary_to_list(Name))
+    end,
+    [?assertEqual({Name, true}, {Name, IsSwapName(Name)}) || #{<<"name">> := Name} <- Swap],
+    [?assertEqual({Name, false}, {Name, IsSwapName(Name)}) || Name <- NotSwap].
+
+%% The name is OTP's own, so check it against a real rename. It can move a read-only
+%% destination aside but not delete it, which leaves the file that a kill would leave.
+otp_rename_uses_the_swap_name_test_() ->
+    case os:type() of
+        {win32, _} -> [fun otp_rename_uses_the_swap_name/0];
+        _ -> []
+    end.
+
+otp_rename_uses_the_swap_name() ->
+    with_dir(fun(Dir) ->
+        New = filename:join(Dir, "new"),
+        Old = filename:join(Dir, "old"),
+        ok = file:write_file(New, "new"),
+        ok = file:write_file(Old, "old"),
+        ok = file:change_mode(Old, 8#400),
+        ok = file:rename(New, Old),
+        {ok, Names} = file:list_dir(Dir),
+        [Swap] = Names -- ["old"],
+        ok = file:change_mode(filename:join(Dir, Swap), 8#600),
+        ?assert(beamtalk_workspace_file:is_otp_swap_name(Swap)),
+        ["erl", Pid, _] = string:split(Swap, "-", all),
+        ?assertEqual(list_to_integer(os:getpid()), list_to_integer(Pid, 16))
+    end).
 
 %% The handler sits in front of OTP's own SIGTERM handler, so it runs first.
 sigterm_handler_runs_before_otp_handler_test() ->

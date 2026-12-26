@@ -345,3 +345,37 @@ fn collect_preload_files_is_partial_when_a_walk_fails() {
     assert_eq!(loaded.user_files.len(), 1);
     let _ = fs::remove_dir_all(&temp);
 }
+
+/// BT-7151: a preload that uses up the file budget says so, once, naming the
+/// limit.
+#[tokio::test]
+async fn preload_tells_of_the_file_limit_once() {
+    use futures_util::{FutureExt as _, StreamExt as _};
+
+    let temp = tempfile::TempDir::new().expect("temp dir");
+    let src = temp.path().join("src");
+    fs::create_dir_all(&src).expect("create src");
+    for name in ["A", "B", "C"] {
+        let source = format!("Object subclass: {name}");
+        fs::write(src.join(format!("{name}.bt")), source).expect("write");
+    }
+    let config = PreloadConfig {
+        roots: vec![temp.path().to_path_buf()],
+        stdlib_dirs: vec![],
+    };
+    let (service, mut socket) = tower_lsp::LspService::new(Backend::new);
+    let backend: &Backend = service.inner();
+    *backend
+        .preload_budget_remaining
+        .lock()
+        .expect("budget lock") = 2;
+
+    backend.preload_workspace_source_files(config.clone()).await;
+    let message = socket.next().now_or_never().flatten().expect("a message");
+    assert_eq!(message.method(), "window/showMessage");
+    let text = message.params().expect("params")["message"].to_string();
+    assert!(text.contains("limit of 5000 source files"), "{text}");
+
+    backend.preload_workspace_source_files(config).await;
+    assert!(socket.next().now_or_never().is_none(), "told twice");
+}

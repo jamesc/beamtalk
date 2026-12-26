@@ -163,6 +163,10 @@ impl MethodTypes<'_, '_> {
             InferredType::Meta { class_name, .. } => {
                 self.method_is_declared(class_name, selector, true)
             }
+            // `#a` is a value of its own type, and a `Symbol` (BT-7117).
+            InferredType::Singleton { .. } => ty
+                .selector_class()
+                .is_some_and(|class| self.method_is_declared(class, selector, false)),
             _ => ty
                 .instance_class()
                 .is_some_and(|(class, _)| self.method_is_declared(class, selector, false)),

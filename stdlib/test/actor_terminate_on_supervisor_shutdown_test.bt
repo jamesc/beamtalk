@@ -29,9 +29,9 @@ TestCase subclass: ActorTerminateOnSupervisorShutdownTest
     self assert: trigger isAlive
     self assert: victim isAlive
     trigger kill
-    // Poll until the cascade has settled: the trigger's death propagates
+    // Wait until the cascade has settled: the trigger's death propagates
     // as a rest_for_one restart of both children.
-    50 timesRepeat: [(table at: #called) isNil ifTrue: [Timer sleep: 20]]
+    Wait until: [(table at: #called) notNil]
     self assert: (table at: #called) equals: true
     // Restart completed — a fresh victim instance is running again.
     restarted :: Bt3596CascadeVictim := (sup which: Bt3596CascadeVictim) unwrap
@@ -51,7 +51,7 @@ TestCase subclass: ActorTerminateOnSupervisorShutdownTest
     self assert: trigger isAlive
     self assert: victim isAlive
     trigger kill
-    50 timesRepeat: [(table at: #called) isNil ifTrue: [Timer sleep: 20]]
+    Wait until: [(table at: #called) notNil]
     self assert: (table at: #called) equals: true
     restarted :: Bt3596CascadeVictim := (sup which: Bt3596CascadeVictim) unwrap
     self assert: restarted isAlive
@@ -69,7 +69,7 @@ TestCase subclass: ActorTerminateOnSupervisorShutdownTest
     self assert: before isAlive
     result := sup terminate: Bt3596DirectVictim
     self assert: result isOk equals: true
-    50 timesRepeat: [(table at: #called) isNil ifTrue: [Timer sleep: 20]]
+    Wait until: [(table at: #called) notNil]
     self assert: (table at: #called) equals: true
     sup stop
     table delete
@@ -87,5 +87,5 @@ TestCase subclass: ActorTerminateOnSupervisorShutdownTest
     parent spawnLinkedChild
     self assert: parent isAlive
     parent crashChild
-    50 timesRepeat: [parent isAlive ifTrue: [Timer sleep: 20]]
+    Wait until: [parent isAlive not]
     self deny: parent isAlive

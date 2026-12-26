@@ -5,8 +5,10 @@
 //!
 //! One test per position. A *kept* comment survives `format_source` and the
 //! output is stable under a second pass. A *refused* comment makes
-//! `format_source` return [`FormatError::CommentsChanged`] naming the
-//! comment's line, so `fmt` leaves the file unchanged instead of losing it.
+//! `format_source` return an error naming the comment's line, so `fmt` leaves
+//! the file unchanged instead of losing it:
+//! [`FormatError::CommentInsideExpression`] inside a statement or field
+//! default, [`FormatError::CommentsChanged`] elsewhere.
 //! `docs/beamtalk-tooling.md` describes these positions for users; a
 //! position moving from refused to kept flips its test here.
 //!
@@ -44,14 +46,16 @@ fn check(source: &str, expect: &Expect) {
         }
         Expect::Refused(line) => {
             let err = result.expect_err("expected fmt to refuse");
-            assert!(
-                matches!(
-                    &err,
-                    FormatError::CommentsChanged { missing, lines, .. }
-                        if lines == &[*line] && missing.first().map(String::as_str) == Some("// c")
-                ),
-                "unexpected refusal for {source:?}: {err:?}"
-            );
+            let (comment, lines) = match &err {
+                FormatError::CommentsChanged { missing, lines, .. } => {
+                    (missing.first().map(String::as_str), lines)
+                }
+                FormatError::CommentInsideExpression { comment, lines } => {
+                    (Some(comment.as_str()), lines)
+                }
+                _ => panic!("unexpected refusal for {source:?}: {err:?}"),
+            };
+            assert_eq!((comment, lines.as_slice()), (Some("// c"), &[*line][..]));
             let message = err.to_string();
             assert!(
                 message.contains(&format!("// c on line {line}")),

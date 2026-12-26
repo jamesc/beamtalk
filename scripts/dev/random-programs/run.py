@@ -261,7 +261,7 @@ def norm(v):
 # Documented restrictions of the language: a program that hits one is counted, not reported.
 REJECT = re.compile(r"is assigned in a block|writes outer local|arm writes outer|bound multiple times|when:. guard|Non-exhaustive|returns non-locally|ends the input with its value|"
                     r"not threaded|Destructuring pattern needs|cleanup|cannot return the write|is written in the guard|BT-4003")
-BROKEN = re.compile(r"Code generation|Compiler port|Compile error|Core Erlang|verify found|carrier|interpolation")
+BROKEN = re.compile(r"mixed up the result|Code generation|Compiler port|Compile error|Core Erlang|verify found|carrier|interpolation")
 
 
 def known_differences():

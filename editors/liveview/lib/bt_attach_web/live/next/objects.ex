@@ -151,8 +151,12 @@ defmodule BtAttachWeb.Live.Next.Objects do
   def from_before(%{busy: actor, name: name}),
     do: "#{actor} is busy. This is what #{name} held before."
 
-  @doc "The name of the running actor `term`, when it has one."
-  def name_of(actors, term), do: with(%{name: name} <- running(actors, term), do: name)
+  @doc "The name that the session has for the actor `term`, if one: also for a system actor."
+  def name_of(names, {:beamtalk_object, _, _, pid}) when is_pid(pid) do
+    with %{name: name} <- Enum.find(names, &match?(%{term: {_, _, _, ^pid}}, &1)), do: name
+  end
+
+  def name_of(_names, _term), do: nil
 
   @doc "Read what the actors do again, every few seconds as long as it is on the page."
   def follow(%{assigns: %{actors_read: false}} = socket) do

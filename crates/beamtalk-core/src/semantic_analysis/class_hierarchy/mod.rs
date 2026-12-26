@@ -292,6 +292,7 @@ impl ClassHierarchy {
                     surface_incomplete: false,
                     // Synthetic: no `.bt` `new:` to inspect.
                     in_caller_constructors: Vec::new(),
+                    slot_getters: Vec::new(),
                     // Synthetic entry: no compiled module exists.
                     is_module_less: true,
                     state: vec![],
@@ -607,6 +608,27 @@ impl ClassHierarchy {
     pub fn get_class(&self, name: &str) -> Option<&ClassInfo> {
         self.classes.get(name)
     }
+
+    /// Whether what this hierarchy holds under `name` describes the class a
+    /// reference means: any reference without a package, and `package@name`
+    /// only for a class known to be `package`'s. A check that judges a class by
+    /// its reference asks this first; the package is checked when the code runs.
+    #[must_use]
+    pub fn describes_reference(&self, name: &str, package: Option<&str>) -> bool {
+        package.is_none_or(|package| {
+            self.is_class_of_package(name, package) && !self.is_shadowed_class(name)
+        })
+    }
+
+    /// Whether the class held under `name` is known to be `package`'s. `false`
+    /// for a class with no package information, such as one made at the prompt.
+    #[must_use]
+    pub fn is_class_of_package(&self, name: &str, package: &str) -> bool {
+        self.get_class(name)
+            .and_then(|class| class.package.as_deref())
+            == Some(package)
+    }
+
     /// Whether the package-qualified reference `package@name` names a class
     /// other than the one this hierarchy holds under the bare `name` — the
     /// hierarchy is keyed by bare name, so when two packages both define
@@ -711,6 +733,7 @@ impl ClassHierarchy {
                         surface_incomplete: true,
                         // Stub: its `new:` (if any) is unknown; the constructor owner is the safe default.
                         in_caller_constructors: Vec::new(),
+                        slot_getters: Vec::new(),
                         // Stub: no compiled module is known.
                         is_module_less: true,
                         state: Vec::new(),

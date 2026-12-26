@@ -42,6 +42,8 @@ See also: docs/ADR/0070-package-namespaces-and-dependencies.md Section 8
     named/1,
     package_name/1,
     classes/1,
+    declared_modules/1,
+    class_entry_module/1,
     dependencies/1,
     find_app_for_package/1,
     declared_native_modules/0,
@@ -188,12 +190,7 @@ classes({beamtalk_string, Name}) when is_binary(Name) ->
 classes(Name) when is_binary(Name) ->
     case find_app_for_package(Name) of
         {ok, AppName} ->
-            case application:get_env(AppName, classes) of
-                {ok, ClassList} when is_list(ClassList) ->
-                    [class_entry_name(E) || E <- ClassList];
-                _ ->
-                    []
-            end;
+            declared_classes(AppName);
         error ->
             []
     end.
@@ -486,13 +483,7 @@ build_package_info(AppName, PkgName) ->
             {ok, Vsn} when is_binary(Vsn) -> Vsn;
             _ -> <<"unknown">>
         end,
-    ClassNames =
-        case application:get_env(AppName, classes) of
-            {ok, ClassList} when is_list(ClassList) ->
-                [class_entry_name(E) || E <- ClassList];
-            _ ->
-                []
-        end,
+    ClassNames = declared_classes(AppName),
     Deps = dependencies(PkgName),
     Source =
         case application:get_key(AppName, description) of
@@ -536,6 +527,27 @@ search_apps_for_class(ClassName, [{AppName, _Desc, _Vsn} | Rest]) ->
             search_apps_for_class(ClassName, Rest)
     end.
 
+-doc "The classes that the loaded application `AppName` declares, `[]` when it is no package.".
+-spec declared_classes(atom()) -> [atom()].
+declared_classes(AppName) ->
+    case application:get_env(AppName, classes) of
+        {ok, ClassList} when is_list(ClassList) -> [class_entry_name(E) || E <- ClassList];
+        _ -> []
+    end.
+
+-doc """
+The classes that the loaded application `AppName` declares, each with its module, or `undefined`
+when the entry names none.
+""".
+-spec declared_modules(atom()) -> #{atom() => module() | undefined}.
+declared_modules(AppName) ->
+    case application:get_env(AppName, classes) of
+        {ok, ClassList} when is_list(ClassList) ->
+            #{class_entry_name(E) => class_entry_module(E) || E <- ClassList};
+        _ ->
+            #{}
+    end.
+
 -doc """
 Extract the class name from a class entry.
 
@@ -544,3 +556,8 @@ Supports both the new map format (ADR 0070) and legacy tuple format.
 -spec class_entry_name(map() | tuple()) -> atom().
 class_entry_name(#{name := Name}) -> Name;
 class_entry_name({_Mod, Name, _Super}) -> Name.
+
+-doc "The module of a class entry (map or legacy tuple), `undefined` when it names none.".
+-spec class_entry_module(map() | tuple()) -> module() | undefined.
+class_entry_module(#{} = Entry) -> maps:get(module, Entry, undefined);
+class_entry_module({Mod, _Name, _Super}) -> Mod.

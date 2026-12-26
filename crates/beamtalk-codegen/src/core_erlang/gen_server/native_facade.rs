@@ -711,6 +711,7 @@ impl CoreErlangGenerator {
                         ",",
                         line(),
                         "'isConstructible' => 'false'",
+                        self.superclass_package_entry_doc(class),
                         if self.stdlib_mode() {
                             docvec![",", line(), "'stdlibMode' => 'true'"]
                         } else {

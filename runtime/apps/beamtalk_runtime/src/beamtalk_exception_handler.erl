@@ -939,6 +939,45 @@ ensure_wrapped(_Type, #beamtalk_error{} = Error, Stacktrace) ->
     Wrapped = wrap(Error),
     Wrapped#{raw_stacktrace => capture_stacktrace(Stacktrace), erlang_class => error};
 ensure_wrapped(error, undef, Stacktrace) ->
+    %% BT-7120: compiled code calls the module of a class directly while that class has not changed.
+    %% When that module can't be loaded, the class isn't there, as a send that looks it up says.
+    case beamtalk_class_dispatch:missing_class_error(Stacktrace) of
+        {ok, Error} -> ensure_wrapped(error, Error, Stacktrace);
+        none -> wrap_undef(Stacktrace)
+    end;
+ensure_wrapped(exit, Reason, Stacktrace) ->
+    Error = #beamtalk_error{
+        kind = erlang_exit,
+        class = undefined,
+        selector = undefined,
+        message = beamtalk_primitive:string_from_binary(
+            beamtalk_error:term_text(Reason)
+        ),
+        hint = undefined,
+        details = #{reason => Reason}
+    },
+    Wrapped = wrap(Error),
+    Wrapped#{raw_stacktrace => capture_stacktrace(Stacktrace), erlang_class => exit};
+ensure_wrapped(throw, Reason, Stacktrace) ->
+    Error = #beamtalk_error{
+        kind = erlang_throw,
+        class = undefined,
+        selector = undefined,
+        message = beamtalk_primitive:string_from_binary(
+            beamtalk_error:term_text(Reason)
+        ),
+        hint = undefined,
+        details = #{reason => Reason}
+    },
+    Wrapped = wrap(Error),
+    Wrapped#{raw_stacktrace => capture_stacktrace(Stacktrace), erlang_class => throw};
+ensure_wrapped(_Type, Other, Stacktrace) ->
+    Wrapped = wrap_with_stacktrace(Other, Stacktrace),
+    Wrapped#{raw_stacktrace => capture_stacktrace(Stacktrace), erlang_class => error}.
+
+%% An `undef` that is no missing class.
+-spec wrap_undef(term()) -> map().
+wrap_undef(Stacktrace) ->
     %% A Beamtalk class is shown as `Class>>selector`; foreign Erlang stays
     %% `module:function/arity` (ADR 0139). Any compiled Beamtalk module also
     %% carries the raw MFA in `details`: for one that is not a registered
@@ -973,35 +1012,6 @@ ensure_wrapped(error, undef, Stacktrace) ->
         details = Details
     },
     Wrapped = #{?BT_CLASS_TAG_KEY => kind_to_class(runtime_error), error => GenError},
-    Wrapped#{raw_stacktrace => capture_stacktrace(Stacktrace), erlang_class => error};
-ensure_wrapped(exit, Reason, Stacktrace) ->
-    Error = #beamtalk_error{
-        kind = erlang_exit,
-        class = undefined,
-        selector = undefined,
-        message = beamtalk_primitive:string_from_binary(
-            beamtalk_error:term_text(Reason)
-        ),
-        hint = undefined,
-        details = #{reason => Reason}
-    },
-    Wrapped = wrap(Error),
-    Wrapped#{raw_stacktrace => capture_stacktrace(Stacktrace), erlang_class => exit};
-ensure_wrapped(throw, Reason, Stacktrace) ->
-    Error = #beamtalk_error{
-        kind = erlang_throw,
-        class = undefined,
-        selector = undefined,
-        message = beamtalk_primitive:string_from_binary(
-            beamtalk_error:term_text(Reason)
-        ),
-        hint = undefined,
-        details = #{reason => Reason}
-    },
-    Wrapped = wrap(Error),
-    Wrapped#{raw_stacktrace => capture_stacktrace(Stacktrace), erlang_class => throw};
-ensure_wrapped(_Type, Other, Stacktrace) ->
-    Wrapped = wrap_with_stacktrace(Other, Stacktrace),
     Wrapped#{raw_stacktrace => capture_stacktrace(Stacktrace), erlang_class => error}.
 
 %% `wrap/1`, but a raw reason is classified with the caught stacktrace in its

@@ -1,0 +1,8 @@
+mal     base                            9091 us/run  [9055..9421]  d=     +0 (+0%)
+mal     sw1                             8966 us/run  [8920..9314]  d=   -107 (-1%)
+mal     sw3                             8527 us/run  [8427..8711]  d=   -664 (-6%)
+mal     swg                             8391 us/run  [8340..8587]  d=   -715 (-8%)
+mal     inl                             9016 us/run  [8945..9420]  d=    -75 (-1%)
+mal     all                             8423 us/run  [8391..8634]  d=   -700 (-7%)
+disturbed repetitions discarded: 36
+done

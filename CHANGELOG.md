@@ -2,6 +2,35 @@
 
 ## Unreleased
 
+### Standard Library
+
+- **Fix: `Subprocess` and `ReactiveSubprocess` report a missing program as `#not_found` when a directory in `PATH` can't be entered (BT-7165, #7278).** On Linux the reason was `#not_executable`. The message now also says that not all of `PATH` could be searched.
+
+### Tooling
+
+- **`beamtalk test` shows what a test logs only when that test fails (BT-7169, #7288).** The log is shown below the failure; that of passing tests is only counted. `--show-logs` shows everything on stderr as it is written, as before. If the test node dies or the run is stopped with Ctrl-C or `SIGTERM`, the failures so far and the logs of the tests that were running are shown. See [What a test logs](docs/beamtalk-tooling.md#what-a-test-logs).
+- **`beamtalk test` reports each class as it finishes (BT-7169, #7288).** The class lines are no longer in a fixed order when classes run in parallel. When nothing was reported for 30 seconds, a line on stderr says how many tests are done and which are running.
+- **Fix: `beamtalk test` no longer fails with "Missing 'total' in BUnit result" when a test prints a line that starts with `{"` (BT-7142, #7288).**
+- **Fix: storing many blocks in variables at the prompt no longer uses up the workspace's memory (BT-7153, #7287).** A stored block keeps only the variables it reads. It kept all variables of the session, earlier stored blocks included, so about two dozen blocks could end the workspace. Blocks that each use several earlier ones can still grow (BT-7178); see [known limitations](docs/known-limitations.md#stored-blocks-that-use-each-other-at-the-prompt).
+- **Fix: `beamtalk fmt` no longer refuses valid files with `@expect` above a class, protocol or type alias (BT-7123, #7284).** It keeps top-level statements in place, and no longer loses an `@expect` above `uses:` or a `///` block above an `@expect`. An `@expect` above a `uses:` line now applies to that line, so one that matches nothing is reported as stale.
+- **Fix: `@expect` works at the prompt (BT-7133, #7284).** It failed with a Core Erlang error. One with nothing below it, or one that is a whole method body, now says "`@expect` needs an expression or a definition below it".
+- **Fix: in the editor, go-to-definition on a `self delegate` method of a class that is not an actor goes to the Erlang function it calls (BT-7126, #7284).** Backing modules in Latin-1 are read too.
+- **The language server shows a warning when it reaches its limit of 5,000 source files (BT-7151, #7282).** Files beyond the limit are not indexed until they are opened; before, nothing said so.
+- **Fix: on Windows, a build removes the old `.beam` files that a killed build left behind (BT-7167, BT-7172, #7281).** Killing `beamtalk build` could leave a file such as `erl-ca0-7.tmp` in `_build/` for good.
+- **Fix: in the Inspector of the LiveView IDE's `/next`, a system actor that has a name is no longer offered another one (BT-7090, #7279).**
+
+### Runtime
+
+- **Fix: a package with more than 1,000 classes loads all of them (BT-7151, #7282).** The classes past the first 1,000, by module name, were left out with only a log warning, and a send to one said that the class was not found.
+- **Reading lists and tuples is faster (BT-7120, #7280).** Compiled code reads `first`, `rest`, `isEmpty` and `size` of a value declared a `List`, and `at:` and `size` of a `Tuple`, in place. Two of the benchmarks game programs take about a quarter and a third less time. A node must be restarted to load a standard library that changes one of these methods. A binary segment size that the compiler can now see is negative, such as `#(-1) first`, fails with the plain "invalid argument" (`argument_error`) instead of the message that names the segment.
+- **Fix: loading a file from outside the project ends the edits it replaces (BT-7089, #7283).** `Workspace changes` still listed the edits of a dependency's class after its file was loaded again, and undoing a later edit brought the replaced text back. The load now names the edits it replaced, and they stay in `allEntries`. Renames, and edits that a flush can still write to a project file, are kept.
+- **`revert:` explains why a rename can't be undone after the class was removed (BT-7104, #7283).** Once the removal is written, the message says so, and its hint names the files that still hold a part of the rename.
+- **Fix: a class keeps its module, and a removed class stays removed, when the runtime starts again in the same VM (#7278).** After `application:stop(beamtalk_runtime)` and a new start, a class that had been loaded into another module could come back with its old code, and a removed or renamed class came back. In a release, a start of `beamtalk_workspace` still activates every shipped class. A renamed class has to be loaded again under its new name.
+
+### Internal
+
+- **Packaging a release fails if a bundled Beamtalk app has another version than `beamtalk --version` (BT-7124, #7281).**
+
 ## 0.10.0 — 2026-12-25
 
 Upgrading from 0.9? See the [upgrade guide](docs/beamtalk-upgrading.md).

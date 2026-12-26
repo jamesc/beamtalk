@@ -366,11 +366,7 @@ pub(crate) fn span_from_expect<A, B>(expect: Option<&(A, B, Span)>, span: Span) 
 /// is a verbatim slice: splicing it back is an exact no-op. Of a line that it shares,
 /// only the method's own part is in it (see the module docs).
 pub(crate) fn definition_span(source: &str, method_span: Span) -> Span {
-    let method_line_start = line_start(source, method_span.start());
-    let starts_line = source[method_line_start as usize..method_span.start() as usize]
-        .trim()
-        .is_empty();
-    let block_start = doc_block_start(source, method_line_start);
+    let own_line = own_line_start(source, method_span);
 
     let line_end = extend_to_line_end(source, method_span.end());
     let rest = &source[method_span.end() as usize..line_end as usize];
@@ -380,11 +376,11 @@ pub(crate) fn definition_span(source: &str, method_span: Span) -> Span {
         .strip_prefix(['.', '!'])
         .map_or(after, str::trim_start);
     let ends_line = after.is_empty() || after.starts_with("//");
-    if starts_line && ends_line {
+    if let (Some(block_start), true) = (own_line, ends_line) {
         return Span::new(block_start, line_end);
     }
 
-    let start = if starts_line {
+    let start = if let Some(block_start) = own_line {
         // What follows takes this one's place. With less indentation, the parser would
         // take the line below for a part of it.
         let block = &source[block_start as usize..];
@@ -398,6 +394,16 @@ pub(crate) fn definition_span(source: &str, method_span: Span) -> Span {
         after
     };
     Span::new(start, line_end - byte_len(left))
+}
+
+/// The start of the line of a definition, and of the `///` comment above it, when nothing
+/// else stands before the definition on that line.
+pub(crate) fn own_line_start(source: &str, definition: Span) -> Option<u32> {
+    let start = line_start(source, definition.start());
+    source[start as usize..definition.start() as usize]
+        .trim()
+        .is_empty()
+        .then(|| doc_block_start(source, start))
 }
 
 #[expect(

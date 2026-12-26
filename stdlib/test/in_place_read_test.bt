@@ -1,0 +1,64 @@
+// Copyright 2026 James Casey
+// SPDX-License-Identifier: Apache-2.0
+
+/// A send of `first`, `rest`, `isEmpty`, `size` or `at:` to a receiver declared
+/// a `List` or a `Tuple` is read in place (BT-7120). It answers and raises what
+/// the same send to a receiver of no known class does.
+TestCase subclass: InPlaceReadTest
+
+  first: list :: List => list first
+
+  rest: list :: List => list rest
+
+  isEmpty: list :: List => list isEmpty
+
+  size: list :: List => list size
+
+  tupleSize: tuple :: Tuple => tuple size
+
+  element: index of: tuple :: Tuple => tuple at: index
+
+  sent: selector to: receiver => receiver perform: selector
+
+  /// The kind, selector and message of what `block` raises.
+  raisedBy: block :: Block =>
+    [
+      block value
+      nil
+    ] on: Error do: [:e | #(e class, e selector, e message)]
+
+  testListReadsAnswerWhatTheMethodsAnswer =>
+    #(#(1), #(1, 2, 3), #(nil), #(#(), 2)) do: [:list |
+      self assert: (self first: list) equals: (self sent: #first to: list)
+      self assert: (self rest: list) equals: (self sent: #rest to: list)
+      self assert: (self isEmpty: list) equals: (self sent: #isEmpty to: list)
+      self assert: (self size: list) equals: (self sent: #size to: list)
+    ]
+
+  testAnEmptyList =>
+    self assert: (self rest: #()) equals: #()
+    self assert: (self isEmpty: #())
+    self assert: (self size: #()) equals: 0
+    raised := self raisedBy: [self first: #()]
+    self assert: raised equals: (self raisedBy: [self sent: #first to: #()])
+    self deny: raised isNil
+
+  testTupleReads =>
+    tuple := Erlang erlang list_to_tuple: #(#a, 2, nil)
+    self assert: (self tupleSize: tuple) equals: 3
+    self assert: (self element: 1 of: tuple) equals: #a
+    self assert: (self element: 2 of: tuple) equals: 2
+    self assert: (self element: 3 of: tuple) equals: nil
+    self assert: (self tupleSize: (Erlang erlang list_to_tuple: #())) equals: 0
+
+  testAnIndexOutsideTheTuple =>
+    tuple := Erlang erlang list_to_tuple: #(#a, 2)
+    #(0, -1, 3, 1.0, #a, nil) do: [:index |
+      raised := self raisedBy: [self element: index of: tuple]
+      self assert: raised equals: (self raisedBy: [tuple perform: #at: withArguments: #(index)])
+      self deny: raised isNil
+    ]
+
+  /// A declared class is trusted, not checked: a value of another class still gets the message.
+  testAReceiverOfAnotherClass =>
+    self assert: (self size: (self sent: #yourself to: "abc")) equals: 3

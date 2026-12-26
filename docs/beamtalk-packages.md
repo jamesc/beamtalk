@@ -212,7 +212,7 @@ beamtalk deps add http --git https://github.com/someone/beamtalk-http --branch m
 beamtalk deps add crypto_utils --git https://github.com/someone/bt-crypto --rev abc1234
 ```
 
-`deps add` writes the entry to `beamtalk.toml`, resolves the dependency (cloning git repos, validating path deps, or resolving a registry version through the index — see [Package Registry](#package-registry)), and updates the lockfile. The lockfile then pins the dependency's whole closure: every git or registry package it pulls in that the lock does not pin yet is resolved and locked too, so a project committed straight after `deps add` builds the same everywhere. Packages already in the lock keep their pins. If any part of that fails, `deps add` leaves `beamtalk.toml` and `beamtalk.lock` as they were. With none of `--path`/`--git`/`--version` given, the name is looked up in the registry and pinned to its latest published release.
+`deps add` writes the entry to `beamtalk.toml`, resolves the dependency (cloning git repos, validating path deps, or resolving a registry version through the index — see [Package Registry](#package-registry)), and updates the lockfile. The lockfile then pins the dependency's whole closure: every git or registry package it pulls in that the lock does not pin yet is resolved and locked too, so a project committed straight after `deps add` builds the same everywhere. Packages already in the lock keep their pins. If any part of that fails, `deps add` leaves `beamtalk.toml` and `beamtalk.lock` as they were. With none of `--path`/`--git`/`--version` given, the name is looked up in the registry and pinned to its latest published release; the registry index is refreshed first, so a release published since your last visit is the one you get (see [When the index is refreshed](#when-the-index-is-refreshed)).
 
 ### Listing Dependencies
 
@@ -263,7 +263,7 @@ Registry pins are exact, so a new release is never picked up on its own. `deps o
   yaml   0.2.0 -> 0.10.0  (outdated)
 ```
 
-Git and path dependencies have no registry to compare with and are listed as "not checked". Nothing is written: to take a release, edit the version in `beamtalk.toml` and run `beamtalk deps update <name>`. The exit status is `0` normally; with `--check` it is `3` when a registry dependency is outdated. `1` is a failure (for example an unreachable registry index) and `2` a usage error. The check needs the registry index, so an offline machine gets an error rather than a stale "up to date".
+Git and path dependencies have no registry to compare with and are listed as "not checked". Nothing is written: to take a release, edit the version in `beamtalk.toml` and run `beamtalk deps update <name>`. The exit status is `0` normally; with `--check` it is `3` when a registry dependency is outdated. `1` is a failure (for example an unreachable registry index) and `2` a usage error. The check needs the registry index: a machine that cannot reach it and has no cached copy gets an error, and one with a cached copy gets the answer from that copy with a [warning](#when-the-index-is-refreshed) on stderr, so "up to date" then means up to date as of that copy.
 
 ### Dependency bump bot
 
@@ -366,11 +366,27 @@ url = "https://github.com/jamesc/beamtalk-registry"
 BEAMTALK_REGISTRY=https://github.com/my-org/internal-registry beamtalk deps add yaml
 ```
 
-A value naming an existing local directory is read in place — no git, no network; a relative path is resolved against the project root (not the process's current directory), so the same `beamtalk.toml` names the same registry regardless of where a surface (CLI, LSP, MCP) happens to run from. Anything else is treated as a git URL and cloned into a shared, user-level cache, refreshed only on a lookup miss (a package or version not found in the on-disk clone triggers one retry against a freshly pulled index, so a dependency published moments ago resolves without a manual step). A local-directory registry is useful for CI fixtures, air-gapped environments, and testing a not-yet-published package before pushing its index entry.
+A value naming an existing local directory is read in place — no git, no network; a relative path is resolved against the project root (not the process's current directory), so the same `beamtalk.toml` names the same registry regardless of where a surface (CLI, LSP, MCP) happens to run from. Anything else is treated as a git URL and cloned into a shared, user-level cache. A local-directory registry is useful for CI fixtures, air-gapped environments, and testing a not-yet-published package before pushing its index entry.
 
 #### Index cache location
 
 A git-backed index is cloned once per *registry*, not once per *project*: every project pointing at the same registry URL shares one clone under `~/.beamtalk/registry/<hash of the URL>/`, the same way Cargo and Gleam share their registry caches, instead of each project cloning its own copy into `_build/`. Concurrent beamtalk processes (a CLI `build` alongside the LSP server, an MCP `lint` mid-refresh) take an advisory lock around the shared clone, so none of them ever observes a half-refreshed index.
+
+#### When the index is refreshed
+
+A git-backed index is refreshed when the age of the cached copy can change the answer:
+
+- `deps add NAME` without `--version`, `deps update`, `deps outdated`, `publish` and `registry site` refresh it first, since they ask what has been published lately.
+- `deps add NAME --version X.Y.Z`, and a build that has to resolve a pin the lockfile does not cover, use the cached copy if it lists that version, and refresh it once if it does not, before saying that the package or version does not exist.
+- A build whose lockfile covers every dependency does not read the index and needs no network.
+
+If a refresh fails (you are offline, or the registry is unreachable), the command carries on with the cached copy and says so, with the date of the latest registry change that copy holds:
+
+```text
+warning: could not refresh the registry index (https://github.com/my-org/internal-registry); using the cached copy dated 2026-03-14
+```
+
+With no cached copy at all, the command fails.
 
 `BEAMTALK_REGISTRY_CACHE_DIR` overrides the cache *root* — a hash of the registry URL is still appended underneath it (same as the default location), so two different registry URLs pointed at the same override never clobber each other's clone. A relative value (e.g. `_build/registry`, for a per-project cache close to the pre-BT-2996 layout) is resolved against the project root, not the process's current directory — the same rule `BEAMTALK_REGISTRY` follows above — so the CLI, LSP and MCP server still agree on one absolute cache directory, and therefore one advisory lock file, for the same project even when they don't share a working directory. An absolute path (e.g. a team-wide mount, to share a pre-warmed clone across machines) is used as-is. A stale or corrupt cache is cleared by deleting its directory (or `~/.beamtalk/registry/` entirely, or `_build/registry/` via `beamtalk clean --deps` when the override is in effect) — it is rebuilt from a fresh clone on the next lookup.
 
@@ -594,7 +610,7 @@ beamtalk version bump major    # 1.2.3 -> 2.0.0
 
 `beamtalk publish` then, for the version currently in `beamtalk.toml`:
 
-1. **Preflights:** a clean git working tree, an `origin` remote, the release tag (`vX.Y.Z`) absent both locally and on `origin`, and the version not already recorded in the registry index (the index is refreshed first so this check is never stale).
+1. **Preflights:** a clean git working tree, an `origin` remote, the release tag (`vX.Y.Z`) absent both locally and on `origin`, and the version not already recorded in the registry index (the index is refreshed first; if that fails, the check runs against the cached copy and [says so](#when-the-index-is-refreshed)).
 2. Creates an annotated tag `vX.Y.Z` and pushes it to `origin` — `origin`'s URL becomes the index entry's `git` field.
 3. Updates the registry index: creates `packages/<name>.toml` for a package's first release, or appends a `[[versions]]` block for a subsequent one, then commits and pushes the change (skipped, with a note, when the registry is a plain local directory rather than a git checkout).
 

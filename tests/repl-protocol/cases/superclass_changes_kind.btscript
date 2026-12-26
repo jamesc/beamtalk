@@ -1,0 +1,145 @@
+// Copyright 2026 James Casey
+// SPDX-License-Identifier: Apache-2.0
+
+// E2E tests for a superclass that is redefined as another kind of class, or gets
+// a `late` field (BT-7128): its loaded subclasses are compiled again.
+//
+// REPL-protocol cases share one workspace session, so every name here is
+// prefixed `Bt7128`.
+
+// ===========================================================================
+// AN INHERITED FIELD BECOMES LATE
+// ===========================================================================
+
+Actor subclass: Bt7128Late
+  state: f = 1
+// => _
+
+Bt7128Late subclass: Bt7128LateKid
+  k => self.f
+// => _
+
+Bt7128LateKid spawn k
+// => 1
+
+Actor subclass: Bt7128Late
+  late state: f :: Integer
+// => _
+
+Bt7128LateKid spawn k
+// => ERROR: f
+
+// ===========================================================================
+// FROM ACTOR TO VALUE AND BACK, WITH A CHAIN BELOW
+// ===========================================================================
+
+Actor subclass: Bt7128Top
+  t => #t
+// => _
+
+Bt7128Top subclass: Bt7128Mid
+  m => #m
+// => _
+
+Bt7128Mid subclass: Bt7128Low
+  l => self m
+// => _
+
+Bt7128Low spawn l
+// => #m
+
+// An unsaved edit is in the text that is compiled again.
+Bt7128Low >> edited => #edited
+// => _
+
+Value subclass: Bt7128Top
+  t => #t
+// => NO-WARNING: does not compile
+
+Bt7128Low new l
+// => #m
+
+Bt7128Low new edited
+// => #edited
+
+Bt7128Mid new t
+// => #t
+
+Actor subclass: Bt7128Top
+  t => #t
+// => NO-WARNING: does not compile
+
+Bt7128Low spawn l
+// => #m
+
+// ===========================================================================
+// FROM ACTOR TO SERVER, WITH A LIVE INSTANCE
+// ===========================================================================
+
+Actor subclass: Bt7128Srv
+  state: got = nil
+  got => self.got
+// => _
+
+Bt7128Srv subclass: Bt7128SrvKid
+  state: n = 0
+  inc => self.n := self.n + 1
+// => _
+
+live := Bt7128SrvKid spawn
+// => _
+
+live inc
+// => 1
+
+Server subclass: Bt7128Srv
+  state: got = nil
+  got => self.got
+// => _
+
+Bt7128Srv >> handleInfo: msg => self.got := msg
+// => _
+
+// The live instance goes on, with its state, and has what a server has.
+live inc
+// => 2
+
+(Erlang erlang) send: live pid msg: #hello
+// => _
+
+live got
+// => #hello
+
+// ===========================================================================
+// A SUBCLASS THAT DOES NOT COMPILE ANY MORE
+// ===========================================================================
+
+Actor subclass: Bt7128Bad
+  t => 1
+// => _
+
+Bt7128Bad subclass: Bt7128BadKid
+  state: n = 0
+  inc => self.n := self.n + 1
+// => _
+
+Value subclass: Bt7128Bad
+  t => 1
+// => WARNING: Bt7128BadKid does not compile with the changed superclass (Bt7128Bad) and keeps its old code
+
+// Its running instances would go on; a new one says what to do.
+Bt7128BadKid spawn
+// => ERROR: its superclass Bt7128Bad was an actor and is not one any more
+
+// ===========================================================================
+// A SUPERCLASS OF THE WRONG PACKAGE ARRIVES
+// ===========================================================================
+
+json@Bt7128Pkg subclass: Bt7128PkgKid
+  k => 1
+// => WARNING: Superclass `Bt7128Pkg` is not loaded
+
+// It is not json's, which is known only now.
+Value subclass: Bt7128Pkg
+  t => 1
+// => WARNING: Class 'json@Bt7128Pkg' not found

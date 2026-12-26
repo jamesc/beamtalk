@@ -222,14 +222,27 @@ with_start_cause(#beamtalk_error{details = Details} = Error, StartReason) ->
 -doc """
 The hint of an `instantiation_error`: the `Reason` of the start's `{error, Reason}`. An
 error that is itself the reason reads as its message, wrapped as an exception (the
-uninitialized-field check) or not (a `native:` backing's `{stop, Error}`); `with_hint/2`
-writes any other term out.
+uninitialized-field check) or not (a `native:` backing's `{stop, Error}`). A class that calls
+`init` of a superclass which has none was compiled when that was an actor (BT-7128).
+`with_hint/2` writes any other term out.
 """.
 -spec start_reason_hint(term()) -> term().
 start_reason_hint(#beamtalk_error{} = Error) ->
     format_safe(Error);
 start_reason_hint(#{?BT_CLASS_TAG_KEY := _, error := #beamtalk_error{} = Error}) ->
     format_safe(Error);
+start_reason_hint({undef, [{Module, init, _Args, _Location} | _]} = Reason) ->
+    case beamtalk_module_activation:extract_class_names(Module) of
+        [Superclass | _] ->
+            chars_to_binary(
+                io_lib:format(
+                    "its superclass ~ts was an actor and is not one any more. Load the class again",
+                    [Superclass]
+                )
+            );
+        [] ->
+            Reason
+    end;
 start_reason_hint(Reason) ->
     Reason.
 

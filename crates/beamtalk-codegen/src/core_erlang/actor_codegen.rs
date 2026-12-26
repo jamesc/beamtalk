@@ -73,6 +73,9 @@ impl CoreErlangGenerator {
         // Set context to Actor for this module
         self.context = CodeGenContext::Actor;
         self.setup_class_identity(module);
+        if !module.classes.is_empty() {
+            self.start_assumptions();
+        }
 
         // Check if module has class definitions for registration
         let has_classes = !module.classes.is_empty();

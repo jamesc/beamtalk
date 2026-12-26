@@ -904,7 +904,8 @@ exception in `architecture-principles.md` rests on that. A model module exports 
   start, 9.7 ms after 8,000), and 20,000 cases outran the 900 s per-module limit (BT-6507).
   A model whose two properties need too long for one node gives each a module of its own with
   `soak/4`: `beamtalk_class_side_parallel_model_tests` holds only the parallel soak of
-  `beamtalk_class_side_model_tests`.
+  `beamtalk_class_side_model_tests`, and `beamtalk_class_guard_parallel_model_tests` that of
+  `beamtalk_class_guard_model_tests`.
 - **Property soak (ADR 0163 phase 4).** `just test-properties-soak` runs the BUnit properties of
   `stdlib/test` with `--property-seed random --property-cases 10000 --property-timeout-cap 300`.
   The seed is printed first; a failing property prints its name, case and replay token in the log
@@ -944,7 +945,7 @@ answer is not one the model allows.
 | Property | Runs | What it costs |
 |---|---|---|
 | Sequential (`check(sequential, ?MODULE)`, 100 cases) | Every EUnit job: the pull request's `test-runtime`, the three nightly isolation orders, the OTP window, Windows and cover | The class registry model measured 0.48 s without cover and 0.69 s with it (BT-6426); under the 1 s gate. The class-side model runs 65 cases, 0.6 s without cover (BT-6614). No ADR 0159 budget and no `eunit-timeout-allowlist.txt` line cover it |
-| Parallel (two branches after a sequential prefix) | Nightly only, through `soak/3`, one model per fresh node. The class-side model's parallel property runs through `soak/4` in a module of its own, `beamtalk_class_side_parallel_model_tests`, so that each of its two soaks has a node to itself. Never on a pull request (ADR 0162, decision 4) | `BT_MODEL_CASES` cases, 20000 by default |
+| Parallel (two branches after a sequential prefix) | Nightly only, through `soak/3`, one model per fresh node. The parallel properties of the class-side and the class-guard model run through `soak/4` in modules of their own (`beamtalk_class_side_parallel_model_tests`, `beamtalk_class_guard_parallel_model_tests`), so that each soak has a node to itself. Never on a pull request (ADR 0162, decision 4) | `BT_MODEL_CASES` cases, 20000 by default |
 
 A sequential case fails every time or is not a counterexample. A parallel one fails with a
 probability, so it is replayed before it is classified.
@@ -1757,9 +1758,9 @@ branch-protection rule changes.
   fails on a gap, an overlap or a stray test. It is `check-rust-partition
   FILTERSET MODE N`, the check `check-rust-platform-partition` (macOS and Windows) also uses.
 - **Where the extras run.** Doctests, which nextest cannot partition, run in the
-  `build` job, for every package. Shard 1 runs `just run-test-hermetic-home` (the
+  `build-rust-tests` job, for every package. Shard 1 runs `just run-test-hermetic-home` (the
   archived `beamtalk-cli` test binaries, no compile). Shard 2 also runs the
-  corpus-tier fixture readers. `check-cli-reference` runs in the `build` job.
+  corpus-tier fixture readers. `run-check-cli-reference` runs in the `build` job.
 - **A test must not set a shard's floor.** Nextest runs one process per test, so
   the longest test bounds the fastest possible shard. The construct matrix that
   compiles through `erlc` (`generated_sources.rs`, BT-4020) was one 182-second
@@ -1859,9 +1860,16 @@ otherwise use the plain recipe.
 
 ### The build job: build once, download everywhere (BT-6090, ADR 0159 step B)
 
-`ci.yml`'s `build` job builds the tree, runs the checks that need the build's own output, packs it
-(`just pack-build`) and uploads three artifacts with `actions/upload-artifact`. Every job that tests a
-build `needs: build`, downloads, runs `just unpack-build` and calls the run-only recipes. None of them
+Two jobs of `ci.yml` build, side by side, and upload three artifacts with `actions/upload-artifact`:
+
+- `build` builds the plain binaries, the runtime and the stdlib (`just build-plain`), runs the checks that
+  need their output and packs them (`just pack-plain`);
+- `build-rust-tests` compiles the Rust test targets into the nextest archive (`just pack-rust-tests`) and
+  runs the doctests.
+
+They were one job until BT-6158. Compiling the test targets was most of its time, and the BEAM suites, the longest
+chain of a pull request, do not use them. Locally `just build` and `just pack-build` still do both.
+Every job that tests a build `needs: build`, and `build-rust-tests` too when it runs Rust test binaries. It downloads, runs `just unpack-build` and calls the run-only recipes. None of them
 runs `cargo build` or `just build`.
 
 | Artifact (name) | Used by |
@@ -1880,9 +1888,9 @@ runs `cargo build` or `just build`.
   own EUnit test profile (`rebar3 as test compile`, about 30 s) or Dialyzer PLT. `test-beam`'s
   Dialyzer step runs `rebar3 dialyzer`, which recompiles the Erlang default profile on its OTP over the unpacked `_build`
   (an Erlang compile; no cargo).
-- **Checks that moved into `build`**, because in a job that only downloads they would pass without
+- **Checks that moved into the build jobs**, because in a job that only downloads they would pass without
   checking anything: `verify-generated-builtins` (`just build` rewrites those files in place; downloaded, they
-  equal `HEAD`), `check-cli-reference`, `test-doctests` (every package; nextest and a bare test binary cannot
+  equal `HEAD`) and `run-check-cli-reference` in `build`, `test-doctests` in `build-rust-tests` (every package; nextest and a bare test binary cannot
   run them). The generated -spec check compiles the stdlib itself, so it runs over the download as `just
   run-dialyzer-specs` (the `beamtalk` from `bins`): in `test-integration-b` on a pull request, in
   `test-beam`, on that leg's OTP, on a push to `main`.
@@ -1895,7 +1903,7 @@ runs `cargo build` or `just build`.
   checkout is their point, BT-4119) and
   `corpus.yml` / `test-corpus` (corpus.yml is a separate workflow; it decides after this step).
 - **Same path.** Test binaries have `env!("CARGO_BIN_EXE_...")` paths baked in, so a consumer must be at the path
-  the build job was at. Every GitHub-hosted runner checks out to the same one; `unpack-build` records and checks it
+  the build jobs were at. Every GitHub-hosted runner checks out to the same one; `unpack-build` records and checks it
   and fails early otherwise.
 - **Least privilege.** The workflow's `contents: read` is all any of these jobs has. No secret reaches a
   consumer, and checkouts use `persist-credentials: false`. An artifact belongs to its workflow run, so a pull
@@ -1905,13 +1913,13 @@ runs `cargo build` or `just build`.
   (23 GB and 46 GB from pull requests alone). The repository is public,
   so artifacts are not billed.
 - **Re-runs.** "Re-run all jobs" builds and uploads again (a new attempt; the proof step showed the same artifact
-  name uploads fine). "Re-run failed jobs" does not re-run `build`, so consumers download the first attempt's
+  name uploads fine). "Re-run failed jobs" does not re-run a build job that passed, so consumers download the first attempt's
   artifacts: that works until they expire (2 days), then the download fails and the run needs "Re-run all jobs".
-- **What to do when `build` fails.** `ci-ok` is red on `build` and the consumers are skipped (a skipped consumer
-  is red in `ci-ok` as well; the verdict lists it, but the cause is `build`). Read `build`'s log: it is a compile
+- **What to do when `build` or `build-rust-tests` fails.** `ci-ok` is red on that job and its consumers are skipped (a skipped consumer
+  is red in `ci-ok` as well; the verdict lists it, but the cause is the build). Read that job's log: it is a compile
   error, one of the moved checks (the generated-artifact diff, the CLI reference, a doctest) or
   an upload problem. Fix that, not the consumers. Reproduce locally with `just build` followed by the failing
-  recipe (`just verify-generated-builtins`, `just check-cli-reference`, `just test-doctests`,
+  recipe (`just verify-generated-builtins`, `just run-check-cli-reference`, `just test-doctests`,
   `just pack-build`). A consumer failing at the download step means the artifacts expired: re-run all jobs.
 - **macOS and Windows** (ci-platforms.yml, opt-in): see "macOS and Windows checks".
 
@@ -2833,6 +2841,19 @@ Generated programs that end and touch nothing outside themselves run as methods 
 5. Write down, in the release's issue or in the PR: the seed, the commit and the summary line.
 
 The [README](../../scripts/dev/random-programs/README.md) says how to read the output.
+
+---
+
+## Random class sessions (`scripts/dev/random-class-sessions`, BT-7156)
+
+Generated sessions at the prompt change classes at random: methods and classes are saved, renamed, removed, loaded, flushed and undone. What the classes answer and what the files say is compared with a small model. No CI job runs it: use it for a change to loading, flushing, undo or renames, and before a release.
+
+```bash
+just build
+python3 scripts/dev/random-class-sessions/run.py --bt target/debug/beamtalk
+```
+
+The [README](../../scripts/dev/random-class-sessions/README.md) says what is compared and how to read a difference.
 
 ---
 

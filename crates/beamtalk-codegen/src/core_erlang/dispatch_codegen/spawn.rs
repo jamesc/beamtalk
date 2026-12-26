@@ -501,7 +501,13 @@ impl CoreErlangGenerator {
         if !self.is_guarded_class_module(class_name, &module) {
             return leaf::atom(module);
         }
-        unless_class_moved(class_name, &module, leaf::atom(module.clone()), lookup)
+        unless_class_moved(
+            self.class_module_guard(class_name, &module),
+            class_name,
+            &module,
+            leaf::atom(module.clone()),
+            lookup,
+        )
     }
 
     /// Lowers a spawn-family send on a supervisor class (ADR 0135 §1) to the

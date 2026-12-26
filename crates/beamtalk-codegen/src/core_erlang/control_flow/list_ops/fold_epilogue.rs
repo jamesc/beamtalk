@@ -34,7 +34,6 @@ use beamtalk_core::source_analysis::Span;
 pub(in crate::core_erlang::control_flow) struct EpilogueCx<'a> {
     pub(in crate::core_erlang::control_flow) pv: &'a str,
     pub(in crate::core_erlang::control_flow) plan: &'a ThreadingPlan,
-    pub(in crate::core_erlang::control_flow) has_mutations: bool,
     pub(in crate::core_erlang::control_flow) span: Span,
     /// The message whose condition the fold tests, for the error of an answer
     /// that is no Boolean (BT-7072).
@@ -173,11 +172,7 @@ impl CoreErlangGenerator {
         if cx.plan.use_tuple_acc {
             (cx.plan.fold_carry(), cx.plan.current_vars_doc(self))
         } else {
-            let final_state = if cx.has_mutations {
-                self.current_state_var()
-            } else {
-                "StateAcc".to_string()
-            };
+            let final_state = self.current_state_var();
             (FoldCarry::StateMap, leaf::var(final_state))
         }
     }

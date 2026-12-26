@@ -60,7 +60,7 @@ Each `changes.jsonl` line is a JSON object with these fields (ADR 0082,
 | `old_class`            | string \| null                                              | ADR 0114: `"rename-class"`-only — the pre-rename class name |
 | `old_selector`         | string \| null                                              | ADR 0114: `"rename-method"`-only — the pre-rename selector (`selector` holds the new one) |
 | `old_path`/`new_path`  | string \| null                                              | ADR 0114: `"rename-class"`-only — the file path before/after a rename that also moves the backing file; null for a dynamic class |
-| `sites`                | `[{class,sourceFile,span,source_ref,prev_source_ref}\|null,...] \| null` | ADR 0114: `"rename-class"`/`"rename-method"`-only — `sites[0]` is the definition/declaration site (`null` only for a dynamic class with no backing file), `sites[1..]` are every other rewritten reference. A `"rename-method"` site also has `method` (`{class,selector,side,start}`): the method that holds it and where that method started; `written` is true once a flush that then failed on another file wrote it (BT-6910) |
+| `sites`                | `[{class,sourceFile,span,source_ref,prev_source_ref}\|null,...] \| null` | ADR 0114: `"rename-class"`/`"rename-method"`-only — `sites[0]` is the definition/declaration site (`null` only for a dynamic class with no backing file), `sites[1..]` are every other rewritten reference. A `"rename-method"` site also has `method` (`{class,selector,side,start,indent}`): the method that holds it, where that method started and the indentation it started with (`indent` is left out for a class header, and in entries from before BT-7154); `written` is true once a flush that then failed on another file wrote it (BT-6910) |
 | `candidate_sites`      | `[{sourceFile,span},...] \| null`                           | ADR 0114: `"rename-method"`-only — reported, never auto-rewritten senders; no `source_ref`/`prev_source_ref` since nothing here is ever spliced |
 | `after_rename`         | integer \| null                                             | BT-6910: the `seq` of the `"rename-method"` entry this method edit was made after, when that rename was pending and had changed the method; `span`/`prev_source_ref` then refer to the renamed file |
 | `intent`               | `"durable"`\|`"ephemeral"`                                  | |
@@ -159,6 +159,7 @@ release nodes do not start a workspace, so this code is a no-op there.
     entry_span/1,
     %% The `remove-class` op reports whether its entry can be flushed (BT-5728).
     entry_flushable/1,
+    entry_name/1,
     entry_flushed/1,
     entry_cancelled/1,
     entry_is_prior_epoch/1,
@@ -1388,6 +1389,11 @@ entry_side(#entry{}) -> undefined.
 
 -spec entry_intent(entry()) -> intent().
 entry_intent(#entry{intent = V}) -> V.
+
+-doc "What an entry changed, for a message: `Class>>selector`, or the class.".
+-spec entry_name(entry()) -> binary().
+entry_name(#entry{class = Class, selector = undefined}) -> Class;
+entry_name(#entry{class = Class, selector = Selector}) -> <<Class/binary, ">>", Selector/binary>>.
 
 -spec entry_flushable(entry()) -> boolean().
 entry_flushable(#entry{flushable = V}) -> V.

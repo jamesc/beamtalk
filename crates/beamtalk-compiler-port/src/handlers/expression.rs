@@ -158,6 +158,40 @@ pub(crate) fn assigned_variable(expression: &beamtalk_core::ast::Expression) -> 
     }
 }
 
+fn is_expect(expression: &beamtalk_core::ast::Expression) -> bool {
+    matches!(
+        expression,
+        beamtalk_core::ast::Expression::ExpectDirective { .. }
+    )
+}
+
+/// The error for the first top-level `@expect` of a typed text that has neither
+/// an expression nor a definition below it.
+fn dangling_expect(
+    module: &beamtalk_core::ast::Module,
+) -> Option<beamtalk_core::source_analysis::Diagnostic> {
+    let last_target = module
+        .expressions
+        .iter()
+        .filter(|statement| !is_expect(&statement.expression))
+        .map(|statement| statement.expression.span())
+        .chain(module.classes.iter().map(|class| class.span))
+        .chain(module.protocols.iter().map(|protocol| protocol.span))
+        .chain(module.method_definitions.iter().map(|method| method.span))
+        .chain(module.type_aliases.iter().map(|alias| alias.span))
+        .chain(module.native_declarations.iter().map(|native| native.span))
+        .map(beamtalk_core::source_analysis::Span::start)
+        .max();
+    module
+        .expressions
+        .iter()
+        .map(|statement| &statement.expression)
+        .find(|expression| {
+            is_expect(expression) && last_target.is_none_or(|at| at < expression.span().start())
+        })
+        .map(|directive| beamtalk_core::semantic_analysis::dangling_expect_error(directive.span()))
+}
+
 /// The error for a text whose expressions would run too late, or never. Every
 /// definition of a text takes effect before any of its expressions runs, and only a
 /// class definition has the expressions after it run.
@@ -272,7 +306,7 @@ fn compile_expression_request(
         Err(resp) => return resp,
     };
 
-    let (module, warnings, analysis) = match parse_and_check_expression(
+    let (mut module, warnings, analysis) = match parse_and_check_expression(
         &source,
         &known_vars,
         &scope,
@@ -282,6 +316,13 @@ fn compile_expression_request(
         Ok(r) => r,
         Err(resp) => return resp,
     };
+    if let Some(diagnostic) = dangling_expect(&module) {
+        return diagnostic_error_response(&[&diagnostic], &source, package.protocol_sources());
+    }
+    // The analysis has applied them; they are no statements to run (BT-7133).
+    module
+        .expressions
+        .retain(|statement| !is_expect(&statement.expression));
 
     if let Some(diagnostic) = misplaced_expression(&module) {
         return diagnostic_error_response(&[&diagnostic], &source, package.protocol_sources());

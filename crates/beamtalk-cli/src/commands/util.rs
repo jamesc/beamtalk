@@ -1448,6 +1448,7 @@ pub(crate) mod tests {
             handle_scope: _,
             surface_incomplete: _,
             in_caller_constructors: _,
+            slot_getters: _,
             is_module_less: _,
             state: _,
             state_types: _,
@@ -1486,6 +1487,10 @@ pub(crate) mod tests {
             }),
             ("in_caller_constructors", Signature, |c| {
                 c.in_caller_constructors.push("new:".into());
+            }),
+            // Generated and written getters have the same signature; codegen tells them apart.
+            ("slot_getters", Signature, |c| {
+                c.slot_getters.push("extra".into());
             }),
             ("is_module_less", Signature, |c| {
                 c.is_module_less = !c.is_module_less

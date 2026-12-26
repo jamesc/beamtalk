@@ -21,9 +21,9 @@
 
 use std::fmt::Write as _;
 
-use crate::ast::Module;
+use crate::ast::{Expression, Module};
 use crate::source_analysis::{
-    Severity, Token, TokenKind, Trivia, expect_line_length, lex_with_eof, parse,
+    Severity, Span, Token, TokenKind, Trivia, expect_line_length, lex_with_eof, parse,
 };
 
 /// Why [`super::format_source`] refused to produce output.
@@ -49,6 +49,14 @@ pub enum FormatError {
         /// Comments in the output that are not in the input.
         added: Vec<String>,
     },
+    /// The formatter has no place for a comment at this spot inside an
+    /// expression (BT-7145). Moving the comment lets the file be formatted.
+    CommentInsideExpression {
+        /// The first such comment.
+        comment: String,
+        /// The input lines (1-based) holding it.
+        lines: Vec<usize>,
+    },
     /// The formatted text respells a number literal (`16rFF` as `255`). This
     /// is a formatter bug.
     NumberSpellingChanged {
@@ -57,6 +65,10 @@ pub enum FormatError {
         /// Spellings in the output that are not in the input.
         added: Vec<String>,
     },
+    /// The formatted text has fewer or more `@expect` directives. The parser
+    /// keeps some of them nowhere in the AST, so the AST check alone would not
+    /// see one go (BT-7123). This is a formatter bug.
+    ExpectDirectivesChanged,
     /// The formatted text parses to a different program. This is a formatter
     /// bug.
     AstChanged {
@@ -64,6 +76,18 @@ pub enum FormatError {
         /// report.
         first_difference: String,
     },
+}
+
+/// Writes where a comment is: ` on line 4`, or every line it may be on.
+fn write_lines(f: &mut std::fmt::Formatter<'_>, lines: &[usize]) -> std::fmt::Result {
+    match lines {
+        [] => Ok(()),
+        [line] => write!(f, " on line {line}"),
+        [rest @ .., last] => {
+            let rest: Vec<String> = rest.iter().map(usize::to_string).collect();
+            write!(f, " on one of lines {} or {last}", rest.join(", "))
+        }
+    }
 }
 
 impl std::fmt::Display for FormatError {
@@ -85,14 +109,7 @@ impl std::fmt::Display for FormatError {
                 )?;
                 if let Some(first) = missing.first() {
                     write!(f, " (lost: {first}")?;
-                    match lines.as_slice() {
-                        [] => {}
-                        [line] => write!(f, " on line {line}")?,
-                        [rest @ .., last] => {
-                            let rest: Vec<String> = rest.iter().map(usize::to_string).collect();
-                            write!(f, " on one of lines {} or {last}", rest.join(", "))?;
-                        }
-                    }
+                    write_lines(f, lines)?;
                     if missing.len() > 1 {
                         write!(f, " and {} more", missing.len() - 1)?;
                     }
@@ -102,6 +119,17 @@ impl std::fmt::Display for FormatError {
                     write!(f, " (added: {first})")?;
                 }
                 Ok(())
+            }
+            Self::CommentInsideExpression { comment, lines } => {
+                write!(
+                    f,
+                    "cannot keep a comment written inside an expression ({comment}"
+                )?;
+                write_lines(f, lines)?;
+                write!(
+                    f,
+                    "): move it to a line above the statement; the file was left unchanged"
+                )
             }
             Self::NumberSpellingChanged { missing, added } => {
                 write!(
@@ -116,6 +144,10 @@ impl std::fmt::Display for FormatError {
                 }
                 Ok(())
             }
+            Self::ExpectDirectivesChanged => write!(
+                f,
+                "formatter bug: formatting would drop or add an `@expect`; the file was left unchanged"
+            ),
             Self::AstChanged { first_difference } => write!(
                 f,
                 "formatter bug: formatting would change the program; the file was left unchanged (first difference: {first_difference})"
@@ -144,10 +176,29 @@ pub(super) fn verify_round_trip(
     let after = comment_multiset_by_word(formatted);
     if before != after {
         let (missing, lines) = locate_missing(source, multiset_difference(&before, &after));
+        let added = multiset_difference(&after, &before);
+        let interior = comments_inside_statements(source, module);
+        let interior_after = comments_inside_statements(formatted, &reparsed);
+        // `added` may be two of these written as one line.
+        if let Some(comment) = missing.first()
+            // Lost from a statement: no fewer copies stand outside one than before.
+            && missing.iter().all(|lost| {
+                let count = |list: &[String]| list.iter().filter(|c| *c == lost).count();
+                let outside = |all: &[String], inside: &[String]| {
+                    count(all).saturating_sub(count(inside))
+                };
+                count(&interior) > 0 && outside(&after, &interior_after) >= outside(&before, &interior)
+            })
+        {
+            return Err(FormatError::CommentInsideExpression {
+                comment: comment.clone(),
+                lines,
+            });
+        }
         return Err(FormatError::CommentsChanged {
             missing,
             lines,
-            added: multiset_difference(&after, &before),
+            added,
         });
     }
 
@@ -209,6 +260,10 @@ pub(super) fn verify_round_trip(
         });
     }
 
+    if expect_count(source) != expect_count(formatted) {
+        return Err(FormatError::ExpectDirectivesChanged);
+    }
+
     let before = ast_fingerprint(module);
     let after = ast_fingerprint(&reparsed);
     if before != after {
@@ -216,6 +271,14 @@ pub(super) fn verify_round_trip(
         return Err(FormatError::AstChanged { first_difference });
     }
     Ok(())
+}
+
+/// The number of `@expect` directives in `source`.
+fn expect_count(source: &str) -> usize {
+    lex_with_eof(source)
+        .iter()
+        .filter(|token| *token.kind() == TokenKind::AtExpect)
+        .count()
 }
 
 /// A short window of `before` and `after` around their first difference.
@@ -256,6 +319,7 @@ pub(crate) fn comment_multiset(source: &str) -> Vec<String> {
         .into_iter()
         .flatten()
         .flatten()
+        .filter(|(marker, _)| *marker != BLANK_LINE)
     {
         out.push(normalise_comment(marker, text));
     }
@@ -273,6 +337,7 @@ pub(crate) fn comment_multiset_by_word(source: &str) -> Vec<String> {
         .into_iter()
         .flatten()
         .flatten()
+        .filter(|(marker, _)| *marker != BLANK_LINE)
     {
         let body = text.strip_prefix("///").unwrap_or(text);
         if marker == "///" && !body.trim().is_empty() {
@@ -285,12 +350,58 @@ pub(crate) fn comment_multiset_by_word(source: &str) -> Vec<String> {
     out
 }
 
+/// The comments of `source`, whose parse is `module`, that stand between two
+/// tokens of one statement or field default.
+fn comments_inside_statements(source: &str, module: &Module) -> Vec<String> {
+    let classes = module.classes.iter();
+    let methods = classes
+        .clone()
+        .flat_map(|class| class.methods.iter().chain(&class.class_methods))
+        .chain(module.method_definitions.iter().map(|smd| &smd.method))
+        .chain(module.protocols.iter().flat_map(|p| &p.provided_methods));
+    let spans: Vec<Span> = methods
+        .flat_map(|method| &method.body)
+        .chain(&module.expressions)
+        .map(|statement| statement.expression.span())
+        .chain(
+            classes
+                .flat_map(|class| class.state.iter())
+                .filter_map(|field| field.default_value.as_ref())
+                .map(Expression::span),
+        )
+        .collect();
+    let tokens = lex_with_eof(source);
+    let mut inside = Vec::new();
+    for (token, [leading, trailing]) in tokens.iter().zip(comments_by_token(&tokens)) {
+        let (start, end) = (token.span().start(), token.span().end());
+        let within = |first: bool| {
+            spans.iter().any(|span| {
+                if first {
+                    span.start() < start && start < span.end()
+                } else {
+                    span.start() <= start && end < span.end()
+                }
+            })
+        };
+        for (comments, first) in [(leading, true), (trailing, false)] {
+            if within(first) {
+                inside.extend(
+                    comments
+                        .into_iter()
+                        .filter(|(marker, _)| *marker != BLANK_LINE)
+                        .map(|(marker, text)| normalise_comment(marker, text)),
+                );
+            }
+        }
+    }
+    inside
+}
+
 /// The doc-comment blocks of `source`: each run of `///` lines that sits
-/// together in one trivia list, as its words (`///word`) in order with one
+/// together in one trivia list with no blank line between them, as its words (`///word`) in order with one
 /// `///` entry per blank doc line, the blocks sorted. A reflow keeps every
 /// block's word sequence exactly; the printer may legitimately move a whole
-/// block (a top-level statement is printed after the classes), so the blocks
-/// are compared as a set.
+/// block, so the blocks are compared as a set.
 pub(crate) fn doc_word_blocks(source: &str) -> Vec<Vec<String>> {
     let mut blocks: Vec<Vec<String>> = Vec::new();
     for comments in comments_by_token(&lex_with_eof(source))
@@ -317,6 +428,9 @@ pub(crate) fn doc_word_blocks(source: &str) -> Vec<Vec<String>> {
     blocks.sort();
     blocks
 }
+
+/// The [`MarkedComment`] marker of a blank line among the comments.
+const BLANK_LINE: &str = "";
 
 /// A comment's marker and raw text.
 type MarkedComment<'a> = (&'static str, &'a str);
@@ -356,7 +470,8 @@ fn comments_by_token(tokens: &[Token]) -> Vec<[Vec<MarkedComment<'_>>; 2]> {
 /// A comment trivia's marker and raw text; `None` for whitespace.
 fn comment_trivia(trivia: &Trivia) -> Option<(&'static str, &str)> {
     match trivia {
-        Trivia::Whitespace(_) => None,
+        // A blank line, which ends a doc-comment block; not a comment.
+        Trivia::Whitespace(ws) => (ws.matches('\n').count() > 1).then_some((BLANK_LINE, "")),
         Trivia::LineComment(s) => Some(("//", s.as_str())),
         Trivia::DocComment(s) => Some(("///", s.as_str())),
     }
@@ -397,14 +512,14 @@ fn located_comments(source: &str) -> Vec<(usize, String)> {
     };
     for (i, [leading, trailing]) in comments_by_token(&tokens).into_iter().enumerate() {
         let span = tokens[i].span();
-        for comment in leading {
+        for comment in leading.into_iter().filter(|(m, _)| *m != BLANK_LINE) {
             locate(&mut cursor, span.start() as usize, comment);
         }
         cursor = cursor.max(span.end() as usize);
         let next_start = tokens
             .get(i + 1)
             .map_or(source.len(), |next| next.span().start() as usize);
-        for comment in trailing {
+        for comment in trailing.into_iter().filter(|(m, _)| *m != BLANK_LINE) {
             locate(&mut cursor, next_start, comment);
         }
     }

@@ -436,6 +436,11 @@ pack-rust-tests:
 pack-build DIR=build_artifacts:
     @{{py}} -I scripts/ci/just_recipes.py pack-build '{{ DIR }}'
 
+# The half of `pack-build` that ci.yml's `build` job runs: bins.tar and beam.tar. The nextest
+# archive is the `build-rust-tests` job's (`pack-rust-tests`), built side by side (BT-6158).
+pack-plain DIR=build_artifacts:
+    @{{py}} -I scripts/ci/just_recipes.py pack-plain '{{ DIR }}'
+
 # Unpack `bins` and `beam` from DIR into this checkout, which must be at the path the build
 # was made at. The nextest archive is extracted by the run-only Rust recipes themselves.
 unpack-build DIR=build_artifacts:
@@ -790,6 +795,15 @@ run-test-examples:
 test-cluster: build-stdlib
     BEAMTALK="cargo run --bin beamtalk --quiet --" examples/cluster/scripts/e2e.sh
 
+# What ci.yml's `build` job builds: `just build` without the Rust test targets, which the
+# `build-rust-tests` job compiles at the same time (BT-6158). `coverage-build` builds the plain
+# binaries, the runtime and the stdlib.
+[unix]
+build-plain: coverage-build
+    @echo "📚 Building example corpus..."
+    @cargo run --bin build-corpus --quiet
+    @echo "✅ Build complete (no Rust test targets)"
+
 # Generate the example corpus for the MCP search tool (ADR 0062) into
 # target/share/beamtalk/corpus.json, where dev binaries find it and `install`
 # copies it from. A build output, not a checked-in file (BT-4614).
@@ -1091,7 +1105,10 @@ gen-cli-reference: build-rust
     @python3 scripts/gen_cli_reference.py
 
 # Fail when docs/cli-workspace.md differs from the CLI's own help (BT-5089).
-check-cli-reference: build-rust
+check-cli-reference: build-rust run-check-cli-reference
+
+# Run-only form of `check-cli-reference`: asks the `beamtalk` in target/debug, builds nothing.
+run-check-cli-reference:
     @python3 scripts/gen_cli_reference.py --check
 
 # Lint (BT-6047): every recipe ci.yml's jobs call is reachable from `just ci` or on the
@@ -1815,7 +1832,7 @@ run-test-rust:
     @{{py}} -I scripts/ci/just_recipes.py run-rust '--recipe=run-test-rust' '--title=🧪 Running Rust tests (fast)' '--done=Rust tests complete' '--archive={{ rust_archive }}' '--filterset={{ fast_filterset }}'
 
 # Doctests of every package, with `cargo test --doc` (needs the full target directory, so it is
-# a build step: the build job runs it for every package, the integration packages included,
+# a build step: CI's `build-rust-tests` job runs it for every package, the integration packages included,
 # since running their archived test binaries directly skips them). With SHARD, only shard 1 runs
 # them, which is how the sharded `test-rust-shard` keeps each test running once.
 test-doctests SHARD="":

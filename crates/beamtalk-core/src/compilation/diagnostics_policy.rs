@@ -16,7 +16,7 @@
 //! `beamtalk-cli`).
 
 use super::toml_value::value_type_name;
-use crate::ast::{ExpectCategory, Expression, ExpressionStatement, Module};
+use crate::ast::{ExpectCategory, Expression, ExpressionStatement, MethodDefinition, Module};
 use crate::ast_walker::{expression_contains_block, walk_expression};
 use crate::semantic_analysis::stdlib_protocols::is_stdlib_package;
 use crate::source_analysis::{Diagnostic, DiagnosticCategory, DiagnosticSubject, Severity, Span};
@@ -921,6 +921,24 @@ fn collect_method_directives(
     collect_directives_from_exprs(&method.body, directives);
 }
 
+/// Collects the `@expect` above each `uses:` line, which targets that line.
+fn collect_use_directives(
+    uses: &[crate::ast::ProtocolUse],
+    directives: &mut Vec<ExpectDirectiveEntry>,
+) {
+    for use_line in uses {
+        if let Some((ref cats, ref reason, expect_span)) = use_line.expect {
+            directives.push((
+                cats.clone(),
+                reason.clone(),
+                expect_span,
+                use_line.span,
+                false,
+            ));
+        }
+    }
+}
+
 /// Applies the `@expect` directives written inside the provided methods of
 /// `protocols` to the flattened-provision diagnostics of those protocols.
 ///
@@ -987,6 +1005,7 @@ fn apply_expect_directives_impl(
     let mut directives: Vec<ExpectDirectiveEntry> = Vec::new();
 
     collect_directives_from_exprs(&module.expressions, &mut directives);
+    let whole_definitions = retarget_to_definitions(module, &mut directives);
     for class in &module.classes {
         // Collect declaration-level @expect from state declarations.
         // directive_span = the @expect token span (for stale warnings),
@@ -1006,6 +1025,7 @@ fn apply_expect_directives_impl(
                 ));
             }
         }
+        collect_use_directives(&class.uses, &mut directives);
         for method in class.methods.iter().chain(class.class_methods.iter()) {
             collect_method_directives(method, &mut directives);
         }
@@ -1025,12 +1045,13 @@ fn apply_expect_directives_impl(
     for (cats, reason, directive_span, target_span, contains_block) in &directives {
         let mut matched = false;
         let mut matched_error = false;
+        let whole = whole_definitions.get(&directive_span.start());
         for (i, diag) in diagnostics.iter().enumerate() {
             // A provision-tagged diagnostic's span is an offset into the
             // protocol's file, never this module's — see
             // [`apply_protocol_expect_directives`].
             if diag.provision.is_none()
-                && target_span.contains(diag.span)
+                && (target_span.contains(diag.span) || whole == Some(&diag.span))
                 && cats.iter().any(|cat| category_matches(*cat, diag.category))
             {
                 // BT-5725: an error is never removed, whatever the category.
@@ -1108,6 +1129,124 @@ fn apply_expect_directives_impl(
 /// suppression applies unconditionally whenever `@expect type` is written.
 fn category_matches(expect_cat: ExpectCategory, diag_cat: Option<DiagnosticCategory>) -> bool {
     expect_cat == ExpectCategory::All || diag_cat.is_some_and(|c| c.is_covered_by(expect_cat))
+}
+
+/// A top-level definition as an `@expect` target.
+struct DefinitionTarget {
+    /// The part whose diagnostics the directive covers.
+    covered: Span,
+    /// The span of the whole definition: a diagnostic about it as a whole has
+    /// exactly this span.
+    whole: Span,
+    /// Whether the covered part holds a block, which decides whether
+    /// `dead_assignment` can be judged without the lint passes.
+    contains_block: bool,
+}
+
+/// The top-level definitions of `module`. A class or protocol is covered up to
+/// the end of its header, not its members: a directive that hid warnings in all
+/// of them would be too wide. A native declaration is covered the same way; a
+/// type alias and a `Foo >> bar` method are covered whole.
+fn definition_targets(module: &Module) -> Vec<DefinitionTarget> {
+    let header = |whole: Span, parts: &mut dyn Iterator<Item = Span>| DefinitionTarget {
+        covered: parts.fold(Span::new(whole.start(), whole.start()), Span::merge),
+        whole,
+        contains_block: false,
+    };
+    let method = |method: &MethodDefinition| DefinitionTarget {
+        covered: method.span,
+        whole: method.span,
+        contains_block: exprs_contain_block(&method.body),
+    };
+    // `Foo >> bar` in the file of `Foo`, which a compile folds into the class.
+    let folded = module.classes.iter().flat_map(|class| {
+        class
+            .methods
+            .iter()
+            .chain(&class.class_methods)
+            .filter(|m| m.span.start() >= class.span.end() || m.span.end() <= class.span.start())
+    });
+    let classes = module.classes.iter().map(|class| {
+        let parts = std::iter::once(class.name.span)
+            .chain(class.type_params.iter().map(|param| param.span))
+            .chain(class.backing_module.iter().map(|module| module.span))
+            .chain(class.handle_scope.iter().map(|scope| scope.span));
+        header(class.span, &mut { parts })
+    });
+    let protocols = module.protocols.iter().map(|protocol| {
+        let parts = std::iter::once(protocol.name.span)
+            .chain(protocol.type_params.iter().map(|param| param.span));
+        header(protocol.span, &mut { parts })
+    });
+    let natives = module
+        .native_declarations
+        .iter()
+        .map(|native| header(native.span, &mut std::iter::once(native.module.span)));
+    let whole = |span: Span| DefinitionTarget {
+        covered: span,
+        whole: span,
+        contains_block: false,
+    };
+    classes
+        .chain(protocols)
+        .chain(natives)
+        .chain(module.type_aliases.iter().map(|alias| whole(alias.span)))
+        .chain(
+            module
+                .method_definitions
+                .iter()
+                .map(|m| &m.method)
+                .chain(folded)
+                .map(method),
+        )
+        .collect()
+}
+
+/// Points each top-level `@expect` that has a definition next in the source at
+/// that definition, in place of the next statement, which may be far below it
+/// (BT-7183). Directives stacked above one definition all cover it. Returns the
+/// whole-definition span of each retargeted directive, by the directive's start.
+fn retarget_to_definitions(
+    module: &Module,
+    directives: &mut [ExpectDirectiveEntry],
+) -> BTreeMap<u32, Span> {
+    let definitions = definition_targets(module);
+    let statements: Vec<Span> = module
+        .expressions
+        .iter()
+        .filter(|s| !matches!(s.expression, Expression::ExpectDirective { .. }))
+        .map(|s| s.expression.span())
+        .collect();
+    let top_level: Vec<u32> = module
+        .expressions
+        .iter()
+        .filter(|s| matches!(s.expression, Expression::ExpectDirective { .. }))
+        .map(|s| s.expression.span().start())
+        .collect();
+    let mut whole_spans = BTreeMap::new();
+    for (_, _, directive_span, target_span, contains_block) in directives {
+        if !top_level.contains(&directive_span.start()) {
+            continue;
+        }
+        let after = |start: u32| start >= directive_span.end();
+        let next_statement = statements
+            .iter()
+            .map(|span| span.start())
+            .filter(|start| after(*start))
+            .min();
+        let next_definition = definitions
+            .iter()
+            .filter(|d| after(d.whole.start()))
+            .min_by_key(|d| d.whole.start());
+        if let Some(definition) = next_definition
+            && next_statement.is_none_or(|at| definition.whole.start() < at)
+        {
+            *target_span = definition.covered;
+            *contains_block = definition.contains_block;
+            whole_spans.insert(directive_span.start(), definition.whole);
+        }
+    }
+    whole_spans
 }
 
 /// Collects the `@expect` directives that sit directly in the statement list
@@ -1310,6 +1449,115 @@ mod tests {
             ),
         );
         assert!(out.is_empty(), "{out:?}");
+    }
+
+    #[test]
+    fn a_top_level_expect_covers_the_definition_below_it() {
+        for definition in [
+            "Object subclass: D\n  b => 2\n",
+            "Protocol define: P\n  one -> Integer\n",
+            "type Num = Integer\n",
+        ] {
+            let source = format!("@expect type\n{definition}\nx := 1\n");
+            let (module, _) = parse(lex_with_eof(&source));
+            let at = u32::try_from(source.find(definition).unwrap()).unwrap();
+            let name = |offset: usize| {
+                let start = at + u32::try_from(offset).unwrap();
+                Span::new(start, start + 1)
+            };
+            let x = u32::try_from(source.find("x :=").unwrap()).unwrap();
+            let warning = |span| {
+                let mut d = Diagnostic::warning("w", span);
+                d.category = Some(DiagnosticCategory::Type);
+                d
+            };
+
+            // On the first line of the definition: covered.
+            let mut diagnostics = vec![warning(name(0)), warning(Span::new(x, x + 1))];
+            apply_expect_directives(&module, &mut diagnostics);
+            assert_eq!(diagnostics, vec![warning(Span::new(x, x + 1))], "{source}");
+
+            // Nothing on the definition: stale, and the statement below keeps its own.
+            let mut diagnostics = vec![warning(Span::new(x, x + 1))];
+            apply_expect_directives(&module, &mut diagnostics);
+            assert_eq!(diagnostics.len(), 2, "{source}: {diagnostics:?}");
+            assert!(
+                diagnostics[1].message.starts_with("stale @expect"),
+                "{source}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_top_level_expect_covers_a_class_header_and_not_its_members() {
+        let source = "@expect type\n@expect dnu\nObject subclass: D\n  b => 2\n";
+        let (module, _) = parse(lex_with_eof(source));
+        let class = &module.classes[0];
+        let warning = |span, category| {
+            let mut d = Diagnostic::warning("w", span);
+            d.category = Some(category);
+            d
+        };
+        let mut diagnostics = vec![
+            warning(class.span, DiagnosticCategory::Type),
+            warning(class.name.span, DiagnosticCategory::Dnu),
+            warning(class.methods[0].span, DiagnosticCategory::Type),
+        ];
+        apply_expect_directives(&module, &mut diagnostics);
+        assert_eq!(diagnostics.len(), 1, "{diagnostics:?}");
+        assert_eq!(diagnostics[0].span, class.methods[0].span);
+    }
+
+    #[test]
+    fn a_stacked_expect_knows_the_method_below_holds_a_block() {
+        let source = "@expect dead_assignment\n@expect type\n\
+                      Integer >> m => #(1, 2) do: [:x | y := x]\n";
+        let (module, parse_diags) = parse(lex_with_eof(source));
+        assert!(parse_diags.is_empty(), "{parse_diags:?}");
+        let mut diagnostics = Vec::new();
+        apply_expect_directives_impl(&module, &mut diagnostics, LINT_PASS_ONLY_CATEGORIES);
+        assert!(
+            !diagnostics
+                .iter()
+                .any(|d| d.message.contains("dead_assignment")),
+            "{diagnostics:?}"
+        );
+    }
+
+    /// An `@expect` above a `uses:` line applies to it (BT-7123).
+    /// A compile of a file folds `Foo >> m` into `Foo` before this pass.
+    #[test]
+    fn a_stacked_expect_covers_a_method_folded_into_its_class() {
+        for side in ["Foo >> m", "Foo class >> m"] {
+            let source = format!(
+                "Object subclass: Foo\n  a => 1\n\n@expect dnu\n@expect type\n\
+                 {side} => self frobnicate\n\nObject subclass: Bar\n  b => 2\n"
+            );
+            let (mut module, parse_diags) = parse(lex_with_eof(&source));
+            assert!(parse_diags.is_empty(), "{parse_diags:?}");
+            crate::compilation::same_file_fold::fold_same_file_extensions(&mut module);
+            assert!(module.method_definitions.is_empty(), "{side} is folded");
+            let send = u32::try_from(source.find("self frobnicate").unwrap()).unwrap();
+            let mut diagnostics = vec![
+                Diagnostic::hint("no such method", Span::new(send, send + 15))
+                    .with_category(DiagnosticCategory::Dnu),
+            ];
+            apply_expect_directives(&module, &mut diagnostics);
+            assert!(diagnostics.is_empty(), "{side}: {diagnostics:?}");
+        }
+    }
+
+    #[test]
+    fn an_expect_above_a_uses_line_suppresses_its_diagnostics() {
+        let source = "Object subclass: A\n  @expect dnu\n  uses: P\n";
+        let (module, parse_diags) = parse(lex_with_eof(source));
+        assert!(parse_diags.is_empty(), "{parse_diags:?}");
+        let mut diagnostics = vec![Diagnostic {
+            span: module.classes[0].uses[0].span,
+            ..dnu_diagnostic(Severity::Hint)
+        }];
+        apply_expect_directives(&module, &mut diagnostics);
+        assert!(diagnostics.is_empty(), "{diagnostics:?}");
     }
 
     /// Without the types of Erlang functions, a directive that a type-derived

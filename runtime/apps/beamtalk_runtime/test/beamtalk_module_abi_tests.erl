@@ -201,7 +201,7 @@ registration_test_() ->
                     %% `module_abi`, and its `on:do:` calls the since-deleted
                     %% class-variable snapshot. The gate must refuse it before any
                     %% of that code can run.
-                    ?assertEqual(7, beamtalk_module_abi:abi()),
+                    ?assertEqual(8, beamtalk_module_abi:abi()),
                     Mod = 'bt@bt5163_pre_adr0153',
                     Bin = old_binary(Mod, 'BT5163PreAdr0153', ", class_var_abi => 3"),
                     ?assertMatch({error, on_load_failure}, load(Mod, Bin)),
@@ -213,7 +213,7 @@ registration_test_() ->
                     ?assertMatch(
                         #beamtalk_error{
                             kind = abi_mismatch,
-                            details = #{expected := 7, found := missing}
+                            details = #{expected := 8, found := missing}
                         },
                         Error
                     ),
@@ -336,7 +336,7 @@ mixed_mode_test_() ->
                 ?assertMatch(
                     [
                         {'BT5950OldSuper', #beamtalk_error{
-                            kind = abi_mismatch, details = #{expected := 7, found := 5}
+                            kind = abi_mismatch, details = #{expected := 8, found := 5}
                         }}
                     ],
                     beamtalk_class_registry:drain_pending_load_errors_by_names([
@@ -367,7 +367,7 @@ mixed_mode_test_() ->
                 ?assertMatch(
                     [
                         {'BT5950OldSub', #beamtalk_error{
-                            kind = abi_mismatch, details = #{expected := 7, found := 5}
+                            kind = abi_mismatch, details = #{expected := 8, found := 5}
                         }}
                     ],
                     beamtalk_class_registry:drain_pending_load_errors_by_names([

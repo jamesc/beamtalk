@@ -415,6 +415,10 @@ pub struct CoreErlangGenerator {
     /// variables it bound them to; a `self.x` read is that variable. Empty
     /// outside a `Value` instance method.
     pub(in crate::core_erlang) method_slots: Vec<super::value_type_codegen::slot_reads::SlotVar>,
+    /// BT-7110: the spans of the arms of the `match:` whose value is the method
+    /// being generated's answer, with nothing left to do after it. Empty when the
+    /// method does not end in one.
+    pub(in crate::core_erlang) answer_match_arms: Vec<beamtalk_core::source_analysis::Span>,
     /// ADR 0065: Whether the current class is a Server subclass.
     /// When true, `generate_handle_info` dispatches to `handleInfo:` with
     /// crash-on-error semantics (ADR 0134) instead of the default ignore-all stub.
@@ -496,6 +500,11 @@ pub struct CoreErlangGenerator {
     /// class arms, by the variable that holds the scrutinee.
     pub(in crate::core_erlang) known_classes:
         std::collections::HashMap<String, super::patterns::known_class::KnownClass>,
+    /// BT-7120: the facts about other classes that the module gives to the runtime when it loads.
+    /// `None` when it gives none, and so may rely on none (`class_assumptions`).
+    pub(in crate::core_erlang) class_assumptions: Option<
+        std::cell::RefCell<std::collections::BTreeSet<super::class_assumptions::ClassAssumption>>,
+    >,
     /// BT-4486: the protocols in scope. Filled only on the pre-analysed path;
     /// `None` otherwise, so protocol-typed sends stay dynamic. Conformers are
     /// derived per protocol on demand ([`Self::protocol_conformers_of`]).
@@ -756,6 +765,7 @@ impl CoreErlangGenerator {
             current_method_is_abstract: false,
             definitely_assigned_reads: std::collections::HashSet::new(),
             method_slots: Vec::new(),
+            answer_match_arms: Vec::new(),
             is_server_subclass: false,
             direct_call_eligible: DirectCallTable::default(),
             supervisor_classes: std::collections::HashSet::new(),
@@ -773,6 +783,7 @@ impl CoreErlangGenerator {
             class_hierarchy: None,
             repl_pattern_hierarchy: None,
             known_classes: std::collections::HashMap::new(),
+            class_assumptions: None,
             protocol_registry: None,
             protocol_conformers_memo: std::cell::RefCell::default(),
             beamtalk_version: None,
