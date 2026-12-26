@@ -1742,6 +1742,7 @@ reply_atoms() ->
         dependencies,
         diagnostics,
         divider_span,
+        divider_start,
         doc,
         doc_comment,
         'end',
