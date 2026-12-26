@@ -1243,19 +1243,29 @@ impl ProjectIndex {
         (package != CURRENT_PROJECT_PACKAGE_MARKER).then_some(package)
     }
 
-    /// The class counterpart of [`Self::restamp_file_aliases`], for a file
-    /// indexed before its package was known.
+    /// The class counterpart of [`Self::restamp_file_aliases`]. It overwrites:
+    /// a more specific root may have been registered since a file was first
+    /// stamped.
     fn restamp_file_classes(&mut self) {
         let files: Vec<Utf8PathBuf> = self.file_hierarchies.keys().cloned().collect();
         let mut restamped: Vec<EcoString> = Vec::new();
         for file in files {
-            let Some(package) = self.known_package_for_file(&file) else {
+            let package = self.known_package_for_file(&file);
+            let Some(names) = self.file_classes.get(&file) else {
                 continue;
             };
-            if let Some(hierarchy) = self.file_hierarchies.get_mut(&file) {
-                hierarchy.stamp_package(&package);
+            let Some(hierarchy) = self.file_hierarchies.get_mut(&file) else {
+                continue;
+            };
+            let stale = names.iter().any(|name| {
+                hierarchy
+                    .get_class(name)
+                    .is_some_and(|info| info.package != package)
+            });
+            if stale {
+                hierarchy.map_class_infos(|info| info.package.clone_from(&package));
+                restamped.extend(names.iter().cloned());
             }
-            restamped.extend(self.file_classes.get(&file).into_iter().flatten().cloned());
         }
         self.remerge_classes(&restamped);
     }
@@ -1332,8 +1342,11 @@ impl ProjectIndex {
         self.invalidate_derived();
         let had_aliases = self.file_aliases.contains_key(&file);
         let newly_marked = self.stdlib_files.insert(file);
-        if newly_marked && had_aliases {
-            self.restamp_file_aliases();
+        if newly_marked {
+            self.restamp_file_classes();
+            if had_aliases {
+                self.restamp_file_aliases();
+            }
         }
     }
 

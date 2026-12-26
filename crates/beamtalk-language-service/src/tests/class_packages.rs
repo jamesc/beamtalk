@@ -85,3 +85,30 @@ fn a_file_indexed_before_the_roots_are_known_gets_its_package_from_them() {
     roots(&mut service);
     assert_eq!(not_found(&service), ["Class 'json@Ctr' not found"]);
 }
+
+#[test]
+fn a_nested_root_registered_later_takes_its_files_over() {
+    let mut service = SimpleLanguageService::new();
+    let outer = (Utf8PathBuf::from("app"), "outer".into());
+    service.set_root_packages(vec![outer.clone()]);
+    update(&mut service, CTR, ctr("Ctr"));
+    update(&mut service, USER, user("json@Ctr"));
+
+    service.set_root_packages(vec![outer, (Utf8PathBuf::from("app/src"), "app".into())]);
+    let known = ["app", "json", "stdlib"].map(String::from).into();
+    service.set_root_qualifier_packages(vec![(Utf8PathBuf::from("app"), known)]);
+
+    assert_eq!(not_found(&service), ["Class 'json@Ctr' not found"]);
+    update(&mut service, USER, user("app@Ctr"));
+    assert_eq!(not_found(&service), Vec::<String>::new());
+}
+
+#[test]
+fn a_file_marked_as_stdlib_after_indexing_gets_its_package() {
+    let mut service = SimpleLanguageService::new();
+    roots(&mut service);
+    update(&mut service, CTR, ctr("Ctr"));
+    update(&mut service, USER, user("app@Ctr"));
+    service.mark_stdlib_file(Utf8PathBuf::from(CTR));
+    assert_eq!(not_found(&service), ["Class 'app@Ctr' not found"]);
+}
