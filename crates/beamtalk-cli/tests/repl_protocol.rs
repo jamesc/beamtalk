@@ -2442,6 +2442,98 @@ fn file_url(path: &std::path::Path) -> String {
     format!("file:///{}", path.trim_start_matches('/'))
 }
 
+/// BT-7240: a sync checks each changed file against the new version of the others, as `beamtalk
+/// build` does, although it loads them one by one. Code of a file that did not change follows a
+/// class that became another kind, and the message for a file that does not compile says which
+/// version stays.
+#[test]
+#[ignore = "slow test - run with `just test-repl-protocol`"]
+#[serial(e2e)]
+fn e2e_sync_checks_files_against_each_others_new_version() {
+    let tmp_dir = tempfile::tempdir().expect("Failed to create temp directory");
+    let project = tmp_dir.path();
+    let write = |files: &[(&str, &str)]| {
+        let files: Vec<(&str, String)> = files
+            .iter()
+            .map(|(file, text)| (*file, (*text).to_string()))
+            .collect();
+        write_package(project, "e2e_batch", "", &files);
+    };
+    write(&[
+        (
+            "src/walk.bt",
+            "typed Object subclass: Walk\n  class go -> Integer => 1\n",
+        ),
+        (
+            "src/outcome.bt",
+            "typed Actor subclass: Outcome\n  state: n :: Integer = 5\n  n -> Integer => self.n\n",
+        ),
+        (
+            "src/asker.bt",
+            "Object subclass: Asker\n  \
+             class is: x => x match: [_ :: Outcome -> \"outcome\"; _ -> \"other\"]\n",
+        ),
+    ]);
+    build_project(project);
+    let manager = ProcessManager::start_library_project(project, "e2e_batch", &[]);
+    let mut client = ReplClient::connect(manager.port).expect("Could not connect to REPL");
+    assert_eq!(
+        client
+            .eval("[:o | r := Asker is: o. o stop. r] value: Outcome spawn")
+            .unwrap(),
+        "\"outcome\""
+    );
+
+    let load = |client: &mut ReplClient| {
+        client
+            .send_op(&RequestBuilder::load_project(
+                &project.to_string_lossy(),
+                false,
+            ))
+            .expect("sync")
+    };
+    write(&[
+        (
+            "src/walk.bt",
+            "typed Object subclass: Walk\n  class go -> String => (Outcome from: 1) label\n  \
+             class name: n :: Integer -> String => \"r{n}\"\n",
+        ),
+        (
+            "src/outcome.bt",
+            "typed Value subclass: Outcome\n  field: n :: Integer = 0\n  \
+             class from: n :: Integer -> Outcome => self n: n\n  \
+             label -> String => Walk name: self.n\n",
+        ),
+    ]);
+    let response = load(&mut client);
+    assert!(response.errors.is_empty(), "sync: {:?}", response.errors);
+    assert_eq!(response.warnings.unwrap_or_default(), Vec::<String>::new());
+    assert_eq!(client.eval("Walk go").unwrap(), "\"r1\"");
+    assert_eq!(
+        client.eval("Asker is: (Outcome from: 2)").unwrap(),
+        "\"outcome\""
+    );
+
+    write(&[
+        (
+            "src/walk.bt",
+            "typed Object subclass: Walk\n  class go -> String => Outcome other\n  \
+             class name: n :: Integer -> String => \"r{n}\"\n",
+        ),
+        (
+            "src/outcome.bt",
+            "typed Value subclass: Outcome\n  class other -> String => missing\n",
+        ),
+    ]);
+    let response = load(&mut client);
+    let errors = format!("{:?}", response.errors);
+    assert!(
+        errors.contains("The old version of Outcome stays loaded"),
+        "{errors}"
+    );
+    assert_eq!(client.eval("(Outcome from: 3) label").unwrap(), "\"r3\"");
+}
+
 /// An actor of a dependency, which answers `version`.
 fn counter_actor(class: &str, version: u32) -> String {
     format!(

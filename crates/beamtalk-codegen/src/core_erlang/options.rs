@@ -56,6 +56,10 @@ pub struct CodegenOptions {
     /// information so that `is_actor_class` can resolve the full superclass chain
     /// even when the parent class is defined in another file.
     pub(in crate::core_erlang) class_superclass_index: std::collections::HashMap<String, String>,
+    /// See [`Self::with_unsettled_classes`].
+    pub(in crate::core_erlang) unsettled_classes: std::collections::HashSet<String>,
+    /// See [`Self::with_unpinned_classes`].
+    pub(in crate::core_erlang) unpinned_classes: std::collections::HashSet<String>,
     /// Source file path to embed as `beamtalk_source` module attribute.
     ///
     /// When set, the generated Core Erlang module includes:
@@ -111,6 +115,8 @@ impl CodegenOptions {
             bindings: None,
             class_module_index: std::collections::HashMap::new(),
             class_superclass_index: std::collections::HashMap::new(),
+            unsettled_classes: std::collections::HashSet::new(),
+            unpinned_classes: std::collections::HashSet::new(),
             source_path: None,
             stdlib_mode: false,
             package: std::sync::Arc::default(),
@@ -209,6 +215,25 @@ impl CodegenOptions {
         index: std::collections::HashMap<String, String>,
     ) -> Self {
         self.class_superclass_index = index;
+        self
+    }
+
+    /// The classes that this module is compiled against before the runtime has that version of
+    /// them, while the files of a project load are loaded one by one (BT-7240). The module looks
+    /// facts about them up when it runs: relied on, they would differ from what is loaded, and the
+    /// class's guard would change for every caller and for good (BT-7120).
+    #[must_use]
+    pub fn with_unsettled_classes(mut self, classes: std::collections::HashSet<String>) -> Self {
+        self.unsettled_classes = classes;
+        self
+    }
+
+    /// Classes that are loaded later into a module whose name is not known yet (BT-7240): another
+    /// class is in the one that their name gives. The module asks the runtime where they are, as
+    /// it does for a class name that two packages declare (BT-4271).
+    #[must_use]
+    pub fn with_unpinned_classes(mut self, classes: std::collections::HashSet<String>) -> Self {
+        self.unpinned_classes = classes;
         self
     }
 

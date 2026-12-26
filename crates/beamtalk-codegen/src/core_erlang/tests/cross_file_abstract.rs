@@ -36,6 +36,16 @@ pub(super) fn compile_against(
     other_src: &str,
     other_stem: &str,
 ) -> (Vec<String>, String) {
+    compile_against_unsettled(caller_src, other_src, other_stem, &[])
+}
+
+/// [`compile_against`], while the runtime has other versions of the classes `unsettled`.
+pub(super) fn compile_against_unsettled(
+    caller_src: &str,
+    other_src: &str,
+    other_stem: &str,
+    unsettled: &[&str],
+) -> (Vec<String>, String) {
     let other = parse(other_src);
     let other_module = format!("bt@{PACKAGE}@{other_stem}");
     // Pass 1 (`build_class_module_index`): per-file infos, package-stamped,
@@ -59,6 +69,7 @@ pub(super) fn compile_against(
             .with_class_module_index(class_module_index)
             .with_class_superclass_index(class_superclass_index)
             .with_class_hierarchy(class_infos)
+            .with_unsettled_classes(unsettled.iter().map(ToString::to_string).collect())
             .with_codegen_diagnostics(true),
     )
     .expect("codegen should succeed");

@@ -650,6 +650,8 @@ Classes: Counter, Demo
 Reloaded 0 of 2 files (2 unchanged)
 ```
 
+The files are loaded one by one, but each is checked against the new version of all the others, as `beamtalk build` checks them. So the warnings of a sync are those of the build. When a file does not compile, its old version stays loaded while the other files are checked against the new one; the error says so when another file that was loaded uses it. Fix the file and sync again.
+
 A changed dependency is built and loaded first, and named in the summary; see [Changing a Dependency While the Workspace Runs](beamtalk-packages.md#changing-a-dependency-while-the-workspace-runs).
 
 **`:unload`** removes a user class from the workspace. Stdlib classes cannot be unloaded:

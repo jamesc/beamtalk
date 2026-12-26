@@ -66,10 +66,14 @@ All functions delegate to `beamtalk_compiler_server' (port backend).
     scan_source_dependencies/1,
     project_alias_declarations/1,
     check_min_beamtalk/1,
-    dependency_state/1
+    dependency_state/1,
+    batch_interfaces/2
 ]).
 
--export_type([dependency_state/0]).
+-export_type([dependency_state/0, batch_file/0]).
+
+%% A file of a project load. Without `source` the port reads it from disk.
+-type batch_file() :: #{path := binary(), source => binary(), module_name => binary()}.
 
 -doc "The dependencies of a project in build order, and whether `_build/` is current.".
 -type dependency_state() :: #{
@@ -698,6 +702,14 @@ what is on disk now, and which they are, in build order (BT-6888) — see
 -spec dependency_state(binary()) -> {ok, dependency_state()} | {error, atom(), binary()}.
 dependency_state(ProjectRoot) ->
     beamtalk_compiler_server:dependency_state(ProjectRoot).
+
+-doc """
+Read the files that the project load `Batch` is about to compile, so that every `compile/2` with
+`project_batch => Batch` sees the new version of the others, loaded or not (BT-7240).
+""".
+-spec batch_interfaces(binary(), [batch_file()]) -> ok | {error, atom(), binary()}.
+batch_interfaces(Batch, Files) ->
+    beamtalk_compiler_server:batch_interfaces(Batch, Files).
 
 -doc """
 The class whose header and fields `Source' begins with, and where they end

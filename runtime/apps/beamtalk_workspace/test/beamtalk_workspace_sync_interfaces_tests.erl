@@ -1,0 +1,341 @@
+%% Copyright 2026 James Casey
+%% SPDX-License-Identifier: Apache-2.0
+
+-module(beamtalk_workspace_sync_interfaces_tests).
+
+-moduledoc """
+A sync compiles each file against the new version of the other files, also of those that it loads
+later, and code that it does not compile again follows a class that became another kind (BT-7240).
+
+Every case runs without a session and in one: the two load the files in their own ways.
+""".
+
+-include_lib("eunit/include/eunit.hrl").
+-include_lib("beamtalk_runtime/include/beamtalk.hrl").
+
+interfaces_test_() ->
+    Cases = [
+        fun a_circle_has_no_false_warnings/1,
+        fun nothing_is_relied_on_too_early/1,
+        fun a_real_mistake_still_warns/1,
+        fun a_class_of_another_kind/1,
+        fun callers_that_did_not_change/1,
+        fun a_file_with_an_error/1,
+        fun a_subclass_fits_the_superclass_that_is_loaded/1,
+        fun a_file_that_does_not_parse/1,
+        fun a_method_from_a_protocol/1,
+        fun an_unsaved_edit/1,
+        fun a_new_class_in_a_folder/1,
+        fun a_new_class_with_the_old_name_of_another/1
+    ],
+    {setup, fun suite_setup/0, fun suite_teardown/1, [
+        {foreach, fun case_setup/0, fun case_teardown/1, [
+            in_mode(Mode, Case)
+         || Case <- Cases
+        ]}
+     || Mode <- [stateless, session]
+    ]}.
+
+in_mode(Mode, Case) ->
+    {name, Name} = erlang:fun_info(Case, name),
+    fun(Ctx) ->
+        {lists:concat([Name, " (", Mode, ")"]), fun() ->
+            case Mode of
+                stateless ->
+                    Case(Ctx#{options => #{}});
+                session ->
+                    {ok, Session} = beamtalk_repl_shell:start_link(<<"sync-interfaces">>),
+                    try
+                        Case(Ctx#{options => #{session_pid => Session}})
+                    after
+                        beamtalk_repl_shell:stop(Session)
+                    end
+            end
+        end}
+    end.
+
+suite_setup() ->
+    beamtalk_test_boot:compiler(),
+    ok = beamtalk_test_boot:boot_real_stdlib('Value'),
+    ok = beamtalk_capability:set(#{mode => workspace, include_compiler => true}),
+    ok = beamtalk_workspace_callback:register(beamtalk_workspace_callback_impl).
+
+suite_teardown(_) ->
+    ok = beamtalk_workspace_callback:unregister(),
+    ok = beamtalk_capability:clear().
+
+case_setup() ->
+    Workspace = beamtalk_test_fs:start_project_workspace("sync_interfaces", "bt7240"),
+    Workspace#{id => beamtalk_test_unique:id()}.
+
+case_teardown(Workspace) ->
+    beamtalk_test_fs:stop_project_workspace(Workspace).
+
+%% The reproduction of the issue: whichever file is first, the other one is loaded later.
+a_circle_has_no_false_warnings(Ctx) ->
+    write(Ctx, "Walk", "typed Object subclass: Walk\n  class go -> Integer => 1\n"),
+    write(Ctx, "Outcome", "typed Object subclass: Outcome\n  class make -> Integer => 1\n"),
+    ?assertEqual({[], []}, sync(Ctx)),
+    write(Ctx, "Walk", [
+        "typed Object subclass: Walk\n",
+        "  class go -> String => (Outcome from: 1) label\n",
+        "  class name: n :: Integer -> String => \"r{n}\"\n"
+    ]),
+    write(Ctx, "Outcome", [
+        "typed Value subclass: Outcome\n",
+        "  field: n :: Integer = 0\n",
+        "  class from: n :: Integer -> Outcome => self n: n\n",
+        "  label -> String => Walk name: self.n\n"
+    ]),
+    ?assertEqual({[], []}, sync(Ctx)),
+    ?assertEqual(<<"r1">>, eval(Ctx, "Walk go")).
+
+%% `Aaa` is compiled for a field that the `Zed` which is loaded does not have yet. Code that relied
+%% on it would have made every later caller of `Zed` look things up for good (BT-7120).
+nothing_is_relied_on_too_early(Ctx) ->
+    Zed = fun(Field) ->
+        write(Ctx, "Zed", ["typed Value subclass: Zed\n  field: ", Field, " :: Integer = 3\n"])
+    end,
+    Aaa = fun(Body) ->
+        write(Ctx, "Aaa", [
+            "typed Object subclass: Aaa\n  class of: z :: Zed -> Integer => ", Body, "\n"
+        ])
+    end,
+    Zed("m"),
+    write(Ctx, "Aaa", "typed Object subclass: Aaa\n  class one -> Integer => 1\n"),
+    ?assertEqual({[], []}, sync(Ctx)),
+    Zed("n"),
+    Aaa("z n"),
+    ?assertEqual({[], []}, sync(Ctx)),
+    ?assertEqual(3, eval(Ctx, "Aaa of: Zed new")),
+    %% Now `Zed` is loaded, and the code relies on it.
+    Aaa("z n + 1"),
+    ?assertEqual({[], []}, sync(Ctx)),
+    ?assertEqual(4, eval(Ctx, "Aaa of: Zed new")),
+    ?assertEqual(false, (list_to_existing_atom("bt_class_guard@" ++ named(Ctx, "Zed"))):changed()).
+
+a_real_mistake_still_warns(Ctx) ->
+    write(Ctx, "Walk", "typed Object subclass: Walk\n  class go -> Integer => Outcome make\n"),
+    write(Ctx, "Outcome", "typed Object subclass: Outcome\n  class make -> Integer => 1\n"),
+    ?assertEqual({[], []}, sync(Ctx)),
+    %% The old `Outcome`, still loaded when `Walk` is compiled, has `make`.
+    write(Ctx, "Walk", "typed Object subclass: Walk\n  class go -> Integer => 1 + Outcome make\n"),
+    write(Ctx, "Outcome", "typed Object subclass: Outcome\n  class build -> Integer => 1\n"),
+    {[], Warnings} = sync(Ctx),
+    ?assertMatch([_ | _], [W || W <- Warnings, contains(W, "does not understand 'make'")]).
+
+%% `new:` of a class that is an `Object` until its own file is loaded was an error.
+a_class_of_another_kind(Ctx) ->
+    Caller = fun(Body) ->
+        write(Ctx, "Asker", ["Object subclass: Asker\n  class ask => ", Body, "\n"])
+    end,
+    Caller("1"),
+    write(Ctx, "Thing", kind(object)),
+    ?assertEqual({[], []}, sync(Ctx)),
+    lists:foreach(
+        fun({Kind, Body, Answer}) ->
+            Caller(Body),
+            write(Ctx, "Thing", kind(Kind)),
+            ?assertEqual({Kind, {[], []}}, {Kind, sync(Ctx)}),
+            ?assertEqual({Kind, Answer}, {Kind, eval(Ctx, "Asker ask")})
+        end,
+        [
+            {value, "(Thing new: #{#n => 4}) n", 4},
+            {actor, "[:t | r := t n. t stop. r] value: Thing spawn", 0},
+            {object, "Thing answer", 7},
+            {value, "Thing new n", 0}
+        ]
+    ).
+
+%% The code of `Asker` is the one that was compiled for the first kind.
+callers_that_did_not_change(Ctx) ->
+    write(Ctx, "Asker", [
+        "Object subclass: Asker\n",
+        "  class is: x => x match: [_ :: Thing -> 1; _ -> 0]\n",
+        "  class start => Thing spawn\n"
+    ]),
+    write(Ctx, "Thing", kind(actor)),
+    ?assertMatch({[], _}, sync(Ctx)),
+    Started = "[:t | r := Asker is: t. t stop. r] value: Asker start",
+    ?assertEqual(1, eval(Ctx, Started)),
+    write(Ctx, "Thing", kind(value)),
+    ?assertMatch({[], _}, sync(Ctx)),
+    ?assertEqual(1, eval(Ctx, "Asker is: Thing new")),
+    ?assertEqual(0, eval(Ctx, "Asker is: 3")),
+    ?assertEqual(does_not_understand, failure(Ctx, "Asker start")),
+    write(Ctx, "Thing", kind(actor)),
+    ?assertMatch({[], _}, sync(Ctx)),
+    ?assertEqual(1, eval(Ctx, Started)).
+
+%% The other files are checked against the version with the error, as `beamtalk build` checks
+%% them, and the error says that the old one stays.
+a_file_with_an_error(Ctx) ->
+    write(Ctx, "Walk", "Object subclass: Walk\n  class go => 1\n"),
+    write(Ctx, "Outcome", "Object subclass: Outcome\n  class make => 1\n"),
+    write(Ctx, "Alone", "Object subclass: Alone\n  class make => 1\n"),
+    ?assertEqual({[], []}, sync(Ctx)),
+    Outcome = fun(Body) ->
+        write(Ctx, "Outcome", ["Object subclass: Outcome\n  class build => ", Body, "\n"])
+    end,
+    write(Ctx, "Walk", "Object subclass: Walk\n  class go => Outcome build\n"),
+    Outcome("^missing"),
+    write(Ctx, "Alone", "Object subclass: Alone\n  class make => missing\n"),
+    {Errors, []} = sync(Ctx),
+    Old = ["The old version of ", named(Ctx, "Outcome"), " stays loaded"],
+    ?assertEqual(
+        [{"Alone", false}, {"Outcome", true}],
+        lists:sort([
+            {Class, contains(Message, Old)}
+         || Class <- ["Alone", "Outcome"],
+            #{<<"path">> := Path, <<"message">> := Message} <- Errors,
+            contains(Path, named(Ctx, Class))
+        ])
+    ),
+    ?assertEqual(1, eval(Ctx, "Outcome make")),
+    ?assertEqual(does_not_understand, failure(Ctx, "Walk go")),
+    Outcome("2"),
+    write(Ctx, "Alone", "Object subclass: Alone\n  class make => 3\n"),
+    ?assertEqual({[], []}, sync(Ctx)),
+    ?assertEqual(2, eval(Ctx, "Walk go")).
+
+%% `Child` has the fields of the `Base` that is loaded, whose methods read them.
+a_subclass_fits_the_superclass_that_is_loaded(Ctx) ->
+    Base = fun(Field, Body) ->
+        write(Ctx, "Base", [
+            "Value subclass: Base\n  field: ", Field, " = 5\n  read => ", Body, "\n"
+        ])
+    end,
+    Child = fun(N) ->
+        write(Ctx, "Child", ["Base subclass: Child\n  own => ", N, "\n"])
+    end,
+    Base("a", "self.a"),
+    Child("1"),
+    ?assertEqual({[], []}, sync(Ctx)),
+    Base("b", "self.b + missing"),
+    Child("2"),
+    ?assertMatch({[_], _}, sync(Ctx)),
+    ?assertEqual([2, 5], eval(Ctx, "#(Child new own, Child new read)")),
+    Base("b", "self.b + 1"),
+    ?assertEqual({[], []}, sync(Ctx)),
+    ?assertEqual([2, 6], eval(Ctx, "#(Child new own, Child new read)")).
+
+%% The parser can lose methods of such a file, so nothing is said about sends to its class.
+a_file_that_does_not_parse(Ctx) ->
+    write(Ctx, "Walk", "typed Object subclass: Walk\n  class go -> Integer => 1\n"),
+    write(Ctx, "Outcome", "typed Object subclass: Outcome\n  class make -> Integer => 1\n"),
+    ?assertEqual({[], []}, sync(Ctx)),
+    write(Ctx, "Walk", "typed Object subclass: Walk\n  class go -> Integer => Outcome build\n"),
+    write(Ctx, "Outcome", "typed Object subclass: Outcome\n  class build -> Integer => (1 +\n"),
+    {[_ | _], Warnings} = sync(Ctx),
+    ?assertEqual([], [W || W <- Warnings, contains(W, "does not understand")]).
+
+%% `Aaa` calls what `Zzz` gets from a protocol whose method is new.
+a_method_from_a_protocol(Ctx) ->
+    Protocol = fun(Methods) ->
+        write(Ctx, "Proto", ["Protocol define: Proto\n  one -> Integer\n\n", Methods])
+    end,
+    Protocol("  odd -> Integer => 3\n"),
+    write(Ctx, "Zzz", "typed Value subclass: Zzz\n  uses: Proto\n\n  one -> Integer => 1\n"),
+    write(Ctx, "Aaa", "typed Object subclass: Aaa\n  class go -> Integer => Zzz new odd\n"),
+    ?assertEqual({[], []}, sync(Ctx)),
+    Protocol("  even -> Integer => 4\n"),
+    write(Ctx, "Aaa", "typed Object subclass: Aaa\n  class go -> Integer => Zzz new even\n"),
+    ?assertEqual({[], []}, sync(Ctx)),
+    ?assertEqual(4, eval(Ctx, "Aaa go")).
+
+%% `Live` is compiled again for its protocol, from what the workspace has and not from its file.
+an_unsaved_edit(Ctx) ->
+    Protocol = fun(N) ->
+        write(Ctx, "Proto", [
+            "Protocol define: Proto\n  one -> Integer\n\n  odd -> Integer => ", N, "\n"
+        ])
+    end,
+    Protocol("3"),
+    write(Ctx, "Live", "typed Value subclass: Live\n  uses: Proto\n\n  one -> Integer => 1\n"),
+    write(Ctx, "Caller", "typed Object subclass: Caller\n  class go -> Integer => 1\n"),
+    ?assertEqual({[], []}, sync(Ctx)),
+    _ = eval(Ctx, "Live >> extra -> Integer => 8"),
+    Protocol("5"),
+    write(
+        Ctx, "Caller", "typed Object subclass: Caller\n  class go -> Integer => Live new extra\n"
+    ),
+    ?assertEqual({[], []}, sync(Ctx)),
+    ?assertEqual([8, 5], eval(Ctx, "#(Caller go, Live new odd)")).
+
+%% Nothing of `Zed` is loaded when `Aaa` is compiled, and its module has another name than the
+%% one its class alone would give.
+a_new_class_in_a_folder(Ctx) ->
+    write(Ctx, "Aaa", [
+        "typed Object subclass: Aaa\n",
+        "  class go -> Integer => (Zed new: #{#n => 6}) n\n",
+        "  class made -> Integer => Zed made n\n"
+    ]),
+    write(Ctx, "deep/Zed", [
+        "typed Value subclass: Zed\n  field: n :: Integer = 0\n",
+        "  class made -> Zed => self new: #{#n => 7}\n"
+    ]),
+    ?assertEqual({[], []}, sync(Ctx)),
+    ?assertEqual([6, 7], eval(Ctx, "#(Aaa go, Aaa made)")).
+
+%% `Renamed` is in the module that a class `Zed` normally gets.
+a_new_class_with_the_old_name_of_another(Ctx) ->
+    write(Ctx, "Zed", "Value subclass: Zed\n  field: n = 1\n  class who => \"old\"\n"),
+    ?assertEqual({[], []}, sync(Ctx)),
+    _ = eval(Ctx, "Zed renameTo: #Renamed"),
+    write(Ctx, "Aaa", [
+        "typed Object subclass: Aaa\n",
+        "  class go -> Integer => (Zed new: #{#n => 6}) n\n",
+        "  class who -> String => Zed who\n"
+    ]),
+    write(Ctx, "Zed", [
+        "typed Value subclass: Zed\n  field: n :: Integer = 0\n  class who -> String => \"new\"\n",
+        "  n -> Integer => self.n + 100\n"
+    ]),
+    {[], _} = sync(Ctx),
+    ?assertEqual(106, eval(Ctx, "Aaa go")),
+    ?assertEqual(<<"new">>, eval(Ctx, "Aaa who")).
+
+%%% Helpers
+
+kind(object) -> "Object subclass: Thing\n  class answer => 7\n";
+kind(value) -> "Value subclass: Thing\n  field: n = 0\n";
+kind(actor) -> "Actor subclass: Thing\n  state: n = 0\n  n => self.n\n".
+
+%% The names of the cases' classes are as they are in no other case.
+named(#{id := Id}, Text) ->
+    re:replace(
+        Text,
+        "\\b(Walk|Outcome|Asker|Thing|Alone|Base|Child|Proto|Aaa|Zzz|Zed|Renamed|Live|Caller)\\b",
+        ["\\1", "X", Id],
+        [global, {return, list}]
+    ).
+
+write(#{project := Project} = Ctx, Name, Text) ->
+    Path = filename:join([Project, "src", named(Ctx, Name) ++ ".bt"]),
+    ok = filelib:ensure_dir(Path),
+    ok = file:write_file(Path, named(Ctx, Text)).
+
+%% The errors and the warnings of a sync.
+sync(#{project := Project, options := Options}) ->
+    {ok, #{errors := Errors, warnings := Warnings}} =
+        beamtalk_workspace_project_sync:sync_project(Project, Options),
+    {Errors, Warnings}.
+
+eval(Ctx, Code) ->
+    {ok, Value, _Output, _Warnings, _State} = do_eval(Ctx, Code),
+    case Value of
+        {beamtalk_string, Text} -> Text;
+        _ -> Value
+    end.
+
+%% The kind of the structured error that the code raises.
+failure(Ctx, Code) ->
+    {error, {eval_error, error, #{error := #beamtalk_error{kind = Kind}}}, _, _, _} =
+        do_eval(Ctx, Code),
+    Kind.
+
+do_eval(Ctx, Code) ->
+    beamtalk_repl_eval:do_eval(named(Ctx, Code), beamtalk_repl_state:new()).
+
+contains(Text, Part) ->
+    binary:match(Text, iolist_to_binary(Part)) =/= nomatch.

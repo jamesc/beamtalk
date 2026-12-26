@@ -134,11 +134,10 @@ spawn_selector(monitored_async, _) -> 'spawnMonitoredAsyncWith:'.
 %% The unshadowed static route (`Point spawn` compiled to `Point:spawn/0`)
 %% never reaches this function, and the type checker's class-side
 %% does-not-understand is only a lint, not a build error, so it is not enough
-%% on its own: codegen pins that direct call only for a class it cannot prove
-%% is a non-actor, and resolves the module of a class it knows is a Value or
-%% Object class at call time through `resolve_spawn_module_or_raise/3`
-%% instead, which raises the same error
-%% (`DispatchCodegen::spawn_module_resolved_at_runtime`).
+%% on its own: codegen makes that direct call only while the class is still the
+%% actor or supervisor that it was compiled as (BT-7240), and otherwise sends
+%% to the class (`beamtalk_class_dispatch:class_send/3`), which comes here
+%% (`CoreErlangGenerator::spawn_target`).
 -spec do_handle_spawn(spawn_variant(), list(), class_name(), atom(), boolean()) ->
     {ok, #beamtalk_object{} | {#beamtalk_object{}, reference()}} | {error, term()}.
 do_handle_spawn(Variant, Args, ClassName, Module, IsAbstract) ->

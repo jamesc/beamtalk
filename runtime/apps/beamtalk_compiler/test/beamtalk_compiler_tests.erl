@@ -716,6 +716,14 @@ assert_command_recognized(<<"dependency_state">>) ->
         {ok, #{current => true, dependencies => [], packages => []}},
         beamtalk_compiler:dependency_state(unicode:characters_to_binary(Root))
     );
+assert_command_recognized(<<"batch_interfaces">>) ->
+    Batch = integer_to_binary(beamtalk_test_unique:sequence()),
+    ?assertEqual(
+        ok,
+        beamtalk_compiler:batch_interfaces(Batch, [
+            #{path => <<"bt7240.bt">>, source => <<"Object subclass: Bt7240\n">>}
+        ])
+    );
 assert_command_recognized(Command) ->
     %% A corpus entry with no dispatch clause is a test-authoring gap, not a
     %% vocabulary mismatch — fail loudly rather than silently skipping it.

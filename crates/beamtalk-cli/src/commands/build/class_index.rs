@@ -840,55 +840,19 @@ pub(crate) fn scan_source_file(
             return Ok(None);
         }
     };
-    let tokens = beamtalk_core::source_analysis::lex_with_eof(&source);
-    let (mut module, mut diagnostics) = beamtalk_core::source_analysis::parse(tokens);
+    let beamtalk_core::compilation::ScannedSource {
+        module,
+        diagnostics,
+        class_infos,
+        ..
+    } = beamtalk_core::compilation::scan_source(&source, Some(pkg_name));
     if !diagnostics.is_empty() {
         warn!(
             file = %file,
             diagnostic_count = diagnostics.len(),
-            "Source file has parse errors during index pass; class resolution from this file may be incomplete"
+            "Source file has errors during index pass; class resolution from this file may be incomplete"
         );
     }
-    // A file with parse *errors* may have an under-recovered method surface
-    // (error recovery can drop method definitions), so its classes are marked
-    // `surface_incomplete`. The receiver-knowledge classifier downgrades
-    // receivers whose superclass chain contains a marked class to `Open`,
-    // preventing false unresolved-selector hints against a surface Pass 1
-    // never fully saw. Decided from the parse diagnostics only: a fold error is
-    // a real diagnostic about complete source, not an under-recovered parse.
-    let has_parse_errors = diagnostics
-        .iter()
-        .any(|d| d.severity == beamtalk_core::source_analysis::Severity::Error);
-    // A file is one compilation unit for its class (BT-4721): fold same-file
-    // extensions into the host class here, so the class index and the cached
-    // AST Pass 2 compiles both see the folded class.
-    diagnostics.extend(beamtalk_core::compilation::fold_same_file_extensions(
-        &mut module,
-    ));
-    // ADR 0152: a `>>` whose target this file does not define is an error. The
-    // diagnostics ride with the cached Pass 1 AST into the file's compile.
-    diagnostics.extend(beamtalk_core::compilation::reject_cross_file_extensions(
-        &module,
-    ));
-
-    // Extract full ClassInfo for cross-file hierarchy resolution.
-    let mut class_infos =
-        beamtalk_core::semantic_analysis::ClassHierarchy::extract_class_infos(&module);
-    if has_parse_errors {
-        for info in &mut class_infos {
-            info.surface_incomplete = true;
-        }
-    }
-    // Stamp the package now, while each file's classes are still
-    // isolated — `analyse_full`'s `stamp_package` only reaches classes
-    // built from the *current* module's own AST, never the cross-file
-    // `ClassInfo` this Pass 1 index injects into every other file's
-    // compilation. Without this, E0401/E0402 treat a same-package class
-    // from a sibling file as package-less and never flag it as a leak.
-    beamtalk_core::semantic_analysis::ClassHierarchy::stamp_package_on_infos(
-        &mut class_infos,
-        pkg_name,
-    );
 
     let mut class_module_index = HashMap::new();
     let mut class_superclass_index = HashMap::new();

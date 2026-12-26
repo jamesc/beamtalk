@@ -20,6 +20,7 @@ use beamtalk_core::ast::ClassDefinition;
 
 use super::CoreErlangGenerator;
 use super::class_assumptions::{ClassAssumption, unless_class_changed};
+use super::patterns::known_class::superclass_chain_read_doc;
 use super::sentinel_tags::SUPERCLASS_MODULE_PREFIX;
 use beamtalk_cerl_doc::{Document, form, leaf};
 
@@ -47,17 +48,35 @@ pub(in crate::core_erlang) fn unless_class_moved(
     if is_fixed_module(module) {
         return direct;
     }
+    // The runtime keeps no note for a name that is too long.
+    match moved_note_read_doc(class, module) {
+        Some(read) => while_in_module(guard, module, read, direct, moved),
+        None => moved,
+    }
+}
+
+/// The module that `class` is in, which is `module` while the runtime has no note of another one.
+/// `None` for a name that is too long for a key (`beamtalk_superclass_module:key/1`).
+fn moved_note_read_doc(class: &str, module: &str) -> Option<Document<'static>> {
     let mut key = String::from(SUPERCLASS_MODULE_PREFIX);
     key.push_str(class);
-    if key.chars().count() > MAX_ATOM_CHARS {
-        // The runtime keeps no note for such a name (`beamtalk_superclass_module:key/1`).
-        return moved;
-    }
-    let read = form::call(
-        "persistent_term",
-        "get",
-        [leaf::atom(key), leaf::atom(module.to_string())],
-    );
+    (key.chars().count() <= MAX_ATOM_CHARS).then(|| {
+        form::call(
+            "persistent_term",
+            "get",
+            [leaf::atom(key), leaf::atom(module.to_string())],
+        )
+    })
+}
+
+/// `direct` while `guard` answers that the class has not changed, or else `read` answers `module`.
+fn while_in_module(
+    guard: Option<String>,
+    module: &str,
+    read: Document<'static>,
+    direct: Document<'static>,
+    moved: Document<'static>,
+) -> Document<'static> {
     form::case_of(
         unless_class_changed(guard, leaf::atom(module.to_string()), read),
         [
@@ -224,6 +243,56 @@ impl CoreErlangGenerator {
         self.rely_on(ClassAssumption::Module {
             class: class.to_string(),
         })
+    }
+
+    /// `direct` while `class` is in `module` and is of the kind that it was compiled as, else
+    /// `changed`: for a call that only a module of that kind has, such as `spawn/0` (BT-7240). A
+    /// class can be loaded again as another kind into the same module. Its superclasses say what
+    /// kind it is, so `chain` (`superclass_chain_atom`) must still be so.
+    ///
+    /// ```erlang
+    /// case case call 'bt_class_guard@Counter':'changed'() of
+    ///        <'false'> when 'true' -> 'bt@app@counter'
+    ///        <_> when 'true' ->
+    ///          case call 'persistent_term':'get'({'beamtalk_superclass_chain', 'Counter'}, 'undefined') of
+    ///            <'Actor<Object<ProtoObject'> when 'true' ->
+    ///              call 'persistent_term':'get'('$bt_superclass_module:Counter', 'bt@app@counter')
+    ///            <_> when 'true' -> 'undefined'
+    ///          end
+    ///      end of
+    ///   <'bt@app@counter'> when 'true' -> Direct
+    ///   <_> when 'true' -> Changed
+    /// end
+    /// ```
+    pub(in crate::core_erlang) fn while_same_kind(
+        &self,
+        class: &str,
+        module: &str,
+        chain: String,
+        direct: Document<'static>,
+        changed: Document<'static>,
+    ) -> Document<'static> {
+        let Some(note) = moved_note_read_doc(class, module) else {
+            return changed;
+        };
+        let read = form::case_of(
+            superclass_chain_read_doc(class),
+            [
+                form::clause([leaf::atom(chain.clone())], None, note, form::Layout::Flat),
+                form::clause(
+                    [leaf::var("_")],
+                    None,
+                    leaf::atom("undefined"),
+                    form::Layout::Flat,
+                ),
+            ],
+            form::Layout::Flat,
+        );
+        let guard = self.rely_on(ClassAssumption::Chain {
+            class: class.to_string(),
+            chain,
+        });
+        while_in_module(guard, module, read, direct, changed)
     }
 
     /// The superclass of `class`; `None` for `ProtoObject`, which has none.

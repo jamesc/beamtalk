@@ -624,7 +624,7 @@ impl CoreErlangGenerator {
     /// The call-time module lookup shared by the `ClassSelf` instantiation
     /// intrinsics ([`Self::class_self_module_doc`], `spawn_kind = None`) and
     /// spawn-family sends to a shadowed class reference
-    /// ([`Self::class_reference_spawn_module_doc`], `spawn_kind = Some(_)`):
+    /// ([`Self::spawn_send_doc`], `spawn_kind = Some(_)`):
     ///
     /// ```erlang
     /// call 'beamtalk_class_instantiation':'resolve_module_or_raise'(Name, 'new')

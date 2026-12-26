@@ -452,24 +452,38 @@ pub(crate) fn assert_parses(src: &str) {
     );
 }
 
-/// The module of `class` as the code of a class reads it for a spawn: `module` while the class is
-/// in it (BT-7099), which its guard says first (BT-7120).
-pub(crate) fn guarded_module(class: &str, module: &str) -> String {
+/// `superclass_chain_atom` of a direct subclass of `Actor`, and of `Supervisor`.
+pub(crate) const ACTOR_CHAIN: &str = "Actor<Object<ProtoObject";
+pub(crate) const SUPERVISOR_CHAIN: &str = "Supervisor<Object<ProtoObject";
+
+/// A spawn of `class` as the code of a class compiles it, up to the direct call: `module` while the
+/// class is in it (BT-7099) and has the superclasses that make it an actor or a supervisor
+/// (BT-7240), which its guard says first (BT-7120).
+pub(crate) fn guarded_spawn(class: &str, module: &str, chain: &str) -> String {
     format!(
         "case case call 'bt_class_guard@{class}':'changed'() of \
          <'false'> when 'true' -> '{module}' <_> when 'true' -> \
-         call 'persistent_term':'get'('$bt_superclass_module:{class}', '{module}') end of \
-         <'{module}'> when 'true' -> '{module}' <_> when 'true' -> \
-         call 'beamtalk_class_instantiation':"
+         case call 'persistent_term':'get'({{'beamtalk_superclass_chain', '{class}'}}, 'undefined') of \
+         <'{chain}'> when 'true' -> \
+         call 'persistent_term':'get'('$bt_superclass_module:{class}', '{module}') \
+         <_> when 'true' -> 'undefined' end end of \
+         <'{module}'> when 'true' -> "
     )
 }
 
-/// [`guarded_module`] in code that has no `-on_load` to say what it relies on, as at the prompt.
-pub(crate) fn module_read(class: &str, module: &str) -> String {
+/// [`guarded_spawn`] in code that has no `-on_load` to say what it relies on, and knows no
+/// superclasses, as at the prompt.
+pub(crate) fn spawn_in_module(class: &str, module: &str) -> String {
     format!(
         "case call 'persistent_term':'get'('$bt_superclass_module:{class}', '{module}') of \
-         <'{module}'> when 'true' -> '{module}' <_> when 'true' -> \
-         call 'beamtalk_class_instantiation':"
+         <'{module}'> when 'true' -> "
+    )
+}
+
+/// What a spawn of `class` does instead when the class has changed (BT-7240).
+pub(crate) fn changed_spawn(class: &str, selector: &str) -> String {
+    format!(
+        " <_> when 'true' -> call 'beamtalk_class_dispatch':'class_send'('{class}', '{selector}', "
     )
 }
 

@@ -146,7 +146,10 @@ fn test_generate_spawn_message_send() {
     assert_has(
         "spawn should use workspace-qualified module name",
         &output,
-        &[&module_read("Counter", "bt@my_pkg@counter"), ":'spawn'()"],
+        &[
+            &spawn_in_module("Counter", "bt@my_pkg@counter"),
+            ":'spawn'()",
+        ],
     );
 }
 
@@ -174,7 +177,11 @@ fn test_generate_spawn_with_message_send() {
     assert_has(
         "spawnWith: should generate spawn/1 call with package prefix",
         &output,
-        &[&module_read("Counter", "bt@my_pkg@counter"), ":'spawn'(42)"],
+        &[
+            &spawn_in_module("Counter", "bt@my_pkg@counter"),
+            "let _SpawnArg@1 = 42 in case",
+            ":'spawn'(_SpawnArg@1)",
+        ],
     );
 }
 
@@ -198,7 +205,7 @@ fn test_generate_spawn_monitored_message_send() {
         "spawnMonitored should call spawn_monitored/0",
         &output,
         &[
-            &module_read("Counter", "bt@my_pkg@counter"),
+            &spawn_in_module("Counter", "bt@my_pkg@counter"),
             ":'spawn_monitored'()",
         ],
     );
@@ -216,14 +223,14 @@ fn test_generate_spawn_monitored_message_send() {
         "spawnMonitoredWith: should call spawn_monitored/1",
         &output,
         &[
-            &module_read("Counter", "bt@my_pkg@counter"),
-            ":'spawn_monitored'(42)",
+            &spawn_in_module("Counter", "bt@my_pkg@counter"),
+            ":'spawn_monitored'(_SpawnArg@1)",
         ],
     );
-    assert_lacks(
-        "spawnMonitoredWith: must be a direct call",
+    assert_has(
+        "spawnMonitoredWith: goes to the class only when that is no longer the class's module",
         &output,
-        &["class_send"],
+        &[&changed_spawn("Counter", "spawnMonitoredWith:")],
     );
 }
 
@@ -277,7 +284,7 @@ fn test_generate_spawn_monitored_async_message_send() {
         "spawnMonitoredAsync should call spawn_monitored_async/0",
         &output,
         &[
-            &module_read("Counter", "bt@my_pkg@counter"),
+            &spawn_in_module("Counter", "bt@my_pkg@counter"),
             ":'spawn_monitored_async'()",
         ],
     );
@@ -295,14 +302,14 @@ fn test_generate_spawn_monitored_async_message_send() {
         "spawnMonitoredAsyncWith: should call spawn_monitored_async/1",
         &output,
         &[
-            &module_read("Counter", "bt@my_pkg@counter"),
-            ":'spawn_monitored_async'(42)",
+            &spawn_in_module("Counter", "bt@my_pkg@counter"),
+            ":'spawn_monitored_async'(_SpawnArg@1)",
         ],
     );
-    assert_lacks(
-        "spawnMonitoredAsyncWith: must be a direct call",
+    assert_has(
+        "spawnMonitoredAsyncWith: goes to the class only when that is no longer the class's module",
         &output,
-        &["class_send"],
+        &[&changed_spawn("Counter", "spawnMonitoredAsyncWith:")],
     );
 }
 
@@ -542,7 +549,7 @@ fn test_bt906_class_module_index_overrides_heuristic_for_spawn() {
         "class_module_index must override the heuristic for actor spawn",
         &output,
         &[
-            &module_read("EventBus", "bt@gang_of_four@observer@event_bus"),
+            &spawn_in_module("EventBus", "bt@gang_of_four@observer@event_bus"),
             ":'spawn'()",
         ],
     );
@@ -3460,7 +3467,7 @@ fn test_qualified_receiver_message_send_table() {
             "Worker",
             MessageSelector::Unary("spawn".into()),
             vec![],
-            "<'bt@json@worker'> when 'true' -> 'bt@json@worker' <_>",
+            "<'bt@json@worker'> when 'true' -> call 'bt@json@worker':'spawn'() <_>",
         ),
         (
             "spawnWith: uses the fully-qualified BEAM module name",
@@ -3468,7 +3475,7 @@ fn test_qualified_receiver_message_send_table() {
             "Worker",
             MessageSelector::Keyword(vec![KeywordPart::new("spawnWith:", Span::new(12, 22))]),
             vec![Expression::Literal(Literal::Integer(42), Span::new(23, 25))],
-            ":'spawn'(42)",
+            ":'spawn'(_SpawnArg@1)",
         ),
         (
             "multi-word class name uses snake_case in the module name",
@@ -3476,7 +3483,7 @@ fn test_qualified_receiver_message_send_table() {
             "MyClass",
             MessageSelector::Unary("spawn".into()),
             vec![],
-            "<'bt@utils@my_class'> when 'true' -> 'bt@utils@my_class' <_>",
+            "<'bt@utils@my_class'> when 'true' -> call 'bt@utils@my_class':'spawn'() <_>",
         ),
     ];
     for (label, package, class, selector, arguments, expected) in &cases {
@@ -3516,7 +3523,10 @@ fn test_unqualified_class_reference_unchanged() {
     assert_has(
         "Unqualified spawn should use package heuristic.",
         &output,
-        &[&module_read("Counter", "bt@my_app@counter"), ":'spawn'()"],
+        &[
+            &spawn_in_module("Counter", "bt@my_app@counter"),
+            ":'spawn'()",
+        ],
     );
 }
 
